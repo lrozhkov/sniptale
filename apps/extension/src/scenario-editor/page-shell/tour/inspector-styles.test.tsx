@@ -381,9 +381,9 @@ for (const kind of ['Text action', 'Hotspot', 'Add button'] as const) {
     expect(host.querySelectorAll('[data-testid="narration-slot"]')).toHaveLength(1);
     presentation = 'sections';
     draw();
-    expect(host.querySelector('button[aria-label="Narration"]')?.getAttribute('aria-pressed')).toBe(
-      'true'
-    );
+    expect(
+      host.querySelector('[role="tab"][aria-label="Narration"]')?.getAttribute('aria-selected')
+    ).toBe('true');
     expect(JSON.stringify(project)).toBe(before);
   });
 }
@@ -530,6 +530,7 @@ it('commits global and local marker colors while preserving independent snapshot
   presentation = 'sections';
   draw();
   await click('Hotspot');
+  await click('Marker fill');
   await color('Marker color', '#123456');
   await color('Pulse color', '#abcdef');
   await fill('Callout distance', '60');
@@ -551,7 +552,8 @@ it('commits global and local marker colors while preserving independent snapshot
     pulseColor: '#f97316',
     size: 30,
   });
-  await color('Marker color', 'transparent');
+  await click('Marker fill');
+  expect(host.querySelector('[aria-label="Marker color"]')).toBeNull();
   await click('Use interaction accent');
   expect(getTourHotspots(current())[0]!.markerAppearance).toEqual({
     color: null,

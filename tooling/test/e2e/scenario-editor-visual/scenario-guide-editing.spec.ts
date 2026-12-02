@@ -95,8 +95,7 @@ for (const [theme, locale, mode] of [
         })
         .click();
     const selectSection = async (name: string) => {
-      if (mode === 'sections')
-        await inspector.locator('nav').getByRole('button', { name, exact: true }).click();
+      if (mode === 'sections') await inspector.getByRole('tab', { name, exact: true }).click();
     };
     const actions = inspector.locator('.guide-image-controls > button');
     await expect(actions).toHaveCount(2);
@@ -139,7 +138,10 @@ for (const [theme, locale, mode] of [
     await expect(image.locator('[data-frame-image]')).toBeFocused();
     await expect(actions).toHaveCount(0);
     await expect(inspector.locator('.guide-image-overview-map')).toBeVisible();
-    await expect(zoom).toHaveAttribute('aria-label', locale === 'en' ? 'Zoom, %' : 'Масштаб, %');
+    await expect(zoom).toHaveAttribute(
+      'aria-label',
+      locale === 'en' ? 'Zoom range' : 'Шкала «Масштаб»'
+    );
     const toolbar = image.locator('.guide-image-tools');
     const cancel = toolbar.getByRole('button', {
       name: locale === 'en' ? 'Cancel' : 'Отмена',
@@ -217,7 +219,7 @@ for (const [theme, locale] of [
   ['light', 'en'],
   ['dark', 'ru'],
 ] as const) {
-  test(`inspector categories, menu bounds and height scrub agree in ${theme}`, async ({
+  test(`inspector categories, menu bounds and height controls agree in ${theme}`, async ({
     page,
     hostOrigin,
   }) => {
@@ -227,9 +229,9 @@ for (const [theme, locale] of [
     const inspector = page.locator('.guide-inspector-panel');
     await expect(inspector).toBeVisible();
     const categories = inspector.locator('nav');
-    await expect(categories.getByRole('button')).toHaveCount(4);
+    await expect(categories.getByRole('tab')).toHaveCount(4);
     await categories
-      .getByRole('button', {
+      .getByRole('tab', {
         name: locale === 'en' ? 'HTML images' : 'Изображения в HTML',
         exact: true,
       })
@@ -241,12 +243,16 @@ for (const [theme, locale] of [
       await select.click();
       const menu = page.getByRole('listbox');
       const bounds = await select.evaluate((element) => {
-        const rect = element.closest('[data-compact-select-menu-bounds]')!.getBoundingClientRect();
-        return { x: rect.x, width: rect.width };
+        const row = element.closest('[data-compact-select-menu-bounds="parameter"]')!;
+        const label = row.querySelector(':scope > [data-compact-select-menu-label]')!;
+        return {
+          left: label.getBoundingClientRect().left,
+          right: element.getBoundingClientRect().right,
+        };
       });
       const box = (await menu.boundingBox())!;
-      expect(box.x).toBeCloseTo(bounds.x, 1);
-      expect(box.width).toBeCloseTo(bounds.width, 1);
+      expect(box.x).toBeCloseTo(bounds.left, 1);
+      expect(box.x + box.width).toBeCloseTo(bounds.right, 1);
       const triggerBox = (await select.boundingBox())!;
       expect(
         Math.min(
@@ -272,27 +278,16 @@ for (const [theme, locale] of [
         exact: true,
       })
       .click();
-    await expect(categories.getByRole('button')).toHaveCount(2);
+    await expect(categories.getByRole('tab')).toHaveCount(2);
     const label = locale === 'en' ? 'Minimum height' : 'Минимальная высота';
     const height = inspector.getByRole('textbox', { name: label, exact: true });
-    const row = height.locator(
-      'xpath=ancestor::*[@data-ui="shared.ui.compact-inspector.numeric-row"]'
-    );
-    await row.hover();
-    const slider = inspector.getByRole('slider', {
-      name: `${label} range`,
-      exact: true,
-      includeHidden: true,
-    });
-    await expect(slider).toBeVisible();
-    await slider.focus();
-    await slider.press('ArrowRight');
+    await height.press('ArrowUp');
     await expect(height).toHaveValue('1');
     await page.locator('.guide-history-controls button').first().click();
     await expect(height).toHaveValue('0');
     await height.fill('180');
     await height.press('Enter');
-    await expect(slider).toHaveValue('180');
+    await expect(height).toHaveValue('180');
     await page.screenshot({ path: `.tmp/backlog7/b10-inspector-${theme}.png` });
     await inspector
       .getByRole('button', {

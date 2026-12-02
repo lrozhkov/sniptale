@@ -25,7 +25,7 @@ import {
   Palette,
   Type,
 } from 'lucide-react';
-import { ColorField } from '../../../ui/compact-inspector-controls/controls';
+import { WorkspaceColorField } from '../../../ui/workspace-color-field';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import type { ReactNode } from 'react';
 import { GuideInspectorGroup } from '../inspector';
@@ -276,13 +276,13 @@ function TourHotspotVisualSettings({
               animation ? onChange({ ...value, visual: { ...visual, animation } }) : false
             }
           />
-          <ColorField
-            triggerVariant="swatch"
-            floatingPlacement="side"
+          <WorkspaceColorField
             title={t('scenario.editor.color')}
             label={t('scenario.editor.color')}
             value={visual.color}
             disabled={disabled}
+            allowAlpha={false}
+            allowTransparent={false}
             onChange={(color) => onChange({ ...value, visual: { ...visual, color } })}
           />
           <TourInspectorNumericRow
@@ -427,7 +427,7 @@ function TourRectFields({
         disabled={disabled}
         onChange={(point) => onChange({ ...value, ...point })}
       />
-      <div className="tour-coordinate-fields">
+      <div className="sniptale-parameter-stack">
         {(['width', 'height'] as const).map((axis) => (
           <TourInspectorNumericRow
             key={axis}
@@ -463,18 +463,23 @@ export function TourMarkerFields({
   const [expanded, setExpanded] = useInspectorDisclosure('marker-pulse-details', false);
   return (
     <div className="tour-text-field">
-      <ColorField
-        triggerVariant="swatch"
-        floatingPlacement="side"
-        label={t('scenario.editor.tourMarkerColor')}
-        title={t('scenario.editor.tourMarkerColor')}
-        value={value.color ?? 'transparent'}
-        palette={['#ffffff', '#111827', '#f97316', '#2563eb']}
+      <ToggleField
+        label={t('scenario.editor.tourMarkerFill')}
+        value={value.color !== null}
         disabled={disabled}
-        allowAlpha={false}
-        allowTransparent
-        onChange={(color) => onChange({ ...value, color: color === 'transparent' ? null : color })}
+        onChange={(enabled) => onChange({ ...value, color: enabled ? accent : null })}
       />
+      {value.color !== null && (
+        <WorkspaceColorField
+          label={t('scenario.editor.tourMarkerColor')}
+          title={t('scenario.editor.tourMarkerColor')}
+          value={value.color}
+          disabled={disabled}
+          allowAlpha={false}
+          allowTransparent={false}
+          onChange={(color) => onChange({ ...value, color })}
+        />
+      )}
 
       <TourInspectorNumericRow
         label={t('scenario.editor.tourMarkerSize')}
@@ -494,14 +499,13 @@ export function TourMarkerFields({
         bodyClassName="sniptale-parameter-stack"
       >
         <div className="flex items-end gap-2">
-          <ColorField
-            className="min-w-0 flex-1"
-            triggerVariant="swatch"
-            floatingPlacement="side"
+          <WorkspaceColorField
+            className="tour-marker-color min-w-0 flex-1"
+
             label={t('scenario.editor.tourMarkerPulseColor')}
             title={t('scenario.editor.tourMarkerPulseColor')}
             value={value.pulseColor ?? accent}
-            palette={['#ffffff', '#111827', '#f97316', '#2563eb']}
+
             disabled={disabled}
             allowAlpha={false}
             allowTransparent={false}

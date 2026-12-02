@@ -231,7 +231,9 @@ for (const locale of ['ru', 'en'] as const) {
         )
         .first();
       await segment.hover();
-      await expect(segment).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect
+        .poll(() => segment.evaluate((node) => getComputedStyle(node, '::before').backgroundColor))
+        .not.toBe('rgba(0, 0, 0, 0)');
       await expect(segment).toHaveCSS('box-shadow', 'none');
       const color = panel.locator('[data-ui="shared.ui.color-selector.trigger"]').first();
       await expect(color).toHaveAttribute('data-variant', 'swatch');
@@ -240,6 +242,10 @@ for (const locale of ['ru', 'en'] as const) {
       await color.locator('[data-ui="shared.ui.color-selector.picker-trigger"]').click();
       const palette = page.locator('[data-ui="shared.ui.color-selector.picker"]');
       await expect(palette).toBeVisible();
+      await page.screenshot({
+        path: info.outputPath('inspector-color-picker.png'),
+        fullPage: false,
+      });
       await page.keyboard.press('Escape');
       await expect(palette).toHaveCount(0);
       const animation = panel.locator('[data-section="animation"]');

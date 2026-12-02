@@ -83,6 +83,7 @@ export function TourTimingSettings({
       <div className="tour-text-field">
         <TourChoiceField
           label={t('scenario.editor.tourDurationMode')}
+          layout="stacked"
           value={timing.mode}
           disabled={disabled}
           options={[

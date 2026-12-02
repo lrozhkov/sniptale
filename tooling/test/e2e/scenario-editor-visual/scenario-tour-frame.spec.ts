@@ -44,10 +44,7 @@ for (const theme of ['light', 'dark'] as const) {
       contentType: 'image/png',
     });
     const panel = page.locator('#guide-inspector-panel');
-    await panel
-      .getByRole('navigation')
-      .getByRole('button', { name: 'Actions', exact: true })
-      .click();
+    await panel.getByRole('navigation').getByRole('tab', { name: 'Actions', exact: true }).click();
     await panel.getByRole('button', { name: 'Text action', exact: true }).click();
     await page
       .locator('.tour-header-controls')
@@ -156,7 +153,7 @@ for (const [locale, theme] of [
     const category = (key: 'tourObjects' | 'tourCamera' | 'tourTargetArea' | 'appearance') =>
       panel
         .getByRole('navigation')
-        .getByRole('button', { name: t(`scenario.editor.${key}`), exact: true });
+        .getByRole('tab', { name: t(`scenario.editor.${key}`), exact: true });
     await category('tourObjects').click();
     await panel
       .getByRole('button', { name: t('scenario.editor.tourHotspot'), exact: true })
@@ -226,7 +223,7 @@ for (const [locale, theme] of [
 
     await panel
       .getByRole('navigation')
-      .getByRole('button', { name: t('scenario.editor.tourCamera'), exact: true })
+      .getByRole('tab', { name: t('scenario.editor.tourCamera'), exact: true })
       .click();
     await panel.locator('[data-ui="shared.ui.compact-select"] > button').click();
     await page
@@ -388,7 +385,7 @@ for (const [locale, theme] of [
     const panel = page.locator('#guide-inspector-panel');
     await panel
       .getByRole('navigation')
-      .getByRole('button', { name: t('scenario.editor.tourObjects'), exact: true })
+      .getByRole('tab', { name: t('scenario.editor.tourObjects'), exact: true })
       .click();
     await panel
       .getByRole('button', { name: t('scenario.editor.tourAnnotation'), exact: true })
@@ -410,7 +407,7 @@ for (const [locale, theme] of [
     await field.blur();
     await panel
       .getByRole('navigation')
-      .getByRole('button', { name: t('scenario.editor.appearance'), exact: true })
+      .getByRole('tab', { name: t('scenario.editor.appearance'), exact: true })
       .click();
     const selector = panel.locator('[data-ui="shared.ui.surface-style-selector"]');
     await selector.locator('button').first().click();
@@ -493,7 +490,7 @@ for (const locale of ['en', 'ru'] as const) {
       await page.locator('.tour-slide-select').nth(index).click();
       await panel
         .getByRole('navigation')
-        .getByRole('button', { name: t('scenario.editor.tourObjects'), exact: true })
+        .getByRole('tab', { name: t('scenario.editor.tourObjects'), exact: true })
         .click();
       await panel
         .getByRole('button', { name: t('scenario.editor.tourAnnotation'), exact: true })
@@ -572,13 +569,14 @@ for (const [locale, theme, viewport] of [
     hostOrigin,
   }, info) => {
     const t = createTranslator(locale);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await openVisualHarness(page, hostOrigin, theme, locale, viewport, 'compare', {
       tourFixture: '1',
     });
     await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
     const panel = page.locator('#guide-inspector-panel');
     const category = (name: string) =>
-      panel.getByRole('navigation').getByRole('button', { name, exact: true });
+      panel.getByRole('navigation').getByRole('tab', { name, exact: true });
     const numeric = async (name: string, value: string) => {
       const input = panel.getByRole('textbox', { name, exact: true });
       await input.fill(value);
@@ -598,6 +596,7 @@ for (const [locale, theme, viewport] of [
       .click();
     await category(t('scenario.editor.tourHotspot')).click();
     await color(t('scenario.editor.tourMarkerColor'), '#2563eb');
+    await panel.locator('[data-ui="scenario-editor.marker-pulse-details"] > summary').click();
     await color(t('scenario.editor.tourMarkerPulseColor'), '#16a34a');
     await panel
       .getByRole('button', { name: t('scenario.editor.tourMarkerPulseReset'), exact: true })
@@ -608,6 +607,7 @@ for (const [locale, theme, viewport] of [
     await color(t('scenario.editor.tourMarkerPulseColor'), '#16a34a');
     await numeric(t('scenario.editor.tourMarkerSize'), '20');
     await numeric(t('scenario.editor.tourCalloutGap'), '60');
+    await panel.locator('[data-ui="scenario-editor.hint-style-details"] > summary').click();
     await numeric(t('scenario.editor.tourHintWidth'), '200');
     await attachFrameScreenshot(page, info, `global-marker-fields-${locale}`);
     await page.locator('.tour-slide-select').first().click();
@@ -624,9 +624,14 @@ for (const [locale, theme, viewport] of [
       exact: true,
     });
     await expect(inherit).toBeChecked();
-    await expect(
-      panel.getByRole('textbox', { name: t('scenario.editor.tourMarkerSize'), exact: true })
-    ).toHaveValue('20');
+    const marker = page.locator('.tour-stage-host .tour-hotspot').first();
+    const markerSize = panel.getByRole('textbox', {
+      name: t('scenario.editor.tourMarkerSize'),
+      exact: true,
+    });
+    await expect(marker).toHaveCSS('width', '20px');
+    await expect(markerSize).toHaveCount(0);
+    await category(t('scenario.editor.tourTextAppearance')).click();
     const central = panel.getByRole('switch', {
       name: t('scenario.editor.tourUseCentralStyle'),
       exact: true,
@@ -637,11 +642,12 @@ for (const [locale, theme, viewport] of [
     ).toHaveValue('60');
     await numeric(t('scenario.editor.tourCalloutGap'), '80');
     await central.check();
+    await category(t('scenario.editor.appearance')).click();
     await inherit.uncheck();
+    await expect(markerSize).toHaveValue('20');
     await color(t('scenario.editor.tourMarkerColor'), '#111827');
     await numeric(t('scenario.editor.tourMarkerSize'), '48');
     await attachFrameScreenshot(page, info, `local-marker-fields-${locale}`);
-    const marker = page.locator('.tour-stage-host .tour-hotspot').first();
     await expect(marker).toHaveCSS('width', '48px');
     await inherit.check();
     await expect(marker).toHaveCSS('width', '20px');
@@ -675,12 +681,11 @@ for (const [locale, theme, viewport] of [
       .click();
     await category(t('scenario.editor.appearance')).click();
     await expect(inherit).toBeChecked();
-    await expect(
-      panel.getByRole('textbox', { name: t('scenario.editor.tourMarkerSize'), exact: true })
-    ).toHaveValue('20');
-    await category(t('scenario.editor.textLabel')).click();
+    await expect(markerSize).toHaveCount(0);
+    await expect(page.locator('.tour-stage-host .tour-hotspot').last()).toHaveCSS('width', '20px');
     await numeric('X', '95');
     await numeric('Y', '5');
+    await category(t('scenario.editor.textLabel')).click();
     await panel
       .getByRole('textbox', { name: t('scenario.editor.textLabel'), exact: true })
       .fill('Corner spacing proof');
@@ -705,13 +710,18 @@ for (const [locale, theme, viewport] of [
       .locator('.tour-header-controls')
       .getByRole('button', { name: t('scenario.editor.tourPreviewSlide'), exact: true })
       .click();
-    const livePlayer = page.locator('.tour-stage-host #tour-player');
-    await livePlayer.locator('[data-tour-manual]').click();
-    await expect(livePlayer.locator('[data-tour-object-id]')).toHaveCount(1);
+    const previewStage = page.locator('.tour-stage-host[data-view="preview"]');
+    const livePlayer = previewStage.locator('#tour-player');
+    const playback = livePlayer.locator('[data-tour-play]');
+    await expect(playback).toBeVisible();
+    if ((await playback.getAttribute('aria-pressed')) === 'true') await playback.click();
     const firstAction = await livePlayer.getAttribute('data-action-id');
-    await marker.hover();
+    const activeMarker = (id: string | null) =>
+      livePlayer.locator(`.tour-hotspot:not([inert])[data-tour-object-id="${id}"]`);
+    await expect(activeMarker(firstAction)).toBeVisible();
+    await activeMarker(firstAction).hover();
     await expect(livePlayer).toHaveAttribute('data-action-id', firstAction!);
-    const hint = page.locator('.tour-stage-host [data-tour-hint]');
+    const hint = previewStage.locator('[data-tour-hint]');
     await expect(hint).toBeVisible();
     await expect(hint).toContainText('Marker spacing proof');
     const gap = await hint.evaluate((node) => {
@@ -729,13 +739,14 @@ for (const [locale, theme, viewport] of [
     expect(Math.abs(gap - 60)).toBeLessThanOrEqual(1);
     await livePlayer.locator('[data-tour-next]').click();
     await expect(livePlayer.locator('[data-tour-counter]')).toHaveText('2 / 2');
-    await expect(livePlayer.locator('[data-tour-object-id]')).toHaveCount(1);
     const secondAction = await livePlayer.getAttribute('data-action-id');
-    await livePlayer.locator('.tour-hotspot').hover();
+    expect(secondAction).not.toBe(firstAction);
+    await expect(activeMarker(secondAction)).toBeVisible();
+    await activeMarker(secondAction).hover();
     await expect(livePlayer).toHaveAttribute('data-action-id', secondAction!);
     await expect(hint).toContainText('Corner spacing proof');
     const corner = await hint.boundingBox();
-    const stage = await page.locator('.tour-stage-host [data-tour-stage]').boundingBox();
+    const stage = await previewStage.locator('[data-tour-stage]').boundingBox();
     expect(corner!.x).toBeGreaterThanOrEqual(stage!.x + 7);
     expect(corner!.y).toBeGreaterThanOrEqual(stage!.y + 7);
     expect(corner!.x + corner!.width).toBeLessThanOrEqual(stage!.x + stage!.width - 7);
@@ -865,7 +876,7 @@ for (const [locale, theme, viewport] of [
     const panel = page.locator('#guide-inspector-panel');
     await panel
       .getByRole('navigation')
-      .getByRole('button', { name: t('scenario.editor.tourObjects'), exact: true })
+      .getByRole('tab', { name: t('scenario.editor.tourObjects'), exact: true })
       .click();
     await panel
       .getByRole('button', { name: t('scenario.editor.tourHotspot'), exact: true })
@@ -879,14 +890,14 @@ for (const [locale, theme, viewport] of [
     await appearance();
     await panel
       .getByRole('navigation')
-      .getByRole('button', { name: t('scenario.editor.tourPlayback'), exact: true })
+      .getByRole('tab', { name: t('scenario.editor.tourPlayback'), exact: true })
       .click();
     await panel
       .getByRole('switch', { name: t('scenario.editor.tourAutoZoom'), exact: true })
       .uncheck();
     await panel
       .getByRole('navigation')
-      .getByRole('button', { name: t('scenario.editor.appearance'), exact: true })
+      .getByRole('tab', { name: t('scenario.editor.appearance'), exact: true })
       .click();
     await expect(
       panel.getByRole('button', {
@@ -902,7 +913,7 @@ for (const [locale, theme, viewport] of [
     const original = await inspectStageContent(player);
     expect(original.aspect).toBeCloseTo(4 / 3, 2);
     expect(original.image[3]).toBeLessThan(0.9);
-    const paint = async (mode: 'solid' | 'linear') => {
+    const paint = async (mode: 'solid' | 'linear', commit = true) => {
       await panel
         .getByRole('button', { name: t('scenario.editor.tourBackground'), exact: true })
         .click();
@@ -921,7 +932,16 @@ for (const [locale, theme, viewport] of [
           .click();
       }
       await expect(popup).toHaveCSS('width', mode === 'linear' ? '620px' : '300px');
+      await expect(stage).toHaveCSS(
+        'background-image',
+        mode === 'linear' ? /linear-gradient/ : 'none'
+      );
       await page.screenshot({ path: info.outputPath(`tour-${mode}-picker.png`), fullPage: false });
+      if (!commit) {
+        await page.keyboard.press('Escape');
+        await expect(popup).toHaveCount(0);
+        return;
+      }
       const apply = popup.getByRole('button', {
         name: t('shared.ui.colorSelectorApply'),
         exact: true,
@@ -930,6 +950,8 @@ for (const [locale, theme, viewport] of [
       await apply.click();
       await expect(popup).toHaveCount(0);
     };
+    await expect(stage).toHaveCSS('background-image', 'none');
+    await paint('linear', false);
     await expect(stage).toHaveCSS('background-image', 'none');
     await paint('linear');
     await expect(stage).toHaveCSS('background-image', /linear-gradient/);
@@ -1143,7 +1165,7 @@ for (const [locale, theme, viewport] of [
     await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
     const panel = page.locator('#guide-inspector-panel');
     const category = (name: string) =>
-      panel.getByRole('navigation').getByRole('button', { name, exact: true });
+      panel.getByRole('navigation').getByRole('tab', { name, exact: true });
     await category(t('scenario.editor.tourObjects')).click();
     await panel
       .getByRole('button', { name: t('scenario.editor.tourAnnotation'), exact: true })
@@ -1376,7 +1398,7 @@ for (const [locale, theme, viewport] of [
       await page.locator('.tour-slide-select').nth(index).click();
       await panel
         .getByRole('navigation')
-        .getByRole('button', { name: t('scenario.editor.tourObjects'), exact: true })
+        .getByRole('tab', { name: t('scenario.editor.tourObjects'), exact: true })
         .click();
       await panel
         .getByRole('button', { name: t('scenario.editor.tourAnnotation'), exact: true })
@@ -1516,7 +1538,7 @@ for (const [locale, theme, viewport, camera] of [
     const category = (key: 'tourObjects' | 'tourCamera') =>
       panel
         .getByRole('navigation')
-        .getByRole('button', { name: t(`scenario.editor.${key}`), exact: true });
+        .getByRole('tab', { name: t(`scenario.editor.${key}`), exact: true });
     const portrait = await page.evaluateHandle(() => {
       const canvas = document.createElement('canvas');
       canvas.width = 320;
@@ -1709,7 +1731,7 @@ for (const [locale, theme, viewport] of [
     const category = (key: 'tourObjects' | 'appearance') =>
       panel
         .getByRole('navigation')
-        .getByRole('button', { name: t(`scenario.editor.${key}`), exact: true });
+        .getByRole('tab', { name: t(`scenario.editor.${key}`), exact: true });
     const choose = async (label: string, option: string) => {
       const control = panel.getByRole('button', { name: label, exact: true });
       if ((await control.textContent())?.trim() === option) return;

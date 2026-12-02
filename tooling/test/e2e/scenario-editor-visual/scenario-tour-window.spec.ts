@@ -118,10 +118,7 @@ async function exerciseStageBackground(
   await expect(drawer).toHaveCount(0);
   await expect(library).toBeFocused();
   await library.click();
-  await drawer
-    .getByRole('button', { name: /Scenario image/ })
-    .first()
-    .click();
+  await drawer.getByRole('button', { name: 'Library screenshot.png', exact: true }).click();
   await expect(drawer).toHaveCount(0);
   await expect.poll(stageBackground).toContain('url(');
   const acceptedBackground = await stageBackground();
@@ -200,7 +197,7 @@ for (const [locale, theme, size] of [
     const panel = page.locator('#guide-inspector-panel');
     const player = page.locator('.tour-canvas .tour-stage-host');
     const category = (label: string) =>
-      panel.getByRole('navigation').getByRole('button', { name: label, exact: true });
+      panel.getByRole('navigation').getByRole('tab', { name: label, exact: true });
     const appearance = page
       .locator('.guide-page-header')
       .getByRole('button', { name: t('scenario.editor.appearance'), exact: true });
@@ -259,35 +256,33 @@ for (const [locale, theme, size] of [
         );
       })
       .toBeGreaterThan(1);
+    await expectWindow(player);
     const headerWidth = (await player.locator('.tour-window-header').boundingBox())!.width;
     await (await openNumericControl(framing, t('scenario.editor.tourImageScale'))).fill('150');
     await scale.press('Enter');
+    await expect(scale).toHaveValue('150');
+    await expectWindow(player);
     const miniStage = framing.locator('.tour-image-viewport');
-    const miniBox = (await miniStage.boundingBox())!;
-    const start = { x: miniBox.x + miniBox.width / 2, y: miniBox.y + miniBox.height * 0.65 };
-    await page.mouse.move(start.x, start.y);
-    await page.mouse.down();
-    await page.mouse.move(start.x + 20, start.y, { steps: 4 });
+    const dragImage = async () => {
+      await miniStage.scrollIntoViewIfNeeded();
+      const box = (await miniStage.boundingBox())!;
+      const offset = { x: box.width / 2, y: box.height * 0.65 };
+      await miniStage.hover({ position: offset });
+      await page.mouse.down();
+      await page.mouse.move(box.x + offset.x + 20, box.y + offset.y, { steps: 4 });
+    };
+    await dragImage();
     await page.keyboard.press('Escape');
     await page.mouse.up();
     await expect(position).toHaveValue('50');
-    await page.mouse.move(start.x, start.y);
-    await page.mouse.down();
-    await page.mouse.move(start.x + 20, start.y, { steps: 4 });
-    const focusControl = await page.context().newCDPSession(page);
-    await focusControl.send('Emulation.setFocusEmulationEnabled', { enabled: false });
-    const otherTab = await page.context().newPage();
-    await otherTab.bringToFront();
-    await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(false);
-    await page.bringToFront();
-    await focusControl.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await dragImage();
+    // Headless Chromium can keep both pages focused. Exercise the window's blur handler directly.
+    await page.evaluate(() => {
+      window.dispatchEvent(new FocusEvent('blur'));
+    });
     await page.mouse.up();
-    await otherTab.close();
-    await focusControl.detach();
     await expect(position).toHaveValue('50');
-    await page.mouse.move(start.x, start.y);
-    await page.mouse.down();
-    await page.mouse.move(start.x + 20, start.y, { steps: 4 });
+    await dragImage();
     await page.mouse.up();
     await expect(position).not.toHaveValue('50');
     await page.getByRole('button', { name: t('scenario.editor.guideUndo'), exact: true }).click();

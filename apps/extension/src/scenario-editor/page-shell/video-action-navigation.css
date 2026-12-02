@@ -4,18 +4,8 @@
   min-width: 0;
 }
 .guide-video-action-heading {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-}
-.guide-video-action-heading > span {
-  flex: 1;
-}
-.guide-video-action-heading > button {
-  width: 24px;
-  height: 24px;
-  padding: 0;
+  --sniptale-workspace-panel-header-row-height: 2.5rem;
+  font: 500 13px / 18px var(--sniptale-font-interface);
 }
 .guide-video-action-list {
   display: flex;

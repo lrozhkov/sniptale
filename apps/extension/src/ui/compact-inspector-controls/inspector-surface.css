@@ -329,6 +329,63 @@
   --sniptale-compact-font-size: 13px;
   --sniptale-compact-control-height: var(--sniptale-parameter-control-height);
 }
+.sniptale-compact-workspace .sniptale-inspector-fields {
+  --sniptale-parameter-label-width: 120px;
+  --sniptale-parameter-value-width: 206px;
+}
+
+.sniptale-inspector-fields button.sniptale-inspector-select:focus-visible {
+  outline: 1px solid var(--sniptale-color-text-muted-strong);
+  outline-offset: -1px;
+}
+
+@container inspector-surface (max-width: 280px) {
+  .sniptale-compact-workspace
+    .sniptale-inspector-fields
+    .sniptale-parameter-row[data-layout='inline'] {
+    --sniptale-parameter-label-share: min(45%, max(0px, calc(100% - 130px)));
+  }
+}
+
+@layer utilities {
+  .sniptale-compact-workspace
+    .sniptale-inspector-fields
+    .sniptale-parameter-row[data-layout='inline']:has(
+      > .sniptale-parameter-value
+        :is(
+          .sniptale-paint-value,
+          .sniptale-framed-color-value,
+          .sniptale-text-value,
+          input.sniptale-input,
+          button.sniptale-inspector-select,
+          [data-ui='shared.ui.compact-inspector.segmented-row']
+        )
+    ),
+  .sniptale-compact-workspace
+    .sniptale-inspector-fields
+    [data-ui='shared.ui.compact-inspector.numeric-row'][data-appearance='plain'].sniptale-parameter-row,
+  .sniptale-compact-workspace
+    .sniptale-inspector-fields
+    .sniptale-parameter-row.sniptale-status-parameter {
+    --sniptale-parameter-context-space: 0px;
+    min-height: var(--sniptale-parameter-control-height) !important;
+    padding-block: 0;
+  }
+
+  .sniptale-compact-workspace
+    .sniptale-inspector-fields
+    .sniptale-parameter-row.sniptale-boolean-parameter {
+    grid-template-columns:
+      minmax(
+        0,
+        min(var(--sniptale-parameter-label-width), var(--sniptale-parameter-label-share, 45%))
+      )
+      max-content !important;
+    min-height: var(--sniptale-parameter-control-height) !important;
+    padding-block: 0 !important;
+  }
+}
+
 .sniptale-compact-workspace .sniptale-parameter-row {
   display: grid;
   grid-template-columns:
@@ -1015,6 +1072,29 @@
 .sniptale-compact-workspace .sniptale-parameter-row .sniptale-paint-swatch-trigger > span {
   width: 16px;
   height: 16px;
+}
+
+/* Reserve space for the swatch, complete HEX value, and opacity in the same frame. */
+.sniptale-compact-workspace
+  .sniptale-parameter-row:has(> .sniptale-parameter-value > .sniptale-paint-value > [data-alpha]) {
+  --sniptale-parameter-label-share: min(45%, max(0px, calc(100% - 168px)));
+}
+
+.sniptale-compact-workspace
+  .sniptale-parameter-row:has(> .sniptale-parameter-value > .sniptale-paint-value > [data-alpha])
+  > .sniptale-parameter-name
+  > span:first-child {
+  white-space: normal;
+}
+
+@container inspector-surface (max-width: 260px) {
+  .sniptale-compact-workspace
+    .sniptale-parameter-row:has(
+      > .sniptale-parameter-value > .sniptale-paint-value > [data-alpha]
+    ) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
 }
 
 .sniptale-compact-workspace .sniptale-parameter-row [data-ui='shared.ui.color-selector.trigger'],

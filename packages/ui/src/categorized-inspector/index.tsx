@@ -22,7 +22,7 @@ function getNextSectionIndex(key: string, current: number, count: number): numbe
   return null;
 }
 
-function InspectorSectionHeading(props: { control?: ReactNode; label: string }) {
+export function InspectorSectionHeading(props: { control?: ReactNode; label: string }) {
   return (
     <div
       className={[
@@ -39,6 +39,7 @@ function InspectorSectionHeading(props: { control?: ReactNode; label: string }) 
 
 function InspectorSectionNavigationItem<SectionId extends string>(props: {
   active: boolean;
+  tabIndex?: number | undefined;
   buttonRef: (element: HTMLButtonElement | null) => void;
   onClick: () => void;
   onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
@@ -61,6 +62,7 @@ function InspectorSectionNavigationItem<SectionId extends string>(props: {
         onClick={props.onClick}
         onKeyDown={props.onKeyDown}
         ref={props.buttonRef}
+        tabIndex={props.tabIndex}
         title={props.section.label}
         type="button"
       >
@@ -109,12 +111,14 @@ function useRequestedInspectorSection<SectionId extends string>(
 export function CategorizedInspector<SectionId extends string>(props: {
   activeSectionRequest?: { id: SectionId; token: number };
   ariaLabel: string;
+  className?: string;
   dataUi?: string;
   initialSection: SectionId;
   onSectionChange?: (section: SectionId) => void;
   renderSection: (section: SectionId) => ReactNode;
   renderSectionHeadingControl?: (section: SectionId) => ReactNode;
   sections: readonly CategorizedInspectorSection<SectionId>[];
+  singleTabStop?: boolean;
   showSectionHeading?: boolean;
 }) {
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -141,7 +145,12 @@ export function CategorizedInspector<SectionId extends string>(props: {
   );
 
   return (
-    <div className="grid min-h-48 grid-cols-[3rem_minmax(0,1fr)]" data-ui={props.dataUi}>
+    <div
+      className={['grid min-h-48 grid-cols-[3rem_minmax(0,1fr)]', props.className]
+        .filter(Boolean)
+        .join(' ')}
+      data-ui={props.dataUi}
+    >
       <nav
         aria-label={props.ariaLabel}
         className={[
@@ -162,6 +171,7 @@ export function CategorizedInspector<SectionId extends string>(props: {
             }}
             onKeyDown={(event) => handleNavigation(event, index)}
             section={section}
+            tabIndex={props.singleTabStop ? (section.id === resolvedSection ? 0 : -1) : undefined}
           />
         ))}
       </nav>

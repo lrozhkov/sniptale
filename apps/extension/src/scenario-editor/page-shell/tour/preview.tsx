@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
-import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { MousePointer2, RotateCcw } from 'lucide-react';
+import { WorkspacePanelButton, WorkspacePanelHeader } from '../../../ui/workspace-panel-header';
+import { ArrowLeft, RotateCcw } from 'lucide-react';
 import type { Translate } from '../../../platform/i18n';
 
 /** One mounted scene retains authoring scroll while native modality contains playback focus. */
@@ -51,16 +51,22 @@ export function TourPreview({
         onClose();
       }}
     >
-      <div className="tour-preview-header" hidden={!active}>
-        <ContentToolbarButton title={t('scenario.editor.tourReturnToEditing')} onClick={onClose}>
-          <MousePointer2 size={16} aria-hidden="true" />
-          <span>{t('scenario.editor.tourReturnToEditing')}</span>
-        </ContentToolbarButton>
-        <ContentToolbarButton title={t('scenario.editor.tourReplayPreview')} onClick={onReplay}>
-          <RotateCcw size={16} aria-hidden="true" />
-          <span>{t('scenario.editor.tourReplayPreview')}</span>
-        </ContentToolbarButton>
-      </div>
+      <WorkspacePanelHeader
+        className="tour-preview-header"
+        hidden={!active}
+        actions={
+          <WorkspacePanelButton title={t('scenario.editor.tourReplayPreview')} onClick={onReplay}>
+            <RotateCcw size={16} aria-hidden="true" />
+          </WorkspacePanelButton>
+        }
+      >
+        <div className="guide-inspector-heading">
+          <WorkspacePanelButton title={t('scenario.editor.tourReturnToEditing')} onClick={onClose}>
+            <ArrowLeft size={16} aria-hidden="true" />
+          </WorkspacePanelButton>
+          <h2>{t('scenario.editor.previewTitle')}</h2>
+        </div>
+      </WorkspacePanelHeader>
       <div className="tour-preview-player">{children}</div>
     </dialog>
   );

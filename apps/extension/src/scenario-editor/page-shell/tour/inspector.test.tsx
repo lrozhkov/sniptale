@@ -736,9 +736,9 @@ it('preserves image categories through All and object drill-down without editing
   expect(host.querySelector('input[aria-label="Step title"]')).not.toBeNull();
   presentation = 'sections';
   draw();
-  expect(host.querySelector('button[aria-label="Narration"]')?.getAttribute('aria-pressed')).toBe(
-    'true'
-  );
+  expect(
+    host.querySelector('button[role="tab"][aria-label="Narration"]')?.getAttribute('aria-selected')
+  ).toBe('true');
   expect(JSON.stringify(project)).toBe(before);
   await click('Actions');
   await click('Hotspot');
@@ -747,9 +747,9 @@ it('preserves image categories through All and object drill-down without editing
   await click('Narration');
   expect(host.querySelector('[data-testid="narration-slot"]')).not.toBeNull();
   await click('Back to slide settings');
-  expect(host.querySelector('button[aria-label="Actions"]')?.getAttribute('aria-pressed')).toBe(
-    'true'
-  );
+  expect(
+    host.querySelector('button[role="tab"][aria-label="Actions"]')?.getAttribute('aria-selected')
+  ).toBe('true');
 });
 
 it('offers slide placement only for independently edited slide explanations', async () => {

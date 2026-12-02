@@ -257,21 +257,27 @@ function ScenarioQuickActions(props: {
   const [pending, setPending] = useState(false);
   const applying = useRef(false);
   if (embed.mode !== 'scenario') return null;
+  const cancel = translate('editor.documentActions.returnToScenario');
+  const apply = translate('editor.documentActions.applyToScenario');
   return (
     <>
       <ContentToolbarButton
         type="button"
         tone="outline"
+        title={cancel}
+        className="max-[1439px]:!w-9 max-[1439px]:!px-0"
         disabled={pending || !embed.onClose}
         onClick={() => runDocumentBarAction('close-scenario-editor', () => embed.onClose?.())}
         dataUi="editor.floating.document-bar.cancel-scenario-button"
       >
         <ArrowLeft size={16} aria-hidden="true" />
-        {translate('editor.documentActions.returnToScenario')}
+        <span className="max-[1439px]:hidden">{cancel}</span>
       </ContentToolbarButton>
       <ContentToolbarButton
         type="button"
         tone="outline"
+        title={apply}
+        className="max-[1439px]:!w-9 max-[1439px]:!px-0"
         disabled={!hasImage || pending || !embed.onApply}
         aria-busy={pending}
         onClick={() => {
@@ -292,7 +298,7 @@ function ScenarioQuickActions(props: {
         dataUi="editor.floating.document-bar.apply-scenario-button"
       >
         <Check size={16} aria-hidden="true" />
-        {translate('editor.documentActions.applyToScenario')}
+        <span className="max-[1439px]:hidden">{apply}</span>
       </ContentToolbarButton>
     </>
   );

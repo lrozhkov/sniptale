@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
+import { createTranslator } from '../support/catalog-fixture';
 import { openVisualHarness } from './scenario-editor-visual.helpers';
 
 for (const theme of ['light', 'dark'] as const) {
@@ -9,6 +10,7 @@ for (const theme of ['light', 'dark'] as const) {
       hostOrigin,
     }, info) => {
       const ru = locale === 'ru';
+      const t = createTranslator(locale);
       await openVisualHarness(
         page,
         hostOrigin,
@@ -21,18 +23,29 @@ for (const theme of ['light', 'dark'] as const) {
       await page
         .getByRole('button', { name: ru ? 'Интерактивный тур' : 'Interactive tour', exact: true })
         .click();
+      const panel = page.locator('#guide-inspector-panel');
+      const slides = page.locator('.tour-slide-select');
+      for (const index of [0, 1]) {
+        await slides.nth(index).click();
+        await panel
+          .getByRole('tab', { name: t('scenario.editor.tourObjects'), exact: true })
+          .click();
+        await panel
+          .getByRole('button', { name: t('scenario.editor.tourAnnotation'), exact: true })
+          .click();
+      }
       await page
         .locator('#guide-library-panel')
         .getByRole('button', { name: ru ? 'Навигационный слайд' : 'Navigation slide', exact: true })
         .click();
-      const panel = page.locator('#guide-inspector-panel');
       await panel
         .getByRole('navigation')
-        .getByRole('button', { name: ru ? 'Пункты оглавления' : 'Contents links', exact: true })
+        .getByRole('tab', { name: ru ? 'Пункты оглавления' : 'Contents links', exact: true })
         .click();
       await panel
         .getByRole('button', {
-          name: ru ? /^Добавить ссылки на слайды/ : /^Add slide links/,
+          name: t('scenario.editor.tourBuildContents'),
+          exact: false,
         })
         .click();
       const rows = panel.locator('.tour-contents-row');
@@ -134,7 +147,7 @@ for (const theme of ['light', 'dark'] as const) {
       const resize = page.locator('.guide-panel-divider-right');
       await resize.focus();
       for (let index = 0; index < 10; index++) await page.keyboard.press('ArrowRight');
-      await expect(resize).toHaveAttribute('aria-valuenow', '260');
+      await expect(resize).toHaveAttribute('aria-valuenow', '320');
       await page.mouse.move(700, 100);
       await expect.poll(disabledOpacity).toBe(0);
       expect(

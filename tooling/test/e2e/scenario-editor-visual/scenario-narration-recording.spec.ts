@@ -27,13 +27,10 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
         const original = page.locator('#guide-inspector-panel');
         const identity = await original.elementHandle();
         const category = (name: string) =>
-          original.getByRole('navigation').getByRole('button', { name, exact: true });
+          original.getByRole('navigation').getByRole('tab', { name, exact: true });
         await category(t('scenario.editor.tourObjects')).click();
         await original
           .getByRole('button', { name: t('scenario.editor.tourHotspot'), exact: true })
-          .click();
-        await original
-          .getByRole('button', { name: t('scenario.editor.tourBackToSlide'), exact: true })
           .click();
         await category(t('scenario.editor.tourNarration')).click();
         const entry = original.getByRole('button', {
@@ -99,7 +96,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
         const library = page.locator('#guide-library-panel');
         await library
           .locator('.guide-left-navigation')
-          .getByRole('button', { name: t('scenario.editor.guideResources'), exact: true })
+          .getByRole('tab', { name: t('scenario.editor.guideResources'), exact: true })
           .click();
         const resourceMenu = library.locator(
           '.tour-audio-acquisition .guide-action-menu-anchor > button'
@@ -145,18 +142,21 @@ test('narrow narration inspector retains trim and footer controls through its sc
     await openVisualHarness(page, hostOrigin, 'light', 'ru', size, 'compare', { tourFixture: '1' });
     await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
     const original = page.locator('#guide-inspector-panel');
+    const category = (name: string) =>
+      original.getByRole('navigation').getByRole('tab', { name, exact: true });
+    await category(t('scenario.editor.tourObjects')).click();
     await original
-      .getByRole('navigation')
-      .getByRole('button', { name: t('scenario.editor.tourNarration'), exact: true })
+      .getByRole('button', { name: t('scenario.editor.tourHotspot'), exact: true })
       .click();
+    await category(t('scenario.editor.tourNarration')).click();
     const divider = page.locator('.guide-panel-divider-right');
     const rect = (await divider.boundingBox())!;
     const width = (await original.boundingBox())!.width;
     await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
     await page.mouse.down();
-    await page.mouse.move(rect.x + rect.width / 2 + width - 260, rect.y + rect.height / 2);
+    await page.mouse.move(rect.x + rect.width / 2 + width - 320, rect.y + rect.height / 2);
     await page.mouse.up();
-    await expect.poll(async () => (await original.boundingBox())!.width).toBeCloseTo(260, 0);
+    await expect.poll(async () => (await original.boundingBox())!.width).toBeCloseTo(320, 0);
     await original
       .getByRole('button', { name: t('scenario.editor.tourRecord'), exact: true })
       .click();

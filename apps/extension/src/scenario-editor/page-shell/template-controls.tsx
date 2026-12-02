@@ -1,3 +1,4 @@
+import { ScenarioInspectorActionButton } from './inspector-actions';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { LayoutTemplate, Save } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
@@ -7,7 +8,7 @@ import { GUIDE_LIMITS, type GuideStep } from '@sniptale/runtime-contracts/scenar
 import { classifyGuideStepContent } from '../../features/scenario/project/public';
 import type { GuideTemplateApplication } from '../../composition/persistence/scenario/store/public';
 import type { Translate } from '../../platform/i18n';
-import { CompactSelect } from '../../ui/compact-inspector-controls/select';
+import { SelectField } from '../../ui/compact-inspector-controls';
 import { GuideInspectorGroup } from './inspector';
 import { useGuideTemplateCatalog } from './template-catalog';
 
@@ -90,12 +91,8 @@ export function GuideTemplateControls({
           onApply={(mode) => void run(() => onApply(selection, mode))}
           t={t}
         />
-        <ProductActionButton
-          className="scenario-inspector-action"
+        <ScenarioInspectorActionButton
           hidden={saving}
-          tone="secondary"
-          compact
-          type="button"
           disabled={busy}
           onClick={(event) => {
             trigger.current = event.currentTarget;
@@ -105,7 +102,7 @@ export function GuideTemplateControls({
         >
           <Save size={14} aria-hidden="true" />
           {t('scenario.editor.templateSave')}
-        </ProductActionButton>
+        </ScenarioInspectorActionButton>
         {saving && (
           <GuideTemplateSaveForm
             input={input}
@@ -222,21 +219,19 @@ function GuideTemplatePicker({
       {status === 'failed' && (
         <div role="alert">
           <p>{t('scenario.editor.templateLoadFailed')}</p>
-          <ProductActionButton
-            tone="secondary"
-            compact
+          <ScenarioInspectorActionButton
             type="button"
             disabled={busy}
             onClick={() => void onRetry()}
           >
             {t('scenario.editor.guideRetry')}
-          </ProductActionButton>
+          </ScenarioInspectorActionButton>
         </div>
       )}
       {entries.length > 0 && (
         <>
-          <CompactSelect
-            aria-label={t('scenario.editor.stepTemplates')}
+          <SelectField
+            label={t('scenario.editor.stepTemplates')}
             value={selection}
             disabled={busy}
             options={[
@@ -247,9 +242,7 @@ function GuideTemplatePicker({
           />
           {selection && (
             <>
-              <ProductActionButton
-                tone="secondary"
-                compact
+              <ScenarioInspectorActionButton
                 type="button"
                 disabled={busy}
                 onClick={() =>
@@ -265,17 +258,15 @@ function GuideTemplatePicker({
                       ? 'scenario.editor.templateKeepImage'
                       : 'scenario.editor.guideApplyAppearance'
                 )}
-              </ProductActionButton>
+              </ScenarioInspectorActionButton>
               {content !== 'empty' && (
-                <ProductActionButton
-                  tone="secondary"
-                  compact
+                <ScenarioInspectorActionButton
                   type="button"
                   disabled={busy}
                   onClick={() => onApply('replace')}
                 >
                   {t('scenario.editor.templateReplaceContent')}
-                </ProductActionButton>
+                </ScenarioInspectorActionButton>
               )}
               <p className="guide-inspector-hint">{t('scenario.editor.templateApplyHelp')}</p>
             </>

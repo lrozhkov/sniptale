@@ -29,6 +29,8 @@ for (const theme of ['light', 'dark'] as const) {
     reopen.searchParams.set('locale', 'en');
     const step = page.locator('article#text-only');
     for (const text of ['First', 'Second', 'Third']) {
+      await page.mouse.move(0, 0);
+      await step.focus();
       await insertGuideBlock(page, step, 'Heading');
       const heading = step.locator('.guide-block textarea').last();
       await heading.fill(text);

@@ -242,9 +242,6 @@ function VideoStepComposer(
   return (
     <div className="guide-video-composer">
       <div className="guide-video-composer-actions">
-        <span className="guide-video-filename" title={state.source?.filename}>
-          {state.source?.filename}
-        </span>
         <ProductActionButton
           compact
           tone="primary"

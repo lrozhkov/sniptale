@@ -28,23 +28,27 @@ export function TourChoiceField<T extends string>({
   options,
   disabled,
   onChange,
+  layout = 'inline',
 }: {
   label: string;
   value: T;
   options: Array<{ value: T; label: string }>;
   disabled: boolean;
   onChange: (value: T) => void;
+  layout?: 'inline' | 'stacked';
 }) {
-  return (
+  const choice = (
     <SegmentedRow
       label={label}
       ariaLabel={label}
+      layout={layout}
       value={value}
       columns={options.length === 2 ? 2 : options.length === 4 ? 4 : options.length === 5 ? 5 : 3}
       options={options.map((option) => ({ ...option, disabled }))}
       onChange={onChange}
     />
   );
+  return layout === 'stacked' ? <div className="tour-stacked-choice">{choice}</div> : choice;
 }
 
 export function TourTextField({
@@ -96,7 +100,7 @@ export function TourPointFields({
   onChange: (point: TourPoint) => void;
 }) {
   return (
-    <div className="tour-coordinate-fields">
+    <div className="sniptale-parameter-stack">
       {(['x', 'y'] as const).map((axis) => (
         <TourInspectorNumericRow
           key={axis}
@@ -203,6 +207,7 @@ export function TourTextPresentation({
               )}
               <TourChoiceField
                 label={t('scenario.editor.tourTextPlacement')}
+                layout="stacked"
                 value={value.placement}
                 disabled={disabled}
                 options={[

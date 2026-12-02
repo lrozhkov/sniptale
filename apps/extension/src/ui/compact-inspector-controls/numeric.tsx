@@ -417,6 +417,12 @@ function NumericRowLabel({
   label: string;
 }) {
   const inspector = useInspectorLayout();
+  if (inspector)
+    return (
+      <span className="sniptale-parameter-name sniptale-interface-label">
+        <TextWithOverflowHint text={label} />
+      </span>
+    );
   return (
     <TextWithOverflowHint
       className={cx(
@@ -424,8 +430,7 @@ function NumericRowLabel({
         'min-w-0 truncate font-semibold text-[color:var(--sniptale-color-text-secondary)]',
         appearance === 'plain'
           ? 'text-[length:var(--sniptale-compact-font-size,11px)]'
-          : 'flex-1 text-[length:var(--sniptale-compact-font-size,12px)]',
-        inspector && 'sniptale-parameter-name'
+          : 'flex-1 text-[length:var(--sniptale-compact-font-size,12px)]'
       )}
       text={label}
     />

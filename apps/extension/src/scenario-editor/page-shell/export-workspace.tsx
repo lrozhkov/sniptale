@@ -1,7 +1,7 @@
 import { InspectorDisclosurePreferences } from '../../composition/inspector-disclosures/state';
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { ArrowLeft } from 'lucide-react';
-import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { WorkspacePanelButton, WorkspacePanelHeader } from '../../ui/workspace-panel-header';
 import './export-workspace.css';
 
 /**
@@ -54,22 +54,17 @@ export function GuideExportWorkspace({
         {stage}
       </section>
       <aside
-        className="guide-export-inspector guide-export-controls sniptale-inspector-surface"
+        className="guide-export-inspector guide-export-controls sniptale-inspector-surface sniptale-inspector-fields"
         aria-label={title}
       >
-        <header className="guide-export-heading">
-          <ContentToolbarButton
-            className="guide-labeled-action"
-            ref={back}
-            title={backLabel}
-            onClick={onClose}
-          >
-            <ArrowLeft size={16} aria-hidden="true" />
-            <span>{backLabel}</span>
-          </ContentToolbarButton>
-          <h1>{title}</h1>
-          {headingMeta}
-        </header>
+        <WorkspacePanelHeader className="guide-export-heading" actions={headingMeta}>
+          <div className="guide-export-title">
+            <WorkspacePanelButton ref={back} title={backLabel} onClick={onClose}>
+              <ArrowLeft size={16} aria-hidden="true" />
+            </WorkspacePanelButton>
+            <h1 title={title}>{title}</h1>
+          </div>
+        </WorkspacePanelHeader>
         <InspectorDisclosurePreferences scope={`scenario:${preferenceScope}`}>
           <div className="guide-export-inspector-body">{inspector}</div>
         </InspectorDisclosurePreferences>

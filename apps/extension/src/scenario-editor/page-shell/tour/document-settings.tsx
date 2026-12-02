@@ -1,22 +1,23 @@
+import { SCENE_BACKGROUND_PALETTE } from '../../../ui/workspace-color-palettes';
 import { useState } from 'react';
-import { createSolidPaint, getRepresentativeColor } from '@sniptale/foundation/paint';
+import { createSolidPaint } from '@sniptale/foundation/paint';
 import { CompactPaintSelector } from '../../../ui/paint-selector';
 import { BackgroundImagePicker } from '../../../composition/background-resources/picker';
 import type { AcquiredBackground } from '../../../composition/background-resources/acquisition';
 import { WindowHeaderSettings } from '../../../workflows/browser-frame/settings';
 import { ScenarioInspectorActionButton } from '../inspector-actions';
-import { DEFAULT_DRAWING_COLORS } from '../../../features/drawing/public';
 import {
   tourTextDefaults,
   resolveTourMarkerAppearance,
   type TourDocument,
 } from '@sniptale/runtime-contracts/scenario/types/tour';
 import { Palette, MessageSquare, Crosshair, PanelsTopLeft, Trash2 } from 'lucide-react';
-import { ColorField } from '../../../ui/compact-inspector-controls/controls';
+import { WorkspaceColorField } from '../../../ui/workspace-color-field';
 import { GuideInspectorGroup } from '../inspector';
 import { TourMarkerFields } from './object-settings';
 import { TourTextPresentation, TourChoiceField } from './fields';
 import type { Translate } from '../../../platform/i18n';
+import { paintTourStage, useTourPaintPreview } from './paint-preview';
 
 /** Central appearance edits freeze the legacy hotspot fallback before separating categories. */
 export function TourDocumentSettings({
@@ -97,10 +98,8 @@ export function TourDocumentSettings({
               { key: 'text', label: t('scenario.editor.tourSceneTextColor') },
             ] as const
           ).map(({ key, label }) => (
-            <ColorField
-              triggerVariant="swatch"
-              floatingPlacement="side"
-              palette={DEFAULT_DRAWING_COLORS}
+            <WorkspaceColorField
+              className="tour-stage-color"
               key={key}
               label={label}
               title={key === 'accent' ? t('scenario.editor.tourInteractionAccentHint') : label}
@@ -169,23 +168,18 @@ function TourStageBackgroundSettings({
 }) {
   const [pickerKey, setPickerKey] = useState(0);
   const [applying, setApplying] = useState(false);
+  const preview = useTourPaintPreview(null);
   return (
     <>
       <CompactPaintSelector
+        {...preview}
         triggerVariant="swatch"
-        palette={DEFAULT_DRAWING_COLORS}
+        palette={SCENE_BACKGROUND_PALETTE}
         label={t('scenario.editor.tourBackground')}
         title={t('scenario.editor.tourBackground')}
         value={stage.paint ?? createSolidPaint(stage.background)}
         disabled={disabled}
-        onChange={(paint) =>
-          onChange({
-            ...stage,
-            paint,
-            background: getRepresentativeColor(paint).slice(0, 7),
-            image: null,
-          })
-        }
+        onChange={(paint) => onChange(paintTourStage(stage, paint))}
       />
       {onUploadStage && (
         <BackgroundImagePicker

@@ -135,6 +135,17 @@ it('edits both trim handles with keyboard and exact values', async () => {
   key(end, 'Enter');
   expect(io.trim).toHaveBeenLastCalledWith({ trimStart: 1, trimEnd: 2.75 });
 });
+
+it('retains the exact trim draft when the same narration is rendered again', async () => {
+  io.read.mockResolvedValue(new Blob(['voice']));
+  await render();
+  const end = typeValue('End, s', '2.75');
+  await render({ ...narration });
+  expect(handle('End, s').getAttribute('aria-valuenow')).toBe('2.75');
+  expect(io.update).toHaveBeenLastCalledWith(expect.objectContaining({ trimEnd: 2.75 }));
+  key(end, 'Enter');
+  expect(io.trim).toHaveBeenCalledExactlyOnceWith({ trimStart: 1, trimEnd: 2.75 });
+});
 it('clamps crossing handles without an empty narration interval', async () => {
   io.read.mockResolvedValue(new Blob(['voice']));
   await render();

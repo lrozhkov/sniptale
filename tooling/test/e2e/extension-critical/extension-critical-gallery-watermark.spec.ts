@@ -261,7 +261,10 @@ for (const variant of variants) {
         })
         .hover();
       const padding = inspector.getByRole('slider', {
-        name: `${label('gallery.videoReview.backgroundPadding')} range`,
+        name: label('shared.ui.numericSliderLabel').replace(
+          '{field}',
+          label('gallery.videoReview.backgroundPadding')
+        ),
         exact: true,
       });
       await padding.scrollIntoViewIfNeeded();

@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { openVisualHarness, createPageIssueCollector } from './scenario-editor-visual.helpers';
 
-test('tour header collapses labels in priority order and restores them without wrapping', async ({
+test('tour header collapses labels in priority order and keeps commands on one row', async ({
   page,
   hostOrigin,
 }, testInfo) => {
@@ -11,28 +11,29 @@ test('tour header collapses labels in priority order and restores them without w
     tourFixture: '1',
   });
   await page.getByRole('button', { name: 'Интерактивный тур', exact: true }).click();
-  await page
-    .locator('.tour-header-controls')
-    .getByRole('button', { name: 'Просмотр', exact: true })
-    .click();
   const header = page.locator('.guide-page-header');
+  await expect(header.locator('.tour-header-controls')).toBeVisible();
   for (const width of [1920, 1600, 1440, 1280, 1920]) {
     await page.setViewportSize({ width, height: width === 1280 ? 560 : 900 });
     await expect
       .poll(() => header.evaluate((node) => node.scrollWidth <= node.clientWidth))
       .toBe(true);
+    await expect(header).not.toHaveAttribute('data-wrapped');
     const metrics = await header.evaluate((node) => {
       const actions = [...node.querySelectorAll<HTMLElement>('[data-header-collapse]')].sort(
         (a, b) => Number(a.dataset['headerCollapse']) - Number(b.dataset['headerCollapse'])
       );
       return {
         hidden: actions.map((button) => button.hasAttribute('data-icon-only')),
-        tops: [...node.querySelectorAll<HTMLElement>('.sniptale-glass-toolbar-button')]
-          .filter((button) => !button.closest('.guide-project-name'))
-          .map((button) => Math.round(button.getBoundingClientRect().top)),
+        centers: [...node.querySelectorAll<HTMLElement>('.sniptale-glass-toolbar-button')]
+          .filter((button) => button.getClientRects().length > 0)
+          .map((button) => {
+            const { top, height } = button.getBoundingClientRect();
+            return top + height / 2;
+          }),
       };
     });
-    expect(new Set(metrics.tops).size).toBe(1);
+    expect(Math.max(...metrics.centers) - Math.min(...metrics.centers)).toBeLessThanOrEqual(1);
     let visible = false;
     for (const hidden of metrics.hidden) {
       if (!hidden) visible = true;
@@ -40,9 +41,12 @@ test('tour header collapses labels in priority order and restores them without w
     }
     if (width === 1280) {
       expect(metrics.hidden.some(Boolean)).toBe(true);
-      await testInfo.attach('tour-header-one-row-minimum-center', {
-        body: await page.screenshot(),
-        contentType: 'image/png',
+      for (const command of await header.locator('[data-header-collapse][data-icon-only]').all()) {
+        await expect(command).toHaveAccessibleName(/\S/);
+      }
+      await page.screenshot({
+        path: testInfo.outputPath('tour-header-one-row-minimum-center.png'),
+        fullPage: false,
       });
     }
   }

@@ -1,7 +1,7 @@
 import { useWorkspacePreference } from '../../runtime/controller/workspace-preferences';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronsUpDown, ChevronsDownUp } from 'lucide-react';
-import { WorkspacePanelButton } from './panel-header';
+import { WorkspacePanelButton } from '../../../ui/workspace-panel-header';
 import { translate } from '../../../platform/i18n';
 import { startWindowPointerSession } from '../../interaction/pointer-session';
 

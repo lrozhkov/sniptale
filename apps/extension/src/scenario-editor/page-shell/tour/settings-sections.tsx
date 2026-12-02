@@ -5,10 +5,8 @@ import {
 } from '@sniptale/runtime-contracts/scenario/types/tour';
 import type { TourSelection } from './selection';
 import { useState, type ReactNode } from 'react';
-import {
-  CategorizedInspector,
-  type CategorizedInspectorSection,
-} from '@sniptale/ui/categorized-inspector';
+import type { CategorizedInspectorSection } from '@sniptale/ui/categorized-inspector';
+import { WorkspaceInspectorTabs } from '../../../ui/workspace-inspector-categories';
 import { InspectorCategorizedContent, InspectorSectionHeading } from '../inspector';
 import type { Translate } from '../../../platform/i18n';
 import { AudioLines } from 'lucide-react';
@@ -48,14 +46,14 @@ export function useTourInspectorSections(
         </div>
       ));
     return (
-      <CategorizedInspector
+      <WorkspaceInspectorTabs
+        sectionFamily={`tour:${context}`}
         dataUi="scenario-editor.inspector-categories"
         key={context}
         ariaLabel={t('scenario.editor.inspectorShowSections')}
         initialSection={active[context] ?? sections[0]!.id}
         onSectionChange={(id) => setActive((current) => ({ ...current, [context]: id }))}
         sections={sections}
-        showSectionHeading
         renderSectionHeadingControl={(id) =>
           sections.find((section) => section.id === id)?.headingControl ?? null
         }

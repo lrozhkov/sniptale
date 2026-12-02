@@ -179,14 +179,14 @@ async function category(
 ) {
   await inspector(page)
     .getByRole('navigation')
-    .getByRole('button', { name: createTranslator(locale)(`scenario.editor.${key}`), exact: true })
+    .getByRole('tab', { name: createTranslator(locale)(`scenario.editor.${key}`), exact: true })
     .click();
 }
 async function slide(page: Page, locale: Locale, index: number) {
   const t = createTranslator(locale);
   await page
     .locator('#guide-library-panel .guide-left-navigation')
-    .getByRole('button', { name: t('scenario.editor.tourSlides'), exact: true })
+    .getByRole('tab', { name: t('scenario.editor.tourSlides'), exact: true })
     .click();
   await page.locator('.tour-slide-select:has(img)').nth(index).click();
   const back = inspector(page).locator('.tour-inspector-back');
@@ -278,8 +278,8 @@ async function openSingle(page: Page, locale: Locale, index = 0) {
   await expect(form(page).locator('[data-ai-consent]')).toBeVisible();
   const back = inspector(page).locator('.guide-panel-heading .tour-inspector-back');
   const box = await back.boundingBox();
-  expect(box?.width).toBe(32);
-  expect(box?.height).toBe(32);
+  expect(box?.width).toBe(28);
+  expect(box?.height).toBe(28);
   await expect(back.locator('svg')).toHaveAttribute('width', '16');
 }
 async function openBatch(page: Page) {
@@ -320,13 +320,13 @@ for (const [locale, theme, viewport] of [
       .getByRole('button', { name: t('scenario.editor.appearance'), exact: true })
       .click();
     await expect(inspector(page)).toHaveAttribute('aria-label', t('scenario.editor.tourSettings'));
-    const selected = inspector(page).getByRole('navigation').getByRole('button', { pressed: true });
+    const selected = inspector(page).getByRole('navigation').getByRole('tab', { selected: true });
     const category = await selected.getAttribute('aria-label');
     await openBatch(page);
     await closeForm(page, locale, 'batch');
     await expect(inspector(page)).toHaveAttribute('aria-label', t('scenario.editor.tourSettings'));
     await expect(
-      inspector(page).getByRole('navigation').getByRole('button', { pressed: true })
+      inspector(page).getByRole('navigation').getByRole('tab', { selected: true })
     ).toHaveAttribute('aria-label', category!);
   });
 

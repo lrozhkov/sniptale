@@ -155,7 +155,7 @@ it('switches step sections and restores the section after showing all settings',
   expect(host.querySelector('nav')).toBeNull();
   expect(host.querySelector('[role="switch"]')).not.toBeNull();
   await renderMode('sections');
-  expect(host.querySelector('nav [aria-label="Appearance"]')?.getAttribute('aria-pressed')).toBe(
+  expect(host.querySelector('nav [aria-label="Appearance"]')?.getAttribute('aria-selected')).toBe(
     'true'
   );
 });

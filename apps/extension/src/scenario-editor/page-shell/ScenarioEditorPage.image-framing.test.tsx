@@ -751,9 +751,9 @@ it('keeps a framing session out of autosave and commits all geometry once on Don
   await settleAutosave();
   expect(io.save).not.toHaveBeenCalled();
   expect(image.querySelector('img')?.style.scale).toBe('3');
-  await click('Show all settings', inspector);
-  expect(image.querySelector('img')?.style.scale).toBe('3');
-  await click('Show settings sections', inspector);
+  expect(inspector.querySelector('[aria-label="Show all settings"]')).toBeNull();
+  expect(inspector.querySelector('[aria-label="Show settings sections"]')).toBeNull();
+  expect(inspector.querySelector('[role="tablist"]')).toBeNull();
   expect(inspector.querySelector<HTMLInputElement>('input[aria-label="Zoom"]')?.value).toBe('300');
   await settleAutosave();
   expect(io.save).not.toHaveBeenCalled();

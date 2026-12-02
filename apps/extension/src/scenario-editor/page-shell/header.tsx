@@ -87,7 +87,7 @@ export function GuidePageHeader({
           <span className="guide-template-mode">{t('scenario.editor.templateEditing')}</span>
         )}
         {project && (
-          <label className="guide-project-name">
+          <label className="guide-project-name" title={project.name}>
             <span aria-hidden="true" className="guide-project-name-measure">
               {project.name || ' '}
             </span>
@@ -185,6 +185,7 @@ function useHeaderFit() {
     if (!header) return;
     const fit = () => {
       header.removeAttribute('data-wrapped');
+      header.removeAttribute('data-compact-name');
       const buttons = [...header.querySelectorAll<HTMLElement>('[data-header-collapse]')].sort(
         (a, b) => Number(a.dataset['headerCollapse']) - Number(b.dataset['headerCollapse'])
       );
@@ -193,6 +194,7 @@ function useHeaderFit() {
         if (header.scrollWidth <= header.clientWidth) break;
         button.setAttribute('data-icon-only', 'true');
       }
+      if (header.scrollWidth > header.clientWidth) header.setAttribute('data-compact-name', 'true');
       if (header.scrollWidth > header.clientWidth) header.setAttribute('data-wrapped', 'true');
     };
     fit();

@@ -81,7 +81,7 @@ async function render(
           url={url}
           disabled={disabled}
           onChange={change}
-          onClose={close}
+          onEscape={close}
           t={createTranslator('en')}
         />
       </GuideImageFramingProvider>
@@ -202,7 +202,7 @@ it('holds inspector geometry when bounds are on until the current image decodes'
           url="blob:image"
           disabled={false}
           onChange={change}
-          onClose={close}
+          onEscape={close}
           t={createTranslator('en')}
         />
       </>
@@ -374,7 +374,7 @@ it('keeps every image field and bottom action available across inspector present
   expect(sectionLabels).toEqual(allLabels);
   await render('blob:image', false, block, false, 'all');
   await render('blob:image', false, block, false, 'sections');
-  expect(host.querySelector('nav [aria-pressed="true"]')?.getAttribute('aria-label')).toBe(
+  expect(host.querySelector('nav [aria-selected="true"]')?.getAttribute('aria-label')).toBe(
     'HTML images'
   );
   expect(change).not.toHaveBeenCalled();
@@ -396,9 +396,8 @@ it('restricts active framing to its category without dropping the draft fields',
     true,
     'sections'
   );
-  expect(
-    [...host.querySelectorAll('nav button')].map((button) => button.getAttribute('aria-label'))
-  ).toEqual(['Framing']);
+  expect(host.querySelector('[role="tablist"]')).toBeNull();
+  expect(host.querySelector('.guide-inspector-static-heading')?.textContent).toBe('Framing');
   expect(host.querySelector<HTMLInputElement>('input[aria-label="Zoom"]')?.value).toBe('200');
   expect(host.querySelector('[data-inspector-edit-image]')).toBeNull();
   expect(change).not.toHaveBeenCalled();

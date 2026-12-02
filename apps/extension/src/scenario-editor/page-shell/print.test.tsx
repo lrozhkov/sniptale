@@ -263,7 +263,7 @@ it('keeps labeled print parameters disposable and activates the trailing switch 
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     await act(async () => button(s.host, 'Landscape').click());
     expect(s.host.querySelector('style')?.textContent).toContain('landscape');
-    await act(async () => button(s.host, 'Back').click());
+    await act(async () => button(s.host, t('scenario.editor.guidePrintBack')).click());
     expect(close).toHaveBeenCalledWith(
       expect.objectContaining({ keepStepsTogether: true, orientation: 'landscape' })
     );

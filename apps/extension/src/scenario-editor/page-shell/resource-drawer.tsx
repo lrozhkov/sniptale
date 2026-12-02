@@ -13,6 +13,7 @@ import { GuideImageResources } from './resources';
 import { createPortal } from 'react-dom';
 import { Image, ImageUp, X } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { WorkspacePanelButton, WorkspacePanelHeader } from '../../ui/workspace-panel-header';
 import { ProductModal } from '@sniptale/ui/product-modal';
 import {
   resolveThemeSafePortalTarget,
@@ -215,18 +216,23 @@ export function GuideResourceDialog({
         aria-label={title ?? props.t('scenario.editor.guideResources')}
         tabIndex={-1}
       >
-        <div className="guide-resource-drawer-close">
-          <Image size={16} aria-hidden="true" />
-          <strong>{title ?? props.t('scenario.editor.guideOpenImageLibrary')}</strong>
-          <ContentToolbarButton
-            tone="close"
-            type="button"
-            title={props.t('scenario.editor.close')}
-            onClick={onClose}
-          >
-            <X size={16} aria-hidden="true" />
-          </ContentToolbarButton>
-        </div>
+        <WorkspacePanelHeader
+          className="guide-resource-drawer-close"
+          actions={
+            <WorkspacePanelButton
+              tone="close"
+              title={props.t('scenario.editor.close')}
+              onClick={onClose}
+            >
+              <X size={16} aria-hidden="true" />
+            </WorkspacePanelButton>
+          }
+        >
+          <div className="guide-resource-drawer-title">
+            <Image size={16} aria-hidden="true" />
+            <strong>{title ?? props.t('scenario.editor.guideOpenImageLibrary')}</strong>
+          </div>
+        </WorkspacePanelHeader>
         {toolbarRef && <div className="guide-resource-header-actions" ref={toolbarRef} />}
         <div className="guide-resource-drawer-body">
           <div>{props.children}</div>

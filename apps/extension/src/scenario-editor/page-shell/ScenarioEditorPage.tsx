@@ -33,6 +33,7 @@ import { GuideWorkspace, GuidePanelControls } from './workspace';
 import { useGuidePanels } from './panel-layout';
 import { useGuidePageState } from './runtime/use-state';
 import { ScenarioEditorStart } from './start';
+import { InspectorSectionMemoryProvider } from '../../ui/workspace-inspector-memory';
 
 /** Keeps the desktop editing surface reachable by scrolling below the supported HD viewport. */
 function ScenarioEditorViewport() {
@@ -41,7 +42,9 @@ function ScenarioEditorViewport() {
       <CommandPressScope value={true}>
         <InspectorLayout>
           <div className="sniptale-compact-workspace sniptale-scenario-workspace">
-            <ScenarioEditorPage />
+            <InspectorSectionMemoryProvider>
+              <ScenarioEditorPage />
+            </InspectorSectionMemoryProvider>
           </div>
         </InspectorLayout>
       </CommandPressScope>
@@ -275,6 +278,8 @@ function GuideDocumentWorkspace({
             onOperate={operate}
             onAddStep={() => operate({ kind: 'add-step' })}
             inspectedBlockKind={framing.target?.block.kind}
+            onBackFromBlock={framing.target ? framing.close : undefined}
+            onCancelImageFraming={framing.imageId ? framing.finishFraming : undefined}
             itemActions={
               <GuideContextualInspector
                 onEditImage={(itemId, blockId) => {
@@ -395,6 +400,7 @@ function ScenarioHeader({
                 title={label}
                 aria-label={label}
                 aria-pressed={representation === value}
+                data-header-collapse={representation === value ? '9' : undefined}
                 onClick={() => {
                   if (representation === value) return;
                   state.sealEdit();
@@ -538,7 +544,6 @@ function GuideContextualInspector({
         framing.select(target.item.id, target.block.id, true);
       }}
       onChange={framing.change}
-      onClose={framing.close}
       onEscape={framing.imageId ? framing.finishFraming : framing.close}
       t={t}
     />
@@ -549,7 +554,6 @@ function GuideContextualInspector({
       block={framing.target.block}
       disabled={disabled}
       onChange={framing.change}
-      onClose={framing.close}
       t={t}
     />
   ) : (

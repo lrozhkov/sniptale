@@ -467,7 +467,7 @@ for (const locale of ['ru', 'en'] as const)
         expect(
           await dialog.evaluate((node) => node.scrollWidth - node.clientWidth)
         ).toBeLessThanOrEqual(1);
-        const options = menu.locator('button[title^="Model "]');
+        const options = menu.getByRole('button', { name: /^Model /u });
         await expect(options).toHaveCount(80);
         const first = (await options.nth(0).boundingBox())!;
         const next = (await options.nth(1).boundingBox())!;

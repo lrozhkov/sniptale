@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
-import { CategorizedInspector } from '@sniptale/ui/categorized-inspector';
+import { WorkspaceInspectorTabs } from '../../ui/workspace-inspector-categories';
 import {
   ToggleField,
   SegmentedRow,
@@ -14,7 +14,6 @@ import type {
   GuideTextStyle,
 } from '@sniptale/runtime-contracts/scenario/types/guide';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { ScenarioInspectorBackButton } from './inspector-actions';
 import { RotateCcw, Type, Columns2, AlignLeft, AlignCenter, AlignRight } from 'lucide-react';
 import { resolveGuideBlockWidth } from '../../features/scenario/project/public';
 import type { Translate } from '../../platform/i18n';
@@ -30,7 +29,6 @@ export function GuideBlockInspector({
   block,
   disabled,
   onChange,
-  onClose,
   t,
 }: {
   item: GuideStep;
@@ -38,10 +36,11 @@ export function GuideBlockInspector({
   block: GuideBlock;
   disabled: boolean;
   onChange: (block: GuideBlock, group?: string | null) => void;
-  onClose: () => void;
   t: Translate;
 }) {
-  const [activeSection, setActiveSection] = useState('placement');
+  const [activeSections, setActiveSections] = useState<Partial<Record<GuideBlock['kind'], string>>>(
+    {}
+  );
   const sections = [
     {
       id: 'placement',
@@ -70,19 +69,17 @@ export function GuideBlockInspector({
   ];
   return (
     <div className="guide-block-inspector">
-      <ScenarioInspectorBackButton
-        label={t('scenario.editor.guideStepSettings')}
-        onBack={onClose}
-      />
       <fieldset className="guide-style-fields" disabled={disabled}>
         {presentation === 'sections' && sections.length > 1 ? (
-          <CategorizedInspector
+          <WorkspaceInspectorTabs
+            sectionFamily={`guide:${block.kind}`}
             dataUi="scenario-editor.inspector-categories"
             ariaLabel={t('scenario.editor.guideAddText')}
-            initialSection={activeSection}
-            onSectionChange={setActiveSection}
+            initialSection={activeSections[block.kind] ?? 'placement'}
+            onSectionChange={(section) =>
+              setActiveSections((current) => ({ ...current, [block.kind]: section }))
+            }
             sections={sections}
-            showSectionHeading
             renderSection={(id) => (
               <InspectorCategorizedContent>
                 {sections.find((section) => section.id === id)?.content}

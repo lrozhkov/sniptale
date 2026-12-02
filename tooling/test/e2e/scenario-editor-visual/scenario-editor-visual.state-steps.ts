@@ -24,8 +24,9 @@ export async function insertGuideBlock(page: Page, step: Locator, command: strin
   await expect(trigger).toBeEnabled();
   await trigger.focus();
   await page.keyboard.press('ArrowDown');
+  const menuId = await trigger.getAttribute('aria-controls');
   await page
-    .locator('.guide-action-menu--insert')
+    .locator(`[id="${menuId}"]`)
     .getByRole('button', { name: command, exact: true })
     .click();
 }
@@ -124,7 +125,7 @@ export async function verifyIndependentProjectCopy(page: Page): Promise<void> {
 }
 
 export async function verifyWorkspacePanelsAndFocus(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Resources', exact: true }).click();
+  await page.getByRole('tab', { name: 'Resources', exact: true }).click();
   const resource = page.locator('.guide-resource-main').first();
   await resource.click();
   await expect(page.locator('article#compare')).toBeFocused();
@@ -241,7 +242,7 @@ export async function verifyGuideComposition(page: Page): Promise<void> {
 
 export async function verifyImageImport(page: Page, testInfo: TestInfo): Promise<void> {
   const before = await page.locator('article').count();
-  await page.getByRole('button', { name: 'Resources', exact: true }).click();
+  await page.getByRole('tab', { name: 'Resources', exact: true }).click();
   await openGuideImageLibrary(page);
   await page
     .getByRole('button', { name: 'Select item: Library screenshot.png', exact: true })

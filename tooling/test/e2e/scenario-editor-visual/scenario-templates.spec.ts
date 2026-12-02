@@ -1,6 +1,9 @@
 import { expect, type Page } from '@playwright/test';
 import { test } from '../support/extension-fixture';
-import { SETTINGS_HARNESS_PATH } from '../extension-critical.helpers';
+import {
+  SCENARIO_EDITOR_VISUAL_HARNESS_PATH,
+  SETTINGS_HARNESS_PATH,
+} from '../extension-critical.helpers';
 import { openVisualHarness, SCENARIO_VISUAL_THEMES } from './scenario-editor-visual.helpers';
 
 async function templateId(page: Page) {
@@ -43,7 +46,15 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     hostOrigin,
   }, testInfo) => {
     await openVisualHarness(page, hostOrigin, theme, 'ru', { width: 1920, height: 900 });
-    const sourceUrl = page.url();
+    const sourceUrl = new URL(SCENARIO_EDITOR_VISUAL_HARNESS_PATH, hostOrigin);
+    const sourceId = new URL(page.url()).searchParams.get('projectId');
+    if (!sourceId) throw new Error('Missing source project');
+    sourceUrl.search = new URLSearchParams({
+      projectId: sourceId,
+      theme,
+      locale: 'ru',
+      skipSeed: '1',
+    }).toString();
     await page.getByRole('button', { name: 'Сохранить как макет', exact: true }).click();
     await page
       .getByRole('textbox', { name: 'Название макета', exact: true })
@@ -85,8 +96,12 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       { width: 1920, height: 900 },
       'text-only'
     );
-    const targetUrl = page.url();
-    await page.getByRole('button', { name: 'Мои макеты', exact: true }).click();
+    const targetUrl = new URL(sourceUrl);
+    const targetId = new URL(page.url()).searchParams.get('projectId');
+    if (!targetId) throw new Error('Missing target project');
+    targetUrl.searchParams.set('projectId', targetId);
+    targetUrl.searchParams.set('stepId', 'text-only');
+    await page.locator('.guide-template-controls [aria-haspopup="listbox"]').click();
     await page.getByRole('option', { name: 'Макет с изображениями', exact: true }).click();
     await page.getByRole('button', { name: 'Заменить содержимое шага', exact: true }).click();
     const targetImages = page.locator('article#text-only img');
@@ -100,7 +115,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       /Saved|Сохранено/u
     );
 
-    await page.goto(sourceUrl);
+    await page.goto(sourceUrl.toString());
     await page
       .locator('.guide-page-header')
       .getByRole('button', { name: 'Сценарий', exact: true })
@@ -117,10 +132,10 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     await row.locator('[data-collection-inline-action="delete"]').click();
     await page
       .getByRole('alertdialog')
-      .getByRole('button', { name: 'Удалить', exact: true })
+      .getByRole('button', { name: 'Delete', exact: true })
       .click();
     await expect(row).toHaveCount(0);
-    await page.goto(targetUrl);
+    await page.goto(targetUrl.toString());
     await expect(targetImages).toHaveCount(2);
     await expect
       .poll(() =>

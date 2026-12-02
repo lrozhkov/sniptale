@@ -633,7 +633,7 @@ for (const [locale, theme] of [
       { tourFixture: '1' }
     );
     const library = page.locator('#guide-library-panel');
-    await library.getByRole('button', { name: ru ? 'Ресурсы' : 'Resources', exact: true }).click();
+    await library.getByRole('tab', { name: ru ? 'Ресурсы' : 'Resources', exact: true }).click();
     const guideActions = library.locator('.guide-resource-actions').first();
     const preview = guideActions.locator('button').first();
     const uses = guideActions.locator('button').nth(1);
@@ -655,7 +655,7 @@ for (const [locale, theme] of [
     await page
       .getByRole('button', { name: ru ? 'Интерактивный тур' : 'Interactive tour', exact: true })
       .click();
-    await library.getByRole('button', { name: ru ? 'Ресурсы' : 'Resources', exact: true }).click();
+    await library.getByRole('tab', { name: ru ? 'Ресурсы' : 'Resources', exact: true }).click();
     const tourActions = library.locator('.guide-resource-actions').first();
     const tourPreview = tourActions.locator('button').first();
     const tourUses = tourActions.locator('button').nth(1);

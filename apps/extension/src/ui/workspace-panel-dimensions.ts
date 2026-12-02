@@ -1,0 +1,1 @@
+export const WORKSPACE_INSPECTOR_MIN_WIDTH = 320;

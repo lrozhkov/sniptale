@@ -7,6 +7,7 @@ import {
   type PointerEvent,
 } from 'react';
 import { clampNumber, cx, type CompactInspectorNumericScrub } from './shared';
+import { translate } from '../../platform/i18n';
 
 const NUMERIC_ROW_RANGE_INLINE_INSET = 'calc(0.75rem + var(--sniptale-range-thumb-size) / 2)';
 const NUMERIC_ROW_RANGE_THUMB_OUTSET = 'calc(var(--sniptale-range-thumb-size) / -2)';
@@ -157,6 +158,8 @@ function NumericRangeInput(props: {
 }) {
   const pointerFocus = useRef(false);
   const pendingValue = useRef<number | null>(null);
+  const labelTemplate = translate('shared.ui.numericSliderLabel');
+  const label = labelTemplate.includes('{field}') ? labelTemplate : '{field} range';
   const preview = (value: number) => {
     pendingValue.current = props.readValue(value);
     props.onPreviewValue(pendingValue.current);
@@ -177,7 +180,7 @@ function NumericRangeInput(props: {
 
   return (
     <input
-      aria-label={`${props.label} range`}
+      aria-label={label.replace('{field}', props.label)}
       aria-valuetext={props.valueText}
       aria-describedby={props.descriptionId}
       data-out-of-scale={props.outOfScale ? 'true' : undefined}

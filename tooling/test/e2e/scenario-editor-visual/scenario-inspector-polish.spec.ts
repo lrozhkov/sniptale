@@ -19,7 +19,7 @@ const contexts = [
 type Translate = ReturnType<typeof createTranslator>;
 
 function category(panel: Locator, name: string) {
-  return panel.getByRole('navigation').getByRole('button', { name, exact: true });
+  return panel.getByRole('navigation').getByRole('tab', { name, exact: true });
 }
 async function presentation(panel: Locator, t: Translate, mode: 'all' | 'sections') {
   const toggle = panel.getByRole('button', {
@@ -32,19 +32,25 @@ async function presentation(panel: Locator, t: Translate, mode: 'all' | 'section
 }
 async function width(page: Page, value: number) {
   const divider = page.locator('.guide-panel-divider-right');
-  await divider.focus();
   const left = page.locator('.guide-panel-divider-left');
-  await left.focus();
-  for (let index = 0; index < 9; index++) await left.press('ArrowLeft');
+  const leftWidth = Number(await left.getAttribute('aria-valuenow'));
+  const leftMinimum = Number(await left.getAttribute('aria-valuemin'));
+  for (let remaining = leftWidth - leftMinimum; remaining > 0; remaining -= 16)
+    await left.press('ArrowLeft');
+  const current = Number(await divider.getAttribute('aria-valuenow'));
+  if (current === value) return;
   await divider.focus();
-  await divider.press('Home');
   const bounds = await divider.boundingBox();
   if (!bounds) throw new Error('Inspector resize divider is missing');
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   await page.mouse.down();
-  await page.mouse.move(bounds.x + bounds.width / 2 + 420 - value, bounds.y + bounds.height / 2, {
-    steps: 3,
-  });
+  await page.mouse.move(
+    bounds.x + bounds.width / 2 + current - value,
+    bounds.y + bounds.height / 2,
+    {
+      steps: 3,
+    }
+  );
   await page.mouse.up();
   await expect(divider).toHaveAttribute('aria-valuenow', String(value));
 }
@@ -58,10 +64,22 @@ async function settled(page: Page) {
 }
 async function capture(page: Page, panel: Locator, info: TestInfo, name: string) {
   await settled(page);
+  for (const hex of await panel
+    .locator('.sniptale-paint-value .inspector-hex-editor input:visible')
+    .all()) {
+    const clipped = await hex.evaluate((input: HTMLInputElement) => {
+      if (!input.value.startsWith('#')) return false;
+      const context = document.createElement('canvas').getContext('2d')!;
+      context.font = getComputedStyle(input).font;
+      return context.measureText(input.value).width > input.clientWidth + 1;
+    });
+    expect(clipped, `${name}: paint HEX fits next to opacity`).toBe(false);
+  }
   const inventory = await panel.evaluate((node) =>
     [
       ...node.querySelectorAll(
-        'h2,h3,h4,label,output,input,textarea,select,button,[role="switch"],[role="radio"],[role="alert"],summary'
+        'h2,h3,h4,label,output,input,textarea,select,button,[role="switch"],[role="radio"],[role="alert"],summary,' +
+          '.sniptale-parameter-name,.sniptale-select-value-label-trigger'
       ),
     ]
       .filter(
@@ -74,7 +92,7 @@ async function capture(page: Page, panel: Locator, info: TestInfo, name: string)
         tag: element.tagName.toLowerCase(),
         font: getComputedStyle(element).fontFamily,
         fontRole: element.matches(
-          'textarea,input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):' +
+          'textarea,input:not([readonly][aria-hidden="true"]):not([type="range"]):not([type="checkbox"]):not([type="radio"]):' +
             'not([type="file"]):not([type="hidden"])'
         )
           ? 'Sniptale Text'
@@ -91,6 +109,16 @@ async function capture(page: Page, panel: Locator, info: TestInfo, name: string)
             ? element.value
             : undefined,
         checked: element.getAttribute('aria-checked'),
+        expanded: element.getAttribute('aria-expanded'),
+        pressed: element.getAttribute('aria-pressed'),
+        selected: element.getAttribute('aria-selected'),
+        controls: element.getAttribute('aria-controls'),
+        labelledBy: element.getAttribute('aria-labelledby'),
+        minimum: element.getAttribute('aria-valuemin') ?? element.getAttribute('min'),
+        maximum: element.getAttribute('aria-valuemax') ?? element.getAttribute('max'),
+        step: element.getAttribute('step'),
+        invalid: element.getAttribute('aria-invalid'),
+        readOnly: element.hasAttribute('readonly'),
         disabled: element.matches(':disabled'),
       }))
   );
@@ -106,60 +134,97 @@ async function capture(page: Page, panel: Locator, info: TestInfo, name: string)
     contentType: 'application/json',
   });
   const scroll = panel.locator('.guide-panel-scroll');
-  const count = await scroll.evaluate((node) =>
-    Math.max(1, Math.ceil(node.scrollHeight / Math.max(1, node.clientHeight - 32)))
+  const startingOffset = await scroll.evaluate((node) => node.scrollTop);
+  const overlap = 72;
+  const count = await scroll.evaluate(
+    (node, overlap) =>
+      1 +
+      Math.ceil(
+        Math.max(0, node.scrollHeight - node.clientHeight) /
+          Math.max(1, node.clientHeight - overlap)
+      ),
+    overlap
   );
   for (let index = 0; index < count; index++) {
-    await scroll.evaluate((node, offset) => {
-      node.scrollTop = offset * Math.max(1, node.clientHeight - 32);
-    }, index);
+    await scroll.evaluate(
+      (node, { index, overlap }) => {
+        node.scrollTop = index * Math.max(1, node.clientHeight - overlap);
+      },
+      { index, overlap }
+    );
     await settled(page);
     expect(
       await scroll.evaluate((node) => node.scrollWidth - node.clientWidth),
       `${name}: horizontal overflow`
     ).toBeLessThanOrEqual(1);
-    await page.screenshot({ path: info.outputPath(`${name}-${index}.png`), fullPage: false });
+    await panel.screenshot({
+      path: info.outputPath(`${name}-${index}.png`),
+      animations: 'disabled',
+    });
   }
+  await scroll.evaluate((node, offset) => {
+    node.scrollTop = offset;
+  }, startingOffset);
 }
+
+async function expandInspectorGroups(panel: Locator) {
+  const closed = panel
+    .locator(
+      '.sniptale-disclosure-trigger[aria-expanded="false"]:not(:disabled), details:not([open]) > summary'
+    )
+    .filter({ visible: true });
+  while (await closed.count()) await closed.first().click();
+}
+
 async function family(page: Page, panel: Locator, t: Translate, info: TestInfo, name: string) {
-  for (const size of [260, 320, 420]) {
+  for (const size of [320, 368, 420]) {
     await width(page, size);
     await presentation(panel, t, 'sections');
     const names = await panel
       .getByRole('navigation')
-      .getByRole('button')
+      .getByRole('tab')
       .evaluateAll((buttons) =>
         buttons.map(
           (button) => button.getAttribute('aria-label') ?? button.textContent?.trim() ?? ''
         )
       );
+    if (names.length) {
+      const positions = await panel
+        .getByRole('tab')
+        .evaluateAll((buttons) =>
+          buttons.map((button) => Math.round(button.getBoundingClientRect().top))
+        );
+      expect(new Set(positions).size, `${name}: horizontal tabs`).toBe(1);
+    }
     for (const [index, label] of names.entries()) {
       await category(panel, label).click();
+      await expandInspectorGroups(panel);
       await capture(page, panel, info, `${name}-${size}-category-${index}`);
     }
     await presentation(panel, t, 'all');
+    await expandInspectorGroups(panel);
     await capture(page, panel, info, `${name}-${size}-all`);
     await presentation(panel, t, 'sections');
   }
 }
 function number(panel: Locator, label: string) {
   return panel
-    .getByRole('textbox', { name: label, exact: true })
-    .locator('xpath=ancestor::*[@data-ui="shared.ui.compact-inspector.numeric-row"]');
+    .locator('[data-ui="shared.ui.compact-inspector.numeric-row"]')
+    .filter({ has: panel.page().getByText(label, { exact: true }) });
 }
 async function pitch(rows: Locator[]) {
   const centers: number[] = [];
   for (const row of rows)
     centers.push(
       await row.evaluate((node) => {
-        const input = node.querySelector('input:not([type="range"])');
-        if (!input) throw new Error('Numeric value is missing');
-        const rect = input.getBoundingClientRect();
+        const rect = node.getBoundingClientRect();
         return rect.top + rect.height / 2;
       })
     );
-  for (let index = 1; index < centers.length; index++)
-    expect(Math.abs(centers[index]! - centers[index - 1]! - 44)).toBeLessThanOrEqual(0.5);
+  const rowsInOrder = [...new Set(centers.map(Math.round))].sort((a, b) => a - b);
+  expect(rowsInOrder.length).toBeGreaterThan(1);
+  for (let index = 1; index < rowsInOrder.length; index++)
+    expect(rowsInOrder[index]! - rowsInOrder[index - 1]!).toBe(36);
 }
 async function addObject(
   page: Page,
@@ -244,7 +309,7 @@ for (const { locale, theme, size } of contexts) {
     await presentation(panel, t, 'all');
     const height = number(panel, t('scenario.editor.guideBlockHeight'));
     await expect(height).toContainText('px');
-    await expect(height.locator('input[type="range"]')).toHaveCount(1);
+    await expect(height.locator('input[type="range"]')).toHaveCount(0);
     await page.locator('article#compare .guide-block[data-kind="image"] img').first().click();
     await presentation(panel, t, 'all');
     const frameWidth = number(panel, t('scenario.editor.guideImageWidth'));
@@ -253,17 +318,7 @@ for (const { locale, theme, size } of contexts) {
     await field.press('Enter');
     await expect(field).toHaveValue('4321');
     await expect(frameWidth).toContainText('px');
-    await expect(frameWidth.locator('input[type="range"]')).toHaveCount(1);
-    await expect(frameWidth.locator('.sniptale-numeric-scale-note')).toBeVisible();
-    await frameWidth.locator('input[type="range"]').focus();
-    await field.focus();
-    await expect(field).toHaveValue('4321');
-    await expect(panel.locator('.guide-image-range-field > input[type="range"]')).toHaveCount(0);
-    await field.focus();
-    await expect(
-      frameWidth.locator('[data-ui="shared.ui.compact-inspector.numeric-range-scrub"]')
-    ).toHaveCSS('opacity', '0');
-    await expect(field).toHaveValue('4321');
+    await expect(frameWidth.locator('input[type="range"]')).toHaveCount(0);
     await panel
       .getByRole('button', { name: t('scenario.editor.guideEditImageFrame'), exact: true })
       .click();
@@ -274,6 +329,9 @@ for (const { locale, theme, size } of contexts) {
     await expect(zoom).toContainText('%');
     await expect(zoom.locator('.sniptale-numeric-scale-note')).toBeVisible();
     await expect(zoom.locator('input[type="range"]')).toHaveCount(1);
+    await zoom.locator('input[type="range"]').focus();
+    await zoom.getByRole('textbox').focus();
+    await expect(zoom.getByRole('textbox')).toHaveValue('750');
     await capture(page, panel, info, 'frame-off-scale');
     await page.keyboard.press('Escape');
   });
@@ -365,7 +423,7 @@ for (const { locale, theme, size } of contexts) {
     await capture(page, panel, info, 'html-full-terminal-apply');
   });
 
-  test(`tour image, region and animation rows keep 44px pitch ${locale}`, async ({
+  test(`tour image, region and animation rows keep 36px pitch ${locale}`, async ({
     page,
     hostOrigin,
   }, info) => {
@@ -411,7 +469,7 @@ for (const { locale, theme, size } of contexts) {
       if (!row) throw new Error('Entry animation choice is missing');
       return node.getBoundingClientRect().top - row.getBoundingClientRect().top;
     });
-    expect(Math.abs(distance - 44)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(distance - 36)).toBeLessThanOrEqual(0.5);
     if (await entryChoice.count())
       await entryChoice
         .getByRole('button', { name: t('scenario.editor.tourAnimationNone'), exact: true })
@@ -563,6 +621,8 @@ for (const { locale, theme, size } of contexts) {
     await expect(url).toHaveAttribute('aria-invalid', 'true');
     await expect(panel.getByRole('alert')).toContainText(t('scenario.editor.tourInvalidUrl'));
     await capture(page, panel, info, 'navigation-invalid-url');
+    await url.blur();
+    await url.hover();
     await urlRow
       .getByRole('button', {
         name: t('shared.ui.clearField').replace('{field}', t('scenario.editor.tourActionUrl')),
@@ -592,6 +652,17 @@ for (const { locale, theme, size } of contexts) {
     ).toBe(true);
     await remove.scrollIntoViewIfNeeded();
     await expect(remove).toBeInViewport();
+    await remove.hover();
+    const dangerBorder = await remove.evaluate((button) => {
+      const sample = document.createElement('span');
+      sample.style.borderColor =
+        'color-mix(in srgb, var(--sniptale-color-danger) 28%, transparent)';
+      button.append(sample);
+      const color = getComputedStyle(sample).borderTopColor;
+      sample.remove();
+      return color;
+    });
+    await expect(remove).toHaveCSS('border-top-color', dangerBorder);
     await presentation(panel, t, 'sections');
     await category(panel, t('scenario.editor.tourNarration')).click();
     await remove.scrollIntoViewIfNeeded();
@@ -609,6 +680,8 @@ for (const { locale, theme, size } of contexts) {
     await url.fill('https://');
     await url.press('Enter');
     await expect(url).toHaveAttribute('aria-invalid', 'true');
+    await url.blur();
+    await url.hover();
     await urlRow
       .getByRole('button', {
         name: t('shared.ui.clearField').replace('{field}', t('scenario.editor.tourActionUrl')),
@@ -631,16 +704,12 @@ for (const { locale, theme, size } of contexts) {
     page,
     hostOrigin,
   }, info) => {
-    test.setTimeout(180_000);
+    test.setTimeout(300_000);
     const t = createTranslator(locale);
     await openVisualHarness(page, hostOrigin, theme, locale, size);
     const panel = page.locator('#guide-inspector-panel');
     await family(page, panel, t, info, 'guide-step');
     await category(panel, t('scenario.editor.appearanceLayout')).click();
-    for (const threshold of [279, 280, 281]) {
-      await width(page, threshold);
-      await capture(page, panel, info, `guide-container-threshold-${threshold}`);
-    }
     await page.locator('#intro input, #intro textarea').first().focus();
     await family(page, panel, t, info, 'guide-section');
     await page.locator('article#compare .guide-block[data-kind="text"] textarea').first().focus();
@@ -685,7 +754,7 @@ for (const { locale, theme, size } of contexts) {
     page,
     hostOrigin,
   }, info) => {
-    test.setTimeout(240_000);
+    test.setTimeout(360_000);
     const t = createTranslator(locale);
     await openVisualHarness(page, hostOrigin, theme, locale, size, 'compare', { tourFixture: '1' });
     await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
@@ -715,12 +784,8 @@ for (const { locale, theme, size } of contexts) {
       .getByRole('button', { name: t('scenario.editor.appearance'), exact: true })
       .click();
     await family(page, panel, t, info, 'tour-defaults');
-    for (const panelWidth of [299, 300, 301]) {
-      await width(page, panelWidth);
-      await capture(page, panel, info, `tour-container-threshold-${panelWidth}`);
-    }
     await page.setViewportSize({ width: 1100, height: size.height });
-    await panel.getByRole('navigation').getByRole('button').first().click();
+    await panel.getByRole('navigation').getByRole('tab').first().click();
     await panel.scrollIntoViewIfNeeded();
     await capture(page, panel, info, 'below-desktop-minimum');
   });

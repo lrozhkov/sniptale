@@ -1,3 +1,4 @@
+import { ScenarioLibraryHeader, ScenarioLibraryTabPanel } from '../panel-header';
 import { GuideActionMenu } from '../action-menu';
 import { TourAudioResources } from './audio-materials';
 import { TourNarrationAcquisition } from './narration-acquisition';
@@ -17,7 +18,6 @@ import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import {
   Image,
   List,
-  X,
   Plus,
   ListPlus,
   Copy,
@@ -63,41 +63,8 @@ export function TourLibraryPanel(
       hidden={!panels.leftOpen}
       aria-label={t('scenario.editor.tourSlides')}
     >
-      <div className="guide-panel-heading">
-        <div
-          className="guide-left-navigation"
-          role="group"
-          aria-label={t('scenario.editor.guideNavigation')}
-        >
-          {(
-            [
-              { id: 'structure', Icon: List, label: t('scenario.editor.tourSlides') },
-              { id: 'resources', Icon: Image, label: t('scenario.editor.guideResources') },
-            ] as const
-          ).map(({ id, Icon, label }) => (
-            <ContentToolbarButton
-              key={id}
-              className="guide-section-tab"
-              tone="outline"
-              title={label}
-              aria-pressed={panels.leftSection === id}
-              onClick={() => panels.openLeft(id)}
-            >
-              <Icon size={16} />
-              <span>{label}</span>
-            </ContentToolbarButton>
-          ))}
-        </div>
-        <ContentToolbarButton
-          tone="close"
-          size="compact"
-          title={t('scenario.editor.close')}
-          onClick={panels.toggleLeft}
-        >
-          <X size={16} />
-        </ContentToolbarButton>
-      </div>
-      <div className="guide-panel-scroll">
+      <ScenarioLibraryHeader representation="tour" panels={panels} t={t} />
+      <ScenarioLibraryTabPanel section={panels.leftSection}>
         {panels.leftSection === 'structure' ? (
           <TourSlideList {...props} />
         ) : (
@@ -150,7 +117,7 @@ export function TourLibraryPanel(
             )}
           </>
         )}
-      </div>
+      </ScenarioLibraryTabPanel>
       {panels.leftSection === 'structure' && (
         <footer className="guide-resource-footer">
           <div className="tour-list-actions">

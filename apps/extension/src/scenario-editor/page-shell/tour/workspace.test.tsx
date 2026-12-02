@@ -445,7 +445,7 @@ it('shows object narration without slide narration in the selected-object drill-
   const inspector = host.querySelector('#guide-inspector-panel')!;
   expect(inspector.textContent).not.toContain('Object narration');
   await click('Narration', inspector);
-  expect(inspector.querySelector('[aria-label="Narration"]')?.getAttribute('aria-pressed')).toBe(
+  expect(inspector.querySelector('[aria-label="Narration"]')?.getAttribute('aria-selected')).toBe(
     'true'
   );
   await click('Show all settings', inspector);
@@ -477,7 +477,7 @@ it('uses the header presentation switch and keeps grouped objects switchable wit
   await click('Show settings sections', panel());
   expect(panel().querySelector('nav')).not.toBeNull();
   await click('Narration', panel());
-  expect(panel().querySelector('[aria-label="Narration"]')?.getAttribute('aria-pressed')).toBe(
+  expect(panel().querySelector('[aria-label="Narration"]')?.getAttribute('aria-selected')).toBe(
     'true'
   );
   expect(
@@ -485,7 +485,7 @@ it('uses the header presentation switch and keeps grouped objects switchable wit
   ).toBe(true);
   expect(panel().textContent).not.toContain('Slide narration');
   await click('Back to slide settings', panel());
-  expect(panel().querySelector('[aria-label="Actions"]')?.getAttribute('aria-pressed')).toBe(
+  expect(panel().querySelector('[aria-label="Actions"]')?.getAttribute('aria-selected')).toBe(
     'true'
   );
 });
@@ -503,7 +503,7 @@ it('cancels native image drags from the stage before they can become image impor
 
 it('places contextual tour controls inside the page header', async () => {
   await render();
-  const header = host.querySelector('header')!;
+  const header = host.querySelector('.guide-center-panel > header')!;
   const controls = header.querySelector('.tour-header-controls');
   expect(controls).not.toBeNull();
   const labels = [...controls!.querySelectorAll('button')].map((button) => button.title);
@@ -841,7 +841,7 @@ it('returns batch AI to the document category and original trigger focus', async
   const category = [
     ...host.querySelectorAll<HTMLButtonElement>('#guide-inspector-panel button'),
   ].find((node) => node.title === 'Playback' || node.textContent?.trim() === 'Playback')!;
-  expect(category.getAttribute('aria-pressed')).toBe('true');
+  expect(category.getAttribute('aria-selected')).toBe('true');
   const trigger = host.querySelector<HTMLButtonElement>('[data-ai-batch]')!;
   expect(trigger.disabled).toBe(false);
   await act(async () => trigger.focus());
@@ -862,7 +862,7 @@ it('returns batch AI to the document category and original trigger focus', async
   );
   expect(panelState.rightScope).toBe('document');
   expect(host.querySelector('input[aria-label="Minimum"]')).not.toBeNull();
-  expect(category.getAttribute('aria-pressed')).toBe('true');
+  expect(category.getAttribute('aria-selected')).toBe('true');
   expect(document.activeElement).toBe(trigger);
   expect(current).toEqual(original);
   expect(changed).not.toHaveBeenCalled();

@@ -316,7 +316,7 @@
   gap: 8px;
 }
 .sniptale-scenario-workspace .guide-resource-row {
-  min-height: 56px;
+  min-height: 48px;
   border-radius: 4px;
 }
 .sniptale-scenario-workspace .guide-resource-list [role='alert'] {

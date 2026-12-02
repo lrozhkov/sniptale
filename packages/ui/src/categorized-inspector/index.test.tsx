@@ -35,6 +35,7 @@ it('selects categories and supports roving keyboard navigation', () => {
         initialSection="outline"
         renderSection={(section) => <div data-section={section}>{section}</div>}
         sections={sections}
+        singleTabStop
       />
     );
   });
@@ -43,6 +44,7 @@ it('selects categories and supports roving keyboard navigation', () => {
   const fill = container.querySelector<HTMLButtonElement>('button[aria-label="Fill"]');
   const effects = container.querySelector<HTMLButtonElement>('button[aria-label="Effects"]');
   expect(outline?.getAttribute('aria-pressed')).toBe('true');
+  expect([outline?.tabIndex, fill?.tabIndex, effects?.tabIndex]).toEqual([0, -1, -1]);
 
   act(() => {
     const hover = new MouseEvent('pointerover', { bubbles: true });
@@ -61,6 +63,7 @@ it('selects categories and supports roving keyboard navigation', () => {
   });
   expect(effects?.getAttribute('aria-pressed')).toBe('true');
   expect(document.activeElement).toBe(effects);
+  expect([outline?.tabIndex, fill?.tabIndex, effects?.tabIndex]).toEqual([-1, -1, 0]);
 });
 
 it('optionally shows the active section label above its controls', () => {

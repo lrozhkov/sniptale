@@ -416,7 +416,7 @@
   color: var(--guide-muted);
 }
 
-.guide-inspector-panel h2 {
+.guide-inspector-panel > .guide-panel-scroll h2 {
   margin: 0 0 0.75rem;
   font-size: 0.8125rem;
   font-weight: 650;
@@ -801,17 +801,7 @@
 }
 
 .guide-panel-heading {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  height: 3.25rem;
-  min-height: 3.25rem;
-  padding: 0 0.75rem;
-  border-bottom: 1px solid var(--sniptale-color-border-soft);
-  flex-shrink: 0;
-}
-.guide-panel-heading h2 {
-  margin: 0;
+  --sniptale-workspace-panel-header-row-height: calc(3.25rem - 1px);
 }
 .guide-page-identity {
   display: flex;
@@ -1164,13 +1154,16 @@
   overflow: hidden;
 }
 .guide-resource-drawer-close {
+  --sniptale-workspace-panel-header-row-height: calc(2.75rem - 1px);
+}
+.guide-resource-drawer-title {
   display: flex;
-  flex: none;
   align-items: center;
   gap: 8px;
-  height: 44px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--sniptale-color-border-soft);
+  min-width: 0;
+}
+.guide-resource-drawer-title > svg {
+  flex: none;
 }
 .guide-resource-header-actions {
   flex: none;
@@ -1190,10 +1183,6 @@
   white-space: nowrap;
   font-size: 13px;
 }
-.guide-resource-drawer-close > svg,
-.guide-resource-drawer-close > button {
-  flex: none;
-}
 .guide-resource-drawer-body {
   flex: 1;
   min-height: 0;
@@ -1207,24 +1196,6 @@
 .guide-resource-drawer .guide-resources {
   min-width: 0;
 }
-.guide-panel-heading > :first-child {
-  min-width: 0;
-  flex: 1;
-}
-.guide-panel-heading > button {
-  flex-shrink: 0;
-}
-.guide-panel-heading h2 {
-  font-size: 0.8125rem;
-  font-weight: 600;
-}
-.guide-panel-heading > svg:first-child {
-  flex: none;
-}
-.guide-panel-heading h2 {
-  flex: 1;
-}
-
 .guide-collapsed-sections {
   display: flex;
   gap: 0.25rem;
@@ -1233,48 +1204,20 @@
 .guide-project-name {
   flex: 1;
 }
-.guide-left-navigation {
-  container: guide-nav / inline-size;
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  min-width: 0;
+.guide-left-navigation > [data-variant='track'] {
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
-.guide-left-navigation .guide-section-tab {
-  width: 2rem;
-  min-width: 2rem;
-  height: 2rem;
-  padding: 0.25rem;
-  gap: 0.375rem;
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
+.guide-library-panel > .guide-panel-scroll {
+  padding: 12px;
 }
-.guide-left-navigation .guide-section-tab:hover {
-  background: var(--sniptale-color-surface-hover);
+.guide-library-panel :is(.guide-outline, .tour-slide-list) {
+  gap: 4px;
 }
-.guide-section-tab[aria-pressed='true'] {
-  flex: 1;
+.guide-library-panel .guide-outline a {
+  min-height: 36px;
 }
-.guide-section-tab[aria-pressed='true'] svg {
-  color: var(--sniptale-color-accent);
-}
-.guide-section-tab svg {
-  flex-shrink: 0;
-}
-.guide-section-tab span {
-  display: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.75rem;
-}
-@container guide-nav (min-width: 140px) {
-  .guide-section-tab span {
-    display: block;
-  }
-}
-
 .guide-page .guide-project-name input:focus-visible {
   outline: none;
 }
@@ -1612,27 +1555,18 @@ html[data-guide-reordering] .guide-block-grip {
 }
 
 .guide-library-preview-header {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-}
-.guide-library-preview-header > button,
-.guide-library-preview-header > span {
-  flex: none;
-}
-.guide-library-preview-header > span {
+  --sniptale-workspace-panel-header-row-height: 2rem;
   color: var(--sniptale-color-text-secondary);
 }
-.guide-library-preview-header > strong {
-  flex: 1;
-  min-width: 0;
+.guide-library-preview-header > .sniptale-workspace-panel-header-row {
+  padding-inline: 0;
+}
+.guide-library-preview-header h2 {
+  color: var(--sniptale-color-text-primary);
 }
 .guide-library-preview > strong {
   flex: none;
 }
-.guide-library-preview-header > strong,
 .guide-library-preview > strong {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2025,6 +1959,13 @@ html[data-guide-height-resizing] * {
   color: var(--guide-muted) !important;
   background: var(--guide-tool-surface) !important;
 }
+.guide-page
+  .guide-document
+  .guide-image-surface:not([data-editing='true'])
+  .guide-image-tools
+  > button:not(:disabled, [aria-pressed='true']) {
+  border-color: color-mix(in srgb, var(--guide-ink) 65%, var(--guide-paper));
+}
 
 .guide-page
   .guide-document
@@ -2075,23 +2016,6 @@ html[data-guide-height-resizing] * {
   overflow: hidden;
 }
 
-/* Tabs keep their underline while hover remains neutral and visible. */
-.guide-page .guide-left-navigation .guide-section-tab {
-  border-color: transparent;
-  color: var(--sniptale-color-text-muted);
-  background: transparent;
-  transition:
-    background-color var(--sniptale-duration-fast) ease,
-    color var(--sniptale-duration-fast) ease;
-}
-.guide-page .guide-left-navigation .guide-section-tab[aria-pressed='true'] {
-  color: var(--sniptale-color-text-primary);
-}
-.guide-page .guide-left-navigation .guide-section-tab:hover:not(:disabled) {
-  border-color: transparent;
-  color: var(--sniptale-color-text-primary-strong);
-  background: transparent !important;
-}
 .guide-page .guide-voice-control > .guide-text-clear {
   border-color: transparent;
   border-radius: var(--sniptale-radius-sm);
@@ -2126,59 +2050,6 @@ html[data-guide-height-resizing] * {
   cursor: not-allowed;
 }
 
-/* Stable tab widths let the underline travel without shifting labels. */
-.guide-left-navigation {
-  position: relative;
-  gap: 0;
-}
-.guide-left-navigation::after {
-  content: '';
-  position: absolute;
-  left: 8px;
-  bottom: 0;
-  width: calc(50% - 16px);
-  height: 2px;
-  border-radius: 999px;
-  background: var(--sniptale-color-accent);
-  pointer-events: none;
-  transition: left 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.guide-left-navigation:has(> button:nth-child(2)[aria-pressed='true'])::after {
-  left: calc(50% + 8px);
-}
-.guide-page .guide-left-navigation .guide-section-tab {
-  flex: 1;
-  width: auto;
-  min-width: 0;
-  color: var(--sniptale-color-text-secondary);
-  font-weight: 400;
-}
-.guide-page .guide-left-navigation .guide-section-tab[aria-pressed='true'] {
-  --sniptale-control-font-weight: 500;
-  --sniptale-control-font-weight-hover: 500;
-  color: var(--sniptale-color-text-primary);
-  font-weight: 500;
-}
-.guide-page .guide-left-navigation .guide-section-tab svg {
-  color: inherit;
-}
-.guide-left-navigation .guide-section-tab span {
-  display: block;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.25;
-}
-@media (prefers-reduced-motion: reduce) {
-  .guide-left-navigation::after {
-    transition: none;
-  }
-}
-@container guide-nav (max-width: 180px) {
-  .guide-left-navigation .guide-section-tab span {
-    display: none;
-  }
-}
-
 .guide-page-header .guide-panel-reopen {
   width: 2rem;
   height: 2rem;
@@ -2188,12 +2059,6 @@ html[data-guide-height-resizing] * {
 .guide-page-header .guide-panel-reopen svg {
   width: 16px;
   height: 16px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .guide-page .guide-left-navigation .guide-section-tab {
-    transition: none;
-  }
 }
 
 /* Closed insertion glyph follows paper; the portaled actions follow application theme. */
@@ -2388,6 +2253,9 @@ html[data-guide-height-resizing] * {
 .guide-document .guide-image-surface[data-editing='true'] .guide-image-tools > button:first-child {
   margin-inline-end: auto;
 }
+.guide-document .guide-image-surface[data-editing='true'] .guide-image-tools > button svg {
+  flex-shrink: 0;
+}
 .guide-document
   .guide-image-surface[data-editing='true']
   .guide-image-tools
@@ -2396,13 +2264,16 @@ html[data-guide-height-resizing] * {
   color: var(--sniptale-color-accent);
 }
 @container guide-framing (width < 260px) {
-  .guide-document .guide-image-surface[data-editing='true'] .guide-image-tools > button > span {
+  .guide-document
+    .guide-image-surface[data-editing='true']
+    .guide-image-tools
+    [data-command-caption] {
     display: none;
   }
 }
 @container guide-framing (width < 160px) {
   .guide-document .guide-image-surface[data-editing='true'] .guide-image-tools {
-    inset: 0.25rem 0.25rem auto;
+    inset: 0 0.25rem auto;
     gap: 0.125rem;
   }
   .guide-page
@@ -2482,19 +2353,6 @@ html[data-guide-height-resizing] * {
   display: inline-flex;
   min-width: 0;
 }
-.sniptale-scenario-workspace .guide-section-tab [data-command-caption] {
-  display: none;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: 500 13px / 18px var(--sniptale-font-interface);
-}
-@container guide-nav (min-width: 140px) {
-  .sniptale-scenario-workspace .guide-section-tab [data-command-caption] {
-    display: block;
-  }
-}
 .sniptale-scenario-workspace .guide-section-tab[aria-pressed='true'] svg {
   color: var(--sniptale-color-text-primary);
 }
@@ -2533,7 +2391,6 @@ html[data-guide-height-resizing] * {
   min-height: 24px;
   padding: 0;
 }
-.sniptale-scenario-workspace .guide-panel-heading :is(h2, strong),
 .sniptale-scenario-workspace .guide-resource-drawer-close strong {
   font: var(--sniptale-font-weight-interface-heading) 14px / 20px var(--sniptale-font-interface);
 }
@@ -2556,23 +2413,20 @@ html[data-guide-height-resizing] * {
 .sniptale-scenario-workspace .guide-voice-field[data-clearable] > input {
   padding-inline-end: var(--guide-voice-accessory-space, 8px);
 }
-.sniptale-scenario-workspace .guide-voice-field[data-clearable] > textarea {
-  padding-inline-end: 68px;
+.sniptale-scenario-workspace .guide-document .guide-voice-field[data-clearable] > textarea {
+  padding-inline-end: var(--guide-voice-accessory-space, 0.375rem);
 }
-@container guide-nav (max-width: 180px) {
-  .sniptale-scenario-workspace .guide-section-tab [data-command-caption] {
-    display: none;
-  }
-}
-
 .sniptale-scenario-workspace .guide-project-name {
-  font: 500 13px / 18px var(--sniptale-font-document-sans);
+  font: 500 13px / 18px var(--sniptale-font-interface);
   /* Keep eight digits visible with both field accessories present. */
-  min-width: calc(8ch + 78px);
+  min-width: calc(8 * 1ch + 78px);
+}
+.sniptale-scenario-workspace .guide-page-header[data-compact-name] .guide-project-name {
+  min-width: 5rem;
 }
 .sniptale-scenario-workspace .guide-project-name input,
 .sniptale-scenario-workspace .guide-project-name-measure {
-  font: inherit;
+  font: 500 13px / 18px var(--sniptale-font-document-sans);
 }
 .sniptale-scenario-workspace .guide-project-name-measure {
   padding-inline-end: 8px;
@@ -2594,6 +2448,9 @@ html[data-guide-height-resizing] * {
 .sniptale-scenario-workspace .guide-voice-field[data-clearable] {
   --guide-voice-active-space: 68px;
 }
+.sniptale-scenario-workspace .guide-document .guide-voice-field {
+  --guide-voice-accessory-space: 0.375rem;
+}
 .sniptale-scenario-workspace .guide-voice-field:is(:hover, :focus-within, [data-voice-visible]) {
   --guide-voice-accessory-space: var(--guide-voice-active-space);
 }
@@ -2609,16 +2466,9 @@ html[data-guide-height-resizing] * {
   cursor: pointer;
 }
 @media (hover: none) {
-  .sniptale-scenario-workspace .guide-voice-field {
+  .sniptale-scenario-workspace :is(.guide-page, .guide-document) .guide-voice-field {
     --guide-voice-accessory-space: var(--guide-voice-active-space);
   }
-}
-
-/* The existing panel remains the scroll owner; its category rail stays in view. */
-.guide-page .tour-inspector-panel [data-ui='scenario-editor.inspector-categories'] > nav {
-  position: sticky;
-  top: 0;
-  align-self: start;
 }
 
 /* The complete field owns hover, including the path to its accessories. */
@@ -2630,14 +2480,6 @@ html[data-guide-height-resizing] * {
 }
 .sniptale-scenario-workspace .guide-voice-field > .guide-voice-control {
   top: 4px;
-}
-
-.guide-page .tour-inspector-panel > .guide-panel-heading > .tour-inspector-back {
-  flex: 0 0 32px;
-  width: 32px;
-  min-width: 32px;
-  height: 32px;
-  padding: 0;
 }
 
 /* Numeric entry uses the text role; displayed property values retain the UI role. */

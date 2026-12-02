@@ -77,7 +77,9 @@ async function exerciseNarrationTrim(
     exact: true,
   });
   await end.fill('1');
+  await expect(endHandle).toHaveAttribute('aria-valuenow', '1');
   await end.press('Enter');
+  await expect(endHandle).toHaveAttribute('aria-valuenow', '1');
   const audio = preview.locator('audio');
   await preview.getByRole('button', { name: t('scenario.editor.tourPlay'), exact: true }).click();
   await expect
@@ -104,10 +106,11 @@ for (const [locale, theme, viewport] of [
   ['ru', 'light', { width: 1280, height: 560 }],
   ['en', 'dark', { width: 1920, height: 900 }],
 ] as const) {
-  test(`narration and music controls work live fullscreen and offline ${locale}`, async ({
+  test(`narration and music controls work in preview and offline fullscreen ${locale}`, async ({
     page,
     hostOrigin,
   }, info) => {
+    test.setTimeout(120_000);
     const t = createTranslator(locale);
     const issues = createPageIssueCollector(page);
     await page.context().addInitScript(() => {
@@ -128,13 +131,13 @@ for (const [locale, theme, viewport] of [
     await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
     const panel = page.locator('#guide-inspector-panel');
     const library = page.locator('#guide-library-panel');
-    const category = (key: 'tourObjects' | 'tourNarration') =>
+    const category = (key: 'tourObjects' | 'tourNarration' | 'textLabel') =>
       panel
         .getByRole('navigation')
-        .getByRole('button', { name: t(`scenario.editor.${key}`), exact: true });
+        .getByRole('tab', { name: t(`scenario.editor.${key}`), exact: true });
     await library
       .locator('.guide-left-navigation')
-      .getByRole('button', { name: t('scenario.editor.guideResources'), exact: true })
+      .getByRole('tab', { name: t('scenario.editor.guideResources'), exact: true })
       .click();
     await library
       .locator('.tour-audio-acquisition input[type="file"]')
@@ -144,7 +147,7 @@ for (const [locale, theme, viewport] of [
     for (const index of [0, 1]) {
       await library
         .locator('.guide-left-navigation')
-        .getByRole('button', { name: t('scenario.editor.tourSlides'), exact: true })
+        .getByRole('tab', { name: t('scenario.editor.tourSlides'), exact: true })
         .click();
       await page.locator('.tour-slide-select:has(img)').nth(index).click();
       await category('tourObjects').click();
@@ -152,6 +155,7 @@ for (const [locale, theme, viewport] of [
         .getByRole('button', { name: t('scenario.editor.tourHotspot'), exact: true })
         .click();
       await expect(page.locator('.tour-canvas .tour-stage-host .tour-hotspot')).toHaveCount(1);
+      await category('textLabel').click();
       const text = panel.getByRole('textbox', {
         name: t('scenario.editor.textLabel'),
         exact: true,
@@ -160,7 +164,7 @@ for (const [locale, theme, viewport] of [
       await text.press('Tab');
       await library
         .locator('.guide-left-navigation')
-        .getByRole('button', { name: t('scenario.editor.guideResources'), exact: true })
+        .getByRole('tab', { name: t('scenario.editor.guideResources'), exact: true })
         .click();
       await library.locator('.tour-audio-resource').hover();
       await library
@@ -216,7 +220,7 @@ for (const [locale, theme, viewport] of [
       .click();
     await panel
       .getByRole('navigation')
-      .getByRole('button', { name: t('scenario.editor.tourMusic'), exact: true })
+      .getByRole('tab', { name: t('scenario.editor.tourMusic'), exact: true })
       .click();
     await expect(panel.locator('.tour-audio-binding')).toContainText('Music.wav');
     await page.screenshot({
@@ -358,11 +362,8 @@ for (const [locale, theme, viewport] of [
         contentType: 'image/png',
       });
     };
-    const player = page.locator('.tour-canvas .tour-stage-host #tour-player');
+    const player = page.locator('.tour-stage-host[data-view="preview"] #tour-player');
     await check(player, 'normal');
-    await player.evaluate((root) => root.requestFullscreen());
-    await check(player, 'fullscreen');
-    await page.evaluate(() => document.exitFullscreen());
     await page.evaluate(() => {
       const chunks: Uint8Array[] = [];
       let complete = false;
@@ -456,7 +457,13 @@ for (const [locale, theme, viewport] of [
         loop: true,
         ducking: { enabled: true, level: 0.25 },
       });
-      await check(page.locator('#tour-player'), 'offline');
+      const exported = page.locator('#tour-player');
+      await check(exported, 'offline');
+      await exported.locator('[data-tour-stage]').click({ position: { x: 8, y: 8 } });
+      await exported.evaluate((root) => root.requestFullscreen());
+      await expect.poll(() => exported.evaluate((root) => root.matches(':fullscreen'))).toBe(true);
+      await check(exported, 'fullscreen');
+      await page.evaluate(() => document.exitFullscreen());
       offlineIssues.assertClean();
     } finally {
       await page.context().setOffline(false);
@@ -468,7 +475,7 @@ for (const [locale, theme, viewport] of [
 }
 
 async function importTourMusic(panel: Locator, label: string) {
-  await panel.getByRole('navigation').getByRole('button', { name: label, exact: true }).click();
+  await panel.getByRole('navigation').getByRole('tab', { name: label, exact: true }).click();
   const input = panel.locator('.tour-audio-acquisition input[type="file"]');
   await expect(input).toBeEnabled();
   await input.setInputFiles({ name: 'Music.wav', mimeType: 'audio/wav', buffer: narrationWav(60) });

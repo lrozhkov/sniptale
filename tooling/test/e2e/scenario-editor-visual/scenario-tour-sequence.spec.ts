@@ -95,7 +95,7 @@ async function authorTourActions(page: Page, t: ReturnType<typeof createTranslat
     await slides.nth(slide).click();
     const category = panel
       .getByRole('navigation')
-      .getByRole('button', { name: t('scenario.editor.tourObjects'), exact: true });
+      .getByRole('tab', { name: t('scenario.editor.tourObjects'), exact: true });
     if (await category.isVisible()) await category.click();
     for (let action = 0; action < 3; action += 1) {
       const add = panel.getByRole('button', {
@@ -113,6 +113,7 @@ async function authorTourActions(page: Page, t: ReturnType<typeof createTranslat
           .getByRole('button', { name: t('scenario.editor.tourHotspot'), exact: true })
           .click();
       const label = `Action ${slide * 3 + action + 1}`;
+      await panel.getByRole('tab', { name: t('scenario.editor.textLabel'), exact: true }).click();
       await expect(
         panel.getByRole('textbox', { name: t('scenario.editor.tourObjectLabel'), exact: true })
       ).toHaveCount(0);
@@ -135,7 +136,7 @@ async function authorTourActions(page: Page, t: ReturnType<typeof createTranslat
       if (slide === 0 && action === 0) {
         await library
           .locator('.guide-left-navigation')
-          .getByRole('button', { name: t('scenario.editor.guideResources'), exact: true })
+          .getByRole('tab', { name: t('scenario.editor.guideResources'), exact: true })
           .click();
         await expect(page.getByRole('status').first()).toHaveText(t('scenario.editor.guideSaved'));
         await expect(library.locator('.tour-audio-acquisition input[type="file"]')).toBeEnabled();
@@ -151,12 +152,12 @@ async function authorTourActions(page: Page, t: ReturnType<typeof createTranslat
           .click();
         await library
           .locator('.guide-left-navigation')
-          .getByRole('button', { name: t('scenario.editor.tourSlides'), exact: true })
+          .getByRole('tab', { name: t('scenario.editor.tourSlides'), exact: true })
           .click();
       }
       const appearance = panel
         .getByRole('navigation')
-        .getByRole('button', { name: t('scenario.editor.appearance'), exact: true });
+        .getByRole('tab', { name: t('scenario.editor.appearance'), exact: true });
       if (await appearance.isVisible()) await appearance.click();
       const visualKeys = [
         'tourVisualPoint',
@@ -181,7 +182,7 @@ async function authorTourActions(page: Page, t: ReturnType<typeof createTranslat
         if (slide === 0 && action === 0) {
           await panel
             .getByRole('navigation')
-            .getByRole('button', { name: t('scenario.editor.tourNarration'), exact: true })
+            .getByRole('tab', { name: t('scenario.editor.tourNarration'), exact: true })
             .click();
           await expect(panel.locator('.tour-audio-binding')).toContainText('Sequence voice.wav');
           await appearance.click();
@@ -199,11 +200,11 @@ async function authorTourActions(page: Page, t: ReturnType<typeof createTranslat
   await expect(
     panel
       .getByRole('navigation')
-      .getByRole('button', { name: t('scenario.editor.tourMask'), exact: true })
+      .getByRole('tab', { name: t('scenario.editor.tourMask'), exact: true })
   ).toHaveCount(0);
   await panel
     .getByRole('navigation')
-    .getByRole('button', { name: t('scenario.editor.tourMusic'), exact: true })
+    .getByRole('tab', { name: t('scenario.editor.tourMusic'), exact: true })
     .click();
   await expect(page.getByRole('status').first()).toHaveText(t('scenario.editor.guideSaved'));
   await expect(panel.locator('.tour-audio-acquisition input[type="file"]')).toBeEnabled();
@@ -220,7 +221,7 @@ async function reorderTourActionsAndSlides(page: Page, t: ReturnType<typeof crea
   await slides.nth(0).click();
   const category = panel
     .getByRole('navigation')
-    .getByRole('button', { name: t('scenario.editor.tourObjects'), exact: true });
+    .getByRole('tab', { name: t('scenario.editor.tourObjects'), exact: true });
   if (await category.isVisible()) await category.click();
   await expect(panel.locator('.tour-object-row').nth(0)).toHaveText(/1\.\s*Instruction Action 1/);
   await expect(panel.locator('.tour-object-row').nth(1)).toHaveText(/2\.\s*Instruction Action 2/);
@@ -289,10 +290,10 @@ async function frameSelectedTourAction(page: Page, t: ReturnType<typeof createTr
   const panel = page.locator('#guide-inspector-panel');
   const category = panel
     .getByRole('navigation')
-    .getByRole('button', { name: t('scenario.editor.tourObjects'), exact: true });
+    .getByRole('tab', { name: t('scenario.editor.tourObjects'), exact: true });
   const cameraCategory = panel
     .getByRole('navigation')
-    .getByRole('button', { name: t('scenario.editor.tourCamera'), exact: true });
+    .getByRole('tab', { name: t('scenario.editor.tourCamera'), exact: true });
   await cameraCategory.click();
   await choose(page, t('scenario.editor.tourCameraMode'), t('scenario.editor.tourCameraManual'));
   const zoom = numericControl(panel, t('scenario.editor.tourCameraZoom'));
@@ -420,18 +421,19 @@ for (const [locale, theme, size] of [
     await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
     const category = panel
       .getByRole('navigation')
-      .getByRole('button', { name: t('scenario.editor.tourObjects'), exact: true });
+      .getByRole('tab', { name: t('scenario.editor.tourObjects'), exact: true });
     await slides.nth(0).click();
     if (await category.isVisible()) await category.click();
     await expect(panel.locator('.tour-object-row')).toHaveCount(3);
     await panel.locator('.tour-object-row[title="Instruction Action 2"]').click();
+    await panel.getByRole('tab', { name: t('scenario.editor.textLabel'), exact: true }).click();
     await expect(
       panel.getByRole('textbox', { name: t('scenario.editor.textLabel'), exact: true })
     ).toHaveValue('Instruction Action 2');
     await frameSelectedTourAction(page, t);
     await panel
       .getByRole('navigation')
-      .getByRole('button', { name: t('scenario.editor.appearance'), exact: true })
+      .getByRole('tab', { name: t('scenario.editor.appearance'), exact: true })
       .click();
     const inspectorScroll = panel.locator('.guide-panel-scroll');
     await inspectorScroll.evaluate((node) => {
@@ -444,7 +446,7 @@ for (const [locale, theme, size] of [
       .locator('.tour-header-controls')
       .getByRole('button', { name: t('scenario.editor.tourPreviewSlide'), exact: true })
       .click();
-    const player = page.locator('.tour-canvas .tour-stage-host #tour-player');
+    const player = page.locator('.tour-stage-host[data-view="preview"] #tour-player');
     await expect(player.locator('[data-tour-counter]')).toHaveText('2 / 9');
     await expect(player.locator('audio[data-tour-music]')).toHaveAttribute('src', /^(blob:|data:)/);
 
@@ -497,7 +499,7 @@ for (const [locale, theme, size] of [
       .toBeCloseTo(scrollBeforePreview, 0);
     await panel
       .getByRole('navigation')
-      .getByRole('button', { name: t('scenario.editor.textLabel'), exact: true })
+      .getByRole('tab', { name: t('scenario.editor.textLabel'), exact: true })
       .click();
     await expect(
       panel.getByRole('textbox', { name: t('scenario.editor.textLabel'), exact: true })
@@ -641,7 +643,7 @@ for (const [locale, theme, size] of [
     await page.locator('.tour-slide-select').first().click();
     await panel
       .getByRole('navigation')
-      .getByRole('button', { name: t('scenario.editor.tourObjects'), exact: true })
+      .getByRole('tab', { name: t('scenario.editor.tourObjects'), exact: true })
       .click();
     await panel
       .getByRole('button', { name: t('scenario.editor.tourHotspot'), exact: true })
@@ -650,14 +652,17 @@ for (const [locale, theme, size] of [
       .getByRole('button', { name: t('scenario.editor.inspectorShowAll'), exact: true })
       .click();
     await page.evaluate(() => document.fonts.ready);
-    const duration = panel.getByRole('group', {
-      name: t('scenario.editor.tourDurationMode'),
-      exact: true,
-    });
-    await expect(duration).toBeVisible();
-    await duration
-      .getByRole('button', { name: t('scenario.editor.tourDurationManual'), exact: true })
-      .click();
+    const divider = page.locator('.guide-panel-divider-right');
+    await divider.press('Home');
+    await expect(divider).toHaveAttribute('aria-valuenow', '420');
+    const duration = t('scenario.editor.tourDurationMode');
+    const placement = t('scenario.editor.tourTextPlacement');
+    const manual = t('scenario.editor.tourDurationManual');
+    const left = t('scenario.editor.tourPlacementLeft');
+    const right = t('scenario.editor.tourPlacementRight');
+    const durationSegments = panel.getByRole('group', { name: duration, exact: true });
+    const placementSegments = panel.getByRole('group', { name: placement, exact: true });
+    await durationSegments.getByRole('button', { name: manual, exact: true }).click();
     const hold = panel.getByRole('textbox', {
       name: t('scenario.editor.tourHoldSeconds'),
       exact: true,
@@ -667,49 +672,24 @@ for (const [locale, theme, size] of [
     await panel
       .getByRole('switch', { name: t('scenario.editor.tourUseCentralStyle'), exact: true })
       .click();
-    const placement = panel.getByRole('group', {
-      name: t('scenario.editor.tourTextPlacement'),
-      exact: true,
-    });
-    await expect(placement).toBeVisible();
-    await expect(placement.getByRole('button')).toHaveCount(5);
-    await placement
-      .getByRole('button', { name: t('scenario.editor.tourPlacementLeft'), exact: true })
-      .click();
+    await placementSegments.getByRole('button', { name: left, exact: true }).click();
     await page.screenshot({ path: info.outputPath('finite-choices-wide.png'), fullPage: false });
-    const divider = page.locator('.guide-panel-divider-right');
     await divider.focus();
     for (let step = 0; step < 10; step += 1) await page.keyboard.press('ArrowRight');
-    await expect(divider).toHaveAttribute('aria-valuenow', '260');
-    await expect(duration).toHaveCount(0);
-    await expect(placement).toHaveCount(0);
-    await expectChoice(
-      page,
-      t('scenario.editor.tourDurationMode'),
-      t('scenario.editor.tourDurationManual')
-    );
-    await expectChoice(
-      page,
-      t('scenario.editor.tourTextPlacement'),
-      t('scenario.editor.tourPlacementLeft')
-    );
-    await choose(
-      page,
-      t('scenario.editor.tourTextPlacement'),
-      t('scenario.editor.tourPlacementRight')
-    );
+    await expect(divider).toHaveAttribute('aria-valuenow', '320');
+    await expectChoice(page, duration, manual);
+    await expectChoice(page, placement, left);
+    await choose(page, placement, right);
     await expect(hold).toHaveValue('120.3');
     await page.screenshot({ path: info.outputPath('finite-choices-narrow.png'), fullPage: false });
     await divider.focus();
     await page.keyboard.press('Home');
     await expect(divider).toHaveAttribute('aria-valuenow', '420');
-    await expect(duration).toBeVisible();
-    await expect(placement).toBeVisible();
     await expect(
-      duration.getByRole('button', { name: t('scenario.editor.tourDurationManual'), exact: true })
+      durationSegments.getByRole('button', { name: manual, exact: true })
     ).toHaveAttribute('aria-pressed', 'true');
     await expect(
-      placement.getByRole('button', { name: t('scenario.editor.tourPlacementRight'), exact: true })
+      placementSegments.getByRole('button', { name: right, exact: true })
     ).toHaveAttribute('aria-pressed', 'true');
     await expect(hold).toHaveValue('120.3');
     await page.screenshot({

@@ -1,13 +1,11 @@
 import type { GuideStyle, GuideStep } from '@sniptale/runtime-contracts/scenario/types/guide';
 import { SegmentedRow, SelectField } from '../../ui/compact-inspector-controls';
-import { ColorField } from '../../ui/compact-inspector-controls/controls';
+import { WorkspaceColorField } from '../../ui/workspace-color-field';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { RotateCcw, Palette, LayoutTemplate, ScanLine } from 'lucide-react';
-import { CompactSelect } from '../../ui/compact-inspector-controls/select';
 import { GuideInspectorGroup } from './inspector';
 import type { Translate } from '../../platform/i18n';
 import { guideDocumentStyle } from './document-appearance';
-import { DEFAULT_DRAWING_COLORS } from '../../features/drawing/public';
 
 const choices = {
   theme: [
@@ -119,14 +117,12 @@ export function GuideStyleFields({
           segmented
         />
         <div className="guide-style-accent" title={t('scenario.editor.appearanceAccentHint')}>
-          <ColorField
-            triggerVariant="swatch"
-            floatingPlacement="side"
+          <WorkspaceColorField
             label={t('scenario.editor.appearanceAccentElements')}
             title={t('scenario.editor.appearanceAccentElements')}
             value={guideDocumentStyle(style)['--guide-accent']!}
             disabled={disabled}
-            palette={DEFAULT_DRAWING_COLORS}
+
             allowAlpha={false}
             allowTransparent={false}
             onChange={(accentColor) => onChange({ accentColor })}
@@ -203,23 +199,16 @@ export function GuideLayoutFields({
 }) {
   return (
     <fieldset className="guide-style-fields" disabled={disabled}>
-      <GuideInspectorGroup
-        id="appearanceLayout"
-        collapsible={false}
-        icon={LayoutTemplate}
-        title={t('scenario.editor.appearanceLayout')}
-      >
-        <CompactSelect
-          aria-label={t('scenario.editor.appearanceLayout')}
-          value={layout}
-          disabled={disabled}
-          options={choices.layout.map(([value, key]) => ({
-            value,
-            label: t(`scenario.editor.${key}`),
-          }))}
-          onChange={onChange}
-        />
-      </GuideInspectorGroup>
+      <SelectField
+        label={t('scenario.editor.appearanceLayout')}
+        value={layout}
+        disabled={disabled}
+        options={choices.layout.map(([value, key]) => ({
+          value,
+          label: t(`scenario.editor.${key}`),
+        }))}
+        onChange={onChange}
+      />
     </fieldset>
   );
 }
