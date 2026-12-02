@@ -17,6 +17,7 @@ import {
   reviewVoiceoverPlaybackDuration,
   reviewVoiceoverRange,
 } from '../../features/video/review/voiceover-edits';
+import { reviewVisualAnchorSourceRange } from '../../features/video/review/visual-anchor';
 import { translate } from '../../platform/i18n';
 import type { QuickEditAudioClip } from '../../features/video/review/advanced/types';
 import { Trash2, AudioLines, Waves, VolumeX, SlidersHorizontal } from 'lucide-react';
@@ -41,6 +42,10 @@ export function ReviewAudioClipEditor(props: {
   const presets = useAudioPresets(ownerKey, props.clip.audioProcessing);
   const map = useContext(ReviewIntervalMap);
   const { assetId, sourceOffset, duration } = props.clip;
+  const heldPlacement = props.clip.freezePlacement;
+  const range = heldPlacement
+    ? reviewVisualAnchorSourceRange(heldPlacement)
+    : reviewVoiceoverRange(props.clip);
   const audition = { asset: assetId, start: () => sourceOffset, end: sourceOffset + duration };
   const sections = [
     {
@@ -127,14 +132,14 @@ export function ReviewAudioClipEditor(props: {
   return (
     <div data-ui="gallery.videoReview.audioInspector" className="min-w-0 space-y-3">
       <ReviewInterval
-        timeBasis={props.clip.sourceAnchor ? 'source' : 'result'}
-        duration={props.clip.duration}
+        timeBasis={heldPlacement || props.clip.sourceAnchor ? 'source' : 'result'}
+        duration={duration}
         resultDuration={reviewVoiceoverPlaybackDuration(
           props.clip,
-          props.lane === 'voiceover' ? map : undefined
+          heldPlacement || props.lane === 'voiceover' ? map : undefined
         )}
-        start={reviewVoiceoverRange(props.clip).start}
-        end={reviewVoiceoverRange(props.clip).end}
+        start={range.start}
+        end={range.end}
       />
       <ReviewInspectorSections
         sections={[...sections, ...(props.recognition ? [props.recognition] : []), actions]}

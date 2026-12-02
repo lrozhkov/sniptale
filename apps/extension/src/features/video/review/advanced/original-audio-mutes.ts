@@ -1,7 +1,7 @@
 import { parseSourceAudioAttenuationRanges } from '../../audio/source-envelope';
 import { composeSourceAudioRanges } from '../../audio/source-attenuation';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
-import { projectReviewVoiceover } from '../voiceover-edits';
+import { firstSegmentEndingAfterResult, projectReviewVoiceover } from '../voiceover-edits';
 import type {
   QuickEditAudioState,
   QuickEditOriginalAudioMute,
@@ -66,10 +66,17 @@ function takeSourceRanges(audio: QuickEditAudioState, clipId: string) {
   if (!clip || clip.dormant || !map) return [];
   const ranges: Array<{ start: number; end: number }> = [];
   for (const slice of projectReviewVoiceover([clip], map)) {
-    for (const segment of map) {
+    const sliceEnd = slice.timelineStart + slice.duration;
+    for (
+      let index = firstSegmentEndingAfterResult(map, slice.timelineStart);
+      index < map.length;
+      index++
+    ) {
+      const segment = map[index]!;
+      if (segment.resultStart >= sliceEnd) break;
       if (segment.kind === 'cut') continue;
       const start = Math.max(slice.timelineStart, segment.resultStart);
-      const end = Math.min(slice.timelineStart + slice.duration, segment.resultEnd);
+      const end = Math.min(sliceEnd, segment.resultEnd);
       if (end <= start) continue;
       const from =
         start === segment.resultStart

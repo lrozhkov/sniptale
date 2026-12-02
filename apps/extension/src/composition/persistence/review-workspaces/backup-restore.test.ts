@@ -30,6 +30,7 @@ import {
   reviewDocumentBaseline,
   reviewAdvancedContentBaseline,
 } from '../../../features/video/review/document';
+import type { ReviewEdit } from '../../../features/video/review/types';
 
 const draft = {
   aggregateId: workspace.aggregateId,
@@ -180,6 +181,122 @@ it('refuses corrupt or stale source state instead of silently dropping it from b
       sourceAssetId: 'original-local',
     })
   ).resolves.toBeUndefined();
+});
+
+it.each([
+  'duplicate Freeze',
+  'excessive projection',
+  'noncanonical Speed',
+  'expanded timeline',
+] as const)('refuses a portable held audio map with %s before restore', (fault) => {
+  const { sourceAssetId: _local, ...portable } = workspace;
+  const advanced = createQuickEditAdvancedState();
+  const hold = {
+    kind: 'freeze' as const,
+    sourceStart: 0,
+    sourceEnd: 0,
+    resultStart: 0,
+    resultEnd: 1,
+    rate: 0,
+    freezeId: 'hold',
+    frameTime: 0,
+    frameDuration: 0.1,
+  };
+  const tail = {
+    kind: 'keep' as const,
+    sourceStart: 0,
+    sourceEnd: 2,
+    resultStart: 1,
+    resultEnd: 3,
+    rate: 1,
+  };
+  advanced.audio.voiceoverSegments = [hold, tail];
+  advanced.audio.music = [
+    {
+      id: 'take',
+      assetId: 'project-asset:music',
+      timeDomain: 'result',
+      timelineStart: 0,
+      sourceOffset: 0,
+      duration: 1,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      freezePlacement: [{ start: 0, end: 1, offset: 0, rate: 1, freezeId: 'hold', sourceTime: 0 }],
+    },
+  ];
+  let edits: ReviewEdit[] | undefined;
+  const shape = () =>
+    encodePortableReviewAssetRefs({
+      workspace: edits
+        ? {
+            ...portable,
+            formatVersion: 2,
+            advanced,
+            cursor: 0,
+            history: [],
+            baseline: {
+              edits,
+              annotations: [],
+              canvasComments: [],
+              advancedContent: reviewAdvancedContentBaseline(advanced),
+            },
+          }
+        : { ...portable, advanced },
+      draft: null,
+    });
+  expect(
+    parsePortableVideoReview(shape(), workspace.aggregateId).workspace.advanced.audio.music
+  ).toHaveLength(1);
+  if (fault === 'duplicate Freeze') {
+    advanced.audio.voiceoverSegments = [
+      hold,
+      { ...hold, resultStart: 1, resultEnd: 2 },
+      { ...tail, resultStart: 2, resultEnd: 4 },
+    ];
+  } else if (fault === 'noncanonical Speed') {
+    advanced.audio.voiceoverSegments = [
+      hold,
+      { ...tail, kind: 'speed', rate: 4.1, resultEnd: 1 + 2 / 4.1 },
+    ];
+  } else if (fault === 'excessive projection') {
+    advanced.audio.music = Array.from({ length: 10 }, (_, index) => ({
+      ...advanced.audio.music[0]!,
+      id: `take:${index}`,
+    }));
+    advanced.audio.voiceoverSegments = Array.from({ length: 7000 }, (_, index) => ({
+      ...hold,
+      freezeId: index ? `hold:${index}` : 'hold',
+      resultStart: index,
+      resultEnd: index + 1,
+    }));
+  } else {
+    const take = advanced.audio.music[0]!;
+    advanced.audio.music = Array.from({ length: 200 }, (_, index) => ({
+      ...take,
+      id: `take:${index}`,
+      duration: 2,
+      freezePlacement: [{ start: 0, end: 2, offset: 0, rate: 1 }],
+    }));
+    edits = [];
+    expect(
+      parsePortableVideoReview(shape(), workspace.aggregateId).workspace.baseline?.edits
+    ).toEqual([]);
+    edits = Array.from({ length: 200 }, (_, index) => {
+      const start = index / 100;
+      const end = start + 0.005;
+      return {
+        id: `cut:${index}`,
+        kind: 'cut',
+        start,
+        end,
+        requestedStart: start,
+        requestedEnd: end,
+      };
+    });
+  }
+  expect(() => parsePortableVideoReview(shape(), workspace.aggregateId)).toThrow('association');
 });
 
 it.each(['legacy', 'physical'] as const)(

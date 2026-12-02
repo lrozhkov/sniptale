@@ -105,6 +105,7 @@ it('audio edits retain their result-time values and the existing lane mutation o
     setSelectedId: vi.fn(),
     moveClip: vi.fn(),
     trimClip: vi.fn(),
+    patchClip: vi.fn(),
     setOriginal: vi.fn(),
     toggleLaneMute: vi.fn(),
   };
@@ -135,6 +136,32 @@ it('audio edits retain their result-time values and the existing lane mutation o
     expect(audio.setSelectedId).toHaveBeenCalledWith('music');
     expect(audio.moveClip).toHaveBeenCalledWith('music', 'music', 1.5);
     expect(audio.trimClip).toHaveBeenCalledWith('music', 'music', 'end', 2);
+
+    const clip = {
+      id: 'music',
+      assetId: 'asset',
+      timeDomain: 'result' as const,
+      timelineStart: 1.5,
+      duration: 1.25,
+      sourceOffset: 0.25,
+      volume: 0.5,
+      muted: false,
+      fadeIn: 0.1,
+      fadeOut: 0.2,
+    };
+    lane.onPlaceHeldClip!('music', clip);
+    expect(audio.patchClip).not.toHaveBeenCalled();
+
+    const freezePlacement = [{ start: 1.5, end: 2.75, offset: 0, rate: 1 }];
+    lane.onPlaceHeldClip!('music', { ...clip, freezePlacement });
+    expect(audio.patchClip).toHaveBeenCalledExactlyOnceWith('music', clip.id, {
+      timelineStart: 1.5,
+      duration: 1.25,
+      sourceOffset: 0.25,
+      fadeIn: 0.1,
+      fadeOut: 0.2,
+      freezePlacement,
+    });
   } finally {
     await act(async () => root.unmount());
   }

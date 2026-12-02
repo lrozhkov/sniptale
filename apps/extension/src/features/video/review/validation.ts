@@ -431,6 +431,11 @@ function parseReviewEditPolicyFlags(value: Record<string, unknown>): ReviewEditP
     (value['preserveAudioAnchors'] === true && value['preserveVoiceoverAnchors'] !== true)
   )
     return null;
+  if (
+    value['preserveHeldAudioAnchors'] !== undefined &&
+    (value['preserveHeldAudioAnchors'] !== true || value['preserveAudioAnchors'] !== true)
+  )
+    return null;
   if (value['preserveTextAnchors'] !== undefined && value['preserveTextAnchors'] !== true)
     return null;
   if (
@@ -458,6 +463,9 @@ function parseReviewEditPolicyFlags(value: Record<string, unknown>): ReviewEditP
       ? { preserveVoiceoverAnchors: true as const }
       : {}),
     ...(value['preserveAudioAnchors'] === true ? { preserveAudioAnchors: true as const } : {}),
+    ...(value['preserveHeldAudioAnchors'] === true
+      ? { preserveHeldAudioAnchors: true as const }
+      : {}),
     ...(value['preserveTextAnchors'] === true ? { preserveTextAnchors: true as const } : {}),
     ...(value['preserveResultText'] === true ? { preserveResultText: true as const } : {}),
     ...(value['normalizeVoiceoverTempo'] === true

@@ -19,6 +19,7 @@ import {
 } from '../../features/video/review/advanced/effective';
 import { originalAudioRangeViews } from '../../features/video/review/advanced/original-audio-mutes';
 import { createTrackProjection } from './track-projection';
+import { heldAudioDisplayRange } from '../../features/video/review/held-audio-edit';
 import {
   projectReviewVoiceover,
   reviewVoiceoverRange,
@@ -67,6 +68,29 @@ type SelectionNavigation = {
   segments?: readonly ReviewTimeSegment[];
 };
 type SelectionGeometry = Omit<SelectionNavigation, 'sourceTime' | 'resultTime'>;
+
+/** Paused timeline geometry for a selected interval with no playable result frames. */
+export type ReviewAuthoredSelectionDisplay = {
+  time: number;
+  range?: { start: number; end: number };
+};
+
+type ReviewSelectionSeekTarget = {
+  domain: 'source' | 'result';
+  time: number;
+  displayTime?: number;
+};
+
+/** Supplies the retained placement to the timeline zoom owner. */
+export function reviewHeldAudioSelectionPlacement(
+  selection: ReviewSelection,
+  advanced: QuickEditAdvancedState
+) {
+  if (selection.kind !== 'audio' || advanced.ui.mode !== 'advanced' || !advanced.ui.tracks.audio)
+    return undefined;
+  return advanced.audio[selection.lane].find((item) => item.id === selection.id && !item.dormant)
+    ?.freezePlacement;
+}
 
 function anchoredWebcamSelectionRange(
   selection: ReviewSelection,
@@ -124,7 +148,10 @@ export function reviewSelectionInterval(
   );
   const display = createReviewDisplayMap(context.duration, effectiveEdits);
   const intervals = selections.map((selection) => {
-    const authored = anchoredWebcamSelectionRange(selection, context.advanced, display);
+    const heldAudio = reviewHeldAudioSelectionPlacement(selection, context.advanced);
+    const authored = heldAudio
+      ? heldAudioDisplayRange(heldAudio, display)
+      : anchoredWebcamSelectionRange(selection, context.advanced, display);
     return authored
       ? [{ start: authored.start, end: authored.end, domain: 'display' as const }]
       : selectionIntervals(selection, context);
@@ -148,10 +175,17 @@ export function reviewSelectionInterval(
   end = Math.min(display.duration, end);
   if (end - start < 0.05 - 1e-9) return null;
   const result = { start: display.displayToResult(start), end: display.displayToResult(end) };
+  const sourceStart = display.displayToSource(start);
+  const sourceEnd = display.displayToSource(end);
+  const hasResult = result.end - result.start >= 0.05 - 1e-9;
+  const collapsedHeldAudio =
+    !hasResult &&
+    selections.some((selection) => reviewHeldAudioSelectionPlacement(selection, context.advanced));
   return {
-    start: display.displayToSource(start),
-    end: display.displayToSource(end),
-    ...(result.end - result.start >= 0.05 - 1e-9 ? { result } : {}),
+    start: sourceStart,
+    end: sourceEnd,
+    ...(hasResult ? { result } : {}),
+    ...(collapsedHeldAudio ? { displayRange: { start, end } } : {}),
   };
 }
 
@@ -176,17 +210,28 @@ export function reviewSelectionSeekTarget(
   selection: ReviewSelection,
   context: SelectionNavigation,
   intent: ReviewSelectionSeekIntent = { kind: 'default' }
-) {
+): ReviewSelectionSeekTarget | null {
+  const heldAudio = reviewHeldAudioSelectionPlacement(selection, context.advanced);
   if (
-    (selection.kind === 'webcam-position' || selection.kind === 'webcam-hidden') &&
-    context.advanced.webcam &&
-    hasReviewWebcamAnchors(context.advanced.webcam)
+    heldAudio ||
+    ((selection.kind === 'webcam-position' || selection.kind === 'webcam-hidden') &&
+      context.advanced.webcam &&
+      hasReviewWebcamAnchors(context.advanced.webcam))
   ) {
     const edits = resolveQuickEditEffectiveEdits(context.document.edits, context.advanced.ui.mode);
     const display = createReviewDisplayMap(context.duration, edits);
-    const range = anchoredWebcamSelectionRange(selection, context.advanced, display);
+    const range = heldAudio
+      ? heldAudioDisplayRange(heldAudio, display)
+      : anchoredWebcamSelectionRange(selection, context.advanced, display);
     return range
-      ? seekAuthoredWebcamPosition(selection.kind, range, display, context, intent)
+      ? seekAuthoredDisplayRange(
+          selection.kind === 'webcam-position',
+          range,
+          display,
+          context,
+          intent,
+          Boolean(heldAudio)
+        )
       : null;
   }
   const intervals = selectionIntervals(selection, context).filter(
@@ -257,13 +302,14 @@ export function reviewSelectionSeekTarget(
   return { domain: first.domain, time: first.start };
 }
 
-function seekAuthoredWebcamPosition(
-  kind: 'webcam-position' | 'webcam-hidden',
+function seekAuthoredDisplayRange(
+  point: boolean,
   range: { start: number; end: number },
   display: ReturnType<typeof createReviewDisplayMap>,
   context: SelectionNavigation,
-  intent: ReviewSelectionSeekIntent
-) {
+  intent: ReviewSelectionSeekIntent,
+  retainHiddenFreezePosition: boolean
+): ReviewSelectionSeekTarget | null {
   const hold = display.parts.find(
     ({ segment }) =>
       segment.kind === 'freeze' &&
@@ -273,7 +319,6 @@ function seekAuthoredWebcamPosition(
   const playhead = hold
     ? display.resultToDisplay(context.resultTime)
     : display.sourceToDisplay(context.sourceTime);
-  const point = kind === 'webcam-position';
   if (intent.kind !== 'inspector-list') {
     const alreadyThere =
       point && intent.kind === 'timeline-pointer'
@@ -289,9 +334,13 @@ function seekAuthoredWebcamPosition(
         ? Math.max(range.start, Math.min(range.end, intent.displayTime))
         : range.start;
   const part = display.parts.find(({ start, end }) => at >= start && at < end);
-  return part?.segment.kind === 'freeze' && part.segment.resultStart < part.segment.resultEnd
-    ? { domain: 'result' as const, time: display.displayToResult(at) }
-    : { domain: 'source' as const, time: display.displayToSource(at) };
+  if (part?.segment.kind === 'freeze') {
+    if (part.segment.resultStart < part.segment.resultEnd)
+      return { domain: 'result', time: display.displayToResult(at) };
+    if (retainHiddenFreezePosition)
+      return { domain: 'source', time: part.segment.sourceStart, displayTime: at };
+  }
+  return { domain: 'source', time: display.displayToSource(at) };
 }
 
 function selectionIntervals(
@@ -921,6 +970,8 @@ export function reviewSelectionSourceTime(
         (item) => item.id === selection.id && !item.dormant
       );
       if (!clip) return null;
+      if (clip.freezePlacement)
+        return midpoint(reviewVisualAnchorSourceRange(clip.freezePlacement));
       if (clip.sourceAnchor && advanced.audio.voiceoverSegments)
         return midpoint(
           reviewVoiceoverRange(retimeReviewVoiceover(clip, advanced.audio.voiceoverSegments))

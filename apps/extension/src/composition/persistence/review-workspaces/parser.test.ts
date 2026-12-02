@@ -1028,6 +1028,113 @@ it('rejects v43 cut replay that generates a zero-width text anchor and admits no
   );
 });
 
+it.each([0, 1])('admits Freeze audio Cut at cursor %s only in schema 48', (cursor) => {
+  const advanced = createQuickEditAdvancedState();
+  const content = reviewAdvancedContentBaseline(advanced);
+  content.audio.music = [
+    {
+      id: 'music',
+      assetId: 'project-asset:music',
+      timeDomain: 'result',
+      timelineStart: 2.4,
+      duration: 7,
+      sourceOffset: 0.25,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+    },
+  ];
+  const freeze = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 5,
+    end: 5,
+    requestedStart: 5,
+    requestedEnd: 5,
+    duration: 2,
+    frameTime: 5,
+    frameDuration: 0.1,
+  };
+  const raw = {
+    ...workspace(),
+    formatVersion: 4,
+    project: {
+      name: 'Freeze audio',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+    },
+    advanced,
+    baseline: { edits: [freeze], annotations: [], canvasComments: [], advancedContent: content },
+    cursor,
+    history: [
+      {
+        id: 'cut',
+        at: 2,
+        target: 'edit',
+        before: null,
+        after: { id: 'cut', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+        preserveVoiceoverAnchors: true,
+        preserveAudioAnchors: true,
+        preserveHeldAudioAnchors: true,
+      },
+    ],
+  };
+  const admitted = inspectVideoWorkspace(raw);
+  expect(admitted.failure).toBeNull();
+  expect(admitted.workspace?.history).toMatchObject([{ preserveHeldAudioAnchors: true }]);
+  if (cursor === 1) {
+    const derived = admitted.document!.advancedContent;
+    expect(derived.audio.music[0]?.freezePlacement).toContainEqual({
+      start: 0,
+      end: 2,
+      offset: 2.6,
+      rate: 1,
+      freezeId: 'hold',
+      sourceTime: 5,
+    });
+    const compacted = {
+      ...raw,
+      advanced: { ...advanced, ...derived },
+      cursor: 0,
+      history: [],
+      baseline: admitted.document,
+    };
+    expect(inspectVideoWorkspace(compacted).document?.advancedContent.audio.music).toEqual(
+      derived.audio.music
+    );
+    const malformed = structuredClone(derived);
+    malformed.audio.music[0]!.freezePlacement![0]!.rate = 1.1;
+    expect(
+      inspectVideoWorkspace({
+        ...compacted,
+        advanced: { ...advanced, ...malformed },
+        baseline: { ...admitted.document, advancedContent: malformed },
+      }).workspace
+    ).toBeNull();
+    expect(
+      inspectVideoWorkspace({
+        ...compacted,
+        baseline: { ...admitted.document, advancedContent: { ...derived, schemaVersion: 47 } },
+      }).workspace
+    ).toBeNull();
+  }
+  expect(
+    inspectVideoWorkspace({ ...raw, advanced: { ...advanced, schemaVersion: 47 } }).workspace
+  ).toBeNull();
+  expect(
+    inspectVideoWorkspace({
+      ...raw,
+      history: [{ ...raw.history[0], preserveAudioAnchors: undefined }],
+    }).workspace
+  ).toBeNull();
+  expect(
+    inspectVideoWorkspace({
+      ...raw,
+      baseline: { ...raw.baseline, advancedContent: { ...content, schemaVersion: 47 } },
+    }).workspace
+  ).toBeNull();
+});
+
 it('fences preserveAudioAnchors on schema v44 while replaying legacy v43 audio Cuts', () => {
   const project = {
     name: 'Audio anchor fence',

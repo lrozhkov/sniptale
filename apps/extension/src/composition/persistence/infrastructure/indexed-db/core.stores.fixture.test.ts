@@ -360,7 +360,7 @@ it('admits derived image workspace summary store without rewriting version 93 ro
     expect(
       PERSISTENCE_DOMAIN_REGISTRY.find((domain) => domain.domainId === 'mediaLibrary')
     ).toMatchObject({
-      schemaVersion: 67,
+      schemaVersion: 68,
       stores: expect.arrayContaining([
         { storeName: 'image_workspace_summaries', dataClass: 'derived-rebuildable' },
       ]),
@@ -397,6 +397,28 @@ it('admits derived image workspace summary store without rewriting version 93 ro
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it('admits Freeze audio placement without changing version 95 rows, indexes, or files', () => {
+  const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 95
+  )!;
+  const target = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 96
+  )!;
+  expect(target.records).toEqual(source.records);
+  expect(target.opfsObjects).toEqual(source.opfsObjects);
+  expect(target.stores).toEqual(source.stores);
+  expect(target.indexes).toEqual(source.indexes);
+  expect(target.domainVersions).toEqual({ ...source.domainVersions, mediaLibrary: 68 });
+  expect(buildDatabaseMigrationPlan(96, 95)).toBeNull();
+  expect(buildDatabaseMigrationPlan(95, 96)).toMatchObject([
+    {
+      risk: 'additive',
+      backupCoverage: 'none',
+      domainVersions: [{ domainId: 'mediaLibrary', from: 67, to: 68 }],
+    },
+  ]);
 });
 
 it('pins the complete released beta fixture to the database and domain registries', () => {

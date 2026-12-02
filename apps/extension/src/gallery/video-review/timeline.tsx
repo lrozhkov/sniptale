@@ -54,6 +54,7 @@ import { planeTimeFromBounds, useReviewTimelinePlaneDrag } from './timeline-drag
 import {
   ReviewTimelinePointerCaptureContext,
   type ReviewTimelinePointerCapture,
+  type ReviewAuthoredSelectionDisplay,
 } from './use-review-selection';
 import { useReviewTimelineHover, type ReviewPlacementHints } from './timeline-hover';
 import {
@@ -63,6 +64,14 @@ import {
 } from './timeline-geometry';
 import { reviewTimeLabel } from './controls';
 import { createReviewTimeMap } from '../../features/video/review/timeline';
+import { heldAudioDisplayRange } from '../../features/video/review/held-audio-edit';
+
+export type ReviewTimelineZoomAnchor =
+  | number
+  | {
+      heldAudio: Parameters<typeof heldAudioDisplayRange>[0];
+    }
+  | null;
 
 type TimelineProps = ReviewCursorTimelineInteractions &
   ReviewSourceLaneContentProps & {
@@ -105,7 +114,8 @@ type TimelineProps = ReviewCursorTimelineInteractions &
     time: number;
     playing: boolean;
     navigationRevision?: number | undefined;
-    zoomAnchor?: number | null | undefined;
+    zoomAnchor?: ReviewTimelineZoomAnchor | undefined;
+    authoredSelectionDisplay?: ReviewAuthoredSelectionDisplay | undefined;
     historyControls?: ReactNode;
     utilityControls?: ReactNode;
     navigationControls?: ReactNode;
@@ -203,7 +213,9 @@ function captureTimelinePointer(
 }
 
 /** One source lane, with an independent ruler/playhead rather than browser slider chrome. */
-function ReviewTimelineSurface(props: TimelineProps) {
+function ReviewTimelineSurface(
+  props: Omit<TimelineProps, 'zoomAnchor'> & { zoomAnchor?: number | null | undefined }
+) {
   const { viewport, gutter, width } = useReviewTimelineGeometry();
   const { zoom, navigation, navigate, onZoom, wheelTarget, follow } = useReviewTimelineNavigation(
     props,
@@ -430,7 +442,12 @@ function ReviewTimelineSurface(props: TimelineProps) {
             onPointerLeave={hover.clear}
           >
             <ReviewPlaybackRangeOverlay
-              range={plane.trackPreview ?? ruler.range}
+              range={
+                plane.trackPreview ??
+                ruler.range ??
+                (props.selection.kind === 'range' ? props.authoredSelectionDisplay?.range : null) ??
+                null
+              }
               duration={props.duration}
               gutter={gutter}
               width={Math.max(1, width * zoom)}
@@ -653,6 +670,15 @@ export function ReviewTimeline(props: TimelineProps) {
     () => createReviewDisplayMap(props.duration, props.edits ?? []),
     [props.duration, props.edits]
   );
+  const heldZoomRange =
+    props.zoomAnchor && typeof props.zoomAnchor === 'object'
+      ? heldAudioDisplayRange(props.zoomAnchor.heldAudio, display)
+      : undefined;
+  const zoomAnchor = heldZoomRange
+    ? (heldZoomRange.start + heldZoomRange.end) / 2
+    : typeof props.zoomAnchor === 'number'
+      ? display.sourceToDisplay(props.zoomAnchor)
+      : null;
   const hasFreeze = display.parts.some((part) => part.segment.kind === 'freeze');
   const hasCutOrSpeed = display.parts.some(
     (part) => part.segment.kind === 'cut' || part.segment.rate !== 1
@@ -815,6 +841,7 @@ export function ReviewTimeline(props: TimelineProps) {
         <ReviewTimelineSurface
           {...props}
           sourceDisplay={display}
+          zoomAnchor={zoomAnchor}
           {...(needsMappedMarkers
             ? {
                 markers: mappedMarkers,
@@ -845,9 +872,10 @@ export function ReviewTimeline(props: TimelineProps) {
   const originalEdit = (edit: ReviewEdit) =>
     props.edits?.find((item) => item.id === edit.id) ?? edit;
   const current =
-    props.resultTime == null
+    props.authoredSelectionDisplay?.time ??
+    (props.resultTime == null
       ? display.sourceToDisplay(props.time)
-      : display.resultToDisplay(props.resultTime);
+      : display.resultToDisplay(props.resultTime));
   const changeEdit = async (view: ReviewEdit, value: ReviewAnchor) => {
     const edit = originalEdit(view);
     if (edit.kind === 'freeze' && value.kind === 'range') {
@@ -905,7 +933,11 @@ export function ReviewTimeline(props: TimelineProps) {
         time={current}
         edits={mappedSourceEdits}
         sourceLaneEdits={mappedEdits}
-        selection={range(props.selection)}
+        selection={
+          props.selection.kind === 'range' && props.authoredSelectionDisplay?.range
+            ? { kind: 'range', ...props.authoredSelectionDisplay.range }
+            : range(props.selection)
+        }
         playbackRange={
           props.playbackRange
             ? {
@@ -922,9 +954,7 @@ export function ReviewTimeline(props: TimelineProps) {
           ? { boundaries: props.boundaries.map((time) => display.sourceToDisplay(time)) }
           : {})}
         snapTimes={props.snapTimes?.map((time) => display.sourceToDisplay(time))}
-        zoomAnchor={
-          props.zoomAnchor == null ? props.zoomAnchor : display.sourceToDisplay(props.zoomAnchor)
-        }
+        zoomAnchor={zoomAnchor}
         markers={mappedMarkers}
         annotations={mappedAnnotations}
         onSeek={seek}

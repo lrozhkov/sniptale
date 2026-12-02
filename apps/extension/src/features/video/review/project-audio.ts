@@ -13,7 +13,10 @@ import type { VideoProjectTrack } from '../project/types/layout';
 import { isVideoProjectAsset } from '../project/validation/assets';
 import { isVideoProjectClip } from '../project/validation/clips';
 import { isVideoProjectTrack } from '../project/validation/tracks';
-import { MAX_VIDEO_PROJECT_DURATION_SECONDS } from '../project/validation/primitives';
+import {
+  MAX_VIDEO_PROJECT_DURATION_SECONDS,
+  MAX_VIDEO_PROJECT_ITEMS,
+} from '../project/validation/primitives';
 import { createQuickEditAdvancedContent } from './advanced/defaults';
 import type {
   QuickEditAudioClip,
@@ -23,8 +26,11 @@ import type {
 import type { ReviewSpeechReplacement } from './speech-transcript';
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
 import { MAX_AUDIO_ANCHOR_SPANS_PER_CLIP } from './voiceover-validation';
+import { projectReviewVoiceover } from './voiceover-edits';
 
 const MAX_VOICEOVER_SEGMENT_TIME = 172_800;
+// Every extra Montage clip stores and validates another copy of this metadata.
+const MAX_DUPLICATE_AUDIO_METADATA_CHARACTERS = 4 * 1024 * 1024;
 
 type Lane = 'voiceover' | 'music';
 
@@ -184,6 +190,7 @@ export function planReviewProjectAudio(args: {
   }
   const tracks: VideoProjectTrack[] = [];
   const clips: VideoProjectAudioClip[] = [];
+  let duplicateMetadataCharacters = 0;
   const sourceVoiceoverDocuments: VideoProjectSourceVoiceoverDocument[] = [];
   const usedAssets = new Map<string, VideoProjectAsset>();
   const speechIssue = rebindReplacementAssets({
@@ -244,6 +251,28 @@ export function planReviewProjectAudio(args: {
         usedAssets.set(asset.id, asset);
         continue;
       }
+      const audible = clip.freezePlacement
+        ? projectReviewVoiceover([clip], audio.voiceoverSegments)
+        : [clip];
+      if (clips.length + sourceVoiceoverDocuments.length + audible.length > MAX_VIDEO_PROJECT_ITEMS)
+        return blocked({
+          kind: 'audio-content',
+          lane,
+          clipId: clip.id,
+          field: 'held-placement-clips',
+        });
+      if (audible.length > 1) {
+        duplicateMetadataCharacters +=
+          (audible.length - 1) *
+          JSON.stringify([clip.transcript, clip.textSnapshot, clip.audioProcessing]).length;
+        if (duplicateMetadataCharacters > MAX_DUPLICATE_AUDIO_METADATA_CHARACTERS)
+          return blocked({
+            kind: 'audio-content',
+            lane,
+            clipId: clip.id,
+            field: 'held-placement-metadata',
+          });
+      }
       const transcript =
         clip.transcript === undefined ? undefined : structuredClone(clip.transcript);
       const replacementIssue = rebindReplacementAssets({
@@ -274,25 +303,28 @@ export function planReviewProjectAudio(args: {
           : undefined;
       if (text && !textSnapshot)
         return blocked({ kind: 'audio-resources', lane, clipId: clip.id, field: 'text-snapshot' });
-      const converted = convertResultClip({
-        input: args,
-        clip,
-        lane,
-        index,
-        asset,
-        track,
-        suppress: mutedByTakes.has(clip.id),
-      });
-      if (!converted) return blocked({ kind: 'audio-input', lane, clipId: clip.id });
-      const retained = {
-        ...converted,
-        ...(transcript === undefined ? {} : { transcript }),
-        ...(textSnapshot ? { textSnapshot } : {}),
-      };
-      if (!isVideoProjectClip(retained))
-        return blocked({ kind: 'audio-input', lane, clipId: clip.id });
-      clips.push(retained);
-      usedAssets.set(asset.id, asset);
+      for (const [part, slice] of audible.entries()) {
+        const converted = convertResultClip({
+          input: args,
+          clip: slice,
+          lane,
+          index,
+          part,
+          asset,
+          track,
+          suppress: mutedByTakes.has(clip.id),
+        });
+        if (!converted) return blocked({ kind: 'audio-input', lane, clipId: clip.id });
+        const retained = {
+          ...converted,
+          ...(transcript === undefined ? {} : { transcript }),
+          ...(textSnapshot ? { textSnapshot } : {}),
+        };
+        if (!isVideoProjectClip(retained))
+          return blocked({ kind: 'audio-input', lane, clipId: clip.id });
+        clips.push(retained);
+        usedAssets.set(asset.id, asset);
+      }
     }
   }
   if (!parseVideoProjectSourceVoiceoverDocuments(sourceVoiceoverDocuments))
@@ -531,17 +563,20 @@ function convertResultClip(args: {
   clip: QuickEditAudioClip;
   lane: Lane;
   index: number;
+  part: number;
   asset: VideoProjectAsset;
   track: VideoProjectTrack;
   suppress: boolean;
 }): VideoProjectAudioClip | null {
   const { clip, lane, index, asset, track } = args;
-  const rate = clip.tempo ?? 1;
-  const duration = clip.duration / rate;
-  const id = `${args.input.operationId}:${lane}:${index}`;
+  const rate = clip.playbackRate ?? clip.tempo ?? 1;
+  const duration = clip.playbackRate === undefined ? clip.duration / rate : clip.duration;
+  const sourceDuration = clip.playbackRate === undefined ? clip.duration : duration * rate;
+  const originalId = `${args.input.operationId}:${lane}:${index}`;
+  const id = args.part ? `${originalId}:${args.part}` : originalId;
   const converted: VideoProjectAudioClip = {
     id,
-    sourceInstanceId: id,
+    sourceInstanceId: originalId,
     ...(clip.audioProcessing ? { audioProcessing: structuredClone(clip.audioProcessing) } : {}),
     type: 'AUDIO',
     trackId: track.id,
@@ -553,6 +588,17 @@ function convertResultClip(args: {
     startTime: clip.timelineStart,
     duration,
     durationMode: 'project',
+    ...(clip.fadePhase
+      ? {
+          playbackWindow: {
+            offset: 0,
+            fadePhase: {
+              offset: clip.fadePhase.offset / rate,
+              duration: clip.fadePhase.duration / rate,
+            },
+          },
+        }
+      : {}),
     ...(lane === 'voiceover' && args.suppress && args.input.originalAudioTarget
       ? {
           originalAudioMute: {
@@ -562,7 +608,7 @@ function convertResultClip(args: {
         }
       : {}),
     sourceStart: clip.sourceOffset,
-    sourceDuration: clip.duration,
+    sourceDuration,
     playbackRate: rate,
     muted: clip.muted,
     volume: clip.volume,

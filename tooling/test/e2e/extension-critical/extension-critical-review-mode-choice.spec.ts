@@ -425,7 +425,7 @@ for (const { width, height, theme } of [
       await expect(transition).toHaveCount(1);
       await expect(freeze).toHaveCount(1);
       await expect.poll(duration).toBeCloseTo(advancedDuration, 2);
-      if (width === 1920) {
+      {
         const projectId = new URL(page.url()).searchParams.get('mediaId')!;
         const persisted = () => readNativeReviewWorkspace(page, projectId);
         const savedMusic = async () => {
@@ -463,8 +463,20 @@ for (const { width, height, theme } of [
           .poll(savedMusic)
           .toEqual([expect.objectContaining({ id: clipId, timeDomain: 'result', duration: 8.5 })]);
         const originalMusic = await savedMusic();
+        const freezeId = (await freeze.getAttribute('data-review-removal-key'))?.slice(
+          'edit:'.length
+        );
+        expect(freezeId).toBeTruthy();
+        expect(originalMusic[0]!.timelineStart).toBeGreaterThan(2);
         expect(originalMusic[0]!.timelineStart).toBeLessThan(4);
         expect(originalMusic[0]!.timelineStart + originalMusic[0]!.duration).toBeGreaterThan(6);
+        const clipBounds = () =>
+          clip.evaluate((node) => {
+            const box = node.getBoundingClientRect();
+            const lane = node.closest('[data-audio-lane]')!.getBoundingClientRect();
+            return { left: box.left - lane.left, right: box.right - lane.left };
+          });
+        const beforeCut = await clipBounds();
         await button('gallery.videoReview.moreActions').click();
         await page
           .getByRole('menuitem', {
@@ -475,8 +487,7 @@ for (const { width, height, theme } of [
         await expect(switchMode).toHaveAttribute('aria-pressed', 'false');
         await expect(music).toHaveCount(0);
         const cut = dialog.locator('[data-ui="gallery.videoReview.editBlock"]');
-        // The snapped 4–6s Cut intersects the clip body without removing its start.
-        await selectRulerRange(page, ruler, 3 / 12, 5 / 12);
+        await selectRulerRange(page, ruler, 1 / 12, 4 / 12);
         await button('gallery.videoReview.cutMode').click();
         await expect(cut).toHaveCount(1);
         await expect
@@ -484,25 +495,77 @@ for (const { width, height, theme } of [
             const workspace = await persisted();
             return workspace?.history[workspace.cursor - 1];
           })
-          .toMatchObject({ target: 'edit', after: { kind: 'cut', start: 4, end: 6 } });
-        expect(await savedMusic()).toEqual(originalMusic);
+          .toMatchObject({ target: 'edit', after: { kind: 'cut', start: 2, end: 4 } });
+        const retainedMusic = await savedMusic();
+        expect(retainedMusic).toEqual([expect.objectContaining(originalMusic[0]!)]);
+        expect(retainedMusic[0]?.freezePlacement).toEqual(
+          expect.arrayContaining([expect.objectContaining({ freezeId })])
+        );
 
         const beforeRefusal = await persisted();
-        await selectRulerRange(page, ruler, 8.5 / 12, 11.5 / 12);
+        await selectRulerRange(page, ruler, 5 / 12, 8 / 12);
         await button('gallery.videoReview.cutMode').click();
         await expect(
-          dialog.getByText(
-            translate('gallery.videoReview.simpleConflictHiddenAdvancedItem', 'en'),
-            {
-              exact: true,
-            }
-          )
+          dialog.getByText(translate('gallery.videoReview.simpleConflictHiddenFreeze', 'en'), {
+            exact: true,
+          })
         ).toBeVisible();
         await expect(cut).toHaveCount(1);
         expect(await persisted()).toEqual(beforeRefusal);
         await switchMode.click();
         await expect(clip).toHaveAttribute('data-audio-id', clipId!);
-        expect(await savedMusic()).toEqual(originalMusic);
+        await clip.scrollIntoViewIfNeeded();
+        const verifyBounds = async () => {
+          const after = await clipBounds();
+          expect(Math.abs(after.left - beforeCut.left)).toBeLessThanOrEqual(1);
+          expect(Math.abs(after.right - beforeCut.right)).toBeLessThanOrEqual(1);
+        };
+        await verifyBounds();
+        await page.screenshot({
+          path: info.outputPath('music-retained-after-cut.png'),
+          fullPage: false,
+        });
+        await button('gallery.videoReview.undo').click();
+        await expect(cut).toHaveCount(1);
+        await expect.poll(savedMusic).toEqual(originalMusic);
+        await verifyBounds();
+        await button('gallery.videoReview.redo').click();
+        await expect.poll(savedMusic).toEqual(retainedMusic);
+        await verifyBounds();
+        await page.reload();
+        await expect(clip).toHaveAttribute('data-audio-id', clipId!);
+        await clip.scrollIntoViewIfNeeded();
+        await verifyBounds();
+        const drag = async (target: Locator, pixels: number) => {
+          const box = (await target.boundingBox())!;
+          const x = box.x + box.width / 2;
+          const y = box.y + box.height / 2;
+          await page.mouse.move(x, y);
+          await page.keyboard.down('Alt');
+          await page.mouse.down();
+          await page.mouse.move(x + pixels, y, { steps: 4 });
+          await page.mouse.up();
+          await page.keyboard.up('Alt');
+        };
+        await drag(clip.locator('[data-audio-edge="start"]'), 20);
+        await expect.poll(async () => (await savedMusic())[0]?.duration).toBeLessThan(8.5);
+        const trimmedBounds = await clipBounds();
+        expect(Math.abs(trimmedBounds.left - beforeCut.left - 20)).toBeLessThanOrEqual(1);
+        expect(Math.abs(trimmedBounds.right - beforeCut.right)).toBeLessThanOrEqual(1);
+        const trimmedClip = (await savedMusic())[0]!;
+        expect(trimmedClip.sourceOffset).toBeGreaterThan(0);
+        await drag(clip.locator('[data-review-snap-domain="display"]'), 30);
+        await expect
+          .poll(async () => (await savedMusic())[0]?.freezePlacement)
+          .not.toEqual(trimmedClip.freezePlacement);
+        const movedBounds = await clipBounds();
+        expect(Math.abs(movedBounds.left - trimmedBounds.left - 30)).toBeLessThanOrEqual(1);
+        expect(Math.abs(movedBounds.right - trimmedBounds.right - 30)).toBeLessThanOrEqual(1);
+        expect((await savedMusic())[0]).toMatchObject({
+          id: clipId,
+          duration: trimmedClip.duration,
+          sourceOffset: trimmedClip.sourceOffset,
+        });
       }
     } finally {
       host.server.closeAllConnections();

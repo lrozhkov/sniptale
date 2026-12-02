@@ -65,7 +65,8 @@ import {
 import type { TrackMenuCommand } from './track-controls-menu';
 import { ReviewButton, reviewTextButtonClassName } from './controls';
 import { createTrackProjection, type ReviewTrackProjection } from './track-projection';
-import { ReviewTimeline } from './timeline';
+import { ReviewTimeline, type ReviewTimelineZoomAnchor } from './timeline';
+import type { ReviewAuthoredSelectionDisplay } from './use-review-selection';
 import type { ReviewWaveform } from '../../workflows/video-review/waveform';
 import {
   ReviewTimelineToolbar,
@@ -126,7 +127,8 @@ type TimelineBindingProps = {
   fillHeight?: boolean;
   playbackRange?: ReviewPlaybackRange | null | undefined;
   onPlaybackRange?: ((range: ReviewPlaybackRange | null) => void) | undefined;
-  zoomAnchor?: number | null | undefined;
+  zoomAnchor?: ReviewTimelineZoomAnchor | undefined;
+  authoredSelectionDisplay?: ReviewAuthoredSelectionDisplay | undefined;
   beforeAction?: ReviewBeforeAction | undefined;
   editing: Omit<Editing, 'cutting' | 'exporter'> & {
     addFreeze?(): void;
@@ -524,6 +526,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           sourceRangeKind={props.editing.mode ?? undefined}
           placementHints={reviewCursorPlacementHints(effectiveProps, focus.tool.hint)}
           zoomAnchor={props.zoomAnchor}
+          authoredSelectionDisplay={props.authoredSelectionDisplay}
           beforeAction={props.beforeAction}
           onOpenExport={() => (props.beforeAction ?? ((action) => action()))(props.onOpenExport)}
           exportActive={props.exportActive}

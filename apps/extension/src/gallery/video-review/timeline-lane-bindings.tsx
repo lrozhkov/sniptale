@@ -130,6 +130,19 @@ export function ReviewAudioLane(props: {
       onSelect={props.audio.setSelectedId}
       onMoveClip={props.audio.moveClip}
       onTrimClip={props.audio.trimClip}
+      onPlaceHeldClip={(lane, clip) => {
+        const { id, timelineStart, duration, sourceOffset, fadeIn, fadeOut, freezePlacement } =
+          clip;
+        if (freezePlacement)
+          props.audio.patchClip(lane, id, {
+            timelineStart,
+            duration,
+            sourceOffset,
+            fadeIn,
+            fadeOut,
+            freezePlacement,
+          });
+      }}
       onOriginal={props.audio.setOriginal}
       onImportFile={props.onImportFile}
     />

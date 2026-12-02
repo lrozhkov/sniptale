@@ -810,47 +810,31 @@ it('protects saved music in Simple and preserves Advanced cut behavior', async (
     act(() => root.render(<Harness />));
     expect(advancedState.advanced.ui.mode).toBe('basic');
 
-    // 1. Simple cut 3..5s (after hold) would shorten held result-domain music (5s -> 4s) and is
-    // refused with zero session or history mutation.
-    const historyBefore = session.getSnapshot().snapshot.workspace.history.length;
+    const snapshot = () => session.getSnapshot();
+    const historyBefore = snapshot().snapshot.workspace.history.length;
     const refusedAdd = await act(() =>
-      tools.cuts.commitRange({ kind: 'range', start: 3, end: 5 }, null, 'cut')
+      tools.cuts.commitRange({ kind: 'range', start: 0, end: 2 }, null, 'cut')
     );
     expect(refusedAdd).toBe(false);
-    expect(onConflict).toHaveBeenCalledExactlyOnceWith('hidden-advanced-item');
-    expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(historyBefore);
-    expect(session.getSnapshot().document.edits).toEqual([holdEdit]);
-    expect(session.getSnapshot().document.advancedContent.audio.music).toEqual([
-      expect.objectContaining({
-        id: 'music-held',
-        timelineStart: 2,
-        duration: 5,
-        timeDomain: 'result',
-      }),
-      expect.objectContaining({
-        id: 'music-free',
-        timelineStart: 4,
-        duration: 1,
-        timeDomain: 'result',
-      }),
-    ]);
-
-    // 2. Compatible Simple cut 0..1s (before hold) commits: held music retimes to 1..6s in result
-    // time without duration loss, while non-hold music is canonically anchored onto source 2..3s.
+    expect(onConflict).toHaveBeenCalledExactlyOnceWith('hidden-freeze');
+    expect(snapshot().snapshot.workspace.history).toHaveLength(historyBefore);
+    expect(snapshot().document.edits).toEqual([holdEdit]);
     onConflict.mockClear();
-    const compatibleAdd = await act(() =>
-      tools.cuts.commitRange({ kind: 'range', start: 0, end: 1 }, null, 'cut')
-    );
-    expect(compatibleAdd).toBe(true);
-    expect(onConflict).not.toHaveBeenCalled();
-    expect(session.getSnapshot().document.edits).toHaveLength(2);
-    const anchoredMusicAfterLeadCut = session.getSnapshot().document.advancedContent.audio.music;
-    expect(anchoredMusicAfterLeadCut).toEqual([
+
+    // Cuts that only hide part of a clip preserve the entire authored placement.
+    const addCut = (start: number, end: number) =>
+      act(() => tools.cuts.commitRange({ kind: 'range', start, end }, null, 'cut'));
+    expect(await addCut(0, 1)).toBe(true);
+    const music = snapshot().document.advancedContent.audio.music;
+    expect(music).toEqual([
       expect.objectContaining({
         id: 'music-held',
-        timelineStart: 1,
+        timelineStart: 2,
         duration: 5,
         timeDomain: 'result',
+        freezePlacement: expect.arrayContaining([
+          expect.objectContaining({ freezeId: holdEdit.id }),
+        ]),
       }),
       expect.objectContaining({
         id: 'music-free',
@@ -859,105 +843,33 @@ it('protects saved music in Simple and preserves Advanced cut behavior', async (
         sourceAnchor: [{ start: 2, end: 3, offset: 0, duration: 1 }],
       }),
     ]);
-    expect(anchoredMusicAfterLeadCut[1]?.timeDomain).toBeUndefined();
-
-    // 3. Compatible Simple tail cut 5..6s (after hold) fits after held music (1..6s on 6s result).
-    const compatibleTailAdd = await act(() =>
-      tools.cuts.commitRange({ kind: 'range', start: 5, end: 6 }, null, 'cut')
-    );
-    expect(compatibleTailAdd).toBe(true);
-    expect(onConflict).not.toHaveBeenCalled();
-    expect(session.getSnapshot().document.edits).toHaveLength(3);
-    const leadCut = session
-      .getSnapshot()
-      .document.edits.find((edit) => edit.kind === 'cut' && edit.start === 0 && edit.end === 1)!;
-    const tailCut = session
-      .getSnapshot()
-      .document.edits.find((edit) => edit.kind === 'cut' && edit.start === 5 && edit.end === 6)!;
-
-    // 4. Resizing tail cut 5..6s to 4..6s in Simple mode shortens held music (5s -> 4s) without
-    // covering the freeze hold, so it is refused and leaves history, cuts, and music intact.
-    const historyBeforeResize = session.getSnapshot().snapshot.workspace.history.length;
-    const refusedResize = await act(() =>
-      tools.cuts.commitRange({ kind: 'range', start: 4, end: 6 }, tailCut)
-    );
-    expect(refusedResize).toBe(false);
-    expect(onConflict).toHaveBeenCalledExactlyOnceWith('hidden-advanced-item');
-    expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(historyBeforeResize);
+    expect(await addCut(5, 6)).toBe(true);
+    const leadCut = snapshot().document.edits.find(
+      (edit) => edit.kind === 'cut' && edit.start === 0
+    )!;
+    const tailCut = snapshot().document.edits.find(
+      (edit) => edit.kind === 'cut' && edit.start === 5
+    )!;
     expect(
-      session.getSnapshot().document.edits.find((edit) => edit.id === tailCut.id)
-    ).toMatchObject({ start: 5, end: 6 });
-    expect(session.getSnapshot().document.advancedContent.audio.music).toEqual([
-      expect.objectContaining({
-        id: 'music-held',
-        timelineStart: 1,
-        duration: 5,
-        timeDomain: 'result',
-      }),
-      expect.objectContaining({
-        id: 'music-free',
-        timelineStart: 2,
-        duration: 1,
-        sourceAnchor: [{ start: 2, end: 3, offset: 0, duration: 1 }],
-      }),
-    ]);
+      await act(() => tools.cuts.commitRange({ kind: 'range', start: 4, end: 6 }, tailCut))
+    ).toBe(true);
+    expect(snapshot().document.advancedContent.audio.music).toEqual(music);
+    expect(onConflict).not.toHaveBeenCalled();
 
-    // 5. Moving lead cut 0..1s to 3..4s (after hold) in Simple mode shifts held music start back
-    // to 2s on a 6s result (shortening 5s -> 4s), so it is refused with zero mutation.
-    onConflict.mockClear();
-    const refusedMove = await act(() =>
-      tools.cuts.commitRange({ kind: 'range', start: 3, end: 4 }, leadCut)
-    );
-    expect(refusedMove).toBe(false);
-    expect(onConflict).toHaveBeenCalledExactlyOnceWith('hidden-advanced-item');
-    expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(historyBeforeResize);
-    expect(
-      session.getSnapshot().document.edits.find((edit) => edit.id === leadCut.id)
-    ).toMatchObject({ start: 0, end: 1 });
-    expect(session.getSnapshot().document.advancedContent.audio.music).toEqual([
-      expect.objectContaining({
-        id: 'music-held',
-        timelineStart: 1,
-        duration: 5,
-        timeDomain: 'result',
-      }),
-      expect.objectContaining({
-        id: 'music-free',
-        timelineStart: 2,
-        duration: 1,
-        sourceAnchor: [{ start: 2, end: 3, offset: 0, duration: 1 }],
-      }),
-    ]);
-
-    // 6. Switching to Advanced mode permits the shortening resize: held music clips to 4s in
-    // result time while the source-anchored non-hold clip remains preserved.
+    const beforeMove = snapshot().snapshot.workspace;
+    const coverHold = () =>
+      act(() => tools.cuts.commitRange({ kind: 'range', start: 0, end: 2 }, leadCut));
+    expect(await coverHold()).toBe(false);
+    expect(onConflict).toHaveBeenCalledExactlyOnceWith('hidden-freeze');
+    expect(snapshot().snapshot.workspace).toEqual(beforeMove);
     onConflict.mockClear();
     await act(async () => {
       advancedState.setMode('advanced');
       await advancedState.flush();
     });
-    const advancedResize = await act(() =>
-      tools.cuts.commitRange({ kind: 'range', start: 4, end: 6 }, tailCut)
-    );
-    expect(advancedResize).toBe(true);
+    expect(await coverHold()).toBe(true);
     expect(onConflict).not.toHaveBeenCalled();
-    expect(
-      session.getSnapshot().document.edits.find((edit) => edit.id === tailCut.id)
-    ).toMatchObject({ start: 4, end: 6 });
-    expect(session.getSnapshot().document.advancedContent.audio.music).toEqual([
-      expect.objectContaining({
-        id: 'music-held',
-        timelineStart: 1,
-        duration: 4,
-        timeDomain: 'result',
-      }),
-      expect.objectContaining({
-        id: 'music-free',
-        timelineStart: 2,
-        duration: 1,
-        sourceAnchor: [{ start: 2, end: 3, offset: 0, duration: 1 }],
-      }),
-    ]);
+    expect(snapshot().document.advancedContent.audio.music).toEqual(music);
   } finally {
     await session.dispose();
     act(() => root.unmount());

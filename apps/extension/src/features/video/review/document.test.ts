@@ -1807,6 +1807,135 @@ it('refuses zero-width generated text anchors while keeping unflagged v42 cut re
   expect(legacy.advancedContent.annotationEffects?.textClips?.[0]).toEqual(tinyClip);
 });
 
+it.each(['music', 'voiceover'] as const)(
+  'retains the authored $0 interval and asset phase when Cut starts inside it before a freeze',
+  (lane) => {
+    const clip = {
+      id: 'held-audio',
+      assetId: 'project-asset:held-audio',
+      timeDomain: 'result' as const,
+      timelineStart: 2.4,
+      duration: 8.5,
+      sourceOffset: 0.25,
+      volume: 0.8,
+      muted: false,
+      fadeIn: 0.2,
+      fadeOut: 0.3,
+    };
+    const content = createQuickEditAdvancedContent();
+    content.audio[lane] = [clip];
+    const freeze = {
+      id: 'hold',
+      kind: 'freeze' as const,
+      start: 6,
+      end: 6,
+      requestedStart: 6,
+      requestedEnd: 6,
+      duration: 2,
+      frameTime: 6,
+      frameDuration: 0.1,
+    };
+    const baseline = {
+      edits: [freeze],
+      annotations: [],
+      canvasComments: [],
+      advancedContent: content,
+    };
+    const cut = {
+      id: 'cut',
+      kind: 'cut' as const,
+      start: 2,
+      end: 4,
+      requestedStart: 2,
+      requestedEnd: 4,
+    };
+    const legacy = {
+      id: 'legacy',
+      at: 1,
+      target: 'edit' as const,
+      before: null,
+      after: cut,
+      preserveVoiceoverAnchors: true as const,
+      preserveAudioAnchors: true as const,
+    };
+    const operation = { ...legacy, id: 'anchoring-cut', preserveHeldAudioAnchors: true as const };
+    const after = replayReviewHistory([operation], 1, source, baseline);
+    expect(after.advancedContent.audio[lane]).toEqual([expect.objectContaining(clip)]);
+    const project = (doc: typeof after) =>
+      projectReviewVoiceover(
+        doc.advancedContent.audio[lane],
+        doc.advancedContent.audio.voiceoverSegments,
+        lane === 'music' ? 'fill' : 'continue'
+      );
+    const slices = project(after);
+    expect(slices).toHaveLength(1);
+    expect(slices[0]).toMatchObject({
+      id: clip.id,
+      timelineStart: 2,
+      sourceOffset: expect.closeTo(1.85, 8),
+      duration: expect.closeTo(6.9, 8),
+      playbackRate: 1,
+      fadePhase: { offset: expect.closeTo(1.6, 8), duration: 8.5 },
+    });
+    const speed = {
+      id: 'later-speed',
+      kind: 'speed' as const,
+      start: 4,
+      end: 5.5,
+      requestedStart: 4,
+      requestedEnd: 5.5,
+      rate: 16 as const,
+      audio: 'mute' as const,
+    };
+    const refitted = applyReviewOperation(
+      after,
+      {
+        ...operation,
+        id: 'add-speed',
+        before: null,
+        after: speed,
+      },
+      source
+    );
+    expect(project(refitted).every((slice) => slice.playbackRate === 1)).toBe(true);
+    expect(refitted.advancedContent.audio[lane][0]).toMatchObject({
+      id: clip.id,
+      duration: clip.duration,
+      sourceOffset: clip.sourceOffset,
+    });
+    const newHold = {
+      ...freeze,
+      id: 'new-hold',
+      start: 5,
+      end: 5,
+      requestedStart: 5,
+      requestedEnd: 5,
+      frameTime: 5,
+      duration: 0.5,
+    };
+    const afterHold = applyReviewOperation(
+      after,
+      {
+        ...operation,
+        id: 'add-hold',
+        before: null,
+        after: newHold,
+      },
+      source
+    );
+    expect(afterHold.advancedContent.audio[lane][0]?.freezePlacement).toEqual(
+      expect.arrayContaining([expect.objectContaining({ freezeId: newHold.id })])
+    );
+    const deleteCut = { ...operation, id: 'remove-cut', before: cut, after: null };
+    const restored = replayReviewHistory([operation, deleteCut], 2, source, baseline);
+    expect(project(restored)).toEqual([
+      expect.objectContaining({ ...clip, duration: expect.closeTo(clip.duration, 8) }),
+    ]);
+    const old = replayReviewHistory([legacy], 1, source, baseline);
+    expect(project(old)).toEqual([{ ...clip, timelineStart: 2 }]);
+  }
+);
+
 it('anchors non-hold music and voiceover across Cut apply/move/delete/undo while preserving legacy Cut', async () => {
   const { CANONICAL_REVIEW_EDIT_FLAGS } = await import('./document');
   expect(CANONICAL_REVIEW_EDIT_FLAGS.preserveAudioAnchors).toBe(true);

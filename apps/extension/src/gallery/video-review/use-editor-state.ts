@@ -52,9 +52,11 @@ import {
 } from '../../features/video/review/advanced/effective';
 import { useReviewTransport } from './use-review-transport';
 import {
+  reviewHeldAudioSelectionPlacement,
   reviewSelectionSeekTarget,
   reviewSelectionSourceTime,
   useReviewSelection,
+  type ReviewAuthoredSelectionDisplay,
   type ReviewSelectionSeekIntent,
   type ReviewTimelinePointerCapture,
 } from './use-review-selection';
@@ -91,6 +93,27 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
     zoom,
     cuts,
   } = core;
+  const [authoredSelectionDisplay, setAuthoredSelectionDisplay] = useState<{
+    view: ReviewAuthoredSelectionDisplay;
+    sourceId: string;
+    edits: typeof snapshot.document.edits;
+    navigationRevision: number;
+  } | null>(null);
+  useEffect(() => {
+    if (core.playing || advanced.ui.mode !== 'advanced') setAuthoredSelectionDisplay(null);
+  }, [core.playing, advanced.ui.mode]);
+  const seekAuthoredSelectionDisplay = (
+    sourceTime: number,
+    view: ReviewAuthoredSelectionDisplay
+  ) => {
+    core.seek(sourceTime, false);
+    setAuthoredSelectionDisplay({
+      view,
+      sourceId: resource.url,
+      edits: snapshot.document.edits,
+      navigationRevision: core.transport.getStatusSnapshot().navigationRevision,
+    });
+  };
   const wiring = useReviewEditorWiring({
     commands: core.commands,
     session,
@@ -150,6 +173,8 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
       intent
     );
     if (target?.domain === 'result') core.seekResult(target.time);
+    else if (target?.displayTime !== undefined)
+      seekAuthoredSelectionDisplay(target.time, { time: target.displayTime });
     else if (target) core.seek(target.time, false);
   };
   const actionsApplied = resolveQuickEditEffectiveState(advanced).actionsApplied;
@@ -278,6 +303,15 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
   });
   return {
     ...state,
+    authoredSelectionDisplay:
+      !core.playing &&
+      advanced.ui.mode === 'advanced' &&
+      authoredSelectionDisplay?.sourceId === resource.url &&
+      authoredSelectionDisplay.edits === snapshot.document.edits &&
+      authoredSelectionDisplay.navigationRevision === core.navigationRevision
+        ? authoredSelectionDisplay.view
+        : undefined,
+    seekAuthoredSelectionDisplay,
     sourceStyles,
     interactionEditor,
     cursorMotion,
@@ -1121,16 +1155,19 @@ function assembleReviewEditorState(
   const { snapshot, composer, advancedState, selected, hovered, setActiveSelection, time, cuts } =
     core;
   const { audio, text, canvasComments, comments, telemetry, projected } = wiring;
+  const heldAudio = reviewHeldAudioSelectionPlacement(core.activeSelection, core.advanced);
   return {
     ...core,
-    zoomAnchor: reviewSelectionSourceTime(
-      core.activeSelection,
-      snapshot.document,
-      core.advanced,
-      core.source.duration,
-      projected.markers,
-      wiring.exporter.index === null || !!wiring.exporter.index.audioCodec
-    ),
+    zoomAnchor: heldAudio
+      ? { heldAudio }
+      : reviewSelectionSourceTime(
+          core.activeSelection,
+          snapshot.document,
+          core.advanced,
+          core.source.duration,
+          projected.markers,
+          wiring.exporter.index === null || !!wiring.exporter.index.audioCodec
+        ),
     editing: { ...cuts, exporter: wiring.exporter },
     moveHistory: wiring.moveHistory,
     annotationToolCancellation: wiring.annotationToolCancellation,

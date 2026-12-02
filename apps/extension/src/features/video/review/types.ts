@@ -137,6 +137,8 @@ export interface ReviewEditPolicyFlags {
   preserveVoiceoverAnchors?: true;
   /** Anchors non-hold music and imported voiceover clips across CUT changes; absent on legacy history. */
   preserveAudioAnchors?: true;
+  /** Preserves result audio placed through Freeze intervals when Cut changes. */
+  preserveHeldAudioAnchors?: true;
   /** Text follows native voiceover timing only for operations that record this policy. */
   preserveTextAnchors?: true;
   /** Result-time text keeps offsets inside inserted holds; absent on legacy history. */

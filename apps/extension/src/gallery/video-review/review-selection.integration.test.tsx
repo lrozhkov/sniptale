@@ -850,6 +850,132 @@ vi.mock('../../workflows/sync-transfer/editing-admission', () => ({
   ensureNativeEditingRootAvailable: vi.fn(async () => undefined),
 }));
 
+it.each([
+  {
+    name: 'inside the hold',
+    timelineStart: 2.25,
+    duration: 0.5,
+    center: 2.5,
+    freezePlacement: [
+      { start: 0.25, end: 0.75, offset: 0, rate: 1, freezeId: 'hold', sourceTime: 2 },
+    ],
+  },
+  {
+    name: 'across footage and the hold',
+    timelineStart: 1.5,
+    duration: 3,
+    center: 3,
+    freezePlacement: [
+      { start: 1.5, end: 2, offset: 0, rate: 1 },
+      { start: 0, end: 2, offset: 0.5, rate: 1, freezeId: 'hold', sourceTime: 2 },
+      { start: 2, end: 2.5, offset: 2.5, rate: 1 },
+    ],
+  },
+])(
+  'keeps a covered Freeze selection $name and clears it on a later seek',
+  async ({ timelineStart, duration, center, freezePlacement }) => {
+    const { createQuickEditAdvancedContent } =
+      await import('../../features/video/review/advanced/defaults');
+    const { buildReviewTimeMap } = await import('../../features/video/review/timeline');
+    const before = createQuickEditAdvancedContent();
+    const after = createQuickEditAdvancedContent();
+    const freeze = {
+      id: 'hold',
+      kind: 'freeze' as const,
+      start: 2,
+      end: 2,
+      requestedStart: 2,
+      requestedEnd: 2,
+      duration: 2,
+      frameTime: 2,
+      frameDuration: 0.1,
+    };
+    const cut = {
+      id: 'cut',
+      kind: 'cut' as const,
+      start: 1,
+      end: 3,
+      requestedStart: 1,
+      requestedEnd: 3,
+    };
+    after.audio.voiceoverSegments = buildReviewTimeMap(4, [freeze, cut]);
+    after.audio.music = [
+      {
+        id: 'held',
+        assetId: 'asset:held',
+        timeDomain: 'result',
+        timelineStart,
+        duration,
+        sourceOffset: 0,
+        volume: 1,
+        muted: false,
+        fadeIn: 0,
+        fadeOut: 0,
+        freezePlacement,
+      },
+    ];
+    const fixture = createEditorFixture(integration, {
+      history: [
+        { id: 'add-hold', at: 1, target: 'edit', before: null, after: freeze },
+        { id: 'add-cut', at: 2, target: 'edit', before: null, after: cut },
+        { id: 'add-audio', at: 3, target: 'advancedContent', before, after },
+      ],
+    });
+    try {
+      vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+      await act(async () =>
+        fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+      );
+      await fixture.click('advancedEditing');
+      const pane = fixture.host.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.timePlane"]'
+      )!;
+      const selectionOverlay = () =>
+        fixture.host.querySelector<HTMLElement>(
+          '[data-ui="gallery.videoReview.playbackRangeOverlay"]'
+        );
+      await act(async () =>
+        fixture.host
+          .querySelector<HTMLButtonElement>(
+            '[data-review-header-track="music"] [data-review-track-select]'
+          )!
+          .click()
+      );
+      const clip = fixture.host.querySelector<HTMLElement>('[data-audio-id="held"]')!;
+      clip.scrollIntoView = vi.fn();
+      await act(async () =>
+        fixture.host
+          .querySelector<HTMLButtonElement>('[data-track-item="held"] .review-track-items-open')!
+          .click()
+      );
+      expect(pane.getAttribute('aria-valuenow')).toBe(String(center));
+      expect(selectionOverlay()).toBeNull();
+      await fixture.click('selectionInterval');
+      expect(pane.getAttribute('aria-valuenow')).toBe(String(timelineStart));
+      expect(Number.parseFloat(selectionOverlay()!.style.width)).toBeGreaterThan(0);
+      expect(selectionOverlay()!.querySelector('[data-playback-range-edge]')).toBeNull();
+
+      const ruler = fixture.host.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.ruler"]'
+      )!;
+      vi.spyOn(ruler, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 20));
+      Object.assign(ruler, {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => false,
+        releasePointerCapture: vi.fn(),
+      });
+      for (const type of ['pointerdown', 'pointerup'])
+        await act(async () =>
+          ruler.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX: 50 }))
+        );
+      expect(pane.getAttribute('aria-valuenow')).not.toBe(String(timelineStart));
+      expect(selectionOverlay()).toBeNull();
+    } finally {
+      await fixture.cleanup();
+    }
+  }
+);
+
 it('copies, mutes and deletes a multi-selection through the existing command history', async () => {
   const { createQuickEditAdvancedContent } =
     await import('../../features/video/review/advanced/defaults');

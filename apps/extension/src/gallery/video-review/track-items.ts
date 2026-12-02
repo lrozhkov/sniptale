@@ -283,12 +283,14 @@ export function reviewTrackItems(args: {
   }
   if (track === 'voiceover' || track === 'music')
     rows = content.audio[track].map((clip) => {
-      const range = clip.sourceAnchor
-        ? reviewVoiceoverRange(clip)
-        : {
-            start: axis.source(clip.timelineStart),
-            end: axis.source(clip.timelineStart + clip.duration / (clip.tempo ?? 1), 'end'),
-          };
+      const range = clip.freezePlacement
+        ? reviewVisualAnchorSourceRange(clip.freezePlacement)
+        : clip.sourceAnchor
+          ? reviewVoiceoverRange(clip)
+          : {
+              start: axis.source(clip.timelineStart),
+              end: axis.source(clip.timelineStart + clip.duration / (clip.tempo ?? 1), 'end'),
+            };
       return {
         id: clip.id,
         ...range,

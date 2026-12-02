@@ -84,12 +84,20 @@ function createTimelineAxis(duration: number, edits: readonly ReviewEdit[]) {
 export function createTrackProjection(duration: number, edits: readonly ReviewEdit[]) {
   const base = createTimelineAxis(duration, edits);
   const display = createReviewDisplayMap(duration, edits);
+  let audioPlacementDisplay: typeof display | undefined;
   const focus = createTimelineAxis(duration, []);
   const displacedSource = (at: number, pixels: number, width: number) =>
     display.displayToSource(display.sourceToDisplay(at) + (pixels / width) * display.duration);
   return {
     ...base,
     display,
+    audioPlacementDisplay: () =>
+      (audioPlacementDisplay ??= base.cuts.length
+        ? createReviewDisplayMap(
+            duration,
+            edits.filter((edit) => edit.kind !== 'cut')
+          )
+        : display),
     fromDisplay: display.displayToResult,
     originalDuration: duration,
     rawSource: base.source,

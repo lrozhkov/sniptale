@@ -44,7 +44,11 @@ import { hasSourceStyleCollectionOverlap, MAX_QUICK_EDIT_SOURCE_STYLES } from '.
 import { parseQuickEditSourceStyleTransition } from './source-style-transitions';
 import { parseSourceAudioGainRanges } from '../../audio/source-envelope';
 import { parseOriginalAudioMutes, validOriginalAudioMuteBindings } from './original-audio-mutes';
-import { parseVoiceoverSegments } from '../voiceover-validation';
+import {
+  heldAudioProjectionFits,
+  MAX_TOTAL_AUDIO_ANCHOR_SPANS,
+  parseVoiceoverSegments,
+} from '../voiceover-validation';
 
 import { parsePaint, normalizePaintColor } from '@sniptale/foundation/paint';
 import { isBoundedNumber, isUnitInterval } from '../../project/validation/primitives';
@@ -626,10 +630,18 @@ function parseSourceStyles(value: unknown, allowV39Fields: boolean): QuickEditSo
   return styles;
 }
 
-function parseAudioClips(value: unknown): QuickEditAudioClip[] | null {
-  const clips = parseBoundedArray(value, MAX_QUICK_EDIT_AUDIO_CLIPS, (entry) =>
-    parseReviewAudioClip(entry, { allowRate: true })
-  );
+function parseAudioClips(
+  value: unknown,
+  budget: { remaining: number }
+): QuickEditAudioClip[] | null {
+  const clips = parseBoundedArray(value, MAX_QUICK_EDIT_AUDIO_CLIPS, (entry) => {
+    const clip = parseReviewAudioClip(entry, {
+      allowRate: true,
+      maxFreezePlacementSpans: budget.remaining,
+    });
+    budget.remaining -= clip?.freezePlacement?.length ?? 0;
+    return clip;
+  });
   if (!clips) return null;
   const ids = new Set<string>();
   for (const clip of clips) {
@@ -664,26 +676,30 @@ function parseOriginalAudio(value: unknown): QuickEditOriginalAudio | null {
   };
 }
 
-function parseAudioState(value: unknown, allowOriginalSpeech: boolean): QuickEditAudioState | null {
+function parseAudioState(value: unknown, version: unknown): QuickEditAudioState | null {
   if (!isRecord(value)) return null;
-  if (value['originalSpeech'] !== undefined && !allowOriginalSpeech) return null;
+  if (value['originalSpeech'] !== undefined && !supportsAdvancedSchema(version, 7)) return null;
   const originalSpeech =
     value['originalSpeech'] === undefined
       ? undefined
       : parseReviewOriginalSpeech(value['originalSpeech']);
   if (originalSpeech === null) return null;
   const original = parseOriginalAudio(value['original']);
-  const voiceover = parseAudioClips(value['voiceover']);
-  const music = parseAudioClips(value['music']);
+  const budget = {
+    remaining: supportsAdvancedSchema(version, 48) ? MAX_TOTAL_AUDIO_ANCHOR_SPANS : 0,
+  };
+  const voiceover = parseAudioClips(value['voiceover'], budget);
+  const music = parseAudioClips(value['music'], budget);
   if (!original || !voiceover || !music) return null;
+  const clips = [...voiceover, ...music];
   const segments =
     value['voiceoverSegments'] === undefined
       ? undefined
       : parseVoiceoverSegments(value['voiceoverSegments']);
   if (
     segments === null ||
-    (voiceover.some((clip) => clip.sourceAnchor) && !segments) ||
-    (music.some((clip) => clip.sourceAnchor) && !segments) ||
+    (!segments && clips.some((clip) => clip.sourceAnchor)) ||
+    !heldAudioProjectionFits(clips, segments) ||
     music.some((clip) => clip.tempo !== undefined)
   )
     return null;
@@ -870,7 +886,7 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
       zoom?.regions.some((region) => region.cursorComposition !== undefined))
   )
     return null;
-  const audio = parseAudioState(raw['audio'], supportsAdvancedSchema(raw['schemaVersion'], 7));
+  const audio = parseAudioState(raw['audio'], raw['schemaVersion']);
   if (
     audio &&
     !supportsAdvancedSchema(raw['schemaVersion'], 44) &&
@@ -1041,7 +1057,7 @@ export function supportsAdvancedSchema(version: unknown, firstHistorical: number
     version === QUICK_EDIT_ADVANCED_SCHEMA_VERSION ||
     [
       2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-      27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
+      27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
     ].some((known) => known >= firstHistorical && version === known)
   );
 }

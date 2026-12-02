@@ -15,7 +15,6 @@ import {
   ReviewTimelinePointerCaptureContext,
 } from './use-review-selection';
 import { ReviewTimelineFragment } from './selection-fragment';
-import type { ReviewPlaybackRange } from './playback-range';
 import { setGalleryQuickEditUrl, clearGalleryQuickEditUrl } from '../platform/browser-driver';
 import { useReviewWorkspaceColor } from './workspace-color';
 import {
@@ -340,12 +339,19 @@ function ReviewEditor({
     features.mode === 'advanced' || !!editing.exporter.index?.audioCodec,
     editing.exporter.index === null || !!editing.exporter.index.audioCodec
   );
-  const applyInterval = (range: ReviewPlaybackRange) => {
+  const applyInterval = (
+    range: NonNullable<ReturnType<typeof reviewTimelineSelectionInterval>>
+  ) => {
     state.pause();
     if (range.result) state.setPlaybackRange(range);
     else {
       state.setPlaybackRange(null);
-      state.seek(range.start, false);
+      if (range.displayRange)
+        state.seekAuthoredSelectionDisplay(range.start, {
+          time: range.displayRange.start,
+          range: range.displayRange,
+        });
+      else state.seek(range.start, false);
     }
     state.setSelection({ kind: 'range', start: range.start, end: range.end });
   };
@@ -761,6 +767,7 @@ function ReviewEditor({
                   playbackRange={state.playbackRange}
                   onPlaybackRange={state.setPlaybackRange}
                   zoomAnchor={state.zoomAnchor}
+                  authoredSelectionDisplay={state.authoredSelectionDisplay}
                   beforeAction={state.beforeAction}
                   historyControls={<ReviewHistoryControlBinding state={state} />}
                   inspectorControls={

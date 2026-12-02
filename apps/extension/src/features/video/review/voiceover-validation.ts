@@ -1,6 +1,6 @@
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { isReviewSpeedRate } from './speed';
-import type { QuickEditVoiceoverAnchor } from './advanced/types';
+import type { QuickEditAudioClip, QuickEditVoiceoverAnchor } from './advanced/types';
 import type { ReviewTimeSegment } from './timeline';
 
 /** Per-clip anchor span limit, matching persisted time-map segment bounds. */
@@ -13,6 +13,32 @@ export const MAX_AUDIO_ANCHOR_CONVERSION_STEPS = 65_536;
 const number = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 172800;
 const equal = (left: number, right: number) => Math.abs(left - right) < 1e-7;
+
+/** Bounds the segment walks and slice allocations of held audio before projection. */
+export function heldAudioProjectionFits(
+  clips: readonly QuickEditAudioClip[],
+  segments: readonly ReviewTimeSegment[] | undefined
+): boolean {
+  let work = 0;
+  for (const clip of clips) {
+    if (!clip.freezePlacement) continue;
+    if (!segments) return false;
+    work += segments.length + clip.freezePlacement.length;
+    if (work > MAX_AUDIO_ANCHOR_CONVERSION_STEPS) return false;
+  }
+  if (!segments || work === 0) return true;
+
+  // The parsed source map is ordered and non-overlapping. Each Freeze must also
+  // occupy a single interval, so its matching spans cannot be visited repeatedly.
+  const freezeIds = new Set<string>();
+  for (const segment of segments) {
+    if (segment.kind === 'speed' && !isReviewSpeedRate(segment.rate)) return false;
+    if (segment.kind !== 'freeze') continue;
+    if (!segment.freezeId || freezeIds.has(segment.freezeId)) return false;
+    freezeIds.add(segment.freezeId);
+  }
+  return true;
+}
 
 interface ParseVoiceoverAnchorsOptions {
   allowRate?: boolean;

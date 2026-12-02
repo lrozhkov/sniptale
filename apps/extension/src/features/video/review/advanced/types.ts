@@ -30,7 +30,7 @@ import type {
 import type { CameraHiddenRange } from '../../project/camera/visibility';
 import type { QuickEditBorder, QuickEditSpotlight } from '../../project/scene/focus-appearance';
 
-export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 47;
+export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 48;
 
 /** Bumped in v2: v1 placements were stored in source time, v2 stores result time. */
 export const QUICK_EDIT_ADVANCED_SCHEMA_V1 = 1;
@@ -300,6 +300,8 @@ export interface QuickEditAudioClip {
   tempo?: number;
   /** Lossless source-video placement; audio offsets remain relative to the intact recording. */
   sourceAnchor?: QuickEditVoiceoverAnchor[];
+  /** Source and Freeze spans retain the authored placement and result-time sample phase across Cuts. */
+  freezePlacement?: NonNullable<ReviewVisualPlacement['visualAnchor']>;
   /** Derived playback projection only; storage parsing intentionally drops these fields. */
   playbackRate?: number;
   fadePhase?: { offset: number; duration: number };

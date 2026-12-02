@@ -1479,7 +1479,7 @@ it('refuses Simple edits whose canonical replay drops authored result-time items
     })
   ).toBeNull();
 
-  // Multi-step plan refuses entire plan when a later step drops an authored held result-time clip.
+  // Multi-step plans can anchor music, but still refuse any Cut covering the hidden hold.
   expect(
     resolveQuickEditSimpleEditPlanConflict({
       mode: 'basic',
@@ -1487,13 +1487,13 @@ it('refuses Simple edits whose canonical replay drops authored result-time items
       source,
       operations: [
         { before: null, after: compatibleCut },
-        { before: hold, after: null },
+        { before: null, after: { ...compatibleCut, id: 'cover-hold', start: 4, end: 5 } },
       ],
     })
-  ).toBe('hidden-advanced-item');
+  ).toBe('hidden-freeze');
 });
 
-it('refuses Simple edits that clip result-domain audio duration while allowing timing shifts', () => {
+it('allows Simple Cuts that retain the whole authored audio even through a hold', () => {
   const source = { duration: 6, width: 1280, height: 720, mimeType: 'video/webm', size: 100 };
   const resultMusic = {
     id: 'music-tail',
@@ -1560,7 +1560,7 @@ it('refuses Simple edits that clip result-domain audio duration while allowing t
     })
   ).toBeNull();
 
-  // Hold-overlapping result audio stays in result time; a cut that clips it is refused in Simple mode.
+  // A tail Cut can hide samples without shortening the authored music clip.
   const hold = {
     id: 'hold-mid',
     kind: 'freeze' as const,
@@ -1592,7 +1592,7 @@ it('refuses Simple edits that clip result-domain audio duration while allowing t
       document: holdDoc,
       source,
     })
-  ).toBe('hidden-advanced-item');
+  ).toBeNull();
   expect(
     resolveQuickEditSimpleEditConflict({
       mode: 'advanced',
@@ -1604,7 +1604,7 @@ it('refuses Simple edits that clip result-domain audio duration while allowing t
     })
   ).toBeNull();
 
-  // Result-domain voiceover duration loss on a hold-overlapping clip is equally refused in Simple mode.
+  // The same non-destructive policy applies to result-domain voiceover.
   const voiceoverDoc = {
     ...holdDoc,
     advancedContent: {
@@ -1632,7 +1632,7 @@ it('refuses Simple edits that clip result-domain audio duration while allowing t
       document: voiceoverDoc,
       source,
     })
-  ).toBe('hidden-advanced-item');
+  ).toBeNull();
 
   // Non-hold shift cut 0-1s anchors cleanly and remains allowed in Simple mode.
   const shiftCut = {
