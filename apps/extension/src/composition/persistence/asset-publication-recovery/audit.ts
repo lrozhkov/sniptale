@@ -148,16 +148,21 @@ export async function collectOrphanAssetObjectsDuringIdle(signal: AbortSignal): 
   if (signal.aborted) return;
   const db = await initDB();
   if ((await hasQuarantinedWebSnapshotReferences(db)) || signal.aborted) return;
-  const [refs, objects, writing, journals] = await Promise.all([
+  const [refs, objects] = await Promise.all([
     db.getAllKeys(ASSET_REFS_STORE),
     listAssetObjectIds(),
-    listWritingAssetIds(),
-    listReadyJournals(),
   ]);
-  const retained = new Set([...refs, ...writing]);
-  const unretained = objects.filter(
-    (id) => !retained.has(id) && !journals.some((journal) => readyJournalClaimsAsset(journal, id))
-  );
+  if (signal.aborted) return;
+  const referenced = new Set(refs);
+  let unretained = objects.filter((id) => !referenced.has(id));
+  if (unretained.length > 0) {
+    const [writing, journals] = await Promise.all([listWritingAssetIds(), listReadyJournals()]);
+    const writingIds = new Set(writing);
+    unretained = unretained.filter(
+      (id) =>
+        !writingIds.has(id) && !journals.some((journal) => readyJournalClaimsAsset(journal, id))
+    );
+  }
   if (signal.aborted) return;
   if (!unretained.length) {
     void maintenanceLog.append({ operation: 'orphans', code: 'empty' });

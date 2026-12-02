@@ -75,6 +75,13 @@ it.each(['ref', 'writing', 'journal'])(
     if (kind === 'journal')
       mocks.journals.mockResolvedValue([{ assetRefs: [{ assetId: 'orphan' }], payload: {} }]);
     await collectOrphanAssetObjectsDuringIdle(new AbortController().signal);
+    if (kind === 'ref') {
+      expect(mocks.writing).not.toHaveBeenCalled();
+      expect(mocks.journals).not.toHaveBeenCalled();
+    } else {
+      expect(mocks.writing).toHaveBeenCalledOnce();
+      expect(mocks.journals).toHaveBeenCalledOnce();
+    }
     expect(mocks.appendLog).toHaveBeenCalledWith({ operation: 'orphans', code: 'empty' });
     expect(mocks.batch).not.toHaveBeenCalled();
     expect(mocks.lifecycle).not.toHaveBeenCalled();
@@ -102,6 +109,8 @@ it('cancels before taking lifecycle or object locks', async () => {
     return ['orphan'];
   });
   await collectOrphanAssetObjectsDuringIdle(controller.signal);
+  expect(mocks.writing).not.toHaveBeenCalled();
+  expect(mocks.journals).not.toHaveBeenCalled();
   expect(mocks.lifecycle).not.toHaveBeenCalled();
   expect(mocks.batch).not.toHaveBeenCalled();
 });

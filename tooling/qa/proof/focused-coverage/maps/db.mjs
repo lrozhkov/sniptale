@@ -156,6 +156,16 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
     ],
   },
   {
+    owner: 'idle-orphan-maintenance',
+    productionFile:
+      'apps/extension/src/composition/persistence/asset-publication-recovery/audit.ts',
+    reason:
+      'Idle discovery requires proof for live writers, concurrent maintenance and pending intent replay.',
+    testFiles: [
+      'apps/extension/src/composition/persistence/asset-publication-recovery/maintenance.integration.test.ts',
+    ],
+  },
+  {
     owner: 'durable-asset-retention-consumers',
     productionFile: 'apps/extension/src/composition/persistence/assets/retention-authority.ts',
     allowCrossOwner: true,
