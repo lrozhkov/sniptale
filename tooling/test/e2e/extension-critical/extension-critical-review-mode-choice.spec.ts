@@ -1,11 +1,30 @@
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import {
+  replayReviewHistory,
+  reviewDocumentBaseline,
+} from '../../../../apps/extension/src/features/video/review/document';
 import { translate } from '../support/catalog-fixture';
-import { clickReviewExport, seedReviewVideo } from '../support/quick-editor-media-fixture';
+import {
+  addReviewFocus,
+  clickReviewExport,
+  seedReviewVideo,
+} from '../support/quick-editor-media-fixture';
 import { readNativeReviewWorkspace } from '../support/native-review-workspace';
 import { startHostServer } from '../support/host-server';
 import { syntheticSpeechWav } from '../support/voiceover-speech-fixture';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
+
+const originalId = 'recording:beta-v1-recording';
+
+async function selectRulerRange(page: Page, ruler: Locator, start: number, end: number) {
+  await ruler.scrollIntoViewIfNeeded();
+  const box = (await ruler.boundingBox())!;
+  await page.mouse.move(box.x + box.width * start, box.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * end, box.y + 8, { steps: 5 });
+  await page.mouse.up();
+}
 
 async function checkChoiceLayout(page: Page, info: TestInfo) {
   const chooser = page.locator('[data-ui="gallery.videoReview.modeChoice"]');
@@ -194,60 +213,115 @@ for (const variant of [
       await expect(chooser).toBeVisible();
       if (variant.mode === 'advanced') await page.keyboard.press('Tab');
       await expect(variant.mode === 'basic' ? basic : advanced).toBeFocused();
-      if (variant.locale === 'ru' && variant.width === 1280) {
+      await page.keyboard.press(variant.width === 1280 ? 'Space' : 'Enter');
+      await expect(chooser).toHaveCount(0);
+      const dialog = page.getByRole('dialog');
+      const button = (key: Parameters<typeof translate>[0]) =>
+        dialog.getByRole('button', { name: label(key), exact: true });
+      const toggle = button('gallery.videoReview.advancedEditing');
+      const assertMode = async (mode: typeof variant.mode) => {
+        if (mode === 'basic') await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        else {
+          await expect(toggle).toHaveCount(0);
+          await expect(button('gallery.videoReview.freezeFrame')).toBeVisible();
+        }
+      };
+      await assertMode(variant.mode);
+      await expect(page).not.toHaveURL(/mediaId=recording%3Aquick-project%3A/);
+      expect(await readNativeReviewWorkspace(page, originalId)).toBeNull();
+
+      const withRefusal = variant.locale === 'ru' && variant.width === 1280;
+      if (withRefusal) {
         await page.evaluate(() => {
-          const original = IDBObjectStore.prototype.put;
-          let refuse = true;
+          const put = IDBObjectStore.prototype.put;
           IDBObjectStore.prototype.put = function (value: unknown, key?: IDBValidKey) {
-            if (this.name === 'video_workspaces' && refuse) {
-              refuse = false;
+            if (
+              this.name === 'video_workspaces' &&
+              value &&
+              typeof value === 'object' &&
+              'aggregateId' in value &&
+              typeof value.aggregateId === 'string' &&
+              value.aggregateId.startsWith('recording:quick-project:')
+            ) {
+              IDBObjectStore.prototype.put = put;
+              Reflect.set(window, 'modeChoiceRefusedProject', value.aggregateId);
               throw new DOMException('Mode choice test storage refusal', 'QuotaExceededError');
             }
-            return original.call(this, value, key);
+            return put.call(this, value, key);
           };
         });
       }
-      await page.keyboard.press(variant.width === 1280 ? 'Space' : 'Enter');
-      await expect(chooser).toHaveCount(0);
-      const toggle = page
-        .getByRole('dialog')
-        .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true });
-      await expect(toggle).toHaveAttribute('aria-pressed', String(variant.mode === 'advanced'));
-      if (variant.mode === 'advanced') await checkAttachedPanels(page);
-      if (variant.locale === 'ru' && variant.width === 1280) {
-        const retry = page
-          .getByRole('button', { name: label('gallery.videoReview.retry'), exact: true })
-          .first();
+      if (variant.mode === 'advanced') await addReviewFocus(page, variant.locale);
+      else {
+        const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
+        await selectRulerRange(page, ruler, 1 / 12, 4 / 12);
+        await button('gallery.videoReview.cutMode').click();
+        await expect(dialog.locator('[data-ui="gallery.videoReview.editBlock"]')).toHaveCount(1);
+      }
+      let refusedId: unknown;
+      let retainedCut: { id: string; start: number; end: number } | undefined;
+      if (withRefusal) {
+        const retry = button('gallery.videoReview.retry');
         await expect(retry).toBeVisible();
-        expect(
-          (await readNativeReviewWorkspace(page, 'recording:beta-v1-recording'))?.advanced.ui
-            .modeSelectionPending
-        ).toBe(true);
+        refusedId = await page.evaluate(() => Reflect.get(window, 'modeChoiceRefusedProject'));
+        if (typeof refusedId !== 'string')
+          throw new Error('Project write refusal was not injected');
+        expect(await readNativeReviewWorkspace(page, refusedId)).toBeNull();
+        const cut = dialog.locator('[data-ui="gallery.videoReview.editBlock"]');
+        await expect(cut).toHaveCount(1);
+        retainedCut = await cut.evaluate((node) => ({
+          id: node.getAttribute('data-review-removal-key')?.slice('edit:'.length) ?? '',
+          start: Number(node.getAttribute('data-review-snap-start')),
+          end: Number(node.getAttribute('data-review-snap-end')),
+        }));
+        expect(retainedCut).toEqual({ id: expect.stringMatching(/.+/), start: 2, end: 4 });
         await page.screenshot({
           path: info.outputPath('mode-choice-save-retry.png'),
           fullPage: false,
         });
         await retry.click();
       }
+      await expect(page).toHaveURL(/mediaId=recording%3Aquick-project%3A/);
+      const projectId = new URL(page.url()).searchParams.get('mediaId')!;
+      if (withRefusal) expect(projectId).toBe(refusedId);
+      const persisted = () => readNativeReviewWorkspace(page, projectId);
       await expect
-        .poll(
-          async () =>
-            (await readNativeReviewWorkspace(page, 'recording:beta-v1-recording'))?.advanced.ui
-              .modeSelectionPending
-        )
-        .toBe(false);
-      await toggle.click();
-      await expect(toggle).toHaveAttribute('aria-pressed', String(variant.mode !== 'advanced'));
-      if (variant.mode === 'basic') await checkAttachedPanels(page);
-      await expect
-        .poll(
-          async () =>
-            (await readNativeReviewWorkspace(page, 'recording:beta-v1-recording'))?.advanced.ui.mode
-        )
-        .toBe(variant.mode === 'basic' ? 'advanced' : 'basic');
+        .poll(async () => (await persisted())?.advanced.ui)
+        .toMatchObject({
+          mode: variant.mode,
+          modeSelectionPending: false,
+        });
+      const firstEdit = (await persisted())?.history[0];
+      expect(firstEdit?.target).toBe(variant.mode === 'basic' ? 'edit' : 'advancedContent');
+      if (retainedCut) {
+        const workspace = await persisted();
+        expect(workspace?.history[workspace.cursor - 1]).toMatchObject({
+          target: 'edit',
+          after: { kind: 'cut', ...retainedCut },
+        });
+      }
+      if (variant.mode === 'advanced') {
+        await checkAttachedPanels(page);
+        await button('gallery.videoReview.moreActions').click();
+        await page
+          .getByRole('menuitem', {
+            name: label('gallery.videoReview.returnBasicMode'),
+            exact: true,
+          })
+          .click();
+      } else {
+        await toggle.click();
+        await checkAttachedPanels(page);
+      }
+      const switchedMode = variant.mode === 'basic' ? 'advanced' : 'basic';
+      await assertMode(switchedMode);
+      await expect.poll(async () => (await persisted())?.advanced.ui.mode).toBe(switchedMode);
       await page.reload();
       await expect(page.locator('[data-ui="gallery.videoReview.toolbar"]')).toBeVisible();
       await expect(chooser).toHaveCount(0);
+      await assertMode(switchedMode);
+      expect(new URL(page.url()).searchParams.get('mediaId')).toBe(projectId);
+      expect((await persisted())?.history[0]).toEqual(firstEdit);
       await page.screenshot({ path: info.outputPath('chosen-mode-reopened.png'), fullPage: false });
     } finally {
       await new Promise<void>((resolve) => host.server.close(() => resolve()));
@@ -348,25 +422,45 @@ for (const { width, height, theme } of [
       await expect(freeze).toHaveCount(1);
       await expect.poll(duration).toBeCloseTo(advancedDuration, 2);
       if (width === 1920) {
+        const projectId = new URL(page.url()).searchParams.get('mediaId')!;
+        const persisted = () => readNativeReviewWorkspace(page, projectId);
+        const savedMusic = async () => {
+          const workspace = await persisted();
+          if (!workspace) throw new Error('Missing saved Gallery project');
+          return replayReviewHistory(
+            workspace.history,
+            workspace.cursor,
+            workspace.source,
+            reviewDocumentBaseline(workspace)
+          ).advancedContent.audio.music;
+        };
         const music = dialog.locator('[data-audio-lane="music"]');
         await music.scrollIntoViewIfNeeded();
         await music.evaluate(
-          (lane, { bytes, timelineDuration }) => {
+          (lane, { encoded, timelineDuration }) => {
             const dataTransfer = new DataTransfer();
-            dataTransfer.items.add(
-              new File([Uint8Array.from(bytes)], 'Retained music.wav', { type: 'audio/wav' })
-            );
+            const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+            dataTransfer.items.add(new File([bytes], 'Retained music.wav', { type: 'audio/wav' }));
             const rect = lane.getBoundingClientRect();
             const clientX = rect.x + (rect.width * 2.4) / timelineDuration;
             lane.dispatchEvent(
               new DragEvent('drop', { dataTransfer, clientX, bubbles: true, cancelable: true })
             );
           },
-          { bytes: [...syntheticSpeechWav(0.5)], timelineDuration: advancedDuration }
+          {
+            encoded: Buffer.from(syntheticSpeechWav(8.5)).toString('base64'),
+            timelineDuration: advancedDuration,
+          }
         );
         const clip = music.locator('[data-audio-id]');
         await expect(clip).toHaveCount(1);
         const clipId = await clip.getAttribute('data-audio-id');
+        await expect
+          .poll(savedMusic)
+          .toEqual([expect.objectContaining({ id: clipId, timeDomain: 'result', duration: 8.5 })]);
+        const originalMusic = await savedMusic();
+        expect(originalMusic[0]!.timelineStart).toBeLessThan(4);
+        expect(originalMusic[0]!.timelineStart + originalMusic[0]!.duration).toBeGreaterThan(6);
         await button('gallery.videoReview.moreActions').click();
         await page
           .getByRole('menuitem', {
@@ -375,12 +469,22 @@ for (const { width, height, theme } of [
           })
           .click();
         await expect(switchMode).toHaveAttribute('aria-pressed', 'false');
-        await ruler.scrollIntoViewIfNeeded();
-        const simple = (await ruler.boundingBox())!;
-        await page.mouse.move(simple.x + simple.width / 12, simple.y + 8);
-        await page.mouse.down();
-        await page.mouse.move(simple.x + (simple.width * 4) / 12, simple.y + 8, { steps: 5 });
-        await page.mouse.up();
+        await expect(music).toHaveCount(0);
+        const cut = dialog.locator('[data-ui="gallery.videoReview.editBlock"]');
+        // The snapped 4–6s Cut intersects the clip body without removing its start.
+        await selectRulerRange(page, ruler, 3 / 12, 5 / 12);
+        await button('gallery.videoReview.cutMode').click();
+        await expect(cut).toHaveCount(1);
+        await expect
+          .poll(async () => {
+            const workspace = await persisted();
+            return workspace?.history[workspace.cursor - 1];
+          })
+          .toMatchObject({ target: 'edit', after: { kind: 'cut', start: 4, end: 6 } });
+        expect(await savedMusic()).toEqual(originalMusic);
+
+        const beforeRefusal = await persisted();
+        await selectRulerRange(page, ruler, 8.5 / 12, 11.5 / 12);
         await button('gallery.videoReview.cutMode').click();
         await expect(
           dialog.getByText(
@@ -390,9 +494,11 @@ for (const { width, height, theme } of [
             }
           )
         ).toBeVisible();
-        await expect(dialog.locator('[data-ui="gallery.videoReview.editBlock"]')).toHaveCount(0);
+        await expect(cut).toHaveCount(1);
+        expect(await persisted()).toEqual(beforeRefusal);
         await switchMode.click();
         await expect(clip).toHaveAttribute('data-audio-id', clipId!);
+        expect(await savedMusic()).toEqual(originalMusic);
       }
     } finally {
       host.server.closeAllConnections();
