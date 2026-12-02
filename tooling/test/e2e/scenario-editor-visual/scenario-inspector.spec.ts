@@ -890,6 +890,7 @@ for (const [locale, theme] of [
     hostOrigin,
   }, info) => {
     const t = createTranslator(locale);
+    const projectId = `guide-${crypto.randomUUID()}`;
     await openVisualHarness(
       page,
       hostOrigin,
@@ -897,7 +898,7 @@ for (const [locale, theme] of [
       locale,
       theme === 'light' ? { width: 1280, height: 560 } : { width: 1920, height: 900 },
       'compare',
-      { tourFixture: '1' }
+      { tourFixture: '1', projectId }
     );
     await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
     const panel = page.locator('#guide-inspector-panel');
@@ -1112,7 +1113,18 @@ for (const [locale, theme] of [
       });
     }
     await expect(page.getByRole('status').first()).toHaveText(t('scenario.editor.guideSaved'));
-    await page.reload();
+    await openVisualHarness(
+      page,
+      hostOrigin,
+      theme,
+      locale,
+      { width: 1440, height: 900 },
+      'compare',
+      {
+        tourFixture: '1',
+        projectId,
+      }
+    );
     await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
     await page.locator('.tour-slide-select').first().click();
     await expect(category(t('scenario.editor.tourNarration'))).toHaveCount(0);
