@@ -329,6 +329,26 @@ export async function retryDeferredPhysicalDeleteOperation(
   }, lifecyclePermit);
 }
 
+function hasPendingLogicalRelease(operation: PhysicalDeleteAssetOperation): boolean {
+  return Boolean(operation.privateSources?.length || operation.vectorDefinitions?.length);
+}
+
+/** A logical release can change the graph and invalidate ownership evidence for later intents. */
+function collectReplayAuthorityAssetIds(
+  operations: readonly PhysicalDeleteAssetOperation[],
+  index: number,
+  current: PhysicalDeleteAssetOperation,
+  canCheck: (id: string) => boolean
+): string[] {
+  const ids = new Set(current.assetIds.filter(canCheck));
+  for (let nextIndex = index + 1; nextIndex < operations.length; nextIndex += 1) {
+    const next = operations[nextIndex]!;
+    if (hasPendingLogicalRelease(next)) break;
+    for (const id of next.assetIds) if (canCheck(id)) ids.add(id);
+  }
+  return [...ids];
+}
+
 /** Reuse validation only while the lifecycle lock prevents ownership changes between intents. */
 export async function completePhysicalDeleteOperations(
   operations: readonly PhysicalDeleteAssetOperation[],
@@ -342,25 +362,16 @@ export async function completePhysicalDeleteOperations(
   if (!(await tryAssetResourceCleanup(async () => true))) return 'busy';
   await initDB();
   return runWithDurableAssetLifecycleLock<PhysicalDeleteReplayResult>(async (activePermit) => {
-    const canIsolateRefusals = Boolean(options?.isolateRefusals && !options.signal?.aborted);
-    const candidates = new Set(
-      operations
-        .flatMap((operation) => [
-          ...operation.assetIds,
-          ...(operation.privateSources ?? []).map((source) => source.expectedAssetId),
-          ...(operation.vectorDefinitions ?? []).map((source) => source.expectedAssetId),
-        ])
-        .filter(
-          (id) =>
-            !unavailableAssetIds?.has(id) ||
-            (canIsolateRefusals && Boolean(options?.unavailableRefusals?.has(id)))
-        )
-    );
+    const canCheck = (id: string) =>
+      !unavailableAssetIds?.has(id) ||
+      Boolean(
+        options?.isolateRefusals && !options.signal?.aborted && options.unavailableRefusals?.has(id)
+      );
     let authority: Awaited<ReturnType<typeof readPhysicalDeleteAuthority>> | undefined;
     let globalRefusal = false;
     let busy = false;
     let physicalFailure: PhysicalDeleteFailure | undefined;
-    for (const operation of operations) {
+    for (const [index, operation] of operations.entries()) {
       if (options?.signal?.aborted) {
         busy = true;
         break;
@@ -431,22 +442,13 @@ export async function completePhysicalDeleteOperations(
         admitted.assetIds.length !== presentAssetIds.length + refusedProbeIds.length;
       const checkedAssetIds = [...presentAssetIds, ...refusedProbeIds];
       if (!checkedAssetIds.length) {
-        if (
-          !hasTransientUnavailable &&
-          !admitted.privateSources?.length &&
-          !admitted.vectorDefinitions?.length
-        )
+        if (!hasTransientUnavailable && !hasPendingLogicalRelease(admitted))
           await finishPhysicalDelete(admitted, [], false, diagnostics, options);
         continue;
       }
-      for (const id of checkedAssetIds)
-        if (!candidates.has(id)) {
-          candidates.add(id);
-          authority = undefined;
-        }
       if (authority === undefined)
         authority = await readPhysicalDeleteAuthority(
-          [...candidates],
+          collectReplayAuthorityAssetIds(operations, index, admitted, canCheck),
           options?.signal,
           activePermit,
           diagnostics
@@ -468,10 +470,7 @@ export async function completePhysicalDeleteOperations(
         (id) => !['unowned', 'adopted'].includes(currentAuthority(id))
       );
       const deferred =
-        hasTransientUnavailable ||
-        retained.length > 0 ||
-        Boolean(admitted.privateSources?.length) ||
-        Boolean(admitted.vectorDefinitions?.length);
+        hasTransientUnavailable || retained.length > 0 || hasPendingLogicalRelease(admitted);
       reportRetainedAssets(checkedAssetIds, currentAuthority, diagnostics);
       const absentIds = options?.absentAssetIdsByOperation?.get(admitted.operationId);
       const failure = await finishPhysicalDelete(admitted, unownedToDelete, deferred, diagnostics, {

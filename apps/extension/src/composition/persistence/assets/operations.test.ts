@@ -642,6 +642,52 @@ it('does not scan for an empty replay batch', async () => {
   expect(db.delete).not.toHaveBeenCalled();
 });
 
+it('reuses replay authority only up to the next private or vector release', async () => {
+  const before = buildPhysicalDeleteOperation(['before']);
+  const privateRelease: PhysicalDeleteAssetOperation = {
+    ...buildPhysicalDeleteOperation([]),
+    privateSources: [{ projectAssetId: 'removed-private', expectedAssetId: 'private-bytes' }],
+  };
+  const vectorRelease: PhysicalDeleteAssetOperation = {
+    ...buildPhysicalDeleteOperation(['vector-pending']),
+    vectorDefinitions: [
+      { definitionId: 'a'.repeat(64), expectedAssetId: 'removed-vector', incarnation: 'first' },
+    ],
+  };
+  const operations = [
+    before,
+    privateRelease,
+    buildPhysicalDeleteOperation(['after-private']),
+    buildPhysicalDeleteOperation(['with-after-private']),
+    vectorRelease,
+    buildPhysicalDeleteOperation(['after-vector']),
+  ].map((entry, index) => ({ ...entry, operationId: `replay-${index}` }));
+  const stored = new Map(operations.map((entry) => [entry.operationId, entry]));
+  const { store } = installMutationHarness();
+  store.get.mockImplementation(async (key: string) => stored.get(key));
+  store.put.mockImplementation(async (entry: PhysicalDeleteAssetOperation) => {
+    stored.set(entry.operationId, entry);
+  });
+
+  await expect(completePhysicalDeleteOperations(operations)).resolves.toBe('checked');
+
+  expect(mocks.ready.mock.calls.map(([ids]) => [...ids])).toEqual([
+    ['before'],
+    ['private-bytes'],
+    ['private-bytes', 'after-private', 'with-after-private'],
+    ['removed-vector'],
+    ['vector-pending', 'after-vector'],
+  ]);
+  expect(mocks.deleteObject.mock.calls).toEqual([
+    ['before'],
+    ['private-bytes'],
+    ['after-private'],
+    ['with-after-private'],
+    ['vector-pending'],
+    ['after-vector'],
+  ]);
+});
+
 it('keeps busy logical-only retirement without scanning Library during an editor save', async () => {
   const { db } = installMutationHarness();
   const request = vi.fn(
