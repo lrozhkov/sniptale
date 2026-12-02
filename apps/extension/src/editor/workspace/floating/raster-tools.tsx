@@ -5,7 +5,7 @@ import arrowsMaximizeIcon from '@iconify-icons/tabler/arrows-maximize';
 import aspectRatioIcon from '@iconify-icons/tabler/aspect-ratio';
 import { Icon } from '@iconify/react';
 import { CanvasToolButtons } from '@sniptale/ui/canvas-tools';
-import { ContentToolbarDivider } from '@sniptale/ui/content-toolbar';
+import { ContentToolbarButton, ContentToolbarDivider } from '@sniptale/ui/content-toolbar';
 import {
   createContext,
   useContext,
@@ -24,7 +24,6 @@ import {
   SquareDashedX,
   X,
 } from 'lucide-react';
-import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { translate, useAppLocale } from '../../../platform/i18n';
 import type { EditorRasterRuntime } from '../../raster-editing/runtime';
 import {
@@ -42,6 +41,7 @@ type RasterMessage =
   keyof (typeof import('../../../platform/i18n/catalogs/en.json'))['editor']['raster'];
 const message = (key: RasterMessage) => translate(`editor.raster.${key}`);
 const BUTTON_CLASS = 'aspect-square !h-7 !min-h-7 !w-7 !min-w-7 shrink-0 !p-0';
+const OPTIONS_GROUP_CLASS = 'flex shrink-0 items-center gap-1';
 
 const RasterPropertiesDisclosure = createContext<{
   collapsedTool: RasterSnapshot['tool'];
@@ -117,22 +117,29 @@ function RasterNumberField(props: {
   onChange: (value: number) => void;
 }) {
   const unit = props.name === 'brushSize' || props.name === 'grow' ? 'px' : '%';
+  const label = message(props.name);
   return (
     <InspectorSurface
       data-ui={`editor.raster.${props.name}`}
-      title={message(props.name)}
-      className="editor-raster-numeric flex h-7 w-[104px] shrink-0 items-center gap-1"
+      className="editor-raster-numeric flex h-7 w-28 shrink-0 items-center gap-1"
     >
-      <RasterGlyph icon={rasterParameterIcons[props.name]} size={16} />
+      <span title={label}>
+        <RasterGlyph icon={rasterParameterIcons[props.name]} size={16} />
+      </span>
       <NumericValueField
         className="min-w-0 flex-1"
-        label={message(props.name)}
+        label={label}
+        stepperLabels={{
+          decrease: `${label} ${translate('editor.compact.decreaseAriaSuffix')}`,
+          increase: `${label} ${translate('editor.compact.increaseAriaSuffix')}`,
+        }}
         value={props.value}
         min={props.min ?? 0}
         max={props.max}
         unit={unit}
         precision={0}
         step={1}
+        keyboardStep
         enterBehavior="blur"
         onPreviewValue={props.onChange}
         onCommitValue={props.onChange}
@@ -149,10 +156,12 @@ function RasterParameters(props: { runtime: EditorRasterRuntime; snapshot: Raste
     tool === 'fill' ||
     tool === 'remove-color' ||
     (tool === 'select' && snapshot.selectionMethod === 'wand');
+  const paint = tool === 'brush' || tool === 'erase' || tool === 'restore';
+  const colorLabel = tool === 'fill' ? message('color') : translate('editor.compact.color');
   return (
     <div ref={boundaryRef} className="flex flex-wrap items-center gap-2">
       {tool === 'select' ? (
-        <>
+        <div role="group" aria-label={message('select')} className={OPTIONS_GROUP_CLASS}>
           {(['rectangle', 'lasso', 'wand'] as const).map((method) => (
             <RasterButton
               key={method}
@@ -164,53 +173,48 @@ function RasterParameters(props: { runtime: EditorRasterRuntime; snapshot: Raste
               <RasterGlyph icon={rasterSelectionIcons[method]} size={16} />
             </RasterButton>
           ))}
-        </>
-      ) : null}
-      {region ? (
-        <>
-          <RasterNumberField
-            name="tolerance"
-            value={settings.tolerance}
-            max={100}
-            onChange={(tolerance) => runtime.updateSettings({ tolerance })}
-          />
-          <ContentToolbarButton
-            dataUi="editor.raster.contiguous"
-            tone="property"
-            className={BUTTON_CLASS}
-            title={message('contiguous')}
-            aria-label={message('contiguous')}
-            active={settings.contiguous}
-            aria-pressed={settings.contiguous}
-            onClick={() => runtime.updateSettings({ contiguous: !settings.contiguous })}
-          >
-            <RasterGlyph icon={rasterParameterIcons.contiguous} size={16} />
-          </ContentToolbarButton>
-          <RasterNumberField
-            name="grow"
-            value={settings.grow}
-            max={32}
-            onChange={(grow) => runtime.updateSettings({ grow })}
-          />
-        </>
+        </div>
       ) : null}
       {tool === 'fill' || tool === 'brush' ? (
         <CompactColorSelector
           className="editor-raster-color"
           pickerOnly
           triggerVariant="swatch"
-          title={message('color')}
+          title={colorLabel}
           floatingBoundaryRef={boundaryRef}
           floatingPlacement="auto"
           allowAlpha
           allowTransparent={false}
-          label={message('color')}
+          label={colorLabel}
           value={settings.color}
           onChange={(color) => runtime.updateSettings({ color })}
         />
       ) : null}
-      {tool === 'brush' || tool === 'erase' || tool === 'restore' ? (
-        <>
+      {region ? (
+        <div className={OPTIONS_GROUP_CLASS}>
+          <RasterNumberField
+            name="tolerance"
+            value={settings.tolerance}
+            max={100}
+            onChange={(tolerance) => runtime.updateSettings({ tolerance })}
+          />
+          <RasterNumberField
+            name="grow"
+            value={settings.grow}
+            max={32}
+            onChange={(grow) => runtime.updateSettings({ grow })}
+          />
+          <RasterButton
+            name="contiguous"
+            active={settings.contiguous}
+            onClick={() => runtime.updateSettings({ contiguous: !settings.contiguous })}
+          >
+            <RasterGlyph icon={rasterParameterIcons.contiguous} size={16} />
+          </RasterButton>
+        </div>
+      ) : null}
+      {paint ? (
+        <div className={OPTIONS_GROUP_CLASS}>
           <RasterNumberField
             name="brushSize"
             value={settings.brushSize}
@@ -224,23 +228,23 @@ function RasterParameters(props: { runtime: EditorRasterRuntime; snapshot: Raste
             max={100}
             onChange={(hardness) => runtime.updateSettings({ hardness })}
           />
-        </>
-      ) : null}
-      {tool === 'brush' ? (
-        <RasterNumberField
-          name="opacity"
-          value={settings.opacity}
-          max={100}
-          onChange={(opacity) => runtime.updateSettings({ opacity })}
-        />
+          {tool === 'brush' ? (
+            <RasterNumberField
+              name="opacity"
+              value={settings.opacity}
+              max={100}
+              onChange={(opacity) => runtime.updateSettings({ opacity })}
+            />
+          ) : null}
+        </div>
       ) : null}
       {tool === 'crop' ? (
-        <>
+        <div className="flex items-center gap-2">
           <div
             data-ui="editor.raster.cropRatio"
             role="group"
             aria-label={message('cropRatio')}
-            className="flex items-center gap-1"
+            className={OPTIONS_GROUP_CLASS}
           >
             <RasterButton
               name="freeRatio"
@@ -257,21 +261,23 @@ function RasterParameters(props: { runtime: EditorRasterRuntime; snapshot: Raste
               <RasterGlyph icon={aspectRatioIcon} size={16} />
             </RasterButton>
           </div>
-          <ContentToolbarDivider className="!my-0 !h-5" />
-          <RasterButton
-            name="applyCrop"
-            hint="Enter"
-            disabled={!snapshot.cropPending}
-            onClick={() => {
-              void runtime.applyCrop();
-            }}
-          >
-            <Check size={16} />
-          </RasterButton>
-          <RasterButton name="cancelCrop" hint="Esc" onClick={() => runtime.cancelCrop()}>
-            <X size={16} />
-          </RasterButton>
-        </>
+          <ContentToolbarDivider className="!m-0 !h-5" />
+          <div className={OPTIONS_GROUP_CLASS}>
+            <RasterButton
+              name="applyCrop"
+              hint="Enter"
+              disabled={!snapshot.cropPending}
+              onClick={() => {
+                void runtime.applyCrop();
+              }}
+            >
+              <Check size={16} />
+            </RasterButton>
+            <RasterButton name="cancelCrop" hint="Esc" onClick={() => runtime.cancelCrop()}>
+              <X size={16} />
+            </RasterButton>
+          </div>
+        </div>
       ) : null}
     </div>
   );
@@ -391,7 +397,7 @@ export function EditorRasterSelectionActions({ runtime }: { runtime: EditorRaste
     <div
       data-ui="editor.raster.selection-actions"
       aria-busy={snapshot.busy}
-      className="flex items-center gap-2"
+      className={OPTIONS_GROUP_CLASS}
     >
       <ContentToolbarButton
         dataUi="editor.raster.invertSelection"
@@ -451,6 +457,7 @@ export function EditorRasterProperties(props: { runtime: EditorRasterRuntime }) 
             <span className="max-w-64 px-2 text-xs">{message('contentLocked')}</span>
             <ContentToolbarButton
               dataUi="editor.raster.allowContentEditing"
+              data-popup-hint={message('allowContentEditing')}
               tone="utility"
               className="!h-auto !min-h-7 !w-full !px-3 py-1 text-xs whitespace-normal"
               onClick={() => runtime.allowContentEditing()}
@@ -461,6 +468,7 @@ export function EditorRasterProperties(props: { runtime: EditorRasterRuntime }) 
         ) : (
           <ContentToolbarButton
             dataUi="editor.raster.enter"
+            data-popup-hint={message('edit')}
             tone="utility"
             className="!h-7 !min-h-7 !w-full !px-3 gap-1.5 text-xs"
             onClick={() => {
@@ -469,7 +477,7 @@ export function EditorRasterProperties(props: { runtime: EditorRasterRuntime }) 
             }}
           >
             <Icon icon={editIcon} ssr aria-hidden width={16} height={16} />
-            <span>{message('edit')}</span>
+            <span className="min-w-0 truncate">{message('edit')}</span>
           </ContentToolbarButton>
         )}
       </div>

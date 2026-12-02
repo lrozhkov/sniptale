@@ -221,7 +221,6 @@ export function useToolPropertiesSelection({
     drawingOptionsTool,
     selectedDrawingTool,
     rasterRuntime,
-    rasterSnapshot,
     rasterEnabled,
     rasterActionsEnabled,
     vectorEnabled,

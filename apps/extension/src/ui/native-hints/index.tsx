@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 
 const HINT_SELECTOR = '[data-popup-hint], [title]';
+const BUTTON_LABEL_SELECTOR = 'button[aria-label], [role="button"][aria-label]';
 const FOCUSABLE_SELECTOR = 'button, a[href], input, select, textarea, [tabindex]';
 function clipped(element: HTMLElement): boolean {
   const style = getComputedStyle(element);
@@ -55,26 +56,44 @@ export function resolveNativeHint(
 function findNativeHintTarget(
   target: EventTarget | null,
   known: Map<HTMLElement, { title: string | null; applied: string | null }>,
-  excludeSelector: string | undefined
+  excludeSelector: string | undefined,
+  hintSelector: string,
+  resolveHint: (element: HTMLElement) => string | null
 ) {
   if (!(target instanceof Element)) return null;
   if (excludeSelector && target.closest(excludeSelector)) return null;
   let ancestor: Element | null = target;
   while (ancestor) {
-    if (ancestor instanceof HTMLElement && (known.has(ancestor) || ancestor.matches(HINT_SELECTOR)))
+    if (ancestor instanceof HTMLElement && (known.has(ancestor) || ancestor.matches(hintSelector)))
       return ancestor;
     ancestor = ancestor.parentElement;
   }
   return (
     [
-      ...(target.closest(FOCUSABLE_SELECTOR)?.querySelectorAll<HTMLElement>(HINT_SELECTOR) ?? []),
-    ].find((element) => resolveNativeHint(element)) ?? null
+      ...(target.closest(FOCUSABLE_SELECTOR)?.querySelectorAll<HTMLElement>(hintSelector) ?? []),
+    ].find((element) => resolveHint(element)) ?? null
   );
 }
 
-function bindNativeHints(excludeSelector?: string) {
+function bindNativeHints(excludeSelector?: string, buttonLabelsWithin?: string) {
   const originals = new Map<HTMLElement, { title: string | null; applied: string | null }>();
   const observed = new Set<HTMLElement>();
+  const buttonLabelSelector = buttonLabelsWithin
+    ? `${buttonLabelsWithin} :is(${BUTTON_LABEL_SELECTOR})`
+    : null;
+  const hintSelector = buttonLabelSelector
+    ? `${HINT_SELECTOR}, ${buttonLabelSelector}`
+    : HINT_SELECTOR;
+  const resolveHint = (element: HTMLElement, nativeTitle = element.getAttribute('title')) =>
+    resolveNativeHint(
+      element,
+      nativeTitle ??
+        (buttonLabelSelector && element.matches(buttonLabelSelector)
+          ? element.getAttribute('aria-label')
+          : null)
+    );
+  const findTarget = (target: EventTarget | null) =>
+    findNativeHintTarget(target, originals, excludeSelector, hintSelector, resolveHint);
   let hovered: HTMLElement | null = null;
   let focused: HTMLElement | null = null;
   const restore = (element: HTMLElement) => {
@@ -104,7 +123,7 @@ function bindNativeHints(excludeSelector?: string) {
       const original = originals.get(element)!;
       if (element.getAttribute('title') !== original.applied)
         original.title = element.getAttribute('title');
-      const hint = resolveNativeHint(element, original.title);
+      const hint = resolveHint(element, original.title);
       const title = hint ?? (original.title === null ? null : '');
       if (element.getAttribute('title') !== title) {
         if (title !== null) element.setAttribute('title', title);
@@ -118,18 +137,18 @@ function bindNativeHints(excludeSelector?: string) {
     }
   };
   const enter = (event: Event) => {
-    hovered = findNativeHintTarget(event.target, originals, excludeSelector);
+    hovered = findTarget(event.target);
     update();
   };
   const focus = (event: Event) => {
-    focused = findNativeHintTarget(event.target, originals, excludeSelector);
+    focused = findTarget(event.target);
     update();
   };
   const leave = (event: Event) => {
     const next =
       event instanceof MouseEvent || event instanceof FocusEvent ? event.relatedTarget : null;
-    if (event.type === 'focusout') focused = findNativeHintTarget(next, originals, excludeSelector);
-    else hovered = findNativeHintTarget(next, originals, excludeSelector);
+    if (event.type === 'focusout') focused = findTarget(next);
+    else hovered = findTarget(next);
     update();
   };
   const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
@@ -143,7 +162,9 @@ function bindNativeHints(excludeSelector?: string) {
     subtree: true,
     characterData: true,
     attributes: true,
-    attributeFilter: ['data-popup-hint', 'title'],
+    attributeFilter: buttonLabelSelector
+      ? ['data-popup-hint', 'title', 'aria-label']
+      : ['data-popup-hint', 'title'],
   });
   document.addEventListener('pointerover', enter);
   document.addEventListener('pointerout', leave);
@@ -163,7 +184,16 @@ function bindNativeHints(excludeSelector?: string) {
 }
 
 /** Applies browser hints to the page, outside surfaces that own their own hints. */
-export function NativeHints({ excludeSelector }: { excludeSelector?: string | undefined }) {
-  useEffect(() => bindNativeHints(excludeSelector), [excludeSelector]);
+export function NativeHints({
+  excludeSelector,
+  buttonLabelsWithin,
+}: {
+  excludeSelector?: string | undefined;
+  buttonLabelsWithin?: string | undefined;
+}) {
+  useEffect(
+    () => bindNativeHints(excludeSelector, buttonLabelsWithin),
+    [excludeSelector, buttonLabelsWithin]
+  );
   return null;
 }

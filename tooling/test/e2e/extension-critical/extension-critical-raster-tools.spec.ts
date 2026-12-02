@@ -375,6 +375,84 @@ test('raster inline numbers and adjacent selection actions remain usable at desk
   }
 });
 
+test('raster properties share control geometry and show hints on demand', async ({
+  page,
+  hostOrigin,
+}, info) => {
+  await openRasterFixture(page, hostOrigin, { width: 1920, height: 900 }, { locale: 'ru' });
+  await rasterControl(page, 'exit').click();
+  await page.getByRole('button', { name: 'Основное изображение', exact: true }).click();
+  const entry = rasterControl(page, 'enter');
+  await entry.hover();
+  await expect(entry).not.toHaveAttribute('title', /\S/);
+  await entry.evaluate((button) => (button.style.maxInlineSize = '40px'));
+  await entry.focus();
+  await expect(entry).toHaveAttribute('title', 'Редактировать');
+  await entry.evaluate((button) => button.style.removeProperty('max-inline-size'));
+  await expect(entry).not.toHaveAttribute('title', /\S/);
+  await enterRasterEditing(page);
+
+  for (const [tool, options] of Object.entries({
+    select: ['rectangle', 'lasso', 'wand'],
+    brush: ['brushSize', 'hardness', 'opacity'],
+    erase: ['brushSize', 'hardness'],
+    restore: ['brushSize', 'hardness'],
+    fill: ['tolerance', 'grow', 'contiguous'],
+    removeColor: ['tolerance', 'grow', 'contiguous'],
+    crop: ['freeRatio', 'originalRatio', 'applyCrop', 'cancelCrop'],
+  })) {
+    const button = rasterControl(page, tool);
+    await button.hover();
+    await expect(button).toHaveAttribute('title', /\S/);
+    await button.click();
+    const properties = rasterControl(page, 'properties');
+    await expect(properties).toBeInViewport();
+    const row = (await properties.boundingBox())!;
+    const controls = options.map((option) => rasterControl(page, option));
+    if (tool === 'brush' || tool === 'fill') {
+      controls.push(properties.locator('[data-ui="shared.ui.color-selector.picker-trigger"]'));
+    }
+    for (const field of controls) {
+      await expect(field).toBeInViewport();
+      const bounds = (await field.boundingBox())!;
+      expect(bounds.height).toBe(28);
+      expect(bounds.y + bounds.height / 2).toBeCloseTo(row.y + row.height / 2, 0);
+    }
+    if (tool === 'select') await rasterControl(page, 'wand').click();
+    await page.screenshot({
+      path: info.outputPath(`raster-panel-${tool}.png`),
+      clip: { x: 630, y: 0, width: 660, height: 114 },
+    });
+  }
+
+  await rasterControl(page, 'brush').click();
+  const size = rasterControl(page, 'brushSize');
+  const value = size.getByRole('textbox');
+  await value.fill('512');
+  await value.press('Enter');
+  await value.hover();
+  expect(await value.evaluate((input) => input.closest('[title]')?.getAttribute('title'))).toBe(
+    undefined
+  );
+  const minus = size.getByRole('button', { name: 'Размер кисти уменьшить' });
+  const plus = size.getByRole('button', { name: 'Размер кисти увеличить' });
+  const number = (await value.boundingBox())!;
+  const left = (await minus.boundingBox())!;
+  const right = (await plus.boundingBox())!;
+  expect(left.x + left.width).toBeLessThan(number.x);
+  expect(right.x).toBeGreaterThan(number.x + number.width);
+  expect(left.y + left.height / 2).toBeCloseTo(number.y + number.height / 2, 0);
+  expect(right.y + right.height / 2).toBeCloseTo(number.y + number.height / 2, 0);
+  await minus.hover();
+  await expect(minus).toHaveAttribute('title', 'Размер кисти уменьшить');
+  await minus.click();
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ settings: { brushSize: 511 } });
+  await value.press('ArrowUp');
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ settings: { brushSize: 512 } });
+  await rasterControl(page, 'cursor').click();
+  await expect(rasterControl(page, 'properties')).toHaveCount(0);
+});
+
 test('raster Worker edits a representative4K image and restores accepted pixels', async ({
   page,
   hostOrigin,

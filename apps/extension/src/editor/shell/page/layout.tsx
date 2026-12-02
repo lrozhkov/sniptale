@@ -3,6 +3,7 @@ import { LoaderCircle } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
 import { translate } from '../../../platform/i18n';
+import { NativeHints } from '../../../ui/native-hints';
 import { EditorCommandPalette } from '../command-palette';
 import { CanvasWrapper } from '../../workspace/canvas';
 import {
@@ -90,6 +91,7 @@ export function EditorPageLayout(props: {
       className={EDITOR_PAGE_ROOT_CLASS_NAME}
       onContextMenuCapture={handleEditorPageContextMenuCapture}
     >
+      <NativeHints buttonLabelsWithin="[data-ui^='editor.raster.']" />
       <div
         className={`absolute inset-0 min-h-0 min-w-0 ${
           !props.hasImage && props.startPage ? 'invisible pointer-events-none' : ''

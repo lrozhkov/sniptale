@@ -360,6 +360,8 @@ it('places Brush before pixel selection and exposes direct size, hardness, opaci
     ).not.toBeNull();
   }
   expect(properties.querySelector('.editor-raster-color')).not.toBeNull();
+  expect(properties.querySelector('button[aria-label="Brush size decrease"]')).not.toBeNull();
+  expect(properties.querySelector('button[aria-label="Brush size increase"]')).not.toBeNull();
   expect(properties.querySelector('input[type="range"]')).toBeNull();
   const opacity = properties.querySelector<HTMLInputElement>(
     '[data-ui="editor.raster.opacity"] input[type="text"]'
