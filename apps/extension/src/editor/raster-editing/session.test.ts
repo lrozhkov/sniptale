@@ -748,12 +748,12 @@ it('does not replace a newer tool when a previous crop publication completes lat
   session.dispose();
 });
 
-it('paints one accepted brush gesture with its captured color and opacity', async () => {
+it('paints one accepted brush gesture with its captured color alpha', async () => {
   const { session, compute, adapter, source } = setup();
   session.setTool('brush');
-  session.updateSettings({ brushSize: 1, hardness: 100, opacity: 50, color: '#ff0000' });
+  session.updateSettings({ brushSize: 1, hardness: 100, color: '#ff00007f' });
   session.beginGesture({ x: 1.5, y: 0.5 });
-  session.updateSettings({ opacity: 100, color: '#00ff00' });
+  session.updateSettings({ color: '#00ff00' });
   await session.endGesture({ x: 2.5, y: 0.5 });
   expect(adapter.publish).toHaveBeenCalledOnce();
   const encoded = vi
@@ -767,14 +767,14 @@ it('paints one accepted brush gesture with its captured color and opacity', asyn
   expect(session.getSnapshot()).toMatchObject({
     editing: true,
     tool: 'brush',
-    settings: { color: '#00ff00', opacity: 100 },
+    settings: { color: '#00ff00' },
   });
   session.dispose();
 });
 it('does not create a history publication for a zero-opacity brush gesture', async () => {
   const { session, adapter } = setup();
   session.setTool('brush');
-  session.updateSettings({ opacity: 0 });
+  session.updateSettings({ color: '#ff000000' });
   session.beginGesture({ x: 1.5, y: 0.5 });
   await session.endGesture({ x: 2.5, y: 0.5 });
   expect(adapter.publish).not.toHaveBeenCalled();

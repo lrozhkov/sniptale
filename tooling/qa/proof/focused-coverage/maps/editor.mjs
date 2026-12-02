@@ -1412,9 +1412,9 @@ action-feedback-click-fields.test.tsx',
   },
   {
     owner: 'editor-raster-brush',
-    productionFile: 'apps/extension/src/editor/raster-editing/vendor/bezier-line.ts',
+    productionFile: 'apps/extension/src/editor/raster-editing/brush.ts',
     reason:
-      'Brush tests execute interpolation through fast strokes, final segments, single stamps, Restore and clipping.',
+      'Brush tests cover live end caps, fast strokes, release coordinates, single stamps, Restore and clipping.',
     testFiles: ['apps/extension/src/editor/raster-editing/brush.test.ts'],
   },
 ];

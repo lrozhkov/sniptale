@@ -150,15 +150,14 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text: [`apps/extension/src/editor/raster-editing/vendor/LICENSE`](apps/extension/src/editor/raster-editing/vendor/LICENSE)
 - License SHA-256: `0234a0861b38c1f3c9198b0f048a1b713bf3b1b198b5cced343acc7335b90785`
 - Notice text: [`apps/extension/src/editor/raster-editing/vendor/NOTICE.txt`](apps/extension/src/editor/raster-editing/vendor/NOTICE.txt)
-- Notice SHA-256: `180a6efecad16728850abc3a2c9e630eb445b16137e0e6ed8cee29673aed8a03`
+- Notice SHA-256: `ba515908e666c7cd27a228cfdbcdf71fba24d3a8ca81bde735316cb1ce148ac4`
 - Provenance record: [`apps/extension/src/editor/raster-editing/vendor/provenance.json`](apps/extension/src/editor/raster-editing/vendor/provenance.json)
-- Provenance SHA-256: `9c26643f25e139be15f954e8200cde51cfd036b1e97601ff797b9acc8b8f45cc`
-- Local changes: Sniptale extracts flood-fill, Bezier, and stamp-spacing algorithms with their required helpers. It adds typed source geometry, bounded reads, and row-safe growth. It adds immutable retained planes, independent hardness, Restore mode, selection clipping, and crop clipping. It removes upstream UI, Canvas, pressure, and history dependencies. It adds source-over paint with explicit color and opacity, and incremental preview patches.
+- Provenance SHA-256: `b0f3ec6950dbf90d2864d2b9f1d27edab3ad560c107cff3a29aa2fd8246e8a1d`
+- Local changes: Sniptale adapts flood fill for typed source geometry, bounded reads, and row-safe growth. The brush uses immutable source planes, independent hardness, Restore mode, selection and crop clipping, and source-over paint with color alpha. It sweeps a circle between pointer samples and updates the affected preview region.
 
 | Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
 | --- | --- | --- | --- |
-| `apps/extension/src/editor/raster-editing/brush.ts` | https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/klecks/brushes/eraser-brush.ts | `9aa231d02d555a3a13976a22ad74ce0f2f24c0e98e8e741c3f78971206dbb007` | `9e44f82752bfcdc8ef3dc0783194b116c7cb8c7831c8757c00ca13579954ed93` |
-| `apps/extension/src/editor/raster-editing/vendor/bezier-line.ts` | https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/bb/math/line.ts | `6336d91fcc70507bb67765310b7bbb3d6e77bbb316e0c0ff9fb443444c6815d0` | `52cf50f07c10807a44b8b3b36a1738f0e5ee9b96a9bc1e1a4e7fe21efa7b6568` |
+| `apps/extension/src/editor/raster-editing/brush.ts` | https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/klecks/brushes/eraser-brush.ts | `9aa231d02d555a3a13976a22ad74ce0f2f24c0e98e8e741c3f78971206dbb007` | `006cff216f6b04b4653345ccb066c06975fb08b7c14876953ac5400b5f55fa75` |
 | `apps/extension/src/editor/raster-editing/vendor/flood-fill.ts` | https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/klecks/image-operations/flood-fill.ts | `c571c4fbc0ff4f4f1df1aedd01af02aadabc7226af187d1001fd26487875a5c0` | `c6ddb53f4aaee036d8395d948db7f66ad1d0b12c614270aa2fc625dceaa8941c` |
 
 ## cormorantgaramond renamed static Lottie fonts

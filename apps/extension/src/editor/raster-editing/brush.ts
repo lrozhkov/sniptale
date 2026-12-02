@@ -13,7 +13,6 @@ import {
   paintRasterColorPixel,
   type RasterPixelData,
 } from './pixels';
-import { BezierLine } from './vendor/bezier-line';
 
 /** Disposable stroke projection. Pixels contain the packed dirty source window. */
 export interface RasterBrushPreview {
@@ -38,7 +37,6 @@ type RasterBrushOptions = {
   | {
       readonly mode: 'paint';
       readonly color: readonly [number, number, number, number];
-      readonly opacity: number;
     }
 );
 
@@ -68,9 +66,6 @@ function validateBrushOptions(options: RasterBrushOptions): number {
   if (mode !== 'erase' && mode !== 'restore' && mode !== 'paint')
     throw new TypeError('Invalid brush mode');
   const paint = options.mode === 'paint' ? options.color : null;
-  const opacity = options.mode === 'paint' ? options.opacity : 1;
-  if (!Number.isFinite(opacity) || opacity < 0 || opacity > 1)
-    throw new RangeError('Brush opacity must be between zero and one');
   if (
     paint &&
     (paint.length !== 4 ||
@@ -119,22 +114,41 @@ function prepareBrushGeometry(geometry: RasterSourceGeometry, diameter: number) 
       height: Math.max(...corners.map((point) => point.y)) - y,
     };
   }
-  return { radius, pixelEdge, extentX, extentY, toSource, limits };
+  return { radius, pixelEdge, extentX, extentY, limits };
+}
+
+function prepareBrushDistance(geometry: RasterSourceGeometry, from: SourcePoint, to: SourcePoint) {
+  const [a, b, c, d] = geometry.sourceToScene;
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const sceneX = a * dx + c * dy;
+  const sceneY = b * dx + d * dy;
+  const length = Math.hypot(sceneX, sceneY);
+  const unitX = length === 0 ? 0 : sceneX / length;
+  const unitY = length === 0 ? 0 : sceneY / length;
+  const forwardX = a * unitX + b * unitY;
+  const forwardY = c * unitX + d * unitY;
+  const distanceToStroke = (x: number, y: number) => {
+    const rx = x - from.x;
+    const ry = y - from.y;
+    const px = a * rx + c * ry;
+    const py = b * rx + d * ry;
+    const along = Math.max(0, Math.min(length, px * unitX + py * unitY));
+    return Math.sqrt((px - along * unitX) ** 2 + (py - along * unitY) ** 2);
+  };
+  return { distanceToStroke, forwardX, forwardY };
 }
 
 function brushPixelStrength(
   options: RasterBrushOptions,
   metric: ReturnType<typeof prepareBrushGeometry>,
-  point: SourcePoint,
+  distance: number,
   x: number,
   y: number
 ): number {
   const { geometry, hardness } = options;
   const [a, b, c, d, e, f] = geometry.sourceToScene;
   const { radius, pixelEdge } = metric;
-  const dx = x + 0.5 - point.x,
-    dy = y + 0.5 - point.y;
-  const distance = Math.hypot(a * dx + c * dy, b * dx + d * dy);
   const edge = Math.min(1, Math.max(0, (radius + pixelEdge - distance) / (2 * pixelEdge)));
   if (edge === 0) return 0;
   const softness = radius * (1 - hardness);
@@ -156,20 +170,19 @@ function brushPixelStrength(
 
 function applyBrushCoverage(
   options: RasterBrushOptions,
-  draft: RasterPixelData & { visibility: Uint8Array },
+  draft: RasterPixelData,
   index: number,
   strength: number
 ): void {
   const { planes, mode } = options;
   const { color, visibility, key } = draft;
   const paint = options.mode === 'paint' ? options.color : null;
-  const opacity = options.mode === 'paint' ? options.opacity : 1;
   const fraction = strength / 255;
   if (paint) {
-    paintRasterColorPixel(planes, index, color, paint, fraction * opacity);
-    visibility[index] = 255;
+    paintRasterColorPixel(planes, index, color, paint, fraction);
+    if (visibility) visibility[index] = 255;
     if (key) key[index * 4 + 3] = 0;
-  } else {
+  } else if (visibility) {
     const old = planes.visibility?.[index] ?? 255;
     visibility[index] = Math.round(
       mode === 'restore' ? old + (255 - old) * fraction : old * (1 - fraction)
@@ -179,57 +192,100 @@ function applyBrushCoverage(
   }
 }
 
-function stampRasterBrush(
+function prepareBrushScanlines(
+  metric: ReturnType<typeof prepareBrushGeometry>,
+  from: SourcePoint,
+  to: SourcePoint,
+  forwardX: number,
+  forwardY: number
+) {
+  const { extentX, extentY, limits } = metric;
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const firstY = Math.max(
+    Math.floor(Math.min(from.y, to.y) - extentY),
+    limits ? Math.floor(limits.y) : -Infinity
+  );
+  const lastY = Math.min(
+    Math.ceil(Math.max(from.y, to.y) + extentY),
+    limits ? Math.ceil(limits.y + limits.height) - 1 : Infinity
+  );
+
+  function columnsAt(y: number) {
+    // Restrict each scanline to the part of the swept circle that can reach it.
+    // A long diagonal must not scan its entire bounding rectangle.
+    const centerY = y + 0.5;
+    const rowStart = dy === 0 ? 0 : (centerY - extentY - from.y) / dy;
+    const rowEnd = dy === 0 ? 1 : (centerY + extentY - from.y) / dy;
+    const start = Math.max(0, Math.min(rowStart, rowEnd));
+    const end = Math.min(1, Math.max(rowStart, rowEnd));
+    if (start > end) return null;
+    const startX = from.x + start * dx;
+    const endX = from.x + end * dx;
+    let x0 = Math.max(
+      Math.floor(Math.min(startX, endX) - extentX),
+      limits ? Math.floor(limits.x) : -Infinity
+    );
+    let x1 = Math.min(
+      Math.ceil(Math.max(startX, endX) + extentX),
+      limits ? Math.ceil(limits.x + limits.width) - 1 : Infinity
+    );
+    // Behind the segment start, the nearest point is the cap already drawn by the previous sample.
+    const rowForward = (centerY - from.y) * forwardY;
+    if (forwardX > 0) x0 = Math.max(x0, Math.floor(from.x - rowForward / forwardX));
+    if (forwardX < 0) x1 = Math.min(x1, Math.ceil(from.x - rowForward / forwardX));
+    if (forwardX === 0 && rowForward < 0) return null;
+    return { firstX: x0, lastX: x1 };
+  }
+
+  return { firstY, lastY, columnsAt };
+}
+
+function sweepRasterBrush(
   options: RasterBrushOptions,
-  draft: RasterPixelData & { visibility: Uint8Array },
+  draft: RasterPixelData,
   coverage: Uint8Array,
   metric: ReturnType<typeof prepareBrushGeometry>,
-  point: SourcePoint
+  from: SourcePoint,
+  to: SourcePoint
 ): PixelBounds | null {
   const { planes, geometry } = options;
-  const paint = options.mode === 'paint' ? options.color : null;
-  const opacity = options.mode === 'paint' ? options.opacity : 1;
+  if (options.mode === 'paint' && options.color[3] === 0) return null;
   const selection = options.selection ?? null;
-  const { extentX, extentY, limits } = metric;
+  const { distanceToStroke, forwardX, forwardY } = prepareBrushDistance(geometry, from, to);
+  const { firstY, lastY, columnsAt } = prepareBrushScanlines(metric, from, to, forwardX, forwardY);
   let left = Infinity,
     top = Infinity,
     right = -Infinity,
     bottom = -Infinity;
-  if (opacity === 0 || paint?.[3] === 0) return null;
-  const x0 = Math.max(Math.floor(point.x - extentX), limits ? Math.floor(limits.x) : -Infinity);
-  const x1 = Math.min(
-    Math.ceil(point.x + extentX),
-    limits ? Math.ceil(limits.x + limits.width) - 1 : Infinity
-  );
-  const y0 = Math.max(Math.floor(point.y - extentY), limits ? Math.floor(limits.y) : -Infinity);
-  const y1 = Math.min(
-    Math.ceil(point.y + extentY),
-    limits ? Math.ceil(limits.y + limits.height) - 1 : Infinity
-  );
-  for (let y = y0; y <= y1; y++) {
-    for (let x = x0; x <= x1; x++) {
-      const strength = brushPixelStrength(options, metric, point, x, y);
-      if (strength === 0) continue;
+
+  for (let y = firstY; y <= lastY; y++) {
+    const columns = columnsAt(y);
+    if (!columns) continue;
+    const py = geometry.periodic
+      ? geometry.crop.y +
+        ((((y - geometry.crop.y) % geometry.crop.height) + geometry.crop.height) %
+          geometry.crop.height)
+      : y;
+    if (py < 0 || py >= planes.height) continue;
+    for (let x = columns.firstX; x <= columns.lastX; x++) {
       const px = geometry.periodic
         ? geometry.crop.x +
           ((((x - geometry.crop.x) % geometry.crop.width) + geometry.crop.width) %
             geometry.crop.width)
         : x;
-      const py = geometry.periodic
-        ? geometry.crop.y +
-          ((((y - geometry.crop.y) % geometry.crop.height) + geometry.crop.height) %
-            geometry.crop.height)
-        : y;
-      if (
-        px < 0 ||
-        py < 0 ||
-        px >= planes.width ||
-        py >= planes.height ||
-        !contains(geometry.crop, px + 0.5, py + 0.5)
-      )
-        continue;
+      if (px < 0 || px >= planes.width) continue;
       const index = py * planes.width + px;
-      if ((selection !== null && !selection[index]) || strength <= coverage[index]!) continue;
+      if (coverage[index] === 255 || (selection !== null && !selection[index])) continue;
+      if (!contains(geometry.crop, px + 0.5, py + 0.5)) continue;
+      const strength = brushPixelStrength(
+        options,
+        metric,
+        distanceToStroke(x + 0.5, y + 0.5),
+        x,
+        y
+      );
+      if (strength <= coverage[index]!) continue;
       // Each pixel derives from accepted planes and cumulative coverage, never from a prior preview.
       coverage[index] = strength;
       applyBrushCoverage(options, draft, index, strength);
@@ -244,20 +300,17 @@ function stampRasterBrush(
     : null;
 }
 
-/** Adapted Klecks Bezier spacing/finalization with local soft coverage and visibility planes. */
+/** Sweeps a document-space circle between samples and publishes the latest cap immediately. */
 export function createRasterBrushStroke(options: RasterBrushOptions): RasterBrushStroke {
   const count = validateBrushOptions(options);
   const { planes, geometry, diameter, mode } = options;
   const coverage = new Uint8Array(count);
-  const visibility = planes.visibility?.slice() ?? new Uint8Array(count).fill(255);
+  const visibility =
+    planes.visibility?.slice() ?? (mode === 'paint' ? null : new Uint8Array(count).fill(255));
   const key = mode === 'restore' || mode === 'paint' ? (planes.key?.slice() ?? null) : planes.key;
   const color = mode === 'paint' ? planes.color.slice() : planes.color;
   const draft = { ...planes, color, visibility, key };
-  const line = new BezierLine();
-  const [a, b, c, d] = geometry.sourceToScene;
   const metric = prepareBrushGeometry(geometry, diameter);
-  const { toSource } = metric;
-  const spacing = Math.max(0.25, diameter * 0.1);
   let last: SourcePoint | null = null;
   let strokeBounds: PixelBounds | null = null;
   let left = Infinity,
@@ -266,8 +319,11 @@ export function createRasterBrushStroke(options: RasterBrushOptions): RasterBrus
     bottom = -Infinity;
   let closed = false;
 
-  function stamp(point: SourcePoint): void {
-    const changed = stampRasterBrush(options, draft, coverage, metric, point);
+  function append(point: SourcePoint): void {
+    assertSourcePoint(point);
+    if (last?.x === point.x && last.y === point.y) return;
+    const changed = sweepRasterBrush(options, draft, coverage, metric, last ?? point, point);
+    last = { ...point };
     if (!changed) return;
     left = Math.min(left, changed.x);
     top = Math.min(top, changed.y);
@@ -297,15 +353,6 @@ export function createRasterBrushStroke(options: RasterBrushOptions): RasterBrus
     };
   }
 
-  function append(point: SourcePoint): void {
-    assertSourcePoint(point);
-    if (!last) stamp(point);
-    line.add(a * point.x + c * point.y, b * point.x + d * point.y, spacing, (scene) =>
-      stamp(toSource(scene))
-    );
-    last = { ...point };
-  }
-
   return {
     add(point) {
       if (closed) throw new Error('Brush stroke is closed');
@@ -315,8 +362,6 @@ export function createRasterBrushStroke(options: RasterBrushOptions): RasterBrus
     finish(point) {
       if (closed) throw new Error('Brush stroke is closed');
       if (point) append(point);
-      line.addFinal(spacing, (scene) => stamp(toSource(scene)));
-      if (last) stamp(last);
       closed = true;
       return preview();
     },

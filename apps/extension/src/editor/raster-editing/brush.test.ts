@@ -42,9 +42,7 @@ it.each(['paint', 'erase', 'restore'] as const)(
         geometry: { ...options.geometry, sourceToScene },
       };
       const stroke = createRasterBrushStroke(
-        mode === 'paint'
-          ? { ...common, mode, color: [255, 0, 0, 255], opacity: 1 }
-          : { ...common, mode }
+        mode === 'paint' ? { ...common, mode, color: [255, 0, 0, 255] } : { ...common, mode }
       );
       const first = stroke.add({ x: 50.5, y: 50.5 });
       expect(first.pixels).toEqual(composeRasterRegion(first.planes, first.dirtyBounds!));
@@ -92,6 +90,41 @@ it('fills a fast long stroke with no gaps and freezes its final endpoint synchro
   const frozen = result.coverage.slice();
   expect(() => stroke.add({ x: 300, y: 6 })).toThrow('closed');
   expect(result.coverage).toEqual(frozen);
+});
+
+it('draws the complete cap of a thick live stroke before the pointer is released', () => {
+  const stroke = createRasterBrushStroke({ ...fixture(160, 80), diameter: 48 });
+  stroke.add({ x: 30.5, y: 40.5 });
+  const end = { x: 115.5, y: 40.5 };
+  const live = stroke.add(end);
+  expect(live.dirtyBounds).not.toBeNull();
+  expect(live.coverage[40 * 160 + 137]).toBe(255);
+  const coverage = live.coverage.slice();
+  const finished = stroke.finish(end);
+  expect(finished.dirtyBounds).toBeNull();
+  expect(finished.coverage).toEqual(coverage);
+});
+
+it('keeps reversed and split strokes equivalent across a skewed raster', () => {
+  const options = fixture(80, 80);
+  const settings = {
+    ...options,
+    diameter: 24,
+    hardness: 0.5,
+    geometry: {
+      ...options.geometry,
+      sourceToScene: [1, 0.5, 0.75, 1, 0, 0] as const,
+    },
+  };
+  const from = { x: 60.5, y: 58.5 };
+  const to = { x: 24.5, y: 18.5 };
+  const single = createRasterBrushStroke(settings);
+  single.add(from);
+  const expected = single.add(to).coverage;
+  const split = createRasterBrushStroke(settings);
+  split.add(to);
+  split.add({ x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 });
+  expect(split.add(from).coverage).toEqual(expected);
 });
 
 it('separates hardness from diameter and preserves all accepted source planes', () => {
@@ -216,13 +249,12 @@ it('refuses periodic samples outside the native render rectangle before wrapping
   expect(stroke.finish().coverage.some((v) => v > 0)).toBe(false);
 });
 
-it('paints source-over with one opacity cap per stroke and preserves accepted planes', () => {
+it('paints source-over with one color alpha per stroke and preserves accepted planes', () => {
   const options = fixture();
   const stroke = createRasterBrushStroke({
     ...options,
     mode: 'paint',
-    color: [255, 0, 0, 255],
-    opacity: 0.5,
+    color: [255, 0, 0, 127],
   });
   stroke.add({ x: 12.5, y: 10.5 });
   stroke.add({ x: 12.5, y: 10.5 });
@@ -238,8 +270,7 @@ it('paints source-over with one opacity cap per stroke and preserves accepted pl
     ...options,
     planes: result.planes,
     mode: 'paint',
-    color: [255, 0, 0, 255],
-    opacity: 0.5,
+    color: [255, 0, 0, 127],
   });
   const second = next.finish({ x: 12.5, y: 10.5 });
   expect([...composeRasterRegion(second.planes, { x: 12, y: 10, width: 1, height: 1 })]).toEqual([
@@ -255,8 +286,7 @@ it('paints over composed visibility and removed colors without revealing hidden 
     ...options,
     planes: before,
     mode: 'paint',
-    color: [0, 0, 255, 255],
-    opacity: 0.5,
+    color: [0, 0, 255, 128],
     diameter: 2,
   });
   const result = stroke.finish({ x: 2.5, y: 2.5 });
@@ -279,7 +309,6 @@ it('does not paint outside selection and crop, and zero opacity leaves the sourc
     selection,
     mode: 'paint',
     color: [0, 0, 255, 255],
-    opacity: 1,
     diameter: 20,
   });
   const result = stroke.finish({ x: 12.5, y: 10.5 });
@@ -289,8 +318,7 @@ it('does not paint outside selection and crop, and zero opacity leaves the sourc
   const empty = createRasterBrushStroke({
     ...options,
     mode: 'paint',
-    color: [0, 0, 0, 255],
-    opacity: 0,
+    color: [0, 0, 0, 0],
   });
   expect(empty.finish({ x: 12.5, y: 10.5 }).planes).toBe(options.planes);
 });

@@ -48,7 +48,6 @@ interface RasterSettings {
   grow: number;
   brushSize: number;
   hardness: number;
-  opacity: number;
   color: string;
 }
 /** Stable UI value: no accepted resources, pixels, masks or Fabric objects enter React. */
@@ -157,7 +156,6 @@ export function createRasterSession(options: {
       grow: 0,
       brushSize: 32,
       hardness: 100,
-      opacity: 100,
       color: options.initialColor ?? '#000000',
     },
   };
@@ -711,11 +709,7 @@ export function createRasterSession(options: {
             diameter: draft.settings.brushSize,
             hardness: draft.settings.hardness / 100,
             ...(draft.tool === 'brush'
-              ? {
-                  mode: 'paint',
-                  color: color(draft.settings.color),
-                  opacity: draft.settings.opacity / 100,
-                }
+              ? { mode: 'paint', color: color(draft.settings.color) }
               : { mode: draft.tool === 'restore' ? 'restore' : 'erase' }),
             selection: prior,
           });
@@ -1035,9 +1029,6 @@ export function createRasterSession(options: {
         !Number.isFinite(next.hardness) ||
         next.hardness < 0 ||
         next.hardness > 100 ||
-        !Number.isFinite(next.opacity) ||
-        next.opacity < 0 ||
-        next.opacity > 100 ||
         typeof next.contiguous !== 'boolean' ||
         new Color(next.color).isUnrecognised
       )

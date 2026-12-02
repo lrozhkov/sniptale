@@ -97,7 +97,6 @@ beforeEach(() => {
       grow: 0,
       brushSize: 32,
       hardness: 100,
-      opacity: 100,
       color: '#000000',
     },
   };
@@ -343,7 +342,7 @@ it('guards busy tools and accepted-selection commands without disabling or dimmi
   ).toBe('true');
 });
 
-it('places Brush before pixel selection and exposes direct size, hardness, opacity and color controls', () => {
+it('places Brush before pixel selection and keeps opacity in the color picker', () => {
   const tools = [
     ...container.querySelectorAll<HTMLButtonElement>('[data-ui="editor.raster.toolbar"] button'),
   ];
@@ -354,7 +353,7 @@ it('places Brush before pixel selection and exposes direct size, hardness, opaci
   update({ tool: 'brush' });
   expect(button('brush')?.getAttribute('aria-pressed')).toBe('true');
   const properties = container.querySelector('[data-ui="editor.raster.properties"]')!;
-  for (const name of ['brushSize', 'hardness', 'opacity']) {
+  for (const name of ['brushSize', 'hardness']) {
     expect(
       properties.querySelector(`[data-ui="editor.raster.${name}"] input[type="text"]`)
     ).not.toBeNull();
@@ -363,14 +362,5 @@ it('places Brush before pixel selection and exposes direct size, hardness, opaci
   expect(properties.querySelector('button[aria-label="Brush size decrease"]')).not.toBeNull();
   expect(properties.querySelector('button[aria-label="Brush size increase"]')).not.toBeNull();
   expect(properties.querySelector('input[type="range"]')).toBeNull();
-  const opacity = properties.querySelector<HTMLInputElement>(
-    '[data-ui="editor.raster.opacity"] input[type="text"]'
-  )!;
-  act(() => {
-    opacity.focus();
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(opacity, '40');
-    opacity.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  act(() => opacity.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
-  expect(commands.updateSettings).toHaveBeenCalledWith({ opacity: 40 });
+  expect(properties.querySelector('[data-ui="editor.raster.opacity"]')).toBeNull();
 });

@@ -264,15 +264,14 @@ it('round-trips painted alpha and color through the existing retained raster for
     diameter: 4,
     hardness: 1,
     mode: 'paint',
-    color: [255, 0, 0, 255],
-    opacity: 0.5,
+    color: [255, 0, 0, 128],
   });
   const after = stroke.finish({ x: 1.5, y: 0.5 }).planes;
   const encoded = await encodeEditorRasterPixels(metadata, before, after);
   const reopened = await decodeEditorRasterPixels(encoded.metadata);
   expect(encoded.metadata.sniptaleRasterOriginalData).toBe(original);
   expect([...composeRasterPixels(reopened)]).toEqual([
-    255, 128, 128, 255, 255, 0, 0, 128, 128, 0, 0, 255,
+    255, 127, 127, 255, 255, 0, 0, 128, 128, 0, 0, 255,
   ]);
   expect(composeRasterPixels(reopened)).toEqual(composeRasterPixels(after));
 });

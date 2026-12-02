@@ -110,7 +110,7 @@ function RasterGlyph({
 }
 
 function RasterNumberField(props: {
-  name: 'tolerance' | 'grow' | 'brushSize' | 'hardness' | 'opacity';
+  name: 'tolerance' | 'grow' | 'brushSize' | 'hardness';
   value: number;
   max: number;
   min?: number;
@@ -228,14 +228,6 @@ function RasterParameters(props: { runtime: EditorRasterRuntime; snapshot: Raste
             max={100}
             onChange={(hardness) => runtime.updateSettings({ hardness })}
           />
-          {tool === 'brush' ? (
-            <RasterNumberField
-              name="opacity"
-              value={settings.opacity}
-              max={100}
-              onChange={(opacity) => runtime.updateSettings({ opacity })}
-            />
-          ) : null}
         </div>
       ) : null}
       {tool === 'crop' ? (
