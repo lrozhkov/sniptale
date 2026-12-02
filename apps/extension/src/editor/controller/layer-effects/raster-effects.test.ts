@@ -1,6 +1,10 @@
-import { FabricImage, Rect } from 'fabric';
+import { FabricImage, Group, Rect } from 'fabric';
 import { expect, it, vi } from 'vitest';
-import { applyEditorRasterEffects, syncEditorRasterEffects } from './raster-effects';
+import {
+  applyEditorRasterEffects,
+  createRasterEffectProjectionBudget,
+  syncEditorRasterEffects,
+} from './raster-effects';
 
 function imageObject(): FabricImage {
   return Object.assign(Object.create(FabricImage.prototype), {
@@ -8,6 +12,23 @@ function imageObject(): FabricImage {
     applyFilters: vi.fn(),
   });
 }
+
+it('counts full decoded projection sizes across nested layers and prospective replacements', () => {
+  const filtered = () => {
+    const image = imageObject();
+    image._originalElement = Object.assign(Object.create(null), { width: 6000, height: 6000 });
+    image.sniptaleEffects = [
+      { id: 'bloom', enabled: true, intensity: 1, threshold: 0.5, gain: 1, radius: 8 },
+    ];
+    return image;
+  };
+  const [first, second, third] = [filtered(), filtered(), filtered()];
+  const group = new Group();
+  group.sniptaleType = 'group';
+  vi.spyOn(group, 'getObjects').mockReturnValue([first, second, third]);
+  expect(() => createRasterEffectProjectionBudget([group])(filtered())).toThrow('resource-limit');
+  expect(() => createRasterEffectProjectionBudget([group], first)(filtered())).not.toThrow();
+});
 
 it.each(['image', 'tile'] as const)(
   'does not apply full-source corrections twice to prepared background %s',

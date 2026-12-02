@@ -95,9 +95,14 @@ export abstract class ImageEditorControllerLayerActions extends ImageEditorContr
     await applyLayerEffectForController(this.getControllerInstance(), id, effect);
   }
 
-  async updateLayerEffect(id: string, effect: EditorRasterEffect) {
+  async updateLayerEffect(id: string, effect: EditorRasterEffect, moveBy?: -1 | 1) {
     flushEditorFreehandCompletion(this.canvas);
-    await updateLayerEffectForController(this.getControllerInstance(), id, effect);
+    await updateLayerEffectForController(
+      this.getControllerInstance(),
+      id,
+      effect,
+      ...(moveBy === undefined ? [] : ([moveBy] as const))
+    );
   }
 
   previewLayerEffect(id: string, effect: EditorRasterEffect) {
@@ -112,7 +117,7 @@ export abstract class ImageEditorControllerLayerActions extends ImageEditorContr
 
   removeLayerEffect(id: string, effectId: EditorRasterEffectId) {
     flushEditorFreehandCompletion(this.canvas);
-    removeLayerEffectForController(this.getControllerInstance(), id, effectId);
+    return removeLayerEffectForController(this.getControllerInstance(), id, effectId);
   }
 
   async applyLayerTransformation(id: string, transformationId: EditorLayerTransformationId) {

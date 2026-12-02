@@ -6,7 +6,6 @@ import type {
 } from '../../../features/editor/document/types';
 import type { EditorLayerEffectsTarget } from './shared';
 import { translate } from '../../../platform/i18n';
-import { getEditorLayerEffectDefinitionsByCategory } from '../../controller/layer-effects/registry';
 
 type TranslateKey = Parameters<typeof translate>[0];
 
@@ -27,10 +26,6 @@ export function getLayerEffectCategoryLabel(category: EditorLayerEffectCategory)
     case 'filters':
       return translateLayerEffects('editor.toolbar.layerEffectsFilters');
   }
-}
-
-export function isLayerEffectSearchable(category: EditorLayerEffectCategory): boolean {
-  return category !== 'transformations';
 }
 
 function findImageChildEffectsTarget(
@@ -71,16 +66,4 @@ export function resolveLayerEffectsActiveLayer(
   return selection.selectedObjectCount === 1 && selection.selectedObjectId
     ? findLayerEffectsTarget(layers, selection.selectedObjectId)
     : null;
-}
-
-export function getLayerEffectDefinitions(category: EditorLayerEffectCategory, query: string) {
-  const normalizedQuery = query.trim().toLowerCase();
-
-  return getEditorLayerEffectDefinitionsByCategory(category).filter((definition) => {
-    if (!normalizedQuery) {
-      return true;
-    }
-
-    return translateLayerEffectName(definition.titleKey).toLowerCase().includes(normalizedQuery);
-  });
 }

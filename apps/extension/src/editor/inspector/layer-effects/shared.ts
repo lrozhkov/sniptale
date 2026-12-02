@@ -23,13 +23,6 @@ export const DEFAULT_EDITOR_LAYER_EFFECTS_STATE: EditorInspectorLayerEffectsStat
   activeEffectId: null,
 };
 
-export function isAppliedRasterEffect(
-  layer: EditorLayerEffectsTarget | null | undefined,
-  effectId: EditorRasterEffectId
-): boolean {
-  return Boolean(layer?.effects.some((effect) => effect.id === effectId));
-}
-
 export function getAppliedRasterEffect(
   layer: EditorLayerEffectsTarget | null | undefined,
   effectId: EditorRasterEffectId

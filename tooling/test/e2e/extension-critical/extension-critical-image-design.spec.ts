@@ -261,31 +261,15 @@ async function inspectLayers(page: Page, locale: Locale, info: TestInfo) {
     .click();
   const effects = ui(page, 'editor.floating.layer-effects-panel');
   await expect(effects).toBeVisible();
-  const status = effects.locator('[data-ui="shared.ui.compact-inspector.status-row"]');
-  await expect(status).toBeVisible();
-  const geometry = await status.evaluate((row) => {
-    const parent = row.closest('.sniptale-inspector-surface');
-    if (!parent) throw new Error('Layer status has no inspector surface');
-    return { row: row.getBoundingClientRect().width, parent: parent.clientWidth };
-  });
-  // One CSS pixel permits fractional layout rounding, not overflow into the scrollbar.
-  expect(geometry.row).toBeLessThanOrEqual(geometry.parent + 1);
-  const parameterName = status.locator('.sniptale-parameter-name');
-  await expect(parameterName).toHaveCSS('font-size', '13px');
-  await expect(parameterName).toHaveCSS('line-height', '18px');
-  await expect(parameterName).toHaveCSS('font-weight', '400');
-  const firstLines = await status.evaluate((row) => {
-    const name = row.querySelector('.sniptale-parameter-name');
-    const value = row.querySelector('.sniptale-parameter-value > span');
-    if (!name || !value) throw new Error('Layer status is missing its name or value');
-    const firstLineTop = (element: Element) => {
-      const range = document.createRange();
-      range.selectNodeContents(element);
-      return range.getClientRects()[0]?.top ?? element.getBoundingClientRect().top;
-    };
-    return Math.abs(firstLineTop(name) - firstLineTop(value));
-  });
-  expect.soft(firstLines).toBeLessThanOrEqual(1);
+  const heading = ui(page, 'editor.floating.layer-effects-panel.name');
+  await expect(heading).toBeVisible();
+  await expect(heading).toHaveText(name);
+  await expect(heading).toHaveAttribute('title', name);
+  const [titleBox, panelBox] = await Promise.all([heading.boundingBox(), effects.boundingBox()]);
+  expect(titleBox!.x + titleBox!.width).toBeLessThanOrEqual(panelBox!.x + panelBox!.width);
+  await expect(
+    effects.getByText(label('editor.layerEffects.selectedLayer'), { exact: true })
+  ).toBeHidden();
   await screenshot(page, info, 'layer-effects');
   await ui(page, 'editor.floating.layer-effects-panel.back').click();
   await expect(ui(page, 'editor.floating.layer-effects-panel')).toHaveCount(0);

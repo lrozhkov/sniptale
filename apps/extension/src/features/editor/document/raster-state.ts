@@ -1,3 +1,5 @@
+import { isValidEditorRasterEffectStack } from './effects';
+
 /** Binary resources retained by an editable raster object. */
 export const EDITOR_RASTER_BINARY_FIELDS = [
   'sniptaleRasterOriginalData',
@@ -93,12 +95,15 @@ export function inspectEditorRasterCanvas(
   const pending: Array<{ value: unknown; depth: number }> = (roots ?? []).map(
     (object: unknown) => ({ value: object, depth: 0 })
   );
-  if (hasEditorRasterMetadata(value)) pending.push({ value, depth: 0 });
+  if (hasEditorRasterMetadata(value) || 'sniptaleEffects' in value)
+    pending.push({ value, depth: 0 });
   let nodes = 0;
   let hasRaster = false;
   while (pending.length) {
     const entry = pending.pop()!;
     if (++nodes > 20000 || entry.depth > 40 || !isRecord(entry.value))
+      return { valid: false, hasRaster };
+    if (!isValidEditorRasterEffectStack(entry.value['sniptaleEffects']))
       return { valid: false, hasRaster };
     if (hasEditorRasterMetadata(entry.value)) {
       hasRaster = true;

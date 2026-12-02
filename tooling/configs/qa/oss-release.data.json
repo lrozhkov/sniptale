@@ -471,7 +471,7 @@
     },
     {
       "archivePath": "THIRD_PARTY_NOTICES.md",
-      "sha256": "9b03a0a6c0af6fac8741d4c2e8c0c4ad5c11276fa27f6dce87f9b93d487e1afb",
+      "sha256": "cde87069b0e7d452e4179d45e706fd720e46c19ef399cc2a423853bec29451ff",
       "source": "THIRD_PARTY_NOTICES.md"
     },
     {
@@ -952,7 +952,7 @@
         "licensePath": "apps/extension/src/features/image-filters/vendor/pixi-filters/LICENSE",
         "noticePath": "apps/extension/src/features/image-filters/vendor/pixi-filters/NOTICE.txt",
         "provenancePath": "apps/extension/src/features/image-filters/vendor/pixi-filters/identity.json",
-        "modifications": "Adapt adjustment, clamped Kawase blur and bloom for the existing compositor device. Add Sniptale monochrome, sepia, sharpen, pixelate, vignette and deterministic grain. Reconstruct canonical source texels before interpolation. Use explicit logical coordinates, project time and valid premultiplied alpha. Provide an independent CPU image reference.",
+        "modifications": "Adapt adjustment, clamped Kawase blur and bloom for the existing compositor device. Add Sniptale monochrome, sepia, sharpen, pixelate, vignette and deterministic grain. Reconstruct canonical source texels before interpolation. Use explicit logical coordinates, project time and valid premultiplied alpha. Provide an independent CPU image reference with cached Kawase interpolation coordinates.",
         "artifacts": [
           {
             "path": "apps/extension/src/features/image-filters/shader.ts",
@@ -962,7 +962,7 @@
           },
           {
             "path": "apps/extension/src/features/image-filters/reference.ts",
-            "sha256": "450a1a4383b8472e4be3fca49ad42c266f0694647d236ce316640a16a7597186",
+            "sha256": "1a461677e27d7b21aba69283177dfa3479fa0c640ebbff45c4d656cb9b13f643",
             "sourceUrl": "https://codeload.github.com/pixijs/filters/tar.gz/e9d1ca987864f121680bb0d7e9612c05b37748de",
             "sourceSha256": "35a9c08c1a245f97181f62ed89e7ebe06b8559f4973f34abe47dd910a9fcc0b9"
           }

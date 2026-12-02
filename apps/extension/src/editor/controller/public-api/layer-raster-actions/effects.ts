@@ -1,3 +1,4 @@
+import { rasterComputeFailure } from '../../../raster-editing/compute';
 import { getEditorRasterRuntime } from '../../../raster-editing/runtime';
 import type {
   EditorRasterEffect,
@@ -30,12 +31,14 @@ export async function applyEditorControllerLayerEffect(
 export async function updateEditorControllerLayerEffect(
   controller: LayerRasterMutationContextController,
   id: string,
-  effect: EditorRasterEffect
+  effect: EditorRasterEffect,
+  moveBy?: -1 | 1
 ): Promise<void> {
   await updateEditorLayerRasterEffect({
     ...createControllerLayerCorrectionContext(controller),
     id,
     effect,
+    ...(moveBy === undefined ? {} : { moveBy }),
   });
 }
 
@@ -67,16 +70,17 @@ export function resetEditorControllerLayerEffectPreview(
   }
 }
 
-export function removeEditorControllerLayerEffect(
+export async function removeEditorControllerLayerEffect(
   controller: LayerRasterMutationContextController,
   id: string,
   effectId: EditorRasterEffectId
-): void {
-  void removeEditorLayerRasterEffect({
+): Promise<void> {
+  await removeEditorLayerRasterEffect({
     ...createControllerLayerCorrectionContext(controller),
     id,
     effectId,
   }).catch((error: unknown) => {
-    if (controller.canvas) getEditorRasterRuntime(controller.canvas)?.reportError(error);
+    if (controller.canvas && rasterComputeFailure(error) !== 'cancelled')
+      getEditorRasterRuntime(controller.canvas)?.reportError(error);
   });
 }

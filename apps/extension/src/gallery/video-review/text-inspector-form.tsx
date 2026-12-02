@@ -3,7 +3,7 @@ import { ArrowLeft } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { translate } from '../../platform/i18n';
 import { useReviewDetailDrawerBackDisabled } from './preset-drawer';
-import './preset-drawer.css';
+import '../../ui/preset-drawer/preset-drawer.css';
 import './voiceover-inspector.css';
 
 /** Standalone text inspectors use the same header as their drawer variants. */

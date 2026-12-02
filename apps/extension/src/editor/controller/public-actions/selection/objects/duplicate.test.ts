@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { Canvas, Group, Rect, util, type FabricObject } from 'fabric';
+import { Canvas, FabricImage, Group, Rect, util, type FabricObject } from 'fabric';
 import { buildScenarioEditorCanvasDocument } from '../../../../../features/scenario/capture-step/editor-canvas-document';
 import { normalizeScenarioAnnotationsInCanvasJson } from '../../../../document/scenario-annotation-import';
 import { assertValidEditorDrawingCanvasJson } from '../../../../document/import-boundary';
@@ -14,6 +14,7 @@ import {
 import { createObjectLabel } from '../../../../document/model';
 import { parseEditorDrawingMetadata } from '../../../../document/import-boundary';
 import { duplicateEditorSelection } from './duplicate';
+import { publishPreparedRasterEffects } from '../../../layer-effects/raster-effects';
 
 it('clones the selection, assigns new identity, and selects the clone', async () => {
   const randomUUID = vi
@@ -75,6 +76,54 @@ it('clones the selection, assigns new identity, and selects the clone', async ()
   expect(commitHistory).toHaveBeenCalledOnce();
   expect(syncRuntimeState).toHaveBeenCalledOnce();
   randomUUID.mockRestore();
+});
+
+it('rechecks projection capacity when another layer is filtered during detached cloning', async () => {
+  const createImage = () => {
+    const source = document.createElement('canvas');
+    source.width = source.height = 6000;
+    const image = new FabricImage(source, { width: 1, height: 1 });
+    image.sniptaleType = 'image';
+    return image;
+  };
+  const effect = {
+    id: 'bloom',
+    enabled: true,
+    intensity: 1,
+    threshold: 0.5,
+    gain: 1,
+    radius: 8,
+  } as const;
+  const prepare = (image: FabricImage) =>
+    publishPreparedRasterEffects(image, [effect], document.createElement('canvas'));
+  const selected = createImage();
+  const existing = createImage();
+  const concurrent = createImage();
+  const copy = createImage();
+  for (const image of [selected, existing, copy]) prepare(image);
+  const heldClone = Promise.withResolvers<FabricImage>();
+  const clone = vi.spyOn(selected, 'clone').mockReturnValueOnce(heldClone.promise);
+  const dispose = vi.spyOn(copy, 'dispose');
+  const add = vi.fn();
+  const commitHistory = vi.fn();
+  const pending = duplicateEditorSelection({
+    canvas: {
+      getObjects: () => [selected, existing, concurrent],
+      getActiveObjects: () => [selected],
+      add,
+    } as never,
+    commitHistory,
+    nextLabelIndex: () => 1,
+    prepareObject: vi.fn(),
+    syncRuntimeState: vi.fn(),
+  });
+  expect(clone).toHaveBeenCalledOnce();
+  prepare(concurrent);
+  heldClone.resolve(copy);
+  await expect(pending).rejects.toMatchObject({ code: 'resource-limit' });
+  expect(add).not.toHaveBeenCalled();
+  expect(commitHistory).not.toHaveBeenCalled();
+  expect(dispose).toHaveBeenCalledOnce();
 });
 
 it.each([false, true])('roundtrips duplicated scenario blur (grouped: %s)', async (grouped) => {

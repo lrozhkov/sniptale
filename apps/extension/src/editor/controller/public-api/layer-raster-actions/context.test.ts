@@ -1,6 +1,8 @@
 import { expect, it, vi } from 'vitest';
 import { Canvas, Rect } from 'fabric';
+import { RasterComputeError } from '../../../raster-editing/compute';
 import type { EditorRasterEffect } from '../../../../features/editor/document/effects';
+import { runEditorDocumentTransition } from '../../history/transition-queue';
 
 const runtimeMocks = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('../../../raster-editing/runtime', () => ({ getEditorRasterRuntime: runtimeMocks.get }));
@@ -207,7 +209,7 @@ it('publishes corrections once through the candidate owner and discards late pre
   await context.rasterCorrections?.apply('background', (effects) => effects, false);
   expect(runtime.publishCorrection).toHaveBeenCalledWith(
     runtime.target,
-    runtime.candidate,
+    expect.objectContaining({ ...runtime.candidate, isCurrent: expect.any(Function) }),
     expect.any(AbortSignal)
   );
   runtime.adapter.prepareCorrectionPreview.mockImplementation(async () => {
@@ -237,6 +239,32 @@ it('uses transient source/image corrections without mutating the accepted render
   expect(runtime.publishCorrection).not.toHaveBeenCalled();
   expect(runtime.showPreparedPreview).toHaveBeenCalledWith('image-id', runtime.transient);
   expect(controller.commitHistory).not.toHaveBeenCalled();
+});
+
+it('refuses a prepared background correction that overlaps document restoration', async () => {
+  const runtime = correctionRuntime();
+  runtimeMocks.get.mockReturnValue(runtime);
+  const canvas: Canvas = Object.create(Canvas.prototype);
+  const context = createControllerLayerCorrectionContext({ ...createMutationController(), canvas });
+  const entered = Promise.withResolvers<void>();
+  const work = Promise.withResolvers<void>();
+  runtime.adapter.prepareBackgroundCorrection.mockImplementationOnce(async () => {
+    entered.resolve();
+    await work.promise;
+    return runtime.candidate;
+  });
+  const edit = context.rasterCorrections!.apply('background', () => [], false);
+  await entered.promise;
+  const restore = Promise.withResolvers<void>();
+  const undo = runEditorDocumentTransition(canvas, () => restore.promise);
+  try {
+    work.resolve();
+    await expect(edit).rejects.toMatchObject({ code: 'cancelled' });
+    expect(runtime.publishCorrection).not.toHaveBeenCalled();
+  } finally {
+    restore.resolve();
+    await undo;
+  }
 });
 
 it('preserves accepted effects and history when candidate publication is refused', async () => {
@@ -276,6 +304,17 @@ it('catches void preview/remove/reset failures and reports them to the local run
   await Promise.resolve();
   expect(runtime.reportError).toHaveBeenCalledTimes(3);
   expect(runtime.reportError).toHaveBeenCalledWith(error);
+});
+
+it('leaves the mounted raster runtime quiet after a cancelled filter removal', async () => {
+  const runtime = correctionRuntime();
+  runtimeMocks.get.mockReturnValue(runtime);
+  const canvas: Canvas = Object.create(Canvas.prototype);
+  const controller = { ...createMutationController(), canvas };
+  effectMocks.removeEffect.mockRejectedValueOnce(new RasterComputeError('cancelled'));
+  await removeEditorControllerLayerEffect(controller, 'background', 'contrast');
+  expect(runtime.reportError).not.toHaveBeenCalled();
+  expect(controller.commitHistory).not.toHaveBeenCalled();
 });
 
 it.each(['preview', 'remove'] as const)(

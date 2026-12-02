@@ -103,10 +103,10 @@ export interface EditorControllerInstanceLayerActions {
   mergeSelectedLayers(): Promise<void>;
   rasterizeLayer(id: string): Promise<boolean>;
   applyLayerEffect(id: string, effect: EditorRasterEffect): Promise<void>;
-  updateLayerEffect(id: string, effect: EditorRasterEffect): Promise<void>;
+  updateLayerEffect(id: string, effect: EditorRasterEffect, moveBy?: -1 | 1): Promise<void>;
   previewLayerEffect(id: string, effect: EditorRasterEffect): void;
   resetLayerEffectPreview(id: string): void;
-  removeLayerEffect(id: string, effectId: EditorRasterEffectId): void;
+  removeLayerEffect(id: string, effectId: EditorRasterEffectId): Promise<void>;
   applyLayerTransformation(
     id: string,
     transformationId: EditorLayerTransformationId

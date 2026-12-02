@@ -4,6 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { DEFAULT_EDITOR_FRAME_SETTINGS } from '../../features/editor/document/constants';
 import { createEditorRasterMetadata, decodeEditorRasterPixels } from './image-state';
 import { createRasterTargetAdapter } from './adapters';
+import * as rasterWorker from './compute-worker-client';
+import { syncEditorRasterEffects } from '../controller/layer-effects/raster-effects';
 
 const source = 'data:image/png;base64,QUJDRA==';
 function image() {
@@ -100,6 +102,50 @@ it('publishes native planes with native transform and visible source placement i
   expect(object.sniptaleRasterOriginalData).toBe(source);
   expect(object.flipX).toBe(true);
   expect(commitNative).toHaveBeenCalledOnce();
+});
+
+it('reuses the published filter pixels when a native layer is prepared again', async () => {
+  const { adapter, object } = setup();
+  object.sniptaleEffects = [
+    { id: 'vignette', enabled: true, intensity: 1, amount: 0.5, radius: 0.5, softness: 0.5 },
+  ];
+  vi.spyOn(FabricImage, 'fromURL').mockImplementation(async () => image());
+  vi.spyOn(rasterWorker, 'createRasterComputeWorkerClient').mockReturnValue({
+    run: vi.fn(async () => ({
+      kind: 'filtered-source' as const,
+      pixels: new Uint8ClampedArray(16 * 12 * 4),
+    })),
+    cancel: vi.fn(),
+    dispose: vi.fn(),
+  });
+  const target = adapter.resolve()!;
+  expect(
+    await adapter.publish(target, { metadata: target.metadata, visibleFullDataUrl: source })
+  ).toBe(true);
+  const published = object.getElement();
+  syncEditorRasterEffects(object);
+  expect(object.getElement()).toBe(published);
+  expect(object._filteredEl).toBe(published);
+});
+
+it('previews a native adjustment from the accepted bitmap without decoding its data URL', async () => {
+  const { adapter, object } = setup();
+  const original = object.getElement() as HTMLCanvasElement;
+  const context = original.getContext('2d')!;
+  context.fillStyle = '#808080';
+  context.fillRect(0, 0, original.width, original.height);
+  const copy = await adapter.prepareNativeCorrectionPreview(adapter.resolve()!, [
+    { id: 'brightness', enabled: true, amount: 0.2 },
+  ]);
+  try {
+    if (!(copy?.object instanceof FabricImage)) throw new Error('Missing native image preview');
+    const preview = copy.object.getElement() as HTMLCanvasElement;
+    expect(preview.getContext('2d')?.getImageData(0, 0, 1, 1).data[0]).toBeGreaterThan(128);
+    expect(object.getElement()).toBe(original);
+    expect(context.getImageData(0, 0, 1, 1).data[0]).toBe(128);
+  } finally {
+    copy?.dispose();
+  }
 });
 
 it('crop keeps source coordinates fixed inside a transformed group', async () => {

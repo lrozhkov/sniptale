@@ -9,7 +9,7 @@ import { UnsupportedAudioFileError } from '../../workflows/video-review/audio-im
 import { translate } from '../../platform/i18n';
 import { ReviewAudioLibraryDrawer } from './audio-library-drawer';
 import type { useReviewTextVoiceOperation } from './use-text-voice';
-import './preset-drawer.css';
+import '../../ui/preset-drawer/preset-drawer.css';
 import './voiceover-inspector.css';
 
 function describeAudioSelectionError(cause: unknown) {

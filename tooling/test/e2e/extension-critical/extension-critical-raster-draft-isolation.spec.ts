@@ -290,9 +290,11 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         await rasterControl(page, 'cursor').click();
         await rasterControl(page, 'erase').click();
         await rasterControl(page, 'adjustments').click();
-        const amount = page.getByRole('textbox', { name: 'Amount', exact: true });
-        await expect(amount).toBeVisible();
-        await amount.fill('0.7');
+        await page.getByRole('button', { name: 'Filters', exact: true }).click();
+        await page.getByRole('button', { name: 'Add filter', exact: true }).click();
+        const catalog = page.locator('.review-preset-drawer');
+        await catalog.getByRole('searchbox').fill('Sepia');
+        await catalog.getByRole('button', { name: 'Sepia', exact: true }).click();
         await expect.poll(() => nativePixel(page, 80, 85)).not.toEqual([37, 99, 235, 255]);
         await assertAccepted();
         await page.screenshot({

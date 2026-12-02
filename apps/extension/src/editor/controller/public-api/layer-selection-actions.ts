@@ -16,6 +16,8 @@ import {
   getEditorDocumentTransitionRevision,
   hasPendingEditorDocumentTransition,
 } from '../history/transition-queue';
+import { rasterComputeFailure } from '../../raster-editing/compute';
+import { getEditorRasterRuntime } from '../../raster-editing/runtime';
 
 export function deleteEditorControllerSelection(
   controller: EditorControllerPublicApiAdapter
@@ -47,6 +49,9 @@ export async function duplicateEditorControllerSelection(
     nextLabelIndex: (type) =>
       controller.nextLabelIndex(type as Parameters<typeof controller.nextLabelIndex>[0]),
     ...createLayerHistoryBindings(controller),
+  }).catch((error: unknown) => {
+    if (rasterComputeFailure(error) !== 'resource-limit') throw error;
+    getEditorRasterRuntime(canvas)?.reportError(error);
   });
 }
 

@@ -553,7 +553,7 @@ test('managed tiled blurred background keeps rectangle selection for Hide, Resto
 });
 
 for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
-  test(`managed image background opens row corrections without conversion ${viewport.name}`, async ({
+  test(`managed image background applies row corrections without conversion ${viewport.name}`, async ({
     page,
     hostOrigin,
   }, info) => {
@@ -567,13 +567,22 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await row.hover();
     await expect(settings).toBeEnabled();
     await settings.click();
-    await expect(page.getByRole('textbox', { name: 'Amount', exact: true })).toBeVisible();
+    const brightness = page.getByRole('slider', { name: 'Brightness', exact: true });
+    await expect(brightness).toBeVisible();
+    await expect(brightness).toHaveValue('0');
     expect(await rasterHistory(page)).toBe(history);
     expect(await nativeTarget(page)).toMatchObject({
       sniptaleId: 'raster-target',
       sniptaleType: 'background',
     });
     expect((await rasterDocument(page)).canvasJson).toContain('"sniptaleRole":"background"');
+    const originalBackground = (await rasterDocument(page)).frame.backgroundImageData;
+    await brightness.press('PageUp');
+    await expect.poll(() => rasterHistory(page)).toBe(history + 1);
+    await expect
+      .poll(async () => (await rasterDocument(page)).frame.backgroundImageData)
+      .not.toBe(originalBackground);
+    expect((await rasterDocument(page)).canvasJson).toContain('"id":"brightness"');
     await expect(page.getByRole('alert')).toHaveCount(0);
     await page.screenshot({
       path: info.outputPath('background-row-corrections.png'),

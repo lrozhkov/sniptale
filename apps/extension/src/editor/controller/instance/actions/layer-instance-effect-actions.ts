@@ -22,9 +22,15 @@ export async function applyLayerEffectForController(
 export async function updateLayerEffectForController(
   controller: EditorControllerInstance,
   id: string,
-  effect: EditorRasterEffect
+  effect: EditorRasterEffect,
+  moveBy?: -1 | 1
 ): Promise<void> {
-  await updateEditorControllerLayerEffect(controller.getPublicApiAdapter(), id, effect);
+  await updateEditorControllerLayerEffect(
+    controller.getPublicApiAdapter(),
+    id,
+    effect,
+    ...(moveBy === undefined ? [] : ([moveBy] as const))
+  );
 }
 
 export function previewLayerEffectForController(
@@ -46,6 +52,6 @@ export function removeLayerEffectForController(
   controller: EditorControllerInstance,
   id: string,
   effectId: EditorRasterEffectId
-): void {
-  removeEditorControllerLayerEffect(controller.getPublicApiAdapter(), id, effectId);
+): Promise<void> {
+  return removeEditorControllerLayerEffect(controller.getPublicApiAdapter(), id, effectId);
 }

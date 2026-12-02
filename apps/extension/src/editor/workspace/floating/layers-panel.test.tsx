@@ -36,7 +36,11 @@ vi.mock('../../inspector/layers/file-input', () => ({
   LayerInsertImageControl: mocks.insertImage,
 }));
 vi.mock('../../inspector/sidebar-expanded-content/helpers', () => ({
-  createEditorInspectorContentPanelProps: vi.fn(),
+  createEditorInspectorContentPanelProps: vi.fn(() => ({
+    layers: [],
+    selection: { selectedObjectCount: 0 },
+    layerEffectsState: { layerId: null },
+  })),
   createEditorInspectorLayersPanelProps: mocks.layersProps,
 }));
 

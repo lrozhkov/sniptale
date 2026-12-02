@@ -25,7 +25,7 @@ import { translate } from '../../platform/i18n';
 import { AudioPresetControls } from '../../ui/audio/preset-controls';
 import type { AudioProcessingFields } from '../../ui/audio/processing-fields';
 import type { useAudioPresets } from '../../composition/audio-preset-resources/use-audio-presets';
-import type { ReviewPresetOption } from './preset-drawer-list';
+import type { ReviewPresetOption } from '../../ui/preset-drawer/list';
 import { ReviewPresetField } from './preset-drawer';
 
 import { openReviewAudioClipSource } from '../../workflows/video-review/audio-clip-source';

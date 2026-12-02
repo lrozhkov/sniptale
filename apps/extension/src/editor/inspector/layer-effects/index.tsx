@@ -1,29 +1,30 @@
 import React from 'react';
 import { Contrast, Move, Sparkles } from 'lucide-react';
-import { SegmentedSelector } from '../../chrome/ui';
+import { ToggleGrid } from '../../chrome/ui';
 import type { EditorLayerEffectCategory } from '../../../features/editor/document/effects';
 import type { EditorLayerEffectsTarget } from './shared';
 import { translate } from '../../../platform/i18n';
 import { EmptyState, StatusRow } from '../../../ui/compact-inspector-controls';
 import { EditorInspectorGroupSection } from '../grouped';
-import { LayerEffectsCatalog } from './catalog';
+import { PresetDrawerHost } from '../../../ui/preset-drawer/drawer';
+import './layer-effects.css';
+import { LayerEffectsFilters } from './catalog';
+import { LayerEffectsAdjustments } from './adjustments';
+import { useLayerEffectControls } from './controls';
 import { LayerEffectsEditor } from './effect-editor';
-import { LayerEffectsHeader } from './header';
 import {
   getLayerEffectCategoryLabel,
-  getLayerEffectDefinitions,
-  isLayerEffectSearchable,
   resolveLayerEffectsActiveLayer,
   translateLayerEffects,
 } from './helpers';
 import { pickLayerEffectEditorControlProps } from './props';
 import type { EditorInspectorLayerEffectsProps } from './types';
 
-const LAYER_EFFECT_CATEGORIES: EditorLayerEffectCategory[] = [
-  'adjustments',
-  'transformations',
-  'filters',
-];
+const LAYER_EFFECT_CATEGORIES = [
+  { category: 'adjustments', icon: Contrast },
+  { category: 'transformations', icon: Move },
+  { category: 'filters', icon: Sparkles },
+] satisfies ReadonlyArray<{ category: EditorLayerEffectCategory; icon: typeof Contrast }>;
 
 const EDITOR_INSPECTOR_SECTION_CLASS_NAME = 'py-2 first:pt-0 last:pb-0 focus:outline-none';
 
@@ -33,25 +34,17 @@ function LayerEffectsCategoryRow(props: {
   onOpenLayerEffects: EditorInspectorLayerEffectsProps['onOpenLayerEffects'];
 }) {
   return (
-    <SegmentedSelector
+    <ToggleGrid
       columns={3}
+      showLabelsWithIcons
       ariaLabel={translate('editor.toolbar.layerEffectsTitle')}
-      onChange={(category) =>
-        props.onOpenLayerEffects(props.activeLayer.id, category, null, { focusViewport: false })
-      }
-      options={LAYER_EFFECT_CATEGORIES.map((category) => ({
+      options={LAYER_EFFECT_CATEGORIES.map(({ category, icon: Icon }) => ({
+        active: category === props.layerEffectsState.category,
+        icon: <Icon size={16} />,
         label: getLayerEffectCategoryLabel(category),
-        icon:
-          category === 'adjustments' ? (
-            <Contrast size={16} />
-          ) : category === 'transformations' ? (
-            <Move size={16} />
-          ) : (
-            <Sparkles size={16} />
-          ),
-        value: category,
+        onToggle: () =>
+          props.onOpenLayerEffects(props.activeLayer.id, category, null, { focusViewport: false }),
       }))}
-      value={props.layerEffectsState.category}
     />
   );
 }
@@ -64,7 +57,7 @@ function LayerEffectsLayerSection(
   return (
     <section
       aria-label={translateLayerEffects('editor.layerEffects.selectedLayer')}
-      className={EDITOR_INSPECTOR_SECTION_CLASS_NAME}
+      className="layer-effects-header"
       data-section="layer"
       tabIndex={-1}
     >
@@ -79,42 +72,6 @@ function LayerEffectsLayerSection(
           onOpenLayerEffects={props.onOpenLayerEffects}
         />
       </EditorInspectorGroupSection>
-    </section>
-  );
-}
-
-function LayerEffectsEffectsSection(
-  props: Pick<
-    EditorInspectorLayerEffectsProps,
-    'layerEffectsState' | 'onOpenLayerEffects' | 'setLayerEffectsState'
-  > & { activeLayer: EditorLayerEffectsTarget; editor: React.ReactNode }
-) {
-  const { category } = props.layerEffectsState;
-
-  if (!isLayerEffectSearchable(category)) {
-    return null;
-  }
-
-  return (
-    <section
-      aria-label={translateLayerEffects('editor.layerEffects.availableEffects')}
-      className={EDITOR_INSPECTOR_SECTION_CLASS_NAME}
-      data-section="effects"
-      tabIndex={-1}
-    >
-      <LayerEffectsHeader
-        category={category}
-        query={props.layerEffectsState.query}
-        setQuery={(query) => props.setLayerEffectsState((state) => ({ ...state, query }))}
-      />
-      <LayerEffectsCatalog
-        activeEffectEditor={props.editor}
-        activeEffectId={props.layerEffectsState.activeEffectId}
-        definitions={getLayerEffectDefinitions(category, props.layerEffectsState.query)}
-        layerEffects={props.activeLayer.effects}
-        layerId={props.activeLayer.id}
-        onOpenLayerEffects={props.onOpenLayerEffects}
-      />
     </section>
   );
 }
@@ -137,54 +94,36 @@ function LayerEffectsEmptyState() {
 function LayerEffectsBody(
   props: EditorInspectorLayerEffectsProps & { activeLayer: EditorLayerEffectsTarget }
 ) {
-  const bodyRef = React.useRef<HTMLDivElement>(null);
-  const previousEffect = React.useRef(props.layerEffectsState.activeEffectId);
-  React.useEffect(() => {
-    const activeEffect = props.layerEffectsState.activeEffectId;
-    if (previousEffect.current === activeEffect) return;
-    previousEffect.current = activeEffect;
-    bodyRef.current
-      ?.querySelector<HTMLElement>(
-        activeEffect ? '[data-section="effect"]' : '[data-section="effects"]'
-      )
-      ?.focus();
-  }, [props.layerEffectsState.activeEffectId]);
+  const actions = pickLayerEffectEditorControlProps(props);
+  const category = props.layerEffectsState.category;
+  const controls = useLayerEffectControls({ layer: props.activeLayer, ...actions });
+  const { stopPreview } = controls;
+  React.useEffect(() => stopPreview, [category, stopPreview]);
 
   return (
-    <div
-      ref={bodyRef}
-      className="divide-y divide-[var(--sniptale-color-border-soft)]"
-      data-ui="editor.inspector.sections"
-    >
-      <LayerEffectsLayerSection
-        activeLayer={props.activeLayer}
-        layerEffectsState={props.layerEffectsState}
-        onOpenLayerEffects={props.onOpenLayerEffects}
-      />
-      <LayerEffectsEffectsSection
-        activeLayer={props.activeLayer}
-        layerEffectsState={props.layerEffectsState}
-        onOpenLayerEffects={props.onOpenLayerEffects}
-        setLayerEffectsState={props.setLayerEffectsState}
-        editor={
-          <LayerEffectsEditor
-            {...pickLayerEffectEditorControlProps(props)}
-            activeEffectId={props.layerEffectsState.activeEffectId}
-            layer={props.activeLayer}
-            layerEffectsState={props.layerEffectsState}
-            selection={props.selection}
-          />
-        }
-      />
-      {props.layerEffectsState.category === 'transformations' ? (
-        <LayerEffectsEditor
-          {...pickLayerEffectEditorControlProps(props)}
-          activeEffectId={props.layerEffectsState.activeEffectId}
-          layer={props.activeLayer}
+    <div className="layer-effects-inspector" data-ui="editor.inspector.sections">
+      <PresetDrawerHost scope={props.activeLayer.id} inline>
+        <LayerEffectsLayerSection
+          activeLayer={props.activeLayer}
           layerEffectsState={props.layerEffectsState}
-          selection={props.selection}
+          onOpenLayerEffects={props.onOpenLayerEffects}
         />
-      ) : null}
+        <div className="layer-effects-content">
+          {category === 'adjustments' ? (
+            <LayerEffectsAdjustments layer={props.activeLayer} controls={controls} />
+          ) : null}
+          {category === 'filters' ? (
+            <LayerEffectsFilters layer={props.activeLayer} controls={controls} {...actions} />
+          ) : null}
+          {category === 'transformations' ? (
+            <LayerEffectsEditor
+              {...actions}
+              layer={props.activeLayer}
+              selection={props.selection}
+            />
+          ) : null}
+        </div>
+      </PresetDrawerHost>
     </div>
   );
 }
@@ -199,7 +138,7 @@ export const EditorInspectorLayerEffectsPanel: React.FC<EditorInspectorLayerEffe
   );
 
   return activeLayer ? (
-    <LayerEffectsBody {...props} activeLayer={activeLayer} />
+    <LayerEffectsBody key={activeLayer.id} {...props} activeLayer={activeLayer} />
   ) : (
     <LayerEffectsEmptyState />
   );

@@ -237,11 +237,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - Notice SHA-256: `7035cbca1a28d7ce44138d9e672106d35854bb8ef7a6b566f34ea434eead220c`
 - Provenance record: [`apps/extension/src/features/image-filters/vendor/pixi-filters/identity.json`](apps/extension/src/features/image-filters/vendor/pixi-filters/identity.json)
 - Provenance SHA-256: `0978ccc5143e059d0b17b93bcaeede34f5c881ecae0113c9301e598f598bd25d`
-- Local changes: Adapt adjustment, clamped Kawase blur and bloom for the existing compositor device. Add Sniptale monochrome, sepia, sharpen, pixelate, vignette and deterministic grain. Reconstruct canonical source texels before interpolation. Use explicit logical coordinates, project time and valid premultiplied alpha. Provide an independent CPU image reference.
+- Local changes: Adapt adjustment, clamped Kawase blur and bloom for the existing compositor device. Add Sniptale monochrome, sepia, sharpen, pixelate, vignette and deterministic grain. Reconstruct canonical source texels before interpolation. Use explicit logical coordinates, project time and valid premultiplied alpha. Provide an independent CPU image reference with cached Kawase interpolation coordinates.
 
 | Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
 | --- | --- | --- | --- |
-| `apps/extension/src/features/image-filters/reference.ts` | https://codeload.github.com/pixijs/filters/tar.gz/e9d1ca987864f121680bb0d7e9612c05b37748de | `35a9c08c1a245f97181f62ed89e7ebe06b8559f4973f34abe47dd910a9fcc0b9` | `450a1a4383b8472e4be3fca49ad42c266f0694647d236ce316640a16a7597186` |
+| `apps/extension/src/features/image-filters/reference.ts` | https://codeload.github.com/pixijs/filters/tar.gz/e9d1ca987864f121680bb0d7e9612c05b37748de | `35a9c08c1a245f97181f62ed89e7ebe06b8559f4973f34abe47dd910a9fcc0b9` | `1a461677e27d7b21aba69283177dfa3479fa0c640ebbff45c4d656cb9b13f643` |
 | `apps/extension/src/features/image-filters/shader.ts` | https://codeload.github.com/pixijs/filters/tar.gz/e9d1ca987864f121680bb0d7e9612c05b37748de | `35a9c08c1a245f97181f62ed89e7ebe06b8559f4973f34abe47dd910a9fcc0b9` | `dfce4d19182b2868ecc847067ae72d9b3bbf48333fcf24e1b9936f34c92d2205` |
 
 ## Production dependency licenses

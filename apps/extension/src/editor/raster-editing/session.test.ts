@@ -165,6 +165,25 @@ describe('raster mounted session authority', () => {
     expect(source.visibility).toBe(null);
     session.dispose();
   });
+  it('rejects a failed correction commit so its inspector can restore the accepted value', async () => {
+    const { session } = setup();
+    try {
+      const error = new RasterComputeError('resource-limit');
+      await expect(
+        session.runCorrectionPreparation(
+          'same',
+          async () => {
+            throw error;
+          },
+          'commit'
+        )
+      ).rejects.toBe(error);
+      expect(session.getSnapshot().error).toBeNull();
+    } finally {
+      session.dispose();
+    }
+  });
+
   it('invalidates a held correction preparation on cancellation', async () => {
     const { session, presentation } = setup(),
       held = deferred<void>();

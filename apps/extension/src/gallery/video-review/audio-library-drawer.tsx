@@ -1,4 +1,4 @@
-import { useReviewPresetDrawerGrid } from './preset-drawer-grid';
+import { useReviewPresetDrawerGrid } from '../../ui/preset-drawer/grid';
 import {
   useEffect,
   useId,
@@ -26,7 +26,7 @@ import { formatDurationLabel } from '../../composition/audio-recording/format';
 import { useAudioLibraryState } from '../../composition/audio-library/state';
 import type { AudioLibraryPickerProps } from '../../composition/audio-library/picker';
 import { ReviewPresetDrawerOverlay } from './preset-drawer';
-import './preset-drawer.css';
+import '../../ui/preset-drawer/preset-drawer.css';
 
 function activeElementFor(element: HTMLElement | null): Element | null {
   if (!element) return null;

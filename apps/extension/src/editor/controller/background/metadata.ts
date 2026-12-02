@@ -2,6 +2,7 @@ import {
   EDITOR_RASTER_BINARY_FIELDS,
   parseEditorRasterMetadata,
 } from '../../../features/editor/document/raster-state';
+import { isSharedSourceFilter } from '../../../features/editor/document/effects';
 import { isImageDataUrl } from '@sniptale/runtime-contracts/validation/data-url';
 import { FabricImage, util, type FabricObject } from 'fabric';
 
@@ -96,6 +97,12 @@ export function convertBackgroundDuplicateToAnnotation(object: FabricObject): vo
 
   object.sniptaleRole = 'annotation';
   object.sniptaleType = object instanceof FabricImage ? 'image' : 'shape';
+  // The managed background bitmap already contains its accepted corrections.
+  if (object.sniptaleEffects?.some(isSharedSourceFilter)) {
+    Reflect.deleteProperty(object, 'sniptaleEffects');
+    Reflect.deleteProperty(object, 'sniptaleRasterState');
+    for (const field of EDITOR_RASTER_BINARY_FIELDS) Reflect.deleteProperty(object, field);
+  }
   Reflect.deleteProperty(object, 'sniptaleBackgroundMode');
   Reflect.deleteProperty(object, 'sniptaleBackgroundBlurAmount');
   Reflect.deleteProperty(object, 'sniptaleBackgroundFit');

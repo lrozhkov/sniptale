@@ -3,17 +3,17 @@ import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { translate } from '../../platform/i18n';
-import { DraftNumericRow } from '../../ui/compact-inspector-controls/numeric-preview';
+import { DraftNumericRow } from '../compact-inspector-controls/numeric-preview';
 import {
   ReviewDetailDrawerChrome,
   ReviewDetailDrawerFooter,
   ReviewInspectorDetailDrawer,
-  ReviewPresetDrawerHost,
+  PresetDrawerHost as ReviewPresetDrawerHost,
   ReviewPresetDrawerOverlay,
   ReviewPresetDrawerProvider,
-  ReviewPresetField,
+  PresetDrawerField as ReviewPresetField,
   useReviewDetailDrawerBackDisabled,
-} from './preset-drawer';
+} from './drawer';
 
 vi.mock('../../platform/i18n', async (original) => ({
   ...(await original<typeof import('../../platform/i18n')>()),

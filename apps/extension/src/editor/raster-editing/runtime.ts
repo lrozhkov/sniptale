@@ -1,6 +1,7 @@
 import type { Canvas } from 'fabric';
 import type { RasterTargetAdapter } from './adapters';
-import { createRasterComputeClient, type RasterComputeClient } from './compute';
+import type { RasterComputeClient } from './compute';
+import { createRasterComputeWorkerClient } from './compute-worker-client';
 import { mountRasterInteraction } from './interaction';
 import { createRasterOverlay } from './overlay';
 import { createRasterSession } from './session';
@@ -23,11 +24,7 @@ export function mountEditorRasterRuntime(options: EditorRasterRuntimeOptions) {
     overlay = createRasterOverlay(canvas, { adapter, onError: (error) => reportError?.(error) });
   const session = createRasterSession({
     adapter,
-    compute:
-      options.createCompute?.() ??
-      createRasterComputeClient({
-        createWorker: () => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }),
-      }),
+    compute: options.createCompute?.() ?? createRasterComputeWorkerClient(),
     presentation: overlay,
     ...(options.onModeChange ? { onModeChange: options.onModeChange } : {}),
     ...(options.initialColor ? { initialColor: options.initialColor } : {}),

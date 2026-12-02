@@ -1,11 +1,16 @@
 import { filters } from 'fabric';
-import type { EditorRasterEffect } from '../../../features/editor/document/effects';
+import type {
+  EditorRasterEffect,
+  EditorSharedSourceFilter,
+} from '../../../features/editor/document/effects';
+
+type EditorFabricEffect = Exclude<EditorRasterEffect, EditorSharedSourceFilter>;
 
 const SHARPEN_MATRIX = [0, -1, 0, -1, 5, -1, 0, -1, 0];
 const EMBOSS_MATRIX = [1, 1, 1, 1, 0.7, -1, -1, -1, -1];
 const EDGE_DETECT_MATRIX = [-1, -1, -1, -1, 8, -1, -1, -1, -1];
 
-function createAdjustmentFilter(effect: EditorRasterEffect) {
+function createAdjustmentFilter(effect: EditorFabricEffect) {
   switch (effect.id) {
     case 'brightness':
       return new filters.Brightness({ brightness: effect.amount });
@@ -47,7 +52,7 @@ function createAdjustmentFilter(effect: EditorRasterEffect) {
   }
 }
 
-function createEffectFilter(effect: EditorRasterEffect) {
+function createEffectFilter(effect: EditorFabricEffect) {
   switch (effect.id) {
     case 'blur':
       return new filters.Blur({ blur: effect.blur });
@@ -87,7 +92,7 @@ function createEffectFilter(effect: EditorRasterEffect) {
   }
 }
 
-export function createEditorRasterFilter(effect: EditorRasterEffect) {
+export function createEditorRasterFilter(effect: EditorFabricEffect) {
   if (!effect.enabled) {
     return null;
   }

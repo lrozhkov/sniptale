@@ -1,0 +1,80 @@
+.layer-effects-inspector {
+  --layer-effects-inset: 12px;
+  min-inline-size: 0;
+}
+
+.layer-effects-header,
+.layer-effects-content {
+  padding: 8px var(--layer-effects-inset);
+}
+
+.layer-effects-header {
+  border-block-end: 1px solid var(--sniptale-color-border-soft);
+}
+
+.layer-effects-panel-back,
+.layer-effects-viewport .review-preset-drawer > .review-preset-header {
+  min-block-size: 40px;
+  padding-block: 0;
+  gap: 8px;
+}
+
+.layer-effects-panel-back > button,
+.layer-effects-viewport .review-preset-drawer > .review-preset-header > button {
+  block-size: 32px;
+  min-block-size: 32px;
+}
+
+.layer-effects-viewport .review-preset-drawer > .review-preset-header > button {
+  inline-size: 32px;
+  min-inline-size: 32px;
+}
+
+[data-ui='editor.floating.layer-effects-panel']:has(
+    .review-preset-host[data-inline] > .review-preset-drawer
+  )
+  > .layer-effects-panel-back {
+  display: none;
+}
+
+.layer-effects-viewport > .editor-inspector-surface,
+.layer-effects-viewport .layer-effects-inspector {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  min-block-size: 0;
+}
+
+.layer-effects-viewport .layer-effects-header {
+  flex: none;
+}
+
+.layer-effects-viewport .layer-effects-header [data-ui='shared.ui.compact-inspector.status-row'] {
+  display: none;
+}
+
+.layer-effects-viewport .layer-effects-content {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.layer-effects-viewport .review-preset-host[data-inline] {
+  flex: 1;
+  min-block-size: 0;
+}
+
+.layer-effects-viewport .review-preset-host[data-inline] > .review-preset-drawer {
+  position: absolute;
+  inset: 0;
+  block-size: auto;
+}
+
+.layer-effects-inspector .review-preset-drawer {
+  --review-preset-inline-inset: var(--layer-effects-inset);
+}
+
+.layer-effects-inspector .review-preset-field {
+  padding-inline: 0;
+}

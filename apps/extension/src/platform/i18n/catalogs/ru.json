@@ -2923,6 +2923,10 @@
       "stop": "Стоп"
     },
     "layerEffects": {
+      "vignette": "Виньетка",
+      "grain": "Зерно",
+      "bloom": "Свечение",
+      "filtersEmpty": "На этом слое нет фильтров.",
       "selectedLayer": "Выбранный слой",
       "availableEffects": "Доступные эффекты",
       "flipAndRotate": "Отражение и поворот",
@@ -2983,8 +2987,8 @@
       "layerEffectsSubtitle": "Коррекции, трансформации и фильтры для выбранного слоя",
       "layerEffectsSelectLayer": "Выберите один слой, чтобы управлять эффектами.",
       "layerEffectsSearchPlaceholder": "Найти эффект",
-      "layerEffectsAdjustments": "Цветокоррекция",
-      "layerEffectsTransformations": "Трансформации",
+      "layerEffectsAdjustments": "Параметры",
+      "layerEffectsTransformations": "Размеры",
       "layerEffectsFilters": "Фильтры",
       "layerEffectsAdjustmentsSubtitle": "Тон, яркость и цвет выбранного слоя",
       "layerEffectsTransformationsSubtitle": "Поворот, отражение и размер выбранного слоя",

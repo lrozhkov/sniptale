@@ -1,9 +1,22 @@
-import type { Canvas, FabricObject } from 'fabric';
+import type { Canvas, FabricImage, FabricObject } from 'fabric';
 import type { EditorRasterEffect } from '../../../features/editor/document/effects';
 import { findObjectById, findRasterContentObject } from '../document/layers';
+import { isSourceObject } from '../../document/model';
+import { RasterComputeError } from '../../raster-editing/compute';
+import {
+  getEditorDocumentTransitionRevision,
+  hasPendingEditorDocumentTransition,
+} from '../history/transition-queue';
 
 import type { SourceState } from '../../document/model/source-state';
 import { applyEditorRasterEffects, isEditorRasterObject } from './filters';
+import {
+  createRasterEffectProjectionBudget,
+  hasSharedEditorRasterFilters,
+  publishPreparedRasterEffects,
+} from './raster-effects';
+import { prepareSharedSourceFilters } from './shared-source-filter';
+import { getRasterEffectOrder } from './registry';
 import { buildRasterizedSourceState } from './rasterize/source-state';
 import { createRasterizedEditorImage } from './rasterize/image-object';
 import { isEditorRasterLayerType } from './rasterize/layer-type';
@@ -52,7 +65,8 @@ export function moveObjectToIndex(canvas: Canvas, object: FabricObject, index: n
 async function replaceObjectWithRasterizedImage(
   context: LayerMutationContext,
   object: FabricObject,
-  mutationToken: number
+  mutationToken: number,
+  prepareReplacement?: (replacement: FabricImage) => Promise<void>
 ): Promise<FabricObject | null> {
   const { canvas } = context;
   if (!canvas) {
@@ -76,8 +90,28 @@ async function replaceObjectWithRasterizedImage(
     type: object.sniptaleType === 'source-image' ? 'source-image' : 'image',
     visible: object.visible !== false,
   });
-  if (!context.isLayerMutationTokenCurrent(mutationToken)) {
+  if (prepareReplacement) {
+    try {
+      await prepareReplacement(replacement);
+    } catch (error) {
+      replacement.dispose();
+      throw error;
+    }
+  }
+  if (
+    !context.isLayerMutationTokenCurrent(mutationToken) ||
+    (prepareReplacement && getRasterEffectObject(canvas, object.sniptaleId ?? '') !== object)
+  ) {
+    replacement.dispose?.();
     return null;
+  }
+  if (prepareReplacement) {
+    try {
+      createRasterEffectProjectionBudget(canvas.getObjects(), object)(replacement);
+    } catch (error) {
+      replacement.dispose();
+      throw error;
+    }
   }
 
   context.prepareObject(replacement);
@@ -89,7 +123,7 @@ async function replaceObjectWithRasterizedImage(
   }
   canvas.setActiveObject(replacement);
   canvas.requestRenderAll();
-  context.setSource(buildRasterizedSourceState(context.source, replacement));
+  if (isSourceObject(replacement)) syncSourceFromObject(context, replacement);
 
   return replacement;
 }
@@ -97,14 +131,15 @@ async function replaceObjectWithRasterizedImage(
 export async function ensureRasterObject(
   context: LayerMutationContext,
   object: FabricObject,
-  mutationToken: number
+  mutationToken: number,
+  prepareReplacement?: (replacement: FabricImage) => Promise<void>
 ): Promise<FabricObject | null> {
   if (object.sniptaleRole === 'background') return null;
   if (isEditorRasterLayerType(object.sniptaleType)) {
     return object;
   }
 
-  return replaceObjectWithRasterizedImage(context, object, mutationToken);
+  return replaceObjectWithRasterizedImage(context, object, mutationToken, prepareReplacement);
 }
 
 export function syncSourceFromObject(context: LayerMutationContext, object: FabricObject) {
@@ -121,22 +156,47 @@ export function upsertEditorRasterEffect(
   effects: EditorRasterEffect[],
   effect: EditorRasterEffect
 ): EditorRasterEffect[] {
-  const nextEffects = effects.filter((item) => item.id !== effect.id);
-  nextEffects.push(effect);
-  return nextEffects;
+  if (effects.some((item) => item.id === effect.id)) {
+    return effects.map((item) => (item.id === effect.id ? effect : item));
+  }
+  const order = getRasterEffectOrder(effect.id);
+  const before = effects.findIndex((entry) => getRasterEffectOrder(entry.id) > order);
+  if (before === -1) return [...effects, effect];
+  return [...effects.slice(0, before), effect, ...effects.slice(before)];
 }
 
-export function applyRasterEffectsToObject(
+export async function applyRasterEffectsToObject(
   context: LayerMutationContext,
   object: FabricObject,
   effects: EditorRasterEffect[],
   canvas: Canvas
-) {
-  if (!isEditorRasterObject(object)) {
-    return;
+): Promise<void> {
+  if (!isEditorRasterObject(object)) return;
+  if (hasPendingEditorDocumentTransition(canvas)) throw new RasterComputeError('cancelled');
+  if (hasSharedEditorRasterFilters(effects)) {
+    const reserve = () => createRasterEffectProjectionBudget(canvas.getObjects(), object)(object);
+    reserve();
+    const id = object.sniptaleId;
+    const revision = getEditorDocumentTransitionRevision(canvas);
+    const token = context.createLayerMutationToken();
+    const accepted = object.sniptaleEffects;
+    const original = object._originalElement;
+    const output = await prepareSharedSourceFilters(object, effects);
+    if (
+      !id ||
+      !context.isLayerMutationTokenCurrent(token) ||
+      hasPendingEditorDocumentTransition(canvas) ||
+      getEditorDocumentTransitionRevision(canvas) !== revision ||
+      getRasterEffectObject(canvas, id) !== object ||
+      object.sniptaleEffects !== accepted ||
+      object._originalElement !== original
+    )
+      throw new RasterComputeError('cancelled');
+    reserve();
+    publishPreparedRasterEffects(object, effects, output);
+  } else {
+    applyEditorRasterEffects(object, effects);
   }
-
-  applyEditorRasterEffects(object, effects);
-  syncSourceFromObject(context, object);
+  if (isSourceObject(object)) syncSourceFromObject(context, object);
   commitLayerMutation(context, canvas);
 }

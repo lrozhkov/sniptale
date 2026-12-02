@@ -1,4 +1,4 @@
-import { useReviewPresetDrawerGrid } from './preset-drawer-grid';
+import { useReviewPresetDrawerGrid } from './grid';
 import {
   useEffect,
   useId,
@@ -11,7 +11,7 @@ import {
 import { ArrowLeft, Check, Filter, Star } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { SegmentedSwitch } from '@sniptale/ui/segmented-switch';
-import { SearchField } from '../../ui/compact-inspector-controls';
+import { SearchField } from '../compact-inspector-controls';
 import { translate, useAppLocale } from '../../platform/i18n';
 
 export type ReviewPresetOption = {
@@ -31,6 +31,8 @@ type Props<T extends ReviewPresetOption> = {
   draft: string | null;
   layout?: 'list' | undefined;
   canApply: boolean;
+  applyLabel?: string | undefined;
+  backCloses?: boolean | undefined;
   onChoose(value: string): void;
   onApply(value: string | null): void;
   onCancel(): void;
@@ -153,6 +155,8 @@ function PresetCard<T extends ReviewPresetOption>(props: {
 /** One search and navigation model serves each Gallery inspector catalog. */
 export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Props<T>) {
   const locale = useAppLocale();
+  const applyLabel = props.applyLabel ?? translate('gallery.videoReview.presetDrawerApply');
+  const backLabel = props.backCloses ? translate('common.actions.cancel') : applyLabel;
   const titleId = useId();
   const categoriesId = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -218,10 +222,10 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
           tone="utility"
           size="compact"
           className="review-preset-apply"
-          aria-label={translate('gallery.videoReview.presetDrawerApply')}
-          title={translate('gallery.videoReview.presetDrawerApply')}
-          disabled={!props.canApply}
-          onClick={() => props.onApply(props.draft)}
+          aria-label={backLabel}
+          title={backLabel}
+          disabled={!props.backCloses && !props.canApply}
+          onClick={() => (props.backCloses ? props.onCancel() : props.onApply(props.draft))}
         >
           <ArrowLeft size={16} aria-hidden="true" />
         </ContentToolbarButton>
@@ -346,7 +350,7 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
           disabled={!props.canApply}
           onClick={() => props.onApply(props.draft)}
         >
-          {translate('gallery.videoReview.presetDrawerApply')}
+          {applyLabel}
         </button>
       </footer>
     </section>

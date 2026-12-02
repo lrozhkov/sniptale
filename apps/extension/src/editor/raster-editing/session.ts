@@ -1027,7 +1027,8 @@ export function createRasterSession(options: {
     publishCorrection,
     async runCorrectionPreparation(
       targetId: string,
-      work: (signal: AbortSignal, isCurrent: () => boolean) => Promise<void>
+      work: (signal: AbortSignal, isCurrent: () => boolean) => Promise<void>,
+      mode: 'preview' | 'commit' = 'preview'
     ) {
       cancel();
       if (disposed) return;
@@ -1043,8 +1044,9 @@ export function createRasterSession(options: {
           !disposed && generation === revision && !signal.aborted && adapter.isCurrent(expected);
         await work(signal, admitted);
       } catch (error) {
-        if (!disposed && generation === revision && !signal.aborted)
-          emit({ error: rasterComputeFailure(error) });
+        if (disposed || generation !== revision || signal.aborted) return;
+        if (mode === 'commit') throw error;
+        emit({ error: rasterComputeFailure(error) });
       }
     },
     reportError(error: unknown) {

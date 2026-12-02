@@ -238,17 +238,17 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await expect.poll(() => rasterHistory(page)).toBe(before + 2);
     expect((await rasterDocument(page)).canvasJson).toContain('"flipX":false');
     await rasterControl(page, 'adjustments').click();
-    const amount = page.getByRole('textbox', { name: 'Amount', exact: true });
-    await expect(amount).toBeVisible();
-    await expect(amount).toHaveValue('0.18');
+    const brightness = page.getByRole('slider', { name: 'Brightness', exact: true });
+    await expect(brightness).toHaveValue('0');
+    await page.getByRole('button', { name: 'Brightness', exact: true }).click();
+    const amount = page.getByRole('spinbutton', { name: 'Brightness', exact: true });
     await amount.fill('0.2');
-    await expect(amount).toHaveValue('0.2');
-    await page.getByRole('button', { name: 'Apply', exact: true }).click();
+    await amount.press('Enter');
     await expect
       .poll(async () => (await rasterDocument(page)).canvasJson)
       .toContain('"amount":0.2');
     await rasterControl(page, 'adjustments').click();
-    await expect(amount).toHaveValue('0.2');
+    await expect(brightness).toHaveValue('0.2');
     await page.screenshot({
       path: info.outputPath('existing-source-correction.png'),
       fullPage: false,

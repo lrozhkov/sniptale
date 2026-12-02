@@ -1,5 +1,9 @@
 import { FabricImage, Point, util, type Canvas, type FabricObject, type TMat2D } from 'fabric';
-import { applyEditorRasterEffects } from '../controller/layer-effects/raster-effects';
+import {
+  applyEditorRasterEffects,
+  hasSharedEditorRasterFilters,
+  prepareEditorRasterEffects,
+} from '../controller/layer-effects/raster-effects';
 import type { RasterTarget, RasterTargetAdapter } from './adapters';
 import type { RasterBrushPreview } from './brush';
 import type { PixelBounds } from './contracts';
@@ -181,6 +185,30 @@ export function createRasterPreview(canvas: Canvas, options: RasterPreviewOption
       }
     );
   }
+  function refreshImageCorrections(image: FabricImage, target: RasterTarget) {
+    const effects = target.identity.sniptaleEffects ?? [];
+    image.removeTexture(image.cacheKey);
+    image.removeTexture(`${image.cacheKey}_filtered`);
+    if (!hasSharedEditorRasterFilters(effects)) {
+      applyEditorRasterEffects(image, effects);
+      return;
+    }
+    const revision = ++sequence;
+    abort?.abort();
+    abort = new AbortController();
+    const signal = abort.signal;
+    void prepareEditorRasterEffects(image, effects, signal).then(
+      () => {
+        if (!signal.aborted && revision === sequence && binding?.target === target) {
+          dirtyAncestors(target.identity);
+          canvas.requestRenderAll();
+        }
+      },
+      (error: unknown) => {
+        if (!signal.aborted && revision === sequence) options.onError?.(error);
+      }
+    );
+  }
   const removeBefore = canvas.on('before:render', ({ ctx }) => {
     if (ctx !== canvas.getContext() || !pendingRefresh) return;
     const pending = pendingRefresh;
@@ -194,10 +222,7 @@ export function createRasterPreview(canvas: Canvas, options: RasterPreviewOption
       pending.target.identity.sniptaleEffects?.length
     ) {
       try {
-        const image = binding.value.object;
-        image.removeTexture(image.cacheKey);
-        image.removeTexture(`${image.cacheKey}_filtered`);
-        applyEditorRasterEffects(image, [...pending.target.identity.sniptaleEffects]);
+        refreshImageCorrections(binding.value.object, pending.target);
       } catch (error) {
         options.onError?.(error);
       }
@@ -210,7 +235,10 @@ export function createRasterPreview(canvas: Canvas, options: RasterPreviewOption
       if (disposed || !draft.dirtyBounds || !draft.pixels) return;
       const bitmap = ensureBitmap(target, before);
       if (!patchBitmap(bitmap, draft)) return;
-      if (target.kind === 'background' && options.adapter) {
+      if (
+        (target.kind === 'background' && options.adapter) ||
+        hasSharedEditorRasterFilters(target.identity.sniptaleEffects ?? [])
+      ) {
         // Refuse older projections before the next frame can consume this patch.
         sequence++;
         abort?.abort();

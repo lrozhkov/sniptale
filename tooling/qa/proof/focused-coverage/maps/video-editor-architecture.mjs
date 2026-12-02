@@ -71,21 +71,23 @@ const spatialResourceMappings = [
 export const VIDEO_EDITOR_ARCHITECTURE_OWNER_MAPPINGS = [
   {
     owner: 'review-preset-grid-navigation',
-    productionFile: 'apps/extension/src/gallery/video-review/preset-drawer-grid.ts',
+    productionFile: 'apps/extension/src/ui/preset-drawer/grid.ts',
+    allowCrossOwner: true,
     reason: 'Preset and audio grids exercise shared paging, disabled cards and keyboard focus.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/preset-drawer.test.tsx',
+      'apps/extension/src/ui/preset-drawer/drawer.test.tsx',
       'apps/extension/src/gallery/video-review/audio-library-drawer.test.tsx',
       'apps/extension/src/gallery/video-review/audio-preset-drawer.test.tsx',
     ],
   },
   {
     owner: 'review-preset-drawer-list',
-    productionFile: 'apps/extension/src/gallery/video-review/preset-drawer-list.tsx',
+    productionFile: 'apps/extension/src/ui/preset-drawer/list.tsx',
+    allowCrossOwner: true,
     reason:
       'Mounted preset consumers exercise the shared list and its own selection and apply paths.',
     testFiles: [
-      'apps/extension/src/gallery/video-review/preset-drawer.test.tsx',
+      'apps/extension/src/ui/preset-drawer/drawer.test.tsx',
       'apps/extension/src/gallery/video-review/audio-preset-drawer.test.tsx',
     ],
   },

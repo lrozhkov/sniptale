@@ -2923,6 +2923,10 @@
       "stop": "Stop"
     },
     "layerEffects": {
+      "vignette": "Vignette",
+      "grain": "Grain",
+      "bloom": "Bloom",
+      "filtersEmpty": "No filters on this layer.",
       "selectedLayer": "Selected layer",
       "availableEffects": "Available effects",
       "flipAndRotate": "Flip and rotate",
@@ -2983,8 +2987,8 @@
       "layerEffectsSubtitle": "Adjustments, transformations, and filters for the selected layer",
       "layerEffectsSelectLayer": "Select one layer to manage effects.",
       "layerEffectsSearchPlaceholder": "Find an effect",
-      "layerEffectsAdjustments": "Color correction",
-      "layerEffectsTransformations": "Transformations",
+      "layerEffectsAdjustments": "Parameters",
+      "layerEffectsTransformations": "Dimensions",
       "layerEffectsFilters": "Filters",
       "layerEffectsAdjustmentsSubtitle": "Tone, brightness, and color for the selected layer",
       "layerEffectsTransformationsSubtitle": "Rotation, flip, and size for the selected layer",

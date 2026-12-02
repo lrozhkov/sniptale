@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   findObjectById: vi.fn(),
   isEditorRasterLayerType: vi.fn((type: string) => type === 'image' || type === 'source-image'),
   isEditorRasterObject: vi.fn((_object: unknown) => true),
+  prepareSharedSourceFilters: vi.fn(),
   rasterizeEditorObjects: vi.fn(() => ({
     bounds: { left: 10, top: 20 },
     dataUrl: 'data:image/png;base64,replacement',
@@ -36,6 +37,11 @@ vi.mock('./rasterize/source-state', () => ({
   buildRasterizedSourceState: mocks.buildRasterizedSourceState,
 }));
 
+vi.mock('./shared-source-filter', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./shared-source-filter')>()),
+  prepareSharedSourceFilters: mocks.prepareSharedSourceFilters,
+}));
+
 vi.mock('./rasterize/image-object', () => ({
   createRasterizedEditorImage: mocks.createRasterizedEditorImage,
 }));
@@ -56,6 +62,8 @@ import {
   getRasterEffectObject,
   upsertEditorRasterEffect,
 } from './mutation-shared';
+import { runEditorDocumentTransition } from '../history/transition-queue';
+import type { EditorRasterEffect } from '../../../features/editor/document/effects';
 
 function createContext() {
   const canvas = {
@@ -141,7 +149,7 @@ function runRasterizeCommitSuite() {
     expect(context.prepareObject).toHaveBeenCalled();
     expect(context.canvas.remove).toHaveBeenCalledWith(vectorObject);
     expect(context.canvas.add).toHaveBeenCalled();
-    expect(context.setSource).toHaveBeenCalled();
+    expect(context.setSource).not.toHaveBeenCalled();
     expect(mocks.applyEditorRasterEffects).toHaveBeenCalledWith(rasterObject, [
       { amount: 0.3, enabled: true, id: 'brightness' },
     ]);
@@ -220,6 +228,92 @@ it('refuses generic rasterization for managed backgrounds including tile rectang
   expect(mocks.rasterizeEditorObjects).not.toHaveBeenCalled();
   expect(mocks.createRasterizedEditorImage).not.toHaveBeenCalled();
   expect(context.canvas.remove).not.toHaveBeenCalled();
+});
+
+it('preserves the relative order of effects authored before the filter catalog', () => {
+  const sepia = { id: 'sepia', enabled: true } as const;
+  const brightness = { id: 'brightness', enabled: true, amount: 0.3 } as const;
+  const invert = { id: 'invert', enabled: true } as const;
+  expect(upsertEditorRasterEffect([sepia, brightness], invert)).toEqual([
+    sepia,
+    brightness,
+    invert,
+  ]);
+});
+
+it.each(['undo', 'lock', 'accepted'] as const)(
+  'rechecks native effect publication after preparation during %s',
+  async (change) => {
+    const context = createContext();
+    const initial: EditorRasterEffect[] = [{ id: 'sepia', enabled: true }];
+    const image: FabricImage = Object.assign(Object.create(FabricImage.prototype), {
+      sniptaleId: 'image',
+      sniptaleType: 'image',
+      sniptaleEffects: initial,
+      _originalElement: { width: 10, height: 10 },
+      removeTexture: vi.fn(),
+      set: vi.fn(),
+    });
+    const canvas: Canvas = Object.assign(Object.create(Canvas.prototype), {
+      getObjects: () => [image],
+      requestRenderAll: vi.fn(),
+    });
+    const bloom: EditorRasterEffect = {
+      id: 'bloom',
+      enabled: true,
+      intensity: 1,
+      threshold: 0.5,
+      gain: 1,
+      radius: 8,
+    };
+    const work = Promise.withResolvers<HTMLCanvasElement>();
+    mocks.prepareSharedSourceFilters.mockReturnValueOnce(work.promise);
+    const edit = applyRasterEffectsToObject(context as never, image, [bloom], canvas);
+    const transition = Promise.withResolvers<void>();
+    const undo =
+      change === 'undo' ? runEditorDocumentTransition(canvas, () => transition.promise) : undefined;
+    if (change === 'lock') image.sniptaleLocked = true;
+    const filtered: HTMLCanvasElement = Object.create(null);
+    work.resolve(filtered);
+
+    if (change === 'accepted') {
+      await edit;
+      expect(image.sniptaleEffects).toEqual([bloom]);
+      expect(image._filteredEl).toBe(filtered);
+      expect(context.commitHistory).toHaveBeenCalledOnce();
+    } else {
+      await expect(edit).rejects.toMatchObject({ code: 'cancelled' });
+      expect(image.sniptaleEffects).toBe(initial);
+      expect(context.commitHistory).not.toHaveBeenCalled();
+    }
+    expect(context.setSource).not.toHaveBeenCalled();
+    transition.resolve();
+    await undo;
+  }
+);
+
+it('refuses removal of the last shared filter while an Undo restore is pending', async () => {
+  const context = createContext();
+  const image: FabricImage = Object.assign(Object.create(FabricImage.prototype), {
+    sniptaleEffects: [
+      { id: 'bloom', enabled: true, intensity: 1, threshold: 0.5, gain: 1, radius: 8 },
+    ],
+  });
+  const accepted = image.sniptaleEffects;
+  const canvas: Canvas = Object.create(Canvas.prototype);
+  const restore = Promise.withResolvers<void>();
+  const undo = runEditorDocumentTransition(canvas, () => restore.promise);
+  try {
+    await expect(
+      applyRasterEffectsToObject(context as never, image, [], canvas)
+    ).rejects.toMatchObject({ code: 'cancelled' });
+    expect(image.sniptaleEffects).toBe(accepted);
+    expect(mocks.applyEditorRasterEffects).not.toHaveBeenCalled();
+    expect(context.commitHistory).not.toHaveBeenCalled();
+  } finally {
+    restore.resolve();
+    await undo;
+  }
 });
 
 it('admits exact content-enabled source and tiled background without changing native locks', () => {

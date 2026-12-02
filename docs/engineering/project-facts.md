@@ -211,6 +211,7 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/presentation-join-fields.tsx`
 - `apps/extension/src/ui/presentation-media-fields.test.tsx`
 - `apps/extension/src/ui/presentation-media-fields.tsx`
+- `apps/extension/src/ui/preset-drawer`
 - `apps/extension/src/ui/recording-camera-controls.test.tsx`
 - `apps/extension/src/ui/recording-camera-controls.tsx`
 - `apps/extension/src/ui/recording-icon.test.tsx`

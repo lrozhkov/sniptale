@@ -17,7 +17,12 @@ import {
   type BackgroundRasterCandidate,
 } from '../controller/background/sync';
 import { resolveBackgroundRasterSize } from '../controller/background/raster';
-import { applyEditorRasterEffects } from '../controller/layer-effects/raster-effects';
+import {
+  hasSharedEditorRasterFilters,
+  isEditorRasterObject,
+  prepareEditorRasterEffects,
+  publishPreparedRasterEffects,
+} from '../controller/layer-effects/raster-effects';
 import type { FrameSceneMutationOptions } from '../controller/public-actions/scene/resize/types';
 import { createBackgroundRasterGeometry, createNativeRasterGeometry } from './coordinates';
 import type { PixelBounds, RasterSourceGeometry, SelectionMask } from './contracts';
@@ -122,7 +127,7 @@ export async function prepareRasterSource(
   const image = await FabricImage.fromURL(candidate.visibleFullDataUrl, signal ? { signal } : {});
   try {
     signal?.throwIfAborted();
-    applyEditorRasterEffects(image, [...effects]);
+    await prepareEditorRasterEffects(image, effects, signal);
     return image;
   } catch (error) {
     image.dispose();
@@ -356,37 +361,57 @@ export function createRasterTargetAdapter(options: RasterTargetAdapterOptions) {
       effects: readonly EditorRasterEffect[],
       signal?: AbortSignal
     ) {
-      if (!(target.identity instanceof FabricImage)) return null;
-      const pixels = await decodeEditorRasterPixels(target.metadata, signal);
-      const candidate = await encodeEditorRasterPixels(target.metadata, pixels, pixels, signal);
-      const prepared = await prepareRasterSource(candidate, effects, signal);
+      const source = target.identity;
+      if (!isEditorRasterObject(source)) return null;
+      const snapshot: unknown = source.toObject();
+      if (!snapshot || typeof snapshot !== 'object')
+        throw new Error('Raster preview properties are unavailable');
+      const object = await FabricImage.fromObject(
+        { ...snapshot, src: '', filters: [] },
+        signal ? { signal } : {}
+      );
+      let retained = false;
       try {
-        const snapshot: unknown = target.identity.toObject();
-        if (!snapshot || typeof snapshot !== 'object')
-          throw new Error('Raster preview properties are unavailable');
-        const object = await FabricImage.fromObject({ ...snapshot, filters: [] });
-        if (!isCurrent(target) || signal?.aborted) {
-          object.dispose();
-          return null;
-        }
+        if (!isCurrent(target) || signal?.aborted) return null;
+        const { width, height } = target.metadata.sniptaleRasterState;
+        const original = source._originalElement;
         const element = util.createCanvasElement();
-        element.width = pixels.width;
-        element.height = pixels.height;
+        element.width = width;
+        element.height = height;
         const context = element.getContext('2d');
-        if (!context) {
-          object.dispose();
-          throw new Error('Raster pixel context is unavailable');
+        if (!context) throw new Error('Raster pixel context is unavailable');
+        // Native raster publication keeps the full accepted, unfiltered plane on the image.
+        const originalWidth =
+          ('naturalWidth' in original && original.naturalWidth) || original.width;
+        const originalHeight =
+          ('naturalHeight' in original && original.naturalHeight) || original.height;
+        if (originalWidth === width && originalHeight === height) {
+          context.drawImage(original, 0, 0);
+        } else {
+          const pixels = await decodeEditorRasterPixels(target.metadata, signal);
+          const candidate = await encodeEditorRasterPixels(target.metadata, pixels, pixels, signal);
+          const decoded = await FabricImage.fromURL(
+            candidate.visibleFullDataUrl,
+            signal ? { signal } : {}
+          );
+          try {
+            context.drawImage(decoded.getElement(), 0, 0);
+          } finally {
+            decoded.dispose();
+          }
         }
-        context.drawImage(prepared.getElement(), 0, 0);
-        object.filters = [];
         object.setElement(element, {
-          width: target.identity.width,
-          height: target.identity.height,
+          width: source.width,
+          height: source.height,
         });
-        util.applyTransformToObject(object, target.identity.calcOwnMatrix());
+        await prepareEditorRasterEffects(object, effects, signal);
+        if (!isCurrent(target) || signal?.aborted || source._originalElement !== original)
+          return null;
+        util.applyTransformToObject(object, source.calcOwnMatrix());
+        retained = true;
         return { object, dispose: () => object.dispose() };
       } finally {
-        prepared.dispose();
+        if (!retained) object.dispose();
       }
     },
     prepareCorrectionPreview,
@@ -458,7 +483,7 @@ export function createRasterTargetAdapter(options: RasterTargetAdapterOptions) {
         signal
       );
       try {
-        if (!isCurrent(target) || signal?.aborted || !(target.identity instanceof FabricImage))
+        if (!isCurrent(target) || signal?.aborted || !isEditorRasterObject(target.identity))
           return false;
         const image = target.identity;
         const crop = candidate.metadata.sniptaleRasterState.crop;
@@ -485,6 +510,10 @@ export function createRasterTargetAdapter(options: RasterTargetAdapterOptions) {
         // Transfer prepared render data and raw source together; later corrections start from raw pixels.
         image._originalElement = element.getElement();
         image.filters = prepared.filters;
+        const effects = prepared.sniptaleEffects ?? [];
+        if (hasSharedEditorRasterFilters(effects)) {
+          publishPreparedRasterEffects(image, effects, filtered);
+        }
         image.set({ cropX: crop.x, cropY: crop.y });
         const center = new Point(crop.x + crop.width / 2, crop.y + crop.height / 2).transform([
           ...target.geometry.sourceToScene,
