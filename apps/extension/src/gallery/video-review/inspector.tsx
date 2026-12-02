@@ -1124,15 +1124,14 @@ function ReviewInspectorStatus(
           className="flex items-center gap-2 text-xs text-[var(--sniptale-color-text-muted)]"
           role="status"
         >
-          <span>{translate('gallery.videoReview.saveFailed')}</span>
+          <span>{props.message ?? translate('gallery.videoReview.saveFailed')}</span>
           <ReviewButton
             label={translate('gallery.videoReview.retry')}
             disabled={props.busy || !!props.recording}
             onClick={props.onRetry}
           />
         </div>
-      ) : null}
-      {props.message ? (
+      ) : props.message ? (
         <p role="status" className="text-sm">
           {props.message}
         </p>

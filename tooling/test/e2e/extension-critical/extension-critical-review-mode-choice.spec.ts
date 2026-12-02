@@ -230,7 +230,7 @@ for (const variant of [
       await expect(page).not.toHaveURL(/mediaId=recording%3Aquick-project%3A/);
       expect(await readNativeReviewWorkspace(page, originalId)).toBeNull();
 
-      const withRefusal = variant.locale === 'ru' && variant.width === 1280;
+      const withRefusal = variant.mode === 'basic';
       if (withRefusal) {
         await page.evaluate(() => {
           const put = IDBObjectStore.prototype.put;
@@ -263,6 +263,10 @@ for (const variant of [
       if (withRefusal) {
         const retry = button('gallery.videoReview.retry');
         await expect(retry).toBeVisible();
+        const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+        await expect(
+          inspector.getByText(label('gallery.videoReview.saveFailed'), { exact: true })
+        ).toHaveCount(1);
         refusedId = await page.evaluate(() => Reflect.get(window, 'modeChoiceRefusedProject'));
         if (typeof refusedId !== 'string')
           throw new Error('Project write refusal was not injected');
