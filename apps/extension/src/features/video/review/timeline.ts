@@ -90,14 +90,156 @@ const cameraTimeMaps = new WeakMap<
   readonly ReviewEdit[],
   { duration: number; segments: readonly ReviewTimeSegment[] }
 >();
+const detachedCameraTimeMaps = new WeakSet<readonly ReviewTimeSegment[]>();
 
 /** The camera needs covered hold identities. Its derived clock never changes stored audio. */
-export function buildReviewCameraTimeMap(duration: number, edits: readonly ReviewEdit[]) {
+export function buildReviewCameraTimeMap(
+  duration: number,
+  edits: readonly ReviewEdit[]
+): readonly ReviewTimeSegment[] {
   const cached = cameraTimeMaps.get(edits);
   if (cached?.duration === duration) return cached.segments;
-  const segments = buildReviewSegments(duration, edits, false, true);
+  const scene = buildReviewSegments(duration, edits, false, true);
+  const segments = projectReviewFreezeLaneMap(scene, edits, 'camera');
+  if (segments !== scene) detachedCameraTimeMaps.add(segments);
   cameraTimeMaps.set(edits, { duration, segments });
-  return segments as readonly ReviewTimeSegment[];
+  return segments;
+}
+
+/** Whether camera media must be sampled from this Result map instead of the main frame time. */
+export function usesIndependentReviewCameraTime(segments: readonly ReviewTimeSegment[]): boolean {
+  return detachedCameraTimeMaps.has(segments);
+}
+
+type AudioPlacementTimeline = {
+  skippedHolds: ReadonlySet<string>;
+  authoring(): {
+    segments: readonly ReviewTimeSegment[];
+    sceneHolds: ReadonlyMap<string, ReviewTimeSegment>;
+    audioHolds: ReadonlyMap<string, ReviewTimeSegment>;
+  };
+};
+const audioTimeMaps = new WeakMap<
+  readonly ReviewEdit[],
+  { duration: number; segments: readonly ReviewTimeSegment[] | undefined }
+>();
+const independentAudioPlacements = new WeakMap<
+  readonly ReviewTimeSegment[],
+  AudioPlacementTimeline
+>();
+
+/** Returns the separate audio clock only while a visible Freeze is opted out. */
+export function buildReviewAudioTimeMap(
+  duration: number,
+  edits: readonly ReviewEdit[],
+  sceneMap?: readonly ReviewTimeSegment[]
+): readonly ReviewTimeSegment[] | undefined {
+  const cached = audioTimeMaps.get(edits);
+  if (cached?.duration === duration) return cached.segments;
+  const skipped = new Set(
+    edits.flatMap((edit) => (edit.kind === 'freeze' && edit.shiftAudio === false ? [edit.id] : []))
+  );
+  if (!skipped.size) return undefined;
+  const scene = sceneMap ?? buildReviewTimeMap(duration, edits);
+  const projected = projectReviewFreezeLaneMap(scene, edits, 'audio');
+  const segments = projected === scene ? undefined : projected;
+  if (segments) {
+    const holds = (map: readonly ReviewTimeSegment[]) =>
+      new Map(map.flatMap((part) => (part.freezeId ? [[part.freezeId, part] as const] : [])));
+    let authoring: ReturnType<AudioPlacementTimeline['authoring']> | undefined;
+    independentAudioPlacements.set(segments, {
+      skippedHolds: new Set([...holds(scene).keys()].filter((id) => skipped.has(id))),
+      authoring: () => {
+        if (authoring) return authoring;
+        const uncutEdits = edits.filter((edit) => edit.kind !== 'cut');
+        const uncutScene =
+          uncutEdits.length === edits.length ? scene : buildReviewTimeMap(duration, uncutEdits);
+        const uncutAudio =
+          uncutScene === scene
+            ? segments
+            : projectReviewFreezeLaneMap(uncutScene, uncutEdits, 'audio');
+        authoring = {
+          segments: uncutAudio,
+          sceneHolds: holds(uncutScene),
+          audioHolds: holds(uncutAudio),
+        };
+        return authoring;
+      },
+    });
+  }
+  audioTimeMaps.set(edits, { duration, segments });
+  return segments;
+}
+
+/** Uncut authoring data for a disposable independently running audio projection. */
+export function getIndependentReviewAudioPlacement(segments: readonly ReviewTimeSegment[]) {
+  return independentAudioPlacements.get(segments);
+}
+
+/**
+ * Projects a lane that opts out of any visible Freeze. Later pauses still start at
+ * their scene Result positions, where the lane can already be ahead of the video.
+ */
+export function projectReviewFreezeLaneMap(
+  scene: readonly ReviewTimeSegment[],
+  edits: readonly ReviewEdit[],
+  lane: 'camera' | 'audio'
+): readonly ReviewTimeSegment[] {
+  const skipped = new Set<string>();
+  for (const edit of edits) {
+    if (
+      edit.kind === 'freeze' &&
+      (lane === 'camera' ? edit.shiftCamera : edit.shiftAudio) === false
+    )
+      skipped.add(edit.id);
+  }
+  if (!skipped.size) return scene;
+
+  const first = scene.findIndex(
+    (part) => part.freezeId !== undefined && skipped.has(part.freezeId)
+  );
+  if (first < 0) return scene;
+  const changed = scene.slice(first);
+  const sourceParts = changed.filter((part) => part.kind !== 'freeze');
+  const projected = scene.slice(0, first);
+  let index = 0;
+  let source = scene[first]!.sourceStart;
+  let result = scene[first]!.resultStart;
+
+  const advance = (until: number) => {
+    while (index < sourceParts.length && result < until) {
+      const part = sourceParts[index]!;
+      const partEnd = part.kind === 'cut' ? result : result + (part.sourceEnd - source) / part.rate;
+      const resultEnd = Math.min(until, partEnd);
+      const complete = resultEnd === partEnd;
+      const sourceEnd = complete ? part.sourceEnd : source + (resultEnd - result) * part.rate;
+      projected.push({
+        ...part,
+        sourceStart: source,
+        sourceEnd,
+        resultStart: result,
+        resultEnd,
+      });
+      index += complete ? 1 : 0;
+      source = sourceEnd;
+      result = resultEnd;
+    }
+  };
+
+  for (const hold of changed) {
+    if (hold.kind !== 'freeze' || skipped.has(hold.freezeId!)) continue;
+    advance(hold.resultStart);
+    if (result < hold.resultStart || index === sourceParts.length) break;
+    projected.push({
+      ...hold,
+      sourceStart: source,
+      sourceEnd: source,
+      frameTime: source,
+    });
+    result = hold.resultEnd;
+  }
+  advance(Infinity);
+  return projected;
 }
 
 function buildReviewSegments(
@@ -184,6 +326,23 @@ export function reviewSegmentSourceTime(segment: ReviewTimeSegment, time: number
     : segment.sourceStart + (time - segment.resultStart) * segment.rate;
 }
 
+/** Finds the emitted segment on an ordered Result clock, excluding zero-width cuts and the tail. */
+export function reviewSegmentAtResult(
+  segments: readonly ReviewTimeSegment[],
+  time: number
+): ReviewTimeSegment | undefined {
+  if (!Number.isFinite(time)) return undefined;
+  let first = 0;
+  let end = segments.length;
+  while (first < end) {
+    const middle = (first + end) >>> 1;
+    if (segments[middle]!.resultEnd <= time) first = middle + 1;
+    else end = middle;
+  }
+  const segment = segments[first];
+  return segment && segment.resultStart <= time ? segment : undefined;
+}
+
 /** Wraps the segment builder in the shared conversion API for every timeline-time consumer. */
 export function createReviewTimeMap(duration: number, edits: readonly ReviewEdit[]): ReviewTimeMap {
   const segments = buildReviewTimeMap(duration, edits);
@@ -193,9 +352,7 @@ export function createReviewTimeMap(duration: number, edits: readonly ReviewEdit
     timelineToSource: (time) => {
       const last = segments.at(-1);
       if (last && time === last.resultEnd) return last.sourceEnd;
-      const segment = segments.find(
-        (part) => part.kind !== 'cut' && time >= part.resultStart && time < part.resultEnd
-      );
+      const segment = reviewSegmentAtResult(segments, time);
       if (!segment) return null;
       return reviewSegmentSourceTime(segment, time);
     },
@@ -256,15 +413,28 @@ export function mapReviewAnchor(anchor: ReviewAnchor, segments: readonly ReviewT
 
 /** Timeline display retains cut widths and source speed widths, while insertions have their own width. */
 export function createReviewDisplayMap(duration: number, edits: readonly ReviewEdit[]) {
-  let cursor = 0;
   const freezeWidths = new Map(
     edits.flatMap((edit) => (edit.kind === 'freeze' ? [[edit.id, edit.duration] as const] : []))
   );
-  const parts = buildReviewSegments(duration, edits, true, false).map((segment) => {
+  return createReviewSegmentDisplayMap(
+    duration,
+    buildReviewSegments(duration, edits, true, false),
+    freezeWidths
+  );
+}
+
+/** Creates the display coordinates of a complete source map, including optional covered holds. */
+export function createReviewSegmentDisplayMap(
+  duration: number,
+  segments: readonly ReviewTimeSegment[],
+  freezeWidths?: ReadonlyMap<string, number>
+) {
+  let cursor = 0;
+  const parts = segments.map((segment) => {
     const start = cursor;
     cursor +=
       segment.kind === 'freeze'
-        ? (freezeWidths.get(segment.freezeId!) ?? 0)
+        ? (freezeWidths?.get(segment.freezeId!) ?? segment.resultEnd - segment.resultStart)
         : segment.sourceEnd - segment.sourceStart;
     return { segment, start, end: cursor };
   });
@@ -286,8 +456,19 @@ export function createReviewDisplayMap(duration: number, edits: readonly ReviewE
     );
     return part ? part.start + time - part.segment.sourceStart : time <= 0 ? 0 : cursor;
   };
+  const partAtDisplay = (time: number) => {
+    let first = 0;
+    let end = parts.length;
+    while (first < end) {
+      const middle = (first + end) >>> 1;
+      if (parts[middle]!.end <= time) first = middle + 1;
+      else end = middle;
+    }
+    const part = parts[first];
+    return part && part.start <= time ? part : undefined;
+  };
   const displayToSource = (time: number) => {
-    const part = parts.find((part) => time >= part.start && time < part.end);
+    const part = partAtDisplay(time);
     return part
       ? part.segment.sourceStart + (part.segment.kind === 'freeze' ? 0 : time - part.start)
       : time <= 0
@@ -305,7 +486,7 @@ export function createReviewDisplayMap(duration: number, edits: readonly ReviewE
         : cursor;
   };
   const displayToResult = (time: number) => {
-    const part = parts.find((part) => time >= part.start && time < part.end);
+    const part = partAtDisplay(time);
     return part
       ? part.segment.resultStart +
           (part.segment.resultEnd === part.segment.resultStart

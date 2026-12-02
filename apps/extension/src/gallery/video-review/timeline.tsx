@@ -71,6 +71,7 @@ export type ReviewTimelineZoomAnchor =
   | {
       heldAudio: Parameters<typeof heldAudioDisplayRange>[0];
     }
+  | { result: number }
   | null;
 
 type TimelineProps = ReviewCursorTimelineInteractions &
@@ -671,14 +672,16 @@ export function ReviewTimeline(props: TimelineProps) {
     [props.duration, props.edits]
   );
   const heldZoomRange =
-    props.zoomAnchor && typeof props.zoomAnchor === 'object'
+    props.zoomAnchor && typeof props.zoomAnchor === 'object' && 'heldAudio' in props.zoomAnchor
       ? heldAudioDisplayRange(props.zoomAnchor.heldAudio, display)
       : undefined;
   const zoomAnchor = heldZoomRange
     ? (heldZoomRange.start + heldZoomRange.end) / 2
     : typeof props.zoomAnchor === 'number'
       ? display.sourceToDisplay(props.zoomAnchor)
-      : null;
+      : props.zoomAnchor && 'result' in props.zoomAnchor
+        ? display.resultToDisplay(props.zoomAnchor.result)
+        : null;
   const hasFreeze = display.parts.some((part) => part.segment.kind === 'freeze');
   const hasCutOrSpeed = display.parts.some(
     (part) => part.segment.kind === 'cut' || part.segment.rate !== 1

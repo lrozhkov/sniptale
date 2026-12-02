@@ -16,7 +16,11 @@ import type {
 import { buildReviewTimeMap, createReviewTimeMap } from '../../features/video/review/timeline';
 import { FakeEngine, renderRuntime } from './review-audio-runtime.test-support';
 import type { ReviewPlaybackPresentationClock } from './playback-presentation-clock';
-import type { ReviewTransportAudioRequest, ReviewTransportPosition } from './transport';
+import type {
+  ReviewTransportAudioRequest,
+  ReviewTransportPosition,
+  ReviewTransportTimeMapSnapshot,
+} from './transport';
 import { createReviewTransportController } from './transport';
 
 function liveClock(source: number, result = source) {
@@ -1723,6 +1727,186 @@ it('limits processed preparation to the current lookahead and releases it on Wor
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('uses the accepted independent original PCM during a Freeze before React commits it', async () => {
+  const schedule = vi.fn<ReviewAudioPreparedClip['schedule']>(() => ({ stop: vi.fn() }));
+  const engine = Object.assign(new FakeEngine(), {
+    supportsMappedOriginal: vi.fn(async () => true),
+    setOriginalProcessing: vi.fn(),
+    prepareProcessedClip: vi.fn<NonNullable<ReviewAudioEngine['prepareProcessedClip']>>(
+      async () => ({ schedule, dispose: vi.fn() })
+    ),
+  });
+  let request = transportRequest(1, 5);
+  const edits = [
+    {
+      id: 'hold',
+      kind: 'freeze' as const,
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 2,
+      frameTime: 3.98,
+      frameDuration: 0.04,
+      shiftAudio: false,
+    },
+  ];
+  const accepted = { mapRevision: 0, duration: 12, segments: buildReviewTimeMap(10, edits), edits };
+  const file = new Blob();
+  const f = renderRuntime({
+    createEngine: () => engine,
+    transportControl: { readPosition: () => request.position, readTimeMap: () => accepted },
+    originalSource: { file, segments: buildReviewTimeMap(10, []), edits: [] },
+    mappedOriginal: false,
+  });
+  await act(async () => root.render(<f.Harness />));
+  await act(async () => {
+    expect(await f.controls.preparePlayback(request, new AbortController().signal)).toBe(true);
+    f.controls.startPlayback(request);
+  });
+  expect(engine.supportsMappedOriginal).toHaveBeenCalledOnce();
+  expect(engine.prepareProcessedClip.mock.calls[0]?.[1]).toMatchObject({
+    lane: 'original',
+    sourceOffset: 4,
+    timelineStart: 4,
+    duration: 6,
+  });
+  expect(schedule.mock.calls[0]?.[0]).toMatchObject({ offset: 5, duration: 5 });
+  expect(engine.setOriginalProcessing).toHaveBeenLastCalledWith(true);
+  expect(f.controls.readAudioClock()?.ownsMappedOriginal).toBe(true);
+
+  // Graph reference recovery restarts the accepted command without another Play preparation.
+  await act(async () => f.controls.startPlayback(request));
+  expect(engine.supportsMappedOriginal).toHaveBeenCalledOnce();
+  expect(f.controls.readAudioClock()?.ownsMappedOriginal).toBe(true);
+  expect(engine.setOriginalProcessing).toHaveBeenLastCalledWith(true);
+  expect(schedule).toHaveBeenCalledTimes(2);
+  expect(schedule.mock.calls[1]?.[0]).toMatchObject({ offset: 5, duration: 5 });
+
+  request = transportRequest(2, 11);
+  await act(async () => {
+    expect(await f.controls.preparePlayback(request, new AbortController().signal)).toBe(true);
+    f.controls.startPlayback(request);
+  });
+  expect(schedule).toHaveBeenCalledTimes(2);
+  expect(engine.setOriginalProcessing).toHaveBeenLastCalledWith(true);
+  act(() => f.controls.stopPlayback());
+});
+
+it.each([
+  { probe: false, accepted: false },
+  { probe: 'no-audio' as const, accepted: true },
+])('admits independent playback after original PCM probe $probe', async ({ probe, accepted }) => {
+  const engine = Object.assign(new FakeEngine(), {
+    supportsMappedOriginal: vi.fn(async () => probe),
+  });
+  const edits = [
+    {
+      id: 'hold',
+      kind: 'freeze' as const,
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 2,
+      frameTime: 3.98,
+      frameDuration: 0.04,
+      shiftAudio: false,
+    },
+  ];
+  const segments = buildReviewTimeMap(10, edits);
+  const onFailure = vi.fn();
+  const f = renderRuntime({
+    createEngine: () => engine,
+    originalSource: { file: new Blob(['original']), segments, edits },
+    onFailure,
+  });
+  await act(async () => root.render(<f.Harness />));
+  await act(async () => {
+    expect(
+      await f.controls.preparePlayback(transportRequest(1, 5), new AbortController().signal)
+    ).toBe(accepted);
+  });
+  expect(engine.supportsMappedOriginal).toHaveBeenCalledOnce();
+  expect(onFailure).toHaveBeenCalledTimes(accepted ? 0 : 1);
+});
+
+it('retries required independent PCM after optional Cut playback recovered to native', async () => {
+  const schedule = vi.fn<ReviewAudioPreparedClip['schedule']>(() => ({ stop: vi.fn() }));
+  const prepare = vi.fn<NonNullable<ReviewAudioEngine['prepareProcessedClip']>>(async () => ({
+    schedule,
+    dispose: vi.fn(),
+  }));
+  const engine = Object.assign(new FakeEngine(), {
+    supportsMappedOriginal: vi.fn(async () => true),
+    setOriginalProcessing: vi.fn(),
+    prepareProcessedClip: prepare,
+  });
+  const cuts = [
+    { id: 'cut', kind: 'cut' as const, start: 8, end: 9, requestedStart: 8, requestedEnd: 9 },
+  ];
+  const independent = [
+    ...cuts,
+    {
+      id: 'hold',
+      kind: 'freeze' as const,
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 2,
+      frameTime: 3.98,
+      frameDuration: 0.04,
+      shiftAudio: false,
+    },
+  ];
+  const file = new Blob(['original']);
+  let map: ReviewTransportTimeMapSnapshot = {
+    mapRevision: 0,
+    duration: 9,
+    edits: cuts,
+    segments: buildReviewTimeMap(10, cuts),
+  };
+  let request = transportRequest(1, 1);
+  const alignNativeOriginal = vi.fn(() => true);
+  const f = renderRuntime({
+    createEngine: () => engine,
+    mappedOriginal: true,
+    transportControl: {
+      readPosition: () => request.position,
+      readTimeMap: () => map,
+      alignNativeOriginal,
+    },
+    originalSource: { file, segments: map.segments, edits: cuts },
+  });
+  await act(async () => root.render(<f.Harness />));
+  await act(async () => {
+    expect(await f.controls.preparePlayback(request, new AbortController().signal)).toBe(true);
+    f.controls.startPlayback(request);
+  });
+  await act(async () => prepare.mock.calls[0]![4](new Error('Optional PCM failed')));
+  expect(alignNativeOriginal).toHaveBeenCalledOnce();
+  const next = transportRequest(2, 5);
+  request = { ...next, position: { ...next.position, mapRevision: 1 } };
+  map = {
+    mapRevision: 1,
+    duration: 11,
+    edits: independent,
+    segments: buildReviewTimeMap(10, independent),
+  };
+  await act(async () => {
+    expect(await f.controls.preparePlayback(request, new AbortController().signal)).toBe(true);
+    f.controls.startPlayback(request);
+  });
+  expect(engine.supportsMappedOriginal).toHaveBeenLastCalledWith(
+    file,
+    expect.any(AbortSignal),
+    true
+  );
+  expect(f.controls.readAudioClock()?.ownsMappedOriginal).toBe(true);
+  expect(alignNativeOriginal).toHaveBeenCalledOnce();
 });
 
 it('prepares original source at whole cut/rate intervals and bypass alone restores the raw route', async () => {

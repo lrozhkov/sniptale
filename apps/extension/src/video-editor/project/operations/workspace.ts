@@ -17,6 +17,7 @@ import {
   reviewDocumentBaseline,
 } from '../../../features/video/review/document';
 import { planReviewProjectConversion } from '../../../features/video/review/project-conversion';
+import { buildReviewAudioTimeMap } from '../../../features/video/review/timeline';
 import type { ReviewProjectCameraResource } from '../../../features/video/review/project-camera';
 import { assertImportableProjectAssetFile } from './import-validation';
 import { PROJECT_ASSET_VIDEO_MIME_TYPES } from '../../../features/media-hub/project-assets';
@@ -229,7 +230,8 @@ async function createProjectFromRecordingId(
 async function prepareReviewResources(
   project: VideoProject,
   document: ReviewDocument,
-  snapshots: readonly ReviewAnnotationEffectSnapshot[]
+  snapshots: readonly ReviewAnnotationEffectSnapshot[],
+  sourceDuration: number
 ): Promise<{
   annotations: VideoProjectEffectSnapshot[];
   audio?: ReviewProjectAudioResources;
@@ -445,7 +447,11 @@ async function prepareReviewResources(
       ? {
           audio: {
             assets: audioAssets,
-            voiceSnapshots: await prepareReviewProjectVoiceSnapshots(project.id, audio),
+            voiceSnapshots: await prepareReviewProjectVoiceSnapshots(
+              project.id,
+              audio,
+              buildReviewAudioTimeMap(sourceDuration, document.edits)
+            ),
             tracks: {
               voiceover: createVideoProjectTrack(
                 translate('gallery.videoReview.audioVoiceover'),
@@ -553,7 +559,8 @@ async function createProjectFromReview(
   const resources = await prepareReviewResources(
     seed,
     document,
-    snapshot.workspace.effectSnapshots ?? []
+    snapshot.workspace.effectSnapshots ?? [],
+    snapshot.workspace.source.duration
   );
   const result = planReviewProjectConversion({
     seed,

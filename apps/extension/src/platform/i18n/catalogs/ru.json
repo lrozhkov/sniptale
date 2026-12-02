@@ -8063,6 +8063,8 @@
       "exportPreciseEdits": "Точный монтаж",
       "freezeFrame": "Стоп-кадр",
       "freezeDuration": "Длительность стоп-кадра",
+      "freezeShiftCamera": "Сдвиг камеры",
+      "freezeShiftAudio": "Сдвиг звука",
       "exportSection": "Экспорт",
       "exportSettings": "Настройки экспорта",
       "exportCodec": "Кодек",

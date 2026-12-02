@@ -5,7 +5,11 @@ import {
 } from '../../features/video/review/presentation-sequence';
 import type { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { createReviewAudioClipRenderer } from './audio-clip-render';
-import { renderReviewAudio, type ReviewExportClipPlan } from './audio-render';
+import {
+  renderReviewAudio,
+  reviewExportAudioParts,
+  type ReviewExportClipPlan,
+} from './audio-render';
 import {
   quickEditAudioSourceKey,
   iterateQuickEditActionAudioPlan,
@@ -66,7 +70,12 @@ function hasClips(part: AudioPart): boolean {
 }
 
 function hasOriginal(part: AudioPart): boolean {
-  return !!part.track && !part.muted && (part.exportAudio?.originalVolume ?? 1) > 0;
+  if (!part.track || (part.exportAudio?.originalVolume ?? 1) <= 0) return false;
+  if (!part.exportAudio?.originalTimeline) return !part.muted;
+  for (const window of reviewExportAudioParts(part.segment, part.muted, part.exportAudio)) {
+    if (!window.muted) return true;
+  }
+  return false;
 }
 
 function* rawAudioParts(args: PresentationAudioInput, placement: Placement): Iterable<AudioPart> {

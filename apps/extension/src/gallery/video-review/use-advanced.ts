@@ -1,4 +1,7 @@
-import { buildReviewCameraTimeMap } from '../../features/video/review/timeline';
+import {
+  buildReviewAudioTimeMap,
+  buildReviewCameraTimeMap,
+} from '../../features/video/review/timeline';
 import type { ReviewDocument } from '../../features/video/review/types';
 import { useTrackControlRequests } from './use-track-control-requests';
 import { useRecoveryLifecycle } from './use-recovery-lifecycle';
@@ -219,11 +222,14 @@ function composeReviewAdvanced(
     captions: _baselineCaptions,
     ...workspaceState
   } = persisted;
+  const audioTimeline =
+    ui.mode === 'advanced' ? buildReviewAudioTimeMap(duration, edits) : undefined;
   return {
     ...workspaceState,
     ui,
     ...content,
     ...(content.webcam ? { cameraTimeline: buildReviewCameraTimeMap(duration, edits) } : {}),
+    ...(audioTimeline ? { audioTimeline } : {}),
   };
 }
 
@@ -237,7 +243,8 @@ function retainReviewFields<T extends object>(previous: T, next: T): T {
     const prior = fields.get(key);
     if (
       fields.has(key) &&
-      (Object.is(prior, value) || JSON.stringify(prior) === JSON.stringify(value))
+      (Object.is(prior, value) ||
+        (key !== 'audioTimeline' && JSON.stringify(prior) === JSON.stringify(value)))
     )
       Reflect.set(result, key, prior);
     else equal = false;

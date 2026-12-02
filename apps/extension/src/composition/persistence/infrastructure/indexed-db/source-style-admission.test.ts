@@ -61,6 +61,7 @@ import { betaV92Fixture } from './fixtures/beta-v92';
 import { betaV93Fixture } from './fixtures/beta-v93';
 import { betaV94Fixture } from './fixtures/beta-v94';
 import { betaV95Fixture } from './fixtures/beta-v95';
+import { betaV96Fixture } from './fixtures/beta-v96';
 import {
   CURRENT_SCHEMA_CONTRACTS,
   DATABASE_MIGRATIONS,
@@ -75,8 +76,9 @@ import {
   createVideoProjectEntryWithMediaClip,
 } from '../../projects/index.test-support';
 
-const CURRENT_MEDIA_LIBRARY_VERSION = 68;
+const CURRENT_MEDIA_LIBRARY_VERSION = 69;
 const FREEZE_AUDIO_PLACEMENT_ADMISSION_BYTES = 64 * 1024;
+const FREEZE_LANE_SETTINGS_ADMISSION_BYTES = 64 * 1024;
 const SOURCE_INDEX_BYTES_WITH_ONE_MEDIA_ROW = 66 * 1024;
 const DRAFT_INDEX_BYTES_WITH_ONE_MEDIA_ROW = 66 * 1024;
 const TRASH_INDEX_BYTES_WITH_TWO_SEEDED_ROWS = 68 * 1024;
@@ -98,7 +100,7 @@ const SEEDED_STORES = [
 type SeededStoreName = (typeof SEEDED_STORES)[number];
 
 function createSeededRecords(
-  advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47
+  advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48
 ): Readonly<Record<SeededStoreName, readonly Record<string, unknown>[]>> {
   return {
     [STORE_NAME]: [
@@ -252,9 +254,10 @@ async function seedDatabaseVersion(
     | 92
     | 93
     | 94
-    | 95,
+    | 95
+    | 96,
   domainVersions: Readonly<Record<string, number>>,
-  advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47
+  advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48
 ): Promise<void> {
   const db = await openDB(DB_NAME, version, {
     upgrade(database, oldVersion, newVersion, transaction) {
@@ -333,13 +336,31 @@ async function loadFreshAdmission() {
 }
 
 interface AdmissionFenceCase {
-  sourceVersion: 72 | 73 | 74 | 75 | 76 | 77 | 78 | 79 | 80 | 81 | 82 | 83 | 90 | 91 | 92 | 93 | 95;
+  sourceVersion:
+    | 72
+    | 73
+    | 74
+    | 75
+    | 76
+    | 77
+    | 78
+    | 79
+    | 80
+    | 81
+    | 82
+    | 83
+    | 90
+    | 91
+    | 92
+    | 93
+    | 95
+    | 96;
   sourceDomainVersions: Readonly<Record<string, number>>;
   sourceMediaLibraryVersion: number;
   abortedTargetVersion: number;
   abortedMediaLibraryVersion: number;
   requiredBytesToCurrent: number;
-  advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47;
+  advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48;
 }
 
 async function runAdmissionFenceLifecycle(config: AdmissionFenceCase): Promise<void> {
@@ -366,7 +387,8 @@ async function runAdmissionFenceLifecycle(config: AdmissionFenceCase): Promise<v
       (config.sourceVersion < 95 ? PROJECT_ORIGINAL_BYTES_WITH_SEEDED_ROW : 0) +
       (config.sourceVersion < 93 ? TRASH_INDEX_BYTES_WITH_TWO_SEEDED_ROWS : 0) +
       (config.sourceVersion < 90 ? 582 * 1024 : 0) +
-      FREEZE_AUDIO_PLACEMENT_ADMISSION_BYTES,
+      (config.sourceVersion < 96 ? FREEZE_AUDIO_PLACEMENT_ADMISSION_BYTES : 0) +
+      FREEZE_LANE_SETTINGS_ADMISSION_BYTES,
     status: 'insufficient-space',
     targetDatabaseVersion: DB_VERSION,
   });
@@ -462,7 +484,8 @@ async function expectOlderReaderRefusesDatabase(
     | 91
     | 92
     | 93
-    | 95,
+    | 95
+    | 96,
   actualVersion: number,
   expectedMediaLibraryVersion: number,
   beforeSerialized: string
@@ -1655,7 +1678,7 @@ it('admits an existing database 89 with its Gallery workspace history intact', a
     CURRENT_MEDIA_LIBRARY_VERSION,
     upgraded.serialized
   );
-  expect(upgraded.contracts).toContainEqual({ domainId: 'videoProjects', schemaVersion: 21 });
+  expect(upgraded.contracts).toContainEqual({ domainId: 'videoProjects', schemaVersion: 22 });
 });
 
 it('retains DB90 across refused and interrupted Source batch admission, then fences the old writer', async () => {
@@ -1714,7 +1737,7 @@ describe('Trash root index DB 92 to 93 admission', () => {
       domainId: 'mediaLibrary',
       schemaVersion: CURRENT_MEDIA_LIBRARY_VERSION,
     });
-    expect(upgraded.contracts).toContainEqual({ domainId: 'videoProjects', schemaVersion: 21 });
+    expect(upgraded.contracts).toContainEqual({ domainId: 'videoProjects', schemaVersion: 22 });
     await expectOlderReaderRefusesDatabase(
       92,
       DB_VERSION,
@@ -2212,7 +2235,10 @@ describe('Image catalogue summary store DB 93 to 94 admission', () => {
     } finally {
       preserved.close();
     }
-    estimateMock.mockResolvedValueOnce({ quota: 512 * 1024, usage: 0 });
+    estimateMock.mockResolvedValueOnce({
+      quota: 512 * 1024 + FREEZE_LANE_SETTINGS_ADMISSION_BYTES,
+      usage: 0,
+    });
     const upgraded = await core.initDB();
     openedDatabases.add(upgraded);
     expect(await upgraded.get(IMAGE_WORKSPACE_SUMMARIES_STORE, project.aggregateId)).toMatchObject({
@@ -2357,7 +2383,8 @@ describe('Image catalogue summary store DB 93 to 94 admission', () => {
         64 * 1024 +
         2 * 2048 +
         PROJECT_ORIGINAL_BYTES_WITH_SEEDED_ROW +
-        FREEZE_AUDIO_PLACEMENT_ADMISSION_BYTES,
+        FREEZE_AUDIO_PLACEMENT_ADMISSION_BYTES +
+        FREEZE_LANE_SETTINGS_ADMISSION_BYTES,
       status: 'insufficient-space',
       targetDatabaseVersion: DB_VERSION,
     });
@@ -2569,6 +2596,25 @@ it('retains DB95 through refused Freeze audio admission, abort, and retry and fe
   const upgraded = await readDatabaseSnapshot();
   await expectOlderReaderRefusesDatabase(
     95,
+    DB_VERSION,
+    CURRENT_MEDIA_LIBRARY_VERSION,
+    upgraded.serialized
+  );
+});
+
+it('retains DB96 through refused Freeze lane settings admission, abort, and retry', async () => {
+  await runAdmissionFenceLifecycle({
+    sourceVersion: 96,
+    sourceDomainVersions: betaV96Fixture.domainVersions,
+    sourceMediaLibraryVersion: 68,
+    abortedTargetVersion: 97,
+    abortedMediaLibraryVersion: 69,
+    requiredBytesToCurrent: 0,
+    advancedSchemaVersion: 48,
+  });
+  const upgraded = await readDatabaseSnapshot();
+  await expectOlderReaderRefusesDatabase(
+    96,
     DB_VERSION,
     CURRENT_MEDIA_LIBRARY_VERSION,
     upgraded.serialized

@@ -1,5 +1,6 @@
 import type { ReviewSelection } from '../../features/video/review/types';
 import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
+import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 import { removeReviewTrackItems } from './track-items';
 import { deleteReviewTextFragments } from '../../features/video/review/text-document';
 import { deleteCursorFocusKey } from '../../features/video/project/cursor-focus-path/authoring';
@@ -55,7 +56,8 @@ export function resolveReviewTimelineSelection(
 export function removeReviewTimelineSelection(
   content: QuickEditAdvancedContent,
   selections: readonly ReviewSelection[],
-  duration: number
+  duration: number,
+  audioTimeline?: readonly ReviewTimeSegment[]
 ) {
   const cursorIds = new Set(selections.flatMap((s) => (s.kind === 'cursor-motion' ? [s.id] : [])));
   let next = cursorIds.size
@@ -95,7 +97,7 @@ export function removeReviewTimelineSelection(
         return belongs && 'id' in item ? [item.id] : [];
       })
     );
-    if (ids.size) next = removeReviewTrackItems(next, track, ids, duration);
+    if (ids.size) next = removeReviewTrackItems(next, track, ids, duration, audioTimeline);
   }
   const textIds = selections.flatMap((item) => (item.kind === 'text' ? [item.id] : []));
   if (textIds.length && next.text)

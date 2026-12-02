@@ -167,6 +167,69 @@ it('stacks overlapping voiceovers without moving neighbors and retains rows duri
   expect(onMoveClip).toHaveBeenCalledOnce();
 });
 
+it('paints and moves a source-anchored audio clip on the independent Freeze clock', async () => {
+  const hold = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.98,
+    frameDuration: 0.04,
+    shiftAudio: false,
+  };
+  const projection = createTrackProjection(10, [hold]);
+  const lanes = renderTrack(
+    {
+      original: { muted: false, volume: 1 },
+      voiceover: [anchorReviewVoiceover(clip('independent', 7, 1), buildReviewTimeMap(10, []))],
+      voiceoverSegments: buildReviewTimeMap(10, [hold]),
+      music: [],
+    },
+    false,
+    [],
+    true,
+    undefined,
+    projection
+  );
+  const lane = lanes[1]!;
+  const block = lane.querySelector<HTMLElement>('[data-audio-id="independent"]')!;
+  expect(parseFloat(block.style.left)).toBeCloseTo((7 / 12) * 100);
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 40));
+  Object.assign(block, { setPointerCapture: vi.fn() });
+  for (const [type, clientX] of [
+    ['pointerdown', 700],
+    ['pointermove', 800],
+    ['pointerup', 800],
+  ] as const) {
+    await act(async () =>
+      block.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, altKey: true }))
+    );
+  }
+  expect(onMoveClip).toHaveBeenCalledExactlyOnceWith('voiceover', 'independent', 8);
+  for (const [edge, from, to] of [
+    ['start', 700, 725],
+    ['end', 800, 775],
+  ] as const) {
+    const grip = block.querySelector(`[data-audio-edge="${edge}"]`)!;
+    await act(async () =>
+      grip.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, clientX: from, altKey: true })
+      )
+    );
+    for (const type of ['pointermove', 'pointerup'])
+      await act(async () =>
+        block.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: to, altKey: true }))
+      );
+  }
+  expect(onTrimClip.mock.calls).toEqual([
+    ['voiceover', 'independent', 'start', 7.25, undefined],
+    ['voiceover', 'independent', 'end', 7.75, undefined],
+  ]);
+});
+
 it('selects a stacked voiceover from the keyboard without moving or trimming it', async () => {
   const lanes = renderTrack({
     original: { muted: false, volume: 1 },
@@ -270,6 +333,33 @@ it('imports a dropped audio file at the drop point on the music lane', async () 
   expect(onImportFile.mock.calls[0]![1]).toBe('music');
   expect(onImportFile.mock.calls[0]![2]).toBeCloseTo(2.5, 5);
   expect(music.getAttribute('data-drop-active')).toBeNull();
+});
+
+it('drops both audio lanes at the exact Result point inside an independently playing Freeze', async () => {
+  const projection = createTrackProjection(10, [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 2,
+      frameTime: 3.98,
+      frameDuration: 0.04,
+      shiftAudio: false,
+    },
+  ]);
+  const lanes = renderTrack(undefined, false, [], true, undefined, projection);
+  const file = new File([new Uint8Array(2)], 'clip.wav', { type: 'audio/wav' });
+  for (const lane of lanes.slice(1)) {
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 32));
+    await act(async () => dispatchDrag(lane, 'drop', [file], 450));
+  }
+  expect(onImportFile.mock.calls).toEqual([
+    [file, 'voiceover', 4.5],
+    [file, 'music', 4.5],
+  ]);
 });
 
 it('clears the drop affordance on leave and ignores drops without files', async () => {

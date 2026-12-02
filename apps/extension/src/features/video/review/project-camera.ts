@@ -20,7 +20,8 @@ import {
   type QuickEditWebcamPlacement,
   type QuickEditWebcamPosition,
 } from './advanced/webcam';
-import type { ReviewProjectTimelinePlan } from './project-timeline';
+import { reviewProjectSegmentTiming, type ReviewProjectTimelinePlan } from './project-timeline';
+import { usesIndependentReviewCameraTime } from './timeline';
 import { projectReviewWebcam } from './timeline-placement';
 import type { ReviewTimeSegment } from './time-segment';
 
@@ -80,7 +81,16 @@ export function planReviewProjectCamera(args: {
         ? total + 1 + phase.slices.length
         : total;
     }, 0);
-  const positionsByClip = args.timeline.videoClips.map((clip) =>
+  const detached = usesIndependentReviewCameraTime(args.segments);
+  const timing = detached
+    ? args.segments
+        .filter((part) => part.kind !== 'cut')
+        .map((part) => ({
+          ...reviewProjectSegmentTiming(part, args.timeline.source.duration),
+          groupId: null,
+        }))
+    : args.timeline.videoClips;
+  const positionsByClip = timing.map((clip) =>
     clip.playbackWindow?.holdAt === undefined
       ? webcam.positions
       : (getProjectedWebcamHoldPositions(webcam, clip.startTime) ?? webcam.positions)
@@ -95,9 +105,7 @@ export function planReviewProjectCamera(args: {
   const hiddenRangeCount = hiddenRanges.length;
   if (hiddenRangeCount > MAX_RETAINED_CAMERA_HIDDEN_RANGES) return null;
   const hiddenUnits =
-    hiddenRangeCount > MAX_CAMERA_HIDDEN_RANGES
-      ? hiddenRangeCount * args.timeline.videoClips.length
-      : 0;
+    hiddenRangeCount > MAX_CAMERA_HIDDEN_RANGES ? hiddenRangeCount * timing.length : 0;
   if (projectedUnits + hiddenUnits > MAX_CAMERA_PROJECT_PHASE_UNITS) return null;
   const transform = (placement: QuickEditWebcamPlacement) => ({
     x: placement.x * args.scene.width,
@@ -152,8 +160,8 @@ export function planReviewProjectCamera(args: {
           : {}),
       };
     });
-  const clips = args.timeline.videoClips.map((primary, index): VideoProjectVideoClip => {
-    const groupId = primary.groupId ?? `${args.operationId}:group:${index}`;
+  const clips = timing.map((primary, index): VideoProjectVideoClip => {
+    const groupId = detached ? null : (primary.groupId ?? `${args.operationId}:group:${index}`);
     return {
       id: `${args.operationId}:camera:${index}`,
       type: 'VIDEO',
@@ -170,7 +178,7 @@ export function planReviewProjectCamera(args: {
         ? { playbackWindow: structuredClone(primary.playbackWindow) }
         : {}),
       groupId,
-      linkMode: 'LINKED',
+      linkMode: detached ? 'DETACHED' : 'LINKED',
       muted: true,
       volume: 1,
       audioGainStart: 1,

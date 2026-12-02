@@ -9,7 +9,11 @@ import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review
 import type { useReviewAudio } from './use-review-audio';
 import { HistoryCheckbox } from './action-history-list';
 import { ReviewButton, reviewDeleteButtonClassName, reviewTimeLabel } from './controls';
-import { resolveQuickEditSimpleEditPlanConflict } from '../../features/video/review/advanced/effective';
+import {
+  resolveQuickEditEffectiveEdits,
+  resolveQuickEditSimpleEditPlanConflict,
+} from '../../features/video/review/advanced/effective';
+import { buildReviewAudioTimeMap } from '../../features/video/review/timeline';
 import { createReviewEditDeleteOperation } from '../../features/video/review/document';
 import { simpleEditConflictMessageKey } from './use-edits';
 import { reviewTrackItems, removeReviewTrackItems, type ReviewTrackItem } from './track-items';
@@ -165,8 +169,19 @@ export function ReviewTrackItemsInspector(props: {
           const removedIds = new Set(edits.map((item) => item.id));
           setSelected((current) => current.filter((id) => !removedIds.has(id)));
         } else {
-          const before = commands.session.getSnapshot().document.advancedContent;
-          const after = removeReviewTrackItems(before, track, ids, resource.source.duration);
+          const snapshot = commands.session.getSnapshot();
+          const currentDocument = snapshot.document;
+          const before = currentDocument.advancedContent;
+          const duration = resource.source.duration;
+          const mode = snapshot.snapshot?.workspace.advanced.ui.mode ?? advanced.ui.mode;
+          const audioTimeline =
+            track === 'originalAudio'
+              ? buildReviewAudioTimeMap(
+                  duration,
+                  resolveQuickEditEffectiveEdits(currentDocument.edits, mode)
+                )
+              : undefined;
+          const after = removeReviewTrackItems(before, track, ids, duration, audioTimeline);
           if (before !== after) {
             await commands.session.commit({
               id: crypto.randomUUID(),

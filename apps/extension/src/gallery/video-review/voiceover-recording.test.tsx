@@ -10,7 +10,7 @@ import {
   useVoiceoverPlayback,
   type ReviewAudioInsertion,
 } from './voiceover-recording';
-import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { buildReviewAudioTimeMap, buildReviewTimeMap } from '../../features/video/review/timeline';
 import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
 import type { ReviewEdit } from '../../features/video/review/types';
 import { importReviewAudio } from '../../workflows/video-review/audio-import';
@@ -303,6 +303,51 @@ it('captures live result placement before opening a take or importing audio insi
     2,
     'voice.webm'
   );
+});
+
+it('saves a microphone take on the accepted independent result clock', async () => {
+  const edits: ReviewEdit[] = [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 2,
+      frameTime: 3.98,
+      frameDuration: 0.04,
+      shiftAudio: false,
+    },
+  ];
+  const session = createRecordingSession();
+  let api!: RecordingApi;
+  function Harness() {
+    api = useReviewVoiceoverRecording({
+      video: { current: document.createElement('video') },
+      captureInsertion: () =>
+        capturedInsertion({
+          sourceStart: 5,
+          resultStart: 7,
+          resultEnd: 12,
+          segments: buildReviewTimeMap(10, edits),
+          audioTimeline: buildReviewAudioTimeMap(10, edits)!,
+        }),
+      audio: { addImported: vi.fn(), markImported: vi.fn() },
+      session,
+      guard: () => true,
+      flushAdvanced: async () => {},
+    });
+    return null;
+  }
+  act(() => root.render(<Harness />));
+  act(() => api.open());
+  const file = new File(['audio'], 'voice.webm');
+  await act(async () => api.save(file, { trimStart: 0, trimEnd: 2 }, new AbortController().signal));
+  expect(session.getSnapshot().document.advancedContent.audio.voiceover[0]).toMatchObject({
+    timelineStart: 7,
+    sourceAnchor: [{ start: 7, end: 9, offset: 0, duration: 2 }],
+  });
 });
 
 it.each([false, true])(

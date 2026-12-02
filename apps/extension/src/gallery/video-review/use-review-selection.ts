@@ -18,10 +18,11 @@ import {
   type QuickEditSimpleEditConflict,
 } from '../../features/video/review/advanced/effective';
 import { originalAudioRangeViews } from '../../features/video/review/advanced/original-audio-mutes';
-import { createTrackProjection } from './track-projection';
+import { createTrackProjection, reviewOriginalAudioResultRange } from './track-projection';
 import { heldAudioDisplayRange } from '../../features/video/review/held-audio-edit';
 import {
   projectReviewVoiceover,
+  reviewAudioClipResultRange,
   reviewVoiceoverRange,
 } from '../../features/video/review/voiceover-edits';
 import {
@@ -53,6 +54,7 @@ import { resolveQuickEditFocusKeyPresentedTime } from '../../features/video/revi
 import { resolveCursorMotionPointPresentedTime } from './keyframe-markers';
 import {
   hasReviewWebcamAnchors,
+  reviewWebcamAuthoringDisplay,
   reviewWebcamDisplayHiddenRanges,
   reviewWebcamDisplayPositions,
 } from '../../features/video/review/webcam-anchors';
@@ -88,8 +90,19 @@ export function reviewHeldAudioSelectionPlacement(
 ) {
   if (selection.kind !== 'audio' || advanced.ui.mode !== 'advanced' || !advanced.ui.tracks.audio)
     return undefined;
+  if (reviewIndependentAudioSelectionRange(selection, advanced)) return undefined;
   return advanced.audio[selection.lane].find((item) => item.id === selection.id && !item.dormant)
     ?.freezePlacement;
+}
+
+/** Uses the audible Result range for independent audio navigation and timeline zoom. */
+export function reviewIndependentAudioSelectionRange(
+  selection: ReviewSelection,
+  advanced: QuickEditAdvancedState
+) {
+  if (selection.kind !== 'audio' || !advanced.audioTimeline) return undefined;
+  const clip = advanced.audio[selection.lane].find((item) => item.id === selection.id);
+  return clip && reviewAudioClipResultRange(clip, advanced.audioTimeline, selection.lane);
 }
 
 function anchoredWebcamSelectionRange(
@@ -100,17 +113,18 @@ function anchoredWebcamSelectionRange(
   if (selection.kind !== 'webcam-position' && selection.kind !== 'webcam-hidden') return undefined;
   const camera = advanced.webcam;
   if (!camera || !hasReviewWebcamAnchors(camera)) return undefined;
+  const authoring = reviewWebcamAuthoringDisplay(display, advanced.cameraTimeline);
   if (selection.kind === 'webcam-hidden')
-    return reviewWebcamDisplayHiddenRanges(camera, display).find(
+    return reviewWebcamDisplayHiddenRanges(camera, authoring).find(
       (item) => item.id === selection.id
     );
-  const positions = reviewWebcamDisplayPositions(camera, display);
+  const positions = reviewWebcamDisplayPositions(camera, authoring);
   const index = positions.findIndex((item) => item.id === selection.id);
   return index < 0
     ? undefined
     : {
         start: positions[index]!.time,
-        end: positions[index + 1]?.time ?? display.duration,
+        end: positions[index + 1]?.time ?? authoring.duration,
       };
 }
 
@@ -483,20 +497,23 @@ function selectionIntervals(
       const target = projectReviewFocus([link.target], segments)[0];
       return source && target ? ranges({ start: source.end, end: target.start }, 'result') : [];
     }
-    case 'original-audio':
-      return ranges(
-        originalAudioRangeViews(
-          advanced.audio,
-          resolveQuickEditEffectiveFeatures(advanced).voiceoverApplied
-        ).find((item) => item.id === selection.id)
-      );
+    case 'original-audio': {
+      const range = originalAudioRangeViews(
+        advanced.audio,
+        resolveQuickEditEffectiveFeatures(advanced).voiceoverApplied,
+        advanced.audioTimeline
+      ).find((item) => item.id === selection.id);
+      if (!range) return [];
+      const result = reviewOriginalAudioResultRange(advanced.audioTimeline, range);
+      return result ? ranges(result, 'result') : ranges(range);
+    }
     case 'audio': {
       const item = advanced.audio[selection.lane].find((item) => item.id === selection.id);
       return (
         item
           ? projectReviewVoiceover(
               [item],
-              segments,
+              advanced.audioTimeline ?? segments,
               selection.lane === 'music' ? 'fill' : 'continue'
             )
           : []
@@ -510,7 +527,7 @@ function selectionIntervals(
       return ranges({ start: 0, end: duration });
     case 'webcam-position':
     case 'webcam-hidden': {
-      const camera = projectReviewWebcam(advanced.webcam, segments);
+      const camera = projectReviewWebcam(advanced.webcam, advanced.cameraTimeline ?? segments);
       const domain = camera?.timeDomain ?? 'source';
       if (selection.kind === 'webcam-hidden')
         return ranges(
@@ -635,7 +652,8 @@ export function reviewSelectionExists(
   if (selection.kind === 'original-audio')
     return originalAudioRangeViews(
       advanced.audio,
-      resolveQuickEditEffectiveFeatures(advanced).voiceoverApplied
+      resolveQuickEditEffectiveFeatures(advanced).voiceoverApplied,
+      advanced.audioTimeline
     ).some((range) => range.id === selection.id);
   if (selection.kind === 'audio')
     return advanced.audio[selection.lane].some((item) => item.id === selection.id);
@@ -958,13 +976,18 @@ export function reviewSelectionSourceTime(
       const link = resolveQuickEditZoomLink(advanced.zoom.regions, selection.id);
       return link ? focusLinkSourceTime(link, duration, effectiveEdits) : null;
     }
-    case 'original-audio':
-      return midpoint(
-        originalAudioRangeViews(
-          advanced.audio,
-          resolveQuickEditEffectiveFeatures(advanced).voiceoverApplied
-        ).find((item) => item.id === selection.id)
-      );
+    case 'original-audio': {
+      const range = originalAudioRangeViews(
+        advanced.audio,
+        resolveQuickEditEffectiveFeatures(advanced).voiceoverApplied,
+        advanced.audioTimeline
+      ).find((item) => item.id === selection.id);
+      if (!range) return null;
+      const result = reviewOriginalAudioResultRange(advanced.audioTimeline, range);
+      return result
+        ? createTrackProjection(duration, effectiveEdits).source((result.start + result.end) / 2)
+        : midpoint(range);
+    }
     case 'audio': {
       const clip = advanced.audio[selection.lane].find(
         (item) => item.id === selection.id && !item.dormant

@@ -2,6 +2,7 @@ import { parseSourceAudioAttenuationRanges } from '../../audio/source-envelope';
 import { composeSourceAudioRanges } from '../../audio/source-attenuation';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { firstSegmentEndingAfterResult, projectReviewVoiceover } from '../voiceover-edits';
+import type { ReviewTimeSegment } from '../time-segment';
 import type {
   QuickEditAudioState,
   QuickEditOriginalAudioMute,
@@ -60,9 +61,12 @@ export function validOriginalAudioMuteBindings(audio: QuickEditAudioState): bool
   );
 }
 
-function takeSourceRanges(audio: QuickEditAudioState, clipId: string) {
+function takeSourceRanges(
+  audio: QuickEditAudioState,
+  clipId: string,
+  map: readonly ReviewTimeSegment[] | undefined
+) {
   const clip = audio.voiceover.find((item) => item.id === clipId);
-  const map = audio.voiceoverSegments;
   if (!clip || clip.dormant || !map) return [];
   const ranges: Array<{ start: number; end: number }> = [];
   for (const slice of projectReviewVoiceover([clip], map)) {
@@ -103,7 +107,8 @@ function takeSourceRanges(audio: QuickEditAudioState, clipId: string) {
 /** Projects linked geometry once per authored snapshot; this function never writes or adopts bytes. */
 export function originalAudioRangeViews(
   audio: QuickEditAudioState,
-  includeTakes = true
+  includeTakes = true,
+  segments: readonly ReviewTimeSegment[] | undefined = audio.voiceoverSegments
 ): ReviewOriginalAudioRangeView[] {
   const ranges: ReviewOriginalAudioRangeView[] = (audio.original.ranges ?? []).map((range) => ({
     ...range,
@@ -112,7 +117,7 @@ export function originalAudioRangeViews(
   for (const item of audio.original.mutes ?? []) {
     if (item.kind === 'range') ranges.push({ ...item, origin: 'mute', bindingId: item.id });
     else if (includeTakes) {
-      takeSourceRanges(audio, item.clipId).forEach((range, index) =>
+      takeSourceRanges(audio, item.clipId, segments).forEach((range, index) =>
         ranges.push({
           ...range,
           id: `mute:${item.id}:${index}`,
@@ -139,13 +144,14 @@ function originalAudioPlaybackRanges(
 /** Playback-only envelope; the authored ranges and bindings remain the document authority. */
 export function resolveOriginalSourceAudio(
   audio: QuickEditAudioState,
-  includeTakes = true
+  includeTakes = true,
+  segments: readonly ReviewTimeSegment[] | undefined = audio.voiceoverSegments
 ): QuickEditOriginalAudio {
   if (!audio.original.mutes?.length) return audio.original;
   const { mutes: _mutes, ...original } = audio.original;
   return {
     ...original,
-    ranges: originalAudioPlaybackRanges(originalAudioRangeViews(audio, includeTakes)),
+    ranges: originalAudioPlaybackRanges(originalAudioRangeViews(audio, includeTakes, segments)),
   };
 }
 
@@ -155,8 +161,9 @@ export function changeOriginalAudioMute(args: {
   id: string;
   patch: Partial<Pick<QuickEditOriginalAudioRange, 'start' | 'end' | 'volume'>> | null;
   duration: number;
+  segments?: readonly ReviewTimeSegment[] | undefined;
 }): QuickEditAudioState | null {
-  const views = originalAudioRangeViews(args.audio);
+  const views = originalAudioRangeViews(args.audio, true, args.segments);
   const selected = views.find((item) => item.id === args.id && item.origin !== 'manual');
   if (!selected?.bindingId) return null;
   if (

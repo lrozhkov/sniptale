@@ -156,6 +156,7 @@ export function useReviewEditorWiring(args: {
   });
   const audio = useReviewAudio({
     audio: args.advanced.audio,
+    audioTimeline: args.advanced.audioTimeline,
     setAudio: args.advancedState.setAudio,
     timelineDuration: args.timelineDuration,
     sourceDuration: args.sourceDuration,

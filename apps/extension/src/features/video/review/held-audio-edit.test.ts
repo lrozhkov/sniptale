@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest';
-import { buildReviewTimeMap, createReviewDisplayMap } from './timeline';
+import { buildReviewAudioTimeMap, buildReviewTimeMap, createReviewDisplayMap } from './timeline';
 import { anchorReviewVisual, type ReviewVisualPlacement } from './visual-anchor';
 import {
   editHeldAudioPlacement,
+  editIndependentHeldAudioPlacement,
   heldAudioDisplayRange,
   heldAudioPhaseAtDisplay,
 } from './held-audio-edit';
@@ -48,6 +49,25 @@ function fixture() {
   };
   return { clip, display: createReviewDisplayMap(14, [freeze, cut]) };
 }
+
+it('preserves the native phase when editing a clip across a skipped Freeze', () => {
+  const { clip } = fixture();
+  const edits = [{ ...freeze, shiftAudio: false }];
+  const display = createReviewDisplayMap(14, edits);
+  const segments = buildReviewAudioTimeMap(14, edits)!;
+  for (const [edge, target, from, duration, offset] of [
+    ['move', 3.4, 3.4, 8.5, 0.25],
+    ['start', 3.4, 3.4, 7.5, 1.25],
+    ['end', 9.9, 2.4, 7.5, 0.25],
+  ] as const) {
+    const edited = editIndependentHeldAudioPlacement({ clip, display, segments, edge, target });
+    const played = projectReviewVoiceover([edited], segments);
+    expect(played).toHaveLength(1);
+    expect(played[0]!.timelineStart).toBeCloseTo(from);
+    expect(played[0]!.duration).toBeCloseTo(duration);
+    expect(played[0]!.sourceOffset).toBeCloseTo(offset);
+  }
+});
 
 it('preserves the native audio clock while trimming either edge around a surviving hold', () => {
   const { clip, display } = fixture();

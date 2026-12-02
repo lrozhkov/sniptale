@@ -520,11 +520,12 @@ it('transfers captured cursor facts without changing Gallery or painting a new p
 });
 
 it.each([
-  { fileName: 'voice-object', expectedName: 'Accepted historical script' },
-  { fileName: 'Voice.wav', expectedName: 'Voice.wav' },
+  { fileName: 'voice-object', expectedName: 'Accepted historical script', independent: false },
+  { fileName: 'Voice.wav', expectedName: 'Voice.wav', independent: false },
+  { fileName: 'Voice.wav', expectedName: 'Voice.wav', independent: true },
 ])(
-  'claims accepted audio named $fileName without copying bytes and retries a missing resource',
-  async ({ fileName, expectedName }) => {
+  'claims accepted audio $fileName with independent timing $independent and retries a missing resource',
+  async ({ fileName, expectedName, independent }) => {
     const snapshot = await transferFixture();
     snapshot.workspace.advanced.audio.voiceover = [
       {
@@ -558,6 +559,35 @@ it.each([
         duration: 0.5,
       },
     ];
+    if (independent) {
+      const { CANONICAL_REVIEW_EDIT_FLAGS } =
+        await import('../../../features/video/review/document');
+      for (const clip of [
+        ...snapshot.workspace.advanced.audio.voiceover,
+        ...snapshot.workspace.advanced.audio.music,
+      ])
+        clip.timeDomain = 'result';
+      snapshot.workspace.history.push({
+        id: 'independent-hold',
+        at: 12,
+        target: 'edit',
+        before: null,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+        after: {
+          id: 'hold',
+          kind: 'freeze',
+          start: 3,
+          end: 3,
+          requestedStart: 3,
+          requestedEnd: 3,
+          frameTime: 2.96,
+          frameDuration: 0.04,
+          duration: 1,
+          shiftAudio: false,
+        },
+      });
+      snapshot.workspace.cursor = snapshot.workspace.history.length;
+    }
     getProjectAsset.mockResolvedValue({ status: 'not-found' });
     await expect(loadInitialProjectFromLocation()).rejects.toThrow(
       'Review audio resource is unavailable.'
@@ -604,6 +634,9 @@ it.each([
     expect(result.project!.version).toBe(44);
     expect(take).toMatchObject({
       linkMode: 'DETACHED',
+      startTime: 0,
+      sourceStart: 0.25,
+      duration: 1,
       transcript: { version: 1, phrases: [], replacements: [] },
       textSnapshot: {
         binding: { kind: 'project' },

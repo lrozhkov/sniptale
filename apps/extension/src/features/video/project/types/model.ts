@@ -67,11 +67,26 @@ export interface VideoProjectSourceVoiceoverDocument {
   binding: Extract<VideoProjectTextBinding, { kind: 'source' }>;
   trackId: string;
   reference: ReviewTimeSegment[];
+  playbackClock?: VideoProjectSourceVoiceoverClock;
   take: QuickEditAudioClip;
   enabled: boolean;
   originalAudioMuteVolume?: number;
   /** Original sound may occupy a separate instance of this same media asset. */
   originalAudioSourceInstanceId?: string;
+}
+
+export const SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION = 60;
+
+/** Freeze pauses on the original Gallery scene and its separate audio clock. */
+export interface VideoProjectSourceVoiceoverClock {
+  scene: VideoProjectSourceVoiceoverHold[];
+  audio: VideoProjectSourceVoiceoverHold[];
+  fill?: true;
+}
+
+export interface VideoProjectSourceVoiceoverHold {
+  sourceTime: number;
+  duration: number;
 }
 
 interface CameraPosition {
@@ -462,7 +477,8 @@ export interface VideoProject {
     | 56
     | 57
     | 58
-    | 59;
+    | 59
+    | 60;
   sourceInteractionDocuments?: VideoProjectSourceInteractionDocument[];
   sourceVoiceoverDocuments?: VideoProjectSourceVoiceoverDocument[];
   sourceAudioDocuments?: VideoProjectSourceAudioDocument[];

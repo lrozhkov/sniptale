@@ -10,6 +10,7 @@ import {
   type VideoProjectSourceInteractionDocument,
 } from '../project/source-interaction-documents';
 import { CAMERA_PHASE_PROJECT_SCHEMA_VERSION } from '../project/camera/transition-phase';
+import { SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION } from '../project/types/model';
 import { MAX_CAMERA_HIDDEN_RANGES } from '../project/camera/visibility';
 import {
   planReviewProjectPresentation,
@@ -26,7 +27,7 @@ import { applyRecordingReviewInteractions } from './standalone-interactions';
 import { planReviewProjectScene, type ReviewProjectSceneImageResource } from './project-scene';
 import { loadQuickEditAdvancedState } from './advanced/validation';
 import { resolveQuickEditEffectiveFeatures } from './advanced/effective';
-import { buildReviewCameraTimeMap, buildReviewTimeMap } from './timeline';
+import { buildReviewAudioTimeMap, buildReviewCameraTimeMap, buildReviewTimeMap } from './timeline';
 import type {
   VideoProject,
   VideoProjectAudioClip,
@@ -246,13 +247,16 @@ export function planReviewProjectConversion(args: {
       ? { captions: { ...document.advancedContent.captions, enabled: application.captionsApplied } }
       : {}),
   });
+  const segments = buildReviewTimeMap(args.source.duration, document.edits);
+  const audioTimeline = buildReviewAudioTimeMap(args.source.duration, document.edits, segments);
   const externalAudio = planReviewProjectAudio({
     operationId: args.seed.id,
     audio: document.advancedContent.audio,
+    ...(audioTimeline ? { audioTimeline } : {}),
     application,
     source: {
       binding: { kind: 'source', assetId: asset.id, sourceInstanceId: timeline.sourceInstanceId },
-      reference: buildReviewTimeMap(args.source.duration, document.edits),
+      reference: segments,
     },
     textDocumentIds: documents.textDocumentIds,
     mainDuration: timeline.duration,
@@ -274,7 +278,6 @@ export function planReviewProjectConversion(args: {
     )
   )
     return blocked({ kind: 'scene-resources', field: 'identity' });
-  const segments = buildReviewTimeMap(args.source.duration, document.edits);
   const camera = planReviewProjectCamera({
     operationId: args.seed.id,
     webcam: document.advancedContent.webcam,
@@ -304,7 +307,7 @@ export function planReviewProjectConversion(args: {
     )
   )
     return blocked({ kind: 'camera-resources', field: 'identity' });
-  if (camera.clips.length) {
+  if (camera.clips[0]?.linkMode === 'LINKED') {
     timeline.videoClips = timeline.videoClips.map((clip, index) => ({
       ...clip,
       groupId: camera.clips[index]!.groupId,
@@ -460,10 +463,16 @@ export function planReviewProjectConversion(args: {
   const sceneVersion = minimumConvertedSceneSchemaVersion(scene);
   const compositionVersion =
     sceneVersion > versionWithSplitFraming ? sceneVersion : versionWithSplitFraming;
+  const compositionVersionWithPlaybackClock = externalAudio.sourceVoiceoverDocuments.some(
+    (document) => document.playbackClock !== undefined
+  )
+    ? SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION
+    : compositionVersion;
   const minimumVersion =
-    timeline.videoClips.some((clip) => clip.playbackWindow) && compositionVersion < 43
+    timeline.videoClips.some((clip) => clip.playbackWindow) &&
+    compositionVersionWithPlaybackClock < 43
       ? 43
-      : compositionVersion;
+      : compositionVersionWithPlaybackClock;
   let project: VideoProject = {
     ...structuredClone(args.seed),
     version: args.seed.version > minimumVersion ? args.seed.version : minimumVersion,

@@ -3,6 +3,7 @@ import { Copy, Trash2, Volume2, VolumeX, X } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import type { ReviewSelection } from '../../features/video/review/types';
 import type { ReviewDocument } from '../../features/video/review/types';
+import { buildReviewAudioTimeMap } from '../../features/video/review/timeline';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import type { LoadedReview } from './use-session';
 import {
@@ -117,10 +118,17 @@ export function ReviewTimelineBatchInspector({
           );
           return;
         }
+        const snapshot = commands.session.getSnapshot();
+        const currentDocument = snapshot.document;
+        const activeMode = snapshot.snapshot?.workspace.advanced.ui.mode ?? advanced.ui.mode;
+        const audioTimeline =
+          operation === 'remove' && selections.some((item) => item.kind === 'original-audio')
+            ? buildReviewAudioTimeMap(
+                duration,
+                resolveQuickEditEffectiveEdits(currentDocument.edits, activeMode)
+              )
+            : undefined;
         if (operation === 'remove') {
-          const snapshot = commands.session.getSnapshot();
-          const currentDocument = snapshot.document;
-          const activeMode = snapshot.snapshot?.workspace.advanced.ui.mode ?? advanced.ui.mode;
           const source = snapshot.snapshot?.workspace.source ?? {
             duration,
             width: 1,
@@ -162,7 +170,12 @@ export function ReviewTimelineBatchInspector({
               source
             );
             const before = projected.advancedContent;
-            const after = removeReviewTimelineSelection(before, selections, duration);
+            const after = removeReviewTimelineSelection(
+              before,
+              selections,
+              duration,
+              audioTimeline
+            );
             const mixedOperation =
               after !== before
                 ? createReviewTimelineDeleteOperation({
@@ -178,10 +191,10 @@ export function ReviewTimelineBatchInspector({
             return;
           }
         }
-        const before = commands.session.getSnapshot().document.advancedContent;
+        const before = currentDocument.advancedContent;
         const after =
           operation === 'remove'
-            ? removeReviewTimelineSelection(before, selections, duration)
+            ? removeReviewTimelineSelection(before, selections, duration, audioTimeline)
             : {
                 ...before,
                 audio: {

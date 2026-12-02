@@ -78,6 +78,9 @@ export type ReviewEdit =
             /** Exact original decoded frame interval, independent of preview raster size. */
             frameTime: number;
             frameDuration: number;
+            /** Missing switches use the existing ripple behavior. */
+            shiftCamera?: boolean;
+            shiftAudio?: boolean;
           }
       ));
 

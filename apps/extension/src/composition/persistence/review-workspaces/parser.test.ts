@@ -31,6 +31,77 @@ function workspace() {
   };
 }
 
+it.each(['baseline', 'redo', 'editBatch', 'timelineDeleteBatch'] as const)(
+  'requires the companion-clock schema for Freeze settings in %s',
+  (placement) => {
+    const advanced = createQuickEditAdvancedState();
+    const content = reviewAdvancedContentBaseline(advanced);
+    const freeze = {
+      id: 'hold',
+      kind: 'freeze' as const,
+      start: 5,
+      end: 5,
+      requestedStart: 5,
+      requestedEnd: 5,
+      duration: 2,
+      frameTime: 4.96,
+      frameDuration: 0.04,
+    };
+    const changed = { ...freeze, shiftCamera: false, shiftAudio: true };
+    const cut = {
+      id: 'cut',
+      kind: 'cut' as const,
+      start: 2,
+      end: 3,
+      requestedStart: 2,
+      requestedEnd: 3,
+    };
+    const quieter = {
+      ...content,
+      audio: { ...content.audio, original: { ...content.audio.original, volume: 0.5 } },
+    };
+    const value = (schemaVersion: number, stored: typeof freeze = changed) => {
+      const step = { before: stored, after: null };
+      const operations = [step, { before: cut, after: null }];
+      const op = { id: 'command', at: 2 };
+      return {
+        ...workspace(),
+        formatVersion: 4,
+        project: {
+          name: 'Freeze',
+          lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+        },
+        advanced: { ...advanced, schemaVersion },
+        baseline: {
+          edits: placement === 'redo' ? [freeze] : [stored, cut],
+          annotations: [],
+          canvasComments: [],
+          advancedContent: { ...content, schemaVersion },
+        },
+        history:
+          placement === 'baseline'
+            ? []
+            : [
+                placement === 'redo'
+                  ? { ...op, target: 'edit', before: freeze, after: { ...stored, duration: 3 } }
+                  : placement === 'editBatch'
+                    ? { ...op, target: 'editBatch', operations }
+                    : {
+                        ...op,
+                        target: 'timelineDeleteBatch',
+                        edits: [step],
+                        before: content,
+                        after: quieter,
+                      },
+              ],
+      };
+    };
+    expect(inspectVideoWorkspace(value(48)).failure).toMatchObject({ check: 'advanced-state' });
+    expect(inspectVideoWorkspace(value(QUICK_EDIT_ADVANCED_SCHEMA_VERSION)).failure).toBeNull();
+    expect(inspectVideoWorkspace(value(48, freeze)).failure).toBeNull();
+  }
+);
+
 it.each([0, 1, 2])(
   'returns the admitted document at cursor %s with complete redo validation',
   (cursor) => {

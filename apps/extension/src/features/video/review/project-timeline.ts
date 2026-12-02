@@ -2,7 +2,7 @@ import type { VideoProjectAudioClip, VideoProjectVideoClip } from '../project/ty
 import { isVideoProjectClip } from '../project/validation/clips';
 import { MAX_VIDEO_PROJECT_DURATION_SECONDS } from '../project/validation/primitives';
 import { planReviewCutTransitions, type ReviewCutTransitionPlan } from './cuts';
-import { buildReviewTimeMap } from './timeline';
+import { buildReviewTimeMap, projectReviewFreezeLaneMap } from './timeline';
 import type { ReviewTimeSegment } from './time-segment';
 import type { ReviewEdit, ReviewSource } from './types';
 import { parseReviewOperation, parseReviewSource } from './validation';
@@ -45,6 +45,22 @@ export class ReviewProjectTimelineError extends Error {
   }
 }
 
+/** Native clip timing for one emitted Gallery segment, including a held frame. */
+export function reviewProjectSegmentTiming(segment: ReviewTimeSegment, sourceDuration: number) {
+  const hold = segment.kind === 'freeze';
+  const duration = segment.resultEnd - segment.resultStart;
+  return {
+    sourceStart: hold ? segment.frameTime! : segment.sourceStart,
+    sourceDuration: hold
+      ? Math.min(segment.frameDuration!, sourceDuration - segment.frameTime!)
+      : segment.sourceEnd - segment.sourceStart,
+    startTime: segment.resultStart,
+    duration,
+    playbackRate: hold ? 1 : segment.rate,
+    ...(hold ? { playbackWindow: { offset: 0, extent: duration, holdAt: 0 } } : {}),
+  };
+}
+
 /**
  * Materializes the shared review clock into ordinary source clips. The caller supplies
  * neutral full-source templates and a stable operation identity; this function acquires
@@ -65,41 +81,36 @@ export function planReviewProjectTimeline(args: {
     throw new ReviewProjectTimelineError('duration');
   const sourceInstanceId = `${args.operationId}:source`;
   const audioSourceInstanceId = `${args.operationId}:original-audio`;
+  const originalTimeline = args.audio
+    ? projectReviewFreezeLaneMap(segments, args.edits, 'audio')
+    : segments;
+  const detachedAudio = originalTimeline !== segments;
   const videoClips: VideoProjectVideoClip[] = [];
   const audioClips: VideoProjectAudioClip[] = [];
   const slices: ReviewProjectTimelineSlice[] = [];
+  const mutedBySpeed = (segment: ReviewTimeSegment) =>
+    segment.kind === 'speed' &&
+    args.edits.some(
+      (edit) =>
+        edit.kind === 'speed' &&
+        edit.audio === 'mute' &&
+        edit.start <= segment.sourceStart &&
+        edit.end >= segment.sourceEnd
+    );
   for (const segment of segments) {
     if (segment.kind === 'cut') continue;
     const index = slices.length;
     const groupId =
-      args.audio && segment.kind !== 'freeze' ? `${args.operationId}:group:${index}` : null;
+      args.audio && !detachedAudio && segment.kind !== 'freeze'
+        ? `${args.operationId}:group:${index}`
+        : null;
     const timing = {
+      ...reviewProjectSegmentTiming(segment, args.source.duration),
       sourceInstanceId,
-      sourceStart: segment.kind === 'freeze' ? segment.frameTime! : segment.sourceStart,
-      sourceDuration:
-        segment.kind === 'freeze'
-          ? Math.min(segment.frameDuration!, args.source.duration - segment.frameTime!)
-          : segment.sourceEnd - segment.sourceStart,
-      startTime: segment.resultStart,
-      duration: segment.resultEnd - segment.resultStart,
-      playbackRate: segment.kind === 'freeze' ? 1 : segment.rate,
-      ...(segment.kind === 'freeze'
-        ? {
-            playbackWindow: {
-              offset: 0,
-              extent: segment.resultEnd - segment.resultStart,
-              holdAt: 0,
-            },
-          }
-        : {}),
       groupId,
       linkMode: groupId ? ('LINKED' as const) : ('DETACHED' as const),
     };
-    const speed = args.edits.find(
-      (edit) =>
-        edit.kind === 'speed' && edit.start <= segment.sourceStart && edit.end >= segment.sourceEnd
-    );
-    const muteSpeed = speed?.kind === 'speed' && speed.audio === 'mute';
+    const muteSpeed = mutedBySpeed(segment);
     const video: VideoProjectVideoClip = {
       ...structuredClone(args.video),
       ...timing,
@@ -107,7 +118,7 @@ export function planReviewProjectTimeline(args: {
       muted: segment.kind === 'freeze' || Boolean(args.audio) || args.video.muted || muteSpeed,
     };
     const audio =
-      args.audio && segment.kind !== 'freeze'
+      args.audio && !detachedAudio && segment.kind !== 'freeze'
         ? {
             ...structuredClone(args.audio),
             ...timing,
@@ -123,6 +134,20 @@ export function planReviewProjectTimeline(args: {
       videoClipId: video.id,
       ...(audio ? { audioClipId: audio.id } : {}),
     });
+  }
+  if (detachedAudio && args.audio) {
+    for (const segment of originalTimeline) {
+      if (segment.kind === 'cut' || segment.kind === 'freeze') continue;
+      audioClips.push({
+        ...structuredClone(args.audio),
+        ...reviewProjectSegmentTiming(segment, args.source.duration),
+        sourceInstanceId: audioSourceInstanceId,
+        id: `${args.operationId}:audio:${audioClips.length}`,
+        groupId: null,
+        linkMode: 'DETACHED',
+        muted: args.audio.muted || mutedBySpeed(segment),
+      });
+    }
   }
   return {
     source: structuredClone(args.source),

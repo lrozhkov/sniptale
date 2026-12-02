@@ -165,6 +165,7 @@ export function resolveQuickEditEffectiveState(
   const advanced = state.ui.mode === 'advanced';
   const features = resolveQuickEditEffectiveFeatures(state);
   const segments = state.audio.voiceoverSegments;
+  const audioTimeline = state.audioTimeline ?? segments;
   const webcam = state.webcam;
   const anchoredCamera = webcam && hasReviewWebcamAnchors(webcam);
   const cameraTimeline = state.cameraTimeline ?? (anchoredCamera ? undefined : segments);
@@ -220,12 +221,12 @@ export function resolveQuickEditEffectiveState(
         ? resolvePresentationSettings(state.presentation)
         : undefined,
     originalAudio: {
-      ...resolveOriginalSourceAudio(state.audio, features.voiceoverApplied),
+      ...resolveOriginalSourceAudio(state.audio, features.voiceoverApplied, audioTimeline),
       ...(!features.originalAudioApplied ? { muted: true } : {}),
     },
     voiceover: projectReviewVoiceover(
       features.voiceoverApplied ? state.audio.voiceover : [],
-      state.audio.voiceoverSegments
+      audioTimeline
     )
       .filter((clip) => !clip.dormant)
       .map((clip) => ({
@@ -234,7 +235,7 @@ export function resolveQuickEditEffectiveState(
       })),
     music: projectReviewVoiceover(
       features.musicApplied ? state.audio.music : [],
-      state.audio.voiceoverSegments,
+      audioTimeline,
       'fill'
     )
       .filter((clip) => !clip.dormant)
@@ -709,6 +710,9 @@ export function resolveQuickEditExportPlan(args: {
   advanced: QuickEditAdvancedState;
   /** Capability hint; undefined defers the authoritative check to the exporter. */
   audioProcessingAvailable?: boolean;
+  originalAudioPresent?: boolean;
+  /** Full-source alternate audio clock can also affect a fragment without a Freeze. */
+  originalAudioTimelineIndependent?: boolean;
   /** Actual composed audio presence; undefined defers bookend track discovery to the writer. */
   presentationAudioPresent?: boolean;
   /** Actual retained main-time cues, resolved from immutable normalized telemetry. */
@@ -757,6 +761,16 @@ export function resolveQuickEditExportPlan(args: {
   if (features.musicApplied && effective.music.length > 0) audio.push('music');
   if (features.actionsApplied && args.actionAudioPresent) audio.push('action-audio');
   if (
+    (args.originalAudioPresent !== false &&
+      (args.originalAudioTimelineIndependent ??
+        effectiveEdits.some(
+          (edit) =>
+            edit.kind === 'freeze' &&
+            edit.shiftAudio === false &&
+            !effectiveEdits.some(
+              (cut) => cut.kind === 'cut' && cut.start < edit.start && edit.start < cut.end
+            )
+        ))) ||
     (effective.originalAudio.audioProcessing !== undefined &&
       !effective.originalAudio.audioProcessing.bypassed &&
       (effective.originalAudio.audioProcessing.denoise?.enabled ||

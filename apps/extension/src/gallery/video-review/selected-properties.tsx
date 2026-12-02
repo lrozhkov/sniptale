@@ -44,7 +44,7 @@ import {
   resolveQuickEditSourceAppearanceAtTime,
 } from '../../features/video/review/advanced/source-style';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
-import { NumericRow, SelectField } from '../../ui/compact-inspector-controls';
+import { NumericRow, SelectField, ToggleField } from '../../ui/compact-inspector-controls';
 import type {
   ReviewEdit,
   ReviewSelection,
@@ -123,6 +123,7 @@ type EditController = Pick<
   | 'changeSelectedRate'
   | 'changeSelectedAudio'
   | 'changeSelectedFreezeDuration'
+  | 'changeSelectedFreezeShift'
   | 'changeSelectedTransition'
 >;
 
@@ -142,6 +143,10 @@ export function createReviewInspectorEditCommands(read: () => EditController) {
       selected(id)?.changeSelectedAudio(value),
     changeFreezeDuration: (id: string, value: number) =>
       selected(id)?.changeSelectedFreezeDuration(value),
+    changeFreezeShift: (
+      id: string,
+      ...args: Parameters<EditController['changeSelectedFreezeShift']>
+    ) => selected(id)?.changeSelectedFreezeShift(...args),
     changeTransition: (id: string, value: ReviewTransitionSettings | null) =>
       selected(id)?.changeSelectedTransition(value),
   };
@@ -690,13 +695,31 @@ function SelectedEdit(props: Pick<SelectedPropertiesProps, 'editing' | 'advanced
   if (selected.kind === 'freeze')
     return (
       <div className="space-y-3">
-        <ReviewFreezeDuration
-          duration={selected.duration}
-          disabled={busy}
-          onChange={(value) => {
-            void editing.commands.changeFreezeDuration(selected.id, value);
-          }}
-        />
+        <div className="sniptale-parameter-stack">
+          <ReviewFreezeDuration
+            duration={selected.duration}
+            disabled={busy}
+            onChange={(value) => {
+              void editing.commands.changeFreezeDuration(selected.id, value);
+            }}
+          />
+          <ToggleField
+            label={translate('gallery.videoReview.freezeShiftCamera')}
+            value={selected.shiftCamera !== false}
+            disabled={busy}
+            onChange={(value) =>
+              void editing.commands.changeFreezeShift(selected.id, 'camera', value)
+            }
+          />
+          <ToggleField
+            label={translate('gallery.videoReview.freezeShiftAudio')}
+            value={selected.shiftAudio !== false}
+            disabled={busy}
+            onChange={(value) =>
+              void editing.commands.changeFreezeShift(selected.id, 'audio', value)
+            }
+          />
+        </div>
         <ReviewInspectorSections
           sections={[
             reviewInspectorActions(

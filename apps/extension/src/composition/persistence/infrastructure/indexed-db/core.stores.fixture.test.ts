@@ -360,7 +360,7 @@ it('admits derived image workspace summary store without rewriting version 93 ro
     expect(
       PERSISTENCE_DOMAIN_REGISTRY.find((domain) => domain.domainId === 'mediaLibrary')
     ).toMatchObject({
-      schemaVersion: 68,
+      schemaVersion: 69,
       stores: expect.arrayContaining([
         { storeName: 'image_workspace_summaries', dataClass: 'derived-rebuildable' },
       ]),
@@ -417,6 +417,35 @@ it('admits Freeze audio placement without changing version 95 rows, indexes, or 
       risk: 'additive',
       backupCoverage: 'none',
       domainVersions: [{ domainId: 'mediaLibrary', from: 67, to: 68 }],
+    },
+  ]);
+});
+
+it('preserves all files and rows while admitting independent Freeze settings', () => {
+  const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 96
+  )!;
+  const target = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 97
+  )!;
+  expect(target.records).toEqual(source.records);
+  expect(target.opfsObjects).toEqual(source.opfsObjects);
+  expect(target.stores).toEqual(source.stores);
+  expect(target.indexes).toEqual(source.indexes);
+  expect(target.domainVersions).toEqual({
+    ...source.domainVersions,
+    mediaLibrary: 69,
+    videoProjects: 22,
+  });
+  expect(buildDatabaseMigrationPlan(97, 96)).toBeNull();
+  expect(buildDatabaseMigrationPlan(96, 97)).toMatchObject([
+    {
+      risk: 'additive',
+      backupCoverage: 'none',
+      domainVersions: [
+        { domainId: 'mediaLibrary', from: 68, to: 69 },
+        { domainId: 'videoProjects', from: 21, to: 22 },
+      ],
     },
   ]);
 });
@@ -749,7 +778,7 @@ it('adds empty capture and native revision stores without rewriting version 39 r
   expect(
     PERSISTENCE_DOMAIN_REGISTRY.find((domain) => domain.domainId === 'videoProjects')
   ).toMatchObject({
-    schemaVersion: 21,
+    schemaVersion: 22,
     stores: expect.arrayContaining([
       { storeName: 'video_project_revisions', dataClass: 'durable-authority' },
     ]),

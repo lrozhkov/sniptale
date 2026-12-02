@@ -29,6 +29,64 @@ function cameras(project: VideoProject): VideoProjectVideoClip[] {
   );
 }
 
+it('transfers mixed Freeze camera clocks as ordinary independent clips', () => {
+  const input = cameraFixture();
+  const webcam = input.document.advancedContent.webcam!;
+  webcam.hiddenRanges = [{ id: 'hidden', start: 3.25, end: 3.5 }];
+  const freeze = {
+    id: 'independent',
+    kind: 'freeze' as const,
+    start: 2,
+    end: 2,
+    requestedStart: 2,
+    requestedEnd: 2,
+    duration: 1,
+    frameTime: 1.98,
+    frameDuration: 0.04,
+    shiftCamera: false,
+  };
+  input.document.edits = [
+    freeze,
+    {
+      ...freeze,
+      id: 'together',
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 0.5,
+      frameTime: 3.98,
+      shiftCamera: true,
+    },
+  ];
+  const reopened = parseHydratableVideoProject(
+    JSON.parse(JSON.stringify(prepared(input).project))
+  )!;
+  const inputs = cameras(reopened);
+  expect(inputs.length).toBeGreaterThan(0);
+  expect(inputs.every((clip) => clip.linkMode === 'DETACHED' && clip.groupId === null)).toBe(true);
+  const findAt = (time: number) =>
+    inputs.find((clip) => clip.startTime <= time && time < clip.startTime + clip.duration)!;
+  const gallery = projectReviewWebcam(
+    webcam,
+    buildReviewCameraTimeMap(input.source.duration, input.document.edits)
+  )!;
+  for (const [result, sceneSource, cameraSource] of [
+    [2.4, 1.98, 2.4],
+    [5.2, 3.98, 5],
+    [5.75, 4.25, 5.25],
+  ] as const) {
+    expect(quickEditWebcamFrameAt(gallery, sceneSource, 6, result)?.time).toBeCloseTo(cameraSource);
+    expect(getVideoClipSourceTime(findAt(result), result)).toBeCloseTo(cameraSource);
+  }
+  expect(resolveCameraVisualClip(reopened, findAt(3.4), 3.4)).toMatchObject({
+    transform: { opacity: 0 },
+  });
+  expect(inputs.at(-1)!.startTime + inputs.at(-1)!.duration).toBeCloseTo(
+    input.source.duration + 0.5
+  );
+});
+
 it('refuses a transfer whose valid camera phases would expand across too many retained clips', () => {
   const input = cameraFixture();
   const webcam = input.document.advancedContent.webcam!;
@@ -446,7 +504,7 @@ it('requires Native 56 and bounded layout origins before admitting retained came
   expect(project.version).toBe(56);
   expect(parseHydratableVideoProject({ ...project, version: 55 })).toBeNull();
   expect(parseHydratableVideoProject({ ...project, version: 57 })).not.toBeNull();
-  expect(parseHydratableVideoProject({ ...project, version: 60 })).toBeNull();
+  expect(parseHydratableVideoProject({ ...project, version: 61 })).toBeNull();
   for (const patch of [
     { time: Number.NaN },
     { time: -86401 },

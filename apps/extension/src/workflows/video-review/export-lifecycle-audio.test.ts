@@ -347,6 +347,55 @@ it('exports ordinary voiceover and authored mute with packet video and preserves
   expect(await original.arrayBuffer()).toEqual(before);
 });
 
+it('retains the independent original clock in an exported fragment after the Freeze', async () => {
+  const { args, deps } = fixture();
+  args.index.audioCodec = 'opus';
+  args.index.boundaries = [0, 2, 3, 5, 6];
+  const workspace = args.snapshot.workspace;
+  workspace.advanced.ui.mode = 'advanced';
+  const hold = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 2,
+    end: 2,
+    requestedStart: 2,
+    requestedEnd: 2,
+    duration: 1,
+    frameTime: 1.98,
+    frameDuration: 0.04,
+    shiftAudio: false,
+  };
+  workspace.history = [
+    {
+      id: 'apply-hold',
+      at: 2,
+      target: 'edit',
+      before: null,
+      after: hold,
+    },
+  ];
+  await exportReviewedVideo(
+    { ...args, destination: 'download', selection: { kind: 'range', start: 3, end: 5 } },
+    deps
+  );
+  expect(deps.writeReviewFrames).not.toHaveBeenCalled();
+  expect(deps.writeReviewPackets).toHaveBeenCalledWith(
+    expect.objectContaining({
+      exportAudio: expect.objectContaining({
+        entries: [],
+        originalTimeline: {
+          offset: 4,
+          segments: [
+            expect.objectContaining({ sourceStart: 0, sourceEnd: 2, resultStart: 0, resultEnd: 2 }),
+            expect.objectContaining({ sourceStart: 2, sourceEnd: 6, resultStart: 2, resultEnd: 6 }),
+          ],
+          edits: [hold],
+        },
+      }),
+    })
+  );
+});
+
 it('exports linked source attenuation even when no manual source ranges exist', async () => {
   const { args, deps } = fixture();
   args.index.processedAudioCodec = 'opus';

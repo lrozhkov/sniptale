@@ -2,6 +2,7 @@ import { nearestReviewBoundary } from '../../features/video/review/cuts';
 import { originalAudioGainAt } from '../../features/video/review/advanced/original-audio';
 import type { QuickEditOriginalAudio } from '../../features/video/review/advanced/types';
 import {
+  buildReviewAudioTimeMap,
   buildReviewTimeMap,
   sourceToReviewResult,
   type ReviewTimeSegment,
@@ -349,15 +350,24 @@ class ReviewTransportController {
     const next = buildReviewTimeMap(configuration.duration, configuration.edits);
     const sourceChanged = configuration.sourceId !== this.configuration.sourceId;
     const mapChanged = !sameSegments(before, next);
-    if (mapChanged && (this.mode === 'preparing' || this.mode === 'playing')) this.pause();
+    const audioClockChanged =
+      !mapChanged &&
+      configuration.edits !== this.configuration.edits &&
+      !sameSegments(
+        buildReviewAudioTimeMap(this.configuration.duration, this.configuration.edits, before) ??
+          before,
+        buildReviewAudioTimeMap(configuration.duration, configuration.edits, next) ?? next
+      );
+    const timingChanged = mapChanged || audioClockChanged;
+    if (timingChanged && (this.mode === 'preparing' || this.mode === 'playing')) this.pause();
     const oldHold = this.hold;
     this.configuration = configuration;
+    if (timingChanged) this.mapRevision++;
     if (mapChanged) {
       this.nativeSuspended = false;
       this.suspensionBlockedForPlay = false;
       this.cancelNativeAlignment();
       this.segments = next;
-      this.mapRevision++;
       if (this.range?.result) {
         const result = retimeReviewResultRange(this.range.result, before, next);
         this.range =
@@ -371,7 +381,7 @@ class ReviewTransportController {
       }
     }
     if (
-      mapChanged ||
+      timingChanged ||
       this.timeMap.edits !== configuration.edits ||
       this.timeMap.duration !== configuration.duration
     )
@@ -427,7 +437,7 @@ class ReviewTransportController {
     const observation = this.observe();
     if (this.nativeVisualPark) this.checkNativeVisualPark(observation);
     if (observation && !this.hold) this.applySource(observation.time, false);
-    this.publishStatus(mapChanged || sourceChanged);
+    this.publishStatus(timingChanged || sourceChanged);
     this.publishPosition();
   };
 

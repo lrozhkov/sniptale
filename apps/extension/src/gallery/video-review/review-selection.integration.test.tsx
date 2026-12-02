@@ -203,6 +203,7 @@ it('advances the real Gallery playhead without rendering the editor, inspector o
       fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
     );
     await fixture.click('advancedEditing');
+    await fixture.flush();
     const video = fixture.host.querySelector<HTMLVideoElement>(
       '[data-ui="gallery.videoReview.stage"] video'
     )!;
@@ -927,6 +928,7 @@ it.each([
         fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
       );
       await fixture.click('advancedEditing');
+      await fixture.flush();
       const pane = fixture.host.querySelector<HTMLElement>(
         '[data-ui="gallery.videoReview.timePlane"]'
       )!;

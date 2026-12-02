@@ -9,6 +9,7 @@ import {
   anchorReviewWebcam,
   hasReviewWebcamAnchors,
   moveAnchoredReviewWebcamPosition,
+  reviewWebcamAuthoringDisplay,
   reviewWebcamDisplayHiddenRanges,
   reviewWebcamDisplayPositions,
   reviewWebcamWorkFitsSegments,
@@ -25,6 +26,7 @@ import {
 import {
   buildReviewCameraTimeMap,
   createReviewDisplayMap,
+  usesIndependentReviewCameraTime,
 } from '../../features/video/review/timeline';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -158,7 +160,7 @@ function canPlaceHiddenCameraRange(
   );
 }
 
-type WebcamDisplayMap = ReturnType<typeof createReviewDisplayMap>;
+type WebcamDisplayMap = ReturnType<typeof reviewWebcamAuthoringDisplay>;
 type InsertionRange = { start: number; end: number };
 
 function cameraForAuthoredEditing(
@@ -166,14 +168,19 @@ function cameraForAuthoredEditing(
   segments: readonly ReviewTimeSegment[] | undefined
 ) {
   if (!camera || !segments || hasReviewWebcamAnchors(camera)) return camera;
+  const independent = usesIndependentReviewCameraTime(segments);
   const temporalBoundary = camera.timeDomain === 'result' ? 'cut' : 'freeze';
-  if (!segments.some(({ kind }) => kind === temporalBoundary)) return camera;
+  if (!independent && !segments.some(({ kind }) => kind === temporalBoundary)) return camera;
   const anchored = anchorReviewWebcam(camera, segments);
-  return anchored && reviewWebcamWorkFitsSegments(anchored, segments) ? anchored : camera;
+  if (!anchored || !reviewWebcamWorkFitsSegments(anchored, segments)) return camera;
+  return independent && anchored.timeDomain !== 'result'
+    ? { ...anchored, timeDomain: 'result' as const }
+    : anchored;
 }
 
 function editsInDisplay(camera: QuickEditWebcam, display: WebcamDisplayMap) {
   return (
+    display.cameraTimeline !== undefined ||
     hasReviewWebcamAnchors(camera) ||
     (camera.timeDomain === 'result' &&
       camera.positions.length === 0 &&
@@ -215,18 +222,17 @@ function displayInsertion(
 /** Authored camera edits use the existing history writer and selection authority. */
 export function useReviewWebcamEditor(args: WebcamEditorArgs) {
   const storedCamera = args.advanced.advanced.webcam;
-  const camera = projectReviewWebcam(
-    storedCamera,
-    args.advanced.advanced.cameraTimeline ?? args.segments
-  );
+  const cameraTimeline = args.advanced.advanced.cameraTimeline ?? args.segments;
+  const camera = projectReviewWebcam(storedCamera, cameraTimeline);
   const authoredCamera = useMemo(
-    () => cameraForAuthoredEditing(storedCamera, args.segments),
-    [storedCamera, args.segments]
+    () => cameraForAuthoredEditing(storedCamera, cameraTimeline),
+    [storedCamera, cameraTimeline]
   );
-  const authoredDisplay =
-    authoredCamera && args.display && editsInDisplay(authoredCamera, args.display)
-      ? args.display
-      : undefined;
+  const authoredDisplay = useMemo(() => {
+    if (!authoredCamera || !args.display) return undefined;
+    const display = reviewWebcamAuthoringDisplay(args.display, cameraTimeline);
+    return editsInDisplay(authoredCamera, display) ? display : undefined;
+  }, [authoredCamera, args.display, cameraTimeline]);
   const editableCamera = authoredDisplay ? authoredCamera : camera;
   const authoredPositions = useMemo(
     () =>
@@ -247,7 +253,7 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
   const acquisition = useReviewWebcamAcquisition(args);
 
   const mutate = (
-    update: (camera: QuickEditWebcam) => QuickEditWebcam,
+    update: (camera: QuickEditWebcam, display?: WebcamDisplayMap) => QuickEditWebcam,
     context?: ReviewCommandContext
   ) => {
     if (!latest.current.allowed() || acquisition.busy()) return;
@@ -255,14 +261,15 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
       if (!current) return undefined;
       const segments = context
         ? buildReviewCameraTimeMap(context.scope.sourceDuration, context.document.edits)
-        : latest.current.segments;
+        : (latest.current.advanced.advanced.cameraTimeline ?? latest.current.segments);
       const authored = cameraForAuthoredEditing(current, segments) ?? current;
-      const display = latest.current.display;
+      const sceneDisplay = latest.current.display;
+      const display = sceneDisplay && reviewWebcamAuthoringDisplay(sceneDisplay, segments);
       const anchored = display
         ? editsInDisplay(authored, display)
         : hasReviewWebcamAnchors(authored);
       const editable = anchored ? authored : (projectReviewWebcam(current, segments) ?? current);
-      return parseQuickEditWebcam(update(editable), { allowAnchors: anchored }) ?? current;
+      return parseQuickEditWebcam(update(editable, display), { allowAnchors: anchored }) ?? current;
     });
   };
   const choose = (selection: ReviewWebcamSelection, context?: ReviewCommandContext) => {
@@ -286,7 +293,10 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
       ? cameraForAuthoredEditing(context.advanced.webcam, segments)
       : undefined;
     if (authored && camera) {
-      const display = createReviewDisplayMap(context.scope.sourceDuration, context.document.edits);
+      const display = reviewWebcamAuthoringDisplay(
+        createReviewDisplayMap(context.scope.sourceDuration, context.document.edits),
+        segments
+      );
       if (editsInDisplay(authored, display)) {
         const source = reviewCommandInsertion(context, 'source');
         const target = displayInsertion(
@@ -370,7 +380,7 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
     canPlaceHiddenCameraRange(
       authoredHiddenRanges ?? camera.hiddenRanges,
       range,
-      authoredHiddenRanges && args.display ? args.display.duration : args.sourceDuration,
+      authoredDisplay?.duration ?? args.sourceDuration,
       replace ? hidden?.id : undefined
     );
   const currentInsertion = authoredDisplay
@@ -391,8 +401,7 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
     range: { start: number; end: number },
     options?: { context?: ReviewCommandContext; existing?: true }
   ) => {
-    mutate((camera) => {
-      const display = latest.current.display;
+    mutate((camera, display) => {
       const anchored = display && editsInDisplay(camera, display);
       const ranges = anchored
         ? reviewWebcamDisplayHiddenRanges(camera, display)
@@ -501,15 +510,14 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
     setCrop: (crop: QuickEditWebcamCrop) =>
       mutate((current) => frameReviewWebcam(current, selectedPosition?.id, { crop })),
     movePosition: (id: string, time: number) =>
-      mutate((current) => {
-        const { display, sourceDuration } = latest.current;
+      mutate((current, display) => {
+        const { sourceDuration } = latest.current;
         if (hasReviewWebcamAnchors(current))
           return display ? moveAnchoredReviewWebcamPosition(current, display, id, time) : current;
         return moveQuickEditWebcamPosition(current, id, time, sourceDuration);
       }),
     setPositionTransition: (id: string, transition: QuickEditWebcamPosition['transition']) =>
-      mutate((current) => {
-        const display = latest.current.display;
+      mutate((current, display) => {
         if (hasReviewWebcamAnchors(current))
           return display
             ? setAnchoredReviewWebcamTransition(current, display, id, transition)
@@ -610,7 +618,7 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
           : latest.current.advanced.advanced.webcam,
         id,
         range,
-        authoredHiddenRanges ? (args.display?.duration ?? args.sourceDuration) : args.sourceDuration
+        authoredDisplay?.duration ?? args.sourceDuration
       ),
     resizeHidden: (id: string, range: { start: number; end: number }) =>
       updateHiddenRange(id, range, { existing: true }),

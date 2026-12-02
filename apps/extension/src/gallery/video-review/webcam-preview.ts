@@ -12,7 +12,10 @@ import {
 import { resolveReviewDecodedColorPatch } from '../../workflows/video-review/decoded-video-sample';
 import type { VideoCompositionFrameSource } from '../../features/video/composition/draw/media-source';
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
-import { quickEditWebcamFrameAt } from '../../features/video/review/advanced/webcam';
+import {
+  quickEditWebcamFrameAt,
+  snapshotQuickEditWebcam,
+} from '../../features/video/review/advanced/webcam';
 import type {
   QuickEditWebcam,
   QuickEditWebcamPlacement,
@@ -361,7 +364,7 @@ function createWebcamSource(
     ): Promise<CaptureResult> {
       const frozen = {
         ...request,
-        settings: structuredClone(request.settings),
+        settings: snapshotQuickEditWebcam(request.settings),
         placement: request.placement && { ...request.placement },
         crop: request.crop && { ...request.crop },
       };

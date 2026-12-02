@@ -8,7 +8,11 @@ import {
   type VideoProjectSourceVoiceoverDocument,
 } from '../project/source-voiceover';
 import type { ReviewTimeSegment } from './time-segment';
-import type { VideoProjectAsset, VideoProjectAudioClip } from '../project/types/model';
+import type {
+  VideoProjectAsset,
+  VideoProjectAudioClip,
+  VideoProjectSourceVoiceoverClock,
+} from '../project/types/model';
 import type { VideoProjectTrack } from '../project/types/layout';
 import { isVideoProjectAsset } from '../project/validation/assets';
 import { isVideoProjectClip } from '../project/validation/clips';
@@ -26,7 +30,8 @@ import type {
 import type { ReviewSpeechReplacement } from './speech-transcript';
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
 import { MAX_AUDIO_ANCHOR_SPANS_PER_CLIP } from './voiceover-validation';
-import { projectReviewVoiceover } from './voiceover-edits';
+import { isReviewVoiceoverCut, projectReviewVoiceover } from './voiceover-edits';
+import { retimeReviewVoiceover } from './voiceover-timing';
 
 const MAX_VOICEOVER_SEGMENT_TIME = 172_800;
 // Every extra Montage clip stores and validates another copy of this metadata.
@@ -52,12 +57,18 @@ export interface ReviewProjectAudioResources {
 /** Prepares historical snapshot hashes without consulting or authorizing current editable text. */
 export async function prepareReviewProjectVoiceSnapshots(
   operationId: string,
-  audio: Pick<QuickEditAudioState, 'voiceover' | 'music'>
+  audio: Pick<QuickEditAudioState, 'voiceover' | 'music'>,
+  audioTimeline?: readonly ReviewTimeSegment[]
 ): Promise<NonNullable<ReviewProjectAudioResources['voiceSnapshots']>> {
   const snapshots: NonNullable<ReviewProjectAudioResources['voiceSnapshots']>[number][] = [];
   for (const lane of ['voiceover', 'music'] as const) {
     for (const clip of audio[lane]) {
-      if (!clip.textSnapshot || clip.sourceAnchor?.length || clip.dormant === true) continue;
+      if (
+        !clip.textSnapshot ||
+        (clip.sourceAnchor?.length && !audioTimeline) ||
+        clip.dormant === true
+      )
+        continue;
       const basisHash = await createSha256Digest(
         JSON.stringify({
           kind: 'gallery-transfer',
@@ -85,6 +96,7 @@ export interface ReviewProjectAudioIssue {
 export function planReviewProjectAudio(args: {
   operationId: string;
   audio: QuickEditAudioState;
+  audioTimeline?: readonly ReviewTimeSegment[];
   application: ReviewProjectAudioApplication;
   source?: {
     binding: VideoProjectSourceVoiceoverDocument['binding'];
@@ -192,6 +204,13 @@ export function planReviewProjectAudio(args: {
   const clips: VideoProjectAudioClip[] = [];
   let duplicateMetadataCharacters = 0;
   const sourceVoiceoverDocuments: VideoProjectSourceVoiceoverDocument[] = [];
+  const playbackClock =
+    args.source && args.audioTimeline
+      ? {
+          scene: retainedHolds(args.source.reference),
+          audio: retainedHolds(args.audioTimeline),
+        }
+      : undefined;
   const usedAssets = new Map<string, VideoProjectAsset>();
   const speechIssue = rebindReplacementAssets({
     replacements: originalSpeech?.transcript.replacements ?? [],
@@ -221,11 +240,18 @@ export function planReviewProjectAudio(args: {
         lane === 'voiceover' ? args.application.voiceoverApplied : args.application.musicApplied,
     });
     for (const [index, clip] of audio[lane].entries()) {
-      const whole = !!clip.sourceAnchor?.length || (lane === 'voiceover' && clip.dormant === true);
+      const sourceAnchored = !!clip.sourceAnchor?.length;
+      const retainIndependent = playbackClock && cutTouchesTake(clip, args.audioTimeline);
+      const whole =
+        (sourceAnchored && (retainIndependent || !args.audioTimeline)) ||
+        (lane === 'voiceover' && clip.dormant === true);
       const field = whole
         ? undefined
-        : ((['sourceAnchor'] as const).find((key) => clip[key] !== undefined) ??
-          (clip.dormant ? 'dormant' : undefined));
+        : clip.dormant
+          ? 'dormant'
+          : clip.sourceAnchor && !sourceAnchored
+            ? 'sourceAnchor'
+            : undefined;
       if (field) return blocked({ kind: 'audio-content', lane, clipId: clip.id, field });
       const asset = assetsByReviewId.get(clip.assetId);
       if (!asset)
@@ -243,6 +269,9 @@ export function planReviewProjectAudio(args: {
           asset,
           track,
           suppress: mutedByTakes.has(clip.id),
+          ...(retainIndependent && playbackClock
+            ? { playbackClock: { ...playbackClock, ...(lane === 'music' ? { fill: true } : {}) } }
+            : {}),
           assetsByReviewId,
           usedAssets,
         });
@@ -251,9 +280,11 @@ export function planReviewProjectAudio(args: {
         usedAssets.set(asset.id, asset);
         continue;
       }
-      const audible = clip.freezePlacement
-        ? projectReviewVoiceover([clip], audio.voiceoverSegments)
-        : [clip];
+      const audible = args.audioTimeline
+        ? projectReviewVoiceover([clip], args.audioTimeline, lane === 'music' ? 'fill' : 'continue')
+        : clip.freezePlacement
+          ? projectReviewVoiceover([clip], audio.voiceoverSegments)
+          : [clip];
       if (clips.length + sourceVoiceoverDocuments.length + audible.length > MAX_VIDEO_PROJECT_ITEMS)
         return blocked({
           kind: 'audio-content',
@@ -304,9 +335,15 @@ export function planReviewProjectAudio(args: {
       if (text && !textSnapshot)
         return blocked({ kind: 'audio-resources', lane, clipId: clip.id, field: 'text-snapshot' });
       for (const [part, slice] of audible.entries()) {
+        const rate = slice.playbackRate ?? 1;
+        const available = (asset.metadata.duration! - slice.sourceOffset) / rate;
+        if (args.audioTimeline && available <= 0) continue;
         const converted = convertResultClip({
           input: args,
-          clip: slice,
+          clip:
+            args.audioTimeline && available < slice.duration && slice.playbackRate !== undefined
+              ? { ...slice, duration: available }
+              : slice,
           lane,
           index,
           part,
@@ -339,6 +376,21 @@ export function planReviewProjectAudio(args: {
   };
 }
 
+function retainedHolds(map: readonly ReviewTimeSegment[]) {
+  return map.flatMap((part) =>
+    part.kind === 'freeze'
+      ? [{ sourceTime: part.sourceStart, duration: part.resultEnd - part.resultStart }]
+      : []
+  );
+}
+
+/** Preserve hidden anchors as well as Cut spans reached after reapplying a Speed edit. */
+function cutTouchesTake(clip: QuickEditAudioClip, map?: readonly ReviewTimeSegment[]) {
+  return (
+    isReviewVoiceoverCut(clip, map) || isReviewVoiceoverCut(retimeReviewVoiceover(clip, map), map)
+  );
+}
+
 function rebindReplacementAssets(args: {
   replacements: readonly ReviewSpeechReplacement[];
   assetsByReviewId: ReadonlyMap<string, VideoProjectAsset>;
@@ -360,7 +412,7 @@ function rebindReplacementAssets(args: {
 function convertSourceTake(args: {
   input: Pick<
     Parameters<typeof planReviewProjectAudio>[0],
-    'source' | 'operationId' | 'originalAudioTarget'
+    'source' | 'operationId' | 'originalAudioTarget' | 'audioTimeline'
   >;
   audio: Pick<QuickEditAudioState, 'voiceoverSegments'>;
   clip: QuickEditAudioClip;
@@ -369,6 +421,7 @@ function convertSourceTake(args: {
   asset: VideoProjectAsset;
   track: VideoProjectTrack;
   suppress: boolean;
+  playbackClock?: VideoProjectSourceVoiceoverClock;
   assetsByReviewId: ReadonlyMap<string, VideoProjectAsset>;
   usedAssets: Map<string, VideoProjectAsset>;
 }): { document: VideoProjectSourceVoiceoverDocument } | { issue: ReviewProjectAudioIssue } {
@@ -413,7 +466,10 @@ function convertSourceTake(args: {
       },
     };
   const originalInstance = target?.kind === 'source' ? target.sourceInstanceId : undefined;
-  const baseReference = args.audio.voiceoverSegments ?? source.reference;
+  // Every occurrence needs the accepted transfer rates before its own source window.
+  const baseReference =
+    (args.playbackClock ? args.input.audioTimeline : args.audio.voiceoverSegments) ??
+    source.reference;
   const hasRatedSpan = take.sourceAnchor?.some((span) => span.rate !== undefined) ?? false;
   let reference: ReviewTimeSegment[];
   if (hasRatedSpan) {
@@ -430,6 +486,7 @@ function convertSourceTake(args: {
       binding: structuredClone(binding),
       trackId: track.id,
       reference,
+      ...(args.playbackClock ? { playbackClock: args.playbackClock } : {}),
       enabled: true,
       take,
       ...(suppress ? { originalAudioMuteVolume: 0 } : {}),

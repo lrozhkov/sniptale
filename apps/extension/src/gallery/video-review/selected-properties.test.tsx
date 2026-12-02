@@ -198,7 +198,7 @@ vi.mock('../../ui/compact-inspector-controls', async (original) => ({
 
 let cleanup: (() => void) | undefined;
 afterEach(async () => {
-  cleanup?.();
+  await act(async () => cleanup?.());
   cleanup = undefined;
   vi.unstubAllGlobals();
   archive.dependencies = undefined;
@@ -1075,6 +1075,7 @@ it('keeps parameter commands stable while refusing edits for a replaced selected
     changeSelectedRate: vi.fn(),
     changeSelectedAudio: vi.fn(),
     changeSelectedFreezeDuration: vi.fn(),
+    changeSelectedFreezeShift: vi.fn(),
     changeSelectedTransition: changeFirst,
   };
   const commands = createReviewInspectorEditCommands(() => current);
@@ -2495,6 +2496,7 @@ it('hides advanced edit controls in Simple mode', async () => {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
+  const changeFreezeShift = vi.fn();
   const renderSelected = (mode: 'basic' | 'advanced', selected: ReviewEdit) => {
     const advanced = {
       ...createQuickEditAdvancedState(),
@@ -2513,6 +2515,7 @@ it('hides advanced edit controls in Simple mode', async () => {
           changeRate: vi.fn(),
           changeAudio: vi.fn(),
           changeFreezeDuration: vi.fn(),
+          changeFreezeShift,
           changeTransition: vi.fn(),
         },
       },
@@ -2542,6 +2545,19 @@ it('hides advanced edit controls in Simple mode', async () => {
 
     await renderSelected('basic', freeze);
     expect(host.textContent).toBe('');
+
+    await renderSelected('advanced', freeze);
+    const [camera, audio] = host.querySelectorAll<HTMLButtonElement>('[role="switch"]');
+    expect(camera?.getAttribute('aria-checked')).toBe('true');
+    expect(audio?.getAttribute('aria-checked')).toBe('true');
+    await act(async () => camera?.click());
+    expect(changeFreezeShift).toHaveBeenCalledWith(freeze.id, 'camera', false);
+
+    await renderSelected('advanced', { ...freeze, shiftCamera: false });
+    expect(camera?.getAttribute('aria-checked')).toBe('false');
+    expect(audio?.getAttribute('aria-checked')).toBe('true');
+    await act(async () => audio?.click());
+    expect(changeFreezeShift).toHaveBeenCalledWith(freeze.id, 'audio', false);
   } finally {
     await act(async () => root.unmount());
     host.remove();

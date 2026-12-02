@@ -775,6 +775,20 @@ rebasing, reset generations and the existing autosave session boundary.',
     ],
   },
   {
+    owner: 'native-project-state-mutations',
+    productionFile: 'apps/extension/src/video-editor/project/state/helpers.ts',
+    reason:
+      'Native mutation admission preserves selection and history on projection refusal, and retains existing clip, asset and guarded root editing flows.',
+    testFiles: [
+      'apps/extension/src/video-editor/project/state/actions.test.ts',
+      'apps/extension/src/video-editor/project/state/actions.guards.test.ts',
+      'apps/extension/src/video-editor/project/state/actions.playback-rate.test.ts',
+      'apps/extension/src/video-editor/project/state/asset-actions.annotation.test.ts',
+      'apps/extension/src/video-editor/project/state/bookend-presets.test.ts',
+      'apps/extension/src/video-editor/project/state/clip-timeline/split-source-voiceover.test.ts',
+    ],
+  },
+  {
     owner: 'review-project-conversion-branches',
     productionFile: 'apps/extension/src/features/video/review/project-conversion.ts',
     allowCrossOwner: true,

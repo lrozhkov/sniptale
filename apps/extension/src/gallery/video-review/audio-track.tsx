@@ -18,12 +18,17 @@ import type { useReviewAudio } from './use-review-audio';
 import {
   isReviewVoiceoverCut,
   projectReviewVoiceover,
+  reviewAudioClipResultRange,
   reviewVoiceoverCrossingFreezes,
   reviewVoiceoverPlaybackDuration,
   reviewVoiceoverRange,
   reviewVoiceoverOffset,
   reviewVoiceoverSourceAtResultEnd,
 } from '../../features/video/review/voiceover-edits';
+import {
+  reviewSegmentAtResult,
+  type ReviewTimeSegment,
+} from '../../features/video/review/timeline';
 import {
   memo,
   useCallback,
@@ -58,6 +63,7 @@ import type { ReviewWaveform } from '../../workflows/video-review/waveform';
 import { SNAP_THRESHOLD_PX } from '../../features/video/review/snap';
 import {
   editHeldAudioPlacement,
+  editIndependentHeldAudioPlacement,
   heldAudioDisplayRange,
   heldAudioPhaseAtDisplay,
 } from '../../features/video/review/held-audio-edit';
@@ -86,6 +92,14 @@ function resolveAudioClipDisplayBounds(args: {
 }): AudioClipDisplayBounds {
   const shownRange = reviewVoiceoverRange(args.clip);
   const display = args.resultProjection?.display;
+  const audioTimeline = args.resultProjection?.audioTimeline;
+  const independent =
+    audioTimeline && reviewAudioClipResultRange(args.clip, audioTimeline, args.lane);
+  if (display && independent)
+    return {
+      start: display.resultToDisplay(independent.start) / display.duration,
+      end: display.resultToDisplay(independent.end, 'end') / display.duration,
+    };
   const visualAnchor = args.clip.freezePlacement;
   if (display && visualAnchor) {
     const { start, end } = heldAudioDisplayRange(visualAnchor, display);
@@ -343,6 +357,7 @@ function ReviewAudioClipLane(props: ReviewAudioClipLaneProps) {
         const pieces =
           props.lane === 'music' &&
           props.projection &&
+          !props.projection.audioTimeline &&
           shown.timeDomain !== 'result' &&
           !shown.sourceAnchor
             ? props.projection.slices(shown.timelineStart, shown.timelineStart + shown.duration)
@@ -527,6 +542,8 @@ type ReviewAudioClipBlockProps = {
 function ReviewAudioClipBlock(props: ReviewAudioClipBlockProps) {
   const snap = useReviewTimelineSnap(props.projection);
   const display = props.sourceProjection?.display ?? props.projection?.display;
+  const displaySnap =
+    display && (props.shown.freezePlacement || props.sourceProjection?.audioTimeline);
   const displaySnapClock = useMemo(
     () =>
       display
@@ -594,16 +611,16 @@ function ReviewAudioClipBlock(props: ReviewAudioClipBlockProps) {
         return (
           <div
             key={index}
-            data-review-snap-domain={props.shown.freezePlacement && display ? 'display' : undefined}
+            data-review-snap-domain={displaySnap ? 'display' : undefined}
             data-review-snap-start={
-              (props.shown.freezePlacement && display ? start * display.duration : undefined) ??
+              (displaySnap ? start * display!.duration : undefined) ??
               piece?.sourceStart ??
               props.bounds.snapStart ??
               props.projection?.source(shownRange.start) ??
               start * (props.projection?.duration ?? props.duration)
             }
             data-review-snap-end={
-              (props.shown.freezePlacement && display ? end * display.duration : undefined) ??
+              (displaySnap ? end * display!.duration : undefined) ??
               piece?.sourceEnd ??
               props.bounds.snapEnd ??
               props.projection?.source(shownRange.end, 'end') ??
@@ -636,6 +653,28 @@ function ReviewAudioClipBlock(props: ReviewAudioClipBlockProps) {
       })}
     </div>
   );
+}
+
+function editIndependentAudioClip(args: {
+  clip: QuickEditAudioClip;
+  result: { start: number; end: number };
+  segments: readonly ReviewTimeSegment[];
+  edge: 'move' | 'start' | 'end';
+  target: number;
+  anchor: 'start' | 'end';
+  assetDuration: number | undefined;
+}) {
+  const { clip, segments, edge, result } = args;
+  const last = segments.at(-1)!;
+  const endAligned = edge === 'move' && args.anchor === 'end';
+  const time = Math.max(0, args.target - (endAligned ? result.end - result.start : 0));
+  const part = reviewSegmentAtResult(segments, time);
+  const source = part ? part.sourceStart + (time - part.resultStart) * part.rate : last.sourceEnd;
+  const target = clip.sourceAnchor ? source : time;
+  const duration = clip.sourceAnchor ? last.sourceEnd : last.resultEnd;
+  return edge === 'move'
+    ? moveQuickEditAudioClip(clip, target, duration, segments)
+    : trimQuickEditAudioClip(clip, edge, target, duration, args.assetDuration, segments);
 }
 
 /** Owns admission, capture, source-time trim/move preview and completion for one clip gesture. */
@@ -693,8 +732,16 @@ function reviewAudioClipGesture(
       const stored = props.clips.find((item) => item.id === current.original.id);
       if (!stored) return;
       const original = retimeReviewVoiceover(stored, props.voiceoverSegments);
-      if (original.freezePlacement && display) {
-        const range = heldAudioDisplayRange(original.freezePlacement, display);
+      const audioTimeline = props.sourceProjection?.audioTimeline;
+      const independent =
+        audioTimeline && reviewAudioClipResultRange(original, audioTimeline, props.lane);
+      if (display && (original.freezePlacement || independent)) {
+        const range = independent
+          ? {
+              start: display.resultToDisplay(independent.start),
+              end: display.resultToDisplay(independent.end, 'end'),
+            }
+          : heldAudioDisplayRange(original.freezePlacement!, display);
         const delta = ((event.clientX - current.x) * display.duration) / current.width;
         const candidates = props.getSnapTimes().map((time) => display.resultToDisplay(time));
         const threshold = event.altKey
@@ -709,15 +756,38 @@ function reviewAudioClipGesture(
             (start.candidate === null ||
               Math.abs(end.time - range.end - delta) < Math.abs(start.time - range.start - delta)));
         const snapped = useEnd ? end : start;
-        const clip = editHeldAudioPlacement({
-          clip: original,
-          display,
-          placementDisplay: props.sourceProjection?.audioPlacementDisplay(),
-          edge: current.edge,
-          target: snapped.time,
-          anchor: useEnd ? 'end' : 'start',
-          assetDuration,
-        });
+        const edge = current.edge;
+        const anchor = useEnd ? 'end' : 'start';
+        const clip =
+          audioTimeline && independent
+            ? original.freezePlacement
+              ? editIndependentHeldAudioPlacement({
+                  clip: original,
+                  display,
+                  segments: audioTimeline,
+                  edge,
+                  target: snapped.time,
+                  anchor,
+                  assetDuration,
+                })
+              : editIndependentAudioClip({
+                  clip: original,
+                  result: independent,
+                  segments: audioTimeline,
+                  edge,
+                  target: display.displayToResult(snapped.time),
+                  anchor,
+                  assetDuration,
+                })
+            : editHeldAudioPlacement({
+                clip: original,
+                display,
+                placementDisplay: props.sourceProjection?.audioPlacementDisplay(),
+                edge,
+                target: snapped.time,
+                anchor,
+                assetDuration,
+              });
         props.onPreview({
           clip,
           guide: snapped.candidate === null ? null : snapped.time / display.duration,
@@ -1175,6 +1245,12 @@ function useAudioLaneDrop(props: {
           const file = event.dataTransfer.files[0];
           if (!file) return;
           const rect = event.currentTarget.getBoundingClientRect();
+          if (props.projection?.audioTimeline && rect.width > 0) {
+            const display = props.projection.display;
+            const time = ((event.clientX - rect.left) / rect.width) * display.duration;
+            drop(file, display.displayToResult(time));
+            return;
+          }
           const sourceDuration = props.projection?.originalDuration ?? props.duration;
           const sourceTime =
             rect.width > 0
@@ -1198,20 +1274,51 @@ function useAudioLaneDrop(props: {
 function ReviewClipWaveform(
   props: Pick<
     Parameters<typeof ReviewAudioClipBlock>[0],
-    'clip' | 'shown' | 'projection' | 'waveforms' | 'cutSuppressed'
+    'clip' | 'shown' | 'projection' | 'sourceProjection' | 'waveforms' | 'cutSuppressed' | 'lane'
   > & { piece: ReturnType<ReviewTrackProjection['slices']>[number] | undefined }
 ) {
   const clip = props.shown;
   const range = reviewVoiceoverRange(clip);
-  const display = props.projection?.display;
+  const display = props.sourceProjection?.display ?? props.projection?.display;
+  const audioTimeline = props.sourceProjection?.audioTimeline;
+  const audible = useMemo(
+    () =>
+      audioTimeline
+        ? projectReviewVoiceover([clip], audioTimeline, audioLaneHoldPolicy(props.lane))
+        : [],
+    [clip, audioTimeline, props.lane]
+  );
   const heldRange =
     display && clip.freezePlacement
       ? heldAudioDisplayRange(clip.freezePlacement, display)
       : undefined;
   const heldStart = heldRange?.start;
   const heldEnd = heldRange?.end;
+  const audibleFirst = audible[0];
+  const audibleLast = audible.at(-1);
+  const audibleStart = audibleFirst && display?.resultToDisplay(audibleFirst.timelineStart);
+  const audibleEnd =
+    audibleLast &&
+    display?.resultToDisplay(audibleLast.timelineStart + audibleLast.duration, 'end');
   const sampleTime = useCallback(
     (fraction: number) => {
+      if (display && audibleStart !== undefined && audibleEnd !== undefined) {
+        const time = display.displayToResult(audibleStart + fraction * (audibleEnd - audibleStart));
+        let low = 0;
+        let high = audible.length;
+        while (low < high) {
+          const middle = (low + high) >>> 1;
+          if (audible[middle]!.timelineStart <= time) low = middle + 1;
+          else high = middle;
+        }
+        const slice = audible[Math.max(0, low - 1)]!;
+        return (
+          slice.sourceOffset -
+          clip.sourceOffset +
+          Math.max(0, Math.min(slice.duration, time - slice.timelineStart)) *
+            (slice.playbackRate ?? 1)
+        );
+      }
       if (display && clip.freezePlacement && heldStart !== undefined && heldEnd !== undefined) {
         const position = heldStart + fraction * (heldEnd - heldStart);
         return heldAudioPhaseAtDisplay(clip.freezePlacement, display, position) * (clip.tempo ?? 1);
@@ -1222,7 +1329,19 @@ function ReviewClipWaveform(
           ) - clip.timelineStart
         : reviewVoiceoverOffset(clip, range.start + fraction * (range.end - range.start));
     },
-    [clip, display, heldStart, heldEnd, range.start, range.end, props.piece, props.projection]
+    [
+      clip,
+      display,
+      audible,
+      audibleStart,
+      audibleEnd,
+      heldStart,
+      heldEnd,
+      range.start,
+      range.end,
+      props.piece,
+      props.projection,
+    ]
   );
   return (
     <ReviewAudioWaveform
@@ -1231,7 +1350,11 @@ function ReviewClipWaveform(
       timelineStart={range.start}
       offset={clip.sourceOffset}
       duration={clip.duration}
-      sampleTime={clip.sourceAnchor || clip.freezePlacement || props.piece ? sampleTime : undefined}
+      sampleTime={
+        audible.length || clip.sourceAnchor || clip.freezePlacement || props.piece
+          ? sampleTime
+          : undefined
+      }
       volume={clip.volume}
       muted={clip.muted || props.cutSuppressed}
       fadeIn={clip.fadeIn}

@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { projectSourceVoiceoverViews } from './source-voiceover-views';
 import { buildReviewTimeMap } from '../review/timeline';
 import { anchorReviewVoiceoverAtSource, projectReviewVoiceover } from '../review/voiceover-edits';
@@ -134,6 +134,79 @@ it('preserves separate overlapping branches while joining their continuous endpo
     [0.5, 2],
   ]);
 });
+
+it.each([false, true])(
+  'bounds endpoint visits for repeated overlapping placements (gap=%s)',
+  (gapped) => {
+    const { project, clip, document } = fixture(1.5);
+    document.playbackClock = { scene: [{ sourceTime: 3, duration: 0.5 }], audio: [] };
+    const copies = gapped ? 300 : 64;
+    project.clips = [0, 1].flatMap((second) =>
+      Array.from({ length: copies }, (_, index) => ({
+        ...clip,
+        id: `branch-${second}-${index}`,
+        sourceInstanceId: document.binding.sourceInstanceId,
+        startTime: second === 1 && gapped ? 1 + 1.5e-7 : second,
+        sourceStart: second,
+        duration: 1,
+        sourceDuration: 1,
+      }))
+    );
+    if (gapped) {
+      project.clips.push(
+        ...[0, 1].map((index) => ({
+          ...clip,
+          id: `continuous-${index}`,
+          sourceInstanceId: document.binding.sourceInstanceId,
+          startTime: 4 + index * 0.25,
+          sourceStart: 2 + index * 0.25,
+          duration: 0.25,
+          sourceDuration: 0.25,
+        }))
+      );
+    }
+    let visits = 0;
+    const iterate = Set.prototype[Symbol.iterator];
+    const spy = vi.spyOn(Set.prototype, Symbol.iterator).mockImplementation(function (
+      this: Set<unknown>
+    ) {
+      const iterator = iterate.call(this);
+      const next = iterator.next.bind(iterator);
+      iterator.next = () => {
+        const step = next();
+        const value = step.value;
+        if (
+          !step.done &&
+          typeof value === 'object' &&
+          value !== null &&
+          'id' in value &&
+          typeof value.id === 'string' &&
+          value.id.startsWith('voice:')
+        )
+          visits++;
+        return step;
+      };
+      return iterator;
+    });
+    let result: ReturnType<typeof planProjectSourceVoiceoverPlayback>;
+    try {
+      result = planProjectSourceVoiceoverPlayback(project);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(result).toHaveLength(gapped ? copies * 2 + 1 : copies);
+    if (gapped) {
+      expect(result.at(-1)?.entry).toMatchObject({
+        timelineStart: 4,
+        duration: 0.5,
+        playbackRate: 1.5,
+      });
+    } else {
+      expect(result.every(({ entry }) => entry.duration === 2)).toBe(true);
+      expect(visits).toBeLessThanOrEqual(copies * 2);
+    }
+  }
+);
 
 it('indexes ten thousand separated placements without losing voices or mutating the source', () => {
   const { project, clip, document } = fixture();

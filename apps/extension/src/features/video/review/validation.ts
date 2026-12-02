@@ -219,9 +219,13 @@ function parseEdit(value: unknown, duration: number): ReviewEdit | null {
     requestedEnd: value['requestedEnd'],
   };
   if (value['kind'] === 'freeze') {
+    const shiftCamera = value['shiftCamera'];
+    const shiftAudio = value['shiftAudio'];
     if (
       range.start !== range.end ||
       range.requestedStart !== range.requestedEnd ||
+      (shiftCamera !== undefined && typeof shiftCamera !== 'boolean') ||
+      (shiftAudio !== undefined && typeof shiftAudio !== 'boolean') ||
       !finite(value['duration']) ||
       value['duration'] <= 0 ||
       value['duration'] > 600 ||
@@ -238,6 +242,8 @@ function parseEdit(value: unknown, duration: number): ReviewEdit | null {
       duration: value['duration'],
       frameTime: value['frameTime'],
       frameDuration: value['frameDuration'],
+      ...(shiftCamera !== undefined ? { shiftCamera } : {}),
+      ...(shiftAudio !== undefined ? { shiftAudio } : {}),
     };
   }
   if (range.start >= range.end || range.requestedStart >= range.requestedEnd) return null;

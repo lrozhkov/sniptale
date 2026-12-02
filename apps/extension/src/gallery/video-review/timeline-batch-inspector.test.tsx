@@ -10,10 +10,20 @@ import {
   createQuickEditAdvancedState,
   createQuickEditAdvancedContent,
 } from '../../features/video/review/advanced/defaults';
-import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
+import {
+  applyReviewOperation,
+  CANONICAL_REVIEW_EDIT_FLAGS,
+  reviewAdvancedContentBaseline,
+} from '../../features/video/review/document';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
 import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
-import type { ReviewEdit, ReviewSelection } from '../../features/video/review/types';
+import type {
+  ReviewEdit,
+  ReviewOperation,
+  ReviewSelection,
+} from '../../features/video/review/types';
 type FixtureState = ReturnType<typeof import('./use-editor-state').useReviewEditorState>;
 function ReviewTimelineBatchInspector(props: { state: FixtureState; duration: number }) {
   const { state } = props;
@@ -553,7 +563,7 @@ it('protects hidden cut transitions during batch delete and clone', async () => 
   }
 });
 
-it('refuses Simple clone plans that shorten held result-domain music and allows non-hold music', async () => {
+it('preserves hidden music placement through Simple clone plans', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
@@ -592,8 +602,7 @@ it('refuses Simple clone plans that shorten held result-domain music and allows 
     rate: 2,
     audio: 'speed',
   };
-  // Overlaps hold 0.5..1.5 and runs to 5.5s, so it stays opaque result-domain audio and would be
-  // shortened from 4.5s to 3.5s when cut 1..2 is cloned to 2..3.
+  // The added Cut hides one second, and the original phase must remain restorable.
   const heldMusicClip = {
     id: 'music-held',
     assetId: 'asset-music',
@@ -631,9 +640,11 @@ it('refuses Simple clone plans that shorten held result-domain music and allows 
     },
     edits: [holdEdit, cutEdit, speedEdit] as ReviewEdit[],
   };
-  const commit = vi.fn(async (operation) => {
-    if (operation.target === 'edit' && operation.after)
-      documentState.edits = [...documentState.edits, operation.after];
+  const source = { duration: 6, width: 1, height: 1, mimeType: 'video/webm', size: 1 };
+  const commit = vi.fn(async (operation: ReviewOperation) => {
+    const admitted =
+      operation.target === 'edit' ? { ...operation, ...CANONICAL_REVIEW_EDIT_FLAGS } : operation;
+    Object.assign(documentState, applyReviewOperation(documentState, admitted, source));
   });
   const message = vi.fn();
   const group = {
@@ -660,7 +671,7 @@ it('refuses Simple clone plans that shorten held result-domain music and allows 
     return useContext(ReviewInspectorCloneContext);
   }
   try {
-    // 1. Single clone in Simple mode refuses before any session write.
+    // 1. Simple keeps the original sample phase while applying the new Cut.
     act(() =>
       root.render(
         <ReviewTimelineCloneScope state={state} duration={6}>
@@ -669,14 +680,50 @@ it('refuses Simple clone plans that shorten held result-domain music and allows 
       )
     );
     await act(async () => host.querySelector<HTMLButtonElement>('button')!.click());
-    expect(commit).not.toHaveBeenCalled();
-    expect(documentState.edits).toHaveLength(3);
-    expect(message).toHaveBeenCalledExactlyOnceWith(
-      'gallery.videoReview.simpleConflictHiddenAdvancedItem'
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(message).not.toHaveBeenCalled();
+    const added = documentState.edits.find(
+      (edit) => edit.kind === 'cut' && edit.id !== cutEdit.id
+    )!;
+    expect(documentState.advancedContent.audio.music[0]).toMatchObject({
+      id: heldMusicClip.id,
+      duration: heldMusicClip.duration,
+      freezePlacement: expect.arrayContaining([expect.objectContaining({ freezeId: holdEdit.id })]),
+    });
+    expect(
+      projectReviewVoiceover(
+        documentState.advancedContent.audio.music,
+        buildReviewTimeMap(6, documentState.edits),
+        'fill'
+      )
+    ).toMatchObject([
+      { timelineStart: 1, sourceOffset: 0, duration: 1 },
+      { timelineStart: 2, sourceOffset: 2, duration: 2.5 },
+    ]);
+    const undo = applyReviewOperation(
+      documentState,
+      {
+        id: 'undo-clone',
+        at: 2,
+        target: 'edit',
+        before: added,
+        after: null,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+      source
     );
+    expect(
+      projectReviewVoiceover(
+        undo.advancedContent.audio.music,
+        buildReviewTimeMap(6, undo.edits),
+        'fill'
+      )
+    ).toMatchObject([{ timelineStart: 1, sourceOffset: 0, duration: 4.5 }]);
 
-    // 2. Batch clone in Simple mode refuses entire plan before any session write (including speed copy).
-    message.mockClear();
+    // 2. The same retained placement permits the ordered Simple batch.
+    documentState.edits = [holdEdit, cutEdit, speedEdit];
+    documentState.advancedContent.audio.music = [heldMusicClip];
+    commit.mockClear();
     act(() =>
       root.render(
         <ReviewTimelineMultiSelectionContext value={group}>
@@ -691,14 +738,13 @@ it('refuses Simple clone plans that shorten held result-domain music and allows 
         )!
         .click()
     );
-    expect(commit).not.toHaveBeenCalled();
-    expect(documentState.edits).toHaveLength(3);
-    expect(message).toHaveBeenCalledExactlyOnceWith(
-      'gallery.videoReview.simpleConflictHiddenAdvancedItem'
-    );
+    expect(commit).toHaveBeenCalledTimes(2);
+    expect(documentState.edits).toHaveLength(5);
+    expect(documentState.advancedContent.audio.music[0]).toMatchObject({ id: heldMusicClip.id });
+    expect(message).not.toHaveBeenCalled();
 
     // 3. Simple batch clone succeeds when only non-hold result-domain music is present.
-    message.mockClear();
+    commit.mockClear();
     documentState.edits = [cutEdit, speedEdit];
     documentState.advancedContent = {
       ...documentState.advancedContent,

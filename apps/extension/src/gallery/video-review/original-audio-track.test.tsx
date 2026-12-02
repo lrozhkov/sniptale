@@ -20,10 +20,13 @@ vi.mock('../../composition/persistence/media-library', () => ({
   listMediaLibrary: async () => [],
 }));
 
+const independentWave = { duration: 10, peaks: new Array<number>(120).fill(0.5) };
+
 function setup(
   originalVolume = 1,
   beforeAction?: Parameters<typeof ReviewOriginalAudioTrack>[0]['beforeAction'],
-  linked = false
+  linked = false,
+  independentFreeze?: ReviewEdit
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
@@ -41,12 +44,15 @@ function setup(
     rate: 2,
     audio: 'mute',
   };
-  let currentEdits: ReviewEdit[] = [speed];
+  let currentEdits: ReviewEdit[] = independentFreeze ? [independentFreeze] : [speed];
   let editor!: ReturnType<typeof useReviewAudio>;
   let busy = false;
   function Harness() {
+    const projection = independentFreeze ? createTrackProjection(10, currentEdits) : undefined;
     const [audio, setAudio] = useState(() => {
       const initial = createQuickEditAdvancedState().audio;
+      if (independentFreeze)
+        initial.original.ranges = [{ id: 'independent', start: 7, end: 8, volume: 0.5 }];
       if (linked) {
         initial.voiceoverSegments = buildReviewTimeMap(10, currentEdits);
         initial.voiceover = [
@@ -76,6 +82,7 @@ function setup(
       timelineDuration: 10,
       sourceDuration: 10,
       edits: currentEdits,
+      audioTimeline: projection?.audioTimeline,
       selectedOriginalId,
       onOriginalSelection,
     });
@@ -103,6 +110,8 @@ function setup(
           editor={editor}
           busy={busy}
           edits={currentEdits}
+          projection={projection}
+          waveform={independentFreeze ? independentWave : undefined}
           onOriginal={editor.setOriginal}
           onRange={onRange}
           onSelectSpeed={onSelectSpeed}
@@ -153,6 +162,47 @@ function setup(
     },
   };
 }
+
+it('draws and moves a source gain range on the independent Freeze clock', () => {
+  const hold = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.98,
+    frameDuration: 0.04,
+    shiftAudio: false,
+  };
+  const f = setup(1, undefined, false, hold);
+  try {
+    const item = f.lane.querySelector<HTMLButtonElement>('button[data-audio-id="independent"]')!;
+    expect(Number.parseFloat(item.style.left)).toBeCloseTo((7 / 12) * 100, 3);
+    f.send('pointerdown', 625, item, 0, true);
+    f.send('pointermove', 625 + 1000 / 12, f.lane, 0, true);
+    f.send('pointerup', 625 + 1000 / 12, f.lane, 0, true);
+    expect(f.editor.originalRanges[0]?.start).toBeCloseTo(8);
+    expect(f.editor.originalRanges[0]?.end).toBeCloseTo(9);
+
+    const waveformColumns = () => {
+      const path = f.lane.querySelector('svg[data-ui="gallery.videoReview.waveform"] path');
+      return [...(path?.getAttribute('d') ?? '').matchAll(/M([\d.]+)/gu)].map((bar) =>
+        Number(bar[1])
+      );
+    };
+    const continuous = waveformColumns();
+    expect(continuous.some((x) => x > 35 && x < 49)).toBe(true);
+    expect(Math.max(...continuous)).toBeLessThan(84);
+    f.setEdits([{ ...hold, shiftAudio: true }]);
+    const shifted = waveformColumns();
+    expect(shifted.every((x) => x <= 35 || x >= 49)).toBe(true);
+    expect(Math.max(...shifted)).toBeGreaterThan(99);
+  } finally {
+    f.close();
+  }
+});
 
 it('puts overlapping source gain on separate rows and detaches linked coverage only after a real edit', () => {
   const f = setup(1, undefined, true);

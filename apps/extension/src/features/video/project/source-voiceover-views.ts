@@ -27,15 +27,18 @@ export function projectSourceVoiceoverViews(
     const sourceVisible = project.tracks.some(
       (track) => track.id === placement.trackId && track.visible
     );
-    return projectSourceVoiceoverPlacement(document.take, document.reference, placement).map(
-      (clip) => ({
-        documentId: document.id,
-        trackId: document.trackId,
-        sourceClipId: placement.id,
-        sourceVisible,
-        clip,
-      })
-    );
+    return projectSourceVoiceoverPlacement(
+      document.take,
+      document.reference,
+      placement,
+      document.playbackClock
+    ).map((clip) => ({
+      documentId: document.id,
+      trackId: document.trackId,
+      sourceClipId: placement.id,
+      sourceVisible,
+      clip,
+    }));
   });
 }
 

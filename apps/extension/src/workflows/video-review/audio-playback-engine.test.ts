@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createAudioEffectInstance } from '../../features/video/audio/effects/catalog';
 import type { QuickEditAudioPlanEntry } from '../../features/video/review/advanced/audio-plan';
 import type { createAudioProcessingWorklet } from '../../features/video/audio/effects/worklet-node';
-import type { ReviewAudioClipSource } from './audio-clip-source';
+import { ReviewAudioTrackMissingError, type ReviewAudioClipSource } from './audio-clip-source';
 import { createReviewAudioEngine } from './audio-playback-engine';
 
 const diagnostics = vi.hoisted(() => ({ warn: vi.fn() }));
@@ -74,6 +74,25 @@ it('exposes an audio reference only while its owned context is running and undis
   expect(engine.readActiveClock?.()).toMatchObject({ graphTime: 6 });
   engine.dispose();
   expect(engine.readActiveClock?.()).toBeNull();
+});
+
+it('distinguishes a silent source even when the independent audio graph is unavailable', async () => {
+  vi.stubGlobal('AudioContext', Context);
+  const openSource = vi.fn(async () => {
+    throw new ReviewAudioTrackMissingError('No track');
+  });
+  const engine = createReviewAudioEngine(document.createElement('video'), { openSource })!;
+  const file = new Blob();
+  const signal = new AbortController().signal;
+  try {
+    expect(await engine.supportsMappedOriginal?.(file, signal)).toBe(false);
+    expect(openSource).not.toHaveBeenCalled();
+    expect(await engine.supportsMappedOriginal?.(file, signal, true)).toBe('no-audio');
+    expect(await engine.supportsMappedOriginal?.(file, signal, true)).toBe('no-audio');
+    expect(openSource).toHaveBeenCalledOnce();
+  } finally {
+    engine.dispose();
+  }
 });
 
 it('pairs output timestamp projection with its owned graph clock without changing scheduling time', () => {

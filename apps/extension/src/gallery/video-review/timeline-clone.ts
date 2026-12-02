@@ -9,11 +9,15 @@ import {
   admitQuickEditSourceStyle,
   createQuickEditSourceStyle,
 } from '../../features/video/review/advanced/source-style';
-import { createReviewDisplayMap } from '../../features/video/review/timeline';
+import {
+  buildReviewCameraTimeMap,
+  createReviewDisplayMap,
+} from '../../features/video/review/timeline';
 import { anchorReviewVisualDisplay } from '../../features/video/review/visual-anchor';
 import {
   addAnchoredReviewWebcamPosition,
   hasReviewWebcamAnchors,
+  reviewWebcamAuthoringDisplay,
   reviewWebcamDisplayHiddenRanges,
   reviewWebcamDisplayPositions,
   setReviewWebcamDisplayHiddenRange,
@@ -214,7 +218,10 @@ export function cloneReviewTimelineSelection(args: {
       }
       case 'webcam-position': {
         if (next.webcam && hasReviewWebcamAnchors(next.webcam)) {
-          const display = createReviewDisplayMap(duration, edits);
+          const display = reviewWebcamAuthoringDisplay(
+            createReviewDisplayMap(duration, edits),
+            buildReviewCameraTimeMap(duration, edits)
+          );
           const positions = reviewWebcamDisplayPositions(next.webcam, display);
           const source = positions.find((item) => item.id === selection.id);
           if (!source) return null;
@@ -249,7 +256,10 @@ export function cloneReviewTimelineSelection(args: {
       }
       case 'webcam-hidden': {
         if (next.webcam && hasReviewWebcamAnchors(next.webcam)) {
-          const display = createReviewDisplayMap(duration, edits);
+          const display = reviewWebcamAuthoringDisplay(
+            createReviewDisplayMap(duration, edits),
+            buildReviewCameraTimeMap(duration, edits)
+          );
           const ranges = reviewWebcamDisplayHiddenRanges(next.webcam, display);
           const source = ranges.find((item) => item.id === selection.id);
           if (!source || source.end <= source.start) return null;

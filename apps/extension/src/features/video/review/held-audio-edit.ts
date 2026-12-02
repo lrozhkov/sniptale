@@ -1,20 +1,135 @@
 import type { QuickEditAudioClip } from './advanced/types';
 import type { ReviewTimeSegment } from './time-segment';
-import type { createReviewDisplayMap } from './timeline';
 import {
+  getIndependentReviewAudioPlacement,
+  createReviewSegmentDisplayMap,
+  reviewSegmentAtResult,
+  sourceToReviewResult,
+  type createReviewDisplayMap,
+} from './timeline';
+import {
+  anchorReviewVisualBounded,
   anchorReviewVisualDisplay,
   displayReviewVisualAnchor,
   MAX_REVIEW_VISUAL_ANCHOR_SPANS,
   moveReviewVisualDisplayRange,
   projectReviewVisualAnchor,
   reviewVisualAnchorDuration,
+  type ReviewVisualPlacement,
 } from './visual-anchor';
 
 type Display = ReturnType<typeof createReviewDisplayMap>;
 type Placement = NonNullable<QuickEditAudioClip['freezePlacement']>;
 
 const displaySegments = new WeakMap<Display, ReviewTimeSegment[]>();
+const audioPlacementDisplays = new WeakMap<readonly ReviewTimeSegment[], Display>();
+const independentPlacements = new WeakMap<
+  QuickEditAudioClip,
+  WeakMap<readonly ReviewTimeSegment[], Placement>
+>();
 const minimumNativeDuration = 0.001;
+
+/** Adds external-audio coverage without extending any physical recording clock. */
+export function withReviewAudioTail(segments: readonly ReviewTimeSegment[], sourceEnd: number) {
+  const last = segments.at(-1);
+  if (!last || sourceEnd <= last.sourceEnd) return segments;
+  return [
+    ...segments,
+    {
+      kind: 'keep' as const,
+      sourceStart: last.sourceEnd,
+      sourceEnd,
+      resultStart: last.resultEnd,
+      resultEnd: last.resultEnd + sourceEnd - last.sourceEnd,
+      rate: 1,
+    },
+  ];
+}
+
+/** Authoring keeps the independent audio pauses and includes source hidden by Cut. */
+export function independentReviewAudioDisplay(segments: readonly ReviewTimeSegment[]) {
+  const authoring = getIndependentReviewAudioPlacement(segments)?.authoring().segments;
+  if (!authoring) return undefined;
+  let display = audioPlacementDisplays.get(authoring);
+  if (!display) {
+    display = createReviewSegmentDisplayMap(authoring.at(-1)?.sourceEnd ?? 0, authoring);
+    audioPlacementDisplays.set(authoring, display);
+  }
+  return display;
+}
+
+/** Restores native phase across opted-out holds before applying the current Cuts. */
+export function projectHeldAudioPlacement(
+  clip: QuickEditAudioClip,
+  placement: Placement,
+  segments: readonly ReviewTimeSegment[]
+): Placement {
+  const clock = getIndependentReviewAudioPlacement(segments);
+  if (!clock || !placement.some((span) => span.freezeId && clock.skippedHolds.has(span.freezeId)))
+    return placement;
+  let projections = independentPlacements.get(clip);
+  const cached = projections?.get(segments);
+  if (cached) return cached;
+
+  const authoring = clock.authoring();
+  const first = placement[0]!;
+  const hold = first.freezeId
+    ? (authoring.audioHolds.get(first.freezeId) ?? authoring.sceneHolds.get(first.freezeId))
+    : undefined;
+  const start = hold
+    ? hold.resultStart + first.start
+    : sourceToReviewResult(first.sourceTime ?? first.start, authoring.segments);
+  const end = (start ?? 0) + clip.duration / (clip.tempo ?? 1);
+  const tail = placement.at(-1)!;
+  const physical = authoring.segments.at(-1);
+  const coverage =
+    physical && !tail.freezeId && tail.end > physical.sourceEnd
+      ? withReviewAudioTail(authoring.segments, physical.sourceEnd + end - physical.resultEnd)
+      : authoring.segments;
+  const rebuilt =
+    start === null
+      ? null
+      : anchorReviewVisualBounded<ReviewVisualPlacement>(
+          { start, end },
+          coverage,
+          MAX_REVIEW_VISUAL_ANCHOR_SPANS
+        )?.item.visualAnchor;
+  const projected = rebuilt?.length ? rebuilt : placement;
+  if (!projections) {
+    projections = new WeakMap();
+    independentPlacements.set(clip, projections);
+  }
+  projections.set(segments, projected);
+  return projected;
+}
+
+/** Moves an explicit retained clip against the audio authoring clock behind the scene ruler. */
+export function editIndependentHeldAudioPlacement(
+  args: Omit<Parameters<typeof editHeldAudioPlacement>[0], 'placementDisplay'> & {
+    segments: readonly ReviewTimeSegment[];
+  }
+): QuickEditAudioClip {
+  const placement = args.clip.freezePlacement;
+  const display = independentReviewAudioDisplay(args.segments);
+  if (!placement || !display) return args.clip;
+  const result = Math.max(0, args.display.displayToResult(args.target));
+  const lanePart = reviewSegmentAtResult(args.segments, result);
+  const hold = lanePart?.freezeId
+    ? display.parts.find(({ segment }) => segment.freezeId === lanePart.freezeId)
+    : undefined;
+  const target = lanePart
+    ? hold
+      ? hold.start + result - lanePart.resultStart
+      : display.sourceToDisplay(
+          lanePart.sourceStart + (result - lanePart.resultStart) * lanePart.rate
+        )
+    : display.duration;
+  const clip = {
+    ...args.clip,
+    freezePlacement: projectHeldAudioPlacement(args.clip, placement, args.segments),
+  };
+  return editHeldAudioPlacement({ ...args, clip, display, target });
+}
 
 /** Includes authoring positions under Cut as well as positions inside retained Freeze intervals. */
 export function heldAudioDisplayRange(placement: Placement, display: Display) {
@@ -55,11 +170,23 @@ export function heldAudioPhaseAtDisplay(placement: Placement, display: Display, 
 export function refitHeldAudioPlacement(clip: QuickEditAudioClip, display: Display) {
   const placement = clip.freezePlacement;
   if (!placement) return null;
-  const { start } = heldAudioDisplayRange(placement, display);
   const phase = clip.duration / (clip.tempo ?? 1);
-  const moved = moveReviewVisualDisplayRange(display, phase, start);
-  const end = moved?.start === start ? moved.end : display.duration;
-  const captured = anchorReviewVisualDisplay({ start, end }, display);
+  const tail = placement.at(-1)!;
+  const physical = display.parts.at(-1)?.segment;
+  const fitDisplay =
+    physical && !tail.freezeId && tail.end > physical.sourceEnd
+      ? createReviewSegmentDisplayMap(
+          physical.sourceEnd + phase,
+          withReviewAudioTail(
+            display.parts.map(({ segment }) => segment),
+            physical.sourceEnd + phase
+          )
+        )
+      : display;
+  const { start } = heldAudioDisplayRange(placement, fitDisplay);
+  const moved = moveReviewVisualDisplayRange(fitDisplay, phase, start);
+  const end = moved?.start === start ? moved.end : fitDisplay.duration;
+  const captured = anchorReviewVisualDisplay({ start, end }, fitDisplay);
   return captured.visualAnchor?.length &&
     captured.visualAnchor.length <= MAX_REVIEW_VISUAL_ANCHOR_SPANS
     ? { ...clip, timelineStart: captured.start, freezePlacement: captured.visualAnchor }

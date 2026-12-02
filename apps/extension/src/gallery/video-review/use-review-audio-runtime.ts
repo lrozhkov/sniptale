@@ -1,5 +1,6 @@
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import type { ReviewEdit } from '../../features/video/review/types';
+import { projectReviewFreezeLaneMap } from '../../features/video/review/timeline';
 import type {
   ReviewTransportAudioClock,
   ReviewTransportAudioRequest,
@@ -62,6 +63,23 @@ interface OriginalAudioSource {
   segments: readonly ReviewTimeSegment[];
   edits: readonly ReviewEdit[];
 }
+const independentOriginalMaps = new WeakMap<
+  OriginalAudioSource['segments'],
+  { edits: OriginalAudioSource['edits']; segments: OriginalAudioSource['segments'] }
+>();
+
+function originalLaneTimeline(source: OriginalAudioSource) {
+  const cached = independentOriginalMaps.get(source.segments);
+  if (cached?.edits === source.edits) return cached.segments;
+  const segments = projectReviewFreezeLaneMap(source.segments, source.edits, 'audio');
+  independentOriginalMaps.set(source.segments, { edits: source.edits, segments });
+  return segments;
+}
+
+function originalNeedsIndependentClock(source: OriginalAudioSource | undefined) {
+  return !!source && originalLaneTimeline(source) !== source.segments;
+}
+
 interface ReviewAudioTransportControl {
   readPosition(): ReviewTransportPosition;
   readSchedulingPosition?(): ReviewTransportPosition;
@@ -223,8 +241,10 @@ class ReviewAudioPlaybackSession {
   private stagedSourceFile: Blob | undefined;
   private mappedOriginalFile: Blob | undefined;
   private mappedOriginalReady = false;
+  private mappedOriginalIndependent = false;
   private pendingNativeFallback: { generation: number; source: Blob } | null = null;
   private unavailableMappedOriginals = new WeakSet<Blob>();
+  private originalsWithoutAudio = new WeakSet<Blob>();
   private actionBuffers = new Map<ActionSoundSampleId, ReviewAudioClipBuffer>();
   private planKey = '';
   private generation = 0;
@@ -266,6 +286,7 @@ class ReviewAudioPlaybackSession {
     this.stagedProcessingKey = '';
     this.mappedOriginalFile = undefined;
     this.mappedOriginalReady = false;
+    this.mappedOriginalIndependent = false;
     this.pendingNativeFallback = null;
     if (this.processedTimer !== null) clearTimeout(this.processedTimer);
     this.processedTimer = null;
@@ -347,7 +368,8 @@ class ReviewAudioPlaybackSession {
       (!plan?.descriptors.length &&
         !current.recordingActionSource &&
         !processedEntries.length &&
-        !plainEntries.length)
+        !plainEntries.length &&
+        !this.mapsOriginal(current))
     )
       return true;
     const controller = new AbortController();
@@ -398,7 +420,7 @@ class ReviewAudioPlaybackSession {
         }
         if (!valid()) return false;
       }
-      if (processedEntries.length) {
+      if (processedEntries.length || this.mapsOriginal(current)) {
         const engine = this.engines.get();
         if (!engine) throw new Error('Processed audio preview is unavailable.');
         this.configureOriginal(engine, current);
@@ -552,7 +574,21 @@ class ReviewAudioPlaybackSession {
       Math.abs(current.outputTime - this.stagedProcessingTime) < SEEK_RESCHEDULE_SECONDS &&
       this.stagedSourceFile === current.originalSource?.file;
     this.stagedProcessingKey = '';
-    if (!staged) this.stop(false, preserveMusic);
+    if (!staged) {
+      // The transport can rebase a running command as its audio clock resumes.
+      const resumeIndependent =
+        requested &&
+        request &&
+        this.mappedOriginalIndependent &&
+        this.mappedOriginalReady &&
+        this.mapsOriginal(current);
+      this.stop(false, preserveMusic);
+      if (resumeIndependent) {
+        this.mappedOriginalFile = current.originalSource?.file;
+        this.mappedOriginalIndependent = true;
+        this.mappedOriginalReady = true;
+      }
+    }
     const generation = ++this.generation;
     this.clearActionResources();
     const controller = staged ? this.preparation! : new AbortController();
@@ -701,20 +737,26 @@ class ReviewAudioPlaybackSession {
     signal: AbortSignal | undefined
   ) {
     const source = current.originalSource;
+    const independent = originalNeedsIndependentClock(source);
     if (
-      !current.mappedOriginal ||
       !request ||
       !signal ||
       current.silent ||
       current.original.muted ||
       current.original.volume <= 0 ||
-      !source?.segments.some((segment) => segment.kind === 'cut') ||
-      this.unavailableMappedOriginals.has(source.file) ||
-      hasReviewAudioProcessing(current.original.audioProcessing)
+      !source ||
+      this.originalsWithoutAudio.has(source.file) ||
+      (!independent &&
+        (!current.mappedOriginal ||
+          !source.segments.some((segment) => segment.kind === 'cut') ||
+          this.unavailableMappedOriginals.has(source.file) ||
+          hasReviewAudioProcessing(current.original.audioProcessing)))
     )
       return true;
     const generation = this.generation;
-    const supported = await this.engines.get()?.supportsMappedOriginal?.(source.file, signal);
+    const supported = await this.engines
+      .get()
+      ?.supportsMappedOriginal?.(source.file, signal, independent);
     if (
       signal.aborted ||
       generation !== this.generation ||
@@ -722,7 +764,11 @@ class ReviewAudioPlaybackSession {
       this.latest.current.originalSource?.file !== source.file
     )
       return false;
-    if (supported) this.mappedOriginalFile = source.file;
+    if (supported === 'no-audio') this.originalsWithoutAudio.add(source.file);
+    else if (supported === true) {
+      this.mappedOriginalFile = source.file;
+      this.mappedOriginalIndependent = independent;
+    } else if (independent) throw new Error('Independent original audio is unavailable.');
     return true;
   }
   private async primePlaybackProcessing(
@@ -741,7 +787,8 @@ class ReviewAudioPlaybackSession {
       try {
         await this.prepareProcessed(entry, current, engine, signal, current.outputTime);
       } catch (error) {
-        if (!dryOriginal || !valid()) throw error;
+        if (!dryOriginal || !valid() || originalNeedsIndependentClock(current.originalSource))
+          throw error;
         this.discardMappedOriginal();
       }
     }
@@ -749,7 +796,7 @@ class ReviewAudioPlaybackSession {
 
   private recoverNativeOriginal(current: ReviewAudioRuntimeProps, engine: ReviewAudioEngine) {
     const source = current.originalSource?.file;
-    if (!source) return false;
+    if (!source || originalNeedsIndependentClock(current.originalSource)) return false;
     if (this.unavailableMappedOriginals.has(source)) return true;
     const align = this.latest.current.transportControl?.alignNativeOriginal;
     if (!align) return false;
@@ -794,6 +841,7 @@ class ReviewAudioPlaybackSession {
   private discardMappedOriginal() {
     this.mappedOriginalFile = undefined;
     this.mappedOriginalReady = false;
+    this.mappedOriginalIndependent = false;
     for (const [id, owned] of this.processed) {
       if (owned.entry.lane !== 'original') continue;
       this.processed.delete(id);
@@ -813,7 +861,7 @@ class ReviewAudioPlaybackSession {
   ownsMappedOriginal(current: ReviewAudioRuntimeProps) {
     return (
       !current.silent &&
-      current.mappedOriginal === true &&
+      (current.mappedOriginal === true || this.mappedOriginalIndependent) &&
       !current.original.muted &&
       current.original.volume > 0 &&
       this.mappedOriginalReady &&
@@ -825,6 +873,8 @@ class ReviewAudioPlaybackSession {
     );
   }
   usesOriginalProcessing(current: ReviewAudioRuntimeProps) {
+    if (current.originalSource && this.originalsWithoutAudio.has(current.originalSource.file))
+      return false;
     return (
       (this.mappedOriginalReady && this.mapsOriginal(current)) ||
       (this.pendingNativeFallback !== null &&
@@ -848,7 +898,7 @@ class ReviewAudioPlaybackSession {
         throw new Error('Processed original audio source is unavailable.');
       original = buildQuickEditOriginalAudioPlan({
         original: current.original,
-        segments: current.originalSource.segments,
+        segments: originalLaneTimeline(current.originalSource),
         edits: current.originalSource.edits,
         sourceId: current.sessionKey,
         includeDry: mapped,

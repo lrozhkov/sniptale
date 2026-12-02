@@ -8063,6 +8063,8 @@
       "exportPreciseEdits": "Frame-accurate edits",
       "freezeFrame": "Freeze frame",
       "freezeDuration": "Hold duration",
+      "freezeShiftCamera": "Shift camera",
+      "freezeShiftAudio": "Shift audio",
       "exportSection": "Export",
       "exportSettings": "Export settings",
       "exportCodec": "Codec",

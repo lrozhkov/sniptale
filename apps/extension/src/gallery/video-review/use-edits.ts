@@ -286,6 +286,13 @@ export function useReviewEdits(props: {
     changeFreezeDuration,
     changeSelectedFreezeDuration: (duration: number) =>
       selected ? changeFreezeDuration(selected, duration) : undefined,
+    changeSelectedFreezeShift: (lane: 'camera' | 'audio', enabled: boolean) => {
+      if (workspaceMode !== 'advanced' || selected?.kind !== 'freeze') return;
+      const field = lane === 'camera' ? 'shiftCamera' : 'shiftAudio';
+      if ((selected[field] !== false) === enabled) return;
+      props.pause();
+      return props.commit(selected, { ...selected, [field]: enabled });
+    },
     changeSelectedTransition: (transition: ReviewTransitionSettings | null) => {
       if (workspaceMode !== 'advanced') return undefined;
       if (selected?.kind === 'transition') {

@@ -571,6 +571,37 @@ function mount(overrides: Partial<Parameters<typeof useReviewEdits>[0]> = {}) {
   };
 }
 
+it('changes only the selected companion lane for a Freeze', async () => {
+  const freeze: ReviewEdit = {
+    id: 'hold',
+    kind: 'freeze',
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.96,
+    frameDuration: 0.04,
+  };
+  const probe = mount({ mode: 'advanced', edits: [freeze], selectedEditId: freeze.id });
+  expect(probe.get().changeSelectedFreezeShift('audio', true)).toBeUndefined();
+  expect(probe.commit).not.toHaveBeenCalled();
+
+  const cameraOff = { ...freeze, shiftCamera: false };
+  await act(() => probe.get().changeSelectedFreezeShift('camera', false));
+  expect(probe.commit).toHaveBeenLastCalledWith(freeze, cameraOff);
+
+  probe.rerender({ edits: [cameraOff] });
+  await act(() => probe.get().changeSelectedFreezeShift('audio', false));
+  expect(probe.commit).toHaveBeenLastCalledWith(cameraOff, { ...cameraOff, shiftAudio: false });
+  await act(() => probe.get().changeSelectedFreezeShift('camera', true));
+  expect(probe.commit).toHaveBeenLastCalledWith(cameraOff, { ...cameraOff, shiftCamera: true });
+
+  probe.rerender({ mode: 'basic' });
+  expect(probe.get().changeSelectedFreezeShift('audio', false)).toBeUndefined();
+  expect(probe.commit).toHaveBeenCalledTimes(3);
+});
+
 it('gates advanced mutations in Simple and accepts compatible edits', async () => {
   const freeze: ReviewEdit = {
     id: 'freeze-1',

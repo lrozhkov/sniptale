@@ -7,10 +7,14 @@ import type {
   VideoProject,
   VideoProjectClip,
   VideoProjectSourceVoiceoverDocument,
+  VideoProjectSourceVoiceoverHold,
 } from './types/model';
 import { applyVideoProjectMutationPatch } from './mutation';
+import { sourceVoiceoverProjectionFits } from './source-voiceover-projection';
 
 export type { VideoProjectSourceVoiceoverDocument } from './types/model';
+
+const MAX_PROJECT_VOICEOVER_HOLDS = 262_144;
 
 const identity = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value;
@@ -19,6 +23,7 @@ const fields = [
   'binding',
   'trackId',
   'reference',
+  'playbackClock',
   'take',
   'enabled',
   'originalAudioMuteVolume',
@@ -42,6 +47,59 @@ const takeFields = [
   'audioProcessing',
 ];
 
+function parsePlaybackHolds(value: unknown, sourceEnd: number) {
+  if (!Array.isArray(value) || value.length > 10_000) return null;
+  const holds: VideoProjectSourceVoiceoverHold[] = [];
+  let previous = -1;
+  let duration = 0;
+  for (const raw of value) {
+    if (!isRecord(raw) || Object.keys(raw).length !== 2) return null;
+    const time = raw['sourceTime'];
+    const pause = raw['duration'];
+    if (
+      typeof time !== 'number' ||
+      !Number.isFinite(time) ||
+      time < 0 ||
+      time < previous ||
+      time > sourceEnd ||
+      typeof pause !== 'number' ||
+      !Number.isFinite(pause) ||
+      pause <= 0 ||
+      pause > 600
+    )
+      return null;
+    duration += pause;
+    if (duration > 86_400) return null;
+    previous = time;
+    holds.push({ sourceTime: time, duration: pause });
+  }
+  return holds;
+}
+
+function parsePlaybackClock(value: unknown, sourceEnd: number) {
+  if (
+    !isRecord(value) ||
+    Object.keys(value).some((key) => key !== 'scene' && key !== 'audio' && key !== 'fill') ||
+    (value['fill'] !== undefined && value['fill'] !== true)
+  )
+    return null;
+  const scene = parsePlaybackHolds(value['scene'], sourceEnd);
+  const audio = parsePlaybackHolds(value['audio'], sourceEnd);
+  if (!scene?.length || !audio || audio.length >= scene.length) return null;
+  let sceneIndex = 0;
+  for (const hold of audio) {
+    while (
+      sceneIndex < scene.length &&
+      (scene[sceneIndex]!.duration !== hold.duration ||
+        scene[sceneIndex]!.sourceTime > hold.sourceTime)
+    )
+      sceneIndex++;
+    if (sceneIndex === scene.length) return null;
+    sceneIndex++;
+  }
+  return { scene, audio, ...(value['fill'] === true ? { fill: true as const } : {}) };
+}
+
 /** Admits authored takes, never the disposable playback rate, slices or fade phase. */
 export function parseVideoProjectSourceVoiceoverDocuments(
   value: unknown
@@ -50,6 +108,7 @@ export function parseVideoProjectSourceVoiceoverDocuments(
   const documents: VideoProjectSourceVoiceoverDocument[] = [];
   const ids = new Set<string>();
   const takes = new Set<string>();
+  let holdCount = 0;
   for (const raw of value) {
     if (
       !isRecord(raw) ||
@@ -85,6 +144,13 @@ export function parseVideoProjectSourceVoiceoverDocuments(
         (typeof volume !== 'number' || !Number.isFinite(volume) || volume < 0 || volume > 1))
     )
       return null;
+    const playbackClock =
+      raw['playbackClock'] === undefined
+        ? undefined
+        : parsePlaybackClock(raw['playbackClock'], reference.at(-1)!.sourceEnd);
+    if (playbackClock === null) return null;
+    holdCount += (playbackClock?.scene.length ?? 0) + (playbackClock?.audio.length ?? 0);
+    if (holdCount > MAX_PROJECT_VOICEOVER_HOLDS) return null;
     ids.add(raw['id']);
     takes.add(take.id);
     documents.push({
@@ -92,6 +158,7 @@ export function parseVideoProjectSourceVoiceoverDocuments(
       binding,
       trackId: raw['trackId'],
       reference,
+      ...(playbackClock ? { playbackClock } : {}),
       take,
       enabled: raw['enabled'],
       ...(volume === undefined ? {} : { originalAudioMuteVolume: volume }),
@@ -227,6 +294,7 @@ function admit(
   const documents = parseVideoProjectSourceVoiceoverDocuments(input);
   if (
     !documents ||
+    !sourceVoiceoverProjectionFits(documents, project.clips) ||
     !hasValidVideoProjectSourceVoiceoverReferences({
       ...project,
       sourceVoiceoverDocuments: documents,

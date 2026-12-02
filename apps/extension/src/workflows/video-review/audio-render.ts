@@ -14,7 +14,12 @@ import {
   type EncodedPacket,
   type InputAudioTrack,
 } from 'mediabunny';
-import type { buildReviewTimeMap } from '../../features/video/review/timeline';
+import {
+  reviewSegmentAtResult,
+  reviewSegmentSourceTime,
+  type ReviewTimeSegment,
+} from '../../features/video/review/timeline';
+import type { ReviewEdit } from '../../features/video/review/types';
 import {
   buildQuickEditClipEnvelope,
   quickEditAudioSourceKey,
@@ -39,12 +44,17 @@ export interface ReviewExportClipPlan {
   /** Releases job-owned decoder inputs; supplied AudioBuffer plans have no resources. */
   dispose?(): void;
   originalProcessing?: { configuration: AudioProcessing; segments: readonly Segment[] };
+  originalTimeline?: {
+    offset: number;
+    segments: readonly Segment[];
+    edits: readonly ReviewEdit[];
+  };
   originalVolume: number;
   originalRanges?: readonly QuickEditOriginalAudioRange[];
   originalMuted: boolean;
 }
 
-type Segment = ReturnType<typeof buildReviewTimeMap>[number];
+type Segment = ReviewTimeSegment;
 const outputRate = 48_000;
 const paddingFrames = 960;
 
@@ -67,6 +77,51 @@ export async function chooseReviewAudioCodec(
   return (await canEncodeAudio('opus', options)) ? ('opus' as const) : null;
 }
 
+/** Splits a composition window at the original audio clock's own boundaries. */
+export function* reviewExportAudioParts(
+  segment: Segment,
+  muted: boolean,
+  plan: ReviewExportClipPlan | undefined
+): Generator<{ segment: Segment; muted: boolean }> {
+  const timeline = plan?.originalTimeline;
+  if (!timeline) {
+    yield { segment, muted };
+    return;
+  }
+  const end = segment.resultEnd + timeline.offset;
+  let time = segment.resultStart + timeline.offset;
+  let resultStart = segment.resultStart;
+  while (time < end) {
+    const part = reviewSegmentAtResult(timeline.segments, time);
+    const next = part ? Math.min(part.resultEnd, end) : end;
+    const resultEnd = next === end ? segment.resultEnd : next - timeline.offset;
+    if (!part || part.kind === 'freeze') {
+      yield {
+        segment: { kind: 'freeze', sourceStart: 0, sourceEnd: 0, rate: 0, resultStart, resultEnd },
+        muted: true,
+      };
+    } else {
+      const sourceStart = reviewSegmentSourceTime(part, time);
+      const sourceEnd =
+        next === part.resultEnd ? part.sourceEnd : reviewSegmentSourceTime(part, next);
+      yield {
+        segment: { ...part, sourceStart, sourceEnd, resultStart, resultEnd },
+        muted:
+          !!plan?.originalMuted ||
+          timeline.edits.some(
+            (edit) =>
+              edit.kind === 'speed' &&
+              edit.audio === 'mute' &&
+              edit.start <= part.sourceStart &&
+              edit.end >= part.sourceEnd
+          ),
+      };
+    }
+    time = next;
+    resultStart = resultEnd;
+  }
+}
+
 /** At most one second of output and four seconds of source PCM per yield, plus resampler context. */
 export async function* renderReviewAudio(
   track: InputAudioTrack | null,
@@ -77,6 +132,23 @@ export async function* renderReviewAudio(
   clipRenderer?: ReviewAudioClipRenderer
 ): AsyncGenerator<AudioSample, void, unknown> {
   const renderer = clipRenderer ?? createReviewAudioClipRenderer();
+  try {
+    for (const part of reviewExportAudioParts(segment, muted, exportAudio)) {
+      yield* renderReviewAudioPart(track, part.segment, part.muted, signal, renderer, exportAudio);
+    }
+  } finally {
+    if (!clipRenderer) renderer.dispose?.();
+  }
+}
+
+async function* renderReviewAudioPart(
+  track: InputAudioTrack | null,
+  segment: Segment,
+  muted: boolean,
+  signal: AbortSignal,
+  renderer: ReviewAudioClipRenderer,
+  exportAudio?: ReviewExportClipPlan
+): AsyncGenerator<AudioSample, void, unknown> {
   let original: { renderer: AudioProcessingRenderer; start: number } | undefined;
   try {
     const held = segment.kind === 'freeze';
@@ -163,11 +235,7 @@ export async function* renderReviewAudio(
       frame += count;
     }
   } finally {
-    try {
-      original?.renderer.dispose();
-    } finally {
-      if (!clipRenderer) renderer.dispose?.();
-    }
+    original?.renderer.dispose();
   }
 }
 

@@ -52,6 +52,7 @@ export function configuredReviewExportPlan(
   const plan = resolveQuickEditExportPlan({
     ...args,
     advanced,
+    ...(index ? { originalAudioPresent: !!index.audioCodec } : {}),
     ...(index?.audioCodec ||
     presentationAudioPresent === true ||
     (resolveQuickEditEffectiveState(advanced).actionsApplied && args.actionAudioPresent)

@@ -1,6 +1,6 @@
 import { reviewSpeechTextSignature } from './speech-transcript';
 import { parseVideoProjectSourceVoiceoverDocuments } from '../project/source-voiceover';
-import { buildReviewTimeMap } from './timeline';
+import { buildReviewAudioTimeMap, buildReviewTimeMap } from './timeline';
 import { expect, it } from 'vitest';
 import { createVideoProjectFromRecording } from '../project/factories/creation';
 import { getClipCompositeAudioGain } from '../project/timeline/presentation.gain';
@@ -9,7 +9,7 @@ import type { VideoProject, VideoProjectAsset } from '../project/types/model';
 import type { VideoProjectTrack } from '../project/types/layout';
 import { createQuickEditAdvancedContent } from './advanced/defaults';
 import { buildQuickEditAudioPlan, buildQuickEditClipEnvelope } from './advanced/audio-plan';
-import { projectReviewVoiceover } from './voiceover-edits';
+import { anchorReviewVoiceover, projectReviewVoiceover } from './voiceover-edits';
 import { anchorReviewVisual, type ReviewVisualPlacement } from './visual-anchor';
 import { planReviewProjectAudio, prepareReviewProjectVoiceSnapshots } from './project-audio';
 import type { ReviewEdit } from './types';
@@ -66,6 +66,62 @@ function fixture() {
     },
   };
 }
+
+it('transfers independently timed music and held speech with their native offsets', () => {
+  const input = fixture();
+  const raw = { ...input.audio.voiceover[0]!, duration: 1, fadeIn: 0.25, fadeOut: 0.25 };
+  const hold = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.98,
+    frameDuration: 0.04,
+    shiftAudio: false,
+  };
+  const scene = buildReviewTimeMap(12, [hold]);
+  input.audio.voiceoverSegments = scene;
+  input.audio.voiceover = [
+    {
+      ...raw,
+      timeDomain: 'result',
+      timelineStart: 4.5,
+      freezePlacement: anchorReviewVisual<ReviewVisualPlacement>({ start: 4.5, end: 5.5 }, scene)
+        .visualAnchor!,
+    },
+  ];
+  input.audio.music = [
+    anchorReviewVoiceover({ ...raw, id: 'music', timelineStart: 7 }, buildReviewTimeMap(12, [])),
+  ];
+  input.audio.original.mutes = [{ id: 'mute', kind: 'take', clipId: raw.id }];
+  const target = { assetId: 'original-asset', sourceInstanceId: 'independent-original' };
+  const result = planReviewProjectAudio({
+    ...input,
+    audioTimeline: buildReviewAudioTimeMap(12, [hold], scene)!,
+    originalAudioTarget: target,
+  });
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result.issues));
+  expect(result.sourceVoiceoverDocuments).toEqual([]);
+  expect(result.clips).toMatchObject([
+    {
+      trackId: input.resources.tracks.voiceover.id,
+      startTime: 4.5,
+      duration: 1,
+      sourceStart: 2,
+      fadeInMs: 250,
+      originalAudioMute: { volume: 0, targets: [target] },
+    },
+    {
+      trackId: input.resources.tracks.music.id,
+      startTime: 7,
+      duration: 1,
+      sourceStart: 2,
+    },
+  ]);
+});
 
 it('transfers audible Freeze-spanning music with its retained native sample and fade phase', () => {
   const input = fixture();

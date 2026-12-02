@@ -30,11 +30,37 @@ import {
 } from '../../../features/video/review/advanced/validation';
 import type {
   ReviewDocument,
+  ReviewEdit,
   ReviewOperation,
   ReviewSource,
 } from '../../../features/video/review/types';
 import type { QuickEditAdvancedState } from '../../../features/video/review/advanced/types';
 import type { VideoWorkspace, VideoWorkspaceDraft } from './contracts';
+
+function hasIndependentFreezeSettings(edit: ReviewEdit | null): boolean {
+  return (
+    edit?.kind === 'freeze' && (edit.shiftCamera !== undefined || edit.shiftAudio !== undefined)
+  );
+}
+
+function usesIndependentFreezeSettings(operation: ReviewOperation): boolean {
+  switch (operation.target) {
+    case 'edit':
+      return (
+        hasIndependentFreezeSettings(operation.before) ||
+        hasIndependentFreezeSettings(operation.after)
+      );
+    case 'editBatch':
+      return operation.operations.some(({ before }) => hasIndependentFreezeSettings(before));
+    case 'timelineDeleteBatch':
+      return operation.edits.some(({ before }) => hasIndependentFreezeSettings(before));
+    case 'advancedContent':
+    case 'annotation':
+    case 'canvasComment':
+    case 'sourceAudio':
+      return false;
+  }
+}
 
 /** Safe parser location and invariant codes; no retained document values. */
 export type VideoWorkspaceDiagnostic = {
@@ -304,16 +330,24 @@ function parseWorkspace(
     report({ check: 'advanced-state', reason: 'invalid' });
     return null;
   }
+  const companionClock =
+    completeBaseline?.edits.some(hasIndependentFreezeSettings) ||
+    admitted.history.some(usesIndependentFreezeSettings);
+  const heldAudio = admitted.history.some(
+    (operation) => isEditOperation(operation) && operation.preserveHeldAudioAnchors === true
+  );
+  const freezeSchema = companionClock ? 49 : 48;
   if (
-    admitted.history.some(
-      (operation) => isEditOperation(operation) && operation.preserveHeldAudioAnchors === true
-    ) &&
+    (companionClock || heldAudio) &&
     (!isRecord(value['advanced']) ||
-      !supportsAdvancedSchema(value['advanced']['schemaVersion'], 48) ||
+      !supportsAdvancedSchema(value['advanced']['schemaVersion'], freezeSchema) ||
       (complete &&
         (!isRecord(value['baseline']) ||
           !isRecord(value['baseline']['advancedContent']) ||
-          !supportsAdvancedSchema(value['baseline']['advancedContent']['schemaVersion'], 48))))
+          !supportsAdvancedSchema(
+            value['baseline']['advancedContent']['schemaVersion'],
+            freezeSchema
+          ))))
   ) {
     report({ check: 'advanced-state', reason: 'invalid' });
     return null;

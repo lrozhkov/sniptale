@@ -30,7 +30,7 @@ import type {
 import type { CameraHiddenRange } from '../../project/camera/visibility';
 import type { QuickEditBorder, QuickEditSpotlight } from '../../project/scene/focus-appearance';
 
-export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 48;
+export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 49;
 
 /** Bumped in v2: v1 placements were stored in source time, v2 stores result time. */
 export const QUICK_EDIT_ADVANCED_SCHEMA_V1 = 1;
@@ -435,6 +435,8 @@ export interface QuickEditAdvancedState extends QuickEditAdvancedContent {
   ui: QuickEditUiState;
   /** Derived from the active edits by preview and export. The workspace parser never loads it. */
   cameraTimeline?: readonly ReviewTimeSegment[];
+  /** Derived audio lane clock when Freeze settings differ from the scene clock. */
+  audioTimeline?: readonly ReviewTimeSegment[];
   /** Raw v1 payload retained by the deterministic load-time migration. */
   recoveryV1?: string;
 }

@@ -237,6 +237,28 @@ describe('Gallery transport position and status', () => {
     expect(f.controller.readPosition().media).toBeNull();
   });
 
+  it('invalidates playing audio in both directions of a shift-only history change', async () => {
+    const original = hold();
+    if (original.kind !== 'freeze') throw new Error('Missing fixture stop frame');
+    const independent = { ...original, shiftAudio: false };
+    const f = fixture({ edits: [original] });
+    const scene = f.controller.getTimeMapSnapshot().segments;
+    f.controller.seekSource(3, false);
+    for (const edit of [independent, original]) {
+      await f.controller.play();
+      const previous = f.controller.readPosition();
+      const calls = vi.mocked(f.dependencies.audio.stop).mock.calls.length;
+      f.configure({ edits: [edit] });
+      expect(f.controller.getStatusSnapshot().mode).toBe('paused');
+      expect(f.controller.readPosition()).toMatchObject({
+        resultTime: previous.resultTime,
+        mapRevision: previous.mapRevision + 1,
+      });
+      expect(f.controller.getTimeMapSnapshot().segments).toBe(scene);
+      expect(f.dependencies.audio.stop).toHaveBeenCalledTimes(calls + 1);
+    }
+  });
+
   it('does not publish an equal configuration or turn a repeated same-position seek into a new epoch', async () => {
     const f = fixture();
     f.controller.seekSource(2, false);

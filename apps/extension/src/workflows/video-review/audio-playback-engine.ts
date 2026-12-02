@@ -5,8 +5,11 @@ import {
   createReviewAudioClipCanonicalSource,
   hasReviewAudioProcessing,
 } from './audio-clip-processing';
-import { openReviewAudioClipSource } from './audio-clip-source';
-import { decodeReviewAudioClipBuffer } from './audio-clip-source';
+import {
+  decodeReviewAudioClipBuffer,
+  openReviewAudioClipSource,
+  ReviewAudioTrackMissingError,
+} from './audio-clip-source';
 import { renderTempoBuffer } from '../../features/video/audio/tempo-buffer';
 import type {
   QuickEditAudioPlanEntry,
@@ -100,7 +103,11 @@ export interface ReviewAudioEngine {
     signal: AbortSignal
   ): Promise<ReviewAudioClipBuffer>;
   /** Test source and graph support before suppressing native original audio. */
-  supportsMappedOriginal?(source: Blob, signal: AbortSignal): Promise<boolean>;
+  supportsMappedOriginal?(
+    source: Blob,
+    signal: AbortSignal,
+    independent?: boolean
+  ): Promise<boolean | 'no-audio'>;
   /** Primes bounded processed PCM before transport start; the graph owns the decoder and node. */
   prepareProcessedClip?(
     source: Blob,
@@ -311,7 +318,7 @@ export function createReviewAudioEngine(
   output.connect(context.destination);
   const handles = new Set<OwnedAudioHandle>();
   const decoding = new AbortController();
-  const mappedSupport = new WeakMap<Blob, boolean>();
+  const mappedSupport = new WeakMap<Blob, boolean | 'no-audio'>();
   let disposed = false;
   let originalProcessing = false;
   const stopAll = () => {
@@ -334,31 +341,33 @@ export function createReviewAudioEngine(
       signal.throwIfAborted();
       return new BrowserReviewAudioBuffer(prepared);
     },
-    async supportsMappedOriginal(blob, requestSignal) {
+    async supportsMappedOriginal(blob, requestSignal, independent) {
       const signal = AbortSignal.any([decoding.signal, requestSignal]);
       signal.throwIfAborted();
-      if (!originalSource || !context.audioWorklet || context.sampleRate !== 48000) return false;
+      const graphReady = !!originalSource && !!context.audioWorklet && context.sampleRate === 48000;
+      if (!graphReady && !independent) return false;
       const cached = mappedSupport.get(blob);
-      if (cached !== undefined) return cached;
+      if (cached !== undefined && (cached !== false || !independent)) return cached;
       let source: Awaited<ReturnType<typeof openReviewAudioClipSource>> | undefined;
       try {
         source = await (dependencies.openSource ?? openReviewAudioClipSource)(blob, signal);
         signal.throwIfAborted();
-      } catch {
+      } catch (error) {
         signal.throwIfAborted();
-        mappedSupport.set(blob, false);
-        return false;
+        const status = error instanceof ReviewAudioTrackMissingError ? 'no-audio' : false;
+        mappedSupport.set(blob, status);
+        return status;
       } finally {
         source?.dispose();
       }
-      mappedSupport.set(blob, true);
-      return true;
+      mappedSupport.set(blob, graphReady);
+      return graphReady;
     },
     prepareProcessedClip: async (blob, entry, elapsed, requestSignal, onError) => {
       requestSignal.throwIfAborted();
       const processing = hasReviewAudioProcessing(entry.audioProcessing)
         ? entry.audioProcessing!
-        : entry.lane === 'original' && mappedSupport.get(blob)
+        : entry.lane === 'original' && mappedSupport.get(blob) === true
           ? dryProcessing
           : undefined;
       if (!processing) throw new Error('Processed audio settings are inactive.');

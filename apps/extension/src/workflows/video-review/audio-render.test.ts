@@ -4,7 +4,11 @@ import { quickEditAudioSourceKey } from '../../features/video/review/advanced/au
 import { readFile } from 'node:fs/promises';
 import { ALL_FORMATS, BlobSource, Input } from 'mediabunny';
 import { expect, it, vi } from 'vitest';
-import { chooseReviewAudioCodec, renderReviewAudio } from './audio-render';
+import {
+  chooseReviewAudioCodec,
+  renderReviewAudio,
+  type ReviewExportClipPlan,
+} from './audio-render';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { resolveOriginalSourceAudio } from '../../features/video/review/advanced/original-audio-mutes';
 
@@ -948,6 +952,77 @@ it('renders inserted hold time as silence without decoding or stretching the hel
     expect(frames).toBe(2400);
     expect(audioMock.samples).not.toHaveBeenCalled();
     expect(fixture.windows.every((window) => !window.sources?.length)).toBe(true);
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+it('reads independent original PCM at the fragment offset and emits silence for a later hold and tail', async () => {
+  const fixture = await audioFixture(true);
+  audioMock.packets = Array.from({ length: 10 }, (_, index) => ({
+    timestamp: 0.48 + index * 0.02,
+    duration: 0.02,
+    data: new Uint8Array([0xf8, 0]),
+  }));
+  audioMock.samples.mockImplementation((start: number, end: number) => [
+    decodedSample(start, end - start),
+  ]);
+  const hold = {
+    kind: 'freeze' as const,
+    sourceStart: 0.4,
+    sourceEnd: 0.4,
+    resultStart: 0,
+    resultEnd: 0.17,
+    rate: 0,
+    freezeId: 'hold',
+  };
+  const plan: ReviewExportClipPlan = {
+    entries: [],
+    buffers: new Map(),
+    originalVolume: 1,
+    originalMuted: false,
+    originalTimeline: {
+      offset: 0.5,
+      segments: [
+        { kind: 'keep', sourceStart: 0, sourceEnd: 0.55, resultStart: 0, resultEnd: 0.55, rate: 1 },
+        { ...hold, sourceStart: 0.55, sourceEnd: 0.55, resultStart: 0.55, resultEnd: 0.6 },
+        {
+          kind: 'keep',
+          sourceStart: 0.55,
+          sourceEnd: 0.6,
+          resultStart: 0.6,
+          resultEnd: 0.65,
+          rate: 1,
+        },
+      ],
+      edits: [],
+    },
+  };
+  try {
+    const windows = [];
+    for await (const sample of renderReviewAudio(
+      fixture.track,
+      hold,
+      true,
+      new AbortController().signal,
+      plan
+    ))
+      windows.push([sample.timestamp, sample.numberOfFrames]);
+    expect(windows).toEqual([
+      [0, 2400],
+      [0.05, 2400],
+      [0.1, 2400],
+      [0.15, 960],
+    ]);
+    expect(fixture.windows.map((window) => !!window.sources?.length)).toEqual([
+      true,
+      false,
+      true,
+      false,
+    ]);
+    expect(audioMock.samples).toHaveBeenCalledTimes(2);
+    expect(audioMock.samples.mock.calls[0]?.[1]).toBeCloseTo(0.55);
+    expect(audioMock.samples.mock.calls[1]?.[1]).toBeCloseTo(0.6);
   } finally {
     fixture.cleanup();
   }

@@ -1,4 +1,9 @@
-import { buildReviewTimeMap, createReviewDisplayMap } from '../../features/video/review/timeline';
+import {
+  buildReviewAudioTimeMap,
+  buildReviewTimeMap,
+  createReviewDisplayMap,
+  reviewSegmentAtResult,
+} from '../../features/video/review/timeline';
 import type { ReviewEdit } from '../../features/video/review/types';
 
 /** Navigation stays on the source axis while skipping removed head and tail spans. */
@@ -91,6 +96,7 @@ export function createTrackProjection(duration: number, edits: readonly ReviewEd
   return {
     ...base,
     display,
+    audioTimeline: buildReviewAudioTimeMap(duration, edits),
     audioPlacementDisplay: () =>
       (audioPlacementDisplay ??= base.cuts.length
         ? createReviewDisplayMap(
@@ -114,6 +120,62 @@ export function createTrackProjection(duration: number, edits: readonly ReviewEd
   };
 }
 export type ReviewTrackProjection = ReturnType<typeof createTrackProjection>;
+
+/** An original-audio range is authored on physical source, even on an independent clock. */
+export function reviewOriginalAudioResultRange(
+  segments: ReviewTrackProjection['audioTimeline'],
+  range: { start: number; end: number }
+) {
+  if (!segments) return undefined;
+  const first = segments.find(
+    (part) =>
+      part.kind !== 'cut' &&
+      part.kind !== 'freeze' &&
+      part.sourceEnd > range.start &&
+      part.sourceStart < range.end
+  );
+  const last = segments.findLast(
+    (part) =>
+      part.kind !== 'cut' &&
+      part.kind !== 'freeze' &&
+      part.sourceEnd > range.start &&
+      part.sourceStart < range.end
+  );
+  if (!first || !last) return undefined;
+  return {
+    start: first.resultStart + Math.max(0, range.start - first.sourceStart) / first.rate,
+    end: last.resultEnd - Math.max(0, last.sourceEnd - range.end) / last.rate,
+  };
+}
+
+/** Fully cut ranges retain their authored display coordinates. */
+export function reviewOriginalAudioDisplayRange(
+  projection: ReviewTrackProjection | undefined,
+  range: { start: number; end: number }
+) {
+  if (!projection) return range;
+  const { audioTimeline, display } = projection;
+  const result = reviewOriginalAudioResultRange(audioTimeline, range);
+  return result
+    ? {
+        start: display.resultToDisplay(result.start),
+        end: display.resultToDisplay(result.end, 'end'),
+      }
+    : {
+        start: display.sourceToDisplay(range.start),
+        end: display.sourceToDisplay(range.end, 'end'),
+      };
+}
+
+/** Audio holds and the silent tail return a constant source time for waveform sampling. */
+export function reviewOriginalAudioSourceTime(projection: ReviewTrackProjection, at: number) {
+  const { audioTimeline, display } = projection;
+  if (!audioTimeline) return display.displayToSource(at);
+  const time = display.displayToResult(at);
+  const part = reviewSegmentAtResult(audioTimeline, time);
+  if (!part) return audioTimeline.at(-1)?.sourceEnd ?? projection.originalDuration;
+  return part.sourceStart + (part.kind === 'freeze' ? 0 : (time - part.resultStart) * part.rate);
+}
 
 /** Disposable rows are stable for the authored snapshot, including during gesture previews. */
 export function reviewAudioClipRows(

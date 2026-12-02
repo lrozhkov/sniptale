@@ -53,6 +53,7 @@ import {
 import { useReviewTransport } from './use-review-transport';
 import {
   reviewHeldAudioSelectionPlacement,
+  reviewIndependentAudioSelectionRange,
   reviewSelectionSeekTarget,
   reviewSelectionSourceTime,
   useReviewSelection,
@@ -1156,18 +1157,21 @@ function assembleReviewEditorState(
     core;
   const { audio, text, canvasComments, comments, telemetry, projected } = wiring;
   const heldAudio = reviewHeldAudioSelectionPlacement(core.activeSelection, core.advanced);
+  const audible = reviewIndependentAudioSelectionRange(core.activeSelection, core.advanced);
   return {
     ...core,
-    zoomAnchor: heldAudio
-      ? { heldAudio }
-      : reviewSelectionSourceTime(
-          core.activeSelection,
-          snapshot.document,
-          core.advanced,
-          core.source.duration,
-          projected.markers,
-          wiring.exporter.index === null || !!wiring.exporter.index.audioCodec
-        ),
+    zoomAnchor: audible
+      ? { result: (audible.start + audible.end) / 2 }
+      : heldAudio
+        ? { heldAudio }
+        : reviewSelectionSourceTime(
+            core.activeSelection,
+            snapshot.document,
+            core.advanced,
+            core.source.duration,
+            projected.markers,
+            wiring.exporter.index === null || !!wiring.exporter.index.audioCodec
+          ),
     editing: { ...cuts, exporter: wiring.exporter },
     moveHistory: wiring.moveHistory,
     annotationToolCancellation: wiring.annotationToolCancellation,
