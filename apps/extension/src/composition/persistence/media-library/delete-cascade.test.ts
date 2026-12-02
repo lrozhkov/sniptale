@@ -26,6 +26,7 @@ import {
 import { workspaceStorageHead, workspaceStorageRows } from '../review-workspaces/storage-format';
 import { PrimaryMediaAssetDeleteError } from './deletion-errors';
 import { acquireAssetResourceSession } from '../assets/resource-sessions';
+import { listMediaAssetProjectUsageBatch } from './usage';
 
 it('atomically removes placements, library metadata and the last physical owner', async () => {
   const project = readCascadeVideoProject();
@@ -398,6 +399,40 @@ it('retains a primary source while its own quick-edit project exists', async () 
   const before = structuredClone(rows);
   await expect(deleteMediaAssetWithProjectCascade(mediaId, [])).rejects.toThrow('primary source');
   expect(rows).toEqual(before);
+});
+
+it('retains an active source when Quick Edit commits after delete confirmation was prepared', async () => {
+  const id = 'selected-recording';
+  const original = {
+    ...mediaEntry(),
+    id,
+    source: { kind: 'recording', recordingId: 'original-recording' },
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 20 },
+  };
+  rows.get('media_library')!.set(id, original);
+  expect((await listMediaAssetProjectUsageBatch([id])).get(id)).toEqual([]);
+
+  const review = parseVideoWorkspace({ ...createCascadeReviewWorkspace(), sourceMediaId: id });
+  if (!review) throw new Error('Invalid Quick Edit fixture');
+  const db = await harness.db();
+  const publication = db.transaction(['video_workspaces', 'video_workspace_history'], 'readwrite');
+  await publication.objectStore('video_workspaces').put(workspaceStorageHead(review, []));
+  for (const row of workspaceStorageRows(review)) {
+    await publication.objectStore('video_workspace_history').put(row);
+  }
+  await publication.done;
+
+  const before = structuredClone(rows);
+  const onCommitted = vi.fn();
+  await expect(
+    deleteMediaAssetWithProjectCascade(id, [], undefined, false, {
+      confirmedLibraryDeletion: true,
+      onCommitted,
+    })
+  ).rejects.toBeInstanceOf(PrimaryMediaAssetDeleteError);
+  expect(rows).toEqual(before);
+  expect(onCommitted).not.toHaveBeenCalled();
+  expect(harness.complete).not.toHaveBeenCalled();
 });
 
 it('ignores unrelated invalid scenario metadata with a known disjoint project identity', async () => {

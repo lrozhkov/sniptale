@@ -252,7 +252,10 @@ async function loadCascadeGraph(
     throw new MediaAssetDeletionBlockedError('source-unavailable');
   const projectAssetAlias =
     admission.kind === 'automatic-trash-cleanup' ? mediaProjectAssetKeyAlias(media) : undefined;
-  const matches = await createDeletionDependencyReader(tx)(media, projectAssetAlias);
+  const matches = await createDeletionDependencyReader(tx, { scopeReviewHistoryToPrimary: true })(
+    media,
+    projectAssetAlias
+  );
   const { target, videos: rawVideo, children: rawChildren, reviews: rawReview } = matches;
   const children = requireVerifiedGraphEntries(
     rawChildren,

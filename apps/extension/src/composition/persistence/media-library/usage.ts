@@ -180,7 +180,9 @@ export async function listMediaAssetProjectUsageBatch(
   const tx = db.transaction([...MEDIA_PROJECT_USAGE_STORES], 'readonly');
   try {
     const result = new Map<string, MediaAssetProjectUsage[]>();
-    const readDependencies = createDeletionDependencyReader(tx);
+    const readDependencies = createDeletionDependencyReader(tx, {
+      scopeReviewHistoryToPrimary: true,
+    });
     const mediaStore = tx.objectStore(MEDIA_LIBRARY_STORE);
     for (let offset = 0; offset < ids.length; offset += USAGE_READ_BATCH_SIZE) {
       const batch = ids.slice(offset, offset + USAGE_READ_BATCH_SIZE);
@@ -212,7 +214,10 @@ export function readMediaProjectUsageInTransaction(
   root: MediaLibraryEntry,
   options: { includeHistory: boolean } = { includeHistory: false }
 ): Promise<MediaAssetProjectUsage[]> {
-  return readProjectUsage(tx, root, options.includeHistory, createDeletionDependencyReader(tx));
+  const readDependencies = createDeletionDependencyReader(tx, {
+    scopeReviewHistoryToPrimary: true,
+  });
+  return readProjectUsage(tx, root, options.includeHistory, readDependencies);
 }
 
 async function readProjectUsage(
