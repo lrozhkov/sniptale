@@ -115,9 +115,9 @@ export abstract class ImageEditorControllerSelectionActions extends ImageEditorC
     sendSelectionToBackForController(this.getControllerInstance());
   }
 
-  async insertImage(dataUrl: string, name: string | null = null) {
+  async insertImage(dataUrl: string, name: string | null = null, isCurrent?: () => boolean) {
     flushEditorFreehandCompletion(this.canvas);
-    await insertImageForController(this.getControllerInstance(), dataUrl, name);
+    return insertImageForController(this.getControllerInstance(), dataUrl, name, isCurrent);
   }
 
   insertRichShape(id: string, o?: { rough?: unknown; customDefinition?: unknown }) {

@@ -5,15 +5,29 @@ import type {
 } from '../../../../features/editor/document/technical-data';
 import { insertEditorControllerRichShapeFromAdapter } from '../rich-shape-adapter';
 import type { EditorInsertionControllerApi } from './contracts';
+import {
+  getEditorDocumentTransitionRevision,
+  hasPendingEditorDocumentTransition,
+} from '../../history/transition-queue';
 
 export async function insertEditorControllerImage(
   controller: EditorInsertionControllerApi,
   dataUrl: string,
-  name: string | null = null
-): Promise<void> {
-  await insertEditorImageObject({
-    canvas: controller.canvas,
-    source: controller.source,
+  name: string | null = null,
+  isCurrent?: () => boolean
+): Promise<boolean> {
+  const { canvas, source } = controller;
+  if (isCurrent?.() === false || hasPendingEditorDocumentTransition(canvas)) return false;
+  const revision = getEditorDocumentTransitionRevision(canvas);
+  return insertEditorImageObject({
+    canvas,
+    source,
+    isCurrent: () =>
+      isCurrent?.() !== false &&
+      controller.canvas === canvas &&
+      controller.source === source &&
+      !hasPendingEditorDocumentTransition(canvas) &&
+      getEditorDocumentTransitionRevision(canvas) === revision,
     dataUrl,
     name,
     prepareObject: (object) => controller.prepareObject(object),

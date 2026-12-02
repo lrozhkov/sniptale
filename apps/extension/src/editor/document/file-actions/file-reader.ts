@@ -1,5 +1,5 @@
 function readFileWithReader<T extends 'readAsText' | 'readAsDataURL'>(
-  file: File,
+  file: Blob,
   method: T
 ): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -14,6 +14,6 @@ export function readFileAsText(file: File): Promise<string> {
   return readFileWithReader(file, 'readAsText');
 }
 
-export function readFileAsDataUrl(file: File): Promise<string> {
+export function readFileAsDataUrl(file: Blob): Promise<string> {
   return readFileWithReader(file, 'readAsDataURL');
 }

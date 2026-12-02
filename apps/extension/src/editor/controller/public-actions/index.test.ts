@@ -183,6 +183,19 @@ function runImageInsertionSuite() {
     expect(options.commitHistory).toHaveBeenCalledOnce();
     expect(options.syncRuntimeState).toHaveBeenCalledOnce();
   });
+
+  it('disposes a decoded image when its destination document changes before insertion', async () => {
+    const canvas = createCanvas();
+    const image = { dispose: vi.fn() };
+    const options = createImageOptions();
+    mocks.createInsertedImageObjectMock.mockResolvedValue(image);
+    await expect(
+      insertEditorImageObject({ ...options, canvas: canvas as never, isCurrent: () => false })
+    ).resolves.toBe(false);
+    expect(image.dispose).toHaveBeenCalledOnce();
+    expect(canvas.add).not.toHaveBeenCalled();
+    expect(options.commitHistory).not.toHaveBeenCalled();
+  });
 }
 
 function runTechnicalDataSuite() {

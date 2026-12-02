@@ -9,7 +9,7 @@ import {
 } from '../document/page-session';
 import { flushEditorDocumentForExit } from '../document/file-actions/checkpoint-exit';
 import {
-  captureEditorDocumentOpenOperation,
+  beginEditorDocumentOpenOperation,
   isCurrentEditorDocumentOpenOperation,
 } from '../document/file-actions/operation';
 import { useEditorStore } from '../state/useEditorStore';
@@ -172,7 +172,7 @@ export async function openRecentEditorImage(args: {
   const autosave = controller.autosaveService;
   if (!autosave || !controller.isDocumentReadyForExport())
     throw new Error('The editor is not ready.');
-  const token = captureEditorDocumentOpenOperation(controller);
+  const token = beginEditorDocumentOpenOperation(controller);
   const ownsOperation = () =>
     isCurrentEditorDocumentOpenOperation(token) && controller.autosaveService === autosave;
   const isCurrent = () =>

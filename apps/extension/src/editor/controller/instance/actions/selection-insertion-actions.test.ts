@@ -35,7 +35,8 @@ it('routes selection insertion commands through the public api adapter', async (
   expect(mocks.insertEditorControllerImage).toHaveBeenCalledWith(
     { id: 'adapter' },
     'data:image/png;base64,image',
-    'image.png'
+    'image.png',
+    undefined
   );
   expect(mocks.insertEditorControllerTechnicalData).toHaveBeenCalledWith(
     { id: 'adapter' },

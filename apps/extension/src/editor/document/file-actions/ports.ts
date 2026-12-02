@@ -17,7 +17,7 @@ export interface EditorDocumentOpenPort extends CanvasReadyPort {
 }
 
 export interface EditorDocumentInsertImagePort {
-  insertImage(dataUrl: string, name?: string | null): Promise<void>;
+  insertImage(dataUrl: string, name?: string | null, isCurrent?: () => boolean): Promise<boolean>;
 }
 
 export interface EditorDocumentExportPort {

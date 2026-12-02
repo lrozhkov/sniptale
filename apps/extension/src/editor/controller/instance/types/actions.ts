@@ -55,7 +55,7 @@ export interface EditorControllerInstanceLifecycleActions {
   setActiveTool(tool: EditorTool): void;
   suspendToolMode(): void;
   setCropSelectionMouseEnabled(enabled: boolean): void;
-  insertImage(dataUrl: string, name?: string | null): Promise<void>;
+  insertImage(dataUrl: string, name?: string | null, isCurrent?: () => boolean): Promise<boolean>;
   insertTechnicalData(
     kinds: readonly EditorTechnicalDataKind[],
     layout?: EditorTechnicalDataLayout

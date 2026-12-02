@@ -23,6 +23,7 @@ import {
   insertEditorControllerTechnicalData,
 } from './actions';
 import type { EditorInsertionControllerApi } from './contracts';
+import { runEditorDocumentTransition } from '../../history/transition-queue';
 
 function createController(): EditorInsertionControllerApi {
   return {
@@ -63,7 +64,7 @@ function registerImageInsertionTest() {
   it('forwards image insertions through the public actions seam', async () => {
     const controller = createController();
 
-    await insertEditorControllerImage(controller, 'data-url', 'Layer');
+    await expect(insertEditorControllerImage(controller, 'data-url', 'Layer')).resolves.toBe(true);
     const handlers = mocks.insertEditorImageObjectMock.mock.calls[0]?.[0];
 
     expect(mocks.insertEditorImageObjectMock).toHaveBeenCalledWith(
@@ -77,6 +78,35 @@ function registerImageInsertionTest() {
       })
     );
     invokeInsertionCallbacks(handlers, controller, 4);
+    expect(handlers.isCurrent()).toBe(true);
+    Object.defineProperty(controller, 'source', { value: { id: 'other-source' } });
+    expect(handlers.isCurrent()).toBe(false);
+    Object.defineProperty(controller, 'canvas', { value: { id: 'other-canvas' } });
+    expect(handlers.isCurrent()).toBe(false);
+  });
+}
+
+function registerImageTransitionTest() {
+  it('invalidates an in-flight decode when a document transition starts on the same canvas', async () => {
+    const canvas = {} as NonNullable<EditorInsertionControllerApi['canvas']>;
+    const controller = { ...createController(), canvas };
+    const { promise, resolve } = Promise.withResolvers<void>();
+    let active = true;
+    await insertEditorControllerImage(controller, 'data-url', 'Layer', () => active);
+    const handlers = mocks.insertEditorImageObjectMock.mock.calls[0]?.[0];
+    expect(handlers.isCurrent()).toBe(true);
+    active = false;
+    expect(handlers.isCurrent()).toBe(false);
+    active = true;
+    const transition = runEditorDocumentTransition(canvas, () => promise);
+    expect(handlers.isCurrent()).toBe(false);
+    await expect(insertEditorControllerImage(controller, 'data-url', 'Blocked')).resolves.toBe(
+      false
+    );
+    expect(mocks.insertEditorImageObjectMock).toHaveBeenCalledOnce();
+    resolve();
+    await transition;
+    expect(handlers.isCurrent()).toBe(false);
   });
 }
 
@@ -124,10 +154,11 @@ function registerRichShapeInsertionTest() {
 describe('editor-controller public api insertions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.insertEditorImageObjectMock.mockResolvedValue(undefined);
+    mocks.insertEditorImageObjectMock.mockResolvedValue(true);
   });
 
   registerImageInsertionTest();
+  registerImageTransitionTest();
   registerTechnicalDataInsertionTest();
   registerRichShapeInsertionTest();
 });

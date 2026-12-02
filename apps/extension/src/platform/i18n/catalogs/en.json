@@ -3996,6 +3996,28 @@
       "autoRatio": "Auto",
       "restorePrompt": "Restore prompt"
     },
+    "imageLayerLibrary": {
+      "addImage": "Add image",
+      "title": "Image library",
+      "backToLayers": "Back to layers",
+      "backToLibrary": "Back to image library",
+      "search": "Search images",
+      "filter": "Filter images",
+      "all": "All",
+      "screenshot": "Screenshots",
+      "image": "Files",
+      "preview": "Preview",
+      "fromComputer": "From computer",
+      "insert": "Insert",
+      "inserting": "Inserting…",
+      "loading": "Loading images…",
+      "libraryFailed": "Could not load the image library.",
+      "unavailable": "Could not load the image.",
+      "empty": "No images in the library yet.",
+      "noMatches": "No images match your search.",
+      "insertFailed": "Could not insert the image.",
+      "more": "Show more"
+    },
     "raster": {
       "brush": "Brush",
       "opacity": "Opacity",

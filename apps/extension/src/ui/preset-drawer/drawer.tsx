@@ -268,6 +268,7 @@ export function PresetDrawerHost(props: {
 /** Point-detail curtain sharing the inspector drawer host, lease, motion, and native scroll owner. */
 export function ReviewInspectorDetailDrawer(props: {
   title: string;
+  role?: 'dialog';
   parentTitle?: string | undefined;
   backLabel?: string | undefined;
   backDisabled?: boolean | undefined;
@@ -395,6 +396,7 @@ export function ReviewInspectorDetailDrawer(props: {
     <section
       ref={attachDrawer}
       className="review-preset-drawer review-detail-drawer"
+      role={props.role}
       aria-labelledby={titleId}
       data-ui={props.dataUi ?? 'gallery.videoReview.pointDrawer'}
       data-local-space-activation="true"
