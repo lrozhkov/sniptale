@@ -1,3 +1,4 @@
+import { findRasterContentObject } from '../../controller/document/layers';
 import { rasterComputeFailure } from '../../raster-editing/compute';
 import { translate } from '../../../platform/i18n';
 import { normalizeEditorImageSettings } from '../../../features/editor/document/image-types';
@@ -195,6 +196,8 @@ function createLayerEffectActionProps(
       reportFailure(
         runRasterLayerAction(layerId, () => controller.applyLayerEffect(layerId, effect))
       ),
+    bakeLayerEffects: (layerId: string) => reportFailure(controller.bakeLayerEffects(layerId)),
+    canBakeLayerEffects: (layerId: string) => !!findRasterContentObject(controller.canvas, layerId),
     applyLayerTransformation: (layerId: string, transformationId: EditorLayerTransformationId) =>
       runRasterLayerAction(layerId, () =>
         controller.applyLayerTransformation(layerId, transformationId)

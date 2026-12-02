@@ -83,10 +83,10 @@ it('updates draft dimensions, toggles aspect ratio lock, and applies resize', ()
     button.textContent?.includes('editor.toolbar.layerEffectsApplyResize')
   );
   const widthInputProps = numericValueFieldMock.mock.calls.at(0)?.[0] as
-    | { onPreviewValue?: (value: number) => void }
+    | { onCommitValue?: (value: number) => void }
     | undefined;
 
-  act(() => widthInputProps?.onPreviewValue?.(320));
+  act(() => widthInputProps?.onCommitValue?.(320));
   act(() => lockButton?.click());
   act(() => applyButton?.click());
 
@@ -117,18 +117,18 @@ it('keeps both dimension inputs and the lock icon on the same compact row', () =
 
   const inputs = numericValueFieldMock.mock.calls.map((call) => call[0]);
   expect(inputs).toHaveLength(2);
-  expect(inputs[0]).toEqual(expect.objectContaining({ unit: 'px', value: 160 }));
-  expect(inputs[1]).toEqual(expect.objectContaining({ unit: 'px', value: 120 }));
+  expect(inputs[0]).toEqual(expect.objectContaining({ value: 160 }));
+  expect(inputs[1]).toEqual(expect.objectContaining({ value: 120 }));
   expect(container?.querySelector('button[title="editor.compact.keepAspectRatio"]')).not.toBeNull();
 });
 
 it('passes numeric dimension values directly into the deferred state updater', () => {
   const { setLayerSizeDraft, updateLockedDraft } = renderControls();
   const widthInputProps = numericValueFieldMock.mock.calls.at(0)?.[0] as
-    | { onPreviewValue?: (value: number) => void }
+    | { onCommitValue?: (value: number) => void }
     | undefined;
 
-  act(() => widthInputProps?.onPreviewValue?.(320));
+  act(() => widthInputProps?.onCommitValue?.(320));
 
   const draftUpdater = setLayerSizeDraft.mock.calls[0]?.[0] as
     | ((state: { width: number; height: number }) => { width: number; height: number })

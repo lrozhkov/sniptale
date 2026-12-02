@@ -88,8 +88,8 @@ for (const { width, height, locale, theme } of variants) {
       const layerTitleLeft = (await layerName.boundingBox())!.x;
       const modeNames =
         locale === 'ru'
-          ? ['Параметры', 'Размеры', 'Фильтры']
-          : ['Parameters', 'Dimensions', 'Filters'];
+          ? ['Коррекция', 'Трансформ', 'Фильтры']
+          : ['Adjustments', 'Transform', 'Filters'];
       const modes = panel.getByRole('group', {
         name: label('editor.toolbar.layerEffectsTitle'),
         exact: true,
@@ -105,6 +105,24 @@ for (const { width, height, locale, theme } of variants) {
         );
       }
       await expect.poll(toolbarStyles).toEqual(toolbarBefore);
+      await modes.getByRole('button', { name: modeNames[1], exact: true }).click();
+      const widthField = panel.getByRole('textbox', {
+        name: label('editor.compact.widthDimension'),
+      });
+      const heightField = panel.getByRole('textbox', {
+        name: label('editor.compact.heightDimension'),
+      });
+      const lock = panel.getByRole('button', { name: label('editor.compact.keepAspectRatio') });
+      await expect(widthField).toBeVisible();
+      const [widthBox, lockBox, heightBox] = await Promise.all([
+        widthField.boundingBox(),
+        lock.boundingBox(),
+        heightField.boundingBox(),
+      ]);
+      expect(widthBox!.x).toBeLessThan(lockBox!.x);
+      expect(lockBox!.x).toBeLessThan(heightBox!.x);
+      await page.screenshot({ path: info.outputPath('transform.png') });
+      await modes.getByRole('button', { name: modeNames[0], exact: true }).click();
       const brightness = panel.getByRole('slider', {
         name: label('editor.layerEffects.brightness'),
       });
@@ -147,6 +165,16 @@ for (const { width, height, locale, theme } of variants) {
         page
           .locator('[data-ui="editor.canvas.layer"] canvas.lower-canvas')
           .evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+      await add.click();
+      await expect(drawer).toHaveCSS('animation-name', 'review-preset-enter');
+      const invert = label('editor.layerEffects.invert');
+      await search.fill(invert);
+      const poster = drawer.getByRole('button', { name: invert, exact: true }).locator('img');
+      await expect
+        .poll(() => poster.evaluate((image: HTMLImageElement) => image.naturalWidth))
+        .toBeGreaterThan(0);
+      await search.press('Escape');
+      await expect(drawer).toBeHidden();
       const acceptedPreview = await liveImage();
       await opened(vignette);
       await expect.poll(liveImage).not.toBe(acceptedPreview);
@@ -252,9 +280,35 @@ for (const { width, height, locale, theme } of variants) {
         .getByRole('button', { name: label('editor.toolbar.layerEffectsFilters'), exact: true })
         .click();
       await expect.poll(filterIds).toEqual(['sepia', 'vignette']);
-      await stage.getByRole('button', { name: label('editor.toolbar.layerEffectsRemove') }).click();
-      await expect.poll(filterIds).toEqual(['sepia']);
-      await expect.poll(() => renderedImage(page)).not.toBe(saved);
+      await panel
+        .locator('[data-layer-filter="sepia"]')
+        .getByRole('button', { name: label('editor.toolbar.layerEffectsRemove') })
+        .click();
+      await expect.poll(filterIds).toEqual(['vignette']);
+      const beforeBake = await renderedImage(page);
+      const sourceBeforeBake = await page.evaluate(
+        () => window.__sniptaleEditorHarness!.exportDocument().sourceImageData
+      );
+      const bake = panel.getByRole('button', { name: label('editor.layerEffects.bakeEffects') });
+      await bake.click();
+      await expect.poll(filterIds).toEqual([]);
+      await expect.poll(() => renderedImage(page)).toBe(beforeBake);
+      const baked = await page.evaluate(() => window.__sniptaleEditorHarness!.exportDocument());
+      expect(baked.canvasJson).toContain(
+        `"sniptaleRasterOriginalData":${JSON.stringify(baked.sourceImageData)}`
+      );
+      await ui('editor.floating.tool-rail.history.undo').click();
+      await expect
+        .poll(() =>
+          page.evaluate(() => window.__sniptaleEditorHarness!.exportDocument().canvasJson)
+        )
+        .toContain('"id":"vignette"');
+      await expect.poll(() => renderedImage(page)).toBe(beforeBake);
+      await expect
+        .poll(() =>
+          page.evaluate(() => window.__sniptaleEditorHarness!.exportDocument().sourceImageData)
+        )
+        .toBe(sourceBeforeBake);
     } finally {
       host.server.close();
     }

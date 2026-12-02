@@ -11,6 +11,8 @@ import type { EditorInspectorLayerEffectsState } from './shared';
 export interface EditorInspectorLayerEffectActions {
   onOpenLayerEffects: EditorLayerEffectsOpenHandler;
   applyLayerEffect: (layerId: string, effect: EditorRasterEffect) => Promise<void> | void;
+  bakeLayerEffects?: ((layerId: string) => Promise<void>) | undefined;
+  canBakeLayerEffects?: ((layerId: string) => boolean) | undefined;
   updateLayerEffect: (
     layerId: string,
     effect: EditorRasterEffect,

@@ -78,3 +78,21 @@
 .layer-effects-inspector .review-preset-field {
   padding-inline: 0;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .layer-effects-inspector:not(:has(.review-preset-drawer))
+    :is(.layer-effects-header, .layer-effects-content),
+  [data-ui='editor.floating.layer-effects-panel']:not(:has(.review-preset-drawer))
+    > .layer-effects-panel-back {
+    animation: layer-effects-return var(--sniptale-duration-normal) var(--sniptale-ease-standard);
+  }
+}
+
+@keyframes layer-effects-return {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

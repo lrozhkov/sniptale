@@ -174,6 +174,8 @@ function buildCompactDocumentActions(
     onResizeLayer: params.onResizeLayer,
     onOpenLayerEffects: params.onOpenLayerEffects,
     applyLayerEffect: params.applyLayerEffect,
+    bakeLayerEffects: params.bakeLayerEffects,
+    canBakeLayerEffects: params.canBakeLayerEffects,
     updateLayerEffect: params.updateLayerEffect,
     previewLayerEffect: params.previewLayerEffect,
     resetLayerEffectPreview: params.resetLayerEffectPreview,

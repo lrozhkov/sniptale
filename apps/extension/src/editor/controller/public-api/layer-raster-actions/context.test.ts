@@ -1,11 +1,17 @@
+// @vitest-environment jsdom
 import { expect, it, vi } from 'vitest';
-import { Canvas, Rect } from 'fabric';
+import { Canvas, FabricImage, Rect } from 'fabric';
 import { RasterComputeError } from '../../../raster-editing/compute';
 import type { EditorRasterEffect } from '../../../../features/editor/document/effects';
 import { runEditorDocumentTransition } from '../../history/transition-queue';
 
 const runtimeMocks = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock('../../../raster-editing/runtime', () => ({ getEditorRasterRuntime: runtimeMocks.get }));
+const loadBakedImage = vi.hoisted(() => vi.fn());
+vi.mock('fabric', async (importOriginal) => {
+  const original = await importOriginal<typeof import('fabric')>();
+  return { ...original, util: { ...original.util, loadImage: loadBakedImage } };
+});
 
 const effectMocks = vi.hoisted(() => ({
   applyEffect: vi.fn(async () => undefined),
@@ -25,6 +31,7 @@ vi.mock('../../layer-effects/raster-mutations/effects', () => ({
 
 import {
   applyEditorControllerLayerEffect,
+  bakeEditorControllerLayerEffects,
   previewEditorControllerLayerEffect,
   removeEditorControllerLayerEffect,
   resetEditorControllerLayerEffectPreview,
@@ -62,6 +69,148 @@ function createReachableSourceController() {
     syncRuntimeState: vi.fn(),
   } satisfies LayerRasterReachableSourceContextController;
 }
+
+function bakeFixture() {
+  const original = document.createElement('canvas');
+  original.width = 4;
+  original.height = 3;
+  const image = new FabricImage(original, { cropX: 1, width: 3, height: 3, left: 23 });
+  image.sniptaleId = 'image';
+  image.sniptaleType = 'image';
+  image.sniptaleEffects = [{ id: 'invert', enabled: true }];
+  image.sniptaleRasterColorData = 'data:image/png;base64,QQ==';
+  const canvas: Canvas = Object.assign(Object.create(Canvas.prototype), {
+    getObjects: () => [image],
+    requestRenderAll: vi.fn(),
+  });
+  const controller = { ...createMutationController(), canvas };
+  const runtime = {
+    getSnapshot: vi.fn(() => ({ busy: false })),
+    clearPreparedPreview: vi.fn(),
+    refresh: vi.fn(),
+  };
+  runtimeMocks.get.mockReturnValue(runtime);
+  return { controller, image, original, runtime };
+}
+
+it.each(['image', 'source-image'] as const)(
+  'bakes %s while keeping crop and identity',
+  async (type) => {
+    const { controller, image, original, runtime } = bakeFixture();
+    image.sniptaleType = type;
+    if (type === 'image') {
+      const filtered = document.createElement('canvas');
+      filtered.width = 4;
+      filtered.height = 3;
+      const context = filtered.getContext('2d')!;
+      context.fillStyle = 'blue';
+      context.fillRect(0, 0, 4, 3);
+      image._filteredEl = filtered;
+      image._element = filtered;
+    }
+    const baked = new Image(4, 3);
+    loadBakedImage.mockResolvedValueOnce(baked);
+    await bakeEditorControllerLayerEffects(
+      type === 'source-image'
+        ? {
+            ...controller,
+            source: {
+              id: 'image',
+              name: null,
+              dataUrl: original.toDataURL(),
+              intrinsicWidth: 4,
+              intrinsicHeight: 3,
+              displayWidth: 3,
+              displayHeight: 3,
+              left: 23,
+              top: 0,
+              locked: false,
+              visible: true,
+            },
+          }
+        : controller,
+      'image'
+    );
+    expect(image.getElement()).toBe(baked);
+    expect(image._originalElement).not.toBe(original);
+    expect(image.sniptaleEffects).toEqual([]);
+    expect(image.sniptaleRasterColorData).toBeUndefined();
+    expect(image.sniptaleRasterOriginalData).toMatch(/^data:image\/png;base64,/u);
+    if (type === 'image') expect(image.sniptaleRasterOriginalData).not.toBe(original.toDataURL());
+    expect(image.sniptaleRasterState?.crop).toEqual({ x: 1, y: 0, width: 3, height: 3 });
+    expect(image).toMatchObject({ left: 23, sniptaleId: 'image' });
+    if (type === 'source-image')
+      expect(controller.setSource).toHaveBeenCalledWith(
+        expect.objectContaining({ dataUrl: image.sniptaleRasterOriginalData })
+      );
+    expect(runtime.clearPreparedPreview).toHaveBeenCalledOnce();
+    expect(runtime.refresh).toHaveBeenCalledOnce();
+    expect(controller.commitHistory).toHaveBeenCalledOnce();
+  }
+);
+
+it('refuses to bake a busy, locked, or transitioning raster and ignores an empty effect stack', async () => {
+  const { controller, image, runtime } = bakeFixture();
+  runtime.getSnapshot.mockReturnValueOnce({ busy: true });
+  await expect(bakeEditorControllerLayerEffects(controller, 'image')).rejects.toMatchObject({
+    code: 'cancelled',
+  });
+  image.sniptaleContentLocked = true;
+  await expect(bakeEditorControllerLayerEffects(controller, 'image')).rejects.toMatchObject({
+    code: 'cancelled',
+  });
+  image.sniptaleContentLocked = false;
+  const gate = Promise.withResolvers<void>();
+  const transition = runEditorDocumentTransition(controller.canvas, () => gate.promise);
+  try {
+    await expect(bakeEditorControllerLayerEffects(controller, 'image')).rejects.toMatchObject({
+      code: 'cancelled',
+    });
+  } finally {
+    gate.resolve();
+    await transition;
+  }
+  image.sniptaleEffects = [];
+  await bakeEditorControllerLayerEffects(controller, 'image');
+  expect(controller.commitHistory).not.toHaveBeenCalled();
+});
+
+it('keeps the original and both raster resources if an Undo predecessor would exceed budget', async () => {
+  const { controller, image, original, runtime } = bakeFixture();
+  const bytes = 33 * 1024 * 1024;
+  const originalData = `data:image/png;base64,${'A'.repeat(bytes)}`;
+  const colorData = `data:image/png;base64,${'B'.repeat(bytes)}`;
+  image.sniptaleRasterOriginalData = originalData;
+  image.sniptaleRasterColorData = colorData;
+  loadBakedImage.mockResolvedValueOnce(new Image(4, 3));
+  await expect(bakeEditorControllerLayerEffects(controller, 'image')).rejects.toMatchObject({
+    code: 'resource-limit',
+  });
+  expect(image.getElement()).toBe(original);
+  expect(image.sniptaleRasterOriginalData === originalData).toBe(true);
+  expect(image.sniptaleRasterColorData === colorData).toBe(true);
+  expect(image.sniptaleEffects).toEqual([{ id: 'invert', enabled: true }]);
+  expect(runtime.refresh).not.toHaveBeenCalled();
+  expect(controller.commitHistory).not.toHaveBeenCalled();
+});
+
+it('preserves accepted pixels and history when the original changes during baking', async () => {
+  const { controller, image, original } = bakeFixture();
+  const loading = Promise.withResolvers<void>();
+  const result = Promise.withResolvers<HTMLImageElement>();
+  loadBakedImage.mockImplementationOnce(() => {
+    loading.resolve();
+    return result.promise;
+  });
+  const operation = bakeEditorControllerLayerEffects(controller, 'image');
+  await loading.promise;
+  image._originalElement = document.createElement('canvas');
+  result.resolve(new Image(4, 3));
+  await expect(operation).rejects.toMatchObject({ code: 'cancelled' });
+  expect(image.getElement()).toBe(original);
+  expect(image.sniptaleEffects).toEqual([{ id: 'invert', enabled: true }]);
+  expect(controller.commitHistory).not.toHaveBeenCalled();
+});
 
 function readFirstCall(mock: ReturnType<typeof vi.fn>) {
   const args = mock.mock.calls[0]?.[0];

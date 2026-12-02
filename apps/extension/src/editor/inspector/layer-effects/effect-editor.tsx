@@ -4,7 +4,7 @@ import { FlipHorizontal2, FlipVertical2, RotateCcw, RotateCw } from 'lucide-reac
 import type { EditorSelectionState } from '../../../features/editor/document/types';
 import type { EditorLayerTransformationId } from '../../controller/layer-effects/registry';
 import { ToggleGrid } from '../../chrome/ui';
-import { EditorInspectorDetails } from '../grouped';
+import { INSPECTOR_SECTION_LABEL_CLASS_NAME } from '../chrome';
 import { translateLayerEffectName, translateLayerEffects } from './helpers';
 import { ResizeTransformationControls } from './resize-controls';
 import type { EditorInspectorLayerEffectsProps } from './types';
@@ -36,7 +36,7 @@ const TRANSFORMATION_ACTIONS: Array<{
   },
 ];
 
-const EDITOR_INSPECTOR_SECTION_CLASS_NAME = 'py-2 first:pt-0 last:pb-0 focus:outline-none';
+const EDITOR_INSPECTOR_SECTION_CLASS_NAME = 'sniptale-parameter-stack focus:outline-none';
 
 function LayerTransformationActions(props: {
   applyLayerTransformation: EditorInspectorLayerEffectsProps['applyLayerTransformation'];
@@ -46,6 +46,7 @@ function LayerTransformationActions(props: {
     <ToggleGrid
       ariaLabel={translateLayerEffects('editor.layerEffects.flipAndRotate')}
       columns={4}
+      optionClassName="h-8! w-8 px-0!"
       options={TRANSFORMATION_ACTIONS.map((action) => ({
         active: false,
         icon: action.icon,
@@ -80,17 +81,6 @@ function TransformationEditor(
       data-section="transformations"
       tabIndex={-1}
     >
-      <EditorInspectorDetails
-        initiallyOpen
-        label={translateLayerEffects('editor.layerEffects.flipAndRotate')}
-        level="section"
-        preferenceId="layer-effects:transformations"
-      >
-        <LayerTransformationActions
-          applyLayerTransformation={props.applyLayerTransformation}
-          layerId={props.layerId}
-        />
-      </EditorInspectorDetails>
       {props.showResizeControls ? (
         <ResizeTransformationControls
           layerId={props.layerId}
@@ -104,6 +94,15 @@ function TransformationEditor(
           onResizeLayer={props.onResizeLayer}
         />
       ) : null}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+        <span className={INSPECTOR_SECTION_LABEL_CLASS_NAME}>
+          {translateLayerEffects('editor.layerEffects.flipAndRotate')}
+        </span>
+        <LayerTransformationActions
+          applyLayerTransformation={props.applyLayerTransformation}
+          layerId={props.layerId}
+        />
+      </div>
     </section>
   );
 }

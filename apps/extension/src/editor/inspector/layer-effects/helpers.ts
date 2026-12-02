@@ -34,7 +34,7 @@ function findImageChildEffectsTarget(
 ): EditorLayerEffectsTarget | null {
   for (const child of children) {
     if (child.id === id && (child.type === 'image' || child.type === 'source-image'))
-      return { id: child.id, name: child.name, effects: child.effects ?? [] };
+      return { id: child.id, name: child.name, effects: child.effects ?? [], type: child.type };
     const nested = child.groupChildren && findImageChildEffectsTarget(child.groupChildren, id);
     if (nested) return nested;
   }
@@ -47,7 +47,8 @@ export function findLayerEffectsTarget(
   id: string
 ): EditorLayerEffectsTarget | null {
   for (const layer of layers) {
-    if (layer.id === id) return { id: layer.id, name: layer.name, effects: layer.effects };
+    if (layer.id === id)
+      return { id: layer.id, name: layer.name, effects: layer.effects, type: layer.type };
     const child = layer.groupChildren && findImageChildEffectsTarget(layer.groupChildren, id);
     if (child) return child;
   }

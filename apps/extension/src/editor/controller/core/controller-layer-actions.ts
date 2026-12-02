@@ -24,6 +24,7 @@ import {
 } from '../instance/actions/selection';
 import type { EditorLayerTransformationId } from '../layer-effects/registry';
 import { ImageEditorControllerCropActions } from './controller-crop-actions';
+import { bakeEditorControllerLayerEffects } from '../public-api/layer-raster-actions/effects';
 
 export abstract class ImageEditorControllerLayerActions extends ImageEditorControllerCropActions {
   reorderLayer(draggedId: string, targetId: string) {
@@ -93,6 +94,11 @@ export abstract class ImageEditorControllerLayerActions extends ImageEditorContr
   async applyLayerEffect(id: string, effect: EditorRasterEffect) {
     flushEditorFreehandCompletion(this.canvas);
     await applyLayerEffectForController(this.getControllerInstance(), id, effect);
+  }
+
+  async bakeLayerEffects(id: string) {
+    flushEditorFreehandCompletion(this.canvas);
+    await bakeEditorControllerLayerEffects(this.getControllerInstance().getPublicApiAdapter(), id);
   }
 
   async updateLayerEffect(id: string, effect: EditorRasterEffect, moveBy?: -1 | 1) {

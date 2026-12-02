@@ -18,6 +18,8 @@ vi.mock('../../../platform/i18n', async (importOriginal) => ({
 import { EditorInspectorLayerEffectsPanel } from './';
 import { getAppliedRasterEffect } from './shared';
 import { getLayerEffectCategoryLabel, resolveLayerEffectsActiveLayer } from './helpers';
+import { pickLayerEffectControlProps } from './props';
+import { createDefaultEditorRasterEffect } from '../../controller/layer-effects/registry';
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -158,6 +160,105 @@ it('renders accepted brightness and neutral contrast sliders without opening a c
   expect(container?.querySelector('.review-preset-drawer')).toBeNull();
   expect(props.previewLayerEffect).not.toHaveBeenCalled();
 });
+
+it('shows a real poster in the catalogue and forwards Bake from the image inspector', async () => {
+  const bake = vi.fn(async () => {});
+  const props = renderPanel({
+    bakeLayerEffects: bake,
+    layerEffectsState: { activeEffectId: null, category: 'filters', layerId: 'layer-1', query: '' },
+  });
+  expect(pickLayerEffectControlProps(props).bakeLayerEffects).toBe(bake);
+  const add = container?.querySelector<HTMLButtonElement>('.review-preset-field button');
+  await act(async () => add?.click());
+  expect(container?.querySelector('img[src$="review-filter-invert.webp"]')).not.toBeNull();
+  expect(container?.querySelector('img[src$="review-filter-monochrome.webp"]')).not.toBeNull();
+  await act(async () => {
+    container
+      ?.querySelector('.review-preset-drawer input')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  const button = container?.querySelector<HTMLButtonElement>(
+    'button[title="editor.layerEffects.bakeEffectsHint"]'
+  );
+  await act(async () => button?.click());
+  expect(bake).toHaveBeenCalledWith('layer-1');
+});
+
+it('hides Bake when the raster permission owner rejects the target', () => {
+  const canBakeLayerEffects = vi.fn(() => false);
+  const props = renderPanel({
+    bakeLayerEffects: vi.fn(async () => {}),
+    canBakeLayerEffects,
+    layerEffectsState: { activeEffectId: null, category: 'filters', layerId: 'layer-1', query: '' },
+  });
+  expect(pickLayerEffectControlProps(props).canBakeLayerEffects).toBe(canBakeLayerEffects);
+  expect(canBakeLayerEffects).toHaveBeenCalledWith('layer-1');
+  expect(
+    container?.querySelector('button[title="editor.layerEffects.bakeEffectsHint"]')
+  ).toBeNull();
+});
+
+it('edits the retained filter rows and can add a filter from the illustrated catalog', async () => {
+  const vignette = createDefaultEditorRasterEffect('vignette');
+  const sepia = createDefaultEditorRasterEffect('sepia');
+  const props = renderPanel({
+    layers: [createLayer({ effects: [vignette, sepia] })],
+    layerEffectsState: { activeEffectId: null, category: 'filters', layerId: 'layer-1', query: '' },
+  });
+  const featured = container?.querySelector('[data-layer-filter="vignette"]');
+  const secondary = container?.querySelector('[data-layer-filter="sepia"]');
+  const click = async (container: ParentNode | null | undefined, selector: string) => {
+    const button = container?.querySelector<HTMLButtonElement>(selector);
+    if (!button) throw new Error('Expected enabled layer effect action');
+    await act(async () => button.click());
+  };
+  await click(featured, '.sniptale-disclosure-trigger');
+  expect(featured?.querySelector('fieldset')).not.toBeNull();
+  await click(featured, '.sniptale-disclosure-trigger');
+  expect(featured?.querySelector('fieldset')).toBeNull();
+  await click(featured, '[role="switch"]');
+  await click(featured, 'button[title="videoEditor.sidebar.sourceFiltersDown"]');
+  await click(secondary, 'button[title="videoEditor.sidebar.sourceFiltersUp"]');
+  await click(featured, '.sniptale-disclosure-trigger');
+  await click(featured, 'button[title="editor.toolbar.layerEffectsRemove"]');
+  expect(featured?.querySelector('fieldset')).toBeNull();
+  expect(props.updateLayerEffect).toHaveBeenCalledWith('layer-1', { ...vignette, enabled: false });
+  expect(props.updateLayerEffect).toHaveBeenCalledWith('layer-1', vignette, 1);
+  expect(props.updateLayerEffect).toHaveBeenCalledWith('layer-1', sepia, -1);
+  expect(props.removeLayerEffect).toHaveBeenCalledWith('layer-1', 'vignette');
+  await click(container, '.review-preset-field button');
+  const poster = container?.querySelector('img[src$="review-filter-invert.webp"]');
+  const choice = poster?.closest('button');
+  await act(async () => choice?.click());
+  const footer = container?.querySelector('.review-preset-drawer footer');
+  const add = Array.from(footer?.querySelectorAll('button') ?? []).find((button) =>
+    button.textContent?.includes('common.actions.add')
+  );
+  await act(async () => add?.click());
+  expect(props.applyLayerEffect).toHaveBeenCalledWith('layer-1', { id: 'invert', enabled: true });
+});
+
+it.each([
+  { type: 'background', effects: [ACTIVE_EFFECT] },
+  { type: 'image', effects: [{ ...ACTIVE_EFFECT, enabled: false }] },
+] satisfies Array<Partial<EditorLayerItem>>)(
+  'hides Bake for $type without a bakeable stack',
+  (layer) => {
+    renderPanel({
+      bakeLayerEffects: vi.fn(async () => {}),
+      layers: [createLayer(layer)],
+      layerEffectsState: {
+        activeEffectId: null,
+        category: 'filters',
+        layerId: 'layer-1',
+        query: '',
+      },
+    });
+    expect(
+      container?.querySelector('button[title="editor.layerEffects.bakeEffectsHint"]')
+    ).toBeNull();
+  }
+);
 
 it('restores the accepted slider value when the correction command rejects', async () => {
   const updateLayerEffect = vi.fn(async () => {
@@ -356,6 +457,7 @@ it('keeps root vector effects supported without admitting nested vector or group
   expect(resolveLayerEffectsActiveLayer([vector, parent], selected(vector.id), vector.id)).toEqual({
     id: vector.id,
     name: vector.name,
+    type: vector.type,
     effects: vector.effects,
   });
   expect(
@@ -384,6 +486,7 @@ it('resolves source-image descendants already admitted by the raster toolbar and
   expect(resolveLayerEffectsActiveLayer([parent], selection, child.id)).toEqual({
     id: child.id,
     name: child.name,
+    type: child.type,
     effects: child.effects,
   });
 });

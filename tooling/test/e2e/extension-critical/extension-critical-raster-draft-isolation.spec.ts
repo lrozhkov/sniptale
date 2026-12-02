@@ -347,3 +347,50 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     );
   }
 }
+
+test('keeps accepted filter pixels visible and renders the shared stack once after a stroke', async ({
+  page,
+  hostOrigin,
+}, info) => {
+  await page.addInitScript(() => {
+    Worker.prototype.postMessage = new Proxy(Worker.prototype.postMessage, {
+      apply(post, worker: Worker, args: [{ command?: { kind?: string } }]) {
+        if (args[0]?.command?.kind === 'source-filters') {
+          const root = document.documentElement;
+          root.dataset['filterJobs'] = String(Number(root.dataset['filterJobs'] ?? 0) + 1);
+        }
+        Reflect.apply(post, worker, args);
+      },
+    });
+  });
+  const jobs = () =>
+    page.evaluate(() => Number(document.documentElement.dataset['filterJobs'] ?? 0));
+  await openFixture(page, hostOrigin, { width: 1920, height: 900 }, true);
+  await rasterControl(page, 'erase').click();
+  await rasterControl(page, 'adjustments').click();
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await page.getByRole('button', { name: 'Add filter', exact: true }).click();
+  const catalog = page.locator('.review-preset-drawer');
+  await catalog.getByRole('searchbox').fill('Vignette');
+  await catalog.getByRole('button', { name: 'Vignette', exact: true }).click();
+  await catalog.locator('footer').getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(page.locator('[data-layer-filter="vignette"]')).toBeVisible();
+  const accepted = await canonical(page);
+  const untouched = await nativePixel(page, 124, 120);
+  expect(untouched).not.toEqual([37, 99, 235, 255]);
+  const before = await jobs();
+  const a = await sourceClientPoint(page, 60, 85);
+  const b = await sourceClientPoint(page, 120, 85);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 12 });
+  await expect.poll(() => nativePixel(page, 80, 85)).toEqual([0, 0, 0, 0]);
+  expect(await nativePixel(page, 124, 120)).toEqual(untouched);
+  expect(await canonical(page)).toBe(accepted);
+  expect(await jobs()).toBe(before);
+  await page.screenshot({ path: info.outputPath('filtered-stroke.png') });
+  await page.mouse.up();
+  await expect.poll(() => canonical(page)).not.toBe(accepted);
+  expect(await jobs()).toBe(before + 1);
+  expect((await rasterDocument(page)).canvasJson).toContain('"id":"vignette"');
+});

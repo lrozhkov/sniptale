@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronDown, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, Trash2 } from 'lucide-react';
 import { ProductGlassSwitch } from '@sniptale/ui/product-glass-controls';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { EditorIconButton } from '../../chrome/ui';
 import { PresetDrawerField } from '../../../ui/preset-drawer/drawer';
 import {
@@ -30,6 +31,8 @@ const configurable = new Set<EditorRasterEffectId>([
 export function LayerEffectsFilters(
   props: Pick<LayerEffectControlsProps, 'layer' | 'updateLayerEffect' | 'removeLayerEffect'> & {
     controls: LayerEffectControls;
+    bakeLayerEffects?: ((layerId: string) => Promise<void>) | undefined;
+    canBakeLayerEffects?: ((layerId: string) => boolean) | undefined;
   }
 ) {
   const { controls } = props;
@@ -41,6 +44,11 @@ export function LayerEffectsFilters(
       ? [{ value: entry.id, label: translateLayerEffectName(entry.titleKey) }]
       : []
   );
+  const bake = props.bakeLayerEffects;
+  const canBake =
+    (props.layer.type === 'image' || props.layer.type === 'source-image') &&
+    props.layer.effects.some((effect) => effect.enabled) &&
+    props.canBakeLayerEffects?.(props.layer.id) !== false;
 
   return (
     <section
@@ -68,17 +76,14 @@ export function LayerEffectsFilters(
           }}
           renderPreview={(option) => (
             <span className="review-preset-sample" aria-hidden>
-              <Sparkles size={18} />
-              {option.value === 'vignette' ||
-              option.value === 'grain' ||
-              option.value === 'bloom' ? (
-                <img
-                  src={`/gallery-preset-previews/posters/review-filter-${option.value}.webp`}
-                  className="review-preset-poster"
-                  alt=""
-                  loading="lazy"
-                />
-              ) : null}
+              <img
+                src={`/gallery-preset-previews/posters/review-filter-${
+                  option.value === 'grayscale' ? 'monochrome' : option.value
+                }.webp`}
+                className="review-preset-poster"
+                alt=""
+                loading="lazy"
+              />
             </span>
           )}
         />
@@ -176,6 +181,18 @@ export function LayerEffectsFilters(
             </div>
           );
         })}
+        {canBake && bake ? (
+          <ProductActionButton
+            type="button"
+            tone="secondary"
+            className="w-full"
+            title={translate('editor.layerEffects.bakeEffectsHint')}
+            disabled={controls.pending}
+            onClick={() => void controls.run(() => bake(props.layer.id))}
+          >
+            {translate('editor.layerEffects.bakeEffects')}
+          </ProductActionButton>
+        ) : null}
       </div>
     </section>
   );

@@ -147,6 +147,8 @@ function selectEditorInspectorContentLayerActions(controller: SidebarExpandedCon
     onResizeLayer: controller.onResizeLayer,
     onOpenLayerEffects: controller.onOpenLayerEffects,
     applyLayerEffect: controller.applyLayerEffect,
+    bakeLayerEffects: controller.bakeLayerEffects,
+    canBakeLayerEffects: controller.canBakeLayerEffects,
     updateLayerEffect: controller.updateLayerEffect,
     previewLayerEffect: controller.previewLayerEffect,
     resetLayerEffectPreview: controller.resetLayerEffectPreview,

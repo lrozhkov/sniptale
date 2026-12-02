@@ -105,6 +105,8 @@ function selectEditorInspectorContentLayerEffectActions(props: EditorInspectorCo
     setLayerEffectsState: props.setLayerEffectsState,
     onOpenLayerEffects: props.onOpenLayerEffects,
     applyLayerEffect: props.applyLayerEffect,
+    bakeLayerEffects: props.bakeLayerEffects,
+    canBakeLayerEffects: props.canBakeLayerEffects,
     updateLayerEffect: props.updateLayerEffect,
     previewLayerEffect: props.previewLayerEffect,
     resetLayerEffectPreview: props.resetLayerEffectPreview,
