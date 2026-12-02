@@ -7,6 +7,8 @@ export type EditorKeyboardAction =
   | 'undo'
   | 'redo'
   | 'duplicate-selection'
+  | 'select-all-layers'
+  | 'suppress-select-all'
   | 'exit-text-edit'
   | 'cancel-text-edit'
   | 'cancel-transient'

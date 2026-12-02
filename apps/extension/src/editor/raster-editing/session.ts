@@ -1057,7 +1057,11 @@ export function createRasterSession(options: {
     endGesture,
     cancel,
     handlesDelete() {
-      return !!snapshot.tool && !!target && target.permission === 'allowed';
+      return (
+        snapshot.editing &&
+        target?.permission === 'allowed' &&
+        (snapshot.tool !== null || selected !== null)
+      );
     },
     dispose() {
       if (disposed) return;

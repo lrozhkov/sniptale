@@ -277,14 +277,23 @@ it('keeps main tool and panning admission while routing active pixel shortcuts a
       expect(event.defaultPrevented).toBe(true);
     }
     expect(hide).toHaveBeenCalledTimes(2);
-    session.setTool(null);
-    const outside = new KeyboardEvent('keydown', {
+    session.selectTool(null);
+    const cursorDelete = new KeyboardEvent('keydown', {
       key: 'Delete',
       bubbles: true,
       cancelable: true,
     });
-    element.dispatchEvent(outside);
-    expect(outside.defaultPrevented).toBe(false);
+    element.dispatchEvent(cursorDelete);
+    expect(cursorDelete.defaultPrevented).toBe(true);
+    expect(hide).toHaveBeenCalledTimes(3);
+    session.clearSelection();
+    const withoutMask = new KeyboardEvent('keydown', {
+      key: 'Delete',
+      bubbles: true,
+      cancelable: true,
+    });
+    element.dispatchEvent(withoutMask);
+    expect(withoutMask.defaultPrevented).toBe(false);
   } finally {
     interaction.dispose();
     session.dispose();

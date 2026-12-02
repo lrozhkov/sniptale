@@ -22,7 +22,7 @@ vi.mock('../../../document/model', async (importOriginal) => ({
 }));
 
 import { Canvas, FabricImage } from 'fabric';
-import { selectLayerObject } from './selection';
+import { selectAllLayerObjects, selectLayerObject } from './selection';
 
 function createObject(id: string) {
   return { sniptaleId: id };
@@ -103,6 +103,25 @@ function runSelectionStateSuite() {
   registerRangeSelectionTest();
   registerToggleSelectionTest();
   registerMissingTargetTest();
+
+  it('selects only visible selectable unlocked layers and leaves a complete selection alone', () => {
+    const first = { ...createObject('first'), visible: true, selectable: true };
+    const second = { ...first, sniptaleId: 'second' };
+    const hidden = { ...first, sniptaleId: 'hidden', visible: false };
+    const locked = { ...first, sniptaleId: 'locked', sniptaleLocked: true };
+    const unselectable = { ...first, sniptaleId: 'unselectable', selectable: false };
+    const canvas = createCanvas([first, hidden, locked, unselectable, second]);
+
+    selectAllLayerObjects(canvas as never);
+    expect(canvas.discardActiveObject).toHaveBeenCalledOnce();
+    expect(canvas.setActiveObject).toHaveBeenCalledWith(
+      expect.objectContaining({ objects: [first, second] })
+    );
+    canvas.getActiveObjects.mockReturnValue([first, second]);
+    selectAllLayerObjects(canvas as never);
+    expect(canvas.setActiveObject).toHaveBeenCalledOnce();
+    expect(canvas.requestRenderAll).toHaveBeenCalledOnce();
+  });
 }
 
 describe('layer action selection state owner', runSelectionStateSuite);

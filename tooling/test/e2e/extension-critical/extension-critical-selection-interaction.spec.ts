@@ -384,6 +384,40 @@ async function checkRotationZoom(page: Page, text: boolean, id: string, info: Te
   if (!wasNavigating) await autoNavigate.click();
 }
 
+test('Ctrl+A selects visible unlocked layers within the current group', async ({
+  page,
+  hostOrigin,
+}) => {
+  const origin = await openEditor(page, hostOrigin, { width: 1280, height: 560 });
+  await page.bringToFront();
+  const first = await rectangle(page, origin);
+  const second = await rectangle(page, { x: origin.x + 120, y: origin.y });
+  const selected = page
+    .locator('[data-ui="editor.layers.list-viewport"]')
+    .locator(
+      'button[aria-pressed="true"]:is([data-ui="editor.layers.drag-handle"],[data-ui="editor.layers.selection-toggle"],[data-ui="editor.layers.group-child"])'
+    );
+  const selectedIds = () =>
+    selected.evaluateAll((buttons) =>
+      buttons
+        .map((button) =>
+          button.closest('[data-editor-layer-id]')?.getAttribute('data-editor-layer-id')
+        )
+        .sort()
+    );
+  const expected = [first, second].sort();
+  const before = await history(page);
+  await page.keyboard.press('Control+a');
+  await expect.poll(selectedIds).toEqual(expected);
+  expect(await history(page)).toBe(before);
+  const group = await groupSelection(page);
+  await rectangle(page, { x: origin.x + 240, y: origin.y });
+  await selectLayer(page, group);
+  await selectLayer(page, first);
+  await page.keyboard.press('Control+a');
+  await expect.poll(selectedIds).toEqual(expected);
+});
+
 for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
   test(`nested group gestures, tree choice and reversible transforms ${name}`, async ({
     page,

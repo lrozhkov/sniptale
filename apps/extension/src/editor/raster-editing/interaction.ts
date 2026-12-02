@@ -1,4 +1,8 @@
 import type { Canvas } from 'fabric';
+import {
+  isLocalSelectAllTarget,
+  isSelectAllShortcut,
+} from '../../features/keyboard-shortcuts/hotkeys';
 import { sceneToRasterSource } from './coordinates';
 import { hitRasterCrop, type RasterCropAction } from './crop';
 import type { SourcePoint } from './contracts';
@@ -7,8 +11,8 @@ import { isRasterSourcePointVisible } from './selection';
 import { rasterSelectionIcons, rasterToolIcons } from './tool-icons';
 
 const KEYBOARD_UI_SELECTOR = [
-  'input,textarea,select,[contenteditable="true"],[role="textbox"]',
-  '[role="dialog"],[role="listbox"]',
+  'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]',
+  'dialog,[role="dialog"],[role="listbox"],[role="menu"],[role="combobox"]',
   'button[aria-haspopup="listbox"][aria-expanded="true"]',
 ].join(',');
 
@@ -83,15 +87,18 @@ export function mountRasterInteraction(options: {
     if (!element.hasAttribute('tabindex')) element.tabIndex = -1;
     element.focus({ preventScroll: true });
   }
-  function active() {
-    const state = session.getSnapshot();
+  function ownsRasterKeys(state: ReturnType<RasterSession['getSnapshot']>) {
     return (
-      !!state.tool &&
+      state.editing &&
       state.permission === 'allowed' &&
       !space &&
       !options.isPanning?.() &&
       (!options.getMainTool || options.getMainTool() === 'select')
     );
+  }
+  function active() {
+    const state = session.getSnapshot();
+    return !!state.tool && ownsRasterKeys(state);
   }
   function source(event: PointerEvent): SourcePoint | null {
     const target = session.getTarget();
@@ -253,8 +260,9 @@ export function mountRasterInteraction(options: {
       stop(event);
       return;
     }
+    const selectAll = isSelectAllShortcut(event);
     if (
-      inputTarget(event.target) ||
+      (selectAll ? isLocalSelectAllTarget(event.target) : inputTarget(event.target)) ||
       element.ownerDocument.querySelector('[data-floating-ui-root="true"][role="dialog"]')
     )
       return;
@@ -267,16 +275,29 @@ export function mountRasterInteraction(options: {
       clearCursor();
       return;
     }
-    if (!active()) return;
-    if (
-      session.getSnapshot().tool === 'crop' &&
-      (event.key === 'Delete' ||
-        event.key === 'Backspace' ||
-        ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a'))
-    ) {
+    if (selectAll) {
+      const state = session.getSnapshot();
+      if (event.defaultPrevented || !state.editing) return;
+      if (
+        ownsRasterKeys(state) &&
+        state.tool !== 'crop' &&
+        !state.busy &&
+        pointer === null &&
+        !event.repeat
+      )
+        session.selectAll();
       stop(event);
       return;
     }
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      const state = session.getSnapshot();
+      if (session.handlesDelete()) {
+        if (ownsRasterKeys(state) && state.tool !== 'crop') void session.hideSelected();
+        stop(event);
+      }
+      return;
+    }
+    if (!active()) return;
     if (event.key === 'Enter' && session.getSnapshot().tool === 'crop') {
       cropEnterHeld = true;
       if (session.getSnapshot().cropPending && !session.getSnapshot().busy && pointer === null)
@@ -285,14 +306,6 @@ export function mountRasterInteraction(options: {
     } else if (event.key === 'Escape') {
       if (session.getSnapshot().tool === 'crop') session.cancelCrop();
       else session.cancel();
-      stop(event);
-    } else if (event.key === 'Delete' || event.key === 'Backspace') {
-      if (session.handlesDelete()) {
-        void session.hideSelected();
-        stop(event);
-      }
-    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
-      session.selectAll();
       stop(event);
     }
   }

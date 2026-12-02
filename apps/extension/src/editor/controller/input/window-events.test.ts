@@ -90,6 +90,28 @@ beforeEach(() => {
   mocks.resolveEditorKeyboardAction.mockReturnValue('noop');
 });
 
+it('keeps select all local to an expanded popup trigger or an input', () => {
+  const trigger = document.createElement('button');
+  trigger.setAttribute('aria-haspopup', 'dialog');
+  trigger.setAttribute('aria-expanded', 'true');
+  const shortcut = { code: 'KeyA', key: 'a', target: trigger };
+  handleEditorWindowKeyDown(createKeyDownOptions(shortcut) as never);
+  expect(mocks.resolveEditorKeyboardAction).toHaveBeenLastCalledWith(
+    expect.objectContaining({ targetIsInteractive: true })
+  );
+  trigger.setAttribute('aria-expanded', 'false');
+  handleEditorWindowKeyDown(createKeyDownOptions(shortcut) as never);
+  expect(mocks.resolveEditorKeyboardAction).toHaveBeenLastCalledWith(
+    expect.objectContaining({ targetIsInteractive: false })
+  );
+  handleEditorWindowKeyDown(
+    createKeyDownOptions({ ...shortcut, target: document.createElement('input') }) as never
+  );
+  expect(mocks.resolveEditorKeyboardAction).toHaveBeenLastCalledWith(
+    expect.objectContaining({ targetIsInteractive: true })
+  );
+});
+
 it('adapts full keydown context into keyboard action resolution and command dispatch', () => {
   mocks.isTextbox.mockReturnValue(true);
   mocks.isTextTarget.mockReturnValue(true);

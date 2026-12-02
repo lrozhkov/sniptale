@@ -14,6 +14,55 @@ import {
   sourceClientPoint,
 } from '../support/raster-tools-probe';
 
+test('Ctrl+A selects raster pixels with the cursor and selects text in a raster input', async ({
+  page,
+  hostOrigin,
+}) => {
+  await openRasterFixture(page, hostOrigin, { width: 1280, height: 560 }, { locale: 'ru' });
+  await rasterControl(page, 'cursor').click();
+  const recent = page.locator('[data-ui="editor.recent-images.trigger"]');
+  await recent.click();
+  await expect(recent).toHaveAttribute('aria-expanded', 'true');
+  await recent.focus();
+  await recent.dispatchEvent('keydown', {
+    key: 'a',
+    code: 'KeyA',
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ selection: 'none' });
+  await page.keyboard.press('Escape');
+  await expect(recent).toHaveAttribute('aria-expanded', 'false');
+  await rasterControl(page, 'cursor').dispatchEvent('keydown', {
+    key: 'ф',
+    code: 'KeyA',
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ tool: null, selection: 'active' });
+  await rasterControl(page, 'clearSelection').click();
+  await rasterControl(page, 'brush').click();
+  const size = rasterControl(page, 'brushSize').getByRole('textbox');
+  await size.focus();
+  await page.keyboard.press('Control+a');
+  expect(
+    await size.evaluate((input) => {
+      const field = input as HTMLInputElement;
+      return field.selectionStart === 0 && field.selectionEnd === field.value.length;
+    })
+  ).toBe(true);
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ selection: 'none' });
+  await rasterControl(page, 'crop').click();
+  await page.keyboard.press('Control+a');
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ tool: 'crop', selection: 'none' });
+  await rasterControl(page, 'cursor').click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Delete');
+  await expect.poll(() => rasterSourcePixel(page, 10, 10)).toEqual([0, 0, 0, 0]);
+});
+
 for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
   test(`raster paint brush respects opacity selection and history ${viewport.name}`, async ({
     page,

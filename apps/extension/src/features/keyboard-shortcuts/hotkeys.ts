@@ -170,6 +170,30 @@ export function matchesHotkeyEvent(event: HotkeyEventLike, hotkey: HotkeyConfig)
   );
 }
 
+export function isSelectAllShortcut(event: HotkeyEventLike & { isComposing?: boolean }): boolean {
+  return (
+    !event.isComposing &&
+    event.ctrlKey !== event.metaKey &&
+    !event.shiftKey &&
+    !event.altKey &&
+    normalizeHotkeyKey(event.key, event.code) === 'A'
+  );
+}
+
+const LOCAL_SELECT_ALL_TARGET = [
+  'input,textarea,select,[role="textbox"],[role="combobox"]',
+  'dialog,[role="dialog"],[role="listbox"],[role="menu"]',
+  '[aria-haspopup][aria-expanded="true"]',
+].join(',');
+
+export function isLocalSelectAllTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    ((target instanceof HTMLElement && target.isContentEditable) ||
+      target.closest(LOCAL_SELECT_ALL_TARGET) !== null)
+  );
+}
+
 export function isHotkeyReserved(hotkey: HotkeyConfig): boolean {
   return RESERVED_HOTKEYS.includes(hotkeyToKeyString(hotkey));
 }
