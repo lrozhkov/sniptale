@@ -7658,6 +7658,8 @@
       "textTrackOpen": "Открыть текст дорожки",
       "textFragmentAdd": "Создать фрагмент",
       "textFragment": "Фрагмент текста",
+      "textFragmentPrevious": "Предыдущий фрагмент текста",
+      "textFragmentNext": "Следующий фрагмент текста",
       "textFragmentStart": "Начало",
       "textFragmentEnd": "Конец",
       "textFragmentOrigin": "Источник текста",

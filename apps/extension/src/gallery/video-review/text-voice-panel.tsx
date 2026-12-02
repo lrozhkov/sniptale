@@ -336,7 +336,7 @@ function TextVoiceSettings(props: {
           <ReviewButton
             primary
             label={startLabel}
-            className="!h-auto min-h-8! whitespace-normal text-left"
+            className="review-text-footer-command"
             disabled={startDisabled}
             onClick={start}
           >
@@ -415,7 +415,7 @@ function TextVoiceResults({
                 <ReviewButton
                   primary
                   label={translate('gallery.videoReview.speechApply')}
-                  className="!h-auto min-h-8! whitespace-normal text-left"
+                  className="review-text-footer-command"
                   disabled={
                     disabled ||
                     operation.running ||
@@ -446,7 +446,7 @@ function TextVoiceResults({
           <ReviewButton
             primary
             label={translate('gallery.videoReview.speechApplySelected')}
-            className="!h-auto min-h-8! whitespace-normal text-left"
+            className="review-text-footer-command"
             disabled={disabled || operation.running}
             onClick={() =>
               operation.apply(

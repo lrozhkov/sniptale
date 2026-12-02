@@ -7658,6 +7658,8 @@
       "textTrackOpen": "Open track text",
       "textFragmentAdd": "Create fragment",
       "textFragment": "Text fragment",
+      "textFragmentPrevious": "Previous text fragment",
+      "textFragmentNext": "Next text fragment",
       "textFragmentStart": "Start",
       "textFragmentEnd": "End",
       "textFragmentOrigin": "Text source",

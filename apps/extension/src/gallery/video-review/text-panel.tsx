@@ -627,8 +627,8 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
                     tone="utility"
                     size="compact"
                     className="review-detail-nav-button"
-                    aria-label={translate('gallery.videoReview.focusKeyPrev')}
-                    title={translate('gallery.videoReview.focusKeyPrev')}
+                    aria-label={translate('gallery.videoReview.textFragmentPrevious')}
+                    title={translate('gallery.videoReview.textFragmentPrevious')}
                     disabled={!onPrevious}
                     onClick={onPrevious}
                   >
@@ -639,8 +639,8 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
                     tone="utility"
                     size="compact"
                     className="review-detail-nav-button"
-                    aria-label={translate('gallery.videoReview.focusKeyNext')}
-                    title={translate('gallery.videoReview.focusKeyNext')}
+                    aria-label={translate('gallery.videoReview.textFragmentNext')}
+                    title={translate('gallery.videoReview.textFragmentNext')}
                     disabled={!onNext}
                     onClick={onNext}
                   >

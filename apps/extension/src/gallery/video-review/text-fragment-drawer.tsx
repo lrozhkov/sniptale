@@ -129,6 +129,8 @@ export function ReviewTextFragmentDrawer(
       parentTitle={translate('gallery.videoReview.trackTab')}
       backLabel={translate('gallery.videoReview.textPhraseBack')}
       navLabel={translate('gallery.videoReview.textTrack')}
+      previousLabel={translate('gallery.videoReview.textFragmentPrevious')}
+      nextLabel={translate('gallery.videoReview.textFragmentNext')}
       title={title}
       previous={props.onPrevious}
       next={props.onNext}

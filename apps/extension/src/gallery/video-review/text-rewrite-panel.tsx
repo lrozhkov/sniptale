@@ -110,7 +110,7 @@ export function ReviewTextRewriteForm(props: {
                 <ReviewButton
                   primary
                   label={translate('gallery.videoReview.textRewriteStart')}
-                  className="!h-auto min-h-8! whitespace-normal text-left"
+                  className="review-text-footer-command"
                   disabled={
                     !!props.disabled ||
                     !operation.disclosure ||

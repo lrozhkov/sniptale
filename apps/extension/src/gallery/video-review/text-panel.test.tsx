@@ -562,12 +562,14 @@ it('steps filtered phrases via prev/next without remounting and keeps non-duplic
   expect(drawer.querySelector('h2')?.textContent).toContain('gallery.videoReview.trackTab');
   expect(drawer.querySelector('h2')?.textContent).toContain('gallery.videoReview.textFragment 2');
 
-  act(() => button('focusKeyNext').click());
+  expect(button('textFragmentNext')?.title).toBe('gallery.videoReview.textFragmentNext');
+  act(() => button('textFragmentNext').click());
   expect(detail()).toBe(drawer);
   expect(drawer.querySelector('textarea')?.value).toBe('Phrase 2');
   expect(drawer.querySelector('h2')?.textContent).toContain('gallery.videoReview.textFragment 3');
 
-  act(() => button('focusKeyPrev').click());
+  expect(button('textFragmentPrevious')?.title).toBe('gallery.videoReview.textFragmentPrevious');
+  act(() => button('textFragmentPrevious').click());
   expect(detail()).toBe(drawer);
   expect(drawer.querySelector('textarea')?.value).toBe('Phrase 1');
 
@@ -875,6 +877,8 @@ it('retains Split caret position across 523/524/525 for the same fragment withou
     expect(wideTextarea.selectionStart).toBe(6);
     expect(wideTextarea.selectionEnd).toBe(6);
     expect(button('textFragmentSplit').disabled).toBe(false);
+    expect(button('textFragmentNext')?.title).toBe('gallery.videoReview.textFragmentNext');
+    expect(button('textFragmentPrevious')?.title).toBe('gallery.videoReview.textFragmentPrevious');
 
     width.resizeTo(525);
     expect(host.querySelector('textarea')?.selectionStart).toBe(6);
@@ -886,7 +890,7 @@ it('retains Split caret position across 523/524/525 for the same fragment withou
     expect(returnedTextarea.selectionEnd).toBe(6);
     expect(button('textFragmentSplit').disabled).toBe(false);
 
-    act(() => button('focusKeyNext').click());
+    act(() => button('textFragmentNext').click());
     expect(detail()?.querySelector('textarea')?.value).toBe('Phrase 2');
     expect(button('textFragmentSplit').disabled).toBe(true);
   } finally {

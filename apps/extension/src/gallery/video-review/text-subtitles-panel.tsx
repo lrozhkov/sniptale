@@ -159,7 +159,7 @@ export function ReviewTextSubtitlesForm(props: SubtitlesProps) {
         <ReviewButton
           primary
           label={translate('gallery.videoReview.subtitlesDownload')}
-          className="!h-auto min-h-8! whitespace-normal text-left"
+          className="review-text-footer-command"
           disabled={props.disabled || !result?.ok || !result.count || download === 'started'}
           onClick={file.start}
         >

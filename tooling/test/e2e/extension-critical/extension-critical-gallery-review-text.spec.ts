@@ -857,6 +857,56 @@ for (const variant of [
   { width: 1280, height: 560, locale: 'ru', theme: 'light' },
   { width: 1920, height: 900, locale: 'en', theme: 'dark' },
 ] as const) {
+  test(`speech footer stays compact at 150% text size and ${variant.width}px`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: variant.width, height: variant.height });
+    const host = await startHostServer();
+    const label = (key: Parameters<typeof translate>[0]) => translate(key, variant.locale);
+    try {
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: {
+          'sniptale-locale-preference': variant.locale,
+          'sniptale-theme-preference': variant.theme,
+        },
+      });
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${variant.theme}`);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+      await page.reload();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      await dialog
+        .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
+        .click();
+      await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
+      await dialog
+        .locator('[data-ui="gallery.videoReview.textDocument"] [data-text-add-trigger]')
+        .click();
+      const phrase = dialog.locator('[data-ui="gallery.videoReview.textPhraseDrawer"]');
+      await phrase.getByRole('textbox').fill('Caption');
+      await phrase.locator('[data-phrase-form="voice"]').click();
+      const footer = dialog.locator('[data-ui="gallery.videoReview.textOperationDrawer"] > footer');
+      const generate = footer.getByRole('button', {
+        name: label('gallery.videoReview.speechGenerate'),
+        exact: true,
+      });
+      await page.locator('html').evaluate((node) => {
+        node.style.fontSize = '150%';
+      });
+      await expect(generate).toBeInViewport();
+      await expect
+        .poll(() => generate.evaluate((node) => node.getBoundingClientRect().height))
+        .toBe(32);
+      await page.screenshot({ path: info.outputPath('speech-footer-150.png'), fullPage: false });
+    } finally {
+      host.server.closeAllConnections();
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
+
   test(`subtitle audio file previews and applies after a rejected upload at ${variant.width}`, async ({
     page,
   }, info) => {
