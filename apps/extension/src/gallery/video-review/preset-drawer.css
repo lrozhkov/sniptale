@@ -804,6 +804,18 @@
   white-space: nowrap;
 }
 
+.review-audio-library-surface .review-preset-audio-reference {
+  block-size: auto;
+  line-height: 1.25;
+  text-align: start;
+}
+
+.review-audio-library-surface .review-preset-audio-reference-label {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .review-preset-notice {
   flex: none;
   margin: 4px 8px;

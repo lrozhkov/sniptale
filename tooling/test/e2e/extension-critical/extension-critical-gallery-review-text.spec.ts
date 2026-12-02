@@ -982,6 +982,13 @@ for (const variant of [
       await expect(library.getByRole('alert')).toContainText(
         label('gallery.videoReview.textVoiceAudioTooLong')
       );
+      const upload = button('gallery.videoReview.musicUpload', library);
+      await expect(upload).toHaveCSS('height', '32px');
+      expect(
+        await upload
+          .locator('.review-preset-audio-reference-label')
+          .evaluate((node) => node.scrollWidth - node.clientWidth)
+      ).toBeLessThanOrEqual(1);
       await page.screenshot({
         path: info.outputPath('subtitle-audio-rejected.png'),
         fullPage: false,
