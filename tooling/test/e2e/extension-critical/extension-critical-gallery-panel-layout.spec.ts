@@ -251,19 +251,31 @@ for (const variant of [
         await expect(fullscreen).toHaveCSS('width', '32px');
         await expect(fullscreen).toHaveCSS('height', '32px');
         await expect(fullscreen.locator('svg')).toHaveClass(/lucide-maximize$/);
-        const transport = dialog.locator('[data-toolbar-transport]');
+        const toolbar = dialog.locator('[data-ui="gallery.videoReview.toolbar"]');
+        const transport = toolbar.locator('[data-toolbar-transport]');
         expect(
           await transport.evaluate((node) => node.scrollWidth - node.clientWidth)
         ).toBeLessThanOrEqual(1);
+        const play = transport.locator('[data-play-toggle]');
+        await expect(play).toBeInViewport({ ratio: 1 });
         const clock = transport.locator('.review-playback-clock-value');
-        expect(
-          await clock.evaluate((node) => {
-            const box = node.getBoundingClientRect();
-            return node
-              .closest('[data-toolbar-transport]')!
-              .contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-          })
-        ).toBe(true);
+        if (await toolbar.getAttribute('data-transport')) {
+          await expect(clock).toBeHidden();
+          await play.hover();
+          await expect(page.getByRole('tooltip')).toContainText(
+            /\d+:\d{2}\.\d{2} \/ \d+:\d{2}\.\d{2}/u
+          );
+        } else {
+          await expect(clock).toBeVisible();
+          expect(
+            await clock.evaluate((node) => {
+              const box = node.getBoundingClientRect();
+              return node
+                .closest('[data-toolbar-transport]')!
+                .contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+            })
+          ).toBe(true);
+        }
         await page.screenshot({ path: info.outputPath('wide-focus.png'), fullPage: false });
         await dialog
           .locator('[data-review-header-track="source"] [data-review-track-select]')
