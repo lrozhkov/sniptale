@@ -965,10 +965,14 @@ for (const variant of [
       const voice = dialog.locator('[data-ui="gallery.videoReview.textVoice"]');
       await button('gallery.videoReview.textVoiceAudioFile', dialog).click();
       await button('gallery.videoReview.textVoiceChooseAudio', voice).click();
-      const library = page.getByRole('dialog', {
-        name: label('gallery.videoReview.textVoiceAudioGallery'),
-        exact: true,
+      const library = dialog.getByRole('region').filter({
+        has: page.getByRole('heading', {
+          name: label('gallery.videoReview.textVoiceAudioGallery'),
+          exact: true,
+        }),
       });
+      await expect(library).toBeVisible();
+      await expect(library.getByRole('searchbox')).toBeFocused();
       const input = library.locator('input[type="file"]');
       await input.setInputFiles({
         name: 'overrun.wav',
@@ -978,6 +982,11 @@ for (const variant of [
       await expect(library.getByRole('alert')).toContainText(
         label('gallery.videoReview.textVoiceAudioTooLong')
       );
+      await page.screenshot({
+        path: info.outputPath('subtitle-audio-rejected.png'),
+        fullPage: false,
+        animations: 'disabled',
+      });
       const takes = dialog.locator('[data-audio-lane="voiceover"] [data-audio-id]');
       await expect(takes).toHaveCount(0);
       await input.setInputFiles({
