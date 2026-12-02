@@ -3,27 +3,46 @@ import { deleteDB, openDB, type IDBPDatabase } from 'idb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createEditorDocumentFixture } from '../../../editor/document/page-session/document.test-support';
 import { createPersistedEditorDocumentFixture } from '../document-assets/test-support';
-import { IMAGE_WORKSPACES_STORE, TRASHED_AT_INDEX } from '../infrastructure/indexed-db/core.stores';
+import {
+  IMAGE_WORKSPACES_STORE,
+  IMAGE_WORKSPACE_SUMMARIES_STORE,
+  TRASHED_AT_INDEX,
+} from '../infrastructure/indexed-db/core.stores';
 import { withIndexedRowProjections } from '../infrastructure/indexed-db/indexed-row-projections';
 import {
   ROW_REFERENCE_FIELD,
   ROW_REFERENCE_INDEX,
 } from '../infrastructure/indexed-db/row-index-contract';
 import type { LibraryLifecycle } from '../library-lifecycle/contracts';
+import { putImageWorkspaceBackupRestore } from './backup-restore';
 
 const state = vi.hoisted(() => ({
   initDB: vi.fn<() => Promise<IDBPDatabase>>(),
+  parseCalls: 0,
 }));
 
 vi.mock('../infrastructure/indexed-db/core', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../infrastructure/indexed-db/core')>()),
   initDB: () => state.initDB(),
 }));
+vi.mock('./parser', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./parser')>();
+  return {
+    ...actual,
+    parseImageWorkspaceEntry: (value: unknown) => {
+      state.parseCalls += 1;
+      return actual.parseImageWorkspaceEntry(value);
+    },
+  };
+});
 
 import { listImageWorkspaceProjectSummaries, readStoredImageWorkspaces } from './read';
 
 interface OperationLog {
-  getAll: number;
+  getAll: {
+    store: string;
+    resultCount: number;
+  }[];
   getAllFromIndex: {
     store: string;
     index: string;
@@ -42,9 +61,14 @@ function createObservedDb(db: IDBPDatabase): IDBPDatabase {
   return new Proxy(db, {
     get(target, prop, receiver) {
       if (prop === 'getAll') {
-        return (...args: unknown[]) => {
-          operations.getAll += 1;
-          return Reflect.apply(target.getAll, target, args);
+        return async (...args: unknown[]) => {
+          const [store] = args;
+          const rows = (await Reflect.apply(target.getAll, target, args)) as unknown[];
+          operations.getAll.push({
+            store: String(store),
+            resultCount: rows.length,
+          });
+          return rows;
         };
       }
       if (prop === 'getAllFromIndex') {
@@ -110,7 +134,8 @@ function createWorkspaceRow(args: {
 
 beforeEach(async () => {
   vi.clearAllMocks();
-  operations = { getAll: 0, getAllFromIndex: [], transaction: 0 };
+  state.parseCalls = 0;
+  operations = { getAll: [], getAllFromIndex: [], transaction: 0 };
   activeDbName = `image-workspace-catalogue-test-${crypto.randomUUID()}`;
   rawDb = await openDB(activeDbName, 1, {
     upgrade(db) {
@@ -118,6 +143,7 @@ beforeEach(async () => {
       store.createIndex('updatedAt', 'updatedAt');
       store.createIndex(ROW_REFERENCE_INDEX, ROW_REFERENCE_FIELD, { multiEntry: true });
       store.createIndex(TRASHED_AT_INDEX, 'lifecycle.trashedAt');
+      db.createObjectStore(IMAGE_WORKSPACE_SUMMARIES_STORE, { keyPath: 'aggregateId' });
     },
   });
   projectedDb = withIndexedRowProjections(rawDb);
@@ -132,7 +158,7 @@ afterEach(async () => {
   if (activeDbName) await deleteDB(activeDbName);
 });
 
-it('reads only independent Image projects via the media: prefix range without full getAll', async () => {
+it('reads only compact Image project summaries in one bulk request without reading canonical documents', async () => {
   const db = projectedDb!;
   const libraryLifecycle = (updatedAt: number, trashedAt?: number): LibraryLifecycle => ({
     storageClass: 'library',
@@ -140,8 +166,9 @@ it('reads only independent Image projects via the media: prefix range without fu
     updatedAt,
     ...(trashedAt === undefined ? {} : { trashedAt }),
   });
+  const unusualLongName = `Long 🎨 ${'Проект-'.repeat(40)}final`;
 
-  // Legacy workspaces bound to originals (must be excluded by the index range itself).
+  // Legacy workspaces bound to originals (must never enter image_workspace_summaries).
   await db.put(
     IMAGE_WORKSPACES_STORE,
     createWorkspaceRow({ aggregateId: 'legacy-1', updatedAt: 999 })
@@ -151,7 +178,7 @@ it('reads only independent Image projects via the media: prefix range without fu
     createWorkspaceRow({ aggregateId: 'legacy-2', updatedAt: 998 })
   );
 
-  // Independent projects: active, trashed, missing original, Unicode IDs, equal updatedAt tie-break.
+  // Independent projects: active, trashed, missing original, Unicode IDs, unusual long name, equal updatedAt tie-break.
   await db.put(
     IMAGE_WORKSPACES_STORE,
     createWorkspaceRow({
@@ -186,7 +213,7 @@ it('reads only independent Image projects via the media: prefix range without fu
       aggregateId: 'проект-🎨-1',
       sourceMediaId: 'оригинал:🖼️;测试-\uFFFF',
       lifecycle: libraryLifecycle(300),
-      displayName: 'Unicode Work',
+      displayName: `  ${unusualLongName}  `,
       canvasWidth: 1920,
       canvasHeight: 1080,
       createdAt: 70,
@@ -224,33 +251,23 @@ it('reads only independent Image projects via the media: prefix range without fu
     }),
   });
 
-  operations.getAll = 0;
+  operations.getAll = [];
   operations.getAllFromIndex = [];
   operations.transaction = 0;
+  state.parseCalls = 0;
 
   const summaries = await listImageWorkspaceProjectSummaries();
 
-  expect(operations.getAll).toBe(0);
   expect(operations.transaction).toBe(0);
-  expect(operations.getAllFromIndex).toHaveLength(1);
-  const [call] = operations.getAllFromIndex;
-  expect(call?.store).toBe(IMAGE_WORKSPACES_STORE);
-  expect(call?.index).toBe(ROW_REFERENCE_INDEX);
-  expect(call?.query).toBeInstanceOf(IDBKeyRange);
-  const range = call?.query as IDBKeyRange;
-  expect(range.lower).toBe('media:');
-  expect(range.lowerOpen).toBe(false);
-  expect(range.upper).toBe('media;');
-  expect(range.upperOpen).toBe(true);
-  // 3 valid independent + 2 invalid with valid media: key ('invalid-doc', 'temp-lifecycle');
-  // excludes 'legacy-1', 'legacy-2', and 'self-ref' (indexed as unknown:media).
-  expect(call?.resultCount).toBe(5);
+  expect(operations.getAllFromIndex).toHaveLength(0);
+  expect(operations.getAll).toEqual([{ store: IMAGE_WORKSPACE_SUMMARIES_STORE, resultCount: 3 }]);
+  expect(state.parseCalls).toBe(0);
 
   expect(summaries).toEqual([
     {
       aggregateId: 'проект-🎨-1',
       sourceMediaId: 'оригинал:🖼️;测试-\uFFFF',
-      name: 'Unicode Work',
+      name: unusualLongName,
       lifecycle: libraryLifecycle(300),
       createdAt: 70,
       updatedAt: 300,
@@ -376,7 +393,9 @@ it('stays current across canonical write, update, delete, and recreate cycles', 
       updatedAt: 40,
     }),
   ]);
-  expect(operations.getAll).toBe(0);
+  expect(operations.getAll.every((call) => call.store === IMAGE_WORKSPACE_SUMMARIES_STORE)).toBe(
+    true
+  );
 });
 
 it('does not start an IDB request when cancelled during initDB admission', async () => {
@@ -390,25 +409,29 @@ it('does not start an IDB request when cancelled during initDB admission', async
   admission.resolve(createObservedDb(projectedDb!));
 
   await expect(read).rejects.toMatchObject({ name: 'AbortError' });
-  expect(operations.getAll).toBe(0);
+  expect(operations.getAll).toHaveLength(0);
   expect(operations.getAllFromIndex).toHaveLength(0);
 });
 
-it('does not publish a cancelled result when aborted while the index read is in flight', async () => {
+it('does not publish a cancelled result when aborted while the summary read is in flight', async () => {
   const controller = new AbortController();
   const started = Promise.withResolvers<void>();
   const pendingRows = Promise.withResolvers<unknown[]>();
-  const row = createWorkspaceRow({
+  const summary = {
     aggregateId: 'project-inflight',
     sourceMediaId: 'orig-1',
+    name: 'Should not publish',
     lifecycle: { storageClass: 'library', savedAt: 10, updatedAt: 10 },
-    displayName: 'Should not publish',
+    createdAt: 10,
     updatedAt: 10,
-  });
+    revision: 1,
+    width: 100,
+    height: 100,
+  };
   const base = createObservedDb(projectedDb!);
   const delayedDb = new Proxy(base, {
     get(target, prop, receiver) {
-      if (prop === 'getAllFromIndex') {
+      if (prop === 'getAll') {
         return () => {
           started.resolve();
           return pendingRows.promise;
@@ -423,7 +446,314 @@ it('does not publish a cancelled result when aborted while the index read is in 
   const read = listImageWorkspaceProjectSummaries({ signal: controller.signal });
   await started.promise;
   controller.abort();
-  pendingRows.resolve([row]);
+  pendingRows.resolve([summary]);
 
   await expect(read).rejects.toMatchObject({ name: 'AbortError' });
+});
+
+it('parses writes once and evicts stale cards on overwrite, range delete and clear', async () => {
+  const db = projectedDb!;
+  const lifecycle = (updatedAt: number): LibraryLifecycle => ({
+    storageClass: 'library',
+    savedAt: updatedAt,
+    updatedAt,
+  });
+
+  const projectA = createWorkspaceRow({
+    aggregateId: 'a-project',
+    sourceMediaId: 'orig-a',
+    lifecycle: lifecycle(10),
+    displayName: 'Alpha',
+    updatedAt: 10,
+    revision: 1,
+  });
+  state.parseCalls = 0;
+  await db.put(IMAGE_WORKSPACES_STORE, projectA);
+  expect(state.parseCalls).toBe(1);
+  // Canonical row remains portable with no private summary or retention fields.
+  expect(await db.get(IMAGE_WORKSPACES_STORE, 'a-project')).toEqual(projectA);
+
+  const projectB = createWorkspaceRow({
+    aggregateId: 'b-project',
+    sourceMediaId: 'orig-b',
+    lifecycle: lifecycle(20),
+    displayName: 'Beta',
+    updatedAt: 20,
+    revision: 1,
+  });
+  state.parseCalls = 0;
+  await db.add(IMAGE_WORKSPACES_STORE, projectB);
+  expect(state.parseCalls).toBe(1);
+
+  const projectC = createWorkspaceRow({
+    aggregateId: 'c-project',
+    sourceMediaId: 'orig-c',
+    lifecycle: lifecycle(30),
+    displayName: 'Gamma',
+    updatedAt: 30,
+    revision: 1,
+  });
+  await db.put(IMAGE_WORKSPACES_STORE, projectC);
+
+  // Malformed overwrite must evict the prior summary atomically.
+  await db.put(IMAGE_WORKSPACES_STORE, {
+    ...projectA,
+    document: { broken: true },
+  });
+  expect((await listImageWorkspaceProjectSummaries()).map((item) => item.aggregateId)).toEqual([
+    'c-project',
+    'b-project',
+  ]);
+
+  // Legacy standalone overwrite must also evict the prior summary atomically.
+  await db.put(
+    IMAGE_WORKSPACES_STORE,
+    createWorkspaceRow({ aggregateId: 'b-project', updatedAt: 25 })
+  );
+  expect((await listImageWorkspaceProjectSummaries()).map((item) => item.aggregateId)).toEqual([
+    'c-project',
+  ]);
+
+  // Restore a-project and b-project, then delete via IDBKeyRange.
+  await db.put(IMAGE_WORKSPACES_STORE, projectA);
+  await db.put(IMAGE_WORKSPACES_STORE, projectB);
+  await db.delete(IMAGE_WORKSPACES_STORE, IDBKeyRange.bound('a-project', 'b-project'));
+  expect((await listImageWorkspaceProjectSummaries()).map((item) => item.aggregateId)).toEqual([
+    'c-project',
+  ]);
+  expect(await db.get(IMAGE_WORKSPACES_STORE, 'a-project')).toBeUndefined();
+  expect(await db.get(IMAGE_WORKSPACES_STORE, 'b-project')).toBeUndefined();
+
+  // Clear removes both canonical and summary rows atomically.
+  await db.clear(IMAGE_WORKSPACES_STORE);
+  expect(await listImageWorkspaceProjectSummaries()).toEqual([]);
+  expect(await db.getAll(IMAGE_WORKSPACES_STORE)).toEqual([]);
+});
+
+it('rolls back both stores on a late card write failure and accepts retry', async () => {
+  const db = projectedDb!;
+  const lifecycle = (updatedAt: number): LibraryLifecycle => ({
+    storageClass: 'library',
+    savedAt: updatedAt,
+    updatedAt,
+  });
+
+  const initial = createWorkspaceRow({
+    aggregateId: 'rollback-project',
+    sourceMediaId: 'orig-1',
+    lifecycle: lifecycle(10),
+    displayName: 'Initial v1',
+    updatedAt: 10,
+    revision: 1,
+  });
+  await db.put(IMAGE_WORKSPACES_STORE, initial);
+
+  const updated = createWorkspaceRow({
+    aggregateId: 'rollback-project',
+    sourceMediaId: 'orig-1',
+    lifecycle: lifecycle(20),
+    displayName: 'Updated v2',
+    updatedAt: 20,
+    revision: 2,
+  });
+
+  const nativePut = IDBObjectStore.prototype.put;
+  let rootPutSucceeded = false;
+  const fault = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+    this: IDBObjectStore,
+    value: unknown,
+    key?: IDBValidKey
+  ) {
+    if (this.name === IMAGE_WORKSPACES_STORE) {
+      const request = nativePut.call(this, value, key);
+      request.addEventListener(
+        'success',
+        () => {
+          rootPutSucceeded = true;
+        },
+        { once: true }
+      );
+      return request;
+    }
+    if (this.name === IMAGE_WORKSPACE_SUMMARIES_STORE) {
+      throw new DOMException('Simulated summary quota failure', 'QuotaExceededError');
+    }
+    return nativePut.call(this, value, key);
+  });
+
+  try {
+    await expect(db.put(IMAGE_WORKSPACES_STORE, updated)).rejects.toMatchObject({
+      name: 'QuotaExceededError',
+    });
+    expect(rootPutSucceeded).toBe(true);
+  } finally {
+    fault.mockRestore();
+  }
+
+  // Both canonical root and compact summary rolled back to v1.
+  expect(await db.get(IMAGE_WORKSPACES_STORE, 'rollback-project')).toEqual(initial);
+  expect(await listImageWorkspaceProjectSummaries()).toEqual([
+    expect.objectContaining({
+      aggregateId: 'rollback-project',
+      name: 'Initial v1',
+      revision: 1,
+      updatedAt: 10,
+    }),
+  ]);
+
+  // Retry succeeds cleanly and updates both stores atomically.
+  await db.put(IMAGE_WORKSPACES_STORE, updated);
+  expect(await db.get(IMAGE_WORKSPACES_STORE, 'rollback-project')).toEqual(updated);
+  expect(await listImageWorkspaceProjectSummaries()).toEqual([
+    expect.objectContaining({
+      aggregateId: 'rollback-project',
+      name: 'Updated v2',
+      revision: 2,
+      updatedAt: 20,
+    }),
+  ]);
+});
+
+it('keeps project and card revisions aligned across two parallel connections', async () => {
+  const secondRaw = await openDB(activeDbName, 1);
+  const connA = projectedDb!;
+  const connB = withIndexedRowProjections(secondRaw);
+  const lifecycle = (updatedAt: number): LibraryLifecycle => ({
+    storageClass: 'library',
+    savedAt: updatedAt,
+    updatedAt,
+  });
+
+  try {
+    const firstWrite = createWorkspaceRow({
+      aggregateId: 'shared-id',
+      sourceMediaId: 'orig-1',
+      lifecycle: lifecycle(100),
+      displayName: 'Writer A',
+      updatedAt: 100,
+      revision: 2,
+    });
+    const secondWrite = createWorkspaceRow({
+      aggregateId: 'shared-id',
+      sourceMediaId: 'orig-1',
+      lifecycle: lifecycle(200),
+      displayName: 'Writer B',
+      updatedAt: 200,
+      revision: 3,
+    });
+    const distinctA = createWorkspaceRow({
+      aggregateId: 'distinct-a',
+      sourceMediaId: 'orig-a',
+      lifecycle: lifecycle(150),
+      displayName: 'Distinct A',
+      updatedAt: 150,
+      revision: 1,
+    });
+    const distinctB = createWorkspaceRow({
+      aggregateId: 'distinct-b',
+      sourceMediaId: 'orig-b',
+      lifecycle: lifecycle(160),
+      displayName: 'Distinct B',
+      updatedAt: 160,
+      revision: 1,
+    });
+
+    const txA = connA.transaction(IMAGE_WORKSPACES_STORE, 'readwrite');
+    const txB = connB.transaction(IMAGE_WORKSPACES_STORE, 'readwrite');
+    await Promise.all([
+      txA.store.put(firstWrite),
+      txA.store.put(distinctA),
+      txA.done,
+      txB.store.put(secondWrite),
+      txB.store.put(distinctB),
+      txB.done,
+    ]);
+
+    // A single readonly snapshot sees matching canonical and projected revisions for every ID.
+    const snapshotTx = connA.transaction(
+      [IMAGE_WORKSPACES_STORE, IMAGE_WORKSPACE_SUMMARIES_STORE],
+      'readonly'
+    );
+    const [canonicalRows, summaryRows] = await Promise.all([
+      snapshotTx.objectStore(IMAGE_WORKSPACES_STORE).getAll(),
+      snapshotTx.objectStore(IMAGE_WORKSPACE_SUMMARIES_STORE).getAll(),
+    ]);
+    await snapshotTx.done;
+
+    const canonicalById = new Map(
+      (canonicalRows as ReturnType<typeof createWorkspaceRow>[]).map((row) => [
+        row.aggregateId,
+        row,
+      ])
+    );
+    expect(summaryRows).toHaveLength(3);
+    for (const summary of summaryRows as {
+      aggregateId: string;
+      revision: number;
+      updatedAt: number;
+      name: string | null;
+      sourceMediaId: string;
+    }[]) {
+      const canonical = canonicalById.get(summary.aggregateId);
+      expect(canonical).toBeDefined();
+      expect(summary.revision).toBe(canonical?.revision);
+      expect(summary.updatedAt).toBe(canonical?.updatedAt);
+      expect(summary.sourceMediaId).toBe(canonical?.sourceMediaId);
+      expect(summary.name).toBe(canonical?.document.displayName?.trim() || null);
+    }
+  } finally {
+    secondRaw.close();
+  }
+});
+
+it('restores cards atomically from backup without changing portable fields', async () => {
+  const db = projectedDb!;
+  const restored = createWorkspaceRow({
+    aggregateId: 'restored-project',
+    sourceMediaId: 'orig-restored',
+    lifecycle: { storageClass: 'library', savedAt: 50, updatedAt: 50 },
+    displayName: 'Restored Project',
+    canvasWidth: 1024,
+    canvasHeight: 768,
+    createdAt: 40,
+    updatedAt: 50,
+    revision: 3,
+  });
+  const refsByAssetId = new Map(
+    restored.document.assets.map((asset) => [
+      asset.assetId,
+      {
+        assetId: asset.assetId,
+        createdAt: 40,
+        location: { kind: 'opfs' as const, objectKey: `objects/${asset.assetId}` },
+        mimeType: 'image/png',
+        sha256: null,
+        size: 16,
+      },
+    ])
+  );
+  const tx = db.transaction(IMAGE_WORKSPACES_STORE, 'readwrite');
+  await putImageWorkspaceBackupRestore({
+    entry: restored,
+    ownerStore: { put: async () => undefined },
+    refStore: { put: async () => undefined },
+    refsByAssetId,
+    workspaceStore: tx.store as unknown as { put(value: typeof restored): Promise<unknown> },
+  });
+  await tx.done;
+
+  expect(await db.get(IMAGE_WORKSPACES_STORE, 'restored-project')).toEqual(restored);
+  expect(await listImageWorkspaceProjectSummaries()).toEqual([
+    {
+      aggregateId: 'restored-project',
+      sourceMediaId: 'orig-restored',
+      name: 'Restored Project',
+      lifecycle: { storageClass: 'library', savedAt: 50, updatedAt: 50 },
+      createdAt: 40,
+      updatedAt: 50,
+      revision: 3,
+      width: 1024,
+      height: 768,
+    },
+  ]);
 });

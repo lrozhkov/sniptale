@@ -1,5 +1,9 @@
 import { requireMigrationStores } from './migration-validation';
 import {
+  estimateImageCatalogueBytes,
+  installImageCatalogueMigration,
+} from './image-catalogue-migration';
+import {
   estimateLegacyLibraryProjectBytes,
   installLegacyLibraryProjectMigration,
   LEGACY_LIBRARY_PROJECT_MIGRATION_STORES,
@@ -29,6 +33,7 @@ import {
   VOICE_INPUT_HISTORY_STORE,
   IMAGE_WORKSPACES_STORE,
   IMAGE_WORKSPACE_IDENTITIES_STORE,
+  IMAGE_WORKSPACE_SUMMARIES_STORE,
   SCENARIO_STEP_EDITOR_DOCUMENTS_STORE,
   SYNC_CAPTURE_STORE,
   SYNC_OUTBOX_STORE,
@@ -1647,6 +1652,25 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigrationDescriptor[] = [
     },
     validate(db) {
       return requireMigrationStores(db, TRASHED_AT_STORES, 'Trash index stores are unavailable.');
+    },
+  },
+  {
+    fromDatabaseVersion: 93,
+    toDatabaseVersion: 94,
+    domainVersions: [{ domainId: 'mediaLibrary', from: 65, to: 66 }],
+    stores: [IMAGE_WORKSPACES_STORE, IMAGE_WORKSPACE_SUMMARIES_STORE],
+    risk: 'additive',
+    backupCoverage: 'none',
+    estimateAdditionalBytes: estimateImageCatalogueBytes,
+    migrate(db, transaction) {
+      return installImageCatalogueMigration(db, transaction);
+    },
+    validate(db) {
+      return requireMigrationStores(
+        db,
+        [IMAGE_WORKSPACES_STORE, IMAGE_WORKSPACE_SUMMARIES_STORE],
+        'Image workspace summary store is unavailable.'
+      );
     },
   },
 ];

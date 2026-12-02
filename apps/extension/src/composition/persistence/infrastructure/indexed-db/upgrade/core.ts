@@ -20,6 +20,7 @@ import {
   FRAME_ANNOTATION_RASTER_JOBS_STORE,
   IMAGE_WORKSPACES_STORE,
   IMAGE_WORKSPACE_IDENTITIES_STORE,
+  IMAGE_WORKSPACE_SUMMARIES_STORE,
   VIDEO_WORKSPACES_STORE,
   VIDEO_REVIEW_IDENTITIES_STORE,
   VIDEO_WORKSPACE_HISTORY_STORE,
@@ -206,6 +207,7 @@ function createBetaBaseline(db: UpgradeDatabase): void {
   createStore(db, THUMBNAILS_STORE, 'assetId');
   createStore(db, IMAGE_WORKSPACES_STORE, 'aggregateId', ['updatedAt']);
   createStore(db, IMAGE_WORKSPACE_IDENTITIES_STORE, 'aggregateId');
+  createStore(db, IMAGE_WORKSPACE_SUMMARIES_STORE, 'aggregateId');
   createStore(db, VIDEO_WORKSPACES_STORE, 'aggregateId', [
     'updatedAt',
     'usageReferenceKeys',

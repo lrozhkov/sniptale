@@ -232,6 +232,7 @@ beforeEach(async () => {
       );
       db.createObjectStore('image_workspace_identities', { keyPath: 'aggregateId' });
       db.createObjectStore('project_assets', { keyPath: 'id' });
+      db.createObjectStore('image_workspace_summaries', { keyPath: 'aggregateId' });
       db.createObjectStore('image_workspaces', { keyPath: 'aggregateId' }).createIndex(
         ROW_REFERENCE_INDEX,
         '__sniptaleRetentionIndexV1',
@@ -2038,6 +2039,7 @@ it('refuses a delayed original reset when the same project revision enters a new
   });
   const pending = restoreImageAggregateOriginal(id, row.revision, undefined, original.id);
   const result = expect(pending).rejects.toMatchObject({ name: 'StaleImageWorkspaceError' });
+  let trashSnapshot: { actual: unknown; expected: object };
   try {
     await entered.promise;
     await moveStoredItemsToTrash(
@@ -2053,6 +2055,10 @@ it('refuses a delayed original reset when the same project revision enters a new
     );
     const trashed = await readStoredImageWorkspace(id);
     if (!trashed?.lifecycle) throw new Error('Project was not moved to Trash.');
+    trashSnapshot = {
+      actual: await raw.get('image_workspace_summaries', id),
+      expected: { aggregateId: id, lifecycle: trashed.lifecycle, revision: trashed.revision },
+    };
     await restoreStoredItemsFromTrash(
       [
         {
@@ -2068,15 +2074,24 @@ it('refuses a delayed original reset when the same project revision enters a new
     resume.release();
   }
   await result;
+  expect(trashSnapshot.actual).toMatchObject(trashSnapshot.expected);
   io.read.mockClear();
   await expect(
     restoreImageAggregateOriginal(id, row.revision, observed.sourceGeneration, original.id)
   ).rejects.toMatchObject({ name: 'StaleImageWorkspaceError' });
   expect(io.read).not.toHaveBeenCalled();
-  expect(await readStoredImageWorkspace(id)).toMatchObject({
+  const restored = await readStoredImageWorkspace(id);
+  expect(restored).toMatchObject({
     revision: row.revision,
     document: row.document,
     history: row.history,
+  });
+  expect(await raw.get('image_workspace_summaries', id)).toMatchObject({
+    aggregateId: id,
+    sourceMediaId: original.id,
+    name: 'Preserve this edit',
+    revision: row.revision,
+    lifecycle: restored?.lifecycle,
   });
 });
 
@@ -2146,27 +2161,43 @@ it('rolls back local original and project ownership together after the first wor
   };
   const save = createImageWorkspaceCommit(input);
   const put = IDBObjectStore.prototype.put;
+  const failure = new DOMException('Compact card write failed', 'QuotaExceededError');
+  let workspaceWritten = false;
   const abort = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
     this: IDBObjectStore,
     value: unknown,
     key?: IDBValidKey
   ) {
+    if (this.name === 'image_workspace_summaries' && workspaceWritten) throw failure;
     const request = put.call(this, value, key);
     if (this.name === 'image_workspaces')
-      request.addEventListener('success', () => this.transaction.abort(), { once: true });
+      request.addEventListener(
+        'success',
+        () => {
+          workspaceWritten = true;
+        },
+        { once: true }
+      );
     return request;
   });
   try {
-    await expect(save()).rejects.toMatchObject({ name: 'TransactionInactiveError' });
+    await expect(save()).rejects.toBe(failure);
   } finally {
     abort.mockRestore();
   }
   expect(await database().get('media_library', 'local-original')).toBeUndefined();
   expect(await database().get('image_workspaces', 'local-project')).toBeUndefined();
+  expect(await raw.get('image_workspace_summaries', 'local-project')).toBeUndefined();
   expect(await database().getAll('asset_owners')).toEqual([]);
   expect(await database().getAll('asset_refs')).toEqual([]);
   expect(await database().getAll('image_workspace_identities')).toEqual([]);
   expect(await save()).toMatchObject({ revision: 1 });
+  expect(await raw.get('image_workspace_summaries', 'local-project')).toMatchObject({
+    aggregateId: 'local-project',
+    sourceMediaId: 'local-original',
+    name: 'First edit',
+    revision: 1,
+  });
   expect(io.write).toHaveBeenCalledOnce();
 });
 

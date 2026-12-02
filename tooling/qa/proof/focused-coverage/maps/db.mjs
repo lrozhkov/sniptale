@@ -430,6 +430,18 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
     ],
   },
   {
+    owner: 'shared-db-image-workspace-reads',
+    productionFile: 'apps/extension/src/composition/persistence/image-workspaces/read.ts',
+    reason: 'Compact cards and canonical per-original reads use the same Image source authority.',
+    testFiles: [
+      'apps/extension/src/composition/persistence/image-workspaces/catalogue.test.ts',
+      'apps/extension/src/composition/persistence/image-workspaces/index.test.ts',
+      'apps/extension/src/composition/persistence/image-aggregates/mutations.test.ts',
+      'apps/extension/src/composition/persistence/image-aggregates/mutations.history.integration.test.ts',
+      'apps/extension/src/composition/persistence/infrastructure/indexed-db/maintenance/provenance.test.ts',
+    ],
+  },
+  {
     owner: 'shared-db-image-workspace-aggregate',
     productionPrefix: 'apps/extension/src/composition/persistence/image-workspaces/',
     reason:

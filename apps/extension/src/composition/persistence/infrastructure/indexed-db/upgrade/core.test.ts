@@ -77,6 +77,9 @@ it('creates the complete current beta schema and persists every domain contract'
   expect(harness.db.createObjectStore).toHaveBeenCalledWith('video_project_revisions', {
     keyPath: 'projectId',
   });
+  expect(harness.db.createObjectStore).toHaveBeenCalledWith('image_workspace_summaries', {
+    keyPath: 'aggregateId',
+  });
   expect(
     harness.stores.get(SCHEMA_CONTRACTS_STORE)?.put.mock.calls.map(([value]) => value)
   ).toEqual(CURRENT_SCHEMA_CONTRACTS);

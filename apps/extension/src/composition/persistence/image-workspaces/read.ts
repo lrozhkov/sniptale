@@ -5,10 +5,16 @@ import {
   MEDIA_LIBRARY_STORE,
   PROJECT_ASSETS_STORE,
   IMAGE_WORKSPACE_IDENTITIES_STORE,
+  IMAGE_WORKSPACE_SUMMARIES_STORE,
   IMAGE_WORKSPACES_STORE,
   initDB,
 } from '../infrastructure/indexed-db/core';
 import type { ImageWorkspaceEntry, StoredImageWorkspaceEntry } from './contracts';
+import {
+  compareImageWorkspaceSummaryOrder,
+  parseImageWorkspaceSummary,
+  type ImageWorkspaceProjectSummary,
+} from './catalogue-projection';
 import { parseImageWorkspaceEntry } from './parser';
 import { imageWorkspaceAssetBindings } from './assets';
 import { hydratePersistedImageHistory } from './history-codec';
@@ -18,11 +24,12 @@ import { parseProjectAssetEntry } from '../projects/read-guards';
 import { parseAssetRef } from '../assets/guards';
 import { readAssetFile, MissingAssetObjectError } from '../assets';
 import type { MediaLibraryEntry } from '../media-library/contracts';
-import type { LibraryLifecycle } from '../library-lifecycle/contracts';
 import {
   ROW_REFERENCE_INDEX,
   rowReferenceKey,
 } from '../infrastructure/indexed-db/row-index-contract';
+
+export type { ImageWorkspaceProjectSummary } from './catalogue-projection';
 
 const logger = createLogger({ namespace: 'ImageWorkspacesDb' });
 
@@ -212,67 +219,19 @@ export async function readStoredImageWorkspaces(): Promise<StoredImageWorkspaceE
     .sort((left, right) => right.updatedAt - left.updatedAt);
 }
 
-export interface ImageWorkspaceProjectSummary {
-  aggregateId: string;
-  sourceMediaId: string;
-  name: string | null;
-  lifecycle: LibraryLifecycle;
-  createdAt: number;
-  updatedAt: number;
-  revision: number;
-  width: number;
-  height: number;
-}
-
-const IMAGE_PROJECT_SOURCE_PREFIX_START = 'media:';
-const IMAGE_PROJECT_SOURCE_PREFIX_END = 'media;';
-
-function compareImageWorkspaceSummaryOrder(
-  left: ImageWorkspaceProjectSummary,
-  right: ImageWorkspaceProjectSummary
-): number {
-  return (
-    right.updatedAt - left.updatedAt ||
-    (left.aggregateId < right.aggregateId ? -1 : left.aggregateId > right.aggregateId ? 1 : 0)
-  );
-}
-
-/** Read only independent Image project roots via the native media-reference index prefix. */
+/** Read compact independent Image project cards from the derived local summary store in one bulk request. */
 export async function listImageWorkspaceProjectSummaries(options?: {
   signal?: AbortSignal;
 }): Promise<ImageWorkspaceProjectSummary[]> {
   options?.signal?.throwIfAborted();
   const db = await initDB();
   options?.signal?.throwIfAborted();
-  const rows: unknown[] = await db.getAllFromIndex(
-    IMAGE_WORKSPACES_STORE,
-    ROW_REFERENCE_INDEX,
-    IDBKeyRange.bound(
-      IMAGE_PROJECT_SOURCE_PREFIX_START,
-      IMAGE_PROJECT_SOURCE_PREFIX_END,
-      false,
-      true
-    )
-  );
+  const rows: unknown[] = await db.getAll(IMAGE_WORKSPACE_SUMMARIES_STORE);
   options?.signal?.throwIfAborted();
   const summaries: ImageWorkspaceProjectSummary[] = [];
   for (const raw of rows) {
-    const workspace = parseImageWorkspaceEntry(raw);
-    if (!workspace) continue;
-    const { aggregateId, sourceMediaId, lifecycle, createdAt, updatedAt, revision, document } =
-      workspace;
-    if (sourceMediaId === undefined || lifecycle === undefined) continue;
-    summaries.push({
-      aggregateId,
-      sourceMediaId,
-      name: document.displayName?.trim() || null,
-      lifecycle,
-      createdAt,
-      updatedAt,
-      revision,
-      width: document.canvasWidth,
-      height: document.canvasHeight,
-    });
+    const summary = parseImageWorkspaceSummary(raw);
+    if (summary) summaries.push(summary);
   }
   return summaries.sort(compareImageWorkspaceSummaryOrder);
 }

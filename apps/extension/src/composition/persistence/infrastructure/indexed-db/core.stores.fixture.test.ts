@@ -2,6 +2,7 @@ import { imageAppV54Fixture } from './fixtures/image-app-v54';
 import { imageAppV55Fixture } from './fixtures/image-app-v55';
 import { betaV59Fixture } from './fixtures/beta-v59';
 import { betaV92Fixture } from './fixtures/beta-v92';
+import { betaV93Fixture } from './fixtures/beta-v93';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { SUPPORTED_BETA_DATABASE_FIXTURES } from './fixtures';
@@ -126,7 +127,7 @@ it('keeps every released migration aligned with its immutable source and target 
       objectStore: (name: string) => ({
         createIndex: createIndex(name),
         openCursor: async () => null,
-        index: () => ({ getAll: async () => [] }),
+        index: () => ({ getAll: async () => [], openCursor: async () => null }),
         clear: mutateRows,
         delete: mutateRows,
         getAll: vi.fn(() => []),
@@ -321,6 +322,79 @@ it('admits sparse trashedAt indexes across canonical Trash root stores from data
       },
     })
   ).rejects.toMatchObject({ name: 'InvalidStateError' });
+});
+
+it('admits derived image workspace summary store without rewriting version 93 rows or immutable bytes', async () => {
+  vi.stubGlobal('IDBKeyRange', { bound: (lower: string, upper: string) => ({ lower, upper }) });
+  try {
+    const source = betaV93Fixture;
+    const target = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+      (fixture) => fixture.databaseVersion === 94
+    );
+    expect(target).toMatchObject({
+      records: { ...source.records, image_workspace_summaries: [] },
+      opfsObjects: source.opfsObjects,
+      indexes: {
+        ...source.indexes,
+        image_workspace_summaries: [],
+      },
+      domainVersions: {
+        ...source.domainVersions,
+        mediaLibrary: 66,
+      },
+    });
+    expect(target?.stores.filter((name) => name !== 'image_workspace_summaries')).toEqual(
+      source.stores
+    );
+    expect(buildDatabaseMigrationPlan(94, 93)).toBeNull();
+    const migration = DATABASE_MIGRATIONS.find((step) => step.fromDatabaseVersion === 93)!;
+    expect(migration).toMatchObject({
+      backupCoverage: 'none',
+      risk: 'additive',
+      stores: ['image_workspaces', 'image_workspace_summaries'],
+      domainVersions: [{ domainId: 'mediaLibrary', from: 65, to: 66 }],
+      toDatabaseVersion: 94,
+    });
+    expect(
+      PERSISTENCE_DOMAIN_REGISTRY.find((domain) => domain.domainId === 'mediaLibrary')
+    ).toMatchObject({
+      schemaVersion: 66,
+      stores: expect.arrayContaining([
+        { storeName: 'image_workspace_summaries', dataClass: 'derived-rebuildable' },
+      ]),
+    });
+    await expect(
+      migration.estimateAdditionalBytes({
+        transaction() {
+          throw new DOMException('Missing old workspace store', 'NotFoundError');
+        },
+      })
+    ).resolves.toBe(64 * 1024);
+    const openLegacyCursor = vi.fn(async () => null);
+    await expect(
+      migration.estimateAdditionalBytes({
+        version: 71,
+        transaction: () => ({
+          store: {
+            openCursor: openLegacyCursor,
+            index() {
+              throw new DOMException('Missing retentionReferenceKeys index', 'NotFoundError');
+            },
+          },
+        }),
+      })
+    ).resolves.toBe(64 * 1024);
+    expect(openLegacyCursor).toHaveBeenCalledOnce();
+    await expect(
+      migration.estimateAdditionalBytes({
+        transaction() {
+          throw new DOMException('Storage unavailable', 'InvalidStateError');
+        },
+      })
+    ).rejects.toMatchObject({ name: 'InvalidStateError' });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('pins the complete released beta fixture to the database and domain registries', () => {

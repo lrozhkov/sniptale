@@ -1,7 +1,13 @@
+import './fake-indexed-db.test-support';
 import { SUPPORTED_BETA_DATABASE_FIXTURES } from './fixtures';
 import { openDB } from 'idb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DB_VERSION, EXPECTED_STORES, SCHEMA_CONTRACTS_STORE } from './core.stores.ts';
+import {
+  DB_VERSION,
+  EXPECTED_STORES,
+  IMAGE_WORKSPACE_SUMMARIES_STORE,
+  SCHEMA_CONTRACTS_STORE,
+} from './core.stores.ts';
 import { executeDatabaseUpgrade, handleDatabaseUpgrade } from './upgrade/core';
 import { betaV4Fixture } from './fixtures/beta-v4';
 import { betaV14Fixture } from './fixtures/beta-v14';
@@ -37,7 +43,7 @@ function createNativeUpgradeTransaction(put = vi.fn(), createIndex = vi.fn()) {
     objectStore: vi.fn((_name: string) => ({
       createIndex,
       openCursor: async () => null,
-      index: () => ({ getAll: async () => [] }),
+      index: () => ({ getAll: async () => [], openCursor: async () => null }),
       put,
       clear: vi.fn(),
       delete: vi.fn(),
@@ -161,6 +167,7 @@ it('admits source mute bindings without reading or rewriting workspace rows and 
     ['image_workspace_identities', { keyPath: 'aggregateId' }],
     ['scenario_project_revisions', { keyPath: 'projectId' }],
     ['video_review_identities', { keyPath: 'key' }],
+    [IMAGE_WORKSPACE_SUMMARIES_STORE, { keyPath: 'aggregateId' }],
   ]);
   expect(db.deleteObjectStore).not.toHaveBeenCalled();
   const olderContracts = Object.entries(betaV14Fixture.domainVersions).map(
@@ -233,6 +240,7 @@ it('admits speech without rewriting workspace history or the durable asset graph
     ['image_workspace_identities', { keyPath: 'aggregateId' }],
     ['scenario_project_revisions', { keyPath: 'projectId' }],
     ['video_review_identities', { keyPath: 'key' }],
+    [IMAGE_WORKSPACE_SUMMARIES_STORE, { keyPath: 'aggregateId' }],
   ]);
   expect(db.deleteObjectStore).not.toHaveBeenCalled();
   expect(transaction.objectStore.mock.calls).toEqual(
@@ -346,6 +354,13 @@ it('upgrades each retained source contract only after all required stores valida
       expect(db.createObjectStore).toHaveBeenCalledExactlyOnceWith('video_review_identities', {
         keyPath: 'key',
       });
+    else if (migration.toDatabaseVersion === 94)
+      expect(db.createObjectStore).toHaveBeenCalledExactlyOnceWith(
+        IMAGE_WORKSPACE_SUMMARIES_STORE,
+        {
+          keyPath: 'aggregateId',
+        }
+      );
     else expect(db.createObjectStore).not.toHaveBeenCalled();
     names.clear();
     expect(() => migration.validate(db, transaction)).toThrow();
@@ -402,6 +417,7 @@ it('admits compact source gain without workspace migration and refuses incompati
     ['image_workspace_identities', { keyPath: 'aggregateId' }],
     ['scenario_project_revisions', { keyPath: 'projectId' }],
     ['video_review_identities', { keyPath: 'key' }],
+    [IMAGE_WORKSPACE_SUMMARIES_STORE, { keyPath: 'aggregateId' }],
   ]);
   expect(db.deleteObjectStore).not.toHaveBeenCalled();
   expect(
@@ -451,6 +467,7 @@ it('annotation admission preserves rows and aborts before publishing contracts o
     ['image_workspace_identities', { keyPath: 'aggregateId' }],
     ['scenario_project_revisions', { keyPath: 'projectId' }],
     ['video_review_identities', { keyPath: 'key' }],
+    [IMAGE_WORKSPACE_SUMMARIES_STORE, { keyPath: 'aggregateId' }],
   ]);
   expect(db.deleteObjectStore).not.toHaveBeenCalled();
   expect(tx.objectStore.mock.calls).toEqual(
@@ -651,7 +668,7 @@ it('creates the complete fresh schema with empty unindexed connection authority'
   const tx = { abort: vi.fn(), objectStore: vi.fn() };
   handleDatabaseUpgrade(db, 0, DB_VERSION, tx);
   expect([...names].sort()).toEqual([...EXPECTED_STORES].sort());
-  expect(names).toHaveLength(53);
+  expect(names).toHaveLength(54);
   expect(db.createObjectStore).toHaveBeenCalledWith('sync_connection', { keyPath: 'key' });
   expect(db.createObjectStore).toHaveBeenCalledWith('secret_protection', { keyPath: 'key' });
   expect(connectionIndex).not.toHaveBeenCalled();

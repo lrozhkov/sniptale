@@ -455,3 +455,72 @@ it('refuses invalid native index and iterator handles before using them', () => 
   expect(() => store.iterate()).toThrow('Invalid native iterator');
   expect(f.source.put).not.toHaveBeenCalled();
 });
+
+it('pairs Image write stores and preserves the single-store transaction handle', async () => {
+  const f = nativeHandlesFixture();
+  const rwTx = f.db.transaction('image_workspaces', 'readwrite');
+  expect(f.raw.transaction).toHaveBeenLastCalledWith(
+    ['image_workspaces', 'image_workspace_summaries'],
+    'readwrite',
+    undefined
+  );
+  expect(Reflect.get(rwTx, 'store')).toBe(rwTx.objectStore('image_workspaces'));
+
+  f.db.transaction(['image_workspaces', 'image_workspace_summaries'], 'readwrite');
+  expect(f.raw.transaction).toHaveBeenLastCalledWith(
+    ['image_workspaces', 'image_workspace_summaries'],
+    'readwrite',
+    undefined
+  );
+
+  const roTx = f.db.transaction('image_workspaces');
+  expect(f.raw.transaction).toHaveBeenLastCalledWith(['image_workspaces'], 'readonly', undefined);
+  expect(Reflect.get(roTx, 'store')).toBe(roTx.objectStore('image_workspaces'));
+
+  await f.db.delete('image_workspaces', 'project-1');
+  expect(f.raw.transaction).toHaveBeenLastCalledWith(
+    ['image_workspaces', 'image_workspace_summaries'],
+    'readwrite'
+  );
+  expect(f.source.delete).toHaveBeenCalledTimes(2);
+
+  await f.db.clear('image_workspaces');
+  expect(f.raw.transaction).toHaveBeenLastCalledWith(
+    ['image_workspaces', 'image_workspace_summaries'],
+    'readwrite'
+  );
+  expect(f.source.clear).toHaveBeenCalledTimes(2);
+});
+
+it('refuses direct mutations on image_workspace_summaries through shortcuts, transactions, and cursors', async () => {
+  const f = nativeHandlesFixture();
+  const summary = { aggregateId: 'forged' };
+  await expect(f.db.put('image_workspace_summaries', summary)).rejects.toThrow(
+    'canonical image workspace writer'
+  );
+  await expect(f.db.add('image_workspace_summaries', summary)).rejects.toThrow(
+    'canonical image workspace writer'
+  );
+  await expect(f.db.delete('image_workspace_summaries', 'forged')).rejects.toThrow(
+    'canonical image workspace writer'
+  );
+  await expect(f.db.clear('image_workspace_summaries')).rejects.toThrow(
+    'canonical image workspace writer'
+  );
+  expect(f.raw.transaction).not.toHaveBeenCalled();
+
+  const tx = f.db.transaction('image_workspace_summaries', 'readwrite');
+  const store = tx.objectStore('image_workspace_summaries');
+  expect(() => store.put(summary)).toThrow('canonical image workspace writer');
+  expect(() => store.add(summary)).toThrow('canonical image workspace writer');
+  expect(() => store.delete('forged')).toThrow('canonical image workspace writer');
+  expect(() => store.clear()).toThrow('canonical image workspace writer');
+
+  const cursor = await store.openCursor();
+  expect(() => cursor?.update(summary)).toThrow('canonical image workspace writer');
+  expect(() => cursor?.delete()).toThrow('canonical image workspace writer');
+  expect(f.source.put).not.toHaveBeenCalled();
+  expect(f.source.add).not.toHaveBeenCalled();
+  expect(f.source.delete).not.toHaveBeenCalled();
+  expect(f.source.clear).not.toHaveBeenCalled();
+});

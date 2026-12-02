@@ -1,7 +1,10 @@
+import '../fake-indexed-db.test-support';
+import { readPendingImageCatalogueMigration } from '../image-catalogue-migration';
 import { SYNC_QUEUE_SUMMARY_INDEXES } from '../sync-queue-index-migration';
 import { expect, it, vi } from 'vitest';
 import {
   DB_VERSION,
+  IMAGE_WORKSPACE_SUMMARIES_STORE,
   VIDEO_ANIMATION_PACKAGES_STORE,
   VIDEO_VISUAL_PREFERENCES_STORE,
   VIDEO_GL_TRANSITION_PRESETS_STORE,
@@ -31,6 +34,7 @@ it('adds empty scenario units and DB48 reference indexes before publishing curre
   const put = vi.fn();
   const getAll = vi.fn().mockResolvedValue([]);
   const openCursor = vi.fn().mockResolvedValue(null);
+  const openCatalogueCursor = vi.fn().mockResolvedValue(null);
   const tx = {
     abort: vi.fn(),
     objectStore: vi.fn(() => ({
@@ -40,7 +44,10 @@ it('adds empty scenario units and DB48 reference indexes before publishing curre
       delete: vi.fn(),
       getAll,
       openCursor,
-      index: vi.fn(),
+      index: vi.fn((name: string) => ({
+        getAll: vi.fn().mockResolvedValue([]),
+        ...(name === ROW_REFERENCE_INDEX ? { openCursor: openCatalogueCursor } : {}),
+      })),
     })),
   };
   const db = {
@@ -74,6 +81,7 @@ it('adds empty scenario units and DB48 reference indexes before publishing curre
     ['image_workspace_identities', { keyPath: 'aggregateId' }],
     ['scenario_project_revisions', { keyPath: 'projectId' }],
     ['video_review_identities', { keyPath: 'key' }],
+    [IMAGE_WORKSPACE_SUMMARIES_STORE, { keyPath: 'aggregateId' }],
   ]);
   expect(createIndex.mock.calls).toEqual([
     ['projectId', 'projectId'],
@@ -131,6 +139,7 @@ it('adds empty scenario units and DB48 reference indexes before publishing curre
     ['trashedAt', 'lifecycle.trashedAt'],
     ['trashedAt', 'project.lifecycle.trashedAt'],
   ]);
+  await readPendingImageCatalogueMigration(tx);
   await vi.waitFor(() => expect(getAll).toHaveBeenCalledExactlyOnceWith(undefined, 128));
   expect(tx.objectStore.mock.calls).toEqual([
     [SYNC_OUTBOX_STORE],
@@ -162,7 +171,12 @@ it('adds empty scenario units and DB48 reference indexes before publishing curre
     ['image_workspaces'],
     ['video_workspaces'],
     ['media_library'],
+    ['image_workspaces'],
+    [IMAGE_WORKSPACE_SUMMARIES_STORE],
   ]);
+  expect(openCatalogueCursor).toHaveBeenCalledWith(
+    IDBKeyRange.bound('media:', 'media;', false, true)
+  );
   expect(openCursor.mock.calls).toEqual(
     REFERENCE_INDEX_STORES.map(() => []).concat([[], [], [], []])
   );
