@@ -663,6 +663,19 @@ async function resizeInspectorContent(
   await expect.poll(readWidth).toBe(width);
 }
 
+async function expectTextSearchPlaceholderFits(search: Locator) {
+  const { available, caption } = await search.evaluate((node: HTMLInputElement) => {
+    const style = getComputedStyle(node);
+    const context = node.ownerDocument.createElement('canvas').getContext('2d')!;
+    context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    return {
+      available: node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      caption: context.measureText(node.placeholder).width,
+    };
+  });
+  expect(available).toBeGreaterThanOrEqual(caption - 1);
+}
+
 async function inspectTextSearch(
   document: Locator,
   page: Page,
@@ -676,15 +689,21 @@ async function inspectTextSearch(
     'gallery.videoReview.textFragmentAdd',
   ] as const;
   const searchBox = (await search.boundingBox())!;
+  const commandGroup = document.locator('.review-text-document-commands');
+  const groupBox = (await commandGroup.boundingBox())!;
+  const sharesRow =
+    Math.abs(groupBox.y + groupBox.height / 2 - searchBox.y - searchBox.height / 2) <= 1;
+  if (sharesRow) {
+    expect(groupBox.x).toBeGreaterThan(searchBox.x + searchBox.width);
+  } else {
+    expect(groupBox.y).toBeGreaterThanOrEqual(searchBox.y + searchBox.height - 1);
+  }
   for (const key of commands) {
-    const command = document
-      .locator('.review-text-chrome')
-      .getByRole('button', { name: label(key), exact: true });
+    const command = commandGroup.getByRole('button', { name: label(key), exact: true });
     const box = (await command.boundingBox())!;
-    expect(
-      Math.abs(box.y + box.height / 2 - searchBox.y - searchBox.height / 2)
-    ).toBeLessThanOrEqual(1);
-    expect(box.x).toBeGreaterThan(searchBox.x + searchBox.width);
+    expect(Math.abs(box.y + box.height / 2 - groupBox.y - groupBox.height / 2)).toBeLessThanOrEqual(
+      1
+    );
     await expect(command).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
   }
   await expect(search).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -704,6 +723,7 @@ async function inspectTextSearch(
     };
   });
   expect(Math.abs(geometry.width - geometry.available)).toBeLessThanOrEqual(1);
+  await expectTextSearchPlaceholderFits(search);
   const toggle = document.getByRole('button', {
     name: label('gallery.videoReview.textFragmentFilters'),
     exact: true,
@@ -1266,6 +1286,7 @@ for (const variant of [
         ]);
         expect(fieldBounds!.x).toBeGreaterThanOrEqual(listBounds!.x + listBounds!.width - 1);
         const searchRow = document.locator('.review-text-search-row');
+        await expectTextSearchPlaceholderFits(searchRow.getByRole('searchbox'));
         const searchBounds = (await searchRow.boundingBox())!;
         for (const command of await searchRow.locator('button:visible').all()) {
           const commandBounds = (await command.boundingBox())!;
@@ -1283,6 +1304,29 @@ for (const variant of [
           fullPage: false,
           animations: 'disabled',
         });
+        const previousFontSize = await page.evaluate(async () => {
+          const root = window.document.documentElement;
+          const previous = root.style.fontSize;
+          root.style.fontSize = '125%';
+          await window.document.fonts.ready;
+          return previous;
+        });
+        await resizeInspectorContent(page, dialog, 650);
+        const wideSearch = searchRow.getByRole('searchbox');
+        await expectTextSearchPlaceholderFits(wideSearch);
+        const wideSearchBounds = (await wideSearch.boundingBox())!;
+        const wideCommands = searchRow.locator('.review-text-document-commands > button');
+        await expect(wideCommands).toHaveCount(3);
+        for (const command of await wideCommands.all()) {
+          const box = (await command.boundingBox())!;
+          expect(
+            Math.abs(box.y + box.height / 2 - wideSearchBounds.y - wideSearchBounds.height / 2)
+          ).toBeLessThanOrEqual(1);
+        }
+        await page.evaluate((fontSize) => {
+          window.document.documentElement.style.fontSize = fontSize;
+        }, previousFontSize);
+        await resizeInspectorContent(page, dialog, 525);
         const splitDetail = dialog.locator('[data-ui="gallery.videoReview.textSplitDetail"]');
         await dialog
           .getByRole('tab', { name: label('gallery.videoReview.captions'), exact: true })

@@ -1184,7 +1184,7 @@ function TextDocumentCommands({
   onAdd(): void;
 }) {
   return (
-    <div className="flex shrink-0 items-center gap-1">
+    <div className="review-text-document-commands flex shrink-0 items-center gap-1">
       <ReviewButton
         data-text-voice-trigger="subtitles:all"
         label={translate('gallery.videoReview.subtitlesTitle')}

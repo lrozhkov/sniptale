@@ -36,14 +36,24 @@
 
 .review-text-search-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   min-inline-size: 0;
 }
 
 .review-text-search-row > .sniptale-inspector-search {
-  flex: 1 1 0;
+  /* Keep room for the localized placeholder and the search and clear affordances. */
+  flex: 1 1 176px;
   min-inline-size: 0;
+}
+
+.review-text-search-row > .sniptale-inspector-search:lang(en) {
+  flex-basis: 144px;
+}
+
+.review-text-document-commands {
+  margin-inline-start: auto;
 }
 
 .review-text-view-strip {
