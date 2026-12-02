@@ -34,6 +34,45 @@ async function raw(source: string, width: number, height = 1) {
 afterEach(() => vi.restoreAllMocks());
 
 describe('retained raster byte adaptation', () => {
+  it('uses the browser PNG encoder for opaque color and preserves alpha through the exact codec', async () => {
+    const metadata = createEditorRasterMetadata(await png([1, 2, 3, 255]), 1, 1);
+    const before = await decodeEditorRasterPixels(metadata);
+    let written = new Uint8ClampedArray(4);
+    const convert = vi.fn(() => encodePngRgba({ width: 1, height: 1, rgba: written }));
+    class OpaqueCanvas {
+      width = 1;
+      getContext() {
+        return {
+          createImageData: () => ({ data: new Uint8ClampedArray(4) }),
+          putImageData: (image: { data: Uint8ClampedArray<ArrayBuffer> }) => {
+            written = image.data;
+          },
+        };
+      }
+      convertToBlob = convert;
+    }
+    vi.stubGlobal('OffscreenCanvas', OpaqueCanvas);
+    try {
+      const color = new Uint8ClampedArray([40, 50, 60, 255]);
+      const encoded = await encodeEditorRasterPixels(metadata, before, { ...before, color });
+      expect(convert).toHaveBeenCalledOnce();
+      expect(await raw(encoded.visibleFullDataUrl, 1)).toEqual(color);
+      const hidden = new Uint8ClampedArray([80, 90, 100, 0]);
+      const retained = await encodeEditorRasterPixels(metadata, before, {
+        ...before,
+        color: hidden,
+      });
+      expect(convert).toHaveBeenCalledOnce();
+      expect((await decodeEditorRasterPixels(retained.metadata)).color).toEqual(hidden);
+
+      convert.mockRejectedValueOnce(new Error('Browser PNG unavailable'));
+      const fallback = await encodeEditorRasterPixels(metadata, before, { ...before, color });
+      expect(await raw(fallback.visibleFullDataUrl, 1)).toEqual(color);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('keeps hidden original bytes private to retained state and clears them in visible output', async () => {
     const original = await png([70, 80, 90, 0, 11, 22, 33, 255]);
     const metadata = createEditorRasterMetadata(original, 2, 1);

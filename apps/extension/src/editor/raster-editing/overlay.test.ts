@@ -158,12 +158,15 @@ it('updates the raster circle on its overlay without scheduling a scene render',
   const overlay = createRasterOverlay(canvas);
   const accepted = target(image);
   const render = vi.spyOn(canvas, 'requestRenderAll');
+  const frame = vi.spyOn(getEnv().window, 'requestAnimationFrame');
   render.mockClear();
   overlay.cursor?.(accepted, { x: 2, y: 2 }, 2);
   overlay.cursor?.(accepted, { x: 2.1, y: 2 }, 2);
   overlay.hideCursor?.();
   expect(render).not.toHaveBeenCalled();
+  expect(frame).toHaveBeenCalledOnce();
   overlay.dispose();
+  frame.mockRestore();
   render.mockRestore();
   await canvas.dispose();
 });
@@ -192,6 +195,7 @@ it.each([1, 2, 4])(
           geometry: { ...target(image).geometry, sourceToScene },
         };
         overlay.cursor?.(accepted, { x: 2, y: 2 }, 20);
+        canvas.renderAll();
         const pixels = canvas.contextTop.getImageData(0, 0, 320, 320).data;
         const xs: number[] = [],
           ys: number[] = [];

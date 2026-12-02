@@ -222,7 +222,20 @@ export function createRasterOverlay(
     outline: SelectionOutline | null = null,
     draft: { points: readonly SourcePoint[]; method: 'rectangle' | 'lasso' } | null = null,
     crop: PixelBounds | null = null,
-    cursor: Cursor | null = null;
+    cursor: Cursor | null = null,
+    cursorFrame: number | null = null;
+  function cancelCursorFrame() {
+    if (cursorFrame === null) return;
+    util.cancelAnimFrame(cursorFrame);
+    cursorFrame = null;
+  }
+  function scheduleCursorRender() {
+    if (cursorFrame !== null) return;
+    cursorFrame = util.requestAnimFrame(() => {
+      cursorFrame = null;
+      renderOverlay();
+    });
+  }
   function renderOverlay() {
     if (!target) return;
     const context = canvas.contextTop,
@@ -246,9 +259,12 @@ export function createRasterOverlay(
     }
   }
   const removeAfter = canvas.on('after:render', ({ ctx }) => {
-    if (ctx === canvas.getContext()) renderOverlay();
+    if (ctx !== canvas.getContext()) return;
+    cancelCursorFrame();
+    renderOverlay();
   });
   function clear() {
+    cancelCursorFrame();
     preview.clear();
     target = null;
     outline = null;
@@ -283,12 +299,12 @@ export function createRasterOverlay(
     hideCursor() {
       if (!cursor) return;
       cursor = null;
-      renderOverlay();
+      scheduleCursorRender();
     },
     cursor(next, point, diameter) {
       target = next;
       cursor = { point, diameter };
-      renderOverlay();
+      scheduleCursorRender();
     },
     prepared: preview.install,
     clear,

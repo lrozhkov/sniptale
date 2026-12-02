@@ -106,7 +106,8 @@ function revision(object: FabricObject): string {
     object.height,
     object instanceof FabricImage ? object.cropX : undefined,
     object instanceof FabricImage ? object.cropY : undefined,
-    object instanceof FabricImage ? object.getSrc() : object.sniptaleBackgroundImageData,
+    // Native source changes replace the element. Fabric's getSrc() encodes canvas-backed sources.
+    object instanceof FabricImage ? object._originalElement : object.sniptaleBackgroundImageData,
   ];
   const previous = targetRevisions.get(object);
   if (previous && inputs.every((value, index) => value === previous.inputs[index]))
@@ -258,18 +259,18 @@ export function createRasterTargetAdapter(options: RasterTargetAdapterOptions) {
           (object.sniptaleType !== 'image' && object.sniptaleType !== 'source-image')))
     )
       return null;
-    const source = background
-      ? object.sniptaleBackgroundImageData
-      : object instanceof FabricImage
-        ? object.getSrc()
-        : undefined;
-    if (!source || !isImageDataUrl(source)) return null;
     const retained = parseEditorRasterMetadata(
       object,
       (value, kind): value is string =>
         isImageDataUrl(value) && (kind === 'image' || value.startsWith('data:image/png;'))
     );
     if (hasEditorRasterMetadata(object) && !retained) return null;
+    const source = background
+      ? object.sniptaleBackgroundImageData
+      : object instanceof FabricImage
+        ? (retained?.sniptaleRasterOriginalData ?? object.getSrc())
+        : undefined;
+    if (!source || !isImageDataUrl(source)) return null;
     const cached = hydrated.get(object);
     if (background && !retained && cached?.source !== source) return null;
     const metadata =
@@ -487,33 +488,27 @@ export function createRasterTargetAdapter(options: RasterTargetAdapterOptions) {
           return false;
         const image = target.identity;
         const crop = candidate.metadata.sniptaleRasterState.crop;
-        const element = await FabricImage.fromURL(
-          candidate.visibleFullDataUrl,
-          signal ? { signal } : {}
-        );
         options.beforeCommit?.();
-        if (!isCurrent(target) || signal?.aborted) {
-          element.dispose();
-          return false;
-        }
-        const filtered = util.createCanvasElement();
-        filtered.width = candidate.metadata.sniptaleRasterState.width;
-        filtered.height = candidate.metadata.sniptaleRasterState.height;
-        const context = filtered.getContext('2d');
-        if (!context) {
-          element.dispose();
-          throw new Error('Raster pixel context is unavailable');
-        }
-        context.drawImage(prepared.getElement(), 0, 0);
+        if (!isCurrent(target) || signal?.aborted) return false;
+        const original = prepared._originalElement;
+        const filtered = prepared._filteredEl;
         image.filters = [];
-        image.setElement(filtered, { width: crop.width, height: crop.height });
-        // Transfer prepared render data and raw source together; later corrections start from raw pixels.
-        image._originalElement = element.getElement();
+        delete image._filteredEl;
+        image.setElement(original, { width: crop.width, height: crop.height });
         image.filters = prepared.filters;
-        const effects = prepared.sniptaleEffects ?? [];
-        if (hasSharedEditorRasterFilters(effects)) {
-          publishPreparedRasterEffects(image, effects, filtered);
+        if (filtered) {
+          const effects = prepared.sniptaleEffects ?? [];
+          if (hasSharedEditorRasterFilters(effects)) {
+            publishPreparedRasterEffects(image, effects, filtered);
+          } else {
+            image._filteredEl = filtered;
+            image._element = filtered;
+          }
         }
+        // The live layer now owns these elements; the temporary Fabric wrapper owns neither.
+        prepared._originalElement = prepared._element = util.createCanvasElement();
+        delete prepared._filteredEl;
+        image.set('dirty', true);
         image.set({ cropX: crop.x, cropY: crop.y });
         const center = new Point(crop.x + crop.width / 2, crop.y + crop.height / 2).transform([
           ...target.geometry.sourceToScene,

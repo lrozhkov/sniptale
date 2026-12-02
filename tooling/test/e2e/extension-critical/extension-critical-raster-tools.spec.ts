@@ -63,6 +63,79 @@ test('Ctrl+A selects raster pixels with the cursor and selects text in a raster 
   await expect.poll(() => rasterSourcePixel(page, 10, 10)).toEqual([0, 0, 0, 0]);
 });
 
+test('raster brush reuses its worker and source pixels across committed strokes', async ({
+  page,
+  hostOrigin,
+}) => {
+  await openRasterFixture(
+    page,
+    hostOrigin,
+    { width: 1920, height: 900 },
+    { width: 1280, height: 720, mixed: true }
+  );
+  await page.evaluate(() => {
+    const workers = new Set<Worker>();
+    const counters = document.createElement('output');
+    counters.id = 'raster-stroke-counters';
+    counters.hidden = true;
+    document.body.append(counters);
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (
+      this: Worker,
+      message: unknown,
+      ...options: unknown[]
+    ) {
+      const command =
+        typeof message === 'object' && message && 'command' in message ? message.command : null;
+      const kind =
+        typeof command === 'object' && command && 'kind' in command ? command.kind : null;
+      if (kind === 'decode' || kind === 'encode') {
+        workers.add(this);
+        counters.dataset[kind] = String(Number(counters.dataset[kind] ?? 0) + 1);
+        counters.dataset.workers = String(workers.size);
+        const start = performance.now();
+        const reply = (event: MessageEvent) => {
+          if (event.data?.value?.kind !== (kind === 'decode' ? 'decoded' : 'encoded')) return;
+          this.removeEventListener('message', reply);
+          const field = `${kind}Ms`;
+          const elapsed = Math.round(performance.now() - start);
+          counters.dataset[field] = [counters.dataset[field], elapsed].filter(Boolean).join(',');
+        };
+        this.addEventListener('message', reply);
+      }
+      Reflect.apply(post, this, [message, ...options]);
+    };
+  });
+  const baseline = await rasterHistory(page);
+  const original = await rasterSourcePixel(page, 580, 390);
+  const timings: number[] = [];
+  await rasterControl(page, 'brush').click();
+  for (const [index, y] of [310, 350, 390].entries()) {
+    const start = performance.now();
+    await rasterDrag(page, [535, y], [625, y], 10);
+    await expect.poll(() => rasterHistory(page)).toBe(baseline + index + 1);
+    timings.push(Math.round(performance.now() - start));
+  }
+  const { decodeMs, encodeMs, ...counts } = await page
+    .locator('#raster-stroke-counters')
+    .evaluate((node) => ({
+      ...node.dataset,
+    }));
+  console.log('Raster brush timings (ms):', {
+    gestureHistory: timings,
+    decodeMs,
+    encodeMs,
+    counts,
+  });
+  expect(counts).toEqual({ decode: '1', encode: '3', workers: '1' });
+  await expect.poll(() => rasterSourcePixel(page, 580, 390)).not.toEqual(original);
+  const previous = await rasterSourcePixel(page, 580, 350);
+  await page.locator('[data-ui="editor.floating.tool-rail.history.undo"]').click();
+  await expect.poll(() => rasterHistory(page)).toBe(baseline + 2);
+  await expect.poll(() => rasterSourcePixel(page, 580, 390)).toEqual(original);
+  await expect.poll(() => rasterSourcePixel(page, 580, 350)).toEqual(previous);
+});
+
 for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
   test(`raster paint brush respects opacity selection and history ${viewport.name}`, async ({
     page,

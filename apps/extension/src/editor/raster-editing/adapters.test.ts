@@ -63,12 +63,16 @@ it('resolves exact native target, content permission, retained state and stale r
   expect(target.permission).toBe('allowed');
   expect(target.metadata.sniptaleRasterOriginalData).toBe(source);
   expect(adapter.isCurrent(target)).toBe(true);
+  expect(object.getSrc).not.toHaveBeenCalled();
   object.sniptaleContentLocked = true;
   expect(adapter.resolve()?.permission).toBe('blocked');
   expect(adapter.isCurrent(target)).toBe(false);
   object.sniptaleContentLocked = false;
-  objects[0] = image();
+  object.setElement(image().getElement());
   expect(adapter.isCurrent(target)).toBe(false);
+  const updated = adapter.resolve()!;
+  objects[0] = image();
+  expect(adapter.isCurrent(updated)).toBe(false);
 });
 
 it('allows content without clearing native position locks and commits once', () => {
@@ -92,7 +96,9 @@ it('publishes native planes with native transform and visible source placement i
   const { adapter, object, commitNative } = setup();
   const target = adapter.resolve()!;
   const transform = object.calcTransformMatrix();
-  vi.spyOn(FabricImage, 'fromURL').mockImplementation(async () => image());
+  const prepared = image();
+  const original = prepared.getElement();
+  const load = vi.spyOn(FabricImage, 'fromURL').mockResolvedValue(prepared);
   expect(
     await adapter.publish(target, { metadata: target.metadata, visibleFullDataUrl: source })
   ).toBe(true);
@@ -101,6 +107,9 @@ it('publishes native planes with native transform and visible source placement i
   expect(object.sniptaleType).toBe('image');
   expect(object.sniptaleRasterOriginalData).toBe(source);
   expect(object.flipX).toBe(true);
+  expect(load).toHaveBeenCalledOnce();
+  expect(object.getElement()).toBe(original);
+  expect(object._originalElement).toBe(original);
   expect(commitNative).toHaveBeenCalledOnce();
 });
 

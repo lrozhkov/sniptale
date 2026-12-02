@@ -97,6 +97,38 @@ function setup(geometry: Partial<RasterSourceGeometry> = {}) {
   };
 }
 describe('raster mounted session authority', () => {
+  it('reuses committed brush planes and decodes again after replacing the target', async () => {
+    const { session, adapter, compute, replace } = setup();
+    vi.mocked(adapter.publish).mockImplementation(async (target, candidate) => {
+      Object.assign(target.identity, candidate.metadata);
+      return true;
+    });
+    const stroke = async (x: number) => {
+      session.setTool('brush');
+      expect(session.beginGesture({ x, y: 0.5 })).toBe(true);
+      await session.endGesture({ x, y: 0.5 });
+    };
+    await stroke(0.5);
+    await stroke(2.5);
+    const commands = vi.mocked(compute.run).mock.calls.map(([command]) => command);
+    expect(commands.map(({ kind }) => kind)).toEqual(['decode', 'encode', 'encode']);
+    const first = commands[1],
+      second = commands[2];
+    if (first?.kind !== 'encode' || second?.kind !== 'encode')
+      throw new Error('Expected two encoded strokes');
+    expect(second.before.color).toBe(first.after.color);
+    expect(second.before.visibility).toBeNull();
+    replace();
+    await stroke(1.5);
+    expect(vi.mocked(compute.run).mock.calls.map(([command]) => command.kind)).toEqual([
+      'decode',
+      'encode',
+      'encode',
+      'decode',
+      'encode',
+    ]);
+    session.dispose();
+  });
   it('publishes a stable small snapshot and preserves settings across same-id replacement', () => {
     const { session, replace } = setup();
     expect(session.getSnapshot()).toBe(session.getSnapshot());

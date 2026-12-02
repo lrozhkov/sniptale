@@ -272,14 +272,27 @@ export function createRasterSession(options: {
     expected: RasterTarget,
     revision: number,
     accepted: boolean,
-    receipt: { target: RasterTarget | null }
+    receipt: { target: RasterTarget | null },
+    committedStroke?: { candidate: RasterPublication; planes: RasterPixelData }
   ) {
     if (disposed || generation !== revision || target !== expected) return;
     if (accepted) {
       presentation.clear();
       const next = adapter.resolve();
       target = next;
-      pixels = null;
+      pixels =
+        committedStroke &&
+        next?.identity === expected.identity &&
+        next.kind !== 'background' &&
+        matchesPublication(next.identity, committedStroke.candidate)
+          ? {
+              ...committedStroke.planes,
+              visibility: next.metadata.sniptaleRasterVisibilityData
+                ? committedStroke.planes.visibility
+                : null,
+              key: next.metadata.sniptaleRasterKeyData ? committedStroke.planes.key : null,
+            }
+          : null;
       const replacement = receipt.target;
       const own =
         replacement !== null &&
@@ -313,7 +326,8 @@ export function createRasterSession(options: {
     expected: RasterTarget,
     revision: number,
     signal: AbortSignal,
-    value: RasterComputeValue
+    value: RasterComputeValue,
+    strokePlanes?: RasterPixelData
   ) {
     if (!retainCurrentTarget(expected, revision) || value.kind !== 'encoded') return;
     const receipt: { target: RasterTarget | null } = { target: null };
@@ -332,7 +346,13 @@ export function createRasterSession(options: {
       }
       return;
     }
-    completePublication(expected, revision, accepted, receipt);
+    completePublication(
+      expected,
+      revision,
+      accepted,
+      receipt,
+      strokePlanes ? { candidate: value.candidate, planes: strokePlanes } : undefined
+    );
     return accepted;
   }
   async function publishCorrection(
@@ -700,7 +720,7 @@ export function createRasterSession(options: {
           },
           abort.signal
         );
-        await publish(draft.target, draft.generation, abort.signal, value);
+        await publish(draft.target, draft.generation, abort.signal, value, preview.planes);
       } else if (draft.tool === 'crop') {
         crop = draftCropBounds(draft) ?? (draft.cropStart?.pending ? draft.cropStart.bounds : null);
         presentation.crop(draft.target, crop ?? draft.target.geometry.crop);

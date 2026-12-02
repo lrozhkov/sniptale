@@ -68,6 +68,37 @@ async function encodeBytes(
   return imageDataUrl(blob, signal);
 }
 
+function isOpaque(rgba: Uint8ClampedArray): boolean {
+  for (let offset = 3; offset < rgba.length; offset += 4) {
+    if (rgba[offset] !== 255) return false;
+  }
+  return true;
+}
+
+/** Canvas can encode opaque RGB exactly. Keep alpha-bearing planes on the byte-preserving codec. */
+async function encodeColorPlane(pixels: RasterPixelData, signal?: AbortSignal): Promise<string> {
+  const { width, height, color } = pixels;
+  if (typeof OffscreenCanvas === 'function' && isOpaque(color)) {
+    let canvas: OffscreenCanvas | undefined;
+    try {
+      canvas = new OffscreenCanvas(width, height);
+      const context = canvas.getContext('2d', { alpha: false });
+      if (context) {
+        const rgba = context.createImageData(width, height);
+        rgba.data.set(color);
+        context.putImageData(rgba, 0, 0);
+        return await imageDataUrl(await canvas.convertToBlob({ type: 'image/png' }), signal);
+      }
+    } catch {
+      signal?.throwIfAborted();
+      // Some image sizes and browser encoders need the existing exact fallback.
+    } finally {
+      if (canvas) canvas.width = 0;
+    }
+  }
+  return encodeBytes(pixels, color, signal);
+}
+
 async function browserPixels(
   blob: Blob,
   size: { width: number; height: number },
@@ -214,7 +245,7 @@ export async function encodeEditorRasterPixels(
   const color =
     after.color === before.color
       ? state.sniptaleRasterColorData
-      : await encodeBytes(after, after.color, signal);
+      : await encodeColorPlane(after, signal);
   let visibility = state.sniptaleRasterVisibilityData;
   if (after.visibility !== before.visibility) {
     visibility = undefined;

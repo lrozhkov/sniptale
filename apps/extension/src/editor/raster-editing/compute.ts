@@ -421,17 +421,20 @@ export function createRasterComputeClient(options: {
     disposed = false,
     sequence = 0;
   let rejectActive: (() => void) | null = null;
-  function cancel() {
+  function terminate() {
     rejectActive?.();
     rejectActive = null;
     worker?.terminate();
     worker = null;
   }
+  function cancel() {
+    if (rejectActive) terminate();
+  }
   return {
     cancel,
     dispose() {
       disposed = true;
-      cancel();
+      terminate();
     },
     async run(command, signal) {
       if (disposed || signal?.aborted) throw new RasterComputeError('cancelled');
