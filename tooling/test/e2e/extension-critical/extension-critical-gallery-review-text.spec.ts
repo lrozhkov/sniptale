@@ -973,6 +973,10 @@ for (const variant of [
       });
       await expect(library).toBeVisible();
       await expect(library.getByRole('searchbox')).toBeFocused();
+      await expect(
+        library.getByText(label('gallery.videoReview.musicLibraryEmpty'), { exact: true })
+      ).toBeVisible();
+      await expect(button('gallery.videoReview.musicFilter', library)).toHaveCount(0);
       const input = library.locator('input[type="file"]');
       await input.setInputFiles({
         name: 'overrun.wav',

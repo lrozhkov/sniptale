@@ -196,7 +196,13 @@ describe('ReviewAudioLibraryDrawer', () => {
     setInputValue(search, 'Track 01');
     press(search, 'Enter');
     expect(drawer.querySelectorAll('.review-preset-card')).toHaveLength(0);
-    expect(drawer.textContent).toContain('gallery.videoReview.musicEmpty');
+    const empty = select('.review-audio-library-empty');
+    expect(empty.textContent).toBe('gallery.videoReview.musicSearchEmpty');
+
+    setInputValue(search, '');
+    expect(empty.textContent).toBe('gallery.videoReview.musicSearchEmpty');
+    press(search, 'Enter');
+    expect(drawer.querySelectorAll('.review-preset-card')).toHaveLength(1);
   });
 
   it('auditions a row independently of draft selection and stops preview on close or commit', async () => {

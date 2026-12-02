@@ -270,6 +270,14 @@ for (const variant of [
                   filters: { activeTags: [], scope: 'all', facetFilters: emptyFacets },
                 },
                 {
+                  id: 'empty-audio-view',
+                  name: 'Unmatched audio',
+                  folderFilter: 'audio',
+                  createdAt: 1,
+                  updatedAt: 1,
+                  filters: { activeTags: ['no-such-tag'], scope: 'all', facetFilters: emptyFacets },
+                },
+                {
                   id: 'images',
                   name: 'Images only',
                   folderFilter: 'screenshot',
@@ -462,6 +470,25 @@ for (const variant of [
         await expect(
           categories.getByRole('button', { name: 'Images only', exact: true })
         ).toHaveCount(0);
+        await categories.getByRole('button', { name: 'Unmatched audio', exact: true }).click();
+        await expect(drawer.locator('[role="listitem"]')).toHaveCount(0);
+        await expect(
+          drawer.getByText(
+            label('gallery.videoReview.musicViewEmpty').replace(
+              '{all}',
+              label('gallery.videoReview.musicAll')
+            ),
+            { exact: true }
+          )
+        ).toBeVisible();
+        await page.screenshot({
+          path: info.outputPath('music-empty-view.png'),
+          fullPage: false,
+        });
+        await categories
+          .getByRole('button', { name: label('gallery.videoReview.musicAll'), exact: true })
+          .click();
+        await expect(drawer.locator('.review-preset-count')).toContainText('36');
         await categories.getByRole('button', { name: 'Music tagged', exact: true }).click();
         await search.fill('Song 01');
         await search.press('Enter');
@@ -479,6 +506,9 @@ for (const variant of [
         await search.fill('not-existing');
         await search.press('Enter');
         await expect(drawer.locator('[role="listitem"]')).toHaveCount(0);
+        await expect(
+          drawer.getByText(label('gallery.videoReview.musicSearchEmpty'), { exact: true })
+        ).toBeVisible();
         await expect(cancel).toBeVisible();
         await search.fill('Song 00');
         await search.press('Enter');

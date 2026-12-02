@@ -49,6 +49,11 @@ export function useAudioLibraryState() {
       item.filename.toLocaleLowerCase().includes(needle) &&
       (!selected || matchesLibraryFilters(item, selected.filters, Date.now()))
   );
+  let emptyReason: 'library' | 'search' | 'view' | null = null;
+  if (status === 'ready' && visible.length === 0) {
+    if (items.length === 0) emptyReason = 'library';
+    else emptyReason = needle ? 'search' : 'view';
+  }
   return {
     status,
     views,
@@ -58,6 +63,7 @@ export function useAudioLibraryState() {
     setQuery,
     setComposing,
     visible,
+    emptyReason,
     retry: () => setAttempt((value) => value + 1),
     applyQuery: () => {
       if (composing) return;
