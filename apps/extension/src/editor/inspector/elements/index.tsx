@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAppLocale, translate } from '../../../platform/i18n';
 import { openSettingsPage } from '../../../platform/navigation/extension-pages';
+import { PresetDrawerHost } from '../../../ui/preset-drawer/drawer';
 import {
   EditorVectorLibraryProvider,
   useEditorVectorLibrarySession,
@@ -24,6 +25,7 @@ function EditorElementsContent() {
     )
   );
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const appearanceTrigger = useRef<HTMLButtonElement>(null);
   const layout = useElementsScrollLayout(false, state.entries.length, state, (top) =>
     session.setScroll(top)
   );
@@ -57,69 +59,77 @@ function EditorElementsContent() {
     void openSettingsPage({ route: { section: 'editor-resources', view: 'icons' } });
   return (
     <div
-      ref={layout.panel}
-      className={[
-        'flex min-h-0 flex-1 flex-col',
-        layout.whole
-          ? 'overflow-x-hidden overflow-y-auto [scrollbar-width:thin]'
-          : 'overflow-hidden',
-      ].join(' ')}
-      data-ui="editor.elements.panel"
-      onScroll={layout.onPanelScroll}
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+      data-ui="editor.elements.inspector"
     >
-      <div ref={layout.header} className="shrink-0">
-        <EditorElementsControls
-          headerRef={null}
-          appearanceOpen={appearanceOpen}
-          onAppearance={() => setAppearanceOpen((open) => !open)}
-        />
-        {state.imports.length ? (
-          <p
-            role="status"
-            className="px-3 pb-3 text-xs text-[var(--sniptale-color-text-secondary)]"
-          >
-            {translate('editor.elements.accepted')}:{' '}
-            {state.imports.reduce((sum, row) => sum + row.accepted, 0)}
-            {' · '}
-            {translate('editor.elements.declined')}:{' '}
-            {state.imports.reduce((sum, row) => sum + row.declined, 0)}
-          </p>
+      <PresetDrawerHost scope="editor.elements.appearance">
+        <div
+          ref={layout.panel}
+          data-ui="editor.elements.panel"
+          className={[
+            'flex min-h-0 flex-1 flex-col',
+            layout.whole
+              ? 'overflow-x-hidden overflow-y-auto [scrollbar-width:thin]'
+              : 'overflow-hidden',
+          ].join(' ')}
+          onScroll={layout.onPanelScroll}
+        >
+          <div ref={layout.header} className="shrink-0">
+            <EditorElementsControls
+              headerRef={null}
+              appearanceOpen={appearanceOpen}
+              appearanceTriggerRef={appearanceTrigger}
+              onAppearance={() => setAppearanceOpen(true)}
+            />
+            {state.imports.length ? (
+              <p
+                role="status"
+                className="px-3 pb-3 text-xs text-[var(--sniptale-color-text-secondary)]"
+              >
+                {translate('editor.elements.accepted')}:{' '}
+                {state.imports.reduce((sum, row) => sum + row.accepted, 0)}
+                {' · '}
+                {translate('editor.elements.declined')}:{' '}
+                {state.imports.reduce((sum, row) => sum + row.declined, 0)}
+              </p>
+            ) : null}
+          </div>
+          <EditorElementsResults
+            resultsRef={layout.results}
+            scrollRootRef={layout.whole ? layout.panel : layout.results}
+            whole={layout.whole}
+            appearance={appearance}
+            error={placement.error}
+            onClearError={placement.clearError}
+            onAdd={placement.add}
+            onPointerDown={placement.beginPlacement}
+            onOpenSettings={openSettings}
+            onScroll={layout.onResultsScroll}
+          />
+          <EditorElementsSelected
+            footerRef={layout.footer}
+            inserting={placement.inserting}
+            onAdd={placement.add}
+          />
+        </div>
+        {appearanceOpen ? (
+          <EditorIconAppearancePanel
+            restoreFocus={() => appearanceTrigger.current}
+            value={appearance}
+            definition={
+              state.entries.find((entry) => entry.key === state.selectedKey)?.definition ??
+              state.entries.find((entry) => entry.definition)?.definition ??
+              undefined
+            }
+            onClose={() => setAppearanceOpen(false)}
+            onApply={(value) => {
+              setAppearance(value);
+              setAppearanceOpen(false);
+            }}
+          />
         ) : null}
-      </div>
-      <EditorElementsResults
-        resultsRef={layout.results}
-        scrollRootRef={layout.whole ? layout.panel : layout.results}
-        whole={layout.whole}
-        appearance={appearance}
-        error={placement.error}
-        onClearError={placement.clearError}
-        onAdd={placement.add}
-        onPointerDown={placement.beginPlacement}
-        onOpenSettings={openSettings}
-        onScroll={layout.onResultsScroll}
-      />
-      <EditorElementsSelected
-        footerRef={layout.footer}
-        inserting={placement.inserting}
-        onAdd={placement.add}
-      />
-      {appearanceOpen ? (
-        <EditorIconAppearancePanel
-          anchor={layout.panel}
-          value={appearance}
-          definition={
-            state.entries.find((entry) => entry.key === state.selectedKey)?.definition ??
-            state.entries.find((entry) => entry.definition)?.definition ??
-            undefined
-          }
-          onClose={() => setAppearanceOpen(false)}
-          onApply={(value) => {
-            setAppearance(value);
-            setAppearanceOpen(false);
-          }}
-        />
-      ) : null}
-      <EditorElementsPlacementGhost ghost={placement.ghost} anchor={layout.panel.current} />
+        <EditorElementsPlacementGhost ghost={placement.ghost} anchor={layout.panel.current} />
+      </PresetDrawerHost>
     </div>
   );
 }

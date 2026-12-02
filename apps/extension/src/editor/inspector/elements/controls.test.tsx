@@ -58,7 +58,7 @@ it('routes unified search, collection and favorites filters without management t
   expect(fixture.api.setFilter).toHaveBeenLastCalledWith('catalog');
   await click(ui.button('editor.elements.appearance'));
   expect(appearance).toHaveBeenCalled();
-  expect(ui.button('editor.elements.appearance').getAttribute('aria-pressed')).toBe('true');
+  expect(ui.button('editor.elements.appearance').getAttribute('aria-expanded')).toBe('true');
   expect(ui.host().querySelector('[role="tablist"]')).toBeNull();
   expect(ui.host().textContent).not.toContain('editor.elements.manage');
 });

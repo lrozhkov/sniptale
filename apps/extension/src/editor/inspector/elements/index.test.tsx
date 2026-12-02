@@ -565,7 +565,9 @@ async function appearanceNumber(name: string, value: string) {
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await act(async () =>
-    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    field.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    )
   );
 }
 describe('catalog accepted appearance', () => {
@@ -585,7 +587,11 @@ describe('catalog accepted appearance', () => {
     const trigger = button('editor.elements.appearance');
     act(() => trigger.focus());
     await appearanceClick('editor.elements.appearance');
-    expect(trigger.getAttribute('aria-pressed')).toBe('true');
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    const drawer = host.querySelector('[data-ui="editor.elements.appearance"]');
+    expect(drawer?.closest('[data-ui="editor.elements.inspector"]')).toBeTruthy();
+    expect(trigger.closest('[inert]')).toBeTruthy();
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('editor.elements.backToIcons');
     await appearanceClick('editor.elements.darkPreset');
     await appearanceNumber('editor.elements.opacity', '60');
     expect(pageButton('editor.elements.darkPreset').getAttribute('aria-pressed')).toBe('false');
@@ -598,7 +604,8 @@ describe('catalog accepted appearance', () => {
     );
     expect(document.querySelector('[data-ui="editor.elements.appearance"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
-    expect(trigger.getAttribute('aria-pressed')).toBe('false');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(trigger.closest('[inert]')).toBeNull();
     expect(host.querySelector('img')?.getAttribute('src')).toBe(original);
   });
   it.each(['light', 'dark', 'custom'])(
@@ -721,4 +728,10 @@ it('edits the stroke multiplier with the shared stepper and keeps opacity inside
   expect(scale.value).toBe('100');
   await appearanceNumber('editor.elements.strokeScale', '0.01');
   expect(scale.value).toBe('0.01');
+  const apply = pageButton('editor.elements.applyAppearance');
+  expect(document.activeElement).toBe(apply);
+  await act(async () =>
+    apply.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  );
+  expect(host.querySelector('[data-ui="editor.elements.appearance"]')).toBeNull();
 });
