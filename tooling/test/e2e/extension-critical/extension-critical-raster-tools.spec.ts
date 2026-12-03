@@ -51,6 +51,49 @@ test('thick brush shows its final cap while held and commits the same cap on rel
   await expect.poll(() => rasterSourcePixel(page, 172, 85)).toEqual(painted);
 });
 
+test('pixel selection animates its outline and clears on a new press or plain click', async ({
+  page,
+  hostOrigin,
+}) => {
+  await openRasterFixture(page, hostOrigin, { width: 1920, height: 900 });
+  await rasterControl(page, 'select').click();
+  await rasterDrag(page, [50, 40], [90, 90]);
+  const edge = await sourceClientPoint(page, 55, 40);
+  const readEdge = () =>
+    page
+      .locator('[data-ui="editor.canvas.layer"] canvas.upper-canvas')
+      .evaluate((element, point) => {
+        if (!(element instanceof HTMLCanvasElement))
+          throw new Error('Expected native raster canvas');
+        const rect = element.getBoundingClientRect();
+        const x = Math.floor(((point.x - rect.left) * element.width) / rect.width);
+        const y = Math.floor(((point.y - rect.top) * element.height) / rect.height);
+        return [...element.getContext('2d')!.getImageData(x, y - 2, 20, 5).data];
+      }, edge);
+  await expect.poll(async () => (await readEdge()).some(Boolean)).toBe(true);
+  const initialDash = await readEdge();
+  await expect.poll(readEdge).not.toEqual(initialDash);
+
+  const start = await sourceClientPoint(page, 200, 40);
+  const end = await sourceClientPoint(page, 245, 90);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  try {
+    await expect.poll(() => rasterSnapshot(page)).toMatchObject({ selection: 'none' });
+    await expect.poll(async () => (await readEdge()).some(Boolean)).toBe(false);
+    await page.mouse.move(end.x, end.y, { steps: 4 });
+  } finally {
+    await page.mouse.up();
+  }
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ selection: 'active' });
+  await page.mouse.click(start.x, start.y);
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ selection: 'none' });
+  await expect(rasterControl(page, 'selection-actions')).toHaveCount(0);
+  await rasterControl(page, 'brush').click();
+  await rasterDrag(page, [60, 120], [100, 120]);
+  await expect.poll(() => rasterSourcePixel(page, 80, 120)).toEqual([255, 69, 0, 255]);
+});
+
 test('Ctrl+A selects raster pixels with the cursor and selects text in a raster input', async ({
   page,
   hostOrigin,

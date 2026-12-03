@@ -188,6 +188,7 @@ export function createRasterSession(options: {
   }
   function cancel() {
     if (historyRestore) return;
+    if (gesture?.tool === 'select' && gesture.mode === 'new') selected = gesture.selection;
     cancelWork();
     if (target && adapter.isCurrent(target)) presentation.selection(target, selected);
     emit({ busy: false });
@@ -545,6 +546,7 @@ export function createRasterSession(options: {
     )
       return;
     if (!isRasterSourcePointVisible(expected.geometry, point)) return;
+    if (tool === 'select' && mode === 'new') selected = null;
     const restriction = workingSelectionMask(
         expected.geometry,
         tool === 'select' ? null : selected
@@ -679,8 +681,9 @@ export function createRasterSession(options: {
               ratio: cropRatioValue(),
               pending: crop !== null,
             }
-          : null,
-      { revision, signal } = start(expected);
+          : null;
+    if (tool === 'select' && selectionMode === 'new') selected = null;
+    const { revision, signal } = start(expected);
     const draft: Gesture = {
       target: expected,
       generation: revision,
@@ -753,6 +756,20 @@ export function createRasterSession(options: {
       fail(error, draft.target, draft.generation);
     }
   }
+  function finishSelection(draft: Gesture) {
+    const { target: expected, points, mode, selection } = draft;
+    const first = points[0]!;
+    if (!points.some((point) => point.x !== first.x || point.y !== first.y)) return;
+    const geometry = expected.geometry;
+    const incoming = gestureSelectionMask(
+      geometry,
+      points,
+      draft.method === 'lasso' ? 'lasso' : 'rectangle'
+    );
+    const bounds = workingSelectionMask(geometry, null);
+    for (let i = 0; i < incoming.length; i++) if (!bounds[i]) incoming[i] = 0;
+    if (incoming.some(Boolean)) selected = combineSelection(geometry, selection, incoming, mode);
+  }
   async function endGesture(point: SourcePoint) {
     const draft = gesture;
     if (!draft || draft.released) return;
@@ -801,14 +818,7 @@ export function createRasterSession(options: {
         presentation.crop(draft.target, crop ?? draft.target.geometry.crop);
         emit({ busy: false });
       } else {
-        const incoming = gestureSelectionMask(
-            draft.target.geometry,
-            draft.points,
-            draft.method === 'lasso' ? 'lasso' : 'rectangle'
-          ),
-          bounds = workingSelectionMask(draft.target.geometry, null);
-        for (let i = 0; i < incoming.length; i++) if (!bounds[i]) incoming[i] = 0;
-        selected = combineSelection(draft.target.geometry, draft.selection, incoming, draft.mode);
+        finishSelection(draft);
         presentation.selection(draft.target, selected);
         emit({ busy: false });
       }

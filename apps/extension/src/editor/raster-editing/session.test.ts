@@ -511,14 +511,15 @@ it('binds explicit editing to one target and distinguishes Cursor from leaving t
   session.dispose();
 });
 
-it('keeps the accepted mask visible during an open lasso and accepts it only on release', async () => {
+it('keeps the accepted mask visible during an additive lasso and accepts it only on release', async () => {
   const { session, presentation } = setup();
   session.setTool('select');
-  session.selectAll();
+  session.beginGesture({ x: 3, y: 0 });
+  await session.endGesture({ x: 4, y: 1 });
   const accepted = vi.mocked(presentation.selection).mock.calls.at(-1)?.[1];
   session.setSelectionMethod('lasso');
   vi.mocked(presentation.selection).mockClear();
-  session.beginGesture({ x: 0, y: 0 });
+  session.beginGesture({ x: 0, y: 0 }, 'add');
   expect(presentation.selection).toHaveBeenLastCalledWith(session.getTarget(), accepted);
   session.moveGesture({ x: 3, y: 0 });
   session.moveGesture({ x: 3, y: 1 });
@@ -532,10 +533,37 @@ it('keeps the accepted mask visible during an open lasso and accepts it only on 
   await session.endGesture({ x: 0, y: 1 });
   expect(presentation.selection).toHaveBeenCalledTimes(2);
   expect(vi.mocked(presentation.selection).mock.calls.at(-1)?.[1]).toEqual(
-    new Uint8Array([255, 255, 255, 0])
+    new Uint8Array([255, 255, 255, 255])
   );
   session.dispose();
 });
+it.each(['rectangle', 'lasso'] as const)(
+  'clears the old %s mask on press and leaves painting unrestricted after a click',
+  async (method) => {
+    const { session, presentation, adapter } = setup();
+    session.setTool('select');
+    session.setSelectionMethod(method);
+    session.selectAll();
+    const point = { x: 2.5, y: 0.5 };
+    expect(session.beginGesture(point, 'add')).toBe(true);
+    await session.endGesture(point);
+    expect(session.getSnapshot().selection).toBe('active');
+    expect(session.beginGesture(point)).toBe(true);
+    expect(session.getSnapshot().selection).toBe('none');
+    session.cancel();
+    expect(session.getSnapshot().selection).toBe('active');
+    expect(session.beginGesture(point)).toBe(true);
+    expect(session.getSnapshot().selection).toBe('none');
+    await session.endGesture(point);
+    expect(session.getSnapshot()).toMatchObject({ busy: false, selection: 'none' });
+    expect(presentation.selection).toHaveBeenLastCalledWith(session.getTarget(), null);
+    session.setTool('brush');
+    expect(session.beginGesture(point)).toBe(true);
+    await session.endGesture(point);
+    expect(adapter.publish).toHaveBeenCalledOnce();
+    session.dispose();
+  }
+);
 it('uses per-gesture add and subtract without changing the default selection operation', async () => {
   const { session, presentation } = setup();
   session.setTool('select');

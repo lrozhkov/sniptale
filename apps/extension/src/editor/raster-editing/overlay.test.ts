@@ -103,6 +103,52 @@ it('draws disposable selection and cursor chrome outside the accepted export', a
   await canvas.dispose();
 });
 
+it('ticks only the overlay for an active selection and stops when the document is hidden', async () => {
+  const image = new FabricImage(bitmap('red'), { left: 20, top: 20, scaleX: 10, scaleY: 10 });
+  const canvas = new Canvas(undefined, { width: 100, height: 100, renderOnAddRemove: false });
+  canvas.add(image);
+  const accepted = target(image);
+  const document = canvas.upperCanvasEl.ownerDocument;
+  const window = document.defaultView!;
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const interval = vi.spyOn(window, 'setInterval');
+  const clearInterval = vi.spyOn(window, 'clearInterval');
+  const requestRenderAll = vi.spyOn(canvas, 'requestRenderAll');
+  const overlay = createRasterOverlay(canvas);
+  const selectionTimers = () =>
+    interval.mock.calls.flatMap(([callback, delay], index) =>
+      delay === 100 ? [{ callback, id: interval.mock.results[index]?.value }] : []
+    );
+  try {
+    overlay.selection(accepted, new Uint8Array(16).fill(255));
+    canvas.renderAll();
+    const edge = () => canvas.contextTop.getImageData(23, 19, 30, 2).data;
+    const before = edge();
+    const first = selectionTimers()[0];
+    if (typeof first?.callback !== 'function') throw new Error('Expected an animated selection');
+    requestRenderAll.mockClear();
+    first.callback();
+    expect(edge()).not.toEqual(before);
+    expect(requestRenderAll).not.toHaveBeenCalled();
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(clearInterval).toHaveBeenCalledWith(first.id);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    const timers = selectionTimers();
+    expect(timers).toHaveLength(2);
+    overlay.selection(accepted, new Uint8Array(16));
+    expect(clearInterval).toHaveBeenCalledWith(timers[1]?.id);
+  } finally {
+    overlay.dispose();
+    interval.mockRestore();
+    clearInterval.mockRestore();
+    requestRenderAll.mockRestore();
+    hidden.mockRestore();
+    await canvas.dispose();
+  }
+});
+
 it('draws continuous black and white dashes and leaves an in-progress lasso open', async () => {
   const image = new FabricImage(bitmap('red'), { left: 20, top: 20, scaleX: 10, scaleY: 10 });
   const canvas = new Canvas(undefined, { width: 100, height: 100, renderOnAddRemove: false });

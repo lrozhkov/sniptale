@@ -211,20 +211,28 @@ export function mountRasterInteraction(options: {
     }
   }
   function down(event: PointerEvent) {
-    if (event.button !== 0 || !active()) return;
+    if (event.button !== 0 || !active() || pointer !== null) return;
     pointerModifiers(event);
     const point = source(event);
     updateCursor(point);
     stop(event);
-    if (!editable(point) || !point) return;
+    const state = session.getSnapshot();
+    const operation = selectionOperation();
+    if (!editable(point) || !point) {
+      if (point && state.tool === 'select' && !state.busy && operation === 'new') {
+        focusCanvas();
+        session.clearSelection();
+      }
+      return;
+    }
     const accepted =
-      session.getSnapshot().tool === 'select'
-        ? session.beginGesture(point, selectionOperation())
-        : session.getSnapshot().tool === 'crop'
+      state.tool === 'select'
+        ? session.beginGesture(point, operation)
+        : state.tool === 'crop'
           ? session.beginGesture(point, undefined, cropFrameAction(point))
           : session.beginGesture(point);
     if (!accepted) return;
-    if (session.getSnapshot().tool === 'crop') focusCanvas();
+    if (state.tool === 'crop' || state.tool === 'select') focusCanvas();
     pointer = event.pointerId;
     try {
       element.setPointerCapture(event.pointerId);
@@ -304,7 +312,11 @@ export function mountRasterInteraction(options: {
         void session.applyCrop();
       stop(event);
     } else if (event.key === 'Escape') {
-      if (session.getSnapshot().tool === 'crop') session.cancelCrop();
+      const state = session.getSnapshot();
+      if (state.tool === 'crop') session.cancelCrop();
+      else if (pointer !== null) cancel();
+      else if (state.tool === 'select' && !state.busy && state.selection !== 'none')
+        session.clearSelection();
       else session.cancel();
       stop(event);
     }

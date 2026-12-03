@@ -96,6 +96,31 @@ function interactionFixture(
   const interaction = mountRasterInteraction({ canvas, session, ...options });
   return { canvas, session, element, interaction, adapter, target, compute };
 }
+it('clears selection on an unmodified canvas click outside the image and cancels a held drag', async () => {
+  const { canvas, session, element, interaction } = interactionFixture();
+  try {
+    session.selectAll();
+    event(element, 'pointerdown', 5, 5, 1, { shiftKey: true });
+    expect(session.getSnapshot().selection).toBe('active');
+    event(element, 'pointerdown', 5, 5);
+    expect(session.getSnapshot().selection).toBe('none');
+
+    session.selectAll();
+    event(element, 'pointerdown', 1, 1);
+    event(element, 'pointermove', 3, 3);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    expect(session.getSnapshot().selection).toBe('active');
+    event(element, 'pointerup', 3, 3);
+    expect(session.getSnapshot().selection).toBe('active');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    expect(session.getSnapshot().selection).toBe('none');
+  } finally {
+    interaction.dispose();
+    session.dispose();
+    await canvas.dispose();
+  }
+});
+
 it('routes raster gestures and preserves pan, input, and dialog keyboard owners', async () => {
   const { canvas, session, element, interaction } = interactionFixture();
   const downstream = vi.fn();
