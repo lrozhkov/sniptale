@@ -2,6 +2,7 @@ import type { Canvas, FabricImage, FabricObject } from 'fabric';
 import type { EditorRasterEffect } from '../../../features/editor/document/effects';
 import { findObjectById, findRasterContentObject } from '../document/layers';
 import { isSourceObject } from '../../document/model';
+import { isBlurObject } from '../../objects/annotation/blur/object/identity';
 import { RasterComputeError } from '../../raster-editing/compute';
 import {
   getEditorDocumentTransitionRevision,
@@ -20,6 +21,7 @@ import { getRasterEffectOrder } from './registry';
 import { buildRasterizedSourceState } from './rasterize/source-state';
 import { createRasterizedEditorImage } from './rasterize/image-object';
 import { isEditorRasterLayerType } from './rasterize/layer-type';
+import { renderFrameAnnotationForRasterLayer } from './rasterize/frame-render-data';
 import { rasterizeEditorObjects } from './rasterize/render-data';
 
 export type LayerMutationContext = {
@@ -47,7 +49,10 @@ export function getRasterEffectObject(canvas: Canvas | null, id: string): Fabric
   const content = findRasterContentObject(canvas, id);
   if (content) return content;
   const object = getEditableObject(canvas, id);
-  return object && !isEditorRasterObject(object) && object.sniptaleRole !== 'background'
+  return object &&
+    !isEditorRasterObject(object) &&
+    object.sniptaleRole !== 'background' &&
+    !isBlurObject(object)
     ? object
     : null;
 }
@@ -73,8 +78,12 @@ async function replaceObjectWithRasterizedImage(
     return null;
   }
 
-  const renderData = rasterizeEditorObjects(canvas, [object]);
-  if (!renderData) {
+  const isCurrent = () => context.isLayerMutationTokenCurrent(mutationToken);
+  const renderData =
+    object.sniptaleType === 'frame-annotation'
+      ? await renderFrameAnnotationForRasterLayer(canvas, object, isCurrent)
+      : rasterizeEditorObjects(canvas, [object]);
+  if (!renderData || !isCurrent()) {
     return null;
   }
 
@@ -90,6 +99,7 @@ async function replaceObjectWithRasterizedImage(
     type: object.sniptaleType === 'source-image' ? 'source-image' : 'image',
     visible: object.visible !== false,
   });
+  if (renderData.scale) replacement.set({ scaleX: renderData.scale.x, scaleY: renderData.scale.y });
   if (prepareReplacement) {
     try {
       await prepareReplacement(replacement);
@@ -134,7 +144,7 @@ export async function ensureRasterObject(
   mutationToken: number,
   prepareReplacement?: (replacement: FabricImage) => Promise<void>
 ): Promise<FabricObject | null> {
-  if (object.sniptaleRole === 'background') return null;
+  if (object.sniptaleRole === 'background' || isBlurObject(object)) return null;
   if (isEditorRasterLayerType(object.sniptaleType)) {
     return object;
   }

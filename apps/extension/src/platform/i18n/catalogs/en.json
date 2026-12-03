@@ -2980,6 +2980,7 @@
       "dragLayer": "Drag layer",
       "layerImageSettings": "Image adjustments",
       "layerRasterizeAndAdjust": "Rasterize and open adjustments",
+      "layerRasterizeFrameWithoutBackdrop": "Rasterize frame without backdrop effects and open adjustments",
       "layerRasterizeFailed": "Could not prepare layer adjustments. Click to retry.",
       "renameLayer": "Rename layer",
       "toggleLayerSelection": "Add layer to selection",

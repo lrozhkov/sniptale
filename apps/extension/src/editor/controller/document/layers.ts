@@ -1,4 +1,5 @@
 import { isManagedBackgroundObject } from '../background/identity';
+import { isBlurObject } from '../../objects/annotation/blur/object/identity';
 import type { Canvas } from 'fabric';
 import { FabricImage, Group, type FabricObject } from 'fabric';
 import type { EditorLayerChild, EditorLayerItem } from '../../../features/editor/document/types';
@@ -126,6 +127,7 @@ export function collectLayers(canvas: Canvas | null): EditorLayerItem[] {
         object.sniptaleType === 'image' ||
         object.sniptaleType === 'source-image' ||
         (isManagedBackgroundObject(object) && object.sniptaleBackgroundMode === 'image'),
+      ...(object.sniptaleType === 'blur' ? { rasterizable: !isBlurObject(object) } : {}),
       name:
         hasBrowserWindow && isSourceObject(object)
           ? getEditorObjectTypeLabel('browser-frame')

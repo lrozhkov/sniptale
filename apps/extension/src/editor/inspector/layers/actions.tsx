@@ -81,23 +81,20 @@ function LayerImageSettingsButton(props: {
       if (mounted.current) setPending(false);
     }
   };
-  const title = failed
-    ? translate('editor.toolbar.layerRasterizeFailed')
-    : translate(
-        props.layer.raster
-          ? 'editor.toolbar.layerImageSettings'
-          : 'editor.toolbar.layerRasterizeAndAdjust'
-      );
+  const label = translate(
+    props.layer.raster
+      ? 'editor.toolbar.layerImageSettings'
+      : props.layer.type === 'frame-annotation'
+        ? 'editor.toolbar.layerRasterizeFrameWithoutBackdrop'
+        : 'editor.toolbar.layerRasterizeAndAdjust'
+  );
+  const title = failed ? translate('editor.toolbar.layerRasterizeFailed') : label;
   return (
     <>
       <EditorIconButton
         variant="utility"
         title={title}
-        aria-label={translate(
-          props.layer.raster
-            ? 'editor.toolbar.layerImageSettings'
-            : 'editor.toolbar.layerRasterizeAndAdjust'
-        )}
+        aria-label={label}
         data-ui={
           props.layer.raster ? 'editor.layers.image-settings' : 'editor.layers.rasterize-and-adjust'
         }
@@ -212,6 +209,9 @@ export function LayerExpandedActions(props: {
   }
 
   const locked = props.layer.locked;
+  const canOpenImageSettings =
+    (props.layer.rasterizable ?? props.layer.type !== 'blur') &&
+    (props.layer.type !== 'frame-annotation' || props.layer.visible);
 
   return (
     <div
@@ -221,12 +221,14 @@ export function LayerExpandedActions(props: {
       onClick={(event) => event.stopPropagation()}
     >
       <div data-ui="editor.layers.expanded-actions-row" className={expandedActionsRowClassName}>
-        <LayerImageSettingsButton
-          autoNavigateSelectedLayer={props.autoNavigateSelectedLayer}
-          isImmutable={props.isImmutable}
-          layer={props.layer}
-          onOpenLayerEffects={props.onOpenLayerEffects}
-        />
+        {canOpenImageSettings ? (
+          <LayerImageSettingsButton
+            autoNavigateSelectedLayer={props.autoNavigateSelectedLayer}
+            isImmutable={props.isImmutable}
+            layer={props.layer}
+            onOpenLayerEffects={props.onOpenLayerEffects}
+          />
+        ) : null}
         <LayerMutationButtons
           autoNavigateSelectedLayer={props.autoNavigateSelectedLayer}
           canDelete={!locked && !props.isImmutable}

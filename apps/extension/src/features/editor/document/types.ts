@@ -173,6 +173,7 @@ export interface EditorLayerItem {
   previewDataUrl: string | null;
   previewTransparent: boolean;
   raster: boolean;
+  rasterizable?: boolean;
   name: string;
   locked: boolean;
   selected: boolean;

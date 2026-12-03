@@ -2980,6 +2980,7 @@
       "dragLayer": "Перетащить слой",
       "layerImageSettings": "Коррекция изображения",
       "layerRasterizeAndAdjust": "Растрировать и открыть коррекцию",
+      "layerRasterizeFrameWithoutBackdrop": "Растрировать рамку без эффектов фона и открыть коррекцию",
       "layerRasterizeFailed": "Не удалось подготовить коррекцию слоя. Нажмите, чтобы повторить.",
       "renameLayer": "Переименовать слой",
       "toggleLayerSelection": "Добавить слой в выделение",
