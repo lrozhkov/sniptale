@@ -26,7 +26,7 @@
   text-align: left;
   cursor: pointer;
 }
-.guide-resource-row:is(:hover, :focus-within) {
+.guide-resource-row:is(:hover, :focus-within, [data-resource-in-use]) {
   background: var(--sniptale-color-surface-hover);
 }
 .guide-resource-main:focus-visible {
@@ -41,7 +41,7 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 40px;
+  width: 48px;
   height: 32px;
   overflow: hidden;
   border-radius: var(--sniptale-radius-sm);
@@ -316,8 +316,13 @@
   gap: 8px;
 }
 .sniptale-scenario-workspace .guide-resource-row {
-  min-height: 48px;
-  border-radius: 4px;
+  min-height: 44px;
+  padding-inline: 6px;
+  border-radius: var(--sniptale-radius-sm);
+}
+.guide-library-panel .guide-resource-row[data-resource-in-use] .guide-resource-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 .sniptale-scenario-workspace .guide-resource-list [role='alert'] {
   font: 400 14px / 20px var(--sniptale-font-interface);

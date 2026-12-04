@@ -18,12 +18,6 @@ function resolveFocusRoot(element: HTMLElement): Document | ShadowRoot {
     : element.ownerDocument;
 }
 
-function getLayerElements(root: HTMLElement, focusRoot: Document | ShadowRoot) {
-  const dialog = root.querySelector<HTMLElement>('[role="dialog"]');
-  const owned = getOwnedFloatingInteractionLayers(root, focusRoot);
-  return { dialog, owned };
-}
-
 function getFocusable(elements: readonly HTMLElement[]) {
   return elements
     .flatMap((element) => [...element.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)])
@@ -31,6 +25,7 @@ function getFocusable(elements: readonly HTMLElement[]) {
 }
 
 export function useSurfaceStyleLayerLifecycle(args: {
+  dialogRef: RefObject<HTMLDivElement | null>;
   onDismiss: () => void;
   onLifecycleClosed: () => void;
   open: boolean;
@@ -43,11 +38,10 @@ export function useSurfaceStyleLayerLifecycle(args: {
 
   useLayoutEffect(() => {
     const root = args.rootRef.current;
-    if (!args.open || !root) return;
+    const dialog = args.dialogRef.current;
+    if (!args.open || !root || !dialog) return;
     const focusRoot = resolveFocusRoot(root);
     const eventTarget = root.ownerDocument;
-    const { dialog } = getLayerElements(root, focusRoot);
-    if (!dialog) return;
     const previouslyFocused =
       focusRoot.activeElement instanceof HTMLElement ? focusRoot.activeElement : null;
     dialog.setAttribute('aria-modal', 'true');
@@ -55,11 +49,11 @@ export function useSurfaceStyleLayerLifecycle(args: {
     dialog.focus({ preventScroll: true });
 
     const handleMouseDown = (event: MouseEvent) => {
-      const { owned } = getLayerElements(root, focusRoot);
-      if (!isComposedEventWithinAnyElement(event, [root, ...owned])) onDismissRef.current();
+      const owned = getOwnedFloatingInteractionLayers(dialog, focusRoot);
+      if (!isComposedEventWithinAnyElement(event, [root, dialog, ...owned])) onDismissRef.current();
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      const { owned } = getLayerElements(root, focusRoot);
+      const owned = getOwnedFloatingInteractionLayers(dialog, focusRoot);
       if (event.key === 'Escape') {
         if (owned.length > 0) return;
         event.preventDefault();
@@ -98,5 +92,5 @@ export function useSurfaceStyleLayerLifecycle(args: {
       if (previouslyFocused?.isConnected) previouslyFocused.focus({ preventScroll: true });
       onLifecycleClosedRef.current();
     };
-  }, [args.open, args.rootRef]);
+  }, [args.dialogRef, args.open, args.rootRef]);
 }

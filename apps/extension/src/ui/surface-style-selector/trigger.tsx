@@ -50,7 +50,11 @@ export function SurfaceStyleTrigger(props: {
       data-ui="shared.ui.surface-style-selector.trigger"
     >
       <span
-        className={PREVIEW_FRAME_CLASS_NAME}
+        className={
+          inspector
+            ? 'shrink-0 overflow-hidden rounded border border-[var(--sniptale-color-border-soft)]'
+            : PREVIEW_FRAME_CLASS_NAME
+        }
         style={{
           backgroundImage: 'conic-gradient(#d1d5db 25%, #fff 0 50%, #d1d5db 0 75%, #fff 0)',
           backgroundSize: '8px 8px',
@@ -58,7 +62,7 @@ export function SurfaceStyleTrigger(props: {
       >
         <span
           aria-hidden="true"
-          className="block h-5 w-7 rounded-[5px]"
+          className={inspector ? 'block h-4 w-6' : 'block h-5 w-7 rounded-[5px]'}
           data-ui="shared.ui.surface-style-selector.preview"
           style={{
             background: serializePaintToCss(props.value.fillPaint),

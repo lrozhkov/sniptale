@@ -67,3 +67,14 @@
 .tour-controls [data-tour-contents] {
   margin-inline-start: auto;
 }
+
+:host([data-view='preview']) .tour-navigation {
+  inset-block: 12px;
+  inset-inline: auto 12px;
+  width: min(340px, calc(100% - 24px));
+  height: auto;
+  max-height: calc(100% - 24px);
+  border: 1px solid color-mix(in srgb, var(--tour-text) 20%, transparent);
+  border-radius: var(--sniptale-radius-md);
+  box-shadow: var(--sniptale-shadow-sm);
+}

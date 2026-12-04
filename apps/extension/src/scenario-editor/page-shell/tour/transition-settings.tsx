@@ -1,4 +1,3 @@
-import { InformationDisclosure } from '../../../ui/compact-inspector-controls/disclosure';
 import { TourChoiceField } from './fields';
 import type { TourDocument } from '@sniptale/runtime-contracts/scenario/types/tour';
 import { Layers } from 'lucide-react';
@@ -68,9 +67,6 @@ export function TourTransitionSettings({
         onPreview={(seconds) => changeTravel(Math.round(seconds * 1000))}
         onChange={(seconds) => changeTravel(Math.round(seconds * 1000))}
       />
-      <InformationDisclosure label={t('common.actions.details')}>
-        <p>{t('scenario.editor.tourTransitionHint')}</p>
-      </InformationDisclosure>
     </GuideInspectorGroup>
   );
 }

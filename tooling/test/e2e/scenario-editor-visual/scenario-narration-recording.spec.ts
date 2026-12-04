@@ -33,6 +33,9 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
           .getByRole('button', { name: t('scenario.editor.tourHotspot'), exact: true })
           .click();
         await category(t('scenario.editor.tourNarration')).click();
+        await original
+          .getByRole('button', { name: t('gallery.videoReview.textVoiceMicrophone') })
+          .click();
         const entry = original.getByRole('button', {
           name: t('scenario.editor.tourRecord'),
           exact: true,
@@ -157,6 +160,9 @@ test('narrow narration inspector retains trim and footer controls through its sc
     await page.mouse.move(rect.x + rect.width / 2 + width - 320, rect.y + rect.height / 2);
     await page.mouse.up();
     await expect.poll(async () => (await original.boundingBox())!.width).toBeCloseTo(320, 0);
+    await original
+      .getByRole('button', { name: t('gallery.videoReview.textVoiceMicrophone') })
+      .click();
     await original
       .getByRole('button', { name: t('scenario.editor.tourRecord'), exact: true })
       .click();

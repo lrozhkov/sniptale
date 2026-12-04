@@ -700,27 +700,14 @@ it('edits hotspot highlight animation independently from color and opacity', asy
   ).toBe(true);
 });
 
-it('keeps optional timing and playback explanations inside the shared information disclosure', () => {
-  const note = (key: Parameters<typeof translate>[0]) =>
-    [...host.querySelectorAll('p')].find(
-      (element) => element.textContent === translate(key, 'en')
-    )!;
-  expect(note('scenario.editor.tourTimingHint')).toBeDefined();
-  expect(
-    note('scenario.editor.tourTimingHint').closest('[data-ui="shared.information-disclosure"]')
-  ).not.toBeNull();
+it('keeps timing and playback controls free of redundant help disclosures', () => {
+  expect(host.querySelector('[data-ui="shared.information-disclosure"]')).toBeNull();
   scope = 'document';
   draw();
-  expect(note('scenario.editor.tourAutoplayHint')).toBeDefined();
-  expect(
-    note('scenario.editor.tourAutoplayHint').closest('[data-ui="shared.information-disclosure"]')
-  ).not.toBeNull();
-  expect(
-    note('scenario.editor.tourTransitionHint').closest('[data-ui="shared.information-disclosure"]')
-  ).not.toBeNull();
+  expect(host.querySelector('[data-ui="shared.information-disclosure"]')).toBeNull();
 });
 
-it('keeps manual camera values editable independently of collapsed camera guidance', async () => {
+it('keeps manual camera values editable without supplemental camera guidance', async () => {
   await choose('Camera mode', 'Manual');
   await fill('Zoom', '150');
   await fill('Zoom delay', '0.5');
@@ -731,16 +718,12 @@ it('keeps manual camera values editable independently of collapsed camera guidan
     delayMs: 500,
     durationMs: 1200,
   });
-  const note = [...host.querySelectorAll('p')].find(
-    (node) => node.textContent === translate('scenario.editor.tourCameraFrameHint', 'en')
-  )!;
-  expect(note.closest('details')?.open).toBe(false);
+  expect(host.querySelector('[data-ui="shared.information-disclosure"]')).toBeNull();
   await choose('Camera mode', 'Full view');
-  expect(host.textContent).not.toContain(translate('scenario.editor.tourCameraFrameHint', 'en'));
   expect(current().camera.zoom).toBe(1.5);
 });
 
-it('preserves playback and transition edits while their optional explanations stay collapsed', async () => {
+it('preserves playback and transition edits without help disclosures', async () => {
   scope = 'document';
   draw();
   const before = structuredClone(project.tour!.playback);
@@ -765,11 +748,7 @@ it('preserves playback and transition edits while their optional explanations st
   await choose('Image transition', 'No image animation');
   expect(host.querySelector('[aria-label="Switch"]')).toBeNull();
   expect(project.tour!.transition.durationMs).toBe(451);
-  expect(
-    [...host.querySelectorAll('details[data-ui="shared.information-disclosure"]')].every(
-      (node) => !(node as HTMLDetailsElement).open
-    )
-  ).toBe(true);
+  expect(host.querySelector('[data-ui="shared.information-disclosure"]')).toBeNull();
 });
 
 it('edits an action hold without exposing a branch destination', async () => {

@@ -1,4 +1,3 @@
-import { InformationDisclosure } from '../../../ui/compact-inspector-controls/disclosure';
 import { ToggleField } from '../../../ui/compact-inspector-controls/controls';
 import { TourChoiceField } from './fields';
 import type { TourDocument, TourSlide } from '@sniptale/runtime-contracts/scenario/types/tour';
@@ -52,9 +51,6 @@ export function TourPlaybackSettings({
         onPreview={changeMinimum}
         onChange={changeMinimum}
       />
-      <InformationDisclosure label={t('common.actions.details')}>
-        <p>{t('scenario.editor.tourAutoplayHint')}</p>
-      </InformationDisclosure>
     </GuideInspectorGroup>
   );
 }
@@ -124,9 +120,6 @@ export function TourTimingSettings({
           )}
         </>
       )}
-      <InformationDisclosure label={t('common.actions.details')}>
-        <p>{t('scenario.editor.tourTimingHint')}</p>
-      </InformationDisclosure>
     </GuideInspectorGroup>
   );
 }

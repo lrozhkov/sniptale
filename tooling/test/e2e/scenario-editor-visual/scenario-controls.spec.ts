@@ -740,12 +740,30 @@ for (const locale of ['ru', 'en'] as const) {
         hostOrigin,
       }, info) => {
         await openVisualHarness(page, hostOrigin, theme, locale, viewport);
-        const name = page.locator('.guide-project-name .guide-voice-field');
+        const name = page.locator('.guide-project-name');
+        const nameInput = name.getByRole('textbox');
+        const nameClear = name.locator('.sniptale-field-clear');
+        await expect(name.locator('.guide-voice-control')).toHaveCount(0);
+        await nameInput.hover();
+        await expect(nameClear).toBeHidden();
+        const idleName = (await nameInput.boundingBox())!;
+        await nameInput.focus();
+        await expect(nameClear).toBeVisible();
+        expect((await nameInput.boundingBox())!.width).toBeCloseTo(idleName.width, 0);
+        const clearButton = (await nameClear.boundingBox())!;
+        expect(clearButton.y + clearButton.height / 2).toBeCloseTo(
+          idleName.y + idleName.height / 2,
+          0
+        );
+        await nameClear.click();
+        await expect(nameInput).toHaveValue('');
+        await expect(nameInput).toBeFocused();
+        await expect(nameInput).toHaveAttribute('placeholder', /.+/);
+
         const prose = page.locator('.guide-document .guide-voice-field:has(textarea)').first();
-        for (const [role, field] of [
-          ['name', name],
-          ['prose', prose],
-        ] as const) {
+        {
+          const field = prose;
+          const role = 'prose';
           const input = field.locator('input, textarea');
           await input.scrollIntoViewIfNeeded();
           await input.fill('A readable example with text and two separate actions');
@@ -794,8 +812,6 @@ for (const locale of ['ru', 'en'] as const) {
           await page.screenshot({ path: info.outputPath(`${role}-focused.png`), fullPage: false });
           await clear.click();
           await expect(input).toHaveValue('');
-          if (role === 'name')
-            await expect.soft(input).toHaveAttribute('placeholder', /.+/, { timeout: 500 });
           await expect(input).toBeFocused();
           const after = (await microphone.boundingBox())!;
           const fieldAfter = (await input.boundingBox())!;
@@ -817,7 +833,7 @@ for (const locale of ['ru', 'en'] as const) {
   }
 }
 
-test('voice header keeps text room at desktop minimum widths', async ({
+test('project name keeps text room at desktop minimum widths', async ({
   page,
   hostOrigin,
 }, info) => {

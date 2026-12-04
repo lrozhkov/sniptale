@@ -9,6 +9,7 @@ export function useSurfaceStyleSelectorController(props: SurfaceStyleSelectorPro
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const { draft, setDraft } = useSurfaceStyleDraft(props.value, open, props.disabled ?? false);
   const canonicalCss = canonicalizeSurfaceCss(draft.surfaceCss);
@@ -29,6 +30,7 @@ export function useSurfaceStyleSelectorController(props: SurfaceStyleSelectorPro
     if (props.disabled && open) notifyOpen(false);
   }, [notifyOpen, open, props.disabled]);
   useSurfaceStyleLayerLifecycle({
+    dialogRef,
     onDismiss: () => notifyOpen(false),
     onLifecycleClosed: () => onOpenChange?.(false),
     open,
@@ -36,7 +38,7 @@ export function useSurfaceStyleSelectorController(props: SurfaceStyleSelectorPro
   });
   return {
     actions: { notifyOpen, setDraft, setName },
-    refs: { root: rootRef, trigger: triggerRef },
+    refs: { root: rootRef, trigger: triggerRef, dialog: dialogRef },
     state: { active, canonicalCss, draft, name, open },
   };
 }

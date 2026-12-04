@@ -120,6 +120,21 @@ function swatchGeometry(trigger: Locator) {
   });
 }
 
+function playGeometry(play: Locator) {
+  return play.evaluate((node) => {
+    const css = getComputedStyle(node);
+    const box = node.getBoundingClientRect();
+    const radius = css.borderTopLeftRadius;
+    return {
+      width: box.width,
+      height: box.height,
+      rounded: parseFloat(radius) >= (radius.endsWith('%') ? 50 : box.width / 2),
+      background: css.backgroundColor,
+      border: css.borderTop,
+    };
+  });
+}
+
 async function rowPitch(first: Locator, second: Locator) {
   const top = (trigger: Locator) =>
     trigger.evaluate(
@@ -181,6 +196,7 @@ for (const { locale, theme, size } of [
     const gallerySelect = background.locator('button[aria-haspopup="listbox"]').first();
     const galleryKind = background.locator('.review-background-kinds .sniptale-parameter-row');
     const menu = page.getByRole('listbox');
+    const galleryPlay = await playGeometry(dialog.locator('button[data-play-toggle]'));
     const galleryField = await fieldGeometry(gallerySelect);
     expect(galleryField).toMatchObject({ height: 32, iconCenter: 0, fieldCenter: 0 });
     const galleryPitch = await rowPitch(gallerySelect, galleryKind);
@@ -265,6 +281,25 @@ for (const { locale, theme, size } of [
     await page.mouse.move(0, 0);
     expect(await fieldGeometry(fit)).toEqual(galleryField);
     expect(await rowPitch(title, fit)).toBe(galleryPitch);
+    const tourPlay = page.getByRole('button', {
+      name: t('scenario.editor.tourPreviewSlide'),
+      exact: true,
+    });
+    expect.soft(await playGeometry(tourPlay)).toEqual(galleryPlay);
+    await title.click();
+    await title.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await expect(title).toBeFocused();
+    expect(
+      await title.evaluate((node) => ({
+        offset: parseFloat(getComputedStyle(node).outlineOffset),
+        width: parseFloat(getComputedStyle(node).outlineWidth),
+      }))
+    ).toEqual({ offset: -1, width: 1 });
+    await page.screenshot({
+      path: info.outputPath('tour-title-focus.png'),
+      animations: 'disabled',
+    });
     await fit.press('Enter');
     await expect(menu.getByRole('option', { selected: true })).toBeVisible();
     expect(await menuGeometry(menu)).toEqual(galleryMenu);
@@ -283,6 +318,32 @@ for (const { locale, theme, size } of [
       animations: 'disabled',
     });
     await page.keyboard.press('Escape');
+    await panel.getByRole('tab', { name: t('scenario.editor.tourObjects'), exact: true }).click();
+    await panel
+      .getByRole('button', { name: t('scenario.editor.tourHotspot'), exact: true })
+      .click();
+    await panel
+      .getByRole('tab', { name: t('scenario.editor.tourTextAppearance'), exact: true })
+      .click();
+    const style = panel.locator('[data-ui="shared.ui.surface-style-selector"]');
+    const styleTrigger = style.locator('button').first();
+    const stylePopup = page.getByRole('dialog', { name: t('content.callout.surfaceStyle.title') });
+    const color = panel.locator(colorTrigger).first();
+    const colorBefore = await color.boundingBox();
+    await styleTrigger.click();
+    await expect(stylePopup).toBeVisible();
+    await expect(stylePopup).toHaveCSS('padding', galleryMenu.inset);
+    await expect(stylePopup).toHaveCSS('border-radius', galleryMenu.radius);
+    const popup = (await stylePopup.boundingBox())!;
+    const anchor = (await styleTrigger.boundingBox())!;
+    expect(popup.y - anchor.y - anchor.height).toBeCloseTo(5, 0);
+    expect(await color.boundingBox()).toEqual(colorBefore);
+    await page.screenshot({
+      path: info.outputPath('tour-surface-style.png'),
+      animations: 'disabled',
+    });
+    await page.keyboard.press('Escape');
+    await expect(styleTrigger).toBeFocused();
     await page
       .locator('.guide-page-header')
       .getByRole('button', { name: t('scenario.editor.appearance'), exact: true })

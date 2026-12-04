@@ -91,39 +91,36 @@ export function TourViewControls({
   }, [mode.view, mode.previewOrigin]);
   return mode.view === 'preview' ? null : (
     <>
-      <ContentToolbarButton
-        className="guide-labeled-action"
-        ref={previewButton}
-        data-header-collapse="5"
-        title={t('scenario.editor.tourPreviewSlide')}
-        disabled={previewDisabled}
-        onClick={mode.preview}
-      >
-        <Play size={16} aria-hidden="true" />
-        <span>{t('scenario.editor.tourPreviewSlide')}</span>
-      </ContentToolbarButton>
-      <ContentToolbarButton
-        className="guide-labeled-action"
-        data-header-collapse="5"
-        ref={beginningButton}
-        title={t('scenario.editor.tourPreviewStart')}
-        disabled={beginningDisabled}
-        onClick={mode.previewBeginning}
-      >
-        <SkipBack size={16} aria-hidden="true" />
-        <span>{t('scenario.editor.tourPreviewStart')}</span>
-      </ContentToolbarButton>
+      <div className="tour-preview-tools">
+        <ContentToolbarButton
+          className="tour-tool"
+          ref={beginningButton}
+          title={t('scenario.editor.tourPreviewStart')}
+          disabled={beginningDisabled}
+          onClick={mode.previewBeginning}
+        >
+          <SkipBack size={16} aria-hidden="true" />
+        </ContentToolbarButton>
+        <ContentToolbarButton
+          className="tour-tool tour-play"
+          ref={previewButton}
+          title={t('scenario.editor.tourPreviewSlide')}
+          disabled={previewDisabled}
+          onClick={mode.preview}
+        >
+          <Play size={16} aria-hidden="true" />
+        </ContentToolbarButton>
+      </div>
       {mode.cameraAvailable && (
         <ContentToolbarButton
-          className="guide-labeled-action"
+          className="tour-tool"
+          tone="property"
           title={t('scenario.editor.tourCameraFrame')}
-          data-header-collapse="6"
           aria-pressed={mode.view === 'frame'}
           disabled={disabled}
           onClick={mode.toggleFrame}
         >
           <ScanSearch size={16} aria-hidden="true" />
-          <span>{t('scenario.editor.tourCameraFrame')}</span>
         </ContentToolbarButton>
       )}
     </>

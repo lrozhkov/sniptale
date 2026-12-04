@@ -94,12 +94,26 @@
 .tour-empty-image .guide-image-slot {
   width: min(100%, 32rem);
 }
-.tour-generation-actions,
-.tour-object-actions {
+.tour-generation-actions {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
+}
+.tour-object-actions {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--sniptale-color-border-soft);
+  border-radius: var(--sniptale-radius-sm);
+}
+.tour-object-actions > legend {
+  margin-inline-start: 4px;
+  padding-inline: 4px;
+  color: var(--sniptale-color-text-secondary);
+  font-size: 12px;
 }
 .tour-generation li {
   padding-block: 0.25rem;
@@ -455,11 +469,22 @@ html[data-tour-reordering] * {
   overflow-y: auto;
 }
 
+.tour-narration-source {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.tour-audio-acquisition[hidden] {
+  display: none;
+}
 .tour-audio-acquisition {
   margin: 0;
   padding: 0;
   border: 0;
   min-width: 0;
+}
+.tour-hint-style-settings .sniptale-disclosure[open] > .sniptale-parameter-stack {
+  margin-block-start: 6px;
 }
 .tour-hint-style-settings {
   display: grid;
@@ -486,8 +511,45 @@ html[data-tour-reordering] * {
   margin-inline-end: 0.25rem;
   border-inline-end: 1px solid var(--sniptale-color-border-soft);
 }
-.tour-header-controls button[aria-pressed='true'] {
-  color: var(--sniptale-color-accent);
+.tour-preview-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-end: 4px;
+  padding-inline-end: 6px;
+  border-inline-end: 1px solid var(--sniptale-color-border-soft);
+}
+.tour-header-controls .tour-tool {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--sniptale-radius-sm);
+  color: var(--sniptale-color-text-secondary);
+}
+.tour-header-controls .tour-tool:enabled:hover {
+  color: var(--sniptale-color-text-primary-strong);
+  background: var(--sniptale-color-surface-hover);
+}
+.tour-header-controls .tour-play {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 1px solid var(--sniptale-color-border-soft);
+  border-radius: 50%;
+  color: var(--sniptale-color-text-primary);
+}
+@layer utilities {
+  .tour-header-controls button.sniptale-glass-toolbar-button.tour-play:enabled {
+    background: var(--sniptale-color-field) !important;
+  }
+  .tour-header-controls button.sniptale-glass-toolbar-button.tour-play:enabled:hover {
+    border-color: var(--sniptale-color-border-strong) !important;
+    background: var(--sniptale-color-field-hover) !important;
+  }
+}
+.tour-header-controls .tour-play svg {
+  margin-inline-start: 1.5px;
 }
 
 .tour-end-row {
@@ -533,9 +595,12 @@ html[data-tour-reordering] * {
 }
 
 .tour-image-framing-preview {
-  height: 180px;
+  height: clamp(94px, 17dvh, 156px);
   min-width: 0;
   overflow: hidden;
+  margin-block-end: 4px;
+  border-radius: var(--sniptale-radius-sm);
+  background: var(--sniptale-color-field);
 }
 .tour-image-framing-preview .tour-stage-host {
   height: 100%;
@@ -603,6 +668,49 @@ html[data-tour-reordering] * {
   font-variant-numeric: tabular-nums;
 }
 
+.guide-inspector-panel > .tour-narration-ai-scroll {
+  display: flex;
+  padding: 0;
+  overflow: hidden;
+}
+.tour-narration-ai {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.guide-page .tour-narration-ai:focus-visible {
+  outline: none;
+}
+.tour-narration-ai-body {
+  flex: 1;
+  min-height: 0;
+  align-content: start;
+  padding: 8px 12px 12px;
+  overflow: auto;
+}
+.tour-narration-ai-body fieldset {
+  min-inline-size: 0;
+}
+.tour-narration-ai-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--sniptale-color-border-soft);
+}
+.tour-narration-ai-footer > button {
+  min-height: 32px;
+}
+
+.tour-inspector-panel .guide-voice-field[data-single-line] > input:focus-visible {
+  outline: 1px solid var(--sniptale-color-field-focus);
+  outline-offset: -1px;
+}
+
 .tour-narration-ai-target {
   display: flex;
   align-items: flex-start;
@@ -616,11 +724,9 @@ html[data-tour-reordering] * {
 }
 .tour-narration-ai-disclosure {
   display: grid;
-  gap: 6px;
-  padding: 8px;
-  border: 1px solid var(--sniptale-color-border-soft);
-  border-radius: 6px;
-  font-size: 12px;
+  gap: 4px;
+  padding: 6px 8px;
+  font: 400 12px / 18px var(--sniptale-font-interface);
 }
 .tour-narration-ai-result {
   display: grid;

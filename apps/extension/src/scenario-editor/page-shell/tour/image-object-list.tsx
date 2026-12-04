@@ -284,7 +284,8 @@ function TourImageObjectActions({
   t: Translate;
 }) {
   return (
-    <div className="tour-object-actions">
+    <fieldset className="tour-object-actions">
+      <legend>{t('scenario.editor.tourAddAction')}</legend>
       {tourAddObjectOptions(slide, t).map((option) => (
         <ScenarioInspectorActionButton
           key={option.value}
@@ -292,10 +293,10 @@ function TourImageObjectActions({
           title={option.label}
           onClick={() => onAdd(option.value)}
         >
-          {option.icon}
+          <Plus size={15} aria-hidden="true" />
           {option.label}
         </ScenarioInspectorActionButton>
       ))}
-    </div>
+    </fieldset>
   );
 }

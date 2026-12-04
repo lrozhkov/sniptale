@@ -33,6 +33,10 @@ const PRESET_BUTTON_CLASS_NAME = [
   'relative flex w-full items-center gap-2 rounded-[8px] text-left text-xs outline-none',
   'focus-visible:shadow-[inset_0_0_0_1px_var(--sniptale-color-border-accent-strong)]',
 ].join(' ');
+const SELECTION_BUTTON_CLASS_NAME = [
+  'relative flex min-h-8 w-full items-center gap-2 rounded px-2 py-1 text-start',
+  'text-[13px] leading-[18px] focus-visible:outline focus-visible:-outline-offset-1',
+].join(' ');
 
 export function SurfaceStylePresetGrid(props: {
   actions: SurfaceStyleSelectorProps['actions'];
@@ -68,14 +72,22 @@ export function SurfaceStylePresetGrid(props: {
           <div
             key={preset.id}
             className={[
-              'group min-w-0 rounded-[9px] border p-1 transition',
-              selected ? PRESET_SELECTED_CLASS_NAME : PRESET_IDLE_CLASS_NAME,
+              props.selectionOnly
+                ? 'min-w-0 rounded hover:bg-[var(--sniptale-color-surface-hover)]'
+                : 'group min-w-0 rounded-[9px] border p-1 transition',
+              props.selectionOnly
+                ? selected && 'bg-[var(--sniptale-color-surface-hover)]'
+                : selected
+                  ? PRESET_SELECTED_CLASS_NAME
+                  : PRESET_IDLE_CLASS_NAME,
             ].join(' ')}
           >
             <button
               type="button"
               aria-pressed={selected}
-              className={PRESET_BUTTON_CLASS_NAME}
+              className={
+                props.selectionOnly ? SELECTION_BUTTON_CLASS_NAME : PRESET_BUTTON_CLASS_NAME
+              }
               onClick={() =>
                 props.onDraftChange({
                   fillPaint: structuredClone(preset.style.fillPaint),
@@ -84,7 +96,11 @@ export function SurfaceStylePresetGrid(props: {
               }
             >
               <span
-                className={PREVIEW_CLASS_NAME}
+                className={
+                  props.selectionOnly
+                    ? 'block h-4 w-6 shrink-0 overflow-hidden rounded border'
+                    : PREVIEW_CLASS_NAME
+                }
                 style={{
                   backgroundImage: 'conic-gradient(#d1d5db 25%, #fff 0 50%, #d1d5db 0 75%, #fff 0)',
                   backgroundSize: '8px 8px',
@@ -103,7 +119,13 @@ export function SurfaceStylePresetGrid(props: {
                 {preset.name}
               </span>
               {selected ? (
-                <span className={SELECTED_MARK_CLASS_NAME}>
+                <span
+                  className={
+                    props.selectionOnly
+                      ? 'flex h-5 w-5 shrink-0 items-center justify-center'
+                      : SELECTED_MARK_CLASS_NAME
+                  }
+                >
                   <Check aria-hidden="true" size={16} strokeWidth={2} />
                 </span>
               ) : null}

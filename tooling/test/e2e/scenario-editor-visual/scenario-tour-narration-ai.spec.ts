@@ -412,6 +412,11 @@ for (const [locale, theme, viewport] of [
     const issues = createPageIssueCollector(page);
     const t = await setup(page, hostOrigin, locale, theme, viewport);
     await openSingle(page, locale);
+    const profile = form(page).locator('[data-ui="video.speech.profile"]');
+    await expect(profile).toBeVisible();
+    const advanced = profile.locator('[data-ui="video.speech.profile.advanced"]');
+    await expect(advanced).not.toHaveAttribute('open', '');
+    await screenshot(page, info, 'single-synthesis-settings');
     await expect(form(page)).toContainText('Local speech fixture');
     await expect(form(page)).toContainText('Fixture speech');
     await expect(form(page)).toContainText(t('scenario.editor.tourNarrationAISave'));
@@ -517,7 +522,9 @@ for (const [locale, theme, viewport] of [
     await page
       .getByRole('button', { name: t('scenario.editor.tourReturnToEditing'), exact: true })
       .click();
-    await page.getByRole('button', { name: t('scenario.editor.export'), exact: true }).click();
+    await page
+      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
+      .click();
     await page
       .locator('.guide-export-stage')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })

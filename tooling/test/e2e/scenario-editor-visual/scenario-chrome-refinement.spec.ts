@@ -23,6 +23,18 @@ for (const { locale, theme, viewport } of [
     });
     const outline = leftTabs.getByRole('tab', { name: t('scenario.editor.outline'), exact: true });
     await expect(leftTabs).toHaveAttribute('data-variant', 'track');
+    const tabBox = (await leftTabs.boundingBox())!;
+    const closeBox = (await library
+      .locator('.guide-panel-heading button[aria-controls="guide-library-panel"]')
+      .boundingBox())!;
+    expect(tabBox.y + tabBox.height / 2).toBeCloseTo(closeBox.y + closeBox.height / 2, 0);
+    for (const tab of [outline, resources]) {
+      const button = (await tab.boundingBox())!;
+      for (const selector of ['.review-inspector-tab-label', 'svg']) {
+        const child = (await tab.locator(selector).boundingBox())!;
+        expect(child.y + child.height / 2).toBeCloseTo(button.y + button.height / 2, 0);
+      }
+    }
     await outline.press('ArrowRight');
     await expect(resources).toBeFocused();
     await expect(resources).toHaveAttribute('aria-selected', 'true');
@@ -38,6 +50,29 @@ for (const { locale, theme, viewport } of [
     await expect(divider).toHaveAttribute('aria-valuenow', '320');
     const header = page.locator('.guide-page-header');
     await expect(header).not.toHaveAttribute('data-wrapped', 'true');
+    for (const key of ['guideSnapLayout', 'guideShowBoundaries'] as const) {
+      const command = header.getByRole('button', {
+        name: t(`scenario.editor.${key}`),
+        exact: true,
+      });
+      if ((await command.getAttribute('aria-pressed')) === 'false') await command.click();
+      await expect(command).toHaveAttribute('data-command-property', 'true');
+    }
+    await library.locator('.guide-outline a[href="#intro"]').click();
+    await expect(right.locator('.guide-panel-scroll .guide-inspector-group').first()).toHaveCSS(
+      'border-top-width',
+      '0px'
+    );
+    const numbering = right.locator('.guide-numbering-fields');
+    const group = numbering.getByRole('radiogroup', {
+      name: t('scenario.editor.guideRestartNumbering'),
+    });
+    const toggleTop = () => group.evaluate((node) => node.getBoundingClientRect().top);
+    const oldTop = await toggleTop();
+    await stateOption(numbering, t('scenario.editor.guideRestartNumbering'), true).click();
+    await stateOption(numbering, t('scenario.editor.guideRestartNumbering'), false).click();
+    expect(await toggleTop()).toBeCloseTo(oldTop, 0);
+    await library.locator('.guide-outline a[href="#compare"]').click();
     const mode = header.getByRole('button', {
       name: t('scenario.editor.referenceMode'),
       exact: true,

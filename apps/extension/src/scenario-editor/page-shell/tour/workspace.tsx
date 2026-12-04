@@ -141,28 +141,24 @@ export function TourWorkspace(props: TourWorkspaceProps) {
                 />
                 {props.narrationAI && (
                   <ContentToolbarButton
-                    className="guide-labeled-action"
+                    className="tour-tool"
                     title={t('scenario.editor.tourNarrationAIBatch')}
                     data-ai-batch
-                    data-header-collapse="3"
                     disabled={importDisabled || !listScenarioNarrationTexts(project).length}
                     onClick={() => openAI(listScenarioNarrationTexts(project))}
                   >
                     <AudioLines size={16} aria-hidden="true" />
-                    <span data-command-caption>{t('scenario.editor.tourNarrationAIBatch')}</span>
                   </ContentToolbarButton>
                 )}
                 {editImage && (
                   <ContentToolbarButton
-                    className="guide-labeled-action"
+                    className="tour-tool"
                     title={t('scenario.editor.guideEditImage')}
                     data-tour-edit-image={editImage.slideId}
-                    data-header-collapse="3"
                     disabled={editImage.disabled}
                     onClick={() => props.onEditImage?.(editImage.slideId)}
                   >
                     <SquarePen size={16} aria-hidden="true" />
-                    <span>{t('scenario.editor.guideEditImage')}</span>
                   </ContentToolbarButton>
                 )}
                 {state.slide && (
@@ -319,7 +315,9 @@ function TourSettingsPanel({
         }}
         t={t}
       />
-      <div className="guide-panel-scroll">
+      <div
+        className={aiTargets ? 'guide-panel-scroll tour-narration-ai-scroll' : 'guide-panel-scroll'}
+      >
         {aiTargets && narrationAI && (
           <TourNarrationAI
             key={project.id}

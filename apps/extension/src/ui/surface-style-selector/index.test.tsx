@@ -9,6 +9,7 @@ import {
   prepareUiTranslations,
 } from '../test-support/translations.test-support';
 import { translate } from '../../platform/i18n';
+import { InspectorLayout } from '../compact-inspector-controls/layout';
 
 const paintSelectorProps = vi.hoisted(() => vi.fn());
 
@@ -92,6 +93,38 @@ const actions = {
 beforeEach(() => {
   vi.clearAllMocks();
   document.body.innerHTML = '<div id="root"></div>';
+});
+
+it('anchors the compact popup outside the inspector and restores focus on Escape', async () => {
+  const host = document.querySelector<HTMLElement>('#root')!;
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <InspectorLayout>
+        <SurfaceStyleSelector
+          actions={actions}
+          fieldLabel="Surface style"
+          presentation="selection"
+          presets={presets}
+          value={style('#fff')}
+          onChange={vi.fn()}
+        />
+      </InspectorLayout>
+    )
+  );
+  const anchor = host.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!;
+  vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(new DOMRect(220, 100, 140, 32));
+  await act(async () => anchor.click());
+  const popup = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(host.contains(popup)).toBe(false);
+  expect(popup.style.top).toBe('137px');
+  expect(document.activeElement).toBe(popup);
+  await act(async () =>
+    popup.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }))
+  );
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(anchor);
+  await act(async () => root.unmount());
 });
 
 it('renders the field label and selector on one compact row', async () => {
@@ -212,11 +245,9 @@ it('previews the complete surface and exposes the selected preset state', async 
     (button) => button.textContent?.includes('Glass')
   );
   expect(selected).not.toBeUndefined();
-  expect(selected?.className).toContain('focus-visible:shadow-');
-  expect(selected?.querySelector('span')?.className).toContain('h-6 w-9');
-  expect(selected?.querySelector('.lucide-check')?.parentElement?.className).toContain(
-    'text-[var(--sniptale-color-accent-emphasis)]'
-  );
+  expect(selected?.className).toContain('focus-visible:outline');
+  expect(selected?.querySelector('span span')?.getAttribute('style')).toContain('backdrop-filter');
+  expect(selected?.querySelector('.lucide-check')?.getAttribute('aria-hidden')).toBe('true');
   expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain(
     translate('content.callout.surfaceStyle.backgroundType')
   );

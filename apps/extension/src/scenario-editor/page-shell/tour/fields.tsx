@@ -58,6 +58,7 @@ export function TourTextField({
   disabled,
   singleLine = false,
   headingOwnsLabel = false,
+  rows = 3,
 }: {
   label: string;
   value: string;
@@ -65,6 +66,7 @@ export function TourTextField({
   disabled: boolean;
   singleLine?: boolean;
   headingOwnsLabel?: boolean;
+  rows?: number;
 }) {
   const field = (
     <GuideVoiceField
@@ -74,7 +76,7 @@ export function TourTextField({
       aria-label={label}
       value={value}
       disabled={disabled}
-      rows={3}
+      rows={rows}
       maxLength={singleLine ? GUIDE_LIMITS.maxLabelLength : TOUR_LIMITS.maxTextLength}
       onValueChange={onChange}
     />

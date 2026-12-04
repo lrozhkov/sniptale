@@ -46,6 +46,7 @@ type WorkspaceProps = {
   onAddStep: () => void;
   onOperate?: (operation: GuideStructureOperation) => void;
   itemActions: ReactNode;
+  rightTool?: ReactNode;
   inspectedBlockKind?: GuideBlock['kind'] | undefined;
   onBackFromBlock?: (() => void) | undefined;
   onCancelImageFraming?: (() => void) | undefined;
@@ -62,7 +63,7 @@ export function GuideWorkspace(props: WorkspaceProps) {
       header={props.header}
       t={t}
       left={<GuideWorkspaceLibrary {...props} />}
-      right={<GuideInspector {...props} open={props.panels.rightOpen} />}
+      right={props.rightTool ?? <GuideInspector {...props} open={props.panels.rightOpen} />}
     >
       <div
         className="guide-document-scroll"
@@ -136,7 +137,7 @@ function GuideWorkspaceLibrary(props: WorkspaceProps) {
               onUpload={props.onUploadFile}
               t={t}
             />
-            <GuideResources {...props} />
+            <GuideResources {...props} selectedStepId={props.selectedId} />
           </section>
         )}
       </ScenarioLibraryTabPanel>

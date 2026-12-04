@@ -38,6 +38,8 @@ it('keeps the scene mounted and gives nested dialogs their own Escape', async ()
     expect(close).toHaveBeenCalledTimes(1);
     host.querySelectorAll<HTMLButtonElement>('.tour-preview-header button')[1]!.click();
     expect(replay).toHaveBeenCalledTimes(1);
+    host.querySelectorAll<HTMLButtonElement>('.tour-preview-header button')[2]!.click();
+    expect(close).toHaveBeenCalledTimes(2);
     await act(async () => render(false));
     expect(host.querySelector('[data-scene]')).toBe(scene);
     expect(host.querySelector('.tour-preview-header')!.hasAttribute('hidden')).toBe(true);

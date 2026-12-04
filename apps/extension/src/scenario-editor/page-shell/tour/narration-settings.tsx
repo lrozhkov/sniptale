@@ -1,4 +1,5 @@
-import { AudioLines, Unlink } from 'lucide-react';
+import { useState } from 'react';
+import { AudioLines, Unlink, Sparkles } from 'lucide-react';
 import type {
   TourAudioResource,
   TourNarration,
@@ -12,7 +13,8 @@ import { TourInspectorNumericRow } from './numeric-row';
 import { GuideInspectorGroup } from '../inspector';
 import { TourTextField } from './fields';
 import { TourNarrationPreview } from './narration-preview';
-import { TourNarrationAcquisition } from './narration-acquisition';
+import { TourNarrationAcquisition, type TourNarrationSource } from './narration-acquisition';
+import { SegmentedRow } from '../../../ui/compact-inspector-controls';
 import { materialNarration } from './audio-materials';
 import type { Translate } from '../../../platform/i18n';
 
@@ -39,6 +41,8 @@ export function TourNarrationSettings({
   onChange: (slide: TourSlide, group?: string | null) => boolean;
   t: Translate;
 }) {
+  const [preferredSource, setSource] = useState<TourNarrationSource>(onGenerate ? 'ai' : 'file');
+  const source = preferredSource === 'ai' && !onGenerate ? 'file' : preferredSource;
   const target = getTourNarrationTarget(slide, objectId);
   if (!target) return null;
   const narration = target.narration ?? null;
@@ -63,15 +67,6 @@ export function TourNarrationSettings({
   );
   return (
     <GuideInspectorGroup id="narration" icon={AudioLines} title={title}>
-      {onGenerate && (
-        <ScenarioInspectorActionButton
-          disabled={importDisabled}
-          data-ai-single
-          onClick={onGenerate}
-        >
-          {t('scenario.editor.tourNarrationAI')}
-        </ScenarioInspectorActionButton>
-      )}
       {narration && (
         <>
           <div className="tour-audio-binding">
@@ -98,7 +93,31 @@ export function TourNarrationSettings({
           />
         </>
       )}
+      <div className="tour-narration-source">
+        <SegmentedRow<TourNarrationSource>
+          ariaLabel={t('gallery.videoReview.textVoiceSource')}
+          value={source}
+          columns={3}
+          options={[
+            { value: 'ai', label: t('gallery.videoReview.textVoiceAI'), disabled: !onGenerate },
+            { value: 'microphone', label: t('gallery.videoReview.textVoiceMicrophone') },
+            { value: 'file', label: t('gallery.videoReview.textVoiceAudioFile') },
+          ]}
+          onChange={setSource}
+        />
+        {source === 'ai' && onGenerate && (
+          <ScenarioInspectorActionButton
+            disabled={importDisabled}
+            data-ai-single
+            onClick={onGenerate}
+          >
+            <Sparkles size={15} aria-hidden="true" />
+            {t('scenario.editor.tourNarrationAI')}
+          </ScenarioInspectorActionButton>
+        )}
+      </div>
       <TourNarrationAcquisition
+        source={source}
         destination={{ slideId: slide.id, objectId, expectedNarration: narration }}
         disabled={importDisabled}
         onImport={onImport}

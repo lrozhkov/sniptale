@@ -675,7 +675,8 @@ it('shows one section heading in sections mode and moves object actions into it'
   const heading = host.querySelector('[data-ui="shared.categorized-inspector.section-heading"]')!;
   expect(heading).not.toBeNull();
   expect(heading.textContent).toContain('Slide');
-  expect(host.querySelector('.guide-inspector-group-heading')).toBeNull();
+  expect(host.querySelector('[data-level="section"] > .guide-inspector-group-heading')).toBeNull();
+  expect(host.querySelector('[data-level="group"] h4')?.textContent).toBe('Image framing');
   await click('Actions');
   const objectsHeading = host.querySelector(
     '[data-ui="shared.categorized-inspector.section-heading"]'
@@ -693,7 +694,7 @@ it('shows one section heading in sections mode and moves object actions into it'
   presentation = 'all';
   draw();
   expect(host.querySelector('.guide-inspector-group-heading')).not.toBeNull();
-  expect(host.querySelectorAll('.guide-inspector-group')).toHaveLength(4);
+  expect(host.querySelectorAll('.guide-inspector-group[data-level="section"]')).toHaveLength(4);
 });
 
 it('uses exact steppers for camera timing and a range with exact zoom entry', async () => {
@@ -789,14 +790,14 @@ it('groups selected action points and highlights when sections are enabled', asy
 
 it('keeps marker and auto-zoom rectangle independent and bounds the rectangle', async () => {
   await click('Hotspot');
-  await changeState(host, 'Auto-zoom area');
+  await changeState(host, 'Include target area');
   const rectangle = structuredClone(getTourHotspots(current())[0]!.targetRect);
   await fill('X', '30');
   await fill('Y', '40');
   expect(getTourHotspots(current())[0]!.targetRect).toEqual(rectangle);
   const point = structuredClone(getTourHotspots(current())[0]!.point);
   const area = host.querySelector('section[aria-label="Auto-zoom area"]')!;
-  expect(area.querySelector<HTMLElement>('[title]')?.title).toContain('one hotspot');
+  expect(area.textContent).toContain('Include target area');
   expect(area.querySelector('input[type="range"]')).toBeNull();
   const x = area.querySelector<HTMLInputElement>('input[aria-label="X"]')!;
   await act(async () => {
@@ -816,7 +817,7 @@ it('keeps marker and auto-zoom rectangle independent and bounds the rectangle', 
   await act(async () => width.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
   expect(getTourHotspots(current())[0]!.targetRect?.width).toBeCloseTo(0.2);
   expect(getTourHotspots(current())[0]!.point).toEqual(point);
-  await changeState(host, 'Auto-zoom area');
+  await changeState(host, 'Include target area');
   expect(getTourHotspots(current())[0]!.targetRect).toBeNull();
   expect(getTourHotspots(current())[0]!.point).toEqual(point);
 });

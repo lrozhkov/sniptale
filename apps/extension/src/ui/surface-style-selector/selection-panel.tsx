@@ -1,4 +1,4 @@
-import { SegmentedSwitch } from '@sniptale/ui/segmented-switch';
+import { SegmentedRow } from '../compact-inspector-controls';
 import { useRef, useState } from 'react';
 import type { SurfaceStyle } from '@sniptale/runtime-contracts/highlighter/surface-style';
 import { translate } from '../../platform/i18n';
@@ -8,11 +8,6 @@ import { SurfaceStylePresetGrid } from './preset-grid';
 import type { SurfaceStyleSelectorProps } from './types';
 
 type SurfaceStyleSelectorController = ReturnType<typeof useSurfaceStyleSelectorController>;
-const MODE_HEADER_CLASS_NAME = [
-  'border-b pb-3',
-  'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_54%,transparent)]',
-].join(' ');
-
 export function SurfaceStyleSelectionPanel(props: {
   controller: SurfaceStyleSelectorController;
   selector: SurfaceStyleSelectorProps;
@@ -25,14 +20,14 @@ export function SurfaceStyleSelectionPanel(props: {
 
   return (
     <>
-      <div className={MODE_HEADER_CLASS_NAME}>
-        <SegmentedSwitch
-          activeId={mode}
+      <div className="min-w-0">
+        <SegmentedRow
+          value={mode}
           ariaLabel={translate('content.callout.surfaceStyle.backgroundType')}
-          density="compact"
+          columns={2}
           options={[
-            { id: 'color', label: translate('content.callout.surfaceStyle.color') },
-            { id: 'surface', label: translate('content.callout.surfaceStyle.surface') },
+            { value: 'color', label: translate('content.callout.surfaceStyle.color') },
+            { value: 'surface', label: translate('content.callout.surfaceStyle.surface') },
           ]}
           onChange={setMode}
         />

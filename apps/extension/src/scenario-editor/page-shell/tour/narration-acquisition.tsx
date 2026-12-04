@@ -14,6 +14,8 @@ type NarrationDestination = Pick<
   'slideId' | 'objectId' | 'expectedNarration' | 'destination'
 >;
 
+export type TourNarrationSource = 'ai' | 'microphone' | 'file';
+
 type AudioCatalog = {
   resources: TourAudioResource[];
   disabled: boolean;
@@ -24,6 +26,7 @@ type AudioCatalog = {
 export function TourNarrationAcquisition({
   menu = false,
   uploadOnly = false,
+  source,
   destination,
   disabled,
   onImport,
@@ -33,6 +36,7 @@ export function TourNarrationAcquisition({
 }: {
   menu?: boolean;
   uploadOnly?: boolean;
+  source?: TourNarrationSource;
   destination: NarrationDestination;
   disabled: boolean;
   onImport: (input: ImportInput) => Promise<boolean>;
@@ -70,12 +74,14 @@ export function TourNarrationAcquisition({
     <>
       <fieldset
         disabled={disabled || pending}
+        hidden={source === 'ai'}
         className="tour-audio-acquisition"
         data-acquisition-menu={menu || undefined}
       >
         <AcquisitionButtons
           menu={menu}
           uploadOnly={uploadOnly}
+          source={source}
           disabled={disabled || pending}
           onRecord={() => {
             setRecording(structuredClone(destination));
@@ -84,7 +90,7 @@ export function TourNarrationAcquisition({
           onUpload={() => input.current?.click()}
           t={t}
         />
-        {catalog && (
+        {catalog && source !== 'microphone' && (
           <ScenarioInspectorActionButton
             disabled={catalog.disabled || !catalog.resources.length}
             aria-expanded={choosing}
@@ -137,7 +143,7 @@ export function TourNarrationAcquisition({
           onApply={(blob, signal) => apply(blob, signal, recording)}
         />
       )}
-      {choosing && catalog && (
+      {choosing && catalog && source !== 'microphone' && source !== 'ai' && (
         <TourAudioPicker
           resources={catalog.resources}
           disabled={catalog.disabled}
@@ -155,6 +161,7 @@ export function TourNarrationAcquisition({
 function AcquisitionButtons({
   menu,
   uploadOnly,
+  source,
   disabled,
   onRecord,
   onUpload,
@@ -162,6 +169,7 @@ function AcquisitionButtons({
 }: {
   menu: boolean;
   uploadOnly: boolean;
+  source: TourNarrationSource | undefined;
   disabled: boolean;
   onRecord: () => void;
   onUpload: () => void;
@@ -191,16 +199,18 @@ function AcquisitionButtons({
     />
   ) : (
     <>
-      {!uploadOnly && (
+      {!uploadOnly && source !== 'file' && (
         <ScenarioInspectorActionButton disabled={disabled} onClick={onRecord}>
           <Mic size={15} />
           {t('scenario.editor.tourRecord')}
         </ScenarioInspectorActionButton>
       )}
-      <ScenarioInspectorActionButton disabled={disabled} onClick={onUpload}>
-        <Upload size={15} />
-        {t('scenario.editor.tourAudioUpload')}
-      </ScenarioInspectorActionButton>
+      {source !== 'microphone' && (
+        <ScenarioInspectorActionButton disabled={disabled} onClick={onUpload}>
+          <Upload size={15} />
+          {t('scenario.editor.tourAudioUpload')}
+        </ScenarioInspectorActionButton>
+      )}
     </>
   );
 }

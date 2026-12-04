@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { WorkspacePanelButton, WorkspacePanelHeader } from '../../../ui/workspace-panel-header';
-import { ArrowLeft, RotateCcw } from 'lucide-react';
+import { ArrowLeft, RotateCcw, X } from 'lucide-react';
 import type { Translate } from '../../../platform/i18n';
 
 /** One mounted scene retains authoring scroll while native modality contains playback focus. */
@@ -55,9 +55,14 @@ export function TourPreview({
         className="tour-preview-header"
         hidden={!active}
         actions={
-          <WorkspacePanelButton title={t('scenario.editor.tourReplayPreview')} onClick={onReplay}>
-            <RotateCcw size={16} aria-hidden="true" />
-          </WorkspacePanelButton>
+          <>
+            <WorkspacePanelButton title={t('scenario.editor.tourReplayPreview')} onClick={onReplay}>
+              <RotateCcw size={16} aria-hidden="true" />
+            </WorkspacePanelButton>
+            <WorkspacePanelButton title={t('common.actions.close')} onClick={onClose}>
+              <X size={16} aria-hidden="true" />
+            </WorkspacePanelButton>
+          </>
         }
       >
         <div className="guide-inspector-heading">

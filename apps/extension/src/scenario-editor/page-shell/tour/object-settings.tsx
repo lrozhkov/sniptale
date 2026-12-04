@@ -19,7 +19,8 @@ import {
   RotateCcw,
   Crosshair,
   MessageSquare,
-  ScanLine,
+  ZoomIn,
+  PanelsTopLeft,
   Timer,
   ScanSearch,
   Palette,
@@ -128,7 +129,7 @@ export function TourHotspotSettings({
     },
     {
       id: 'textAppearance',
-      icon: Type,
+      icon: PanelsTopLeft,
       label: t('scenario.editor.tourTextAppearance'),
       categorized: true,
       content: (
@@ -150,7 +151,7 @@ export function TourHotspotSettings({
     },
     {
       id: 'targetArea',
-      icon: ScanLine,
+      icon: ZoomIn,
       label: t('scenario.editor.tourTargetArea'),
       categorized: true,
       content: <TourTargetArea value={value} disabled={disabled} onChange={onChange} t={t} />,
@@ -311,34 +312,26 @@ function TourTargetArea({
   t,
 }: Omit<SettingsProps<TourHotspot>, 'tour'>) {
   return (
-    <GuideInspectorGroup
-      id="targetArea"
-      icon={ScanLine}
-      title={t('scenario.editor.tourTargetArea')}
-    >
-      <div title={t('scenario.editor.tourTargetAreaHint')}>
-        <ToggleField
-          presentation="segments"
-          disabled={disabled}
-          label={t('scenario.editor.tourTargetArea')}
-          hideLabel
-          description={t('scenario.editor.tourTargetAreaHint')}
-          value={value.targetRect !== null}
-          onChange={(enabled) =>
-            onChange({
-              ...value,
-              targetRect: enabled
-                ? {
-                    x: Math.min(value.point.x, 0.8),
-                    y: Math.min(value.point.y, 0.8),
-                    width: 0.2,
-                    height: 0.2,
-                  }
-                : null,
-            })
-          }
-        />
-      </div>
+    <GuideInspectorGroup id="targetArea" icon={ZoomIn} title={t('scenario.editor.tourTargetArea')}>
+      <ToggleField
+        presentation="segments"
+        disabled={disabled}
+        label={t('scenario.editor.tourIncludeTargetArea')}
+        value={value.targetRect !== null}
+        onChange={(enabled) =>
+          onChange({
+            ...value,
+            targetRect: enabled
+              ? {
+                  x: Math.min(value.point.x, 0.8),
+                  y: Math.min(value.point.y, 0.8),
+                  width: 0.2,
+                  height: 0.2,
+                }
+              : null,
+          })
+        }
+      />
       {value.targetRect && (
         <TourRectFields
           value={value.targetRect}
@@ -388,7 +381,7 @@ export function TourAnnotationSettings({
     },
     {
       id: 'textAppearance',
-      icon: Type,
+      icon: PanelsTopLeft,
       label: t('scenario.editor.tourTextAppearance'),
       categorized: true,
       content: (

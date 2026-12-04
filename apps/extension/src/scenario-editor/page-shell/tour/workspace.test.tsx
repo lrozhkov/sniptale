@@ -451,9 +451,7 @@ it('shows object narration without slide narration in the selected-object drill-
   await click('Show all settings', inspector);
   expect(inspector.querySelectorAll('.tour-audio-acquisition')).toHaveLength(1);
   expect(inspector.textContent).not.toContain('Slide narration');
-  expect([...inspector.querySelectorAll('button')].some((b) => b.textContent === 'Record')).toBe(
-    true
-  );
+  expect(inspector.querySelector('[role="group"][aria-label="Voice source"]')).not.toBeNull();
 });
 
 it('uses the header presentation switch and keeps grouped objects switchable with their own narration', async () => {
@@ -480,9 +478,7 @@ it('uses the header presentation switch and keeps grouped objects switchable wit
   expect(panel().querySelector('[aria-label="Narration"]')?.getAttribute('aria-selected')).toBe(
     'true'
   );
-  expect(
-    [...panel().querySelectorAll('button')].some((button) => button.textContent === 'Record')
-  ).toBe(true);
+  expect(panel().querySelector('[role="group"][aria-label="Voice source"]')).not.toBeNull();
   expect(panel().textContent).not.toContain('Slide narration');
   await click('Back to slide settings', panel());
   expect(panel().querySelector('[aria-label="Actions"]')?.getAttribute('aria-selected')).toBe(

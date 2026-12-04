@@ -194,7 +194,7 @@ for (const [locale, theme] of [
     await category('tourObjects').click();
     await panel.locator('[data-inspector-object]').first().click();
     await category('tourTargetArea').click();
-    await stateOption(panel, t('scenario.editor.tourTargetArea'), true).click();
+    await stateOption(panel, t('scenario.editor.tourIncludeTargetArea'), true).click();
     for (const [name, value] of [
       ['X', '0'],
       ['Y', '0'],
@@ -268,7 +268,9 @@ for (const [locale, theme] of [
       contentType: 'application/json',
     });
     await closeLivePreview(page, t('scenario.editor.tourReturnToEditing'));
-    await page.getByRole('button', { name: t('scenario.editor.export'), exact: true }).click();
+    await page
+      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
+      .click();
     await page
       .locator('.guide-export-stage')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
@@ -323,7 +325,8 @@ async function inspectSharedCaption(player: Locator, copy: string) {
   await expect(hint).toBeVisible();
   await expect(hint).not.toHaveAttribute('inert', '');
   await expect(hint).toHaveAttribute('data-collapsed', 'true');
-  await expect(hint.locator('[data-tour-hint-title]')).toBeVisible();
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(body).toHaveText(copy);
   await expect(hint).toHaveCSS('border-top-left-radius', '0px');
   const collapsedHeight = (await hint.boundingBox())!.height;
@@ -409,11 +412,11 @@ for (const [locale, theme] of [
     await field.blur();
     await panel
       .getByRole('navigation')
-      .getByRole('tab', { name: t('scenario.editor.appearance'), exact: true })
+      .getByRole('tab', { name: t('scenario.editor.tourTextAppearance'), exact: true })
       .click();
     const selector = panel.locator('[data-ui="shared.ui.surface-style-selector"]');
     await selector.locator('button').first().click();
-    const styles = selector.getByRole('dialog');
+    const styles = page.getByRole('dialog', { name: t('content.callout.surfaceStyle.title') });
     await styles
       .getByRole('button', { name: t('content.callout.surfaceStyle.surface'), exact: true })
       .click();
@@ -432,23 +435,25 @@ for (const [locale, theme] of [
       .getByRole('button', { name: t('scenario.editor.tourPreviewSlide'), exact: true })
       .click();
     expect(await inspectSharedCaption(host, copy)).toEqual(editing);
-    const drawerBounds = async (player: Locator) => {
+    const drawerBounds = async (player: Locator, inset: number) => {
       const trigger = player.locator('[data-tour-contents]');
       await trigger.click();
       const drawer = await player.locator('[data-tour-navigation]').boundingBox();
       const viewport = await player.locator('.tour-viewport').boundingBox();
-      expect(drawer!.y).toBeCloseTo(viewport!.y, 0);
-      expect(drawer!.height).toBeCloseTo(viewport!.height, 0);
-      expect(drawer!.x + drawer!.width).toBeCloseTo(viewport!.x + viewport!.width, 0);
+      expect(drawer!.y).toBeCloseTo(viewport!.y + inset, 0);
+      expect(drawer!.height).toBeCloseTo(viewport!.height - 2 * inset, 0);
+      expect(drawer!.x + drawer!.width).toBeCloseTo(viewport!.x + viewport!.width - inset, 0);
       await page.keyboard.press('Escape');
       await expect(trigger).toBeFocused();
     };
-    await drawerBounds(host);
+    await drawerBounds(host, 12);
     await expect(page.locator('[data-ui="autosave-control"] button').first()).toHaveAccessibleName(
       `${t('editor.documentActions.autosaveTitle')}: ${t('common.states.saved')}`
     );
     await closeLivePreview(page, t('scenario.editor.tourReturnToEditing'));
-    await page.getByRole('button', { name: t('scenario.editor.export'), exact: true }).click();
+    await page
+      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
+      .click();
     await page
       .locator('.guide-export-stage')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
@@ -458,7 +463,7 @@ for (const [locale, theme] of [
       .frameLocator('iframe')
       .locator('#tour-player');
     expect(await inspectSharedCaption(exported, copy)).toEqual(editing);
-    await drawerBounds(exported);
+    await drawerBounds(exported, 0);
     await info.attach(`shared-caption-${locale}`, {
       body: await page.screenshot({
         path: info.outputPath(`shared-caption-${locale}.png`),
@@ -544,7 +549,9 @@ for (const locale of ['en', 'ru'] as const) {
     };
     await checkSequence(page.locator('.tour-canvas .tour-stage-host'));
     await closeLivePreview(page, t('scenario.editor.tourReturnToEditing'));
-    await page.getByRole('button', { name: t('scenario.editor.export'), exact: true }).click();
+    await page
+      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
+      .click();
     await page
       .locator('.guide-export-stage')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
@@ -775,7 +782,9 @@ for (const [locale, theme, viewport] of [
       });
     });
     await closeLivePreview(page, t('scenario.editor.tourReturnToEditing'));
-    await page.getByRole('button', { name: t('scenario.editor.export'), exact: true }).click();
+    await page
+      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
+      .click();
     await page
       .locator('.guide-export-stage')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
@@ -1069,7 +1078,9 @@ for (const [locale, theme, viewport] of [
       });
     });
     await closeLivePreview(page, t('scenario.editor.tourReturnToEditing'));
-    await page.getByRole('button', { name: t('scenario.editor.export'), exact: true }).click();
+    await page
+      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
+      .click();
     await page
       .locator('.guide-export-stage')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
@@ -1495,7 +1506,9 @@ for (const [locale, theme, viewport] of [
       });
     });
     await closeLivePreview(page, t('scenario.editor.tourReturnToEditing'));
-    await page.getByRole('button', { name: t('scenario.editor.export'), exact: true }).click();
+    await page
+      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
+      .click();
     await page
       .locator('.guide-export-stage')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
@@ -1688,7 +1701,9 @@ for (const [locale, theme, viewport, camera] of [
       });
     });
     await closeLivePreview(page, t('scenario.editor.tourReturnToEditing'));
-    await page.getByRole('button', { name: t('scenario.editor.export'), exact: true }).click();
+    await page
+      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
+      .click();
     await page
       .locator('.guide-export-stage')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
@@ -1814,7 +1829,9 @@ for (const [locale, theme, viewport] of [
       });
     });
     await closeLivePreview(page, t('scenario.editor.tourReturnToEditing'));
-    await page.getByRole('button', { name: t('scenario.editor.export'), exact: true }).click();
+    await page
+      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
+      .click();
     await page
       .locator('.guide-export-stage')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })

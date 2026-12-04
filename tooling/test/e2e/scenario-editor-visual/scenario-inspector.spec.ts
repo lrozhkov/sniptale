@@ -254,9 +254,12 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
         await expect(presetLabel).toHaveAttribute('title', (await presetLabel.textContent())!);
       }
       await surface.locator('[data-ui="shared.ui.surface-style-selector.trigger"]').click();
-      await expect(surface.getByRole('dialog')).toBeVisible();
+      const popup = page.getByRole('dialog', {
+        name: createTranslator(locale)('content.callout.surfaceStyle.title'),
+      });
+      await expect(popup).toBeVisible();
       await page.keyboard.press('Escape');
-      await expect(surface.getByRole('dialog')).toHaveCount(0);
+      await expect(popup).toHaveCount(0);
       await expect(
         surface.locator('[data-ui="shared.ui.surface-style-selector.trigger"]')
       ).toBeFocused();

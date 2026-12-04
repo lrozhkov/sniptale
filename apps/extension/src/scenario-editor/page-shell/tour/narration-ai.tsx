@@ -1,17 +1,14 @@
+import { SpeechSynthesisProfileFields } from '../../../ui/video-text/speech/profile';
+import { InformationDisclosure } from '../../../ui/compact-inspector-controls/disclosure';
 import { getAIProviderFailureKey } from '../../../features/ai/provider-failure-copy';
 import { useEffect, useRef, useState } from 'react';
-import { AIModelSelector } from '../../../features/ai/model-selector';
-import type { AIModelCatalogPayload } from '../../../contracts/messaging/ai-settings-runtime';
 import type { AISpeechModelParameters } from '../../../contracts/settings/model-operation';
 import type { ScenarioNarrationText } from '../../../features/scenario/project/public';
 import { useAIScenarioModelSelection } from '../../../workflows/ai-settings/use-scenario-model-selection';
-import { InspectorParameterRow } from '../../../ui/compact-inspector-controls/layout';
-import { TextField, TextareaField, SelectField } from '../../../ui/compact-inspector-controls';
 import type { ScenarioNarrationPreview } from '../../../workflows/scenario-narration/generation';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import type { Translate, TranslationKey } from '../../../platform/i18n';
 import type { AIConnectionReason } from '../../../contracts/settings/ai-catalog';
-import { TourInspectorNumericRow } from './numeric-row';
 import {
   scenarioNarrationTargetKey,
   useScenarioNarrationAI,
@@ -109,118 +106,169 @@ export function TourNarrationAI({
       ref={form}
       tabIndex={-1}
       data-tour-narration-ai
-      className="min-w-0 space-y-3"
+      className="tour-narration-ai"
       aria-label={t('scenario.editor.tourNarrationAI')}
       onKeyDown={(event) => event.stopPropagation()}
     >
-      <p className="guide-inspector-hint">{t('scenario.editor.tourNarrationAISave')}</p>
-      {targets.length > 1 && (
-        <fieldset disabled={busy || disabled} className="space-y-2">
-          <legend className="text-xs">{t('scenario.editor.tourNarrationAITargets')}</legend>
-          {targets.map((target) => {
-            const key = scenarioNarrationTargetKey(target);
-            return (
-              <label key={key} className="tour-narration-ai-target">
-                <input
-                  type="checkbox"
-                  data-ai-target={target.objectId}
-                  checked={selected.has(key)}
-                  onChange={(event) =>
-                    setSelected((current) => {
-                      const next = new Set(current);
-                      if (event.target.checked) next.add(key);
-                      else next.delete(key);
-                      return next;
-                    })
-                  }
-                />
-                <span>{target.text}</span>
-              </label>
-            );
-          })}
+      <div className="tour-narration-ai-body sniptale-parameter-stack">
+        <p className="guide-inspector-hint">{t('scenario.editor.tourNarrationAISave')}</p>
+        {targets.length > 1 && (
+          <fieldset disabled={busy || disabled} className="space-y-2">
+            <legend className="text-xs">{t('scenario.editor.tourNarrationAITargets')}</legend>
+            {targets.map((target) => {
+              const key = scenarioNarrationTargetKey(target);
+              return (
+                <label key={key} className="tour-narration-ai-target">
+                  <input
+                    type="checkbox"
+                    className="sniptale-parameter-check"
+                    data-ai-target={target.objectId}
+                    checked={selected.has(key)}
+                    onChange={(event) =>
+                      setSelected((current) => {
+                        const next = new Set(current);
+                        if (event.target.checked) next.add(key);
+                        else next.delete(key);
+                        return next;
+                      })
+                    }
+                  />
+                  <span>{target.text}</span>
+                </label>
+              );
+            })}
+          </fieldset>
+        )}
+        <fieldset disabled={busy || disabled}>
+          <SpeechSynthesisProfileFields
+            catalog={catalog}
+            loading={!catalog && !selection.configurationFailed}
+            profile={profile ?? undefined}
+            preferenceId="tour.narration.profile.advanced"
+            speedControl="exact"
+            onSelectModel={(id) => {
+              if (
+                !id ||
+                selection.selectionPending ||
+                !catalog?.models.some((entry) => entry.id === id)
+              )
+                return;
+              profileReset.current = id;
+              selection.chooseModel(id);
+            }}
+            onOpenModels={() => void selection.retryConfiguration()}
+            onChange={(next) => {
+              if (JSON.stringify(next) !== JSON.stringify(profile) && resetUnacceptedPreviews())
+                setProfile(next);
+            }}
+          />
         </fieldset>
-      )}
-      <NarrationVoiceParameters
-        catalog={catalog}
-        loading={!catalog && !selection.configurationFailed}
-        profile={profile}
-        disabled={busy || disabled}
-        busy={busy}
-        onSelectModel={(id) => {
-          if (
-            !id ||
-            selection.selectionPending ||
-            !catalog?.models.some((entry) => entry.id === id)
-          )
-            return;
-          profileReset.current = id;
-          selection.chooseModel(id);
-        }}
-        onOpenModels={() => void selection.retryConfiguration()}
-        onChange={(next) => {
-          if (JSON.stringify(next) !== JSON.stringify(profile) && resetUnacceptedPreviews())
-            setProfile(next);
-        }}
-        t={t}
-      />
-      {selection.configurationFailed && (
-        <p role="alert" className="guide-inspector-hint">
-          {t('scenario.editor.guideAiConfigurationFailed')}
-        </p>
-      )}
-      {selection.selectionFailed && (
-        <p role="alert" className="guide-inspector-hint">
-          {t('scenario.editor.guideAiSelectionFailed')}
-        </p>
-      )}
-      {selection.selectionUnavailable && (
-        <p role="status" className="guide-inspector-hint">
-          <bdi className="[overflow-wrap:anywhere]">{selection.unavailableModelName}</bdi>{' '}
-          {t('scenario.editor.guideAiModelUnavailable')}
-        </p>
-      )}
-      {selection.selectionPending && (
-        <p role="status" className="guide-inspector-hint">
-          {t('scenario.editor.loading')}
-        </p>
-      )}
-      {(!catalog?.models.length ||
-        selection.configurationFailed ||
-        selection.selectionUnavailable) && (
-        <ProductActionButton
-          compact
-          tone="secondary"
-          onClick={() => void selection.retryConfiguration()}
-          disabled={busy || disabled}
-        >
-          {t('gallery.videoReview.speechReloadModels')}
-        </ProductActionButton>
-      )}
-      {provider && (
-        <div className="tour-narration-ai-disclosure">
-          <p>{t('gallery.videoReview.speechConsentText').replace('{provider}', provider.name)}</p>
-          <p>{model?.displayName}</p>
-          <p>
-            {t(
-              profile?.instructions
-                ? 'gallery.videoReview.textVoicePromptSent'
-                : 'gallery.videoReview.textVoiceNoPrompt'
-            )}
+        {selection.configurationFailed && (
+          <p role="alert" className="guide-inspector-hint">
+            {t('scenario.editor.guideAiConfigurationFailed')}
           </p>
-          <p>{t('gallery.videoReview.textVoiceHistoryDisclosure')}</p>
-          <label className="tour-narration-ai-target">
-            <input
-              data-ai-consent
-              type="checkbox"
-              checked={isApproved}
-              disabled={busy || disabled || !approvedSelection}
-              onChange={(event) => setApproved(event.currentTarget.checked ? approvalKey : null)}
-            />
-            <span>{t('scenario.editor.tourNarrationAIConsent')}</span>
-          </label>
-        </div>
-      )}
-      <div className="flex flex-wrap gap-2">
+        )}
+        {selection.selectionFailed && (
+          <p role="alert" className="guide-inspector-hint">
+            {t('scenario.editor.guideAiSelectionFailed')}
+          </p>
+        )}
+        {selection.selectionUnavailable && (
+          <p role="status" className="guide-inspector-hint">
+            <bdi className="[overflow-wrap:anywhere]">{selection.unavailableModelName}</bdi>{' '}
+            {t('scenario.editor.guideAiModelUnavailable')}
+          </p>
+        )}
+        {selection.selectionPending && (
+          <p role="status" className="guide-inspector-hint">
+            {t('scenario.editor.loading')}
+          </p>
+        )}
+        {(!catalog?.models.length ||
+          selection.configurationFailed ||
+          selection.selectionUnavailable) && (
+          <ProductActionButton
+            compact
+            tone="secondary"
+            onClick={() => void selection.retryConfiguration()}
+            disabled={busy || disabled}
+          >
+            {t('gallery.videoReview.speechReloadModels')}
+          </ProductActionButton>
+        )}
+        {provider && (
+          <div className="tour-narration-ai-disclosure">
+            <p>{t('gallery.videoReview.speechConsentText').replace('{provider}', provider.name)}</p>
+            <InformationDisclosure label={t('common.actions.details')}>
+              <p>
+                {t(
+                  profile?.instructions
+                    ? 'gallery.videoReview.textVoicePromptSent'
+                    : 'gallery.videoReview.textVoiceNoPrompt'
+                )}
+              </p>
+              <p>{t('gallery.videoReview.textVoiceHistoryDisclosure')}</p>
+            </InformationDisclosure>
+            <label className="tour-narration-ai-target">
+              <input
+                className="sniptale-parameter-check"
+                data-ai-consent
+                type="checkbox"
+                checked={isApproved}
+                disabled={busy || disabled || !approvedSelection}
+                onChange={(event) => setApproved(event.currentTarget.checked ? approvalKey : null)}
+              />
+              <span>{t('scenario.editor.tourNarrationAIConsent')}</span>
+            </label>
+          </div>
+        )}
+        {operation.running && (
+          <p role="status" className="guide-inspector-hint">
+            {t('scenario.editor.tourNarrationAIProgress')
+              .replace('{done}', String(operation.completed))
+              .replace('{total}', String(operation.total))}
+          </p>
+        )}
+        {operation.failed && (
+          <p role="alert" className="guide-inspector-hint">
+            {t(narrationFailureKey(operation.providerFailureReason))}
+          </p>
+        )}
+        <NarrationResults
+          results={operation.ready}
+          selected={selected}
+          errors={operation.errors}
+          disabled={disabled || busy}
+          batch={targets.length > 1}
+          onApply={operation.apply}
+          t={t}
+        />
+        {targets
+          .filter(
+            (target) =>
+              operation.errors[scenarioNarrationTargetKey(target)] &&
+              !operation.ready.some(
+                (entry) =>
+                  scenarioNarrationTargetKey(entry.preview.scope.target) ===
+                  scenarioNarrationTargetKey(target)
+              )
+          )
+          .map((target) => (
+            <p
+              role="alert"
+              className="guide-inspector-hint"
+              key={scenarioNarrationTargetKey(target)}
+            >
+              {target.text}:{' '}
+              {t(
+                narrationFailureKey(
+                  operation.errors[scenarioNarrationTargetKey(target)]?.providerReason
+                )
+              )}
+            </p>
+          ))}
+      </div>
+      <div className="tour-narration-ai-footer">
         <ProductActionButton
           compact
           data-ai-generate
@@ -245,7 +293,11 @@ export function TourNarrationAI({
               void operation.generate(profile, approvedSelection);
           }}
         >
-          {t('gallery.videoReview.speechGenerateSelected')}
+          {t(
+            targets.length > 1
+              ? 'gallery.videoReview.speechGenerateSelected'
+              : 'gallery.videoReview.speechGenerate'
+          )}
         </ProductActionButton>
         {attemptBusy && (
           <ProductActionButton compact tone="secondary" onClick={operation.cancel}>
@@ -253,132 +305,7 @@ export function TourNarrationAI({
           </ProductActionButton>
         )}
       </div>
-      {operation.running && (
-        <p role="status" className="guide-inspector-hint">
-          {t('scenario.editor.tourNarrationAIProgress')
-            .replace('{done}', String(operation.completed))
-            .replace('{total}', String(operation.total))}
-        </p>
-      )}
-      {operation.failed && (
-        <p role="alert" className="guide-inspector-hint">
-          {t(narrationFailureKey(operation.providerFailureReason))}
-        </p>
-      )}
-      <NarrationResults
-        results={operation.ready}
-        selected={selected}
-        errors={operation.errors}
-        disabled={disabled || busy}
-        batch={targets.length > 1}
-        onApply={operation.apply}
-        t={t}
-      />
-      {targets
-        .filter(
-          (target) =>
-            operation.errors[scenarioNarrationTargetKey(target)] &&
-            !operation.ready.some(
-              (entry) =>
-                scenarioNarrationTargetKey(entry.preview.scope.target) ===
-                scenarioNarrationTargetKey(target)
-            )
-        )
-        .map((target) => (
-          <p role="alert" className="guide-inspector-hint" key={scenarioNarrationTargetKey(target)}>
-            {target.text}:{' '}
-            {t(
-              narrationFailureKey(
-                operation.errors[scenarioNarrationTargetKey(target)]?.providerReason
-              )
-            )}
-          </p>
-        ))}
     </section>
-  );
-}
-
-/** Voice parameter presentation reuses the configured selector without owning catalog or attempt lifetime. */
-function NarrationVoiceParameters({
-  catalog,
-  loading,
-  profile,
-  disabled,
-  busy,
-  onChange,
-  onSelectModel,
-  onOpenModels,
-  t,
-}: {
-  catalog: AIModelCatalogPayload | null;
-  loading: boolean;
-  profile: Profile | null;
-  disabled: boolean;
-  busy: boolean;
-  onChange(profile: Profile): void;
-  onSelectModel(id: string | null): void;
-  onOpenModels(): void;
-  t: Translate;
-}) {
-  const change = (patch: Partial<AISpeechModelParameters>) => {
-    if (profile) onChange({ ...profile, ...patch });
-  };
-  return (
-    <fieldset disabled={disabled} className="min-w-0 space-y-2">
-      <InspectorParameterRow stacked label={t('gallery.videoReview.speechSynthesisModel')}>
-        <AIModelSelector
-          loading={loading}
-          models={catalog?.models ?? []}
-          providers={catalog?.providers ?? []}
-          selectedModelId={profile?.modelId ?? null}
-          onSelect={onSelectModel}
-          onOpen={onOpenModels}
-          disabled={disabled}
-        />
-      </InspectorParameterRow>
-      {profile && (
-        <>
-          <TextField
-            label={t('gallery.videoReview.speechVoice')}
-            value={profile.voiceId}
-            onChange={(event) => change({ voiceId: event.currentTarget.value })}
-          />
-          <TourInspectorNumericRow
-            label={t('gallery.videoReview.speechSpeed')}
-            value={profile.speed ?? 1}
-            min={0.25}
-            max={4}
-            step={0.05}
-            precision={2}
-            disabled={busy}
-            onChange={(speed) => change({ speed })}
-          />
-          <SelectField
-            label={t('gallery.videoReview.speechFormat')}
-            value={profile.responseFormat}
-            options={[
-              { value: 'mp3', label: 'MP3' },
-              { value: 'wav', label: 'WAV' },
-              { value: 'pcm', label: t('settings.aiProviders.modelAudioPcm') },
-            ]}
-            onChange={(value) => {
-              if (value === 'mp3' || value === 'wav' || value === 'pcm')
-                change({ responseFormat: value });
-            }}
-          />
-          <TextareaField
-            label={t('gallery.videoReview.speechInstructions')}
-            rows={2}
-            value={profile.instructions ?? ''}
-            maxLength={10000}
-            onChange={(instructions) => {
-              const { instructions: _old, ...rest } = profile;
-              onChange(instructions ? { ...rest, instructions } : rest);
-            }}
-          />
-        </>
-      )}
-    </fieldset>
   );
 }
 
