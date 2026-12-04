@@ -71,6 +71,7 @@
     "qa:e2e:build": "vite build --config apps/extension/vite.config.ts --mode test-e2e",
     "qa:e2e:build:release": "SNIPTALE_RELEASE_E2E_OUTPUT=1 vite build --config apps/extension/vite.config.ts --mode release",
     "qa:e2e:build:security": "vite build --config apps/extension/vite.config.ts --mode security-e2e",
+    "qa:ui:release": "playwright test --config tooling/test/e2e/release-ui.config.ts",
     "web-snapshot:smoke": "npm run build && node tooling/web-snapshot-smoke/runtime/polygon-runner.mjs",
     "qa:raw:oxlint": "node tooling/qa/guards/quality/verify-oxlint.mjs",
     "qa:raw:oxfmt": "node tooling/qa/guards/quality/verify-oxfmt.mjs",
@@ -110,7 +111,8 @@
     "simplify:check": "node tooling/simplify-lab/run.mjs",
     "simplify:corpus": "node tooling/simplify-lab/corpus.mjs",
     "simplify:bench": "node tooling/simplify-lab/bench.mjs",
-    "dev:surface": "node tooling/dev-surface/cli.mjs"
+    "dev:surface": "node tooling/dev-surface/cli.mjs",
+    "dev:ui": "node --import tsx tooling/dev-surface/release-watch.ts"
   },
   "dependencies": {
     "@fontsource/marck-script": "5.3.0",

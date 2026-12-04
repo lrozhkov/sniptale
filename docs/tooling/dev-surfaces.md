@@ -1,6 +1,26 @@
 # Development surfaces
 
-`dev:surface` opens production pages with the existing browser test adapters. It uses the current checkout. It does not require another worktree. Generated state, browser profiles, logs, and captures stay in `.tmp/dev-surface/`.
+## Release UI
+
+Run the release UI in Chromium to check the same pages and styles that CI checks.
+
+```sh
+npm run qa:e2e:install
+npm run dev:ui -- image-editor
+```
+
+`dev:ui` builds the extension in release mode, opens the selected page, and rebuilds when extension or shared package source files change. After each successful build it reloads the extension and reopens its tabs at their current URLs. A failed build leaves the last successful version open. The browser profile keeps saved work between reloads. Closing the browser or pressing Ctrl+C ends the session and removes its temporary profile.
+
+Run the same browser checks locally that CI runs after its release build.
+
+```sh
+npm run build:release
+npm run qa:ui:release
+```
+
+## Fixture and diagnostic surfaces
+
+`dev:surface` runs application entries with browser test adapters. Use it for fixtures and diagnostics. Generated state, browser profiles, logs, and captures stay in `.tmp/dev-surface/`.
 
 ## Start and select
 
@@ -29,7 +49,7 @@ npm run qa:e2e:build
 npm run dev:surface -- library --mode built --build-dir .tmp/e2e-builds/test
 ```
 
-Built mode serves the official test-e2e artifact, including its generic launcher. A normal release build can omit harness pages. The launcher refuses a missing built entry and reports the required build command. Stop a server before changing its mode, artifact directory, or fixture archive. Compatible page URLs can share the authenticated server for this checkout.
+Built mode serves the test-e2e artifact. Its launcher, mock pages, and bundles are built in a separate pass under `tooling/test/harness/` and `harness-assets/`. The launcher refuses a missing built entry and reports the required build command. Stop a server before changing its mode, artifact directory, or fixture archive. Compatible page URLs can share the authenticated server for this checkout.
 
 ## Managed diagnostics
 

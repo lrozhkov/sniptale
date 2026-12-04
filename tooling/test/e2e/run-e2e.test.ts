@@ -197,6 +197,29 @@ it('never loads a browser E2E suite from the canonical product dist directory', 
   }
 });
 
+it.each(['critical', 'all'])('checks release UI before the %s integration waves', (suite) => {
+  const builds: string[][] = [];
+  const invocations: Array<{ args: string[]; buildDir: string }> = [];
+  runE2e({
+    argv: ['--suite', suite],
+    buildRunner: (args) => {
+      builds.push(args);
+      return { status: 0 };
+    },
+    commandRunner: (_command, args, options) => {
+      invocations.push({ args, buildDir: options.env.SNIPTALE_EXTENSION_BUILD_DIR });
+      return { status: 0 };
+    },
+  });
+  expect(builds).toContainEqual(['run', 'qa:e2e:build:release']);
+  expect(invocations[0]?.args).toContain('--config=tooling/test/e2e/release-ui.config.ts');
+  expect(invocations.map(({ buildDir }) => buildDir)).toEqual([
+    '.tmp/e2e-builds/release',
+    '.tmp/e2e-builds/test',
+    ...(suite === 'all' ? ['.tmp/e2e-builds/security'] : []),
+  ]);
+});
+
 it('keeps npm e2e scripts as thin aliases to the runner', () => {
   const packageJson = JSON.parse(fs.readFileSync('package.json', 'utf8')) as {
     scripts: Record<string, string>;

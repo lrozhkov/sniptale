@@ -124,7 +124,7 @@ export function createCatalogProjection(root: string, name: string) {
 }
 
 /** Supplies the same compact catalog projections in Vite, development, and Vitest. */
-export function i18nCatalogs(root: string): Plugin {
+export function i18nCatalogs(root: string, { emitPackagedAssets = true } = {}): Plugin {
   let packaged: ReturnType<typeof createPackagedCatalogs> | undefined;
   function readPackagedCatalogs() {
     packaged ??= createPackagedCatalogs(root);
@@ -158,6 +158,7 @@ export function i18nCatalogs(root: string): Plugin {
           );
         }
       }
+      if (!emitPackagedAssets) return;
       const { assets, watchFiles } = readPackagedCatalogs();
       for (const file of watchFiles) this.addWatchFile(file);
       for (const asset of assets) this.emitFile({ type: 'asset', ...asset });

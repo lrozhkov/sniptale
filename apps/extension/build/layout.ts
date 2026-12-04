@@ -59,17 +59,30 @@ export function isDeclaredExtensionBuildInput(
 }
 
 export function extensionRollupInputs(layout: ExtensionBuildLayout, mode: string) {
+  return htmlRollupInputs(
+    layout,
+    (input) => input.mode === 'always' || (input.mode === 'non-release' && mode !== 'release')
+  );
+}
+
+export function extensionHarnessInputs(layout: ExtensionBuildLayout, mode: string) {
+  return htmlRollupInputs(
+    layout,
+    (input) =>
+      (input.mode === 'test-e2e' && mode === 'test-e2e') ||
+      (input.mode === 'e2e' && (mode === 'test-e2e' || mode === 'security-e2e')) ||
+      (input.mode === 'security-e2e' && mode === 'security-e2e')
+  );
+}
+
+function htmlRollupInputs(
+  layout: ExtensionBuildLayout,
+  include: (input: ExtensionHtmlInput) => boolean
+) {
   return Object.fromEntries(
     layout.htmlInputs
       .filter((input) => input.rollupName !== null)
-      .filter(
-        (input) =>
-          input.mode === 'always' ||
-          (input.mode === 'non-release' && mode !== 'release') ||
-          (input.mode === 'test-e2e' && mode === 'test-e2e') ||
-          (input.mode === 'e2e' && (mode === 'test-e2e' || mode === 'security-e2e')) ||
-          (input.mode === 'security-e2e' && mode === 'security-e2e')
-      )
+      .filter(include)
       .map((input) => [input.rollupName, input.virtualAbsolutePath])
   );
 }

@@ -4,11 +4,23 @@ import { createSyncProductClient } from '../../../platform/runtime-messaging/syn
 import { loadGalleryLibrarySnapshot } from '../snapshot';
 import { openInEditor } from '../actions/preview';
 import { canOpenGalleryProject, type GalleryRemoteRootItem } from '../items/types';
-import { translate } from '../../../platform/i18n';
+import { translate, type TranslationKey } from '../../../platform/i18n';
 import {
   createRemoteProjectController,
   type RemoteProjectPhase,
 } from './remote-project-controller';
+
+const PHASE_MESSAGES: Record<RemoteProjectPhase, TranslationKey | null> = {
+  idle: null,
+  queued: 'gallery.app.remoteResolutionQueued',
+  running: 'gallery.app.remotePreparing',
+  opening: 'gallery.app.remotePreparing',
+  'open-failed': 'gallery.preview.projectUnavailable',
+  failed: 'gallery.app.remoteFailed',
+  cancelled: 'gallery.app.remoteCancelled',
+  'selection-changed': 'gallery.app.remoteSelectionChanged',
+  'cancel-refused': 'gallery.app.remoteCancelRefused',
+};
 
 /** Preparation completion is checked against the selected version before native navigation. */
 export function RemoteProjectActions({ item }: { item: GalleryRemoteRootItem }) {
@@ -26,20 +38,9 @@ export function RemoteProjectActions({ item }: { item: GalleryRemoteRootItem }) 
     return () => controller.dispose();
   }, [controller]);
   const running = phase === 'running' || phase === 'cancel-refused';
-  const message =
-    phase === 'queued'
-      ? 'gallery.app.remoteResolutionQueued'
-      : phase === 'running'
-        ? 'gallery.app.remotePreparing'
-        : phase === 'failed'
-          ? 'gallery.app.remoteFailed'
-          : phase === 'cancelled'
-            ? 'gallery.app.remoteCancelled'
-            : phase === 'selection-changed'
-              ? 'gallery.app.remoteSelectionChanged'
-              : phase === 'cancel-refused'
-                ? 'gallery.app.remoteCancelRefused'
-                : null;
+  const pending = running || phase === 'opening';
+  const error = ['failed', 'open-failed', 'cancel-refused', 'selection-changed'].includes(phase);
+  const message = PHASE_MESSAGES[phase];
   return (
     <div className="space-y-3">
       <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
@@ -54,7 +55,7 @@ export function RemoteProjectActions({ item }: { item: GalleryRemoteRootItem }) 
               compact
               tone="secondary"
               type="button"
-              disabled={running || phase === 'queued' || item.remote.unavailable}
+              disabled={pending || phase === 'queued' || item.remote.unavailable}
               onClick={() => void controller.resolve(version.selection)}
             >
               {version.deleted
@@ -73,7 +74,7 @@ export function RemoteProjectActions({ item }: { item: GalleryRemoteRootItem }) 
         compact
         tone="secondary"
         type="button"
-        disabled={running || !canOpenGalleryProject(item)}
+        disabled={pending || !canOpenGalleryProject(item)}
         onClick={() => void controller.start()}
       >
         {translate('gallery.app.remoteDownloadOpen')}
@@ -89,14 +90,7 @@ export function RemoteProjectActions({ item }: { item: GalleryRemoteRootItem }) 
         </ProductActionButton>
       ) : null}
       {message ? (
-        <p
-          role={
-            phase === 'failed' || phase === 'cancel-refused' || phase === 'selection-changed'
-              ? 'alert'
-              : 'status'
-          }
-          className="text-xs"
-        >
+        <p role={error ? 'alert' : 'status'} className="text-xs">
           {translate(message)}
         </p>
       ) : null}

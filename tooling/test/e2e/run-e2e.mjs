@@ -113,7 +113,7 @@ function buildScriptsForSuite(suite) {
   if (suite === 'all') {
     return ['qa:e2e:build', 'qa:e2e:build:release', 'qa:e2e:build:security'];
   }
-  return ['qa:e2e:build'];
+  return suite === 'critical' ? ['qa:e2e:build:release', 'qa:e2e:build'] : ['qa:e2e:build'];
 }
 
 function playwrightWavesForSuite(suite, specs) {
@@ -122,8 +122,15 @@ function playwrightWavesForSuite(suite, specs) {
   if (suite === 'security') {
     return [{ buildDir: E2E_BUILD_DIRS.security, requiresDisplay: true, specs, workers: 1 }];
   }
+  const releaseUi = {
+    buildDir: E2E_BUILD_DIRS.release,
+    config: 'tooling/test/e2e/release-ui.config.ts',
+    requiresDisplay: false,
+    specs: [],
+  };
   if (suite === 'all') {
     return [
+      releaseUi,
       {
         buildDir: E2E_BUILD_DIRS.test,
         requiresDisplay: true,
@@ -137,7 +144,12 @@ function playwrightWavesForSuite(suite, specs) {
       },
     ];
   }
-  return [{ buildDir: E2E_BUILD_DIRS.test, requiresDisplay: suite === 'critical', specs }];
+  const integration = {
+    buildDir: E2E_BUILD_DIRS.test,
+    requiresDisplay: suite === 'critical',
+    specs,
+  };
+  return suite === 'critical' ? [releaseUi, integration] : [integration];
 }
 
 function createE2eContext(options) {
@@ -187,6 +199,7 @@ export function runE2e({
         'playwright',
         '--',
         'test',
+        ...(wave.config ? [`--config=${wave.config}`] : []),
         ...(options.suite === 'preview-performance'
           ? ['--config=tooling/test/e2e/preview-performance.config.ts']
           : []),
