@@ -106,7 +106,7 @@ vi.mock('../../application/controller-context', async (importOriginal) => ({
       setEnabled: mocks.autosaveSetEnabled,
       getDurableRevision: vi.fn(() => 1),
       getSourceGeneration: vi.fn(() => null),
-      captureSnapshot: (read: () => EditorDocument) => ({
+      captureSnapshot: async (read: () => EditorDocument) => ({
         document: read(),
         isCurrent: () => mocks.autosaveCaptureCurrent,
       }),

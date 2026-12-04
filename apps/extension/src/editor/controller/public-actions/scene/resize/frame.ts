@@ -167,7 +167,8 @@ export async function applyEditorFrameSceneSettings(
   options.ensureReachableObjects();
   options.store.updateFrame(frame);
   presentedFrames.set(canvas, { accepted: options.store.getFrame(), frame });
-  options.commitHistory();
+  if (options.backgroundCandidate?.rebaseHistory) options.backgroundCandidate.rebaseHistory();
+  else options.commitHistory();
   options.syncRuntimeState();
   return true;
 }

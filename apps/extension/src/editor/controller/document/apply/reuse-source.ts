@@ -1,8 +1,13 @@
-import { FabricImage, type Canvas } from 'fabric';
+import { FabricImage, FabricObject, Group, type Canvas } from 'fabric';
 import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { sameHistoryArray } from '@sniptale/foundation/history/equal';
+import { restoreRasterPixelProjection } from '../../../raster-editing/pixel-projection';
 import { getSourceObject } from '../layers';
 import { serializeEditorCanvasObject } from '../serialization';
+import {
+  createRasterEffectProjectionBudget,
+  prepareStoredRasterEffects,
+} from '../../layer-effects/raster-effects';
 
 function sameJsonValue(left: unknown, right: unknown): boolean {
   if (left === right) return true;
@@ -16,6 +21,48 @@ function sameJsonValue(left: unknown, right: unknown): boolean {
   );
 }
 
+async function prepareRestoredObject<T extends FabricObject>(
+  object: T,
+  reserve: (image: FabricImage) => void,
+  previousObjects: ReadonlyMap<string, FabricObject>
+): Promise<T> {
+  try {
+    await restoreRasterPixelProjection(object, previousObjects);
+    await prepareStoredRasterEffects(object, reserve);
+    return object;
+  } catch (error) {
+    object.dispose();
+    throw error;
+  }
+}
+
+function indexPreviousObjects(objects: FabricObject[], indexed = new Map<string, FabricObject>()) {
+  for (const object of objects) {
+    if (object.sniptaleId) indexed.set(object.sniptaleId, object);
+    if (object instanceof Group) indexPreviousObjects(object.getObjects(), indexed);
+  }
+  return indexed;
+}
+
+async function hydrateCanvas(canvas: Canvas, json: string, source?: FabricImage): Promise<void> {
+  const renderOnAddRemove = canvas.renderOnAddRemove;
+  const reserve = createRasterEffectProjectionBudget();
+  const previousObjects = indexPreviousObjects(canvas.getObjects());
+  try {
+    if (source) await prepareStoredRasterEffects(source, reserve);
+    // Fabric awaits the reviver before it clears and replaces the live objects.
+    await canvas.loadFromJSON(json, (_serialized, object, error) => {
+      if (source && (error !== undefined || object === undefined)) {
+        throw error ?? new Error('Editor object restoration failed.');
+      }
+      if (object instanceof FabricObject)
+        return prepareRestoredObject(object, reserve, previousObjects);
+    });
+  } finally {
+    canvas.renderOnAddRemove = renderOnAddRemove;
+  }
+}
+
 /** Reuses only an exactly unchanged, canvas-owned source during a history transition. */
 export async function loadEditorCanvasWithSourceReuse(
   canvas: Canvas,
@@ -24,12 +71,12 @@ export async function loadEditorCanvasWithSourceReuse(
 ): Promise<void> {
   const source = preserveSource ? getSourceObject(canvas) : undefined;
   if (!(source instanceof FabricImage) || typeof source.sniptaleId !== 'string') {
-    await canvas.loadFromJSON(canvasJson);
+    await hydrateCanvas(canvas, canvasJson);
     return;
   }
   const serialized: unknown = JSON.parse(canvasJson);
   if (!isPlainRecord(serialized) || !Array.isArray(serialized['objects'])) {
-    await canvas.loadFromJSON(canvasJson);
+    await hydrateCanvas(canvas, canvasJson);
     return;
   }
   const objects: unknown[] = serialized['objects'];
@@ -45,22 +92,13 @@ export async function loadEditorCanvasWithSourceReuse(
     position === undefined ||
     !sameJsonValue(current, objects[position])
   ) {
-    await canvas.loadFromJSON(canvasJson);
+    await hydrateCanvas(canvas, canvasJson);
     return;
   }
-  const renderOnAddRemove = canvas.renderOnAddRemove;
-  try {
-    await canvas.loadFromJSON(
-      JSON.stringify({ ...serialized, objects: objects.filter((_, index) => index !== position) }),
-      (_serialized: unknown, object: unknown, error?: unknown) => {
-        if (error !== undefined) throw error;
-        if (object === undefined) throw new Error('Editor object restoration failed.');
-      }
-    );
-  } finally {
-    canvas.renderOnAddRemove = renderOnAddRemove;
-  }
-  // Reject partial hydration before Fabric clears the scene. The old source stays
-  // attached on failure; there is no second resource cache or lifetime.
+  await hydrateCanvas(
+    canvas,
+    JSON.stringify({ ...serialized, objects: objects.filter((_, index) => index !== position) }),
+    source
+  );
   canvas.insertAt(position, source);
 }

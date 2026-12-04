@@ -129,12 +129,15 @@ it('rejects a malformed worker result and removes a completed signal before reus
   const first = client.run(command, controller.signal);
   fake.reply({ id: 1, ok: true, value: { kind: 'region', mask: new Uint8Array([255, 255]) } });
   await first;
+  client.cancel();
+  expect(fake.value.terminate).not.toHaveBeenCalled();
   const second = client.run(command);
   controller.abort();
   expect(fake.value.terminate).not.toHaveBeenCalled();
   fake.reply({ id: 2, ok: true, value: { kind: 'region', mask: new Uint8Array([255]) } });
   await expect(second).rejects.toMatchObject({ code: 'compute-failed' });
   client.dispose();
+  expect(fake.value.terminate).toHaveBeenCalledOnce();
 });
 
 it('executes source fill, hide, remove-color and fragments with admitted metadata and unchanged inputs', async () => {

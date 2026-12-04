@@ -30,10 +30,14 @@ vi.mock('../../inspector/content', async (importOriginal) => ({
 
 vi.mock('../../inspector/sidebar-expanded-content/helpers', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../inspector/sidebar-expanded-content/helpers')>()),
-  createEditorInspectorContentPanelProps: vi.fn(() => ({})),
+  createEditorInspectorContentPanelProps: vi.fn(() => ({
+    layers: [{ id: 'source', name: 'Основное изображение', effects: [] }],
+    selection: { selectedObjectCount: 1, selectedObjectId: 'source' },
+    layerEffectsState: { layerId: 'source' },
+  })),
 }));
 
-it('renders an inline body with a layers return action and without duplicate title chrome', () => {
+it('renders an inline body with a layers return action and the selected layer name in its header', () => {
   const markup = renderToStaticMarkup(
     <EditorFloatingLayerEffectsPanel
       documentController={{ setInspector: vi.fn() } as never}
@@ -43,8 +47,11 @@ it('renders an inline body with a layers return action and without duplicate tit
   expect(markup).not.toContain('absolute');
   expect(markup).toContain('editor.floating.layer-effects-panel.back');
   expect(markup).toContain('data-inspector="layer-effects"');
-  expect(markup).toContain('overflow-y-auto');
-  expect(markup).toContain('Назад к списку слоёв');
+  expect(markup).toContain('layer-effects-viewport');
+  expect(markup).toContain('overflow-hidden');
+  expect(markup).toContain('aria-label="Назад к списку слоёв"');
+  expect(markup).toContain('editor.floating.layer-effects-panel.name');
+  expect(markup).toContain('title="Основное изображение"');
   expect(markup).toContain('border-b');
 });
 

@@ -1,8 +1,10 @@
 import interfaceFont from '@sniptale/ui/styles/interface-font?inline';
 import {
   isWindowHeaderFavicon,
+  MIN_AUTO_WINDOW_HEADER_LAYOUT_WIDTH,
   windowHeaderGeometry,
   type WindowHeader,
+  type WindowHeaderPresentation,
 } from '@sniptale/runtime-contracts/window-header';
 
 const headerFontCss =
@@ -142,9 +144,27 @@ function controls(os: string, w: number, y: number, c: string, dark: boolean) {
     icon('min', w - 115, y, c, 1) + icon('max', w - 69, y, c, 1) + icon('close', w - 23, y, c, 1)
   );
 }
+
+function compactCaption(os: string, w: number, y: number, color: string, dark: boolean) {
+  // The tab uses 38 units for the favicon and insets. Keep 72 more for the title.
+  const tabSpace = 110;
+  const reserved = os === 'mac' ? 76 : os === 'linux' ? 42 : 128;
+  if (w >= reserved + tabSpace) {
+    return {
+      left: os === 'mac' ? reserved : 0,
+      right: os === 'mac' ? w : w - reserved,
+      artwork: controls(os, w, y, color, dark),
+    };
+  }
+  if (os === 'win' && w >= 36 + tabSpace) {
+    return { left: 0, right: w - 36, artwork: icon('close', w - 18, y, color, 1) };
+  }
+  return { left: 0, right: w, artwork: '' };
+}
+
 /** Self-contained SVG: no external resources and one continuous tab/toolbar surface. */
 export function composeWindowHeaderSvg(
-  header: WindowHeader,
+  header: WindowHeaderPresentation,
   source: { width: number; height: number },
   rasterHeight?: number
 ): string {
@@ -168,8 +188,19 @@ export function composeWindowHeaderSvg(
   return s;
 }
 
-/** Tab strip and address toolbar reflow together around fixed-size browser controls. */
-function composeBrowserChrome(
+function browserColors(dark: boolean) {
+  return {
+    fg: dark ? '#e3e3e3' : '#242424',
+    top: dark ? '#202124' : '#dfe1e6',
+    base: dark ? '#35363a' : '#ffffff',
+    address: dark ? '#202124' : '#eceff7',
+    iconColor: dark ? '#b9bdc5' : '#5e6064',
+    captionColor: dark ? '#a1a5ad' : '#84888c',
+    disabledColor: dark ? '#666a72' : '#b8bcc3',
+  };
+}
+
+function composeCompactBrowserChrome(
   header: WindowHeader,
   w: number,
   h: number,
@@ -177,13 +208,48 @@ function composeBrowserChrome(
   dark: boolean
 ) {
   const { title, url } = header;
-  let fg = dark ? '#e3e3e3' : '#242424',
-    top = dark ? '#202124' : '#dfe1e6',
-    base = dark ? '#35363a' : '#ffffff',
-    address = dark ? '#202124' : '#eceff7';
-  let iconColor = dark ? '#b9bdc5' : '#5e6064',
-    captionColor = dark ? '#a1a5ad' : '#84888c',
-    disabledColor = dark ? '#666a72' : '#b8bcc3';
+  const { fg, top, base, address, iconColor, captionColor } = browserColors(dark);
+  const caption = compactCaption(os, w, os === 'win' ? 17 : 20, captionColor, dark);
+  const tabWidth = caption.right - caption.left;
+  const titleX = caption.left + 30;
+  let s =
+    `<rect width="${w}" height="${h}" fill="${top}"/>` +
+    `<rect y="40" width="${w}" height="${Math.max(0, h - 40)}" fill="${base}"/>` +
+    caption.artwork;
+  if (tabWidth >= 28) s += favicon(caption.left + 8, 12, fg, header);
+  s += clipHeaderLabel(
+    `<text x="${titleX}" y="25" font-size="13" fill="${fg}">${esc(title)}</text>`,
+    titleX,
+    tabWidth - 38,
+    40
+  );
+  if (w < 48) return s;
+  return (
+    s +
+    `<rect x="8" y="46" width="${w - 16}" height="34" rx="17" fill="${address}"/>` +
+    icon('tune', 23, 63, iconColor) +
+    clipHeaderLabel(
+      `<text x="40" y="68" font-size="14" fill="${fg}">${esc(url)}</text>`,
+      40,
+      w - 48,
+      86
+    )
+  );
+}
+
+/** Tab strip and address toolbar reflow together around fixed-size browser controls. */
+function composeBrowserChrome(
+  header: WindowHeaderPresentation,
+  w: number,
+  h: number,
+  os: string,
+  dark: boolean
+) {
+  if (header.scaleMode === 'original' && w < MIN_AUTO_WINDOW_HEADER_LAYOUT_WIDTH) {
+    return composeCompactBrowserChrome(header, w, h, os, dark);
+  }
+  const { title, url } = header;
+  const { fg, top, base, address, iconColor, captionColor, disabledColor } = browserColors(dark);
   let s = '';
   let tx = os === 'mac' ? 124 : 40,
     tw = Math.min(233, w - tx - (os === 'win' ? 180 : 80));
@@ -235,7 +301,7 @@ function composeBrowserChrome(
 
 /** Native application captions use their own title placement and surface colors. */
 function composeApplicationChrome(
-  header: WindowHeader,
+  header: WindowHeaderPresentation,
   w: number,
   h: number,
   os: string,
@@ -256,7 +322,23 @@ function composeApplicationChrome(
         : dark
           ? '#202020'
           : '#f3f3f3';
-  s += `<rect width="${w}" height="${h}" fill="${bg}"/>` + controls(os, w, h / 2, fg, dark);
+  s += `<rect width="${w}" height="${h}" fill="${bg}"/>`;
+  // The centered application title has 180 units of fixed margins.
+  if (header.scaleMode === 'original' && w < 260) {
+    const caption = compactCaption(os, w, h / 2, fg, dark);
+    const titleX = caption.left + 8;
+    return (
+      s +
+      caption.artwork +
+      clipHeaderLabel(
+        `<text x="${titleX}" y="${h / 2 + 4}" font-size="12" fill="${fg}">${esc(title)}</text>`,
+        titleX,
+        caption.right - titleX - 8,
+        h
+      )
+    );
+  }
+  s += controls(os, w, h / 2, fg, dark);
   if (os === 'win')
     s += clipHeaderLabel(
       `<text x="16" y="20" font-family="Segoe UI Variable,Segoe UI,Arial,sans-serif" ` +
@@ -279,6 +361,7 @@ function composeApplicationChrome(
 
 /** Text uses the actual font advance; a trailing alpha fade protects neighboring controls. */
 function clipHeaderLabel(markup: string, x: number, width: number, height: number) {
+  if (width <= 0) return '';
   const id = `label-${x}-${height}`;
   return (
     `<svg x="${x}" y="0" width="${width}" height="${height}" overflow="hidden">` +

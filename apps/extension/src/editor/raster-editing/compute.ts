@@ -1,3 +1,7 @@
+import {
+  parseSourceImageFilterStack,
+  type SourceImageFilterStack,
+} from '../../features/image-filters/contract';
 import { isImageDataUrl } from '@sniptale/runtime-contracts/validation/data-url';
 import {
   parseEditorRasterMetadata,
@@ -42,6 +46,7 @@ type Rgba = readonly [number, number, number, number];
 /** Dedicated-worker requests contain admitted immutable source snapshots. */
 export type RasterComputeCommand =
   | { kind: 'decode'; metadata: EditorRasterMetadata }
+  | { kind: 'source-filters'; image: ImageData; stack: SourceImageFilterStack }
   | {
       kind: 'encode';
       metadata: EditorRasterMetadata;
@@ -64,12 +69,14 @@ export type RasterComputeCommand =
       region: Uint8Array;
       selection: SelectionMask;
       action: 'fill' | 'hide' | 'remove';
+      pixelResult?: true;
       color: Rgba;
     }
   | { kind: 'fragment'; pixels: RasterPixelData; selection: SelectionMask; bounds: PixelBounds };
 type RasterEncodedCandidate = { metadata: EditorRasterMetadata; visibleFullDataUrl: string };
 export type RasterComputeValue =
-  | { kind: 'decoded'; pixels: RasterPixelData }
+  | { kind: 'decoded' | 'edited'; pixels: RasterPixelData }
+  | { kind: 'filtered-source'; pixels: Uint8ClampedArray }
   | { kind: 'encoded'; candidate: RasterEncodedCandidate }
   | { kind: 'region'; mask: Uint8Array }
   | { kind: 'fragment'; dataUrl: string };
@@ -159,6 +166,17 @@ function rgba(value: unknown): Rgba {
 /** Parse all request values before decoding, allocating output planes or changing a target. */
 function parseCommand(value: unknown): RasterComputeCommand {
   if (!record(value)) throw new RasterComputeError('invalid-command');
+  if (value['kind'] === 'source-filters') {
+    const image = value['image'];
+    const stack = parseSourceImageFilterStack(value['stack']);
+    if (
+      !(image instanceof ImageData) ||
+      !stack ||
+      image.data.length !== 4 * assertRasterSize(image)
+    )
+      throw new RasterComputeError('invalid-command');
+    return { kind: 'source-filters', image, stack };
+  }
   if (value['kind'] === 'decode') return { kind: 'decode', metadata: metadata(value['metadata']) };
   if (value['kind'] === 'encode') {
     const before = pixels(value['before']),
@@ -231,6 +249,7 @@ function parseCommand(value: unknown): RasterComputeCommand {
       region,
       selection: mask,
       action: value['action'],
+      ...(value['pixelResult'] === true ? { pixelResult: true } : {}),
       color: rgba(value['color']),
     };
   }
@@ -252,6 +271,15 @@ export async function executeRasterCompute(
   const command = parseRasterComputeCommand(value);
   signal?.throwIfAborted();
   switch (command.kind) {
+    case 'source-filters': {
+      const { renderSourceFiltersForEditor } =
+        await import('../../features/image-filters/render-for-editor');
+      signal?.throwIfAborted();
+      return {
+        kind: 'filtered-source',
+        pixels: await renderSourceFiltersForEditor(command.image, command.stack),
+      };
+    }
     case 'decode':
       return { kind: 'decoded', pixels: await decodeEditorRasterPixels(command.metadata, signal) };
     case 'encode':
@@ -299,6 +327,7 @@ export async function executeRasterCompute(
                 [command.color[0], command.color[1], command.color[2]],
                 command.selection
               );
+      if (command.pixelResult) return { kind: 'edited', pixels: after };
       return {
         kind: 'encoded',
         candidate: await encodeEditorRasterPixels(command.metadata, command.pixels, after, signal),
@@ -325,7 +354,10 @@ export type RasterWorker = Pick<
 >;
 function parseResult(value: unknown): RasterComputeValue {
   if (!record(value)) throw new RasterComputeError('compute-failed');
-  if (value['kind'] === 'decoded') return { kind: 'decoded', pixels: pixels(value['pixels']) };
+  if (value['kind'] === 'filtered-source' && value['pixels'] instanceof Uint8ClampedArray)
+    return { kind: 'filtered-source', pixels: value['pixels'] };
+  if (value['kind'] === 'decoded' || value['kind'] === 'edited')
+    return { kind: value['kind'], pixels: pixels(value['pixels']) };
   if (
     value['kind'] === 'encoded' &&
     record(value['candidate']) &&
@@ -353,13 +385,18 @@ function parseResult(value: unknown): RasterComputeValue {
 }
 function checkedResult(command: RasterComputeCommand, value: unknown): RasterComputeValue {
   const result = parseResult(value);
+  if (command.kind === 'source-filters') {
+    if (result.kind === 'filtered-source' && result.pixels.length === command.image.data.length)
+      return result;
+    throw new RasterComputeError('compute-failed');
+  }
   const size =
     command.kind === 'decode' || command.kind === 'encode'
       ? command.metadata.sniptaleRasterState
       : command.pixels;
   if (
-    command.kind === 'decode' &&
-    result.kind === 'decoded' &&
+    ((command.kind === 'decode' && result.kind === 'decoded') ||
+      (command.kind === 'edit' && command.pixelResult && result.kind === 'edited')) &&
     result.pixels.width === size.width &&
     result.pixels.height === size.height
   )
@@ -388,17 +425,20 @@ export function createRasterComputeClient(options: {
     disposed = false,
     sequence = 0;
   let rejectActive: (() => void) | null = null;
-  function cancel() {
+  function terminate() {
     rejectActive?.();
     rejectActive = null;
     worker?.terminate();
     worker = null;
   }
+  function cancel() {
+    if (rejectActive) terminate();
+  }
   return {
     cancel,
     dispose() {
       disposed = true;
-      cancel();
+      terminate();
     },
     async run(command, signal) {
       if (disposed || signal?.aborted) throw new RasterComputeError('cancelled');

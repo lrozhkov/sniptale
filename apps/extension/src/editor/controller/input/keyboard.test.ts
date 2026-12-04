@@ -26,6 +26,22 @@ function createKeyboardOptions(
 }
 
 function runEditorControllerKeyboardGuardSuite() {
+  it('resolves select all by physical key and leaves focused text in charge', () => {
+    const shortcut = { ctrlKey: true, code: 'KeyA', key: 'ф' };
+    const resolve = (overrides = {}) =>
+      resolveEditorKeyboardAction(createKeyboardOptions({ ...shortcut, ...overrides }));
+    expect(resolve()).toBe('select-all-layers');
+    expect(resolve({ ctrlKey: false, metaKey: true })).toBe('select-all-layers');
+    expect(resolve({ targetIsInteractive: true })).toBe('ignore');
+    expect(resolve({ isEditingTextboxInput: true, isEditingTextboxSelection: true })).toBe(
+      'ignore'
+    );
+    expect(resolve({ hasCropGuide: true })).toBe('suppress-select-all');
+    expect(resolve({ hasDrawSession: true })).toBe('suppress-select-all');
+    expect(resolve({ shiftKey: true })).toBe('ignore');
+    expect(resolve({ altKey: true })).toBe('ignore');
+  });
+
   it('ignores shortcuts when the canvas is unavailable or focus is interactive', () => {
     expect(
       resolveEditorKeyboardAction(createKeyboardOptions({ ctrlKey: true, hasCanvas: false }))

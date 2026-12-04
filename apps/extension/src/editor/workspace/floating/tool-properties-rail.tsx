@@ -42,9 +42,7 @@ function useToolRailPlacement(enabled: boolean, activeTool: string, centered: bo
       const parent = panel.offsetParent?.getBoundingClientRect();
       const anchor = centered
         ? toolbar
-        : (toolbar.querySelector(`[data-ui="editor.raster.${activeTool}"]`) ??
-          toolbar.querySelector(`[data-ui="editor.floating.tool-rail.${activeTool}"]`) ??
-          toolbar);
+        : (toolbar.querySelector(`[data-ui="editor.floating.tool-rail.${activeTool}"]`) ?? toolbar);
       const position = resolveToolbarSurfacePlacement({
         anchor: anchor.getBoundingClientRect(),
         toolbar: toolbar.getBoundingClientRect(),
@@ -216,7 +214,6 @@ export function EditorFloatingToolPropertiesRail({
     drawingOptionsTool,
     selectedDrawingTool,
     rasterRuntime,
-    rasterSnapshot,
     rasterEnabled,
     rasterActionsEnabled,
     vectorEnabled,
@@ -232,12 +229,8 @@ export function EditorFloatingToolPropertiesRail({
   });
   const placement = useToolRailPlacement(
     enabled,
-    rasterSnapshot?.editing && rasterSnapshot.tool
-      ? rasterSnapshot.tool === 'remove-color'
-        ? 'removeColor'
-        : rasterSnapshot.tool
-      : activeTool,
-    (rasterEnabled && !rasterSnapshot?.editing) || vectorEnabled
+    activeTool,
+    rasterEnabled || rasterActionsEnabled || vectorEnabled
   );
   const rootRef = useDismissToolProperties(() => setActiveGroupId(null));
 

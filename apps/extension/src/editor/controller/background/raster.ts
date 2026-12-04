@@ -61,7 +61,8 @@ export function rasterizeBlurredBackground(options: {
   object: FabricObject;
   rasterSize: BackgroundCanvasSize;
   targetSize: BackgroundCanvasSize;
-}): FabricObject {
+  retainedSource?: string;
+}): FabricImage {
   const source = document.createElement('canvas');
   source.width = options.rasterSize.width;
   source.height = options.rasterSize.height;
@@ -120,6 +121,7 @@ export function rasterizeBlurredBackground(options: {
   image.getSrc = (filtered) => {
     const element = filtered ? image.getElement() : image._originalElement;
     if (element !== output) return getSrc(filtered);
+    if (!filtered && options.retainedSource) return options.retainedSource;
     encoded ??= getSrc(filtered);
     return encoded;
   };

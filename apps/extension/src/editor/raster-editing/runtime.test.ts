@@ -23,6 +23,8 @@ it('scopes the mounted owner to its Canvas and disposes all old resources on rem
     resolveById: () => null,
     hydrateTarget: async () => {},
     isCurrent: () => false,
+    resolvePixelDrafts: () => [],
+    rebasePixels: async () => false,
     publish: async () => false,
     copy: async () => false,
     allowContentEditing: () => false,
@@ -49,7 +51,7 @@ it('scopes the mounted owner to its Canvas and disposes all old resources on rem
   await other.dispose();
 });
 
-async function backgroundRuntimeFixture() {
+async function backgroundRuntimeFixture(onActivityChange = vi.fn()) {
   const { FabricImage } = await import('fabric');
   const { createRasterTargetAdapter } = await import('./adapters');
   const { createEditorRasterMetadata } = await import('./image-state');
@@ -104,15 +106,24 @@ async function backgroundRuntimeFixture() {
   const loaded = vi
     .spyOn(FabricImage, 'fromURL')
     .mockImplementation(async () => new FabricImage(bitmap));
-  const refusal = { enabled: false, observerThrows: false };
+  const refusal: {
+    enabled: boolean;
+    observerThrows: boolean;
+    beforePublish?: () => Promise<void>;
+  } = {
+    enabled: false,
+    observerThrows: false,
+  };
   const adapter = createRasterTargetAdapter({
     canvas: () => canvas,
     frame: () => frame,
     documentBounds: () => ({ x: 0, y: 0, width: 20, height: 20 }),
     prepareObject: () => {},
     commitNative: vi.fn(),
+    rebaseNative: vi.fn(),
     flipObject: async () => {},
     publishBackground: async (candidate, mutation) => {
+      await refusal.beforePublish?.();
       if (refusal.enabled) return false;
       if (refusal.observerThrows)
         candidate.observeReplacement = () => {
@@ -191,7 +202,12 @@ async function backgroundRuntimeFixture() {
     cancel: vi.fn(),
     dispose: vi.fn(),
   };
-  const runtime = mountEditorRasterRuntime({ canvas, adapter, createCompute: () => compute });
+  const runtime = mountEditorRasterRuntime({
+    canvas,
+    adapter,
+    createCompute: () => compute,
+    onActivityChange,
+  });
   return {
     runtime,
     canvas,
@@ -211,6 +227,54 @@ async function backgroundRuntimeFixture() {
     },
   };
 }
+
+it('waits for the first released stroke before preparing a direct file save', async () => {
+  const fixture = await backgroundRuntimeFixture();
+  const { runtime, refusal, history, compute } = fixture;
+  const publication = held<void>();
+  try {
+    refusal.beforePublish = () => publication.promise;
+    runtime.setTool('brush');
+    runtime.beginGesture({ x: 1, y: 1 });
+    const stroke = runtime.endGesture({ x: 2, y: 2 });
+    const saving = runtime.prepareRasterSave();
+    expect(compute.run).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'encode' }));
+    expect(history).not.toHaveBeenCalled();
+    publication.resolve();
+    await stroke;
+    await saving;
+    expect(history).toHaveBeenCalledOnce();
+    expect(
+      vi.mocked(compute.run).mock.calls.filter(([command]) => command.kind === 'encode')
+    ).toHaveLength(1);
+    expect(runtime.getSnapshot()).toMatchObject({ editing: true, busy: false });
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+it('holds raster activity across publication and releases it on mode exit and teardown', async () => {
+  const activity = vi.fn();
+  const fixture = await backgroundRuntimeFixture(activity);
+  try {
+    fixture.runtime.setTool('brush');
+    expect(activity).toHaveBeenLastCalledWith(true, false);
+    expect(fixture.runtime.beginGesture({ x: 1, y: 1 })).toBe(true);
+    expect(activity).toHaveBeenLastCalledWith(true, true);
+    await fixture.runtime.endGesture({ x: 2, y: 2 });
+    expect(fixture.history).toHaveBeenCalledOnce();
+    expect(activity).toHaveBeenLastCalledWith(true, false);
+    fixture.runtime.exitEditing();
+    expect(activity).toHaveBeenLastCalledWith(true, true);
+    await fixture.runtime.prepareRasterSave();
+    expect(activity).toHaveBeenLastCalledWith(false, false);
+    fixture.runtime.setTool('brush');
+    expect(activity).toHaveBeenLastCalledWith(true, false);
+  } finally {
+    await fixture.dispose();
+  }
+  expect(activity).toHaveBeenLastCalledWith(false, false);
+});
 
 it('keeps pixel selection and tool through its own background publication events', async () => {
   const fixture = await backgroundRuntimeFixture();
@@ -321,16 +385,13 @@ it.each(['refusal', 'observer'] as const)(
       white.getContext('2d')!.fillRect(0, 0, 4, 4);
       fixture.loaded.mockImplementation(async () => new FabricImage(white));
       const installed = held<void>(),
-        encoding = held<import('./compute').RasterComputeValue>();
+        publication = held<void>();
       const request = canvas.requestRenderAll.bind(canvas);
       const requestSpy = vi.spyOn(canvas, 'requestRenderAll').mockImplementation(() => {
         if (initial.render !== original) installed.resolve();
         return request();
       });
-      const normal = vi.mocked(fixture.compute.run).getMockImplementation()!;
-      vi.mocked(fixture.compute.run).mockImplementation((command, signal) =>
-        command.kind === 'encode' ? encoding.promise : normal(command, signal)
-      );
+      refusal.beforePublish = () => publication.promise;
       runtime.beginGesture({ x: 0.5, y: 0.5 });
       const failed = runtime.endGesture({ x: 1.5, y: 0.5 });
       await installed.promise;
@@ -338,16 +399,10 @@ it.each(['refusal', 'observer'] as const)(
       expect([...canvas.getContext().getImageData(17, 17, 1, 1).data]).toEqual([
         255, 255, 255, 255,
       ]);
-      encoding.resolve({
-        kind: 'encoded',
-        candidate: {
-          metadata: fixture.metadata,
-          visibleFullDataUrl: fixture.metadata.sniptaleRasterOriginalData,
-        },
-      });
+      publication.resolve();
       await failed;
       requestSpy.mockRestore();
-      vi.mocked(fixture.compute.run).mockImplementation(normal);
+      delete refusal.beforePublish;
       canvas.renderAll();
       expect([...canvas.getContext().getImageData(17, 17, 1, 1).data]).toEqual([0, 0, 255, 255]);
       expect(initial.render).toBe(original);
@@ -423,14 +478,15 @@ async function flipThroughInspector(fixture: Awaited<ReturnType<typeof backgroun
     'flip-horizontal'
   );
 }
-it.each(['decode', 'encode', 'failure'] as const)(
+it.each(['decode', 'publication', 'failure'] as const)(
   'settles stale %s after the inspector flip commits without a Fabric modification event',
   async (phase) => {
     const fixture = await backgroundRuntimeFixture(),
       { runtime, compute, canvas, initial, history, metadata } = fixture;
     const normal = vi.mocked(compute.run).getMockImplementation()!,
       pendingResult = held<RasterComputeValue>(),
-      installed = held<void>();
+      installed = held<void>(),
+      pendingPublication = held<void>();
     const originalRender = initial.render,
       modified = vi.fn(),
       removeModified = canvas.on('object:modified', modified);
@@ -442,11 +498,11 @@ it.each(['decode', 'encode', 'failure'] as const)(
     try {
       runtime.setTool(phase === 'decode' ? 'fill' : 'erase');
       runtime.updateSettings({ brushSize: 1 });
-      vi.mocked(compute.run).mockImplementation((command, signal) =>
-        command.kind === (phase === 'decode' ? 'decode' : 'encode')
-          ? pendingResult.promise
-          : normal(command, signal)
-      );
+      if (phase === 'decode') {
+        vi.mocked(compute.run).mockImplementation((command, signal) =>
+          command.kind === 'decode' ? pendingResult.promise : normal(command, signal)
+        );
+      } else fixture.refusal.beforePublish = () => pendingPublication.promise;
       let operation: Promise<void>;
       if (phase === 'decode') operation = runtime.fillSelected();
       else {
@@ -461,12 +517,8 @@ it.each(['decode', 'encode', 'failure'] as const)(
       expect(initial.flipX).toBe(true);
       expect(history).toHaveBeenCalledOnce();
       if (phase === 'decode') pendingResult.resolve(await normal({ kind: 'decode', metadata }));
-      else if (phase === 'encode')
-        pendingResult.resolve({
-          kind: 'encoded',
-          candidate: { metadata, visibleFullDataUrl: metadata.sniptaleRasterOriginalData },
-        });
-      else pendingResult.reject(new Error('stale worker failure'));
+      else if (phase === 'publication') pendingPublication.resolve();
+      else pendingPublication.reject(new Error('stale projection failure'));
       await operation;
       expect(runtime.getSnapshot()).toMatchObject({ busy: false, error: null });
       expect(initial.render).toBe(originalRender);
@@ -474,6 +526,7 @@ it.each(['decode', 'encode', 'failure'] as const)(
       expect(initial.sniptaleRasterColorData).toBeUndefined();
       expect(history).toHaveBeenCalledOnce();
       vi.mocked(compute.run).mockImplementation(normal);
+      delete fixture.refusal.beforePublish;
       await runtime.fillSelected();
       expect(history).toHaveBeenCalledTimes(2);
       expect(canvas.getActiveObjects()[0]?.flipX).toBe(true);
@@ -493,7 +546,7 @@ it.each(['reply', 'failure'] as const)(
       { runtime, compute, canvas, initial, history, metadata } = fixture;
     const normal = vi.mocked(compute.run).getMockImplementation()!,
       oldDecode = held<RasterComputeValue>(),
-      newEncode = held<RasterComputeValue>(),
+      newPublication = held<void>(),
       installed = held<void>();
     let firstDecode = true;
     const original = initial.render,
@@ -508,9 +561,9 @@ it.each(['reply', 'failure'] as const)(
           firstDecode = false;
           return oldDecode.promise;
         }
-        if (command.kind === 'encode') return newEncode.promise;
         return normal(command, signal);
       });
+      fixture.refusal.beforePublish = () => newPublication.promise;
       runtime.setTool('fill');
       const superseded = runtime.fillSelected();
       await flipThroughInspector(fixture);
@@ -530,10 +583,7 @@ it.each(['reply', 'failure'] as const)(
       expect(initial.render).toBe(draftRender);
       expect(compute.cancel).toHaveBeenCalledTimes(cancellations);
       expect(history).toHaveBeenCalledOnce();
-      newEncode.resolve({
-        kind: 'encoded',
-        candidate: { metadata, visibleFullDataUrl: metadata.sniptaleRasterOriginalData },
-      });
+      newPublication.resolve();
       await newer;
       expect(runtime.getSnapshot()).toMatchObject({ tool: 'erase', busy: false, error: null });
       expect(history).toHaveBeenCalledTimes(2);

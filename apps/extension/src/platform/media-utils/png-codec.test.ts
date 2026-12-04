@@ -115,7 +115,7 @@ describe('PNG raw RGBA codec', () => {
 
   it('roundtrips multiple adaptive rows through bounded stream chunks', async () => {
     const width = 257;
-    const height = 71;
+    const height = 271;
     const rgba = Uint8ClampedArray.from(
       { length: width * height * 4 },
       (_, index) => (index * 37 + (index >>> 8)) % 256

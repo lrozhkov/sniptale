@@ -6,7 +6,6 @@ import type {
 } from '../../../features/editor/document/types';
 import type { EditorLayerEffectsTarget } from './shared';
 import { translate } from '../../../platform/i18n';
-import { getEditorLayerEffectDefinitionsByCategory } from '../../controller/layer-effects/registry';
 
 type TranslateKey = Parameters<typeof translate>[0];
 
@@ -29,17 +28,13 @@ export function getLayerEffectCategoryLabel(category: EditorLayerEffectCategory)
   }
 }
 
-export function isLayerEffectSearchable(category: EditorLayerEffectCategory): boolean {
-  return category !== 'transformations';
-}
-
 function findImageChildEffectsTarget(
   children: readonly EditorLayerChild[],
   id: string
 ): EditorLayerEffectsTarget | null {
   for (const child of children) {
     if (child.id === id && (child.type === 'image' || child.type === 'source-image'))
-      return { id: child.id, name: child.name, effects: child.effects ?? [] };
+      return { id: child.id, name: child.name, effects: child.effects ?? [], type: child.type };
     const nested = child.groupChildren && findImageChildEffectsTarget(child.groupChildren, id);
     if (nested) return nested;
   }
@@ -52,7 +47,8 @@ export function findLayerEffectsTarget(
   id: string
 ): EditorLayerEffectsTarget | null {
   for (const layer of layers) {
-    if (layer.id === id) return { id: layer.id, name: layer.name, effects: layer.effects };
+    if (layer.id === id)
+      return { id: layer.id, name: layer.name, effects: layer.effects, type: layer.type };
     const child = layer.groupChildren && findImageChildEffectsTarget(layer.groupChildren, id);
     if (child) return child;
   }
@@ -71,16 +67,4 @@ export function resolveLayerEffectsActiveLayer(
   return selection.selectedObjectCount === 1 && selection.selectedObjectId
     ? findLayerEffectsTarget(layers, selection.selectedObjectId)
     : null;
-}
-
-export function getLayerEffectDefinitions(category: EditorLayerEffectCategory, query: string) {
-  const normalizedQuery = query.trim().toLowerCase();
-
-  return getEditorLayerEffectDefinitionsByCategory(category).filter((definition) => {
-    if (!normalizedQuery) {
-      return true;
-    }
-
-    return translateLayerEffectName(definition.titleKey).toLowerCase().includes(normalizedQuery);
-  });
 }

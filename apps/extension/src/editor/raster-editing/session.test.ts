@@ -9,6 +9,7 @@ import {
   type RasterComputeValue,
   RasterComputeError,
 } from './compute';
+import { applyRasterTiles } from './pixel-history';
 import { createEditorRasterMetadata } from './image-state';
 import type { RasterPixelData } from './pixels';
 import { createRasterSession, type RasterPresentation } from './session';
@@ -19,7 +20,7 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
-function setup(geometry: Partial<RasterSourceGeometry> = {}) {
+function setup(geometry: Partial<RasterSourceGeometry> = {}, usePixelHistory = false) {
   const bitmap = getEnv().document.createElement('canvas');
   bitmap.width = 4;
   bitmap.height = 1;
@@ -41,6 +42,7 @@ function setup(geometry: Partial<RasterSourceGeometry> = {}) {
     kind: 'image',
     label: 'image',
     revision: 'one',
+    ...(usePixelHistory ? { pixelSource: metadata.sniptaleRasterOriginalData } : {}),
   };
   const source: RasterPixelData = {
     width: 4,
@@ -60,7 +62,16 @@ function setup(geometry: Partial<RasterSourceGeometry> = {}) {
     resolveById: () => target,
     isCurrent: (expected) => expected === target,
     hydrateTarget: async () => {},
-    publish: vi.fn(async () => true),
+    resolvePixelDrafts: () => [],
+    rebasePixels: async () => false,
+    publish: vi.fn(async (expected, candidate) => {
+      if (usePixelHistory) {
+        delete expected.identity.sniptaleRasterTiles;
+        Object.assign(expected.identity, candidate.metadata);
+        target = { ...target, metadata: candidate.metadata };
+      }
+      return true;
+    }),
     copy: vi.fn(async () => true),
     allowContentEditing: vi.fn(() => true),
     flip: vi.fn(async () => true),
@@ -97,6 +108,89 @@ function setup(geometry: Partial<RasterSourceGeometry> = {}) {
   };
 }
 describe('raster mounted session authority', () => {
+  it('publishes successive brush strokes as retained tiles without calling the encoder', async () => {
+    const { session, adapter, compute, source } = setup({}, true);
+    session.setTool('brush');
+    session.updateSettings({ brushSize: 1 });
+    for (const x of [0.5, 2.5]) {
+      expect(session.beginGesture({ x, y: 0.5 })).toBe(true);
+      await session.endGesture({ x, y: 0.5 });
+    }
+    expect(vi.mocked(compute.run).mock.calls.map(([command]) => command.kind)).toEqual(['decode']);
+    const [first, second] = vi
+      .mocked(adapter.publish)
+      .mock.calls.map(([, candidate]) => candidate.metadata.sniptaleRasterTiles!);
+    if (!first || !second) throw new Error('Raster history is missing retained tiles');
+    expect(first.tiles).toHaveLength(1);
+    expect(second.tiles).toHaveLength(1);
+    expect([...applyRasterTiles(source, first).color]).toEqual([
+      0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    ]);
+    expect([...applyRasterTiles(source, second).color]).toEqual([
+      0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255,
+    ]);
+    session.dispose();
+  });
+  it('reuses committed brush planes and decodes again after replacing the target', async () => {
+    const { session, adapter, compute, replace } = setup();
+    vi.mocked(adapter.publish).mockImplementation(async (target, candidate) => {
+      Object.assign(target.identity, candidate.metadata);
+      return true;
+    });
+    session.updateSettings({ brushSize: 1 });
+    const stroke = async (x: number) => {
+      session.setTool('brush');
+      expect(session.beginGesture({ x, y: 0.5 })).toBe(true);
+      await session.endGesture({ x, y: 0.5 });
+    };
+    await stroke(0.5);
+    await stroke(2.5);
+    const commands = vi.mocked(compute.run).mock.calls.map(([command]) => command);
+    expect(commands.map(({ kind }) => kind)).toEqual(['decode', 'encode', 'encode']);
+    const first = commands[1],
+      second = commands[2];
+    if (first?.kind !== 'encode' || second?.kind !== 'encode')
+      throw new Error('Expected two encoded strokes');
+    expect(second.before.color).toBe(first.after.color);
+    expect(second.before.visibility).toBeNull();
+    replace();
+    await stroke(1.5);
+    expect(vi.mocked(compute.run).mock.calls.map(([command]) => command.kind)).toEqual([
+      'decode',
+      'encode',
+      'encode',
+      'decode',
+      'encode',
+    ]);
+    session.dispose();
+  });
+  it('does not encode a stroke that leaves accepted pixels unchanged', async () => {
+    const { session, adapter, compute } = setup();
+    session.setTool('brush');
+    session.updateSettings({ color: '#ffffff' });
+    expect(session.beginGesture({ x: 0.5, y: 0.5 })).toBe(true);
+    await session.endGesture({ x: 0.5, y: 0.5 });
+    expect(vi.mocked(compute.run).mock.calls.map(([command]) => command.kind)).toEqual(['decode']);
+    expect(adapter.publish).not.toHaveBeenCalled();
+    session.dispose();
+  });
+  it('releases the decoded plane when leaving raster editing on the same target', async () => {
+    const { session, compute } = setup();
+    session.setTool('brush');
+    expect(session.beginGesture({ x: 0.5, y: 0.5 })).toBe(true);
+    await session.endGesture({ x: 0.5, y: 0.5 });
+    session.exitEditing();
+    session.setTool('brush');
+    expect(session.beginGesture({ x: 2.5, y: 0.5 })).toBe(true);
+    await session.endGesture({ x: 2.5, y: 0.5 });
+    expect(vi.mocked(compute.run).mock.calls.map(([command]) => command.kind)).toEqual([
+      'decode',
+      'encode',
+      'decode',
+      'encode',
+    ]);
+    session.dispose();
+  });
   it('publishes a stable small snapshot and preserves settings across same-id replacement', () => {
     const { session, replace } = setup();
     expect(session.getSnapshot()).toBe(session.getSnapshot());
@@ -165,6 +259,25 @@ describe('raster mounted session authority', () => {
     expect(source.visibility).toBe(null);
     session.dispose();
   });
+  it('rejects a failed correction commit so its inspector can restore the accepted value', async () => {
+    const { session } = setup();
+    try {
+      const error = new RasterComputeError('resource-limit');
+      await expect(
+        session.runCorrectionPreparation(
+          'same',
+          async () => {
+            throw error;
+          },
+          'commit'
+        )
+      ).rejects.toBe(error);
+      expect(session.getSnapshot().error).toBeNull();
+    } finally {
+      session.dispose();
+    }
+  });
+
   it('invalidates a held correction preparation on cancellation', async () => {
     const { session, presentation } = setup(),
       held = deferred<void>();
@@ -398,14 +511,15 @@ it('binds explicit editing to one target and distinguishes Cursor from leaving t
   session.dispose();
 });
 
-it('keeps the accepted mask visible during an open lasso and accepts it only on release', async () => {
+it('keeps the accepted mask visible during an additive lasso and accepts it only on release', async () => {
   const { session, presentation } = setup();
   session.setTool('select');
-  session.selectAll();
+  session.beginGesture({ x: 3, y: 0 });
+  await session.endGesture({ x: 4, y: 1 });
   const accepted = vi.mocked(presentation.selection).mock.calls.at(-1)?.[1];
   session.setSelectionMethod('lasso');
   vi.mocked(presentation.selection).mockClear();
-  session.beginGesture({ x: 0, y: 0 });
+  session.beginGesture({ x: 0, y: 0 }, 'add');
   expect(presentation.selection).toHaveBeenLastCalledWith(session.getTarget(), accepted);
   session.moveGesture({ x: 3, y: 0 });
   session.moveGesture({ x: 3, y: 1 });
@@ -419,10 +533,37 @@ it('keeps the accepted mask visible during an open lasso and accepts it only on 
   await session.endGesture({ x: 0, y: 1 });
   expect(presentation.selection).toHaveBeenCalledTimes(2);
   expect(vi.mocked(presentation.selection).mock.calls.at(-1)?.[1]).toEqual(
-    new Uint8Array([255, 255, 255, 0])
+    new Uint8Array([255, 255, 255, 255])
   );
   session.dispose();
 });
+it.each(['rectangle', 'lasso'] as const)(
+  'clears the old %s mask on press and leaves painting unrestricted after a click',
+  async (method) => {
+    const { session, presentation, adapter } = setup();
+    session.setTool('select');
+    session.setSelectionMethod(method);
+    session.selectAll();
+    const point = { x: 2.5, y: 0.5 };
+    expect(session.beginGesture(point, 'add')).toBe(true);
+    await session.endGesture(point);
+    expect(session.getSnapshot().selection).toBe('active');
+    expect(session.beginGesture(point)).toBe(true);
+    expect(session.getSnapshot().selection).toBe('none');
+    session.cancel();
+    expect(session.getSnapshot().selection).toBe('active');
+    expect(session.beginGesture(point)).toBe(true);
+    expect(session.getSnapshot().selection).toBe('none');
+    await session.endGesture(point);
+    expect(session.getSnapshot()).toMatchObject({ busy: false, selection: 'none' });
+    expect(presentation.selection).toHaveBeenLastCalledWith(session.getTarget(), null);
+    session.setTool('brush');
+    expect(session.beginGesture(point)).toBe(true);
+    await session.endGesture(point);
+    expect(adapter.publish).toHaveBeenCalledOnce();
+    session.dispose();
+  }
+);
 it('uses per-gesture add and subtract without changing the default selection operation', async () => {
   const { session, presentation } = setup();
   session.setTool('select');
@@ -635,12 +776,12 @@ it('does not replace a newer tool when a previous crop publication completes lat
   session.dispose();
 });
 
-it('paints one accepted brush gesture with its captured color and opacity', async () => {
+it('paints one accepted brush gesture with its captured color alpha', async () => {
   const { session, compute, adapter, source } = setup();
   session.setTool('brush');
-  session.updateSettings({ brushSize: 1, hardness: 100, opacity: 50, color: '#ff0000' });
+  session.updateSettings({ brushSize: 1, hardness: 100, color: '#ff00007f' });
   session.beginGesture({ x: 1.5, y: 0.5 });
-  session.updateSettings({ opacity: 100, color: '#00ff00' });
+  session.updateSettings({ color: '#00ff00' });
   await session.endGesture({ x: 2.5, y: 0.5 });
   expect(adapter.publish).toHaveBeenCalledOnce();
   const encoded = vi
@@ -654,14 +795,14 @@ it('paints one accepted brush gesture with its captured color and opacity', asyn
   expect(session.getSnapshot()).toMatchObject({
     editing: true,
     tool: 'brush',
-    settings: { color: '#00ff00', opacity: 100 },
+    settings: { color: '#00ff00' },
   });
   session.dispose();
 });
 it('does not create a history publication for a zero-opacity brush gesture', async () => {
   const { session, adapter } = setup();
   session.setTool('brush');
-  session.updateSettings({ opacity: 0 });
+  session.updateSettings({ color: '#ff000000' });
   session.beginGesture({ x: 1.5, y: 0.5 });
   await session.endGesture({ x: 2.5, y: 0.5 });
   expect(adapter.publish).not.toHaveBeenCalled();

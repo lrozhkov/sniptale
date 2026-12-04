@@ -4,9 +4,15 @@ import { Minus, Plus } from 'lucide-react';
 import { useStepperRepeat } from '@sniptale/ui/compact-inspector-controls/stepper-repeat';
 import { cx } from './shared';
 
+export interface NumericStepperLabels {
+  decrease: string;
+  increase: string;
+}
+
 interface NumericStepperProps {
   disabled?: boolean | undefined;
   label: string;
+  labels?: NumericStepperLabels | undefined;
   onStep: (direction: 1 | -1) => void;
   /** Accept the preview once after release or native keyboard activation. */
   onFinish?: () => void;
@@ -17,6 +23,7 @@ interface NumericStepperProps {
 export function NumericStepper({
   disabled,
   label,
+  labels,
   onStep,
   onFinish,
   onCancel,
@@ -69,12 +76,13 @@ export function NumericStepper({
     >
       {directions.map((direction) => {
         const increase = direction === 1;
+        const action = increase ? 'increase' : 'decrease';
         const Icon = increase ? Plus : Minus;
         return (
           <button
             key={direction}
             type="button"
-            aria-label={`${label} ${increase ? 'increase' : 'decrease'}`}
+            aria-label={labels?.[action] ?? `${label} ${action}`}
             disabled={disabled}
             className={cx(
               'flex h-3.5 w-5 items-center justify-center rounded-[4px]',

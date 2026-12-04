@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { expect, test } from '../support/extension-fixture';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
+import { translate } from '../support/catalog-fixture';
 import {
   enterRasterEditing,
   openRasterFixture,
@@ -14,6 +15,216 @@ import {
   sourceClientPoint,
 } from '../support/raster-tools-probe';
 
+test('thick brush shows its final cap while held and commits the same cap on release', async ({
+  page,
+  hostOrigin,
+}) => {
+  await openRasterFixture(page, hostOrigin, { width: 1920, height: 900 });
+  await rasterControl(page, 'brush').click();
+  const size = rasterControl(page, 'brushSize').getByRole('textbox');
+  await size.fill('48');
+  await size.press('Enter');
+  const start = await sourceClientPoint(page, 95, 85);
+  const end = await sourceClientPoint(page, 151, 85);
+  const cap = await sourceClientPoint(page, 172, 85);
+  const canvas = page.locator('[data-ui="editor.canvas.layer"] canvas.lower-canvas');
+  const readCap = () =>
+    canvas.evaluate((element, point) => {
+      if (!(element instanceof HTMLCanvasElement)) throw new Error('Expected native raster canvas');
+      const rect = element.getBoundingClientRect();
+      const x = Math.floor(((point.x - rect.left) * element.width) / rect.width);
+      const y = Math.floor(((point.y - rect.top) * element.height) / rect.height);
+      return [...element.getContext('2d')!.getImageData(x, y, 1, 1).data];
+    }, cap);
+
+  const baseline = await rasterHistory(page);
+  const painted = [255, 69, 0, 255];
+  expect(await readCap()).toEqual([255, 255, 255, 255]);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y);
+  await expect.poll(readCap).toEqual(painted);
+  expect(await rasterHistory(page)).toBe(baseline);
+  await page.mouse.up();
+  await expect.poll(() => rasterHistory(page)).toBe(baseline + 1);
+  await expect.poll(readCap).toEqual(painted);
+  await expect.poll(() => rasterSourcePixel(page, 172, 85)).toEqual(painted);
+});
+
+test('pixel selection animates its outline and clears on a new press or plain click', async ({
+  page,
+  hostOrigin,
+}) => {
+  await openRasterFixture(page, hostOrigin, { width: 1920, height: 900 });
+  await rasterControl(page, 'select').click();
+  await rasterDrag(page, [50, 40], [90, 90]);
+  const edge = await sourceClientPoint(page, 55, 40);
+  const readEdge = () =>
+    page
+      .locator('[data-ui="editor.canvas.layer"] canvas.upper-canvas')
+      .evaluate((element, point) => {
+        if (!(element instanceof HTMLCanvasElement))
+          throw new Error('Expected native raster canvas');
+        const rect = element.getBoundingClientRect();
+        const x = Math.floor(((point.x - rect.left) * element.width) / rect.width);
+        const y = Math.floor(((point.y - rect.top) * element.height) / rect.height);
+        return [...element.getContext('2d')!.getImageData(x, y - 2, 20, 5).data];
+      }, edge);
+  await expect.poll(async () => (await readEdge()).some(Boolean)).toBe(true);
+  const initialDash = await readEdge();
+  await expect.poll(readEdge).not.toEqual(initialDash);
+
+  const start = await sourceClientPoint(page, 200, 40);
+  const end = await sourceClientPoint(page, 245, 90);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  try {
+    await expect.poll(() => rasterSnapshot(page)).toMatchObject({ selection: 'none' });
+    await expect.poll(async () => (await readEdge()).some(Boolean)).toBe(false);
+    await page.mouse.move(end.x, end.y, { steps: 4 });
+  } finally {
+    await page.mouse.up();
+  }
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ selection: 'active' });
+  await page.mouse.click(start.x, start.y);
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ selection: 'none' });
+  await expect(rasterControl(page, 'selection-actions')).toHaveCount(0);
+  await rasterControl(page, 'brush').click();
+  await rasterDrag(page, [60, 120], [100, 120]);
+  await expect.poll(() => rasterSourcePixel(page, 80, 120)).toEqual([255, 69, 0, 255]);
+});
+
+test('Ctrl+A selects raster pixels with the cursor and selects text in a raster input', async ({
+  page,
+  hostOrigin,
+}) => {
+  await openRasterFixture(page, hostOrigin, { width: 1280, height: 560 }, { locale: 'ru' });
+  await rasterControl(page, 'cursor').click();
+  const recent = page.locator('[data-ui="editor.recent-images.trigger"]');
+  await recent.click();
+  await expect(recent).toHaveAttribute('aria-expanded', 'true');
+  await recent.focus();
+  await recent.dispatchEvent('keydown', {
+    key: 'a',
+    code: 'KeyA',
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ selection: 'none' });
+  await page.keyboard.press('Escape');
+  await expect(recent).toHaveAttribute('aria-expanded', 'false');
+  await rasterControl(page, 'cursor').dispatchEvent('keydown', {
+    key: 'ф',
+    code: 'KeyA',
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ tool: null, selection: 'active' });
+  await rasterControl(page, 'clearSelection').click();
+  await rasterControl(page, 'brush').click();
+  const size = rasterControl(page, 'brushSize').getByRole('textbox');
+  await size.focus();
+  await page.keyboard.press('Control+a');
+  expect(
+    await size.evaluate((input) => {
+      const field = input as HTMLInputElement;
+      return field.selectionStart === 0 && field.selectionEnd === field.value.length;
+    })
+  ).toBe(true);
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ selection: 'none' });
+  await rasterControl(page, 'crop').click();
+  await page.keyboard.press('Control+a');
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ tool: 'crop', selection: 'none' });
+  await rasterControl(page, 'cursor').click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Delete');
+  await expect.poll(() => rasterSourcePixel(page, 10, 10)).toEqual([0, 0, 0, 0]);
+});
+
+test('raster brush reuses its worker and source pixels across committed strokes', async ({
+  page,
+  hostOrigin,
+}) => {
+  await openRasterFixture(
+    page,
+    hostOrigin,
+    { width: 1920, height: 900 },
+    { width: 1280, height: 720, mixed: true }
+  );
+  await page.evaluate(() => {
+    const workers = new Set<Worker>();
+    const counters = document.createElement('output');
+    counters.id = 'raster-stroke-counters';
+    counters.hidden = true;
+    document.body.append(counters);
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (
+      this: Worker,
+      message: unknown,
+      ...options: unknown[]
+    ) {
+      const command =
+        typeof message === 'object' && message && 'command' in message ? message.command : null;
+      const kind =
+        typeof command === 'object' && command && 'kind' in command ? command.kind : null;
+      if (kind === 'decode' || kind === 'encode') {
+        workers.add(this);
+        counters.dataset[kind] = String(Number(counters.dataset[kind] ?? 0) + 1);
+        counters.dataset.workers = String(workers.size);
+        const start = performance.now();
+        const reply = (event: MessageEvent) => {
+          if (event.data?.value?.kind !== (kind === 'decode' ? 'decoded' : 'encoded')) return;
+          this.removeEventListener('message', reply);
+          const field = `${kind}Ms`;
+          const elapsed = Math.round(performance.now() - start);
+          counters.dataset[field] = [counters.dataset[field], elapsed].filter(Boolean).join(',');
+        };
+        this.addEventListener('message', reply);
+      }
+      Reflect.apply(post, this, [message, ...options]);
+    };
+  });
+  const baseline = await rasterHistory(page);
+  const original = await rasterSourcePixel(page, 580, 390);
+  const timings: number[] = [];
+  await rasterControl(page, 'brush').click();
+  for (const [index, y] of [310, 350, 390].entries()) {
+    const start = performance.now();
+    await rasterDrag(page, [535, y], [625, y], 10);
+    await expect.poll(() => rasterHistory(page)).toBe(baseline + index + 1);
+    timings.push(Math.round(performance.now() - start));
+  }
+  const { decodeMs, encodeMs, ...counts } = await page
+    .locator('#raster-stroke-counters')
+    .evaluate((node) => ({
+      ...node.dataset,
+    }));
+  console.log('Raster brush timings (ms):', {
+    gestureHistory: timings,
+    decodeMs,
+    encodeMs,
+    counts,
+  });
+  expect(counts).toEqual({ decode: '1', workers: '1' });
+  await expect.poll(() => rasterSourcePixel(page, 580, 390)).not.toEqual(original);
+  const previous = await rasterSourcePixel(page, 580, 350);
+  await page.locator('[data-ui="editor.floating.tool-rail.history.undo"]').click();
+  await expect.poll(() => rasterHistory(page)).toBe(baseline + 2);
+  await expect.poll(() => rasterSourcePixel(page, 580, 390)).toEqual(original);
+  await expect.poll(() => rasterSourcePixel(page, 580, 350)).toEqual(previous);
+  const encodeCount = () =>
+    page.locator('#raster-stroke-counters').evaluate((node) => node.dataset.encode);
+  expect(await encodeCount()).toBeUndefined();
+  await rasterControl(page, 'exit').click();
+  await expect.poll(encodeCount).toBe('1');
+  await expect
+    .poll(async () => (await rasterDocument(page)).canvasJson)
+    .not.toContain('sniptaleRasterTiles');
+  expect(await rasterHistory(page)).toBe(baseline + 2);
+});
+
 for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
   test(`raster paint brush respects opacity selection and history ${viewport.name}`, async ({
     page,
@@ -26,23 +237,36 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     const size = rasterControl(page, 'brushSize').getByRole('textbox');
     await size.fill('8');
     await size.press('Enter');
-    const opacity = rasterControl(page, 'opacity').getByRole('textbox');
-    await opacity.fill('50');
-    await opacity.press('Enter');
+    const setOpacity = async (value: string) => {
+      await rasterControl(page, 'properties')
+        .locator('[data-ui="shared.ui.color-selector.picker-trigger"]')
+        .click();
+      const picker = page.locator('[data-ui="shared.ui.color-selector.picker"]');
+      await picker
+        .getByRole('spinbutton', {
+          name: translate('shared.ui.colorSelectorAlpha', 'en'),
+          exact: true,
+        })
+        .fill(value);
+      await picker
+        .getByRole('button', { name: translate('shared.ui.colorSelectorApply', 'en'), exact: true })
+        .click();
+    };
+    await expect(rasterControl(page, 'opacity')).toHaveCount(0);
+    await setOpacity('50');
     await rasterDrag(page, [10, 10], [30, 10]);
     await expect.poll(() => rasterHistory(page)).toBe(history + 1);
-    await expect.poll(() => rasterSourcePixel(page, 20, 10)).toEqual([255, 162, 128, 255]);
+    await expect.poll(() => rasterSourcePixel(page, 20, 10)).toEqual([255, 162, 127, 255]);
     await page.locator('[data-ui="editor.floating.tool-rail.history.undo"]').click();
     await expect.poll(() => rasterSourcePixel(page, 20, 10)).toEqual(original);
     await page.locator('[data-ui="editor.floating.tool-rail.history.redo"]').click();
-    await expect.poll(() => rasterSourcePixel(page, 20, 10)).toEqual([255, 162, 128, 255]);
+    await expect.poll(() => rasterSourcePixel(page, 20, 10)).toEqual([255, 162, 127, 255]);
     await expect.poll(() => rasterSnapshot(page)).toMatchObject({ editing: true, tool: 'brush' });
     await rasterControl(page, 'select').click();
     await rasterDrag(page, [10, 20], [40, 40]);
     const outside = await rasterSourcePixel(page, 60, 30);
     await rasterControl(page, 'brush').click();
-    await opacity.fill('100');
-    await opacity.press('Enter');
+    await setOpacity('100');
     await rasterDrag(page, [20, 30], [70, 30]);
     await expect.poll(() => rasterSourcePixel(page, 30, 30)).toEqual([255, 69, 0, 255]);
     expect(await rasterSourcePixel(page, 60, 30)).toEqual(outside);
@@ -69,7 +293,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     const document = await rasterDocument(page);
     expect(document.version).toBe(3);
     expect(document.canvasJson).toContain('sniptaleRasterOriginalData');
-    expect(document.canvasJson).toContain('sniptaleRasterVisibilityData');
+    expect(document.canvasJson).toContain('sniptaleRasterTiles');
     await page.locator('[data-ui="editor.floating.tool-rail.history.undo"]').click();
     await expect.poll(() => rasterHistory(page)).toBe(baseline);
     await expect
@@ -238,17 +462,17 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await expect.poll(() => rasterHistory(page)).toBe(before + 2);
     expect((await rasterDocument(page)).canvasJson).toContain('"flipX":false');
     await rasterControl(page, 'adjustments').click();
-    const amount = page.getByRole('textbox', { name: 'Amount', exact: true });
-    await expect(amount).toBeVisible();
-    await expect(amount).toHaveValue('0.18');
+    const brightness = page.getByRole('slider', { name: 'Brightness', exact: true });
+    await expect(brightness).toHaveValue('0');
+    await page.getByRole('button', { name: 'Brightness', exact: true }).click();
+    const amount = page.getByRole('spinbutton', { name: 'Brightness', exact: true });
     await amount.fill('0.2');
-    await expect(amount).toHaveValue('0.2');
-    await page.getByRole('button', { name: 'Apply', exact: true }).click();
+    await amount.press('Enter');
     await expect
       .poll(async () => (await rasterDocument(page)).canvasJson)
       .toContain('"amount":0.2');
     await rasterControl(page, 'adjustments').click();
-    await expect(amount).toHaveValue('0.2');
+    await expect(brightness).toHaveValue('0.2');
     await page.screenshot({
       path: info.outputPath('existing-source-correction.png'),
       fullPage: false,
@@ -373,6 +597,84 @@ test('raster inline numbers and adjacent selection actions remain usable at desk
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
     ).toBe(true);
   }
+});
+
+test('raster properties share control geometry and show hints on demand', async ({
+  page,
+  hostOrigin,
+}, info) => {
+  await openRasterFixture(page, hostOrigin, { width: 1920, height: 900 }, { locale: 'ru' });
+  await rasterControl(page, 'exit').click();
+  await page.getByRole('button', { name: 'Основное изображение', exact: true }).click();
+  const entry = rasterControl(page, 'enter');
+  await entry.hover();
+  await expect(entry).not.toHaveAttribute('title', /\S/);
+  await entry.evaluate((button) => (button.style.maxInlineSize = '40px'));
+  await entry.focus();
+  await expect(entry).toHaveAttribute('title', 'Редактировать');
+  await entry.evaluate((button) => button.style.removeProperty('max-inline-size'));
+  await expect(entry).not.toHaveAttribute('title', /\S/);
+  await enterRasterEditing(page);
+
+  for (const [tool, options] of Object.entries({
+    select: ['rectangle', 'lasso', 'wand'],
+    brush: ['brushSize', 'hardness'],
+    erase: ['brushSize', 'hardness'],
+    restore: ['brushSize', 'hardness'],
+    fill: ['tolerance', 'grow', 'contiguous'],
+    removeColor: ['tolerance', 'grow', 'contiguous'],
+    crop: ['freeRatio', 'originalRatio', 'applyCrop', 'cancelCrop'],
+  })) {
+    const button = rasterControl(page, tool);
+    await button.hover();
+    await expect(button).toHaveAttribute('title', /\S/);
+    await button.click();
+    const properties = rasterControl(page, 'properties');
+    await expect(properties).toBeInViewport();
+    const row = (await properties.boundingBox())!;
+    const controls = options.map((option) => rasterControl(page, option));
+    if (tool === 'brush' || tool === 'fill') {
+      controls.push(properties.locator('[data-ui="shared.ui.color-selector.picker-trigger"]'));
+    }
+    for (const field of controls) {
+      await expect(field).toBeInViewport();
+      const bounds = (await field.boundingBox())!;
+      expect(bounds.height).toBe(28);
+      expect(bounds.y + bounds.height / 2).toBeCloseTo(row.y + row.height / 2, 0);
+    }
+    if (tool === 'select') await rasterControl(page, 'wand').click();
+    await page.screenshot({
+      path: info.outputPath(`raster-panel-${tool}.png`),
+      clip: { x: 630, y: 0, width: 660, height: 114 },
+    });
+  }
+
+  await rasterControl(page, 'brush').click();
+  const size = rasterControl(page, 'brushSize');
+  const value = size.getByRole('textbox');
+  await value.fill('512');
+  await value.press('Enter');
+  await value.hover();
+  expect(await value.evaluate((input) => input.closest('[title]')?.getAttribute('title'))).toBe(
+    undefined
+  );
+  const minus = size.getByRole('button', { name: 'Размер кисти уменьшить' });
+  const plus = size.getByRole('button', { name: 'Размер кисти увеличить' });
+  const number = (await value.boundingBox())!;
+  const left = (await minus.boundingBox())!;
+  const right = (await plus.boundingBox())!;
+  expect(left.x + left.width).toBeLessThan(number.x);
+  expect(right.x).toBeGreaterThan(number.x + number.width);
+  expect(left.y + left.height / 2).toBeCloseTo(number.y + number.height / 2, 0);
+  expect(right.y + right.height / 2).toBeCloseTo(number.y + number.height / 2, 0);
+  await minus.hover();
+  await expect(minus).toHaveAttribute('title', 'Размер кисти уменьшить');
+  await minus.click();
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ settings: { brushSize: 511 } });
+  await value.press('ArrowUp');
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ settings: { brushSize: 512 } });
+  await rasterControl(page, 'cursor').click();
+  await expect(rasterControl(page, 'properties')).toHaveCount(0);
 });
 
 test('raster Worker edits a representative4K image and restores accepted pixels', async ({

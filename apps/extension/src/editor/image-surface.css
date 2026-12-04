@@ -2,9 +2,19 @@
 .sniptale-image-workspace {
   --sniptale-radius-floating-chrome: 4px;
 }
-.sniptale-image-workspace .sniptale-toolbar-root {
+.sniptale-image-workspace [data-ui='editor.floating.view-controls'] {
+  /* Keep the toolbar from becoming a backdrop root for its own popovers. */
   backdrop-filter: none;
-  background: rgb(from var(--sniptale-color-surface-panel) r g b / 1);
+  isolation: isolate;
+}
+.sniptale-image-workspace [data-ui='editor.floating.view-controls']::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  backdrop-filter: blur(12px);
 }
 .sniptale-image-page {
   width: 100%;
@@ -36,9 +46,6 @@
   [data-ui='editor.floating.tool-rail']
   .sniptale-annotation-effect-options {
   padding: 0;
-}
-.sniptale-image-workspace [data-ui='editor.floating.view-controls.popover.workspace'] {
-  background: rgb(from var(--sniptale-color-surface-panel) r g b / 1);
 }
 .sniptale-image-workspace
   :is(

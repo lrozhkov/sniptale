@@ -1,5 +1,6 @@
 import type { FrameLocator, Page } from '@playwright/test';
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
+import { EDITOR_AUTOSAVE_POLICY } from '../../../../apps/extension/src/features/autosave/policy';
 import { expect, test } from '../support/extension-fixture';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import {
@@ -285,6 +286,15 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await rasterControl(page, 'erase').click();
     await rasterDrag(page, [60, 85], [120, 85]);
     await expect.poll(() => rasterSourcePixel(page, 80, 85)).toEqual([0, 0, 0, 0]);
+    await page.locator('[data-ui="editor.floating.tool-rail.history.undo"]').click();
+    await expect.poll(() => rasterSourcePixel(page, 80, 85)).toEqual([37, 99, 235, 255]);
+    await page.locator('[data-ui="editor.floating.tool-rail.history.redo"]').click();
+    await expect.poll(() => rasterSourcePixel(page, 80, 85)).toEqual([0, 0, 0, 0]);
+    await page.waitForTimeout(EDITOR_AUTOSAVE_POLICY.maxWait + EDITOR_AUTOSAVE_POLICY.delay);
+    expect((await persisted()).join('')).not.toContain('sniptaleRasterState');
+    await rasterControl(page, 'exit').click();
+    await expect.poll(async () => (await persisted())[0] ?? '').toContain('sniptaleRasterState');
+    await selectSource(page, 'retained-raster.png');
     await rasterControl(page, 'crop').click();
     await rasterDrag(page, [0, 0], [30, 20]);
     await rasterDrag(page, [320, 180], [300, 160]);
@@ -297,6 +307,9 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await expect
       .poll(async () => (await getRuntimeMessagesByType(page, MessageType.EXECUTE_SAVE)).length)
       .toBe(saves + 1);
+    expect(await rasterSnapshot(page)).toMatchObject({ editing: true });
+    expect(retainedCrop((await persisted())[0]!)).toEqual({ x: 0, y: 0, width: 320, height: 180 });
+    await rasterControl(page, 'exit').click();
     await expect
       .poll(async () => (await persisted())[0] ?? '')
       .toContain('"crop":{"x":30,"y":20,"width":270,"height":140}');

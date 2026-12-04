@@ -71,12 +71,20 @@ for (const variant of [
         })
         .click();
       const parameters = ui('editor.floating.layer-effects-panel');
-      const status = parameters.locator('[data-ui="shared.ui.compact-inspector.status-row"]');
-      await expect(status).toBeVisible();
-      expect(await status.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-      const statusLabel = status.locator(':scope > span').first();
-      expect(await statusLabel.evaluate((node) => node.clientWidth >= node.scrollWidth)).toBe(true);
-      await expect(status.getByText(longName, { exact: true })).toHaveAttribute('title', longName);
+      const name = ui('editor.floating.layer-effects-panel.name');
+      await expect(name).toBeVisible();
+      await expect(name).toHaveText(longName);
+      await expect(name).toHaveAttribute('title', longName);
+      expect(await name.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+      const back = ui('editor.floating.layer-effects-panel.back');
+      const [nameBox, backBox] = await Promise.all([name.boundingBox(), back.boundingBox()]);
+      expect(nameBox!.x).toBeGreaterThanOrEqual(backBox!.x + backBox!.width);
+      expect(
+        Math.abs(nameBox!.y + nameBox!.height / 2 - backBox!.y - backBox!.height / 2)
+      ).toBeLessThanOrEqual(1);
+      await expect(
+        parameters.getByText(label('editor.layerEffects.selectedLayer'), { exact: true })
+      ).toBeHidden();
       await expect(
         parameters.locator('[data-section="transformations"] summary svg.lucide-move')
       ).toHaveCount(0);

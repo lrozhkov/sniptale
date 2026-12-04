@@ -1,228 +1,193 @@
 import type { EditorRasterEffect } from '../../../features/editor/document/effects';
-import { translate } from '../../../platform/i18n';
-import { ColorField, NumericRow } from '../../chrome/ui';
-
-function RangeField(props: {
-  label: string;
-  max: number;
-  min: number;
-  onChange: (value: number) => void;
-  step: number;
-  value: number;
-}) {
-  return (
-    <NumericRow
-      label={props.label}
-      value={props.value}
-      min={props.min}
-      max={props.max}
-      step={props.step}
-      precision={Number.isInteger(props.step) ? 0 : 2}
-      onPreviewValue={props.onChange}
-      onCommitValue={props.onChange}
-      scrub={{ min: props.min, max: props.max, step: props.step }}
-    />
-  );
-}
-
-function renderGammaFields(
-  effect: Extract<EditorRasterEffect, { id: 'gamma' }>,
-  onChange: (effect: EditorRasterEffect) => void
-) {
-  return (
-    <>
-      <RangeField
-        label={translate('editor.toolbar.layerEffectsRed')}
-        min={0.2}
-        max={2}
-        step={0.05}
-        value={effect.red}
-        onChange={(red) => onChange({ ...effect, red })}
-      />
-      <RangeField
-        label={translate('editor.toolbar.layerEffectsGreen')}
-        min={0.2}
-        max={2}
-        step={0.05}
-        value={effect.green}
-        onChange={(green) => onChange({ ...effect, green })}
-      />
-      <RangeField
-        label={translate('editor.toolbar.layerEffectsBlue')}
-        min={0.2}
-        max={2}
-        step={0.05}
-        value={effect.blue}
-        onChange={(blue) => onChange({ ...effect, blue })}
-      />
-    </>
-  );
-}
-
-function renderColorizeFields(
-  effect: Extract<EditorRasterEffect, { id: 'colorize' }>,
-  onChange: (effect: EditorRasterEffect) => void
-) {
-  return (
-    <>
-      <ColorField
-        title={translate('editor.toolbar.layerEffectsTint')}
-        label={translate('editor.toolbar.layerEffectsTint')}
-        value={effect.color}
-        recentColors={[]}
-        palette={[effect.color]}
-        onChange={(color) => onChange({ ...effect, color })}
-      />
-      <RangeField
-        label={translate('editor.toolbar.layerEffectsOpacity')}
-        min={0}
-        max={1}
-        step={0.05}
-        value={effect.alpha}
-        onChange={(alpha) => onChange({ ...effect, alpha })}
-      />
-    </>
-  );
-}
-
-function renderAmountField(props: {
-  effect: Extract<
-    EditorRasterEffect,
-    { id: 'brightness' | 'contrast' | 'saturation' | 'vibrance' }
-  >;
-  onChange: (effect: EditorRasterEffect) => void;
-}) {
-  return (
-    <RangeField
-      label={translate('editor.toolbar.layerEffectsAmount')}
-      min={-1}
-      max={1}
-      step={0.05}
-      value={props.effect.amount}
-      onChange={(amount) => props.onChange({ ...props.effect, amount })}
-    />
-  );
-}
-
-function renderHueFields(
-  effect: Extract<EditorRasterEffect, { id: 'hue' }>,
-  onChange: (effect: EditorRasterEffect) => void
-) {
-  return (
-    <RangeField
-      label={translate('editor.toolbar.layerEffectsRotation')}
-      min={-1}
-      max={1}
-      step={0.05}
-      value={effect.rotation}
-      onChange={(rotation) => onChange({ ...effect, rotation })}
-    />
-  );
-}
-
-function renderBlurFields(
-  effect: Extract<EditorRasterEffect, { id: 'blur' }>,
-  onChange: (effect: EditorRasterEffect) => void
-) {
-  return (
-    <RangeField
-      label={translate('editor.toolbar.layerEffectsBlur')}
-      min={0}
-      max={1}
-      step={0.05}
-      value={effect.blur}
-      onChange={(blur) => onChange({ ...effect, blur })}
-    />
-  );
-}
-
-function renderNoiseFields(
-  effect: Extract<EditorRasterEffect, { id: 'noise' }>,
-  onChange: (effect: EditorRasterEffect) => void
-) {
-  return (
-    <RangeField
-      label={translate('editor.toolbar.layerEffectsNoise')}
-      min={0}
-      max={1000}
-      step={10}
-      value={effect.noise}
-      onChange={(noise) => onChange({ ...effect, noise })}
-    />
-  );
-}
-
-function renderPixelateFields(
-  effect: Extract<EditorRasterEffect, { id: 'pixelate' }>,
-  onChange: (effect: EditorRasterEffect) => void
-) {
-  return (
-    <RangeField
-      label={translate('editor.toolbar.layerEffectsPixelSize')}
-      min={2}
-      max={30}
-      step={1}
-      value={effect.blocksize}
-      onChange={(blocksize) => onChange({ ...effect, blocksize })}
-    />
-  );
-}
-
-function renderReadyMessage() {
-  return (
-    <p className="text-xs text-[color:var(--sniptale-color-text-secondary)]">
-      {translate('editor.toolbar.layerEffectsReadyToApply')}
-    </p>
-  );
-}
+import { translate, type TranslationKey } from '../../../platform/i18n';
+import { PreviewNumericRow } from '../../../ui/compact-inspector-controls/numeric-preview';
+import { ColorField } from '../../chrome/ui';
 
 export function EditorRasterEffectForm(props: {
-  draftEffect: EditorRasterEffect;
-  onChange: (effect: EditorRasterEffect) => void;
+  effect: EditorRasterEffect;
+  onChange(effect: EditorRasterEffect): void;
+  onPreview(effect: EditorRasterEffect | null): void;
+  disabled?: boolean;
 }) {
-  switch (props.draftEffect.id) {
+  const { effect } = props;
+  const range = (
+    label: TranslationKey,
+    value: number,
+    min: number,
+    max: number,
+    step: number,
+    update: (value: number) => EditorRasterEffect,
+    presentation: 'field' | 'text' = 'field'
+  ) => (
+    <PreviewNumericRow
+      label={translate(label)}
+      rangePresentation={presentation === 'field' ? 'field' : undefined}
+      value={value}
+      min={min}
+      max={max}
+      step={step}
+      precision={Number.isInteger(step) ? 0 : 2}
+      disabled={props.disabled ?? false}
+      onPreview={(value) => props.onPreview(value === null ? null : update(value))}
+      onChange={(value) => props.onChange(update(value))}
+    />
+  );
+
+  switch (effect.id) {
     case 'brightness':
     case 'contrast':
     case 'saturation':
-    case 'vibrance': {
-      const effect = props.draftEffect as Extract<
-        EditorRasterEffect,
-        { id: 'brightness' | 'contrast' | 'saturation' | 'vibrance' }
-      >;
-      return renderAmountField({ effect, onChange: props.onChange });
-    }
+    case 'vibrance':
+      return range(`editor.layerEffects.${effect.id}`, effect.amount, -1, 1, 0.01, (amount) => ({
+        ...effect,
+        amount,
+      }));
+    case 'hue':
+      return range('editor.layerEffects.hue', effect.rotation, -1, 1, 0.01, (rotation) => ({
+        ...effect,
+        rotation,
+      }));
     case 'gamma':
-      return renderGammaFields(props.draftEffect, props.onChange);
-    case 'hue': {
-      const effect = props.draftEffect as Extract<EditorRasterEffect, { id: 'hue' }>;
-      return renderHueFields(effect, props.onChange);
-    }
+      return (
+        <>
+          {range('editor.toolbar.layerEffectsRed', effect.red, 0.2, 2, 0.05, (red) => ({
+            ...effect,
+            red,
+          }))}
+          {range('editor.toolbar.layerEffectsGreen', effect.green, 0.2, 2, 0.05, (green) => ({
+            ...effect,
+            green,
+          }))}
+          {range('editor.toolbar.layerEffectsBlue', effect.blue, 0.2, 2, 0.05, (blue) => ({
+            ...effect,
+            blue,
+          }))}
+        </>
+      );
     case 'colorize':
-      return renderColorizeFields(props.draftEffect, props.onChange);
-    case 'blur': {
-      const effect = props.draftEffect as Extract<EditorRasterEffect, { id: 'blur' }>;
-      return renderBlurFields(effect, props.onChange);
-    }
-    case 'noise': {
-      const effect = props.draftEffect as Extract<EditorRasterEffect, { id: 'noise' }>;
-      return renderNoiseFields(effect, props.onChange);
-    }
-    case 'pixelate': {
-      const effect = props.draftEffect as Extract<EditorRasterEffect, { id: 'pixelate' }>;
-      return renderPixelateFields(effect, props.onChange);
-    }
-    case 'invert':
+      return (
+        <>
+          <ColorField
+            title={translate('editor.toolbar.layerEffectsTint')}
+            label={translate('editor.toolbar.layerEffectsTint')}
+            value={effect.color}
+            recentColors={[]}
+            palette={[effect.color]}
+            onChange={(color) => props.onChange({ ...effect, color })}
+          />
+          {range('editor.toolbar.layerEffectsOpacity', effect.alpha, 0, 1, 0.01, (alpha) => ({
+            ...effect,
+            alpha,
+          }))}
+        </>
+      );
+    case 'vignette':
+      return (
+        <>
+          {range(
+            'videoEditor.sidebar.sourceFiltersAmount',
+            effect.amount,
+            0,
+            1,
+            0.01,
+            (amount) => ({ ...effect, amount })
+          )}
+          {range(
+            'videoEditor.sidebar.sourceFiltersVignetteRadius',
+            effect.radius,
+            0,
+            2,
+            0.01,
+            (radius) => ({ ...effect, radius })
+          )}
+          {range(
+            'videoEditor.sidebar.sourceFiltersSoftness',
+            effect.softness,
+            0,
+            2,
+            0.01,
+            (softness) => ({ ...effect, softness })
+          )}
+        </>
+      );
+    case 'grain':
+      return (
+        <>
+          {range(
+            'videoEditor.sidebar.sourceFiltersAmount',
+            effect.amount,
+            0,
+            1,
+            0.01,
+            (amount) => ({ ...effect, amount })
+          )}
+          {range(
+            'videoEditor.sidebar.sourceFiltersSeed',
+            effect.seed,
+            0,
+            0xffffffff,
+            1,
+            (seed) => ({ ...effect, seed }),
+            'text'
+          )}
+        </>
+      );
+    case 'bloom':
+      return (
+        <>
+          {range(
+            'videoEditor.sidebar.sourceFiltersThreshold',
+            effect.threshold,
+            0,
+            1,
+            0.01,
+            (threshold) => ({ ...effect, threshold })
+          )}
+          {range(
+            'videoEditor.sidebar.sourceFiltersRadius',
+            effect.radius,
+            0,
+            64,
+            0.1,
+            (radius) => ({ ...effect, radius })
+          )}
+          {range('videoEditor.sidebar.sourceFiltersGain', effect.gain, 0, 4, 0.01, (gain) => ({
+            ...effect,
+            gain,
+          }))}
+        </>
+      );
+    case 'blur':
+      return range('editor.toolbar.layerEffectsBlur', effect.blur, 0, 1, 0.01, (blur) => ({
+        ...effect,
+        blur,
+      }));
+    case 'noise':
+      return range('editor.toolbar.layerEffectsNoise', effect.noise, 0, 1000, 10, (noise) => ({
+        ...effect,
+        noise,
+      }));
+    case 'pixelate':
+      return range(
+        'editor.toolbar.layerEffectsPixelSize',
+        effect.blocksize,
+        2,
+        30,
+        1,
+        (blocksize) => ({ ...effect, blocksize })
+      );
+    case 'black-white':
+    case 'brownie':
+    case 'edge-detect':
+    case 'emboss':
     case 'grayscale':
+    case 'invert':
+    case 'kodachrome':
+    case 'polaroid':
     case 'sepia':
     case 'sharpen':
-    case 'emboss':
-    case 'edge-detect':
-    case 'black-white':
-    case 'vintage':
-    case 'brownie':
-    case 'polaroid':
-    case 'kodachrome':
     case 'technicolor':
-      return renderReadyMessage();
+    case 'vintage':
+      return null;
   }
 }

@@ -7,7 +7,11 @@ import { expect, it, vi } from 'vitest';
 import { createImageEditorController } from '../../../core/root';
 import type { EditorControllerInstance } from '../../types';
 import { executeRasterCompute } from '../../../../raster-editing/compute';
-import { createEditorSnapshotHistory, readEditorHistoryState } from '../../../history';
+import {
+  createEditorSnapshotHistory,
+  flushDeferredEditorHistory,
+  readEditorHistoryState,
+} from '../../../history';
 import {
   DEFAULT_BROWSER_FRAME_STATE,
   DEFAULT_EDITOR_FRAME_SETTINGS,
@@ -319,11 +323,13 @@ it('publishes a prepared background edit through mounted frame history without r
       targetKind: 'background',
       permission: 'allowed',
     });
+    flushDeferredEditorHistory(controller.history);
     const before = controller.history!.getState().index;
     runtime.setTool('fill');
     runtime.selectAll();
     runtime.updateSettings({ color: '#00ff00' });
     await runtime.fillSelected();
+    flushDeferredEditorHistory(controller.history);
     expect(runtime.getSnapshot().error).toBeNull();
     const background = canvas.getObjects().find((object) => object.sniptaleRole === 'background')!;
     expect(background).not.toBe(previous);
@@ -333,14 +339,13 @@ it('publishes a prepared background edit through mounted frame history without r
     );
     expect(controller.history!.getState().index).toBe(before + 1);
     expect(source.getSrc()).toBe(original);
-    const derived = await FabricImage.fromURL(useEditorStore.getState().frame.backgroundImageData!);
-    try {
-      expect([
-        ...derived.toCanvasElement().getContext('2d')!.getImageData(0, 0, 1, 1).data,
-      ]).toEqual([0, 255, 0, 255]);
-    } finally {
-      derived.dispose();
-    }
+    expect(background.sniptaleRasterTiles?.tiles.length).toBeGreaterThan(0);
+    expect(useEditorStore.getState().frame.backgroundImageData).toBe(original);
+    const projected = background.toCanvasElement();
+    const center = projected
+      .getContext('2d')!
+      .getImageData(Math.floor(projected.width / 2), Math.floor(projected.height / 2), 1, 1);
+    expect([...center.data]).toEqual([0, 255, 0, 255]);
     const refused = new AbortController();
     refused.abort();
     expect(
@@ -351,6 +356,9 @@ it('publishes a prepared background edit through mounted frame history without r
     ).toBe(false);
     expect(controller.history!.getState().index).toBe(before + 1);
     expect(canvas.getObjects().includes(background)).toBe(true);
+    await runtime.prepareRasterSave();
+    expect(controller.history!.getState().index).toBe(before + 1);
+    expect(useEditorStore.getState().frame.backgroundImageData).not.toBe(original);
   } finally {
     mounted.dispose();
   }

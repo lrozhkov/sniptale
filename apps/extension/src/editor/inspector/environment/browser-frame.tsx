@@ -18,6 +18,7 @@ export function EditorWindowHeaderSettings(props: {
     (state) =>
       `${state.sessionId ?? ''}:${state.layers.find((layer) => layer.type === 'source-image')?.id ?? ''}`
   );
+  const { scaleMode: _scaleMode, ...appearance } = resolveEditorWindowHeader(props.browserFrame);
   return (
     <WindowHeaderSettings
       key={identity}
@@ -33,8 +34,8 @@ export function EditorWindowHeaderSettings(props: {
           {children}
         </EditorInspectorDetails>
       )}
-      header={hasHeader ? resolveEditorWindowHeader(props.browserFrame) : undefined}
-      rememberedHeader={resolveEditorWindowHeader(props.browserFrame)}
+      header={hasHeader ? appearance : undefined}
+      rememberedHeader={appearance}
       onChange={(header) =>
         props.syncBrowserFrame(
           header

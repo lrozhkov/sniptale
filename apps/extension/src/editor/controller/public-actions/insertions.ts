@@ -18,7 +18,8 @@ export async function insertEditorImageObject(options: {
   nextLabelIndex: (type: 'image') => number;
   commitHistory: () => void;
   syncRuntimeState: () => void;
-}): Promise<void> {
+  isCurrent?: () => boolean;
+}): Promise<boolean> {
   const {
     canvas,
     source,
@@ -30,7 +31,7 @@ export async function insertEditorImageObject(options: {
     syncRuntimeState,
   } = options;
   if (!canvas || !source) {
-    return;
+    return false;
   }
 
   const image = await createInsertedImageObject({
@@ -42,11 +43,16 @@ export async function insertEditorImageObject(options: {
     nextLabelIndex: nextLabelIndex('image'),
     prepareObject,
   });
+  if (options.isCurrent && !options.isCurrent()) {
+    image.dispose();
+    return false;
+  }
   canvas.add(image);
   canvas.setActiveObject(image);
   canvas.requestRenderAll();
   commitHistory();
   syncRuntimeState();
+  return true;
 }
 
 export function insertEditorTechnicalDataObject(options: {

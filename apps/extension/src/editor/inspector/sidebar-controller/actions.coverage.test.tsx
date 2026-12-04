@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeEach, expect, it, vi } from 'vitest';
+import type { BrowserFrameState } from '../../../features/editor/document/types';
 
 const mocks = vi.hoisted(() => ({
   controller: {
     applyActiveSettingsToSelection: vi.fn(),
-    applyBrowserFrame: vi.fn(async () => undefined),
+    applyBrowserFrame: vi.fn(async (_frame: BrowserFrameState) => undefined),
     removeBrowserFrame: vi.fn(async () => undefined),
     applyFrameSettings: vi.fn(),
     applyTextSelectionStyle: vi.fn(),
@@ -17,9 +18,12 @@ const mocks = vi.hoisted(() => ({
   },
   previewSelectionSettings: vi.fn((callback: () => void) => callback()),
   storeState: {
-    browserFrame: { enabled: false, style: 'browser' },
+    browserFrame: { enabled: false, style: 'windows' } as BrowserFrameState,
+    layers: [{ type: 'source-image', id: 'source' }],
+    sessionId: 'document',
     setFreshImageBackgroundPending: vi.fn(),
   },
+  acquireFavicon: vi.fn(),
   utility: { id: 'utility' },
 }));
 
@@ -28,7 +32,16 @@ vi.mock('../../application/controller-context', async (importOriginal) => ({
   useEditorController: () => mocks.controller,
 }));
 vi.mock('../../state/useEditorStore', () => ({
-  useEditorStore: { getState: () => mocks.storeState },
+  useEditorStore: Object.assign(
+    (select: (state: typeof mocks.storeState) => unknown) => select(mocks.storeState),
+    { getState: () => mocks.storeState }
+  ),
+}));
+vi.mock('../../../workflows/browser-frame/favicon', () => ({
+  acquireWindowHeaderFavicon: mocks.acquireFavicon,
+}));
+vi.mock('../../../workflows/browser-frame/open-page-icon', () => ({
+  findOpenPageFavicon: vi.fn(async () => null),
 }));
 vi.mock('./actions.state', () => ({
   useBorderPresetsState: () => ({
@@ -64,6 +77,8 @@ vi.mock('@sniptale/ui/product-feedback/toast-service', () => ({
 }));
 
 import { toast } from '@sniptale/ui/product-feedback/toast-service';
+import { DEFAULT_BROWSER_FRAME_STATE } from '../../../features/editor/document/constants';
+import { EditorWindowHeaderSettings } from '../environment/browser-frame';
 import { useEditorInspectorSidebarActions } from './actions';
 
 function createArgs(selectedObjectType: string | null, hasSelection = true) {
@@ -101,6 +116,8 @@ function renderActions(args: ReturnType<typeof createArgs>, hasImage: boolean) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.storeState.browserFrame = { ...DEFAULT_BROWSER_FRAME_STATE, enabled: false };
+  mocks.storeState.sessionId = 'document';
   mocks.controller.copyRenderedImage.mockResolvedValue(undefined);
 });
 
@@ -177,5 +194,121 @@ it('applies existing header edits immediately rather than keeping an unapplied d
   } finally {
     mocks.storeState.browserFrame.enabled = false;
     view.root.unmount();
+  }
+});
+
+it.each(['scale', 'favicon'] as const)(
+  'keeps the scale and the icon when the %s starts applying first',
+  async (first) => {
+    mocks.storeState.browserFrame.enabled = true;
+    const view = renderActions(createArgs(null, false), true);
+    const prepared = Promise.withResolvers<undefined>();
+    mocks.controller.applyBrowserFrame.mockReturnValueOnce(prepared.promise);
+    const scale = { scaleMode: 'original' } as const;
+    const icon = {
+      faviconEnabled: true,
+      faviconSource: 'site',
+      faviconDataUrl: 'data:image/png;base64,eA==',
+    } as const;
+    try {
+      const { syncBrowserFrame } = view.result.editorActions;
+      const earlier = syncBrowserFrame(first === 'scale' ? scale : icon);
+      await syncBrowserFrame(first === 'scale' ? icon : scale);
+      expect(mocks.controller.applyBrowserFrame).toHaveBeenLastCalledWith(
+        expect.objectContaining({ ...scale, ...icon })
+      );
+      prepared.resolve(undefined);
+      await earlier;
+    } finally {
+      prepared.resolve(undefined);
+      view.root.unmount();
+    }
+  }
+);
+
+it('drops the pending header patch when a different document opens', async () => {
+  mocks.storeState.browserFrame.enabled = true;
+  const view = renderActions(createArgs(null, false), true);
+  const prepared = Promise.withResolvers<undefined>();
+  mocks.controller.applyBrowserFrame.mockReturnValueOnce(prepared.promise);
+  try {
+    const { syncBrowserFrame } = view.result.editorActions;
+    const earlier = syncBrowserFrame({ scaleMode: 'original' });
+    mocks.storeState.sessionId = 'another-document';
+    await syncBrowserFrame({ title: 'New document' });
+    expect(mocks.controller.applyBrowserFrame).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ scaleMode: 'original' })
+    );
+    prepared.resolve(undefined);
+    await earlier;
+  } finally {
+    prepared.resolve(undefined);
+    view.root.unmount();
+  }
+});
+
+it('waits for the merged header before starting the website favicon request', async () => {
+  const initial = { ...DEFAULT_BROWSER_FRAME_STATE, enabled: true, url: 'https://example.test' };
+  mocks.storeState.browserFrame = initial;
+  const icon =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WlH0H8AAAAASUVORK5CYII=';
+  const acquired = Promise.withResolvers<string>();
+  mocks.acquireFavicon.mockReturnValueOnce(acquired.promise);
+  const superseded = Promise.withResolvers<undefined>();
+  const replacement = Promise.withResolvers<undefined>();
+  let publish = (_frame: BrowserFrameState) => {};
+  let scale = () => Promise.resolve();
+  mocks.controller.applyBrowserFrame
+    .mockReturnValueOnce(superseded.promise)
+    .mockImplementationOnce(async (frame) => {
+      await replacement.promise;
+      publish(frame);
+      return undefined;
+    })
+    .mockImplementationOnce(async (frame) => {
+      publish(frame);
+      return undefined;
+    });
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const args = createArgs(null, false);
+  function Harness() {
+    const [frame, setFrame] = useState<BrowserFrameState>(initial);
+    publish = (next) => {
+      mocks.storeState.browserFrame = next;
+      setFrame(next);
+    };
+    const { syncBrowserFrame } = useEditorInspectorSidebarActions(args, true).editorActions;
+    scale = () => syncBrowserFrame({ scaleMode: 'original' });
+    return <EditorWindowHeaderSettings browserFrame={frame} syncBrowserFrame={syncBrowserFrame} />;
+  }
+  try {
+    await act(async () => root.render(<Harness />));
+    const websiteIcon = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="windowHeader.favicon"]'
+    )!;
+    await act(async () => websiteIcon.click());
+    const resized = scale();
+    await act(async () => superseded.resolve(undefined));
+    expect(mocks.acquireFavicon).not.toHaveBeenCalled();
+    await act(async () => {
+      replacement.resolve(undefined);
+      await resized;
+    });
+    expect(mocks.acquireFavicon).toHaveBeenCalledOnce();
+    expect(mocks.acquireFavicon.mock.calls[0]?.[1].aborted).toBe(false);
+    await act(async () => acquired.resolve(icon));
+    expect(mocks.storeState.browserFrame).toMatchObject({
+      scaleMode: 'original',
+      faviconEnabled: true,
+      faviconDataUrl: icon,
+    });
+  } finally {
+    await act(async () => {
+      superseded.resolve(undefined);
+      replacement.resolve(undefined);
+      acquired.resolve(icon);
+      root.unmount();
+    });
   }
 });

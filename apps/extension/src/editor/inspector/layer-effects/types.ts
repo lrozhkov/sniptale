@@ -11,10 +11,16 @@ import type { EditorInspectorLayerEffectsState } from './shared';
 export interface EditorInspectorLayerEffectActions {
   onOpenLayerEffects: EditorLayerEffectsOpenHandler;
   applyLayerEffect: (layerId: string, effect: EditorRasterEffect) => Promise<void> | void;
-  updateLayerEffect: (layerId: string, effect: EditorRasterEffect) => Promise<void> | void;
+  bakeLayerEffects?: ((layerId: string) => Promise<void>) | undefined;
+  canBakeLayerEffects?: ((layerId: string) => boolean) | undefined;
+  updateLayerEffect: (
+    layerId: string,
+    effect: EditorRasterEffect,
+    moveBy?: -1 | 1
+  ) => Promise<void> | void;
   previewLayerEffect: (layerId: string, effect: EditorRasterEffect) => void;
   resetLayerEffectPreview: (layerId: string) => void;
-  removeLayerEffect: (layerId: string, effectId: EditorRasterEffect['id']) => void;
+  removeLayerEffect: (layerId: string, effectId: EditorRasterEffect['id']) => Promise<void> | void;
   applyLayerTransformation: (
     layerId: string,
     transformationId: EditorLayerTransformationId

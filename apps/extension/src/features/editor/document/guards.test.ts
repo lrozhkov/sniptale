@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { isEditorDocument } from './guards';
+import { normalizeBrowserFrameState } from './constants';
 import { createDefaultRichShapeObject } from './rich-shape';
 
 const TEST_IMAGE_DATA_URL =
@@ -56,6 +57,24 @@ function registerAcceptedDocumentTests() {
 }
 
 function registerBasicAcceptedDocumentTests() {
+  it('round-trips an original header scale and admits legacy documents without a scale', () => {
+    const document = createEditorDocumentFixture();
+    const saved: unknown = JSON.parse(
+      JSON.stringify({
+        ...document,
+        browserFrame: { ...document.browserFrame, scaleMode: 'original' },
+      })
+    );
+    if (!isEditorDocument(saved)) throw new Error('Rejected stored frame mode');
+    expect(normalizeBrowserFrameState(saved.browserFrame).scaleMode).toBe('original');
+    expect(normalizeBrowserFrameState(document.browserFrame).scaleMode).toBeUndefined();
+    expect(
+      isEditorDocument({
+        ...document,
+        browserFrame: { ...document.browserFrame, scaleMode: 'fit' },
+      })
+    ).toBe(false);
+  });
   it('accepts a fully shaped editor document', () => {
     expect(isEditorDocument(createEditorDocumentFixture())).toBe(true);
     expect(

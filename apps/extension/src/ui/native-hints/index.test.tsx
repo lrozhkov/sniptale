@@ -32,11 +32,15 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function mountHints(excludeSelector?: string) {
+function mountHints(excludeSelector?: string, buttonLabelsWithin?: string) {
   const container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
-  act(() => root?.render(<NativeHints excludeSelector={excludeSelector} />));
+  act(() =>
+    root?.render(
+      <NativeHints excludeSelector={excludeSelector} buttonLabelsWithin={buttonLabelsWithin} />
+    )
+  );
 }
 
 function hover(element: Element) {
@@ -118,6 +122,29 @@ it('does not repeat a fully visible label', () => {
   expect(resolveNativeHint(element)).toBeNull();
   expect(element.textContent).toBe('Download');
   expect(element.hasAttribute('title')).toBe(false);
+});
+
+it('uses button labels in the configured surface and suppresses visible labels', async () => {
+  mountHints(undefined, '[data-raster]');
+  const raster = document.createElement('div');
+  raster.dataset['raster'] = '';
+  document.body.append(raster);
+  const vectorStepper = document.createElement('button');
+  vectorStepper.setAttribute('aria-label', 'Непрозрачность decrease');
+  document.body.append(vectorStepper);
+  hover(vectorStepper);
+  expect(vectorStepper.hasAttribute('title')).toBe(false);
+  const icon = document.createElement('button');
+  icon.setAttribute('aria-label', 'Размер кисти увеличить');
+  raster.append(icon);
+  hover(icon);
+  expect(icon.title).toBe('Размер кисти увеличить');
+  await act(async () => icon.setAttribute('aria-label', 'Размер кисти уменьшить'));
+  expect(icon.title).toBe('Размер кисти уменьшить');
+  await act(async () => {
+    icon.textContent = 'Размер кисти уменьшить';
+  });
+  expect(icon.hasAttribute('title')).toBe(false);
 });
 
 it('leaves a surface with its own hint owner alone', () => {

@@ -1,5 +1,13 @@
 import React from 'react';
-import { ChevronDown, ChevronUp, Layers3, Minus, SquareMousePointer } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  ImagePlus,
+  Layers3,
+  Minus,
+  SquareMousePointer,
+} from 'lucide-react';
+import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { translate, useAppLocale } from '../../../platform/i18n';
 import type { EditorLayerChild, EditorLayerItem } from '../../../features/editor/document/types';
 import { getLayerIcon } from '../../chrome/tool-icons';
@@ -83,6 +91,7 @@ function EditorInspectorLayersHeaderActions(props: {
   onCollapsePanel?: () => void;
   onToggle: () => void;
   onToggleAutoNavigateSelectedLayer: () => void;
+  onOpenImages?: React.MouseEventHandler<HTMLButtonElement> | undefined;
 }) {
   const handleClick = props.onCollapsePanel ?? props.onToggle;
 
@@ -93,7 +102,22 @@ function EditorInspectorLayersHeaderActions(props: {
       onMouseDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
     >
-      <LayerInsertImageControl withLabel />
+      {props.onOpenImages ? (
+        <ContentToolbarButton
+          type="button"
+          tone="utility"
+          title={translate('editor.imageLayerLibrary.addImage')}
+          className="!h-8 !w-auto shrink-0 gap-1.5 px-2 text-[13px] font-medium"
+          dataUi="editor.layers.add-image"
+          aria-haspopup="dialog"
+          onClick={props.onOpenImages}
+        >
+          <ImagePlus size={15} aria-hidden="true" />
+          {translate('editor.imageLayerLibrary.addImage')}
+        </ContentToolbarButton>
+      ) : (
+        <LayerInsertImageControl withLabel />
+      )}
       <EditorIconButton
         variant="utility"
         title={translate('editor.toolbar.layerAutoNavigate')}
@@ -141,6 +165,7 @@ export function EditorInspectorLayersHeader({
   expanded,
   layerCount,
   onCollapsePanel,
+  onOpenImages,
   onToggle,
   onToggleAutoNavigateSelectedLayer = () => undefined,
   streamlined = false,
@@ -149,6 +174,7 @@ export function EditorInspectorLayersHeader({
   expanded: boolean;
   layerCount: number;
   onCollapsePanel?: () => void;
+  onOpenImages?: React.MouseEventHandler<HTMLButtonElement> | undefined;
   onToggle: () => void;
   onToggleAutoNavigateSelectedLayer?: () => void;
   streamlined?: boolean;
@@ -162,6 +188,7 @@ export function EditorInspectorLayersHeader({
         streamlined={streamlined}
         {...(onCollapsePanel === undefined ? {} : { onCollapsePanel })}
         onToggle={onToggle}
+        onOpenImages={onOpenImages}
         onToggleAutoNavigateSelectedLayer={onToggleAutoNavigateSelectedLayer}
       />
     </div>

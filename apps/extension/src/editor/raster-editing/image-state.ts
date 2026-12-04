@@ -4,6 +4,7 @@ import {
   type EditorRasterMetadata,
   type EditorRasterState,
 } from '../../features/editor/document/raster-state';
+import { applyRasterTiles } from './pixel-history';
 import { decodePngRgba, encodePngRgba } from '../../platform/media-utils/png-codec';
 import {
   assertRasterSize,
@@ -45,16 +46,23 @@ async function imageBlob(source: string, signal?: AbortSignal): Promise<Blob> {
   return response.blob();
 }
 
-async function imageDataUrl(blob: Blob, signal?: AbortSignal): Promise<string> {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
+function encodeRasterBase64(bytes: Uint8Array, signal?: AbortSignal): string {
+  const native = bytes as Uint8Array & { toBase64?: () => string };
+  if (native.toBase64) return native.toBase64();
   const chunks: string[] = [];
   // Each complete block contains a multiple of three bytes, so padding occurs only at the end.
   for (let offset = 0; offset < bytes.length; offset += 49_152) {
     signal?.throwIfAborted();
     chunks.push(btoa(String.fromCharCode(...bytes.subarray(offset, offset + 49_152))));
   }
+  return chunks.join('');
+}
+
+async function imageDataUrl(blob: Blob, signal?: AbortSignal): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
   signal?.throwIfAborted();
-  const source = `data:image/png;base64,${chunks.join('')}`;
+  const source = `data:image/png;base64,${encodeRasterBase64(bytes, signal)}`;
+  signal?.throwIfAborted();
   if (!isImageDataUrl(source)) throw new RasterImageResourceLimitError();
   return source;
 }
@@ -66,6 +74,37 @@ async function encodeBytes(
 ): Promise<string> {
   const blob = await encodePngRgba({ ...size, rgba, ...(signal ? { signal } : {}) });
   return imageDataUrl(blob, signal);
+}
+
+function isOpaque(rgba: Uint8ClampedArray): boolean {
+  for (let offset = 3; offset < rgba.length; offset += 4) {
+    if (rgba[offset] !== 255) return false;
+  }
+  return true;
+}
+
+/** Canvas can encode opaque RGB exactly. Keep alpha-bearing planes on the byte-preserving codec. */
+async function encodeColorPlane(pixels: RasterPixelData, signal?: AbortSignal): Promise<string> {
+  const { width, height, color } = pixels;
+  if (typeof OffscreenCanvas === 'function' && isOpaque(color)) {
+    let canvas: OffscreenCanvas | undefined;
+    try {
+      canvas = new OffscreenCanvas(width, height);
+      const context = canvas.getContext('2d', { alpha: false });
+      if (context) {
+        const rgba = context.createImageData(width, height);
+        rgba.data.set(color);
+        context.putImageData(rgba, 0, 0);
+        return await imageDataUrl(await canvas.convertToBlob({ type: 'image/png' }), signal);
+      }
+    } catch {
+      signal?.throwIfAborted();
+      // Some image sizes and browser encoders need the existing exact fallback.
+    } finally {
+      if (canvas) canvas.width = 0;
+    }
+  }
+  return encodeBytes(pixels, color, signal);
 }
 
 async function browserPixels(
@@ -174,7 +213,8 @@ export async function decodeEditorRasterPixels(
     ? await maskPixels(state.sniptaleRasterKeyData, size, signal)
     : null;
   signal?.throwIfAborted();
-  return { width: size.width, height: size.height, color, visibility, key };
+  const pixels = { width: size.width, height: size.height, color, visibility, key };
+  return state.sniptaleRasterTiles ? applyRasterTiles(pixels, state.sniptaleRasterTiles) : pixels;
 }
 
 function hasKey(key: Uint8ClampedArray | null): boolean {
@@ -212,11 +252,11 @@ export async function encodeEditorRasterPixels(
   checkPlaneSize(state, after);
   signal?.throwIfAborted();
   const color =
-    after.color === before.color
+    !state.sniptaleRasterTiles && after.color === before.color
       ? state.sniptaleRasterColorData
-      : await encodeBytes(after, after.color, signal);
+      : await encodeColorPlane(after, signal);
   let visibility = state.sniptaleRasterVisibilityData;
-  if (after.visibility !== before.visibility) {
+  if (state.sniptaleRasterTiles || after.visibility !== before.visibility) {
     visibility = undefined;
     if (after.visibility && !after.visibility.every((value) => value === 255)) {
       const rgba = new Uint8ClampedArray(after.width * after.height * 4);
@@ -228,7 +268,7 @@ export async function encodeEditorRasterPixels(
     }
   }
   let key = state.sniptaleRasterKeyData;
-  if (after.key !== before.key)
+  if (state.sniptaleRasterTiles || after.key !== before.key)
     key = hasKey(after.key) && after.key ? await encodeBytes(after, after.key, signal) : undefined;
   const next: EditorRasterMetadata = {
     sniptaleRasterState: state.sniptaleRasterState,

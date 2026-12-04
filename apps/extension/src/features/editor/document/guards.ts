@@ -153,6 +153,9 @@ function isBrowserFrameState(value: unknown): boolean {
       faviconSource: value['faviconSource'] ?? undefined,
     }) !== null &&
     isOptionalHeaderCompositionBase(value['compositionBase']) &&
+    (value['scaleMode'] === undefined ||
+      value['scaleMode'] === 'auto' ||
+      value['scaleMode'] === 'original') &&
     (value['canvasMode'] === 'resize' || value['canvasMode'] === 'keep-size') &&
     (value['contentMode'] === 'push-down' || value['contentMode'] === 'fit-content')
   );

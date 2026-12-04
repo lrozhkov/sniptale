@@ -1,7 +1,10 @@
 import type { RuntimeQuickActionAppearanceRequestByType } from '../../runtime-message/quick-action-appearance.types';
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
 import { createGuardParser } from '@sniptale/runtime-contracts/messaging/parsers/utils';
-import { parseWindowHeader, windowHeaderGeometry } from '@sniptale/runtime-contracts/window-header';
+import {
+  parseWindowHeaderPresentation,
+  windowHeaderGeometry,
+} from '@sniptale/runtime-contracts/window-header';
 import {
   createMessageGuard,
   createRuntimeResponseGuard,
@@ -29,7 +32,7 @@ export const runtimeQuickActionAppearanceContracts = {
           type: MessageType.OFFSCREEN_QUICK_ACTION_HEADER,
           required: {
             capabilityToken: isString,
-            header: (header) => parseWindowHeader(header) !== null,
+            header: (header) => parseWindowHeaderPresentation(header) !== null,
             source: isSource,
           },
           optional: {
@@ -39,7 +42,7 @@ export const runtimeQuickActionAppearanceContracts = {
           },
         });
         if (!guard(value)) return false;
-        const header = parseWindowHeader(value.header)!;
+        const header = parseWindowHeaderPresentation(value.header)!;
         const source = value.source;
         return source.width * Math.ceil(windowHeaderGeometry(header, source).height) <= 16_000_000;
       }

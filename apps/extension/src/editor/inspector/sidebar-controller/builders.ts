@@ -1,3 +1,5 @@
+import { findRasterContentObject } from '../../controller/document/layers';
+import { rasterComputeFailure } from '../../raster-editing/compute';
 import { translate } from '../../../platform/i18n';
 import { normalizeEditorImageSettings } from '../../../features/editor/document/image-types';
 import type {
@@ -180,9 +182,22 @@ function createLayerEffectActionProps(
   runRasterLayerAction: ReturnType<typeof createRasterLayerActionRunner>,
   onOpenLayerEffects: ReturnType<typeof createOpenLayerEffectsHandler>
 ) {
+  const reportFailure = async (action: Promise<void>) => {
+    try {
+      await action;
+    } catch (error) {
+      if (rasterComputeFailure(error) !== 'cancelled')
+        controller.getRasterRuntime()?.reportError(error);
+      throw error;
+    }
+  };
   return {
     applyLayerEffect: (layerId: string, effect: EditorRasterEffect) =>
-      runRasterLayerAction(layerId, () => controller.applyLayerEffect(layerId, effect)),
+      reportFailure(
+        runRasterLayerAction(layerId, () => controller.applyLayerEffect(layerId, effect))
+      ),
+    bakeLayerEffects: (layerId: string) => reportFailure(controller.bakeLayerEffects(layerId)),
+    canBakeLayerEffects: (layerId: string) => !!findRasterContentObject(controller.canvas, layerId),
     applyLayerTransformation: (layerId: string, transformationId: EditorLayerTransformationId) =>
       runRasterLayerAction(layerId, () =>
         controller.applyLayerTransformation(layerId, transformationId)
@@ -193,8 +208,14 @@ function createLayerEffectActionProps(
     removeLayerEffect: (layerId: string, effectId: EditorRasterEffectId) =>
       controller.removeLayerEffect(layerId, effectId),
     resetLayerEffectPreview: (layerId: string) => controller.resetLayerEffectPreview(layerId),
-    updateLayerEffect: (layerId: string, effect: EditorRasterEffect) =>
-      controller.updateLayerEffect(layerId, effect),
+    updateLayerEffect: (layerId: string, effect: EditorRasterEffect, moveBy?: -1 | 1) =>
+      reportFailure(
+        controller.updateLayerEffect(
+          layerId,
+          effect,
+          ...(moveBy === undefined ? [] : ([moveBy] as const))
+        )
+      ),
   };
 }
 

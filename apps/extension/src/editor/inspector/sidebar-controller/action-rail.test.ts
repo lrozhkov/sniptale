@@ -111,7 +111,7 @@ function createController(): EditorActionRailTestController {
     canvas: document.createElement('canvas'),
     autosaveService: null,
     exportDocument: vi.fn(() => createEditorDocument()),
-    insertImage: vi.fn(async () => undefined),
+    insertImage: vi.fn(async () => true),
     loadDocument: vi.fn(async () => undefined),
     openImage: vi.fn(async () => undefined),
     renderToDataUrl: vi.fn(() => 'data:image/png;base64,rendered'),

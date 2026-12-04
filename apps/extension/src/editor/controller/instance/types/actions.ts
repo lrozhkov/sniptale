@@ -55,7 +55,7 @@ export interface EditorControllerInstanceLifecycleActions {
   setActiveTool(tool: EditorTool): void;
   suspendToolMode(): void;
   setCropSelectionMouseEnabled(enabled: boolean): void;
-  insertImage(dataUrl: string, name?: string | null): Promise<void>;
+  insertImage(dataUrl: string, name?: string | null, isCurrent?: () => boolean): Promise<boolean>;
   insertTechnicalData(
     kinds: readonly EditorTechnicalDataKind[],
     layout?: EditorTechnicalDataLayout
@@ -103,10 +103,10 @@ export interface EditorControllerInstanceLayerActions {
   mergeSelectedLayers(): Promise<void>;
   rasterizeLayer(id: string): Promise<boolean>;
   applyLayerEffect(id: string, effect: EditorRasterEffect): Promise<void>;
-  updateLayerEffect(id: string, effect: EditorRasterEffect): Promise<void>;
+  updateLayerEffect(id: string, effect: EditorRasterEffect, moveBy?: -1 | 1): Promise<void>;
   previewLayerEffect(id: string, effect: EditorRasterEffect): void;
   resetLayerEffectPreview(id: string): void;
-  removeLayerEffect(id: string, effectId: EditorRasterEffectId): void;
+  removeLayerEffect(id: string, effectId: EditorRasterEffectId): Promise<void>;
   applyLayerTransformation(
     id: string,
     transformationId: EditorLayerTransformationId

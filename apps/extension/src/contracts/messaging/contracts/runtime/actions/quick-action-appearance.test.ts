@@ -22,6 +22,22 @@ it('admits only bounded typed header artwork with a background capability', () =
     expect(() => contract.parseRequest({ ...request, ...patch })).toThrow();
   }
 });
+it('uses the admitted scale mode for the header raster limit', () => {
+  const source = { width: 32768, height: 32768 };
+  const original = {
+    ...request,
+    header: { ...DEFAULT_WINDOW_HEADER, scaleMode: 'original' },
+    source,
+  };
+  expect(contract.parseRequest(original)).toEqual(original);
+  expect(() => contract.parseRequest({ ...request, source })).toThrow();
+  expect(() =>
+    contract.parseRequest({ ...original, source: { ...source, width: 32769 } })
+  ).toThrow();
+  expect(() =>
+    contract.parseRequest({ ...original, header: { ...original.header, scaleMode: 'fit' } })
+  ).toThrow();
+});
 it('admits bounded PNG completion and refuses arbitrary or oversized payloads', () => {
   const dataUrl =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAFElEQVR4AWKS8Mj5D8JMDFAAZwAAAAD//238wugAAAAGSURBVAMATl0DnQxeRbkAAAAASUVORK5CYII=';

@@ -1,7 +1,9 @@
+import { createSourceImageFilter } from '../../../features/image-filters/contract';
 import type {
   EditorLayerEffectCategory,
   EditorRasterEffect,
   EditorRasterEffectId,
+  EditorSharedSourceFilter,
 } from '../../../features/editor/document/effects';
 
 export type EditorLayerTransformationId =
@@ -26,10 +28,10 @@ const EDITOR_LAYER_EFFECT_DEFINITIONS: EditorLayerEffectDefinition[] = [
   { category: 'adjustments', id: 'hue', titleKey: 'editor.layerEffects.hue' },
   { category: 'adjustments', id: 'saturation', titleKey: 'editor.layerEffects.saturation' },
   { category: 'adjustments', id: 'vibrance', titleKey: 'editor.layerEffects.vibrance' },
-  { category: 'adjustments', id: 'invert', titleKey: 'editor.layerEffects.invert' },
-  { category: 'adjustments', id: 'grayscale', titleKey: 'editor.layerEffects.grayscale' },
-  { category: 'adjustments', id: 'sepia', titleKey: 'editor.layerEffects.sepia' },
-  { category: 'adjustments', id: 'colorize', titleKey: 'editor.layerEffects.colorize' },
+  { category: 'filters', id: 'invert', titleKey: 'editor.layerEffects.invert' },
+  { category: 'filters', id: 'grayscale', titleKey: 'editor.layerEffects.grayscale' },
+  { category: 'filters', id: 'sepia', titleKey: 'editor.layerEffects.sepia' },
+  { category: 'filters', id: 'colorize', titleKey: 'editor.layerEffects.colorize' },
   {
     category: 'transformations',
     id: 'flip-horizontal',
@@ -43,6 +45,9 @@ const EDITOR_LAYER_EFFECT_DEFINITIONS: EditorLayerEffectDefinition[] = [
   { category: 'transformations', id: 'rotate-left', titleKey: 'editor.layerEffects.rotateLeft' },
   { category: 'transformations', id: 'rotate-right', titleKey: 'editor.layerEffects.rotateRight' },
   { category: 'transformations', id: 'resize-layer', titleKey: 'editor.layerEffects.resizeLayer' },
+  { category: 'filters', id: 'vignette', titleKey: 'editor.layerEffects.vignette' },
+  { category: 'filters', id: 'grain', titleKey: 'editor.layerEffects.grain' },
+  { category: 'filters', id: 'bloom', titleKey: 'editor.layerEffects.bloom' },
   { category: 'filters', id: 'blur', titleKey: 'editor.layerEffects.blur' },
   { category: 'filters', id: 'noise', titleKey: 'editor.layerEffects.noise' },
   { category: 'filters', id: 'pixelate', titleKey: 'editor.layerEffects.pixelate' },
@@ -56,6 +61,13 @@ const EDITOR_LAYER_EFFECT_DEFINITIONS: EditorLayerEffectDefinition[] = [
   { category: 'filters', id: 'kodachrome', titleKey: 'editor.layerEffects.kodachrome' },
   { category: 'filters', id: 'technicolor', titleKey: 'editor.layerEffects.technicolor' },
 ];
+
+const ADJUSTMENT_ORDER = ['brightness', 'contrast', 'saturation', 'vibrance', 'hue', 'gamma'];
+
+export function getRasterEffectOrder(id: EditorRasterEffectId): number {
+  const index = ADJUSTMENT_ORDER.indexOf(id);
+  return index < 0 ? ADJUSTMENT_ORDER.length : index;
+}
 
 const EDITOR_LAYER_EFFECTS_BY_ID = new Map(
   EDITOR_LAYER_EFFECT_DEFINITIONS.map((definition) => [definition.id, definition])
@@ -71,20 +83,42 @@ export function getEditorLayerEffectDefinitionsByCategory(category: EditorLayerE
   return EDITOR_LAYER_EFFECT_DEFINITIONS.filter((definition) => definition.category === category);
 }
 
-export function createDefaultEditorRasterEffect(id: EditorRasterEffectId): EditorRasterEffect {
+export function createDefaultEditorRasterEffect(
+  id: EditorRasterEffectId,
+  options?: { neutral?: boolean }
+): EditorRasterEffect {
   switch (id) {
+    case 'vignette':
+    case 'grain':
+    case 'bloom': {
+      const filter = createSourceImageFilter(id, id);
+      if (filter.kind !== id) throw new Error('Unsupported image filter');
+      // The factory returns the matching parameters for this discriminant.
+      return {
+        id,
+        enabled: filter.enabled,
+        intensity: filter.intensity,
+        ...filter.parameters,
+      } as EditorSharedSourceFilter;
+    }
     case 'brightness':
-      return { id, enabled: true, amount: 0.18 };
+      return { id, enabled: true, amount: options?.neutral ? 0 : 0.18 };
     case 'contrast':
-      return { id, enabled: true, amount: 0.18 };
+      return { id, enabled: true, amount: options?.neutral ? 0 : 0.18 };
     case 'gamma':
-      return { id, enabled: true, red: 1.15, green: 1.15, blue: 1.15 };
+      return {
+        id,
+        enabled: true,
+        red: options?.neutral ? 1 : 1.15,
+        green: options?.neutral ? 1 : 1.15,
+        blue: options?.neutral ? 1 : 1.15,
+      };
     case 'hue':
-      return { id, enabled: true, rotation: 0.15 };
+      return { id, enabled: true, rotation: options?.neutral ? 0 : 0.15 };
     case 'saturation':
-      return { id, enabled: true, amount: 0.2 };
+      return { id, enabled: true, amount: options?.neutral ? 0 : 0.2 };
     case 'vibrance':
-      return { id, enabled: true, amount: 0.24 };
+      return { id, enabled: true, amount: options?.neutral ? 0 : 0.24 };
     case 'invert':
       return { id, enabled: true };
     case 'grayscale':
@@ -113,7 +147,8 @@ export function createDefaultEditorRasterEffect(id: EditorRasterEffectId): Edito
 }
 
 export function isEditorRasterEffectId(id: EditorLayerEffectCommandId): id is EditorRasterEffectId {
-  return getEditorLayerEffectDefinition(id)?.category !== 'transformations';
+  const definition = getEditorLayerEffectDefinition(id);
+  return definition !== null && definition.category !== 'transformations';
 }
 
 export function isEditorLayerTransformationId(

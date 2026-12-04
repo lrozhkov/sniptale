@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { Canvas, FabricImage } from 'fabric';
+import { Canvas, FabricImage, Rect } from 'fabric';
 import {
   DEFAULT_EDITOR_FRAME_SETTINGS,
   DEFAULT_EDITOR_IMAGE_SETTINGS,
@@ -54,6 +54,7 @@ import { prepareAppliedDocument } from '..';
 import type { EditorDocument } from '../../../../features/editor/document/types';
 import { EditorCanvas } from '../../../document/canvas-surface/render-region';
 import { serializeCanvasObjects } from '../serialization';
+import { publishPreparedRasterEffects } from '../../layer-effects/raster-effects';
 
 it('keeps an unchanged source bitmap instead of hydrating it again during history navigation', async () => {
   const canvas = new Canvas(document.createElement('canvas'), { renderOnAddRemove: false });
@@ -89,6 +90,92 @@ it('keeps an unchanged source bitmap instead of hydrating it again during histor
     expect(hydrate).not.toHaveBeenCalled();
     expect(canvas.getObjects()).toContain(source);
     expect(source.getElement()).toBe(bitmap);
+  } finally {
+    hydrate.mockRestore();
+    canvas.destroy();
+  }
+});
+
+it('keeps the live scene when a retained filter cannot prepare its source pixels', async () => {
+  const canvas = new Canvas(document.createElement('canvas'), { renderOnAddRemove: true });
+  const previous = new Rect({ width: 10, height: 10 });
+  canvas.add(previous);
+  const oversized = document.createElement('canvas');
+  oversized.width = 32769;
+  oversized.height = 1;
+  const effect = {
+    id: 'bloom',
+    enabled: true,
+    intensity: 1,
+    threshold: 0.5,
+    gain: 1,
+    radius: 8,
+  } as const;
+  const restored = new FabricImage(oversized, { width: 1, height: 1 });
+  restored.sniptaleEffects = [effect];
+  const hydrate = vi.spyOn(FabricImage, 'fromObject').mockResolvedValue(restored);
+  try {
+    const snapshot = {
+      ...createMockDocument(),
+      canvasJson: JSON.stringify({ objects: [{ type: 'Image', sniptaleEffects: [effect] }] }),
+    };
+    await expect(
+      loadPreparedDocumentOnCanvas({
+        canvas,
+        prepared: prepareAppliedDocument(snapshot),
+        prepareObject: vi.fn(),
+        rebuildFrameDecorations: async () => undefined,
+        zoomLevel: 1,
+      })
+    ).rejects.toThrow('Invalid raster dimensions');
+    expect(canvas.getObjects()).toEqual([previous]);
+    expect(canvas.renderOnAddRemove).toBe(true);
+  } finally {
+    hydrate.mockRestore();
+    canvas.destroy();
+  }
+});
+
+it('keeps the live scene when retained filter projections exceed the document budget', async () => {
+  const canvas = new Canvas(document.createElement('canvas'), { renderOnAddRemove: true });
+  const previous = new Rect({ width: 10, height: 10 });
+  canvas.add(previous);
+  const effect = {
+    id: 'bloom',
+    enabled: true,
+    intensity: 1,
+    threshold: 0.5,
+    gain: 1,
+    radius: 8,
+  } as const;
+  const restored = Array.from({ length: 4 }, () => {
+    const source = document.createElement('canvas');
+    source.width = source.height = 6000;
+    const image = new FabricImage(source, { width: 1, height: 1 });
+    publishPreparedRasterEffects(image, [effect], document.createElement('canvas'));
+    return image;
+  });
+  const hydrate = vi
+    .spyOn(FabricImage, 'fromObject')
+    .mockImplementation(async () => restored.shift()!);
+  try {
+    const snapshot = {
+      ...createMockDocument(),
+      canvasJson: JSON.stringify({
+        objects: restored.map(() => ({ type: 'Image', sniptaleEffects: [effect] })),
+      }),
+    };
+    await expect(
+      loadPreparedDocumentOnCanvas({
+        canvas,
+        prepared: prepareAppliedDocument(snapshot),
+        prepareObject: vi.fn(),
+        rebuildFrameDecorations: async () => undefined,
+        zoomLevel: 1,
+      })
+    ).rejects.toMatchObject({ code: 'resource-limit' });
+    expect(canvas.getObjects()).toEqual([previous]);
+    expect(canvas.renderOnAddRemove).toBe(true);
   } finally {
     hydrate.mockRestore();
     canvas.destroy();
@@ -136,7 +223,7 @@ describe('document apply load owner', () => {
       })
     ).resolves.toEqual({ id: 'source' });
 
-    expect(canvas.loadFromJSON).toHaveBeenCalledWith('{"objects":[]}');
+    expect(canvas.loadFromJSON).toHaveBeenCalledWith('{"objects":[]}', expect.any(Function));
     expect(prepareObject).toHaveBeenCalledWith({ sniptaleId: 'json-object' });
     expect(canvas.add).toHaveBeenCalledWith({ sniptaleId: 'rich-object' });
     expect(mocks.restoreCanonicalEditorDrawingObjects).toHaveBeenCalledWith({

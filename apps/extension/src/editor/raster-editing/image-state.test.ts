@@ -34,6 +34,45 @@ async function raw(source: string, width: number, height = 1) {
 afterEach(() => vi.restoreAllMocks());
 
 describe('retained raster byte adaptation', () => {
+  it('uses the browser PNG encoder for opaque color and preserves alpha through the exact codec', async () => {
+    const metadata = createEditorRasterMetadata(await png([1, 2, 3, 255]), 1, 1);
+    const before = await decodeEditorRasterPixels(metadata);
+    let written = new Uint8ClampedArray(4);
+    const convert = vi.fn(() => encodePngRgba({ width: 1, height: 1, rgba: written }));
+    class OpaqueCanvas {
+      width = 1;
+      getContext() {
+        return {
+          createImageData: () => ({ data: new Uint8ClampedArray(4) }),
+          putImageData: (image: { data: Uint8ClampedArray<ArrayBuffer> }) => {
+            written = image.data;
+          },
+        };
+      }
+      convertToBlob = convert;
+    }
+    vi.stubGlobal('OffscreenCanvas', OpaqueCanvas);
+    try {
+      const color = new Uint8ClampedArray([40, 50, 60, 255]);
+      const encoded = await encodeEditorRasterPixels(metadata, before, { ...before, color });
+      expect(convert).toHaveBeenCalledOnce();
+      expect(await raw(encoded.visibleFullDataUrl, 1)).toEqual(color);
+      const hidden = new Uint8ClampedArray([80, 90, 100, 0]);
+      const retained = await encodeEditorRasterPixels(metadata, before, {
+        ...before,
+        color: hidden,
+      });
+      expect(convert).toHaveBeenCalledOnce();
+      expect((await decodeEditorRasterPixels(retained.metadata)).color).toEqual(hidden);
+
+      convert.mockRejectedValueOnce(new Error('Browser PNG unavailable'));
+      const fallback = await encodeEditorRasterPixels(metadata, before, { ...before, color });
+      expect(await raw(fallback.visibleFullDataUrl, 1)).toEqual(color);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('keeps hidden original bytes private to retained state and clears them in visible output', async () => {
     const original = await png([70, 80, 90, 0, 11, 22, 33, 255]);
     const metadata = createEditorRasterMetadata(original, 2, 1);
@@ -225,15 +264,14 @@ it('round-trips painted alpha and color through the existing retained raster for
     diameter: 4,
     hardness: 1,
     mode: 'paint',
-    color: [255, 0, 0, 255],
-    opacity: 0.5,
+    color: [255, 0, 0, 128],
   });
   const after = stroke.finish({ x: 1.5, y: 0.5 }).planes;
   const encoded = await encodeEditorRasterPixels(metadata, before, after);
   const reopened = await decodeEditorRasterPixels(encoded.metadata);
   expect(encoded.metadata.sniptaleRasterOriginalData).toBe(original);
   expect([...composeRasterPixels(reopened)]).toEqual([
-    255, 128, 128, 255, 255, 0, 0, 128, 128, 0, 0, 255,
+    255, 127, 127, 255, 255, 0, 0, 128, 128, 0, 0, 255,
   ]);
   expect(composeRasterPixels(reopened)).toEqual(composeRasterPixels(after));
 });

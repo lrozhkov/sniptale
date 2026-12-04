@@ -96,6 +96,24 @@ it('adapts keydown results into window state and default prevention', () => {
   expect(preventDefault).toHaveBeenCalledOnce();
 });
 
+it('leaves select all with the handler that already consumed it', () => {
+  const handler = createRuntimeWindowKeyDownHandler(createBindings() as never);
+  const selectAll = new KeyboardEvent('keydown', {
+    code: 'KeyA',
+    key: 'ф',
+    ctrlKey: true,
+    cancelable: true,
+  });
+  selectAll.preventDefault();
+  handler(selectAll);
+  expect(mocks.handleEditorWindowKeyDown).not.toHaveBeenCalled();
+
+  const otherKey = new KeyboardEvent('keydown', { code: 'KeyZ', ctrlKey: true, cancelable: true });
+  otherKey.preventDefault();
+  handler(otherKey);
+  expect(mocks.handleEditorWindowKeyDown).toHaveBeenCalledOnce();
+});
+
 it('forwards IME composition state to text keyboard ownership', () => {
   const bindings = createBindings();
   const event = new KeyboardEvent('keydown', { code: 'Enter', key: 'Enter' });

@@ -95,6 +95,7 @@ beforeEach(() => {
     updateCapabilityToken: 'update-token-1',
   });
   controller.exportDocument.mockReturnValue(createEditorDocument());
+  controller.insertImage.mockResolvedValue(true);
   waitForEditorDocumentCanvasMock.mockResolvedValue(undefined);
 });
 
@@ -143,6 +144,26 @@ describe('openEditorImageFromFile', () => {
     expect(controller.openImage).not.toHaveBeenCalled();
     expect(setImageData).not.toHaveBeenCalled();
   });
+
+  it('does not insert bytes read for an obsolete document', async () => {
+    const file = new File(['image-data'], 'insert.png', { type: 'image/png' });
+    await editorFileActions.insertEditorImageFromFile(controller, file, () => false);
+    expect(controller.insertImage).not.toHaveBeenCalled();
+  });
+
+  it('uses the Library display name without treating it as a computer filename extension', async () => {
+    const blob = new File(['pixels'], 'Dashboard', { type: 'image/png' });
+    await expect(editorFileActions.insertEditorImageFromFile(controller, blob)).rejects.toThrow();
+    expect(controller.insertImage).not.toHaveBeenCalled();
+    await expect(
+      editorFileActions.insertEditorImageFromRasterBlob(controller, blob, 'Dashboard')
+    ).resolves.toBe(true);
+    expect(controller.insertImage).toHaveBeenCalledWith(
+      expect.stringContaining('data:image/png'),
+      'Dashboard',
+      undefined
+    );
+  });
 });
 
 describe('insertEditorImageFromFile', () => {
@@ -153,7 +174,8 @@ describe('insertEditorImageFromFile', () => {
 
     expect(controller.insertImage).toHaveBeenCalledWith(
       expect.stringContaining('data:image/png'),
-      'insert.png'
+      'insert.png',
+      undefined
     );
   });
 

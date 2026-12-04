@@ -34,6 +34,85 @@ async function geometry(page: Page) {
 }
 
 for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`window header switches between automatic and original pixels ${name}`, async ({
+    page,
+    hostOrigin,
+  }, info) => {
+    const narrow = size.width === 1280;
+    const locale = narrow ? 'en' : 'ru';
+    const source = narrow ? { width: 280, height: 180 } : { width: 1800, height: 1440 };
+    const text = (key: Parameters<typeof translate>[0]) => translate(key, locale);
+    await page.setViewportSize(size);
+    const dataUrl = await page.evaluate(({ width, height }) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = '#c9d6e8';
+      ctx.fillRect(0, 0, width, height);
+      ctx.fillStyle = '#2c4664';
+      ctx.fillRect(width / 8, height / 6, width / 2, height / 8);
+      return canvas.toDataURL('image/png');
+    }, source);
+    await applyHarnessBootstrap(page, {
+      editorBootstrapPayload: { dataUrl, title: 'Header sizing proof' },
+      storage: {
+        'sniptale-locale-preference': locale,
+        'sniptale-theme-preference': narrow ? 'light' : 'dark',
+      },
+    });
+    await page.addInitScript(
+      (value) => localStorage.setItem('sniptale-locale-preference', value),
+      locale
+    );
+    await page.goto(`${hostOrigin}${EDITOR_HARNESS_PATH}`);
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__sniptaleEditorHarness?.getInteractionState().historyReady)
+      )
+      .toBe(true);
+    await page.bringToFront();
+    await page.locator('[data-ui="editor.floating.layers.mode.browser-frame"]').click();
+    await page
+      .locator('[data-ui="window-header-settings"]')
+      .getByRole('button', { name: text('windowHeader.browser'), exact: true })
+      .click();
+    const headerHeight = () =>
+      page.evaluate(() => {
+        const layer = window
+          .__sniptaleEditorHarness!.getCanvasObjects()
+          .find((object) => object['sniptaleType'] === 'browser-frame');
+        return Number(layer?.['scaledHeight']);
+      });
+    const automatic = 86 * Math.min(source.width / 480, source.height / 900);
+    await expect.poll(headerHeight).toBeCloseTo(automatic, 2);
+    const placement = page
+      .locator('summary')
+      .filter({ hasText: text('editor.scene.placementSection') });
+    const scale = page.getByRole('button', { name: text('windowHeader.scale'), exact: true });
+    if (!(await scale.isVisible())) await placement.click();
+    await expect(scale).toContainText(text('windowHeader.scaleAuto'));
+    await scale.click();
+    await page
+      .getByRole('option', { name: text('windowHeader.scaleOriginal'), exact: true })
+      .click();
+    await expect.poll(headerHeight).toBeCloseTo(86, 2);
+    expect(
+      await page.evaluate(
+        () => window.__sniptaleEditorHarness!.exportDocument().browserFrame.scaleMode
+      )
+    ).toBe('original');
+    await page.screenshot({
+      path: info.outputPath('original-header.png'),
+      fullPage: false,
+      animations: 'disabled',
+    });
+    await page.locator('[data-ui="editor.floating.tool-rail.history.undo"]').click();
+    await expect.poll(headerHeight).toBeCloseTo(automatic, 2);
+    await page.locator('[data-ui="editor.floating.tool-rail.history.redo"]').click();
+    await expect.poll(headerHeight).toBeCloseTo(86, 2);
+  });
+
   for (const locale of ['en', 'ru'] as const) {
     test(`window header composition is reversible with annotations and Undo ${name} ${locale}`, async ({
       page,

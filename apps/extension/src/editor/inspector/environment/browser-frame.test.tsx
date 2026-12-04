@@ -186,6 +186,7 @@ it('clears a file source explicitly through the image partial-patch adapter', as
   const browserFrame = {
     ...DEFAULT_BROWSER_FRAME_STATE,
     enabled: true,
+    scaleMode: 'original' as const,
     faviconEnabled: true,
     faviconSource: 'file' as const,
     faviconDataUrl:
@@ -211,6 +212,7 @@ it('clears a file source explicitly through the image partial-patch adapter', as
     expect(sync).toHaveBeenLastCalledWith(
       expect.objectContaining({ faviconEnabled: false, faviconDataUrl: null, faviconSource: null })
     );
+    expect(sync.mock.lastCall?.[0]).not.toHaveProperty('scaleMode');
   } finally {
     act(() => root.unmount());
   }

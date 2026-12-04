@@ -276,7 +276,8 @@ function runEditorControllerInstanceSelectionLayerSuite() {
     expect(mocks.insertEditorControllerImageMock).toHaveBeenCalledWith(
       { id: 'adapter' },
       'data:image/png;base64:image',
-      'image.png'
+      'image.png',
+      undefined
     );
     expect(mocks.insertEditorControllerTechnicalDataMock).toHaveBeenCalledWith(
       { id: 'adapter' },

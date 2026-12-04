@@ -6,6 +6,8 @@ import type { RasterPresentation } from './session';
 import { rasterCropHandles } from './crop';
 
 type Cursor = { point: SourcePoint; diameter: number };
+const SELECTION_DASH_LENGTH = 4;
+const SELECTION_DASH_TICK_MS = 100;
 function drawCursor(
   context: CanvasRenderingContext2D,
   matrix: TMat2D,
@@ -152,11 +154,12 @@ function selectionOutline(geometry: RasterSourceGeometry, mask: Uint8Array): Sel
   }
   return { contours };
 }
-function strokeBoundary(context: CanvasRenderingContext2D) {
+function strokeBoundary(context: CanvasRenderingContext2D, offset = 0) {
   context.setLineDash([]);
   context.strokeStyle = '#111';
   context.stroke();
-  context.setLineDash([4, 4]);
+  context.setLineDash([SELECTION_DASH_LENGTH, SELECTION_DASH_LENGTH]);
+  context.lineDashOffset = offset;
   context.strokeStyle = '#fff';
   context.stroke();
 }
@@ -184,13 +187,14 @@ function drawPoints(
 function drawSelection(
   context: CanvasRenderingContext2D,
   matrix: TMat2D,
-  outline: SelectionOutline
+  outline: SelectionOutline,
+  offset: number
 ) {
   context.beginPath();
   for (const contour of outline.contours) {
     drawPoints(context, matrix, contour, true);
   }
-  strokeBoundary(context);
+  strokeBoundary(context, offset);
 }
 function drawDraft(
   context: CanvasRenderingContext2D,
@@ -218,11 +222,49 @@ export function createRasterOverlay(
   options: RasterPreviewOptions = {}
 ): RasterPresentation & { dispose(): void } {
   const preview = createRasterPreview(canvas, options);
+  const document = canvas.upperCanvasEl.ownerDocument;
+  const window = document.defaultView;
+  const reducedMotion = window?.matchMedia?.('(prefers-reduced-motion: reduce)');
   let target: RasterTarget | null = null,
     outline: SelectionOutline | null = null,
     draft: { points: readonly SourcePoint[]; method: 'rectangle' | 'lasso' } | null = null,
     crop: PixelBounds | null = null,
-    cursor: Cursor | null = null;
+    cursor: Cursor | null = null,
+    cursorFrame: number | null = null,
+    selectionTimer: number | null = null,
+    dashOffset = 0;
+  function stopSelectionAnimation() {
+    if (selectionTimer === null) return;
+    window?.clearInterval(selectionTimer);
+    selectionTimer = null;
+  }
+  function syncSelectionAnimation() {
+    if (!window || !outline?.contours.length || document.hidden || reducedMotion?.matches) {
+      stopSelectionAnimation();
+      if (dashOffset !== 0 && reducedMotion?.matches) {
+        dashOffset = 0;
+        scheduleCursorRender();
+      }
+      return;
+    }
+    if (selectionTimer !== null) return;
+    selectionTimer = window.setInterval(() => {
+      dashOffset = (dashOffset - 1) % (2 * SELECTION_DASH_LENGTH);
+      renderOverlay();
+    }, SELECTION_DASH_TICK_MS);
+  }
+  function cancelCursorFrame() {
+    if (cursorFrame === null) return;
+    util.cancelAnimFrame(cursorFrame);
+    cursorFrame = null;
+  }
+  function scheduleCursorRender() {
+    if (cursorFrame !== null) return;
+    cursorFrame = util.requestAnimFrame(() => {
+      cursorFrame = null;
+      renderOverlay();
+    });
+  }
   function renderOverlay() {
     if (!target) return;
     const context = canvas.contextTop,
@@ -238,7 +280,7 @@ export function createRasterOverlay(
       if (cursor) drawCursor(context, matrix, canvas.viewportTransform, cursor);
       if (crop) drawCrop(context, matrix, crop, target.geometry);
       else {
-        if (outline) drawSelection(context, matrix, outline);
+        if (outline) drawSelection(context, matrix, outline, dashOffset);
         if (draft) drawDraft(context, matrix, draft);
       }
     } finally {
@@ -246,15 +288,22 @@ export function createRasterOverlay(
     }
   }
   const removeAfter = canvas.on('after:render', ({ ctx }) => {
-    if (ctx === canvas.getContext()) renderOverlay();
+    if (ctx !== canvas.getContext()) return;
+    cancelCursorFrame();
+    renderOverlay();
   });
+  document.addEventListener('visibilitychange', syncSelectionAnimation);
+  reducedMotion?.addEventListener('change', syncSelectionAnimation);
   function clear() {
+    stopSelectionAnimation();
+    cancelCursorFrame();
     preview.clear();
     target = null;
     outline = null;
     draft = null;
     crop = null;
     cursor = null;
+    dashOffset = 0;
     canvas.clearContext(canvas.contextTop);
     canvas.requestRenderAll();
   }
@@ -265,6 +314,7 @@ export function createRasterOverlay(
       outline = selection ? selectionOutline(next.geometry, selection) : null;
       draft = null;
       crop = null;
+      syncSelectionAnimation();
       canvas.requestRenderAll();
     },
     draftSelection(next, points, method) {
@@ -277,18 +327,19 @@ export function createRasterOverlay(
       crop = bounds ?? { x: 0, y: 0, width: next.geometry.width, height: next.geometry.height };
       outline = null;
       draft = null;
+      stopSelectionAnimation();
       preview.expandSource(next);
       canvas.requestRenderAll();
     },
     hideCursor() {
       if (!cursor) return;
       cursor = null;
-      renderOverlay();
+      scheduleCursorRender();
     },
     cursor(next, point, diameter) {
       target = next;
       cursor = { point, diameter };
-      renderOverlay();
+      scheduleCursorRender();
     },
     prepared: preview.install,
     clear,
@@ -296,6 +347,8 @@ export function createRasterOverlay(
       clear();
       preview.dispose();
       removeAfter();
+      document.removeEventListener('visibilitychange', syncSelectionAnimation);
+      reducedMotion?.removeEventListener('change', syncSelectionAnimation);
     },
   };
 }

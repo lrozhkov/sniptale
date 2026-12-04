@@ -66,7 +66,8 @@
     "Kept draft planes separate from immutable accepted input planes. Removed upstream Canvas, history, pressure, and UI dependencies.",
     "Clipped brush samples to the native render rectangle in continuous source coordinates before periodic wrapping.",
     "Added source-over paint with an explicit color and opacity, while retaining erase and Restore modes.",
-    "Reused one preview bitmap and emitted dirty rectangle updates; retained cumulative stroke bounds for final publication."
+    "Reused one preview bitmap and emitted dirty rectangle updates; retained cumulative stroke bounds for final publication.",
+    "Retired the vendored Bezier interpolator and eraser stamp spacing. The brush now rasterizes the swept circle directly between delivered samples, using color alpha for paint."
   ],
   "wrapperPolicy": [
     "Validate source dimensions, RGBA data, binary selection, integer seed, tolerance, grow and contiguous before computation.",

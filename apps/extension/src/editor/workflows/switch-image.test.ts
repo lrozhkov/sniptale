@@ -2,7 +2,11 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { SnapshotHistory } from '@sniptale/foundation/history/snapshot-history';
 import { createEditorDocumentFixture } from '../document/page-session/document.test-support';
-import { beginEditorDocumentOpenOperation } from '../document/file-actions/operation';
+import {
+  beginEditorDocumentOpenOperation,
+  captureEditorDocumentOpenOperation,
+  isCurrentEditorDocumentOpenOperation,
+} from '../document/file-actions/operation';
 const mocks = vi.hoisted(() => ({
   entry: vi.fn(),
   prepare: vi.fn(),
@@ -103,7 +107,11 @@ function setup() {
 }
 it('prepares and saves before loading, then adopts the destination and changes URL without navigation', async () => {
   const a = setup();
-  await openRecentEditorImage({ id: 'target', controller: a.controller });
+  const outgoingOperation = captureEditorDocumentOpenOperation(a.controller);
+  const switching = openRecentEditorImage({ id: 'target', controller: a.controller });
+  expect(isCurrentEditorDocumentOpenOperation(outgoingOperation)).toBe(false);
+  expect(a.controller.loadDocument).not.toHaveBeenCalled();
+  await switching;
   expect(a.flush).toHaveBeenCalledOnce();
   expect(a.controller.loadDocument).toHaveBeenCalledWith(a.target, { preserveInspector: true });
   expect(a.autosave.adoptPreparedDocument).toHaveBeenCalledWith(a.preparedEntry);

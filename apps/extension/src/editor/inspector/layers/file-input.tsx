@@ -6,7 +6,17 @@ import { fireAndReportEditorAction } from '../../runtime/async-actions';
 import { insertEditorImageFromFile } from '../../document/file-actions';
 import { EditorIconButton } from '../../chrome/ui';
 
-export function LayerInsertImageControl({ withLabel = false }: { withLabel?: boolean }) {
+export function LayerInsertImageControl({
+  withLabel = false,
+  label = translate('editor.toolbar.insertImage'),
+  onFile,
+  disabled,
+}: {
+  withLabel?: boolean;
+  label?: string;
+  onFile?: (file: File) => void;
+  disabled?: boolean;
+}) {
   const controller = useEditorController();
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -20,13 +30,18 @@ export function LayerInsertImageControl({ withLabel = false }: { withLabel?: boo
         onChange={(event) => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = '';
-          fireAndReportEditorAction('layers-insert-image-upload', () =>
-            insertEditorImageFromFile(controller, file)
-          );
+          if (file && onFile) {
+            onFile(file);
+            return;
+          }
+          fireAndReportEditorAction('layers-insert-image-upload', async () => {
+            await insertEditorImageFromFile(controller, file);
+          });
         }}
       />
       <EditorIconButton
-        title={translate('editor.toolbar.insertImage')}
+        title={label}
+        disabled={disabled ?? false}
         className={
           withLabel
             ? '!h-8 !w-auto shrink-0 gap-1.5 px-2 text-[13px] font-medium leading-[18px]'
@@ -35,7 +50,7 @@ export function LayerInsertImageControl({ withLabel = false }: { withLabel?: boo
         onClick={() => inputRef.current?.click()}
       >
         <ImagePlus size={15} strokeWidth={2} />
-        {withLabel ? <span>{translate('editor.toolbar.insertImage')}</span> : null}
+        {withLabel ? <span>{label}</span> : null}
       </EditorIconButton>
     </>
   );

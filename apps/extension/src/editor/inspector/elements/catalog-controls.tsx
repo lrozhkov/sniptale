@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type Ref } from 'react';
 import { Upload, SlidersHorizontal, Trash2, Star, Info } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { EditorIconButton, SearchField } from '../../chrome/ui';
 import type { EditorVectorCatalogEntry } from '../../application/vector-elements/session';
 import { EditorVectorSourceNotice, editorVectorCollectionName } from './catalog';
@@ -69,10 +70,12 @@ function ElementCollectionFilters() {
 export function EditorElementsControls({
   headerRef,
   appearanceOpen,
+  appearanceTriggerRef,
   onAppearance,
 }: {
   headerRef: Ref<HTMLDivElement>;
   appearanceOpen: boolean;
+  appearanceTriggerRef?: Ref<HTMLButtonElement>;
   onAppearance(): void;
 }) {
   const session = useEditorVectorLibrarySession();
@@ -88,17 +91,19 @@ export function EditorElementsControls({
       data-ui="editor.elements.header"
     >
       <div className="flex min-w-0 items-center gap-1">
-        <EditorIconButton
+        <ContentToolbarButton
+          ref={appearanceTriggerRef}
           className="!h-8 !w-8"
+          tone="utility"
           title={message('appearance')}
           aria-label={message('appearance')}
-          data-ui="editor.elements.appearance-trigger"
-          active={appearanceOpen}
-          aria-pressed={appearanceOpen}
+          dataUi="editor.elements.appearance-trigger"
+          aria-expanded={appearanceOpen}
+          aria-haspopup="dialog"
           onClick={onAppearance}
         >
           <SlidersHorizontal size={16} />
-        </EditorIconButton>
+        </ContentToolbarButton>
         <form
           className="min-w-0 flex-1"
           onKeyDown={(event) => event.stopPropagation()}

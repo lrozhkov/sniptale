@@ -59,7 +59,8 @@ async function vectorState(page: Page) {
 async function openFixture(
   page: Page,
   hostOrigin: string,
-  viewport: { width: number; height: number }
+  viewport: { width: number; height: number },
+  locale: 'en' | 'ru' = 'en'
 ) {
   await page.setViewportSize(viewport);
   await page.context().route('https://api.iconify.design/**', async (route) => {
@@ -86,11 +87,11 @@ async function openFixture(
         preserveMediaLibrary: preserve,
         editorDispatchBootstrapPayload: !preserve,
       };
-      localStorage.setItem('sniptale-locale-preference', 'en');
+      localStorage.setItem('sniptale-locale-preference', storage['sniptale-locale-preference']);
     },
     {
       storage: {
-        'sniptale-locale-preference': 'en',
+        'sniptale-locale-preference': locale,
         'sniptale-theme-preference': viewport.width === 1920 ? 'dark' : 'light',
       },
       payload: { dataUrl, title: 'Vector elements proof' },
@@ -119,7 +120,7 @@ async function saved(page: Page) {
   ).toBeVisible();
 }
 
-async function importFiles(page: Page, mixed = false) {
+async function importFiles(page: Page, mixed = false, locale: 'en' | 'ru' = 'en') {
   await ui(page, 'import-input').setInputFiles([
     { name: 'palette-proof.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(multiSvg) },
     ...(mixed
@@ -134,13 +135,21 @@ async function importFiles(page: Page, mixed = false) {
         ]
       : []),
   ]);
-  const dialog = page.getByRole('dialog', { name: 'Import into a user collection', exact: true });
+  const dialog = page.getByRole('dialog', {
+    name: translate('editor.elements.importDestinationTitle', locale),
+    exact: true,
+  });
   await expect(dialog).toBeVisible();
   await expect(ui(page, 'card')).toHaveCount(0);
   await dialog
-    .getByRole('textbox', { name: 'Collection name', exact: true })
+    .getByRole('textbox', {
+      name: translate('editor.elements.collectionName', locale),
+      exact: true,
+    })
     .fill('Proof collection');
-  await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+  await dialog
+    .getByRole('button', { name: translate('editor.elements.importConfirm', locale), exact: true })
+    .click();
   await expect(dialog).toBeHidden();
   await expect(ui(page, 'card')).toHaveCount(mixed ? 3 : 1);
   await expect(ui(page, 'card').locator('img')).toHaveCount(mixed ? 3 : 1);
@@ -227,6 +236,159 @@ async function noHorizontalScroll(page: Page) {
 }
 
 for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`vector catalog appearance uses the inspector curtain ${viewport.name}`, async ({
+    page,
+    hostOrigin,
+  }, info) => {
+    const locale = viewport.size.width === 1920 ? 'ru' : 'en';
+    const text = (key: Parameters<typeof translate>[0]) => translate(key, locale);
+    await openFixture(page, hostOrigin, viewport.size, locale);
+    await importFiles(page, false, locale);
+    const card = ui(page, 'card');
+    await card.click();
+    const original = await card.locator('img').getAttribute('src');
+    const baseline = await history(page);
+    const trigger = ui(page, 'appearance-trigger');
+    await trigger.click();
+    const panel = ui(page, 'inspector');
+    const drawer = panel.getByRole('dialog', {
+      name: text('editor.elements.appearance'),
+      exact: true,
+    });
+    const back = drawer.getByRole('button', {
+      name: text('editor.elements.backToIcons'),
+      exact: true,
+    });
+    const apply = drawer.getByRole('button', {
+      name: text('editor.elements.applyAppearance'),
+      exact: true,
+    });
+    await expect(back).toBeFocused();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(await trigger.evaluate((button) => Boolean(button.closest('[inert]')))).toBe(true);
+    const preview = ui(page, 'appearance-preview');
+    await expect(preview.locator('img')).toBeVisible();
+    await expect(drawer.locator('[data-variant="value"]')).toHaveCount(5);
+    const dark = drawer.getByRole('button', {
+      name: text('editor.elements.darkPreset'),
+      exact: true,
+    });
+    await dark.click();
+    await expect(preview).toHaveCSS('background-color', 'rgb(41, 41, 41)');
+    const pickerTrigger = drawer.getByRole('button', {
+      name: text('shared.ui.colorSelectorChooseColor'),
+      exact: true,
+    });
+    await pickerTrigger.nth(2).click();
+    const picker = page.locator('[data-ui="shared.ui.color-selector.picker-layer"]');
+    const pickerCancel = picker.getByRole('button', {
+      name: text('shared.ui.colorSelectorCancel'),
+      exact: true,
+    });
+    await expect(pickerCancel).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(pickerCancel).toBeHidden();
+    await expect(drawer).toBeVisible();
+    await pickerTrigger.nth(2).click();
+    const fullMode = picker.getByRole('button', {
+      name: text('shared.ui.colorSelectorFullMode'),
+      exact: true,
+    });
+    if (await fullMode.isVisible()) await fullMode.click();
+    const hex = picker.getByRole('textbox', {
+      name: text('shared.ui.colorSelectorHex'),
+      exact: true,
+    });
+    await hex.fill('#8040ff');
+    await hex.press('Tab');
+    await picker
+      .getByRole('button', { name: text('shared.ui.colorSelectorApply'), exact: true })
+      .click();
+    await expect(preview.locator('img')).toHaveAttribute('src', /8040ff/iu);
+    const opacity = drawer.getByRole('slider', {
+      name: text('editor.elements.opacity'),
+      exact: true,
+    });
+    await opacity.press('ArrowLeft');
+    await expect(opacity).toHaveValue('99');
+    const stroke = drawer.getByRole('textbox', {
+      name: text('editor.elements.strokeScale'),
+      exact: true,
+    });
+    await stroke.fill('1.5');
+    await stroke.press('Enter');
+    await expect(stroke).toHaveValue(/^1[.,]5$/u);
+    await expect(apply).toBeFocused();
+    await expect(preview.locator('img')).not.toHaveAttribute('src', original!);
+    await expect(card.locator('img')).toHaveAttribute('src', original!);
+    await expect
+      .poll(() =>
+        drawer.evaluate((element) => {
+          const inspector = element.closest('[data-ui="editor.elements.inspector"]');
+          const outer = inspector?.getBoundingClientRect();
+          const inner = element.getBoundingClientRect();
+          return (
+            !!outer &&
+            Math.abs(outer.left - inner.left) < 1 &&
+            Math.abs(outer.right - inner.right) < 1 &&
+            Math.abs(outer.bottom - inner.bottom) < 1
+          );
+        })
+      )
+      .toBe(true);
+    const scroll = drawer.locator('.review-detail-scroll');
+    expect(
+      await scroll.evaluate((element) => element.scrollWidth - element.clientWidth)
+    ).toBeLessThanOrEqual(1);
+    if (viewport.size.height === 560) {
+      for (const [height, previewHeight] of [
+        [619, '64px'],
+        [620, '64px'],
+        [621, '96px'],
+      ] as const) {
+        await page.setViewportSize({ width: viewport.size.width, height });
+        await expect(preview).toHaveCSS('height', previewHeight);
+      }
+      await page.setViewportSize({ width: 1279, height: 560 });
+      const workspace = page.locator('.sniptale-image-page');
+      expect(
+        await workspace.evaluate((element) => element.scrollWidth - element.clientWidth)
+      ).toBeGreaterThan(0);
+      await workspace.evaluate((element) => {
+        element.scrollLeft = element.scrollWidth;
+      });
+      expect(await workspace.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+      expect(
+        await scroll.evaluate((element) => element.scrollWidth - element.clientWidth)
+      ).toBeLessThanOrEqual(1);
+      await page.setViewportSize(viewport.size);
+    }
+    await expect(apply).toBeInViewport();
+    await scroll.evaluate((element) => (element.scrollTop = 0));
+    await noHorizontalScroll(page);
+    await page.screenshot({
+      path: info.outputPath('svg-appearance-drawer.png'),
+      fullPage: false,
+      animations: 'disabled',
+    });
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await back.click();
+    await expect(drawer).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await expect(card.locator('img')).toHaveAttribute('src', original!);
+    await trigger.click();
+    await dark.click();
+    await opacity.press('ArrowLeft');
+    await apply.click();
+    await expect(drawer).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await expect(card.locator('img')).not.toHaveAttribute('src', original!);
+    expect(await history(page)).toBe(baseline);
+  });
+
   test(`vector collection search keeps clear and keyboard navigation ${viewport.name}`, async ({
     page,
     hostOrigin,

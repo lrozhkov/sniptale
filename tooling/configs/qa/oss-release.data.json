@@ -471,7 +471,7 @@
     },
     {
       "archivePath": "THIRD_PARTY_NOTICES.md",
-      "sha256": "9b03a0a6c0af6fac8741d4c2e8c0c4ad5c11276fa27f6dce87f9b93d487e1afb",
+      "sha256": "29ee320935b288b372a2e921ea933b3d2dec3638f98ab8d94511990d09f2e812",
       "source": "THIRD_PARTY_NOTICES.md"
     },
     {
@@ -536,12 +536,12 @@
     },
     {
       "archivePath": "apps/extension/src/editor/raster-editing/vendor/NOTICE.txt",
-      "sha256": "180a6efecad16728850abc3a2c9e630eb445b16137e0e6ed8cee29673aed8a03",
+      "sha256": "ba515908e666c7cd27a228cfdbcdf71fba24d3a8ca81bde735316cb1ce148ac4",
       "source": "apps/extension/src/editor/raster-editing/vendor/NOTICE.txt"
     },
     {
       "archivePath": "apps/extension/src/editor/raster-editing/vendor/provenance.json",
-      "sha256": "9c26643f25e139be15f954e8200cde51cfd036b1e97601ff797b9acc8b8f45cc",
+      "sha256": "b0f3ec6950dbf90d2864d2b9f1d27edab3ad560c107cff3a29aa2fd8246e8a1d",
       "source": "apps/extension/src/editor/raster-editing/vendor/provenance.json"
     },
     {
@@ -832,10 +832,10 @@
         "licensePath": "apps/extension/src/editor/raster-editing/vendor/LICENSE",
         "licenseSha256": "0234a0861b38c1f3c9198b0f048a1b713bf3b1b198b5cced343acc7335b90785",
         "noticePath": "apps/extension/src/editor/raster-editing/vendor/NOTICE.txt",
-        "noticeSha256": "180a6efecad16728850abc3a2c9e630eb445b16137e0e6ed8cee29673aed8a03",
+        "noticeSha256": "ba515908e666c7cd27a228cfdbcdf71fba24d3a8ca81bde735316cb1ce148ac4",
         "provenancePath": "apps/extension/src/editor/raster-editing/vendor/provenance.json",
-        "provenanceSha256": "9c26643f25e139be15f954e8200cde51cfd036b1e97601ff797b9acc8b8f45cc",
-        "modifications": "Sniptale extracts flood-fill, Bezier, and stamp-spacing algorithms with their required helpers. It adds typed source geometry, bounded reads, and row-safe growth. It adds immutable retained planes, independent hardness, Restore mode, selection clipping, and crop clipping. It removes upstream UI, Canvas, pressure, and history dependencies. It adds source-over paint with explicit color and opacity, and incremental preview patches.",
+        "provenanceSha256": "b0f3ec6950dbf90d2864d2b9f1d27edab3ad560c107cff3a29aa2fd8246e8a1d",
+        "modifications": "Sniptale adapts flood fill for typed source geometry, bounded reads, and row-safe growth. The brush uses immutable source planes, independent hardness, Restore mode, selection and crop clipping, and source-over paint with color alpha. It sweeps a circle between pointer samples and updates the affected preview region.",
         "artifacts": [
           {
             "path": "apps/extension/src/editor/raster-editing/vendor/flood-fill.ts",
@@ -844,14 +844,8 @@
             "sourceSha256": "c571c4fbc0ff4f4f1df1aedd01af02aadabc7226af187d1001fd26487875a5c0"
           },
           {
-            "path": "apps/extension/src/editor/raster-editing/vendor/bezier-line.ts",
-            "sha256": "52cf50f07c10807a44b8b3b36a1738f0e5ee9b96a9bc1e1a4e7fe21efa7b6568",
-            "sourceUrl": "https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/bb/math/line.ts",
-            "sourceSha256": "6336d91fcc70507bb67765310b7bbb3d6e77bbb316e0c0ff9fb443444c6815d0"
-          },
-          {
             "path": "apps/extension/src/editor/raster-editing/brush.ts",
-            "sha256": "9e44f82752bfcdc8ef3dc0783194b116c7cb8c7831c8757c00ca13579954ed93",
+            "sha256": "006cff216f6b04b4653345ccb066c06975fb08b7c14876953ac5400b5f55fa75",
             "sourceUrl": "https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/klecks/brushes/eraser-brush.ts",
             "sourceSha256": "9aa231d02d555a3a13976a22ad74ce0f2f24c0e98e8e741c3f78971206dbb007"
           }
@@ -952,7 +946,7 @@
         "licensePath": "apps/extension/src/features/image-filters/vendor/pixi-filters/LICENSE",
         "noticePath": "apps/extension/src/features/image-filters/vendor/pixi-filters/NOTICE.txt",
         "provenancePath": "apps/extension/src/features/image-filters/vendor/pixi-filters/identity.json",
-        "modifications": "Adapt adjustment, clamped Kawase blur and bloom for the existing compositor device. Add Sniptale monochrome, sepia, sharpen, pixelate, vignette and deterministic grain. Reconstruct canonical source texels before interpolation. Use explicit logical coordinates, project time and valid premultiplied alpha. Provide an independent CPU image reference.",
+        "modifications": "Adapt adjustment, clamped Kawase blur and bloom for the existing compositor device. Add Sniptale monochrome, sepia, sharpen, pixelate, vignette and deterministic grain. Reconstruct canonical source texels before interpolation. Use explicit logical coordinates, project time and valid premultiplied alpha. Provide an independent CPU image reference with cached Kawase interpolation coordinates.",
         "artifacts": [
           {
             "path": "apps/extension/src/features/image-filters/shader.ts",
@@ -962,7 +956,7 @@
           },
           {
             "path": "apps/extension/src/features/image-filters/reference.ts",
-            "sha256": "450a1a4383b8472e4be3fca49ad42c266f0694647d236ce316640a16a7597186",
+            "sha256": "1a461677e27d7b21aba69283177dfa3479fa0c640ebbff45c4d656cb9b13f643",
             "sourceUrl": "https://codeload.github.com/pixijs/filters/tar.gz/e9d1ca987864f121680bb0d7e9612c05b37748de",
             "sourceSha256": "35a9c08c1a245f97181f62ed89e7ebe06b8559f4973f34abe47dd910a9fcc0b9"
           }

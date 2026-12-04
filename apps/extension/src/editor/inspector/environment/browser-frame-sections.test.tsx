@@ -9,8 +9,8 @@ vi.mock('../../../platform/i18n', async (importOriginal) => ({
   translate: (key: string) => key,
 }));
 
-vi.mock('../../chrome/ui', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../chrome/ui')>()),
+vi.mock('../../../ui/compact-inspector-controls', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../ui/compact-inspector-controls')>()),
   SelectField: (props: {
     label: string;
     onChange: (value: string) => void;
@@ -93,7 +93,9 @@ it.each([false, true])(
     });
 
     await act(async () => {
-      container?.querySelectorAll('button').forEach((button) => button.click());
+      container
+        ?.querySelector<HTMLButtonElement>('[data-testid="select-field-windowHeader.placement"]')
+        ?.click();
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -102,7 +104,7 @@ it.each([false, true])(
       canvasMode: fit ? 'resize' : 'keep-size',
       contentMode: fit ? 'push-down' : 'fit-content',
     });
-    expect(container?.querySelectorAll('[data-testid^="select-field-"]')).toHaveLength(1);
+    expect(syncBrowserFrame).toHaveBeenCalledOnce();
   }
 );
 
@@ -119,3 +121,33 @@ it('renders alternate labels for keep-size and fit-content browser behavior', ()
 
   expect(container?.textContent).toContain('Keep');
 });
+
+it.each([undefined, 'original'] as const)(
+  'changes header scale independently (%s)',
+  async (mode) => {
+    const syncBrowserFrame = vi.fn();
+    act(() => {
+      root?.render(
+        <BrowserFrameBehaviorSections
+          browserCanvasModeOptions={[]}
+          browserFrame={{
+            canvasMode: 'resize',
+            contentMode: 'push-down',
+            ...(mode ? { scaleMode: mode } : {}),
+          }}
+          syncBrowserFrame={syncBrowserFrame}
+        />
+      );
+    });
+    const control = container?.querySelector<HTMLButtonElement>(
+      '[data-testid="select-field-windowHeader.scale"]'
+    );
+    expect(control?.textContent).toBe(
+      mode ? 'windowHeader.scaleOriginal' : 'windowHeader.scaleAuto'
+    );
+    await act(async () => control?.click());
+    expect(syncBrowserFrame).toHaveBeenCalledExactlyOnceWith({
+      scaleMode: mode ? 'auto' : 'original',
+    });
+  }
+);

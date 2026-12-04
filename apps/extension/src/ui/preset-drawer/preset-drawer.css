@@ -26,6 +26,21 @@
   animation: review-preset-enter var(--sniptale-duration-normal) var(--sniptale-ease-standard);
 }
 
+.review-preset-host[data-inline] {
+  position: relative;
+  inset: auto;
+}
+
+.review-preset-host[data-inline]:empty {
+  display: none;
+}
+
+.review-preset-host[data-inline] > .review-preset-drawer {
+  position: relative;
+  inset: auto;
+  block-size: clamp(14rem, 55dvh, 30rem);
+}
+
 @keyframes review-preset-enter {
   from {
     transform: translateX(100%);
@@ -63,7 +78,7 @@
   align-items: center;
   gap: 4px;
   flex: none;
-  padding: 12px 12px 8px;
+  padding: 12px var(--review-preset-inline-inset, 12px) 8px;
   border-bottom: 1px solid var(--sniptale-color-border-soft);
 }
 
@@ -73,7 +88,7 @@
   gap: 6px;
   flex: none;
   min-block-size: 40px;
-  padding: 4px 8px;
+  padding: 4px var(--review-preset-inline-inset, 8px);
 }
 
 .review-preset-count {
@@ -108,7 +123,7 @@
 .review-preset-scroll {
   flex: 1;
   min-block-size: 0;
-  padding: 0 8px 8px;
+  padding: 0 var(--review-preset-inline-inset, 8px) 8px;
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -571,7 +586,7 @@
   grid-auto-columns: auto;
   gap: 4px;
   align-items: center;
-  padding: 8px;
+  padding: 8px var(--review-preset-inline-inset, 8px);
 }
 .review-preset-item {
   position: relative;
