@@ -104,6 +104,31 @@ it('does not wait for pending advisory work when a foreground request arrives', 
   expect(io.managers[1]!.dispose).toHaveBeenCalledOnce();
 });
 
+it('honors an explicit standby gate before the first foreground request', async () => {
+  const primary = createEffectRuntimeSandboxExecutor({ compositionBackend: 'gpu-scene' });
+  const warm = primary.createWarmExecutor!(() => false)!;
+  const request = createSandboxRenderRequest();
+  const pending = deferred();
+  const standby = io.managers[1]!;
+  standby.prepareGpuFrame.mockReturnValueOnce(pending.promise);
+  const warming = warm.prepareGpuFrame!(request);
+  try {
+    const foreground = await primary.prepareGpuFrame!({ ...request, requestId: 'foreground' });
+    expect(foreground.kind).toBe('frame');
+    if (foreground.kind === 'frame') foreground.bitmap.close();
+    expect(io.managers[0]!.prepareGpuFrame).toHaveBeenCalledOnce();
+    expect(standby.dispose).not.toHaveBeenCalled();
+    expect(io.managers).toHaveLength(2);
+  } finally {
+    pending.resolve(frame(request));
+    const result = await warming;
+    if (result.kind === 'frame') result.bitmap.close();
+    warm.dispose();
+    primary.dispose();
+  }
+  expect(standby.dispose).toHaveBeenCalledOnce();
+});
+
 it('keeps failed standby work out of the foreground session and failure budget', async () => {
   const primary = createEffectRuntimeSandboxExecutor({ compositionBackend: 'gpu-scene-plan' });
   const warm = primary.createWarmExecutor!()!;

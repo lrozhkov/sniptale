@@ -21,6 +21,7 @@ import {
   paintReviewCutTransition,
   reviewCutTransitionResultTimes,
   reviewCutTransitionSides,
+  upcomingReviewCutAnnotationInputs,
   paintReviewCutDissolve,
   paintReviewCutBlackout,
   type ReviewTransitionSample,
@@ -530,6 +531,35 @@ it('projects canonical transition endpoint result times with resultOffset and re
   expect(
     reviewCutTransitionResultTimes({ ...after, plan: { ...plan, seam: 0 } }, 0.1, 0)
   ).toBeNull();
+});
+
+it('declares only the fixed annotation samples of an upcoming physical cut', () => {
+  const pending = upcomingReviewCutAnnotationInputs([plan], 0.6, 1)!;
+  expect(pending.cut).toBe(plan);
+  const before = reviewCutTransitionAt(1.75, [plan])!;
+  const after = reviewCutTransitionAt(2.1, [plan])!;
+  expect(pending.times).toEqual([
+    reviewCutTransitionResultTimes(before, 1.75)![1],
+    reviewCutTransitionResultTimes(after, 2.1)![0],
+  ]);
+  expect(upcomingReviewCutAnnotationInputs([plan], 2.1, 1)).toEqual(pending);
+  expect(upcomingReviewCutAnnotationInputs([plan], 0.4, 1)).toBeUndefined();
+  expect(upcomingReviewCutAnnotationInputs([plan], 2.5, 1)).toBeUndefined();
+  expect(upcomingReviewCutAnnotationInputs([{ ...plan, after: 0 }], 1, 1)?.times).toEqual([2]);
+  expect(upcomingReviewCutAnnotationInputs([{ ...plan, before: 0 }], 1, 1)?.times).toEqual(
+    pending.times.slice(1)
+  );
+  expect(
+    upcomingReviewCutAnnotationInputs(
+      [
+        { ...plan, sourceSplit: 2 },
+        { ...plan, type: 'fade-black' },
+        { ...plan, scope: 'video' },
+      ],
+      1,
+      1
+    )
+  ).toBeUndefined();
 });
 
 it('uses the decoded frame covering a standalone split and keeps other layers on the live clock', async () => {

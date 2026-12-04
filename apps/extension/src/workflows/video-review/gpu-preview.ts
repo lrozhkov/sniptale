@@ -89,6 +89,7 @@ import {
   supportsPreparedReviewCutSide,
   type ReviewTransitionFrames,
   type ReviewTransitionSample,
+  type ReviewCutAnnotationInputs,
 } from './cut-transition-frames';
 import type { reviewCutTransitionAt } from '../../features/video/review/cuts';
 
@@ -119,6 +120,7 @@ interface ReviewGpuRenderInput {
   allowAnnotatedGlOverlap?: boolean;
   videoDissolveRaster?: { width: number; height: number };
   fixedCutSide?: ReviewGpuFixedEndpointLease;
+  annotationCutInputs?: ReviewCutAnnotationInputs;
   transition?: {
     blend: NonNullable<ReturnType<typeof reviewCutTransitionAt>>;
     frames: ReviewTransitionFrames;
@@ -445,6 +447,7 @@ export function createReviewGpuPreview(args: {
   let spotlightMaterials = createSceneSpotlightMaterialOwner();
   const lifetime = new AbortController();
   let sceneLifetime = new AbortController();
+  let annotationWarmSignal = AbortSignal.any([lifetime.signal, sceneLifetime.signal]);
   type AnnotationSource = NonNullable<ReviewGpuSceneInput['annotations']>;
   type FixedEndpointOutput = {
     scene: PreviewScene;
@@ -566,10 +569,44 @@ export function createReviewGpuPreview(args: {
     renderer = null;
     provider?.dispose();
   };
-  const warmUpcoming = (input: ReviewGpuSceneInput, provider: GpuPreviewRenderer) => {
+  const canPrepareFixedCutSide = (
+    input: Pick<ReviewGpuSceneInput, 'scene' | 'annotations' | 'sceneAt' | 'cameraOverride'>,
+    plan: ReviewCutAnnotationInputs['cut']
+  ) =>
+    args.preparedScene &&
+    !input.sceneAt &&
+    !input.cameraOverride &&
+    !input.scene.webcam?.enabled &&
+    (!input.annotations || input.annotations.maximumInFlight === 2) &&
+    reviewGpuPreviewConcurrency(input.scene, input.annotations?.maximumInFlight) === 2 &&
+    supportsPreparedReviewCutSide(plan, input.scene);
+  const warmUpcoming = (
+    input: ReviewGpuSceneInput,
+    provider: GpuPreviewRenderer,
+    effectPixelLimit?: number
+  ) => {
     if (!provider.preparePipelines || !input.annotations || input.signal.aborted || disposed)
       return;
     try {
+      const cutInputs = input.annotationCutInputs;
+      const sampleDimensions =
+        cutInputs?.cut.type === 'gl'
+          ? effectDimensions(input.dimensions, effectPixelLimit)
+          : input.dimensions;
+      const densityAt = (time: number, sizing: Dimensions) => {
+        const futureScene = resolveReviewPreviewSceneAtTime(input.scene, time);
+        const future = reviewPresentedGeometry(futureScene, input.dimensions, time);
+        return reviewGpuAnnotationDensity(futureScene.source, sizing, future.layout.videoTransform);
+      };
+      const cutRasters = [sampleDimensions];
+      if (
+        cutInputs &&
+        sampleDimensions !== input.dimensions &&
+        cutInputs.cut.before > 0 &&
+        cutInputs.cut.after > 0 &&
+        canPrepareFixedCutSide(input, cutInputs.cut)
+      )
+        cutRasters.unshift(input.dimensions);
       input.annotations.warmUpcomingGpu({
         time: input.geometry.resultTime,
         fps: input.fps ?? 30,
@@ -578,16 +615,19 @@ export function createReviewGpuPreview(args: {
           : {}),
         context: provider,
         inputs: [input.scene, input.dimensions],
-        signal: sceneLifetime.signal,
-        densityAt(time) {
-          const futureScene = resolveReviewPreviewSceneAtTime(input.scene, time);
-          const future = reviewPresentedGeometry(futureScene, input.dimensions, time);
-          return reviewGpuAnnotationDensity(
-            futureScene.source,
-            input.dimensions,
-            future.layout.videoTransform
-          );
-        },
+        signal: annotationWarmSignal,
+        ...(cutInputs
+          ? {
+              cutInputs: {
+                ...cutInputs,
+                rasters: cutRasters.map((sizing) => ({
+                  identity: sizing,
+                  densityAt: (time) => densityAt(time, sizing),
+                })),
+              },
+            }
+          : {}),
+        densityAt: (time) => densityAt(time, input.dimensions),
         prepare(entry, time) {
           const futureScene = resolveReviewPreviewSceneAtTime(input.scene, time);
           const future = reviewPresentedGeometry(futureScene, input.dimensions, time);
@@ -2061,7 +2101,7 @@ export function createReviewGpuPreview(args: {
           warmedEffectsProviders.add(provider);
           provider.warmRasterEffectsPipeline();
         }
-        warmUpcoming(input, provider);
+        warmUpcoming(input, provider, output.effectPixelLimit);
         publicationHolds++;
         acquiredOutput = null;
         let released = false;
@@ -2196,13 +2236,10 @@ export function createReviewGpuPreview(args: {
         resultOffset
       )?.[index];
       if (
-        !args.preparedScene ||
         !renderer ||
         time === undefined ||
         input.signal.aborted ||
-        input.scene.webcam?.enabled ||
-        (input.annotations && input.annotations.maximumInFlight !== 2) ||
-        !supportsPreparedReviewCutSide(blend.plan, input.scene)
+        !canPrepareFixedCutSide(input, blend.plan)
       )
         return false;
       const frame = sample.toVideoFrame?.();
@@ -2262,6 +2299,7 @@ export function createReviewGpuPreview(args: {
     releaseScene() {
       sceneLifetime.abort();
       sceneLifetime = new AbortController();
+      annotationWarmSignal = AbortSignal.any([lifetime.signal, sceneLifetime.signal]);
       // Borrowed artwork remains valid until the active GPU transaction settles.
       if (active) sceneReleased = true;
       else clear();

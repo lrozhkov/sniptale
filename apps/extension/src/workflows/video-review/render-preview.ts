@@ -133,6 +133,7 @@ import {
   paintReviewCutTransition,
   paintReviewCutDissolve,
   reviewCutTransitionResultTimes,
+  type ReviewCutAnnotationInputs,
   supportsPreparedReviewCutSide,
   reviewCutTransitionSides,
   paintReviewCutBlackout,
@@ -173,6 +174,7 @@ type Frame = {
   beforePresentationDraw?(): void;
   /** A nearby composition sample for pipeline compilation with the captured source borrow. */
   boundary?: { resultTime: number; transition?: Frame['transition'] };
+  annotationCutInputs?: ReviewCutAnnotationInputs;
   /** Set by the mounted Gallery session during playback. */
   playback?: boolean;
   /** Max pixels per scalable effect pass, independent of the presentation raster. */
@@ -921,6 +923,7 @@ async function drawPreparedFrame(
         ...(frame.camera ? { camera: frame.camera } : {}),
         ...(frame.cameraTransform ? { cameraOverride: frame.cameraTransform } : {}),
         ...(frame.transition ? { transition: frame.transition } : {}),
+        ...(frame.annotationCutInputs ? { annotationCutInputs: frame.annotationCutInputs } : {}),
         ...(videoDissolveRaster ? { videoDissolveRaster } : {}),
         ...(fixedCutSide ? { fixedCutSide } : {}),
         ...(allowAnnotatedGlOverlap ? { allowAnnotatedGlOverlap: true } : {}),
@@ -2932,8 +2935,8 @@ export function createReviewPreviewRenderer(args: {
       const warmSignal = AbortSignal.any([signal, current.assets.lifetime.signal]);
       return current.assets.gpu.prepareGlTransition(selection, warmSignal);
     },
-    cancelWarmAnnotations() {
-      current?.assets.annotations?.cancelWarm(true);
+    cancelWarmAnnotations(options?: { preserveCutInputs?: boolean }) {
+      current?.assets.annotations?.cancelWarm(true, options);
     },
     dispose() {
       if (disposed) return;

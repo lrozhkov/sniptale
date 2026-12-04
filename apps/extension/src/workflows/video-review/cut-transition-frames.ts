@@ -235,6 +235,33 @@ function cutTransitionSideTimes(
   return beforeSeam ? [resultTime, seam] : [beforeEndpoint(seam), resultTime];
 }
 
+/** Result-clock annotation inputs that stay fixed while the other side of a cut moves. */
+export function upcomingReviewCutAnnotationInputs(
+  plans: readonly ReviewCutTransitionPlan[],
+  time: number,
+  lead: number
+) {
+  const cut = plans.find(
+    (plan) =>
+      plan.type !== 'fade-black' &&
+      plan.scope !== 'video' &&
+      plan.sourceSplit === undefined &&
+      plan.seam > 0 &&
+      (plan.before > 0 || plan.after > 0) &&
+      plan.seam - plan.before <= time + lead &&
+      time < plan.seam + plan.after
+  );
+  if (!cut) return undefined;
+  const times = [];
+  if (cut.before > 0) times.push(cutTransitionSideTimes(true, time, cut.seam)[1]);
+  if (cut.after > 0) times.push(cutTransitionSideTimes(false, time, cut.seam)[0]);
+  return { cut, times };
+}
+
+export type ReviewCutAnnotationInputs = NonNullable<
+  ReturnType<typeof upcomingReviewCutAnnotationInputs>
+> & { mapRevision: number };
+
 /** Canonical rendered endpoint result times for a transition, or null when timing inputs are invalid. */
 export function reviewCutTransitionResultTimes(
   blend: NonNullable<ReturnType<typeof reviewCutTransitionAt>>,

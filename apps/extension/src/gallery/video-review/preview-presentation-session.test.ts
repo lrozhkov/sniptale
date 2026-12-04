@@ -404,6 +404,38 @@ it.each([true, false])('respects primary warm refusal without unowned fallback (
   owner.dispose();
 });
 
+it('preserves exact annotation inputs on playback refreshes and clears them on pause', () => {
+  const cancelWarmAnnotations = vi.fn();
+  io.renderer.mockReturnValue({
+    dispose: vi.fn(),
+    maximumInFlight: () => 2,
+    cancelWarmAnnotations,
+  });
+  const input = {
+    video: { current: null },
+    playing: true,
+    preferences: { renderer: 'gpu', frameRate: 'current', pausedQuality: 'same' },
+    pausedResultTime: 0,
+  };
+  const owner = createManualPresentationOwner(
+    (() => ({ input, placement: null })) as unknown as Parameters<
+      typeof createManualPresentationOwner
+    >[0],
+    vi.fn(),
+    vi.fn(),
+    vi.fn()
+  );
+  const description = {} as Parameters<typeof owner.update>[0];
+  owner.update(description, 1, false);
+  owner.update({ ...description }, 2, false);
+  expect(cancelWarmAnnotations).toHaveBeenLastCalledWith({ preserveCutInputs: true });
+
+  input.playing = false;
+  owner.update(description, 3, false);
+  expect(cancelWarmAnnotations).toHaveBeenLastCalledWith();
+  owner.dispose();
+});
+
 it('cancels annotation preparation on seek and resumes the source clock only after readiness', () => {
   const cancelWarm = vi.fn(),
     invalidate = vi.fn(),

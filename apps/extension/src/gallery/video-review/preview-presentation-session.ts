@@ -71,7 +71,10 @@ import {
   createPresentationAdmission,
   reviewPreviewReadyFrameCapacity,
 } from './preview-presentation-admission';
-import { supportsPreparedReviewCutSide } from '../../workflows/video-review/cut-transition-frames';
+import {
+  supportsPreparedReviewCutSide,
+  upcomingReviewCutAnnotationInputs,
+} from '../../workflows/video-review/cut-transition-frames';
 import { reviewPresentedGeometry } from '../../workflows/video-review/gpu-preview-geometry';
 import {
   MAX_PREVIEW_RANGE_HANDOFF_FRAMES,
@@ -128,6 +131,7 @@ type PreparedSourcePosition = {
   speedSamples?: PreparedSpeedSamples;
 };
 const SOURCE_PREPARATION_LEAD = 1;
+const ANNOTATION_PREPARATION_LEAD = 2;
 // This prepares the entire bounded speed interval while ordinary playback still owns the screen.
 const FAST_SOURCE_PREPARATION_LEAD = 3;
 const SOURCE_HANDOFF_WINDOW = 0.25;
@@ -2448,6 +2452,20 @@ class ManualPresentationSession {
       this.rollout.readyImages
         ? (PREVIEW_EFFECT_PIXELS_AT_30_FPS * 30) / Math.max(30, frame.fps ?? 30)
         : undefined;
+    const boundaryPlan = this.boundaryPlan;
+    const annotationCutInputs =
+      this.playing &&
+      !this.interacting &&
+      this.rollout.preparedScene &&
+      boundaryPlan &&
+      (!position || position.mapRevision === boundaryPlan.mapRevision) &&
+      this.current?.scene.annotationEffects?.lane.enabled
+        ? upcomingReviewCutAnnotationInputs(
+            boundaryPlan.transitions,
+            frame.resultTime,
+            ANNOTATION_PREPARATION_LEAD
+          )
+        : undefined;
     const presentationFrame = {
       ...frame,
       playback: this.playing,
@@ -2459,6 +2477,9 @@ class ManualPresentationSession {
         : {}),
       ...(request.deadlineSlots ? { deadlineSlots: request.deadlineSlots } : {}),
       ...(boundary ? { boundary: boundary.value } : {}),
+      ...(annotationCutInputs && boundaryPlan
+        ? { annotationCutInputs: { ...annotationCutInputs, mapRevision: boundaryPlan.mapRevision } }
+        : {}),
       ...(beforePresentationDraw ? { beforePresentationDraw } : {}),
     };
     const renderLive = () =>
@@ -2934,7 +2955,9 @@ class ManualPresentationSession {
       this.installRenderer();
     }
     if (this.current !== description || this.sequence !== generation || !active || !input.playing) {
-      this.renderer.cancelWarmAnnotations?.();
+      if (active && input.playing && !interacting)
+        this.renderer.cancelWarmAnnotations?.({ preserveCutInputs: true });
+      else this.renderer.cancelWarmAnnotations?.();
       this.cancelFixedCutPreparation();
     }
     if (!coalescing && !adopted) {

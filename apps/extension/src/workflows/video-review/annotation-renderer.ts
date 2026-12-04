@@ -6,7 +6,7 @@ import {
 } from '../../contracts/effect-runtime/animation';
 import type { GpuPreviewLayer } from '../../features/video/composition/canvas/gpu-preview';
 import { prepareEffectRuntimeGpuFramePlans } from '../../features/video/composition/effect-runtime/runtime/gpu-driver';
-import { createEffectRuntimeGpuFrameLedger } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
+import { EffectRuntimeFrameError } from '../../features/video/composition/effect-runtime/runtime/frame-error';
 import {
   resolveAnimationObjectRenderBounds,
   resolveAnimationObjectBitmapBounds,
@@ -18,6 +18,8 @@ import { renderEffectRuntimeFramePlans } from '../../features/video/composition/
 import {
   closeEffectRuntimeBitmap,
   createEffectRuntimeCompositionResourceLedger,
+  createEffectRuntimeGpuFrameLedger,
+  createEffectRuntimeGpuFrameLifetime,
 } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
 import type {
   EffectRuntimeFramePlan,
@@ -171,16 +173,38 @@ export async function createReviewAnnotationRenderer(
   let foregroundTime = -Infinity;
   let geometryPreview: ReviewAnnotationEffect | null = null;
   const warmLookaheadSeconds = 2;
+  const maximumWarmCohort = 4;
   let preparedCohort:
     | { key: string; executor: EffectRuntimeSandboxExecutor; context: object | undefined }
     | undefined;
   const releases = new Set<() => void>();
+  const warmFrameLedger = createEffectRuntimeGpuFrameLedger((bytes) =>
+    deps.resources.bytes('annotation-warm-plan-resources', bytes)
+  );
+  type CutInputSample = {
+    time: number;
+    key: string;
+    cohort: ReturnType<typeof describe>;
+    frames?: ReadonlyMap<string, EffectRuntimeGpuPreparedFrame>;
+  };
+  type CutInputPreparation = {
+    cut: object;
+    mapRevision: number;
+    context: object;
+    signal: AbortSignal;
+    rasters: readonly object[];
+    samples: readonly CutInputSample[];
+    attempts: number;
+    retry: boolean;
+  };
+  let cutInputs: CutInputPreparation | undefined;
   let warm:
     | {
         controller: AbortController;
         executor: EffectRuntimeSandboxExecutor;
         closed: boolean;
-        start: number;
+        start?: number;
+        cutSample?: CutInputSample;
         frames: ReadonlyMap<string, EffectRuntimeGpuPreparedFrame> | undefined;
       }
     | undefined;
@@ -205,11 +229,26 @@ export async function createReviewAnnotationRenderer(
         fps: number;
       }
     | undefined;
-  const cancelWarm = (resetAttempt = false) => {
+  const disposeCutSamples = (samples: readonly CutInputSample[]) => {
+    for (const { frames } of samples)
+      if (frames) for (const frame of frames.values()) frame.dispose();
+  };
+  const clearCutInputs = () => {
+    const inputs = cutInputs;
+    cutInputs = undefined;
+    if (!inputs) return;
+    inputs.signal.removeEventListener('abort', clearCutInputs);
+    if (warm && warm.start === undefined) cancelWarm();
+    disposeCutSamples(inputs.samples);
+  };
+  const cancelWarm = (resetAttempt = false, options?: { preserveCutInputs?: boolean }) => {
     if (resetAttempt) {
       attempted = undefined;
       foregroundTime = -Infinity;
       warmClock = undefined;
+      if (options?.preserveCutInputs) {
+        if (warm && warm.start === undefined) return;
+      } else clearCutInputs();
     }
     const flight = warm;
     warm = undefined;
@@ -337,6 +376,17 @@ export async function createReviewAnnotationRenderer(
           entry.instance.attachment,
         ])
     );
+  const sampleKey = (entries: ReturnType<typeof describe>) =>
+    JSON.stringify([
+      cohortKey(entries),
+      entries.map(({ plan }) => [
+        plan.snapshotId,
+        plan.time,
+        plan.progress,
+        plan.frameIndex,
+        plan.fps,
+      ]),
+    ]);
   const warmCohort = (
     args: {
       instances?: readonly ReviewAnnotationEffect[];
@@ -349,7 +399,7 @@ export async function createReviewAnnotationRenderer(
     entry,
     ...describe(time, args.densityAt(time), args.fps, args.instances)
       .filter((candidate) => candidate.instance.id !== entry.instance.id)
-      .slice(0, 3),
+      .slice(0, maximumWarmCohort - 1),
   ];
   type WarmGpuPreparation = {
     time: number;
@@ -358,6 +408,12 @@ export async function createReviewAnnotationRenderer(
     inputs?: readonly object[];
     signal: AbortSignal;
     instances?: readonly ReviewAnnotationEffect[];
+    cutInputs?: {
+      cut: object;
+      mapRevision: number;
+      times: readonly number[];
+      rasters?: readonly { identity: object; densityAt(time: number): Record<Plane, Size> }[];
+    };
     densityAt(time: number): Record<Plane, Size>;
     prepare(
       entry: ReturnType<typeof describe>[number] & { source: GpuPreviewLayer['source'] },
@@ -387,17 +443,16 @@ export async function createReviewAnnotationRenderer(
       if (warm === flight) cancelWarm();
     };
     args.signal.addEventListener('abort', cancel, { once: true });
-    const ledger = createEffectRuntimeGpuFrameLedger((bytes) =>
-      deps.resources.bytes('annotation-warm-plan-resources', bytes)
-    );
     try {
       const cohort =
-        flight.executor.maximumWarmFrames === 4 ? warmCohort(args, entry, time) : [entry];
+        flight.executor.maximumWarmFrames === maximumWarmCohort
+          ? warmCohort(args, entry, time)
+          : [entry];
       const frames = await prepareEffectRuntimeGpuFramePlans({
         executor: flight.executor,
         plans: cohort.map((candidate) => candidate.plan),
         documents: documentsFor(cohort),
-        ledger,
+        ledger: warmFrameLedger,
         signal: flight.controller.signal,
       });
       flight.frames = frames;
@@ -428,6 +483,161 @@ export async function createReviewAnnotationRenderer(
       args.signal.removeEventListener('abort', cancel);
       if (warm === flight) warm = undefined;
     }
+  };
+  const prepareCutInputs = async (
+    inputs: CutInputPreparation,
+    flight: NonNullable<typeof warm>
+  ) => {
+    const scheduled = inputs.samples;
+    try {
+      for (const sample of scheduled) {
+        flight.controller.signal.throwIfAborted();
+        const { cohort } = sample;
+        if (
+          !inputs.samples.includes(sample) ||
+          sample.frames ||
+          cohort.length > (flight.executor.maximumWarmFrames ?? 1)
+        )
+          continue;
+        flight.cutSample = sample;
+        const frames = await prepareEffectRuntimeGpuFramePlans({
+          executor: flight.executor,
+          plans: cohort.map((entry) => entry.plan),
+          documents: documentsFor(cohort),
+          ledger: warmFrameLedger,
+          signal: flight.controller.signal,
+        });
+        if (
+          cutInputs === inputs &&
+          inputs.samples.includes(sample) &&
+          !flight.controller.signal.aborted
+        ) {
+          sample.frames = frames;
+        } else {
+          for (const frame of frames.values()) frame.dispose();
+        }
+      }
+    } catch (error) {
+      // One early standby loss can be retried without changing foreground admission.
+      inputs.retry =
+        inputs.attempts === 1 &&
+        !flight.controller.signal.aborted &&
+        error instanceof EffectRuntimeFrameError &&
+        (error.code === 'crashed' || error.code === 'stale');
+    } finally {
+      if (warm === flight) {
+        if (inputs.samples.some((sample) => !scheduled.includes(sample))) {
+          inputs.attempts = 0;
+          inputs.retry = false;
+        }
+        cancelWarm();
+      }
+    }
+  };
+  const replaceCutSamples = (inputs: CutInputPreparation, samples: readonly CutInputSample[]) => {
+    const previous = inputs.samples;
+    const retained = samples.map(
+      (sample) =>
+        previous.find(({ time, key }) => time === sample.time && key === sample.key) ?? sample
+    );
+    inputs.samples = retained;
+    if (warm?.cutSample && !retained.includes(warm.cutSample)) {
+      cancelWarm();
+      inputs.attempts = 0;
+      inputs.retry = false;
+    }
+    if (
+      (!warm || warm.start !== undefined) &&
+      retained.some((sample) => !previous.includes(sample))
+    ) {
+      inputs.attempts = 0;
+      inputs.retry = false;
+    }
+    disposeCutSamples(previous.filter((sample) => !retained.includes(sample)));
+  };
+  const reconcileCutInputs = (
+    args: WarmGpuPreparation,
+    demand: NonNullable<WarmGpuPreparation['cutInputs']>,
+    sameWarmScope: boolean
+  ): CutInputPreparation => {
+    const previous = cutInputs;
+    const sameCut =
+      previous &&
+      previous.cut === demand.cut &&
+      previous.mapRevision === demand.mapRevision &&
+      previous.context === args.context &&
+      previous.signal === args.signal;
+    const rasters = demand.rasters?.map(({ identity }) => identity) ?? [];
+    if (
+      sameCut &&
+      sameWarmScope &&
+      previous.rasters.length === rasters.length &&
+      previous.rasters.every((value, index) => value === rasters[index])
+    )
+      return previous;
+    const sampling = demand.rasters ?? [{ densityAt: args.densityAt }];
+    const planned = sampling.flatMap(({ densityAt }) =>
+      demand.times.flatMap((time) => {
+        const cohort = describe(time, densityAt(time), args.fps, args.instances);
+        return cohort.length && cohort.length <= maximumWarmCohort
+          ? [{ time, key: sampleKey(cohort), cohort }]
+          : [];
+      })
+    );
+    const samples = planned.filter(
+      ({ time, key }, index) =>
+        planned.findIndex((sample) => sample.time === time && sample.key === key) === index
+    );
+    if (sameCut) {
+      // The admitted raster set can change while an exact sample is still needed.
+      replaceCutSamples(previous, samples);
+      previous.rasters = rasters;
+      return previous;
+    }
+    clearCutInputs();
+    cutInputs = {
+      cut: demand.cut,
+      mapRevision: demand.mapRevision,
+      context: args.context,
+      signal: args.signal,
+      rasters,
+      samples,
+      attempts: 0,
+      retry: false,
+    };
+    args.signal.addEventListener('abort', clearCutInputs, { once: true });
+    return cutInputs;
+  };
+  const warmCutInputs = (
+    args: WarmGpuPreparation,
+    demand: NonNullable<WarmGpuPreparation['cutInputs']>,
+    sameWarmScope: boolean
+  ): boolean => {
+    const inputs = reconcileCutInputs(args, demand, sameWarmScope);
+    if (!inputs.samples.some((sample) => !sample.frames)) return false;
+    if (warm && warm.start === undefined) return true;
+    if (inputs.attempts && !inputs.retry) return false;
+    if (inputs.retry) {
+      const deadline = args.time + 2 / args.fps;
+      if (!inputs.samples.some(({ time, frames }) => time >= deadline && !frames)) return false;
+    }
+    cancelWarm();
+    inputs.attempts++;
+    inputs.retry = false;
+    const isolated = deps.createWarmExecutor?.(executor, () => false);
+    if (!isolated?.prepareGpuFrame) {
+      isolated?.dispose();
+      return false;
+    }
+    const flight = {
+      controller: new AbortController(),
+      executor: isolated,
+      closed: false,
+      frames: undefined,
+    };
+    warm = flight;
+    void prepareCutInputs(inputs, flight);
+    return true;
   };
   let gpuLedger: ReturnType<typeof createEffectRuntimeGpuFrameLedger> | undefined;
   const owner = {
@@ -462,6 +672,9 @@ export async function createReviewAnnotationRenderer(
           instances,
           fps: args.fps,
         };
+        if (args.cutInputs) {
+          if (warmCutInputs(args, args.cutInputs, sameWarmScope)) return;
+        } else clearCutInputs();
         const unchanged = matchesWarmInput(args, instances);
         if (
           unchanged &&
@@ -566,7 +779,7 @@ export async function createReviewAnnotationRenderer(
       const advanceClock = options?.advanceClock !== false;
       if (advanceClock && Number.isFinite(time) && time > foregroundTime) foregroundTime = time;
       const planned = describe(time, density, fps, instances);
-      if (advanceClock && warm && foregroundTime >= warm.start) cancelWarm();
+      if (advanceClock && warm?.start !== undefined && foregroundTime >= warm.start) cancelWarm();
       executor ??= (deps.createExecutor ?? createEffectRuntimeSandboxExecutor)();
       if (!executor.prepareGpuFrame) {
         const legacy = await owner.render(time, density, fps, signal, instances);
@@ -595,19 +808,33 @@ export async function createReviewAnnotationRenderer(
           },
         };
       }
-      const frames = await gpuFrameReuse.prepare({
-        executor,
-        plans: planned.map((entry) => entry.plan),
-        documents: documentsFor(planned),
-        ledger: gpuLedger,
-        signal,
-      });
-      if (planned.length)
+      const candidates = cutInputs?.samples.filter(
+        (sample) => sample.time === time && sample.frames
+      );
+      const key = candidates?.length ? sampleKey(planned) : undefined;
+      const sample = candidates?.find((candidate) => candidate.key === key);
+      let frames: ReadonlyMap<string, EffectRuntimeGpuPreparedFrame>;
+      if (sample?.frames) {
+        frames = new Map(
+          [...sample.frames].map(([id, frame]) => {
+            const lease = frame.retain();
+            return [id, { ...frame, ...createEffectRuntimeGpuFrameLifetime(lease.release) }];
+          })
+        );
+      } else {
+        frames = await gpuFrameReuse.prepare({
+          executor,
+          plans: planned.map((entry) => entry.plan),
+          documents: documentsFor(planned),
+          ledger: gpuLedger,
+          signal,
+        });
         preparedCohort = {
           key: cohortKey(planned),
           executor,
           context: executor.gpuFrameReuseContext,
         };
+      }
       let released = false;
       const release = () => {
         if (released) return;

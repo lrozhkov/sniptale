@@ -1913,6 +1913,74 @@ it('releases annotation outputs after endpoint device failure before fallback', 
   f.owner.dispose();
 });
 
+it('aborts annotation warm ownership when the provider fails during a later frame', async () => {
+  const f = fixture();
+  const annotation = borrowedAnnotations();
+  const warmUpcomingGpu = vi.fn<typeof annotation.annotations.warmUpcomingGpu>();
+  const annotations = { ...annotation.annotations, warmUpcomingGpu };
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    preparePipelines: vi.fn(async () => {}),
+  });
+  expect(await f.owner.render({ ...f.input, annotations })).toBe(true);
+  const signal = warmUpcomingGpu.mock.lastCall![0].signal;
+  expect(signal.aborted).toBe(false);
+  io.render.mockRejectedValueOnce(new GpuPreviewDeviceError('Device lost'));
+  expect(await f.owner.render({ ...f.input, annotations })).toBe(false);
+  expect(signal.aborted).toBe(true);
+  expect(warmUpcomingGpu).toHaveBeenCalledOnce();
+  expect(annotation.bitmaps.every((bitmap) => bitmap.close.mock.calls.length === 1)).toBe(true);
+  f.owner.dispose();
+});
+
+it('uses a scaled GL working raster only for cut annotation samples', async () => {
+  const f = fixture();
+  const annotation = borrowedAnnotations();
+  const warmUpcomingGpu = vi.fn<typeof annotation.annotations.warmUpcomingGpu>();
+  const annotations = { ...annotation.annotations, warmUpcomingGpu };
+  const canvas = {} as HTMLCanvasElement;
+  const surface = { canvas, present: vi.fn(async () => {}), dispose: vi.fn() };
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    createSurface: () => surface,
+    preparePipelines: vi.fn(async () => {}),
+  });
+  const result = await f.owner.renderPresentation({
+    ...f.input,
+    annotations,
+    playback: true,
+    effectPixelLimit: 160 * 90,
+    acquireOutput: () => ({ canvas, surface, release: vi.fn() }),
+    annotationCutInputs: {
+      cut: {
+        id: 'cut',
+        type: 'gl',
+        selection: createGlTransitionSelection('BowTie')!,
+        easing: 'LINEAR',
+        seam: 3,
+        before: 0.3,
+        after: 0.3,
+        left: { start: 0, end: 3 },
+        right: { start: 4, end: 6 },
+      },
+      mapRevision: 7,
+      times: [3],
+    },
+  });
+  if (result) result.release();
+  const args = warmUpcomingGpu.mock.lastCall![0];
+  expect(args.densityAt(2.5).viewport).toEqual({ width: 0.5, height: 0.5 });
+  expect(args.inputs).toEqual([scene, dimensions]);
+  expect(args.cutInputs?.rasters?.map((raster) => raster.densityAt(3).viewport)).toEqual([
+    { width: 0.25, height: 0.25 },
+  ]);
+  f.owner.dispose();
+});
+
 it('releases the completed endpoint when acquisition of the next annotation batch fails', async () => {
   const f = fixture();
   const annotation = borrowedAnnotations();
@@ -4262,6 +4330,43 @@ it.each(['dissolve', 'Shatter', 'Accordion', 'LightningFlash', 'DisplacementMap'
     }
   }
 );
+
+it('declares the full raster borrowed by a prepared GL side alongside its scaled fallback', async () => {
+  const g = await glAnnotatedPresentationFixture({ start: 1.5, end: 6 }, true, 1);
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    createSurface: () => ({ present: g.present, dispose: vi.fn() }),
+    preparePipelines: vi.fn(async () => {}),
+  });
+  const { transition, ...ordinary } = g.input;
+  const cut = transition.blend.plan;
+  g.gates.forEach((gate) => gate.resolve());
+  try {
+    const frame = await g.f.owner.renderPresentation({
+      ...ordinary,
+      sourceTime: 0.5,
+      geometry: reviewPresentedGeometry(g.input.scene, dimensions, 0.5),
+      effectPixelLimit: 160 * 90,
+      annotationCutInputs: { cut, mapRevision: 7, times: [cut.seam] },
+    });
+    if (frame) frame.release();
+    const warm = vi.mocked(g.annotations.warmUpcomingGpu).mock.lastCall![0];
+    const readyDensities = warm.cutInputs?.rasters?.map((raster) => raster.densityAt(cut.seam));
+    expect(readyDensities?.map((density) => density.viewport)).toEqual([
+      { width: 0.5, height: 0.5 },
+      { width: 0.25, height: 0.25 },
+    ]);
+    expect(await g.f.owner.prepareFixedCutSide(g.input)).toBe(true);
+    const [time, density, , , , options] = vi.mocked(g.annotations.prepareGpu).mock.lastCall!;
+    expect(time).toBe(cut.seam);
+    expect(density).toEqual(readyDensities?.[0]);
+    expect(options).toEqual({ advanceClock: false });
+  } finally {
+    g.f.owner.dispose();
+  }
+});
 
 it('retains independently styled physical dissolve sides at their exact clocks', async () => {
   const g = await glAnnotatedPresentationFixture({ start: 0, end: 6 }, true, 2);

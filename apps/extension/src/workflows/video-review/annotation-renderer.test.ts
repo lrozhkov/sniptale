@@ -12,6 +12,7 @@ import {
   parseRuntimeAnimationFrame,
 } from '../../contracts/effect-runtime/animation';
 import { resolveEffectControlDefault } from '@sniptale/runtime-contracts/effect-controls';
+import { createEffectRuntimeFailure } from '../../contracts/effect-runtime/identity';
 import type {
   EffectRuntimeFrameResult,
   EffectRuntimeGpuPlanResult,
@@ -812,6 +813,428 @@ it('warms one isolated future plan and closes packet sources before asynchronous
   expect(f.executor.renderFrame).not.toHaveBeenCalled();
   expect(warm.renderFrame).not.toHaveBeenCalled();
   finish();
+  renderer.dispose();
+});
+
+it('borrows both ready fixed cut samples at exact times and releases them after the last draw', async () => {
+  const f = await fixture(['title', 'frame']);
+  const foreground = {
+    ...f.executor,
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+  };
+  const standby = {
+    ...foreground,
+    dispose: vi.fn(),
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+    maximumWarmFrames: 4 as const,
+  };
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: () => foreground,
+    createWarmExecutor: () => standby,
+  });
+  const signal = f.deps.signal;
+  const cutInputs = { cut: {}, times: [3, 2.9999999999999996], mapRevision: 7 };
+  const prepare = vi.fn();
+  const args = {
+    time: 2.4,
+    fps: 30,
+    context: {},
+    signal,
+    densityAt: () => density,
+    prepare,
+    cutInputs,
+  };
+  renderer.warmUpcomingGpu(args);
+  await vi.waitFor(() => expect(standby.dispose).toHaveBeenCalledOnce());
+  expect(standby.prepareGpuFrame).toHaveBeenCalledTimes(4);
+  const first = await renderer.prepareGpu(cutInputs.times[0]!, density, 30, signal);
+  const second = await renderer.prepareGpu(cutInputs.times[1]!, density, 30, signal);
+  expect(first.entries.map((entry) => entry.source)).toEqual(f.bitmaps.slice(0, 2));
+  expect(second.entries.map((entry) => entry.source)).toEqual(f.bitmaps.slice(2, 4));
+  expect(foreground.prepareGpuFrame).not.toHaveBeenCalled();
+  const differentViewport = { ...density, viewport: { width: 0.8, height: 0.8 } };
+  const resized = await renderer.prepareGpu(cutInputs.times[0]!, differentViewport, 30, signal);
+  expect(foreground.prepareGpuFrame).toHaveBeenCalledTimes(2);
+  resized.release();
+  const fence = second.retain();
+  second.release();
+  renderer.cancelWarm(true);
+  expect(f.bitmaps.slice(0, 4).every((bitmap) => bitmap.close.mock.calls.length === 0)).toBe(true);
+  first.release();
+  for (const bitmap of f.bitmaps.slice(0, 2)) expect(bitmap.close).toHaveBeenCalledOnce();
+  fence.release();
+  for (const bitmap of f.bitmaps.slice(2, 4)) expect(bitmap.close).toHaveBeenCalledOnce();
+  const afterSeek = await renderer.prepareGpu(cutInputs.times[1]!, density, 30, signal);
+  expect(afterSeek.entries[0]!.source).not.toBe(f.bitmaps[2]);
+  expect(afterSeek.entries[1]!.source).not.toBe(f.bitmaps[3]);
+  afterSeek.release();
+  renderer.dispose();
+});
+
+it('borrows both admitted working rasters at the same fixed cut time', async () => {
+  const f = await fixture();
+  const standby = {
+    ...f.executor,
+    dispose: vi.fn(),
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+  };
+  const foreground = {
+    ...standby,
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+  };
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: () => foreground,
+    createWarmExecutor: () => standby,
+  });
+  const reduced = {
+    content: { width: 0.25, height: 0.25 },
+    viewport: { width: 0.25, height: 0.25 },
+  };
+  const signal = f.deps.signal;
+  const args = {
+    time: 2.4,
+    fps: 30,
+    context: {},
+    signal,
+    densityAt: () => density,
+    prepare: vi.fn(),
+    cutInputs: {
+      cut: {},
+      times: [3],
+      mapRevision: 7,
+      rasters: [
+        { identity: {}, densityAt: () => density },
+        { identity: {}, densityAt: () => reduced },
+      ],
+    },
+  };
+  renderer.warmUpcomingGpu(args);
+  await vi.waitFor(() => expect(standby.dispose).toHaveBeenCalledOnce());
+  expect(standby.prepareGpuFrame).toHaveBeenCalledTimes(2);
+  const full = await renderer.prepareGpu(3, density, 30, signal, undefined, {
+    advanceClock: false,
+  });
+  const scaled = await renderer.prepareGpu(3, reduced, 30, signal);
+  expect(full.entries[0]!.source).toBe(f.bitmaps[0]);
+  expect(scaled.entries[0]!.source).toBe(f.bitmaps[1]);
+  expect(foreground.prepareGpuFrame).not.toHaveBeenCalled();
+  full.release();
+  scaled.release();
+  renderer.dispose();
+});
+
+it.each(['ready', 'pending', 'discarded'] as const)(
+  'keeps the scaled cut sample when a history-backed frame removes the full variant (%s)',
+  async (state) => {
+    const f = await fixture();
+    const gate = Promise.withResolvers<void>();
+    let preparationCount = 0;
+    const standby = {
+      ...f.executor,
+      dispose: vi.fn(),
+      prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand, _signal?: AbortSignal) => {
+        preparationCount++;
+        if (
+          (state === 'discarded' && preparationCount === 1) ||
+          (state === 'pending' && preparationCount === 2)
+        )
+          await gate.promise;
+        return f.success(request);
+      }),
+    };
+    const createWarmExecutor = vi.fn(() => standby);
+    const foreground = {
+      ...f.executor,
+      prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+    };
+    const renderer = await createReviewAnnotationRenderer(f.scene, {
+      ...f.deps,
+      createExecutor: () => foreground,
+      createWarmExecutor,
+    });
+    const signal = f.deps.signal;
+    const reduced = {
+      content: { width: 0.25, height: 0.25 },
+      viewport: { width: 0.25, height: 0.25 },
+    };
+    const scaled = { identity: {}, densityAt: () => reduced };
+    const args = {
+      time: 2.4,
+      fps: 30,
+      context: {},
+      signal,
+      densityAt: () => density,
+      prepare: vi.fn(),
+      cutInputs: {
+        cut: {},
+        times: [3],
+        mapRevision: 7,
+        rasters: [{ identity: {}, densityAt: () => density }, scaled],
+      },
+    };
+    try {
+      renderer.warmUpcomingGpu(args);
+      await vi.waitFor(() =>
+        expect(standby.prepareGpuFrame).toHaveBeenCalledTimes(state === 'discarded' ? 1 : 2)
+      );
+      if (state === 'ready') await vi.waitFor(() => expect(standby.dispose).toHaveBeenCalledOnce());
+      const before =
+        state === 'ready' ? await renderer.prepareGpu(3, reduced, 30, signal) : undefined;
+      renderer.warmUpcomingGpu({
+        ...args,
+        time: 2.5,
+        inputs: [{}],
+        cutInputs: { ...args.cutInputs, rasters: [scaled] },
+      });
+      const discarded = state === 'discarded';
+      expect(createWarmExecutor).toHaveBeenCalledTimes(discarded ? 2 : 1);
+      if (discarded) {
+        expect(standby.prepareGpuFrame.mock.calls[0]?.[1]?.aborted).toBe(true);
+      } else gate.resolve();
+      await vi.waitFor(() => expect(standby.dispose).toHaveBeenCalledTimes(discarded ? 2 : 1));
+      const after = await renderer.prepareGpu(3, reduced, 30, signal);
+      const retained = f.bitmaps[discarded ? 0 : 1]!;
+      expect(after.entries[0]!.source).toBe(retained);
+      if (before) expect(before.entries[0]!.source).toBe(after.entries[0]!.source);
+      expect(foreground.prepareGpuFrame).not.toHaveBeenCalled();
+      gate.resolve();
+      await vi.waitFor(() => expect(f.bitmaps[discarded ? 1 : 0]?.close).toHaveBeenCalledOnce());
+      expect(retained.close).not.toHaveBeenCalled();
+      before?.release();
+      after.release();
+    } finally {
+      gate.resolve();
+      renderer.dispose();
+    }
+  }
+);
+
+it('shares the warm raster budget between retained cut packets and ordinary warm-up', async () => {
+  const f = await fixture();
+  const largeFrame = (request: EffectRuntimeRenderCommand) => {
+    const frame = f.success(request);
+    const size = { width: 3840, height: 2160 };
+    return { ...frame, ...size, bitmap: Object.assign(frame.bitmap, size) };
+  };
+  const standby = {
+    ...f.executor,
+    dispose: vi.fn(),
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => largeFrame(request)),
+  };
+  const foreground = {
+    ...f.executor,
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+  };
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: () => foreground,
+    createWarmExecutor: () => standby,
+  });
+  const reduced = {
+    content: { width: 0.25, height: 0.25 },
+    viewport: { width: 0.25, height: 0.25 },
+  };
+  const prepare = vi.fn();
+  const signal = f.deps.signal;
+  const args = {
+    time: 1.5,
+    fps: 30,
+    context: {},
+    signal,
+    densityAt: () => density,
+    prepare,
+    cutInputs: {
+      cut: {},
+      times: [3, 3.01],
+      mapRevision: 7,
+      rasters: [
+        { identity: {}, densityAt: () => density },
+        { identity: {}, densityAt: () => reduced },
+      ],
+    },
+  };
+  try {
+    renderer.warmUpcomingGpu(args);
+    await vi.waitFor(() => expect(standby.dispose).toHaveBeenCalledOnce());
+    expect(standby.prepareGpuFrame).toHaveBeenCalledTimes(4);
+    renderer.warmUpcomingGpu({ ...args, time: 1.6 });
+    await vi.waitFor(() => expect(standby.dispose).toHaveBeenCalledTimes(2));
+    expect(standby.prepareGpuFrame).toHaveBeenCalledTimes(5);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(f.bitmaps[4]!.close).toHaveBeenCalledOnce();
+    const live = await renderer.prepareGpu(2.1, density, 30, signal);
+    const fixed = await renderer.prepareGpu(3, reduced, 30, signal);
+    expect(foreground.prepareGpuFrame).toHaveBeenCalledOnce();
+    expect(fixed.entries[0]!.source).toBe(f.bitmaps[2]);
+    live.release();
+    fixed.release();
+  } finally {
+    renderer.dispose();
+  }
+});
+
+it('preserves pending exact input across an observation refresh and retires it when the montage changes', async () => {
+  const f = await fixture();
+  let deliver!: () => void;
+  const standby = {
+    ...f.executor,
+    dispose: vi.fn(),
+    prepareGpuFrame: vi.fn(
+      (request: EffectRuntimeRenderCommand) =>
+        new Promise<EffectRuntimeFrameResult>((resolve) => {
+          deliver = () => resolve(f.success(request));
+        })
+    ),
+  };
+  const createWarmExecutor = vi.fn(() => standby);
+  const renderer = await createReviewAnnotationRenderer(f.scene, { ...f.deps, createWarmExecutor });
+  const signal = f.deps.signal;
+  const args = {
+    time: 2.4,
+    fps: 30,
+    context: {},
+    signal,
+    inputs: [{}],
+    instances: f.scene.lane.instances,
+    densityAt: () => density,
+    prepare: vi.fn(),
+    cutInputs: { cut: {}, times: [3], mapRevision: 7 },
+  };
+  renderer.warmUpcomingGpu(args);
+  await vi.waitFor(() => expect(standby.prepareGpuFrame).toHaveBeenCalledOnce());
+  renderer.warmUpcomingGpu({
+    ...args,
+    time: 2.5,
+    inputs: [{}],
+    instances: structuredClone(args.instances),
+  });
+  expect(createWarmExecutor).toHaveBeenCalledOnce();
+  expect(standby.dispose).not.toHaveBeenCalled();
+  deliver();
+  await vi.waitFor(() => expect(standby.dispose).toHaveBeenCalledOnce());
+  renderer.warmUpcomingGpu({
+    ...args,
+    time: 2.6,
+    inputs: [{}],
+    cutInputs: { ...args.cutInputs, mapRevision: 8 },
+  });
+  expect(f.bitmaps[0]!.close).toHaveBeenCalledOnce();
+  expect(createWarmExecutor).toHaveBeenCalledTimes(2);
+  renderer.dispose();
+});
+
+it.each(['crashed', 'stale'] as const)(
+  'retries a lost standby once while the sample is ahead (%s)',
+  async (code) => {
+    const f = await fixture();
+    const first = {
+      ...f.executor,
+      dispose: vi.fn(),
+      prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) =>
+        createEffectRuntimeFailure(request, code)
+      ),
+    };
+    const second = { ...first, dispose: vi.fn() };
+    const createWarmExecutor = vi.fn().mockReturnValueOnce(first).mockReturnValue(second);
+    const renderer = await createReviewAnnotationRenderer(f.scene, {
+      ...f.deps,
+      createWarmExecutor,
+    });
+    const args = {
+      time: 2.2,
+      fps: 30,
+      context: {},
+      signal: f.deps.signal,
+      densityAt: () => density,
+      prepare: vi.fn(),
+      cutInputs: { cut: {}, times: [3], mapRevision: 1 },
+    };
+    renderer.warmUpcomingGpu(args);
+    await vi.waitFor(() => expect(first.dispose).toHaveBeenCalledOnce());
+    renderer.warmUpcomingGpu({ ...args, time: 2.3 });
+    await vi.waitFor(() => expect(second.dispose).toHaveBeenCalledOnce());
+    renderer.warmUpcomingGpu({ ...args, time: 2.4 });
+    expect(createWarmExecutor).toHaveBeenCalledTimes(2);
+    renderer.dispose();
+  }
+);
+
+it.each([1, 5])(
+  'keeps ordinary annotation warm-up for an inadmissible future cut (%s packages)',
+  async (count) => {
+    const f = await fixture(
+      count === 1 ? ['title'] : ['title', 'frame', 'lower-third', 'chapters', 'callout']
+    );
+    if (count === 1) f.scene.lane.instances[0]!.end = 2.8;
+    const standby = {
+      ...f.executor,
+      prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+      maximumWarmFrames: 4 as const,
+    };
+    const renderer = await createReviewAnnotationRenderer(f.scene, {
+      ...f.deps,
+      createWarmExecutor: () => standby,
+    });
+    const prepare = vi.fn();
+    renderer.warmUpcomingGpu({
+      time: 1.5,
+      fps: 30,
+      context: {},
+      signal: f.deps.signal,
+      densityAt: () => density,
+      prepare,
+      cutInputs: { cut: {}, times: [3], mapRevision: 7 },
+    });
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledTimes(Math.min(count, 4)));
+    expect(standby.prepareGpuFrame).toHaveBeenCalledTimes(Math.min(count, 4));
+    for (const bitmap of f.bitmaps) expect(bitmap.close).toHaveBeenCalledOnce();
+    renderer.dispose();
+  }
+);
+
+it('keeps foreground preparation independent of a pending cut sample and closes its late reply', async () => {
+  const f = await fixture();
+  const foreground = {
+    ...f.executor,
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+  };
+  let deliver!: () => void;
+  const standby = {
+    ...foreground,
+    dispose: vi.fn(),
+    prepareGpuFrame: vi.fn(
+      (request: EffectRuntimeRenderCommand) =>
+        new Promise<EffectRuntimeFrameResult>((resolve) => {
+          deliver = () => resolve(f.success(request));
+        })
+    ),
+  };
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: () => foreground,
+    createWarmExecutor: () => standby,
+  });
+  const sceneLifetime = new AbortController();
+  renderer.warmUpcomingGpu({
+    time: 2.4,
+    fps: 30,
+    context: {},
+    signal: sceneLifetime.signal,
+    densityAt: () => density,
+    prepare: vi.fn(),
+    cutInputs: { cut: {}, times: [3], mapRevision: 7 },
+  });
+  await vi.waitFor(() => expect(standby.prepareGpuFrame).toHaveBeenCalledOnce());
+  const batch = await renderer.prepareGpu(3, density, 30, f.deps.signal);
+  expect(foreground.prepareGpuFrame).toHaveBeenCalledOnce();
+  expect(batch.entries[0]!.source).toBe(f.bitmaps[0]);
+  batch.release();
+  sceneLifetime.abort();
+  expect(standby.dispose).toHaveBeenCalledOnce();
+  deliver();
+  await vi.waitFor(() => expect(f.bitmaps[1]!.close).toHaveBeenCalledOnce());
   renderer.dispose();
 });
 

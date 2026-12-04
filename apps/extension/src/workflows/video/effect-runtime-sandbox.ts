@@ -89,7 +89,7 @@ export function createEffectRuntimeSandboxExecutor(
   const foreground = () => {
     if (!disposed) {
       const warm = standby;
-      const eligible = warm && (!foregroundUsed || warm.canAdopt?.());
+      const eligible = warm && (warm.canAdopt ? warm.canAdopt() : !foregroundUsed);
       if (eligible && foregroundPending === 0) {
         if (
           warm.ready &&
