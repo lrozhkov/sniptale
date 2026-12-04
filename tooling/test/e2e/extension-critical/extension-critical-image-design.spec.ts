@@ -212,6 +212,39 @@ async function chooseMode(page: Page, mode: string) {
   await expect(target).toHaveAttribute('aria-pressed', 'true');
 }
 
+for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`image raster filter catalog stays visible ${viewport.name}`, async ({
+    page,
+    extensionId,
+  }, info) => {
+    await page.setViewportSize(viewport.size);
+    await openImage(page, extensionId, 'en', 'light');
+    await chooseMode(page, 'layers');
+    const layers = ui(page, 'editor.layers.panel-frame');
+    await layers.getByRole('button', { name: 'Unlock layer', exact: true }).click();
+    await layers.getByRole('button', { name: 'Image design proof.png', exact: true }).hover();
+    await ui(page, 'editor.layers.image-settings').click();
+
+    const effects = ui(page, 'editor.floating.layer-effects-panel');
+    await effects.getByRole('button', { name: 'Filters', exact: true }).click();
+    const addFilter = effects.getByRole('button', { name: 'Add filter', exact: true });
+    await addFilter.click();
+    const catalog = ui(page, 'gallery.videoReview.presetDrawer');
+    const search = catalog.getByRole('searchbox');
+    await inViewport(search);
+    await search.fill('Sepia');
+    const option = catalog.getByRole('button', { name: 'Sepia', exact: true });
+    await inViewport(option);
+    await option.click();
+    const apply = catalog.locator('footer').getByRole('button', { name: 'Add', exact: true });
+    await inViewport(apply);
+    await screenshot(page, info, 'raster-filter-catalog');
+    await apply.click();
+    await expect(effects.locator('[data-layer-filter="sepia"]')).toBeVisible();
+    await expect(catalog).toHaveCount(0);
+  });
+}
+
 async function chooseProperty(page: Page, scope: Locator, name: string) {
   const dropdown = scope.locator('button[aria-haspopup="listbox"]');
   if (await dropdown.count()) {

@@ -45,6 +45,11 @@
   min-block-size: 0;
 }
 
+.layer-effects-viewport .layer-effects-inspector {
+  /* The drawer is out of flow and cannot give the inspector an intrinsic width. */
+  align-self: stretch;
+}
+
 .layer-effects-viewport .layer-effects-header {
   flex: none;
 }
