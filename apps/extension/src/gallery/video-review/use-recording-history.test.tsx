@@ -264,6 +264,55 @@ it('prefetches from the live clock without rerendering covered playback samples'
   expect(renders).toBe(ready);
 });
 
+it.each([
+  { totalBlocks: 4, totalBytes: 8000, totalRecords: 21, retainsArchive: true },
+  { totalBlocks: 24, totalBytes: 8000, totalRecords: 24, retainsArchive: false },
+  { totalBlocks: 12, totalBytes: 700_000, totalRecords: 21, retainsArchive: false },
+  { totalBlocks: 12, totalBytes: 8000, totalRecords: 3000, retainsArchive: false },
+])(
+  'bounds retained preview history by archive size ($totalBlocks blocks, $totalBytes bytes, $totalRecords records)',
+  async ({ totalBlocks, totalBytes, totalRecords, retainsArchive }) => {
+    const owner = reader();
+    owner.covers = () => true;
+    io.create.mockReturnValue(owner);
+    const input = {
+      ...resource,
+      telemetry: {
+        ...base,
+        recordingEvents: {
+          format: 'recording-events-v1' as const,
+          formatVersion: 1 as const,
+          algorithm: 'lossless-v1' as const,
+          encoding: 'json-utf8-v1' as const,
+          eventStreamId: 'a'.repeat(32),
+          streamSha256: 'b'.repeat(64),
+          finalized: true,
+          state: 'incomplete' as const,
+          totalBlocks,
+          totalBytes,
+          totalRecords,
+        },
+      },
+    };
+    const clock = createReviewPlaybackPresentationClock(() => true);
+    await act(async () => root.render(<Probe input={input} options={{ clock }} />));
+    expect(owner.read).toHaveBeenLastCalledWith(0, { start: 0, end: retainsArchive ? 20 : 3 });
+    const initialRenders = renders;
+    for (const time of [14, 14.5, 20, 1, 0]) await act(async () => clock.publish(time));
+    if (retainsArchive) {
+      expect(owner.read).toHaveBeenCalledOnce();
+      expect(renders).toBe(initialRenders);
+      await act(async () => root.render(<Probe input={input} options={{ clock, reach: 2 }} />));
+      expect(owner.read).toHaveBeenCalledOnce();
+      expect(value.incomplete).toBe(true);
+      expect(value.pending).toBe(false);
+    } else {
+      expect(owner.read).toHaveBeenCalledWith(14, { start: 11, end: 17 });
+      expect(owner.read).toHaveBeenLastCalledWith(1, { start: 0, end: 4 });
+    }
+  }
+);
+
 it('retains clock failure recovery and unsubscribes when the history owner is removed', async () => {
   const owner = reader();
   owner.covers = () => true;

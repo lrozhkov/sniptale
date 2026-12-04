@@ -1615,7 +1615,6 @@ export function useReviewPreviewInputs(
       history: state.history
         ? {
             failed: state.history.failed,
-            pending: state.history.pending,
             initialLoading: state.history.initialLoading,
             incomplete: state.history.incomplete,
             retry: state.history.retry,

@@ -919,19 +919,23 @@ it('shows a retryable history failure while keeping the existing video transport
   expect(host.querySelector('[role="alert"]')).toBeNull();
 });
 
-it('keeps background history refresh out of the stage layout', async () => {
-  state.history = {
-    telemetry: null,
-    pending: true,
-    initialLoading: false,
-    failed: false,
-    incomplete: false,
-    retry: vi.fn(),
-  };
-  await render();
-  expect(host.textContent).not.toContain('gallery.videoReview.recordingHistoryLoading');
-  expect(frame().disabled).toBe(false);
-});
+it.each([false, true])(
+  'keeps background history refresh out of stage feedback (fullscreen=%s)',
+  async (fullscreen) => {
+    io.fullscreen = fullscreen;
+    state.history = {
+      telemetry: null,
+      pending: true,
+      initialLoading: false,
+      failed: false,
+      incomplete: false,
+      retry: vi.fn(),
+    };
+    await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
+    expect(stage().preview?.waitingReason).toBeUndefined();
+    expect(frame().disabled).toBe(false);
+  }
+);
 
 it('keeps incomplete retained history silent without blocking video', async () => {
   state.history = {

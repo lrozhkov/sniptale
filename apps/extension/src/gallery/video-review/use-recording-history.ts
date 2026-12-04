@@ -42,6 +42,31 @@ type Owner = {
   disposed: boolean;
 };
 type View = { owner: Owner | null; prepared?: Prepared; request: Request; failed: boolean };
+// Bound both archive IO and the number of decoded records retained by the preview.
+const MAX_RETAINED_HISTORY_BLOCKS = 16;
+const MAX_RETAINED_HISTORY_BYTES = 512 * 1024;
+const MAX_RETAINED_HISTORY_RECORDS = 2048;
+
+function canRetainHistory(telemetry: Resource['telemetry'], includeCursor: boolean) {
+  const events = telemetry?.recordingEvents;
+  const cursor = includeCursor ? telemetry?.cursorTrajectory : undefined;
+  return (
+    (events?.finalized === true || cursor?.finalized === true) &&
+    (!events || events.finalized) &&
+    (!cursor || cursor.finalized) &&
+    (events?.totalBlocks ?? 0) + (cursor?.totalBlocks ?? 0) <= MAX_RETAINED_HISTORY_BLOCKS &&
+    (events?.totalBytes ?? 0) + (cursor?.totalBytes ?? 0) <= MAX_RETAINED_HISTORY_BYTES &&
+    (events?.totalRecords ?? 0) + (cursor?.totalRecords ?? 0) <= MAX_RETAINED_HISTORY_RECORDS
+  );
+}
+
+function previewHistoryRange(time: number, reach: number, duration: number, retain: boolean) {
+  if (retain) return { start: 0, end: duration };
+  // Bounded lookahead absorbs archive latency instead of chasing each moving frame.
+  const radius = reach + Math.max(2, reach * 2);
+  return { start: Math.max(0, time - radius), end: Math.min(duration, time + radius) };
+}
+
 function covers(view: View | null, owner: Owner, request: Request): boolean {
   if (
     view?.owner !== owner ||
@@ -57,9 +82,10 @@ function covers(view: View | null, owner: Owner, request: Request): boolean {
       view.request.range.end < request.range.end)
   )
     return false;
+  const range = view.request.range;
+  if (range?.start === 0 && range.end >= owner.project!.duration) return true;
   if (view.request.reach < request.reach) return false;
   if (request.explicit) return true;
-  const range = view.request.range;
   return (
     !!range &&
     range.start <= Math.max(0, request.time - request.reach) &&
@@ -95,11 +121,10 @@ export function useReviewRecordingHistory(
   const includeCursor = options.includeCursor !== false;
   const interactionTimeline = options.interactionTimeline;
   const reach = Math.max(1, options.reach ?? 1);
-  const range = options.range ?? {
-    // Bounded lookahead absorbs archive latency instead of chasing each moving frame.
-    start: Math.max(0, sampleTime - reach - Math.max(2, reach * 2)),
-    end: Math.min(resource.source.duration, sampleTime + reach + Math.max(2, reach * 2)),
-  };
+  const retainHistory = !!clock && canRetainHistory(resource.telemetry, includeCursor);
+  const range =
+    options.range ??
+    previewHistoryRange(sampleTime, reach, resource.source.duration, retainHistory);
   const explicit = options.range !== undefined;
   const rangeStart = range?.start;
   const rangeEnd = range?.end;
@@ -195,13 +220,12 @@ export function useReviewRecordingHistory(
             time,
             explicit: false,
             reach: request.reach,
-            range: {
-              start: Math.max(0, time - request.reach - Math.max(2, request.reach * 2)),
-              end: Math.min(
-                resource.source.duration,
-                time + request.reach + Math.max(2, request.reach * 2)
-              ),
-            },
+            range: previewHistoryRange(
+              time,
+              request.reach,
+              resource.source.duration,
+              retainHistory
+            ),
           }
         : request;
       const previous = viewRef.current;
@@ -220,7 +244,7 @@ export function useReviewRecordingHistory(
     return clock?.subscribe(() => {
       if (clock.read() !== owner.latest.time) update();
     });
-  }, [owner, request, retryGeneration, view, clock, resource.source.duration]);
+  }, [owner, request, retryGeneration, view, clock, resource.source.duration, retainHistory]);
   const prepared = owner && covers(view, owner, request) ? view?.prepared : undefined;
   // Retain known gaps for camera holds; adjacent facts still require a proved native position.
   const retainedCursor =

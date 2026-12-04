@@ -120,7 +120,6 @@ interface ReviewPreviewStatus {
   history?:
     | {
         failed: boolean;
-        pending: boolean;
         initialLoading: boolean;
         incomplete: boolean;
         retry(): void;
@@ -355,7 +354,7 @@ function ReviewPreviewStage(
               waitingReason:
                 [
                   status.preparingPlayback ? translate('gallery.videoReview.audioPreparing') : null,
-                  status.history?.pending || status.history?.initialLoading
+                  status.history?.initialLoading
                     ? translate('gallery.videoReview.recordingHistoryLoading')
                     : null,
                   status.webcam.pending ? translate('gallery.videoReview.webcamLoading') : null,
