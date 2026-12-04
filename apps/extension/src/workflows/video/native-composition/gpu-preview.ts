@@ -12,6 +12,7 @@ import { createNativeEffectPreparation } from './effect-preparation';
 import type { EffectRuntimeSandboxExecutor } from '../../../contracts/effect-runtime/types';
 import { prepareEffectRuntimeGpuScene } from '../../../features/video/composition/effect-runtime/render/gpu-plan';
 import { createNativeGpuPreviewMaterials } from './gpu-preview-materials';
+import { nativeGpuBorderLayer } from './gpu-preview-video';
 import type { PreviewRendererStatus } from '../../../features/video/preview/preferences';
 import {
   createGpuPreviewRenderer,
@@ -140,6 +141,7 @@ export function createNativeGpuPreviewRenderer(
   createBackend: typeof createGpuPreviewRenderer = createGpuPreviewRenderer,
   options: {
     maximumInFlight?: 1 | 2;
+    preparedScene?: boolean;
     /** Optional retained destination limit; does not change frame concurrency. */
     maximumPresentationSurfaces?: number;
     /** Optional retained destination storage limit; does not change the texture budget. */
@@ -226,6 +228,17 @@ export function createNativeGpuPreviewRenderer(
       let plan: Awaited<ReturnType<typeof buildNativeGpuPreviewLayers>> | undefined;
       let artwork: HTMLCanvasElement | undefined;
       let bordersArtwork: HTMLCanvasElement | undefined;
+      const inks = new Map<string, ReturnType<typeof materials.borderInk>>();
+      const borderInk = options.preparedScene
+        ? (color: string) => {
+            let ink = inks.get(color);
+            if (!ink) {
+              ink = materials.borderInk(input.canvas.ownerDocument, color);
+              inks.set(color, ink);
+            }
+            return ink.layer;
+          }
+        : undefined;
       let bitmap: ImageBitmap | undefined;
       let staging: HTMLCanvasElement | undefined;
       let acquiredOutput: GpuPreviewTarget | undefined;
@@ -311,7 +324,17 @@ export function createNativeGpuPreviewRenderer(
           );
           return canvas;
         };
-        if (passes.overlayFrame.viewportBorders?.length) bordersArtwork = createArtwork('borders');
+        let viewportBorders: GpuPreviewLayer[] = [];
+        if (passes.overlayFrame.viewportBorders?.length) {
+          const size = { width: input.project.width, height: input.project.height };
+          const rect = { x: 0, y: 0, ...size };
+          const stroke =
+            borderInk && nativeGpuBorderLayer(borderInk, passes.overlayFrame.viewportBorders, rect);
+          if (!stroke) {
+            bordersArtwork = createArtwork('borders');
+            viewportBorders = [{ source: bordersArtwork, rect, inverse: IDENTITY }];
+          } else viewportBorders = [stroke];
+        }
         let layers: GpuPreviewLayer[];
         const selectedLayer = layer ?? depthLayer;
         const source = selectedLayer && captured.get(selectedLayer.clipId);
@@ -367,6 +390,8 @@ export function createNativeGpuPreviewRenderer(
           layers = retained;
         } else {
           plan = await buildNativeGpuPreviewLayers({
+            preparedScene: options.preparedScene === true,
+            ...(borderInk ? { borderInk } : {}),
             spotlightMaterial: spotlightMaterials.acquire,
             sourceMask: materials.sourceMask,
             sourceDecoration: materials.sourceDecoration,
@@ -391,29 +416,11 @@ export function createNativeGpuPreviewRenderer(
             },
             ...(effects ? { effects } : {}),
             background: backdrop,
-            ...(bordersArtwork
-              ? {
-                  viewportBorders: {
-                    source: bordersArtwork,
-                    rect: {
-                      x: 0,
-                      y: 0,
-                      width: bordersArtwork.width,
-                      height: bordersArtwork.height,
-                    },
-                    inverse: IDENTITY,
-                  },
-                }
-              : {}),
+            viewportBorders,
           });
           layers = plan.layers;
         }
-        if ((layer || depthLayer) && bordersArtwork)
-          layers.push({
-            source: bordersArtwork,
-            rect: { x: 0, y: 0, width: bordersArtwork.width, height: bordersArtwork.height },
-            inverse: IDENTITY,
-          });
+        if (layer || depthLayer) layers.push(...viewportBorders);
         if (finalArtworkRequired) {
           artwork = createArtwork('final');
           if (!input.sceneOutput)
@@ -495,6 +502,7 @@ export function createNativeGpuPreviewRenderer(
           output: layout.backing,
           logical,
           layers: preparedEffects.layers,
+          ...(options.preparedScene ? { retainDraws: true as const } : {}),
           signal: input.signal ?? new AbortController().signal,
           onSubmitted() {
             slot.submitted = true;
@@ -567,6 +575,7 @@ export function createNativeGpuPreviewRenderer(
             capturedSources?.release();
             preparedEffects?.release();
             plan?.release();
+            for (const ink of inks.values()) ink.release();
             if (artwork) artwork.width = artwork.height = 0;
             if (bordersArtwork) bordersArtwork.width = bordersArtwork.height = 0;
             if (staging && !input.stagingCanvas) staging.width = staging.height = 0;

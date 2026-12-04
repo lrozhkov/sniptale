@@ -76,3 +76,31 @@ it('seeks project boundaries from a focused playhead while preserving frame step
     vi.unstubAllGlobals();
   }
 });
+
+it('moves playback on the compositor and settles immediately on a jump or pause', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const draw = (left: number, playing: boolean) => {
+    act(() =>
+      root.render(<ProjectTimelinePlayheadLine left={left} isPlaying={playing} height={100} />)
+    );
+    return (host.firstElementChild as HTMLElement).style;
+  };
+  try {
+    draw(10, false);
+    expect(draw(11, true).transitionProperty).toBe('none');
+    const moving = draw(12, true);
+    expect(moving.left).toBe('0px');
+    expect(moving.translate).toBe('12px');
+    expect(moving.transitionProperty).toBe('translate');
+    expect(draw(130, true).transitionProperty).toBe('none');
+    expect(draw(15, true).transitionProperty).toBe('none');
+    const paused = draw(15, false);
+    expect(paused.left).toBe('15px');
+    expect(paused.translate).toBe('');
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

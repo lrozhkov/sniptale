@@ -3,6 +3,8 @@ import { preparedSourceGpuLayers } from '../../../features/video/composition/exp
 import { sourceClickSamplingDemandId } from '../../../features/video/composition/draw/effects/actions';
 import { resolveVideoMediaShadowParams } from '../../../features/video/composition/canvas/media-shadow';
 import type { GpuPreviewLayer } from '../../../features/video/composition/canvas/gpu-preview';
+import { setGpuPreviewBorder } from '../../../features/video/composition/canvas/gpu-preview-border';
+import { compositionBorderShapes } from '../../../features/video/composition/draw/border';
 import type {
   VideoCompositionFrame,
   VideoCompositionVisualLayer,
@@ -107,6 +109,29 @@ export function paintNativeGpuDecoration(context: CanvasRenderingContext2D, medi
   drawFittedMediaLayer({ ...media, context, hideWindowHeader: true, render() {} });
 }
 
+/** A stroke can replace one raster layer without expanding the pass. */
+export function nativeGpuBorderLayer(
+  ink: (color: string) => GpuPreviewLayer,
+  states: Parameters<typeof compositionBorderShapes>[0],
+  window: GpuPreviewLayer['rect'],
+  radius = 0,
+  originalWindow?: GpuPreviewLayer['rect'],
+  transform?: QuickEditHomography
+): GpuPreviewLayer | undefined {
+  const shapes = compositionBorderShapes(states, window, 1, originalWindow, transform).filter(
+    (shape) =>
+      shape.opacity > 0 &&
+      shape.end > shape.start &&
+      shape.bounds.width > 0 &&
+      shape.bounds.height > 0
+  );
+  const [shape] = shapes;
+  if (!shape || shapes.length !== 1 || shape.style === 'dotted') return undefined;
+  const layer = { ...ink(shape.color) };
+  setGpuPreviewBorder(layer, shape, { rect: window, radius });
+  return layer;
+}
+
 /** Builds one video material; the caller owns raster allocation and ordered scene composition. */
 function buildNativeGpuVideoLayers(args: {
   layer: VideoLayer;
@@ -125,6 +150,8 @@ function buildNativeGpuVideoLayers(args: {
   ): GpuPreviewLayer;
   forDemand(layers: readonly GpuPreviewLayer[], demand: string): GpuPreviewLayer[];
   sourceBodies: Map<VideoLayer, NativeGpuVideoSourceBody>;
+  preparedScene?: boolean;
+  borderInk?: (color: string) => GpuPreviewLayer;
   raster: Raster;
   sourceMask?: (key: string, paint: (context: CanvasRenderingContext2D) => void) => GpuPreviewLayer;
   sourceDecoration?: (
@@ -213,7 +240,8 @@ function buildNativeGpuVideoLayers(args: {
       multiplyQuickEditProjections(layer.sourceContentTransform ?? IDENTITY, mirror)
     );
     if (!sourceInverse) throw new Error('Source projection is unavailable.');
-    const sourceLayers: GpuPreviewLayer[] = [args.sourceLayer(content, sourceInverse, orientation)];
+    const picture = args.sourceLayer(content, sourceInverse, orientation);
+    const sourceLayers: GpuPreviewLayer[] = [picture];
     let header: GpuPreviewLayer | null =
       layer.effectActionsOnly &&
       !layer.actions?.some((action) => action.gestureFeedback?.effect === 'magnify')
@@ -233,14 +261,25 @@ function buildNativeGpuVideoLayers(args: {
         );
       }
     };
-    // White coverage depends on window geometry, not source pixels or playback time.
-    const maskKey = JSON.stringify([
-      window,
-      appearance,
-      layer.clip.windowCornerRadius ?? 0,
-      !header && layer.clip.sourceCrop ? [layer.clip.sourceCrop, content] : null,
-    ]);
-    const mask = args.sourceMask ? args.sourceMask(maskKey, paintMask) : raster(paintMask, true);
+    const [sx, shearX, tx, shearY, sy, ty, px, py, w] = sourceInverse;
+    const directWindow =
+      args.preparedScene &&
+      !appearance &&
+      !header &&
+      !layer.clip.sourceCrop &&
+      !args.sourceOwner.spotlights?.length &&
+      !args.sourceOwner.actions?.some((action) => action.gestureFeedback?.effect === 'magnify') &&
+      !layer.renderState.blurAmount &&
+      picture.source === source &&
+      !picture.imageFilters &&
+      !picture.clip &&
+      sx > 0 &&
+      sx === sy &&
+      !shearX &&
+      !shearY &&
+      !px &&
+      !py &&
+      w === 1;
     if (header && layer.clip.sourceCrop) {
       const crop = layer.clip.sourceCrop;
       sourceLayers[0] = {
@@ -257,9 +296,32 @@ function buildNativeGpuVideoLayers(args: {
         },
       };
     }
-    // The existing window group clips both transformed sources; crop coverage affects video only.
-    if (header) sourceLayers.unshift(header);
-    sourceLayers.push({ ...mask, blend: 'mask' });
+    if (directWindow) {
+      sourceLayers[0] = {
+        ...picture,
+        clip: {
+          rect: {
+            x: window.x * sx + tx,
+            y: window.y * sy + ty,
+            width: window.width * sx,
+            height: window.height * sy,
+          },
+          radius:
+            roundedWindowRadius(window.width, window.height, layer.clip.windowCornerRadius ?? 0) *
+            sx,
+        },
+      };
+    } else {
+      const maskKey = JSON.stringify([
+        window,
+        appearance,
+        layer.clip.windowCornerRadius ?? 0,
+        !header && layer.clip.sourceCrop ? [layer.clip.sourceCrop, content] : null,
+      ]);
+      const mask = args.sourceMask ? args.sourceMask(maskKey, paintMask) : raster(paintMask, true);
+      if (header) sourceLayers.unshift(header);
+      sourceLayers.push({ ...mask, blend: 'mask' });
+    }
     const decorationMedia = {
       ...resolveVideoWindowMedia(bare, dimensions, 1, args.imageBank),
       frame: bare,
@@ -301,7 +363,7 @@ function buildNativeGpuVideoLayers(args: {
         args.sourceDecoration ? args.sourceDecoration(key, paint) : raster(paint, true)
       );
     }
-    sourceBody.push(groupLayer(sourceLayers, true));
+    sourceBody.push(directWindow ? sourceLayers[0]! : groupLayer(sourceLayers, true));
     // A single same-grid child already is the complete source snapshot.
     sourceBodyPlan = {
       layers: sourceBody,
@@ -433,16 +495,34 @@ function buildNativeGpuVideoLayers(args: {
   }
   const ordinaryActions =
     layer.actions?.filter((action) => action.gestureFeedback?.effect !== 'magnify') ?? [];
+  const paintsBorders = !layer.effectActionsOnly || layer.deferSourceBorders === true;
+  const stroke =
+    args.borderInk &&
+    !appearance &&
+    paintsBorders &&
+    !ordinaryActions.length &&
+    layer.borders?.length
+      ? nativeGpuBorderLayer(
+          args.borderInk,
+          layer.borders,
+          window,
+          roundedWindowRadius(window.width, window.height, layer.clip.windowCornerRadius ?? 0),
+          getFittedMediaOriginalWindowFrame(media),
+          layer.sourceContentTransform
+        )
+      : undefined;
+  const rasterBorders = stroke ? [] : (layer.borders ?? []);
+  if (stroke) body.push(stroke);
   const ordinaryBounds =
-    ordinaryActions.length || layer.borders?.length
+    ordinaryActions.length || rasterBorders.length
       ? resolveVideoSourceActionPaintBounds(
-          { ...bare, actions: ordinaryActions, borders: layer.borders ?? [] },
+          { ...bare, actions: ordinaryActions, borders: rasterBorders },
           dimensions,
           1,
           args.imageBank
         )
       : null;
-  if ((ordinaryActions.length || layer.borders?.length) && ordinaryBounds !== null)
+  if ((ordinaryActions.length || rasterBorders.length) && ordinaryBounds !== null)
     body.push(
       raster(
         (context) =>
@@ -453,7 +533,7 @@ function buildNativeGpuVideoLayers(args: {
               effectActionsOnly: true,
               deferSourceBorders: !layer.effectActionsOnly || layer.deferSourceBorders === true,
               actions: ordinaryActions,
-              borders: layer.borders ?? [],
+              borders: rasterBorders,
             },
             1,
             1,
@@ -464,7 +544,18 @@ function buildNativeGpuVideoLayers(args: {
         ordinaryBounds
       )
     );
-  if (!body.length) return [];
+  const [direct] = body;
+  if (!direct) return [];
+  // Keep the source as one draw in its parent pass, including when it has ink or feedback.
+  if (
+    args.preparedScene &&
+    layer.opacity === 1 &&
+    !layer.renderState.blurAmount &&
+    body.length === 1 &&
+    ((direct.source === source && direct.clip) || direct.border)
+  ) {
+    return [{ ...direct, inverse: multiplyQuickEditProjections(direct.inverse, inverse) }];
+  }
   let feedbackBounds: GpuPreviewLayer['rect'] | undefined;
   if (
     layer.effectActionsOnly &&
@@ -492,7 +583,10 @@ function buildNativeGpuVideoLayers(args: {
   return [
     {
       ...material,
-      inverse,
+      inverse:
+        material.source === source
+          ? multiplyQuickEditProjections(material.inverse, inverse)
+          : inverse,
       opacity: layer.opacity,
       blur: layer.renderState.blurAmount,
     },
@@ -501,6 +595,8 @@ function buildNativeGpuVideoLayers(args: {
 
 /** One selected source pose owns body/sharp reuse and source decoration leases. */
 export function createNativeGpuVideoLayerBuilder(args: {
+  preparedScene?: boolean;
+  borderInk?: (color: string) => GpuPreviewLayer;
   select(
     layer: VideoLayer,
     frame: Pick<VideoCompositionFrame, 'visualLayers'>,
@@ -612,6 +708,7 @@ export function createNativeGpuVideoLayerBuilder(args: {
       frameBodies.set(time, sourceBodies);
     }
     return buildNativeGpuVideoLayers({
+      preparedScene: args.preparedScene === true,
       layer,
       source,
       borrowed: selected.media.get(layer.clipId),
@@ -620,6 +717,7 @@ export function createNativeGpuVideoLayerBuilder(args: {
       inverse,
       sourceOwner,
       sourceBodies,
+      ...(args.borderInk ? { borderInk: args.borderInk } : {}),
       forDemand,
       ...(placement('body') ? { sourceContent: placement('body')!.content } : {}),
       headerLayer(header) {

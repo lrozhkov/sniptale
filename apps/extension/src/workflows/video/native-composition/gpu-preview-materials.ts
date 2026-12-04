@@ -463,10 +463,22 @@ export function createNativeGpuPreviewMaterials() {
   const sourceMaskMaterials = createSourceMaterials('native-source-mask');
   const sourceDecorationMaterials = createSourceMaterials('native-source-decoration');
   const annotationMaskMaterials = createSourceMaterials('native-annotation-mask');
+  const borderMaterials = createSourceMaterials('native-border-ink');
   return {
     sourceMask: sourceMaskMaterials.acquire,
     sourceDecoration: sourceDecorationMaterials.acquire,
     annotationMask: annotationMaskMaterials.acquire,
+    borderInk(document: Document, color: string) {
+      return borderMaterials.acquire(
+        document,
+        { x: 0, y: 0, width: 1, height: 1 },
+        color,
+        (context) => {
+          context.fillStyle = color;
+          context.fillRect(0, 0, 1, 1);
+        }
+      );
+    },
     background(
       input: Input,
       passes: Passes,
@@ -579,6 +591,7 @@ export function createNativeGpuPreviewMaterials() {
       sourceMaskMaterials.dispose();
       sourceDecorationMaterials.dispose();
       annotationMaskMaterials.dispose();
+      borderMaterials.dispose();
       depthPlan?.plan.release();
       depthPlan = null;
       for (const raster of [background, decoration, header, presentationBackground])

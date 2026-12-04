@@ -1,6 +1,7 @@
 import type { SceneSpotlightMaterialSource } from '../../../features/video/composition/draw/spotlight-material';
 import type { GlTrackNode } from '../../../features/video/project/transition/gl-track-plan';
 import { resolveGpuPreviewGroupRasters } from '../../../features/video/composition/canvas/gpu-preview-plan';
+import { projectInteriorGpuLayer } from '../../../features/video/composition/canvas/gpu-preview-bounds';
 import { getCanvasPointsBounds } from '@sniptale/runtime-contracts/canvas-interactions';
 import type {
   EffectRuntimeGpuPreparedComposition,
@@ -133,6 +134,8 @@ function layerProjection(layer: Layer): QuickEditHomography {
 
 /** Describes ordered GPU work; vector artwork and alpha masks never read back video pixels. */
 export async function buildNativeGpuPreviewLayers(args: {
+  preparedScene?: boolean;
+  borderInk?: (color: string) => GpuPreviewLayer;
   spotlightMaterial?: SceneSpotlightMaterialSource;
   sourceMask?: NativeGpuSourceMaterial;
   sourceDecoration?: NativeGpuSourceMaterial;
@@ -155,7 +158,7 @@ export async function buildNativeGpuPreviewLayers(args: {
   media: ReadonlyMap<string, VideoCompositionMediaSource>;
   effects?: EffectRuntimeRenderedComposition | EffectRuntimeGpuPreparedComposition;
   background: GpuPreviewLayer | null;
-  viewportBorders?: GpuPreviewLayer;
+  viewportBorders?: readonly GpuPreviewLayer[];
 }) {
   const { input, passes } = args;
   const logical = args.inputComposition?.dimensions ?? {
@@ -481,6 +484,8 @@ export async function buildNativeGpuPreviewLayers(args: {
   };
 
   const video = createNativeGpuVideoLayerBuilder({
+    preparedScene: args.preparedScene === true,
+    ...(args.borderInk ? { borderInk: args.borderInk } : {}),
     select: (layer, frame, time, demand) =>
       args.sourceForFrame?.(frame, time, [layer], demand) ?? {
         frames: args.sources,
@@ -536,6 +541,7 @@ export async function buildNativeGpuPreviewLayers(args: {
         else
           body = [
             buildNativeGpuEffectLayer({
+              preparedScene: args.preparedScene === true,
               layer,
               frame,
               fullFrame: selected.fullFrame,
@@ -870,7 +876,7 @@ export async function buildNativeGpuPreviewLayers(args: {
     }
     layers.push(...overlays);
     layers = sceneMasks(layers);
-    if (args.viewportBorders) layers.push(args.viewportBorders);
+    if (args.viewportBorders) layers.push(...args.viewportBorders);
     for (const action of passes.overlayFrame.actions) {
       const artwork = raster(
         (context) =>
@@ -989,10 +995,19 @@ function nativeEffectCoverage(attachment: EffectAttachment) {
   );
   const ownerInverse = invertQuickEditProjection(layerProjection(owner));
   if (!inverse || !ownerInverse) throw new Error('Attached effect projection is unavailable.');
+  const radius = roundedWindowRadius(window.width, window.height, mapping.windowCornerRadius ?? 0);
+  const crop = mapping.sourceCrop;
+  const cropRect = crop && {
+    x: content.x + crop.x * content.width,
+    y: content.y + crop.y * content.height,
+    width: crop.width * content.width,
+    height: crop.height * content.height,
+  };
   return {
     inverse,
     ownerInverse,
     opacity: owner.opacity,
+    clips: [{ rect: window, radius }, ...(cropRect ? [{ rect: cropRect, radius: 0 }] : [])],
     key: JSON.stringify([
       window,
       mapping.windowCornerRadius ?? 0,
@@ -1001,23 +1016,11 @@ function nativeEffectCoverage(attachment: EffectAttachment) {
     paint(context: CanvasRenderingContext2D) {
       context.fillStyle = '#fff';
       context.beginPath();
-      context.roundRect(
-        window.x,
-        window.y,
-        window.width,
-        window.height,
-        roundedWindowRadius(window.width, window.height, mapping.windowCornerRadius ?? 0)
-      );
+      context.roundRect(window.x, window.y, window.width, window.height, radius);
       context.fill();
-      if (mapping.sourceCrop) {
-        const crop = mapping.sourceCrop;
+      if (cropRect) {
         context.globalCompositeOperation = 'destination-in';
-        context.fillRect(
-          content.x + crop.x * content.width,
-          content.y + crop.y * content.height,
-          crop.width * content.width,
-          crop.height * content.height
-        );
+        context.fillRect(cropRect.x, cropRect.y, cropRect.width, cropRect.height);
       }
     },
   };
@@ -1025,6 +1028,7 @@ function nativeEffectCoverage(attachment: EffectAttachment) {
 
 /** Shared SDK placement and attachment graph. The caller owns every source and mask lease. */
 export function buildNativeGpuEffectLayer(args: {
+  preparedScene?: boolean;
   layer: Layer;
   frame: EffectRuntimeRenderedFrame | EffectRuntimeGpuPreparedFrame;
   fullFrame: boolean;
@@ -1057,15 +1061,20 @@ export function buildNativeGpuEffectLayer(args: {
   let body = local;
   if (layer.kind === 'effect' && layer.sourceAttachment) {
     const coverage = nativeEffectCoverage(layer.sourceAttachment);
+    const posed = {
+      ...local,
+      inverse: multiplyQuickEditProjections(local.inverse, coverage.inverse),
+    };
+    if (args.preparedScene && !layer.renderState.blurAmount) {
+      const direct = projectInteriorGpuLayer(posed, coverage.ownerInverse, [
+        ...coverage.clips,
+        { rect: plane, radius: 0 },
+      ]);
+      if (direct) return { ...direct, opacity: layer.opacity * coverage.opacity };
+    }
     const mask = args.mask(coverage.key, coverage.paint);
     body = {
-      ...nativeEffectPaddedLayer(
-        [
-          { ...local, inverse: multiplyQuickEditProjections(local.inverse, coverage.inverse) },
-          { ...mask, blend: 'mask' },
-        ],
-        plane
-      ),
+      ...nativeEffectPaddedLayer([posed, { ...mask, blend: 'mask' }], plane),
       inverse: coverage.ownerInverse,
       opacity: coverage.opacity,
     };

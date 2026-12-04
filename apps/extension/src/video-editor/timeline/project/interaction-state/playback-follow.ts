@@ -5,6 +5,7 @@ import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
 /** Playback pages through the precise projection until the user takes control. */
 export function useProjectTimelinePlaybackFollow(params: {
   currentTime: number;
+  startTime: number;
   isPlaying: boolean;
   projectId: string;
   editing: boolean;
@@ -16,6 +17,7 @@ export function useProjectTimelinePlaybackFollow(params: {
 }) {
   const {
     currentTime,
+    startTime,
     isPlaying,
     projectId,
     editing,
@@ -81,19 +83,23 @@ export function useProjectTimelinePlaybackFollow(params: {
       !node ||
       !isPlaying ||
       suspended.current ||
-      node.clientWidth <= 0 ||
       !Number.isFinite(currentTime) ||
       !Number.isFinite(pixelsPerSecond) ||
       pixelsPerSecond <= 0 ||
       document.visibilityState === 'hidden'
     )
       return;
+    const projectedX = (currentTime - startTime) * pixelsPerSecond;
+    if (projectedX >= 0 && projectedX < viewportWidth * 0.95) return;
+    // At a page boundary confirm the actual horizontal scroll and visibility.
+    if (node.clientWidth <= 0) return;
     const x = (currentTime - readStartTime()) * pixelsPerSecond;
     if (x >= 0 && x < viewportWidth * 0.95) return;
     navigateTo(currentTime - (viewportWidth * 0.1) / pixelsPerSecond);
     position.current = node.scrollLeft;
   }, [
     currentTime,
+    startTime,
     isPlaying,
     projectId,
     editing,
@@ -115,6 +121,7 @@ export function useProjectTimelinePlaybackNavigation(
   editing: boolean
 ) {
   const { suspend } = useProjectTimelinePlaybackFollow({
+    startTime: viewState.projection.startTime,
     currentTime: props.currentTime,
     isPlaying: props.isPlaying,
     projectId: props.project.id,

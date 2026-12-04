@@ -394,6 +394,9 @@ function usePreviewRenderSchedulerRef(
           if (input.previewRenderer !== 'legacy')
             gpuRef.current ??= createNativeGpuPreviewRenderer(undefined, {
               maximumInFlight: 2,
+              ...(import.meta.env['VITE_SNIPTALE_PREPARED_PREVIEW'] === '1'
+                ? { preparedScene: true }
+                : {}),
               createPreparationExecutor: createVideoEditorEffectPreparationExecutor,
             });
           return joinsRef.current.render({

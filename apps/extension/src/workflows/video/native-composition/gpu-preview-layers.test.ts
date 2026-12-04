@@ -9,8 +9,12 @@ import {
   createTextClip,
 } from '../../../features/video/project/timeline/project-meta.test.helpers';
 import { resolveVideoCompositionRenderPasses } from '../../../features/video/composition/timeline/render';
-import { createQuickEditSpotlight } from '../../../features/video/project/scene/focus-appearance';
+import {
+  createQuickEditBorder,
+  createQuickEditSpotlight,
+} from '../../../features/video/project/scene/focus-appearance';
 import type { GpuPreviewLayer } from '../../../features/video/composition/canvas/gpu-preview';
+import { validateGpuPreviewFrame } from '../../../features/video/composition/canvas/gpu-preview-plan';
 import type { VideoCompositionFrameSource } from '../../../features/video/composition/draw/media-source';
 import type { renderNativeCompositionScene } from './render-scene';
 import { buildNativeGpuPreviewLayers, buildNativeGpuEffectLayer } from './gpu-preview-layers';
@@ -106,6 +110,160 @@ function fixture() {
     media: new Map([[clip.id, borrowed]]),
   };
 }
+
+it('projects a source-window border as a GPU stroke on the video track', async () => {
+  const f = fixture();
+  const video = f.passes.overlayFrame.visualLayers[0];
+  if (video?.kind !== 'video') throw new Error('Expected video');
+  video.sourceContentTransform = [1.5, 0, -4, 0, 1.5, -2, 0, 0, 1];
+  video.borders = [
+    {
+      id: 'selection',
+      coordinateSpace: 'source-window',
+      border: {
+        ...createQuickEditBorder(),
+        style: 'dashed',
+        width: 2,
+        area: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+      },
+      clock: {
+        time: 1,
+        duration: 3,
+        enter: { type: 'none', duration: 0 },
+        exit: { type: 'none', duration: 0 },
+      },
+    },
+  ];
+  const pixel = document.createElement('canvas');
+  pixel.width = pixel.height = 1;
+  const borderInk = vi.fn(() => ({ ...f.background, source: pixel }));
+  const plan = await buildNativeGpuPreviewLayers({ ...f, borderInk, preparedScene: true });
+  plans.push(plan);
+  const strokes = flatten(plan.layers).filter((node) => node.border);
+  expect(strokes).toHaveLength(1);
+  expect(strokes[0]!.source).toBe(pixel);
+  expect(strokes[0]!.border).toMatchObject({
+    style: 'dashed',
+    width: 3,
+    windowClip: { rect: { x: 0, y: 0, width: 32, height: 16 } },
+  });
+  expect(borderInk).toHaveBeenCalledOnce();
+  const paddedTrack = (node: GpuPreviewLayer) =>
+    'kind' in node.source &&
+    node.source.kind === 'group' &&
+    node.source.logical.width > f.input.project.width &&
+    flatten(node.source.layers).some((child) => child.border);
+  expect(flatten(plan.layers).some(paddedTrack)).toBe(true);
+  video.opacity = 0.5;
+  const translucent = await buildNativeGpuPreviewLayers({ ...f, borderInk, preparedScene: true });
+  plans.push(translucent);
+  expect(flatten(translucent.layers).find(paddedTrack)?.opacity).toBe(0.5);
+});
+
+it('draws an ordinary zoomed video through its rounded window without a raster mask', async () => {
+  const f = fixture();
+  const video = f.passes.overlayFrame.visualLayers[0];
+  if (video?.kind !== 'video') throw new Error('Expected video');
+  video.clip.windowCornerRadius = 3;
+  video.sourceContentTransform = [2, 0, -4, 0, 2, -2, 0, 0, 1];
+  const plan = await buildNativeGpuPreviewLayers({ ...f, preparedScene: true });
+  plans.push(plan);
+  const nodes = flatten(plan.layers);
+  const source = nodes.find((node) => node.source === f.source);
+  expect(source?.inverse).toEqual([0.5, 0, 2, 0, 0.5, 1, 0, 0, 1]);
+  expect(source?.clip).toMatchObject({ rect: { x: 2, y: 1, width: 16, height: 8 } });
+  expect(nodes.some((node) => node.blend === 'mask')).toBe(false);
+});
+
+it('keeps dense source borders within the composition layer budget', async () => {
+  const f = fixture();
+  const traceStroke = vi.fn();
+  vi.stubGlobal(
+    'Path2D',
+    class {
+      constructor(path: string) {
+        traceStroke(path);
+      }
+    }
+  );
+  const video = f.passes.overlayFrame.visualLayers[0];
+  if (video?.kind !== 'video') throw new Error('Expected video');
+  video.borders = Array.from({ length: 32 }, (_, index) => ({
+    id: 'border-' + index,
+    coordinateSpace: 'source-window' as const,
+    border: createQuickEditBorder(),
+    clock: {
+      time: 1,
+      duration: 3,
+      enter: { type: 'none' as const, duration: 0 },
+      exit: { type: 'none' as const, duration: 0 },
+    },
+  }));
+  const second = { ...video, clipId: 'second-video' };
+  const visualLayers = [video, second];
+  f.sources.set(second.clipId, f.source);
+  f.media.set(second.clipId, f.borrowed);
+  const passes = {
+    ...f.passes,
+    overlayFrame: { ...f.passes.overlayFrame, visualLayers },
+    visualPasses: f.passes.visualPasses.map((pass) => ({
+      ...pass,
+      frame: { ...pass.frame, visualLayers },
+    })),
+  };
+  const ink = document.createElement('canvas');
+  ink.width = ink.height = 1;
+  const plan = await buildNativeGpuPreviewLayers({
+    ...f,
+    passes,
+    borderInk: () => ({ ...f.background, source: ink }),
+    preparedScene: true,
+  });
+  plans.push(plan);
+  expect(flatten(plan.layers).some((layer) => layer.border)).toBe(false);
+  expect(traceStroke).toHaveBeenCalledTimes(64);
+  expect(() =>
+    validateGpuPreviewFrame(
+      {
+        output: f.input.project,
+        logical: f.input.project,
+        layers: plan.layers,
+        signal: new AbortController().signal,
+      },
+      4096
+    )
+  ).not.toThrow();
+});
+
+it('keeps a deferred source border and click feedback in the same raster layer', async () => {
+  const f = fixture();
+  vi.stubGlobal('Path2D', class {});
+  const layer = f.passes.overlayFrame.visualLayers[0];
+  if (layer?.kind !== 'video') throw new Error('Expected video');
+  layer.effectActionsOnly = true;
+  layer.deferSourceBorders = true;
+  layer.actions = [clickAction(layer.clipId)];
+  layer.borders = [
+    {
+      id: 'selection',
+      coordinateSpace: 'source-window',
+      border: createQuickEditBorder(),
+      clock: {
+        time: 1,
+        duration: 3,
+        enter: { type: 'none', duration: 0 },
+        exit: { type: 'none', duration: 0 },
+      },
+    },
+  ];
+  const plan = await buildNativeGpuPreviewLayers({
+    ...f,
+    borderInk: () => f.background,
+    preparedScene: true,
+  });
+  plans.push(plan);
+  expect(flatten(plan.layers).some((entry) => entry.border)).toBe(false);
+});
 
 it.each([false, true])(
   'keeps the transformed header inside its window and source crop on video only: %s',
@@ -889,6 +1047,32 @@ async function attachedFixture() {
   f.passes.visualPasses[0]!.frame.visualLayers = [effect];
   return { f, owner, effect, bitmap, frames };
 }
+
+it('composes the inside of a cropped Native attachment directly and masks a crossing sprite', async () => {
+  const { f, owner, effect, frames, bitmap } = await attachedFixture();
+  owner.opacity = 0.8;
+  effect.x = 12;
+  effect.y = 6;
+  effect.width = 4;
+  effect.height = 2;
+  effect.renderState.blurAmount = 0;
+  delete effect.sourceAttachment!.innerTransform;
+  const mask = vi.fn(() => f.background);
+  const draw = () =>
+    buildNativeGpuEffectLayer({
+      layer: effect,
+      frame: frames.get('attached')!,
+      fullFrame: false,
+      plane: { x: 0, y: 0, width: 32, height: 16 },
+      mask,
+      preparedScene: true,
+    });
+  expect(draw()).toMatchObject({ source: bitmap, opacity: 0.4 });
+  expect(mask).not.toHaveBeenCalled();
+  effect.x = 1;
+  expect(draw().source).not.toBe(bitmap);
+  expect(mask).toHaveBeenCalledOnce();
+});
 
 it('keeps attached effect bitmaps as textures inside owner masks and filters the transformed material', async () => {
   const { f, bitmap, frames } = await attachedFixture();

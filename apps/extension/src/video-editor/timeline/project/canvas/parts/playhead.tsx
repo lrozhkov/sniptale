@@ -15,8 +15,9 @@ export function ProjectTimelinePlayheadLine(props: {
       aria-hidden="true"
       className={[
         'pointer-events-none absolute top-0 z-50 w-px bg-[var(--sniptale-color-accent-emphasis)]',
+        'duration-[32ms] ease-linear motion-reduce:duration-0',
       ].join(' ')}
-      style={{ left: props.left, height: props.height }}
+      style={{ left: props.isPlaying ? 0 : props.left, height: props.height }}
     />
   );
 }
@@ -44,7 +45,7 @@ export function ProjectTimelinePlayheadHandle(props: {
       aria-valuenow={props.currentTime}
       aria-valuetext={formatPreciseTime(props.currentTime)}
       className={[
-        'absolute top-0 z-30 h-[30px] w-3 cursor-ew-resize',
+        'absolute top-0 z-30 h-[30px] w-3 cursor-ew-resize duration-[32ms] ease-linear motion-reduce:duration-0',
         'before:absolute before:inset-x-0 before:top-0 before:h-[8px] before:translate-x-[0.5px]',
         'before:bg-[var(--sniptale-color-accent-emphasis)] before:[clip-path:polygon(0_0,100%_0,50%_100%)]',
         'after:absolute after:left-1/2 after:top-[6px] after:h-[24px] after:w-px',
@@ -52,7 +53,7 @@ export function ProjectTimelinePlayheadHandle(props: {
         'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2',
         'focus-visible:outline-[var(--sniptale-color-focus-ring)]',
       ].join(' ')}
-      style={{ left: props.left, transform: 'translateX(-50%)' }}
+      style={{ left: props.isPlaying ? 0 : props.left, transform: 'translateX(-50%)' }}
       onPointerDown={(event) => props.onBeginScrub(event, props.currentTime)}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
@@ -78,31 +79,15 @@ export function ProjectTimelinePlayheadHandle(props: {
 /** Smooth small forward updates; pause, backward movement and large jumps settle immediately. */
 function usePlayheadPosition(left: number, isPlaying?: boolean) {
   const ref = useRef<HTMLDivElement>(null);
-  const previous = useRef(left);
-  const animation = useRef<Animation | null>(null);
+  const previous = useRef({ left, playing: isPlaying });
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
-    const from =
-      animation.current?.playState === 'running'
-        ? parseFloat(getComputedStyle(node).left)
-        : previous.current;
-    animation.current?.cancel();
-    const distance = left - previous.current;
-    if (
-      isPlaying &&
-      distance > 0 &&
-      distance < 80 &&
-      node.animate &&
-      !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    ) {
-      animation.current = node.animate([{ left: `${from}px` }, { left: `${left}px` }], {
-        duration: 32,
-        easing: 'linear',
-      });
-    }
-    previous.current = left;
+    const distance = left - previous.current.left;
+    node.style.transitionProperty =
+      isPlaying && previous.current.playing && distance > 0 && distance < 80 ? 'translate' : 'none';
+    node.style.translate = isPlaying ? `${left}px` : '';
+    previous.current = { left, playing: isPlaying };
   }, [left, isPlaying]);
-  useLayoutEffect(() => () => animation.current?.cancel(), []);
   return ref;
 }
