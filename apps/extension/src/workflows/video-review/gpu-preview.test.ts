@@ -5436,6 +5436,84 @@ it('skips early raster-effects warm-up for generic, bitmap, export, and unreacha
   }
 });
 
+it('warms a newly authored area lens on the same GPU without preparing an annotation frame for it', async () => {
+  const f = fixture();
+  const warmRasterEffectsPipeline = vi.fn();
+  const present = vi.fn(async () => {});
+  const createSurface = vi.fn((canvas: HTMLCanvasElement) => ({
+    canvas,
+    present,
+    dispose: vi.fn(),
+  }));
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    createSurface,
+    warmRasterEffectsPipeline,
+  });
+  const acquireOutput = (_size: typeof dimensions.backing, provider: GpuPreviewRenderer) => {
+    const canvas = {} as HTMLCanvasElement;
+    return { canvas, surface: provider.createSurface!(canvas), release: vi.fn() };
+  };
+  const owner = createReviewGpuPreview({
+    resources: f.resources,
+    reserve: f.resources.bytes.bind(null, 'gpu'),
+    preparedScene: true,
+    allowEarlyEffectsWarm: true,
+  });
+  const annotated: PreviewScene = {
+    ...scene,
+    annotationEffects: {
+      lane: { enabled: true, instances: [] },
+      snapshots: [],
+      segments: [],
+    },
+  };
+  const spotlight = { ...createQuickEditSpotlight(), effect: 'magnify' as const };
+  const lens = {
+    ...createQuickEditZoomRegion({ id: 'later-lens', at: 4, duration: 3 }),
+    spotlight,
+  };
+  const withLens = { ...annotated, zoomRegions: [lens] };
+  const prepareGpu = vi.fn(async (_time: number) => ({
+    independent: true,
+    entries: [],
+    release: vi.fn(),
+    retain: () => ({ release: vi.fn() }),
+  }));
+  const annotations = {
+    ...borrowedAnnotations().annotations,
+    prepareGpu,
+    maximumInFlight: 2 as const,
+  };
+  const renderBeforeLens = async (scene: PreviewScene) => {
+    const output = await owner.renderPresentation({
+      ...f.input,
+      scene,
+      geometry: reviewPresentedGeometry(scene, dimensions, 0),
+      sourceTime: 0,
+      acquireOutput,
+      playback: true,
+      annotations,
+    });
+    expect(output).not.toBe(false);
+    if (output) output.release();
+  };
+  try {
+    await renderBeforeLens(annotated);
+    expect(warmRasterEffectsPipeline).not.toHaveBeenCalled();
+    await renderBeforeLens(withLens);
+    await renderBeforeLens(withLens);
+    expect(warmRasterEffectsPipeline).toHaveBeenCalledExactlyOnceWith('alpha-mask');
+    expect(io.create).toHaveBeenCalledOnce();
+    expect(prepareGpu.mock.calls.map(([time]) => time)).toEqual([0, 0, 0]);
+  } finally {
+    owner.dispose();
+    f.owner.dispose();
+  }
+});
+
 it('uses typed GPU Spotlight only for Gallery playback and keeps paused and bitmap masks stock', async () => {
   const f = fixture();
   const present = vi.fn(async (_request: { layers: readonly GpuPreviewLayer[] }) => {});

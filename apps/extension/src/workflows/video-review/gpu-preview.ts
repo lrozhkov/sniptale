@@ -258,6 +258,15 @@ function hasReachableDepthOfField(scene: PreviewScene): boolean {
   );
 }
 
+function hasReachableAreaLens(scene: PreviewScene): boolean {
+  return scene.zoomRegions.some(
+    (region) =>
+      !region.dormant &&
+      ((region.spotlight?.effect === 'magnify' && (region.spotlight.magnification ?? 2) > 1) ||
+        region.keys?.some((key) => key.family === 'lens' && (key.spotlight.magnification ?? 2) > 1))
+  );
+}
+
 /** Request-owned artwork permits authored camera and overlay motion between pending frames. */
 export function reviewGpuPreviewConcurrency(
   scene: PreviewScene,
@@ -2037,6 +2046,8 @@ export function createReviewGpuPreview(args: {
             provider.warmBorderPipeline();
           if (input.scene.webcam?.enabled && !input.scene.webcam.mirrored)
             provider.warmMaskedVideoPipeline?.();
+          if (args.allowEarlyEffectsWarm && hasReachableAreaLens(input.scene))
+            provider.warmRasterEffectsPipeline?.('alpha-mask');
         }
         if (
           args.allowEarlyEffectsWarm &&

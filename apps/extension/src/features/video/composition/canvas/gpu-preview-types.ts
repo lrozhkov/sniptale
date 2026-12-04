@@ -141,10 +141,10 @@ export interface GpuPreviewRenderer {
   /** Compiles the requested source-filter programs without acquiring frame textures or a surface. */
   prepareSourceImageFilterPipeline?(includeBloom?: boolean): Promise<void>;
   /**
-   * Advisory background warm-up of the ordinary source-over raster effects pipeline on this device.
+   * Advisory background warm-up of a source-over raster effects pipeline on this device.
    * Defers compilation to a later task without acquiring a frame slot, encoding lock, or surface.
    */
-  warmRasterEffectsPipeline?(): void;
+  warmRasterEffectsPipeline?(masking?: 'alpha-mask'): void;
   /** Compiles the procedural border program in a later task without taking a frame slot. */
   warmBorderPipeline?(): void;
   /** Compiles direct alpha masking for external video without acquiring a frame slot. */

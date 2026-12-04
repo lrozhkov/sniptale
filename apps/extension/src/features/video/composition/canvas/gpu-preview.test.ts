@@ -4362,61 +4362,67 @@ it('warms the direct alpha mask for external video and reuses it on the first ma
   renderer.dispose();
 });
 
-it('defers advisory raster-effects warm-up to the next task, shares in-flight compile, and runs once', async () => {
-  const g = graphics();
-  const renderer = await owner();
-  expect(renderer.warmRasterEffectsPipeline).toBeTypeOf('function');
-  const effectsCode = gpuPreviewShader(false, true, false, { clip: false, tint: false });
-  const effectsGate = deferred<void>();
-  const originalCompile = g.device.createRenderPipelineAsync.getMockImplementation()!;
-  let effectsCompiles = 0;
-  g.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
-    const module = g.device.createShaderModule.mock.calls.find(
-      (_, index) =>
-        g.device.createShaderModule.mock.results[index]!.value === descriptor.vertex.module
-    )?.[0];
-    if (module?.code === effectsCode) {
-      effectsCompiles++;
-      await effectsGate.promise;
-    }
-    return originalCompile(descriptor);
-  });
+it.each([undefined, 'alpha-mask'] as const)(
+  'deduplicates advisory raster-effects compilation for %s without delaying another draw',
+  async (masking) => {
+    const g = graphics();
+    const renderer = await owner();
+    expect(renderer.warmRasterEffectsPipeline).toBeTypeOf('function');
+    const effectsCode = gpuPreviewShader(false, true, masking === 'alpha-mask');
+    const effectsGate = deferred<void>();
+    const originalCompile = g.device.createRenderPipelineAsync.getMockImplementation()!;
+    let effectsCompiles = 0;
+    g.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+      const module = g.device.createShaderModule.mock.calls.find(
+        (_, index) =>
+          g.device.createShaderModule.mock.results[index]!.value === descriptor.vertex.module
+      )?.[0];
+      if (module?.code === effectsCode) {
+        effectsCompiles++;
+        await effectsGate.promise;
+      }
+      return originalCompile(descriptor);
+    });
 
-  renderer.warmRasterEffectsPipeline!();
-  renderer.warmRasterEffectsPipeline!();
-  expect(effectsCompiles).toBe(0);
-  expect(g.device.pushErrorScope).not.toHaveBeenCalled();
+    renderer.warmRasterEffectsPipeline!(masking);
+    renderer.warmRasterEffectsPipeline!(masking);
+    expect(effectsCompiles).toBe(0);
+    expect(g.device.pushErrorScope).not.toHaveBeenCalled();
 
-  await vi.waitFor(() => expect(effectsCompiles).toBe(1));
-  expect(g.device.pushErrorScope).not.toHaveBeenCalled();
-  expect(g.device.popErrorScope).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(effectsCompiles).toBe(1));
+    expect(g.device.pushErrorScope).not.toHaveBeenCalled();
+    expect(g.device.popErrorScope).not.toHaveBeenCalled();
 
-  await renderer.render(request());
-  expect(g.queue.submit).toHaveBeenCalledOnce();
+    await renderer.render(request());
+    expect(g.queue.submit).toHaveBeenCalledOnce();
 
-  const lensLayer: GpuPreviewLayer = {
-    ...layer(),
-    lens: {
-      bounds: { x: 0, y: 0, width: 32, height: 18 },
-      scale: 1.6,
-      optics: 'flat',
-      edgeWidth: 0,
-      corner: 'circle',
-    },
-  };
-  const foregroundLens = renderer.render(request([lensLayer]));
-  await Promise.resolve();
-  expect(effectsCompiles).toBe(1);
+    const lensLayer: GpuPreviewLayer = {
+      ...layer(),
+      ...(masking === 'alpha-mask'
+        ? { alphaMask: { source: raster(), rect: { x: 0, y: 0, width: 32, height: 18 } } }
+        : {}),
+      lens: {
+        bounds: { x: 0, y: 0, width: 32, height: 18 },
+        scale: 1.6,
+        optics: 'flat',
+        edgeWidth: 0,
+        corner: 'circle',
+      },
+    };
+    const foregroundLens = renderer.render(request([lensLayer]));
+    await Promise.resolve();
+    expect(effectsCompiles).toBe(1);
 
-  effectsGate.resolve();
-  await foregroundLens;
-  expect(g.queue.submit).toHaveBeenCalledTimes(2);
+    effectsGate.resolve();
+    await foregroundLens;
+    expect(g.queue.submit).toHaveBeenCalledTimes(2);
 
-  renderer.warmRasterEffectsPipeline!();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  await renderer.render(request([lensLayer]));
-  expect(effectsCompiles).toBe(1);
-});
+    renderer.warmRasterEffectsPipeline!(masking);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await renderer.render(request([lensLayer]));
+    expect(effectsCompiles).toBe(1);
+  }
+);
 
 it('evicts only a rejected advisory raster-effects entry for foreground retry and disposes safely', async () => {
   const effectsCode = gpuPreviewShader(false, true, false, { clip: false, tint: false });

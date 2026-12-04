@@ -35,7 +35,10 @@ const RASTER_EFFECTS_VARIANT: PreviewPipelineVariant = {
   clip: false,
   tint: false,
 };
-const RASTER_EFFECTS_KEY = previewPipelineKey(RASTER_EFFECTS_VARIANT);
+const MASKED_RASTER_EFFECTS_VARIANT: PreviewPipelineVariant = {
+  ...RASTER_EFFECTS_VARIANT,
+  masked: true,
+};
 const BORDER_VARIANT: PreviewPipelineVariant = {
   border: true,
   ...RASTER_EFFECTS_VARIANT,
@@ -542,8 +545,10 @@ export async function createGpuPreviewRenderer(
           cleanAll();
         }
       },
-      warmRasterEffectsPipeline() {
-        warmPipeline(RASTER_EFFECTS_KEY, RASTER_EFFECTS_VARIANT);
+      warmRasterEffectsPipeline(masking) {
+        const variant =
+          masking === 'alpha-mask' ? MASKED_RASTER_EFFECTS_VARIANT : RASTER_EFFECTS_VARIANT;
+        warmPipeline(previewPipelineKey(variant), variant);
       },
       warmBorderPipeline() {
         warmPipeline(BORDER_KEY, BORDER_VARIANT);
