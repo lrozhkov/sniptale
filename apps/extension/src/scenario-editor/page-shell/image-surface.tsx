@@ -2,7 +2,8 @@ import { GuideImageSurfaceTools } from './image-surface-tools';
 import { useGuideImageFraming } from './image-framing-session';
 import { useImageDimensions } from './image-dimensions';
 import { useGuideImageBounds } from './layout-assistance';
-import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { ArrowDownRight } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -338,13 +339,12 @@ function GuideImageViewport({
       )}
       {tools}
       {editing && url && (
-        <ProductActionButton
-          tone="secondary"
-          compact
+        <ContentToolbarButton
           type="button"
+          size="compact"
           className="guide-image-resize"
           disabled={disabled}
-          aria-label={t('scenario.editor.guideResizeImageFrame')}
+          title={t('scenario.editor.guideResizeImageFrame')}
           onPointerDown={(event) => gesture.begin(event, 'resize')}
           onKeyDown={(event) => {
             if (disabled) return;
@@ -369,8 +369,8 @@ function GuideImageViewport({
             );
           }}
         >
-          ↘
-        </ProductActionButton>
+          <ArrowDownRight size={16} aria-hidden="true" />
+        </ContentToolbarButton>
       )}
     </div>
   );

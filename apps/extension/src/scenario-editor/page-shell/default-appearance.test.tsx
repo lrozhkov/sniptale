@@ -9,6 +9,7 @@ vi.mock('../../platform/i18n/catalog-transport', () => ({
 }));
 beforeAll(prepareScenarioTranslations);
 
+import { stateOption } from './test-support/guide-controls';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -84,14 +85,14 @@ it('renders document appearance inline without a modal or focus trap', async () 
 it('offers shared HTML defaults and edits them independently from appearance overrides', async () => {
   await render();
   expect(host.textContent).toContain('HTML images');
-  await act(async () => button('Click to view').click());
+  await act(async () => stateOption(host, 'Click viewer', false).click());
   expect(changeHtml).toHaveBeenCalledExactlyOnceWith({ viewer: false });
   expect(apply).not.toHaveBeenCalled();
 });
 it('disables HTML default edits with the document mutation gate', async () => {
   await render(true);
-  expect(button('Click to view').disabled).toBe(true);
-  await act(async () => button('Click to view').click());
+  expect(stateOption(host, 'Click viewer', false).disabled).toBe(true);
+  await act(async () => stateOption(host, 'Click viewer', false).click());
   expect(changeHtml).not.toHaveBeenCalled();
 });
 

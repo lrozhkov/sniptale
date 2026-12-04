@@ -7,6 +7,7 @@ import { TourHtmlExport } from './tour/export';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { BookOpen, MousePointerClick } from 'lucide-react';
 import { TourWorkspace } from './tour/workspace';
+import type { TourSelection } from './tour/selection';
 import type {
   GuideImageImportPlacement,
   GuideImageImportSource,
@@ -22,7 +23,7 @@ import { GuideDefaultAppearance } from './default-appearance';
 import { getHtmlImagePreferences } from './html-image-settings';
 import { applyGuideDefaultStyle } from '../../features/scenario/project/public';
 import { GuidePageHeader, GuidePageFeedback } from './header';
-import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { GuideImageControls } from './image-controls';
 import type { Translate } from '../../platform/i18n';
 import { createTranslator, useAppLocale, usePageLocaleMetadata } from '../../platform/i18n';
@@ -33,6 +34,10 @@ import { GuideWorkspace, GuidePanelControls } from './workspace';
 import { useGuidePanels } from './panel-layout';
 import { useGuidePageState } from './runtime/use-state';
 import { ScenarioEditorStart } from './start';
+import { InspectorSectionMemoryProvider } from '../../ui/workspace-inspector-memory';
+import { GuideAiEntry, GuideAiInspector } from './ai-assistant';
+
+type GuideAiHeaderControl = { control: ReactNode; active: boolean; dismiss: () => void };
 
 /** Keeps the desktop editing surface reachable by scrolling below the supported HD viewport. */
 function ScenarioEditorViewport() {
@@ -41,7 +46,9 @@ function ScenarioEditorViewport() {
       <CommandPressScope value={true}>
         <InspectorLayout>
           <div className="sniptale-compact-workspace sniptale-scenario-workspace">
-            <ScenarioEditorPage />
+            <InspectorSectionMemoryProvider>
+              <ScenarioEditorPage />
+            </InspectorSectionMemoryProvider>
           </div>
         </InspectorLayout>
       </CommandPressScope>
@@ -56,8 +63,9 @@ function ScenarioEditorPage() {
   const locale = useAppLocale();
   const t = useMemo(() => createTranslator(locale), [locale]);
   const state = useGuidePageState();
-  const panels = useGuidePanels();
   const [representation, setRepresentation] = useState<'guide' | 'tour'>('guide');
+  const panels = useGuidePanels(representation);
+  const [tourSelection, setTourSelection] = useState<{ projectId: string; value: TourSelection }>();
   const imageEditor = useGuideImageEditorMode(state.images);
   const { project, status, editingLocked: disabled } = state;
   const reader = useGuideReaderMode(state.sealEdit);
@@ -117,17 +125,17 @@ function ScenarioEditorPage() {
         onClose={reader.close}
       />
     );
-  const renderHeader = (contextControls?: ReactNode) => (
+  const renderHeader = (contextControls?: ReactNode, ai?: GuideAiHeaderControl) => (
     <ScenarioHeader
       state={state}
       panels={panels}
       reader={reader}
       framing={framing}
-      selectedStepId={selectedStepId}
       tourMode={tourMode}
       representation={representation}
       onRepresentation={setRepresentation}
       contextControls={contextControls}
+      ai={ai}
       feedback={feedback}
       t={t}
     />
@@ -182,6 +190,10 @@ function ScenarioEditorPage() {
             applyNarration: state.applyNarration,
           }}
           initialSlideId={imageEditor.returnSlideId}
+          selectionMemory={{
+            selection: tourSelection?.projectId === project.id ? tourSelection.value : null,
+            remember: (value) => setTourSelection({ projectId: project.id, value }),
+          }}
           onEditImage={(slideId) => {
             state.sealEdit();
             imageEditor.openTour(slideId);
@@ -191,10 +203,11 @@ function ScenarioEditorPage() {
       )}
       {!tourMode && (
         <GuideDocumentWorkspace
+          key={project.id}
           state={state}
           project={project}
           panels={panels}
-          header={renderHeader()}
+          header={(ai) => renderHeader(undefined, ai)}
           imports={imports}
           importDisabled={importDisabled}
           disabled={disabled}
@@ -229,7 +242,7 @@ function GuideDocumentWorkspace({
   state: ReturnType<typeof useGuidePageState>;
   project: GuideProject;
   panels: ReturnType<typeof useGuidePanels>;
-  header: ReactNode;
+  header: (ai: GuideAiHeaderControl) => ReactNode;
   imports: ReturnType<typeof guideImageImportCommands>;
   importDisabled: boolean;
   disabled: boolean;
@@ -240,6 +253,47 @@ function GuideDocumentWorkspace({
   focusRequest: ReturnType<typeof useGuideNavigation>['focusRequest'];
   t: Translate;
 }) {
+  const [aiTarget, setAiTarget] = useState<{
+    stepId: string | null;
+    blockId: string | null;
+    wasOpen: boolean;
+  }>();
+  const aiTrigger = useRef<HTMLButtonElement>(null);
+  const activeStep = project.items.find(
+    (item) => item.id === selectedStepId && item.kind === 'step'
+  );
+  const activeBlock = framing.target?.block.id ?? null;
+  const canRetarget =
+    activeStep && (aiTarget?.stepId !== activeStep.id || aiTarget.blockId !== activeBlock);
+  const dismissAi = () => setAiTarget(undefined);
+  const returnFromAi = () => {
+    dismissAi();
+    if (aiTarget && panels.rightOpen !== aiTarget.wasOpen) panels.toggleRight();
+    aiTrigger.current?.focus({ preventScroll: true });
+  };
+  const aiControl = (
+    <GuideAiEntry
+      triggerRef={aiTrigger}
+      active={Boolean(aiTarget) && panels.rightOpen}
+      status={state.status}
+      disabled={disabled}
+      onToggle={() => {
+        if (aiTarget) {
+          if (panels.rightOpen) returnFromAi();
+          else panels.toggleRight();
+        } else {
+          state.sealEdit();
+          setAiTarget({
+            stepId: activeStep?.id ?? null,
+            blockId: activeBlock,
+            wasOpen: panels.rightOpen,
+          });
+          if (!panels.rightOpen) panels.toggleRight();
+        }
+      }}
+      t={t}
+    />
+  );
   return (
     <GuideImageFramingProvider value={framing.session}>
       <GuideResourceDrawer
@@ -264,7 +318,7 @@ function GuideDocumentWorkspace({
         >
           <GuideWorkspace
             onUploadFile={imports.uploadStep}
-            header={header}
+            header={header({ control: aiControl, active: Boolean(aiTarget), dismiss: dismissAi })}
             images={state.images}
             panels={panels}
             project={project}
@@ -275,6 +329,38 @@ function GuideDocumentWorkspace({
             onOperate={operate}
             onAddStep={() => operate({ kind: 'add-step' })}
             inspectedBlockKind={framing.target?.block.kind}
+            onBackFromBlock={framing.target ? framing.close : undefined}
+            onCancelImageFraming={framing.imageId ? framing.finishFraming : undefined}
+            rightTool={
+              aiTarget && (
+                <GuideAiInspector
+                  open={panels.rightOpen}
+                  project={project}
+                  images={state.images}
+                  selectedStepId={aiTarget.stepId}
+                  selectedBlockId={aiTarget.blockId}
+                  currentSelection={
+                    canRetarget ? { stepId: activeStep.id, blockId: activeBlock } : undefined
+                  }
+                  onUseSelection={() => {
+                    if (canRetarget)
+                      setAiTarget({ ...aiTarget, stepId: activeStep.id, blockId: activeBlock });
+                  }}
+                  disabled={disabled || state.status === 'conflict'}
+                  prepareProject={state.flushLatest}
+                  onChange={state.update}
+                  onBack={returnFromAi}
+                  onClose={() => {
+                    panels.toggleRight();
+                    aiTrigger.current?.focus({ preventScroll: true });
+                  }}
+                  onReload={
+                    state.status === 'ready' || state.status === 'saved' ? state.reload : undefined
+                  }
+                  t={t}
+                />
+              )
+            }
             itemActions={
               <GuideContextualInspector
                 onEditImage={(itemId, blockId) => {
@@ -331,11 +417,11 @@ function ScenarioHeader({
   panels,
   reader,
   framing,
-  selectedStepId,
   tourMode,
   representation,
   onRepresentation,
   contextControls,
+  ai,
   feedback,
   t,
 }: {
@@ -343,11 +429,11 @@ function ScenarioHeader({
   panels: ReturnType<typeof useGuidePanels>;
   reader: ReturnType<typeof useGuideReaderMode>;
   framing: ReturnType<typeof useGuideBlockSelection>;
-  selectedStepId: string | null;
   tourMode: boolean;
   representation: 'guide' | 'tour';
   onRepresentation: (value: 'guide' | 'tour') => void;
   contextControls?: ReactNode;
+  ai: GuideAiHeaderControl | undefined;
   feedback: ReactNode;
   t: Translate;
 }) {
@@ -357,21 +443,18 @@ function ScenarioHeader({
     <GuidePageHeader
       autosaveEnabled={state.autosaveEnabled}
       onAutosaveChange={state.setAutosaveEnabled}
-      images={state.images}
-      {...(!tourMode
-        ? {
-            aiSelection: { stepId: selectedStepId, blockId: framing.target?.block.id ?? null },
-            onAiOpen: state.sealEdit,
-            prepareAiProject: state.flushLatest,
-          }
-        : {})}
+      aiControl={ai?.control}
       onAppearance={() => {
+        ai?.dismiss();
         if (!tourMode) framing.clear();
         panels.openRight('document');
       }}
-      appearanceActive={panels.rightOpen && panels.rightScope === 'document'}
+      appearanceActive={panels.rightOpen && !ai?.active && panels.rightScope === 'document'}
       onPreview={reader.open}
       previewRef={reader.trigger}
+      previewLabel={t(
+        tourMode ? 'scenario.editor.exportTourHtml' : 'scenario.editor.guideReaderOpen'
+      )}
       previewDisabled={disabled || (tourMode && !project?.tour?.slides.length)}
       showSnap={!tourMode}
       representationControls={
@@ -395,6 +478,7 @@ function ScenarioHeader({
                 title={label}
                 aria-label={label}
                 aria-pressed={representation === value}
+                data-header-collapse={representation === value ? '9' : undefined}
                 onClick={() => {
                   if (representation === value) return;
                   state.sealEdit();
@@ -413,7 +497,6 @@ function ScenarioHeader({
       contextControls={contextControls}
       onDuplicate={state.duplicate}
       onDelete={state.remove}
-      onReload={state.reload}
       leftControls={
         project && (
           <GuidePanelControls panels={panels} t={t} side="left" representation={representation} />
@@ -444,7 +527,8 @@ function handleGuideHistoryShortcut(
   if (
     event.target instanceof Element &&
     event.target.closest(
-      '[role="dialog"], [role="alertdialog"], [data-ui="audio-recording.inspector"]'
+      '[role="dialog"], [role="alertdialog"], [data-ui="audio-recording.inspector"], ' +
+        '[data-ui="scenario-editor.ai-inspector"] input, [data-ui="scenario-editor.ai-inspector"] textarea'
     )
   )
     return;
@@ -538,7 +622,6 @@ function GuideContextualInspector({
         framing.select(target.item.id, target.block.id, true);
       }}
       onChange={framing.change}
-      onClose={framing.close}
       onEscape={framing.imageId ? framing.finishFraming : framing.close}
       t={t}
     />
@@ -549,7 +632,6 @@ function GuideContextualInspector({
       block={framing.target.block}
       disabled={disabled}
       onChange={framing.change}
-      onClose={framing.close}
       t={t}
     />
   ) : (

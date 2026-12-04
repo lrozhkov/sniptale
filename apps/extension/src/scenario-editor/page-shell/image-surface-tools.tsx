@@ -71,7 +71,7 @@ export function GuideImageSurfaceTools(props: ToolsProps) {
         {editing ? (
           <>
             <Check size={16} aria-hidden="true" />
-            <span>{t('scenario.editor.guideImageDone')}</span>
+            <span data-command-caption>{t('scenario.editor.guideImageDone')}</span>
           </>
         ) : (
           <Crop size={16} aria-hidden="true" />
@@ -99,7 +99,7 @@ function FramingTools({ t, bounds, boundsDisabled, disabled, toggleBounds, close
         onClick={() => close(false)}
       >
         <X size={16} aria-hidden="true" />
-        <span>{t('common.actions.cancel')}</span>
+        <span data-command-caption>{t('common.actions.cancel')}</span>
       </ContentToolbarButton>
     </>
   );

@@ -1,6 +1,6 @@
+import { SelectField } from '../../../ui/compact-inspector-controls/controls';
 import { TourImageFraming } from './image-framing';
 import { TourImageObjects, TourAddObjectMenu, commitTourImageObject } from './image-object-list';
-import { SelectField } from '../../../ui/compact-inspector-controls/controls';
 import { TourDocumentSettings } from './document-settings';
 import { TourCameraSettings } from './camera-settings';
 import { TourTransitionSettings } from './transition-settings';
@@ -25,6 +25,10 @@ import {
   List,
   MousePointer2,
   Music2,
+  ListTree,
+  MousePointerClick,
+  Timer,
+  Crop,
 } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { GuideInspectorGroup, InspectorCategorizedContent } from '../inspector';
@@ -101,7 +105,7 @@ function TourSlideCategories({
         },
         {
           id: 'objects',
-          icon: MousePointer2,
+          icon: MousePointerClick,
           label: t('scenario.editor.tourObjects'),
           categorized: true,
           headingControl: objectControl,
@@ -122,7 +126,7 @@ function TourSlideCategories({
         },
         {
           id: 'buttons',
-          icon: List,
+          icon: ListTree,
           label: t('scenario.editor.tourContentsLinks'),
           categorized: true,
           headingControl: buttonControl,
@@ -323,7 +327,7 @@ function TourInspectorContent(props: InspectorProps) {
         })),
         {
           id: 'playback',
-          icon: Play,
+          icon: Timer,
           label: t('scenario.editor.tourPlayback'),
           categorized: true,
           content: (
@@ -372,29 +376,38 @@ function TourImageSettings(props: ImageSettingsProps) {
             disabled={disabled}
             onChange={(title) => onChange({ ...slide, title })}
           />
-          <div className="tour-text-field">
-            <SelectField
-              label={t('scenario.editor.tourFit')}
-              value={slide.fit}
-              disabled={disabled}
-              options={[
-                { value: 'contain', label: t('scenario.editor.tourContain') },
-                { value: 'cover', label: t('scenario.editor.tourCover') },
-              ]}
-              onChange={(fit) => onChange({ ...slide, fit })}
-            />
-          </div>
-          <TourImageFraming
-            tour={tour}
-            slide={slide}
-            images={props.images}
+          <SelectField
+            label={t('scenario.editor.tourFit')}
+            value={slide.fit}
             disabled={disabled}
-            onChange={onChange}
-            t={t}
+            options={[
+              { value: 'contain', label: t('scenario.editor.tourContain') },
+              { value: 'cover', label: t('scenario.editor.tourCover') },
+            ]}
+            onChange={(fit) => onChange({ ...slide, fit })}
           />
+          {slide.image && (
+            <GuideInspectorGroup
+              id="image-framing"
+              icon={Crop}
+              title={t('scenario.editor.tourImageFraming')}
+              level="group"
+              collapsible={false}
+            >
+              <TourImageFraming
+                tour={tour}
+                slide={slide}
+                images={props.images}
+                disabled={disabled}
+                onChange={onChange}
+                t={t}
+              />
+            </GuideInspectorGroup>
+          )}
           {slide.image && (
             <TourTextField
               label={t('scenario.editor.tourAlt')}
+              rows={2}
               value={slide.image.alt}
               disabled={disabled}
               onChange={(alt) =>

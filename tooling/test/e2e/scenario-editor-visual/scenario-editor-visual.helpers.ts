@@ -1,4 +1,4 @@
-import { expect, type Page, type ViewportSize } from '@playwright/test';
+import { expect, type Locator, type Page, type ViewportSize } from '@playwright/test';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import {
   applyHarnessBootstrap,
@@ -53,4 +53,12 @@ export async function openVisualHarness(
         )
     )
     .toBe(true);
+}
+
+export function stateOption(scope: Locator | Page, label: string, value: boolean | string) {
+  const name =
+    typeof value === 'string' ? value : value ? /^(On|Включено)$/u : /^(Off|Выключено)$/u;
+  return scope
+    .getByRole('radiogroup', { name: label, exact: true })
+    .getByRole('radio', { name, exact: true });
 }

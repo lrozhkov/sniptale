@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { ArrowLeft, Printer } from 'lucide-react';
-import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { WorkspacePanelButton, WorkspacePanelHeader } from '../../ui/workspace-panel-header';
 import { SegmentedRow, ToggleField } from '../../ui/compact-inspector-controls';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import type { GuideProject } from '@sniptale/runtime-contracts/scenario/types/guide';
@@ -91,26 +91,31 @@ export function GuidePrint({
       }}
     >
       <style>{pageRule}</style>
-      <header className="guide-print-header">
-        <ContentToolbarButton
-          ref={back}
-          className="guide-labeled-action"
-          title={t('scenario.editor.guidePrintBack')}
-          onClick={() => onClose(settings)}
-        >
-          <ArrowLeft size={16} aria-hidden="true" />
-          <span>{t('scenario.editor.guidePrintBack')}</span>
-        </ContentToolbarButton>
-        <h1>{project.name}</h1>
-        <ProductActionButton
-          tone="secondary"
-          disabled={pending || loading || missing}
-          onClick={() => void print()}
-        >
-          <Printer size={16} aria-hidden="true" />
-          {t('scenario.editor.guidePrintAction')}
-        </ProductActionButton>
-      </header>
+      <WorkspacePanelHeader
+        className="guide-print-header"
+        actions={
+          <ProductActionButton
+            compact
+            tone="secondary"
+            disabled={pending || loading || missing}
+            onClick={() => void print()}
+          >
+            <Printer size={16} aria-hidden="true" />
+            {t('scenario.editor.guidePrintAction')}
+          </ProductActionButton>
+        }
+      >
+        <div className="guide-export-title">
+          <WorkspacePanelButton
+            ref={back}
+            title={t('scenario.editor.guidePrintBack')}
+            onClick={() => onClose(settings)}
+          >
+            <ArrowLeft size={16} aria-hidden="true" />
+          </WorkspacePanelButton>
+          <h1 title={project.name}>{project.name}</h1>
+        </div>
+      </WorkspacePanelHeader>
       <PrintSettingsControls settings={settings} onChange={setSettings} pending={pending} t={t} />
       <p className="guide-print-status" role="status">
         {t(
@@ -144,7 +149,7 @@ function PrintSettingsControls({
 }) {
   return (
     <fieldset
-      className="guide-print-settings guide-export-controls sniptale-inspector-surface"
+      className="guide-print-settings guide-export-controls sniptale-inspector-surface sniptale-inspector-fields"
       disabled={pending}
     >
       <legend className="sr-only">{t('scenario.editor.guidePrintSettings')}</legend>
@@ -183,6 +188,7 @@ function PrintSettingsControls({
       />
       {settings.pagination === 'flow' && (
         <ToggleField
+          presentation="segments"
           label={t('scenario.editor.guidePrintKeepSteps')}
           value={settings.keepStepsTogether ?? false}
           disabled={pending}

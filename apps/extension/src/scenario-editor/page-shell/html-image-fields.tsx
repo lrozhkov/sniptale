@@ -16,6 +16,12 @@ export function GuideHtmlImageFields({
   t: Translate;
 }) {
   const frame = value.content === 'frame';
+  const optimizeHint = t(
+    frame ? 'scenario.editor.htmlFrameOptimizeHint' : 'scenario.editor.htmlOptimizeHint'
+  );
+  const viewerHint = t(
+    frame ? 'scenario.editor.htmlFrameViewerHint' : 'scenario.editor.htmlViewerHint'
+  );
   return (
     <div className="guide-html-fields sniptale-parameter-stack">
       <SelectField
@@ -28,15 +34,12 @@ export function GuideHtmlImageFields({
         ]}
         onChange={(content) => onChange({ content })}
       />
-      <div
-        className="guide-html-switch"
-        title={t(
-          frame ? 'scenario.editor.htmlFrameOptimizeHint' : 'scenario.editor.htmlOptimizeHint'
-        )}
-      >
+      <div className="guide-html-switch" title={optimizeHint}>
         <ToggleField
+          presentation="segments"
           label={t('scenario.editor.htmlOptimize')}
           disabled={disabled || frame}
+          description={optimizeHint}
           value={frame || value.optimize}
           onChange={(optimize) => onChange({ optimize })}
         />
@@ -70,13 +73,12 @@ export function GuideHtmlImageFields({
           />
         </>
       )}
-      <div
-        className="guide-html-switch"
-        title={t(frame ? 'scenario.editor.htmlFrameViewerHint' : 'scenario.editor.htmlViewerHint')}
-      >
+      <div className="guide-html-switch" title={viewerHint}>
         <ToggleField
+          presentation="segments"
           label={t('scenario.editor.htmlViewer')}
           disabled={disabled || frame}
+          description={viewerHint}
           value={!frame && value.viewer}
           onChange={(viewer) => onChange({ viewer })}
         />

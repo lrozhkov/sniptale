@@ -9,6 +9,7 @@ vi.mock('../../platform/i18n/catalog-transport', () => ({
 }));
 beforeAll(prepareScenarioTranslations);
 
+import { changeState, stateOption } from './test-support/guide-controls';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, expect, it, vi } from 'vitest';
@@ -46,10 +47,10 @@ it('edits content, bounded optimization and viewer independently using shared co
   };
   try {
     await act(async () => render());
-    await click('Optimize size');
+    await changeState(host, 'Image optimization');
     await choose('Maximum edge', '1280');
     await choose('WebP quality', '75%');
-    await click('Click to view');
+    await changeState(host, 'Click viewer');
     expect(value).toEqual({
       content: 'full',
       optimize: true,
@@ -57,7 +58,7 @@ it('edits content, bounded optimization and viewer independently using shared co
       quality: 0.75,
       viewer: false,
     });
-    await click('Optimize size');
+    await changeState(host, 'Image optimization');
     expect(host.textContent).not.toContain('Maximum edge');
     expect(value.viewer).toBe(false);
     await choose('Saved content', 'Visible frame');
@@ -77,7 +78,7 @@ it('edits content, bounded optimization and viewer independently using shared co
       quality: 0.95,
       viewer: false,
     });
-    await click('Optimize size');
+    await changeState(host, 'Image optimization');
     expect(host.querySelector('[aria-label="Maximum edge"]')?.textContent).toContain('1280');
     expect(host.querySelector('[aria-label="WebP quality"]')?.textContent).toContain('95%');
     expect(host.querySelector('p')).toBeNull();
@@ -105,15 +106,17 @@ it.each([false, true])(
       );
       const control = (label: string) =>
         host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
-      expect(control('Click to view').disabled).toBe(true);
-      expect(control('Click to view').getAttribute('aria-checked')).toBe('false');
-      expect(control('Optimize size').disabled).toBe(true);
-      expect(control('Optimize size').getAttribute('aria-checked')).toBe('true');
+      expect(stateOption(host, 'Click viewer', true).disabled).toBe(true);
+      expect(stateOption(host, 'Click viewer', true).getAttribute('aria-checked')).toBe('false');
+      expect(stateOption(host, 'Image optimization', true).disabled).toBe(true);
+      expect(stateOption(host, 'Image optimization', true).getAttribute('aria-checked')).toBe(
+        'true'
+      );
       expect(control('Maximum edge')).toBeNull();
       expect(control('WebP quality').disabled).toBe(false);
       await act(async () => {
-        control('Click to view').click();
-        control('Optimize size').click();
+        stateOption(host, 'Click viewer', true).click();
+        stateOption(host, 'Image optimization', true).click();
       });
       expect(change).not.toHaveBeenCalled();
       expect(document.querySelector('[role="option"]')).toBeNull();
@@ -137,9 +140,14 @@ it.each([false, true])(
           />
         )
       );
-      for (const label of ['Saved content', 'Optimize size', 'WebP quality', 'Click to view']) {
-        expect(control(label).disabled).toBe(true);
-        await act(async () => control(label).click());
+      for (const button of [
+        control('Saved content'),
+        control('WebP quality'),
+        stateOption(host, 'Image optimization', false),
+        stateOption(host, 'Click viewer', true),
+      ]) {
+        expect(button.disabled).toBe(true);
+        await act(async () => button.click());
       }
       expect(change).not.toHaveBeenCalled();
     } finally {

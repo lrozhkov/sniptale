@@ -2,8 +2,8 @@ import { useGuideImageFraming } from './image-framing-session';
 import { GuideImageOverview } from './image-overview';
 import { GuideBlockPlacement } from './block-inspector';
 import { Fragment, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { CategorizedInspector } from '@sniptale/ui/categorized-inspector';
-import { ScenarioInspectorActionButton, ScenarioInspectorBackButton } from './inspector-actions';
+import { WorkspaceInspectorTabs } from '../../ui/workspace-inspector-categories';
+import { ScenarioInspectorActionButton } from './inspector-actions';
 import { useGuideResourceRequest } from './resource-drawer';
 import { GuideHtmlImageFields } from './html-image-fields';
 import { DEFAULT_HTML_IMAGES } from './html-image-settings';
@@ -65,7 +65,6 @@ function GuideImageControlsView({
   htmlDefaults,
   disabled,
   onChange,
-  onClose,
   onEscape,
   onEdit,
   onStartFraming,
@@ -81,8 +80,7 @@ function GuideImageControlsView({
   url: string | null | undefined;
   disabled: boolean;
   onChange: (block: GuideImageBlock, group?: string | null) => void;
-  onClose: () => void;
-  onEscape?: () => void;
+  onEscape: () => void;
   onEdit?: () => void;
   onStartFraming?: () => void;
   stepId?: string;
@@ -148,24 +146,20 @@ function GuideImageControlsView({
   return (
     <div
       className="guide-image-inspector"
-      onKeyDown={(event) => handleInspectorEscape(event, onEscape ?? onClose)}
+      onKeyDown={(event) => handleInspectorEscape(event, onEscape)}
     >
-      <ScenarioInspectorBackButton
-        label={t('scenario.editor.guideStepSettings')}
-        onBack={onClose}
-      />
       <fieldset className="guide-image-controls" disabled={disabled}>
         <legend className="sr-only">{t('scenario.editor.guideEditImageFrame')}</legend>
-        {presentation === 'all' ? (
+        {presentation === 'all' || framing ? (
           sections.map(({ id, content }) => <Fragment key={id}>{content}</Fragment>)
         ) : (
-          <CategorizedInspector
+          <WorkspaceInspectorTabs
+            sectionFamily="guide:image"
             dataUi="scenario-editor.inspector-categories"
             ariaLabel={t('scenario.editor.guideEditImageFrame')}
             initialSection={activeSection}
             onSectionChange={setActiveSection}
             sections={sections}
-            showSectionHeading
             renderSectionHeadingControl={(id) => (id === 'framing' ? geometryControls : null)}
             renderSection={(id) => (
               <InspectorCategorizedContent>
@@ -302,6 +296,7 @@ function GuideImageGeometryFields({
       action={controls}
       icon={ScanLine}
       title={t('scenario.editor.guideFramingGroup')}
+      collapsible={!framing}
     >
       {!framing && (
         <ScenarioInspectorActionButton
@@ -494,16 +489,16 @@ function ImageHtmlSettings({
     <GuideInspectorGroup id="htmlImages" icon={Images} title={t('scenario.editor.htmlImages')}>
       <div className="guide-html-switch">
         <ToggleField
+          presentation="segments"
           label={t('scenario.editor.htmlInherit')}
           disabled={disabled}
-          value={!block.htmlExport}
-          onChange={() =>
+          value={Boolean(block.htmlExport)}
+          choiceLabels={[t('scenario.editor.fromDocument'), t('scenario.editor.customSettings')]}
+          onChange={(custom) =>
             onChange(
               {
                 ...block,
-                htmlExport: block.htmlExport
-                  ? undefined
-                  : { ...(htmlDefaults ?? DEFAULT_HTML_IMAGES) },
+                htmlExport: custom ? { ...(htmlDefaults ?? DEFAULT_HTML_IMAGES) } : undefined,
               },
               null
             )

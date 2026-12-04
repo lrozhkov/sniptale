@@ -283,8 +283,8 @@ it('preserves the narration category and returns focus after closing the AI form
   });
   expect(
     host
-      .querySelector('#guide-inspector-panel button[aria-label="Narration"]')
-      ?.getAttribute('aria-pressed')
+      .querySelector('#guide-inspector-panel [role="tab"][aria-label="Narration"]')
+      ?.getAttribute('aria-selected')
   ).toBe('true');
   expect(host.querySelector('[data-ai-single]')).toBe(document.activeElement);
 });

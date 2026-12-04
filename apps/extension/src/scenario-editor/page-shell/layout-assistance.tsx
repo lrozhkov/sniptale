@@ -41,6 +41,7 @@ export function GuideSnapButton({ t, disabled }: { t: Translate; disabled: boole
   const { snap, setSnap } = useGuideLayoutAssistance();
   return (
     <ContentToolbarButton
+      tone="property"
       aria-label={t('scenario.editor.guideSnapLayout')}
       title={t('scenario.editor.guideSnapLayoutHint')}
       aria-pressed={snap}
@@ -57,6 +58,7 @@ export function GuideBoundariesButton({ t, disabled }: { t: Translate; disabled:
   const { showBoundaries, setShowBoundaries } = useGuideLayoutAssistance();
   return (
     <ContentToolbarButton
+      tone="property"
       aria-label={t('scenario.editor.guideShowBoundaries')}
       title={t('scenario.editor.guideShowBoundaries')}
       aria-pressed={showBoundaries}

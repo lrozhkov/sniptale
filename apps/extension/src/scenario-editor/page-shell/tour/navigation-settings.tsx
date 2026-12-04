@@ -1,3 +1,4 @@
+import { SCENE_BACKGROUND_PALETTE } from '../../../ui/workspace-color-palettes';
 import { buildTourPlaybackPlan } from '../../../features/scenario/project/tour-playback-plan';
 import type {
   TourDocument,
@@ -8,10 +9,11 @@ import { GuideInspectorGroup } from '../inspector';
 import { ScenarioInspectorActionButton } from '../inspector-actions';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { CompactPaintSelector } from '../../../ui/paint-selector';
-import { createSolidPaint, getRepresentativeColor } from '@sniptale/foundation/paint';
+import { createSolidPaint } from '@sniptale/foundation/paint';
 import { TourNavigationLayoutSettings } from './navigation-layout';
 import { TourActionField, TourTextField } from './fields';
 import type { Translate } from '../../../platform/i18n';
+import { paintNavigationSlide, useTourPaintPreview } from './paint-preview';
 
 export function TourNavigationSettings({
   section,
@@ -85,33 +87,12 @@ export function TourNavigationSettings({
             disabled={disabled}
             onChange={(description) => onChange({ ...slide, description })}
           />
-          <CompactPaintSelector
-            triggerVariant="swatch"
-            label={t('scenario.editor.tourBackground')}
-            title={t('scenario.editor.tourBackground')}
-            value={slide.background.paint ?? createSolidPaint(slide.background.color)}
+          <TourNavigationPaintField
+            key={slide.id}
+            slide={slide}
             disabled={disabled}
-            palette={[
-              '#111827',
-              '#f8fafc',
-              '#f97316',
-              '#2563eb',
-              '#16a34a',
-              '#ef4444',
-              '#8b5cf6',
-              '#facc15',
-            ]}
-            recentColors={[slide.background.color]}
-            onChange={(paint) =>
-              onChange({
-                ...slide,
-                background: {
-                  ...slide.background,
-                  paint,
-                  color: getRepresentativeColor(paint).slice(0, 7),
-                },
-              })
-            }
+            onChange={onChange}
+            t={t}
           />
           {slide.background.image && (
             <ScenarioInspectorActionButton
@@ -140,6 +121,32 @@ export function TourNavigationSettings({
         />
       )}
     </>
+  );
+}
+
+function TourNavigationPaintField({
+  slide,
+  disabled,
+  onChange,
+  t,
+}: {
+  slide: TourNavigationSlide;
+  disabled: boolean;
+  onChange: (slide: TourNavigationSlide) => boolean;
+  t: Translate;
+}) {
+  const preview = useTourPaintPreview(slide.id);
+  return (
+    <CompactPaintSelector
+      {...preview}
+      triggerVariant="swatch"
+      label={t('scenario.editor.tourBackground')}
+      title={t('scenario.editor.tourBackground')}
+      value={slide.background.paint ?? createSolidPaint(slide.background.color)}
+      disabled={disabled}
+      palette={SCENE_BACKGROUND_PALETTE}
+      onChange={(paint) => onChange(paintNavigationSlide(slide, paint))}
+    />
   );
 }
 

@@ -84,7 +84,7 @@ it('changes a single inherited field directly and resets overrides without chang
 });
 it('keeps section settings contextual and leaves an absent selection empty', async () => {
   await render(project, 'section');
-  expect(host.textContent).toContain('Restart numbering');
+  expect(host.textContent).toContain('Numbering reset');
   expect(host.textContent).not.toContain('Paper theme');
   await render(project, 'missing');
   expect(host.textContent).toBe('');
@@ -148,14 +148,14 @@ it('switches step sections and restores the section after showing all settings',
   await renderMode('sections');
   expect(host.querySelector('[aria-label="Font"]')).toBeNull();
   await click('Numbering');
-  expect(host.querySelector('[role="switch"]')).not.toBeNull();
+  expect(host.querySelector('[role="radiogroup"]')).not.toBeNull();
   await click('Appearance');
   expect(host.querySelector('[data-ui="shared.ui.compact-inspector.color-field"]')).not.toBeNull();
   await renderMode('all');
   expect(host.querySelector('nav')).toBeNull();
-  expect(host.querySelector('[role="switch"]')).not.toBeNull();
+  expect(host.querySelector('[role="radiogroup"]')).not.toBeNull();
   await renderMode('sections');
-  expect(host.querySelector('nav [aria-label="Appearance"]')?.getAttribute('aria-pressed')).toBe(
+  expect(host.querySelector('nav [aria-label="Appearance"]')?.getAttribute('aria-selected')).toBe(
     'true'
   );
 });

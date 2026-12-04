@@ -5,31 +5,10 @@ import { CompactSelect } from '../../../../../ui/compact-inspector-controls';
 import type { CompactSelectOption } from '../../../../../ui/compact-inspector-controls';
 import { translate } from '../../../../../platform/i18n';
 import {
-  ColorField as CompactInspectorColorField,
   SelectField as CompactInspectorSelectField,
   StatusRow,
 } from '../../../../../ui/compact-inspector-controls';
-import {
-  DEFAULT_COLOR_ACCENT,
-  DEFAULT_COLOR_DANGER,
-  DEFAULT_COLOR_INFO,
-  DEFAULT_COLOR_SUCCESS,
-  DEFAULT_COLOR_TEXT_INVERSE,
-  DEFAULT_COLOR_TEXT_PANEL,
-  DEFAULT_COLOR_VIDEO_BACKGROUND,
-  DEFAULT_COLOR_WARNING,
-} from '@sniptale/ui/default-colors/constants';
-
-const VIDEO_EDITOR_COLOR_PALETTE = [
-  DEFAULT_COLOR_ACCENT,
-  DEFAULT_COLOR_INFO,
-  DEFAULT_COLOR_SUCCESS,
-  DEFAULT_COLOR_WARNING,
-  DEFAULT_COLOR_DANGER,
-  DEFAULT_COLOR_TEXT_INVERSE,
-  DEFAULT_COLOR_TEXT_PANEL,
-  DEFAULT_COLOR_VIDEO_BACKGROUND,
-] as const;
+import { WorkspaceColorField } from '../../../../../ui/workspace-color-field';
 
 export function SelectInput<T extends string>({
   label,
@@ -133,7 +112,6 @@ export function ColorField({
     label,
     title: label,
     value,
-    palette: VIDEO_EDITOR_COLOR_PALETTE,
     onChange: (color: string) => {
       onChange(color);
       void onRememberRecentColor?.(color);
@@ -142,10 +120,8 @@ export function ColorField({
   };
 
   return (
-    <CompactInspectorColorField
+    <WorkspaceColorField
       {...colorSelectorProps}
-      triggerVariant="swatch"
-      floatingPlacement="side"
       {...(!inspector && className ? { className } : {})}
     />
   );

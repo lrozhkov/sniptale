@@ -39,10 +39,11 @@ export function TourEndSettings({
         onChange={(description) => change({ description })}
       />
       <ToggleField
+        presentation="segments"
         disabled={disabled}
-        label={t('scenario.editor.tourRestart')}
+        label={t('scenario.editor.tourRestartButton')}
         value={value.restart}
-        onChange={() => change({ restart: !value.restart })}
+        onChange={(restart) => change({ restart })}
       />
       <TourEndButton
         value={value.button}
@@ -86,12 +87,13 @@ function TourEndButton({
   return (
     <div className="tour-text-field">
       <ToggleField
+        presentation="segments"
         disabled={disabled}
         label={t('scenario.editor.tourEndButton')}
         value={enabled}
-        onChange={() => {
-          if (enabled && value && !onChange(null)) return;
-          setEnabled(!enabled);
+        onChange={(next) => {
+          if (!next && value && !onChange(null)) return;
+          setEnabled(next);
           setInvalid(false);
         }}
       />
@@ -176,15 +178,16 @@ function TourEndToggle({
   return (
     <>
       <ToggleField
+        presentation="segments"
         disabled={disabled}
         label={t('scenario.editor.tourEnabled')}
         value={tour.endScreen.enabled}
-        onChange={() => {
-          if (tour.endScreen.enabled && linked) setConfirm(true);
+        onChange={(enabled) => {
+          if (!enabled && linked) setConfirm(true);
           else
             onChange({
               ...tour,
-              endScreen: { ...tour.endScreen, enabled: !tour.endScreen.enabled },
+              endScreen: { ...tour.endScreen, enabled },
             });
         }}
       />

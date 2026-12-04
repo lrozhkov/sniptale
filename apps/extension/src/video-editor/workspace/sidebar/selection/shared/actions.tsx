@@ -1,8 +1,6 @@
 import type { ReactNode } from 'react';
-import {
-  ProductActionButton,
-  type ProductActionButtonProps,
-} from '@sniptale/ui/product-modal/actions';
+import type { ProductActionButtonProps } from '@sniptale/ui/product-modal/actions';
+import { WorkspaceInspectorActionButton } from '../../../../../ui/workspace-inspector-action';
 
 function InspectorActions({ children }: { children: ReactNode }) {
   return <div data-ui="video-editor.inspector.actions">{children}</div>;
@@ -10,19 +8,8 @@ function InspectorActions({ children }: { children: ReactNode }) {
 
 export function InspectorActionButton({
   separated = false,
-  iconOnly = false,
-  tone = 'secondary',
   ...props
 }: ProductActionButtonProps & { separated?: boolean; iconOnly?: boolean }) {
-  const button = (
-    <ProductActionButton
-      {...props}
-      compact
-      tone={tone}
-      data-inspector-action="true"
-      data-inspector-icon={iconOnly || undefined}
-      data-inspector-tone={tone}
-    />
-  );
+  const button = <WorkspaceInspectorActionButton {...props} />;
   return separated ? <InspectorActions>{button}</InspectorActions> : button;
 }

@@ -9,6 +9,7 @@ vi.mock('../../platform/i18n/catalog-transport', () => ({
 }));
 beforeAll(prepareScenarioTranslations);
 
+import { stateOption } from './test-support/guide-controls';
 import { act } from 'react';
 import { parseGuideProject } from '@sniptale/runtime-contracts/scenario/guide-parser';
 import { createRoot, type Root } from 'react-dom/client';
@@ -67,13 +68,9 @@ async function fill(label: string, value: string) {
 }
 it('controls visibility/restart with separate undo boundaries and bounds the start value', async () => {
   await render();
-  await act(async () =>
-    host.querySelector<HTMLButtonElement>('[aria-label="Show step number"]')!.click()
-  );
+  await act(async () => stateOption(host, 'Step number', false).click());
   expect(change.mock.calls.at(-1)).toEqual([{ ...project.items[0], showNumber: false }, null]);
-  await act(async () =>
-    host.querySelector<HTMLButtonElement>('[aria-label="Restart numbering"]')!.click()
-  );
+  await act(async () => stateOption(host, 'Numbering reset', true).click());
   expect(change.mock.calls.at(-1)).toEqual([
     { ...project.items[0], numbering: { restartAt: 1 } },
     null,
@@ -88,9 +85,7 @@ it('controls visibility/restart with separate undo boundaries and bounds the sta
   const count = change.mock.calls.length;
   for (const invalid of ['', '0', '1.5', '10000']) await fill('Start at', invalid);
   expect(change).toHaveBeenCalledTimes(count);
-  await act(async () =>
-    host.querySelector<HTMLButtonElement>('[aria-label="Restart numbering"]')!.click()
-  );
+  await act(async () => stateOption(host, 'Numbering reset', false).click());
   expect(change.mock.calls.at(-1)?.[0].numbering?.restartAt).toBeUndefined();
   expectCanonical(change.mock.calls.at(-1)![0]);
 });
@@ -120,15 +115,11 @@ it('offers only restart for a section and removes its override when disabled', a
   await render({ ...section, paragraphs: [] });
   expect(host.querySelectorAll('input')).toHaveLength(1);
   expect(host.querySelector('output')?.textContent).toBe('3');
-  await act(async () =>
-    host.querySelector<HTMLButtonElement>('[aria-label="Restart numbering"]')!.click()
-  );
+  await act(async () => stateOption(host, 'Numbering reset', false).click());
   expectCanonical(change.mock.calls.at(-1)![0]);
   await render({ ...section, paragraphs: [] }, true);
   const count = change.mock.calls.length;
-  await act(async () =>
-    host.querySelector<HTMLButtonElement>('[aria-label="Restart numbering"]')!.click()
-  );
+  await act(async () => stateOption(host, 'Numbering reset', false).click());
   expect(change).toHaveBeenCalledTimes(count);
 });
 

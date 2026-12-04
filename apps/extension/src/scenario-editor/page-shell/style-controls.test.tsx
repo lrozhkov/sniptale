@@ -60,7 +60,7 @@ it('emits only each edited style property so other defaults remain inherited', a
       await chooseStyle(host, label);
       expect(change).toHaveBeenLastCalledWith(patch);
     }
-    const reset = host.querySelector<HTMLButtonElement>('.guide-style-accent > button')!;
+    const reset = host.querySelector<HTMLButtonElement>('.guide-style-accent button[title]')!;
     await act(async () => reset.click());
     expect(change).toHaveBeenLastCalledWith({ accentColor: null });
   } finally {
@@ -110,9 +110,9 @@ it.each([
         locale === 'ru' ? 'Номера и ссылки' : 'Numbers and links'
       );
       expect(host.textContent).not.toContain(copy);
-      expect(host.querySelector<HTMLButtonElement>('.guide-style-accent > button')?.disabled).toBe(
-        true
-      );
+      expect(
+        host.querySelector<HTMLButtonElement>('.guide-style-accent button[title]')?.disabled
+      ).toBe(true);
       expect(change).not.toHaveBeenCalled();
     }
   } finally {

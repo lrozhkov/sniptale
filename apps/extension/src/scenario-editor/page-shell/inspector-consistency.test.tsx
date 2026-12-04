@@ -104,7 +104,7 @@ it('keeps document entry separate and shows presentation controls for the step a
   await click('Show all settings');
   expect(
     panel.querySelector('[aria-label="Show settings sections"]')?.getAttribute('aria-pressed')
-  ).toBeNull();
+  ).toBe('true');
   await click('Select block');
   expect(panel.querySelector('h2')?.textContent).toBe('Text');
   expect(panel.querySelector('[aria-label="Show settings sections"]')).not.toBeNull();
@@ -116,29 +116,20 @@ it('keeps document entry separate and shows presentation controls for the step a
 });
 it('keeps structure and resources selection explicit in the shared left panel', async () => {
   await act(async () => root.render(<Workspace />));
-  const tabs = host.querySelectorAll<HTMLButtonElement>(
-    '.guide-left-navigation .guide-section-tab'
-  );
-  expect([...tabs].map((tab) => [tab.title, tab.getAttribute('aria-pressed')])).toEqual([
+  const tabs = host.querySelectorAll<HTMLButtonElement>('.guide-left-navigation [role="tab"]');
+  expect([...tabs].map((tab) => [tab.title, tab.getAttribute('aria-selected')])).toEqual([
     ['Outline', 'true'],
     ['Resources', 'false'],
   ]);
   await act(async () => tabs[1]?.click());
-  expect([...tabs].map((tab) => tab.getAttribute('aria-pressed'))).toEqual(['false', 'true']);
+  expect([...tabs].map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'true']);
 });
 
 it('preserves placement, text size and alignment order and active state', async () => {
   const block = { id: 'text', kind: 'text' as const, paragraphs: [] };
   await act(async () =>
     root.render(
-      <GuideBlockInspector
-        item={step}
-        block={block}
-        disabled={false}
-        onChange={() => {}}
-        onClose={() => {}}
-        t={t}
-      />
+      <GuideBlockInspector item={step} block={block} disabled={false} onChange={() => {}} t={t} />
     )
   );
   const placement = host.querySelector<HTMLElement>('[aria-label="Block width"]')!;
@@ -165,14 +156,7 @@ it('labels text reset separately and restores inherited formatting without alter
   const change = vi.fn();
   await act(async () =>
     root.render(
-      <GuideBlockInspector
-        item={step}
-        block={block}
-        disabled={false}
-        onChange={change}
-        onClose={() => {}}
-        t={t}
-      />
+      <GuideBlockInspector item={step} block={block} disabled={false} onChange={change} t={t} />
     )
   );
   const reset = host.querySelector('.guide-inspector-reset button');

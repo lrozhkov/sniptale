@@ -30,7 +30,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       });
       const panel = page.locator('#guide-inspector-panel');
       const category = (name: string) =>
-        panel.getByRole('navigation').getByRole('button', { name, exact: true });
+        panel.getByRole('navigation').getByRole('tab', { name, exact: true });
       await category('Макет шага').click();
       await checkOptionalNote(panel);
       expect(

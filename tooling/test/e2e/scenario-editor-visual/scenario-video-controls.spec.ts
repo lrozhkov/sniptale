@@ -1,6 +1,7 @@
 import { openGuideImageLibrary } from './scenario-editor-visual.state-steps';
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
+import { createTranslator } from '../support/catalog-fixture';
 import { openVisualHarness, SCENARIO_VISUAL_THEMES } from './scenario-editor-visual.helpers';
 
 for (const theme of SCENARIO_VISUAL_THEMES) {
@@ -14,7 +15,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       'compare',
       { videoFixture: '1', actionFixture: '1' }
     );
-    await page.getByRole('button', { name: 'Resources', exact: true }).click();
+    await page.getByRole('tab', { name: 'Resources', exact: true }).click();
     await openGuideImageLibrary(page);
     const drawer = page.locator('#guide-resource-drawer');
     await drawer.getByRole('button', { name: 'Video', exact: true }).click();
@@ -46,13 +47,18 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     );
     const fields = drawer.locator('.guide-video-field input, .guide-video-field textarea');
     await expect(fields).toHaveCount(2);
+    const t = createTranslator('en');
+    const labels = [t('scenario.editor.guideStepTitle'), t('scenario.editor.guideAddText')];
     for (let index = 0; index < 2; index++) {
       const field = fields.nth(index);
       await field.fill('Temporary draft');
       await drawer
         .locator('.guide-video-field')
         .nth(index)
-        .getByRole('button', { name: 'Clear text', exact: true })
+        .getByRole('button', {
+          name: t('shared.ui.clearField').replace('{field}', labels[index]!),
+          exact: true,
+        })
         .click();
       await expect(field).toHaveValue('');
       await expect(field).toBeFocused();
@@ -90,7 +96,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       'compare',
       { videoFixture: '1', actionFixture: '1' }
     );
-    await page.getByRole('button', { name: 'Resources', exact: true }).click();
+    await page.getByRole('tab', { name: 'Resources', exact: true }).click();
     await openGuideImageLibrary(page);
     const drawer = page.locator('#guide-resource-drawer');
     await drawer.getByRole('button', { name: 'Video', exact: true }).click();
@@ -111,7 +117,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     }
     const actionLabel = player
       .getByRole('button', { name: '1.20 · Open settings', exact: true })
-      .locator('span');
+      .getByText('Open settings', { exact: true });
     expect((await actionLabel.boundingBox())!.width).toBeGreaterThan(20);
     const source = await video.getAttribute('src');
     const plane = player.locator('.guide-video-time-plane');

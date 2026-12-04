@@ -5,6 +5,7 @@ import { verifyGuideAppearance } from './scenario-editor-visual.appearance-steps
 import { test } from '../support/extension-fixture';
 import { assertVisualAcceptance } from './scenario-editor-visual.assertions';
 import {
+  stateOption,
   createPageIssueCollector,
   openVisualHarness,
   SCENARIO_VISUAL_THEMES,
@@ -326,13 +327,13 @@ test('resources open in a wide drawer and return focus to their inspector', asyn
   hostOrigin,
 }, testInfo) => {
   await openVisualHarness(page, hostOrigin, 'dark', 'en', { width: 1280, height: 900 });
-  await page.getByRole('button', { name: 'Resources', exact: true }).click();
+  await page.getByRole('tab', { name: 'Resources', exact: true }).click();
   const trigger = await openGuideImageLibrary(page);
   const drawer = page.getByRole('dialog', { name: 'Resources', exact: true });
   await expect(drawer).toBeVisible();
   expect((await drawer.boundingBox())?.width).toBeGreaterThan(900);
   await expect(
-    page.locator('.guide-library-panel').getByRole('button', { name: 'Resources', exact: true })
+    page.locator('.guide-library-panel').getByRole('tab', { name: 'Resources', exact: true })
   ).toBeVisible();
   await expect(drawer.getByRole('navigation', { name: 'Library sections' })).toBeVisible();
   await drawer.getByRole('button', { name: 'Library screenshot.png', exact: true }).click();
@@ -364,7 +365,7 @@ test('workspace has three aligned surface headers and restores panels by section
   await expect(page.locator('.guide-center-panel > .guide-page-header')).toBeVisible();
   const headers = page.locator(
     [
-      '.guide-workspace > .guide-library-panel > .guide-panel-heading',
+      '#guide-library-panel > .guide-panel-heading',
       '.guide-center-panel > .guide-page-header',
       '.guide-workspace > .guide-inspector-panel > .guide-panel-heading',
     ].join(', ')
@@ -541,7 +542,7 @@ test('image drops append, replace and fill slots with one Undo per gesture', asy
   hostOrigin,
 }) => {
   await openVisualHarness(page, hostOrigin, 'light', 'en', { width: 1440, height: 1000 });
-  await page.getByRole('button', { name: 'Resources', exact: true }).click();
+  await page.getByRole('tab', { name: 'Resources', exact: true }).click();
   const resource = page.locator('.guide-resource-main').first();
   const step = page.locator('article#compare');
   const count = await step.locator('.guide-block').count();
@@ -663,7 +664,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     hostOrigin,
   }, testInfo) => {
     await openVisualHarness(page, hostOrigin, theme, 'en', { width: 1440, height: 1000 });
-    await page.getByRole('button', { name: 'Resources', exact: true }).click();
+    await page.getByRole('tab', { name: 'Resources', exact: true }).click();
     const trigger = page.locator(
       '#guide-library-panel .guide-image-upload-compact .guide-action-menu-anchor > button'
     );
@@ -1075,7 +1076,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     const url = new URL(page.url());
     url.searchParams.set('videoFixture', '1');
     await page.goto(url.toString());
-    await page.getByRole('button', { name: 'Resources', exact: true }).click();
+    await page.getByRole('tab', { name: 'Resources', exact: true }).click();
     await openGuideImageLibrary(page);
     const drawer = page.getByRole('dialog', { name: 'Resources', exact: true });
     await expect(drawer.locator('input[type="file"]')).toHaveCount(0);
@@ -1178,7 +1179,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     const rightDivider = page.locator('.guide-panel-divider-right');
     await rightDivider.focus();
     for (let i = 0; i < 15; i++) await page.keyboard.press('ArrowRight');
-    await expect(rightDivider).toHaveAttribute('aria-valuenow', '260');
+    await expect(rightDivider).toHaveAttribute('aria-valuenow', '320');
     await page
       .locator('.guide-page-header')
       .getByRole('button', { name: 'Оформление', exact: true })
@@ -1203,7 +1204,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     await expect(inspector.locator('h2')).toHaveText('Compare two images');
     await inspector.getByRole('button', { name: 'Показать все настройки', exact: true }).click();
     await expect(inspector.getByRole('button', { name: 'Макет шага', exact: true })).toBeVisible();
-    await inspector.getByRole('switch', { name: 'Начать новый отсчёт', exact: true }).click();
+    await stateOption(inspector, 'Новый отсчёт', true).click();
     const start = inspector.getByRole('textbox', { name: 'Начать с', exact: true });
     await start.fill('12');
     await start.press('Enter');

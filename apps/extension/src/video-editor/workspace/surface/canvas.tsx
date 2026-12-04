@@ -1,5 +1,5 @@
 import { resolveSourceVoiceoverNavigation } from '../../../features/video/project/source-voiceover-views';
-import { WorkspacePanelHeader } from '../floating/panel-header';
+import { WorkspacePanelHeader } from '../../../ui/workspace-panel-header';
 import type { ProjectAssetUse } from '../../../features/video/project/media-usage';
 import { VideoEditorWorkspaceHeaderActions } from '../floating/top-panels';
 import { useWorkspaceTrackPresentation } from './track-presentation';

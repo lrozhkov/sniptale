@@ -3,7 +3,11 @@ import { pathToFileURL } from 'node:url';
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
 import { test } from '../support/extension-fixture';
-import { openVisualHarness, createPageIssueCollector } from './scenario-editor-visual.helpers';
+import {
+  stateOption,
+  openVisualHarness,
+  createPageIssueCollector,
+} from './scenario-editor-visual.helpers';
 
 for (const theme of ['light', 'dark'] as const) {
   test(`HTML preserves grouped steps and offline navigation in ${theme}`, async ({
@@ -157,13 +161,11 @@ async function chooseHtmlOption(page: Page, fields: Locator, name: string, optio
 }
 
 async function expectFrameFields(fields: Locator) {
-  await expect(
-    fields.getByRole('switch', { name: 'Click to view', exact: true })
-  ).not.toBeChecked();
-  await expect(fields.getByRole('switch', { name: 'Click to view', exact: true })).toBeDisabled();
-  await expect(fields.getByRole('switch', { name: 'Optimize size', exact: true })).toBeChecked();
-  await expect(fields.getByRole('switch', { name: 'Optimize size', exact: true })).toBeDisabled();
-  await expect(fields.getByRole('button', { name: 'Maximum edge', exact: true })).toBeDisabled();
+  await expect(stateOption(fields, 'Click viewer', true)).not.toBeChecked();
+  await expect(stateOption(fields, 'Click viewer', true)).toBeDisabled();
+  await expect(stateOption(fields, 'Image optimization', true)).toBeChecked();
+  await expect(stateOption(fields, 'Image optimization', true)).toBeDisabled();
+  await expect(fields.getByRole('button', { name: 'Maximum edge', exact: true })).toHaveCount(0);
   await expect(fields.getByRole('button', { name: 'WebP quality', exact: true })).toBeEnabled();
 }
 
@@ -191,45 +193,34 @@ for (const theme of ['light', 'dark'] as const) {
     await openDefaults();
     const defaults = page.locator('.guide-default-appearance .guide-html-fields');
     await defaults.scrollIntoViewIfNeeded();
-    await expect(
-      defaults.getByRole('switch', { name: 'Click to view', exact: true })
-    ).toBeChecked();
-    await defaults.getByRole('switch', { name: 'Optimize size', exact: true }).check();
+    await expect(stateOption(defaults, 'Click viewer', true)).toBeChecked();
+    await stateOption(defaults, 'Image optimization', true).click();
     await chooseHtmlOption(page, defaults, 'Maximum edge', '1280 px');
     await chooseHtmlOption(page, defaults, 'Saved content', 'Visible frame');
     await expectFrameFields(defaults);
     await chooseHtmlOption(page, defaults, 'WebP quality', '75%');
     await chooseHtmlOption(page, defaults, 'Saved content', 'Full image');
-    await expect(
-      defaults.getByRole('switch', { name: 'Click to view', exact: true })
-    ).toBeChecked();
+    await expect(stateOption(defaults, 'Click viewer', true)).toBeChecked();
     await expect(defaults.getByRole('button', { name: 'Maximum edge', exact: true })).toContainText(
       '1280'
     );
     await expect(defaults.getByRole('button', { name: 'WebP quality', exact: true })).toContainText(
       '75%'
     );
-    await defaults.getByRole('switch', { name: 'Optimize size', exact: true }).uncheck();
+    await stateOption(defaults, 'Image optimization', false).click();
     await chooseHtmlOption(page, defaults, 'Saved content', 'Visible frame');
     await expectFrameFields(defaults);
     await page.getByRole('button', { name: 'Undo', exact: true }).click();
-    await expect(
-      defaults.getByRole('switch', { name: 'Optimize size', exact: true })
-    ).not.toBeChecked();
+    await expect(stateOption(defaults, 'Image optimization', true)).not.toBeChecked();
     await page.getByRole('button', { name: 'Redo', exact: true }).click();
     await expectFrameFields(defaults);
     await page.locator('[data-block-id="before"] img').click();
     const imageInspector = page.locator('.guide-image-inspector');
-    await imageInspector
-      .locator('nav')
-      .getByRole('button', { name: 'HTML images', exact: true })
-      .click();
+    await imageInspector.getByRole('tab', { name: 'HTML images', exact: true }).click();
     const individual = imageInspector.locator('.guide-html-fields');
-    await imageInspector.getByRole('switch', { name: 'Guide defaults', exact: true }).uncheck();
+    await stateOption(imageInspector, 'HTML settings', 'Custom').click();
     await chooseHtmlOption(page, individual, 'Saved content', 'Full image');
-    await expect(
-      individual.getByRole('switch', { name: 'Click to view', exact: true })
-    ).toBeChecked();
+    await expect(stateOption(individual, 'Click viewer', true)).toBeChecked();
     await openDefaults();
     await chooseHtmlOption(page, defaults, 'WebP quality', '95%');
     await expect(page.getByRole('status').first()).toHaveText('Saved');
@@ -248,21 +239,18 @@ for (const theme of ['light', 'dark'] as const) {
       contentType: 'image/png',
     });
     await page.locator('[data-block-id="before"] img').click();
-    await imageInspector
-      .locator('nav')
-      .getByRole('button', { name: 'HTML images', exact: true })
-      .click();
+    await imageInspector.getByRole('tab', { name: 'HTML images', exact: true }).click();
     await expect(
       individual.getByRole('button', { name: 'Saved content', exact: true })
     ).toContainText('Full image');
-    await imageInspector.getByRole('switch', { name: 'Guide defaults', exact: true }).check();
+    await stateOption(imageInspector, 'HTML settings', 'From guide').click();
     await expect(
       individual.getByRole('button', { name: 'Saved content', exact: true })
     ).toContainText('Visible frame');
     await expect(
       individual.getByRole('button', { name: 'WebP quality', exact: true })
     ).toContainText('95%');
-    await imageInspector.getByRole('switch', { name: 'Guide defaults', exact: true }).uncheck();
+    await stateOption(imageInspector, 'HTML settings', 'Custom').click();
     await chooseHtmlOption(page, individual, 'Saved content', 'Full image');
     await page.getByRole('button', { name: 'Export', exact: true }).click();
     await page.evaluate(() => {

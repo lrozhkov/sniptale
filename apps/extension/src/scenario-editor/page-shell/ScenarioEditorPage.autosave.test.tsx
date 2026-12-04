@@ -272,7 +272,7 @@ it('opens AI during a pending autosave and sends the latest draft once using the
   const ai = host.querySelector<HTMLButtonElement>('[title="AI assistance"]')!;
   expect(ai.disabled).toBe(false);
   await act(async () => ai.click());
-  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(host.querySelector('[data-ui="scenario-editor.ai-inspector"]')).not.toBeNull();
   const send = [...document.querySelectorAll('button')].find(
     (node) => node.textContent === 'Get suggestions'
   )!;

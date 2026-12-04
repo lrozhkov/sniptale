@@ -7,9 +7,26 @@ import { resolveGuideNumbering } from '../../features/scenario/project/public';
 import { GuideResources } from './resource-list';
 import { FloatingChromePanel } from '@sniptale/ui/floating-chrome';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { type ReactNode } from 'react';
-import { FileText, Image, PanelRight, Settings2, X, List, PanelLeft } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { WorkspaceInspectorBreadcrumb } from '../../ui/workspace-inspector-categories';
+import {
+  FileText,
+  Image,
+  PanelRight,
+  Settings2,
+  List,
+  Type,
+  Heading,
+  StickyNote,
+} from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import {
+  handleInspectorBackKey,
+  ScenarioInspectorBackButton,
+  ScenarioInspectorHeader,
+  ScenarioLibraryHeader,
+  ScenarioLibraryTabPanel,
+} from './panel-header';
 import { GuidePanelDivider, type useGuidePanels } from './panel-layout';
 import type { GuideProject, GuideBlock } from '@sniptale/runtime-contracts/scenario/types/guide';
 import type { Translate } from '../../platform/i18n';
@@ -29,7 +46,10 @@ type WorkspaceProps = {
   onAddStep: () => void;
   onOperate?: (operation: GuideStructureOperation) => void;
   itemActions: ReactNode;
+  rightTool?: ReactNode;
   inspectedBlockKind?: GuideBlock['kind'] | undefined;
+  onBackFromBlock?: (() => void) | undefined;
+  onCancelImageFraming?: (() => void) | undefined;
   children: ReactNode;
   t: Translate;
 };
@@ -43,7 +63,7 @@ export function GuideWorkspace(props: WorkspaceProps) {
       header={props.header}
       t={t}
       left={<GuideWorkspaceLibrary {...props} />}
-      right={<GuideInspector {...props} open={props.panels.rightOpen} />}
+      right={props.rightTool ?? <GuideInspector {...props} open={props.panels.rightOpen} />}
     >
       <div
         className="guide-document-scroll"
@@ -93,43 +113,8 @@ function GuideWorkspaceLibrary(props: WorkspaceProps) {
       hidden={!props.panels.leftOpen}
       aria-label={t('scenario.editor.guideNavigation')}
     >
-      <div className="guide-panel-heading">
-        <div
-          className="guide-left-navigation"
-          role="group"
-          aria-label={t('scenario.editor.guideNavigation')}
-        >
-          {(
-            [
-              { id: 'structure', Icon: FileText, label: t('scenario.editor.outline') },
-              { id: 'resources', Icon: Image, label: t('scenario.editor.guideResources') },
-            ] as const
-          ).map(({ id, Icon, label }) => (
-            <ContentToolbarButton
-              key={id}
-              title={label}
-              aria-pressed={props.panels.leftSection === id}
-              tone="outline"
-              className="guide-section-tab"
-              onClick={() => props.panels.openLeft(id)}
-            >
-              <Icon size={16} aria-hidden="true" />
-              <span data-command-caption>{label}</span>
-            </ContentToolbarButton>
-          ))}
-        </div>
-        <ContentToolbarButton
-          tone="close"
-          size="compact"
-          title={t('scenario.editor.close')}
-          aria-controls="guide-library-panel"
-          aria-expanded={true}
-          onClick={props.panels.toggleLeft}
-        >
-          <X size={16} aria-hidden="true" />
-        </ContentToolbarButton>
-      </div>
-      <div className="guide-panel-scroll">
+      <ScenarioLibraryHeader representation="guide" panels={props.panels} t={t} />
+      <ScenarioLibraryTabPanel section={props.panels.leftSection}>
         {props.panels.leftSection === 'structure' ? (
           <GuideOutline {...props} />
         ) : (
@@ -152,10 +137,10 @@ function GuideWorkspaceLibrary(props: WorkspaceProps) {
               onUpload={props.onUploadFile}
               t={t}
             />
-            <GuideResources {...props} />
+            <GuideResources {...props} selectedStepId={props.selectedId} />
           </section>
         )}
-      </div>
+      </ScenarioLibraryTabPanel>
     </FloatingChromePanel>
   );
 }
@@ -178,6 +163,7 @@ export function ScenarioWorkspaceFrame({
   children: ReactNode;
   t: Translate;
 }) {
+  const [inspectorHeading, setInspectorHeading] = useState<HTMLElement | null>(null);
   const hoverIntent = useGuideHoverIntent();
   return (
     <div
@@ -203,7 +189,11 @@ export function ScenarioWorkspaceFrame({
           label={t('scenario.editor.guideInspector')}
         />
       )}
-      {right}
+      <WorkspaceInspectorBreadcrumb
+        value={{ slot: inspectorHeading, setSlot: setInspectorHeading }}
+      >
+        {right}
+      </WorkspaceInspectorBreadcrumb>
     </div>
   );
 }
@@ -282,8 +272,27 @@ function GuideInspector(props: WorkspaceProps & { open: boolean }) {
         props.project.items.find((item) => item.id === props.selectedId)?.kind ??
         'none');
   const { t } = props;
+  const onBack =
+    props.panels.rightScope === 'selection'
+      ? (props.onCancelImageFraming ?? props.onBackFromBlock)
+      : undefined;
+  const Icon =
+    props.panels.rightScope === 'document'
+      ? FileText
+      : props.inspectedBlockKind
+        ? {
+            image: Image,
+            'image-slot': Image,
+            text: Type,
+            heading: Heading,
+            note: StickyNote,
+          }[props.inspectedBlockKind]
+        : family === 'step' || family === 'section'
+          ? List
+          : Settings2;
   const grouped =
     props.panels.rightScope === 'selection' &&
+    !props.onCancelImageFraming &&
     (!props.inspectedBlockKind ||
       props.inspectedBlockKind === 'image' ||
       props.inspectedBlockKind === 'text' ||
@@ -294,31 +303,32 @@ function GuideInspector(props: WorkspaceProps & { open: boolean }) {
     <FloatingChromePanel
       role="complementary"
       id="guide-inspector-panel"
-      className="guide-inspector-panel sniptale-inspector-surface"
+      className="guide-inspector-panel sniptale-inspector-surface sniptale-inspector-fields"
       hidden={!props.open}
       aria-label={t('scenario.editor.guideInspector')}
+      onKeyDown={onBack ? (event) => handleInspectorBackKey(event, onBack) : undefined}
     >
-      <div className="guide-panel-heading">
-        <Settings2 size={16} aria-hidden="true" />
-        <h2 title={inspectorTitle(props)}>{inspectorTitle(props)}</h2>
-        {grouped && (
-          <GuideInspectorPresentationToggle
-            presentation={props.panels.presentation}
-            onToggle={props.panels.togglePresentation}
-            t={t}
-          />
-        )}
-        <ContentToolbarButton
-          tone="close"
-          size="compact"
-          title={t('scenario.editor.close')}
-          aria-controls="guide-inspector-panel"
-          aria-expanded={true}
-          onClick={props.panels.toggleRight}
-        >
-          <X size={16} aria-hidden="true" />
-        </ContentToolbarButton>
-      </div>
+      <ScenarioInspectorHeader
+        title={inspectorTitle(props)}
+        leading={
+          onBack ? (
+            <ScenarioInspectorBackButton
+              label={t(
+                props.onCancelImageFraming
+                  ? 'common.actions.cancel'
+                  : 'scenario.editor.guideStepSettings'
+              )}
+              onBack={onBack}
+            />
+          ) : (
+            <Icon size={16} aria-hidden="true" />
+          )
+        }
+        presentation={props.panels.presentation}
+        onTogglePresentation={grouped ? props.panels.togglePresentation : undefined}
+        onClose={props.panels.toggleRight}
+        t={t}
+      />
       <InspectorDisclosurePreferences scope={`guide:${family}`}>
         <div className="guide-panel-scroll">{props.itemActions}</div>
       </InspectorDisclosurePreferences>
@@ -378,31 +388,5 @@ export function GuidePanelControls({
         <Image size={16} aria-hidden="true" />
       </ContentToolbarButton>
     </div>
-  );
-}
-
-/** Switch the existing guide panel presentation without owning its state or eligibility. */
-export function GuideInspectorPresentationToggle(props: {
-  presentation: 'all' | 'sections';
-  onToggle: () => void;
-  t: Translate;
-}) {
-  return (
-    <ContentToolbarButton
-      tone="utility"
-      size="compact"
-      title={props.t(
-        props.presentation === 'all'
-          ? 'scenario.editor.inspectorShowSections'
-          : 'scenario.editor.inspectorShowAll'
-      )}
-      onClick={props.onToggle}
-    >
-      {props.presentation === 'all' ? (
-        <List size={16} aria-hidden="true" />
-      ) : (
-        <PanelLeft size={16} aria-hidden="true" />
-      )}
-    </ContentToolbarButton>
   );
 }

@@ -65,8 +65,14 @@ export function TourNarrationPreview({
     };
   }, [src]);
   useEffect(() => {
-    playback.current?.update(narration);
-  }, [narration]);
+    playback.current?.update(latest.current);
+  }, [
+    narration.assetId,
+    narration.duration,
+    narration.trimStart,
+    narration.trimEnd,
+    narration.gain,
+  ]);
   const label = t(media.playing ? 'scenario.editor.tourPause' : 'scenario.editor.tourPlay');
   return (
     <div className="flex min-w-0 flex-col gap-2" data-tour-narration-preview>
@@ -189,8 +195,8 @@ function NarrationTrimScale({
   useEffect(() => {
     active.current = null;
     setDraft(null);
-    callbacks.current.onPreview(narration);
-  }, [narration, disabled]);
+    callbacks.current.onPreview(accepted.current);
+  }, [narration.assetId, narration.duration, narration.trimStart, narration.trimEnd, disabled]);
   const move = (clientX: number) => {
     const gesture = active.current;
     const rect = scale.current?.getBoundingClientRect();

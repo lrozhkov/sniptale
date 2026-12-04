@@ -34,19 +34,28 @@
 
 [data-property-segments]
   :is(
-    button[data-segment-face][aria-pressed='false']:enabled:hover,
+    button[data-segment-face]:is(
+        [aria-pressed='false'],
+        [role='radio'][aria-checked='false']
+      ):enabled:hover,
     label:hover > input:not(:checked, :disabled) + [data-segment-face]
   )::before {
   background-color: var(--sniptale-color-field-hover);
 }
 
 [data-property-segments]
-  :is(button[data-segment-face][aria-pressed='true'], input:checked + [data-segment-face]) {
+  :is(
+    button[data-segment-face]:is([aria-pressed='true'], [role='radio'][aria-checked='true']),
+    input:checked + [data-segment-face]
+  ) {
   color: var(--sniptale-color-text-primary);
 }
 
 [data-property-segments]
-  :is(button[data-segment-face][aria-pressed='true'], input:checked + [data-segment-face])::before {
+  :is(
+    button[data-segment-face]:is([aria-pressed='true'], [role='radio'][aria-checked='true']),
+    input:checked + [data-segment-face]
+  )::before {
   border-color: var(--sniptale-color-field-border);
   background-color: var(--sniptale-color-field);
 }
@@ -55,7 +64,10 @@
 @media (prefers-reduced-motion: no-preference) {
   [data-property-segments]
     :is(
-      button[data-segment-face][aria-pressed='false']:enabled:hover,
+      button[data-segment-face]:is(
+          [aria-pressed='false'],
+          [role='radio'][aria-checked='false']
+        ):enabled:hover,
       label:hover > input:not(:checked, :disabled) + [data-segment-face]
     )::before {
     transition: background-color 110ms ease-out;
@@ -64,13 +76,16 @@
 
 @media (forced-colors: active) {
   [data-property-segments]
-    :is(button[data-segment-face][aria-pressed='true'], input:checked + [data-segment-face]) {
+    :is(
+      button[data-segment-face]:is([aria-pressed='true'], [role='radio'][aria-checked='true']),
+      input:checked + [data-segment-face]
+    ) {
     color: HighlightText;
     forced-color-adjust: none;
   }
   [data-property-segments]
     :is(
-      button[data-segment-face][aria-pressed='true'],
+      button[data-segment-face]:is([aria-pressed='true'], [role='radio'][aria-checked='true']),
       input:checked + [data-segment-face]
     )::before {
     border-color: Highlight;

@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   Crosshair,
+  ChevronRight,
   MessageSquare,
   MousePointer2,
   Plus,
@@ -99,6 +100,7 @@ export function TourImageObjects({
               }}
             >
               <button
+                type="button"
                 className="tour-object-row"
                 data-inspector-object={entry.object.id}
                 onClick={() => onSelect(entry.object.id)}
@@ -119,6 +121,7 @@ export function TourImageObjects({
                   <span className="tour-action-number">{numbers.get(entry.object.id)}. </span>
                   {label}
                 </span>
+                <ChevronRight className="tour-object-row-chevron" size={16} aria-hidden="true" />
               </button>
               <div className="tour-object-item-actions">
                 <>
@@ -281,7 +284,8 @@ function TourImageObjectActions({
   t: Translate;
 }) {
   return (
-    <div className="tour-object-actions">
+    <fieldset className="tour-object-actions">
+      <legend>{t('scenario.editor.tourAddAction')}</legend>
       {tourAddObjectOptions(slide, t).map((option) => (
         <ScenarioInspectorActionButton
           key={option.value}
@@ -289,10 +293,10 @@ function TourImageObjectActions({
           title={option.label}
           onClick={() => onAdd(option.value)}
         >
-          {option.icon}
+          <Plus size={15} aria-hidden="true" />
           {option.label}
         </ScenarioInspectorActionButton>
       ))}
-    </div>
+    </fieldset>
   );
 }

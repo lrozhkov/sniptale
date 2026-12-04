@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { GALLERY_HARNESS_PATH, applyHarnessBootstrap } from '../extension-critical.helpers';
 import { expect, type Locator } from '@playwright/test';
 import { test } from '../support/extension-fixture';
+import { chooseInspectorValue } from '../support/inspector-utilities';
 import { openVisualHarness, SCENARIO_VISUAL_THEMES } from './scenario-editor-visual.helpers';
 
 async function expectStableOpening(dialog: Locator) {
@@ -33,7 +34,7 @@ for (const [theme, viewport] of [
     hostOrigin,
   }, info) => {
     await openVisualHarness(page, hostOrigin, theme, 'ru', viewport);
-    await page.getByRole('button', { name: 'Ресурсы', exact: true }).click();
+    await page.getByRole('tab', { name: 'Ресурсы', exact: true }).click();
     const trigger = page.locator(
       '#guide-library-panel .guide-image-upload-compact .guide-action-menu-anchor > button'
     );
@@ -69,7 +70,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     hostOrigin,
   }, testInfo) => {
     await openVisualHarness(page, hostOrigin, theme, 'ru', { width: 1280, height: 560 });
-    await page.getByRole('button', { name: 'Ресурсы', exact: true }).click();
+    await page.getByRole('tab', { name: 'Ресурсы', exact: true }).click();
     const panel = page.locator('#guide-library-panel');
     const rows = panel.locator('.guide-resource-row');
     await expect(rows).toHaveCount(1);
@@ -153,7 +154,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     hostOrigin,
   }) => {
     await openVisualHarness(page, hostOrigin, theme, 'ru', { width: 1280, height: 560 });
-    await page.getByRole('button', { name: 'Ресурсы', exact: true }).click();
+    await page.getByRole('tab', { name: 'Ресурсы', exact: true }).click();
     const trigger = page.locator(
       '#guide-library-panel .guide-image-upload-compact .guide-action-menu-anchor > button'
     );
@@ -222,7 +223,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     hostOrigin,
   }) => {
     await openVisualHarness(page, hostOrigin, theme, 'en', { width: 1280, height: 560 });
-    await page.getByRole('button', { name: 'Resources', exact: true }).click();
+    await page.getByRole('tab', { name: 'Resources', exact: true }).click();
     await page
       .locator(
         '#guide-library-panel .guide-image-upload-compact .guide-action-menu-anchor > button'
@@ -267,7 +268,7 @@ for (const locale of ['en', 'ru'] as const) {
             resources: 'Ресурсы',
             library: 'Библиотека изображений',
             blocks: 'Блоками в выбранный шаг',
-            steps: 'Каждое в отдельный шаг',
+            placement: 'Добавить изображения',
             submit: 'Импортировать выбранное',
             close: 'Закрыть',
             choose: 'Выбрать элемент: Library screenshot.png',
@@ -277,7 +278,7 @@ for (const locale of ['en', 'ru'] as const) {
             resources: 'Resources',
             library: 'Image library',
             blocks: 'As blocks in selected step',
-            steps: 'Each as a separate step',
+            placement: 'Add images',
             submit: 'Import selected',
             close: 'Close',
             choose: 'Select item: Library screenshot.png',
@@ -315,7 +316,7 @@ for (const locale of ['en', 'ru'] as const) {
       const selected = drawer.getByRole('button', { name: labels.choose, exact: true });
       await selected.click();
       await expect(toolbar.locator('.guide-import-count')).toHaveText(labels.count);
-      await toolbar.getByRole('button', { name: labels.blocks, exact: true }).click();
+      await chooseInspectorValue(page, toolbar, labels.placement, labels.blocks);
       await expect(toolbar.locator('.guide-import-target')).toContainText(name);
       await expect(selected).toHaveText('1');
       await expect(submit).toBeEnabled();
@@ -368,7 +369,7 @@ test('video import hides image selection toolbar and keeps frame action reachabl
   });
   await expect(page.getByRole('button', { name, exact: true }).first()).toBeVisible();
   await openVisualHarness(page, hostOrigin, 'light', 'en', { width: 1280, height: 560 });
-  await page.getByRole('button', { name: 'Resources', exact: true }).click();
+  await page.getByRole('tab', { name: 'Resources', exact: true }).click();
   await page
     .locator('#guide-library-panel .guide-image-upload-compact .guide-action-menu-anchor > button')
     .click();
@@ -405,7 +406,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       'compare',
       { videoFixture: '1' }
     );
-    await page.getByRole('button', { name: 'Resources', exact: true }).click();
+    await page.getByRole('tab', { name: 'Resources', exact: true }).click();
     await page
       .locator(
         '#guide-library-panel .guide-image-upload-compact .guide-action-menu-anchor > button'
@@ -492,7 +493,7 @@ test('return from preview restores the material grid scroll position', async ({
     page.getByRole('button', { name: 'Scroll material 11.png', exact: true }).first()
   ).toBeVisible();
   await openVisualHarness(page, hostOrigin, 'light', 'en', { width: 1280, height: 560 });
-  await page.getByRole('button', { name: 'Resources', exact: true }).click();
+  await page.getByRole('tab', { name: 'Resources', exact: true }).click();
   await page
     .locator('#guide-library-panel .guide-image-upload-compact .guide-action-menu-anchor > button')
     .click();

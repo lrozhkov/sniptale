@@ -1,4 +1,4 @@
-import { WorkspacePanelButton } from './panel-header';
+import { WorkspacePanelButton } from '../../../ui/workspace-panel-header';
 import { FolderOpen, Sparkles, WandSparkles, ArrowRightLeft, X } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { translate } from '../../../platform/i18n';

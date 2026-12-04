@@ -8,6 +8,7 @@ import {
   getTourAnnotations,
 } from '@sniptale/runtime-contracts/scenario/types/tour';
 import { hideAllToasts } from '@sniptale/ui/product-feedback/toast-service';
+import { changeState } from '../test-support/guide-controls';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -410,10 +411,10 @@ it('edits navigation and end screen in independent scopes', async () => {
   await click('Delete');
   selected = { kind: 'end' };
   draw();
-  await click('Show end screen');
+  await changeState(host, 'End screen');
   await fill('Step title', 'Finished');
   await fill('Text', 'Thank you');
-  await click('Restart');
+  await changeState(host, 'Restart button');
   expect(project.tour!.endScreen.title).toBe('Finished');
   expect(project.tour!.endScreen.description).toBe('Thank you');
 });
@@ -476,7 +477,7 @@ it.each(['image', 'navigation'] as const)(
 it('adds only a valid end CTA and removes terminal actions with explicit confirmation', async () => {
   selected = { kind: 'end' };
   draw();
-  await click('Link button');
+  await changeState(host, 'Link button');
   await fill('Button label', 'Read more');
   await fill('Open link', 'javascript:alert(1)');
   expect(project.tour!.endScreen.button).toBeNull();
@@ -491,7 +492,7 @@ it('adds only a valid end CTA and removes terminal actions with explicit confirm
   if (nav.kind !== 'navigation') throw new Error('Missing nav');
   nav.buttons = [{ id: 'end-link', label: 'Finish', action: { kind: 'end' } }];
   draw();
-  await click('Show end screen');
+  await changeState(host, 'End screen');
   expect(project.tour!.endScreen.enabled).toBe(true);
   await click('Remove actions and disable');
   expect(project.tour!.endScreen.enabled).toBe(false);
@@ -561,7 +562,7 @@ it('edits camera entrance percentage and timing without cropping image source', 
   expect(current().camera.mode).toBe('off');
   scope = 'document';
   draw();
-  await click('Auto Zoom to hotspot');
+  await changeState(host, 'Auto-zoom');
   expect(project.tour!.playback.autoZoom).toBe(false);
 });
 
@@ -674,7 +675,8 @@ it('shows one section heading in sections mode and moves object actions into it'
   const heading = host.querySelector('[data-ui="shared.categorized-inspector.section-heading"]')!;
   expect(heading).not.toBeNull();
   expect(heading.textContent).toContain('Slide');
-  expect(host.querySelector('.guide-inspector-group-heading')).toBeNull();
+  expect(host.querySelector('[data-level="section"] > .guide-inspector-group-heading')).toBeNull();
+  expect(host.querySelector('[data-level="group"] h4')?.textContent).toBe('Image framing');
   await click('Actions');
   const objectsHeading = host.querySelector(
     '[data-ui="shared.categorized-inspector.section-heading"]'
@@ -692,7 +694,7 @@ it('shows one section heading in sections mode and moves object actions into it'
   presentation = 'all';
   draw();
   expect(host.querySelector('.guide-inspector-group-heading')).not.toBeNull();
-  expect(host.querySelectorAll('.guide-inspector-group')).toHaveLength(4);
+  expect(host.querySelectorAll('.guide-inspector-group[data-level="section"]')).toHaveLength(4);
 });
 
 it('uses exact steppers for camera timing and a range with exact zoom entry', async () => {
@@ -736,9 +738,9 @@ it('preserves image categories through All and object drill-down without editing
   expect(host.querySelector('input[aria-label="Step title"]')).not.toBeNull();
   presentation = 'sections';
   draw();
-  expect(host.querySelector('button[aria-label="Narration"]')?.getAttribute('aria-pressed')).toBe(
-    'true'
-  );
+  expect(
+    host.querySelector('button[role="tab"][aria-label="Narration"]')?.getAttribute('aria-selected')
+  ).toBe('true');
   expect(JSON.stringify(project)).toBe(before);
   await click('Actions');
   await click('Hotspot');
@@ -747,9 +749,9 @@ it('preserves image categories through All and object drill-down without editing
   await click('Narration');
   expect(host.querySelector('[data-testid="narration-slot"]')).not.toBeNull();
   await click('Back to slide settings');
-  expect(host.querySelector('button[aria-label="Actions"]')?.getAttribute('aria-pressed')).toBe(
-    'true'
-  );
+  expect(
+    host.querySelector('button[role="tab"][aria-label="Actions"]')?.getAttribute('aria-selected')
+  ).toBe('true');
 });
 
 it('offers slide placement only for independently edited slide explanations', async () => {
@@ -788,14 +790,14 @@ it('groups selected action points and highlights when sections are enabled', asy
 
 it('keeps marker and auto-zoom rectangle independent and bounds the rectangle', async () => {
   await click('Hotspot');
-  await click('Auto-zoom area');
+  await changeState(host, 'Include target area');
   const rectangle = structuredClone(getTourHotspots(current())[0]!.targetRect);
   await fill('X', '30');
   await fill('Y', '40');
   expect(getTourHotspots(current())[0]!.targetRect).toEqual(rectangle);
   const point = structuredClone(getTourHotspots(current())[0]!.point);
   const area = host.querySelector('section[aria-label="Auto-zoom area"]')!;
-  expect(area.querySelector<HTMLElement>('[title]')?.title).toContain('one hotspot');
+  expect(area.textContent).toContain('Include target area');
   expect(area.querySelector('input[type="range"]')).toBeNull();
   const x = area.querySelector<HTMLInputElement>('input[aria-label="X"]')!;
   await act(async () => {
@@ -815,7 +817,7 @@ it('keeps marker and auto-zoom rectangle independent and bounds the rectangle', 
   await act(async () => width.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
   expect(getTourHotspots(current())[0]!.targetRect?.width).toBeCloseTo(0.2);
   expect(getTourHotspots(current())[0]!.point).toEqual(point);
-  await click('Auto-zoom area');
+  await changeState(host, 'Include target area');
   expect(getTourHotspots(current())[0]!.targetRect).toBeNull();
   expect(getTourHotspots(current())[0]!.point).toEqual(point);
 });
@@ -833,13 +835,13 @@ it('edits marker defaults and independent local size without changing pulse or s
   await click('Hotspot');
   const point = structuredClone(getTourHotspots(current())[0]!.point);
   const pulse = getTourHotspots(current())[0]!.visual;
-  await click('Use tour marker style');
+  await changeState(host, 'Marker style');
   await fill('Marker size', '50');
   expect(getTourHotspots(current())[0]!.markerAppearance?.size).toBe(50);
   expect(project.tour!.style.markerAppearance?.size).toBe(40);
   expect(getTourHotspots(current())[0]!.point).toEqual(point);
   expect(getTourHotspots(current())[0]!.visual).toEqual(pulse);
-  await click('Use tour marker style');
+  await changeState(host, 'Marker style');
   expect(getTourHotspots(current())[0]!.markerAppearance).toBeNull();
 });
 

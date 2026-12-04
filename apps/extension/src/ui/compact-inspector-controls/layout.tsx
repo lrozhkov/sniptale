@@ -152,6 +152,8 @@ export function useInspectorFitting() {
 /** Keep the value in its column unless the field declares a stacked layout. */
 export function InspectorParameterRow(props: {
   label: string;
+  labelId?: string | undefined;
+  hideLabel?: boolean | undefined;
   labelAccessory?: React.ReactNode;
   labelModified?: boolean | undefined;
   children: React.ReactNode;
@@ -182,14 +184,16 @@ export function InspectorParameterRow(props: {
       }}
     >
       <span
+        id={props.labelId}
         data-compact-select-menu-label=""
-        title={props.label}
+        title={props.hideLabel ? undefined : props.label}
+        aria-hidden={props.hideLabel || undefined}
         className={cx(
           'sniptale-parameter-name',
           props.labelModified && '!text-[var(--sniptale-color-accent)]'
         )}
       >
-        <span>{props.label}</span>
+        <span>{props.hideLabel ? null : props.label}</span>
         {props.labelAccessory ? (
           <span data-parameter-label-accessory className="ml-1 inline-flex shrink-0">
             {props.labelAccessory}

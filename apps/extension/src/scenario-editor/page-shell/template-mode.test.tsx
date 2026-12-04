@@ -54,7 +54,6 @@ it('shows the template context and keeps block editing without step insertion, r
           onAppearance={vi.fn()}
           onDuplicate={async () => {}}
           onDelete={async () => {}}
-          onReload={async () => {}}
           onPreview={vi.fn()}
           previewRef={createRef<HTMLButtonElement>()}
           previewDisabled={false}

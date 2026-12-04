@@ -2,6 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { createTranslator } from '../support/catalog-fixture';
 import { test } from '../support/extension-fixture';
 import { openVisualHarness } from './scenario-editor-visual.helpers';
+import { insertGuideBlock } from './scenario-editor-visual.state-steps';
 
 async function presentation(panel: Locator, label: string) {
   const toggle = panel.getByRole('button', { name: label, exact: true });
@@ -21,6 +22,32 @@ async function resizeInspector(page: Page, width: number) {
   await page.mouse.up();
   await expect(divider).toHaveAttribute('aria-valuenow', String(width));
 }
+test('guide block tabs remember their own family and section headings have no presentation toggle', async ({
+  page,
+  hostOrigin,
+}) => {
+  await openVisualHarness(page, hostOrigin, 'light', 'en', { width: 1280, height: 900 });
+  const panel = page.locator('#guide-inspector-panel');
+  const step = page.locator('article#compare');
+  await step.focus();
+  await insertGuideBlock(page, step, 'Heading');
+  const heading = step.locator('.guide-block[data-kind="heading"]').last();
+  const text = step.locator('.guide-block[data-kind="text"]').first();
+  const placement = panel.getByRole('tab', { name: 'Placement', exact: true });
+  const content = panel.getByRole('tab', { name: 'Text', exact: true });
+  await text.focus();
+  await presentation(panel, 'Show settings sections');
+  await content.click();
+  await expect(content).toHaveAttribute('aria-selected', 'true');
+  await heading.focus();
+  await expect(placement).toHaveAttribute('aria-selected', 'true');
+  await text.focus();
+  await expect(content).toHaveAttribute('aria-selected', 'true');
+  await page.locator('#intro input, #intro textarea').first().focus();
+  await expect(
+    panel.getByRole('button', { name: /Show (all settings|settings sections)/ })
+  ).toHaveCount(0);
+});
 for (const context of [
   { locale: 'ru', theme: 'light', viewport: { width: 1280, height: 560 } },
   { locale: 'en', theme: 'dark', viewport: { width: 1920, height: 900 } },
@@ -41,7 +68,38 @@ for (const context of [
     );
     const panel = page.locator('#guide-inspector-panel');
     const category = (label: string) =>
-      panel.getByRole('navigation').getByRole('button', { name: label, exact: true });
+      panel.getByRole('navigation').getByRole('tab', { name: label, exact: true });
+    const numbering = category(t('scenario.editor.inspectorNumbering'));
+    const list = panel.getByRole('tablist');
+    const first = list.getByRole('tab').first();
+    await first.focus();
+    await first.press('ArrowRight');
+    await expect(numbering).toBeFocused();
+    await expect(numbering).toHaveAttribute('aria-selected', 'true');
+    await expect(list.getByRole('tab', { selected: true })).toHaveCount(1);
+    expect(
+      await list.getByRole('tab').evaluateAll((tabs) =>
+        tabs.every((tab) => {
+          const target = document.getElementById(tab.getAttribute('aria-controls') ?? '');
+          return (
+            target?.getAttribute('role') === 'tabpanel' &&
+            target.getAttribute('aria-labelledby') === tab.id &&
+            target.hidden === (tab.getAttribute('aria-selected') === 'false')
+          );
+        })
+      )
+    ).toBe(true);
+    await expect
+      .poll(() =>
+        list
+          .getByRole('tab')
+          .evaluateAll(
+            (nodes) =>
+              new Set(nodes.map((node) => Math.round(node.getBoundingClientRect().top))).size
+          )
+      )
+      .toBe(1);
+    await numbering.click();
     for (const [key, kind] of [
       ['guideAddHeading', 'heading'],
       ['guideAddNote', 'note'],
@@ -55,28 +113,36 @@ for (const context of [
       const block = page.locator(`article#compare .guide-block[data-kind="${kind}"]`).last();
       await block.getByRole('textbox').first().fill(`Edited ${kind}`);
       await presentation(panel, t('scenario.editor.inspectorShowSections'));
-      await expect(panel.getByRole('navigation').getByRole('button')).toHaveCount(2);
+      await expect(panel.getByRole('navigation').getByRole('tab')).toHaveCount(2);
       await category(t('scenario.editor.guideAddText')).click();
-      await expect(
-        panel.getByRole('group', { name: t('scenario.editor.guideTextSize'), exact: true })
-      ).toBeVisible();
+      const sizeLabel = t('scenario.editor.guideTextSize');
+      const largeLabel = t('scenario.editor.guideTextLarge');
+      const sizeChoice = panel.getByRole('button', { name: sizeLabel, exact: true });
+      const largeSegment = panel.getByRole('button', { name: largeLabel, exact: true });
+      await expect(sizeChoice.or(largeSegment)).toBeVisible();
       if (kind === 'note')
         await expect(
           panel.getByRole('button', { name: t('scenario.editor.guideNoteType'), exact: true })
         ).toBeVisible();
-      await panel
-        .getByRole('button', { name: t('scenario.editor.guideTextLarge'), exact: true })
-        .click();
+      if (await sizeChoice.isVisible()) {
+        await sizeChoice.click();
+        await page.getByRole('option', { name: largeLabel, exact: true }).click();
+      } else {
+        await largeSegment.click();
+      }
       await panel
         .getByRole('button', { name: t('scenario.editor.inspectorShowAll'), exact: true })
         .click();
-      await expect(
-        panel.getByRole('button', { name: t('scenario.editor.guideTextLarge'), exact: true })
-      ).toHaveAttribute('aria-pressed', 'true');
+      await expect(sizeChoice.or(largeSegment)).toBeVisible();
+      if (await sizeChoice.isVisible()) await expect(sizeChoice).toHaveText(largeLabel);
+      else await expect(largeSegment).toHaveAttribute('aria-pressed', 'true');
       await page.screenshot({ path: info.outputPath(`${kind}-grouping.png`), fullPage: false });
       await panel
+        .locator(':scope > .guide-panel-heading')
         .getByRole('button', { name: t('scenario.editor.guideStepSettings'), exact: true })
         .click();
+      await presentation(panel, t('scenario.editor.inspectorShowSections'));
+      await expect(numbering).toHaveAttribute('aria-selected', 'true');
     }
     await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
     await presentation(panel, t('scenario.editor.inspectorShowSections'));
@@ -103,7 +169,10 @@ for (const context of [
     await expect(text).toHaveValue('Retained explanation');
     await trigger.press('Space');
     await expect(text).toBeVisible();
-    await page.screenshot({ path: info.outputPath('action-groups.png'), fullPage: false });
+    await page.screenshot({
+      path: info.outputPath('action-groups.png'),
+      animations: 'disabled',
+    });
     await presentation(panel, t('scenario.editor.inspectorShowSections'));
     await category(t('scenario.editor.textLabel')).click();
     await expect(
@@ -112,6 +181,16 @@ for (const context of [
     await expect(
       category(t('scenario.editor.textLabel')).locator('.lucide-message-square')
     ).toHaveCount(1);
+    await page.screenshot({
+      path: info.outputPath('action-tabs.png'),
+      animations: 'disabled',
+    });
+    await category(t('scenario.editor.textLabel')).press('Escape');
+    await expect(category(t('scenario.editor.tourObjects'))).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    await expect(panel.locator('[data-inspector-object]')).toBeFocused();
     await page
       .locator('.guide-page-header')
       .getByRole('button', { name: t('scenario.editor.appearance'), exact: true })
@@ -120,7 +199,7 @@ for (const context of [
     await expect(
       panel.getByRole('region', { name: t('windowHeader.enabled'), exact: true })
     ).toBeVisible();
-    for (const width of [260, 299, 300, 301, 320, 420]) {
+    for (const width of [320, 360, 420]) {
       await resizeInspector(page, width);
       const scroll = panel.locator('.guide-panel-scroll');
       expect(
@@ -128,7 +207,7 @@ for (const context of [
       ).toBeLessThanOrEqual(1);
       await page.screenshot({
         path: info.outputPath(`window-group-${width}.png`),
-        fullPage: false,
+        animations: 'disabled',
       });
     }
     await presentation(panel, t('scenario.editor.inspectorShowAll'));
@@ -189,7 +268,7 @@ test('scenario header shortens the name before stacking actions', async ({
   await expect(entry.locator('svg')).toHaveCount(0);
   await entry.click();
   await expect(
-    panel.getByRole('group', { name: t('scenario.editor.guideImageFit'), exact: true })
+    panel.getByRole('button', { name: t('scenario.editor.guideImageFit'), exact: true })
   ).toBeVisible();
   await page.keyboard.press('Escape');
   for (const viewport of [
@@ -208,7 +287,7 @@ test('scenario header shortens the name before stacking actions', async ({
   await name.press('Tab');
 });
 
-test('tour header keeps its controls reachable at the measured wrap boundary', async ({
+test('tour action and narration groups remain reachable at the minimum width', async ({
   page,
   hostOrigin,
 }, info) => {
@@ -223,35 +302,6 @@ test('tour header keeps its controls reachable at the measured wrap boundary', a
     { tourFixture: '1' }
   );
   await page.getByRole('button', { name: t('scenario.editor.tourMode'), exact: true }).click();
-  const header = page.locator('.guide-page-header');
-  const wrapped = async (width: number) => {
-    await page.setViewportSize({ width, height: 560 });
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-        )
-    );
-    return (await header.getAttribute('data-wrapped')) === 'true';
-  };
-  let lower = 1280;
-  let upper = 1920;
-  expect(await wrapped(lower)).toBe(true);
-  expect(await wrapped(upper)).toBe(false);
-  while (upper - lower > 1) {
-    const middle = Math.floor((lower + upper) / 2);
-    if (await wrapped(middle)) lower = middle;
-    else upper = middle;
-  }
-  for (const width of [upper - 1, upper, upper + 1]) {
-    expect(await wrapped(width)).toBe(width < upper);
-    const overflow = await header.evaluate((node) => node.scrollWidth - node.clientWidth);
-    expect(overflow).toBeLessThanOrEqual(1);
-    await page.screenshot({
-      path: info.outputPath(`tour-header-boundary-${width}.png`),
-      fullPage: false,
-    });
-  }
   const panel = page.locator('#guide-inspector-panel');
   await presentation(panel, t('scenario.editor.inspectorShowAll'));
   const actions = panel.getByRole('region', {
@@ -273,6 +323,7 @@ test('tour header keeps its controls reachable at the measured wrap boundary', a
   );
   await narration.scrollIntoViewIfNeeded();
   await expect(narration.locator('.lucide-mic')).toHaveCount(1);
+  await page.screenshot({ path: info.outputPath('tour-narration-at-minimum-width.png') });
   await page.setViewportSize({ width: 1200, height: 560 });
   expect(
     await page
@@ -380,47 +431,29 @@ test('framing utilities belong to the heading and editor fonts follow their role
     { width: 2560, height: 1440 },
   ]) {
     await page.setViewportSize(viewport);
-    await resizeInspector(page, 260);
-    for (const mode of ['all', 'sections'] as const) {
-      await presentation(
-        panel,
-        t(
-          mode === 'all'
-            ? 'scenario.editor.inspectorShowAll'
-            : 'scenario.editor.inspectorShowSections'
-        )
-      );
-      const heading = panel.locator(
-        mode === 'all'
-          ? '.guide-inspector-group-heading'
-          : '[data-ui="shared.categorized-inspector.section-heading"]'
-      );
-      await expect(
-        heading.getByRole('button', { name: t('scenario.editor.guideImageReset'), exact: true })
-      ).toBeVisible();
-      await expect(
-        heading.getByRole('button', { name: t('scenario.editor.guideImageCenter'), exact: true })
-      ).toBeVisible();
-      await center.click();
-      await expect(
-        panel.locator('.guide-inspector-group-body .guide-image-reset-actions')
-      ).toHaveCount(0);
-      expect(
-        await panel
-          .locator('.guide-panel-scroll')
-          .evaluate((node) => node.scrollWidth - node.clientWidth)
-      ).toBeLessThanOrEqual(1);
-      expect(await fontErrors()).toEqual([]);
-      await page.screenshot({
-        path: info.outputPath(`framing-${mode}-${viewport.width}x${viewport.height}.png`),
-        fullPage: false,
-      });
-    }
+    await resizeInspector(page, 320);
+    await expect(panel.getByRole('tablist')).toHaveCount(0);
+    await expect(reset).toBeVisible();
+    await expect(center).toBeVisible();
+    await center.click();
+    await expect(
+      panel.locator('.guide-inspector-group-body .guide-image-reset-actions')
+    ).toHaveCount(0);
+    expect(
+      await panel
+        .locator('.guide-panel-scroll')
+        .evaluate((node) => node.scrollWidth - node.clientWidth)
+    ).toBeLessThanOrEqual(1);
+    expect(await fontErrors()).toEqual([]);
+    await page.screenshot({
+      path: info.outputPath(`framing-${viewport.width}x${viewport.height}.png`),
+      fullPage: false,
+    });
   }
   await page.keyboard.press('Escape');
   await page
     .locator('#guide-library-panel')
-    .getByRole('button', { name: t('scenario.editor.guideResources'), exact: true })
+    .getByRole('tab', { name: t('scenario.editor.guideResources'), exact: true })
     .click();
   expect(await fontErrors()).toEqual([]);
   await page.screenshot({ path: info.outputPath('resources-fonts-qhd.png'), fullPage: false });

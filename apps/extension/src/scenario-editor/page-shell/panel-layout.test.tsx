@@ -12,6 +12,7 @@ function Harness() {
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('innerWidth', 1920);
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -74,7 +75,7 @@ it('uses the same panel budget below HD and keeps user visibility choices on res
   act(() => root.render(<LayoutProbe />));
   expect(current?.leftOpen).toBe(true);
   expect(current?.rightOpen).toBe(true);
-  expect(current?.widths).toEqual({ left: 320, right: 288 });
+  expect(current?.widths).toEqual({ left: 288, right: 320 });
   act(() => current?.toggleLeft());
   vi.stubGlobal('innerWidth', 1920);
   act(() => window.dispatchEvent(new Event('resize')));
@@ -84,6 +85,6 @@ it('uses the same panel budget below HD and keeps user visibility choices on res
   expect(current?.widths.right).toBe(420);
   vi.stubGlobal('innerWidth', 800);
   act(() => window.dispatchEvent(new Event('resize')));
-  expect(current?.widths).toEqual({ left: 320, right: 288 });
+  expect(current?.widths).toEqual({ left: 288, right: 320 });
   expect(current?.rightOpen).toBe(true);
 });

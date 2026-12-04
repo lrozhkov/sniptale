@@ -1,0 +1,48 @@
+@layer theme, base, components, utilities;
+
+.sniptale-workspace-inspector-action:hover:not(:disabled) {
+  border-color: var(--sniptale-color-border-soft);
+}
+.sniptale-workspace-inspector-action:disabled {
+  opacity: 0.4;
+}
+.sniptale-workspace-inspector-action[data-inspector-tone='secondary'] {
+  background: transparent;
+}
+
+@layer utilities {
+  .sniptale-workspace-inspector-action[data-inspector-tone='danger']:is(:hover, :focus-visible):not(
+      :disabled
+    ) {
+    color: var(--sniptale-color-danger);
+    border-color: color-mix(in srgb, var(--sniptale-color-danger) 28%, transparent) !important;
+  }
+  .sniptale-workspace-inspector-action {
+    border-radius: var(--sniptale-radius-sm) !important;
+    height: auto;
+    min-height: 32px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.5;
+    padding: 5px 8px;
+    border-color: transparent;
+    box-shadow: none;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .sniptale-workspace-inspector-action[data-inspector-icon] {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    flex: none;
+    padding: 0;
+    justify-self: center;
+  }
+  .sniptale-workspace-inspector-action[data-inspector-icon]:hover:not(
+      :disabled,
+      [data-inspector-tone='danger']
+    ) {
+    border-color: transparent !important;
+    color: var(--sniptale-color-text-primary-strong);
+  }
+}

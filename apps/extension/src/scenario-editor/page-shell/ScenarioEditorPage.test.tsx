@@ -76,7 +76,11 @@ vi.mock('../../ui/page-bootstrap', () => ({ renderPageShell: io.mount }));
 import { GUIDE_AUTOSAVE_IDLE_MS } from './runtime/autosave';
 import { ScenarioEditorPage } from './ScenarioEditorPage';
 import type { GuideLibraryBrowser } from './library-browser';
-import { clickGuideControl, openGuideInsertionMenu } from './test-support/guide-controls';
+import {
+  clickGuideControl,
+  openGuideInsertionMenu,
+  stateOption,
+} from './test-support/guide-controls';
 
 let root: Root;
 let container: HTMLDivElement;
@@ -443,16 +447,54 @@ it('navigates from current resources and collapses panels without changing the d
   expect(container.querySelector('#guide-library-panel')?.hasAttribute('hidden')).toBe(false);
   await click('Close', container.querySelector('#guide-inspector-panel')!);
   const actions = container.querySelector('.guide-header-actions')!;
-  const reopen = actions.querySelector('[aria-controls="guide-inspector-panel"]');
+  const reopenSelector = 'button[title="Inspector"][aria-controls="guide-inspector-panel"]';
+  const reopen = actions.querySelector(reopenSelector);
   expect(reopen).not.toBeNull();
   expect(actions.lastElementChild).toBe(reopen);
   await click('Inspector');
   expect(container.querySelector('#guide-inspector-panel')?.hasAttribute('hidden')).toBe(false);
-  expect(actions.querySelector('[aria-controls="guide-inspector-panel"]')).toBeNull();
+  expect(actions.querySelector(reopenSelector)).toBeNull();
   await click('Appearance');
   await click('Interactive tour');
   await click('Guide');
   expect(container.querySelectorAll('article')).toHaveLength(1);
+  expect(io.save).not.toHaveBeenCalled();
+});
+
+it('opens AI from a hidden inspector and changes the request target only on explicit selection', async () => {
+  const project = createGuideProject('Guide', 'guide', 100);
+  project.items = [
+    createGuideStep('First step', 'first'),
+    createGuideStep('Second step', 'second'),
+  ];
+  io.load.mockResolvedValue(project);
+  window.history.replaceState({}, '', '/?projectId=guide&stepId=first');
+  await render();
+
+  const rightPanel = () => container.querySelector('#guide-inspector-panel')!;
+  const ai = container.querySelector<HTMLButtonElement>('button[title="AI assistance"]')!;
+  await click('Close', rightPanel());
+  expect(rightPanel().hasAttribute('hidden')).toBe(true);
+  await click('AI assistance');
+  expect(rightPanel().getAttribute('data-ui')).toBe('scenario-editor.ai-inspector');
+  expect(rightPanel().hasAttribute('hidden')).toBe(false);
+  expect(rightPanel().querySelector('.guide-ai-scope-summary')?.textContent).toBe('First step');
+
+  await act(async () =>
+    container.querySelector<HTMLAnchorElement>('.guide-outline a[href="#second"]')!.click()
+  );
+  expect(rightPanel().querySelector('.guide-ai-scope-summary')?.textContent).toBe('First step');
+  await click('Use current selection', rightPanel());
+  expect(rightPanel().querySelector('.guide-ai-scope-summary')?.textContent).toBe('Second step');
+
+  await click('Close', rightPanel());
+  expect(rightPanel().hasAttribute('hidden')).toBe(true);
+  await click('AI assistance');
+  expect(rightPanel().querySelector('.guide-ai-scope-summary')?.textContent).toBe('Second step');
+  await click('Back to inspector', rightPanel());
+  expect(rightPanel().getAttribute('data-ui')).not.toBe('scenario-editor.ai-inspector');
+  expect(rightPanel().hasAttribute('hidden')).toBe(true);
+  expect(document.activeElement).toBe(ai);
   expect(io.save).not.toHaveBeenCalled();
 });
 
@@ -520,7 +562,7 @@ it('supports optional numbering and editable sections with structural undo', asy
   const stepField = container.querySelector<HTMLTextAreaElement>('.guide-step-title')!;
   await act(async () => stepField.focus());
   await click('Numbering');
-  const number = container.querySelector('[role="switch"][aria-label="Show step number"]');
+  const number = stateOption(container, 'Step number', false);
   if (!(number instanceof HTMLButtonElement)) throw new Error('Missing number control');
   await act(async () => number.click());
   expect(container.querySelector('article#first header > span:not(.guide-voice-field)')).toBeNull();

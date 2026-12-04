@@ -1,8 +1,7 @@
 import { AutosaveControl } from '@sniptale/ui/autosave-control';
 import { GuideSnapButton, GuideBoundariesButton } from './layout-assistance';
-import { GuideVoiceField } from './voice-field';
+import { InspectorFieldClear } from '../../ui/compact-inspector-controls/text-field';
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
-import { GuideAiEntry } from './ai-assistant';
 import { GuideProjectActions } from './project-actions';
 import type { useGuidePageState } from './runtime/use-state';
 import { GUIDE_LIMITS, type GuideProject } from '@sniptale/runtime-contracts/scenario/types/guide';
@@ -14,11 +13,8 @@ import { Undo2, Redo2, Download, Palette } from 'lucide-react';
 
 type GuidePageHeaderProps = {
   project: GuideProject | null;
-  images?: Record<string, string | null>;
   panelControls?: ReactNode;
-  aiSelection?: { stepId: string | null; blockId: string | null };
-  onAiOpen?: () => void;
-  prepareAiProject?: () => Promise<GuideProject | null>;
+  aiControl?: ReactNode;
   onAppearance: () => void;
   appearanceActive?: boolean;
   leftControls?: ReactNode;
@@ -29,9 +25,9 @@ type GuidePageHeaderProps = {
   commandsDisabled: boolean;
   onDuplicate: (name: string) => Promise<void>;
   onDelete: () => Promise<void>;
-  onReload: () => Promise<void>;
   onPreview: () => void;
   previewRef: Ref<HTMLButtonElement>;
+  previewLabel?: string;
   previewDisabled: boolean;
   disabled: boolean;
   feedback?: ReactNode;
@@ -47,11 +43,8 @@ type GuidePageHeaderProps = {
 
 export function GuidePageHeader({
   project,
-  images = {},
   panelControls,
-  aiSelection,
-  onAiOpen,
-  prepareAiProject,
+  aiControl,
   onAppearance,
   appearanceActive = false,
   leftControls,
@@ -62,9 +55,9 @@ export function GuidePageHeader({
   commandsDisabled,
   onDuplicate,
   onDelete,
-  onReload,
   onPreview,
   previewRef,
+  previewLabel,
   previewDisabled,
   disabled,
   feedback,
@@ -78,6 +71,8 @@ export function GuidePageHeader({
   t,
 }: GuidePageHeaderProps) {
   const headerRef = useHeaderFit();
+  const projectName = useRef<HTMLInputElement>(null);
+  const outputLabel = previewLabel ?? t('scenario.editor.guideReaderOpen');
   return (
     <>
       <header className="guide-page-header" ref={headerRef}>
@@ -87,38 +82,30 @@ export function GuidePageHeader({
           <span className="guide-template-mode">{t('scenario.editor.templateEditing')}</span>
         )}
         {project && (
-          <label className="guide-project-name">
+          <div className="guide-project-name" title={project.name}>
             <span aria-hidden="true" className="guide-project-name-measure">
               {project.name || ' '}
             </span>
-            <GuideVoiceField
+            <input
               key={project.id}
-              singleLine
+              ref={projectName}
               aria-label={t('scenario.editor.projectLabel')}
+              placeholder={t('scenario.editor.projectLabel')}
               disabled={disabled}
               value={project.name}
               maxLength={GUIDE_LIMITS.maxLabelLength}
-              onValueChange={(value) => onChange({ ...project, name: value }, 'project-name')}
+              onChange={(event) =>
+                onChange({ ...project, name: event.currentTarget.value }, 'project-name')
+              }
             />
-          </label>
+            {!disabled && project.name && (
+              <InspectorFieldClear label={t('scenario.editor.projectLabel')} target={projectName} />
+            )}
+          </div>
         )}
         <div className="guide-header-actions">
           {contextControls}
-          {aiSelection && onAiOpen && prepareAiProject && (
-            <GuideAiEntry
-              images={images}
-              project={project}
-              selectedStepId={aiSelection.stepId}
-              selectedBlockId={aiSelection.blockId}
-              status={status}
-              disabled={disabled}
-              prepareProject={prepareAiProject}
-              onOpen={onAiOpen}
-              onChange={onChange}
-              onReload={onReload}
-              t={t}
-            />
-          )}
+          {aiControl}
           {project && (
             <>
               {showSnap && (
@@ -142,12 +129,12 @@ export function GuidePageHeader({
                 className="guide-labeled-action"
                 data-header-collapse="1"
                 ref={previewRef}
-                title={t('scenario.editor.guideReaderOpen')}
+                title={outputLabel}
                 disabled={previewDisabled}
                 onClick={onPreview}
               >
                 <Download size={16} aria-hidden="true" />
-                <span data-command-caption>{t('scenario.editor.guideReaderOpen')}</span>
+                <span data-command-caption>{outputLabel}</span>
               </ContentToolbarButton>
               <GuideHistoryAutosave
                 disabled={disabled}
@@ -185,6 +172,7 @@ function useHeaderFit() {
     if (!header) return;
     const fit = () => {
       header.removeAttribute('data-wrapped');
+      header.removeAttribute('data-compact-name');
       const buttons = [...header.querySelectorAll<HTMLElement>('[data-header-collapse]')].sort(
         (a, b) => Number(a.dataset['headerCollapse']) - Number(b.dataset['headerCollapse'])
       );
@@ -193,6 +181,7 @@ function useHeaderFit() {
         if (header.scrollWidth <= header.clientWidth) break;
         button.setAttribute('data-icon-only', 'true');
       }
+      if (header.scrollWidth > header.clientWidth) header.setAttribute('data-compact-name', 'true');
       if (header.scrollWidth > header.clientWidth) header.setAttribute('data-wrapped', 'true');
     };
     fit();

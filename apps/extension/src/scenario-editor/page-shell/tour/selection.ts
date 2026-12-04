@@ -18,24 +18,30 @@ export type TourSelection =
   | { kind: 'slide'; slideId: string; objectId: string | null }
   | { kind: 'end' };
 
-/** Only selection is local; every authored change returns through canonical project history. */
+export type TourSelectionMemory = {
+  selection: TourSelection | null;
+  remember(selection: TourSelection): void;
+};
+
+/** Selection is disposable; every authored change returns through canonical project history. */
 export function useTourSelection(
   project: GuideProject,
   disabled: boolean,
   onChange: (project: GuideProject, group?: string | null) => void,
-  initialSlideId?: string | null
+  initialSlideId?: string | null,
+  memory?: TourSelectionMemory | undefined
 ) {
   const [requested, setRequested] = useState<{
     projectId: string;
     selection: TourSelection;
-  } | null>(() =>
-    initialSlideId
-      ? {
-          projectId: project.id,
-          selection: { kind: 'slide', slideId: initialSlideId, objectId: null },
-        }
-      : null
-  );
+  } | null>(() => {
+    const saved = memory?.selection;
+    const selection =
+      initialSlideId && !(saved?.kind === 'slide' && saved.slideId === initialSlideId)
+        ? { kind: 'slide' as const, slideId: initialSlideId, objectId: null }
+        : saved;
+    return selection ? { projectId: project.id, selection } : null;
+  });
   const [failed, setFailed] = useState(false);
   const tour = project.tour;
   const remembered = requested?.projectId === project.id ? requested.selection : null;
@@ -60,8 +66,10 @@ export function useTourSelection(
                 : null,
           }
         : null;
-  const select = (value: TourSelection) =>
+  const select = (value: TourSelection) => {
     setRequested({ projectId: project.id, selection: value });
+    memory?.remember(value);
+  };
   const command = (operation: TourCommand, group?: string | null) => {
     if (disabled) return false;
     const base = tour ? project : { ...project, tour: createTourDocument() };

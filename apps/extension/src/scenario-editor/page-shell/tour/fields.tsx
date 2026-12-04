@@ -28,23 +28,27 @@ export function TourChoiceField<T extends string>({
   options,
   disabled,
   onChange,
+  layout = 'inline',
 }: {
   label: string;
   value: T;
   options: Array<{ value: T; label: string }>;
   disabled: boolean;
   onChange: (value: T) => void;
+  layout?: 'inline' | 'stacked';
 }) {
-  return (
+  const choice = (
     <SegmentedRow
       label={label}
       ariaLabel={label}
+      layout={layout}
       value={value}
       columns={options.length === 2 ? 2 : options.length === 4 ? 4 : options.length === 5 ? 5 : 3}
       options={options.map((option) => ({ ...option, disabled }))}
       onChange={onChange}
     />
   );
+  return layout === 'stacked' ? <div className="tour-stacked-choice">{choice}</div> : choice;
 }
 
 export function TourTextField({
@@ -54,6 +58,7 @@ export function TourTextField({
   disabled,
   singleLine = false,
   headingOwnsLabel = false,
+  rows = 3,
 }: {
   label: string;
   value: string;
@@ -61,6 +66,7 @@ export function TourTextField({
   disabled: boolean;
   singleLine?: boolean;
   headingOwnsLabel?: boolean;
+  rows?: number;
 }) {
   const field = (
     <GuideVoiceField
@@ -70,7 +76,7 @@ export function TourTextField({
       aria-label={label}
       value={value}
       disabled={disabled}
-      rows={3}
+      rows={rows}
       maxLength={singleLine ? GUIDE_LIMITS.maxLabelLength : TOUR_LIMITS.maxTextLength}
       onValueChange={onChange}
     />
@@ -96,7 +102,7 @@ export function TourPointFields({
   onChange: (point: TourPoint) => void;
 }) {
   return (
-    <div className="tour-coordinate-fields">
+    <div className="sniptale-parameter-stack">
       {(['x', 'y'] as const).map((axis) => (
         <TourInspectorNumericRow
           key={axis}
@@ -143,12 +149,14 @@ export function TourTextPresentation({
     <div className="tour-text-field">
       {inherit && (
         <ToggleField
+          presentation="segments"
           disabled={disabled}
           label={t('scenario.editor.tourUseCentralStyle')}
-          value={value === null}
-          onChange={() =>
+          value={value !== null}
+          choiceLabels={[t('scenario.editor.fromTour'), t('scenario.editor.customStyle')]}
+          onChange={(custom) =>
             onChange(
-              value ? null : { ...effective, surface: effective.surface ?? TOUR_HINT_SURFACE }
+              custom ? { ...effective, surface: effective.surface ?? TOUR_HINT_SURFACE } : null
             )
           }
         />
@@ -203,6 +211,7 @@ export function TourTextPresentation({
               )}
               <TourChoiceField
                 label={t('scenario.editor.tourTextPlacement')}
+                layout="stacked"
                 value={value.placement}
                 disabled={disabled}
                 options={[

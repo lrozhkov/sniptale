@@ -44,6 +44,10 @@ export function TourResources({
           <div
             key={id}
             className="tour-resource-row guide-resource-row"
+            data-resource-in-use={
+              (state.selection?.kind === 'slide' && ids.includes(state.selection.slideId)) ||
+              undefined
+            }
             draggable
             onDragStart={(event) => {
               event.dataTransfer.effectAllowed = 'copy';
