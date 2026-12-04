@@ -427,6 +427,34 @@ it('keeps retired endpoints until an admitted frame releases its borrow', async 
   expect(releaseBytes).toHaveBeenCalledOnce();
 });
 
+it('keeps the active final endpoint pair ready for a backward seek and releases it on source replacement', async () => {
+  const left = { ...sample(1.9), allocationSize: () => 16 };
+  const right = { ...sample(4.1), allocationSize: () => 16 };
+  state.sample.mockResolvedValue(left);
+  state.right.mockReturnValue(right);
+  const view = mountProvider(true);
+  await view.render(view.binding);
+  const ready = view.provider.read(1.75, false)!;
+  const lease = ready.lease!;
+  expect(ready.frames).toEqual({ left, right });
+  state.sample.mockClear();
+
+  await act(async () => {
+    expect(view.provider.read(3)).toBeNull();
+  });
+  await view.render({ ...view.binding, time: 3 });
+  expect(lease.active).toBe(true);
+  await view.render(view.binding);
+  expect(view.provider.read(2.15, false)?.lease).toBe(lease);
+  expect(state.sample).not.toHaveBeenCalled();
+
+  await view.render({ ...view.binding, time: 3, file: new File(['different'], 'different.webm') });
+  expect(view.provider.read(2.15, false)?.frames).toBeNull();
+  expect(lease.active).toBe(false);
+  expect(state.sample).not.toHaveBeenCalled();
+  expect(state.dispose).toHaveBeenCalledOnce();
+});
+
 it('rejects obsolete endpoint reads during replacement render before effect cleanup', async () => {
   const left = sample(1.9);
   state.sample.mockResolvedValueOnce(left).mockResolvedValue(sample(1.8));

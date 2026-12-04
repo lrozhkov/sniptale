@@ -116,7 +116,7 @@ export function useReviewTransport(args: {
     const position = readPosition();
     return position.source?.kind === 'freeze' ? position.resultTime : null;
   }, [readPosition]);
-  const discrete = playback.transport.getStatusSnapshot().position;
+  const discrete = playback.statusPosition;
   const heldTime = discrete.source?.kind === 'freeze' ? discrete.resultTime : null;
   const timeline = useReviewTimeMap(source, acceptedEdits, time, heldTime, readHeldTime);
   const actionPlan = useMemo(

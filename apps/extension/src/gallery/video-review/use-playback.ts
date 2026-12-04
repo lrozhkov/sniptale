@@ -125,7 +125,25 @@ export function useReviewPlayback(props: ReviewPlaybackProps) {
       onInvalidRange: () => latest.current.onInvalidRange?.(),
     });
   });
-  const status = useSyncExternalStore(transport.subscribeStatus, transport.getStatusSnapshot);
+  const readEditorStatus = useMemo(() => {
+    let snapshot = transport.getStatusSnapshot();
+    return () => {
+      const next = transport.getStatusSnapshot();
+      // Automatic segment changes travel through the position clock during Play.
+      const positionOnly =
+        snapshot.playing &&
+        next.playing &&
+        snapshot.range === next.range &&
+        snapshot.seekRevision === next.seekRevision &&
+        snapshot.navigationRevision === next.navigationRevision &&
+        snapshot.failure === next.failure &&
+        snapshot.position.epoch === next.position.epoch &&
+        snapshot.position.mapRevision === next.position.mapRevision;
+      if (!positionOnly) snapshot = next;
+      return snapshot;
+    };
+  }, [transport]);
+  const status = useSyncExternalStore(transport.subscribeStatus, readEditorStatus);
   const acceptedConfiguration = useMemo(configuration, [
     configuration,
     props.sourceId,
@@ -213,6 +231,7 @@ export function useReviewPlayback(props: ReviewPlaybackProps) {
     pauseAt: transport.pauseAt,
     video,
     playheadClock,
+    statusPosition: status.position,
     time: status.position.source?.sourceTime ?? status.position.media?.time ?? 0,
     playing: status.playing,
     preparingPlayback: status.mode === 'preparing',

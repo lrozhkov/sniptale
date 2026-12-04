@@ -1,10 +1,114 @@
 import { expect, it, vi } from 'vitest';
 import {
   createReviewPreviewPresentation,
+  createReviewDisplayCadence,
   createReviewPresentationPaintClock,
   ReviewObsoletePresentation,
   type ReviewPresentationState,
 } from './preview-presentation';
+
+it.each([30, 60])(
+  'paces %s FPS within the physical display interval when audio observations cross the frame grid',
+  (fps) => {
+    const project = createReviewDisplayCadence();
+    const segment = {};
+    const shown: number[] = [];
+    const origin = 2.3;
+    for (let tick = 0; tick < 120; tick++) {
+      const refresh = (tick * 1000) / 60;
+      const delay = tick % 3 === 0 ? 2 : 0.1;
+      const audio = origin + (refresh + delay + (tick % 4 === 0 ? -3 : 1)) / 1000;
+      const time = project({ segment, time: audio, fps }, refresh, refresh + delay);
+      expect(time).toBeLessThanOrEqual(audio + 3 / 60);
+      expect(audio - time).toBeLessThan(2 / fps);
+      shown.push(Math.floor(time * fps + 1e-7));
+    }
+    for (let i = 6; i < shown.length; i++) {
+      expect(shown[i]! - shown[i - 60 / fps]!).toBe(1);
+    }
+    const afterSeek = { segment: {}, time: 0.31, fps };
+    expect(project(afterSeek, 3000, 3000)).toBeCloseTo(0.31 - 0.25 / fps, 7);
+  }
+);
+
+it.each([30, 60])(
+  'selects the ready %s FPS frame covering the expected physical display time',
+  (fps) => {
+    for (let phase = 0; phase < 36; phase++) {
+      const project = createReviewDisplayCadence(),
+        segment = {};
+      const origin = 1.5 + phase / (36 * fps);
+      for (let tick = 0; tick < 60; tick++) {
+        const refresh = (tick * 1000) / 60,
+          delay = tick % 3 === 0 ? 2 : 0.1;
+        const time = origin + (refresh + delay) / 1000;
+        const eligible = project({ segment, time, fps }, refresh, refresh + delay);
+        const frame = Math.floor(eligible * fps + 1e-7);
+        if (tick > 4) {
+          const displayTime = origin + (refresh + (2.5 * 1000) / 60) / 1000;
+          expect(displayTime - frame / fps).toBeGreaterThanOrEqual(-1e-7);
+          expect(displayTime - frame / fps).toBeLessThan(1 / fps + 1e-7);
+        }
+      }
+    }
+  }
+);
+
+it('derives the horizon from the display and discards it after a long refresh gap', () => {
+  const project = createReviewDisplayCadence(),
+    segment = {};
+  const sample = (refresh: number) =>
+    project({ segment, time: 1 + refresh / 1000, fps: 60 }, refresh, refresh);
+  expect(sample(0)).toBeLessThanOrEqual(1);
+  for (let i = 1; i < 10; i++) sample((i * 1000) / 120);
+  expect(sample((10 * 1000) / 120)).toBeCloseTo(1 + 12.5 / 120 + 0.0001, 7);
+  expect(sample(2000)).toBeLessThanOrEqual(3);
+});
+
+it.each([
+  [30, 4.15],
+  [60, 4.157],
+] as const)(
+  'admits a ready frame on a different %s FPS grid at its own display deadline',
+  (fps, entry) => {
+    const project = createReviewDisplayCadence();
+    const segment = {};
+    const period = 1000 / 60;
+    const firstObservation = entry + 0.002 - ((6 + 2.5) * period) / 1000;
+    const observations = Array.from({ length: 7 }, (_, index) => {
+      const refresh = index * period;
+      const time = firstObservation + refresh / 1000;
+      return project({ segment, time, fps }, refresh, refresh);
+    });
+    expect(observations[5]).toBeLessThan(entry);
+    expect(observations[6]).toBeGreaterThanOrEqual(entry);
+    expect(observations[6]).toBeLessThan(entry + 1 / fps);
+  }
+);
+
+it.each([
+  [0.092, true],
+  [0.2, false],
+] as const)(
+  'uses the refresh for a ready frame %s ms past the projected horizon only within clock precision',
+  (differenceMs, due) => {
+    const project = createReviewDisplayCadence();
+    const segment = {};
+    const entry = 1.8;
+    const period = 1000 / 60;
+    const firstObservation = entry - ((6 + 2.5) * period + differenceMs) / 1000;
+    const observations = Array.from({ length: 7 }, (_, index) => {
+      const refresh = index * period;
+      return project(
+        { segment, time: firstObservation + refresh / 1000, fps: 30 },
+        refresh,
+        refresh
+      );
+    });
+    expect(observations[5]).toBeLessThan(entry);
+    expect(observations[6]! >= entry).toBe(due);
+  }
+);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -21,7 +125,7 @@ const flush = async () => {
 };
 function fixture(
   allowPreparedPlayingFrames = false,
-  maximumInFlight: 1 | 2 | 3 = 1,
+  maximumInFlight: 1 | 2 | 3 | 4 = 1,
   coalesce = false,
   publicationReady?: () => boolean,
   fillPlaybackDeadlines?: () => boolean,
@@ -30,7 +134,8 @@ function fixture(
     previous: string,
     next: string,
     active: readonly { scene: string; generation: string; time: number }[]
-  ) => boolean
+  ) => boolean,
+  canBufferPlayback?: () => boolean | undefined
 ) {
   let time = 0;
   let id = 0;
@@ -58,6 +163,7 @@ function fixture(
     ...(publicationReady ? { publicationReady } : {}),
     ...(fillPlaybackDeadlines ? { fillPlaybackDeadlines } : {}),
     ...(canCapture ? { canCapture } : {}),
+    ...(canBufferPlayback ? { canBufferPlayback } : {}),
     maximumInFlight: () => maximumInFlight,
     requestTick: (callback: () => void) => {
       ticks.set(++id, callback);
@@ -72,10 +178,16 @@ function fixture(
       events.push('prepare');
       return prepared;
     }),
-    capture: vi.fn((_prepared: string, _time: number) => {
-      events.push('capture');
-      return captured;
-    }),
+    capture: vi.fn(
+      (
+        _prepared: string,
+        _time: number,
+        _signal: AbortSignal
+      ): typeof captured | Promise<typeof captured> => {
+        events.push('capture');
+        return captured;
+      }
+    ),
     render: vi.fn(
       (
         _prepared: string,
@@ -800,6 +912,40 @@ it('finishes a compatible paused gesture frame before preparing only the latest 
   f.scheduler.dispose();
 });
 
+it('publishes the latest compatible gesture without waiting for a playback tick', async () => {
+  const f = fixture(false, 1, true);
+  const scheduler = createReviewPreviewPresentation({
+    ...f.dependencies,
+    allowImmediateInteractionFrames: true,
+  });
+  const state = { ...f.state, playing: false, interacting: true, scene: 'drag:1' };
+  scheduler.update(state);
+  await f.step(0);
+  expect(f.dependencies.publish).toHaveBeenCalledOnce();
+  const drawing = deferred<typeof f.completed>();
+  f.dependencies.render.mockReturnValueOnce(drawing.promise);
+  scheduler.update({ ...state, scene: 'drag:2', generation: '2' });
+  await flush();
+  expect(f.dependencies.prepare).toHaveBeenCalledTimes(2);
+  scheduler.update({ ...state, scene: 'drag:3', generation: '3' });
+  scheduler.update({ ...state, scene: 'drag:4', generation: '4' });
+  await flush();
+  expect(f.dependencies.prepare).toHaveBeenCalledTimes(2);
+  drawing.resolve(f.completed);
+  await flush();
+  await flush();
+  expect(f.dependencies.prepare.mock.calls.at(-1)?.[0]).toMatchObject({ scene: 'drag:4' });
+  expect(f.dependencies.publish).toHaveBeenCalledTimes(3);
+
+  scheduler.update({ ...state, scene: 'drag:5', generation: '5' });
+  scheduler.update({ ...state, scene: 'drag:5', generation: '6', pausedTime: 2 });
+  await flush();
+  expect(f.dependencies.prepare).toHaveBeenCalledTimes(3);
+  await f.step(40);
+  expect(f.dependencies.prepare.mock.calls.at(-1)?.[0]).toMatchObject({ time: 2, generation: '6' });
+  scheduler.dispose();
+});
+
 it.each(['seek', 'end', 'scene'] as const)(
   'still cancels an interacting frame after incompatible %s',
   async (change) => {
@@ -867,6 +1013,233 @@ it('returns to the ordinary cadence without delay after eagerly filling the dead
   await f.step(194);
   expect(f.dependencies.publish).toHaveBeenCalledTimes(count + 1);
   f.scheduler.dispose();
+});
+
+it('reclaims a full queue of outgoing frames when one missed refresh crosses the cut', async () => {
+  const targets = [0.9, 0.94, 0.97, 1.07];
+  const segment = {},
+    outputs = targets.map((time) => ({ time, image: { value: String(time), release: vi.fn() } }));
+  let audioTime = 0,
+    filled = 0;
+  const f = fixture(
+    true,
+    3,
+    false,
+    undefined,
+    () => true,
+    undefined,
+    undefined,
+    () => (audioTime ? filled < targets.length : undefined)
+  );
+  f.dependencies.sampleTime.mockImplementation(() => (audioTime ? targets[filled++]! : 0));
+  f.dependencies.render.mockImplementation(
+    (_prepared, _captured, request) =>
+      outputs.find((output) => output.time === (request as { time: number }).time)?.image ??
+      f.completed
+  );
+  Object.assign(f.dependencies, {
+    bufferedDisplayClock: () => ({ segment, time: audioTime, fps: 30 }),
+    publicationReady: (request: { time: number }, displayTime?: number) =>
+      displayTime === undefined || request.time < 1 === displayTime < 1,
+  });
+  f.scheduler.update(f.state);
+  await f.step(0);
+  audioTime = 0.88;
+  await f.step(880);
+  for (let turn = 0; turn < 24; turn++) await flush();
+  expect(filled).toBe(3);
+  for (const { image } of outputs) expect(image.release).not.toHaveBeenCalled();
+  audioTime = 1.04;
+  await f.step(1040);
+  for (let turn = 0; turn < 24; turn++) await flush();
+  for (const { image } of outputs.slice(0, 3)) expect(image.release).toHaveBeenCalledOnce();
+  expect(filled).toBe(4);
+  expect(f.dependencies.publish.mock.calls.map(([value]) => value)).toEqual(['completed']);
+  audioTime = 1.12;
+  await f.step(1120);
+  expect(f.dependencies.publish.mock.calls.map(([value]) => value)).toEqual(['completed', '1.07']);
+  expect(outputs[3]!.image.release).toHaveBeenCalledOnce();
+  f.scheduler.dispose();
+});
+
+it.each([7, 12])(
+  'retains %s ready frames while limiting rendering and cancelling the entire queue on seek',
+  async (capacity) => {
+    let filling = false;
+    let sampled = 0;
+    const f = fixture(
+      true,
+      4,
+      false,
+      undefined,
+      () => true,
+      undefined,
+      undefined,
+      () => (filling ? true : undefined)
+    );
+    const targets = Array.from({ length: capacity }, (_, index) => ({
+      time: 1 + index / 30,
+      image: { value: `ready-${index}`, release: vi.fn() },
+    }));
+    Object.assign(f.dependencies, {
+      maximumQueuedFrames: () => capacity,
+      bufferedDisplayClock: () => ({ segment: f.state, time: 0, fps: 30 }),
+    });
+    f.dependencies.sampleTime.mockImplementation(() => (filling ? targets[sampled++]!.time : 0));
+    f.scheduler.update(f.state);
+    await f.step(0);
+    const first = deferred<(typeof targets)[number]['image']>();
+    const second = deferred<(typeof targets)[number]['image']>();
+    f.dependencies.render
+      .mockClear()
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise)
+      .mockImplementation(
+        (_prepared, _captured, request) =>
+          targets.find((target) => target.time === (request as { time: number }).time)!.image
+      );
+    filling = true;
+    await f.step(16);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    expect(f.dependencies.render).toHaveBeenCalledTimes(2);
+    first.resolve(targets[0]!.image);
+    second.resolve(targets[1]!.image);
+    for (let turn = 0; turn < capacity * 6; turn++) await flush();
+    expect(sampled).toBe(capacity);
+    expect(f.dependencies.publish.mock.calls.map(([value]) => value)).toEqual(['completed']);
+    for (const { image } of targets) expect(image.release).not.toHaveBeenCalled();
+    f.scheduler.invalidate();
+    await flush();
+    for (const { image } of targets) expect(image.release).toHaveBeenCalledOnce();
+    f.scheduler.dispose();
+  }
+);
+
+it('cancels a superseded decode before it can delay the prepared segment', async () => {
+  let time = 0;
+  const f = fixture(
+    true,
+    4,
+    false,
+    undefined,
+    () => true,
+    undefined,
+    undefined,
+    () => (time > 0 ? true : undefined)
+  );
+  const pending = deferred<typeof f.captured>();
+  const obsolete = f.lease('outgoing capture');
+  let outgoing: AbortSignal | undefined;
+  Object.assign(f.dependencies, {
+    captureObsolete: (request: { time: number }) => time >= 1 && request.time < 1,
+  });
+  f.dependencies.sampleTime.mockImplementation(() => time);
+  f.scheduler.update(f.state);
+  await f.step(0);
+  f.dependencies.capture.mockImplementationOnce((_prepared, _time, signal) => {
+    outgoing = signal;
+    return pending.promise;
+  });
+  time = 0.96;
+  await f.step(960);
+  expect(outgoing?.aborted).toBe(false);
+  time = 1.01;
+  await f.step(1010);
+  expect(outgoing?.aborted).toBe(true);
+  // An owner that settles after cancellation still owes its lease to the scheduler.
+  pending.resolve(obsolete);
+  for (let turn = 0; turn < 4; turn++) await flush();
+  await f.step(1040);
+  expect(f.dependencies.capture.mock.calls.at(-1)?.[1]).toBe(1.01);
+  expect(obsolete.release).toHaveBeenCalledOnce();
+  expect(f.dependencies.render.mock.calls.some(([, capture]) => capture === obsolete.value)).toBe(
+    false
+  );
+  expect(f.dependencies.onError).not.toHaveBeenCalled();
+  f.scheduler.dispose();
+});
+
+it('prepares images between refreshes, releases sources and presents the latest due frame once', async () => {
+  let time = 0,
+    target = 0,
+    samples = 0;
+  const f = fixture(
+    true,
+    4,
+    false,
+    undefined,
+    () => true,
+    undefined,
+    undefined,
+    () => (target ? samples < 4 : undefined)
+  );
+  f.dependencies.sampleTime.mockImplementation(() => (target ? ++samples / 60 : 0));
+  const ready = Array.from({ length: 5 }, (_, i) => f.lease('image-' + i));
+  f.dependencies.render.mockImplementation(
+    (_prepared, _captured, request) => ready[Math.round((request as { time: number }).time * 60)]!
+  );
+  Object.assign(f.dependencies, {
+    publicationReady: (request: { time: number }) => request.time <= time,
+  });
+  f.scheduler.update({ ...f.state, frameRate: 60 });
+  await f.step(0);
+  target = 1;
+  await f.step(16.7);
+  for (let turn = 0; turn < 24; turn++) await flush();
+  expect(samples).toBe(4);
+  expect(f.captured.release).toHaveBeenCalledTimes(5);
+  expect(f.dependencies.publish.mock.calls.map(([value]) => value)).toEqual(['image-0']);
+  time = 2 / 60;
+  await f.step(33.4);
+  expect(f.dependencies.publish.mock.calls.map(([value]) => value)).toEqual(['image-0', 'image-2']);
+  f.scheduler.invalidate();
+  f.scheduler.dispose();
+  for (let turn = 0; turn < 8; turn++) await flush();
+  for (const image of ready) expect(image.release).toHaveBeenCalledOnce();
+});
+
+it('holds one decoded source ahead of two GPU draws and releases it on seek without drawing it', async () => {
+  let playing = false,
+    sample = 0;
+  const f = fixture(
+    true,
+    4,
+    false,
+    undefined,
+    () => true,
+    undefined,
+    undefined,
+    () => (playing ? true : undefined)
+  );
+  f.dependencies.sampleTime.mockImplementation(() => (playing ? ++sample / 60 : 0));
+  f.scheduler.update({ ...f.state, frameRate: 60 });
+  await f.step(0);
+  const first = deferred<typeof f.completed>(),
+    second = deferred<typeof f.completed>();
+  f.dependencies.render
+    .mockClear()
+    .mockImplementationOnce(() => first.promise)
+    .mockImplementationOnce(() => second.promise);
+  f.dependencies.capture.mockClear();
+  const waiting = f.lease('next decoded source');
+  f.dependencies.capture
+    .mockImplementationOnce(() => f.captured)
+    .mockImplementationOnce(() => f.captured)
+    .mockImplementationOnce(() => waiting);
+  playing = true;
+  await f.step(16.7);
+  for (let turn = 0; turn < 24; turn++) await flush();
+  expect(f.dependencies.capture).toHaveBeenCalledTimes(3);
+  expect(f.dependencies.render).toHaveBeenCalledTimes(2);
+  f.scheduler.invalidate();
+  f.scheduler.dispose();
+  for (let turn = 0; turn < 8; turn++) await flush();
+  expect(waiting.release).toHaveBeenCalledOnce();
+  first.resolve(f.completed);
+  second.resolve(f.completed);
+  await flush();
+  expect(f.dependencies.render).toHaveBeenCalledTimes(2);
+  expect(f.dependencies.publish).toHaveBeenCalledOnce();
 });
 
 it('retains publication order when an intake tick skips a frame between two ready results', async () => {

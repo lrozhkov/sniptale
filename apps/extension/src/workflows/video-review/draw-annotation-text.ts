@@ -18,6 +18,15 @@ import type { ReviewTimeSegment } from '../../features/video/review/time-segment
 
 type Size = { width: number; height: number };
 
+/** Canvas filter blur uses destination pixels independently of the text transform. */
+export function reviewAnnotationTextBlurPixels(
+  blur: number,
+  fontSize: number,
+  outputScale: number
+) {
+  return blur * fontSize * outputScale;
+}
+
 /** Conservative bounds for visible glyphs in the rotated text box's own coordinates. */
 function localViewport(
   plane: Size,
@@ -59,7 +68,8 @@ export function drawReviewAnnotationText(
   time: number,
   plane: Size,
   output: Size & { x?: number; y?: number },
-  segments?: readonly ReviewTimeSegment[]
+  segments?: readonly ReviewTimeSegment[],
+  localMaterial = false
 ) {
   const sample = sampleReviewAnnotationText(clip, time, segments);
   if (!sample || !clip.text.trim()) return;
@@ -69,10 +79,16 @@ export function drawReviewAnnotationText(
   const height = transform.height * plane.height;
   const fontSize = clip.fontSize * plane.height;
   const appearance = clip.appearance ?? legacyReviewTextAppearance;
-  const x = (transform.x + transform.width / 2) * plane.width + motion.x * width;
-  const y = (transform.y + transform.height / 2) * plane.height + motion.y * height;
-  const angle = transform.rotation + motion.rotation;
-  const viewport = localViewport(plane, x, y, angle, motion.scaleX, motion.scaleY);
+  const x = localMaterial
+    ? 0
+    : (transform.x + transform.width / 2) * plane.width + motion.x * width;
+  const y = localMaterial
+    ? 0
+    : (transform.y + transform.height / 2) * plane.height + motion.y * height;
+  const angle = localMaterial ? 0 : transform.rotation + motion.rotation;
+  const viewport = localMaterial
+    ? { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }
+    : localViewport(plane, x, y, angle, motion.scaleX, motion.scaleY);
   context.save();
   try {
     if (output.x || output.y) context.translate(output.x ?? 0, output.y ?? 0);
@@ -94,7 +110,7 @@ export function drawReviewAnnotationText(
     const unit = reveal ? reviewTextRevealUnit(reveal.transition) : null;
     const parts =
       unit && reveal
-        ? layout.units(unit, context).map((part, index, units) => ({
+        ? layout.reveal(unit, context).parts.map((part, index, units) => ({
             ...part,
             state: sampleReviewTextReveal(reveal, index, units.length),
           }))
@@ -171,7 +187,9 @@ export function drawReviewAnnotationText(
         return;
       context.globalAlpha = opacity;
       context.filter =
-        blur > 0 ? `blur(${blur * fontSize * (output.height / plane.height)}px)` : 'none';
+        blur > 0
+          ? `blur(${reviewAnnotationTextBlurPixels(blur, fontSize, output.height / plane.height)}px)`
+          : 'none';
       if (stroke) {
         context.shadowColor = 'transparent';
         context.strokeText(text, x, y);

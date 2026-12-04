@@ -52,6 +52,19 @@ export function measureKeystroke(
   };
 }
 
+/** The retained raster and the Canvas painter use the same entrance and exit envelope. */
+export function keystrokePose(
+  measured: NonNullable<ReturnType<typeof measureKeystroke>>,
+  progress: number
+) {
+  const opacity =
+    measured.style.entrance === 'none'
+      ? 1
+      : Math.max(0, Math.min(1, progress / 0.15, (1 - progress) / 0.2));
+  const travel = (1 - Math.min(1, progress / 0.2)) ** 3 * measured.travel;
+  return { opacity, y: measured.y + (measured.top ? -travel : travel) };
+}
+
 /** Positions key labels inside the visible frame; source cursor coordinates do not place captions. */
 export function drawKeystroke(
   context: CanvasRenderingContext2D,
@@ -63,21 +76,13 @@ export function drawKeystroke(
 ): void {
   const measured = measureKeystroke(context, action, sizeScale, bounds);
   if (!measured) return;
-  const { style, scale, fontSize, padding, x, width, height, top } = measured;
-  const fade =
-    style.entrance === 'none'
-      ? 1
-      : Math.min(1, action.progress / 0.15, (1 - action.progress) / 0.2);
-  const travel =
-    style.entrance === 'slide'
-      ? (1 - Math.min(1, action.progress / 0.2)) ** 3 * fontSize * 0.35
-      : 0;
-  const y = measured.y + (top ? -travel : travel);
+  const { style, scale, padding, x, width, height } = measured;
+  const { y, opacity } = keystrokePose(measured, action.progress);
   context.save();
   context.font = measured.font;
   context.textBaseline = 'middle';
   context.textAlign = 'center';
-  context.globalAlpha *= Math.max(0, fade);
+  context.globalAlpha *= opacity;
   context.beginPath();
   context.roundRect(x, y, width, height, Math.min(style.cornerRadius * scale, height / 2));
   context.save();

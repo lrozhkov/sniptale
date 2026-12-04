@@ -16,11 +16,16 @@ import {
 import { DEFAULT_QUICK_PREVIEW_PREFERENCES } from '../../features/video/preview/quick-preferences';
 import { createCanvasComment } from '../../features/video/review/comments';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { REVIEW_KEY_DEFAULT } from '../../features/video/project/action-feedback/key-animation';
 import { REVIEW_CLICK_DEFAULT } from '../../features/video/review/advanced/click-animation';
 import { createNeutralPresentationSettings } from '../../features/video/review/advanced/presentation';
 import { planReviewPresentationSequence } from '../../features/video/review/presentation-sequence';
 import { createQuickEditWatermark } from '../../features/video/project/scene/watermark';
+import {
+  createQuickEditBorder,
+  createQuickEditSpotlight,
+} from '../../features/video/project/scene/focus-appearance';
 import { ReviewStagePresentationFeedback } from './stage-presentation';
 
 const io = vi.hoisted(() => ({
@@ -40,7 +45,8 @@ const io = vi.hoisted(() => ({
 vi.mock('../../workflows/video-review/render-preview', () => ({
   createReviewPreviewRenderer: io.factory,
 }));
-vi.mock('../../workflows/video-review/preview-render-resources', () => ({
+vi.mock('../../workflows/video-review/preview-render-resources', async (original) => ({
+  ...(await original<typeof import('../../workflows/video-review/preview-render-resources')>()),
   createPreviewRenderResources: () => ({
     replaceLimits: io.limits,
     bytes: io.bytes,
@@ -479,6 +485,64 @@ it('drains an in-flight frame without publishing it when inspector priority star
   expect(releases[0]).toHaveBeenCalledOnce();
 });
 
+it.each(['device-failed', 'unavailable'] as const)(
+  'reopens the GPU on the next Play only for a lost device (%s)',
+  async (fallback) => {
+    const draw = io.render.getMockImplementation()!;
+    let failed = fallback === 'unavailable';
+    io.render.mockImplementation((...args: unknown[]) => {
+      const completed = draw(...args);
+      return failed && io.factory.mock.calls.length === 1
+        ? { ...completed, renderer: { backend: 'legacy', fallback } }
+        : {
+            ...completed,
+            outputKind: 'gpu-surface',
+            renderer: { backend: 'gpu' },
+            isRetiredProvider: () => false,
+          };
+    });
+    const front = () => props.host.current!.querySelector('canvas[data-preview-front="true"]');
+    props.playing = true;
+    await render();
+    await step(0);
+    expect(result.status.renderer).toEqual(
+      failed ? { backend: 'legacy', fallback } : { backend: 'gpu' }
+    );
+
+    failed = true;
+    for (const now of [40, 80]) {
+      props.video.current!.currentTime += 0.04;
+      await step(now);
+    }
+    expect(result.status.renderer).toEqual({ backend: 'legacy', fallback });
+    expect(io.factory).toHaveBeenCalledOnce();
+
+    props = { ...props, playing: false, pausedSourceTime: 1.4, pausedResultTime: 1.15 };
+    props.video.current!.currentTime = 1.4;
+    await render();
+    await step(120);
+    const fallbackFront = front();
+    expect(fallbackFront).not.toBeNull();
+    expect(io.dispose).not.toHaveBeenCalled();
+
+    props = { ...props, playing: true };
+    await render();
+    expect(front()).toBe(fallbackFront);
+    props.video.current!.currentTime = 1.44;
+    await step(160);
+    expect(io.render.mock.lastCall![1].sourceTime).toBeCloseTo(1.44, 6);
+    if (fallback === 'device-failed') {
+      expect(io.factory).toHaveBeenCalledTimes(2);
+      expect(io.dispose).toHaveBeenCalledOnce();
+      expect(result.status.renderer).toEqual({ backend: 'gpu' });
+    } else {
+      expect(io.factory).toHaveBeenCalledOnce();
+      expect(io.dispose).not.toHaveBeenCalled();
+      expect(result.status.renderer).toEqual({ backend: 'legacy', fallback });
+    }
+  }
+);
+
 it('does not capture stale source pixels after asynchronous preparation finishes for a replaced source', async () => {
   let resolve!: (value: unknown) => void;
   io.prepare.mockImplementationOnce(
@@ -617,6 +681,73 @@ it('updates native FPS output without rendering the presentation owner', async (
   expect(result.frameStatistics).not.toBe(source);
   expect(source.read().nativeVideoFPS).toBeNull();
   expect(host.querySelector('output')?.textContent).toBe('— FPS');
+});
+
+it('keeps new camera frames out of React while the ready status stays the same', async () => {
+  const settings = createQuickEditWebcam('camera', { width: 2, height: 2 }, props.canonical);
+  const capture = vi.fn();
+  io.camera.mockImplementation((_video, _asset, _settings, events) => ({
+    captureFrame: capture.mockImplementation(async ({ resultTime }) => {
+      events.ready(true);
+      return {
+        status: 'ready',
+        frame: {
+          allocationBytes: 16,
+          representedMediaTime: resultTime,
+          generation: 1,
+          source: { width: 2, height: 2 },
+          placement: settings.placement,
+          drawable: { draw: vi.fn() },
+          release: vi.fn(),
+        },
+      };
+    }),
+    canOverlapCapture: false,
+    prepareHiddenFrame: vi.fn(),
+    cancelWarmFrame: vi.fn(),
+    dispose: vi.fn(),
+  }));
+  props.playing = true;
+  props.scene.webcam = settings;
+  props.webcam = {
+    settings,
+    disabled: false,
+    editor: {
+      selection: { kind: 'webcam' },
+      placement: settings.placement,
+      crop: { zoom: 1, panX: 0, panY: 0 },
+      resourceAttempt: 0,
+      place: vi.fn(),
+      retry: vi.fn(),
+      selectVisible: vi.fn(),
+      time: 1.25,
+      sourceTime: 1.25,
+    },
+  };
+  await render();
+  const events = io.camera.mock.lastCall![3];
+  await act(async () => events.loaded(10));
+  await step(0);
+  props.video.current!.currentTime = 1.274567;
+  await step(40);
+  expect(result.status.phase).toBe('ready');
+  expect(result.webcamManual.ready).toBe(true);
+  const ownerRenders = hookRenders;
+  const captureCount = capture.mock.calls.length;
+  const renderCount = io.render.mock.calls.length;
+  for (const now of [80, 120, 160]) {
+    props.video.current!.currentTime = 1.234567 + now / 1000;
+    await step(now);
+  }
+  expect(capture.mock.calls.length - captureCount).toBe(3);
+  expect(io.render.mock.calls.length - renderCount).toBe(3);
+  expect(io.render.mock.lastCall![1].camera.representedMediaTime).toBeCloseTo(1.144567, 6);
+  expect(hookRenders - ownerRenders).toBe(0);
+
+  await act(async () => events.ready(false));
+  expect(result.webcamManual.ready).toBe(false);
+  await act(async () => events.ready(true));
+  expect(result.webcamManual.ready).toBe(true);
 });
 
 it('reports native video cadence separately without a compositor when only the readout is enabled', async () => {
@@ -1178,6 +1309,103 @@ it('coalesces only one annotation draft while retaining every unrelated source a
       resolvePresentationDescription(next, {}, null, false, null).description
     )
   ).toBe(false);
+});
+
+it.each(['border', 'spotlight'] as const)(
+  'coalesces only the selected %s area during a paused gesture',
+  (kind) => {
+    const region = createQuickEditZoomRegion({ id: 'moving-area', at: 0, duration: 5 });
+    const area =
+      kind === 'border'
+        ? createQuickEditBorder()
+        : { ...createQuickEditSpotlight(), effect: 'magnify' as const };
+    const selected = { ...region, [kind]: area };
+    const other = { ...selected, id: 'other-area' };
+    const input = {
+      ...props,
+      scene: { ...props.scene, zoomRegions: [selected, other] },
+      focusAreaGesture: { id: selected.id, kind, sequence: 1 },
+    };
+    const describe = (value: ReviewPreviewPresentationInput, interacting = true) =>
+      resolvePresentationDescription(value, {}, null, interacting, null).description;
+    const first = describe(input);
+    const moved = { ...selected, [kind]: { ...area, area: { ...area.area, x: 0.4 } } };
+    const next = { ...input, scene: { ...input.scene, zoomRegions: [moved, other] } };
+    expect(canCoalescePresentationInteraction(first, describe(next))).toBe(true);
+    for (const changed of [
+      { ...next, seekRevision: 1 },
+      { ...next, pausedResultTime: 2 },
+      { ...next, sourceIdentity: 'different recording' },
+      { ...next, css: { width: 900, height: 600 } },
+      { ...next, focusAreaGesture: { id: other.id, kind, sequence: 1 } },
+      { ...next, focusAreaGesture: { id: selected.id, kind, sequence: 2 } },
+      { ...next, scene: { ...next.scene, zoomRegions: [{ ...moved, end: 6 }, other] } },
+      { ...next, scene: { ...next.scene, zoomRegions: [moved, { ...moved, id: other.id }] } },
+    ])
+      expect(canCoalescePresentationInteraction(first, describe(changed))).toBe(false);
+    expect(canCoalescePresentationInteraction(first, describe(next, false))).toBe(false);
+  }
+);
+
+it('coalesces the dragged border key across its projected cut slices', () => {
+  const border = createQuickEditBorder();
+  const base = createQuickEditZoomRegion({ id: 'authored', at: 0, duration: 5 });
+  const region = {
+    ...base,
+    border,
+    keys: [
+      { id: 'selected', family: 'border' as const, at: 0, border },
+      { id: 'following', family: 'border' as const, at: 1, border },
+    ],
+  };
+  const slice = { ...region, id: 'authored:slice:1', start: 2.5 };
+  const unrelated = { ...base, id: 'authored:slice:other', border };
+  const movedBorder = { ...border, area: { ...border.area, x: 0.4 } };
+  const movedKey = { ...region.keys[0]!, border: movedBorder };
+  const moved = { ...region, border: movedBorder, keys: [movedKey, region.keys[1]!] };
+  const movedSlice = { ...slice, border: movedBorder, keys: moved.keys };
+  const gesture = {
+    id: region.id,
+    projectedRegionIds: [region.id, slice.id],
+    keyId: movedKey.id,
+    kind: 'border' as const,
+    sequence: 1,
+  };
+  const describe = (
+    zoomRegions: ReviewPreviewPresentationInput['scene']['zoomRegions'],
+    focusAreaGesture = gesture
+  ) =>
+    resolvePresentationDescription(
+      {
+        ...props,
+        scene: { ...props.scene, zoomRegions },
+        focusAreaGesture,
+      },
+      {},
+      null,
+      true,
+      null
+    ).description;
+  const first = describe([region, slice, unrelated]);
+  expect(canCoalescePresentationInteraction(first, describe([moved, movedSlice, unrelated]))).toBe(
+    true
+  );
+  for (const changed of [
+    describe([moved, movedSlice, { ...unrelated, border: movedBorder }]),
+    describe([moved, { ...movedSlice, start: 2.75 }, unrelated]),
+    describe([
+      { ...moved, keys: [movedKey, { ...region.keys[1]!, border: movedBorder }] },
+      movedSlice,
+      unrelated,
+    ]),
+    describe([
+      { ...moved, border: { ...border, area: { ...border.area, x: 0.2 } } },
+      movedSlice,
+      unrelated,
+    ]),
+    describe([moved, movedSlice, unrelated], { ...gesture, keyId: 'following' }),
+  ])
+    expect(canCoalescePresentationInteraction(first, changed)).toBe(false);
 });
 
 it('refreshes a paused frame when only the transition scope changes', () => {

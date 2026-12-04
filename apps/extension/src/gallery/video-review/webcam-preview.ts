@@ -1,3 +1,4 @@
+import { resolveGalleryPreviewRollout } from './preview-rollout';
 import { ALL_FORMATS, BlobSource, EncodedPacketSink, Input, VideoSample } from 'mediabunny';
 import {
   createPreviewSourceProvider,
@@ -10,6 +11,7 @@ import {
   prepareDecodedVideoSample,
 } from '../../features/video/composition/draw/decoded-sample';
 import { resolveReviewDecodedColorPatch } from '../../workflows/video-review/decoded-video-sample';
+import type { ReviewPreviewCameraSample } from '../../workflows/video-review/preview-frame-inputs';
 import type { VideoCompositionFrameSource } from '../../features/video/composition/draw/media-source';
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
 import {
@@ -69,9 +71,24 @@ type CaptureRequest = {
   resultTime?: number;
   sourceTime?: number;
   settings?: QuickEditWebcam;
+  plannedSample?: ReviewPreviewCameraSample;
   generation?: number;
   placement?: QuickEditWebcamPlacement | undefined;
   crop?: Pick<QuickEditWebcam['appearance'], 'zoom' | 'panX' | 'panY'> | undefined;
+};
+type PlaybackCapture = CaptureRequest & {
+  sourceTime: number;
+  settings: QuickEditWebcam;
+  playing: boolean;
+  liveResultTime?: number | undefined;
+};
+type CameraDecoder = { provider: PreviewSourceProvider; reads: number };
+type IncomingCamera = {
+  decoder: CameraDecoder;
+  settings: QuickEditWebcam;
+  resultTime: number;
+  ready: boolean;
+  detach(): void;
 };
 type CaptureResult =
   | { status: 'ready'; frame: ReviewWebcamFrameLease }
@@ -84,6 +101,8 @@ type RetainedFrame = {
   generation: number;
   release(): void;
 };
+
+const CAMERA_WARM_PROBE_PRECISION = 0.001;
 
 /** Owns one decoder; manual admission never invokes the hybrid canvas painter. */
 export function createReviewWebcamPreviewSource(
@@ -119,8 +138,36 @@ function createWebcamSource(
   const nativeCompatibility = !hybridView && typeof VideoFrame !== 'undefined';
   let unsupported = false;
   let decodedCameraReady = false;
-  let provider: PreviewSourceProvider | undefined;
+  let decoder: CameraDecoder | undefined;
+  let incoming: IncomingCamera | undefined;
+  let adoptedCut: Pick<IncomingCamera, 'settings' | 'resultTime'> | undefined;
+  let retiring: CameraDecoder | undefined;
+  const createDecoder = (): CameraDecoder => ({
+    provider: createPreviewSourceProvider({
+      preparedPlayback: resolveGalleryPreviewRollout().preparedScene,
+    }),
+    reads: 0,
+  });
+  let warmInterest: AbortController | undefined;
+  let warmAttempted = false;
   const abort = new AbortController();
+  const cancelWarmFrame = () => {
+    if (!warmInterest) return;
+    warmInterest.abort();
+    warmInterest = undefined;
+    warmAttempted = false;
+  };
+  const releaseIncoming = () => {
+    const previous = incoming;
+    incoming = undefined;
+    previous?.detach();
+    previous?.decoder.provider.dispose();
+  };
+  const releaseRetired = () => {
+    if (!retiring || retiring.reads > 0) return;
+    retiring.provider.dispose();
+    retiring = undefined;
+  };
   let metadata = { duration: 0, frameDuration: 1 / 30 };
   let url: string | null = null;
   let stop: (() => void) | undefined;
@@ -141,11 +188,14 @@ function createWebcamSource(
   main.addEventListener(
     'seeking',
     () => {
+      cancelWarmFrame();
+      warmAttempted = false;
       captureRevision++;
       pendingAlignment = null;
     },
     { signal: abort.signal }
   );
+  main.addEventListener('pause', cancelWarmFrame, { signal: abort.signal });
   const listeners = new Set<(frame: ReviewWebcamAdmission | null) => void>();
   const video = document.createElement('video');
   video.preload = 'auto';
@@ -238,6 +288,137 @@ function createWebcamSource(
       return { sink: new EncodedPacketSink(track), leadingSampleTime, config };
     })());
 
+  function prepareHiddenFrame(
+    webcam: QuickEditWebcam,
+    resultTime: number,
+    sourceAt: (time: number) => number | undefined,
+    lead: number
+  ) {
+    if (
+      !canonical ||
+      unsupported ||
+      disposed ||
+      warmAttempted ||
+      !url ||
+      !Number.isFinite(lead) ||
+      lead <= 0
+    )
+      return;
+    const mappedAt = (time: number) =>
+      quickEditWebcamFrameAt(webcam, sourceAt(time) ?? Number.NaN, metadata.duration, time);
+    if (mappedAt(resultTime)) return;
+    let before = resultTime;
+    let after = resultTime + lead;
+    let opening = mappedAt(after);
+    if (webcam.timeDomain === 'result') {
+      for (const range of webcam.hiddenRanges) {
+        if (range.end <= before || range.end >= after) continue;
+        const visible = mappedAt(range.end);
+        if (visible) {
+          after = range.end;
+          opening = visible;
+        }
+      }
+    }
+    if (!opening) return;
+    while (after - before > CAMERA_WARM_PROBE_PRECISION) {
+      const middle = (before + after) / 2;
+      const mapped = mappedAt(middle);
+      if (mapped) {
+        after = middle;
+        opening = mapped;
+      } else before = middle;
+    }
+    // Sample behind the opening edge so actual playback can advance from the warmed decoder.
+    const time = Math.max(0, opening.time - metadata.frameDuration);
+    warmAttempted = true;
+    const controller = new AbortController();
+    warmInterest = controller;
+    decoder ??= createDecoder();
+    void decoder.provider
+      .acquire(
+        [{ id: 'camera', url, time, rangeStart: 0, rangeEnd: metadata.duration }],
+        controller.signal
+      )
+      .then(
+        (lease) => {
+          if (!lease) return;
+          try {
+            if (!controller.signal.aborted && lease.bindings.get('camera')?.source.toVideoFrame)
+              decodedCameraReady = true;
+          } finally {
+            lease.release();
+          }
+        },
+        () => undefined
+      )
+      .finally(() => {
+        if (warmInterest === controller) warmInterest = undefined;
+      });
+  }
+
+  function prepareIncomingFrame(
+    webcam: QuickEditWebcam,
+    sourceTime: number,
+    resultTime: number,
+    signal: AbortSignal
+  ) {
+    if (!canonical || unsupported || disposed || incoming || retiring || !url || signal.aborted)
+      return;
+    const mapped = quickEditWebcamFrameAt(webcam, sourceTime, metadata.duration, resultTime);
+    if (!mapped) return;
+    const cancel = () => {
+      if (incoming === candidate) releaseIncoming();
+    };
+    const candidate: IncomingCamera = {
+      decoder: createDecoder(),
+      settings: webcam,
+      resultTime,
+      ready: false,
+      detach: () => signal.removeEventListener('abort', cancel),
+    };
+    incoming = candidate;
+    signal.addEventListener('abort', cancel, { once: true });
+    void candidate.decoder.provider
+      .acquire(
+        [{ id: 'camera', url, time: mapped.time, rangeStart: 0, rangeEnd: metadata.duration }],
+        signal
+      )
+      .then((lease) => {
+        try {
+          if (incoming !== candidate) return;
+          if (lease?.bindings.get('camera')?.source.toVideoFrame) candidate.ready = true;
+          else cancel();
+        } finally {
+          lease?.release();
+        }
+      }, cancel);
+  }
+
+  function selectDecoder(request: PlaybackCapture) {
+    const pending = incoming;
+    if (
+      pending &&
+      request.playing &&
+      request.resultTime !== undefined &&
+      request.resultTime >= pending.resultTime
+    ) {
+      if (pending.ready && request.settings === pending.settings) {
+        // The display queue can read the incoming side while transport still plays the outgoing side.
+        if ((request.liveResultTime ?? request.resultTime) < pending.resultTime)
+          return pending.decoder;
+        incoming = undefined;
+        pending.detach();
+        adoptedCut = { settings: pending.settings, resultTime: pending.resultTime };
+        retiring = decoder;
+        decoder = pending.decoder;
+        releaseRetired();
+      } else releaseIncoming();
+    }
+    decoder ??= createDecoder();
+    return decoder;
+  }
+
   const captureHtmlFrame = async (
     request: CaptureRequest & { sourceTime: number; settings: QuickEditWebcam },
     resources: RenderResources,
@@ -260,12 +441,14 @@ function createWebcamSource(
       await acquired;
       signal.throwIfAborted();
       if (!acceptsRequest()) return { status: 'unavailable' };
-      const mapped = quickEditWebcamFrameAt(
-        request.settings,
-        request.sourceTime,
-        metadata.duration,
-        request.resultTime
-      );
+      const mapped =
+        request.plannedSample ??
+        quickEditWebcamFrameAt(
+          request.settings,
+          request.sourceTime,
+          metadata.duration,
+          request.resultTime
+        );
       if (!mapped) {
         events.ready(false);
         return { status: 'hidden' };
@@ -353,12 +536,25 @@ function createWebcamSource(
   };
 
   return {
+    prepareHiddenFrame,
+    prepareIncomingFrame,
+    canStageIncomingFrame(webcam: QuickEditWebcam, resultTime: number) {
+      const prepared =
+        incoming?.ready && incoming.resultTime === resultTime ? incoming : adoptedCut;
+      return (
+        !disposed &&
+        !unsupported &&
+        prepared?.settings === webcam &&
+        prepared.resultTime === resultTime
+      );
+    },
+    cancelWarmFrame,
     get canOverlapCapture() {
       return decodedCameraReady && !unsupported && !disposed;
     },
     captureAccepted: capture.captureAccepted,
     async captureFrame(
-      request: CaptureRequest & { sourceTime: number; settings: QuickEditWebcam },
+      request: PlaybackCapture,
       resources: RenderResources,
       signal: AbortSignal
     ): Promise<CaptureResult> {
@@ -370,7 +566,6 @@ function createWebcamSource(
       };
       if (frozen.settings.assetId !== assetId)
         throw new Error('Camera source binding was replaced.');
-      const discontinuity = main.paused;
       const interest = AbortSignal.any([signal, abort.signal]);
       interest.throwIfAborted();
       if (!canonical || unsupported)
@@ -379,34 +574,48 @@ function createWebcamSource(
           : capture.captureAccepted(frozen, resources);
       await acquired;
       interest.throwIfAborted();
-      const mapped = quickEditWebcamFrameAt(
-        frozen.settings,
-        frozen.sourceTime,
-        metadata.duration,
-        frozen.resultTime
-      );
+      const mapped =
+        frozen.plannedSample ??
+        quickEditWebcamFrameAt(
+          frozen.settings,
+          frozen.sourceTime,
+          metadata.duration,
+          frozen.resultTime
+        );
       if (!mapped) {
         events.ready(false);
         return { status: 'hidden' };
       }
       if (!url) throw new Error('Camera source is unavailable.');
-      provider ??= createPreviewSourceProvider();
+      cancelWarmFrame();
+      const current = selectDecoder(request);
+      current.reads++;
       let lease: import('../../workflows/video/preview-source').PreviewSourceLease | null;
       try {
-        lease = await provider.acquire(
+        lease = await current.provider.acquire(
           [{ id: 'camera', url, time: mapped.time, rangeStart: 0, rangeEnd: metadata.duration }],
           interest,
-          { discontinuity }
+          { discontinuity: !frozen.playing }
         );
       } catch (error) {
+        if (current !== decoder && !interest.aborted) {
+          if (current === incoming?.decoder) releaseIncoming();
+          return { status: 'unavailable' };
+        }
         if (!interest.aborted) fail();
         throw error;
+      } finally {
+        current.reads--;
+        releaseRetired();
       }
       let admitted: ReviewWebcamFrameLease | undefined;
       try {
         interest.throwIfAborted();
         if (lease === null) {
+          if (current !== decoder) return { status: 'unavailable' };
           unsupported = true;
+          releaseIncoming();
+          events.evidenceChanged?.();
           if (video.readyState >= 1) loaded();
           return captureHtmlFrame(frozen, resources, interest);
         }
@@ -422,6 +631,7 @@ function createWebcamSource(
           resources
         );
         decodedCameraReady = true;
+        warmAttempted = true;
         events.ready(true);
         return { status: 'ready', frame: admitted };
       } catch (error) {
@@ -442,10 +652,14 @@ function createWebcamSource(
     dispose() {
       if (disposed) return;
       disposed = true;
+      cancelWarmFrame();
+      releaseIncoming();
       abort.abort();
       stop?.();
       capture.dispose();
-      provider?.dispose();
+      decoder?.provider.dispose();
+      retiring?.provider.dispose();
+      retiring = undefined;
       packetInput?.dispose();
       blob = undefined;
       listeners.clear();

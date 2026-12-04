@@ -522,7 +522,8 @@ export function ReviewStage(props: ReviewStageProps) {
     geometrySource,
   ]);
   const manual = presentation.active && presentation.status.actualRaster !== null;
-  const header = useStageHeader(representedProps, sceneLayout);
+  // The manual front owns local artwork. Retain the native base header for a handoff.
+  const header = useStageHeader(manual ? props : representedProps, manual ? null : sceneLayout);
   const { motion, projection } = reviewStageProjections(
     representedProps,
     sceneLayout,

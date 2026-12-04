@@ -48,6 +48,7 @@ const io = vi.hoisted(() => ({
   stream: vi.fn(),
   streamClosed: vi.fn(),
   audio: vi.fn(),
+  rendererOptions: vi.fn(),
   prepare: vi.fn(),
   render: vi.fn(),
   realRenderer: false,
@@ -127,8 +128,9 @@ vi.mock('./render-preview', async (importOriginal) => {
   return {
     createReviewPreviewRenderer: (
       args: Parameters<typeof actual.createReviewPreviewRenderer>[0]
-    ) =>
-      io.realRenderer
+    ) => {
+      io.rendererOptions(args);
+      return io.realRenderer
         ? actual.createReviewPreviewRenderer(args)
         : {
             prepare: async (...input: unknown[]) => {
@@ -163,7 +165,8 @@ vi.mock('./render-preview', async (importOriginal) => {
               return args.resources.canvas('publication', { width: 64, height: 36 });
             },
             dispose: vi.fn(),
-          },
+          };
+    },
   };
 });
 
@@ -267,6 +270,19 @@ beforeEach(() => {
 afterEach(() => {
   for (const owner of owners.splice(0)) owner.dispose();
   vi.unstubAllGlobals();
+});
+
+it('forwards prepared GL programs only to an opted-in offline composition', async () => {
+  const normal = await createReviewPresentationMain({ ...fixture(), renderer: 'gpu' });
+  owners.push(normal);
+  expect(io.rendererOptions.mock.lastCall?.[0]).not.toHaveProperty('prepareTransitions');
+  const range = await createReviewPresentationMain({
+    ...fixture(),
+    renderer: 'gpu',
+    prepareTransitions: true,
+  });
+  owners.push(range);
+  expect(io.rendererOptions.mock.lastCall?.[0]).toMatchObject({ prepareTransitions: true });
 });
 
 it('maps cuts and speed into source time while effects use global main time without intro placement', async () => {

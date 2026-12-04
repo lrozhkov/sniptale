@@ -1,3 +1,5 @@
+import { createReviewPreviewFrameExecution } from '../../workflows/video-review/preview-frame-execution';
+
 /** Signals that an admitted presentation frame became obsolete before drawing. */
 export class ReviewObsoletePresentation extends DOMException {
   constructor(message = 'Presentation frame became obsolete before draw.') {
@@ -33,11 +35,59 @@ interface ReviewPresentationRequest<Scene> {
 }
 
 type ReviewPresentationTickPhase = 'after-paint' | 'prepared-playing-frame';
+type DisplayClock = { segment: object; time: number; fps: number };
+const PRESENTATION_CLOCK_TOLERANCE_MS = 0.1;
+
+/** Select a ready media PTS for the physical display of this refresh. Audio transport stays at the output device. */
+export function createReviewDisplayCadence() {
+  let anchor: { segment: object; fps: number; refresh: number; audio: number } | undefined;
+  let previousRefresh: number | undefined;
+  const intervals: number[] = [];
+  return (clock: DisplayClock, refresh: number, now: number) => {
+    const { fps } = clock;
+    const elapsed = refresh - (previousRefresh ?? refresh);
+    previousRefresh = refresh;
+    if (elapsed < 0 || elapsed > 100) {
+      intervals.length = 0;
+      anchor = undefined;
+    } else if (elapsed > 0) {
+      if (intervals.length === 5) intervals.shift();
+      intervals.push(elapsed);
+    }
+    const callbackDelay = Math.max(0, now - refresh) / 1000;
+    const atRefresh = clock.time - callbackDelay;
+    if (
+      !anchor ||
+      anchor.segment !== clock.segment ||
+      anchor.fps !== fps ||
+      Math.abs(atRefresh - anchor.audio - (refresh - anchor.refresh) / 1000) > 1 / fps
+    ) {
+      anchor = { segment: clock.segment, fps, refresh, audio: atRefresh };
+    }
+    const projected = anchor.audio + (refresh - anchor.refresh) / 1000;
+    // On the composed path the front reached the screen two to three refreshes after rAF.
+    // Use their midpoint and the observed refresh rate. A single missed refresh must not double the horizon.
+    const period =
+      intervals.length >= 3
+        ? intervals.toSorted((a, b) => a - b)[Math.floor(intervals.length / 2)]! / 1000
+        : 0;
+    const lead = Math.min(2.5 * period, 3 / fps);
+    const upperBound = clock.time + Math.max(0, Math.min(3 * period, 3 / fps) - callbackDelay);
+    // A sub-millisecond clock difference must not defer an already prepared frame by a refresh.
+    const horizon =
+      projected + lead + (period ? PRESENTATION_CLOCK_TOLERANCE_MS / 1000 : -0.25 / fps);
+    return Math.min(upperBound, horizon);
+  };
+}
 
 interface Dependencies<Scene, Prepared, Captured, Completed> {
   /** Only opted-in owners can admit a published playing generation on its animation frame. */
   allowPreparedPlayingFrames?: boolean;
+  /** Compatible edits can start when their only slot is free after the first gesture frame. */
+  allowImmediateInteractionFrames?: boolean;
   maximumInFlight?(scene: Scene): 1 | 2 | 3 | 4;
+  /** Ready outputs retain storage without occupying a capture or render slot. */
+  maximumQueuedFrames?(): number | undefined;
   /** Opt in only when preparation and capture retain one immutable gesture frame packet. */
   canCoalesceInteraction?(previous: Scene, next: Scene): boolean;
   /** Opt in only when every active playing request is provably unchanged on the next scene. */
@@ -46,14 +96,22 @@ interface Dependencies<Scene, Prepared, Captured, Completed> {
     next: Scene,
     active: readonly ReviewPresentationRequest<Scene>[]
   ): boolean;
-  requestTick(callback: () => void, phase?: ReviewPresentationTickPhase): number;
+  requestTick(callback: (refresh?: number) => void, phase?: ReviewPresentationTickPhase): number;
   cancelTick(id: number): void;
   now(): number;
   sampleTime(request?: ReviewPresentationRequest<Scene>): number;
   fillPlaybackDeadlines?(): boolean | 3 | 4 | undefined;
+  /** Undefined hands playback to the regular scheduler. False means its decoded lookahead is full. */
+  canBufferPlayback?(): boolean | undefined;
+  bufferedDisplayClock?(): DisplayClock | undefined;
   canCapture?(request: ReviewPresentationRequest<Scene>): boolean;
-  /** A defined value uses the source clock instead of the ordinary display cadence. */
-  publicationReady?(request: ReviewPresentationRequest<Scene>): boolean | undefined;
+  /** A ready independent source can supersede an outgoing decode that is still in progress. */
+  captureObsolete?(request: ReviewPresentationRequest<Scene>): boolean;
+  /** For an elapsed display deadline, false means the sampled segment is no longer visible. */
+  publicationReady?(
+    request: ReviewPresentationRequest<Scene>,
+    displayTime?: number
+  ): boolean | undefined;
   prepare(
     request: ReviewPresentationRequest<Scene>,
     signal: AbortSignal
@@ -73,7 +131,8 @@ interface Dependencies<Scene, Prepared, Captured, Completed> {
   publish(
     completed: Completed,
     request: ReviewPresentationRequest<Scene>,
-    fromPreviousScene?: boolean
+    fromPreviousScene?: boolean,
+    displayTime?: number
   ): void | false;
   onError(error: unknown): void;
 }
@@ -83,13 +142,16 @@ export function createReviewPresentationPaintClock() {
   let nextId = 0;
   const ticks = new Map<number, { frame: number; task?: ReturnType<typeof setTimeout> }>();
   return {
-    requestTick(callback: () => void, phase: ReviewPresentationTickPhase = 'after-paint') {
+    requestTick(
+      callback: (refresh?: number) => void,
+      phase: ReviewPresentationTickPhase = 'after-paint'
+    ) {
       const id = ++nextId;
       const tick: { frame: number; task?: ReturnType<typeof setTimeout> } = {
-        frame: requestAnimationFrame(() => {
+        frame: requestAnimationFrame((refresh) => {
           if (phase === 'prepared-playing-frame') {
             ticks.delete(id);
-            callback();
+            callback(refresh);
             return;
           }
           tick.task = setTimeout(() => {
@@ -115,7 +177,10 @@ function advancePresentationClock(frameRate: number | null, since: number, now: 
   if (!frameRate || !Number.isFinite(since)) return now;
   const period = 1000 / frameRate;
   // Keep the cadence phase; delivery jitter must not add another period to every frame.
-  return since + Math.max(1, Math.floor((now - since + 0.1) / period)) * period;
+  return (
+    since +
+    Math.max(1, Math.floor((now - since + PRESENTATION_CLOCK_TOLERANCE_MS) / period)) * period
+  );
 }
 
 /** Bounded request leases retain ordered publication; native transport remains an injected read. */
@@ -124,10 +189,17 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
 ) {
   let state: ReviewPresentationState<Scene> | null = null;
   let pending: ReviewPresentationState<Scene> | null = null;
-  const active = new Map<
-    AbortController,
-    { epoch: number; sceneVersion: number; request: ReviewPresentationRequest<Scene> }
-  >();
+  type Entry = {
+    epoch: number;
+    sceneVersion: number;
+    request: ReviewPresentationRequest<Scene>;
+    buffered: boolean;
+    sampled: boolean;
+    displayTime?: number;
+    ready?: (present: boolean) => void;
+  };
+  const active = new Map<AbortController, Entry>();
+  const bufferedDraws = createReviewPreviewFrameExecution(2);
   let publicationTail: Promise<void> | null = null;
   let publication: (() => void) | null = null;
   let tick: number | null = null;
@@ -139,24 +211,121 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
   let lastAdmitted = -Infinity;
   let publishedEpoch = -1;
   let publishedSceneVersion = -1;
+  let immediateInteractionEpoch = -1;
+  let immediateInteractionScheduled = false;
+  let lastBufferedTime = -Infinity;
+  let displayCadence = createReviewDisplayCadence();
   const current = (version: number) => !disposed && !failed && state?.visible && epoch === version;
+  const canRunImmediateInteraction = (version: number) =>
+    current(version) && immediateInteractionEpoch === version && publishedEpoch === version;
   // Browser frame clocks can round a 30 FPS interval to 33.3 ms.
   const due = (since: number) =>
-    !state?.frameRate || dependencies.now() - since >= 1000 / state.frameRate - 0.1;
+    !state?.frameRate ||
+    dependencies.now() - since >= 1000 / state.frameRate - PRESENTATION_CLOCK_TOLERANCE_MS;
   const advanceClock = (since: number) =>
     advancePresentationClock(state?.frameRate ?? null, since, dependencies.now());
   const cancelTick = () => {
     if (tick !== null) dependencies.cancelTick(tick);
     tick = null;
   };
+  const bufferAvailability = () =>
+    !disposed &&
+    !failed &&
+    state?.visible &&
+    state.playing &&
+    !state.interacting &&
+    publishedEpoch === epoch &&
+    publishedSceneVersion === sceneVersion
+      ? dependencies.canBufferPlayback?.()
+      : undefined;
+  const fillBuffer = () => {
+    if (!state || bufferAvailability() !== true) return;
+    const capacity = dependencies.maximumInFlight?.(state.scene) ?? 1;
+    const queuedCapacity = dependencies.maximumQueuedFrames?.() ?? capacity;
+    if (active.size >= queuedCapacity) return;
+    let working = 0;
+    for (const entry of active.values()) {
+      if (
+        !entry.buffered ||
+        !entry.sampled ||
+        entry.epoch !== epoch ||
+        entry.sceneVersion !== sceneVersion
+      )
+        return;
+      if (!entry.ready) working++;
+    }
+    // Two GPU draws can borrow sources while the decoder prepares the next one.
+    if (working < 3) void present(state, true, capacity, true);
+  };
+  const showBuffered = (refresh: number) => {
+    const clock = dependencies.bufferedDisplayClock?.();
+    const through = clock ? displayCadence(clock, refresh, dependencies.now()) : Infinity;
+    let latest: Entry | undefined;
+    for (const entry of active.values()) {
+      if (
+        !entry.ready ||
+        entry.epoch !== epoch ||
+        entry.request.time <= lastBufferedTime ||
+        entry.request.time > through
+      )
+        continue;
+      if (dependencies.publicationReady?.(entry.request, clock ? through : undefined) === false) {
+        // A missed refresh may leave every output slot holding the outgoing side of a cut.
+        // Without a display clock a negative response can still mean the frame is early.
+        if (clock) entry.ready(false);
+        continue;
+      }
+      if (!latest || latest.request.time < entry.request.time) latest = entry;
+    }
+    if (!latest) return;
+    if (clock) latest.displayTime = through;
+    lastBufferedTime = latest.request.time;
+    for (const entry of active.values()) {
+      if (entry.buffered && entry.request.time <= lastBufferedTime) entry.ready?.(entry === latest);
+    }
+  };
   const schedule = () => {
-    if (disposed || failed || !state?.visible || tick !== null) return;
+    if (disposed || failed || !state?.visible) return;
+    if (pending && active.size === 0 && canRunImmediateInteraction(epoch)) {
+      if (immediateInteractionScheduled) return;
+      cancelTick();
+      immediateInteractionScheduled = true;
+      const version = epoch;
+      queueMicrotask(() => {
+        immediateInteractionScheduled = false;
+        if (pending && active.size === 0 && canRunImmediateInteraction(version)) {
+          const next = pending;
+          pending = null;
+          void present(next, false, 1);
+        } else schedule();
+      });
+      return;
+    }
+    if (tick !== null) return;
     if (!state.playing && !state.interacting && (!pending || active.size > 0)) return;
     tick = dependencies.requestTick(
-      () => {
+      (refresh) => {
         tick = null;
         if (!state?.visible || failed || disposed) return;
         publication?.();
+        if (state.playing && !state.interacting && dependencies.captureObsolete) {
+          for (const [controller, entry] of active) {
+            if (
+              entry.buffered &&
+              !entry.sampled &&
+              entry.epoch === epoch &&
+              dependencies.captureObsolete(entry.request)
+            )
+              controller.abort();
+          }
+        }
+        const buffering = bufferAvailability();
+        if (buffering !== undefined || [...active.values()].some((entry) => entry.buffered)) {
+          showBuffered(refresh ?? dependencies.now());
+          if (buffering) fillBuffer();
+          schedule();
+          return;
+        }
         if (state.playing) pending = state;
         // A paused request is one-shot: wait until it can publish before consuming it.
         const admissionClock = state.playing || state.interacting ? lastAdmitted : lastPublished;
@@ -192,9 +361,11 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
   const present = async (
     description: ReviewPresentationState<Scene>,
     clocked: boolean,
-    capacity: 1 | 2 | 3 | 4
+    capacity: 1 | 2 | 3 | 4,
+    buffered = false
   ) => {
     const version = epoch;
+    const immediateInteraction = canRunImmediateInteraction(version);
     const admittedSceneVersion = sceneVersion;
     const controller = new AbortController();
     const request: ReviewPresentationRequest<Scene> = {
@@ -207,22 +378,30 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
       time: description.pausedTime,
       ...(capacity === 3 || capacity === 4 ? { deadlineSlots: capacity } : {}),
     };
-    active.set(controller, { epoch: version, sceneVersion: admittedSceneVersion, request });
-    const predecessor = publicationTail;
+    const entry: Entry = {
+      epoch: version,
+      sceneVersion: admittedSceneVersion,
+      request,
+      buffered,
+      sampled: false,
+    };
+    active.set(controller, entry);
+    const predecessor = buffered ? null : publicationTail;
     let finishPublicationOrder!: () => void;
     const ordering = new Promise<void>((resolve) => {
       finishPublicationOrder = resolve;
     });
-    publicationTail = ordering;
+    if (!buffered) publicationTail = ordering;
     // Deadline intake can run every display tick. Its cadence must not advance the ordinary phase.
-    lastAdmitted = clocked ? dependencies.now() : advanceClock(lastAdmitted);
+    lastAdmitted =
+      clocked || immediateInteraction ? dependencies.now() : advanceClock(lastAdmitted);
     let prepared: ReviewPresentationLease<Prepared> | undefined;
     let captured: ReviewPresentationLease<Captured> | undefined;
     let completed: ReviewPresentationLease<Completed> | undefined;
     let predecessorReady = false;
     try {
       prepared = await dependencies.prepare(request, controller.signal);
-      if (!current(version)) return;
+      if (!current(version) || controller.signal.aborted) return;
       request.time = description.playing
         ? dependencies.sampleTime(request)
         : description.pausedTime;
@@ -235,19 +414,55 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         request
       );
       captured = capture instanceof Promise ? await capture : capture;
-      if (!current(version)) return;
-      completed = await dependencies.render(
-        prepared.value,
-        captured.value,
-        request,
-        controller.signal
-      );
+      if (!current(version) || controller.signal.aborted) return;
+      entry.sampled = true;
+      if (buffered) queueMicrotask(fillBuffer);
+      const releaseDraw = buffered
+        ? await bufferedDraws.acquire(false, controller.signal)
+        : undefined;
+      try {
+        if (!current(version)) return;
+        completed = await dependencies.render(
+          prepared.value,
+          captured.value,
+          request,
+          controller.signal
+        );
+      } finally {
+        releaseDraw?.();
+      }
+      if (buffered) {
+        // Rendering has passed its GPU fence. A completed image owns the receipt and its output.
+        const source = captured,
+          descriptionLease = prepared;
+        captured = undefined;
+        prepared = undefined;
+        try {
+          source.release();
+        } finally {
+          descriptionLease.release();
+        }
+        if (!current(version) || request.time <= lastBufferedTime) return;
+        const selected = await new Promise<boolean>((resolve) => {
+          const settle = (show: boolean) => {
+            delete entry.ready;
+            controller.signal.removeEventListener('abort', discard);
+            resolve(show);
+          };
+          const discard = () => settle(false);
+          entry.ready = settle;
+          controller.signal.addEventListener('abort', discard, { once: true });
+          queueMicrotask(fillBuffer);
+        });
+        if (!selected || !current(version)) return;
+      }
       if (predecessor) await predecessor;
       predecessorReady = true;
       if (!current(version)) return;
-      const ready = dependencies.publicationReady?.(request);
+      const ready =
+        dependencies.publicationReady?.(request) ?? (immediateInteraction ? true : undefined);
       const publicationDue = () => dependencies.publicationReady?.(request) ?? due(lastPublished);
-      if (!(ready ?? due(lastPublished))) {
+      if (!buffered && !(ready ?? due(lastPublished))) {
         if (!description.playing && !description.interacting) {
           pending = state;
           return;
@@ -268,8 +483,12 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         if (!current(version)) return;
       }
       if (
-        dependencies.publish(completed.value, request, admittedSceneVersion !== sceneVersion) ===
-        false
+        dependencies.publish(
+          completed.value,
+          request,
+          admittedSceneVersion !== sceneVersion,
+          entry.displayTime
+        ) === false
       )
         return;
       if (current(version)) {
@@ -286,7 +505,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
           cancelTick();
       }
     } catch (error) {
-      if (error instanceof ReviewObsoletePresentation) return;
+      if (controller.signal.aborted || error instanceof ReviewObsoletePresentation) return;
       if (current(version)) {
         failed = true;
         for (const request of active.keys()) request.abort();
@@ -312,6 +531,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
             // A skipped intake cannot remove an earlier, ready frame from the chain.
             if (predecessor && !predecessorReady) void predecessor.then(finishOrder);
             else finishOrder();
+            if (buffered && entry.sampled && current(version)) queueMicrotask(fillBuffer);
             schedule();
           }
         }
@@ -322,6 +542,8 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     if (disposed) return;
     epoch++;
     sceneVersion++;
+    lastBufferedTime = -Infinity;
+    displayCadence = createReviewDisplayCadence();
     failed = false;
     for (const request of active.keys()) request.abort();
     cancelTick();
@@ -380,6 +602,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
       state = { ...next };
       if (changed) {
         if (coalescing) {
+          if (dependencies.allowImmediateInteractionFrames) immediateInteractionEpoch = epoch;
           pending = state;
           schedule();
         } else if (adopting) {

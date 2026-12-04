@@ -14,6 +14,7 @@ import {
   createReviewPlaybackRange,
   resolveReviewPlaybackSample,
   reviewPlaybackRangeStart,
+  reviewSourceSeekTarget,
   type ReviewPlaybackRange,
 } from './playback-range';
 
@@ -90,6 +91,8 @@ export interface ReviewTransportAudioClock {
   readonly outputTime?: number | null;
   readonly ownsMappedOriginal?: boolean;
   readonly nativeDryMuted?: boolean;
+  /** Prepared playback observed a globally silent original at the linked media element. */
+  readonly nativeElementSilent?: true;
 }
 
 /** Owner-issued live decoded GPU surface lease for revocable native suspension. */
@@ -232,6 +235,7 @@ class ReviewTransportController {
   private previousSource: number | null = null;
   private sourceFloor: number | null = null;
   private sourceTime = 0;
+  private openingNativeTime: number | undefined;
   private preparation: AbortController | null = null;
   private recovery: Recovery | null = null;
   private automaticRecoveryUsed = false;
@@ -263,6 +267,7 @@ class ReviewTransportController {
       segments: this.segments,
       edits: configuration.edits,
     };
+    this.initializeSourcePosition();
     this.status = this.snapshotStatus();
   }
 
@@ -392,7 +397,6 @@ class ReviewTransportController {
         edits: configuration.edits,
       };
     if (sourceChanged) {
-      this.keepNativeHiddenUntilParked(undefined);
       this.decodedSurface = null;
       this.nativeSuspended = false;
       this.suspensionBlockedForPlay = false;
@@ -408,10 +412,18 @@ class ReviewTransportController {
       this.played.clear();
       this.previousSource = null;
       this.sourceFloor = null;
-      this.sourceTime = 0;
+      this.initializeSourcePosition();
+      this.keepNativeHiddenUntilParked(this.openingNativeTime);
       this.range = null;
       this.failure = null;
       this.automaticRecoveryUsed = false;
+    } else if (
+      this.openingNativeTime !== undefined &&
+      (mapChanged || configuration.retainCutTime)
+    ) {
+      this.hold = null;
+      this.played.clear();
+      this.initializeSourcePosition();
     } else if (oldHold && mapChanged) {
       const replacement = next.find((part) => part.freezeId === oldHold.segment.freezeId);
       if (replacement) oldHold.segment = replacement;
@@ -435,8 +447,9 @@ class ReviewTransportController {
       if (!this.range) this.pause();
     }
     const observation = this.observe();
+    const openingTrim = observation && this.alignOpeningTrim(observation);
     if (this.nativeVisualPark) this.checkNativeVisualPark(observation);
-    if (observation && !this.hold) this.applySource(observation.time, false);
+    if (observation && !openingTrim && !this.hold) this.applySource(observation.time, false);
     this.publishStatus(timingChanged || sourceChanged);
     this.publishPosition();
   };
@@ -537,6 +550,8 @@ class ReviewTransportController {
       return;
     }
     const observation = this.observe();
+    if (observation) this.alignOpeningTrim(observation);
+    if (!this.hold) this.openingNativeTime = undefined;
     if (!this.hold && observation && observation.time >= this.configuration.duration) {
       this.seekSource(0, false);
       this.played.clear();
@@ -561,7 +576,10 @@ class ReviewTransportController {
     if (this.disposed || !Number.isFinite(requested)) return;
     const clamped = this.clampSource(requested);
     const boundaries = snap ? this.configuration.boundaries?.() : undefined;
-    const source = boundaries ? nearestReviewBoundary(clamped, boundaries) : clamped;
+    const source = reviewSourceSeekTarget(
+      boundaries ? nearestReviewBoundary(clamped, boundaries) : clamped,
+      this.segments
+    );
     const result = sourceToReviewResult(source, this.segments);
     if (
       this.range &&
@@ -755,6 +773,13 @@ class ReviewTransportController {
       return;
     }
     if (
+      (event === 'metadata' || event === 'ready' || event === 'seeked') &&
+      this.alignOpeningTrim(observation)
+    ) {
+      this.publishPosition();
+      return;
+    }
+    if (
       event === 'seeked' &&
       !observation.seeking &&
       observation.paused &&
@@ -861,6 +886,31 @@ class ReviewTransportController {
   private observe() {
     const observation = this.dependencies.media.read();
     return observation?.sourceId === this.configuration.sourceId ? observation : null;
+  }
+
+  private initializeSourcePosition() {
+    this.sourceTime = 0;
+    this.openingNativeTime = undefined;
+    if (this.configuration.retainCutTime || this.segments[0]?.kind !== 'cut') return;
+    const { part, source } = this.resolveResultSeek(0);
+    if (!part) return;
+    this.sourceTime = source;
+    this.openingNativeTime = part.kind === 'freeze' ? part.frameTime! : source;
+    if (part.kind === 'freeze') {
+      this.hold = { segment: part, elapsed: 0, started: null };
+      this.played.add(part.freezeId!);
+    }
+  }
+
+  private alignOpeningTrim(observation: ReviewTransportMediaObservation): boolean {
+    const time = this.openingNativeTime;
+    if (time === undefined) return false;
+    if (observation.readyState < 1 || observation.seeking || observation.errorCode !== null)
+      return true;
+    this.openingNativeTime = undefined;
+    if (observation.time !== time) this.dependencies.media.seek(time);
+    if (!this.hold) this.applySource(this.sourceTime, false);
+    return true;
   }
 
   private readAudioClock(): ReviewTransportAudioClock | null {
@@ -1291,6 +1341,7 @@ class ReviewTransportController {
     this.desiredPlaying = false;
     this.mode = recovery ? 'recovering' : 'paused';
     this.failure = null;
+    this.openingNativeTime = undefined;
     this.hold = hold;
     this.sourceFloor = null;
     this.sourceTime = source;
@@ -1334,7 +1385,12 @@ class ReviewTransportController {
     );
     this.dependencies.media.configure({
       rate: sample.rate,
-      muted: !!this.configuration.silent || sample.muted || gain === 0,
+      muted:
+        !!this.configuration.silent ||
+        sample.muted ||
+        gain === 0 ||
+        this.nativeSuspended ||
+        this.nativeAlignment !== null,
       volume: Math.min(1, gain),
     });
     return sample;
@@ -1673,6 +1729,11 @@ class ReviewTransportController {
   ): boolean {
     const reference = this.reference;
     const surface = this.decodedSurface;
+    const original = this.configuration.original;
+    const independentAudio =
+      original.muted || original.volume === 0
+        ? audioClock?.nativeElementSilent === true
+        : audioClock?.ownsMappedOriginal === true && audioClock.nativeDryMuted === true;
     return (
       !this.disposed &&
       this.desiredPlaying &&
@@ -1680,8 +1741,6 @@ class ReviewTransportController {
       this.recovery === null &&
       !this.configuration.silent &&
       !this.configuration.retainCutTime &&
-      !this.configuration.original.muted &&
-      this.configuration.original.volume > 0 &&
       !this.suspensionBlockedForPlay &&
       this.nativeAlignment === null &&
       this.nativeVisualPark === null &&
@@ -1692,8 +1751,7 @@ class ReviewTransportController {
       audioClock !== null &&
       audioClock.identity === reference.identity &&
       !this.audioInterrupted(now, audioClock) &&
-      audioClock.ownsMappedOriginal === true &&
-      audioClock.nativeDryMuted === true &&
+      independentAudio &&
       observation.sourceId === this.configuration.sourceId &&
       observation.errorCode === null &&
       surface !== null &&
@@ -1775,7 +1833,7 @@ class ReviewTransportController {
           const index = existing.callbacks.indexOf(callbacks);
           if (index >= 0) existing.callbacks.splice(index, 1);
         }
-        this.completeNativeAlignment(existing);
+        this.completeNativeAlignment(existing, observation);
         return 'ready';
       }
       return 'pending';
@@ -1827,7 +1885,7 @@ class ReviewTransportController {
       this.nativeAlignment === alignment &&
       this.isNativeAligned(alignment, after, now, audioClock)
     ) {
-      this.completeNativeAlignment(alignment);
+      this.completeNativeAlignment(alignment, after);
       return 'ready';
     }
     if (this.nativeAlignment === alignment && callbacks) alignment.callbacks.push(callbacks);
@@ -1908,13 +1966,17 @@ class ReviewTransportController {
       }
     }
     if (this.isNativeAligned(alignment, observation, now, audioClock))
-      this.completeNativeAlignment(alignment);
+      this.completeNativeAlignment(alignment, observation);
   }
 
-  private completeNativeAlignment(alignment: NativeAlignment) {
+  private completeNativeAlignment(
+    alignment: NativeAlignment,
+    aligned: ReviewTransportMediaObservation
+  ) {
     if (this.nativeAlignment !== alignment) return;
     const callbacks = alignment.callbacks.splice(0);
     this.setNativeAlignment(null);
+    if (!this.hold) this.applySource(aligned.time, false, true);
     this.setNativeVisualGated(false);
     const current = () =>
       this.current(alignment.revision, alignment.sourceId) &&

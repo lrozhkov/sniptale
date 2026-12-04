@@ -1,3 +1,5 @@
+import { createSolidPaint } from '@sniptale/foundation/paint';
+import { createQuickEditZoomRegion } from '../../../../apps/extension/src/features/video/review/advanced/zoom';
 import {
   createQuickEditBorder,
   createQuickEditSpotlight,
@@ -477,10 +479,15 @@ function comparePixels(actual: ImageData, expected: ImageData) {
   }
   return { maxDifference, differentPixels };
 }
-function show(name: string, expected: HTMLCanvasElement, actual: HTMLCanvasElement) {
+function show(
+  name: string,
+  expected: HTMLCanvasElement,
+  actual: HTMLCanvasElement,
+  referenceName = 'export primitives'
+) {
   const row = document.createElement('div'),
     label = document.createElement('p');
-  label.textContent = `${name}: export primitives / prepared preview`;
+  label.textContent = `${name}, ${referenceName} / prepared preview`;
   row.append(label);
   for (const input of [expected, actual]) {
     const thumb = canvas();
@@ -544,6 +551,278 @@ export async function probe() {
     results.push({ name: cut ?? 'all-layers', parity, witnesses, resources: managed.state() });
   }
   return [...results, ...(await advancedCases(source))];
+}
+
+/** Measure colored authored landmarks in the independently drawn export and the presented surface. */
+export async function probePreparedWindow() {
+  const scene = fixture('spotlight');
+  const border = scene.zoomRegions[0]!;
+  const motion = createQuickEditZoomRegion({ id: 'moving', at: 0.25, duration: 2.5, endMax: 3 });
+  const mask = fixture().zoomRegions.find((region) => region.spotlight)!;
+  scene.zoomRegions = [
+    { ...motion, transform: { scale: 1.18, centerX: 0.48, centerY: 0.52 } },
+    { ...border, border: { ...border.border!, style: 'dashed', color: '#b020edff', width: 5 } },
+    { ...mask, start: 1.55, end: 1.8 },
+  ];
+  const fills = ['#24cd5cff', '#1d71f0ff'];
+  scene.comments = scene.comments.map((comment, index) => ({
+    ...comment,
+    style: { ...comment.style, fillPaint: createSolidPaint(fills[index]!) },
+  }));
+  const signal = new AbortController().signal;
+  const resources = createPreviewRenderResources({
+    maximumManagedBytes: 96 * 1024 * 1024,
+    maximumCanvases: 40,
+  });
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'gpu' });
+  const source = canvas();
+  const context = source.getContext('2d')!;
+  context.fillStyle = '#303d49';
+  context.fillRect(0, 0, size.width, size.height);
+  context.fillStyle = '#f4341a';
+  context.fillRect(132, 203, 61, 43);
+  const colors = [
+    [244, 52, 26],
+    [176, 32, 237],
+    [36, 205, 92],
+    [29, 113, 240],
+  ];
+  const bounds = (pixels: Uint8ClampedArray, rgb: number[]) => {
+    let x0 = size.width,
+      y0 = size.height,
+      x1 = -1,
+      y1 = -1;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (!rgb.every((channel, index) => Math.abs(pixels[i + index]! - channel) <= 8)) continue;
+      const x = (i / 4) % size.width,
+        y = Math.floor(i / 4 / size.width);
+      x0 = Math.min(x0, x);
+      x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y);
+      y1 = Math.max(y1, y);
+    }
+    return x1 < x0 ? null : [x0, y0, x1, y1];
+  };
+  try {
+    const prepared = await renderer.prepare(scene, { canonical: size, backing: size }, signal);
+    const results = [];
+    try {
+      for (const at of [0.4, 1.25, 1.7, 2.6]) {
+        const native = new VideoFrame(source, { timestamp: Math.round(at * 1e6) });
+        try {
+          const frame: Frame = {
+            generation: 1,
+            sourceTime: at,
+            resultTime: at,
+            playback: true,
+            source: {
+              timestamp: native.timestamp / 1e6,
+              backing: size,
+              videoFrame: () => native,
+              draw: (ctx, x, y, w, h) => ctx.drawImage(native, x, y, w, h),
+            },
+          };
+          const expected = await reference(scene, frame);
+          try {
+            const output = await renderer.renderPresentation(
+              prepared,
+              frame,
+              signal,
+              (size, backend) => resources.presentationCanvas(size, backend)
+            );
+            try {
+              const actual = canvas();
+              const ctx = actual.getContext('2d')!;
+              ctx.drawImage(output.canvas, 0, 0);
+              const a = ctx.getImageData(0, 0, size.width, size.height).data;
+              const e = expected.getContext('2d')!.getImageData(0, 0, size.width, size.height).data;
+              let error = 0;
+              for (let i = 0; i < a.length; i++) error += Math.abs(a[i]! - e[i]!);
+              show('t=' + at, expected, actual);
+              actual.width = actual.height = 0;
+              results.push({
+                at,
+                presented: output.resultTime,
+                source: output.representedMediaTime,
+                prepared: 'preparedWindow' in output && output.preparedWindow === true,
+                gpu: output.outputKind === 'gpu-surface',
+                meanChannelError: error / a.length,
+                landmarks: colors.map((rgb) => ({
+                  rgb,
+                  actual: bounds(a, rgb),
+                  expected: bounds(e, rgb),
+                })),
+              });
+            } finally {
+              output.release();
+            }
+          } finally {
+            expected.width = expected.height = 0;
+          }
+        } finally {
+          native.close();
+        }
+      }
+    } finally {
+      prepared.release();
+    }
+    return results;
+  } finally {
+    renderer.dispose();
+    resources.dispose();
+    source.width = source.height = 0;
+  }
+}
+
+/** Compare live GPU presentation with the full, independently shaded exposures at exactly the same PTS. */
+export async function probeSpatialMaterial(quality: 'playback' | 'paused' = 'playback') {
+  const sourceSize = { width: 1920, height: 1080 };
+  const canonical = quality === 'paused' ? { width: 1920, height: 1182 } : sourceSize;
+  const raster = quality === 'paused' ? { width: 1754, height: 1080 } : sourceSize;
+  const fixtureScene = fixture();
+  const region = createQuickEditZoomRegion({ id: 'moving-window', at: 6, duration: 8, endMax: 40 });
+  const scene: Scene = {
+    source: sourceSize,
+    background: fixtureScene.background,
+    windowHeader: fixtureScene.windowHeader,
+    comments: [],
+    clicks: [],
+    keys: [],
+    zoomRegions: [
+      {
+        ...region,
+        transform: { scale: 1.15, centerX: 0.47, centerY: 0.52 },
+        perspective: { enabled: true, rotateX: 14, rotateY: 32, rotateZ: 5, strength: 0.7 },
+        depthOfField: {
+          enabled: true,
+          mode: 'area',
+          x: 0.45,
+          y: 0.55,
+          width: 0.23,
+          softness: 0.25,
+          strength: 0.5,
+        },
+        motionBlur: {
+          enter: { enabled: true, strength: 0.4 },
+          exit: { enabled: true, strength: 0.4 },
+        },
+        enter: { type: 'ease-in-out', duration: 2 },
+        exit: { type: 'ease-in-out', duration: 2 },
+      },
+    ],
+  };
+  const pattern = canvas(sourceSize),
+    ink = pattern.getContext('2d')!;
+  ink.fillStyle = 'white';
+  ink.fillRect(0, 0, sourceSize.width, sourceSize.height);
+  const tile = canvas({ width: 4, height: 4 }),
+    grid = tile.getContext('2d')!;
+  grid.fillRect(0, 0, 2, 2);
+  grid.fillRect(2, 2, 2, 2);
+  ink.fillStyle = ink.createPattern(tile, 'repeat')!;
+  ink.fillRect(0, 0, sourceSize.width, sourceSize.height / 2);
+  ink.fillStyle = 'black';
+  for (let row = 0; row < 38; row++) {
+    ink.font = 8 + (row % 6) + 'px sans-serif';
+    ink.fillText(
+      'Code editor. Small native text 1234567890 '.repeat(12),
+      6,
+      sourceSize.height / 2 + row * 14
+    );
+  }
+  const resources = createPreviewRenderResources({
+    maximumManagedBytes: 768 * 1024 * 1024,
+    maximumCanvases: 65,
+  });
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'gpu' });
+  const signal = new AbortController().signal;
+  const prepared = await renderer.prepare(scene, { canonical, backing: raster }, signal);
+  async function capture(at: number, native: VideoFrame, optimized: boolean) {
+    const output = await renderer.renderPresentation(
+      prepared,
+      {
+        generation: 1,
+        sourceTime: at,
+        resultTime: at,
+        playback: optimized && quality === 'playback',
+        pausedAtPlaybackQuality: optimized && quality === 'paused',
+        source: {
+          timestamp: native.timestamp / 1e6,
+          backing: sourceSize,
+          videoFrame: () => native,
+          draw: (ctx, x, y, w, h) => ctx.drawImage(native, x, y, w, h),
+        },
+      },
+      signal,
+      (bounds, backend) => resources.presentationCanvas(bounds, backend)
+    );
+    try {
+      if (
+        output.outputKind !== 'gpu-surface' ||
+        output.representedMediaTime !== at ||
+        output.resultTime !== at ||
+        output.canvas.width !== raster.width ||
+        output.canvas.height !== raster.height
+      )
+        throw new Error('Spatial comparison lost its GPU output, raster or media time.');
+      const copy = canvas(raster),
+        ctx = copy.getContext('2d', { willReadFrequently: true })!;
+      ctx.drawImage(output.canvas, 0, 0);
+      return { copy, pixels: ctx.getImageData(0, 0, raster.width, raster.height).data };
+    } finally {
+      output.release();
+    }
+  }
+  const edge = (data: Uint8ClampedArray, index: number) => {
+    const luma = (i: number) => (data[i]! + data[i + 1]! + data[i + 2]!) / 3;
+    return Math.max(
+      Math.abs(luma(index + 4) - luma(index - 4)),
+      Math.abs(luma(index + raster.width * 4) - luma(index - raster.width * 4))
+    );
+  };
+  const results = [];
+  try {
+    for (const at of [5.9, 6.1, 6.25, 6.5, 7, 8.5, 13, 13.4, 13.8]) {
+      const native = new VideoFrame(pattern, { timestamp: Math.round(at * 1e6) });
+      try {
+        const expected = await capture(at, native, false),
+          actual = await capture(at, native, true);
+        let error = 0,
+          edges = 0,
+          missingEdges = 0;
+        for (let y = 2; y < raster.height - 2; y++)
+          for (let x = 2; x < raster.width - 2; x++) {
+            const i = 4 * (y * raster.width + x);
+            for (let c = 0; c < 3; c++)
+              error += Math.abs(expected.pixels[i + c]! - actual.pixels[i + c]!);
+            if (edge(expected.pixels, i) <= 60) continue;
+            edges++;
+            let closest = 0;
+            for (let dy = -1; dy <= 1; dy++)
+              for (let dx = -1; dx <= 1; dx++)
+                closest = Math.max(closest, edge(actual.pixels, i + 4 * (dy * raster.width + dx)));
+            if (closest < 40) missingEdges++;
+          }
+        results.push({
+          at,
+          canonical,
+          raster,
+          meanChannelError: error / (3 * (raster.width - 4) * (raster.height - 4)),
+          edges,
+          missingEdges,
+        });
+        if (at === 7) show('Spatial window t=7', expected.copy, actual.copy, 'full exposures');
+        expected.copy.width = actual.copy.width = 0;
+      } finally {
+        native.close();
+      }
+    }
+    return results;
+  } finally {
+    prepared.release();
+    renderer.dispose();
+    resources.dispose();
+  }
 }
 
 type AdvancedOmission = 'perspective' | 'depth-of-field' | 'motion' | 'webcam' | 'comments';

@@ -19,6 +19,7 @@ export function ReviewRegionFocusArea(props: {
   projection?: QuickEditHomography | undefined;
   disabled?: boolean;
   alwaysVisible?: boolean;
+  previewOnPointerMove?: boolean;
   onInteract?(): void;
   onPreview?(patch: QuickEditZoomRegionPatch | null): void;
   onChange(patch: QuickEditZoomRegionPatch): void;
@@ -52,6 +53,7 @@ export function ReviewRegionFocusArea(props: {
       video={video}
       disabled={props.disabled ?? false}
       alwaysVisible={props.alwaysVisible ?? false}
+      previewOnPointerMove={props.previewOnPointerMove ?? false}
       onInteract={() => props.onInteract?.()}
       onPreview={(next) =>
         props.onPreview?.(

@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { createGpuPreviewFilter, gpuPreviewFilterSupport } from './gpu-preview-filter';
+import {
+  createGpuPreviewFilter,
+  createGpuPreviewFilterProgram,
+  gpuPreviewFilterSupport,
+} from './gpu-preview-filter';
 import { graphics } from './gpu-preview.test-support';
 
-const filters: Awaited<ReturnType<typeof createGpuPreviewFilter>>[] = [];
+const filters: ReturnType<typeof createGpuPreviewFilter>[] = [];
 afterEach(() => {
   filters.splice(0).forEach((filter) => {
     filter.endFrame();
@@ -17,7 +21,11 @@ async function filterOwner(reserve: (bytes: number) => { release(): void }) {
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) throw new Error('Expected a GPU adapter.');
   const device = await adapter.requestDevice();
-  const filter = await createGpuPreviewFilter(device, reserve);
+  const filter = createGpuPreviewFilter(
+    device,
+    reserve,
+    await createGpuPreviewFilterProgram(device)
+  );
   filters.push(filter);
   return { filter, device };
 }

@@ -1,3 +1,4 @@
+import { resolveGalleryPreviewRollout } from './preview-rollout';
 import { useRef } from 'react';
 import { resolveQuickEditLensArea } from '../../features/video/project/scene/focus-appearance';
 import { hasCursorComposition } from '../../features/video/project/motion/spatial';
@@ -26,6 +27,7 @@ import type { ZoomPreviewLayout } from './zoom-preview-paint';
 /** Disposable preview and committed change stay separate on both editing surfaces. */
 export type ReviewStageFocus = {
   region: QuickEditZoomRegion;
+  projectedRegionIds?: readonly string[] | undefined;
   selectedKeyId?: string | undefined;
   unreachable?: boolean | undefined;
   followCursor?: boolean | undefined;
@@ -129,6 +131,10 @@ export function ReviewStageFocusControl(props: {
           projection={props.projection}
           output={output}
           video={computeQuickEditSourceWindowTransform(layout)}
+          previewOnPointerMove={
+            resolveGalleryPreviewRollout().preparedScene &&
+            (!!focus.region.border || focus.region.spotlight?.effect === 'magnify')
+          }
           onInteract={focus.onInteract}
           onPreview={focus.onPreview}
           onChange={focus.onChange}

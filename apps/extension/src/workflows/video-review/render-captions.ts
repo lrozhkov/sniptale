@@ -17,6 +17,59 @@ import type { RenderResources } from '../../features/video/composition/canvas/re
 import { QuickEditExportUnavailable } from './export-unavailable';
 import { projectReviewTextFragment } from '../../features/video/review/text-projection';
 
+type CaptionCue = ReturnType<typeof reviewCaptionsAt>[number];
+
+const captionFont = (pixels: number) =>
+  `400 ${pixels}px "Sniptale Text", ui-sans-serif, system-ui, sans-serif`;
+
+function captionPaintGeometry(cue: CaptionCue) {
+  const height = cue.lines.length * cue.lineHeight + cue.padding * 2;
+  const y = cue.style.position === 'bottom' ? cue.y + cue.height - height : cue.y;
+  // Bottom cues keep the same last-line baseline when their number of lines changes.
+  const first =
+    cue.style.position === 'bottom'
+      ? cue.y + cue.height - cue.padding - cue.lines.length * cue.lineHeight
+      : cue.y + cue.padding;
+  return { height, y, center: cue.x + cue.width / 2, first };
+}
+
+/** Use the actual shaped glyph extents, including marks outside the caption plate. */
+export function reviewCaptionInkBounds(
+  cues: readonly CaptionCue[],
+  context: CanvasRenderingContext2D
+) {
+  let left = Infinity,
+    top = Infinity,
+    right = -Infinity,
+    bottom = -Infinity;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  for (const cue of cues) {
+    const { center, first, height, y } = captionPaintGeometry(cue);
+    left = Math.min(left, cue.x);
+    top = Math.min(top, y);
+    right = Math.max(right, cue.x + cue.width);
+    bottom = Math.max(bottom, y + height);
+    context.font = captionFont(cue.pixels);
+    for (const [index, line] of cue.lines.entries()) {
+      const {
+        actualBoundingBoxLeft,
+        actualBoundingBoxRight,
+        actualBoundingBoxAscent,
+        actualBoundingBoxDescent,
+      } = context.measureText(line);
+      const baseline = first + (index + 0.5) * cue.lineHeight;
+      left = Math.min(left, center - actualBoundingBoxLeft);
+      top = Math.min(top, baseline - actualBoundingBoxAscent);
+      right = Math.max(right, center + actualBoundingBoxRight);
+      bottom = Math.max(bottom, baseline + actualBoundingBoxDescent);
+    }
+  }
+  return left < right && top < bottom
+    ? { x: left, y: top, width: right - left, height: bottom - top }
+    : null;
+}
+
 /** Font and canonical cue geometry are prepared once for both preview and final video. */
 export async function prepareReviewCaptions(args: {
   document: ReviewTextDocument | undefined;
@@ -29,8 +82,6 @@ export async function prepareReviewCaptions(args: {
   reservations?(context: CanvasRenderingContext2D): readonly ReviewCaptionReservation[];
 }) {
   args.signal.throwIfAborted();
-  const font = (pixels: number) =>
-    `400 ${pixels}px "Sniptale Text", ui-sans-serif, system-ui, sans-serif`;
   const fontText = args.settings?.enabled
     ? args.document?.fragments
         .filter(
@@ -47,7 +98,7 @@ export async function prepareReviewCaptions(args: {
   if (visible) {
     if (!document.fonts) throw new Error('Caption font loading is unavailable.');
     const faces = await document.fonts.load(
-      font(args.output.height * args.settings!.style.fontSize),
+      captionFont(args.output.height * args.settings!.style.fontSize),
       `Aa${fontText}`
     );
     args.signal.throwIfAborted();
@@ -73,7 +124,7 @@ export async function prepareReviewCaptions(args: {
       ...(args.project ? { project: args.project } : {}),
       measure(text, pixels) {
         if (!context) throw new Error('Caption measurement is unavailable.');
-        context.font = font(pixels);
+        context.font = captionFont(pixels);
         context.textAlign = 'left';
         const metrics = context.measureText(text);
         return Math.max(
@@ -107,19 +158,13 @@ export async function prepareReviewCaptions(args: {
           for (const cue of reviewCaptionsAt(plan, resultTime)) {
             target.fillStyle = cue.style.background;
             target.beginPath();
-            const height = cue.lines.length * cue.lineHeight + cue.padding * 2;
-            const y = cue.style.position === 'bottom' ? cue.y + cue.height - height : cue.y;
+            const { height, y, center, first } = captionPaintGeometry(cue);
             target.roundRect(cue.x, y, cue.width, height, cue.padding);
             target.fill();
-            target.font = font(cue.pixels);
+            target.font = captionFont(cue.pixels);
             target.fillStyle = cue.style.color;
-            // Bottom cues share their last line baseline even when a cue has one line.
-            const first =
-              cue.style.position === 'bottom'
-                ? cue.y + cue.height - cue.padding - cue.lines.length * cue.lineHeight
-                : cue.y + cue.padding;
             cue.lines.forEach((line, index) =>
-              target.fillText(line, cue.x + cue.width / 2, first + (index + 0.5) * cue.lineHeight)
+              target.fillText(line, center, first + (index + 0.5) * cue.lineHeight)
             );
           }
         } finally {

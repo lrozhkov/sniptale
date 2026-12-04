@@ -21,6 +21,7 @@ import {
   sceneBackgroundDriftRect,
 } from '../../features/video/project/scene/background-motion';
 import type { PreviewScene, PreviewSceneDimensions } from './preview-scene';
+import { prepareReviewMotionMaterial } from './prepared-motion-material';
 import type { createReviewBackgroundPainter } from './scene-background';
 import {
   reviewGpuContentLayers,
@@ -35,6 +36,18 @@ import {
 } from './gpu-preview-geometry';
 const identity: QuickEditHomography = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 const videoTopTextureEdge = { 0: 'top', 90: 'left', 180: 'bottom', 270: 'right' } as const;
+export const uniformBackgroundEdges = ['left', 'top', 'right', 'bottom'] as const;
+
+/** Transform sampled background pixels into the same window space in both scene executors. */
+export function reviewGpuBackgroundInverse(
+  layout: ReviewPresentedGeometry['layout'],
+  background: PreviewScene['background']
+): QuickEditHomography {
+  const motion = computeQuickEditSceneCamera(layout, background);
+  if (layout.spatial?.lockBackground || motion.backgroundScale === 1) return identity;
+  const scale = motion.backgroundScale;
+  return [1 / scale, 0, -motion.x / scale, 0, 1 / scale, -motion.y / scale, 0, 0, 1];
+}
 
 /** Admit a retained base only when drift is the sole time-dependent paint operation. */
 export function reviewGpuStaticBackgroundDrift(background: PreviewScene['background']) {
@@ -47,9 +60,47 @@ export function reviewGpuStaticBackgroundDrift(background: PreviewScene['backgro
     : null;
 }
 
+/** Bind the original source plane and its adjacent header edge in both scene executors. */
+export function reviewGpuVideoFiltering({
+  scene,
+  geometry,
+  base,
+  header,
+  orientation,
+  sourceFilterReuseToken,
+  sourceFilterReuseMode,
+}: Pick<
+  Parameters<typeof buildReviewGpuScene>[0],
+  | 'scene'
+  | 'geometry'
+  | 'base'
+  | 'header'
+  | 'orientation'
+  | 'sourceFilterReuseToken'
+  | 'sourceFilterReuseMode'
+>): Pick<GpuPreviewLayer, 'imageFilters' | 'clampSourceEdges'> {
+  const stack = scene.sourceFilters;
+  if (!stack) return {};
+  const visibleVideo = base.visibleVideoRect ?? base.videoRect;
+  const clampTop = header && base.videoRect.y === visibleVideo.y && hasSourceImageFilters(stack);
+  return {
+    imageFilters: {
+      stack,
+      projectTime: geometry.resultTime,
+      logical: sourceImageFilterPlaneSize(scene.source, orientation?.rotation),
+      ...(sourceFilterReuseToken ? { reuseToken: sourceFilterReuseToken } : {}),
+      ...(sourceFilterReuseToken && sourceFilterReuseMode
+        ? { reuseMode: sourceFilterReuseMode }
+        : {}),
+    },
+    // The adjacent header owns the other side of this filtered texture edge.
+    ...(clampTop ? { clampSourceEdges: [videoTopTextureEdge[orientation?.rotation ?? 0]] } : {}),
+  };
+}
+
 /** Build one borrowed endpoint scene; the caller owns frames, primitives and GPU publication. */
 export async function buildReviewGpuScene(args: {
-  source: VideoFrame;
+  source: VideoFrame | GpuPreviewGroup;
   sampling?: ReviewExportSamplingFrame | null;
   scene: PreviewScene;
   geometry: ReviewPresentedGeometry;
@@ -59,6 +110,8 @@ export async function buildReviewGpuScene(args: {
   sourceFilterReuseMode?: NonNullable<GpuPreviewLayer['imageFilters']>['reuseMode'];
   dimensions: PreviewSceneDimensions;
   playback?: boolean;
+  prepareViewportText?: boolean;
+  shareMotionMaterial?: boolean;
   base: ReviewPresentedGeometry['layout'];
   radius: number;
   header: ImageBitmap | null;
@@ -67,10 +120,12 @@ export async function buildReviewGpuScene(args: {
     decoration: HTMLCanvasElement | null;
     rect: { x: number; y: number; width: number; height: number };
     backgroundRevision: number;
+    uniformBackground?: boolean;
     retainedDrift: boolean;
     backgroundSettings: PreviewScene['background'];
     backgroundImage?: ImageBitmap | null;
     decorationRevision: object;
+    sharedDecoration?: boolean;
   }>;
   painter: ReturnType<typeof createReviewBackgroundPainter>;
   image: ImageBitmap | null;
@@ -110,21 +165,7 @@ export async function buildReviewGpuScene(args: {
   } = args;
   const full = { x: 0, y: 0, ...dimensions.canonical };
 
-  const motion = computeQuickEditSceneCamera(currentGeometry.layout, currentScene.background);
-  const bgInverse: QuickEditHomography =
-    currentGeometry.layout.spatial?.lockBackground || motion.backgroundScale === 1
-      ? identity
-      : [
-          1 / motion.backgroundScale,
-          0,
-          -motion.x / motion.backgroundScale,
-          0,
-          1 / motion.backgroundScale,
-          -motion.y / motion.backgroundScale,
-          0,
-          0,
-          1,
-        ];
+  const bgInverse = reviewGpuBackgroundInverse(currentGeometry.layout, currentScene.background);
   const sameArtworkBackground =
     artwork.backgroundSettings === currentScene.background &&
     (artwork.backgroundImage === undefined || artwork.backgroundImage === image);
@@ -170,6 +211,9 @@ export async function buildReviewGpuScene(args: {
         )
       : full,
     inverse: bgInverse,
+    ...(!needsEndpointPaint && artwork.uniformBackground
+      ? { clampSourceEdges: uniformBackgroundEdges }
+      : {}),
     ...(drift ? { clip: { rect: full, radius: 0, shape: 'hard-rect' as const } } : {}),
     ...(needsEndpointPaint
       ? {}
@@ -184,11 +228,6 @@ export async function buildReviewGpuScene(args: {
   });
   const cursor = projectCursorArtwork(resolvedCursor, base.videoRect, currentScene.source.height);
   const visibleVideo = base.visibleVideoRect ?? base.videoRect;
-  const clampVideoTop =
-    header &&
-    base.videoRect.y === visibleVideo.y &&
-    currentScene.sourceFilters &&
-    hasSourceImageFilters(currentScene.sourceFilters);
   const originalLayers: GpuPreviewLayer[] = [
     ...(artwork.decoration
       ? [
@@ -196,7 +235,11 @@ export async function buildReviewGpuScene(args: {
             source: artwork.decoration,
             rect: artwork.rect,
             inverse: identity,
-            cache: { key: 'decoration', revision: artwork.decorationRevision },
+            cache: {
+              key: 'decoration',
+              revision: artwork.decorationRevision,
+              ...(artwork.sharedDecoration ? { deviceShared: true as const } : {}),
+            },
           },
         ]
       : []),
@@ -219,30 +262,10 @@ export async function buildReviewGpuScene(args: {
       : []),
     {
       source,
-      ...(currentScene.sourceFilters
-        ? {
-            imageFilters: {
-              stack: currentScene.sourceFilters,
-              projectTime: currentGeometry.resultTime,
-              logical: sourceImageFilterPlaneSize(currentScene.source, orientation?.rotation),
-              ...(args.sourceFilterReuseToken
-                ? {
-                    reuseToken: args.sourceFilterReuseToken,
-                    ...(args.sourceFilterReuseMode
-                      ? { reuseMode: args.sourceFilterReuseMode }
-                      : {}),
-                  }
-                : {}),
-            },
-          }
-        : {}),
+      ...reviewGpuVideoFiltering(args),
       rect: base.videoRect,
       inverse: identity,
       ...(orientation ? { orientation } : {}),
-      // The adjacent header owns the other side of this filtered texture edge.
-      ...(clampVideoTop
-        ? { clampSourceEdges: [videoTopTextureEdge[orientation?.rotation ?? 0]] }
-        : {}),
       clip: { rect: base.windowRect, radius },
     },
   ];
@@ -342,7 +365,13 @@ export async function buildReviewGpuScene(args: {
     kind: 'group',
     output: dimensions.backing,
     logical: dimensions.canonical,
-    layers: exposure,
+    layers:
+      args.shareMotionMaterial &&
+      !args.sampling &&
+      !cameraOverride &&
+      !(currentScene.sourceFilters && hasSourceImageFilters(currentScene.sourceFilters))
+        ? prepareReviewMotionMaterial(exposure, dimensions)
+        : exposure,
   };
   const rawMain: GpuPreviewGroup = {
     kind: 'group',
@@ -424,6 +453,7 @@ export async function buildReviewGpuScene(args: {
     geometry: currentGeometry,
     annotationTextTime: resultTime,
     includeAnnotationText: !args.omitAnnotationText,
+    prepareViewportText: args.prepareViewportText === true,
     sourceTime,
     fps: fps ?? 30,
     original,

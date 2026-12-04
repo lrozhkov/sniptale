@@ -1,4 +1,5 @@
 import { reviewPlaybackTime, reviewPlaybackSettings } from '../../features/video/review/cuts';
+import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import type { ReviewEdit } from '../../features/video/review/types';
 
 /** Disposable source-time transport restriction; never part of the document. */
@@ -38,6 +39,21 @@ export function reviewPlaybackRangeStart(
 function reviewCutSeekTarget(time: number): number {
   const rounded = Math.ceil(time * 1e6) / 1e6;
   return Math.floor(rounded * 1e6) / 1e6 < time ? rounded + 1e-6 : rounded;
+}
+
+/** A ruler coordinate and the media element can each round the first kept microsecond down. */
+export function reviewSourceSeekTarget(time: number, segments: readonly ReviewTimeSegment[]) {
+  const cut = segments.find((segment, i) => {
+    if (
+      segment.kind !== 'cut' ||
+      time < segment.sourceStart ||
+      Math.abs(segment.sourceEnd - time) > 0.000002
+    )
+      return false;
+    const incoming = segments[i + 1];
+    return incoming?.kind === 'keep' || incoming?.kind === 'speed';
+  });
+  return cut ? Math.max(time, reviewCutSeekTarget(cut.sourceEnd)) : time;
 }
 
 /** Resolves a source sample under cuts and a disposable loop without touching the media clock. */

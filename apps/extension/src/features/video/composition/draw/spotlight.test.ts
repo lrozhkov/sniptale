@@ -5,6 +5,7 @@ import {
   createSceneSpotlightMasks,
   drawSceneSpotlights,
 } from './spotlight';
+import { createSceneSpotlightMaterialOwner } from './spotlight-material';
 
 const { drawLens } = vi.hoisted(() => ({ drawLens: vi.fn() }));
 vi.mock('./scene-lens', () => ({ drawSceneLens: drawLens }));
@@ -127,6 +128,36 @@ function maskPixels() {
   );
   return ctx;
 }
+
+it.each([false, true])(
+  'prepares blur coverage without reading Canvas tiles (overlapping dim: %s)',
+  (overlap) => {
+    const { read, paint } = maskPixels();
+    const blur = { opening, radius: 4, dim: 0, blur: 12 };
+    const dim = {
+      opening: { ...opening, x: 55 },
+      radius: 4,
+      dim: 0.65,
+      blur: 0,
+      presence: 0.5,
+    };
+    const material = createSceneSpotlightGpuDimMaterial(
+      { width: 320, height: 180 },
+      overlap ? [dim, blur] : [blur]
+    );
+    try {
+      expect(read).not.toHaveBeenCalled();
+      expect(paint.putImageData).not.toHaveBeenCalled();
+      expect(material).toMatchObject({
+        kind: 'gpu-masks',
+        radius: 12,
+        blur: { kind: 'spotlight-dim' },
+      });
+    } finally {
+      material.dispose();
+    }
+  }
+);
 
 it('reads only changing opening coverage while retaining full-size mask surfaces', () => {
   const { read } = maskPixels();
@@ -309,7 +340,7 @@ it('builds a typed GPU dim aperture without CPU coverage readback for a single r
     expect(material.radius).toBe(0);
     expect(material.dim.kind).toBe('spotlight-dim');
     expect(material.dim.region).toEqual({ x: 98, y: 78, width: 44, height: 34 });
-    expect(material.dim.table.length).toBe(68);
+    expect(material.dim.table.length).toBe(72);
     expect(material.dim.table[0]).toBe(98);
     expect(material.dim.table[1]).toBe(78);
     expect(material.dim.lutBytes[0]).toBe(Math.round(255 * 0.7 * 0.5));
@@ -322,6 +353,63 @@ it('builds a typed GPU dim aperture without CPU coverage readback for a single r
     material.dispose();
   }
   expect(releases.get('spotlight.hole')).toHaveBeenCalledOnce();
+});
+
+it('retains the other apertures while an overlapping blur opening contracts', () => {
+  const owner = createSceneSpotlightMaterialOwner();
+  const releases: ReturnType<typeof vi.fn>[] = [];
+  const resources = {
+    canvas: vi.fn((role: string, size: { width: number; height: number }) => {
+      expect(role).toBe('spotlight.hole');
+      const release = vi.fn();
+      releases.push(release);
+      return {
+        canvas: Object.assign(document.createElement('canvas'), size),
+        context: maskContext().paint as unknown as CanvasRenderingContext2D,
+        release,
+      };
+    }),
+    bytes: vi.fn(() => ({ release: vi.fn() })),
+  };
+  const dim = { ...frame, dim: 0.6, opening: { ...opening, x: 120 } };
+  const blur = { ...frame, blur: 10, protectionOpening: opening, protectionRadius: 4 };
+  const size = { width: 320, height: 180 };
+  const initial = owner.acquireGpuMasks(size, [dim, blur], resources);
+  const changed = owner.acquireGpuMasks(
+    size,
+    [dim, { ...blur, opening: { ...opening, x: 12, width: 78 }, presence: 0.5 }],
+    resources
+  );
+  try {
+    if (
+      !('kind' in initial) ||
+      initial.kind !== 'gpu-masks' ||
+      !initial.dim ||
+      !('kind' in changed) ||
+      changed.kind !== 'gpu-masks' ||
+      !changed.dim
+    )
+      throw new Error('Expected paired GPU alpha materials.');
+    expect(resources.canvas).toHaveBeenCalledTimes(5);
+    expect(changed.dim.aperture).toBe(initial.dim.aperture);
+    expect(changed.dim.apertureCrop).toEqual(initial.dim.apertureCrop);
+    expect(changed.dim.protection).toBe(initial.dim.protection);
+    expect(changed.blur.protection).toBe(initial.blur.protection);
+    expect(changed.blur.aperture).not.toBe(initial.blur.aperture);
+    expect(changed.blur.apertureCrop?.cache).not.toEqual(initial.blur.apertureCrop?.cache);
+    expect(changed.blur.region.x).toBe(10);
+    expect(changed.blur.protectionCrop?.region.x).toBe(118);
+    owner.dispose();
+    expect(releases.every((release) => release.mock.calls.length === 0)).toBe(true);
+    initial.dispose();
+    expect(releases[2]).toHaveBeenCalledOnce();
+    expect(releases[0]).not.toHaveBeenCalled();
+  } finally {
+    initial.dispose();
+    changed.dispose();
+    owner.dispose();
+  }
+  for (const release of releases) expect(release).toHaveBeenCalledOnce();
 });
 
 it('uses a solid GPU dim mask when the opening falls wholly outside the output', () => {

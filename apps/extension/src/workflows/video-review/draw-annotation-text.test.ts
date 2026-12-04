@@ -30,11 +30,13 @@ it('keeps combined accents and joined emoji intact and measures against the full
     legacyReviewTextAppearance,
     '600 10px Arial'
   );
-  expect(layout.units('grapheme', context)).toEqual([
+  const reveal = layout.reveal('grapheme', context);
+  expect(reveal.parts).toEqual([
     { text: 'А', row: 0, x: -40, width: 10 },
     { text: accent, row: 0, x: -20, width: 20 },
     { text: emoji, row: 0, x: 0, width: 40 },
   ]);
+  expect(reveal.ink).toEqual({ x: -40, y: -5, width: 80, height: 10 });
 });
 
 it('keeps the first revealed glyph fixed across time and shows the complete text before exit', () => {

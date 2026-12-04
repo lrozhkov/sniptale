@@ -10,12 +10,13 @@ import {
 } from '../../../../contracts/effect-runtime/gpu-plan';
 import type {
   GpuPreviewPaintSource,
+  GpuPreviewSpotlightDimRegion,
   GpuPreviewSpotlightDimSource,
   GpuPreviewGroup,
   GpuPreviewLayer,
   GpuPreviewRenderer,
 } from './gpu-preview-types';
-import { validateSpotlightDimSource } from './gpu-preview-spotlight';
+import { spotlightCoverageInputs, validateSpotlightDimSource } from './gpu-preview-spotlight';
 import type { CameraSpatialRect } from '../../project/motion/spatial';
 import {
   quickEditRotationMatrix,
@@ -27,6 +28,7 @@ import {
 } from '../motion/spatial-geometry';
 import { getCanvasPointsBounds } from '@sniptale/runtime-contracts/canvas-interactions';
 import { samplingRasterSize } from '../export-enhancement/projection-density';
+import { writeGpuBorderUniforms } from './gpu-preview-border';
 type Size = { width: number; height: number };
 export type Raster =
   | HTMLCanvasElement
@@ -252,11 +254,13 @@ export function layerValues(layer: GpuPreviewLayer, output: Size, logical: Size)
     0,
     0,
   ]);
+  if (layer.border) writeGpuBorderUniforms(values, layer.border);
   if (!values.every(Number.isFinite)) throw new Error('GPU preview uniforms are unavailable.');
   return values;
 }
 
 export type PreviewPipelineVariant = {
+  border?: true;
   blend: number;
   external: boolean;
   effects: boolean;
@@ -270,6 +274,7 @@ export function previewPipelineVariant(
   external: boolean
 ): PreviewPipelineVariant {
   return {
+    ...(layer.border ? { border: true as const } : {}),
     blend:
       layer.blend === 'atop'
         ? 5
@@ -325,16 +330,24 @@ export function requiresGpuPreviewFilter(layer: GpuPreviewLayer) {
 export function validateGpuPreviewFrame(
   request: GpuPreviewRequest,
   maximumTextureDimension: number,
-  fuseBloom = false
+  fuseBloom = false,
+  directTransitions = false
 ) {
   if (request.layers.length > MAX_LAYERS) throw new Error('GPU preview layer budget exceeded.');
   validSize(request.output, maximumTextureDimension);
   validLogicalSize(request.logical);
   const retainedKeys = new Set<string>();
+  const packedLayers = request.retainDraws
+    ? new Map<string, { layer: GpuPreviewLayer; values: ReturnType<typeof layerValues> }>()
+    : undefined;
   let paintBytes = 0;
   const cacheOwners = new Map<
     string,
-    { source: Raster; revision: object | string | number | undefined }
+    {
+      source: Raster;
+      revision: object | string | number | undefined;
+      crop?: GpuPreviewSpotlightDimRegion;
+    }
   >();
   const targetKeys = new Set<string>();
   const visiting = new Set<GpuPreviewGroup>();
@@ -352,10 +365,37 @@ export function validateGpuPreviewFrame(
     | undefined;
   const imageFilters = new Map<GpuPreviewLayer, SourceImageFilterProgram>();
   const glTransitions = new Map<GpuPreviewGroup, NonNullable<GpuPreviewGroup['composition']>>();
+  const retainKey = (
+    source: Raster,
+    cache: NonNullable<GpuPreviewLayer['cache']>,
+    crop?: GpuPreviewSpotlightDimRegion
+  ) => {
+    const owner = cacheOwners.get(cache.key);
+    if (
+      owner &&
+      (owner.source !== source ||
+        owner.revision !== cache.revision ||
+        owner.crop?.x !== crop?.x ||
+        owner.crop?.y !== crop?.y ||
+        owner.crop?.width !== crop?.width ||
+        owner.crop?.height !== crop?.height)
+    )
+      throw new Error('GPU preview cache key has conflicting sources.');
+    cacheOwners.set(cache.key, { source, revision: cache.revision, ...(crop ? { crop } : {}) });
+    retainedKeys.add(cache.key);
+  };
   const retainRaster = (
     raster: { source: Raster; cache?: GpuPreviewLayer['cache'] },
     path: string
   ) => {
+    if (
+      raster.cache?.deviceShared &&
+      (typeof HTMLCanvasElement === 'undefined' ||
+        !(raster.source instanceof HTMLCanvasElement) ||
+        !raster.cache.revision ||
+        typeof raster.cache.revision !== 'object')
+    )
+      throw new Error('Shared GPU raster requires a Canvas and an immutable revision.');
     if (isPaintSource(raster.source)) {
       validSize(raster.source, maximumTextureDimension);
       if (!parseEffectRuntimeGpuPaint(raster.source.paint))
@@ -365,18 +405,12 @@ export function validateGpuPreviewFrame(
         throw new Error('GPU paint data budget exceeded.');
     } else if (isSpotlightDimSource(raster.source)) {
       validateSpotlightDimSource(raster.source, maximumTextureDimension);
+      for (const { canvas, cache, region } of spotlightCoverageInputs(raster.source))
+        if (cache) retainKey(canvas, cache, region);
       hasSpotlightDim = true;
     }
-    if (raster.cache) {
-      const owner = cacheOwners.get(raster.cache.key);
-      if (owner && (owner.source !== raster.source || owner.revision !== raster.cache.revision))
-        throw new Error('GPU preview cache key has conflicting sources.');
-      cacheOwners.set(raster.cache.key, {
-        source: raster.source,
-        revision: raster.cache.revision,
-      });
-    }
-    retainedKeys.add(raster.cache?.key ?? `transient:${path}`);
+    if (raster.cache) retainKey(raster.source, raster.cache);
+    else retainedKeys.add(`transient:${path}`);
   };
   const validateLayers = (
     layers: readonly GpuPreviewLayer[],
@@ -405,7 +439,8 @@ export function validateGpuPreviewFrame(
         );
         if (program.steps.length) imageFilters.set(layer, program);
       }
-      layerValues(layer, output, logical);
+      const values = layerValues(layer, output, logical);
+      packedLayers?.set(path, { layer, values });
       hasCssFilter ||= !!layer.cssFilter;
       const native = layer.source instanceof VideoFrame;
       const rasterized =
@@ -439,7 +474,13 @@ export function validateGpuPreviewFrame(
         if (visiting.has(group)) throw new Error('GPU preview groups contain a cycle.');
         if (validatedGroups.has(group)) return;
         visiting.add(group);
-        targetKeys.add(path);
+        const directOutput =
+          directTransitions &&
+          depth === 0 &&
+          layers.length === 1 &&
+          !!group.composition &&
+          isGpuPreviewGroupCopy(layer, { output, logical });
+        if (!directOutput) targetKeys.add(path);
         if (group.composition) {
           if (
             group.composition.kind !== 'gl-transition' ||
@@ -452,8 +493,10 @@ export function validateGpuPreviewFrame(
           )
             throw new Error('GPU transition composition is invalid.');
           glTransitions.set(group, structuredClone(group.composition));
-          targetKeys.add(`${path}/gl-from`);
-          targetKeys.add(`${path}/gl-to`);
+          if (!directTransitions || !isGpuPreviewGroupCopy(group.layers[0]!, group))
+            targetKeys.add(`${path}/gl-from`);
+          if (!directTransitions || !isGpuPreviewGroupCopy(group.layers[1]!, group))
+            targetKeys.add(`${path}/gl-to`);
         }
         validateLayers(
           group.layers,
@@ -493,6 +536,7 @@ export function validateGpuPreviewFrame(
   }
   return {
     retainedKeys,
+    packedLayers,
     targetKeys,
     hasCssFilter,
     hasSpotlightDim,
@@ -506,6 +550,7 @@ export function validateGpuPreviewFrame(
 
 function isNeutralFullLayer(layer: GpuPreviewLayer, logical: Size, origin = { x: 0, y: 0 }) {
   const effects = [
+    'border',
     'lens',
     'blur',
     'depth',
@@ -532,13 +577,13 @@ function isNeutralFullLayer(layer: GpuPreviewLayer, logical: Size, origin = { x:
   );
 }
 
-function canOmitLeadingGroupCopy(
+/** A neutral layer on the same raster grid can sample the group's existing texture directly. */
+export function isGpuPreviewGroupCopy(
   layer: GpuPreviewLayer,
   parent: Pick<GpuPreviewRequest, 'output' | 'logical'>
-) {
+): layer is GpuPreviewLayer & { source: GpuPreviewGroup } {
   if (!isGroup(layer.source)) return false;
   const group = layer.source;
-  if (group.composition) return false;
   // A bounded integer offset cancels exactly on a native-density pixel grid.
   const origin =
     parent.output.width === parent.logical.width &&
@@ -557,6 +602,30 @@ function canOmitLeadingGroupCopy(
     layer.clip === undefined &&
     isNeutralFullLayer(layer, parent.logical, origin)
   );
+}
+
+/** An immutable fixed-size bitmap can already be the GL input texture. */
+export function isGpuPreviewRetainedBitmapCopy(
+  layer: GpuPreviewLayer,
+  parent: Pick<GpuPreviewRequest, 'output' | 'logical'>
+): boolean {
+  const { source } = layer;
+  return (
+    typeof ImageBitmap !== 'undefined' &&
+    source instanceof ImageBitmap &&
+    layer.cache?.revision === source &&
+    source.width === parent.output.width &&
+    source.height === parent.output.height &&
+    layer.clip === undefined &&
+    isNeutralFullLayer(layer, parent.logical)
+  );
+}
+
+function canOmitLeadingGroupCopy(
+  layer: GpuPreviewLayer,
+  parent: Pick<GpuPreviewRequest, 'output' | 'logical'>
+) {
+  return isGpuPreviewGroupCopy(layer, parent) && !layer.source.composition;
 }
 
 /** A same-grid opaque video rectangle has binary coverage before its isolated copy. */
@@ -1019,6 +1088,7 @@ export function gpuPreviewTextureBytes(
 ): number {
   const groups = new Set<GpuPreviewGroup>();
   const rasters = new Set<object | string>();
+  const apertureKeys = new Set<string>();
   const caches = new Map<
     string,
     {
@@ -1048,7 +1118,11 @@ export function gpuPreviewTextureBytes(
     else if (isSpotlightDimSource(source)) {
       validateSpotlightDimSource(source, Number.MAX_SAFE_INTEGER);
       add(source);
-      if (source.region.width > 0 && source.region.height > 0) add(source.region);
+      for (const { cache, region } of spotlightCoverageInputs(source)) {
+        if (cache && apertureKeys.has(cache.key)) continue;
+        if (cache) apertureKeys.add(cache.key);
+        add(region);
+      }
     } else if ('width' in source) add(source);
     else add({ width: source.displayWidth, height: source.displayHeight });
   };

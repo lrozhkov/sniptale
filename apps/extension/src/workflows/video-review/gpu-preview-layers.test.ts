@@ -15,6 +15,7 @@ import type {
 } from '../../features/video/composition/canvas/gpu-preview';
 import type { PreviewScene } from './preview-scene';
 import { REVIEW_CLICK_DEFAULT } from '../../features/video/review/advanced/click-animation';
+import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
 const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1] as const;
 const size = { width: 640, height: 360 };
 const dimensions = { canonical: size, backing: { width: 320, height: 180 } };
@@ -37,10 +38,20 @@ function fixture() {
     roundRect: vi.fn(),
     translate: vi.fn(),
     rotate: vi.fn(),
+    scale: vi.fn(),
     rect: vi.fn(),
     clip: vi.fn(),
     fill: vi.fn(),
     fillRect: vi.fn(),
+    fillText: vi.fn(),
+    strokeText: vi.fn(),
+    measureText: vi.fn((text: string) => ({
+      width: 7 * text.length,
+      actualBoundingBoxLeft: 1,
+      actualBoundingBoxRight: 7 * text.length,
+      actualBoundingBoxAscent: 8,
+      actualBoundingBoxDescent: 3,
+    })),
     arc: vi.fn(),
     stroke: vi.fn(),
     drawImage,
@@ -194,6 +205,71 @@ it('admits annotation payloads before rasterization and releases completed bitma
   expect(batchRelease).toHaveBeenCalledOnce();
   f.primitives.dispose();
 });
+
+it.each([
+  { preparedWindow: true, preset: 'fade', bounded: true },
+  { preparedWindow: true, preset: 'tracking', bounded: false },
+  { preparedWindow: false, preset: 'fade', bounded: false },
+] as const)(
+  'preserves animated text order and placement with $preset and preparation $preparedWindow',
+  async ({ preparedWindow, preset, bounded }) => {
+    const f = fixture();
+    const clips = ['First', 'Second'].map((text, order) => {
+      const clip = createReviewAnnotationTextClip(text, text, 1, 4, order);
+      return {
+        ...clip,
+        attachment: 'viewport' as const,
+        transform: { ...clip.transform, x: 0.1 + order * 0.05, rotation: order * 0.24 },
+        entrance: { ...clip.entrance, preset },
+      };
+    });
+    const current = {
+      ...scene,
+      annotationEffects: {
+        lane: { enabled: true, instances: [], textClips: clips },
+        segments: [],
+        snapshots: [],
+      },
+    };
+    const geometry = reviewPresentedGeometry(current, dimensions, 1.15);
+    const result = await reviewGpuContentLayers({
+      scene: current,
+      dimensions,
+      base: geometry.layout,
+      geometry,
+      sourceTime: 1.15,
+      fps: 30,
+      original: f.main,
+      primitives: f.primitives,
+      annotations: null,
+      admit() {},
+      signal: new AbortController().signal,
+      preparedWindow,
+    });
+    expect(result.viewportLayers).toHaveLength(1);
+    const layer = result.viewportLayers[0]!;
+    const canvas = vi.mocked(f.resources.canvas).mock;
+    const index = canvas.calls.findIndex(([role]) => role === 'preview-gpu-annotation-text');
+    const { width, height } = canvas.calls[index]![1];
+    const { context } = canvas.results[index]!.value;
+    expect(context.fillText).toHaveBeenNthCalledWith(1, 'First', expect.any(Number), 0);
+    expect(context.fillText).toHaveBeenNthCalledWith(2, 'Second', expect.any(Number), 0);
+    expect(layer.rect.width).toBe(width * 2);
+    expect(layer.rect.height).toBe(height * 2);
+    if (bounded) {
+      expect(width * height).toBeLessThan(
+        (dimensions.backing.width * dimensions.backing.height) / 3
+      );
+      expect(layer.rect.x).toBeGreaterThan(0);
+      expect(layer.rect.y).toBeGreaterThan(0);
+      expect(context.translate).toHaveBeenNthCalledWith(1, -layer.rect.x / 2, -layer.rect.y / 2);
+    } else {
+      expect({ width, height }).toEqual(dimensions.backing);
+      expect(layer.rect).toEqual({ x: 0, y: 0, ...size });
+    }
+    f.primitives.dispose();
+  }
+);
 
 it('clips source-cropped content to the visible video while preserving its annotation layer', async () => {
   const f = fixture();
@@ -386,6 +462,58 @@ it.each(['circle', 'rounded'] as const)(
     expect(f.release).toHaveBeenCalledTimes(4);
   }
 );
+
+it('composes the optical area lens directly with a bounded mask in the projected plane', () => {
+  const f = fixture();
+  const lensSource = { ...f.main, output: size };
+  vi.stubGlobal(
+    'Path2D',
+    class {
+      moveTo() {}
+      lineTo() {}
+      closePath() {}
+    }
+  );
+  try {
+    const result = applyReviewGpuSpotlightFrames({
+      dimensions,
+      frames: [
+        {
+          opening: { x: 0, y: 30, width: 83.5, height: 65 },
+          radius: 16,
+          lens: { scale: 2, optics: 'optical', edgeWidth: 12 },
+          clip: { rect: { x: 2, y: 5, width: 500, height: 300 }, radius: 12 },
+          projection: [1, 0, -3.25, 0, 1, 3.5, 0, 0, 1],
+          dim: 0,
+          blur: 0,
+        },
+      ],
+      source: f.main,
+      sourceForLens: () => lensSource,
+      primitives: f.primitives,
+    });
+    expect(result.layers[0]?.source).toBe(f.main);
+    const layer = result.layers[1]!;
+    expect(layer.source).toBe(lensSource);
+    expect(layer.inverse).toEqual(identity);
+    expect(layer.lens).toMatchObject({
+      bounds: { x: -3.25, y: 33.5, width: 83.5, height: 65 },
+      scale: 2,
+      optics: 'optical',
+      edgeWidth: 12,
+    });
+    expect(layer.alphaMask?.rect).toEqual({ x: 0, y: 31, width: 83, height: 70 });
+    const allocation = vi.mocked(f.resources.canvas).mock;
+    expect(allocation.calls[0]).toEqual(['preview-gpu-lens-mask', { width: 83, height: 70 }]);
+    const { context } = allocation.results[0]!.value;
+    expect(context.translate).toHaveBeenCalledWith(expect.closeTo(0), -31);
+    expect(context.clip).toHaveBeenCalledOnce();
+    expect(context.fill).toHaveBeenCalledOnce();
+  } finally {
+    f.primitives.dispose();
+    vi.unstubAllGlobals();
+  }
+});
 
 it('releases annotation payloads when its GPU borrower cannot be retained', async () => {
   const f = fixture();

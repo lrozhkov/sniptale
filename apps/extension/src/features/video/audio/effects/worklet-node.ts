@@ -29,6 +29,22 @@ interface WorkletOptions {
   onError(error: Error): void;
 }
 
+const moduleRegistrations = new WeakMap<AudioContext, Promise<void>>();
+
+/** Register fixed code once per context. No source, node, or running clock is required. */
+export function preloadAudioProcessingWorklet(context: AudioContext): Promise<void> {
+  const cached = moduleRegistrations.get(context);
+  if (cached) return cached;
+  const registration = Promise.resolve()
+    .then(() => context.audioWorklet.addModule(audioRuntimeAssetUrl('audio-effects/worklet.mjs')))
+    .catch((error: unknown) => {
+      moduleRegistrations.delete(context);
+      throw error;
+    });
+  moduleRegistrations.set(context, registration);
+  return registration;
+}
+
 /** Requires a running 48 kHz context. After admission, owns the reader and node, never the context. */
 export async function createAudioProcessingWorklet(
   options: WorkletOptions
@@ -143,7 +159,7 @@ export async function createAudioProcessingWorklet(
       })
     );
     check();
-    await context.audioWorklet.addModule(audioRuntimeAssetUrl('audio-effects/worklet.mjs'));
+    await preloadAudioProcessingWorklet(context);
     check();
     if (context.state !== 'running') throw new Error('Audio processing context stopped.');
     node = new AudioWorkletNode(context, 'sniptale-audio-processing-v1', {

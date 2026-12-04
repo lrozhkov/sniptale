@@ -163,83 +163,143 @@ async function dragRange(
     );
 }
 
-it('advances the real Gallery playhead without rendering the editor, inspector or lanes per tick', async () => {
-  const fixture = createEditorFixture(integration);
-  integration.index.mockResolvedValue({
-    duration: 4,
-    boundaries: [0, 4],
-    videoCodec: 'vp8',
-    audioCodec: null,
-    container: 'webm',
-    rotation: 0,
-  });
-  integration.useSilentMediaFixture = true;
-  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
-  let now = 0;
-  vi.spyOn(performance, 'now').mockImplementation(() => now);
-  let frameId = 0;
-  const frames = new Map<number, FrameRequestCallback>();
-  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-    frames.set(++frameId, callback);
-    return frameId;
-  });
-  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
-  const tick = async (video: HTMLVideoElement, time: number) => {
-    await act(async () => {
-      now = time * 1000;
-      video.currentTime = time;
-      video.dispatchEvent(new Event('timeupdate'));
-      const callbacks = [...frames.values()];
-      frames.clear();
-      for (const callback of callbacks) callback(now);
-    });
-  };
-  const counters = [integration.editorRender, integration.inspectorRender, integration.laneRender];
-  const playhead = () =>
-    fixture.host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.rulerPlayhead"]')!;
-  for (const counter of counters) counter.mockClear();
-  try {
-    await act(async () =>
-      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+it.each(['ordinary playback', 'a freeze boundary'] as const)(
+  'advances the real Gallery playhead across %s without rendering the editor, inspector or lanes per tick',
+  async (scenario) => {
+    const withFreeze = scenario === 'a freeze boundary';
+    const fixture = createEditorFixture(
+      integration,
+      withFreeze
+        ? {
+            history: [
+              {
+                id: 'add-hold',
+                at: 1,
+                target: 'edit',
+                before: null,
+                after: {
+                  id: 'held-frame',
+                  kind: 'freeze',
+                  start: 1,
+                  end: 1,
+                  requestedStart: 1,
+                  requestedEnd: 1,
+                  duration: 0.5,
+                  frameTime: 0.98,
+                  frameDuration: 0.04,
+                },
+              },
+            ],
+          }
+        : undefined
     );
-    await fixture.click('advancedEditing');
-    await fixture.flush();
-    const video = fixture.host.querySelector<HTMLVideoElement>(
-      '[data-ui="gallery.videoReview.stage"] video'
-    )!;
-    Object.defineProperties(video, {
-      duration: { value: 4 },
-      readyState: { value: 4 },
+    integration.index.mockResolvedValue({
+      duration: 4,
+      boundaries: [0, 4],
+      videoCodec: 'vp8',
+      audioCodec: null,
+      container: 'webm',
+      rotation: 0,
     });
-    await act(async () => {
-      video.dispatchEvent(new Event('loadedmetadata'));
-      video.dispatchEvent(new Event('canplay'));
+    integration.useSilentMediaFixture = true;
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    let frameId = 0;
+    const frames = new Map<number, FrameRequestCallback>();
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.set(++frameId, callback);
+      return frameId;
     });
-    expect(fixture.button('play').disabled).toBe(false);
-    await fixture.click('play');
-    expect(video.play).toHaveBeenCalled();
-    await tick(video, 0.25);
-    expect(video.paused).toBe(false);
-    for (const counter of counters) {
-      expect(counter).toHaveBeenCalled();
-      counter.mockClear();
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+    const tick = async (video: HTMLVideoElement, time: number, mediaTime = time) => {
+      await act(async () => {
+        now = time * 1000;
+        video.currentTime = mediaTime;
+        video.dispatchEvent(new Event('timeupdate'));
+        const callbacks = [...frames.values()];
+        frames.clear();
+        for (const callback of callbacks) callback(now);
+      });
+    };
+    const counters = [
+      integration.editorRender,
+      integration.inspectorRender,
+      integration.laneRender,
+    ];
+    const playhead = () =>
+      fixture.host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.rulerPlayhead"]')!;
+    for (const counter of counters) counter.mockClear();
+    try {
+      await act(async () =>
+        fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+      );
+      await fixture.click('advancedEditing');
+      await fixture.flush();
+      const video = fixture.host.querySelector<HTMLVideoElement>(
+        '[data-ui="gallery.videoReview.stage"] video'
+      )!;
+      Object.defineProperties(video, {
+        duration: { value: 4 },
+        readyState: { value: 4 },
+      });
+      await act(async () => {
+        video.dispatchEvent(new Event('loadedmetadata'));
+        video.dispatchEvent(new Event('canplay'));
+      });
+      expect(fixture.button('play').disabled).toBe(false);
+      await fixture.click('play');
+      expect(video.play).toHaveBeenCalled();
+      await tick(video, 0.25);
+      expect(video.paused).toBe(false);
+      for (const counter of counters) {
+        expect(counter).toHaveBeenCalled();
+        counter.mockClear();
+      }
+      const offset = () =>
+        Number.parseFloat(playhead().style.transform.slice('translateX('.length));
+      let previous = offset();
+      const positions: [number, number][] = withFreeze
+        ? [
+            [0.5, 0.5],
+            [0.75, 0.75],
+            [1, 1],
+            [1.25, 0.98],
+            [1.45, 0.98],
+            [1.65, 0.98],
+            [1.8, 1.15],
+          ]
+        : [
+            [0.5, 0.5],
+            [0.75, 0.75],
+            [1, 1],
+            [1.25, 1.25],
+            [1.5, 1.5],
+          ];
+      for (const [time, mediaTime] of positions) {
+        await tick(video, time, mediaTime);
+        const current = offset();
+        expect(current).toBeGreaterThan(previous);
+        previous = current;
+      }
+      expect(integration.editorRender).not.toHaveBeenCalled();
+      expect(integration.inspectorRender).not.toHaveBeenCalled();
+      expect(integration.laneRender).not.toHaveBeenCalled();
+      expect(
+        fixture.host.querySelector('[data-ui="gallery.videoReview.previewWaiting"]')
+      ).toBeNull();
+      await fixture.click('pause');
+      expect(video.paused).toBe(true);
+      const paused = offset();
+      await fixture.click('timelineStart');
+      expect(video.currentTime).toBe(0);
+      expect(offset()).toBeLessThan(paused);
+    } finally {
+      await fixture.cleanup();
+      integration.useSilentMediaFixture = false;
     }
-    let previous = playhead().style.transform;
-    for (const time of [0.5, 0.75, 1, 1.25, 1.5]) {
-      await tick(video, time);
-      const current = playhead().style.transform;
-      expect(current).not.toBe(previous);
-      previous = current;
-    }
-    expect(integration.editorRender).not.toHaveBeenCalled();
-    expect(integration.inspectorRender).not.toHaveBeenCalled();
-    expect(integration.laneRender).not.toHaveBeenCalled();
-    expect(fixture.host.querySelector('[data-ui="gallery.videoReview.previewWaiting"]')).toBeNull();
-  } finally {
-    await fixture.cleanup();
-    integration.useSilentMediaFixture = false;
   }
-});
+);
 
 it('seeks to midpoint from inspector list and preserves inside playhead on timeline click', async () => {
   const scrollIntoView = Element.prototype.scrollIntoView;

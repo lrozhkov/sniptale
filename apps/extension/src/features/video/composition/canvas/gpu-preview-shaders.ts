@@ -1,10 +1,10 @@
-const geometry = `
-struct Params {
-  inverse: mat3x4f,
-  output: vec4f,
-  rect: vec4f,
-  clip: vec4f,
-  options: vec4f,
+import {
+  borderUniformFields,
+  gpuPreviewBorderFragment,
+  gpuPreviewBorderVertex,
+} from './gpu-preview-border';
+
+const samplingFields = `
   lensRect: vec4f,
   lensOptions: vec4f,
   inversePlane: mat3x4f,
@@ -13,14 +13,26 @@ struct Params {
   focusB: vec4f,
   blurSettings: vec4f,
   depthOptions: vec4f,
-  orientation: vec4f,
-};
-@group(0) @binding(0) var<uniform> u: Params;
-@group(0) @binding(1) var linearSampler: sampler;
+`;
+const triangleVertex = `
 @vertex fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
   let positions = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
   return vec4f(positions[index], 0, 1);
 }
+`;
+const projection = (fields: string, vertex = triangleVertex) => `
+struct Params {
+  inverse: mat3x4f,
+  output: vec4f,
+  rect: vec4f,
+  clip: vec4f,
+  options: vec4f,
+${fields}
+  orientation: vec4f,
+};
+@group(0) @binding(0) var<uniform> u: Params;
+@group(0) @binding(1) var linearSampler: sampler;
+${vertex}
 fn sourcePoint(position: vec2f) -> vec3f {
   let point = vec3f(position / u.output.xy * u.output.zw, 1);
   return vec3f(dot(u.inverse[0].xyz, point), dot(u.inverse[1].xyz, point), dot(u.inverse[2].xyz, point));
@@ -57,6 +69,7 @@ fn samplingCoverage(uv: vec2f, size: vec2f) -> f32 {
   return x * y;
 }
 `;
+const geometry = projection(samplingFields);
 
 // Native Canvas RGB treats SMPTE170M primaries as BT709; external textures retain the gamut.
 // Undo the D65 SMPTE-C-to-BT709 gamut transform, without changing the borrowed source metadata.
@@ -251,8 +264,10 @@ export function gpuPreviewShader(
   external: boolean,
   effects = true,
   masked = false,
-  operation: { clip: boolean; tint: boolean } = { clip: false, tint: false }
+  operation: { clip: boolean; tint: boolean; border?: boolean } = { clip: false, tint: false }
 ): string {
+  if (operation.border)
+    return projection(borderUniformFields, gpuPreviewBorderVertex) + gpuPreviewBorderFragment;
   const base = baseGpuPreviewShader(external, effects, masked);
   if (!operation.clip && !operation.tint) return base;
   const fields = `${masked ? '' : '  alphaMaskRect: vec4f,\n'}  tint: vec4f,\n  operationOptions: vec4f,\n`;

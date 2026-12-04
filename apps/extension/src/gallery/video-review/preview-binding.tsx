@@ -1,3 +1,4 @@
+import { resolveGalleryPreviewRollout } from './preview-rollout';
 import type {
   DecodedGpuSurfaceOwnership,
   ReviewPreviewRendererStatus,
@@ -80,6 +81,7 @@ interface ReviewPreviewRequest {
   resultDuration: number;
   seekRevision: number;
   sourceFrameRate?: number | undefined;
+  renderedRange?: NonNullable<StageProps['cutPreview']>['renderedRange'];
   sourceToResult(time: number): number | null;
 }
 
@@ -394,6 +396,7 @@ function ReviewPreviewStage(
         duration: scene.source.duration,
         edits: scene.edits,
         time: sample.resultTime,
+        renderedRange: request.renderedRange,
       }}
       backgroundPending={status.backgroundPending}
       url={request.sourceIdentity}
@@ -442,6 +445,11 @@ function focusOverlay({ scene, request, overlays, status, commands }: SurfacePro
     selectedKeyId,
     segments
   );
+  const areaOrigin =
+    resolveGalleryPreviewRollout().preparedScene &&
+    (target.editableRegion.border || target.editableRegion.spotlight?.effect === 'magnify')
+      ? 'stage-area'
+      : undefined;
   const followCursor =
     !region.border &&
     !region.spotlight &&
@@ -469,7 +477,7 @@ function focusOverlay({ scene, request, overlays, status, commands }: SurfacePro
         return;
       }
       const adapted = target.toRegionPatch(patch);
-      if (adapted) overlays.zoom.preview(region.id, adapted);
+      if (adapted) overlays.zoom.preview(region.id, adapted, areaOrigin);
     },
     onChange: (patch: Parameters<typeof overlays.zoom.change>[1]) => {
       const adapted = target.toRegionPatch(patch);

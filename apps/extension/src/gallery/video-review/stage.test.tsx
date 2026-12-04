@@ -1322,6 +1322,44 @@ it('retains the decoded native header across detailed pause and playback handoff
   }
 });
 
+it('keeps the native header stable while the manual front shows a local header', () => {
+  const baseHeader = { ...DEFAULT_WINDOW_HEADER, title: 'Base' };
+  const localHeader = { ...baseHeader, title: 'Local' };
+  const header = vi.spyOn(headerPreview, 'useReviewWindowHeader').mockReturnValue({
+    joinColor: '#fff',
+    url: null,
+    image: null,
+    failed: false,
+    retry: vi.fn(),
+  });
+  const props = { scene: { background: disabled, camera: identity, windowHeader: baseHeader } };
+  presentation.active = true;
+  renderStage(props);
+
+  const input: Parameters<
+    typeof import('./use-preview-presentation').useReviewPreviewPresentation
+  >[0] = presentation.input.mock.lastCall![0];
+  const receipt = reviewPresentedGeometry(
+    {
+      source,
+      background: disabled,
+      windowHeader: localHeader,
+      zoomRegions: [],
+      comments: [],
+      keys: [],
+      clicks: [],
+    },
+    { canonical: source, backing: { width: 800, height: 450 } },
+    2
+  );
+  act(() => input.onGeometry?.(receipt, 2, 'blob:review'));
+  expect(header.mock.lastCall![0]).toEqual(baseHeader);
+
+  presentation.active = false;
+  renderStage(props);
+  expect(header.mock.lastCall![0]).toEqual(localHeader);
+});
+
 it('keeps the camera grab surface on the completed outer window rather than the inner content zoom', () => {
   presentation.active = true;
   const camera: QuickEditCameraTransform = {

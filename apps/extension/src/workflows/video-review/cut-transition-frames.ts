@@ -3,6 +3,7 @@ import {
   type reviewCutTransitionAt,
   type ReviewCutTransitionPlan,
 } from '../../features/video/review/cuts';
+import type { PreviewScene } from './preview-scene';
 
 /** Decoded raster with its actual presentation timestamp; a seek request is not frame authority. */
 export interface ReviewTransitionSample {
@@ -32,6 +33,37 @@ type FrameSink = {
 export interface ReviewTransitionFrames {
   left: ReviewTransitionSample;
   right: ReviewTransitionSample;
+}
+
+/** Fixed scene pixels are reusable across a physical join with an independent moving side. */
+export function supportsPreparedReviewCutSide(
+  plan: ReviewCutTransitionPlan,
+  scene: Pick<PreviewScene, 'annotationEffects' | 'sourceStyles'>
+): boolean {
+  if (plan.scope === 'video' || plan.sourceSplit !== undefined) return false;
+  const lane = scene.annotationEffects?.lane;
+  if (plan.type === 'dissolve') {
+    const text = lane?.enabled
+      ? lane.textClips?.filter((clip) => clip.enabled && clip.text.trim())
+      : undefined;
+    if (
+      text?.length &&
+      (text.some((clip) => clip.attachment === 'content') ||
+        lane?.instances.some((item) => item.enabled && item.attachment === 'viewport'))
+    )
+      return false;
+    return (
+      !!scene.sourceStyles?.length ||
+      (!!lane?.enabled && lane.instances.some((item) => item.enabled))
+    );
+  }
+  if (plan.type !== 'gl' || scene.sourceStyles?.length) return false;
+  return !(
+    lane?.enabled &&
+    lane.textClips?.some(
+      (clip) => clip.enabled && clip.attachment === 'viewport' && clip.text.trim()
+    )
+  );
 }
 
 /** Membership is checked after decoding, including range APIs that return a preceding frame. */

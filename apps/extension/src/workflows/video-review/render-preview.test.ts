@@ -17,6 +17,7 @@ import { createNewWorkspacePresentationSettings } from '../../features/video/rev
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
 import { createReviewPreviewRenderer } from './render-preview';
+import * as previewScene from './preview-scene';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { reviewCutTransitionAt } from '../../features/video/review/cuts';
 import { DEFAULT_CAMERA_DEPTH as DEFAULT_QUICK_EDIT_DEPTH } from '../../features/video/project/motion/spatial';
@@ -587,6 +588,48 @@ it('paints cached captions before blackout and retains editor comment visibility
 afterEach(() => {
   vi.resetAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('reuses an unchanged scene revision while admitting independent frame leases', async () => {
+  const { resources } = setup();
+  const renderer = createReviewPreviewRenderer({ resources });
+  const key = vi.spyOn(previewScene, 'reviewPreviewSceneKey');
+  const input = scene();
+  const revision = {};
+  const firstFrame = new AbortController();
+  const signal = new AbortController().signal;
+  try {
+    const first = await renderer.prepare(input, dimensions, firstFrame.signal, revision);
+    const next = await renderer.prepare(input, structuredClone(dimensions), signal, revision);
+    firstFrame.abort();
+    const output = await renderer.render(next, frame());
+    expect(output).toMatchObject({ resultTime: 2 });
+    output.release();
+    expect(next).not.toBe(first);
+    expect(next.generation).toBe(first.generation);
+    expect(key).toHaveBeenCalledOnce();
+    next.release();
+
+    await expect(
+      renderer.prepare(input, dimensions, firstFrame.signal, revision)
+    ).rejects.toThrow();
+    expect(key).toHaveBeenCalledOnce();
+    const resized = { ...dimensions, backing: { width: 800, height: 450 } };
+    const newerRevision = {};
+    for (const [source, size, token] of [
+      [input, resized, revision],
+      [input, resized, newerRevision],
+      [{ ...input }, resized, newerRevision],
+      [input, resized, undefined],
+      [input, resized, undefined],
+    ] as const) {
+      (await renderer.prepare(source, size, signal, token)).release();
+    }
+    expect(key).toHaveBeenCalledTimes(6);
+  } finally {
+    renderer.dispose();
+    key.mockRestore();
+  }
 });
 
 it('composes admitted frames in layer order from frozen settings and reports actual source time', async () => {
@@ -2039,69 +2082,97 @@ it('does not enter the annotation producer when all instances are disabled durin
   }
 });
 
-it('queues two captured camera-scene requests with one exclusive GPU execution', async () => {
-  const { resources } = setup();
-  const { createQuickEditWebcam } = await import('../../features/video/review/advanced/webcam');
-  const input = scene();
-  const sceneWithCamera = {
-    ...input,
-    webcam: createQuickEditWebcam('camera', input.source, input.source),
-  };
-  const entered = Promise.withResolvers<void>();
-  const fence = Promise.withResolvers<void>();
-  const output = {
-    canvas: { ...dimensions.backing } as HTMLCanvasElement,
-    release: vi.fn(),
-    outputKind: 'gpu-surface' as const,
-    retainedProviderBytes: () => 0,
-    isRetiredProvider: () => false,
-  };
-  const gpu = {
-    allocatedBytes: 0,
-    render: vi.fn(),
-    renderPresentation: vi.fn(async () => {
-      entered.resolve();
-      await fence.promise;
-      return output;
-    }),
-    releaseScene: vi.fn(),
-    dispose: vi.fn(),
-  };
-  io.gpu.mockReturnValue(gpu);
-  vi.stubGlobal('navigator', { gpu: {} });
-  const renderer = createReviewPreviewRenderer({
-    resources,
-    maximumInFlight: 2,
-    allowCameraCaptureOverlap: true,
-  });
-  const signal = new AbortController().signal;
-  const prepared = await renderer.prepare(sceneWithCamera, dimensions, signal);
-  expect(renderer.maximumInFlight(sceneWithCamera)).toBe(2);
-  const source = { ...frame().source, videoFrame: () => ({}) as VideoFrame };
-  const request = { ...frame(), source };
-  const first = renderer.renderPresentation(prepared, request, signal, vi.fn());
-  await entered.promise;
-  const next = renderer.renderPresentation(
-    prepared,
-    { ...request, sourceTime: 2, resultTime: 3 },
-    signal,
-    vi.fn()
-  );
-  try {
-    await expect(renderer.renderPresentation(prepared, request, signal, vi.fn())).rejects.toThrow(
-      'already admitted'
+it.each([false, true])(
+  'admits GPU work according to the proof of independent inputs (%s)',
+  async (decoded) => {
+    const { resources } = setup();
+    const { createQuickEditWebcam } = await import('../../features/video/review/advanced/webcam');
+    const input = scene();
+    const sceneWithCamera = {
+      ...input,
+      webcam: createQuickEditWebcam('camera', input.source, input.source),
+    };
+    const entered = Promise.withResolvers<void>();
+    const fence = Promise.withResolvers<void>();
+    const output = {
+      canvas: { ...dimensions.backing } as HTMLCanvasElement,
+      release: vi.fn(),
+      outputKind: 'gpu-surface' as const,
+      retainedProviderBytes: () => 0,
+      isRetiredProvider: () => false,
+    };
+    const gpu = {
+      allocatedBytes: 0,
+      render: vi.fn(),
+      renderPresentation: vi.fn(async () => {
+        entered.resolve();
+        await fence.promise;
+        return output;
+      }),
+      releaseScene: vi.fn(),
+      dispose: vi.fn(),
+    };
+    io.gpu.mockReturnValue(gpu);
+    vi.stubGlobal('navigator', { gpu: {} });
+    const renderer = createReviewPreviewRenderer({
+      resources,
+      maximumInFlight: 2,
+      allowCameraCaptureOverlap: true,
+      allowBoundaryStaging: true,
+    });
+    const signal = new AbortController().signal;
+    const prepared = await renderer.prepare(sceneWithCamera, dimensions, signal);
+    expect(renderer.maximumInFlight(sceneWithCamera)).toBe(2);
+    const source = { ...frame().source, videoFrame: () => ({}) as VideoFrame };
+    const camera = {
+      representedMediaTime: 0.96,
+      generation: 1,
+      source: input.source,
+      placement: sceneWithCamera.webcam.placement,
+      drawable: { draw: vi.fn(), videoFrame: () => ({}) as VideoFrame },
+    };
+    const request = {
+      ...frame(),
+      source,
+      camera,
+      playback: true,
+      ...(decoded ? { hasDecodedInputs: true as const } : {}),
+    };
+    const first = renderer.renderPresentation(prepared, request, signal, vi.fn());
+    await entered.promise;
+    const next = renderer.renderPresentation(
+      prepared,
+      {
+        ...request,
+        sourceTime: 2,
+        resultTime: 3,
+        camera: { ...camera, representedMediaTime: 1.96 },
+      },
+      signal,
+      vi.fn()
     );
-    expect(gpu.renderPresentation).toHaveBeenCalledOnce();
-  } finally {
-    fence.resolve();
-    const results = await Promise.allSettled([first, next]);
-    for (const result of results) if (result.status === 'fulfilled') result.value.release();
-    renderer.dispose();
+    try {
+      await expect(renderer.renderPresentation(prepared, request, signal, vi.fn())).rejects.toThrow(
+        'already admitted'
+      );
+      if (decoded) {
+        await vi.waitFor(() => expect(gpu.renderPresentation).toHaveBeenCalledTimes(2));
+        expect(gpu.renderPresentation).toHaveBeenLastCalledWith(
+          expect.objectContaining({ execution: 'parallel' })
+        );
+      } else expect(gpu.renderPresentation).toHaveBeenCalledOnce();
+    } finally {
+      fence.resolve();
+      const results = await Promise.allSettled([first, next]);
+      for (const result of results) if (result.status === 'fulfilled') result.value.release();
+      renderer.dispose();
+    }
+    expect((await first).sourceTime).toBe(request.sourceTime);
+    expect((await next).sourceTime).toBe(2);
+    expect((await next).cameraMediaTime).toBe(1.96);
+    expect(gpu.renderPresentation).toHaveBeenCalledTimes(2);
   }
-  expect((await first).sourceTime).toBe(request.sourceTime);
-  expect((await next).sourceTime).toBe(2);
-  expect(gpu.renderPresentation).toHaveBeenCalledTimes(2);
-});
+);
 
 it('publishes a completed GPU surface without acquiring a Canvas2D publication lease', async () => {
   const { resources } = setup();
@@ -2154,6 +2225,73 @@ it('publishes a completed GPU surface without acquiring a Canvas2D publication l
   completed.release();
   expect(output.release).toHaveBeenCalledOnce();
   renderer.dispose();
+});
+
+it('keeps a video-only dissolve with native endpoints on the direct GPU presentation route', async () => {
+  vi.stubEnv('VITE_SNIPTALE_PREPARED_PREVIEW', '1');
+  vi.stubGlobal('navigator', { gpu: {} });
+  const { resources } = setup();
+  const output = {
+    canvas: { ...dimensions.backing } as HTMLCanvasElement,
+    release: vi.fn(),
+    outputKind: 'gpu-surface' as const,
+    retainedProviderBytes: () => 0,
+    isRetiredProvider: () => false,
+  };
+  const renderPresentation = vi.fn(async () => output);
+  io.gpu.mockReturnValue({
+    allocatedBytes: 0,
+    render: vi.fn(),
+    renderPresentation,
+    releaseScene: vi.fn(),
+    dispose: vi.fn(),
+  });
+  const renderer = createReviewPreviewRenderer({ resources });
+  const signal = new AbortController().signal;
+  const prepared = await renderer.prepare(scene(), dimensions, signal);
+  const blend = reviewCutTransitionAt(1.8, [
+    {
+      id: 'video-join',
+      type: 'dissolve',
+      scope: 'video',
+      seam: 2,
+      before: 1,
+      after: 1,
+      left: { start: 0, end: 2 },
+      right: { start: 4, end: 8 },
+    },
+  ])!;
+  const toVideoFrame = () => ({}) as VideoFrame;
+  const frames = {
+    left: { timestamp: 1.9, draw: vi.fn(), close: vi.fn(), toVideoFrame },
+    right: { timestamp: 4, draw: vi.fn(), close: vi.fn(), toVideoFrame },
+  };
+  vi.mocked(resources.canvas).mockClear();
+  try {
+    const presented = await renderer.renderPresentation(
+      prepared,
+      {
+        ...frame(),
+        resultTime: 1.8,
+        sourceTime: 1.8,
+        source: { ...frame().source, timestamp: 1.8, videoFrame: toVideoFrame },
+        transition: { blend, frames },
+      },
+      signal,
+      vi.fn()
+    );
+    expect(presented.outputKind).toBe('gpu-surface');
+    expect(renderPresentation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        videoDissolveRaster: frame().source.backing,
+      })
+    );
+    expect(resources.canvas).not.toHaveBeenCalled();
+    presented.release();
+  } finally {
+    prepared.release();
+    renderer.dispose();
+  }
 });
 
 it.each(['abort', 'dispose', 'replace'] as const)(
@@ -2300,11 +2438,13 @@ it('preserves the real Canvas2D context for the default GPU bitmap caller', asyn
 });
 
 it.each([
-  { previousProviderBytes: 0, expectedRetainedBytes: 1000 },
-  { previousProviderBytes: 1500, expectedRetainedBytes: 2500 },
-])(
-  'accounts preparation once for GPU front with retired provider bytes $previousProviderBytes',
-  async ({ previousProviderBytes, expectedRetainedBytes }) => {
+  { previousFrontKind: 'gpu-surface', previousProviderBytes: 0, expectedRetainedBytes: 1000 },
+  { previousFrontKind: 'gpu-surface', previousProviderBytes: 1500, expectedRetainedBytes: 2500 },
+  { previousFrontKind: 'bitmap', previousProviderBytes: 0, expectedRetainedBytes: 1400 },
+  { previousFrontKind: 'bitmap', previousProviderBytes: 1500, expectedRetainedBytes: 2900 },
+] as const)(
+  'accounts preparation for a $previousFrontKind front with retired provider bytes $previousProviderBytes',
+  async ({ previousFrontKind, previousProviderBytes, expectedRetainedBytes }) => {
     const { resources } = setup();
     const bitmap = { width: 100, height: 50, close: vi.fn() };
     vi.stubGlobal(
@@ -2314,7 +2454,7 @@ it.each([
     vi.stubGlobal('navigator', { gpu: {} });
     io.gpu.mockReturnValue({ allocatedBytes: 1000, releaseScene: vi.fn(), dispose: vi.fn() });
     const input = allocationInput();
-    input.publication.previousFrontKind = 'gpu-surface';
+    input.publication.previousFrontKind = previousFrontKind;
     input.publication.previousProviderBytes = previousProviderBytes;
     const replaceLimits = vi.fn();
     const renderer = createReviewPreviewRenderer({
@@ -3345,6 +3485,26 @@ it('admits Canvas after a text edit with retained GPU artwork and front leases',
   }
 });
 
+it('admits prepared GL programs for offline composition without live boundary staging', async () => {
+  const { resources } = setup();
+  io.gpu.mockReturnValue({ allocatedBytes: 0, releaseScene: vi.fn(), dispose: vi.fn() });
+  vi.stubGlobal('navigator', { gpu: {} });
+  vi.stubEnv('VITE_SNIPTALE_PREPARED_PREVIEW', '1');
+  const renderer = createReviewPreviewRenderer({
+    resources,
+    renderer: 'gpu',
+    prepareTransitions: true,
+  });
+  try {
+    const prepared = await renderer.prepare(scene(), dimensions, new AbortController().signal);
+    expect(io.gpu).toHaveBeenCalledWith(expect.objectContaining({ prepareTransitions: true }));
+    expect(io.gpu.mock.lastCall?.[0]).not.toHaveProperty('allowEarlyEffectsWarm');
+    prepared.release();
+  } finally {
+    renderer.dispose();
+  }
+});
+
 it('admits shader-only GL warmup without exclusive execution or boundary graph work', async () => {
   const fixture = await annotationsFixture();
   const { resources } = setup();
@@ -3653,7 +3813,12 @@ it('keeps the previous ready scene intact when source filter admission fails', a
   expect(painter.dispose).toHaveBeenCalledOnce();
 });
 
-async function glAnnotatedCutFixture(range: { start: number; end: number }, count = 1) {
+async function glAnnotatedCutFixture(
+  range: { start: number; end: number },
+  count = 1,
+  borrowFixedCutSide?: () => { bitmap: ImageBitmap; release(): void } | undefined,
+  revision?: object
+) {
   const f = await annotationsFixture();
   const lane = f.input.annotationEffects!.lane;
   lane.instances = Array.from({ length: count }, (_, order) => ({
@@ -3669,6 +3834,7 @@ async function glAnnotatedCutFixture(range: { start: number; end: number }, coun
   const renderPresentation = vi.fn(
     async (_input: {
       annotations?: { prepareGpu: (...args: unknown[]) => Promise<{ release(): void }> } | null;
+      execution?: 'capture-ahead' | 'parallel';
       geometry: { resultTime: number };
       signal: AbortSignal;
     }) => {
@@ -3690,6 +3856,8 @@ async function glAnnotatedCutFixture(range: { start: number; end: number }, coun
     render: vi.fn(async () => true),
     renderPresentation,
     prepareBoundaryPipelines: vi.fn(async () => true),
+    ...(borrowFixedCutSide ? { borrowFixedCutSide } : {}),
+    prepareFixedCutSide: vi.fn(async () => true),
     releaseScene: vi.fn(),
     dispose: vi.fn(),
   };
@@ -3708,7 +3876,7 @@ async function glAnnotatedCutFixture(range: { start: number; end: number }, coun
     annotationExecutor: () => executor,
   });
   const signal = new AbortController().signal;
-  const prepared = await renderer.prepare(f.input, dimensions, signal);
+  const prepared = await renderer.prepare(f.input, dimensions, signal, revision);
   const acquireOutput = vi.fn();
   const source = { ...frame().source, videoFrame: () => ({ timestamp: 1_800_000 }) as VideoFrame };
   const endpoint = { timestamp: 0.99, draw: vi.fn(), close: vi.fn() };
@@ -3789,6 +3957,7 @@ async function glAnnotatedCutFixture(range: { start: number; end: number }, coun
     source,
     makeTransition,
     renderPresentation,
+    prepareFixedCutSide: gpu.prepareFixedCutSide,
     gates: nextGates,
     started: nextStarted,
     close() {
@@ -3821,6 +3990,186 @@ it('uses both GPU presentation slots for an annotated standalone GL transition w
     (await first).release();
     (await second).release();
     expect(drawsBeforeRelease).toBe(2);
+  } finally {
+    g.close();
+  }
+});
+
+it('admits both GPU executions for a queued video-only dissolve with an active annotation', async () => {
+  vi.stubEnv('VITE_SNIPTALE_PREPARED_PREVIEW', '1');
+  const g = await glAnnotatedCutFixture({ start: 0, end: 6 });
+  const toVideoFrame = () => ({}) as VideoFrame;
+  const authored = g.makeTransition('dissolve');
+  const transition = {
+    ...authored,
+    blend: { ...authored.blend, plan: { ...authored.blend.plan, scope: 'video' as const } },
+    frames: {
+      left: { ...authored.frames.left, toVideoFrame },
+      right: { ...authored.frames.right, toVideoFrame },
+    },
+  };
+  const submit = (resultTime: number) =>
+    g.renderer.renderPresentation(
+      g.prepared,
+      {
+        ...frame(),
+        resultTime,
+        source: g.source,
+        playback: true,
+        deadlineSlots: 4,
+        transition,
+      },
+      g.signal,
+      g.acquireOutput
+    );
+  try {
+    const first = submit(1.8);
+    await g.started[0]!.promise;
+    const second = submit(1.85);
+    await flushCutExecution();
+    const drawsBeforeRelease = g.renderPresentation.mock.calls.length;
+    g.gates[0]!.resolve(true);
+    g.gates[1]!.resolve(true);
+    (await first).release();
+    (await second).release();
+    expect(drawsBeforeRelease).toBe(2);
+  } finally {
+    g.close();
+  }
+});
+
+it('overlaps annotated scene dissolves after borrowing the completed fixed endpoint', async () => {
+  const release = vi.fn();
+  const bitmap = {} as ImageBitmap;
+  const borrow = vi.fn(() => ({ bitmap, release }));
+  const g = await glAnnotatedCutFixture({ start: 0, end: 6 }, 1, borrow);
+  const transition = g.makeTransition('dissolve');
+  const submit = (resultTime: number) =>
+    g.renderer.renderPresentation(
+      g.prepared,
+      {
+        ...frame(),
+        resultTime,
+        source: g.source,
+        playback: true,
+        deadlineSlots: 4,
+        transition,
+      },
+      g.signal,
+      g.acquireOutput
+    );
+  try {
+    const first = submit(1.8);
+    await g.started[0]!.promise;
+    const second = submit(1.85);
+    await flushCutExecution();
+    const drawsBeforeRelease = g.renderPresentation.mock.calls.length;
+    const releasedTooSoon = release.mock.calls.length;
+    g.gates[0]!.resolve(true);
+    g.gates[1]!.resolve(true);
+    (await first).release();
+    (await second).release();
+    expect(drawsBeforeRelease).toBe(2);
+    expect(releasedTooSoon).toBe(0);
+    expect(borrow).toHaveBeenCalledTimes(2);
+    expect(release).toHaveBeenCalledTimes(2);
+  } finally {
+    g.close();
+  }
+});
+
+it('keeps endpoint preparation behind queued foreground work', async () => {
+  const g = await glAnnotatedCutFixture({ start: 0, end: 6 });
+  const transition = g.makeTransition('dissolve');
+  const submit = (resultTime: number, cut?: typeof transition) =>
+    g.renderer.renderPresentation(
+      g.prepared,
+      {
+        ...frame(),
+        resultTime,
+        source: g.source,
+        playback: true,
+        deadlineSlots: 4,
+        ...(cut ? { transition: cut } : {}),
+      },
+      g.signal,
+      g.acquireOutput
+    );
+  const prepare = () => g.renderer.prepareFixedCutSide(g.prepared, transition, 30, g.signal);
+  try {
+    const ordinary = submit(0.7);
+    await g.started[0]!.promise;
+    const pending = submit(1.8, transition);
+    await flushCutExecution();
+    expect(prepare()).toBeUndefined();
+    expect(g.prepareFixedCutSide).not.toHaveBeenCalled();
+
+    g.gates[0]!.resolve(true);
+    (await ordinary).release();
+    await g.started[1]!.promise;
+    expect(prepare()).toBeUndefined();
+
+    g.gates[1]!.resolve(true);
+    (await pending).release();
+    expect(await prepare()).toBe(true);
+    expect(g.prepareFixedCutSide).toHaveBeenCalledOnce();
+    expect(g.renderPresentation).toHaveBeenCalledTimes(2);
+  } finally {
+    g.close();
+  }
+});
+
+it('reports prepared cut material for the current scene and returns the probe lease', async () => {
+  const revision = {};
+  const release = vi.fn();
+  const borrow = vi.fn<() => { bitmap: ImageBitmap; release(): void } | undefined>();
+  const g = await glAnnotatedCutFixture({ start: 0, end: 6 }, 1, borrow, revision);
+  const transition = g.makeTransition('dissolve');
+  try {
+    expect(g.renderer.hasPreparedCutSide({}, transition, 1.8, 30)).toBe(false);
+    expect(borrow).not.toHaveBeenCalled();
+    expect(g.renderer.hasPreparedCutSide(revision, transition, 1.8, 30)).toBe(false);
+    borrow.mockReturnValueOnce({ bitmap: {} as ImageBitmap, release });
+    expect(g.renderer.hasPreparedCutSide(revision, transition, 1.8, 30)).toBe(true);
+    expect(borrow).toHaveBeenLastCalledWith(
+      expect.objectContaining({ transition, fps: 30, resultTime: 1.8 })
+    );
+    expect(release).toHaveBeenCalledOnce();
+  } finally {
+    g.close();
+  }
+});
+
+it('advertises queued decoded inputs while drawing their transitions in sequence', async () => {
+  const g = await glAnnotatedCutFixture({ start: 0, end: 6 });
+  const submit = (resultTime: number, hasDecodedInputs?: true) =>
+    g.renderer.renderPresentation(
+      g.prepared,
+      {
+        ...frame(),
+        resultTime,
+        source: g.source,
+        playback: true,
+        deadlineSlots: 4,
+        ...(hasDecodedInputs ? { hasDecodedInputs } : {}),
+        transition: g.makeTransition('dissolve', resultTime),
+      },
+      g.signal,
+      g.acquireOutput
+    );
+  try {
+    const first = submit(1.8, true);
+    await g.started[0]!.promise;
+    const next = submit(1.85);
+    await flushCutExecution();
+    expect(g.renderPresentation).toHaveBeenCalledTimes(1);
+    expect(g.renderPresentation.mock.calls[0]![0].execution).toBe('capture-ahead');
+    g.gates[0]!.resolve(true);
+    (await first).release();
+    await g.started[1]!.promise;
+    expect(g.renderPresentation.mock.calls[1]![0].execution).toBeUndefined();
+    g.gates[1]!.resolve(true);
+    (await next).release();
   } finally {
     g.close();
   }
@@ -4130,12 +4479,14 @@ it('opts into early effects pipeline warm-up only for mounted GPU staging withou
     expect(io.gpu).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
-        maximumPresentationSurfaces: 5,
+        maximumPresentationSurfaces: 8,
+        maximumInFlight: 1,
         allowEarlyEffectsWarm: true,
       })
     );
     expect(io.gpu.mock.calls[1]![0]).not.toHaveProperty('allowEarlyEffectsWarm', true);
     expect(io.gpu.mock.calls[2]![0]).not.toHaveProperty('allowEarlyEffectsWarm', true);
+    expect(io.gpu.mock.calls[2]![0]).toHaveProperty('maximumPresentationSurfaces', 5);
     p1.release();
     p2.release();
     p3.release();
@@ -5695,12 +6046,16 @@ it('publishes GPU foreground without awaiting cold boundary style assets', async
   const prepareBoundaryPipelines = vi.fn(
     async (_input: { styleResources?: ReviewPreviewStyleResources }) => true
   );
+  const prepareFixedCutSide = vi.fn(
+    async (_input: { styleResources?: ReviewPreviewStyleResources; annotations?: unknown }) => true
+  );
   io.gpu.mockReturnValue({
     fallbackReason: undefined,
     allocatedBytes: 0,
     render: vi.fn(),
     renderPresentation,
     prepareBoundaryPipelines,
+    prepareFixedCutSide,
     prepareGlTransition: vi.fn(() => false),
     releaseScene: vi.fn(),
     dispose: vi.fn(),
@@ -5724,10 +6079,41 @@ it('publishes GPU foreground without awaiting cold boundary style assets', async
   const styled = {
     ...scene(),
     sourceStyles: projectQuickEditSourceStyles([futureStyle], segments),
+    annotationEffects: {
+      lane: {
+        enabled: true,
+        instances: [],
+        textClips: [createReviewAnnotationTextClip('screen', 'Title', 1, 4, 0)],
+      },
+      segments,
+      snapshots: [],
+    },
   };
   const fakeVideoFrame = { timestamp: 1_500_000, close: vi.fn() } as unknown as VideoFrame;
   const acquireOutput = vi.fn();
-  const renderer = createReviewPreviewRenderer({ resources, renderer: 'gpu', readAsset });
+  const renderer = createReviewPreviewRenderer({
+    resources,
+    renderer: 'gpu',
+    readAsset,
+    allowBoundaryStaging: true,
+  });
+  const cut = {
+    blend: reviewCutTransitionAt(1.8, [
+      {
+        id: 'style-seam',
+        type: 'dissolve',
+        seam: 2,
+        before: 0.5,
+        after: 0.5,
+        left: { start: 0, end: 2 },
+        right: { start: 3, end: 5 },
+      },
+    ])!,
+    frames: {
+      left: { timestamp: 1.99, draw: vi.fn(), close: vi.fn() },
+      right: { timestamp: 3, draw: vi.fn(), close: vi.fn() },
+    },
+  };
   const signal = new AbortController().signal;
   try {
     const prepared = await renderer.prepare(styled, dimensions, signal);
@@ -5754,6 +6140,8 @@ it('publishes GPU foreground without awaiting cold boundary style assets', async
     expect(readAsset).not.toHaveBeenCalled();
     expect(io.header).not.toHaveBeenCalled();
     expect(prepareBoundaryPipelines).not.toHaveBeenCalled();
+    expect(renderer.prepareFixedCutSide(prepared, cut, 30, signal)).toBeUndefined();
+    expect(prepareFixedCutSide).not.toHaveBeenCalled();
 
     // 2. Boundary with no style demands still runs advisory prepareBoundaryPipelines.
     const emptyBoundaryOut = await renderer.renderPresentation(
@@ -5832,6 +6220,13 @@ it('publishes GPU foreground without awaiting cold boundary style assets', async
     const warmStyle = prepareBoundaryPipelines.mock.calls.at(-1)![0].styleResources!;
     expect(warmStyle.backgrounds.get('asset:future-bg')).toBe(bgBitmap);
     expect([...warmStyle.headers.values()]).toEqual([hdrBitmap]);
+    expect(await renderer.prepareFixedCutSide(prepared, cut, 30, signal)).toBe(true);
+    expect(prepareFixedCutSide.mock.calls.at(-1)![0].annotations).toBeNull();
+    const fixedStyle = prepareFixedCutSide.mock.calls.at(-1)![0].styleResources!;
+    expect(fixedStyle.backgrounds.get('asset:future-bg')).toBe(bgBitmap);
+    expect([...fixedStyle.headers.values()]).toEqual([hdrBitmap]);
+    expect(readAsset).toHaveBeenCalledTimes(1);
+    expect(io.header).toHaveBeenCalledTimes(1);
 
     prepared.release();
   } finally {
@@ -5841,6 +6236,105 @@ it('publishes GPU foreground without awaiting cold boundary style assets', async
   expect(bgBitmap.close).toHaveBeenCalledOnce();
   expect(hdrBitmap.close).toHaveBeenCalledOnce();
 });
+
+it.each([true, false])(
+  'prepares the incoming header after publishing an ordinary frame, with shadow %s',
+  async (withShadow) => {
+    vi.stubEnv('VITE_SNIPTALE_PREPARED_PREVIEW', '1');
+    vi.stubGlobal('navigator', { ...navigator, gpu: {} });
+    const { resources } = setup();
+    const headerGate = Promise.withResolvers<ImageBitmap>();
+    const header = { width: 640, height: 30, close: vi.fn() } as unknown as ImageBitmap;
+    io.header.mockImplementation(() => headerGate.promise);
+    const prepareStyleArtwork = vi.fn(async () => true);
+    const renderPresentation = vi.fn(
+      async (_input: { styleResources: { headers: ReadonlyMap<string, ImageBitmap> } }) => ({
+        canvas: {} as HTMLCanvasElement,
+        outputKind: 'gpu-surface' as const,
+        release: vi.fn(),
+        retainedProviderBytes: () => 0,
+        isRetiredProvider: () => false,
+      })
+    );
+    io.gpu.mockReturnValue({
+      allocatedBytes: 0,
+      render: vi.fn(),
+      renderPresentation,
+      prepareStyleArtwork,
+      releaseScene: vi.fn(),
+      dispose: vi.fn(),
+    });
+    const segments = buildReviewTimeMap(10, []);
+    const style = createQuickEditSourceStyle({
+      id: 'incoming-decoration',
+      placement: { start: 2, end: 4, visualAnchor: anchorReviewVisualSource({ start: 2, end: 4 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'solid',
+          color: '#315f7dff',
+          layout: {
+            padding: 38,
+            cornerRadius: 16,
+            ...(withShadow ? { shadow: { color: '#181828cc', intensity: 55 } } : {}),
+          },
+        },
+        windowHeader: { ...DEFAULT_WINDOW_HEADER, style: 'macos', title: 'Incoming' },
+      },
+    })!;
+    const styled = { ...scene(), sourceStyles: projectQuickEditSourceStyles([style], segments) };
+    const renderer = createReviewPreviewRenderer({
+      resources,
+      renderer: 'gpu',
+      allowBoundaryStaging: true,
+    });
+    const signal = new AbortController().signal;
+    try {
+      const prepared = await renderer.prepare(styled, dimensions, signal);
+      const source = {
+        ...frame().source,
+        videoFrame: () => ({ timestamp: 1_000_000, close: vi.fn() }) as unknown as VideoFrame,
+      };
+      const draw = (resultTime: number) =>
+        renderer.renderPresentation(
+          prepared,
+          {
+            ...frame(),
+            resultTime,
+            sourceTime: resultTime,
+            playback: true,
+            source,
+          },
+          signal,
+          vi.fn()
+        );
+      const first = await draw(1);
+      expect(first.outputKind).toBe('gpu-surface');
+      first.release();
+      await vi.waitFor(() => expect(io.header).toHaveBeenCalledOnce());
+      expect(prepareStyleArtwork).not.toHaveBeenCalled();
+      headerGate.resolve(header);
+      if (withShadow) {
+        await vi.waitFor(() =>
+          expect(prepareStyleArtwork).toHaveBeenCalledWith(
+            expect.objectContaining({ resultTime: 2, dimensions })
+          )
+        );
+      }
+      (await draw(2)).release();
+      expect([...renderPresentation.mock.lastCall![0].styleResources.headers.values()]).toEqual([
+        header,
+      ]);
+      expect(io.header).toHaveBeenCalledOnce();
+      expect(prepareStyleArtwork).toHaveBeenCalledTimes(withShadow ? 1 : 0);
+      prepared.release();
+    } finally {
+      headerGate.resolve(header);
+      renderer.dispose();
+    }
+    expect(header.close).toHaveBeenCalledOnce();
+  }
+);
 
 it('resolves per-side history Magnify headers once across scene transitions', async () => {
   const { resources } = setup();

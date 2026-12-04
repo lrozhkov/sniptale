@@ -16,7 +16,23 @@ export function createReviewPreviewFrameExecution(maximum: 1 | 2) {
       next.start();
     }
   };
+  const occupy = (isExclusive: boolean) => {
+    running++;
+    exclusive = isExclusive;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      running--;
+      if (isExclusive) exclusive = false;
+      drain();
+    };
+  };
   return {
+    tryAcquireShared(): (() => void) | undefined {
+      if (waiting.length || exclusive || running >= maximum) return;
+      return occupy(false);
+    },
     acquire(isExclusive: boolean, signal: AbortSignal): Promise<() => void> {
       signal.throwIfAborted();
       return new Promise((resolve, reject) => {
@@ -32,16 +48,7 @@ export function createReviewPreviewFrameExecution(maximum: 1 | 2) {
           exclusive: isExclusive,
           start() {
             signal.removeEventListener('abort', abort);
-            running++;
-            exclusive = isExclusive;
-            let released = false;
-            resolve(() => {
-              if (released) return;
-              released = true;
-              running--;
-              if (isExclusive) exclusive = false;
-              drain();
-            });
+            resolve(occupy(isExclusive));
           },
         };
         waiting.push(waiter);

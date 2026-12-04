@@ -364,6 +364,48 @@ it('validates private spotlight-dim sources and accounts for compact aperture in
   expect(plan.hasSpotlightDim).toBe(true);
   expect(gpuPreviewTextureBytes([spotlightLayer])).toBe(64 * 36 * 4 + 16 * 12 * 4);
 
+  const cache = { key: 'independent-aperture', revision: {} };
+  const cropped = (crop: typeof region): GpuPreviewLayer => ({
+    ...spotlightLayer,
+    source: {
+      ...source,
+      apertureCrop: { region: crop, cache },
+      ...buildSpotlightCoverageTable(0.6, 1, region, { openingCrop: crop }),
+    },
+  });
+  const footprint = { x: 8, y: 8, width: 7, height: 6 };
+  const firstCrop = cropped(footprint);
+  const secondCrop = cropped(footprint);
+  const request = {
+    output: { width: 64, height: 36 },
+    logical: { width: 64, height: 36 },
+    signal: new AbortController().signal,
+  };
+  expect(
+    validateGpuPreviewFrame({ ...request, layers: [firstCrop, secondCrop] }, 8192).retainedKeys.has(
+      cache.key
+    )
+  ).toBe(true);
+  expect(gpuPreviewTextureBytes([firstCrop, secondCrop])).toBe(2 * 64 * 36 * 4 + 7 * 6 * 4);
+  expect(() =>
+    validateGpuPreviewFrame(
+      {
+        ...request,
+        layers: [firstCrop, cropped({ ...footprint, x: 10 })],
+      },
+      8192
+    )
+  ).toThrow('conflicting sources');
+  expect(() =>
+    validateGpuPreviewFrame(
+      {
+        ...request,
+        layers: [cropped({ ...footprint, width: 64 })],
+      },
+      8192
+    )
+  ).toThrow('spotlight source');
+
   const lostAperture: GpuPreviewSpotlightDimSource = {
     ...source,
     aperture: { width: 0, height: 0 } as HTMLCanvasElement,

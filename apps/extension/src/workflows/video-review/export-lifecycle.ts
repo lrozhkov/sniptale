@@ -344,6 +344,7 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
   const advanced = {
     ui: workspace.advanced.ui,
     ...document.advancedContent,
+    focusTimeline: fullMap,
     ...(document.advancedContent.webcam
       ? { cameraTimeline: buildReviewCameraTimeMap(index.duration, document.edits) }
       : {}),

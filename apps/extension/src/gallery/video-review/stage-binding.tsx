@@ -121,6 +121,7 @@ function useReviewStageCamera(
     () => (selected ? projectReviewFocus([selected], props.focusTimeMap) : []),
     [selected, props.focusTimeMap]
   );
+  const projectedRegionIds = projected.map(({ id }) => id);
   const hasKeys = Boolean(selected?.keys?.length);
   const selectedKey = props.selectedFocusKeyId
     ? selected?.keys?.find((key) => key.id === props.selectedFocusKeyId)
@@ -304,13 +305,15 @@ function useReviewStageCamera(
   return {
     camera,
     regions: retained.regions,
+    projectedRegionIds,
     sceneInput: retained.input,
     verifyBackgroundRaster: retained.verifyBackgroundRaster,
   };
 }
 
 export function ReviewStageBinding(props: ReviewStageBindingProps) {
-  const { camera, regions, sceneInput, verifyBackgroundRaster } = useReviewStageCamera(props);
+  const { camera, regions, projectedRegionIds, sceneInput, verifyBackgroundRaster } =
+    useReviewStageCamera(props);
   const image = useReviewBackgroundImage(sceneInput.background, props.backgroundPending, {
     verifyRaster: verifyBackgroundRaster,
   });
@@ -390,7 +393,7 @@ export function ReviewStageBinding(props: ReviewStageBindingProps) {
           windowHeader: props.windowHeader,
           focus: { regions, time: props.outputTime },
         }}
-        {...(props.zoomOverlay ? { zoom: props.zoomOverlay } : {})}
+        {...(props.zoomOverlay ? { zoom: { ...props.zoomOverlay, projectedRegionIds } } : {})}
         comments={{
           items: props.overlaysVisible ? props.comments : [],
           annotations: props.annotations,

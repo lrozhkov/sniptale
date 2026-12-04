@@ -1,3 +1,4 @@
+import { projectInteriorGpuLayer } from '../../features/video/composition/canvas/gpu-preview-bounds';
 import { expect, it } from 'vitest';
 import { reviewGpuAnnotationLayer } from './gpu-preview-annotations';
 import {
@@ -35,6 +36,32 @@ it.each([0, 0.7, -0.5, Math.PI / 2])(
     }
   }
 );
+it('projects interior ink through the camera and keeps the original pass at a crop or rounded edge', () => {
+  const plane = { x: 0, y: 0, width: 200, height: 100 };
+  const rotation = Math.PI / 6;
+  const layer = reviewGpuAnnotationLayer(
+    {
+      instance: { transform: { x: 0.4, y: 0.4, width: 0.2, height: 0.2, rotation } },
+      bitmap: { width: 40, height: 20 } as ImageBitmap,
+      bitmapBounds: { x: 0, y: 0, width: 1, height: 1 },
+    },
+    plane
+  );
+  const camera = [0.5, 0, 3, 0, 0.5, 4, 0, 0, 1] as const;
+  const interior = projectInteriorGpuLayer(layer, camera, [{ rect: plane, radius: 4 }]);
+  expect(interior?.source).toBe(layer.source);
+  const point = projectQuickEditPoint(invertQuickEditProjection(interior!.inverse)!, {
+    x: 10,
+    y: 0,
+  });
+  expect(point?.x).toBeCloseTo((100 + 10 * Math.cos(rotation) - 3) * 2);
+  expect(point?.y).toBeCloseTo((50 + 10 * Math.sin(rotation) - 4) * 2);
+  const cropped = { x: 80, y: 20, width: 70, height: 60 };
+  expect(projectInteriorGpuLayer(layer, camera, [{ rect: cropped, radius: 0 }])).toBeNull();
+  expect(
+    projectInteriorGpuLayer(layer, camera, [{ rect: { ...cropped, x: 68 }, radius: 12 }])
+  ).toBeNull();
+});
 it('uses the selected content or viewport plane without refitting a non-square raster', () => {
   const entry = {
     instance: { transform: { x: 0.1, y: 0.2, width: 0.5, height: 0.4, rotation: 0 } },

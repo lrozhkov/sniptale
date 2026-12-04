@@ -1,3 +1,4 @@
+import { resolveGalleryPreviewRollout } from './preview-rollout';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import type { ReviewEdit } from '../../features/video/review/types';
 import { projectReviewFreezeLaneMap } from '../../features/video/review/timeline';
@@ -54,9 +55,11 @@ import type {
 
 /** Seek-scale discontinuity before external clips are stopped and rescheduled. */
 const SEEK_RESCHEDULE_SECONDS = 0.15;
+const CLIP_PREPARATION_SECONDS = 2;
 
 /** One Web Audio owner per element; the context outlives switched resources. */
 const elementEngines = new WeakMap<HTMLMediaElement, ReviewAudioEngine>();
+const preloadingEngines = new WeakSet<ReviewAudioEngine>();
 
 interface OriginalAudioSource {
   file: Blob;
@@ -92,7 +95,8 @@ interface ReviewAudioRuntimeProps {
   /** Gallery commands own playback; React updates only supply the accepted audio plan. */
   transportControl?: ReviewAudioTransportControl;
   originalSource?: OriginalAudioSource;
-  mappedOriginal?: boolean;
+  /** A confirmed independent picture can also use graph-owned dry audio on uninterrupted footage. */
+  mappedOriginal?: boolean | 'continuous';
   video: RefObject<HTMLVideoElement | null>;
   playing: boolean;
   silent?: boolean;
@@ -145,29 +149,37 @@ function useElementAudioEngine(latest: { current: ReviewAudioRuntimeProps }) {
     if (element && elementEngines.get(element) === engine) elementEngines.delete(element);
     engine.dispose();
   }, []);
-  const peek = useCallback((): ReviewAudioEngine | null => {
-    if (effectLifetime.current.releasing) return null;
-    const element = latest.current.video.current;
-    if (engineRef.current && elementRef.current === element) return engineRef.current;
-    if (engineRef.current) dispose();
-    return (element && elementEngines.get(element)) ?? null;
-  }, [dispose, latest]);
-  const get = useCallback((): ReviewAudioEngine | null => {
-    const shared = peek();
-    if (shared) {
-      engineRef.current = shared;
-      elementRef.current = latest.current.video.current;
-      return shared;
-    }
-    const element = latest.current.video.current;
-    if (!element) return null;
-    const created = (latest.current.createEngine ?? createReviewAudioEngine)(element);
-    if (!created) return null;
-    elementEngines.set(element, created);
-    engineRef.current = created;
-    elementRef.current = element;
-    return created;
-  }, [latest, peek]);
+  const peek = useCallback(
+    (includePreload = false): ReviewAudioEngine | null => {
+      if (effectLifetime.current.releasing) return null;
+      const element = latest.current.video.current;
+      if (engineRef.current && elementRef.current !== element) dispose();
+      const engine = engineRef.current ?? (element && elementEngines.get(element));
+      return engine && (includePreload || !preloadingEngines.has(engine)) ? engine : null;
+    },
+    [dispose, latest]
+  );
+  const get = useCallback(
+    (preload = false): ReviewAudioEngine | null => {
+      const shared = peek(true);
+      if (shared) {
+        if (!preload) preloadingEngines.delete(shared);
+        engineRef.current = shared;
+        elementRef.current = latest.current.video.current;
+        return shared;
+      }
+      const element = latest.current.video.current;
+      if (!element) return null;
+      const created = (latest.current.createEngine ?? createReviewAudioEngine)(element);
+      if (!created) return null;
+      elementEngines.set(element, created);
+      if (preload) preloadingEngines.add(created);
+      engineRef.current = created;
+      elementRef.current = element;
+      return created;
+    },
+    [latest, peek]
+  );
   useEffect(() => {
     const ownership = effectLifetime.current;
     const lifetime = ++ownership.revision;
@@ -210,7 +222,11 @@ export function useReviewEditorAudioRuntime(args: ReviewEditorAudioRuntimeProps)
     seekRevision: args.seekRevision,
     original: args.originalAudio,
     ...(args.originalSource ? { originalSource: args.originalSource } : {}),
-    ...(args.mappedOriginal ? { mappedOriginal: true } : {}),
+    ...(args.mappedOriginal
+      ? {
+          mappedOriginal: resolveGalleryPreviewRollout().preparedScene ? 'continuous' : true,
+        }
+      : {}),
     voiceover: args.voiceover,
     music: args.music,
     ...(args.actionPlan ? { actionPlan: args.actionPlan } : {}),
@@ -234,6 +250,7 @@ class ReviewAudioPlaybackSession {
     }
   >();
   private processedTimer: ReturnType<typeof setTimeout> | null = null;
+  private plainTimer: ReturnType<typeof setTimeout> | null = null;
   private stagedProcessingKey = '';
   private requestedPlayback = false;
   private requestedProcessingKey = '';
@@ -290,6 +307,8 @@ class ReviewAudioPlaybackSession {
     this.pendingNativeFallback = null;
     if (this.processedTimer !== null) clearTimeout(this.processedTimer);
     this.processedTimer = null;
+    if (this.plainTimer !== null) clearTimeout(this.plainTimer);
+    this.plainTimer = null;
     for (const value of this.processed.values())
       void value.pending.then(
         (clip) => clip.dispose(),
@@ -416,6 +435,11 @@ class ReviewAudioPlaybackSession {
         await engine.resume();
         for (const entry of plainEntries) {
           if (!valid()) return false;
+          if (
+            current.transportControl &&
+            entry.timelineStart > current.outputTime + CLIP_PREPARATION_SECONDS
+          )
+            continue;
           await this.preparePlainClip(entry, engine, controller.signal);
         }
         if (!valid()) return false;
@@ -654,19 +678,45 @@ class ReviewAudioPlaybackSession {
       this.fail(job, error);
     }
   }
-  private async startPlain(job: PlaybackJob) {
-    if (!this.active(job)) return;
+  private startPlain(job: PlaybackJob) {
     const plan = buildQuickEditAudioPlan({
       voiceover: job.current.voiceover,
       music: job.current.music,
-    });
-    for (const entry of plan) {
-      if (
-        (job.preserveMusic && entry.lane === 'music') ||
-        entry.timelineStart + entry.duration <= job.current.outputTime ||
-        hasReviewAudioProcessing(entry.audioProcessing)
-      )
-        continue;
+    }).filter(
+      (entry) =>
+        !(job.preserveMusic && entry.lane === 'music') &&
+        entry.timelineStart + entry.duration > job.current.outputTime &&
+        !hasReviewAudioProcessing(entry.audioProcessing)
+    );
+    if (job.current.transportControl) plan.sort((a, b) => a.timelineStart - b.timelineStart);
+    return this.schedulePlainFrom(job, plan, 0);
+  }
+  private async schedulePlainFrom(
+    job: PlaybackJob,
+    plan: readonly QuickEditAudioPlanEntry[],
+    index: number
+  ) {
+    for (; index < plan.length; index++) {
+      if (!this.active(job) || !this.anchor) return;
+      const entry = plan[index]!;
+      if (job.current.transportControl) {
+        const outputTime = this.anchor.outputTime + job.engine.now() - this.anchor.audioNow;
+        const lead = entry.timelineStart - outputTime - CLIP_PREPARATION_SECONDS;
+        if (lead > 0) {
+          // Recheck the audio clock on wake. It can stop advancing while the device is suspended.
+          this.plainTimer = setTimeout(
+            () => {
+              this.plainTimer = null;
+              void this.schedulePlainFrom(job, plan, index).catch((error: unknown) =>
+                this.fail(job, error)
+              );
+            },
+            Math.min(2_147_483_647, Math.max(1, Math.ceil(lead * 1000)))
+          );
+          return;
+        }
+        if (entry.timelineStart + entry.duration <= outputTime) continue;
+      }
       const prepared =
         this.prepared.get(this.plainKey(entry)) ??
         (await this.preparePlainClip(entry, job.engine, job.signal));
@@ -748,7 +798,8 @@ class ReviewAudioPlaybackSession {
       this.originalsWithoutAudio.has(source.file) ||
       (!independent &&
         (!current.mappedOriginal ||
-          !source.segments.some((segment) => segment.kind === 'cut') ||
+          (current.mappedOriginal !== 'continuous' &&
+            !source.segments.some((segment) => segment.kind === 'cut')) ||
           this.unavailableMappedOriginals.has(source.file) ||
           hasReviewAudioProcessing(current.original.audioProcessing)))
     )
@@ -781,7 +832,7 @@ class ReviewAudioPlaybackSession {
     const mapped = this.mapsOriginal(current);
     for (const entry of entries) {
       if (!valid()) return;
-      if (entry.timelineStart > current.outputTime + 2) continue;
+      if (entry.timelineStart > current.outputTime + CLIP_PREPARATION_SECONDS) continue;
       const dryOriginal = mapped && entry.lane === 'original';
       if (dryOriginal && !this.mapsOriginal(current)) continue;
       try {
@@ -861,7 +912,7 @@ class ReviewAudioPlaybackSession {
   ownsMappedOriginal(current: ReviewAudioRuntimeProps) {
     return (
       !current.silent &&
-      (current.mappedOriginal === true || this.mappedOriginalIndependent) &&
+      (!!current.mappedOriginal || this.mappedOriginalIndependent) &&
       !current.original.muted &&
       current.original.volume > 0 &&
       this.mappedOriginalReady &&
@@ -990,7 +1041,7 @@ class ReviewAudioPlaybackSession {
         if (!this.active(job) || !this.anchor) return;
         if (
           !remainsMapped(entry) ||
-          entry.timelineStart > outputTime + 2 ||
+          entry.timelineStart > outputTime + CLIP_PREPARATION_SECONDS ||
           entry.timelineStart + entry.duration <= outputTime ||
           this.processed.get(entry.clipId)?.scheduled
         )
@@ -1206,6 +1257,25 @@ export function useReviewAudioRuntime(props: ReviewAudioRuntimeProps) {
       session.current = null;
     };
   }, [get, peek, props.sessionKey]);
+  const preloadOriginal =
+    props.mappedOriginal === 'continuous' &&
+    !props.silent &&
+    !props.original.muted &&
+    props.original.volume > 0;
+  useEffect(() => {
+    const file = props.originalSource?.file;
+    if (!preloadOriginal || !file) return;
+    const controller = new AbortController();
+    void Promise.resolve()
+      .then(() => {
+        if (!controller.signal.aborted)
+          return get(true)?.preloadOriginal?.(file, controller.signal);
+      })
+      .catch(() => {
+        // The Play command retries preparation and owns the established fallback.
+      });
+    return () => controller.abort();
+  }, [get, preloadOriginal, props.originalSource?.file, props.sessionKey]);
   useEffect(() => {
     if (props.transportControl) return;
     if (props.playing) {
@@ -1281,12 +1351,21 @@ export function useReviewAudioRuntime(props: ReviewAudioRuntimeProps) {
   );
   const stopPlayback = useCallback(() => session.current?.stop(), []);
   const readAudioClock = useCallback((): ReviewTransportAudioClock | null => {
-    if (latest.current.silent) return null;
+    const current = latest.current;
+    if (current.silent) return null;
     const sample = peek()?.readActiveClock?.() ?? null;
     if (!sample) return null;
-    return session.current?.ownsMappedOriginal(latest.current)
-      ? { ...sample, ownsMappedOriginal: true }
-      : sample;
+    if (session.current?.ownsMappedOriginal(current))
+      return { ...sample, ownsMappedOriginal: true };
+    const media = current.video.current;
+    if (
+      current.mappedOriginal === 'continuous' &&
+      (current.original.muted || current.original.volume === 0) &&
+      media &&
+      (media.muted || media.volume === 0)
+    )
+      return { ...sample, nativeElementSilent: true };
+    return sample;
   }, [peek]);
   return { audition, stopAudition, preparePlayback, startPlayback, stopPlayback, readAudioClock };
 }

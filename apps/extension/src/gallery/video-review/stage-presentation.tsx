@@ -28,6 +28,7 @@ import type {
 import { ReviewButton } from './controls';
 import { useReviewPreviewPresentation } from './use-preview-presentation';
 import type { ReviewStageScene } from './stage-geometry';
+import type { ReviewStageFocus } from './stage-focus';
 import type {
   CanvasComment,
   ReviewAnnotation,
@@ -50,6 +51,7 @@ type PresentationProps = {
   url: string;
   source: ReviewSource;
   scene?: ReviewStageScene;
+  zoom?: Pick<ReviewStageFocus, 'region' | 'projectedRegionIds' | 'selectedKeyId'> | undefined;
   outerFadePlan?: PreviewInput['scene']['outerFadePlan'];
   watermark?:
     | { settings?: PreviewInput['scene']['watermark']; pending?: boolean | undefined }
@@ -161,9 +163,10 @@ export function useStagePresentation(
   size: { width: number; height: number },
   onGeometry?: PreviewInput['onGeometry']
 ) {
-  const [interacting, setInteracting] = useState(false);
+  const [interaction, setInteraction] = useState<number | null>(null);
+  const nextInteraction = useRef(0);
   useEffect(() => {
-    const finish = () => setInteracting(false);
+    const finish = () => setInteraction(null);
     const cancel = (event: KeyboardEvent) => {
       if (event.key === 'Escape') finish();
     };
@@ -179,6 +182,22 @@ export function useStagePresentation(
     };
   }, []);
   const recordingHistory = useContext(ReviewRecordingHistoryContext);
+  const focus = props.zoom?.region;
+  const areaKind = focus?.border
+    ? 'border'
+    : focus?.spotlight?.effect === 'magnify'
+      ? 'spotlight'
+      : null;
+  const focusAreaGesture: PreviewInput['focusAreaGesture'] =
+    interaction !== null && focus && areaKind
+      ? {
+          id: focus.id,
+          projectedRegionIds: props.zoom?.projectedRegionIds,
+          keyId: props.zoom?.selectedKeyId,
+          kind: areaKind,
+          sequence: interaction,
+        }
+      : undefined;
   const presentation = useReviewPreviewPresentation({
     video: props.video,
     ...(onGeometry ? { onGeometry } : {}),
@@ -201,11 +220,12 @@ export function useStagePresentation(
     css: size,
     preferences: props.preview?.preferences ?? DEFAULT_QUICK_PREVIEW_PREFERENCES,
     playing: props.preview?.playing ?? false,
-    interacting: interacting || !!props.preview?.interacting,
+    interacting: interaction !== null || !!props.preview?.interacting,
     annotationMovement: props.annotationEditing?.editor.movement,
     annotationGesture: props.annotationEditing?.editor.lane?.instances.find(
       (entry) => entry.id === props.annotationEditing?.editor.gestureId
     ),
+    focusAreaGesture,
     visible: true,
     pausedSourceTime: props.comments?.time ?? props.video.current?.currentTime ?? 0,
     pausedResultTime: props.scene?.focus?.time ?? 0,
@@ -254,7 +274,7 @@ export function useStagePresentation(
         event.target.closest('[data-ui="gallery.videoReview.captionConflicts"]')
       )
         return;
-      if (event.button === 0) setInteracting(true);
+      if (event.button === 0) setInteraction(++nextInteraction.current);
     },
   };
 }

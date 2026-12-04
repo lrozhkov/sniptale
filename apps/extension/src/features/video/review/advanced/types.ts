@@ -433,6 +433,8 @@ export interface QuickEditSourceStyleSlice {
 /** Advanced quick-editor state persisted beside the edit history in the same workspace record. */
 export interface QuickEditAdvancedState extends QuickEditAdvancedContent {
   ui: QuickEditUiState;
+  /** Current scene map for Focus and cursor projection. The workspace parser never loads it. */
+  focusTimeline?: readonly ReviewTimeSegment[];
   /** Derived from the active edits by preview and export. The workspace parser never loads it. */
   cameraTimeline?: readonly ReviewTimeSegment[];
   /** Derived audio lane clock when Freeze settings differ from the scene clock. */

@@ -459,7 +459,7 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
             zoomPreview={(region, previewing = false) => {
               const target = resolveEditableFocusTarget(region, selectedKeyId, segments);
               const previewTarget = resolveEditableFocusTarget(
-                zoom.previewRegion(region),
+                previewing ? zoom.previewRegion(region) : region,
                 selectedKeyId,
                 segments
               );
@@ -508,7 +508,11 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
                     },
                   }}
                   focus={{
-                    regions: selectedReviewCameraRegions(props, selectedHistory.telemetry),
+                    regions: selectedReviewCameraRegions(
+                      props,
+                      selectedHistory.telemetry,
+                      previewing
+                    ),
                     time: sampleTime,
                   }}
                   background={appearance.background}
@@ -550,23 +554,21 @@ function selectedPreviewComposition(region: QuickEditZoomRegion, hasCursor: bool
 /** The selected preview consumes the source/time-mapped camera policy shared with export. */
 function selectedReviewCameraRegions(
   props: SelectedPropertiesProps,
-  facts: LoadedReview['telemetry']
+  facts: LoadedReview['telemetry'],
+  previewing: boolean
 ) {
   const { advanced, resource, zoom } = props;
+  const regions = previewing
+    ? advanced.zoom.regions.map((region) => zoom.previewRegion(region))
+    : advanced.zoom.regions;
+  const focusTimeline =
+    advanced.focusTimeline ??
+    buildReviewTimeMap(resource.source.duration, resource.session.getSnapshot().document.edits);
   return resolveQuickEditEffectiveState(
     {
       ...advanced,
-      zoom: {
-        ...advanced.zoom,
-        regions: advanced.zoom.regions.map((region) => zoom.previewRegion(region)),
-      },
-      audio: {
-        ...advanced.audio,
-        voiceoverSegments: buildReviewTimeMap(
-          resource.source.duration,
-          resource.session.getSnapshot().document.edits
-        ),
-      },
+      zoom: { ...advanced.zoom, regions },
+      focusTimeline,
     },
     { facts, source: resource.source }
   ).zoomRegions;

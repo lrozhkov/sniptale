@@ -1,6 +1,9 @@
 import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import { createLogger } from '@sniptale/platform/observability/logger';
-import { createAudioProcessingWorklet } from '../../features/video/audio/effects/worklet-node';
+import {
+  createAudioProcessingWorklet,
+  preloadAudioProcessingWorklet,
+} from '../../features/video/audio/effects/worklet-node';
 import {
   createReviewAudioClipCanonicalSource,
   hasReviewAudioProcessing,
@@ -10,6 +13,7 @@ import {
   openReviewAudioClipSource,
   ReviewAudioTrackMissingError,
 } from './audio-clip-source';
+import { createReviewPlaybackOriginalSource } from './audio-playback-original-source';
 import { renderTempoBuffer } from '../../features/video/audio/tempo-buffer';
 import type {
   QuickEditAudioPlanEntry,
@@ -95,6 +99,8 @@ export interface ReviewAudioEngine {
   /** Borrow one running context without creating a graph or changing scheduling time. */
   readActiveClock?(): ReviewAudioClockSample | null;
   resume(): Promise<void>;
+  /** Open the selected original and register its worklet before Play. The mount owns this passive preparation. */
+  preloadOriginal?(file: Blob, signal: AbortSignal): Promise<void>;
   decode(data: ArrayBuffer): Promise<ReviewAudioClipBuffer>;
   /** Prepares the selected clip span at its applied tempo, preserving native pitch. */
   prepareClip(
@@ -318,6 +324,8 @@ export function createReviewAudioEngine(
   output.connect(context.destination);
   const handles = new Set<OwnedAudioHandle>();
   const decoding = new AbortController();
+  const openSource = dependencies.openSource ?? openReviewAudioClipSource;
+  const originalReader = createReviewPlaybackOriginalSource(openSource);
   const mappedSupport = new WeakMap<Blob, boolean | 'no-audio'>();
   let disposed = false;
   let originalProcessing = false;
@@ -328,6 +336,13 @@ export function createReviewAudioEngine(
     now: () => context.currentTime,
     readActiveClock,
     resume: () => context.resume(),
+    async preloadOriginal(file, signal) {
+      if (!disposed && originalSource && context.audioWorklet && context.sampleRate === 48000)
+        await Promise.all([
+          preloadAudioProcessingWorklet(context),
+          originalReader.preload(file, AbortSignal.any([decoding.signal, signal])),
+        ]);
+    },
     decode: async (data) =>
       new BrowserReviewAudioBuffer(await decodeReviewAudioClipBuffer(data, decoding.signal)),
     prepareClip: async (buffer, entry, signal) => {
@@ -350,7 +365,7 @@ export function createReviewAudioEngine(
       if (cached !== undefined && (cached !== false || !independent)) return cached;
       let source: Awaited<ReturnType<typeof openReviewAudioClipSource>> | undefined;
       try {
-        source = await (dependencies.openSource ?? openReviewAudioClipSource)(blob, signal);
+        source = await originalReader.acquire(blob, signal);
         signal.throwIfAborted();
       } catch (error) {
         signal.throwIfAborted();
@@ -430,7 +445,9 @@ export function createReviewAudioEngine(
         await context.resume();
         signal.throwIfAborted();
         stage = 'decode';
-        decoder = await (dependencies.openSource ?? openReviewAudioClipSource)(blob, signal);
+        decoder = await (entry.lane === 'original'
+          ? originalReader.acquire(blob, signal)
+          : openSource(blob, signal));
         // A decoder can settle after cancellation. Its ownership starts on resolution.
         if (closed) {
           decoder.dispose();

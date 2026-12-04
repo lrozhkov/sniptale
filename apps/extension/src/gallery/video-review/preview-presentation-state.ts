@@ -1,5 +1,6 @@
 import type { ReviewAnnotationMovement } from './annotation-effects-editor';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
+import { areQuickEditSpotlightAreasEqual } from '../../features/video/project/scene/focus-appearance';
 import type {
   PreviewRendererStatus,
   VideoPreviewRenderer,
@@ -28,6 +29,13 @@ export type RenderFrame = Parameters<Renderer['render']>[1];
 type Size = { width: number; height: number };
 
 export type DecodedGpuSurfaceOwnership = ReviewTransportDecodedSurfaceOwnership;
+type FocusAreaGesture = {
+  id: string;
+  projectedRegionIds?: readonly string[] | undefined;
+  keyId?: string | undefined;
+  kind: 'border' | 'spotlight';
+  sequence: number;
+};
 
 /** Stage geometry and transport remain caller-owned; scene regions already include editor drafts. */
 export interface PresentationInput {
@@ -50,6 +58,7 @@ export interface PresentationInput {
   /** Committed baseline of the one annotation being edited by the active pointer gesture. */
   annotationGesture?: ReviewAnnotationEffect | undefined;
   annotationMovement?: ReviewAnnotationMovement | undefined;
+  focusAreaGesture?: FocusAreaGesture | undefined;
   /** A paused inspector draft retains the displayed frame while its smaller preview renders. */
   deferFrames?: boolean;
   visible?: boolean;
@@ -168,6 +177,7 @@ export function resolvePresentationDescription(
   const context = [
     input.sourceIdentity,
     input.annotationGesture,
+    input.focusAreaGesture,
     input.canonical,
     input.css,
     input.preferences,
@@ -205,7 +215,8 @@ export function resolvePresentationDescription(
       description: {
         interactionKey:
           interacting && !input.playing
-            ? annotationInteractionKey(scene, input.annotationGesture, context)
+            ? (annotationInteractionKey(scene, input.annotationGesture, context) ??
+              focusAreaInteractionKey(scene, input.focusAreaGesture, context))
             : undefined,
         sceneKey: key,
         renderer: input.preferences.renderer,
@@ -261,6 +272,46 @@ function annotationInteractionKey(
     },
     context
   );
+}
+
+/** An area draft can change its bounds while the paused source and the rest of the scene stay fixed. */
+function focusAreaInteractionKey(
+  scene: Scene,
+  gesture: FocusAreaGesture | undefined,
+  context: unknown
+): PreviewSceneKey | undefined {
+  if (!gesture) return;
+  const { id, projectedRegionIds = [id], keyId, kind } = gesture;
+  const area = { x: 0, y: 0, width: 1, height: 1 };
+  let affected = false;
+  const zoomRegions = scene.zoomRegions.map((region) => {
+    if (!projectedRegionIds.includes(region.id)) return region;
+    const effect = region[kind];
+    if (!effect || (kind === 'spotlight' && region.spotlight?.effect !== 'magnify')) return region;
+    if (!region.keys?.length && keyId === undefined) {
+      affected = true;
+      return { ...region, [kind]: { ...effect, area } };
+    }
+    const keys = region.keys;
+    const selected = keys?.find((key) => key.id === keyId);
+    if (!keys || (selected?.family !== 'border' && selected?.family !== 'lens')) return region;
+    if ((kind === 'border') !== (selected.family === 'border')) return region;
+    const payload = selected.family === 'border' ? selected.border : selected.spotlight;
+    const key =
+      selected.family === 'border'
+        ? { ...selected, border: { ...selected.border, area } }
+        : { ...selected, spotlight: { ...selected.spotlight, area } };
+    affected = true;
+    return {
+      ...region,
+      // The stage can materialize the selected key into the region's base pose.
+      [kind]: areQuickEditSpotlightAreasEqual(effect.area, payload.area)
+        ? { ...effect, area }
+        : effect,
+      keys: keys.map((entry) => (entry === selected ? key : entry)),
+    };
+  });
+  if (affected) return reviewPreviewSceneKey({ ...scene, zoomRegions }, context);
 }
 
 /** Complete source, camera, raster and unrelated layers must match before retaining an older gesture frame. */

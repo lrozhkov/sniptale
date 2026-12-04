@@ -1,3 +1,4 @@
+import { resolveGalleryPreviewRollout } from './preview-rollout';
 import { openGalleryPage } from '../../platform/navigation/extension-pages';
 import { ReviewPresetDrawerProvider } from './preset-drawer';
 import { ReviewInspectorActions } from './edit-actions';
@@ -38,6 +39,7 @@ import { useFragmentQuickPreview } from './use-fragment-quick-preview';
 import { ReviewFragmentQuickPreviewDialog } from './fragment-quick-preview-dialog';
 import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-bytes';
 import { resolveOverlayComments } from '../../features/video/review/comments';
+import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
 import type { ReviewPreviewRendererStatus } from './preview-presentation-state';
 import { useReviewPreviewInspector } from './preview-inspector';
 import {
@@ -58,6 +60,7 @@ import {
   projectQuickEditSourceStyles,
 } from '../../features/video/review/advanced/source-style';
 import { resolveReviewCursorFocusPath } from '../../features/video/review/advanced/cursor-focus-path';
+import { buildReviewCameraTimeMap, buildReviewTimeMap } from '../../features/video/review/timeline';
 import { resolveReviewOutputProfile } from '../../workflows/video-review/render-settings';
 import { planReviewPresentationSequence } from '../../features/video/review/presentation-sequence';
 import { ReviewLoadStatus, reviewErrorMessage } from './feedback';
@@ -1180,7 +1183,8 @@ export function useReviewPreviewInputs(
         : undefined,
     [captionEnabled, state.advanced.text, state.advanced.captions, segments]
   );
-  const effectSnapshots = resource.session.getSnapshot().snapshot.workspace.effectSnapshots;
+  const previewWorkspace = resource.session.getSnapshot().snapshot.workspace;
+  const effectSnapshots = previewWorkspace.effectSnapshots;
   const annotationLane = state.annotationEffects?.previewLane ?? state.features.annotationEffects;
   const annotations = useMemo(
     () =>
@@ -1399,6 +1403,11 @@ export function useReviewPreviewInputs(
     }),
     [resource.session, seekResultAvailable, cursorPathAvailable, cursorKeyAvailable]
   );
+  const { preparedScene, readyImages } = resolveGalleryPreviewRollout();
+  const rangeRevision = readyImages ? previewWorkspace.revision : undefined;
+  const rangeIndexReady = !!state.exporter.index;
+  const rangeTransport = state.transport;
+  const readRangeAsset = commands.readAsset;
   const request = useMemo<ReviewPreviewInputs['request']>(
     () => ({
       file: resource.file,
@@ -1406,18 +1415,82 @@ export function useReviewPreviewInputs(
       video: state.video,
       clock: state.playheadClock,
       readPosition: state.readPosition,
-      readTimeMap: state.transport?.getTimeMapSnapshot,
-      onDecodedSurfaceOwnership: state.transport?.setDecodedSurfaceOwnership,
-      nativeVisualGated: state.transport
+      readTimeMap: rangeTransport?.getTimeMapSnapshot,
+      onDecodedSurfaceOwnership: rangeTransport?.setDecodedSurfaceOwnership,
+      nativeVisualGated: rangeTransport
         ? {
-            read: state.transport.isNativeVisualGated,
-            subscribe: state.transport.subscribeNativeVisualGated,
+            read: rangeTransport.isNativeVisualGated,
+            subscribe: rangeTransport.subscribeNativeVisualGated,
           }
         : undefined,
       timeMap: state.timeline.timeMap,
       resultDuration: state.timeline.resultDuration,
       seekRevision: state.seekRevision,
       sourceFrameRate: state.exporter.index?.frameRate,
+      ...(rangeRevision !== undefined && rangeIndexReady
+        ? {
+            renderedRange: {
+              revision: rangeRevision,
+              ...(rangeTransport
+                ? {
+                    playback: {
+                      isBusy: () => {
+                        const mode = rangeTransport.getStatusSnapshot().mode;
+                        return mode === 'preparing' || mode === 'playing' || mode === 'recovering';
+                      },
+                      subscribe: rangeTransport.subscribeStatus,
+                    },
+                  }
+                : {}),
+              prepare: async (range, signal, waitForRenderTurn) => {
+                const current = latest.current;
+                const index = current.exporter.index;
+                const { snapshot, document } = resource.session.getSnapshot();
+                if (!index || snapshot.workspace.revision !== rangeRevision) return;
+                const ui = snapshot.workspace.advanced.ui;
+                const edits = resolveQuickEditEffectiveEdits(document.edits, ui.mode);
+                const effective = resolveQuickEditEffectiveState(
+                  {
+                    ui,
+                    ...document.advancedContent,
+                    focusTimeline: buildReviewTimeMap(index.duration, edits),
+                    ...(document.advancedContent.webcam
+                      ? { cameraTimeline: buildReviewCameraTimeMap(index.duration, document.edits) }
+                      : {}),
+                  },
+                  { facts: resource.telemetry ?? null, source: current.source }
+                );
+                const { prepareReviewRenderedRange } =
+                  await import('../../workflows/video-review/preview-rendered-range');
+                signal.throwIfAborted();
+                return prepareReviewRenderedRange(
+                  range,
+                  {
+                    file: resource.file,
+                    index,
+                    edits,
+                    effective,
+                    renderer: 'gpu',
+                    preparedScene,
+                    fragmentOffset: 0,
+                    outerFadePlan,
+                    comments: current.features.overlaysVisible
+                      ? resolveOverlayComments(document)
+                      : [],
+                    keyCues: current.keyCues,
+                    clickCues: current.clickCues,
+                    ...(snapshot.workspace.effectSnapshots
+                      ? { effectSnapshots: snapshot.workspace.effectSnapshots }
+                      : {}),
+                    readAsset: (reference) => readRangeAsset(reference, signal),
+                    signal,
+                  },
+                  waitForRenderTurn
+                );
+              },
+            },
+          }
+        : {}),
       sourceToResult: (time) => {
         const timeline = latest.current.timeline;
         return timeline.readOutputTime
@@ -1431,11 +1504,18 @@ export function useReviewPreviewInputs(
       state.video,
       state.playheadClock,
       state.readPosition,
-      state.transport,
+      rangeTransport,
       state.timeline.timeMap,
       state.timeline.resultDuration,
       state.seekRevision,
       state.exporter.index?.frameRate,
+      resource.session,
+      rangeRevision,
+      resource.telemetry,
+      preparedScene,
+      rangeIndexReady,
+      readRangeAsset,
+      outerFadePlan,
     ]
   );
   const cursorEditable =

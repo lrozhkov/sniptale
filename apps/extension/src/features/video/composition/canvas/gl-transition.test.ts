@@ -176,6 +176,220 @@ it(
     await expect(gpu.prepare(selection)).rejects.toThrow('disposed');
   }
 );
+it.each([
+  { effect: 'LightningFlash', bytes: 64 + 65 * 12 * 16, workgroups: 2 },
+  { effect: 'Shatter', bytes: 32 + 16 * 10 * 496, workgroups: 1 },
+])(
+  'computes private $effect geometry before drawing each full raster',
+  async ({ effect, bytes, workgroups }) => {
+    const mock = graphics();
+    const device = await (await navigator.gpu.requestAdapter())!.requestDevice();
+    const selection = createGlTransitionSelection(effect)!;
+    const release = vi.fn();
+    const reserve = vi.fn(() => ({ release }));
+    const gpu = createGlTransitionGpu({
+      device,
+      format: 'rgba8unorm',
+      load,
+      reserve,
+      prepareGeometry: true,
+    });
+    const program = await gpu.prepareProgram(selection);
+    expect(mock.device.createComputePipelineAsync).toHaveBeenCalledOnce();
+    expect(reserve).not.toHaveBeenCalled();
+    const texture = () => device.createTexture({ size: [96, 65], format: 'rgba8unorm', usage: 20 });
+    const from = texture(),
+      to = texture(),
+      destination = texture();
+    const render = async (progress: number) => {
+      const holds: { release(): void }[] = [];
+      const prepared = await gpu.prepare(selection, {
+        height: destination.height,
+        ratio: 96 / 65,
+        retain: (hold) => holds.push(hold),
+      });
+      expect(prepared.pipeline).toBe(program);
+      holds.push(
+        gpu.encode({
+          encoder: device.createCommandEncoder(),
+          prepared,
+          selection,
+          progress,
+          ratio: 96 / 65,
+          from,
+          to,
+          destination,
+        })
+      );
+      return { release: () => holds.forEach((hold) => hold.release()) };
+    };
+    const first = await render(0.1);
+    const second = await render(0.7);
+    const encoders = mock.device.createCommandEncoder.mock.results.map((result) => result.value);
+    for (const encoder of encoders) {
+      const compute = encoder.beginComputePass.mock.results[0]!.value;
+      expect(compute.dispatchWorkgroups).toHaveBeenCalledWith(workgroups);
+      expect(encoder.beginComputePass.mock.invocationCallOrder[0]).toBeLessThan(
+        encoder.beginRenderPass.mock.invocationCallOrder[0]!
+      );
+    }
+    const buffers = mock.device.createBuffer.mock.results.map((result) => result.value);
+    expect(buffers).toHaveLength(4);
+    expect(reserve).toHaveBeenCalledWith(bytes);
+    first.release();
+    first.release();
+    for (const buffer of buffers.slice(0, 2)) expect(buffer.destroy).toHaveBeenCalledOnce();
+    for (const buffer of buffers.slice(2)) expect(buffer.destroy).not.toHaveBeenCalled();
+    second.release();
+    expect(release).toHaveBeenCalledTimes(2);
+    await gpu.dispose();
+  }
+);
+
+it.each([
+  { effect: 'LightningFlash', file: '-rows.wgsl' },
+  { effect: 'Shatter', file: '-tiles.wgsl' },
+])(
+  'uses the verified canonical $effect transition if the optional geometry shader is corrupt',
+  async ({ effect, file }) => {
+    const mock = graphics();
+    const device = await (await navigator.gpu.requestAdapter())!.requestDevice();
+    const selection = createGlTransitionSelection(effect)!;
+    const loader = vi.fn((path: string) =>
+      path.endsWith(file) ? Promise.resolve(new Uint8Array([0])) : load(path)
+    );
+    const gpu = createGlTransitionGpu({
+      device,
+      format: 'rgba8unorm',
+      load: loader,
+      reserve: () => ({ release() {} }),
+      prepareGeometry: true,
+    });
+    const ready = await gpu.prepare(selection);
+    expect(ready.pipeline).toBe(await gpu.prepareProgram(selection));
+    expect(loader.mock.calls.some(([path]) => path.endsWith(file))).toBe(true);
+    expect(mock.device.createComputePipelineAsync).not.toHaveBeenCalled();
+    expect(mock.device.createRenderPipelineAsync).toHaveBeenCalledOnce();
+    await gpu.dispose();
+  }
+);
+
+it('prepares one budgeted BloomDissolve texture and uses the canonical program after a refusal', async () => {
+  const mock = graphics();
+  const device = await (await navigator.gpu.requestAdapter())!.requestDevice();
+  const selection = createGlTransitionSelection('BloomDissolve')!;
+  const release = vi.fn();
+  const reserve = vi.fn((_bytes: number) => ({ release }));
+  const gpu = createGlTransitionGpu({
+    device,
+    format: 'rgba8unorm',
+    load,
+    reserve,
+    prepareGeometry: true,
+  });
+  const program = await gpu.prepareProgram(selection);
+  expect(mock.device.createComputePipelineAsync).toHaveBeenCalledOnce();
+  expect(reserve).not.toHaveBeenCalled();
+
+  const holds: { release(): void }[] = [];
+  const frame = { width: 68, height: 37, retain: (hold: { release(): void }) => holds.push(hold) };
+  const texture = () =>
+    device.createTexture({ size: [frame.width, frame.height], format: 'rgba8unorm', usage: 20 });
+  const from = texture(),
+    to = texture(),
+    destination = texture();
+  const optimized = await gpu.prepare(selection, frame);
+  expect(optimized.pipeline).toBe(program);
+  expect(reserve).toHaveBeenCalledOnce();
+  expect(reserve).toHaveBeenCalledWith(68 * 37 * 4 + 48);
+  expect(mock.device.createTexture.mock.lastCall?.[0]).toMatchObject({
+    size: [68, 37],
+    format: 'rgba8unorm',
+    usage: 0x04 | 0x08,
+  });
+  const mixed = mock.device.createTexture.mock.results.at(-1)!.value;
+  const render = (prepared: typeof optimized) =>
+    gpu.encode({
+      encoder: device.createCommandEncoder(),
+      prepared,
+      selection,
+      progress: 0.5,
+      ratio: 68 / 37,
+      from,
+      to,
+      destination,
+    });
+  const encoded = render(optimized);
+  const encoder = mock.device.createCommandEncoder.mock.results.at(-1)!.value;
+  expect(
+    encoder.beginComputePass.mock.results.at(-1)!.value.dispatchWorkgroups
+  ).toHaveBeenCalledWith(9, 5);
+  expect(encoder.beginComputePass.mock.invocationCallOrder[0]).toBeLessThan(
+    encoder.beginRenderPass.mock.invocationCallOrder[0]!
+  );
+  expect(mixed.destroy).not.toHaveBeenCalled();
+  encoded.release();
+  holds[0]!.release();
+  holds[0]!.release();
+  expect(mixed.destroy).toHaveBeenCalledOnce();
+  expect(release).toHaveBeenCalledOnce();
+
+  reserve.mockImplementationOnce(() => {
+    throw new Error('transition texture exceeds its budget');
+  });
+  const fallback = await gpu.prepare(selection, frame);
+  expect(fallback.pipeline).not.toBe(program);
+  const fallbackFrame = render(fallback);
+  expect(
+    mock.device.createCommandEncoder.mock.results.at(-1)!.value.beginComputePass
+  ).not.toHaveBeenCalled();
+  fallbackFrame.release();
+  await gpu.dispose();
+});
+
+it('draws the canonical transition when private row memory is unavailable and admits a later frame', async () => {
+  const mock = graphics();
+  const device = await (await navigator.gpu.requestAdapter())!.requestDevice();
+  const selection = createGlTransitionSelection('LightningFlash')!;
+  const reserve = vi.fn((_size: number) => ({ release: vi.fn() }));
+  const gpu = createGlTransitionGpu({
+    device,
+    format: 'rgba8unorm',
+    load,
+    reserve,
+    prepareGeometry: true,
+  });
+  const optimized = await gpu.prepareProgram(selection);
+  const holds: { release(): void }[] = [];
+  const frame = { height: 36, retain: (hold: { release(): void }) => holds.push(hold) };
+  reserve.mockImplementationOnce(() => {
+    throw new Error('row budget unavailable');
+  });
+  const fallback = await gpu.prepare(selection, frame);
+  expect(fallback.pipeline).not.toBe(optimized);
+  expect(holds).toHaveLength(0);
+  const texture = device.createTexture({ size: [64, 36], format: 'rgba8unorm', usage: 20 });
+  const encoder = device.createCommandEncoder();
+  const drawn = gpu.encode({
+    encoder,
+    prepared: fallback,
+    selection,
+    progress: 0.4,
+    ratio: 16 / 9,
+    from: texture,
+    to: texture,
+    destination: texture,
+  });
+  expect(
+    mock.device.createCommandEncoder.mock.results[0]!.value.beginComputePass
+  ).not.toHaveBeenCalled();
+  drawn.release();
+  expect((await gpu.prepare(selection, frame)).pipeline).toBe(optimized);
+  expect(holds).toHaveLength(1);
+  holds[0]!.release();
+  await gpu.dispose();
+});
+
 it('refuses corrupted shader bytes before pipeline construction', async () => {
   const mock = graphics();
   const device = await (await navigator.gpu.requestAdapter())!.requestDevice();

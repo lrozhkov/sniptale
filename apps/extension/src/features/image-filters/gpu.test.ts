@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { graphics } from '../video/composition/canvas/gpu-preview.test-support';
-import { createSourceImageFilterGpu, type SourceImageFilterReuseKey } from './gpu';
+import {
+  createSourceImageFilterGpu,
+  createSourceImageFilterGpuPrograms,
+  type SourceImageFilterReuseKey,
+} from './gpu';
 import { createSourceImageFilter } from './contract';
 import { compileSourceImageFilters } from './plan';
 afterEach(() => {
@@ -212,6 +216,22 @@ it('retries fused Bloom compilation after failure', async () => {
   );
   owner.endFrame();
   owner.dispose();
+});
+it('retries one failed advisory source-filter compile for both waiting frame slots', async () => {
+  const mock = graphics();
+  const adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) throw new Error('Expected adapter.');
+  const programs = createSourceImageFilterGpuPrograms(await adapter.requestDevice());
+  const compiling = Promise.withResolvers<never>();
+  mock.device.createRenderPipelineAsync.mockImplementationOnce(() => compiling.promise);
+  const advisory = expect(programs.get('fragment', true)).rejects.toThrow('first compile');
+  const foreground = Promise.all([programs.get('fragment'), programs.get('fragment')]);
+  expect(mock.device.createRenderPipelineAsync).toHaveBeenCalledOnce();
+  compiling.reject(new Error('first compile'));
+  await advisory;
+  const [first, second] = await foreground;
+  expect(first).toBe(second);
+  expect(mock.device.createRenderPipelineAsync).toHaveBeenCalledTimes(2);
 });
 it('rejects base pipeline validation failure with synchronous error scopes', async () => {
   const mock = graphics();

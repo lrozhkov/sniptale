@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createAudioProcessingWorklet } from './worklet-node';
+import { createAudioProcessingWorklet, preloadAudioProcessingWorklet } from './worklet-node';
 import { createAudioEffectInstance } from './catalog';
 import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 
@@ -94,6 +94,22 @@ it('refuses an initially suspended context before reader ownership transfers', a
   await expect(createAudioProcessingWorklet(f.options)).rejects.toThrow('running');
   expect(f.source.dispose).not.toHaveBeenCalled();
 });
+it('shares module registration with Play and retries a failed preload without starting a node', async () => {
+  const f = fixture();
+  f.context.state = 'suspended';
+  f.context.audioWorklet.addModule.mockRejectedValueOnce(new Error('registration failed'));
+  const failed = preloadAudioProcessingWorklet(f.options.context);
+  expect(preloadAudioProcessingWorklet(f.options.context)).toBe(failed);
+  await expect(failed).rejects.toThrow('registration failed');
+  await preloadAudioProcessingWorklet(f.options.context);
+  expect(Node.instances).toHaveLength(0);
+  f.context.state = 'running';
+  const handle = await createAudioProcessingWorklet(f.options);
+  expect(f.context.audioWorklet.addModule).toHaveBeenCalledTimes(2);
+  expect(Node.instances).toHaveLength(1);
+  handle.dispose();
+});
+
 it('primes before playback and disposes only the placement resources', async () => {
   const f = fixture(),
     handle = await createAudioProcessingWorklet(f.options),

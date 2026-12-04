@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { act, useRef } from 'react';
+import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useReviewZoomEditor, useReviewZoomPreview, withReviewFocusType } from './zoom-editor';
 import { useSpatialGesture } from './spatial-gesture';
+import { createQuickEditBorder } from '../../features/video/project/scene/focus-appearance';
 import type {
   QuickEditZoomRegion,
   QuickEditZoomState,
@@ -284,4 +285,45 @@ it('updates both preview consumers and cancels a draft without updating the docu
   ).toBe(true);
   expect(ownerRenders).toBe(initial);
   expect(setZoom).not.toHaveBeenCalled();
+});
+
+it('keeps the inspector on the committed pose during a stage area gesture', () => {
+  const border = createQuickEditBorder();
+  const initial = { enabled: true, regions: [{ ...region('a', 0, 2), border }] };
+  const renders = { stage: 0, inspector: 0 };
+  let editor!: ReturnType<typeof useReviewZoomEditor>;
+  function Surface({
+    surface,
+    selected,
+  }: {
+    surface: 'stage' | 'inspector';
+    selected: QuickEditZoomRegion;
+  }) {
+    renders[surface]++;
+    const observed = useReviewZoomPreview(editor, surface);
+    return <output>{observed.previewRegion(selected).border?.area.x}</output>;
+  }
+  function Harness() {
+    const [zoom, setZoom] = useState<QuickEditZoomState>(initial);
+    editor = useReviewZoomEditor({ setZoom, zoom, timelineDuration: 10, selection: 'a' });
+    return (
+      <>
+        <Surface surface="stage" selected={zoom.regions[0]!} />
+        <Surface surface="inspector" selected={zoom.regions[0]!} />
+      </>
+    );
+  }
+  const positions = () => [...host.querySelectorAll('output')].map((node) => node.textContent);
+  const patch = { border: { ...border, area: { ...border.area, x: 0.4 } } };
+  act(() => root.render(<Harness />));
+  const inspectorRenders = renders.inspector;
+  act(() => editor.preview('a', patch, 'stage-area'));
+  expect(positions()).toEqual(['0.4', '0.25']);
+  expect(renders.inspector).toBe(inspectorRenders);
+  act(() => editor.preview('a', null));
+  expect(positions()).toEqual(['0.25', '0.25']);
+  act(() => editor.preview('a', patch));
+  expect(positions()).toEqual(['0.4', '0.4']);
+  act(() => editor.change('a', patch));
+  expect(positions()).toEqual(['0.4', '0.4']);
 });

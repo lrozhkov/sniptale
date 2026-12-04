@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import type { FullConfig, Reporter, TestCase, TestResult } from '@playwright/test/reporter';
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
+import { previewAudioAlignmentResults, type AudioAlignmentSample } from './preview-audio-alignment';
 
 export function performancePercentiles(values: readonly number[]) {
   const sorted = values.filter(Number.isFinite).toSorted((a, b) => a - b);
@@ -76,6 +77,17 @@ export function aggregatePerformanceSamples(samples: readonly unknown[]) {
   return {
     validSamples: valid.length,
     invalidSamples: samples.length - valid.length,
+    visibleFps: performancePercentiles(
+      valid.flatMap((sample) => {
+        const visible = sample['visibleFrames'];
+        return record(visible) && numeric(visible['fps']) ? [visible['fps']] : [];
+      })
+    ),
+    visibleCadence: valid.flatMap((sample) => {
+      const visible = sample['visibleFrames'];
+      const verdict = record(visible) && visible['cadence'];
+      return record(verdict) && typeof verdict['status'] === 'string' ? [verdict['status']] : [];
+    }),
     compositionFps: performancePercentiles(
       valid.flatMap((sample) =>
         numeric(sample['compositionFps']) ? [sample['compositionFps']] : []
@@ -138,6 +150,7 @@ async function captureBuildIdentity() {
 export default class PreviewPerformanceReporter implements Reporter {
   private directory = resolve('.tmp/preview-performance');
   private buildIdentity: Awaited<ReturnType<typeof captureBuildIdentity>> | null = null;
+  private readonly audio: AudioAlignmentSample[] = [];
   async onBegin(config: FullConfig) {
     const project = config.projects[0];
     if (project) this.directory = dirname(project.outputDir);
@@ -154,10 +167,18 @@ export default class PreviewPerformanceReporter implements Reporter {
   async onTestEnd(test: TestCase, result: TestResult) {
     const samples: unknown[] = [];
     for (const attachment of result.attachments) {
-      if (attachment.name !== 'preview-performance-sample') continue;
+      if (
+        attachment.name !== 'preview-performance-sample' &&
+        attachment.name !== 'preview-audio-alignment'
+      )
+        continue;
       const bytes =
         attachment.body ?? (attachment.path ? await readFile(attachment.path) : undefined);
       if (!bytes) continue;
+      if (attachment.name === 'preview-audio-alignment') {
+        this.audio.push(JSON.parse(bytes.toString('utf8')) as AudioAlignmentSample);
+        continue;
+      }
       const value: unknown = JSON.parse(bytes.toString('utf8'));
       samples.push(value);
     }
@@ -184,6 +205,9 @@ export default class PreviewPerformanceReporter implements Reporter {
           advisory: true,
           buildIdentity: this.buildIdentity,
           createdAt: new Date().toISOString(),
+          ...(this.audio.length
+            ? { audioAlignment: previewAudioAlignmentResults(this.audio) }
+            : {}),
           results,
         },
         null,
@@ -203,10 +227,14 @@ export default class PreviewPerformanceReporter implements Reporter {
           ? protocol['purpose']
           : 'interaction';
       const fps = result.aggregate.compositionFps.p50;
+      const visible = result.aggregate.visibleFps.p50;
+      const cadence = result.aggregate.visibleCadence.join('/');
       const latency = result.aggregate.publicationP95Ms.p50;
       process.stdout.write(
         `${purpose} ${result.test}: ${result.status}, ` +
-          `median FPS ${fps === null ? 'n/a' : fps.toFixed(2)}, ` +
+          `published FPS ${fps === null ? 'n/a' : fps.toFixed(2)}, ` +
+          (visible === null ? '' : `visible FPS ${visible.toFixed(2)}, `) +
+          (cadence ? `visible cadence ${cadence}, ` : '') +
           `publication p95 ${latency === null ? 'n/a' : latency.toFixed(1) + ' ms'}\n`
       );
     }

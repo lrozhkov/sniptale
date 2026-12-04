@@ -4,7 +4,10 @@ import {
   EFFECT_RUNTIME_RESOURCE_LIMITS,
   EffectRuntimeResourceError,
 } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
-import { createReviewDecodedSampleSink } from '../video-review/decoded-video-sample';
+import {
+  createReviewDecodedSampleSink,
+  reviewPlaybackDecoderTrack,
+} from '../video-review/decoded-video-sample';
 
 /** A mapped source request. Logical identities do not identify physical decoders. */
 export interface PreviewSourceDemand {
@@ -13,6 +16,8 @@ export interface PreviewSourceDemand {
   readonly time: number;
   readonly rangeStart?: number;
   readonly rangeEnd?: number;
+  /** Choose a container timestamp within these accepted half-open source bounds. */
+  readonly sourceTimeGrid?: Readonly<{ start: number; end: number }>;
   /** Explicit terminal hold requires a finite retained media endpoint. */
   readonly holdEnd?: boolean;
   /** Explicit left-hand limit of the retained interval, including an interior cut endpoint. */
@@ -51,6 +56,8 @@ export interface PreviewSourceStream {
   readonly timeResolution?: number;
   /** Verified first PTS admitted within one estimated frame plus one container tick. */
   readonly leadingSampleTime?: number;
+  /** Latest independently decodable sample at or before a forward request. */
+  keyframeAtOrBefore?(time: number): Promise<number | null>;
   samples(start: number, end: number): AsyncIterableIterator<VideoSample>;
   dispose(): void;
 }
@@ -60,6 +67,8 @@ export interface PreviewSourceAcquireOptions {
   readonly discontinuity?: boolean;
   /** Opts in to an opaque retained-sample identity token for held-frame consumers. */
   readonly sampleIdentity?: boolean;
+  /** Retain the selected samples in the decoder cache for a following monotonic playback pass. */
+  readonly retainSelectedSamples?: boolean;
 }
 
 /** Source storage outlives individual requests and retires only removed physical URLs. */
@@ -96,6 +105,7 @@ type Acquisition = {
   demands: readonly PreviewSourceDemand[];
   discontinuity: boolean;
   sampleIdentity: boolean;
+  retainedSamples?: Set<SampleEntry>;
   signal: AbortSignal;
   settled: boolean;
   abort: () => void;
@@ -111,6 +121,8 @@ export class PreviewSourceSupersededError extends DOMException {
 }
 
 const ROUNDING_SECONDS = 0.000002;
+// Avoid restarting the decoder to save a short run of already queued packets.
+const MIN_FORWARD_KEYFRAME_SKIP_SECONDS = 0.75;
 const unavailable = (cause?: unknown) =>
   new Error('Preview source frame is unavailable.', cause === undefined ? undefined : { cause });
 const aborted = () => new DOMException('Preview source request was cancelled.', 'AbortError');
@@ -164,7 +176,8 @@ export async function readPreviewSourceLeadingSampleTime(
 
 async function openPreviewSource(
   url: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  preparedPlayback: boolean
 ): Promise<PreviewSourceStream | null> {
   const sdk = await import('mediabunny');
   signal.throwIfAborted();
@@ -200,16 +213,29 @@ async function openPreviewSource(
       signal,
       timeResolution
     );
+    const playbackTrack = preparedPlayback ? reviewPlaybackDecoderTrack(track, config) : track;
+    const packets = preparedPlayback ? new sdk.EncodedPacketSink(track) : null;
     const sink = createReviewDecodedSampleSink(
-      new sdk.VideoSampleSink(track),
+      new sdk.VideoSampleSink(playbackTrack),
       signal,
       config,
-      'native'
+      playbackTrack === track ? 'native' : 'configured-native'
     );
     return {
       end,
       timeResolution,
       ...(leadingSampleTime === undefined ? {} : { leadingSampleTime }),
+      ...(packets
+        ? {
+            async keyframeAtOrBefore(time: number) {
+              const packet = await packets.getKeyPacket(time, {
+                verifyKeyPackets: true,
+                skipLiveWait: true,
+              });
+              return packet?.timestamp ?? null;
+            },
+          }
+        : {}),
       samples: (start, stop) => sink.samples(start, stop),
       dispose,
     };
@@ -232,6 +258,12 @@ export function validatePreviewSourceDemands(demands: readonly PreviewSourceDema
       (demand.rangeStart !== undefined &&
         (!Number.isFinite(demand.rangeStart) ||
           demand.time < demand.rangeStart - ROUNDING_SECONDS)) ||
+      (demand.sourceTimeGrid !== undefined &&
+        (!Number.isFinite(demand.sourceTimeGrid.start) ||
+          !Number.isFinite(demand.sourceTimeGrid.end) ||
+          demand.sourceTimeGrid.start < 0 ||
+          demand.time < demand.sourceTimeGrid.start ||
+          demand.time >= demand.sourceTimeGrid.end)) ||
       (demand.holdSourceEnd === true &&
         (demand.holdEnd === true ||
           demand.endpoint !== undefined ||
@@ -280,6 +312,19 @@ function beforeEndpoint(endpoint: number) {
   return view.getFloat64(0);
 }
 
+/** Match the nearest representable container tick without entering the next montage segment. */
+export function reviewSourceTimeOnGrid(
+  time: number,
+  start: number,
+  end: number,
+  resolution: number
+): number | null {
+  const first = Math.ceil(start * resolution);
+  const last = Math.ceil(end * resolution) - 1;
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first > last) return null;
+  return Math.min(last, Math.max(first, Math.round(time * resolution))) / resolution;
+}
+
 /** Keep strict endpoint lookups outside SDK near-integer timestamp rounding. */
 function strictSourceLookup(endpoint: number, resolution?: number): number {
   if (resolution === undefined) return beforeEndpoint(endpoint);
@@ -313,22 +358,32 @@ export function resolvePreviewSourceRequest(
   const terminalTime = terminalSourceTime(demand, end);
   const strictEnd =
     retainedEnd ?? (terminalTime === undefined ? undefined : Math.min(end, demand.rangeEnd ?? end));
+  const grid = demand.sourceTimeGrid;
+  const target =
+    grid && timeResolution !== undefined && strictEnd === undefined
+      ? reviewSourceTimeOnGrid(
+          demand.time,
+          Math.max(grid.start, demand.rangeStart ?? 0),
+          Math.min(grid.end, demand.rangeEnd ?? end, end),
+          timeResolution
+        )
+      : demand.time;
+  if (target === null) throw unavailable();
   const ordinary =
-    demand.time < end
-      ? resolvePreviewSourceOrdinaryTime(demand.time, end, leadingSampleTime)
-      : undefined;
+    target < end ? resolvePreviewSourceOrdinaryTime(target, end, leadingSampleTime) : undefined;
   const sampleTime =
-    ordinary && ordinary.effectiveTime !== demand.time ? ordinary.effectiveTime : undefined;
+    ordinary && ordinary.effectiveTime !== target ? ordinary.effectiveTime : undefined;
   if (
     sampleTime !== undefined &&
     (sampleTime >= end ||
       (demand.rangeStart !== undefined && sampleTime < demand.rangeStart) ||
-      (demand.rangeEnd !== undefined && sampleTime >= demand.rangeEnd))
+      (demand.rangeEnd !== undefined && sampleTime >= demand.rangeEnd) ||
+      (grid && sampleTime >= grid.end))
   )
     throw unavailable();
   const strictLookup =
     strictEnd === undefined ? undefined : strictSourceLookup(strictEnd, timeResolution);
-  const decodeTime = strictLookup ?? sampleTime ?? demand.time;
+  const decodeTime = strictLookup ?? sampleTime ?? target;
   const lookupTime = strictLookup ?? ordinary?.lookupTime;
   if (lookupTime === undefined) throw unavailable();
   return { retainedEnd, terminalTime, strictEnd, sampleTime, decodeTime, lookupTime };
@@ -355,9 +410,13 @@ class PreviewSourceOwner implements PreviewSourceProvider {
     validatePreviewSourceDemands(demands);
     return new Promise((resolve, reject) => {
       const request: Acquisition = {
-        demands: demands.map((demand) => ({ ...demand })),
+        demands: demands.map((demand) => ({
+          ...demand,
+          ...(demand.sourceTimeGrid ? { sourceTimeGrid: { ...demand.sourceTimeGrid } } : {}),
+        })),
         discontinuity: options.discontinuity === true,
         sampleIdentity: options.sampleIdentity === true,
+        ...(options.retainSelectedSamples ? { retainedSamples: new Set<SampleEntry>() } : {}),
         signal,
         resolve,
         reject,
@@ -506,9 +565,19 @@ class PreviewSourceOwner implements PreviewSourceProvider {
     }
   }
 
-  private pruneConsumed(state: SourceState, target: number, selected?: SampleEntry): void {
+  private pruneConsumed(
+    state: SourceState,
+    target: number,
+    selected?: SampleEntry,
+    retained?: ReadonlySet<SampleEntry>
+  ): void {
     for (const entry of [...state.ring]) {
-      if (entry !== selected && entry.nextTimestamp !== null && entry.nextTimestamp <= target)
+      if (
+        entry !== selected &&
+        entry.nextTimestamp !== null &&
+        entry.nextTimestamp <= target &&
+        !retained?.has(entry)
+      )
         this.remove(entry);
     }
   }
@@ -611,21 +680,39 @@ class PreviewSourceOwner implements PreviewSourceProvider {
     if (!state.stream || target >= state.stream.end) throw unavailable();
     const cached = this.covering(state, target, retainedEnd);
     if (cached) {
-      this.pruneConsumed(state, target, cached);
+      this.pruneConsumed(state, target, cached, request.retainedSamples);
       return cached;
     }
+    const decodedThrough = state.ring.at(-1)?.sample.timestamp;
     if (
       !state.iterator ||
       discontinuity ||
       (state.ring.length > 0 &&
         target + (retainedEnd === undefined ? ROUNDING_SECONDS : 0) <
           state.ring[0]!.sample.timestamp)
-    )
+    ) {
       await this.restart(state, target, request);
+    } else if (
+      retainedEnd === undefined &&
+      !request.retainedSamples &&
+      !state.eof &&
+      state.stream.keyframeAtOrBefore &&
+      decodedThrough !== undefined &&
+      target - decodedThrough >= MIN_FORWARD_KEYFRAME_SKIP_SECONDS
+    ) {
+      const keyframe = await state.stream.keyframeAtOrBefore(target).catch(() => null);
+      this.check(request, state);
+      if (
+        keyframe !== null &&
+        keyframe <= target &&
+        keyframe - decodedThrough >= MIN_FORWARD_KEYFRAME_SKIP_SECONDS
+      )
+        await this.restart(state, keyframe, request);
+    }
     while (true) {
       this.check(request, state);
       const entry = this.covering(state, target, retainedEnd);
-      this.pruneConsumed(state, target, entry);
+      this.pruneConsumed(state, target, entry, request.retainedSamples);
       if (entry) return entry;
       if (
         state.eof ||
@@ -691,6 +778,7 @@ class PreviewSourceOwner implements PreviewSourceProvider {
             stream.timeResolution
           );
         const entry = await this.select(state, decodeTime, request, discontinuity, strictEnd);
+        request.retainedSamples?.add(entry);
         if (
           retainedEnd !== undefined &&
           (entry.sample.timestamp >= retainedEnd ||
@@ -749,7 +837,11 @@ class PreviewSourceOwner implements PreviewSourceProvider {
 
 /** Construct a bounded sequential source owner, independently of rendering and playback clocks. */
 export function createPreviewSourceProvider(
-  options: { open?: OpenSource } = {}
+  options: { open?: OpenSource; preparedPlayback?: boolean | undefined } = {}
 ): PreviewSourceProvider {
-  return new PreviewSourceOwner(options.open ?? openPreviewSource);
+  const preparedPlayback =
+    options.preparedPlayback ?? import.meta.env['VITE_SNIPTALE_PREPARED_PREVIEW'] === '1';
+  return new PreviewSourceOwner(
+    options.open ?? ((url, signal) => openPreviewSource(url, signal, preparedPlayback))
+  );
 }

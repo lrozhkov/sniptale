@@ -41,6 +41,28 @@ it('selects the common rounded future packet and a negative first PTS without sh
   f.provider.dispose();
 });
 
+it('uses the nearest container tick for an admitted interval without crossing its end', async () => {
+  const f = fixture([4, 4.033, 4.067, 4.1], 5);
+  Object.assign(f.stream, { timeResolution: 1000 });
+  const target = 4.066674;
+  const selected = await f.provider.acquire(
+    [{ ...demand(target), sourceTimeGrid: { start: 4, end: 4.133 } }],
+    signal()
+  );
+  expect(binding(selected)).toMatchObject({ target, timestamp: 4.067, nextTimestamp: 4.1 });
+  selected?.release();
+  f.provider.dispose();
+  const bounded = fixture([4, 4.033, 4.067, 4.1], 5);
+  Object.assign(bounded.stream, { timeResolution: 1000 });
+  const retained = await bounded.provider.acquire(
+    [{ ...demand(target), sourceTimeGrid: { start: 4, end: 4.067 } }],
+    signal()
+  );
+  expect(binding(retained)).toMatchObject({ target, timestamp: 4.033, nextTimestamp: 4.067 });
+  retained?.release();
+  bounded.provider.dispose();
+});
+
 const signal = () => new AbortController().signal;
 const demand = (time: number, id = 'frame', url = 'blob:source'): PreviewSourceDemand => ({
   id,
@@ -125,6 +147,34 @@ it('acquires a finite sorted aperture and keeps distinct exposure bindings for o
   ]);
   expect(f.stream.samples).toHaveBeenCalledWith(0.02, 0.5);
   lease?.release();
+  f.provider.dispose();
+});
+
+it('keeps only selected predecoded frames for a later playback pass', async () => {
+  const f = fixture([0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9], 1);
+  const warm = await f.provider.acquire(
+    [demand(0.01, 'first'), demand(0.31, 'second'), demand(0.81, 'exit')],
+    signal(),
+    { retainSelectedSamples: true }
+  );
+  warm?.release();
+  expect(f.closed[0]).not.toHaveBeenCalled();
+  expect(f.closed[3]).not.toHaveBeenCalled();
+  expect(f.closed[2]).toHaveBeenCalledOnce();
+  expect(f.closed[7]).toHaveBeenCalledOnce();
+  const reads = f.next.mock.calls.length;
+  for (const [time, timestamp, nextTimestamp] of [
+    [0.01, 0, 0.1],
+    [0.31, 0.3, 0.4],
+    [0.81, 0.8, 0.9],
+  ] as const) {
+    const lease = await f.provider.acquire([demand(time)], signal());
+    expect(binding(lease)).toMatchObject({ timestamp, nextTimestamp });
+    lease?.release();
+  }
+  expect(f.next).toHaveBeenCalledTimes(reads);
+  expect(f.stream.samples).toHaveBeenCalledOnce();
+  expect(f.closed[0]).toHaveBeenCalledOnce();
   f.provider.dispose();
 });
 
@@ -491,6 +541,128 @@ it('rebases an explicit distant forward aperture once per URL without reopening 
   seek?.release();
   cached?.release();
   provider.dispose();
+});
+
+function forwardJumpFixture(keyframe: () => Promise<number | null>) {
+  const starts: number[] = [];
+  const decoded: number[] = [];
+  let retainedClone: VideoSample | undefined;
+  const findKeyframe = vi.fn(keyframe);
+  const provider = createPreviewSourceProvider({
+    async open() {
+      return {
+        end: 30,
+        keyframeAtOrBefore: findKeyframe,
+        async *samples(start) {
+          starts.push(start);
+          const firstIndex = Math.floor(start / 2) * 60;
+          for (let index = firstIndex; index < 900; index++) {
+            decoded.push(index / 30);
+            const frame = sample(index / 30);
+            if (index === 638) {
+              const clone = frame.clone.bind(frame);
+              vi.spyOn(frame, 'clone').mockImplementation(() => {
+                retainedClone = clone();
+                return retainedClone;
+              });
+            }
+            yield frame;
+          }
+        },
+        dispose: vi.fn(),
+      };
+    },
+  });
+  return {
+    provider,
+    starts,
+    decoded,
+    findKeyframe,
+    get retainedClone() {
+      return retainedClone;
+    },
+  };
+}
+
+it('skips superseded GOPs after a large forward jump and keeps an earlier borrowed frame', async () => {
+  const f = forwardJumpFixture(async () => 24);
+  const previous = await f.provider.acquire([demand(21.267)], signal());
+  const before = f.decoded.length;
+  const next = await f.provider.acquire([demand(25.067)], signal());
+  expect(f.findKeyframe).toHaveBeenCalledExactlyOnceWith(25.067);
+  expect(f.starts).toEqual([21.267, 24]);
+  expect(f.decoded[before]).toBe(24);
+  expect(f.decoded.length - before).toBe(34);
+  expect(binding(previous).timestamp).toBe(638 / 30);
+  expect(f.retainedClone?.allocationSize()).toBe(16);
+  expect(binding(next)).toMatchObject({ timestamp: 752 / 30, nextTimestamp: 25.1, target: 25.067 });
+  const nearby = await f.provider.acquire([demand(25.13)], signal());
+  expect(binding(nearby).timestamp).toBe(25.1);
+  expect(f.findKeyframe).toHaveBeenCalledOnce();
+  previous?.release();
+  expect(() => f.retainedClone?.allocationSize()).toThrow('VideoSample is closed.');
+  next?.release();
+  nearby?.release();
+  f.provider.dispose();
+});
+
+it.each([null, 21.3, 21.9, 26, 'failure'] as const)(
+  'continues exact sequential decode when keyframe metadata is %s',
+  async (anchor) => {
+    const f = forwardJumpFixture(async () => {
+      if (anchor === 'failure') throw new Error('Unusable keyframe index');
+      return anchor;
+    });
+    const previous = await f.provider.acquire([demand(21.267)], signal());
+    previous?.release();
+    const next = await f.provider.acquire([demand(25.067)], signal());
+    expect(f.findKeyframe).toHaveBeenCalledOnce();
+    expect(f.starts).toEqual([21.267]);
+    expect(binding(next)).toMatchObject({ timestamp: 752 / 30, nextTimestamp: 25.1 });
+    next?.release();
+    f.provider.dispose();
+  }
+);
+
+it('retains the strict left-hand endpoint and never skips it using the keyframe index', async () => {
+  const f = forwardJumpFixture(async () => 24);
+  const previous = await f.provider.acquire([demand(21.267)], signal());
+  previous?.release();
+  const retained = await f.provider.acquire(
+    [{ ...demand(25), rangeEnd: 25, endpoint: 'retained-end' }],
+    signal()
+  );
+  expect(f.findKeyframe).not.toHaveBeenCalled();
+  expect(binding(retained)).toMatchObject({
+    timestamp: 749 / 30,
+    nextTimestamp: 25,
+    heldAtRetainedEnd: true,
+  });
+  retained?.release();
+  f.provider.dispose();
+});
+
+it('does not replace the sequential stream after a keyframe lookup is cancelled', async () => {
+  const entered = Promise.withResolvers<void>();
+  const keyframe = Promise.withResolvers<number>();
+  const f = forwardJumpFixture(() => {
+    entered.resolve();
+    return keyframe.promise;
+  });
+  const previous = await f.provider.acquire([demand(21.267)], signal());
+  previous?.release();
+  const controller = new AbortController();
+  const superseded = f.provider.acquire([demand(25.067)], controller.signal);
+  const rejected = expect(superseded).rejects.toMatchObject({ name: 'AbortError' });
+  await entered.promise;
+  controller.abort();
+  keyframe.resolve(24);
+  await rejected;
+  const next = await f.provider.acquire([demand(21.404)], signal());
+  expect(binding(next).timestamp).toBe(21.4);
+  expect(f.starts).toEqual([21.267]);
+  next?.release();
+  f.provider.dispose();
 });
 
 it('retires consumed originals before a pending finite-output read while its GPU clone stays borrowed', async () => {

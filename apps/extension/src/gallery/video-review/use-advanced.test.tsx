@@ -14,6 +14,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
 import { createQuickEditSourceStyle } from '../../features/video/review/advanced/source-style';
 import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
@@ -24,6 +25,7 @@ import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { useReviewAdvanced } from './use-advanced';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { createQuickEditWatermark } from '../../features/video/project/scene/watermark';
+import { createQuickEditBorder } from '../../features/video/project/scene/focus-appearance';
 import { createReviewCaptionSettings } from '../../features/video/review/text-document';
 import { useReviewSnapshot } from './use-session';
 
@@ -32,10 +34,10 @@ let host: HTMLDivElement;
 let advanced: ReturnType<typeof useReviewAdvanced>;
 let view: ReturnType<typeof useReviewSnapshot>;
 
-function setup(initial = createQuickEditAdvancedState()) {
+function setup(initial = createQuickEditAdvancedState(), initialHistory: ReviewOperation[] = []) {
   let workspaceAdvanced = initial;
   let revision = 1;
-  let history: ReviewOperation[] = [];
+  let history = initialHistory.slice();
   const build = (): VideoWorkspaceSnapshot => ({
     workspace: {
       aggregateId: 'recording:r',
@@ -108,6 +110,42 @@ beforeEach(() => {
   vi.useFakeTimers();
   host = document.createElement('div');
   root = createRoot(host);
+});
+
+it('projects both parts of an authored border when opening a saved cut without an audio map', () => {
+  const initial = createQuickEditAdvancedState();
+  initial.ui.mode = 'advanced';
+  initial.ui.tracks.zoom = true;
+  initial.zoom = {
+    enabled: true,
+    regions: [
+      {
+        ...createQuickEditZoomRegion({ id: 'framing', at: 0, duration: 4 }),
+        sourceAnchor: { start: 0, end: 4 },
+        border: createQuickEditBorder(),
+      },
+    ],
+  };
+  const { session, deps } = setup(initial, [
+    {
+      id: 'legacy-cut',
+      at: 2,
+      target: 'edit',
+      before: null,
+      after: { id: 'cut', kind: 'cut', start: 1, end: 2, requestedStart: 1, requestedEnd: 2 },
+    },
+  ]);
+  expect(resolveQuickEditEffectiveState(advanced.advanced).zoomRegions).toMatchObject([
+    { id: 'framing', start: 0, end: 1, borderClock: { offset: 0 } },
+    { id: 'framing:slice:1', start: 1, end: 3, borderClock: { offset: 2 } },
+  ]);
+  const snapshot = session.getSnapshot();
+  expect(snapshot.document.advancedContent.audio.voiceoverSegments).toBeUndefined();
+  expect(snapshot.document.advancedContent.zoom.regions[0]?.sourceAnchor).toEqual({
+    start: 0,
+    end: 4,
+  });
+  expect(deps.commitVideoWorkspace).not.toHaveBeenCalled();
 });
 
 it.each(['basic', 'advanced'] as const)(

@@ -98,11 +98,8 @@ export function gpuPreviewFilterSupport(
   return { x: Math.ceil(x), y: Math.ceil(y) };
 }
 
-/** Owns half-float filter targets. The caller drains the encoder before endFrame or disposal. */
-export async function createGpuPreviewFilter(
-  device: GPUDevice,
-  reserve: (bytes: number) => Reservation
-) {
+/** Program and sampler are immutable across slots on one device. */
+export async function createGpuPreviewFilterProgram(device: GPUDevice) {
   const module = device.createShaderModule({ code: FILTER_SHADER });
   const pipeline = await device.createRenderPipelineAsync({
     layout: 'auto',
@@ -111,6 +108,15 @@ export async function createGpuPreviewFilter(
     primitive: { topology: 'triangle-list' },
   });
   const sampler = device.createSampler({ minFilter: 'linear', magFilter: 'linear' });
+  return { pipeline, sampler };
+}
+
+/** Owns half-float filter targets. The caller drains the encoder before endFrame or disposal. */
+export function createGpuPreviewFilter(
+  device: GPUDevice,
+  reserve: (bytes: number) => Reservation,
+  { pipeline, sampler }: Awaited<ReturnType<typeof createGpuPreviewFilterProgram>>
+) {
   const entries = new Map<string, Entry>();
   const used = new Set<string>();
   const prepared = new Map<string, { source: GPUTexture; content: string | undefined }>();

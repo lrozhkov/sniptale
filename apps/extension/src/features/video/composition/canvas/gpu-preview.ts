@@ -4,11 +4,14 @@ import { createGlTransitionGpu, loadLocalGlTransitionAsset } from './gl-transiti
 import { GpuPreviewDeviceError, GpuPreviewValidationError } from './gpu-preview-device-error';
 export { GpuPreviewDeviceError } from './gpu-preview-device-error';
 import { createGpuPreviewSlot } from './gpu-preview-slot';
+import { createGpuPreviewFilterProgram } from './gpu-preview-filter';
+import { createGpuPreviewSharedRasterStore } from './gpu-preview-shared-raster';
 import { createSpotlightCoveragePipeline } from './gpu-preview-spotlight';
 import { createGpuPreviewPresentationOwner } from './gpu-preview-presentation';
 import {
   MAX_TEXTURE_BYTES,
   previewPipelineKey,
+  validSize,
   validateGpuPreviewFrame,
   omitLeadingGroupCopies,
   type PreviewPipelineVariant,
@@ -33,7 +36,19 @@ const RASTER_EFFECTS_VARIANT: PreviewPipelineVariant = {
   tint: false,
 };
 const RASTER_EFFECTS_KEY = previewPipelineKey(RASTER_EFFECTS_VARIANT);
-const RASTER_EFFECTS_VARIANTS = [[RASTER_EFFECTS_KEY, RASTER_EFFECTS_VARIANT]] as const;
+const BORDER_VARIANT: PreviewPipelineVariant = {
+  border: true,
+  ...RASTER_EFFECTS_VARIANT,
+  effects: false,
+};
+const BORDER_KEY = previewPipelineKey(BORDER_VARIANT);
+const MASKED_VIDEO_VARIANT: PreviewPipelineVariant = {
+  ...RASTER_EFFECTS_VARIANT,
+  external: true,
+  effects: false,
+  masked: true,
+};
+const MASKED_VIDEO_KEY = previewPipelineKey(MASKED_VIDEO_VARIANT);
 function createPreviewPipelineCache(device: GPUDevice, format: GPUTextureFormat) {
   type Entry = { advisory: boolean; promise: Promise<GPURenderPipeline> };
   const modules = new Map<string, GPUShaderModule>();
@@ -62,6 +77,7 @@ function createPreviewPipelineCache(device: GPUDevice, format: GPUTextureFormat)
     if (!module) {
       module = device.createShaderModule({
         code: gpuPreviewShader(variant.external, variant.effects, variant.masked, {
+          ...(variant.border ? { border: true } : {}),
           clip: variant.clip,
           tint: variant.tint,
         }),
@@ -153,6 +169,8 @@ export async function createGpuPreviewRenderer(
     maximumPresentationSurfaces?: number;
     /** Retained destination bytes, independent of textures. Positive integer, at most 512 MiB; default 256 MiB. */
     maximumPresentationBytes?: number;
+    /** Use prepared GL programs and direct render targets in the interactive preview. */
+    prepareTransitions?: boolean;
   } = {}
 ): Promise<GpuPreviewRenderer | null> {
   assertPresentationLimits(args);
@@ -187,8 +205,8 @@ export async function createGpuPreviewRenderer(
     let presentation: ReturnType<typeof createGpuPreviewPresentationOwner> | null = null;
     let encodingTail: Promise<void> | null = null;
     let pendingPreparations = 0;
-    let rasterEffectsWarmRequested = false;
-    let rasterEffectsWarmTimer: ReturnType<typeof setTimeout> | null = null;
+    const advisoryRequested = new Set<string>();
+    const advisoryTimers = new Map<string, ReturnType<typeof setTimeout>>();
     type Slot = Awaited<ReturnType<typeof createSlot>>;
     const slots: { busy: boolean; value?: Slot }[] = [{ busy: false }];
     const cleanAll = () => {
@@ -203,9 +221,28 @@ export async function createGpuPreviewRenderer(
         return;
       destroyed = true;
       for (const slot of slots) slot.value?.clean();
+      sharedRasters.clear();
       void glTransitions.dispose();
       device.removeEventListener('uncapturederror', uncaptured);
       device.destroy();
+    };
+    const warmPipeline = (key: string, variant: PreviewPipelineVariant) => {
+      if (disposed || failure || advisoryRequested.has(key) || pipelineCache.has(key)) return;
+      advisoryRequested.add(key);
+      advisoryTimers.set(
+        key,
+        setTimeout(() => {
+          advisoryTimers.delete(key);
+          if (disposed || failure || pipelineCache.has(key)) return;
+          pendingPreparations++;
+          void preparePipelines([[key, variant]], { advisory: true })
+            .catch(() => {})
+            .finally(() => {
+              pendingPreparations--;
+              cleanAll();
+            });
+        }, 0)
+      );
     };
     // Error scopes belong to the device stack. Encoding can overlap GPU completion only after pop is invoked.
     const enterEncoding = () => {
@@ -337,9 +374,11 @@ export async function createGpuPreviewRenderer(
         },
       };
     };
+    const sharedRasters = createGpuPreviewSharedRasterStore(device, reserve);
     const glTransitions = createGlTransitionGpu({
       device,
       format,
+      ...(args.prepareTransitions ? { prepareGeometry: true } : {}),
       load: loadLocalGlTransitionAsset,
       reserve,
       deviceFailure: () => (disposed ? new Error('GPU preview is disposed.') : failure),
@@ -360,20 +399,25 @@ export async function createGpuPreviewRenderer(
       }
       return spotlightCoveragePipelinePromise;
     };
+    let filterProgram: ReturnType<typeof createGpuPreviewFilterProgram> | undefined;
+    const prepareFilterProgram = () => (filterProgram ??= createGpuPreviewFilterProgram(device));
     const createSlot = () =>
       createGpuPreviewSlot({
         device,
         format,
         sampler,
         reserve,
+        sharedRasters,
         check,
         drain,
         preparePipelines: (variants, signal) =>
           preparePipelines(variants, { retryAdvisory: () => check(signal) }),
+        prepareFilterProgram,
         prepareSpotlightCoveragePipeline,
         glTransitions,
         imageFilterPrograms,
         fuseBloom,
+        directTransitions: args.prepareTransitions === true,
       });
     slots[0]!.value = await createSlot();
     const execute = async (request: GpuPreviewRequest, outputTexture?: () => GPUTexture) => {
@@ -416,6 +460,51 @@ export async function createGpuPreviewRenderer(
       get allocatedBytes() {
         return bytes + presentationOwner.allocatedBytes;
       },
+      clearSharedRasters: sharedRasters.clear,
+      async prepareSharedRaster(source, revision, signal) {
+        check(signal);
+        validSize(source, device.limits.maxTextureDimension2D);
+        const encoding = enterEncoding();
+        pendingPreparations++;
+        let lease: ReturnType<typeof sharedRasters.borrow>;
+        try {
+          if (encoding.wait) await encoding.wait;
+          check(signal);
+          device.pushErrorScope('validation');
+          let uploadError: { cause: unknown } | undefined;
+          try {
+            lease = sharedRasters.borrow(source, revision);
+          } catch (cause) {
+            uploadError = { cause };
+          }
+          const [submitted, validation] = await Promise.allSettled([
+            drain(),
+            Promise.resolve().then(() => {
+              try {
+                return device.popErrorScope();
+              } finally {
+                encoding.release();
+              }
+            }),
+          ]);
+          if (uploadError) throw uploadError.cause;
+          if (
+            submitted.status !== 'fulfilled' ||
+            validation.status !== 'fulfilled' ||
+            validation.value
+          )
+            return false;
+          lease?.finish?.(true);
+          check(signal);
+          return lease ? await lease.ready : false;
+        } finally {
+          lease?.finish?.(false);
+          lease?.release();
+          encoding.release();
+          pendingPreparations--;
+          cleanAll();
+        }
+      },
       preparePipelines(request) {
         check(request.signal);
         let plan = validateGpuPreviewFrame(request, device.limits.maxTextureDimension2D, fuseBloom);
@@ -441,26 +530,26 @@ export async function createGpuPreviewRenderer(
         check(signal);
         return prepareGlProgram(selection, signal);
       },
+      async prepareSourceImageFilterPipeline(includeBloom = false) {
+        if (disposed || failure) return;
+        pendingPreparations++;
+        try {
+          await imageFilterPrograms.get('fragment', true);
+          if (includeBloom && fuseBloom && !disposed && !failure)
+            await imageFilterPrograms.get('fragmentKawaseBloom', true);
+        } finally {
+          pendingPreparations--;
+          cleanAll();
+        }
+      },
       warmRasterEffectsPipeline() {
-        if (
-          disposed ||
-          failure ||
-          rasterEffectsWarmRequested ||
-          pipelineCache.has(RASTER_EFFECTS_KEY)
-        )
-          return;
-        rasterEffectsWarmRequested = true;
-        rasterEffectsWarmTimer = setTimeout(() => {
-          rasterEffectsWarmTimer = null;
-          if (disposed || failure || pipelineCache.has(RASTER_EFFECTS_KEY)) return;
-          pendingPreparations++;
-          void preparePipelines(RASTER_EFFECTS_VARIANTS, { advisory: true })
-            .catch(() => {})
-            .finally(() => {
-              pendingPreparations--;
-              cleanAll();
-            });
-        }, 0);
+        warmPipeline(RASTER_EFFECTS_KEY, RASTER_EFFECTS_VARIANT);
+      },
+      warmBorderPipeline() {
+        warmPipeline(BORDER_KEY, BORDER_VARIANT);
+      },
+      warmMaskedVideoPipeline() {
+        warmPipeline(MASKED_VIDEO_KEY, MASKED_VIDEO_VARIANT);
       },
       createSurface: (canvas, options) => presentationOwner.create(canvas, options),
       async render(request) {
@@ -471,10 +560,8 @@ export async function createGpuPreviewRenderer(
       dispose() {
         if (disposed) return;
         disposed = true;
-        if (rasterEffectsWarmTimer !== null) {
-          clearTimeout(rasterEffectsWarmTimer);
-          rasterEffectsWarmTimer = null;
-        }
+        for (const timer of advisoryTimers.values()) clearTimeout(timer);
+        advisoryTimers.clear();
         presentationOwner.dispose();
         cleanAll();
       },

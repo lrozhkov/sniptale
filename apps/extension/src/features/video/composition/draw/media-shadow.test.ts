@@ -51,7 +51,9 @@ afterEach(() => {
 it('draws backdrop as an outer frame shadow without painting under clip content', () => {
   const context = createContext();
 
-  drawMediaFrameShadow(context, 50, undefined, { height: 80, width: 120, x: 6, y: 8 }, 2);
+  expect(
+    drawMediaFrameShadow(context, 50, undefined, { height: 80, width: 120, x: 6, y: 8 }, 2)
+  ).toBe(true);
 
   expect(context.fillRect).not.toHaveBeenCalled();
   expect(context.drawImage).toHaveBeenCalledTimes(1);
@@ -324,7 +326,7 @@ it('preserves the receiver when an optional directional shadow cannot acquire a 
   vi.spyOn(context.canvas.ownerDocument!, 'createElement').mockImplementation(() => {
     throw new Error('unavailable');
   });
-  expect(() =>
+  expect(
     drawMediaFrameShadow(
       context,
       50,
@@ -337,6 +339,6 @@ it('preserves the receiver when an optional directional shadow cannot acquire a 
       0,
       { x: 1, y: 0 }
     )
-  ).not.toThrow();
+  ).toBe(false);
   expect(context.restore).toHaveBeenCalledOnce();
 });

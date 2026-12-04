@@ -25,11 +25,58 @@ import { buildReviewAudioTimeMap, buildReviewCameraTimeMap, buildReviewTimeMap }
 import { anchorReviewVoiceover } from '../voiceover-edits';
 import { buildQuickEditAudioPlan, planQuickEditClipPlayback } from './audio-plan';
 import { createQuickEditSourceStyle } from './source-style';
+import { createQuickEditZoomRegion } from './zoom';
+import { createQuickEditBorder } from '../../project/scene/focus-appearance';
 import {
   anchorReviewVisual,
   anchorReviewVisualSource,
   type ReviewVisualPlacement,
 } from '../visual-anchor';
+
+it.each([false, true])(
+  'projects keyed focus across the current cut with a saved audio map %s',
+  (saveAudioMap) => {
+    const state = createQuickEditAdvancedState();
+    state.ui.mode = 'advanced';
+    state.ui.tracks.zoom = true;
+    const border = createQuickEditBorder();
+    const { area, color, width, roundness, style } = border;
+    const pose = { area, color, width, roundness, style };
+    state.zoom = {
+      enabled: true,
+      regions: [
+        {
+          ...createQuickEditZoomRegion({ id: 'framing', at: 0, duration: 12 }),
+          sourceAnchor: { start: 0, end: 12 },
+          border,
+          keys: [
+            { id: 'before', at: 0, family: 'border', border: pose },
+            { id: 'after', at: 0.75, family: 'border', border: pose },
+          ],
+        },
+      ],
+    };
+    if (saveAudioMap) state.audio.voiceoverSegments = buildReviewTimeMap(12, []);
+    const savedAudioMap = state.audio.voiceoverSegments;
+    const focusTimeline = buildReviewTimeMap(12, [
+      { id: 'cut', kind: 'cut', start: 4, end: 5, requestedStart: 4, requestedEnd: 5 },
+    ]);
+    const current = { ...state, focusTimeline };
+    expect(resolveQuickEditEffectiveState(current).zoomRegions).toMatchObject([
+      { id: 'framing', start: 0, end: 4, phaseClock: { offset: 0, rate: 1, duration: 12 } },
+      {
+        id: 'framing:slice:1',
+        start: 4,
+        end: 11,
+        phaseClock: { offset: 5, rate: 1, duration: 12 },
+      },
+    ]);
+    expect(current.audio.voiceoverSegments).toBe(savedAudioMap);
+    const loaded = loadQuickEditAdvancedState(current);
+    expect(loaded).not.toBeNull();
+    expect(loaded?.focusTimeline).toBeUndefined();
+  }
+);
 
 it.each(['music', 'voiceover'] as const)(
   'retains native %s phase across an independently running Freeze',

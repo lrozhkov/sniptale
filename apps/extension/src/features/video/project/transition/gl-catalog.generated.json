@@ -805,6 +805,19 @@
         "size": 48,
         "textures": []
       },
+      "geometry": {
+        "layout": {
+          "kind": "endpoint-mix"
+        },
+        "compute": {
+          "path": "video-effects/transitions/wgsl/BloomDissolve-mix.wgsl",
+          "sha256": "56b1465eab87ccca6ea62b989b2e4188728a599416979fc152183007d6bdf792"
+        },
+        "fragment": {
+          "path": "video-effects/transitions/wgsl/BloomDissolve-project.wgsl",
+          "sha256": "ca36d8be9c3abf858bcf828e146ff69f58ac5260ef3dfd93334a1c75c53f2a3a"
+        }
+      },
       "implementation": {
         "package": "gl-transitions",
         "version": "3.2.0",
@@ -9092,6 +9105,19 @@
         "size": 64,
         "textures": []
       },
+      "geometry": {
+        "layout": {
+          "kind": "scanlines"
+        },
+        "compute": {
+          "path": "video-effects/transitions/wgsl/LightningFlash-rows.wgsl",
+          "sha256": "de73cc34d3c30705ec580eeb1c71969e8a44d16df7ec4ad97ec68b8167316c65"
+        },
+        "fragment": {
+          "path": "video-effects/transitions/wgsl/LightningFlash-project.wgsl",
+          "sha256": "74ba8b0959cc766931036b9e554f775fe9fb2841d6046a48ea83d856fb9b94a1"
+        }
+      },
       "implementation": {
         "package": "gl-transitions",
         "version": "3.2.0",
@@ -12356,6 +12382,23 @@
         ],
         "size": 32,
         "textures": []
+      },
+      "geometry": {
+        "layout": {
+          "kind": "shard-tiles",
+          "gridRows": 10,
+          "cellBytes": 496,
+          "maximumShardsPerUnit": 8,
+          "columnPadding": 4
+        },
+        "compute": {
+          "path": "video-effects/transitions/wgsl/Shatter-tiles.wgsl",
+          "sha256": "ef2799d2e767dda42d02095acdb102ab643a2f1f0dea61a4c7d2cdfb373e8469"
+        },
+        "fragment": {
+          "path": "video-effects/transitions/wgsl/Shatter-project.wgsl",
+          "sha256": "075201bfdcf76f53d359618406161ee61611b3144febed1e0abb491127c0622c"
+        }
       },
       "implementation": {
         "package": "gl-transitions",

@@ -3,6 +3,16 @@ import type { GlTransitionSelection } from '../../project/transition/gl-catalog'
 import type { EffectRuntimeGpuPaint } from '../../../../contracts/effect-runtime/gpu-plan';
 import type { CameraSpatialFrame, CameraSpatialRect } from '../../project/motion/spatial';
 import type { QuickEditHomography } from '../motion/spatial-geometry';
+import type { SceneBorderShape } from '../scene-border';
+
+export type GpuPreviewBorder = Pick<
+  SceneBorderShape,
+  'bounds' | 'radius' | 'width' | 'perimeter' | 'start' | 'end'
+> & {
+  style: 'solid' | 'dashed';
+  dashOffset: number;
+  windowClip: { rect: SceneBorderShape['bounds']; radius: number };
+};
 
 type Size = { width: number; height: number };
 type Raster = HTMLCanvasElement | OffscreenCanvas | ImageBitmap;
@@ -18,12 +28,19 @@ export type GpuPreviewSpotlightDimRegion = {
   width: number;
   height: number;
 };
-/** Compositor-only single-spotlight aperture and exact byte coverage table; never an external paint descriptor. */
+export type GpuPreviewSpotlightApertureCrop = {
+  region: GpuPreviewSpotlightDimRegion;
+  cache: NonNullable<GpuPreviewLayer['cache']>;
+};
+/** Private aperture inputs and exact byte coverage table for one mask channel. */
 export type GpuPreviewSpotlightDimSource = {
   kind: 'spotlight-dim';
   width: number;
   height: number;
   aperture: HTMLCanvasElement;
+  apertureCrop?: GpuPreviewSpotlightApertureCrop;
+  protection?: HTMLCanvasElement;
+  protectionCrop?: GpuPreviewSpotlightApertureCrop;
   region: GpuPreviewSpotlightDimRegion;
   table: Uint32Array;
   lutBytes: Uint8ClampedArray;
@@ -51,6 +68,8 @@ export interface GpuPreviewLayer {
     | GpuPreviewSpotlightDimSource;
   rect: CameraSpatialRect;
   inverse: QuickEditHomography;
+  /** Draw the authored contour with a retained one-pixel ink texture. */
+  border?: GpuPreviewBorder;
   /** Hard rectangles partition adjoining source planes; exterior contours retain antialiasing. */
   clip?: { rect: CameraSpatialRect; radius: number; shape?: 'ellipse' | 'hard-rect' };
   lens?: {
@@ -94,12 +113,20 @@ export interface GpuPreviewLayer {
     source: Raster | GpuPreviewPaintSource;
     cache?: { key: string; revision: object | string | number };
   };
-  cache?: { key: string; revision: object | string | number };
+  cache?: { key: string; revision: object | string | number; deviceShared?: true };
 }
 
 /** The caller retains frame/publication authority and closes each returned bitmap. */
 export interface GpuPreviewRenderer {
   readonly allocatedBytes: number;
+  /** Retire the scene's reusable uploads while GPU readers finish their current requests. */
+  clearSharedRasters?(): void;
+  /** Upload an immutable future raster without borrowing a frame slot or presentation surface. */
+  prepareSharedRaster?(
+    source: HTMLCanvasElement,
+    revision: object,
+    signal: AbortSignal
+  ): Promise<boolean>;
   /**
    * Validates and snapshots pipeline requirements synchronously. Sources are borrowed only
    * until this call returns, including when compilation is pending. No pixels are uploaded
@@ -111,11 +138,17 @@ export interface GpuPreviewRenderer {
    * a frame slot, uploading lookup textures, or sampling pixels.
    */
   prepareGlTransition?(selection: GlTransitionSelection, signal: AbortSignal): Promise<void>;
+  /** Compiles the requested source-filter programs without acquiring frame textures or a surface. */
+  prepareSourceImageFilterPipeline?(includeBloom?: boolean): Promise<void>;
   /**
    * Advisory background warm-up of the ordinary source-over raster effects pipeline on this device.
    * Defers compilation to a later task without acquiring a frame slot, encoding lock, or surface.
    */
   warmRasterEffectsPipeline?(): void;
+  /** Compiles the procedural border program in a later task without taking a frame slot. */
+  warmBorderPipeline?(): void;
+  /** Compiles direct alpha masking for external video without acquiring a frame slot. */
+  warmMaskedVideoPipeline?(): void;
   /**
    * The caller leases a nonfront canvas and publishes matching geometry after completion.
    * Offscreen mode moves completed GPU images into a fixed-size HTML bitmaprenderer.
@@ -131,6 +164,8 @@ export interface GpuPreviewRenderer {
     logical: Size;
     layers: readonly GpuPreviewLayer[];
     signal: AbortSignal;
+    /** The scene owner holds these layer descriptors immutable until the request settles. */
+    retainDraws?: true;
     /** Synchronous notice after submit; inputs remain borrowed until this request settles. */
     onSubmitted?: () => void;
   }): Promise<ImageBitmap>;
@@ -141,6 +176,8 @@ export interface GpuPreviewRenderer {
 export interface GpuPreviewPresentationSurface {
   readonly canvas: HTMLCanvasElement;
   present(request: Request): Promise<void>;
+  /** Transfer a completed offscreen image to its caller without touching the canvas frontend. */
+  capture?(request: Request): Promise<ImageBitmap>;
   /** End the frontend lease; retain the bounded idle image until replacement or retirement. */
   releaseImage?(): void;
   dispose(): void;

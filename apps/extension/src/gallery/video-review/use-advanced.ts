@@ -1,6 +1,7 @@
 import {
   buildReviewAudioTimeMap,
   buildReviewCameraTimeMap,
+  buildReviewTimeMap,
 } from '../../features/video/review/timeline';
 import type { ReviewDocument } from '../../features/video/review/types';
 import { useTrackControlRequests } from './use-track-control-requests';
@@ -228,6 +229,7 @@ function composeReviewAdvanced(
     ...workspaceState,
     ui,
     ...content,
+    focusTimeline: buildReviewTimeMap(duration, edits),
     ...(content.webcam ? { cameraTimeline: buildReviewCameraTimeMap(duration, edits) } : {}),
     ...(audioTimeline ? { audioTimeline } : {}),
   };

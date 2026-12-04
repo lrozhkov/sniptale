@@ -229,6 +229,30 @@ it('prepares bounded source PCM and schedules gain once on the owning graph', as
   expect(worklet.dispose).toHaveBeenCalledOnce();
   expect(decoder.dispose).toHaveBeenCalledOnce();
 });
+
+it('opens one original for passive preparation, admission and successive Play commands', async () => {
+  const { engine, decoder, entry, openSource } = processedFixture(true);
+  const context = contexts[0]!;
+  Object.assign(context, { audioWorklet: { addModule: vi.fn(async () => {}) } });
+  const file = new Blob();
+  const mounted = new AbortController();
+  const command = new AbortController();
+  await engine.preloadOriginal!(file, mounted.signal);
+  expect(context.resume).not.toHaveBeenCalled();
+  expect(decoder.read).not.toHaveBeenCalled();
+  expect(await engine.supportsMappedOriginal!(file, command.signal)).toBe(true);
+  const original = { ...entry, lane: 'original' as const };
+  delete original.audioProcessing;
+  for (let play = 0; play < 2; play++) {
+    const prepared = await engine.prepareProcessedClip!(file, original, 0, command.signal, vi.fn());
+    prepared.dispose();
+    expect(decoder.dispose).not.toHaveBeenCalled();
+  }
+  expect(openSource).toHaveBeenCalledOnce();
+  mounted.abort();
+  expect(decoder.dispose).toHaveBeenCalledOnce();
+  engine.dispose();
+});
 it('releases a decoder that resolves after stop without creating a late Worklet', async () => {
   const { engine, decoder, openSource, createWorklet, entry } = processedFixture();
   let resolve!: (value: ReviewAudioClipSource) => void;

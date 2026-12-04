@@ -7,7 +7,10 @@ import {
 } from '../scene-spotlight';
 import type { RenderCanvasLease, RenderResources } from '../canvas/render-resources';
 import { buildSpotlightCoverageTable } from '../canvas/gpu-preview-spotlight';
-import type { GpuPreviewSpotlightDimSource } from '../canvas/gpu-preview-types';
+import type {
+  GpuPreviewSpotlightApertureCrop,
+  GpuPreviewSpotlightDimSource,
+} from '../canvas/gpu-preview-types';
 import { projectQuickEditPoint, type QuickEditHomography } from '../motion/spatial-geometry';
 import { drawEdgePaddedBlur } from '../canvas/edge-padded-blur';
 import { drawSceneLens } from './scene-lens';
@@ -147,14 +150,193 @@ export type SceneSpotlightGpuDimMask = {
   };
 };
 
-export type SceneSpotlightMaterial = SceneSpotlightMasks | SceneSpotlightGpuDimMask;
+type SceneSpotlightGpuMasks = {
+  kind: 'gpu-masks';
+  dim?: GpuPreviewSpotlightDimSource;
+  blur: GpuPreviewSpotlightDimSource;
+  radius: number;
+  dispose(): void;
+  cache?: {
+    dim?: { key: string; revision: object };
+    blur: { key: string; revision: object };
+  };
+};
 
-/** Produces a typed GPU dim aperture for a single radius-zero dim spotlight; other modes stay stock. */
+export type SceneSpotlightMaterial =
+  | SceneSpotlightMasks
+  | SceneSpotlightGpuDimMask
+  | SceneSpotlightGpuMasks;
+
+type ApertureRole = 'dim-opening' | 'dim-protection' | 'blur-opening' | 'blur-protection';
+export type SceneSpotlightApertureBorrow = (
+  role: ApertureRole,
+  geometry: string,
+  allocate: () => { canvas: HTMLCanvasElement; release(): void }
+) => {
+  canvas: HTMLCanvasElement;
+  cache: GpuPreviewSpotlightApertureCrop['cache'];
+  release(): void;
+};
+
+function gpuBlurFrames(frames: readonly SceneSpotlightLayer[]) {
+  if (frames.length !== 1 && frames.length !== 2) return null;
+  const blur = frames.find((frame) => frame.dim === 0 && frame.blur > 0);
+  if (!blur) return null;
+  if (frames.length === 1) return { blur };
+  const dim = frames.find((frame) => frame.dim > 0 && frame.blur === 0);
+  return dim && !dim.blend && !blur.blend ? { dim, blur } : null;
+}
+
+/** Use one exact coverage lookup for each supported mask channel. */
+export function supportsSceneSpotlightGpuMaterial(frames: readonly SceneSpotlightLayer[]) {
+  return (
+    (frames.length === 1 && frames[0]!.dim > 0 && frames[0]!.blur === 0) ||
+    gpuBlurFrames(frames) !== null
+  );
+}
+
+function coverageRegion(
+  output: { width: number; height: number },
+  frames: readonly SceneSpotlightLayer[]
+) {
+  const full = { x: 0, y: 0, width: output.width, height: output.height };
+  let region: SceneSpotlightRect | undefined;
+  for (const frame of frames) {
+    const bounds = maskOpeningBounds(frame, output.width, output.height);
+    if (!bounds) return full;
+    if (!bounds.width || !bounds.height) continue;
+    if (!region) {
+      region = bounds;
+      continue;
+    }
+    const x = Math.min(region.x, bounds.x);
+    const y = Math.min(region.y, bounds.y);
+    region = {
+      x,
+      y,
+      width: Math.max(region.x + region.width, bounds.x + bounds.width) - x,
+      height: Math.max(region.y + region.height, bounds.y + bounds.height) - y,
+    };
+  }
+  return region ?? { x: 0, y: 0, width: 0, height: 0 };
+}
+
+function prepareGpuBlurMasks(
+  output: { width: number; height: number },
+  { dim, blur }: NonNullable<ReturnType<typeof gpuBlurFrames>>,
+  resources?: RenderResources,
+  borrowAperture?: SceneSpotlightApertureBorrow
+): SceneSpotlightGpuMasks {
+  const size = {
+    width: Math.max(1, Math.round(output.width)),
+    height: Math.max(1, Math.round(output.height)),
+  };
+  const leases: { release(): void }[] = [];
+  const dispose = () => {
+    for (const lease of leases.splice(0)) lease.release();
+  };
+  const aperture = (frame: SceneSpotlightLayer, role: ApertureRole) => {
+    const clip = role.endsWith('-protection')
+      ? frame.clip
+      : sceneSpotlightOpeningClip(frame, frame.clip);
+    const clipped = sceneSpotlightNeedsClip(frame, frame.clip);
+    const allocate = () => {
+      const hole = maskCanvas(size, 'spotlight.hole', resources);
+      try {
+        rasterizeMaskOpening(hole, frame.opening, frame.radius, clip, clipped, frame.projection);
+        return hole;
+      } catch (error) {
+        hole.release();
+        throw error;
+      }
+    };
+    const region = coverageRegion(size, [frame]);
+    if (borrowAperture && region.width > 0 && region.height > 0) {
+      const geometry = JSON.stringify([
+        size,
+        frame.opening,
+        frame.radius,
+        clip,
+        clipped,
+        frame.projection,
+      ]);
+      const lease = borrowAperture(role, geometry, allocate);
+      leases.push(lease);
+      return { canvas: lease.canvas, crop: { region, cache: lease.cache } };
+    }
+    const lease = allocate();
+    leases.push(lease);
+    return { canvas: lease.canvas };
+  };
+  const mask = (
+    frame: SceneSpotlightLayer,
+    strength: number,
+    radius: number,
+    channel: 'dim' | 'blur',
+    other?: SceneSpotlightLayer
+  ): GpuPreviewSpotlightDimSource => {
+    const protection = other && {
+      ...other,
+      opening: other.protectionOpening ?? other.opening,
+      radius: other.protectionRadius ?? other.radius,
+    };
+    const region = coverageRegion(size, protection ? [frame, protection] : [frame]);
+    const opening = aperture(frame, `${channel}-opening`);
+    const protector = protection
+      ? aperture(protection, channel === 'dim' ? 'blur-protection' : 'dim-protection')
+      : undefined;
+    return {
+      kind: 'spotlight-dim',
+      ...size,
+      aperture: opening.canvas,
+      ...(opening.crop ? { apertureCrop: opening.crop } : {}),
+      ...(protector ? { protection: protector.canvas } : {}),
+      ...(protector?.crop ? { protectionCrop: protector.crop } : {}),
+      region,
+      ...buildSpotlightCoverageTable(strength, frame.blend?.weight ?? 1, region, {
+        radius,
+        ...(other ? { protectionPresence: other.presence ?? 1 } : {}),
+        ...(opening.crop ? { openingCrop: opening.crop.region } : {}),
+        ...(protector?.crop ? { protectionCrop: protector.crop.region } : {}),
+      }),
+    };
+  };
+  try {
+    const lookupBytes = dim ? 2 * (32 + 2 * 65536) : 32 + 2 * 256;
+    const tables = resources?.bytes('spotlight.coverage', lookupBytes);
+    if (tables) leases.push(tables);
+    return {
+      kind: 'gpu-masks',
+      ...(dim ? { dim: mask(dim, dim.dim, 1, 'dim', blur) } : {}),
+      blur: mask(blur, blur.blur, blur.blur, 'blur', dim),
+      radius: blur.blur,
+      dispose,
+    };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+}
+
+/** Produces GPU aperture coverage for supported scenes and the stock raster for other scenes. */
 export function createSceneSpotlightGpuDimMaterial(
   output: { width: number; height: number },
   frames: readonly SceneSpotlightLayer[],
-  resources?: RenderResources
+  resources?: RenderResources,
+  borrowAperture?: SceneSpotlightApertureBorrow
 ): SceneSpotlightMaterial {
+  const blur = gpuBlurFrames(frames);
+  if (blur) {
+    try {
+      return prepareGpuBlurMasks(output, blur, resources, borrowAperture);
+    } catch (error) {
+      try {
+        return createSceneSpotlightMasks(output, frames, resources);
+      } catch {
+        throw error;
+      }
+    }
+  }
   const single = frames.length === 1 ? frames[0] : undefined;
   const radius = Math.max(0, ...frames.map((frame) => frame.blur));
   if (!single || single.dim <= 0 || radius !== 0)

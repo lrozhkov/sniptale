@@ -1,6 +1,9 @@
 import type { ReviewRecordingRenderSource } from './recording-render';
 import { createPresentationDecoder } from './presentation-decoder';
-import { readPreviewSourceLeadingSampleTime } from '../video/preview-source';
+import {
+  readPreviewSourceLeadingSampleTime,
+  reviewSourceTimeOnGrid,
+} from '../video/preview-source';
 import { ALL_FORMATS, BlobSource, Input, VideoSampleSink, type InputAudioTrack } from 'mediabunny';
 import type { PresentationCandidate } from '../../features/video/review/presentation-sequence';
 import type { ReviewEdit } from '../../features/video/review/types';
@@ -36,6 +39,9 @@ export interface ReviewPresentationMainInput {
   /** Frame consumers release endpoints after completion; sequential export can retain one pair. */
   transitionFrameRetention?: 'frame' | 'transition';
   renderer?: import('../../features/video/preview/preferences').VideoPreviewRenderer;
+  /** The presentation consumer can select prepared GPU execution for its own render. */
+  preparedScene?: boolean | undefined;
+  prepareTransitions?: boolean;
   exportEnhancer?: ExportEnhancer;
   recordingHistory?: ReviewRecordingRenderSource;
   file: Blob;
@@ -133,6 +139,8 @@ class PresentationMain {
     this.renderer = createReviewPreviewRenderer({
       resources: this.resources,
       renderer: args.renderer ?? 'legacy',
+      preparedScene: args.preparedScene,
+      ...(args.prepareTransitions ? { prepareTransitions: true } : {}),
       ...(args.exportEnhancer ? { exportEnhancer: args.exportEnhancer } : {}),
       readAsset: args.readAsset,
       allocation: {
@@ -345,14 +353,14 @@ class PresentationMain {
         localTime,
       };
     }
-    const firstTick = Math.ceil(segment.sourceStart * this.resolution) / this.resolution;
-    const lastTick = (Math.ceil(segment.sourceEnd * this.resolution) - 1) / this.resolution;
     const requested = segment.sourceStart + (localTime - segment.resultStart) * segment.rate;
-    const sourceTime = Math.min(
-      lastTick,
-      Math.max(firstTick, Math.round(requested * this.resolution) / this.resolution)
+    const sourceTime = reviewSourceTimeOnGrid(
+      requested,
+      segment.sourceStart,
+      segment.sourceEnd,
+      this.resolution
     );
-    if (firstTick > lastTick) throw new Error('Main source interval has no representable tick');
+    if (sourceTime === null) throw new Error('Main source interval has no representable tick');
     // Capture encoders can place the first video sample one frame after the media origin.
     // Decode that sample only inside the retained interval; scene and audio clocks keep their origin.
     const sampleTime =

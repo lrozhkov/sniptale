@@ -26,6 +26,7 @@ import {
 import { translate } from '../../platform/i18n';
 import { ReviewButton } from './controls';
 import { PreviewLoadingOverlay } from './preview-loading-overlay';
+import type { ReviewPreviewRangeSource } from '../../workflows/video-review/preview-rendered-range';
 
 /** Preview-only media input; persistent edits and the native playback clock remain caller-owned. */
 export interface ReviewCutPreviewBinding {
@@ -34,6 +35,7 @@ export interface ReviewCutPreviewBinding {
   duration: number;
   edits: readonly ReviewEdit[];
   time: number;
+  renderedRange?: ReviewPreviewRangeSource | undefined;
 }
 
 export type ReviewCutPreviewRaster = { active: boolean; frame: HTMLCanvasElement | null };
@@ -211,18 +213,32 @@ export function useReviewCutTransitionProvider(
   admit?: (bytes: readonly [number, number]) => { release(): void }
 ) {
   const { plans, blend } = useReviewCutTransitionProjection(binding, managed);
+  const file = binding?.file;
+  const bindingTime = binding?.time;
   const [requested, setRequested] = useState<{
+    file: File | undefined;
     plans: readonly ReviewCutTransitionPlan[];
     bindingTime: number | undefined;
     next: ReviewCutTransitionPlan | undefined;
   }>();
+  const finalPlan = plans.at(-1);
   const next =
-    managed && requested?.plans === plans && requested.bindingTime === binding?.time
+    managed &&
+    requested?.plans === plans &&
+    requested.file === file &&
+    requested.bindingTime === bindingTime
       ? requested.next
-      : (blend?.plan ?? plans.find((plan) => plan.seam + plan.after > (binding?.time ?? 0)));
-  const { current, retry } = useTransitionEndpoints(binding?.file, next, managed, admit);
-  const latest = useRef({ plans, current, managed, next, bindingTime: binding?.time });
-  latest.current = { plans, current, managed, next, bindingTime: binding?.time };
+      : (blend?.plan ?? plans.find((plan) => plan.seam + plan.after > (bindingTime ?? 0)));
+  const { current, retry } = useTransitionEndpoints(
+    file,
+    next,
+    managed,
+    admit,
+    managed && finalPlan ? reviewTransitionFrameKey(finalPlan) : undefined
+  );
+  const snapshot = { file, plans, current, managed, next, bindingTime };
+  const latest = useRef(snapshot);
+  latest.current = snapshot;
   return {
     plans,
     blend,
@@ -235,7 +251,12 @@ export function useReviewCutTransitionProvider(
       // Only a change of endpoint pair reaches React; frame time remains transport-owned.
       if (advance && value.managed && next !== value.next) {
         value.next = next;
-        setRequested({ plans: value.plans, bindingTime: value.bindingTime, next });
+        setRequested({
+          file: value.file,
+          plans: value.plans,
+          bindingTime: value.bindingTime,
+          next,
+        });
       }
       if (!sampled) return null;
       const key = reviewTransitionFrameKey(sampled.plan);
@@ -262,9 +283,9 @@ function useTransitionEndpoints(
   file: File | undefined,
   next: ReviewCutTransitionPlan | undefined,
   managed: boolean,
-  admit: ((bytes: readonly [number, number]) => { release(): void }) | undefined
+  admit: ((bytes: readonly [number, number]) => { release(): void }) | undefined,
+  finalKey: string | undefined
 ) {
-  const key = next ? reviewTransitionFrameKey(next) : '';
   const latest = useRef(next);
   latest.current = next;
   const [attempt, setAttempt] = useState(0);
@@ -276,6 +297,10 @@ function useTransitionEndpoints(
     failed: boolean;
     lease: TransitionEndpointLease;
   } | null>(null);
+  // Keep only an already admitted final pair for a backward seek on the same file.
+  const retained =
+    loaded?.lease.active && loaded.file === file && loaded.frames && loaded.key === finalKey;
+  const key = next ? reviewTransitionFrameKey(next) : retained ? loaded.key : '';
   useEffect(() => {
     const next = latest.current;
     if (!file || !next || reviewTransitionFrameKey(next) !== key) return;

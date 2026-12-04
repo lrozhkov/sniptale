@@ -132,6 +132,89 @@ function fixture(patch: Partial<ReviewTransportConfiguration> = {}) {
 }
 
 describe('Gallery transport position and status', () => {
+  const leadingCut: ReviewEdit = {
+    id: 'head',
+    kind: 'cut',
+    start: 0,
+    end: 2,
+    requestedStart: 0,
+    requestedEnd: 2,
+  };
+
+  it('opens a saved leading trim at result zero before native metadata', () => {
+    const f = fixture({ edits: [leadingCut] });
+    const start = { resultTime: 0, source: { kind: 'video', sourceTime: 2, mediaTime: 2 } };
+    expect(f.controller.getStatusSnapshot().position).toMatchObject(start);
+    f.media.readyState = 0;
+    f.configure({});
+    expect(f.controller.readPosition()).toMatchObject(start);
+    expect(f.dependencies.media.seek).not.toHaveBeenCalled();
+
+    f.media.readyState = 1;
+    f.controller.observeMedia('metadata');
+    f.media.readyState = 4;
+    f.controller.observeMedia('ready');
+    f.controller.observeMedia('seeked');
+    expect(f.dependencies.media.seek).toHaveBeenCalledExactlyOnceWith(2);
+    expect(f.dependencies.onSeek).not.toHaveBeenCalled();
+    expect(f.controller.readPosition()).toMatchObject({ ...start, media: { time: 2 } });
+  });
+
+  it('waits for the replacement source before aligning its leading trim', () => {
+    const f = fixture();
+    f.media.time = 7;
+    f.configure({ sourceId: 'replacement', edits: [leadingCut] });
+    f.controller.observeMedia('metadata');
+    expect(f.dependencies.media.seek).not.toHaveBeenCalled();
+    expect(f.controller.readPosition()).toMatchObject({
+      resultTime: 0,
+      source: { sourceTime: 2 },
+      media: null,
+    });
+
+    Object.assign(f.media, { sourceId: 'replacement', time: 0, readyState: 1 });
+    f.controller.observeMedia('metadata');
+    expect(f.dependencies.media.seek).toHaveBeenCalledExactlyOnceWith(2);
+    expect(f.controller.readPosition()).toMatchObject({
+      resultTime: 0,
+      media: { sourceId: 'replacement', time: 2 },
+    });
+  });
+
+  it('honors explicit source navigation and raw recording time inside a leading trim', () => {
+    const f = fixture({ edits: [leadingCut] });
+    f.media.readyState = 0;
+    f.controller.seekSource(1, false);
+    f.media.readyState = 1;
+    f.controller.observeMedia('metadata');
+    expect(f.dependencies.media.seek).toHaveBeenCalledExactlyOnceWith(1);
+    expect(f.controller.readPosition()).toMatchObject({
+      resultTime: null,
+      source: null,
+      media: { time: 1 },
+    });
+
+    const raw = fixture({ edits: [leadingCut], silent: true, retainCutTime: true });
+    raw.configure({});
+    raw.controller.observeMedia('metadata');
+    expect(raw.dependencies.media.seek).not.toHaveBeenCalled();
+    expect(raw.controller.readPosition()).toMatchObject({
+      resultTime: null,
+      source: null,
+      media: { time: 0 },
+    });
+  });
+
+  it('opens a freeze at the first retained result time after a leading trim', () => {
+    const f = fixture({ edits: [leadingCut, hold('first', 2)] });
+    const start = { resultTime: 0, source: { kind: 'freeze', sourceTime: 2, mediaTime: 1.98 } };
+    expect(f.controller.getStatusSnapshot().position).toMatchObject(start);
+    f.configure({});
+    f.controller.observeMedia('seeked');
+    expect(f.dependencies.media.seek).toHaveBeenCalledExactlyOnceWith(1.98);
+    expect(f.controller.readPosition()).toMatchObject(start);
+  });
+
   it('reads source/result/map from one native observation and one monotonic sample', () => {
     const f = fixture({
       edits: [
@@ -455,6 +538,35 @@ describe('Gallery active audio reference', () => {
 });
 
 describe('Gallery source playback and ranges', () => {
+  it.each([11.5, 11.50000065])(
+    'shows the incoming frame for ruler input at a rounded cut end %s',
+    (end) => {
+      const f = fixture({
+        duration: 12,
+        edits: [
+          { id: 'cut', kind: 'cut', start: 10, end, requestedStart: 10, requestedEnd: end },
+          {
+            id: 'tail',
+            kind: 'cut',
+            start: 11.75,
+            end: 12,
+            requestedStart: 11.75,
+            requestedEnd: 12,
+          },
+        ],
+      });
+      f.controller.seekSource(end - 0.0000008, false);
+      expect(f.controller.readPosition().resultTime).toBeCloseTo(10, 5);
+      expect(Math.floor(f.media.time * 1e6) / 1e6).toBeGreaterThanOrEqual(end);
+      f.controller.seekSource(end - 0.0001, false);
+      expect(f.controller.readPosition().resultTime).toBeNull();
+      f.controller.seekSource(9.9999, false);
+      expect(f.controller.readPosition().resultTime).toBeCloseTo(9.9999, 8);
+      f.controller.seekSource(11.9999992, false);
+      expect(f.controller.readPosition().resultTime).toBeNull();
+    }
+  );
+
   it('reuses cut rounding, speed, mute and authored gain without a timer-driven clock', async () => {
     const end = 2.123456789;
     const f = fixture({
@@ -1821,6 +1933,7 @@ describe('Gallery revocable native decoder suspension', () => {
       outputTime: number | null | undefined;
       ownsMappedOriginal: boolean | undefined;
       nativeDryMuted: boolean | undefined;
+      nativeElementSilent?: true;
     } = {
       identity: {},
       graphTime: 10,
@@ -1855,7 +1968,12 @@ describe('Gallery revocable native decoder suspension', () => {
       clock(
         graphTime: number,
         outputTime: number | null | undefined,
-        options?: { identity?: object; ownsMappedOriginal?: boolean; nativeDryMuted?: boolean }
+        options?: {
+          identity?: object;
+          ownsMappedOriginal?: boolean;
+          nativeDryMuted?: boolean;
+          nativeElementSilent?: true;
+        }
       ) {
         sample = {
           identity: options?.identity ?? sample.identity,
@@ -1867,6 +1985,7 @@ describe('Gallery revocable native decoder suspension', () => {
               : sample.ownsMappedOriginal,
           nativeDryMuted:
             options && 'nativeDryMuted' in options ? options.nativeDryMuted : sample.nativeDryMuted,
+          ...(options?.nativeElementSilent ? { nativeElementSilent: true } : {}),
         };
       },
     };
@@ -1953,6 +2072,56 @@ describe('Gallery revocable native decoder suspension', () => {
     f.controller.tick();
     expect(f.media.paused).toBe(false);
   });
+
+  it.each([
+    { muted: true, volume: 1 },
+    { muted: false, volume: 0 },
+  ])(
+    'parks silent original media through a cut and aligns before restoring its volume ($muted / $volume)',
+    async (original) => {
+      const edits = [
+        { id: 'cut', kind: 'cut' as const, start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+      ];
+      const f = suspensionFixture(edits, { original });
+      const external = {
+        ownsMappedOriginal: false,
+        nativeDryMuted: false,
+        nativeElementSilent: true as const,
+      };
+      f.clock(10, 9.95, external);
+      await f.controller.play();
+      f.grantLease();
+      f.advance(500);
+      f.clock(10.5, 10.45, external);
+      f.controller.tick();
+      expect(f.media.paused).toBe(true);
+      vi.mocked(f.dependencies.media.seek).mockClear();
+      f.advance(2500);
+      f.clock(12.5, 12.45, external);
+      f.controller.tick();
+      expect(f.controller.readSchedulingPosition().source?.sourceTime).toBeCloseTo(5.5);
+      expect(f.dependencies.media.seek).not.toHaveBeenCalled();
+      f.media.seeking = true;
+      f.configure({ original: { muted: false, volume: 0.6 } });
+      expect(f.dependencies.media.configure).toHaveBeenLastCalledWith(
+        expect.objectContaining({ muted: true })
+      );
+      f.clock(12.5, 12.45, { ownsMappedOriginal: false, nativeDryMuted: false });
+      f.controller.tick();
+      await Promise.resolve();
+      expect(f.dependencies.media.seek).toHaveBeenCalledWith(expect.closeTo(5.5));
+      expect(f.dependencies.media.configure).toHaveBeenLastCalledWith(
+        expect.objectContaining({ muted: true })
+      );
+      f.media.seeking = false;
+      f.controller.observeMedia('seeked');
+      f.controller.tick();
+      expect(f.dependencies.media.configure).toHaveBeenLastCalledWith(
+        expect.objectContaining({ muted: false, volume: 0.6 })
+      );
+      expect(f.controller.getStatusSnapshot().playing).toBe(true);
+    }
+  );
 
   it('ignores stale old owner revocations while active owner remains valid', async () => {
     const f = suspensionFixture();

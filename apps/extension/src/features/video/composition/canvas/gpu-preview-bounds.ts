@@ -4,6 +4,7 @@ import { rectCorners } from '../motion/math';
 import {
   unionQuickEditRects,
   invertQuickEditProjection,
+  multiplyQuickEditProjections,
   projectQuickEditPoint,
 } from '../motion/spatial-geometry';
 import type { GpuPreviewGroup, GpuPreviewLayer } from './gpu-preview-types';
@@ -11,6 +12,38 @@ import type { GpuPreviewGroup, GpuPreviewLayer } from './gpu-preview-types';
 type Size = { width: number; height: number };
 type Rect = Size & { x: number; y: number };
 const full = (size: Size): Rect => ({ x: 0, y: 0, ...size });
+
+/** Project an interior sprite directly only when none of its coverage can reach a clip edge. */
+export function projectInteriorGpuLayer(
+  layer: GpuPreviewLayer,
+  outerInverse: GpuPreviewLayer['inverse'],
+  clips: readonly NonNullable<GpuPreviewLayer['clip']>[]
+): GpuPreviewLayer | null {
+  if (layer.inverse[6] !== 0 || layer.inverse[7] !== 0) return null;
+  const forward = invertQuickEditProjection(layer.inverse);
+  if (!forward) return null;
+  let left = -Infinity,
+    top = -Infinity,
+    right = Infinity,
+    bottom = Infinity;
+  for (const clip of clips) {
+    if (clip.shape === 'ellipse') return null;
+    const margin = clip.radius + 1;
+    left = Math.max(left, clip.rect.x + margin);
+    top = Math.max(top, clip.rect.y + margin);
+    right = Math.min(right, clip.rect.x + clip.rect.width - margin);
+    bottom = Math.min(bottom, clip.rect.y + clip.rect.height - margin);
+  }
+  const rect = layer.rect;
+  for (const x of [rect.x, rect.x + rect.width]) {
+    for (const y of [rect.y, rect.y + rect.height]) {
+      const point = projectQuickEditPoint(forward, { x, y });
+      if (!point || !(point.x >= left && point.x <= right && point.y >= top && point.y <= bottom))
+        return null;
+    }
+  }
+  return { ...layer, inverse: multiplyQuickEditProjections(layer.inverse, outerInverse) };
+}
 
 function union(rects: readonly Rect[]): Rect {
   if (!rects.length) return { x: 0, y: 0, width: 0, height: 0 };

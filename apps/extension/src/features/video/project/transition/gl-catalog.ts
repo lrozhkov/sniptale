@@ -22,7 +22,20 @@ const asset = z.strictObject({
   path: z.string().regex(/^video-effects\/transitions\/[A-Za-z0-9_/-]+\.(?:wgsl|glsl|rgba)$/u),
   sha256: z.string().regex(/^[a-f0-9]{64}$/u),
 });
+const geometryLayout = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('scanlines') }),
+  z.strictObject({ kind: z.literal('endpoint-mix') }),
+  z.strictObject({
+    kind: z.literal('shard-tiles'),
+    gridRows: numeric.int().positive(),
+    cellBytes: numeric.int().positive(),
+    maximumShardsPerUnit: numeric.int().positive(),
+    columnPadding: numeric.int().positive(),
+  }),
+]);
+export type GlTransitionGeometryLayout = z.infer<typeof geometryLayout>;
 const descriptor = z.strictObject({
+  geometry: z.strictObject({ layout: geometryLayout, compute: asset, fragment: asset }).optional(),
   name: identifier,
   params: z.record(identifier, parameter),
   author: z.string(),

@@ -7,17 +7,37 @@ import type {
   RenderResources,
 } from '../../features/video/composition/canvas/render-resources';
 
+export const MAX_PREPARED_PREVIEW_SURFACES = 8;
+
+/** Raster leases available while a prepared layer records the current frame. */
+export interface ReviewGpuRasterPrimitives {
+  resources: RenderResources;
+  raster(
+    role: string,
+    size: { width: number; height: number },
+    paint: (context: CanvasRenderingContext2D) => void
+  ): HTMLCanvasElement;
+  material(
+    role: string,
+    key: string | object,
+    size: { width: number; height: number },
+    paint: (context: CanvasRenderingContext2D) => void
+  ): { source: HTMLCanvasElement; revision: object | undefined };
+}
+
 interface ResourceLimits {
   maximumManagedBytes: number;
   maximumCanvases: number;
   createCanvas?: () => HTMLCanvasElement;
-  maximumPresentationSurfaces?: 5;
+  maximumPresentationSurfaces?: 5 | typeof MAX_PREPARED_PREVIEW_SURFACES;
 }
 
 /** Exclusive nonfront/inflight lease; release only after presentation work and frontend ownership end. */
 export interface PreviewGpuCanvasLease {
   canvas: HTMLCanvasElement;
   surface: GpuPreviewPresentationSurface;
+  /** Publish the selected image, reusing a matching front from this pool when possible. */
+  publishImage?(front?: HTMLCanvasElement): HTMLCanvasElement;
   release(): void;
 }
 
@@ -47,6 +67,17 @@ interface Surface {
   optionsKey: string;
   bytes: number;
   active: boolean;
+}
+
+interface BitmapSurface {
+  kind: 'bitmap';
+  canvas: HTMLCanvasElement;
+  context: ImageBitmapRenderingContext;
+  width: number;
+  height: number;
+  bytes: number;
+  active: boolean;
+  imageOwner?: symbol;
 }
 
 /** Fixed failure without caller-supplied role content or a lower-quality fallback. */
@@ -102,7 +133,7 @@ function clearBacking(canvas: HTMLCanvasElement): void {
 }
 
 class PreviewRenderResources implements RenderResources {
-  private surfaces: (Surface | GpuSurface)[] = [];
+  private surfaces: (Surface | GpuSurface | BitmapSurface)[] = [];
   private reservations = new Set<number>();
   private nextReservation = 0;
   private managedBytes = 0;
@@ -166,7 +197,7 @@ class PreviewRenderResources implements RenderResources {
     };
   }
 
-  private remove(surface: Surface | GpuSurface): void {
+  private remove(surface: Surface | GpuSurface | BitmapSurface): void {
     this.surfaces = this.surfaces.filter((candidate) => candidate !== surface);
     this.managedBytes -= surface.bytes;
     if (surface.kind === 'gpu') {
@@ -175,7 +206,10 @@ class PreviewRenderResources implements RenderResources {
       } finally {
         surface.canvas.remove();
       }
-    } else clearBacking(surface.canvas);
+    } else {
+      clearBacking(surface.canvas);
+      if (surface.kind === 'bitmap') surface.canvas.remove();
+    }
   }
 
   private admit(bytes: number, canvases: number): void {
@@ -357,6 +391,153 @@ class PreviewRenderResources implements RenderResources {
           if (this.disposed) this.remove(surface);
         }
       },
+    };
+  }
+
+  private bitmapSurface(size: { width: number; height: number }): BitmapSurface {
+    const bytes = surfaceBytes(size.width, size.height);
+    const reusable = this.surfaces.find(
+      (surface): surface is BitmapSurface =>
+        surface.kind === 'bitmap' &&
+        !surface.active &&
+        surface.width === size.width &&
+        surface.height === size.height
+    );
+    if (reusable) {
+      reusable.active = true;
+      return reusable;
+    }
+    for (const surface of [...this.surfaces])
+      if (surface.kind === 'bitmap' && !surface.active) this.remove(surface);
+    if (this.surfaces.filter((surface) => surface.kind === 'bitmap').length >= 2)
+      throw new PreviewRenderResourceError();
+    this.admit(bytes, 1);
+    const canvas = this.limits.createCanvas?.() ?? document.createElement('canvas');
+    try {
+      canvas.width = size.width;
+      canvas.height = size.height;
+      if (canvas.width !== size.width || canvas.height !== size.height)
+        throw new PreviewRenderResourceError();
+      const context = canvas.getContext('bitmaprenderer');
+      if (!context) throw new PreviewRenderResourceError();
+      const surface: BitmapSurface = {
+        kind: 'bitmap',
+        canvas,
+        context,
+        ...size,
+        bytes,
+        active: true,
+      };
+      this.surfaces.push(surface);
+      this.retain(bytes);
+      return surface;
+    } catch (error) {
+      clearBacking(canvas);
+      canvas.remove();
+      throw error;
+    }
+  }
+
+  /** Adopt one completed image into the same bounded publication pool. */
+  stageImage(size: { width: number; height: number }, captured: ImageBitmap) {
+    if (captured.width !== size.width || captured.height !== size.height)
+      throw new PreviewRenderResourceError();
+    const reservation = this.bytes(
+      'presentation-ready-image',
+      surfaceBytes(size.width, size.height)
+    );
+    let image: ImageBitmap | undefined = captured;
+    let display: BitmapSurface | undefined;
+    const owner = Symbol();
+    const releaseImage = () => {
+      try {
+        image?.close();
+      } finally {
+        image = undefined;
+        reservation.release();
+      }
+    };
+    return {
+      publishImage: (front?: HTMLCanvasElement) => {
+        if (this.disposed || !image) throw new PreviewRenderResourceError();
+        const retained = this.surfaces.find(
+          (surface): surface is BitmapSurface =>
+            surface.kind === 'bitmap' &&
+            surface.canvas === front &&
+            surface.active &&
+            surface.width === size.width &&
+            surface.height === size.height
+        );
+        const output = retained ?? this.bitmapSurface(size);
+        try {
+          output.context.transferFromImageBitmap(image);
+          output.imageOwner = owner;
+          display = output;
+          return output.canvas;
+        } finally {
+          if (!retained && display !== output) output.active = false;
+          releaseImage();
+        }
+      },
+      release: () => {
+        if (display?.imageOwner === owner) {
+          delete display.imageOwner;
+          display.active = false;
+        }
+        display = undefined;
+        releaseImage();
+      },
+    };
+  }
+
+  /** Work ends at GPU completion. The result remains independently owned until display or cancellation. */
+  deferredPresentationCanvas(
+    size: { width: number; height: number },
+    renderer: GpuPreviewRenderer
+  ): PreviewGpuCanvasLease {
+    const work = this.presentationCanvas(size, renderer);
+    const capture = work.surface.capture;
+    if (!capture) return work;
+    let ready: ReturnType<PreviewRenderResources['stageImage']> | undefined;
+    let started = false;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      try {
+        ready?.release();
+      } finally {
+        if (!started) work.release();
+      }
+    };
+    return {
+      canvas: work.canvas,
+      surface: {
+        canvas: work.canvas,
+        present: async (request) => {
+          if (started || released) throw new PreviewRenderResourceError();
+          started = true;
+          try {
+            const captured = await capture(request);
+            try {
+              request.signal.throwIfAborted();
+              if (released) throw new PreviewRenderResourceError();
+              ready = this.stageImage(size, captured);
+            } catch (error) {
+              captured.close();
+              throw error;
+            }
+          } finally {
+            work.release();
+          }
+        },
+        dispose: release,
+      },
+      publishImage: (front) => {
+        if (released || !ready) throw new PreviewRenderResourceError();
+        return ready.publishImage(front);
+      },
+      release,
     };
   }
 
