@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { act } from 'react';
-import type { FormEvent, KeyboardEvent } from 'react';
+import type { FormEvent } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { UserViewportPreset } from '../../../../../contracts/settings';
@@ -131,7 +131,7 @@ it('marks a system display name as untouched when only dimensions change', async
   expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ nameEdited: false, width: 1300 }));
 });
 
-it('blocks blank names, exposes loading state, handles failures, and closes on Escape', async () => {
+it('blocks blank names, exposes loading state, and retains edits after a failed save', async () => {
   const onClose = vi.fn();
   const onSave = vi.fn().mockRejectedValue(new Error('save failed'));
   await renderHarness({ isLoading: true, isOpen: true, onClose, onSave });
@@ -149,17 +149,7 @@ it('blocks blank names, exposes loading state, handles failures, and closes on E
   expect(loggerErrorMock).toHaveBeenCalledWith('Failed to save viewport preset', expect.any(Error));
   expect(requireState().status.isSaving).toBe(false);
 
-  act(() =>
-    requireState().handlers.handleKeyDown({
-      key: 'Escape',
-      defaultPrevented: true,
-    } as KeyboardEvent)
-  );
   expect(onClose).not.toHaveBeenCalled();
   expect(requireState().form.label).toBe('Preset');
-
-  act(() => requireState().handlers.handleKeyDown({ key: 'Escape' } as KeyboardEvent));
-  expect(onClose).toHaveBeenCalledOnce();
-  act(() => requireState().handlers.handleKeyDown({ key: 'Enter' } as KeyboardEvent));
-  expect(onClose).toHaveBeenCalledOnce();
+  expect(requireState().status.hasUnsavedChanges).toBe(true);
 });

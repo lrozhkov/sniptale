@@ -16,12 +16,14 @@ import { AnnotationTemplateTagAssignment } from '../annotation-template-query';
 type EditorState = ReturnType<typeof useBorderPresetEditorState>;
 
 function EditorFooter({
+  cancelDisabled = false,
   disabled,
   isEditing,
   isSaving,
   onClose,
   onSave,
 }: {
+  cancelDisabled?: boolean;
   disabled: boolean;
   isEditing: boolean;
   isSaving: boolean;
@@ -30,7 +32,13 @@ function EditorFooter({
 }) {
   return (
     <ProductModalFooter compact>
-      <ProductActionButton type="button" onClick={onClose} tone="secondary">
+      <ProductActionButton
+        type="button"
+        onClick={onClose}
+        disabled={cancelDisabled}
+        tone="secondary"
+        compact
+      >
         {translate('common.actions.cancel')}
       </ProductActionButton>
       <ProductActionButton
@@ -50,6 +58,8 @@ function EditorFooter({
 }
 
 export function BorderPresetEditorContent({
+  dialogContainer: DialogContainer,
+  hasUnsavedChanges = false,
   isSaving = false,
   onClose,
   preset,
@@ -57,16 +67,61 @@ export function BorderPresetEditorContent({
   linkedTemplateOptions,
   tagIds = preset?.tagIds ?? [],
   onTagIdsChange = () => undefined,
-}: Pick<BorderPresetEditorProps, 'isSaving' | 'linkedTemplateOptions' | 'onClose' | 'preset'> & {
+}: Pick<
+  BorderPresetEditorProps,
+  'dialogContainer' | 'isSaving' | 'linkedTemplateOptions' | 'onClose' | 'preset'
+> & {
+  hasUnsavedChanges?: boolean;
   state: EditorState;
   tagIds?: string[];
   onTagIdsChange?: (tagIds: string[]) => void;
 }) {
   const modalRootRef = useRef<HTMLDivElement>(null);
-  usePresetEditorModalLifecycle({ modalRootRef, onClose });
+  usePresetEditorModalLifecycle({
+    isOpen: !DialogContainer,
+    modalRootRef,
+    onClose,
+  });
   const title = preset
     ? translate('highlighter.editor.editTitle')
     : translate('highlighter.editor.newTitle');
+  const saveDisabled = !state.name.trim() || state.hasBlockedProps || Boolean(state.cssError);
+  const body = (
+    <ProductModalBody compact className="space-y-4">
+      <BorderPresetEditorFields
+        {...(linkedTemplateOptions ? { linkedTemplateOptions } : {})}
+        state={state}
+        tagAssignment={<AnnotationTemplateTagAssignment onChange={onTagIdsChange} value={tagIds} />}
+      />
+    </ProductModalBody>
+  );
+
+  if (DialogContainer) {
+    return (
+      <DialogContainer
+        dialogClassName="sniptale-highlighter-preset-editor-dialog"
+        title={title}
+        onClose={onClose}
+        closeDisabled={isSaving}
+        hasUnsavedChanges={hasUnsavedChanges}
+        width="660px"
+      >
+        {({ requestClose }) => (
+          <>
+            {body}
+            <EditorFooter
+              cancelDisabled={isSaving}
+              disabled={saveDisabled}
+              isEditing={Boolean(preset)}
+              isSaving={isSaving}
+              onClose={requestClose}
+              onSave={state.handleSave}
+            />
+          </>
+        )}
+      </DialogContainer>
+    );
+  }
 
   return (
     <div ref={modalRootRef} style={{ display: 'contents' }}>
@@ -81,17 +136,9 @@ export function BorderPresetEditorContent({
         width="660px"
       >
         <ProductModalHeader compact title={title} onClose={onClose} />
-        <ProductModalBody compact className="space-y-4">
-          <BorderPresetEditorFields
-            {...(linkedTemplateOptions ? { linkedTemplateOptions } : {})}
-            state={state}
-            tagAssignment={
-              <AnnotationTemplateTagAssignment onChange={onTagIdsChange} value={tagIds} />
-            }
-          />
-        </ProductModalBody>
+        {body}
         <EditorFooter
-          disabled={!state.name.trim() || state.hasBlockedProps || Boolean(state.cssError)}
+          disabled={saveDisabled}
           isEditing={Boolean(preset)}
           isSaving={isSaving}
           onClose={onClose}

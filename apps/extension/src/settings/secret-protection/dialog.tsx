@@ -1,15 +1,11 @@
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 
 import { translate } from '../../platform/i18n';
+import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ProductField, ProductInput } from '@sniptale/ui/product-form-controls';
-import {
-  ProductModal,
-  ProductModalBody,
-  ProductModalFooter,
-  ProductModalHeader,
-} from '@sniptale/ui/product-modal';
-import { settingsModalClassName } from '../section-surface';
+import { ProductModalBody, ProductModalFooter } from '@sniptale/ui/product-modal';
+import { SettingsEditorDialog, settingsModalClassName } from '../section-surface';
 import type {
   SecretProtectionState,
   SecretProtectionDialogMode,
@@ -204,16 +200,30 @@ function submitSecretProtectionDialog(
   return state.handleResetConfirm();
 }
 
+function getDialogSubmitLabel(mode: Exclude<SecretProtectionDialogMode, 'reset'>): string {
+  switch (mode) {
+    case 'enable':
+      return translate('settings.secretProtection.enableAction');
+    case 'unlock':
+      return translate('settings.secretProtection.unlockAction');
+    case 'disable':
+      return translate('settings.secretProtection.disableAction');
+    case 'change':
+      return translate('settings.secretProtection.changeAction');
+  }
+}
+
 function SecretProtectionDialogFooter(props: {
   isSubmitting: boolean;
-  mode: SecretProtectionDialogMode;
+  mode: Exclude<SecretProtectionDialogMode, 'reset'>;
   onClose: () => void;
+  onSubmit: () => void;
 }) {
   return (
     <ProductModalFooter compact>
       <ProductActionButton
         compact
-        autoFocus={props.mode === 'reset'}
+        type="button"
         disabled={props.isSubmitting}
         onClick={props.onClose}
         tone="secondary"
@@ -222,20 +232,18 @@ function SecretProtectionDialogFooter(props: {
       </ProductActionButton>
       <ProductActionButton
         compact
+        type="button"
         disabled={props.isSubmitting}
-        tone={props.mode === 'reset' ? 'danger' : 'primary'}
-        type="submit"
+        onClick={props.onSubmit}
+        tone="primary"
       >
-        {props.mode === 'reset'
-          ? translate('settings.secretProtection.resetAction')
-          : translate('common.actions.save')}
+        {getDialogSubmitLabel(props.mode)}
       </ProductActionButton>
     </ProductModalFooter>
   );
 }
 
 export function SecretProtectionDialog(props: { state: SecretProtectionState }) {
-  const titleId = useId();
   const { dialog } = props.state;
   const { fields, setters } = useSecretProtectionDialogFields(dialog?.id);
 
@@ -254,41 +262,92 @@ export function SecretProtectionDialog(props: { state: SecretProtectionState }) 
   const displayTitle =
     participantName === null ? dialogTitle : `${dialogTitle}: ${participantName}`;
 
+  if (dialog.mode === 'reset') {
+    return (
+      <ProductConfirmDialog
+        key={dialog.id}
+        isOpen
+        title={displayTitle}
+        message={
+          <>
+            {translate('settings.secretProtection.resetDescription')}
+            {dialog.error ? (
+              <span role="alert" className="sniptale-error-text mt-2 block">
+                {dialog.error}
+              </span>
+            ) : null}
+          </>
+        }
+        confirmText={translate('settings.secretProtection.resetAction')}
+        cancelText={translate('common.actions.cancel')}
+        isLoading={dialog.isSubmitting}
+        dialogClassName={settingsModalClassName}
+        onCancel={props.state.handleCloseDialog}
+        onConfirm={props.state.handleResetConfirm}
+      />
+    );
+  }
+
+  const mode = dialog.mode;
+  const hasUnsavedChanges = Boolean(
+    fields.passphrase ||
+    fields.currentPassphrase ||
+    fields.nextPassphrase ||
+    fields.confirmPassphrase
+  );
+
+  const submitAction = () => {
+    if (dialog.isSubmitting) return;
+    void submitSecretProtectionDialog(props.state, mode, fields);
+  };
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void submitSecretProtectionDialog(props.state, dialog.mode, fields);
+    submitAction();
   };
 
   return (
-    <ProductModal
+    <SettingsEditorDialog
       key={dialog.id}
-      labelledBy={titleId}
-      closeOnBackdrop={!dialog.isSubmitting}
-      maxWidth="420px"
-      dialogClassName={settingsModalClassName}
+      isOpen
+      title={displayTitle}
+      width="440px"
+      footerPlacement="content"
+      closeOnBackdrop={false}
+      closeDisabled={dialog.isSubmitting}
+      hasUnsavedChanges={hasUnsavedChanges}
       onClose={props.state.handleCloseDialog}
-      width="calc(100vw - 32px)"
     >
-      <ProductModalHeader
-        compact
-        disabled={dialog.isSubmitting}
-        onClose={props.state.handleCloseDialog}
-        title={<span id={titleId}>{displayTitle}</span>}
-      />
-      <ProductModalBody compact asForm className="space-y-4" onSubmit={submit}>
-        <SecretProtectionDialogFields
-          fields={fields}
-          dialog={dialog}
-          isSessionKnownUnlocked={props.state.status?.isUnlocked === true}
-          setters={setters}
-        />
-        {dialog.error ? <div className="sniptale-error-text">{dialog.error}</div> : null}
-        <SecretProtectionDialogFooter
-          isSubmitting={dialog.isSubmitting}
-          mode={dialog.mode}
-          onClose={props.state.handleCloseDialog}
-        />
-      </ProductModalBody>
-    </ProductModal>
+      {({ requestClose }) => (
+        <>
+          <ProductModalBody compact asForm className="space-y-4" onSubmit={submit}>
+            <SecretProtectionDialogFields
+              fields={fields}
+              dialog={dialog}
+              isSessionKnownUnlocked={props.state.status?.isUnlocked === true}
+              setters={setters}
+            />
+            {dialog.error ? (
+              <div role="alert" className="sniptale-error-text">
+                {dialog.error}
+              </div>
+            ) : null}
+            <button
+              type="submit"
+              hidden
+              tabIndex={-1}
+              aria-hidden="true"
+              disabled={dialog.isSubmitting}
+            />
+          </ProductModalBody>
+          <SecretProtectionDialogFooter
+            isSubmitting={dialog.isSubmitting}
+            mode={mode}
+            onClose={requestClose}
+            onSubmit={submitAction}
+          />
+        </>
+      )}
+    </SettingsEditorDialog>
   );
 }

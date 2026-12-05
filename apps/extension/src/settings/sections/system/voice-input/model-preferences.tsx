@@ -2,8 +2,11 @@ import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { AIModelSelector } from '../../../../features/ai/model-selector';
 import { CompactSegmentedSelector } from '../../../../ui/compact-inspector-controls/control-renderers';
 import { translate } from '../../../../platform/i18n';
-import { SettingsControlRow, settingsCompactWorkbenchClassName } from '../../../section-surface';
-import { SettingsSwitch } from '../../../section-surface/panel-controls';
+import {
+  SettingsControlRow,
+  SettingsStateChoice,
+  settingsCompactWorkbenchClassName,
+} from '../../../section-surface';
 import { SettingsDraftTextarea } from '../../../section-surface/draft-textarea';
 import type { VoiceInputSettingsController } from './controller-contract';
 
@@ -45,10 +48,7 @@ export function VoiceModelPreferences({
       </SettingsControlRow>
       {preferences.enabled !== false && preferences.backend === 'model' ? (
         <>
-          <SettingsControlRow
-            label={translate('settings.voiceInput.transcriptionModel')}
-            description={translate('settings.voiceInput.audioDisclosure')}
-          >
+          <SettingsControlRow label={translate('settings.voiceInput.transcriptionModel')}>
             <div data-ui="settings.voice.transcription-model">
               <AIModelSelector
                 loading={models.loading}
@@ -70,20 +70,16 @@ export function VoiceModelPreferences({
             </div>
           </SettingsControlRow>
 
-          <SettingsControlRow
-            label={translate('settings.voiceInput.correctionLabel')}
-            description={translate('settings.voiceInput.textDisclosure')}
-          >
-            <SettingsSwitch
-              data-ui="settings.voice.correction"
-              checked={preferences.correction.enabled}
-              aria-label={translate('settings.voiceInput.correctionLabel')}
+          <div data-ui="settings.voice.correction">
+            <SettingsStateChoice
+              label={translate('settings.voiceInput.correctionLabel')}
+              value={preferences.correction.enabled}
               disabled={disabled}
-              onClick={() => {
-                void preferences.setCorrectionEnabled(!preferences.correction.enabled);
+              onChange={(next) => {
+                void preferences.setCorrectionEnabled(next);
               }}
             />
-          </SettingsControlRow>
+          </div>
           {preferences.correction.enabled ? (
             <>
               <SettingsControlRow label={translate('settings.voiceInput.correctionModel')}>
@@ -118,7 +114,7 @@ export function VoiceModelPreferences({
           models.correctionUnavailable ||
           !models.transcription.models.length ||
           (preferences.correction.enabled && !models.correction.models.length) ? (
-            <div className="grid gap-2">
+            <div className="grid justify-items-start gap-2 px-2">
               {models.error && (
                 <p role="alert" className="text-xs text-[var(--sniptale-color-danger)]">
                   {translate('settings.voiceInput.modelsError')}
@@ -127,6 +123,7 @@ export function VoiceModelPreferences({
               <ProductActionButton
                 compact
                 tone="secondary"
+                className="w-fit"
                 disabled={models.loading || models.promptSaving}
                 onClick={() => {
                   void models.refresh();
@@ -150,7 +147,7 @@ function VoiceCorrectionPrompt({
   disabled: boolean;
 }) {
   return (
-    <div className="grid max-w-[720px] gap-1">
+    <div className="grid max-w-[720px] gap-1 px-2">
       <span
         id="voice-correction-prompt-label"
         className="text-[12px] text-[var(--sniptale-color-text-secondary)]"

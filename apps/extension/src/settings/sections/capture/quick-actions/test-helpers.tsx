@@ -28,6 +28,48 @@ function createSettingsPanelControlMocks() {
     settingsModalFieldSurfaceClassName: 'settings-modal-field-surface',
     SettingsControlRow: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
     SettingsDragHandle: () => <span data-testid="settings-drag-handle">drag</span>,
+    SettingsGroup: (props: {
+      actions?: React.ReactNode;
+      children: React.ReactNode;
+      description?: React.ReactNode;
+      title?: React.ReactNode;
+    }) => (
+      <section data-ui="settings.group">
+        {props.title ? <h2>{props.title}</h2> : null}
+        {props.description ? <p>{props.description}</p> : null}
+        {props.actions}
+        {props.children}
+      </section>
+    ),
+    SettingsStateChoice: (props: {
+      disabled?: boolean;
+      hint?: React.ReactNode;
+      label: string;
+      onChange: (value: boolean) => void;
+      value: boolean;
+    }) => (
+      <div data-ui="settings.control-row">
+        <span>{props.label}</span>
+        <div role="radiogroup" aria-label={props.label}>
+          {([false, true] as const).map((option) => (
+            <button
+              key={String(option)}
+              type="button"
+              role="radio"
+              aria-checked={props.value === option}
+              aria-label={option ? 'shared.ui.stateChoice.on' : 'shared.ui.stateChoice.off'}
+              disabled={props.disabled}
+              onClick={() => {
+                if (!props.disabled && props.value !== option) props.onChange(option);
+              }}
+            >
+              {option ? 'shared.ui.stateChoice.on' : 'shared.ui.stateChoice.off'}
+            </button>
+          ))}
+        </div>
+        {props.hint}
+      </div>
+    ),
     SettingsSwitch: (props: {
       checked: boolean;
       disabled?: boolean;

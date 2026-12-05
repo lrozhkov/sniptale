@@ -194,6 +194,224 @@ it('uses roving focus and supports standard tree keyboard navigation', () => {
   expect(treeItems.map((item) => item.tabIndex)).toEqual([0, -1, -1, -1]);
 });
 
+it('groups known domains like left settings navigation with group selection and indeterminate state', () => {
+  const imageFormat = node('capture.image.format', 'capture.image', []);
+  const imageQuality = node('capture.image.quality', 'capture.image', []);
+  const captureImage = {
+    ...node('capture.image', null, [imageFormat, imageQuality]),
+    labelKey: 'settings.settingsTransfer.domains.captureImage',
+  };
+  const captureVideo = {
+    ...node('capture.video', null, []),
+    labelKey: 'settings.settingsTransfer.domains.captureVideo',
+  };
+  const quickActions = {
+    ...node('capture.quick-actions', null, []),
+    labelKey: 'settings.settingsTransfer.domains.captureQuickActions',
+  };
+  const voice = {
+    ...node('system.voice', null, []),
+    labelKey: 'settings.settingsTransfer.domains.systemVoice',
+  };
+  const onBulkToggle = vi.fn();
+
+  act(() =>
+    root.render(
+      <SettingsTransferTree
+        nodes={[voice, captureVideo, captureImage, quickActions]}
+        selected={new Set([captureImage.id, imageFormat.id])}
+        onToggle={vi.fn()}
+        onBulkToggle={onBulkToggle}
+      />
+    )
+  );
+
+  const treeItems = [...container.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+  const labels = treeItems.map((item) => item.querySelector('label span')?.textContent);
+  expect(labels).toEqual([
+    'settings.navigation.groups.captureSaving',
+    'settings.settingsTransfer.domains.captureQuickActions',
+    'settings.navigation.mediaQuality',
+    'settings.settingsTransfer.domains.captureImage',
+    'settings.settingsTransfer.fields.items',
+    'settings.settingsTransfer.fields.items',
+    'settings.settingsTransfer.domains.captureVideo',
+    'settings.navigation.groups.system',
+    'settings.settingsTransfer.domains.systemVoice',
+  ]);
+
+  expect(treeItems[0]?.getAttribute('aria-level')).toBe('1');
+  expect(treeItems[0]?.getAttribute('aria-checked')).toBe('mixed');
+  expect(treeItems[2]?.getAttribute('aria-level')).toBe('2');
+  expect(treeItems[2]?.getAttribute('aria-checked')).toBe('mixed');
+  expect(treeItems[3]?.getAttribute('aria-level')).toBe('3');
+  expect(treeItems[3]?.getAttribute('aria-checked')).toBe('mixed');
+  expect(treeItems[7]?.getAttribute('aria-checked')).toBe('false');
+
+  const checkboxes = container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+  expect(checkboxes[0]?.indeterminate).toBe(true);
+  expect(checkboxes[2]?.indeterminate).toBe(true);
+  expect(checkboxes[3]?.indeterminate).toBe(true);
+
+  act(() => checkboxes[2]?.click());
+  expect(onBulkToggle).toHaveBeenLastCalledWith([captureImage, captureVideo], true);
+
+  act(() => checkboxes[0]?.click());
+  expect(onBulkToggle).toHaveBeenLastCalledWith([quickActions, captureImage, captureVideo], true);
+
+  act(() => treeItems[3]?.focus());
+  pressKey('ArrowLeft');
+  pressKey('ArrowLeft');
+  expect(document.activeElement).toBe(treeItems[2]);
+  pressKey('ArrowLeft');
+  pressKey('ArrowLeft');
+  expect(document.activeElement).toBe(treeItems[0]);
+});
+
+it('matches navigation group labels in search and bulk-selects only real transfer roots', () => {
+  const captureImage = {
+    ...node('capture.image', null, []),
+    labelKey: 'settings.settingsTransfer.domains.captureImage',
+  };
+  const voice = {
+    ...node('system.voice', null, []),
+    labelKey: 'settings.settingsTransfer.domains.systemVoice',
+  };
+  const onBulkToggle = vi.fn();
+
+  act(() =>
+    root.render(
+      <SettingsTransferTree
+        nodes={[captureImage, voice]}
+        selected={new Set()}
+        onToggle={vi.fn()}
+        onBulkToggle={onBulkToggle}
+      />
+    )
+  );
+
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="settings.settingsTransfer.searchLabel"]'
+  );
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    setter?.call(input, 'mediaquality');
+    input?.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+
+  expect(container.textContent).toContain('settings.navigation.mediaQuality');
+  expect(container.textContent).toContain('settings.settingsTransfer.domains.captureImage');
+  expect(container.textContent).not.toContain('settings.settingsTransfer.domains.systemVoice');
+
+  act(() =>
+    [...container.querySelectorAll('button')]
+      .find((button) => button.textContent === 'settings.settingsTransfer.selectFound')
+      ?.click()
+  );
+  expect(onBulkToggle).toHaveBeenCalledWith([captureImage], true);
+});
+
+it('places capture.after-capture next to capture.quick-actions rather than under saving', () => {
+  const quickActions = {
+    ...node('capture.quick-actions', null, []),
+    labelKey: 'settings.settingsTransfer.domains.captureQuickActions',
+  };
+  const afterCapture = {
+    ...node('capture.after-capture', null, []),
+    labelKey: 'settings.settingsTransfer.domains.captureAfterCapture',
+  };
+  const saving = {
+    ...node('capture.saving', null, []),
+    labelKey: 'settings.settingsTransfer.domains.captureSaving',
+  };
+  const onBulkToggle = vi.fn();
+
+  act(() =>
+    root.render(
+      <SettingsTransferTree
+        nodes={[saving, afterCapture, quickActions]}
+        selected={new Set()}
+        onToggle={vi.fn()}
+        onBulkToggle={onBulkToggle}
+      />
+    )
+  );
+
+  const treeItems = [...container.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+  const labels = treeItems.map((item) => item.querySelector('label span')?.textContent);
+  expect(labels).toEqual([
+    'settings.navigation.groups.captureSaving',
+    'settings.settingsTransfer.domains.captureQuickActions',
+    'settings.settingsTransfer.domains.captureAfterCapture',
+    'settings.navigation.saving',
+    'settings.settingsTransfer.domains.captureSaving',
+  ]);
+  expect(treeItems[1]?.getAttribute('aria-level')).toBe('2');
+  expect(treeItems[2]?.getAttribute('aria-level')).toBe('2');
+  expect(treeItems[3]?.getAttribute('aria-level')).toBe('2');
+  expect(treeItems[4]?.getAttribute('aria-level')).toBe('3');
+
+  const checkboxes = container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+  act(() => checkboxes[3]?.click());
+  expect(onBulkToggle).toHaveBeenLastCalledWith([saving], true);
+
+  act(() => checkboxes[0]?.click());
+  expect(onBulkToggle).toHaveBeenLastCalledWith([quickActions, afterCapture, saving], true);
+  expect(afterCapture.id).toBe('capture.after-capture');
+});
+
+it('groups styles.audio-effects with styles.video-effects under videoEffects', () => {
+  const videoEffects = {
+    ...node('styles.video-effects', null, []),
+    labelKey: 'settings.settingsTransfer.domains.stylesVideoEffects',
+  };
+  const audioEffects = {
+    ...node('styles.audio-effects', null, []),
+    labelKey: 'settings.settingsTransfer.domains.stylesAudioEffects',
+  };
+  const palettes = {
+    ...node('styles.palettes', null, []),
+    labelKey: 'settings.settingsTransfer.domains.stylesPalettes',
+  };
+  const onBulkToggle = vi.fn();
+
+  act(() =>
+    root.render(
+      <SettingsTransferTree
+        nodes={[palettes, audioEffects, videoEffects]}
+        selected={new Set()}
+        onToggle={vi.fn()}
+        onBulkToggle={onBulkToggle}
+      />
+    )
+  );
+
+  const treeItems = [...container.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+  const labels = treeItems.map((item) => item.querySelector('label span')?.textContent);
+  expect(labels).toEqual([
+    'settings.navigation.groups.stylesTemplates',
+    'settings.navigation.videoEffects',
+    'settings.settingsTransfer.domains.stylesVideoEffects',
+    'settings.settingsTransfer.domains.stylesAudioEffects',
+    'settings.navigation.editorResources',
+    'settings.settingsTransfer.domains.stylesPalettes',
+  ]);
+  expect(treeItems[1]?.getAttribute('aria-level')).toBe('2');
+  expect(treeItems[2]?.getAttribute('aria-level')).toBe('3');
+  expect(treeItems[3]?.getAttribute('aria-level')).toBe('3');
+  expect(treeItems[4]?.getAttribute('aria-level')).toBe('2');
+  expect(treeItems[5]?.getAttribute('aria-level')).toBe('3');
+
+  const checkboxes = container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+  act(() => checkboxes[1]?.click());
+  expect(onBulkToggle).toHaveBeenLastCalledWith([videoEffects, audioEffects], true);
+
+  act(() => checkboxes[4]?.click());
+  expect(onBulkToggle).toHaveBeenLastCalledWith([palettes], true);
+  expect(videoEffects.id).toBe('styles.video-effects');
+  expect(audioEffects.id).toBe('styles.audio-effects');
+});
+
 function pressKey(key: string) {
   act(() =>
     document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))

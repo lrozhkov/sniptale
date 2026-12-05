@@ -9,14 +9,6 @@ import { CategorizedInspector } from '@sniptale/ui/categorized-inspector';
 import { HighlighterManualInspectorSurface } from '../manual-inspector-surface';
 import { ContentPopoverSection } from '@sniptale/ui/content-popover-adapter';
 import { ProductModal, ProductModalBody, ProductModalHeader } from '@sniptale/ui/product-modal';
-import {
-  ProductGlassChip,
-  ProductGlassInput,
-  ProductGlassRow,
-  ProductGlassSectionLabel,
-  ProductGlassSwitch,
-  ProductGlassToggleRow,
-} from '@sniptale/ui/product-glass-controls';
 import { translate, useAppLocale } from '../../../platform/i18n';
 import {
   createStepBadgeSettingsFromTemplate,
@@ -35,10 +27,13 @@ import { StepBadgePresetPreview } from './thumbnail';
 import { HighlighterPresetPropertyField as PropertyField } from '../inspector-field';
 import { getDefaultStepBadgeAlphabet } from '../../../composition/frame-annotation-controls/step-badge/helpers';
 import { AnnotationTemplateTagAssignment } from '../../annotation-template-query';
+import { SegmentedRow, ToggleField } from '../../compact-inspector-controls';
 import { useInspectorLayout } from '../../compact-inspector-controls/layout';
 import { InspectorFieldClear } from '../../compact-inspector-controls/text-field';
+import type { PresetEditorDialogContainer } from '../dialog-container';
 
 type StepBadgePresetEditorProps = {
+  dialogContainer?: PresetEditorDialogContainer;
   isNew?: boolean;
   isOpen: boolean;
   isSaving: boolean;
@@ -124,81 +119,66 @@ function StepBadgePresetNumberingSection(props: {
   settings: StepBadgeSettings;
 }) {
   const locale = useAppLocale();
+  const inspector = useInspectorLayout();
+  const valueInputRef = useRef<HTMLInputElement>(null);
   const isAuto = props.settings.auto !== false;
+  const valueLabel = translate('content.stepBadge.valueSection');
   return (
-    <div className="grid gap-3">
-      <ProductGlassToggleRow
-        title={translate('content.stepBadge.autoTitle')}
-        hint={translate('content.stepBadge.autoHint')}
-        control={
-          <ProductGlassSwitch on={isAuto} onClick={() => props.onPatch({ auto: !isAuto })} />
-        }
+    <div className={inspector ? 'sniptale-parameter-stack' : 'grid gap-3'}>
+      <ToggleField
+        presentation="segments"
+        label={translate('content.stepBadge.autoTitle')}
+        description={translate('content.stepBadge.autoHint')}
+        value={isAuto}
+        onChange={(auto) => props.onPatch({ auto })}
       />
       {isAuto ? (
         <>
-          <div className="sniptale-step-badge-group">
-            <ProductGlassSectionLabel>
-              {translate('content.stepBadge.typeLabel')}
-            </ProductGlassSectionLabel>
-            <ProductGlassRow>
-              {(['number', 'letter'] as const).map((type) => (
-                <ProductGlassChip
-                  active={props.settings.type === type}
-                  className="sniptale-step-badge-chip"
-                  key={type}
-                  onClick={() =>
-                    props.onPatch(
-                      type === 'letter'
-                        ? { type, alphabet: getDefaultStepBadgeAlphabet(locale) }
-                        : { type }
-                    )
-                  }
-                >
-                  {translate(
-                    type === 'number'
-                      ? 'content.stepBadge.typeNumber'
-                      : 'content.stepBadge.typeLetter'
-                  )}
-                </ProductGlassChip>
-              ))}
-            </ProductGlassRow>
-          </div>
+          <SegmentedRow<'number' | 'letter'>
+            label={translate('content.stepBadge.typeLabel')}
+            ariaLabel={translate('content.stepBadge.typeLabel')}
+            value={props.settings.type === 'letter' ? 'letter' : 'number'}
+            options={[
+              { value: 'number', label: translate('content.stepBadge.typeNumber') },
+              { value: 'letter', label: translate('content.stepBadge.typeLetter') },
+            ]}
+            onChange={(type) =>
+              props.onPatch(
+                type === 'letter'
+                  ? { type, alphabet: getDefaultStepBadgeAlphabet(locale) }
+                  : { type }
+              )
+            }
+          />
           {props.settings.type === 'letter' ? (
-            <div className="sniptale-step-badge-group">
-              <ProductGlassSectionLabel>
-                {translate('content.stepBadge.alphabetLabel')}
-              </ProductGlassSectionLabel>
-              <ProductGlassRow>
-                {(['cyrillic', 'latin'] as const).map((alphabet) => (
-                  <ProductGlassChip
-                    active={props.settings.alphabet === alphabet}
-                    className="sniptale-step-badge-chip"
-                    key={alphabet}
-                    onClick={() => props.onPatch({ alphabet })}
-                  >
-                    {translate(
-                      alphabet === 'cyrillic'
-                        ? 'content.stepBadge.alphabetCyrillic'
-                        : 'content.stepBadge.alphabetLatin'
-                    )}
-                  </ProductGlassChip>
-                ))}
-              </ProductGlassRow>
-            </div>
+            <SegmentedRow<'cyrillic' | 'latin'>
+              label={translate('content.stepBadge.alphabetLabel')}
+              ariaLabel={translate('content.stepBadge.alphabetLabel')}
+              value={props.settings.alphabet === 'latin' ? 'latin' : 'cyrillic'}
+              options={[
+                { value: 'cyrillic', label: translate('content.stepBadge.alphabetCyrillic') },
+                { value: 'latin', label: translate('content.stepBadge.alphabetLatin') },
+              ]}
+              onChange={(alphabet) => props.onPatch({ alphabet })}
+            />
           ) : null}
         </>
       ) : (
-        <PropertyField label={translate('content.stepBadge.valueSection')}>
-          <ProductGlassRow>
-            <ProductGlassInput
-              aria-label={translate('content.stepBadge.valueSection')}
+        <PropertyField label={valueLabel}>
+          <div className="sniptale-text-value" data-framed="">
+            <ProductInput
+              ref={valueInputRef}
+              aria-label={valueLabel}
               className="sniptale-step-badge-input"
               maxLength={2}
               onChange={(event) => props.onPatch({ value: event.currentTarget.value })}
               type="text"
               value={props.settings.value}
             />
-          </ProductGlassRow>
+            {props.settings.value.length > 0 ? (
+              <InspectorFieldClear label={valueLabel} target={valueInputRef} />
+            ) : null}
+          </div>
         </PropertyField>
       )}
     </div>
@@ -235,7 +215,7 @@ function PresetEditorBody(props: {
         <div className="space-y-4">
           <ProductField label={translate('highlighter.stepBadgePresets.editor.name')}>
             {inspector ? (
-              <div className="sniptale-text-value">
+              <div className="sniptale-text-value" data-framed="">
                 {nameInput}
                 {props.name.length > 0 ? (
                   <InspectorFieldClear
@@ -257,21 +237,32 @@ function PresetEditorBody(props: {
 }
 
 export function StepBadgePresetEditor(props: StepBadgePresetEditorProps) {
+  const DialogContainer = props.dialogContainer;
   const locale = useAppLocale();
   const modalRootRef = useRef<HTMLDivElement>(null);
   const [name, setName] = useState('');
   const [settings, setSettings] = useState<StepBadgeSettings | null>(null);
   const [tagIds, setTagIds] = useState<string[]>([]);
+  const [initialSnapshot, setInitialSnapshot] = useState<string | null>(null);
 
   useEffect(() => {
     if (!props.isOpen) return;
-    setName(props.isNew ? '' : getStepBadgePresetDisplayName(props.preset, locale));
-    setSettings(createStepBadgeSettingsFromTemplate(props.preset.settings, props.preset.id));
-    setTagIds(props.isNew ? [] : (props.preset.tagIds ?? []));
+    const nextName = props.isNew ? '' : getStepBadgePresetDisplayName(props.preset, locale);
+    const nextSettings = createStepBadgeSettingsFromTemplate(
+      props.preset.settings,
+      props.preset.id
+    );
+    const nextTagIds = props.isNew ? [] : (props.preset.tagIds ?? []);
+    setName(nextName);
+    setSettings(nextSettings);
+    setTagIds(nextTagIds);
+    setInitialSnapshot(
+      JSON.stringify({ name: nextName, settings: nextSettings, tagIds: nextTagIds })
+    );
   }, [locale, props.isNew, props.isOpen, props.preset]);
 
   usePresetEditorModalLifecycle({
-    isOpen: props.isOpen && settings !== null,
+    isOpen: !DialogContainer && props.isOpen && settings !== null,
     modalRootRef,
     onClose: props.onClose,
   });
@@ -292,6 +283,51 @@ export function StepBadgePresetEditor(props: StepBadgePresetEditorProps) {
       settings: template,
       tagIds,
     });
+  const title = translate(
+    props.isNew
+      ? 'highlighter.stepBadgePresets.editor.newTitle'
+      : 'highlighter.stepBadgePresets.editor.editTitle'
+  );
+  const hasUnsavedChanges =
+    initialSnapshot !== null && JSON.stringify({ name, settings, tagIds }) !== initialSnapshot;
+  const body = (
+    <PresetEditorBody
+      name={name}
+      onPatch={patch}
+      settings={settings}
+      setName={setName}
+      setTagIds={setTagIds}
+      tagIds={tagIds}
+    />
+  );
+  const resetProps = props.onReset ? { onReset: props.onReset } : {};
+
+  if (DialogContainer) {
+    return (
+      <DialogContainer
+        title={title}
+        onClose={props.onClose}
+        closeDisabled={props.isSaving}
+        hasUnsavedChanges={hasUnsavedChanges}
+        width="460px"
+      >
+        {({ requestClose }) => (
+          <>
+            {body}
+            <HighlighterPresetEditorFooter
+              cancelDisabled={props.isSaving}
+              resetLabel={translate('highlighter.stepBadgePresets.reset')}
+              isSaving={props.isSaving}
+              name={name}
+              onClose={requestClose}
+              {...resetProps}
+              onSave={save}
+            />
+          </>
+        )}
+      </DialogContainer>
+    );
+  }
 
   return (
     <div ref={modalRootRef} style={{ display: 'contents' }}>
@@ -303,29 +339,14 @@ export function StepBadgePresetEditor(props: StepBadgePresetEditorProps) {
         scrollable
         onClose={props.onClose}
       >
-        <ProductModalHeader
-          compact
-          title={translate(
-            props.isNew
-              ? 'highlighter.stepBadgePresets.editor.newTitle'
-              : 'highlighter.stepBadgePresets.editor.editTitle'
-          )}
-          onClose={props.onClose}
-        />
-        <PresetEditorBody
-          name={name}
-          onPatch={patch}
-          settings={settings}
-          setName={setName}
-          setTagIds={setTagIds}
-          tagIds={tagIds}
-        />
+        <ProductModalHeader compact title={title} onClose={props.onClose} />
+        {body}
         <HighlighterPresetEditorFooter
           resetLabel={translate('highlighter.stepBadgePresets.reset')}
           isSaving={props.isSaving}
           name={name}
           onClose={props.onClose}
-          {...(props.onReset ? { onReset: props.onReset } : {})}
+          {...resetProps}
           onSave={save}
         />
       </ProductModal>

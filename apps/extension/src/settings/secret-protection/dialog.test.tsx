@@ -43,6 +43,7 @@ function createState(
 
 function renderDialog(state: ReturnType<typeof createState>): void {
   container = document.createElement('div');
+  document.body.appendChild(container);
   root = createRoot(container);
   act(() => root?.render(<SecretProtectionDialog state={state} />));
 }
@@ -58,7 +59,16 @@ function setInputValues(values: string[]): void {
   });
 }
 
-async function submitDialog(): Promise<void> {
+async function submitDialog(mode: SecretProtectionDialogMode): Promise<void> {
+  if (mode === 'reset') {
+    const confirmButton = Array.from(container?.querySelectorAll('button') ?? []).find((button) =>
+      button.textContent?.includes('settings.secretProtection.resetAction')
+    );
+    await act(async () => {
+      confirmButton?.click();
+    });
+    return;
+  }
   await act(async () => {
     container
       ?.querySelector('form')
@@ -101,9 +111,17 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
+  container?.remove();
   container = null;
   vi.unstubAllGlobals();
 });
+
+const SUBMIT_LABEL_BY_MODE: Record<Exclude<SecretProtectionDialogMode, 'reset'>, string> = {
+  change: 'settings.secretProtection.changeAction',
+  disable: 'settings.secretProtection.disableAction',
+  enable: 'settings.secretProtection.enableAction',
+  unlock: 'settings.secretProtection.unlockAction',
+};
 
 it.each([
   { mode: 'enable' as const, values: ['passphrase', 'confirm'] },
@@ -137,14 +155,26 @@ it.each([
       (input) => input.getAttribute('aria-label') ?? input.labels?.item(0)?.textContent
     )
   ).toEqual(names);
+  if (mode !== 'reset') {
+    expect(container?.querySelector('.sniptale-settings-drawer')).not.toBeNull();
+    const body = container?.querySelector('.sniptale-modal-body-sm');
+    const footer = container?.querySelector('.sniptale-modal-footer-sm');
+    expect(body).not.toBeNull();
+    expect(footer).not.toBeNull();
+    expect(body?.contains(footer!)).toBe(false);
+    expect(footer?.textContent).toContain(SUBMIT_LABEL_BY_MODE[mode]);
+  } else {
+    expect(container?.querySelector('[role="alertdialog"]')).not.toBeNull();
+  }
   setInputValues(values);
-  await submitDialog();
+  await submitDialog(mode);
   expectModeSubmission(mode, state);
 });
 
 it('returns no dialog without state and locks error dialog actions while submitting', () => {
   const hiddenState = createMockSecretProtectionState();
   container = document.createElement('div');
+  document.body.appendChild(container);
   root = createRoot(container);
   act(() => root?.render(<SecretProtectionDialog state={hiddenState} />));
   expect(container.innerHTML).toBe('');
@@ -153,7 +183,7 @@ it('returns no dialog without state and locks error dialog actions while submitt
   act(() => root?.render(<SecretProtectionDialog state={state} />));
 
   expect(container.textContent).toContain('settings.secretProtection.resetDescription');
-  expect(container.textContent).toContain('Reset failed');
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('Reset failed');
   expect(Array.from(container.querySelectorAll('button')).every((button) => button.disabled)).toBe(
     true
   );
@@ -161,26 +191,59 @@ it('returns no dialog without state and locks error dialog actions while submitt
   expect(state.handleCloseDialog).not.toHaveBeenCalled();
 });
 
-it('routes cancel and backdrop close actions while the dialog is interactive', () => {
-  const state = createState('unlock');
+it('keeps passphrase drawers open on backdrop click and guards dirty inputs on cancel and Escape', () => {
+  const state = createState('unlock', { error: 'Invalid passphrase' });
   renderDialog(state);
+
+  expect(container?.querySelector('[role="alert"]')?.textContent).toBe('Invalid passphrase');
+
+  act(() => {
+    container?.querySelector<HTMLElement>('.sniptale-modal-backdrop')?.click();
+  });
+  expect(state.handleCloseDialog).not.toHaveBeenCalled();
 
   const cancelButton = Array.from(container?.querySelectorAll('button') ?? []).find((button) =>
     button.textContent?.includes('common.actions.cancel')
   );
+  setInputValues(['typed-secret']);
   act(() => {
     cancelButton?.click();
-    container?.querySelector<HTMLElement>('.sniptale-modal-backdrop')?.click();
   });
+  expect(state.handleCloseDialog).not.toHaveBeenCalled();
+  expect(
+    container?.querySelector('[data-ui="settings.editor-dialog.discard-confirm"]')
+  ).not.toBeNull();
 
-  expect(state.handleCloseDialog).toHaveBeenCalledTimes(2);
+  const keepEditing = container?.querySelector<HTMLButtonElement>('[data-discard-return="true"]');
+  act(() => {
+    keepEditing?.click();
+  });
+  expect(container?.querySelector('[data-ui="settings.editor-dialog.discard-confirm"]')).toBeNull();
+
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(
+    container?.querySelector('[data-ui="settings.editor-dialog.discard-confirm"]')
+  ).not.toBeNull();
+
+  const discardButton = Array.from(
+    container?.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="settings.editor-dialog.discard-confirm"] button'
+    ) ?? []
+  ).find((button) => button.textContent?.includes('settings.editorDialog.discardAction'));
+  act(() => {
+    discardButton?.click();
+  });
+  expect(state.handleCloseDialog).toHaveBeenCalledTimes(1);
 });
 
 it.each(['enable', 'unlock', 'change', 'disable', 'reset'] as const)(
   'names the %s dialog from its visible heading',
   (mode) => {
     renderDialog(createState(mode));
-    const dialog = container?.querySelector('[role="dialog"]');
+    const role = mode === 'reset' ? 'alertdialog' : 'dialog';
+    const dialog = container?.querySelector(`[role="${role}"]`);
     expect(dialog).not.toBeNull();
     const titleId = dialog?.getAttribute('aria-labelledby');
     expect(titleId).toBeTruthy();

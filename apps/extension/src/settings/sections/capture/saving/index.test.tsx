@@ -83,20 +83,19 @@ it('keeps storage management on its own subpage', async () => {
   expect(storageDraftsSectionSpy).toHaveBeenCalledWith({ view: 'storage' });
 });
 
-it('places Drafts immediately after Files and isolates its controls', async () => {
+it('places Templates and Drafts after Files, isolates Drafts, and maps settings route to Files', async () => {
   useSavePresetsSectionSpy.mockReturnValue(createSectionState());
   await renderSection('files');
 
   expect(
     Array.from(container?.querySelectorAll('nav button') ?? []).map((button) => button.textContent)
   ).toEqual([
-    translate('settings.navigation.views.settings'),
     translate('settings.navigation.views.files'),
+    translate('settings.navigation.views.folderTemplates'),
     translate('settings.navigation.views.drafts'),
     translate('settings.navigation.views.storage'),
     translate('settings.syncConnection.title'),
     translate('settings.syncQueue.title'),
-    translate('settings.navigation.views.folderTemplates'),
   ]);
   expect(savePresetsSectionContentSpy).toHaveBeenCalledWith(
     expect.objectContaining({ view: 'files' })
@@ -108,7 +107,10 @@ it('places Drafts immediately after Files and isolates its controls', async () =
   expect(container?.querySelector('[data-testid="filename-rules"]')).toBeNull();
   expect(savePresetsSectionContentSpy).toHaveBeenCalledTimes(1);
   await renderSection('settings');
-  expect(container?.querySelector('[data-testid="filename-rules"]')).toBeNull();
+  expect(savePresetsSectionContentSpy).toHaveBeenLastCalledWith(
+    expect.objectContaining({ view: 'files' })
+  );
+  expect(container?.querySelector('[data-testid="filename-rules"]')).toBeTruthy();
   expect(container?.querySelector('[data-testid="storage-drafts-section"]')).toBeNull();
 });
 

@@ -35,6 +35,7 @@ function createProfileItems(
 
 function ProfileCollection(props: {
   addAction?: { label: string; disabled: boolean; onInvoke(): void };
+  description?: string;
   editable: boolean;
   emptyState?: string;
   profiles: readonly VideoRecordingProfile[];
@@ -56,6 +57,7 @@ function ProfileCollection(props: {
     <SettingsCollection
       ariaLabel={props.title}
       title={props.title}
+      {...(props.description ? { description: props.description } : {})}
       items={createProfileItems(
         props.profiles,
         props.root.profiles.selectedId,
@@ -73,7 +75,7 @@ function ProfileCollection(props: {
 export function VideoQualityProfilesContent(props: ReturnTypeUseProfiles) {
   const { actions, dialogs, profiles, state } = props;
   return (
-    <div className={`${settingsSectionClassName} max-w-[760px]`}>
+    <div className={`${settingsSectionClassName} w-full max-w-[960px]`}>
       {state.error ? (
         <p role="alert" className="text-sm text-[var(--sniptale-color-danger)]">
           {state.error}
@@ -90,6 +92,9 @@ export function VideoQualityProfilesContent(props: ReturnTypeUseProfiles) {
         profiles={profiles.custom}
         root={props}
         title={translate('settings.videoQuality.customTitle')}
+        {...(profiles.isAtLimit
+          ? { description: translate('settings.videoQuality.customLimitReached') }
+          : {})}
         emptyState={translate('settings.videoQuality.customEmpty')}
         addAction={{
           label: translate('settings.videoQuality.addProfile'),
@@ -113,6 +118,7 @@ export function VideoQualityProfilesContent(props: ReturnTypeUseProfiles) {
         cancelText={translate('settings.videoQuality.cancel')}
         onConfirm={() => void actions.confirmDelete()}
         onCancel={() => dialogs.setDeleteProfile(null)}
+        isLoading={state.busy}
       />
     </div>
   );

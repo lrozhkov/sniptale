@@ -65,6 +65,7 @@ it('edits positioning, numbering, appearance, and saves a system preset in place
   const controller = createController();
   await act(async () => root.render(<StepBadgePresetEditor controller={controller} />));
   expect(document.body.textContent).toContain('highlighter.stepBadgePresets.editor.editTitle');
+  expect(document.querySelector('.sniptale-settings-drawer')).not.toBeNull();
   expect(document.body.textContent).toContain('content.stepBadge.autoTitle');
   expect(
     document.querySelector('[data-ui="shared.step-badge-preset-editor.inspector"]')
@@ -133,4 +134,19 @@ it('starts and saves a named user preset from the current default', async () => 
   expect(controller.actions.save).toHaveBeenCalledWith(
     expect.objectContaining({ id: '', name: 'Mine', origin: 'user' })
   );
+});
+
+it('protects unsaved drafts in the settings drawer when dismissing with Escape', async () => {
+  const controller = createController(false);
+  await act(async () => root.render(<StepBadgePresetEditor controller={controller} />));
+  const name = document.querySelector<HTMLInputElement>('input[maxlength="64"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(name, 'Draft');
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+  expect(controller.actions.closeEditor).not.toHaveBeenCalled();
 });

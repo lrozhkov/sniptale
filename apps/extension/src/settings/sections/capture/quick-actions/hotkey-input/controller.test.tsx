@@ -226,6 +226,33 @@ function runKeyHandlingSuite() {
   );
   it('reports missing modifiers and ignores modifier-only keys', verifyModifierValidation);
   it('rejects function keys and maps the space bar to the Space token', verifyFunctionAndSpaceKeys);
+  it('allows Tab and Shift+Tab to exit recording without trapping keyboard navigation', async () => {
+    const onChange = vi.fn();
+    const onError = vi.fn();
+    await renderHarness({ onChange, onError });
+
+    act(() => {
+      getState().handleFocus();
+    });
+    expect(getState().isRecording).toBe(true);
+
+    const tabEvent = createKeyboardEvent('Tab');
+    act(() => {
+      getState().handleKeyDown(tabEvent);
+    });
+    expect(tabEvent.preventDefault).not.toHaveBeenCalled();
+    expect(tabEvent.stopPropagation).not.toHaveBeenCalled();
+    expect(getState().isRecording).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+
+    const escapeIdleEvent = createKeyboardEvent('Escape');
+    act(() => {
+      getState().handleKeyDown(escapeIdleEvent);
+    });
+    expect(escapeIdleEvent.preventDefault).not.toHaveBeenCalled();
+    expect(escapeIdleEvent.stopPropagation).not.toHaveBeenCalled();
+  });
 }
 
 describe('useHotkeyInputController key handling', runKeyHandlingSuite);

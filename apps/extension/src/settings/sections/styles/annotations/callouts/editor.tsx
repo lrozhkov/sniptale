@@ -1,5 +1,6 @@
 import { CalloutPresetEditor as SharedCalloutPresetEditor } from '../../../../../ui/highlighter-preset-editor/callout';
 import type { CalloutPreset } from '@sniptale/runtime-contracts/highlighter/callout';
+import { SettingsPresetEditorDrawer } from '../preset-editor-drawer';
 import type { CalloutPresetCatalogController } from './types';
 
 export function CalloutPresetEditor({
@@ -16,6 +17,7 @@ export function CalloutPresetEditor({
     : { ...sourcePreset, id: '', name: '', origin: 'user' };
   return (
     <SharedCalloutPresetEditor
+      dialogContainer={SettingsPresetEditorDrawer}
       isOpen={controller.editor.isOpen}
       isNew={!controller.editor.preset}
       isSaving={controller.isSaving}

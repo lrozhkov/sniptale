@@ -47,6 +47,7 @@ vi.mock('../../../../../composition/background-resources/picker', () => ({
 vi.mock('../../../../section-surface', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../../section-surface')>();
   return {
+    ...actual,
     settingsModalClassName: '',
     SettingsCollection: (props: SettingsCollectionProps) => {
       io.props = props;
@@ -196,9 +197,30 @@ it('renames, reorders, removes and adds custom presets, reporting failed writes'
     );
     io.edit.mockRejectedValueOnce(new Error('failed'));
     await act(async () => io.props!.onAction?.({ type: 'delete', itemId: 'user:one' }));
+    const confirmDelete = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')
+    ).find((button) => button.textContent?.trim() === translate('common.actions.delete'));
+    await act(async () => confirmDelete?.click());
+    expect(io.edit).toHaveBeenLastCalledWith({ type: 'remove', id: 'user:one' });
     expect(host.querySelector('[role=alert]')).not.toBeNull();
+    const cancelDelete = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')
+    ).find((button) => button.textContent?.trim() === translate('common.actions.cancel'));
+    await act(async () => cancelDelete?.click());
     await act(async () => io.props!.addAction?.onInvoke());
-    await act(async () => host.querySelector<HTMLButtonElement>('.sniptale-modal-close')?.click());
+    const addCancel = Array.from(host.querySelectorAll('button')).find(
+      (button) => button.textContent === translate('common.actions.cancel')
+    );
+    expect(addCancel).toBeDefined();
+    io.add.mockRejectedValueOnce(new Error('add failed'));
+    await act(async () =>
+      Array.from(host.querySelectorAll('button'))
+        .find((button) => button.textContent === 'pick-upload')
+        ?.click()
+    );
+    expect(host.querySelector('.sniptale-modal')).not.toBeNull();
+    expect(host.querySelector('[role=alert]')).not.toBeNull();
+    await act(async () => addCancel?.click());
     expect(host.querySelector('.sniptale-modal')).toBeNull();
   } finally {
     await act(async () => root.unmount());

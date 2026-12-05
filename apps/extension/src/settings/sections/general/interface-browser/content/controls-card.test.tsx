@@ -21,12 +21,14 @@ vi.mock('../../../../../platform/i18n', async (importOriginal) => ({
 vi.mock('@sniptale/ui/product-form-controls', () => ({
   ProductSelect: (props: {
     'aria-label': string;
+    menuWidth?: number;
     onChange: (value: string) => void;
     options: Array<{ label: string; value: string }>;
     value: string;
   }) => (
     <select
       aria-label={props['aria-label']}
+      data-menu-width={props.menuWidth === undefined ? '' : String(props.menuWidth)}
       value={props.value}
       onChange={(event) => props.onChange(event.currentTarget.value)}
     >
@@ -144,6 +146,7 @@ it('renders appearance owners and routes locale controls', () => {
   const startupSelect = container?.querySelector<HTMLSelectElement>(
     '[aria-label="settings.appearance.popupStartupAriaLabel"]'
   );
+  expect(startupSelect?.getAttribute('data-menu-width')).toBe('');
   act(() => {
     if (startupSelect) {
       startupSelect.value = 'video:screen';
@@ -156,6 +159,7 @@ it('renders appearance owners and routes locale controls', () => {
   const shortcutButton = [...(container?.querySelectorAll('button') ?? [])].find((button) =>
     button.textContent?.includes('settings.appearance.keyboardShortcutsButton')
   );
+  expect(container?.textContent).not.toContain('settings.appearance.keyboardShortcutsDescription');
   act(() => shortcutButton?.click());
   expect(mocks.openExtensionShortcutsPage).toHaveBeenCalledOnce();
 });
@@ -163,28 +167,36 @@ it('renders appearance owners and routes locale controls', () => {
 it('keeps hover disabled until launcher is accepted and retains values after a failed save', async () => {
   const state = createState();
   renderCard(state);
-  const launcher = () =>
-    container!.querySelector<HTMLButtonElement>('[aria-label="settings.appearance.pageLauncher"]')!;
-  const hover = () =>
-    container!.querySelector<HTMLButtonElement>(
-      '[aria-label="settings.appearance.pageLauncherHover"]'
+  const radiosFor = (label: string) => {
+    const labelNode = Array.from(
+      container!.querySelectorAll<HTMLElement>('.sniptale-parameter-name')
+    ).find((node) => node.textContent === label);
+    const group = container!.querySelector<HTMLElement>(
+      `[role="radiogroup"][aria-labelledby="${labelNode?.id}"]`
     )!;
-  expect(hover().disabled).toBe(true);
+    const buttons = Array.from(group.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+    return { off: buttons[0]!, on: buttons[1]! };
+  };
+  const launcher = () => radiosFor('settings.appearance.pageLauncher');
+  const hover = () => radiosFor('settings.appearance.pageLauncherHover');
+  expect(hover().off.disabled).toBe(true);
+  expect(hover().on.disabled).toBe(true);
   state.updatePageLaunch = vi.fn(async () => {
     throw new Error('Write refused');
   });
   renderCard(state);
-  await act(async () => launcher().click());
+  await act(async () => launcher().on.click());
   expect(state.updatePageLaunch).toHaveBeenCalledWith({ enabled: true });
-  expect(launcher().getAttribute('aria-checked')).toBe('false');
-  expect(hover().disabled).toBe(true);
+  expect(launcher().off.getAttribute('aria-checked')).toBe('true');
+  expect(launcher().on.getAttribute('aria-checked')).toBe('false');
+  expect(hover().on.disabled).toBe(true);
   expect(container!.querySelector('[role="alert"]')).not.toBeNull();
   state.updatePageLaunch = vi.fn(async () => undefined);
   renderCard(state);
-  await act(async () => launcher().click());
+  await act(async () => launcher().on.click());
   state.pageLaunch.enabled = true;
   renderCard(state);
-  expect(hover().disabled).toBe(false);
-  await act(async () => hover().click());
+  expect(hover().on.disabled).toBe(false);
+  await act(async () => hover().on.click());
   expect(state.updatePageLaunch).toHaveBeenLastCalledWith({ hoverOnly: true });
 });

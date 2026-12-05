@@ -1,11 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  ProductModal,
-  ProductModalHeader,
-  ProductModalBody,
-  ProductModalFooter,
-} from '@sniptale/ui/product-modal';
+import { ProductModalBody, ProductModalFooter } from '@sniptale/ui/product-modal';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import {
   ProductField,
@@ -23,7 +18,9 @@ import {
   type AnimationTemplate,
 } from '@sniptale/runtime-contracts/animation-template';
 import { translate, useAppLocale } from '../../../../platform/i18n';
-import { settingsModalClassName } from '../../../section-surface';
+import { SettingsEditorDialog } from '../../../section-surface';
+import type { SettingsEditorDialogControls } from '../../../section-surface/editor-dialog';
+import { restoreFocusIfAvailable } from '../../../section-surface/focus-trap';
 import {
   createSlotMappingDrafts,
   prepareSlotMappedAnimation,
@@ -156,15 +153,20 @@ export function AnimationSlotMappingDialog(props: {
 }) {
   const locale = useAppLocale();
   const dialog = useRef<HTMLDialogElement>(null);
+  const dialogControlsRef = useRef<SettingsEditorDialogControls | null>(null);
   const heading = useId();
   const theme = useResolvedPortalTheme(props.anchor);
-  const [label, setLabel] = useState(() =>
+  const [initialLabel] = useState(() =>
     translate('videoEditor.effectsLibrary.mapping.copyName').replace(
       '{name}',
       props.template.label[locale] ?? props.template.label.en
     )
   );
-  const [drafts, setDrafts] = useState(() => createSlotMappingDrafts(props.template));
+  const [label, setLabel] = useState(initialLabel);
+  const [initialDrafts] = useState(() => createSlotMappingDrafts(props.template));
+  const [drafts, setDrafts] = useState(() => structuredClone(initialDrafts));
+  const hasUnsavedChanges =
+    label !== initialLabel || JSON.stringify(drafts) !== JSON.stringify(initialDrafts);
   const slots = useMemo(() => listAnimationTemplateSlots(props.template), [props.template]);
   const selected = drafts.some((draft) => draft.enabled);
   const prepared = useMemo(() => {
@@ -185,8 +187,7 @@ export function AnimationSlotMappingDialog(props: {
     element?.showModal();
     return () => {
       element?.close();
-      if (trigger instanceof HTMLElement && trigger.isConnected)
-        trigger.focus({ preventScroll: true });
+      restoreFocusIfAvailable(trigger instanceof HTMLElement ? trigger : null);
     };
   }, [props.anchor]);
   const close = () => {
@@ -200,88 +201,93 @@ export function AnimationSlotMappingDialog(props: {
       data-ui="settings.animation-slot-mapping"
       onCancel={(event) => {
         event.preventDefault();
-        close();
+        if (!props.busy) dialogControlsRef.current?.handleEscape();
       }}
       onKeyDown={(event) => event.stopPropagation()}
       onKeyUp={(event) => event.stopPropagation()}
       className={[
         'm-0 h-screen max-h-none w-screen max-w-none border-0 bg-transparent p-0',
-        'text-[var(--sniptale-color-text-primary)]',
+        'backdrop:bg-transparent text-[var(--sniptale-color-text-primary)]',
       ].join(' ')}
     >
-      <ProductModal
+      <SettingsEditorDialog
         role="presentation"
         width="min(680px, calc(100vw - 32px))"
-        maxHeight="calc(100dvh - 24px)"
-        scrollable
         onClose={close}
-        dialogClassName={settingsModalClassName}
+        closeDisabled={props.busy}
+        hasUnsavedChanges={hasUnsavedChanges}
+        controlsRef={dialogControlsRef}
+        restoreFocus={false}
+        title={<span id={heading}>{translate('videoEditor.effectsLibrary.mapping.title')}</span>}
+        closeTitle={translate('common.actions.close')}
       >
-        <ProductModalHeader
-          compact
-          title={<span id={heading}>{translate('videoEditor.effectsLibrary.mapping.title')}</span>}
-          onClose={close}
-          disabled={props.busy}
-          closeTitle={translate('common.actions.close')}
-        />
-        <ProductModalBody compact className="space-y-3">
-          <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
-            {translate('videoEditor.effectsLibrary.mapping.help')}
-          </p>
-          <ProductField label={translate('videoEditor.effectsLibrary.mapping.copyLabel')}>
-            <ProductInput
-              autoFocus
-              value={label}
-              maxLength={128}
-              disabled={props.busy}
-              aria-label={translate('videoEditor.effectsLibrary.mapping.copyLabel')}
-              onChange={(event) => setLabel(event.target.value)}
-            />
-          </ProductField>
-          {slots.length ? (
-            <div className="divide-y divide-[var(--sniptale-color-border-soft)]">
-              {slots.map((slot, index) => (
-                <SlotFields
-                  key={slot.id}
-                  slot={slot}
-                  draft={drafts[index]!}
-                  busy={props.busy}
-                  change={(patch) =>
-                    setDrafts((current) =>
-                      current.map((draft, i) => (i === index ? { ...draft, ...patch } : draft))
-                    )
-                  }
+        {({ requestClose }) => (
+          <>
+            <ProductModalBody compact className="space-y-3">
+              <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
+                {translate('videoEditor.effectsLibrary.mapping.help')}
+              </p>
+              <ProductField label={translate('videoEditor.effectsLibrary.mapping.copyLabel')}>
+                <ProductInput
+                  autoFocus
+                  value={label}
+                  maxLength={128}
+                  disabled={props.busy}
+                  aria-label={translate('videoEditor.effectsLibrary.mapping.copyLabel')}
+                  onChange={(event) => setLabel(event.target.value)}
                 />
-              ))}
-            </div>
-          ) : (
-            <p>{translate('videoEditor.effectsLibrary.mapping.empty')}</p>
-          )}
-          {props.error || (selected && !prepared) ? (
-            <p role="alert" className="text-xs text-[var(--sniptale-color-danger)]">
-              {props.error ?? translate('videoEditor.effectsLibrary.mapping.invalid')}
-            </p>
-          ) : null}
-        </ProductModalBody>
-        <ProductModalFooter compact>
-          <ProductActionButton compact tone="secondary" onClick={close} disabled={props.busy}>
-            {translate('common.actions.cancel')}
-          </ProductActionButton>
-          <ProductActionButton
-            compact
-            disabled={props.busy || prepared === null}
-            onClick={() => {
-              if (prepared) void props.onSave(prepared);
-            }}
-          >
-            {translate(
-              props.busy
-                ? 'videoEditor.effectsLibrary.mapping.saving'
-                : 'videoEditor.effectsLibrary.mapping.save'
-            )}
-          </ProductActionButton>
-        </ProductModalFooter>
-      </ProductModal>
+              </ProductField>
+              {slots.length ? (
+                <div className="divide-y divide-[var(--sniptale-color-border-soft)]">
+                  {slots.map((slot, index) => (
+                    <SlotFields
+                      key={slot.id}
+                      slot={slot}
+                      draft={drafts[index]!}
+                      busy={props.busy}
+                      change={(patch) =>
+                        setDrafts((current) =>
+                          current.map((draft, i) => (i === index ? { ...draft, ...patch } : draft))
+                        )
+                      }
+                    />
+                  ))}
+                </div>
+              ) : (
+                <p>{translate('videoEditor.effectsLibrary.mapping.empty')}</p>
+              )}
+              {props.error || (selected && !prepared) ? (
+                <p role="alert" className="text-xs text-[var(--sniptale-color-danger)]">
+                  {props.error ?? translate('videoEditor.effectsLibrary.mapping.invalid')}
+                </p>
+              ) : null}
+            </ProductModalBody>
+            <ProductModalFooter compact>
+              <ProductActionButton
+                compact
+                tone="secondary"
+                onClick={requestClose}
+                disabled={props.busy}
+              >
+                {translate('common.actions.cancel')}
+              </ProductActionButton>
+              <ProductActionButton
+                compact
+                disabled={props.busy || prepared === null}
+                onClick={() => {
+                  if (prepared) void props.onSave(prepared);
+                }}
+              >
+                {translate(
+                  props.busy
+                    ? 'videoEditor.effectsLibrary.mapping.saving'
+                    : 'videoEditor.effectsLibrary.mapping.save'
+                )}
+              </ProductActionButton>
+            </ProductModalFooter>
+          </>
+        )}
+      </SettingsEditorDialog>
     </dialog>,
     resolveThemeSafePortalTarget(props.anchor)
   );

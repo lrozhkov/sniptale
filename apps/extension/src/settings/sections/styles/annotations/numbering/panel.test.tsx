@@ -93,8 +93,17 @@ it('routes enabled row and add interactions through controller actions', async (
   const addButton = buttons.find((button) =>
     button.textContent?.includes('highlighter.stepBadgePresets.add')
   );
-  const newSessionButton = host.querySelector<HTMLButtonElement>(
-    '[aria-label="highlighter.stepBadgePresets.newSession.enabledLabel"]'
+  const newSessionGroup = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find(
+    (group) => {
+      const labelledBy = group.getAttribute('aria-labelledby');
+      return (
+        (labelledBy ? host.querySelector(`#${CSS.escape(labelledBy)}`)?.textContent : null) ===
+        'highlighter.stepBadgePresets.newSession.enabledLabel'
+      );
+    }
+  );
+  const newSessionButton = newSessionGroup?.querySelector<HTMLButtonElement>(
+    '[role="radio"][aria-label="shared.ui.stateChoice.on"]'
   );
   const userRow = host.querySelector<HTMLElement>(
     '[data-settings-collection-item="user-interactive"]'

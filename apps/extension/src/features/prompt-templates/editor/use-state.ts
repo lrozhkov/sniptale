@@ -75,20 +75,24 @@ async function submitTemplateForm(params: {
 
 function handleEditorKeyDown(
   event: Pick<React.KeyboardEvent, 'key' | 'preventDefault'>,
-  onClose: () => void
+  onClose: () => void,
+  isLoading: boolean
 ) {
   if (event.key === 'Escape') {
     event.preventDefault();
-    onClose();
+    if (!isLoading) {
+      onClose();
+    }
   }
 }
 
 export function usePromptTemplateEditorState({
+  isLoading = false,
   isOpen,
   onClose,
   onSave,
   template,
-}: Pick<PromptTemplateEditorProps, 'isOpen' | 'onClose' | 'onSave' | 'template'>) {
+}: Pick<PromptTemplateEditorProps, 'isLoading' | 'isOpen' | 'onClose' | 'onSave' | 'template'>) {
   const [name, setName] = useState('');
   const [content, setContent] = useState('');
   const [errors, setErrors] = useState<PromptTemplateEditorErrors>({});
@@ -108,10 +112,13 @@ export function usePromptTemplateEditorState({
     return submitTemplateForm({ content, name, onClose, onSave, setErrors });
   };
 
+  const hasUnsavedChanges =
+    name !== (template?.name ?? '') || content !== (template?.content ?? '');
+
   return {
     actions: {
       handleKeyDown: (event: Pick<React.KeyboardEvent, 'key' | 'preventDefault'>) =>
-        handleEditorKeyDown(event, onClose),
+        handleEditorKeyDown(event, onClose, isLoading),
       handleSubmit,
     },
     fields: {
@@ -121,6 +128,7 @@ export function usePromptTemplateEditorState({
       setContent,
       setName,
     },
+    hasUnsavedChanges,
     validation: {
       errors,
       isDisabled: !name.trim() || !content.trim(),

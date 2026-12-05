@@ -155,6 +155,7 @@ export function QuickActionsEditorPrimaryCaptureFields(props: { state: QuickActi
       <SettingsControlRow label={translate('settings.quickActions.screenshotModeLabel')}>
         <ProductSelect
           controlSize="sm"
+          containerClassName="settings-compact-select-shell"
           value={props.state.editForm?.screenshotMode ?? 'visible'}
           onChange={(value) =>
             props.state.updateFormField('screenshotMode', value as QuickAction['screenshotMode'])
@@ -209,6 +210,7 @@ export function QuickActionsEditorSecondaryCaptureFields(props: {
       <SettingsControlRow label={translate('settings.quickActions.delayLabel')}>
         <ProductSelect
           controlSize="sm"
+          containerClassName="settings-compact-select-shell"
           value={props.state.editForm?.delay === null ? '' : String(props.state.editForm?.delay)}
           onChange={(value) =>
             props.state.updateFormField(

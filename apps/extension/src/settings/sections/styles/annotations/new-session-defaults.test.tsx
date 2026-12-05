@@ -32,12 +32,18 @@ it('preserves control appearance while saving without admitting another mutation
   };
   try {
     await act(async () => root.render(<AnnotationNewSessionDefaults {...props} />));
+    const stateChoiceRow = host
+      .querySelector('[role="radiogroup"]')
+      ?.closest<HTMLElement>('[data-ui="settings.control-row"]');
+    expect(stateChoiceRow?.className).toContain('[&_button:disabled]:!opacity-100');
+    const selectTrigger = host.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]');
+    expect(selectTrigger?.className).toContain('disabled:!opacity-100');
     for (const control of host.querySelectorAll<HTMLButtonElement>('button')) {
       expect(control.disabled).toBe(true);
-      expect(control.className).toContain('disabled:!opacity-100');
       control.click();
     }
     expect(onEnabledChange).not.toHaveBeenCalled();
+    expect(props.onTemplateSourceChange).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -64,7 +70,15 @@ it('exposes current defaults and routes both controls through explicit actions',
     )
   );
 
-  act(() => host.querySelector<HTMLButtonElement>('[role="switch"]')?.click());
+  const group = host.querySelector('[role="radiogroup"]');
+  const labelId = group?.getAttribute('aria-labelledby');
+  expect(labelId ? document.getElementById(labelId)?.textContent : null).toBe(copy.enabledLabel);
+  const [offChoice, onChoice] = Array.from(
+    group?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? []
+  );
+  expect(offChoice?.getAttribute('aria-checked')).toBe('true');
+  expect(onChoice?.getAttribute('aria-checked')).toBe('false');
+  act(() => onChoice?.click());
   expect(onEnabledChange).toHaveBeenCalledWith(true);
 
   act(() => host.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')?.click());

@@ -160,7 +160,16 @@ describe('CalloutPresetEditor', () => {
     );
     expect(surfaceSelector).not.toBeNull();
     await act(async () => surfaceSelector?.click());
-    expect(document.body.textContent).toContain('content.callout.surfaceStyle.advancedCss');
+    expect(
+      document.querySelector('[aria-label="content.callout.surfaceStyle.backgroundType"]')
+    ).not.toBeNull();
+    expect(document.body.textContent).not.toContain('content.callout.surfaceStyle.advancedCss');
+    expect(
+      document.querySelector('[aria-label="content.callout.surfaceStyle.favorite"]')
+    ).toBeNull();
+    expect(
+      document.querySelector('[aria-label="content.callout.surfaceStyle.duplicate"]')
+    ).toBeNull();
     expect(document.querySelectorAll('[data-color-field]').length).toBeGreaterThan(0);
     expect(
       document.querySelectorAll('[data-ui="shared.ui.compact-inspector.numeric-row"]').length
@@ -195,5 +204,24 @@ describe('CalloutPresetEditor', () => {
 
     expect(controller.actions.reset).toHaveBeenCalledWith(source.id);
     expect(controller.actions.closeEditor).toHaveBeenCalledOnce();
+  });
+
+  it('renders in the right-edge settings drawer and guards unsaved drafts on Escape', async () => {
+    const controller = createController(0);
+    await act(async () => root?.render(<CalloutPresetEditor controller={controller} />));
+    expect(document.querySelector('.sniptale-settings-drawer')).not.toBeNull();
+    const name = document.querySelector<HTMLInputElement>('input[maxlength="64"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+        name,
+        'Edited callout'
+      );
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(controller.actions.closeEditor).not.toHaveBeenCalled();
   });
 });

@@ -34,6 +34,8 @@ npm run dev:surface -- settings --locale ru --theme light
 
 The launcher prints a localhost URL and the worktree path. Open that URL in your browser. A manual browser needs no Playwright session. Source mode uses port 4188 by default. `--port` selects another port. The server continues after the command returns. `--foreground` keeps a new server attached to the terminal.
 
+The settings sandbox in source mode keeps the settings page HTML and styles. It mounts the settings entrypoint after preparing browser adapters. Use the sidebar or a settings deep link to inspect each section. The voice input page shows the browser speech engine as unavailable. Mock settings reset on reload. Use `--theme light` or `--theme dark` and `--locale ru` or `--locale en` to check the interface in a regular browser tab.
+
 The seven main profiles are `video-editor`, `image-editor`, `gallery-editor`, `popup`, `settings`, `library`, and `scenario-editor`. Additional profiles are `components`, `image-inspector`, and `audio-preview`. The main profiles mount production page entries. Additional profiles reuse existing diagnostic pages.
 
 `--fixture` selects one supported media backup archive for production import. An extension build ZIP is not a media backup. The launcher retains production archive validation. Successful import retains local edits through reload and navigation. An import failure displays an error and prevents page admission. The browser does not substitute a generated project after an archive failure.

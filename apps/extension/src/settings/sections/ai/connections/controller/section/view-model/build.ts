@@ -4,6 +4,7 @@ import type { AiProvidersSectionState } from '../../types';
 export type AiProvidersSectionControllerBuildProps = {
   dataState: {
     isLoading: boolean;
+    loadError?: string | null;
     models: AiProvidersSectionState['models'];
     providers: AiProvidersSectionState['providers'];
     selection: {
@@ -28,6 +29,7 @@ export function buildAiProvidersSectionControllerState(
     secretProtection: props.secretProtection,
     getProviderName: props.getProviderName,
     isLoading: props.dataState.isLoading,
+    loadError: props.dataState.loadError ?? null,
     modelOptions: buildAiProvidersModelOptions({
       getProviderName: props.getProviderName,
       models: props.dataState.selection.models,

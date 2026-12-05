@@ -1,9 +1,8 @@
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { AlertCircle, Check } from 'lucide-react';
 import { getControlSecondaryButtonClassName } from '@sniptale/ui/control-language';
 
 import { translate } from '../../../../../platform/i18n';
+import { CompactSegmentedSelector } from '../../../../../ui/compact-inspector-controls/control-renderers';
 import { settingsSectionClassName } from '../../../../section-surface';
 import { getPermissionContent, type PermissionInfo, type PermissionState } from './permissions-lib';
 import { RequiredManifestPermissionDisclosureList } from './required-disclosure-list';
@@ -29,25 +28,40 @@ const permissionIconClassName = [
   'text-[var(--sniptale-color-text-secondary)]',
 ].join(' ');
 
-function StatusBadge({ state }: { state: PermissionState }) {
-  const content = getPermissionContent({
-    id: '',
-    icon: AlertCircle,
-    state,
-    type: 'web',
-  });
+const statusBadgeBaseClassName = [
+  'inline-flex shrink-0 items-center gap-1 rounded-[4px] border px-1.5 py-0.5',
+  'text-[11px] font-medium leading-4',
+].join(' ');
 
-  if (state !== 'granted' && state !== 'denied') {
-    return null;
-  }
+const mediaStatusNoticeClassName = [
+  'rounded-[4px] border',
+  'border-[color:color-mix(in_srgb,var(--sniptale-color-success)_28%,transparent)]',
+  'bg-[color:color-mix(in_srgb,var(--sniptale-color-success)_6%,transparent)]',
+  'px-3 py-2 text-xs leading-4 text-[var(--sniptale-color-success)]',
+].join(' ');
 
-  const Icon = content.badgeIcon;
+const mediaErrorNoticeClassName = [
+  'rounded-[4px] border',
+  'border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_28%,transparent)]',
+  'bg-[color:color-mix(in_srgb,var(--sniptale-color-danger)_6%,transparent)]',
+  'px-3 py-2 text-xs leading-4 text-[var(--sniptale-color-danger)]',
+].join(' ');
+
+function StatusBadge(props: {
+  content: ReturnType<typeof getPermissionContent>;
+  state: PermissionState;
+}) {
+  const Icon = props.content.badgeIcon;
 
   return (
-    <div className={`flex items-center gap-1 rounded-full border px-2.5 py-1 ${content.badgeTone}`}>
-      {Icon ? <Icon size={10} /> : null}
-      <span className="text-xs font-normal leading-4">{content.badgeText}</span>
-    </div>
+    <span
+      data-ui="settings.permissions.status-badge"
+      data-state={props.state}
+      className={`${statusBadgeBaseClassName} ${props.content.badgeTone}`}
+    >
+      {Icon ? <Icon size={11} aria-hidden="true" className="shrink-0" /> : null}
+      <span>{props.content.badgeText}</span>
+    </span>
   );
 }
 
@@ -70,91 +84,61 @@ function SiteAccessModeSelector(props: {
   onRevokePermission: (id: string) => void;
   permission: PermissionInfo;
 }) {
-  const allSitesGranted = props.permission.state === 'granted';
-  const askSelected = !allSitesGranted;
+  const currentMode = props.permission.state === 'granted' ? 'all' : 'ask';
 
   return (
-    <div
-      className={[
-        'inline-flex shrink-0 items-center gap-1 rounded-[4px] border p-1',
-        'border-[var(--sniptale-color-border-strong)] bg-[var(--sniptale-color-surface-input)]',
-      ].join(' ')}
-      aria-label={translate('settings.permissions.siteAccessModeLabel')}
-      role="group"
-    >
-      <ContentToolbarButton
-        tone="property"
-        type="button"
-        onClick={() => props.onRevokePermission(props.permission.id)}
-        active={askSelected}
-        aria-pressed={askSelected}
-        className={siteAccessModeButtonClassName}
-      >
-        {askSelected ? <Check size={13} aria-hidden="true" /> : null}
-        {translate('settings.permissions.siteAccessAskMode')}
-      </ContentToolbarButton>
-      <ContentToolbarButton
-        tone="property"
-        type="button"
-        onClick={() => props.onRequestPermission(props.permission.id)}
-        active={allSitesGranted}
-        aria-pressed={allSitesGranted}
-        className={siteAccessModeButtonClassName}
-      >
-        {allSitesGranted ? <Check size={13} aria-hidden="true" /> : null}
-        {translate('settings.permissions.siteAccessAllSitesMode')}
-      </ContentToolbarButton>
-    </div>
-  );
-}
-
-const siteAccessModeButtonClassName = [
-  '!h-8 !w-auto !min-w-0 gap-1.5 !rounded-[4px] !px-2.5',
-  'whitespace-nowrap text-[13px] font-medium leading-[18px]',
-].join(' ');
-
-function PermissionStateText({ content }: { content: ReturnType<typeof getPermissionContent> }) {
-  return (
-    <div className={`flex items-center gap-1.5 text-xs font-normal leading-4 ${content.badgeTone}`}>
-      {content.badgeIcon ? <content.badgeIcon size={14} /> : null}
-      <span>{content.badgeText}</span>
+    <div className="shrink-0" data-ui="settings.permissions.site-access-mode">
+      <CompactSegmentedSelector
+        ariaLabel={translate('settings.permissions.siteAccessModeLabel')}
+        columns={2}
+        value={currentMode}
+        options={[
+          {
+            value: 'ask',
+            label: translate('settings.permissions.siteAccessAskMode'),
+          },
+          {
+            value: 'all',
+            label: translate('settings.permissions.siteAccessAllSitesMode'),
+          },
+        ]}
+        onChange={(next) => {
+          if (next === currentMode) return;
+          if (next === 'all') {
+            props.onRequestPermission(props.permission.id);
+          } else {
+            props.onRevokePermission(props.permission.id);
+          }
+        }}
+      />
     </div>
   );
 }
 
 function OptionalPermissionControl(props: {
-  content: ReturnType<typeof getPermissionContent>;
   onRequest: () => void;
   onRevoke: () => void;
   state: PermissionState;
 }) {
   if (props.state === 'granted') {
     return (
-      <div className="flex items-center gap-2">
-        <StatusBadge state={props.state} />
-        <ProductActionButton
-          compact
-          tone="danger"
-          type="button"
-          className={revokeButtonClassName}
-          onClick={props.onRevoke}
-        >
-          {translate('settings.permissions.revokeButton')}
-        </ProductActionButton>
-      </div>
+      <ProductActionButton
+        compact
+        tone="danger"
+        type="button"
+        className={revokeButtonClassName}
+        onClick={props.onRevoke}
+      >
+        {translate('settings.permissions.revokeButton')}
+      </ProductActionButton>
     );
   }
 
-  return props.state === 'prompt' ? (
-    <RequestButton onClick={props.onRequest} />
-  ) : (
-    <PermissionStateText content={props.content} />
-  );
+  return props.state === 'prompt' ? <RequestButton onClick={props.onRequest} /> : null;
 }
 
 function PermissionControl(props: {
   permission: PermissionInfo;
-  content: ReturnType<typeof getPermissionContent>;
   onRequestPermission: (id: string) => void;
   onRevokePermission: (id: string) => void;
   onOpenMediaSettings?: ((permission: 'microphone' | 'camera') => void) | undefined;
@@ -163,7 +147,6 @@ function PermissionControl(props: {
   if (permission.type === 'file' || permission.type === 'chrome') {
     return (
       <OptionalPermissionControl
-        content={props.content}
         state={permission.state}
         onRequest={() => props.onRequestPermission(permission.id)}
         onRevoke={() => props.onRevokePermission(permission.id)}
@@ -185,28 +168,25 @@ function PermissionControl(props: {
       : null;
   if (mediaPermission && permission.state === 'denied') {
     return (
-      <div className="flex flex-wrap items-center gap-2">
-        <StatusBadge state={permission.state} />
-        <ProductActionButton
-          compact
-          tone="secondary"
-          type="button"
-          className={requestButtonClassName}
-          data-ui={`settings.permissions.${mediaPermission}.open-browser-settings`}
-          onClick={() => props.onOpenMediaSettings?.(mediaPermission)}
-        >
-          {translate('settings.permissions.openBrowserSettingsButton')}
-        </ProductActionButton>
-      </div>
+      <ProductActionButton
+        compact
+        tone="secondary"
+        type="button"
+        className={requestButtonClassName}
+        data-ui={`settings.permissions.${mediaPermission}.open-browser-settings`}
+        onClick={() => props.onOpenMediaSettings?.(mediaPermission)}
+      >
+        {translate('settings.permissions.openBrowserSettingsButton')}
+      </ProductActionButton>
     );
   }
   if (permission.state === 'granted' || permission.state === 'denied') {
-    return <StatusBadge state={permission.state} />;
+    return null;
   }
   if (mediaPermission || permission.state === 'prompt') {
     return <RequestButton onClick={() => props.onRequestPermission(permission.id)} />;
   }
-  return <PermissionStateText content={props.content} />;
+  return null;
 }
 
 function PermissionCard(props: {
@@ -217,29 +197,39 @@ function PermissionCard(props: {
 }) {
   const content = getPermissionContent(props.permission);
   const PermissionIcon = props.permission.icon;
+  const control = (
+    <PermissionControl
+      permission={props.permission}
+      onRequestPermission={props.onRequestPermission}
+      onRevokePermission={props.onRevokePermission}
+      onOpenMediaSettings={props.onOpenMediaSettings}
+    />
+  );
 
   return (
     <div
       className={permissionCardClassName}
       data-ui={`settings.permissions.${props.permission.id}`}
+      data-state={props.permission.state}
     >
       <div className="flex min-w-[min(100%,20rem)] flex-1 items-center gap-3">
         <div className={permissionIconClassName}>
           <PermissionIcon size={16} />
         </div>
         <div className="min-w-0 flex-1">
-          <h3 className="mb-0.5 text-[13px] font-medium leading-[18px] text-[var(--sniptale-color-text-primary)]">
-            {content.name}
-          </h3>
+          <div className="mb-0.5 flex flex-wrap items-center gap-2">
+            <h3 className="text-[13px] font-medium leading-[18px] text-[var(--sniptale-color-text-primary)]">
+              {content.name}
+            </h3>
+            <StatusBadge state={props.permission.state} content={content} />
+          </div>
           <p className="text-xs font-normal leading-4 text-[var(--sniptale-color-text-secondary)]">
             {content.description}
           </p>
         </div>
       </div>
 
-      <div className="flex-shrink-0">
-        <PermissionControl {...props} content={content} />
-      </div>
+      <div className="flex-shrink-0">{control}</div>
     </div>
   );
 }
@@ -250,20 +240,38 @@ function PermissionStatusChecks(props: {
   onRevokePermission: (id: string) => void;
   permissions: PermissionInfo[];
 }) {
+  const extensionPermissions = props.permissions.filter(
+    (permission) =>
+      permission.type === 'origin' || permission.type === 'chrome' || permission.type === 'file'
+  );
+  const webPermissions = props.permissions.filter((permission) => permission.type === 'web');
+  const groups = [
+    { id: 'extension', items: extensionPermissions },
+    { id: 'web', items: webPermissions },
+  ].filter((group) => group.items.length > 0);
+
   return (
     <section className="space-y-3" aria-label={translate('settings.permissions.statusChecksTitle')}>
-      <p className="text-sm text-[var(--sniptale-color-text-secondary)]">
+      <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
         {translate('settings.permissions.statusChecksDescription')}
       </p>
-      <div className="overflow-hidden rounded-[8px] border border-[var(--sniptale-color-border-soft)]">
-        {props.permissions.map((permission) => (
-          <PermissionCard
-            key={permission.id}
-            permission={permission}
-            onRequestPermission={props.onRequestPermission}
-            onRevokePermission={props.onRevokePermission}
-            onOpenMediaSettings={props.onOpenMediaSettings}
-          />
+      <div className="space-y-3">
+        {groups.map((group) => (
+          <div
+            key={group.id}
+            data-ui={`settings.permissions.group.${group.id}`}
+            className="overflow-hidden rounded-[4px] border border-[var(--sniptale-color-border-soft)]"
+          >
+            {group.items.map((permission) => (
+              <PermissionCard
+                key={permission.id}
+                permission={permission}
+                onRequestPermission={props.onRequestPermission}
+                onRevokePermission={props.onRevokePermission}
+                onOpenMediaSettings={props.onOpenMediaSettings}
+              />
+            ))}
+          </div>
         ))}
       </div>
     </section>
@@ -289,10 +297,7 @@ function PermissionFooterActions(props: {
         compact
         tone="secondary"
         onClick={props.onRefresh}
-        className={
-          'text-xs text-[var(--sniptale-color-text-dim)] ' +
-          'transition-colors hover:text-[var(--sniptale-color-text-primary)]'
-        }
+        className={requestButtonClassName}
       >
         {translate('settings.permissions.refreshButton')}
       </ProductActionButton>
@@ -315,39 +320,39 @@ export function PermissionsSectionContent(props: {
 }) {
   const view = props.view ?? 'optional';
   return (
-    <div className={`${settingsSectionClassName} max-w-4xl`}>
+    <div className={`${settingsSectionClassName} w-full max-w-[680px]`}>
       {view === 'optional' ? (
         <>
+          {props.mediaRecordingReady ? (
+            <p
+              role="status"
+              data-ui="settings.permissions.recording-ready"
+              className={mediaStatusNoticeClassName}
+            >
+              {translate('settings.permissions.recordingDeviceReady')}
+            </p>
+          ) : null}
+          {props.mediaNavigationFailed ? (
+            <p role="alert" className={mediaErrorNoticeClassName}>
+              {translate('settings.permissions.openBrowserSettingsFailed')}
+            </p>
+          ) : null}
+          {props.mediaEnableFailed ? (
+            <p role="alert" className={mediaErrorNoticeClassName}>
+              {translate('settings.permissions.enableRecordingDeviceFailed')}
+            </p>
+          ) : null}
+          {props.mediaSessionFailed ? (
+            <p role="alert" className={mediaErrorNoticeClassName}>
+              {translate('settings.permissions.recordingAccessSessionFailed')}
+            </p>
+          ) : null}
           <PermissionStatusChecks
             permissions={props.permissions}
             onRequestPermission={props.onRequestPermission}
             onRevokePermission={props.onRevokePermission ?? (() => undefined)}
             onOpenMediaSettings={props.onOpenMediaSettings}
           />
-          {props.mediaRecordingReady ? (
-            <p
-              role="status"
-              data-ui="settings.permissions.recording-ready"
-              className="mt-2 text-xs text-[var(--sniptale-color-text-secondary)]"
-            >
-              {translate('settings.permissions.recordingDeviceReady')}
-            </p>
-          ) : null}
-          {props.mediaNavigationFailed ? (
-            <p role="alert" className="mt-2 text-xs text-[var(--sniptale-color-text-secondary)]">
-              {translate('settings.permissions.openBrowserSettingsFailed')}
-            </p>
-          ) : null}
-          {props.mediaEnableFailed ? (
-            <p role="alert" className="mt-2 text-xs text-[var(--sniptale-color-text-secondary)]">
-              {translate('settings.permissions.enableRecordingDeviceFailed')}
-            </p>
-          ) : null}
-          {props.mediaSessionFailed ? (
-            <p role="alert" className="mt-2 text-xs text-[var(--sniptale-color-text-secondary)]">
-              {translate('settings.permissions.recordingAccessSessionFailed')}
-            </p>
-          ) : null}
           <PermissionFooterActions
             onRefresh={props.onRefresh}
             onOpenBrowserSettings={props.onOpenBrowserSettings}

@@ -117,5 +117,11 @@ it('keeps a rejected rename draft and permits cancellation', async () => {
     (button) => button.textContent === 'common.actions.cancel'
   )!;
   await act(async () => cancel.click());
+  expect(onClose).not.toHaveBeenCalled();
+  const discard = [
+    ...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button'),
+  ].find((button) => button.textContent === 'settings.editorDialog.discardAction');
+  expect(discard).toBeTruthy();
+  await act(async () => discard?.click());
   expect(onClose).toHaveBeenCalledOnce();
 });

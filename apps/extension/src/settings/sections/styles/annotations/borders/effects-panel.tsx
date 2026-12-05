@@ -2,8 +2,8 @@ import { PenTool } from 'lucide-react';
 
 import { translate } from '../../../../../platform/i18n';
 import { HighlighterBlurControls } from './blur-controls';
-import { settingsCardClassName, SettingsSwitch } from '../../../../section-surface/panel-controls';
-import { SettingsRangeField, settingsToggleRowClassName } from '../../../../section-surface';
+import { settingsCardClassName } from '../../../../section-surface/panel-controls';
+import { SettingsRangeField, SettingsStateChoice } from '../../../../section-surface';
 import { useRangeDraftValue } from './range-draft';
 import type { HighlighterEffectsProps } from './types';
 
@@ -82,20 +82,16 @@ function FocusSettingsPanel({ effects, settings }: HighlighterEffectsProps) {
           hint={translate('highlighter.section.focusBlurHint')}
         />
 
-        <div className={settingsToggleRowClassName}>
-          <span className="text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-secondary)]">
-            {translate('highlighter.section.showBorderLabel')}
-          </span>
-          <SettingsSwitch
-            checked={settings.defaultFocusSettings.showBorder ?? false}
-            onClick={() =>
-              effects.handleUpdateFocusSettings({
-                ...settings.defaultFocusSettings,
-                showBorder: !(settings.defaultFocusSettings.showBorder ?? false),
-              })
-            }
-          />
-        </div>
+        <SettingsStateChoice
+          label={translate('highlighter.section.showBorderLabel')}
+          value={settings.defaultFocusSettings.showBorder ?? false}
+          onChange={(showBorder) =>
+            effects.handleUpdateFocusSettings({
+              ...settings.defaultFocusSettings,
+              showBorder,
+            })
+          }
+        />
       </div>
     </div>
   );

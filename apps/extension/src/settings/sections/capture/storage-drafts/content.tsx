@@ -1,16 +1,15 @@
+import { RotateCcw } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ProductSelect } from '@sniptale/ui/product-form-controls';
-import { getControlSecondaryButtonClassName } from '@sniptale/ui/control-language';
 import type { LocalStorageDestination, LocalStoragePolicy } from '../../../../contracts/settings';
 import { LOCAL_STORAGE_RETENTION_DAY_OPTIONS } from '../../../../composition/persistence/library-lifecycle';
 import { formatBytes } from '../../../../platform/i18n/format-bytes';
 import { translate } from '../../../../platform/i18n';
-import { openSettingsPage } from '../../../../platform/navigation/extension-pages';
-import { SettingsSwitch } from '../../../section-surface/panel-controls';
 import {
   SettingsControlRow,
+  SettingsGroup,
+  SettingsStateChoice,
   settingsCompactWorkbenchClassName,
-  settingsMetaLabelClassName,
 } from '../../../section-surface';
 import type { StorageUsageState } from './use-storage-drafts-state';
 import type { TrashPolicyFeedback } from './use-storage-policy-state';
@@ -37,12 +36,15 @@ const retentionOptions = LOCAL_STORAGE_RETENTION_DAY_OPTIONS.map((days) => ({
   },
 }));
 
-const sectionClassName = 'space-y-1';
+export type LocalDataErasureStatus = { kind: 'error' | 'success'; message: string } | null;
 
 type StorageDraftsContentProps = {
   busy: boolean;
+  localDataStatus?: LocalDataErasureStatus;
   onDeleteAllRequest(): void;
   onDeleteExpiredRequest(): void;
+  onDeleteLocalDataRequest?: () => void;
+  onResetRequest?: () => void;
   policy: LocalStoragePolicy;
   policyLoaded: boolean;
   retryTrashPolicy(): void;
@@ -61,16 +63,27 @@ export function StorageDraftsContent(props: StorageDraftsContentProps) {
     );
   }
   return (
-    <div className={`${settingsCompactWorkbenchClassName} space-y-6`}>
+    <div className={`${settingsCompactWorkbenchClassName} space-y-4`}>
       <NewItemsSection {...props} />
       <RetentionSection {...props} />
       <TrashRetentionSection {...props} />
+      {props.onResetRequest ? (
+        <div className="flex flex-wrap items-center gap-2 px-2 pt-1">
+          <ProductActionButton
+            compact
+            tone="secondary"
+            type="button"
+            disabled={props.busy}
+            title={translate('settings.storageDrafts.resetDefaults')}
+            onClick={props.onResetRequest}
+          >
+            <RotateCcw aria-hidden="true" size={14} />
+            {translate('settings.storageDrafts.resetDefaults')}
+          </ProductActionButton>
+        </div>
+      ) : null}
     </div>
   );
-}
-
-function SectionLabel(props: { children: string }) {
-  return <h2 className={settingsMetaLabelClassName}>{props.children}</h2>;
 }
 
 function NewItemsSection(
@@ -94,9 +107,7 @@ function NewItemsSection(
     },
   ] as const;
   return (
-    <section className={sectionClassName}>
-      <SectionLabel>{translate('settings.storageDrafts.newItemsTitle')}</SectionLabel>
-
+    <SettingsGroup title={translate('settings.storageDrafts.newItemsTitle')}>
       {categories.map(({ key, label, value }) => (
         <SettingsControlRow key={key} label={label}>
           <ProductSelect<LocalStorageDestination>
@@ -108,7 +119,7 @@ function NewItemsSection(
           />
         </SettingsControlRow>
       ))}
-    </section>
+    </SettingsGroup>
   );
 }
 
@@ -116,42 +127,43 @@ function RetentionSection(
   props: Pick<StorageDraftsContentProps, 'busy' | 'policy' | 'updatePolicy'>
 ) {
   return (
-    <section className={sectionClassName}>
-      <SectionLabel>{translate('settings.storageDrafts.cleanupTitle')}</SectionLabel>
-      <SettingsControlRow
+    <SettingsGroup title={translate('settings.storageDrafts.cleanupTitle')}>
+      <SettingsStateChoice
         label={translate('settings.storageDrafts.cleanupEnabled')}
-        valueClassName="flex justify-end"
-      >
-        <SettingsSwitch
-          aria-label={translate('settings.storageDrafts.cleanupEnabled')}
-          checked={props.policy.cleanupEnabled}
-          disabled={props.busy}
-          onClick={() => props.updatePolicy({ cleanupEnabled: !props.policy.cleanupEnabled })}
-        />
-      </SettingsControlRow>
+        value={props.policy.cleanupEnabled}
+        disabled={props.busy}
+        onChange={(cleanupEnabled) => {
+          void props.updatePolicy({ cleanupEnabled });
+        }}
+      />
       {!props.policy.cleanupEnabled ? (
-        <p role="status" className="pb-2 text-xs text-[var(--sniptale-color-warning)]">
+        <p
+          role="status"
+          className={[
+            'max-w-[560px] rounded-[4px] border px-2.5 py-1.5 text-xs leading-4',
+            'border-[color:color-mix(in_srgb,var(--sniptale-color-warning)_30%,transparent)]',
+            'bg-[color:color-mix(in_srgb,var(--sniptale-color-warning)_8%,transparent)]',
+            'text-[var(--sniptale-color-warning)]',
+          ].join(' ')}
+        >
           {translate('settings.storageDrafts.cleanupDisabledWarning')}
         </p>
       ) : null}
-      <div className="space-y-1">
-        <RetentionRow
-          disabled={props.busy || !props.policy.cleanupEnabled}
-          label={translate('settings.storageDrafts.ordinaryRetention')}
-          value={props.policy.draftRetentionDays}
-          onChange={(value) => props.updatePolicy({ draftRetentionDays: value })}
-        />
-        <RetentionRow
-          disabled={props.busy || !props.policy.cleanupEnabled}
-          label={translate('settings.storageDrafts.videoRetention')}
-          value={props.policy.videoDraftRetentionDays}
-          onChange={(value) => props.updatePolicy({ videoDraftRetentionDays: value })}
-        />
-      </div>
-      <p className="pb-2 text-xs leading-5 text-[var(--sniptale-color-text-muted)]">
-        {translate('settings.storageDrafts.retentionConsequence')}
-      </p>
-    </section>
+      <RetentionRow
+        disabled={props.busy || !props.policy.cleanupEnabled}
+        indented
+        label={translate('settings.storageDrafts.ordinaryRetention')}
+        value={props.policy.draftRetentionDays}
+        onChange={(value) => props.updatePolicy({ draftRetentionDays: value })}
+      />
+      <RetentionRow
+        disabled={props.busy || !props.policy.cleanupEnabled}
+        indented
+        label={translate('settings.storageDrafts.videoRetention')}
+        value={props.policy.videoDraftRetentionDays}
+        onChange={(value) => props.updatePolicy({ videoDraftRetentionDays: value })}
+      />
+    </SettingsGroup>
   );
 }
 
@@ -163,30 +175,32 @@ function TrashRetentionSection(
 ) {
   const enabled = props.policy.trashCleanupEnabled ?? false;
   return (
-    <section className={sectionClassName}>
-      <SectionLabel>{translate('settings.storageDrafts.trashTitle')}</SectionLabel>
-      <SettingsControlRow
+    <SettingsGroup title={translate('settings.storageDrafts.trashTitle')}>
+      <SettingsStateChoice
         label={translate('settings.storageDrafts.trashCleanupEnabled')}
-        valueClassName="flex justify-end"
-      >
-        <SettingsSwitch
-          aria-label={translate('settings.storageDrafts.trashCleanupEnabled')}
-          checked={enabled}
-          disabled={props.busy}
-          onClick={() => props.updatePolicy({ trashCleanupEnabled: !enabled })}
-        />
-      </SettingsControlRow>
+        value={enabled}
+        disabled={props.busy}
+        onChange={(trashCleanupEnabled) => {
+          void props.updatePolicy({ trashCleanupEnabled });
+        }}
+      />
       <RetentionRow
         disabled={props.busy || !enabled}
+        indented
         label={translate('settings.storageDrafts.trashRetention')}
         value={props.policy.trashRetentionDays ?? 30}
         onChange={(value) => props.updatePolicy({ trashRetentionDays: value })}
       />
-      <p className="pb-2 text-xs leading-5 text-[var(--sniptale-color-text-muted)]">
-        {translate('settings.storageDrafts.trashRetentionConsequence')}
-      </p>
       {props.trashPolicyFeedback === 'error' ? (
-        <div className="flex items-center gap-2 pb-2 text-xs" role="alert">
+        <div
+          className={[
+            'flex max-w-[560px] flex-wrap items-center gap-2 rounded-[4px] border px-2.5 py-1.5 text-xs',
+            'border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_30%,transparent)]',
+            'bg-[color:color-mix(in_srgb,var(--sniptale-color-danger)_8%,transparent)]',
+            'text-[var(--sniptale-color-danger)]',
+          ].join(' ')}
+          role="alert"
+        >
           <span>{translate('settings.storageDrafts.trashSaveFailed')}</span>
           <ProductActionButton
             compact
@@ -198,18 +212,19 @@ function TrashRetentionSection(
           </ProductActionButton>
         </div>
       ) : null}
-    </section>
+    </SettingsGroup>
   );
 }
 
 function RetentionRow(props: {
   disabled: boolean;
+  indented?: boolean;
   label: string;
   onChange(value: number): Promise<void>;
   value: number;
 }) {
   return (
-    <SettingsControlRow label={props.label}>
+    <SettingsControlRow label={props.label} {...(props.indented ? { indented: true } : {})}>
       <ProductSelect<string>
         aria-label={props.label}
         disabled={props.disabled}
@@ -221,11 +236,19 @@ function RetentionRow(props: {
   );
 }
 
-function StorageUsageSection(props: Pick<StorageDraftsContentProps, 'usage'>) {
+function StorageUsageSection(
+  props: Pick<
+    StorageDraftsContentProps,
+    'busy' | 'localDataStatus' | 'onDeleteLocalDataRequest' | 'usage'
+  >
+) {
+  const statusColor =
+    props.localDataStatus?.kind === 'success'
+      ? 'text-[var(--sniptale-color-success)]'
+      : 'text-[var(--sniptale-color-danger)]';
   return (
-    <section className={sectionClassName}>
-      <SectionLabel>{translate('settings.storageDrafts.usageTitle')}</SectionLabel>
-      <div className="mt-3">
+    <SettingsGroup title={translate('settings.storageDrafts.usageTitle')}>
+      <div className="px-2">
         {props.usage ? (
           <UsageGrid usage={props.usage} />
         ) : (
@@ -234,20 +257,26 @@ function StorageUsageSection(props: Pick<StorageDraftsContentProps, 'usage'>) {
           </p>
         )}
       </div>
-      <div className="mt-4 flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 px-2 pt-2">
         <ProductActionButton
           compact
-          tone="secondary"
+          tone="danger"
           type="button"
-          className={getControlSecondaryButtonClassName({ density: 'compact' })}
-          onClick={() =>
-            void openSettingsPage({ route: { section: 'access-data', view: 'privacy' } })
-          }
+          disabled={props.busy}
+          onClick={props.onDeleteLocalDataRequest}
         >
           {translate('settings.storageDrafts.privacyLink')}
         </ProductActionButton>
       </div>
-    </section>
+      {props.localDataStatus ? (
+        <p
+          role={props.localDataStatus.kind === 'error' ? 'alert' : 'status'}
+          className={`px-2 pt-1 text-xs font-medium leading-4 ${statusColor}`}
+        >
+          {props.localDataStatus.message}
+        </p>
+      ) : null}
+    </SettingsGroup>
   );
 }
 
@@ -259,11 +288,18 @@ function UsageGrid({ usage }: { usage: StorageUsageState }) {
     [translate('settings.storageDrafts.availableUsage'), usage.available],
   ] as const;
   return (
-    <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4">
+    <dl className="grid grid-cols-2 gap-x-6 gap-y-2.5 sm:grid-cols-4">
       {rows.map(([label, value]) => (
-        <div key={label}>
-          <dt className={settingsMetaLabelClassName}>{label}</dt>
-          <dd className="mt-1 text-base font-semibold">{formatBytes(value)}</dd>
+        <div key={label} className="min-h-7">
+          <dt className="text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">{label}</dt>
+          <dd
+            className={[
+              'mt-0.5 text-[14px] leading-5 font-medium tabular-nums',
+              'text-[var(--sniptale-color-text-primary)]',
+            ].join(' ')}
+          >
+            {formatBytes(value)}
+          </dd>
         </div>
       ))}
     </dl>

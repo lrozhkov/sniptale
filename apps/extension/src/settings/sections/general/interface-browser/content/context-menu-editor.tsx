@@ -1,3 +1,4 @@
+import { RotateCcw } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import './context-menu-editor.css';
 import { useContextMenuTreeDrop } from './context-menu-tree-drop';
@@ -77,11 +78,7 @@ function useContextMenuDraft(state: ContextMenuEditorState) {
     tree,
     loadTree,
   ]);
-  const restore = () => {
-    changeTree(createRecommendedContextMenuTree(actions, presets));
-    setSelectedKey(null);
-    setExpanded(new Set());
-  };
+  const createRecommended = () => createRecommendedContextMenuTree(actions, presets);
   return {
     tree,
     setTree: changeTree,
@@ -93,7 +90,7 @@ function useContextMenuDraft(state: ContextMenuEditorState) {
     announcement,
     setAnnouncement,
     catalog,
-    restore,
+    createRecommended,
     save,
   };
 }
@@ -102,12 +99,23 @@ function useContextMenuTransfers(
   draft: ReturnType<typeof useContextMenuDraft>,
   locale: ContextMenuEditorState['locale']
 ) {
-  const { tree, catalog, expanded, setTree, setExpanded, setSelectedKey, setAnnouncement } = draft;
+  const {
+    tree,
+    catalog,
+    expanded,
+    selectedKey,
+    setTree,
+    setExpanded,
+    setSelectedKey,
+    setAnnouncement,
+    createRecommended,
+  } = draft;
   const [focusRequest, setFocusRequest] = useState<{ key: string } | null>(null);
-  const [removed, setRemoved] = useState<{
+  const [undoable, setUndoable] = useState<{
+    kind: 'remove' | 'restore';
     before: ContextMenuTree;
     after: string;
-    key: string;
+    key: string | null;
     expanded: Set<string>;
   } | null>(null);
   const drag = useContextMenuTreeDrop({
@@ -126,27 +134,61 @@ function useContextMenuTransfers(
       if (!tree) return;
       const next = removeContextMenuNode(tree, key, { preserveChildren: false });
       if (next === tree) return;
-      setRemoved({ before: tree, after: JSON.stringify(next), key, expanded: new Set(expanded) });
+      setUndoable({
+        kind: 'remove',
+        before: tree,
+        after: JSON.stringify(next),
+        key,
+        expanded: new Set(expanded),
+      });
       setTree(next);
       setSelectedKey(null);
       setAnnouncement(translate('settings.appearance.contextMenuReturned', locale));
     },
   });
-  const undoRemoval = () => {
-    if (!removed || JSON.stringify(tree) !== removed.after) return;
-    setTree(removed.before);
-    setExpanded(removed.expanded);
-    setSelectedKey(removed.key);
-    setFocusRequest({ key: removed.key });
-    setRemoved(null);
-    setAnnouncement(translate('settings.appearance.contextMenuReturnUndone', locale));
+  const restoreRecommended = () => {
+    const next = createRecommended();
+    const after = JSON.stringify(next);
+    if (tree && JSON.stringify(tree) !== after) {
+      setUndoable({
+        kind: 'restore',
+        before: tree,
+        after,
+        key: selectedKey,
+        expanded: new Set(expanded),
+      });
+    } else {
+      setUndoable(null);
+    }
+    setTree(next);
+    setSelectedKey(null);
+    setExpanded(new Set());
+    setAnnouncement(translate('settings.appearance.contextMenuRestored', locale));
+  };
+  const undoLastAction = () => {
+    if (!undoable || JSON.stringify(tree) !== undoable.after) return;
+    setTree(undoable.before);
+    setExpanded(undoable.expanded);
+    setSelectedKey(undoable.key);
+    if (undoable.key) setFocusRequest({ key: undoable.key });
+    setUndoable(null);
+    setAnnouncement(
+      translate(
+        undoable.kind === 'restore'
+          ? 'settings.appearance.contextMenuRestoreUndone'
+          : 'settings.appearance.contextMenuReturnUndone',
+        locale
+      )
+    );
   };
   return {
     drag,
     focusRequest,
     setFocusRequest,
-    undoRemoval,
-    canUndo: !!removed && JSON.stringify(tree) === removed.after,
+    restoreRecommended,
+    undoLastAction,
+    undoKind: undoable?.kind ?? null,
+    canUndo: !!undoable && JSON.stringify(tree) === undoable.after,
   };
 }
 
@@ -163,13 +205,17 @@ export function ContextMenuEditor({ state }: { state: ContextMenuEditorState; vi
     announcement,
     setAnnouncement,
     catalog,
-    restore,
     save,
   } = draft;
-  const { drag, focusRequest, setFocusRequest, undoRemoval, canUndo } = useContextMenuTransfers(
-    draft,
-    state.locale
-  );
+  const {
+    drag,
+    focusRequest,
+    setFocusRequest,
+    restoreRecommended,
+    undoLastAction,
+    undoKind,
+    canUndo,
+  } = useContextMenuTransfers(draft, state.locale);
   const t = (key: Parameters<typeof translate>[0]) => translate(key, state.locale);
   if (
     state.contextMenuCatalogStatus !== 'ready' ||
@@ -212,7 +258,6 @@ export function ContextMenuEditor({ state }: { state: ContextMenuEditorState; vi
         className={[
           'context-menu-workspace grid min-w-0 overflow-hidden rounded-[4px] border',
           'border-[var(--sniptale-color-border-soft)]',
-          'lg:grid-cols-[minmax(0,1.6fr)_minmax(15rem,0.9fr)]',
         ].join(' ')}
       >
         <ContextMenuTreeView
@@ -248,13 +293,19 @@ export function ContextMenuEditor({ state }: { state: ContextMenuEditorState; vi
       </div>
       {canUndo ? (
         <div className="flex items-center gap-3 text-sm" role="status">
-          <span>{t('settings.appearance.contextMenuReturned')}</span>
+          <span>
+            {t(
+              undoKind === 'restore'
+                ? 'settings.appearance.contextMenuRestored'
+                : 'settings.appearance.contextMenuReturned'
+            )}
+          </span>
           <ProductActionButton
             compact
             tone="secondary"
             type="button"
             className={buttonClass}
-            onClick={undoRemoval}
+            onClick={undoLastAction}
           >
             {t('settings.appearance.contextMenuUndoReturn')}
           </ProductActionButton>
@@ -273,7 +324,7 @@ export function ContextMenuEditor({ state }: { state: ContextMenuEditorState; vi
           {t('settings.appearance.contextMenuSaveFailed')}
         </p>
       ) : null}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2 pt-1">
         {status === 'failed' ? (
           <ProductActionButton
             compact
@@ -290,8 +341,10 @@ export function ContextMenuEditor({ state }: { state: ContextMenuEditorState; vi
           tone="secondary"
           type="button"
           className={buttonClass}
-          onClick={restore}
+          title={t('settings.appearance.contextMenuRestore')}
+          onClick={restoreRecommended}
         >
+          <RotateCcw aria-hidden="true" size={14} />
           {t('settings.appearance.contextMenuRestore')}
         </ProductActionButton>
       </div>

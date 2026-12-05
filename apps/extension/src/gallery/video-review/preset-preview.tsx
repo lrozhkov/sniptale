@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { Film, Shapes } from 'lucide-react';
+import { Shapes } from 'lucide-react';
 import type { AnimationTemplate } from '@sniptale/runtime-contracts/animation-template';
 import {
   applyEffectControlPreset,
@@ -19,50 +19,11 @@ import {
   renderReviewAnnotationReferenceFrame,
 } from '../../workflows/video-review/annotation-body-bounds';
 import { useEffectCatalogPreviewQueue } from '../../ui/effect-catalog-preview';
+import { ReviewMediaPresetPreview } from '../../ui/preset-drawer/media-preview';
+import '../../ui/preset-drawer/preset-drawer.css';
 
 const size = { width: 192, height: 108 };
 const runMs = 900;
-const media = '/gallery-preset-previews/';
-
-/** Packaged reference frames are decorative. A missing frame leaves a recognizable choice. */
-export function ReviewMediaPresetPreview({
-  sample,
-  playing,
-}: {
-  sample?: string | undefined;
-  playing: boolean;
-}) {
-  return (
-    <span className="review-preset-sample" aria-hidden>
-      <Film size={22} />
-      {sample ? (
-        <>
-          <img
-            className="review-preset-poster"
-            src={media + 'posters/' + sample + '.webp'}
-            loading="lazy"
-            decoding="async"
-            alt=""
-            onError={(event) => {
-              event.currentTarget.hidden = true;
-            }}
-          />
-          {playing ? (
-            <img
-              className="review-preset-reel"
-              src={media + 'reels/' + sample + '.webp'}
-              decoding="async"
-              alt=""
-              onLoad={(event) => {
-                event.currentTarget.dataset['ready'] = '';
-              }}
-            />
-          ) : null}
-        </>
-      ) : null}
-    </span>
-  );
-}
 
 type ReviewTextPresetPreviewProps =
   | {

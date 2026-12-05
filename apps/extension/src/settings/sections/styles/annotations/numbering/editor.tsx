@@ -1,4 +1,5 @@
 import { StepBadgePresetEditor as SharedStepBadgePresetEditor } from '../../../../../ui/highlighter-preset-editor/step-badge';
+import { SettingsPresetEditorDrawer } from '../preset-editor-drawer';
 import type { StepBadgePresetCatalogController } from './types';
 
 export function StepBadgePresetEditor({
@@ -12,6 +13,7 @@ export function StepBadgePresetEditor({
   if (!preset) return null;
   return (
     <SharedStepBadgePresetEditor
+      dialogContainer={SettingsPresetEditorDrawer}
       isNew={!controller.editor.preset}
       isOpen={controller.editor.isOpen}
       isSaving={controller.isSaving}

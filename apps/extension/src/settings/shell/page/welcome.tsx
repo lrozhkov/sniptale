@@ -38,6 +38,7 @@ import {
   subscribeToPermissionChanges,
 } from '../../sections/system/access-data/permissions/permissions-lib';
 import { requestSettingsOriginAccess } from '../../sections/system/access-data/permissions/useSettingsPermissions';
+import { SETTINGS_NAV_GROUPS } from '../navigation/registry';
 
 async function observeAccess(): Promise<WelcomeAccess> {
   const snapshot = await readPermissionsSnapshot(
@@ -234,31 +235,66 @@ function PermissionSetup({
 }
 
 const settingsPath = 'index.html?section=interface-browser&view=interface';
+
+function WelcomeSettingsDirectory() {
+  return (
+    <nav
+      data-ui="welcome.settings-directory"
+      aria-label={translate('settings.welcome.allSettings')}
+      className="welcome-directory"
+    >
+      {SETTINGS_NAV_GROUPS.map((group) => (
+        <div key={group.id} className="welcome-directory-group">
+          <h2 className="welcome-directory-group-title">{translate(group.label)}</h2>
+          <div className="welcome-directory-links">
+            {group.items.map((item) => {
+              const Icon = item.icon;
+              return (
+                <a
+                  key={item.id}
+                  href={`index.html?section=${item.id}`}
+                  className="welcome-directory-link"
+                >
+                  <Icon size={14} aria-hidden="true" />
+                  <span>{translate(item.label)}</span>
+                </a>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </nav>
+  );
+}
+
 function PinStep() {
   return (
-    <div className="welcome-pin">
-      <div className="welcome-pin-copy">
-        <h1 id="welcome-step-heading" tabIndex={-1} className="welcome-heading">
-          {translate('settings.welcome.pinTitle')}
-        </h1>
-        <p>{translate('settings.welcome.pinDescription')}</p>
-        <ol>
-          <li>{translate('settings.welcome.pinMenu')}</li>
-          <li>{translate('settings.welcome.pinAction')}</li>
-        </ol>
-        <p>{translate('settings.welcome.moreSettings')}</p>
-        <a data-ui="welcome.settings-link" href={settingsPath}>
-          {translate('settings.welcome.allSettings')}
-          <ArrowRight size={14} aria-hidden="true" />
-        </a>
+    <div className="welcome-pin-layout">
+      <div className="welcome-pin">
+        <div className="welcome-pin-copy">
+          <h1 id="welcome-step-heading" tabIndex={-1} className="welcome-heading">
+            {translate('settings.welcome.pinTitle')}
+          </h1>
+          <p>{translate('settings.welcome.pinDescription')}</p>
+          <ol>
+            <li>{translate('settings.welcome.pinMenu')}</li>
+            <li>{translate('settings.welcome.pinAction')}</li>
+          </ol>
+          <p>{translate('settings.welcome.moreSettings')}</p>
+          <a data-ui="welcome.settings-link" href={settingsPath}>
+            {translate('settings.welcome.allSettings')}
+            <ArrowRight size={14} aria-hidden="true" />
+          </a>
+        </div>
+        <img
+          data-ui="welcome.pin-illustration"
+          src="/welcome/pin-extension.webp"
+          width={768}
+          height={512}
+          alt={translate('settings.welcome.pinIllustration')}
+        />
       </div>
-      <img
-        data-ui="welcome.pin-illustration"
-        src="/welcome/pin-extension.webp"
-        width={768}
-        height={512}
-        alt={translate('settings.welcome.pinIllustration')}
-      />
+      <WelcomeSettingsDirectory />
     </div>
   );
 }
@@ -329,12 +365,13 @@ export function WelcomePage({
   return (
     <main
       data-ui="settings.welcome.root"
-      className="sniptale-extension-surface sniptale-settings-workspace sniptale-welcome"
+      className={`sniptale-extension-surface sniptale-compact-workspace
+        sniptale-settings-workspace sniptale-inspector-surface sniptale-welcome`}
     >
       <div className="welcome-frame">
         <header className="welcome-brand">
           <div>
-            <img src="/icons/icon-128.png" alt="" width={36} height={36} />
+            <img src="/icons/icon-128.png" alt="" width={24} height={24} />
             <span>{PRODUCT_BRAND_NAME}</span>
           </div>
           <div

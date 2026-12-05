@@ -20,7 +20,10 @@ import {
 import { GlTransitionFields } from '../../ui/gl-transition-fields';
 import { ReviewDetails, reviewSelectFieldClassName } from './controls';
 import { ReviewPresetField } from './preset-drawer';
-import { ReviewMediaPresetPreview } from './preset-preview';
+import {
+  ReviewMediaPresetPreview,
+  resolveGlTransitionPreviewSample,
+} from '../../ui/preset-drawer/media-preview';
 
 const DEFAULT_STYLE_TRANSITION_DURATION = 0.5;
 const MIN_STYLE_TRANSITION_DURATION = 0.05;
@@ -48,23 +51,24 @@ const transitionDescriptors = Object.freeze(
 );
 
 /** Shared preset drawer metadata (preview sample, groups, search keywords) for Cut and Style transitions. */
-function transitionPresetDetails(value: string) {
-  const descriptor = Object.hasOwn(transitionDescriptors, value)
-    ? transitionDescriptors[value]
+function transitionPresetDetails(value: string, transitionName?: string) {
+  const lookup = transitionName ?? value;
+  const descriptor = Object.hasOwn(transitionDescriptors, lookup)
+    ? transitionDescriptors[lookup]
     : undefined;
   const sample =
     value === 'dissolve'
       ? 'Dissolve'
       : value === 'fade-black'
         ? 'FadeThroughBlack'
-        : descriptor?.name;
+        : resolveGlTransitionPreviewSample(descriptor?.name);
   const tags = descriptor?.tags ?? (sample ? ['fade'] : []);
   return {
     sample,
     categories: transitionGroups
       .filter(([, keywords]) => keywords.split(' ').some((tag) => tags.includes(tag)))
       .map(([group]) => translate(`gallery.videoReview.presetDrawerGroup${group}`)),
-    keywords: [value, ...tags, ...Object.keys(descriptor?.params ?? {})].join(' '),
+    keywords: [value, lookup, ...tags, ...Object.keys(descriptor?.params ?? {})].join(' '),
   };
 }
 
@@ -94,7 +98,10 @@ export function ReviewTransitionPresetField(props: {
         .filter(({ value }) => allowNone || value !== 'none')
         .map((option) => ({
           ...option,
-          ...transitionPresetDetails(option.value),
+          ...transitionPresetDetails(
+            option.value,
+            resolveGlTransitionChoice(glCatalog, option.value)?.name
+          ),
         }))}
       disabled={props.disabled}
       renderPreview={({ sample }, playing) => (

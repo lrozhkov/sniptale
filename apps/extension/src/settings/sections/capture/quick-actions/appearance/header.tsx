@@ -77,6 +77,7 @@ function QuickActionFaviconSettings(props: AppearanceSettingsProps) {
     <>
       <ToggleField
         label={translate('settings.quickActions.appearanceIconEnabled')}
+        presentation="segments"
         value={header.faviconEnabled}
         onChange={clearIcon}
       />
@@ -123,6 +124,7 @@ function QuickActionFaviconSettings(props: AppearanceSettingsProps) {
                 }}
               />
               <ProductActionButton
+                compact
                 tone="secondary"
                 disabled={busy}
                 onClick={() => input.current?.click()}

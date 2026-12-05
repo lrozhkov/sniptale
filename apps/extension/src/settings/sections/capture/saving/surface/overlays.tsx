@@ -8,6 +8,7 @@ export function PresetsListOverlays(props: {
   confirmDeletePreset: () => Promise<void>;
   editingPreset?: SavePreset;
   isEditorOpen: boolean;
+  isLoading?: boolean;
   onCloseDeleteDialog: () => void;
   onCloseEditor: () => void;
   onSavePreset: (name: string, path: string, enabled: boolean) => Promise<void>;
@@ -34,6 +35,7 @@ export function PresetsListOverlays(props: {
           confirmText={translate('common.actions.delete')}
           onCancel={props.onCloseDeleteDialog}
           onConfirm={props.confirmDeletePreset}
+          isLoading={props.isLoading ?? false}
         />
       ) : null}
     </>

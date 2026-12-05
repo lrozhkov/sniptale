@@ -81,6 +81,12 @@
     }
   },
   "settings": {
+    "editorDialog": {
+      "discardTitle": "Сбросить несохранённые изменения?",
+      "discardMessage": "Если закрыть форму, несохранённые правки будут потеряны. Вернитесь в форму, чтобы продолжить редактирование или сохранить.",
+      "keepEditing": "Вернуться в форму",
+      "discardAction": "Отбросить и закрыть"
+    },
     "secretProtection": {
       "title": "Защита секретов",
       "transparentDescription": "Локальное шифрование не хранит секреты открытым текстом, но ключ расшифровки остаётся в этом профиле браузера. Копия профиля позволяет восстановить секреты.",
@@ -326,12 +332,14 @@
       }
     },
     "eventsLogs": {
-      "exportZip": "Вся история ZIP",
-      "exporting": "Сборка ZIP…",
+      "exportZip": "Вся история",
+      "exportHint": "Выгрузить отфильтрованные последние события (JSONL). Время в файле — UTC.",
+      "exportZipHint": "Полный архив истории (ZIP): 14 дней, до 50 МиБ. Фильтры не применяются. Время в файлах — UTC.",
+      "exporting": "Подготовка архива…",
       "durationUnit": "мс",
       "dropped": "Пропущено при перегрузке",
       "title": "События и логи",
-      "retention": "История: 14 дней, до 50 МиБ ZIP-архивов. Здесь — последние события; фильтры применяются к ним и выгрузке JSONL. Полная история доступна в ZIP. Время в выгрузке — UTC.",
+      "retention": "История: 14 дней, до 50 МиБ. Фильтры применяются к списку и выгрузке «Последние события». Полный архив — «Вся история». Время в файлах — UTC.",
       "all": "Все",
       "search": "Поиск",
       "operation": "Источник / операция",
@@ -346,7 +354,7 @@
       "loading": "Загрузка журнала…",
       "empty": "Нет записей по выбранным фильтрам.",
       "refresh": "Обновить",
-      "export": "Выгрузить JSONL",
+      "export": "Последние события",
       "exportFailed": "Не удалось выгрузить журнал.",
       "counts": {
         "intents": "Записи на удаление",
@@ -423,11 +431,20 @@
       "title": "Название",
       "index": "Номер",
       "tokens": "Вставить переменную",
+      "insertTarget": "Вставить в «{field}»",
       "preview": "Примеры имён",
       "invalid": "Используйте только предложенные переменные в фигурных скобках; не более 200 символов.",
       "fallback": "Резервное имя: для этого примера правило неприменимо.",
       "save": "Сохранить",
+      "cancel": "Отмена",
+      "edit": "Изменить",
       "reset": "Восстановить стандартный",
+      "resetRule": "Сбросить",
+      "standard": "Стандартный",
+      "inherited": "Из общего",
+      "custom": "Свой",
+      "result": "Пример",
+      "corrupted": "Сохранённые правила повреждены. Действуют резервные имена, пока вы не сохраните исправленный шаблон.",
       "unsaved": "Есть несохранённые изменения",
       "saving": "Сохранение…",
       "saved": "Сохранено",
@@ -458,6 +475,9 @@
     "appearance": {
       "pageLauncher": "Кнопка запуска на странице",
       "pageLauncherHover": "Показывать только при наведении в угол",
+      "pageLauncherHoverDisabledHint": "Доступно, когда включена кнопка запуска на странице.",
+      "appearanceGroupTitle": "Оформление",
+      "launchGroupTitle": "Запуск",
       "badge": "Интерфейс",
       "title": "Интерфейс",
       "description": "Управляет общей темой интерфейса расширения, активным языком и встраиванием Sniptale в контекстное меню браузера. Изменения применяются сразу в текущем окне и в других открытых страницах расширения.",
@@ -497,6 +517,7 @@
       "contextMenuDescription": "Управляет тем, какие разделы и страницы Sniptale доступны из контекстного меню браузера.",
       "contextMenuEnabledLabel": "Показывать меню Sniptale",
       "contextMenuEnabledDescription": "Добавить корневое меню Sniptale в контекстное меню браузера.",
+      "contextMenuDisabledHint": "Меню скрыто в браузере. Изменения структуры сохраняются и применятся после включения.",
       "contextMenuVisibleItemsLabel": "Команды в меню",
       "contextMenuScreenshotsLabel": "Снимки",
       "contextMenuScreenshotsDescription": "Подготовка страницы и быстрые действия.",
@@ -528,7 +549,7 @@
       "contextMenuSectionRemovalMessage": "Все вложенные действия перейдут к родительскому разделу в прежнем порядке.",
       "contextMenuNewSection": "Новый раздел",
       "contextMenuAddSection": "Добавить раздел",
-      "contextMenuRestore": "Восстановить рекомендуемый вариант",
+      "contextMenuRestore": "Восстановить настройки по умолчанию",
       "contextMenuInvalidName": "Проверьте название нового раздела. Пока структура недопустима, сохранённое меню остаётся прежним.",
       "contextMenuSaveFailed": "Не удалось сохранить меню. Повторите попытку.",
       "contextMenuSaving": "Сохранение меню…",
@@ -560,7 +581,7 @@
       "contextMenuAfter": "После выбранного",
       "contextMenuInsideSelected": "В выбранный раздел",
       "contextMenuCreateSection": "Добавить",
-      "contextMenuEmptyCatalog": "Команды не найдены",
+      "contextMenuEmptyCatalog": "Все доступные команды уже добавлены в меню",
       "contextMenuRetrySave": "Повторить сохранение",
       "contextMenuEmptyTree": "Добавьте команду из каталога",
       "contextMenuEmptySection": "В этом разделе нет команд. Выберите команду из каталога, чтобы добавить её.",
@@ -582,12 +603,14 @@
       "contextMenuAtEnd": "В конце раздела",
       "contextMenuMainMenu": "Основное меню",
       "contextMenuResetDraft": "Отменить изменения",
-      "contextMenuSaved": "Меню сохранено"
+      "contextMenuSaved": "Меню сохранено",
+      "contextMenuRestored": "Настройки меню по умолчанию восстановлены",
+      "contextMenuRestoreUndone": "Предыдущая структура меню возвращена"
     },
     "navigation": {
       "eventsLogs": "События и логи",
       "scenarioLayouts": "Макеты сценария",
-      "videoEffects": "Эффекты видеоредактора",
+      "videoEffects": "Эффекты",
       "groups": {
         "general": "Общие",
         "captureSaving": "Захват и сохранение",
@@ -603,7 +626,7 @@
       "storageDrafts": "Хранилище и черновики",
       "drafts": "Черновики",
       "annotations": "Рамки и аннотации",
-      "editorResources": "Ресурсы редактора",
+      "editorResources": "Ресурсы",
       "aiConnections": "Подключения и модели",
       "aiPrompts": "Промпты и шаблоны",
       "accessData": "Доступ и данные",
@@ -855,6 +878,7 @@
         "editTitle": "Изменить шаблон градиента",
         "paint": "Градиент",
         "gradientRequired": "Для шаблона нужно выбрать градиент.",
+        "empty": "Шаблонов градиентов пока нет.",
         "types": {
           "linear": "Линейный",
           "radial": "Радиальный",
@@ -884,7 +908,12 @@
         "connectionFailed": "Сервер каталога недоступен. Повторите попытку позже.",
         "rateLimited": "Сервер просит подождать {seconds} сек.",
         "retry": "Повторить",
-        "connection": "Подключение"
+        "connection": "Подключение",
+        "connectionTest": "Проверка подключения",
+        "deleteCollectionTitle": "Удалить коллекцию?",
+        "deleteCollectionMessage": "Коллекция «{name}» будет удалена из локального каталога.",
+        "deletePresetTitle": "Удалить набор?",
+        "deletePresetMessage": "Установленный набор «{name}» будет удалён."
       }
     },
     "aiProviders": {
@@ -980,6 +1009,9 @@
       "deleteProviderMessagePrefix": "Провайдер «",
       "deleteProviderMessageSuffix": "» и все его модели будут удалены. Это действие нельзя отменить.",
       "providerTypeLabel": "Провайдер",
+      "providerSearchPlaceholder": "Поиск провайдера",
+      "providerSearchClear": "Очистить поиск",
+      "providerSearchEmpty": "Провайдеры не найдены",
       "providerManagementLabel": "Управление моделями",
       "providerModeAutomatic": "Автоматически",
       "providerModeManual": "Вручную",
@@ -1018,6 +1050,7 @@
       "secretProtectionPassphraseLabel": "Фраза",
       "secretProtectionUnlockAction": "Разблокировать",
       "secretProtectionUnlockTitle": "Разблокировать секреты",
+      "secretProtectionMissingUnlockRequest": "Запрос разблокировки не найден.",
       "modelNameProperty": "Название",
       "modelCodeProperty": "Model ID",
       "modelIdentityTooLong": "Не более 500 символов.",
@@ -1191,6 +1224,7 @@
       "requiredCategoryPage": "Работа со страницей",
       "requiredCategoryCapture": "Захват и экспорт",
       "statusGranted": "Разрешено",
+      "statusNotGranted": "Не предоставлено",
       "statusDenied": "Запрещено",
       "statusUnknown": "Неизвестно",
       "statusError": "Ошибка проверки",
@@ -1367,6 +1401,7 @@
       "builtInTitle": "Готовые профили",
       "customTitle": "Мои профили",
       "customEmpty": "Пользовательских профилей пока нет. Добавьте профиль, если готовых вариантов недостаточно.",
+      "customLimitReached": "Достигнут лимит пользовательских профилей.",
       "activeBadge": "Выбран",
       "useProfile": "Выбрать",
       "editProfile": "Изменить профиль",
@@ -1428,6 +1463,7 @@
       "historyNoTranscript": "Текст пока не распознан",
       "historyTitle": "История голосового ввода",
       "historyDescription": "Последние 20 аудиозаписей хранятся только в этом браузере.",
+      "historyOpen": "Открыть историю",
       "historyEmpty": "История пока пуста",
       "historyLoading": "Загрузка истории…",
       "historyRefresh": "Обновить историю",
@@ -1464,7 +1500,7 @@
       "textareaPlaceholder": "Здесь появится распознанный текст…",
       "allowMicrophone": "Разрешить микрофон",
       "install": "Установить dictation-пакет",
-      "start": "Начать",
+      "start": "Начать запись",
       "microphoneActive": "Микрофон активен",
       "releaseToStop": "Отпустите для остановки",
       "stop": "Остановить",
@@ -1642,7 +1678,7 @@
     "settingsTransfer": {
       "exportTab": "Экспорт",
       "importTab": "Импорт",
-      "exportDescription": "Создайте полную резервную копию или выберите отдельные настройки и шаблоны. Файл может содержать тексты промптов и частные base URL. API-ключи, пароли, данные защиты и идентификаторы устройств никогда не экспортируются.",
+      "exportDescription": "Файл может содержать тексты промптов и частные base URL. API-ключи, пароли, данные защиты и идентификаторы устройств никогда не экспортируются.",
       "exportKindLabel": "Состав экспорта",
       "completeBackup": "Полная резервная копия",
       "selectivePackage": "Выборочный пакет",
@@ -2192,7 +2228,8 @@
       "deleteDescription": "Тег будет снят со всех шаблонов.",
       "saveError": "Не удалось изменить теги",
       "loadError": "Не удалось загрузить теги",
-      "reset": "Вернуть исходное название"
+      "reset": "Вернуть исходное название",
+      "count": "Своих тегов: {count} из {max}"
     },
     "paintPicker": {
       "filterTemplates": "Тип шаблона",
@@ -4479,16 +4516,27 @@
       "formatJpegLabel": "JPEG",
       "formatWebpLabel": "WebP",
       "qualityLabel": "Качество изображения",
+      "standardTitle": "Обычные снимки",
       "fullPageTitle": "Полноразмерные снимки",
-      "fullPageDescription": "Повышенные значения дают более чёткие снимки длинных страниц, но требуют больше памяти и могут снизить стабильность браузера.",
+      "fullPageDescription": "Формат, поведение прокрутки и ограничения памяти для длинных страниц.",
+      "fullPageCaptureTitle": "Поведение при захвате",
+      "fullPagePreloadContent": "Предзагрузка контента",
+      "fullPagePreloadContentHint": "Прокручивать страницу перед снимком, чтобы подгрузились отложенные изображения и блоки.",
+      "fullPagePauseMotion": "Пауза анимаций и видео",
+      "fullPagePauseMotionHint": "Приостанавливать CSS-анимации и воспроизводимое видео на время снимка.",
+      "fullPageFloatingLabel": "Закреплённые элементы",
+      "fullPageLimitsTitle": "Ограничения и память",
+      "fullPageLimitsDescription": "Повышенные значения дают более чёткие снимки длинных страниц, но требуют больше памяти и могут снизить стабильность браузера.",
       "fullPageProfileLabel": "Профиль",
       "fullPageProfileSafe": "Безопасный",
       "fullPageProfileHighQuality": "Высокое качество",
       "fullPageProfileMaximum": "Максимальное",
       "fullPageProfileCustom": "Пользовательский",
-      "fullPageMaxSize": "Макс. размер снимка, Мп",
+      "fullPageMaxSize": "Макс. размер снимка",
       "fullPageMinScale": "Мин. масштаб страницы",
-      "fullPageMaxFileSize": "Макс. размер файла, МиБ",
+      "fullPageMaxFileSize": "Макс. размер файла",
+      "fullPageUnitMp": "Мп",
+      "fullPageUnitMib": "МиБ",
       "fullPageInvalidValue": "Введите значение в указанном безопасном диапазоне.",
       "fullPageSaveFailed": "Не удалось сохранить настройку. Попробуйте ещё раз."
     }
@@ -4526,7 +4574,7 @@
       "updateFailed": "Не удалось сохранить изменения. Попробуйте ещё раз."
     },
     "groups": {
-      "window": "Размер окна"
+      "window": "Шаблоны размера окна"
     },
     "hints": {
       "window": "Внешний размер окна; размеры снимка и видео могут отличаться.",

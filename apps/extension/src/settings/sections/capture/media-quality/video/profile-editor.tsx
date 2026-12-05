@@ -12,18 +12,13 @@ import {
   type VideoRecordingProfile,
 } from '@sniptale/runtime-contracts/video/types/types';
 import { ProductInput, ProductSelect } from '@sniptale/ui/product-form-controls';
-import {
-  ProductModal,
-  ProductModalBody,
-  ProductModalFooter,
-  ProductModalHeader,
-} from '@sniptale/ui/product-modal';
+import { ProductModalBody, ProductModalFooter } from '@sniptale/ui/product-modal';
 import { CompactSegmentedSelector } from '../../../../../ui/compact-inspector-controls/control-renderers';
 import { InspectorFieldClear } from '../../../../../ui/compact-inspector-controls/text-field';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { translate } from '../../../../../platform/i18n';
 import { useProfileCodecSupport } from './profile-support';
-import { SettingsControlRow, settingsModalClassName } from '../../../../section-surface';
+import { SettingsControlRow, SettingsEditorDialog } from '../../../../section-surface';
 import { getCodecLabel, getQualityLabel, getResolutionLabel } from './profile-copy';
 
 function createDraft(profile?: VideoRecordingProfile): VideoRecordingProfile {
@@ -71,53 +66,33 @@ function VideoProfileFormatFields(props: {
           onChange={(quality) => props.onChange({ ...props.configuration, quality })}
         />
       </fieldset>
-      <fieldset className="mt-4 min-w-0">
-        <legend className="mb-2 text-sm font-medium">
-          {translate('settings.videoQuality.containerLabel')}
-        </legend>
-        <div className="grid grid-cols-2 gap-3">
-          {Object.values(VideoOutputContainer).map((container) => (
-            <label
-              key={container}
-              className={[
-                'flex cursor-pointer items-start gap-3 rounded-[4px] border px-3 py-3 transition-colors',
-                'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2',
-                'has-[:focus-visible]:outline-[var(--sniptale-color-focus-ring)]',
-                props.configuration.container === container
-                  ? 'border-[var(--sniptale-color-border-strong)] bg-[var(--sniptale-color-surface-hover)]'
-                  : 'border-[var(--sniptale-color-border-soft)] hover:bg-[var(--sniptale-color-surface-hover)]',
-              ].join(' ')}
-            >
-              <input
-                type="radio"
-                name="recording-container"
-                value={container}
-                aria-label={container === VideoOutputContainer.MP4 ? 'MP4' : 'WebM'}
-                checked={props.configuration.container === container}
-                className="mt-1 h-3.5 w-3.5 shrink-0 outline-none accent-[var(--sniptale-color-text-primary)]"
-                onChange={() =>
-                  props.onChange({
-                    ...props.configuration,
-                    container,
-                    codec: isVideoOutputCodecCompatible(container, props.configuration.codec)
-                      ? props.configuration.codec
-                      : getDefaultVideoOutputCodec(container),
-                  })
-                }
-              />
-              <span className="min-w-0">
-                <span className="block text-[13px] font-medium">
-                  {container === VideoOutputContainer.MP4 ? 'MP4' : 'WebM'}
-                </span>
-              </span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      <div className="mt-3">
+        <SettingsControlRow label={translate('settings.videoQuality.containerLabel')}>
+          <CompactSegmentedSelector
+            columns={2}
+            ariaLabel={translate('settings.videoQuality.containerLabel')}
+            value={props.configuration.container}
+            options={Object.values(VideoOutputContainer).map((container) => ({
+              value: container,
+              label: container === VideoOutputContainer.MP4 ? 'MP4' : 'WebM',
+            }))}
+            onChange={(container) =>
+              props.onChange({
+                ...props.configuration,
+                container,
+                codec: isVideoOutputCodecCompatible(container, props.configuration.codec)
+                  ? props.configuration.codec
+                  : getDefaultVideoOutputCodec(container),
+              })
+            }
+          />
+        </SettingsControlRow>
+      </div>
       <div className="mt-2">
         <SettingsControlRow label={translate('settings.videoQuality.codecLabel')}>
           <ProductSelect
             aria-label={translate('settings.videoQuality.codecLabel')}
+            containerClassName="settings-compact-select-shell"
             menuPlacement="auto"
             menuScrollable={false}
             value={props.configuration.codec}
@@ -150,6 +125,7 @@ function VideoProfileGeometryFields(props: {
       <SettingsControlRow label={translate('settings.videoQuality.resolutionLabel')}>
         <ProductSelect
           aria-label={translate('settings.videoQuality.resolutionLabel')}
+          containerClassName="settings-compact-select-shell"
           menuPlacement="auto"
           menuScrollable={false}
           value={props.configuration.resolution}
@@ -171,6 +147,7 @@ function VideoProfileGeometryFields(props: {
       <SettingsControlRow label={translate('settings.videoQuality.frameRateLabel')}>
         <ProductSelect
           aria-label={translate('settings.videoQuality.frameRateLabel')}
+          containerClassName="settings-compact-select-shell"
           menuPlacement="auto"
           menuScrollable={false}
           value={String(props.configuration.frameRate)}
@@ -195,7 +172,9 @@ export function VideoQualityProfileEditor(props: {
 }) {
   const titleId = useId();
   const nameInput = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState(() => createDraft(props.profile));
+  const [initialDraft] = useState(() => structuredClone(createDraft(props.profile)));
+  const [draft, setDraft] = useState(() => structuredClone(initialDraft));
+  const hasUnsavedChanges = JSON.stringify(draft) !== JSON.stringify(initialDraft);
   const codecSupport = useProfileCodecSupport(draft.configuration.codec);
   const cannotSave =
     props.busy ||
@@ -208,86 +187,87 @@ export function VideoQualityProfileEditor(props: {
   };
 
   return (
-    <ProductModal
+    <SettingsEditorDialog
       isOpen
       labelledBy={titleId}
       onClose={props.onClose}
+      closeDisabled={props.busy}
+      hasUnsavedChanges={hasUnsavedChanges}
       width="560px"
-      maxHeight="84vh"
-      scrollable
-      backdropClassName="backdrop-blur-sm"
-      dialogClassName={`${settingsModalClassName} [&_.sniptale-modal-header-sm]:shrink-0`}
+      dialogClassName="[&_.sniptale-modal-header-sm]:shrink-0"
+      title={
+        <span id={titleId}>
+          {translate(
+            props.profile ? 'settings.videoQuality.editTitle' : 'settings.videoQuality.createTitle'
+          )}
+        </span>
+      }
+      closeTitle={translate('common.actions.close')}
     >
-      <ProductModalHeader
-        compact
-        title={
-          <span id={titleId}>
-            {translate(
-              props.profile
-                ? 'settings.videoQuality.editTitle'
-                : 'settings.videoQuality.createTitle'
-            )}
-          </span>
-        }
-        closeTitle={translate('common.actions.close')}
-        onClose={props.onClose}
-      />
-      <ProductModalBody compact asForm onSubmit={onSubmit} className="min-h-0 overflow-hidden">
-        <div className="grid min-h-0 gap-4 overflow-y-auto">
-          <SettingsControlRow label={translate('settings.videoQuality.nameLabel')}>
-            <div className="sniptale-text-value">
-              <ProductInput
-                ref={nameInput}
-                aria-label={translate('settings.videoQuality.nameLabel')}
-                className="sniptale-input-compact"
-                autoFocus
-                maxLength={80}
-                placeholder={translate('settings.videoQuality.namePlaceholder')}
-                value={draft.name}
-                onChange={(event) => setDraft({ ...draft, name: event.currentTarget.value })}
-              />
-              {draft.name ? (
-                <InspectorFieldClear
-                  label={translate('settings.videoQuality.nameLabel')}
-                  target={nameInput}
+      {({ requestClose }) => (
+        <form onSubmit={onSubmit} className="contents">
+          <ProductModalBody compact className="sniptale-settings-form space-y-4">
+            <SettingsControlRow label={translate('settings.videoQuality.nameLabel')}>
+              <div className="sniptale-text-value">
+                <ProductInput
+                  ref={nameInput}
+                  aria-label={translate('settings.videoQuality.nameLabel')}
+                  className="sniptale-input-compact"
+                  autoFocus
+                  maxLength={80}
+                  placeholder={translate('settings.videoQuality.namePlaceholder')}
+                  value={draft.name}
+                  onChange={(event) => setDraft({ ...draft, name: event.currentTarget.value })}
                 />
-              ) : null}
+                {draft.name ? (
+                  <InspectorFieldClear
+                    label={translate('settings.videoQuality.nameLabel')}
+                    target={nameInput}
+                  />
+                ) : null}
+              </div>
+            </SettingsControlRow>
+            <div className="sniptale-parameter-stack border-b border-[var(--sniptale-color-border-subtle)] pb-3">
+              <VideoProfileGeometryFields
+                configuration={draft.configuration}
+                onChange={(configuration) => setDraft({ ...draft, configuration })}
+              />
             </div>
-          </SettingsControlRow>
-          <div className="sniptale-parameter-stack border-b border-[var(--sniptale-color-border-subtle)] pb-3">
-            <VideoProfileGeometryFields
-              configuration={draft.configuration}
-              onChange={(configuration) => setDraft({ ...draft, configuration })}
-            />
-          </div>
-          <div className="grid gap-1">
-            <VideoProfileFormatFields
-              configuration={draft.configuration}
-              onChange={(configuration) => setDraft({ ...draft, configuration })}
-            />
-          </div>
-          <p
-            role="status"
-            className="min-h-8 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]"
-          >
-            {codecSupport === 'available' || codecSupport === 'checking'
-              ? ''
-              : translate(
-                  codecSupport === 'unavailable'
-                    ? 'settings.videoQuality.codecUnavailable'
-                    : 'settings.videoQuality.codecUnknown'
-                )}
-          </p>
-        </div>
-        <ProductModalFooter compact className="shrink-0">
-          <ProductActionButton type="button" tone="secondary" onClick={props.onClose}>
-            {translate('settings.videoQuality.cancel')}
-          </ProductActionButton>
-          <ProductActionButton type="submit" tone="primary" disabled={cannotSave}>
-            {translate('settings.videoQuality.save')}
-          </ProductActionButton>
-        </ProductModalFooter>
-      </ProductModalBody>
-    </ProductModal>
+            <div className="grid gap-1">
+              <VideoProfileFormatFields
+                configuration={draft.configuration}
+                onChange={(configuration) => setDraft({ ...draft, configuration })}
+              />
+            </div>
+            <p
+              role="status"
+              className="min-h-8 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]"
+            >
+              {codecSupport === 'available' || codecSupport === 'checking'
+                ? ''
+                : translate(
+                    codecSupport === 'unavailable'
+                      ? 'settings.videoQuality.codecUnavailable'
+                      : 'settings.videoQuality.codecUnknown'
+                  )}
+            </p>
+          </ProductModalBody>
+          <ProductModalFooter compact className="shrink-0">
+            <ProductActionButton
+              type="button"
+              compact
+              tone="secondary"
+              disabled={props.busy}
+              onClick={requestClose}
+            >
+              {translate('settings.videoQuality.cancel')}
+            </ProductActionButton>
+            <ProductActionButton type="submit" compact tone="primary" disabled={cannotSave}>
+              {translate('settings.videoQuality.save')}
+            </ProductActionButton>
+          </ProductModalFooter>
+        </form>
+      )}
+    </SettingsEditorDialog>
   );
 }

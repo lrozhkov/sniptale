@@ -94,13 +94,32 @@ async function change(field: HTMLInputElement, value: string) {
 async function click(name: string) {
   await act(async () => button(name).click());
 }
+function networkRadios() {
+  const group = Array.from(host.querySelectorAll<HTMLElement>('[role="radiogroup"]')).find(
+    (node) => {
+      const labelledBy = node.getAttribute('aria-labelledby');
+      return (
+        (labelledBy ? document.getElementById(labelledBy)?.textContent : null) ===
+        'settings.editor.icons.network'
+      );
+    }
+  );
+  if (!group) throw new Error('Missing settings.editor.icons.network');
+  return Array.from(group.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
+}
+async function setNetwork(enabled: boolean) {
+  const [offChoice, onChoice] = networkRadios();
+  const target = enabled ? onChoice : offChoice;
+  if (!target) throw new Error('Missing settings.editor.icons.network option');
+  await act(async () => target.click());
+}
 it('opens management without network traffic, checks explicitly and preserves stored disable', async () => {
   mocks.settings!.networkEnabled = false;
   await render();
   expect(mocks.check).not.toHaveBeenCalled();
   expect(mocks.permission).not.toHaveBeenCalled();
   expect(button('settings.editor.icons.check').disabled).toBe(true);
-  await click('settings.editor.icons.network');
+  await setNetwork(true);
   expect(mocks.permission).toHaveBeenCalledWith('https://api.iconify.design/');
   expect(mocks.library.updateSettings).toHaveBeenCalledWith(
     { networkEnabled: true, disclosureAccepted: true },
@@ -152,6 +171,13 @@ it('cancels collection creation without writes and preserves the name after refu
   expect(document.activeElement).toBe(field);
   await change(field, 'Arrows');
   await click('common.actions.cancel');
+  expect(host.querySelector('[role="alertdialog"]')).not.toBeNull();
+  await click('settings.editorDialog.keepEditing');
+  expect(host.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(input('settings.editor.icons.newCollection').value).toBe('Arrows');
+  await click('common.actions.cancel');
+  await click('settings.editorDialog.discardAction');
+  expect(host.querySelector('input[aria-label="settings.editor.icons.newCollection"]')).toBeNull();
   expect(mocks.library.createCollection).not.toHaveBeenCalled();
   await click('settings.editor.icons.create');
   const next = input('settings.editor.icons.newCollection');
@@ -215,11 +241,23 @@ it('renames the current collection and explicitly deletes collection and preset 
   );
   expect(host.querySelector('input[aria-label="settings.editor.icons.rename"]')).toBeNull();
   await act(async () => collectionAction('arrows', 'delete').click());
+  expect(mocks.library.removeCollection).not.toHaveBeenCalled();
+  const confirmCollectionDelete = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')
+  ).find((node) => node.textContent === 'common.actions.delete');
+  if (!confirmCollectionDelete) throw new Error('Missing collection delete confirmation');
+  await act(async () => confirmCollectionDelete.click());
   expect(mocks.library.removeCollection).toHaveBeenCalledExactlyOnceWith(
     'arrows',
     'collection-life'
   );
   await act(async () => collectionAction('blue', 'delete').click());
+  expect(mocks.library.removePreset).not.toHaveBeenCalled();
+  const confirmPresetDelete = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] button')
+  ).find((node) => node.textContent === 'common.actions.delete');
+  if (!confirmPresetDelete) throw new Error('Missing preset delete confirmation');
+  await act(async () => confirmPresetDelete.click());
   expect(mocks.library.removePreset).toHaveBeenCalledExactlyOnceWith('blue', 'preset-life');
 });
 it('cancels a collection rename on Escape and refuses blank creation without writes', async () => {
@@ -231,6 +269,9 @@ it('cancels a collection rename on Escape and refuses blank creation without wri
   await act(async () =>
     name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   );
+  expect(host.querySelector('[role="alertdialog"]')).not.toBeNull();
+  expect(input('settings.editor.icons.rename').value).toBe('Uncommitted');
+  await click('settings.editorDialog.discardAction');
   expect(mocks.library.renameCollection).not.toHaveBeenCalled();
   expect(host.querySelector('input[aria-label="settings.editor.icons.rename"]')).toBeNull();
   await click('settings.editor.icons.create');
@@ -265,7 +306,7 @@ it('saves the edited source on Enter and disables network access without request
   );
   expect(source.value).toBe('https://icons.example/');
   mocks.permission.mockClear();
-  await click('settings.editor.icons.network');
+  await setNetwork(false);
   expect(mocks.permission).not.toHaveBeenCalled();
   expect(mocks.library.updateSettings).toHaveBeenLastCalledWith(
     { networkEnabled: false },
@@ -297,7 +338,7 @@ it('retries failed Settings loading through the visible recovery action', async 
   expect(host.querySelector('[role="alert"]')?.textContent).toContain(
     'settings.editor.icons.loadFailed'
   );
-  expect(button('settings.editor.icons.network').disabled).toBe(true);
+  expect(networkRadios().every((node) => node.disabled)).toBe(true);
   await click('settings.editor.icons.retry');
   expect(input('settings.editor.icons.source').value).toBe('https://api.iconify.design/');
   expect(host.querySelector('[role="alert"]')).toBeNull();
@@ -307,7 +348,7 @@ it('keeps cache controls disabled while empty and displays recoverable cache fai
   await render();
   expect(button('settings.editor.icons.clearCache').disabled).toBe(true);
   mocks.cache.stats.mockResolvedValue({ entries: 2, bytes: 100, budgetBytes: 1000 });
-  await click('settings.editor.icons.network');
+  await setNetwork(false);
   mocks.cache.clear.mockRejectedValueOnce(new Error('refused'));
   await click('settings.editor.icons.clearCache');
   expect(host.querySelector('[role="alert"]')?.textContent).toContain(

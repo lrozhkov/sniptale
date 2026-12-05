@@ -51,15 +51,15 @@ export function AIProvidersModelsCard(props: { state: AiProvidersSectionState })
       title={translate('settings.aiProviders.modelsTitle')}
       items={items}
       emptyState={
-        <div>
-          <p>
+        <div className="space-y-1">
+          <p className="text-[13px] font-medium leading-[18px] text-[var(--sniptale-color-text-primary)]">
             {translate(
               hasAutomaticProviders
                 ? 'settings.aiProviders.manualModelsEmptyTitle'
                 : 'settings.aiProviders.modelsEmptyTitle'
             )}
           </p>
-          <p>
+          <p className="text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
             {translate(
               hasAutomaticProviders
                 ? 'settings.aiProviders.modelsAutomaticDescription'
@@ -69,6 +69,11 @@ export function AIProvidersModelsCard(props: { state: AiProvidersSectionState })
             )}
           </p>
         </div>
+      }
+      description={
+        !hasProviders && items.length > 0
+          ? translate('settings.aiProviders.modelsEmptyDescriptionNoProviders')
+          : undefined
       }
       addAction={{
         label: translate('common.actions.add'),

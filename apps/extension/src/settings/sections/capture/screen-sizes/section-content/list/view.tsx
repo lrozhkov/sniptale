@@ -5,7 +5,6 @@ import { formatViewportPresetDimensions } from '../../../../../../features/viewp
 import {
   SettingsCollection,
   type SettingsCollectionAction,
-  type SettingsCollectionGroup,
   type SettingsCollectionItem,
   type SettingsCollectionMoveIntent,
 } from '../../../../../section-surface';
@@ -31,10 +30,10 @@ function createCollectionItems(
     id: preset.id,
     title: getViewportPresetDisplayName(preset, locale),
     meta: (
-      <>
+      <span className="tabular-nums">
         {formatViewportPresetDimensions(preset.width, preset.height, locale)}
         {preset.enabled ? null : ` · ${translate('viewportPresets.messages.presetDisabled')}`}
-      </>
+      </span>
     ),
     enabled: preset.enabled,
     busy: props.isBusy,
@@ -47,18 +46,6 @@ function createCollectionItems(
       reorder: true,
     },
   }));
-}
-
-function createGroups(presets: readonly ViewportPreset[]): readonly SettingsCollectionGroup[] {
-  if (presets.length === 0) return [];
-  return [
-    {
-      id: 'window',
-      label: translate('viewportPresets.groups.window'),
-      description: translate('viewportPresets.hints.window'),
-      itemIds: presets.map((preset) => preset.id),
-    },
-  ];
 }
 
 export function PresetsList(props: PresetsListProps) {
@@ -77,21 +64,20 @@ export function PresetsList(props: PresetsListProps) {
   };
 
   return (
-    <div className="mb-6">
-      <SettingsCollection
-        ariaLabel={translate('viewportPresets.section.savedLabel')}
-        items={createCollectionItems(props, locale)}
-        groups={createGroups(props.viewportPresets)}
-        addAction={{
-          label: translate('viewportPresets.section.addButton'),
-          disabled: props.isLoading || props.isBusy,
-          onInvoke: props.onAdd,
-        }}
-        state={props.isLoading ? 'loading' : 'ready'}
-        emptyState={<PresetsListEmptyState />}
-        onAction={onAction}
-        onMove={onMove}
-      />
-    </div>
+    <SettingsCollection
+      ariaLabel={translate('viewportPresets.section.savedLabel')}
+      title={translate('viewportPresets.groups.window')}
+      description={translate('viewportPresets.hints.window')}
+      items={createCollectionItems(props, locale)}
+      addAction={{
+        label: translate('viewportPresets.section.addButton'),
+        disabled: props.isLoading || props.isBusy,
+        onInvoke: props.onAdd,
+      }}
+      state={props.isLoading ? 'loading' : 'ready'}
+      emptyState={<PresetsListEmptyState />}
+      onAction={onAction}
+      onMove={onMove}
+    />
   );
 }

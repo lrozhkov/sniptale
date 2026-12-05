@@ -9,6 +9,7 @@ import { translate } from '../../../platform/i18n';
 import { SettingsSectionHeader } from '../../section-surface';
 import {
   DEFERRED_SETTINGS_SECTION_LOADERS,
+  getSettingsNavGroup,
   SETTINGS_NAV_ITEMS_BY_ID,
   type SettingsSectionModule,
 } from '../navigation/registry';
@@ -91,8 +92,10 @@ export function renderSettingsRouteContent(
 
 export function renderSettingsRouteHeader(section: SettingsSectionId): ReactNode {
   const item = SETTINGS_NAV_ITEMS_BY_ID[section];
+  const group = getSettingsNavGroup(section);
   return (
     <SettingsSectionHeader
+      group={translate(group.label)}
       kicker={translate(item.label)}
       description={translate(item.description)}
     />

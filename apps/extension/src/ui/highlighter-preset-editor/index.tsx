@@ -19,8 +19,14 @@ export function BorderPresetEditor(props: BorderPresetEditorProps) {
     return null;
   }
 
+  const initialTagIds = props.preset?.tagIds ?? [];
+  const hasUnsavedChanges =
+    state.hasUnsavedChanges || JSON.stringify(tagIds) !== JSON.stringify(initialTagIds);
+
   return (
     <BorderPresetEditorContent
+      {...(props.dialogContainer ? { dialogContainer: props.dialogContainer } : {})}
+      hasUnsavedChanges={hasUnsavedChanges}
       isSaving={props.isSaving ?? false}
       onClose={props.onClose}
       state={state}

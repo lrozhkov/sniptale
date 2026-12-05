@@ -29,6 +29,19 @@ vi.mock('../../../../section-surface/panel-controls', async (importOriginal) => 
 vi.mock('../../../../section-surface', async (importOriginal) => ({
   ...(await importOriginal()),
   settingsToggleRowClassName: 'toggle-row',
+  SettingsStateChoice: ({
+    label,
+    onChange,
+    value,
+  }: {
+    label: string;
+    onChange: (next: boolean) => void;
+    value: boolean;
+  }) => (
+    <button type="button" aria-label={label} aria-pressed={value} onClick={() => onChange(!value)}>
+      toggle
+    </button>
+  ),
   SettingsRangeField: ({
     label,
     onChange,

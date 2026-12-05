@@ -193,6 +193,11 @@ it.each(['prompt', 'granted', 'denied', 'device-busy', 'no-device'] as const)(
     expect(host.querySelector('[data-ui="welcome.settings-link"]')?.getAttribute('href')).toBe(
       'index.html?section=interface-browser&view=interface'
     );
+    expect(
+      host.querySelector(
+        '[data-ui="welcome.settings-directory"] a[href="index.html?section=saving"]'
+      )
+    ).not.toBeNull();
     expect(button('skip')).toBeNull();
     await act(async () => button('back').click());
     expect(host.querySelector('h1')?.textContent).toBe('Set up access');

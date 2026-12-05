@@ -8,6 +8,7 @@ import {
   prepareSettingsTranslations,
 } from '../../../../catalog-fixture.test-support';
 
+import { translate } from '../../../../../platform/i18n';
 import { buildAppearanceContextMenuOptions } from '../copy';
 import { ContextMenuControls } from './context-menu-controls';
 
@@ -71,14 +72,56 @@ describe('ContextMenuControls', () => {
     const state = createState();
     await renderWithState(state);
     expect(container?.textContent).toContain('Контекстное меню браузера');
+    expect(container?.textContent).not.toContain(
+      translate('settings.appearance.contextMenuEnabledDescription', 'ru')
+    );
+    expect(container?.querySelector('[data-ui="settings.group"]')?.className).not.toContain(
+      'max-w-[720px]'
+    );
     expect(container?.querySelector('[role="tree"]')).toBeTruthy();
     expect(container?.textContent).toContain('Каталог команд');
     expect(container?.textContent).not.toContain('Предпросмотр меню');
-    const ownerToggle = container?.querySelector<HTMLButtonElement>(
-      'button[aria-label="Показывать меню Sniptale"]'
+    const labelNode = Array.from(
+      container?.querySelectorAll<HTMLElement>('.sniptale-parameter-name') ?? []
+    ).find((node) => node.textContent === 'Показывать меню Sniptale');
+    const radioGroup = container?.querySelector<HTMLElement>(
+      `[role="radiogroup"][aria-labelledby="${labelNode?.id}"]`
     );
-    await act(async () => ownerToggle?.click());
+    const offChoice = radioGroup?.querySelector<HTMLButtonElement>(
+      'button[role="radio"][aria-checked="false"]'
+    );
+    expect(offChoice).toBeTruthy();
+    await act(async () => offChoice?.click());
     expect(state.updateContextMenu).toHaveBeenCalledWith({ enabled: false });
+  });
+
+  it('keeps the disabled hint when the browser context menu is turned off', async () => {
+    const base = createState();
+    await renderWithState({
+      ...base,
+      contextMenu: { ...base.contextMenu, enabled: false },
+    });
+    expect(container?.textContent).toContain(
+      translate('settings.appearance.contextMenuDisabledHint', 'ru')
+    );
+    expect(container?.textContent).not.toContain(
+      translate('settings.appearance.contextMenuEnabledDescription', 'ru')
+    );
+  });
+
+  it('disables the master toggle until context menu settings are ready', async () => {
+    for (const status of ['loading', 'failed'] as const) {
+      const state = { ...createState(), contextMenuSettingsStatus: status };
+      await renderWithState(state);
+      const radios = [
+        ...(container?.querySelectorAll<HTMLButtonElement>('[role="radiogroup"] [role="radio"]') ??
+          []),
+      ];
+      expect(radios.length).toBe(2);
+      expect(radios.every((radio) => radio.disabled)).toBe(true);
+      await act(async () => radios[0]?.click());
+      expect(state.updateContextMenu).not.toHaveBeenCalled();
+    }
   });
 });
 

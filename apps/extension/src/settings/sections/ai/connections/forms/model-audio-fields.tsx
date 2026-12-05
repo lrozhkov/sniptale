@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { ProductField, ProductInput, ProductSelect } from '@sniptale/ui/product-form-controls';
 import type {
   AIModelAudioParameters,
@@ -8,6 +9,7 @@ import type {
 import { translate } from '../../../../../platform/i18n';
 import { AI_MODEL_OPERATIONS } from '../../../../../contracts/settings/ai-catalog';
 import { SettingsDraftTextarea } from '../../../../section-surface/draft-textarea';
+import { InspectorFieldClear } from '../../../../../ui/compact-inspector-controls/text-field';
 
 type Props = {
   availableOperations?: readonly AIModelOperation[];
@@ -72,6 +74,7 @@ function ChatCompatibilityFields({
 }
 
 function TranscriptionFields(props: Props) {
+  const languageRef = useRef<HTMLInputElement>(null);
   const parameters: AITranscriptionModelParameters = props.audio?.transcription ?? {
     responseFormat: 'verbose_json',
     timestampGranularity: 'word',
@@ -114,15 +117,24 @@ function TranscriptionFields(props: Props) {
         <ChatCompatibilityFields parameters={parameters} change={change} />
       )}
       <ProductField label={translate('settings.aiProviders.modelAudioLanguage')}>
-        <ProductInput
-          aria-label={translate('settings.aiProviders.modelAudioLanguage')}
-          value={parameters.language ?? ''}
-          placeholder={translate('settings.aiProviders.modelAudioAuto')}
-          onChange={(event) => {
-            const { language: _language, ...rest } = parameters;
-            change(event.target.value ? { ...rest, language: event.target.value } : rest);
-          }}
-        />
+        <div className="sniptale-text-value">
+          <ProductInput
+            ref={languageRef}
+            aria-label={translate('settings.aiProviders.modelAudioLanguage')}
+            value={parameters.language ?? ''}
+            placeholder={translate('settings.aiProviders.modelAudioAuto')}
+            onChange={(event) => {
+              const { language: _language, ...rest } = parameters;
+              change(event.target.value ? { ...rest, language: event.target.value } : rest);
+            }}
+          />
+          {parameters.language ? (
+            <InspectorFieldClear
+              label={translate('settings.aiProviders.modelAudioLanguage')}
+              target={languageRef}
+            />
+          ) : null}
+        </div>
       </ProductField>
       {parameters.transport !== 'audio-chat' && (
         <>
@@ -191,6 +203,7 @@ function TranscriptionFields(props: Props) {
 }
 
 function SpeechFields(props: Props) {
+  const voiceRef = useRef<HTMLInputElement>(null);
   const parameters: AISpeechModelParameters = props.audio?.speech ?? {
     voiceId: '',
     responseFormat: 'mp3',
@@ -199,11 +212,20 @@ function SpeechFields(props: Props) {
   return (
     <>
       <ProductField label={translate('settings.aiProviders.modelAudioVoice')}>
-        <ProductInput
-          aria-label={translate('settings.aiProviders.modelAudioVoice')}
-          value={parameters.voiceId}
-          onChange={(event) => change({ ...parameters, voiceId: event.target.value })}
-        />
+        <div className="sniptale-text-value">
+          <ProductInput
+            ref={voiceRef}
+            aria-label={translate('settings.aiProviders.modelAudioVoice')}
+            value={parameters.voiceId}
+            onChange={(event) => change({ ...parameters, voiceId: event.target.value })}
+          />
+          {parameters.voiceId ? (
+            <InspectorFieldClear
+              label={translate('settings.aiProviders.modelAudioVoice')}
+              target={voiceRef}
+            />
+          ) : null}
+        </div>
       </ProductField>
       <ProductField label={translate('settings.aiProviders.modelAudioFormat')}>
         <ProductSelect
@@ -221,20 +243,32 @@ function SpeechFields(props: Props) {
         />
       </ProductField>
       <ProductField label={translate('settings.aiProviders.modelAudioSpeed')}>
-        <ProductInput
-          aria-label={translate('settings.aiProviders.modelAudioSpeed')}
-          type="number"
-          min={0.25}
-          max={4}
-          step={0.05}
-          value={parameters.speed ?? ''}
-          onChange={(event) => {
-            const { speed: _speed, ...rest } = parameters;
-            change(
-              event.target.value === '' ? rest : { ...rest, speed: event.target.valueAsNumber }
-            );
-          }}
-        />
+        <div className="relative flex items-center">
+          <ProductInput
+            aria-label={translate('settings.aiProviders.modelAudioSpeed')}
+            type="number"
+            min={0.25}
+            max={4}
+            step={0.05}
+            className="pr-7 tabular-nums"
+            value={parameters.speed ?? ''}
+            onChange={(event) => {
+              const { speed: _speed, ...rest } = parameters;
+              change(
+                event.target.value === '' ? rest : { ...rest, speed: event.target.valueAsNumber }
+              );
+            }}
+          />
+          <span
+            aria-hidden="true"
+            className={[
+              'pointer-events-none absolute right-2.5 text-xs tabular-nums',
+              'text-[var(--sniptale-color-text-muted)]',
+            ].join(' ')}
+          >
+            ×
+          </span>
+        </div>
       </ProductField>
       <ProductField label={translate('settings.aiProviders.modelAudioInstructions')}>
         <SettingsDraftTextarea

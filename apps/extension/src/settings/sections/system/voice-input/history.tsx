@@ -29,11 +29,13 @@ export function VoiceInputHistoryPanel({
   refreshToken,
   showRetry = true,
   canRetry = false,
+  hideHeading = false,
 }: {
   dependencies?: VoiceHistoryDependencies;
   refreshToken?: string | number;
   canRetry?: boolean;
   showRetry?: boolean;
+  hideHeading?: boolean;
 } = {}) {
   const history = useVoiceHistory(dependencies);
   const locale = useAppLocale();
@@ -53,21 +55,30 @@ export function VoiceInputHistoryPanel({
     >
       <div className="flex shrink-0 flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <h2
+          {!hideHeading ? (
+            <h2
+              className={[
+                'text-[14px] leading-5 font-[var(--sniptale-font-weight-interface-heading)]',
+                'text-[var(--sniptale-color-text-secondary)]',
+              ].join(' ')}
+            >
+              {translate('settings.voiceInput.historyTitle')}
+            </h2>
+          ) : null}
+          <p
             className={[
-              'text-[14px] leading-5 font-[var(--sniptale-font-weight-interface-heading)]',
-              'text-[var(--sniptale-color-text-secondary)]',
-            ].join(' ')}
+              hideHeading ? '' : 'mt-1',
+              'text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]',
+            ]
+              .filter(Boolean)
+              .join(' ')}
           >
-            {translate('settings.voiceInput.historyTitle')}
-          </h2>
-          <p className="mt-1 text-sm text-[var(--sniptale-color-text-secondary)]">
             {translate('settings.voiceInput.historyDescription')}
           </p>
         </div>
       </div>
       {history.error ? (
-        <p role="alert" className="text-sm text-[var(--sniptale-color-text-secondary)]">
+        <p role="alert" className="text-sm text-[var(--sniptale-color-danger)]">
           {translate('settings.voiceInput.historyError')}
         </p>
       ) : null}
@@ -268,7 +279,7 @@ function HistoryDeleteConfirmation({
         </ProductActionButton>
         <ProductActionButton
           compact
-          tone="secondary"
+          tone="danger"
           data-ui="settings.voice.history-delete-confirm"
           disabled={deleting}
           onClick={onRemove}

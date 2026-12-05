@@ -53,6 +53,8 @@ function useReferenceTemplates(locale: AppLocale): GradientTemplateResources {
   };
   const surface = 'highlighter-frame-fill' as const;
   return {
+    status: 'ready',
+    reload: () => Promise.resolve(),
     presets: catalog.presets.map((preset) => ({
       ...preset,
       name: getGradientPresetDisplayName(preset, locale),

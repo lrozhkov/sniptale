@@ -328,14 +328,16 @@ export function ContextMenuTreeView(props: TreeViewProps) {
     }
   }
   return (
-    <div className="flex h-[min(28rem,55vh)] min-h-48 min-w-0 flex-col">
+    <div className="context-menu-tree-panel flex min-w-0 flex-col">
       <div
         className={[
           'flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3',
           'border-[var(--sniptale-color-border-soft)]',
         ].join(' ')}
       >
-        <h3 className="text-[13px] font-semibold">{t('settings.appearance.contextMenuTree')}</h3>
+        <h3 className="text-[14px] leading-5 font-medium text-[var(--sniptale-color-text-primary)]">
+          {t('settings.appearance.contextMenuTree')}
+        </h3>
         <button
           type="button"
           className={`${settingsAddButtonClassName} !w-auto gap-1.5`}

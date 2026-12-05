@@ -19,13 +19,14 @@ export function SavePresetEditorActions(props: {
     <ProductModalFooter compact>
       <ProductActionButton
         type="button"
+        compact
         onClick={props.onClose}
         disabled={props.saving}
         tone="secondary"
       >
         {translate('common.actions.cancel')}
       </ProductActionButton>
-      <ProductActionButton type="submit" disabled={props.disabled} tone="primary">
+      <ProductActionButton type="submit" compact disabled={props.disabled} tone="primary">
         {resolveSavePresetSubmitLabel(submitLabelArgs)}
       </ProductActionButton>
     </ProductModalFooter>

@@ -1,40 +1,47 @@
 import { getControlSecondaryButtonClassName } from '@sniptale/ui/control-language';
 
 export const settingsPageLayoutClassName = [
+  'sniptale-settings-layout',
   'mx-auto grid h-full min-h-0 w-full max-w-[1440px] flex-1 gap-3 p-3',
   'grid-cols-[240px_minmax(0,1fr)] grid-rows-1',
 ].join(' ');
 
 export const settingsPageSidebarClassName = [
+  'sniptale-settings-sidebar',
   'flex h-full min-h-0 flex-col overflow-hidden rounded-[4px]',
   'border border-solid border-[var(--sniptale-color-border-soft)]',
   'bg-[var(--sniptale-color-surface-panel)]',
 ].join(' ');
 
 export const settingsPageContentClassName = [
+  'sniptale-settings-content',
   'h-full min-h-0 rounded-[4px] border border-solid',
   'border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel)]',
 ].join(' ');
 
-export const settingsSectionClassName = 'animate-fadeIn space-y-4';
+export const settingsSectionClassName = 'space-y-5';
 
-// Simple forms stay narrow enough that a control remains visually connected to its label.
+// Simple forms stay narrow enough that a control remains visually connected to its label
+// while giving Russian labels and multi-segment values real horizontal room.
 // Catalogs, tables, and status dashboards intentionally do not use this constraint.
-export const settingsCompactWorkbenchClassName = 'w-full max-w-[720px]';
+export const settingsCompactWorkbenchClassName = 'sniptale-settings-form w-full max-w-[720px]';
 
 export const settingsSectionHeadingWrapClassName = [
-  'flex flex-wrap items-start justify-between gap-3 border-b border-solid pb-3',
+  'flex flex-wrap items-start justify-between gap-4 border-b border-solid pb-3.5',
   'border-[var(--sniptale-color-border-soft)]',
 ].join(' ');
 
+export const settingsSectionGroupClassName =
+  'text-[11px] leading-4 font-medium tracking-[0.02em] text-[var(--sniptale-color-text-dim)]';
+
 export const settingsSectionKickerClassName =
-  'text-[14px] leading-5 font-semibold text-[var(--sniptale-color-text-primary)]';
+  'text-[20px] leading-6 font-semibold tracking-[-0.015em] text-[var(--sniptale-color-text-primary)]';
 
 export const settingsSectionDescriptionClassName =
-  'max-w-3xl text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]';
+  'max-w-[68ch] text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]';
 
 export const settingsPanelClassName = [
-  'border-b border-solid border-[var(--sniptale-color-border-soft)] pb-4',
+  'border-b border-solid border-[var(--sniptale-color-border-soft)] pb-5',
   'last:border-b-0 last:pb-0',
 ].join(' ');
 
@@ -72,6 +79,26 @@ export const settingsModalClassName = [
   '[&_.sniptale-modal-header-sm]:px-4 [&_.sniptale-modal-header-sm]:py-3',
   '[&_.sniptale-modal-body-sm]:px-4 [&_.sniptale-modal-body-sm]:py-3',
   '[&_.sniptale-modal-footer-sm]:px-4 [&_.sniptale-modal-footer-sm]:py-3',
+].join(' ');
+
+export const settingsEditorDialogClassName = [
+  settingsModalClassName,
+  'sniptale-settings-editor-dialog sniptale-settings-drawer sniptale-inspector-surface',
+].join(' ');
+
+export const settingsEditorHostClassName = 'sniptale-settings-drawer-host contents';
+
+export const settingsEditorBackdropClassName = 'sniptale-settings-drawer-backdrop';
+
+export const settingsEditorDiscardOverlayClassName = [
+  'sniptale-settings-editor-discard-overlay',
+  'absolute inset-0 z-20 flex items-center justify-center overflow-y-auto p-3',
+].join(' ');
+
+export const settingsEditorDiscardCardClassName = [
+  'sniptale-settings-editor-discard-card',
+  'w-full max-w-[360px] rounded-[6px] border border-solid p-4 shadow-[0_8px_24px_#0003]',
+  'border-[var(--sniptale-color-border-strong)] bg-[var(--sniptale-color-surface-panel)]',
 ].join(' ');
 
 export const settingsMetaLabelClassName =

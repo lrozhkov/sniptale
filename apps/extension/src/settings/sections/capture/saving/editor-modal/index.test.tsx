@@ -103,6 +103,21 @@ vi.mock('../../../../section-surface/panel-controls', () => ({
       toggle
     </button>
   ),
+  SettingsStateChoice: (props: {
+    label: string;
+    value: boolean;
+    onChange: (value: boolean) => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="state-choice"
+      aria-label={props.label}
+      aria-pressed={props.value}
+      onClick={() => props.onChange(!props.value)}
+    >
+      {props.value ? 'on' : 'off'}
+    </button>
+  ),
 }));
 
 vi.mock('../../../../section-surface', async (importOriginal) => ({
@@ -176,7 +191,9 @@ it('submits trimmed and sanitized values; the persistence action owns dismissal'
   const inputs = container?.querySelectorAll('input[type="text"]') ?? [];
   const nameInput = inputs[0] as HTMLInputElement;
   const pathInput = inputs[1] as HTMLInputElement;
-  const toggleButton = container?.querySelector('input[type="checkbox"]') as HTMLInputElement;
+  const toggleButton = container?.querySelector(
+    '[data-testid="state-choice"]'
+  ) as HTMLButtonElement;
 
   await act(async () => {
     setInputValue(nameInput, '  Screens  ');
@@ -213,9 +230,9 @@ it('updates its local state when the edited preset changes', async () => {
   const inputs = container?.querySelectorAll('input[type="text"]') ?? [];
   expect((inputs[0] as HTMLInputElement).value).toBe('Exports');
   expect((inputs[1] as HTMLInputElement).value).toBe('exports/final');
-  expect((container!.querySelector('input[type="checkbox"]') as HTMLInputElement).checked).toBe(
-    false
-  );
+  expect(
+    container?.querySelector('[data-testid="state-choice"]')?.getAttribute('aria-pressed')
+  ).toBe('false');
 });
 
 it('logs save failures and keeps the modal open', async () => {
@@ -277,8 +294,16 @@ it('renders create-mode actions without passing a preset into the footer branch'
 
   expect(container?.textContent).toContain('savePresets.editor.newTitle');
   expect(container?.textContent).toContain('common.actions.add');
+  expect(container?.textContent).not.toContain('savePresets.editor.previewLabel');
+  expect(container?.textContent).not.toContain('savePresets.editor.previewHint');
+  expect(container?.querySelector('output')).toBeNull();
+  expect(
+    container
+      ?.querySelector('[data-ui="settings.editor-dialog.host"]')
+      ?.getAttribute('data-footer-placement')
+  ).toBe('content');
   expect(productActionButtonPropsSpy).toHaveBeenNthCalledWith(
     2,
-    expect.objectContaining({ compact: undefined, type: 'submit' })
+    expect.objectContaining({ compact: true, type: 'submit' })
   );
 });

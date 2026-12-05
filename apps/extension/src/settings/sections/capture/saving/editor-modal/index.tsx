@@ -1,60 +1,60 @@
-import { ProductModal, ProductModalBody, ProductModalHeader } from '@sniptale/ui/product-modal';
+import { ProductModalBody } from '@sniptale/ui/product-modal';
 import { SavePresetEditorActions } from './actions';
 import { resolveSavePresetEditorTitle } from './copy';
 import { SavePresetEditorFields } from './fields';
 import { useSavePresetEditorState } from './state';
 import type { SavePresetEditorModalProps } from './types';
-import { settingsModalClassName } from '../../../../section-surface';
+import { SettingsEditorDialog } from '../../../../section-surface';
 import { translate } from '../../../../../platform/i18n';
 
 /**
- * Modal editor for a single save preset.
+ * Centered dialog editor for a single save preset.
  */
 export function SavePresetEditorModal(props: SavePresetEditorModalProps) {
   const state = useSavePresetEditorState(props);
   const close = () => {
     if (!state.saving) props.onClose();
   };
-  const actionsProps = {
-    disabled: state.isSubmitDisabled,
-    onClose: close,
-    saving: state.saving,
-    ...(props.preset === undefined ? {} : { preset: props.preset }),
-  };
+  const hasUnsavedChanges =
+    state.name !== (props.preset?.name ?? '') ||
+    state.path !== (props.preset?.path ?? '') ||
+    state.enabled !== (props.preset?.enabled ?? true);
 
   return (
-    <ProductModal
+    <SettingsEditorDialog
       isOpen
       onClose={close}
-      width="560px"
-      maxHeight="85vh"
-      scrollable
-      dialogClassName={settingsModalClassName}
+      closeDisabled={state.saving}
+      footerPlacement="content"
+      hasUnsavedChanges={hasUnsavedChanges}
+      width="520px"
+      title={resolveSavePresetEditorTitle(props.preset)}
     >
-      <ProductModalHeader
-        compact
-        title={resolveSavePresetEditorTitle(props.preset)}
-        onClose={close}
-      />
-      <form onSubmit={state.handleSubmit} className="contents">
-        <ProductModalBody compact>
-          <SavePresetEditorFields
-            enabled={state.enabled}
-            name={state.name}
-            path={state.path}
-            setEnabled={state.setEnabled}
-            setName={state.setName}
-            setPath={state.setPath}
-            {...(props.preset ? { previousPath: props.preset.path } : {})}
+      {({ requestClose }) => (
+        <form onSubmit={state.handleSubmit} className="contents">
+          <ProductModalBody compact className="sniptale-settings-form">
+            <SavePresetEditorFields
+              enabled={state.enabled}
+              name={state.name}
+              path={state.path}
+              setEnabled={state.setEnabled}
+              setName={state.setName}
+              setPath={state.setPath}
+            />
+            {state.saveFailed ? (
+              <p role="alert" className="mt-3 text-sm text-[var(--sniptale-color-danger)]">
+                {translate('savePresets.editor.saveFailed')}
+              </p>
+            ) : null}
+          </ProductModalBody>
+          <SavePresetEditorActions
+            disabled={state.isSubmitDisabled}
+            onClose={requestClose}
+            saving={state.saving}
+            {...(props.preset === undefined ? {} : { preset: props.preset })}
           />
-          {state.saveFailed ? (
-            <p role="alert" className="mt-3 text-sm text-[var(--sniptale-color-danger)]">
-              {translate('savePresets.editor.saveFailed')}
-            </p>
-          ) : null}
-        </ProductModalBody>
-        <SavePresetEditorActions {...actionsProps} />
-      </form>
-    </ProductModal>
+        </form>
+      )}
+    </SettingsEditorDialog>
   );
 }

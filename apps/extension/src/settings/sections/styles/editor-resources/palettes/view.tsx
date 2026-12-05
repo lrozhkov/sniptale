@@ -2,9 +2,11 @@ import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { useEffect, useRef, useState } from 'react';
 import { colorIdentity, getCssColorName } from '../../../../../ui/color-selector/catalog-model';
 import { translate } from '../../../../../platform/i18n';
-import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { CompactSegmentedSelector } from '../../../../../ui/compact-inspector-controls/control-renderers';
+import { InspectorFieldClear } from '../../../../../ui/compact-inspector-controls/text-field';
 import {
   SettingsCollection,
+  settingsSectionClassName,
   type SettingsCollectionItem,
   type SettingsCollectionMoveIntent,
 } from '../../../../section-surface';
@@ -12,6 +14,7 @@ import { usePalettesController } from './controller';
 import { EDITOR_PALETTE_KEYS, getEditorPaletteLabel } from './families';
 import { CompactColorSelector } from '../../../../../ui/color-selector';
 import { usePalettePresentation } from './presentation';
+import type { PaletteSettingsKey } from './types';
 
 export function PalettesSettings() {
   const state = usePalettesController();
@@ -22,24 +25,27 @@ export function PalettesSettings() {
     return {
       id: presentation.ids[index]!,
       title: (
-        <div className="grid gap-1">
-          <PaletteNameEditor
-            key={colorIdentity(color)}
-            color={color}
-            name={state.names?.[colorIdentity(color) ?? ''] ?? ''}
-            onSave={(name) => state.renameColor(color, name)}
-          />
-          <CompactColorSelector
-            className="max-w-56"
-            label={colorLabel}
-            onChange={(value) => {
-              presentation.clearPlan();
-              void state.changeColor(index, value);
-            }}
-            pickerOnly
-            title={colorLabel}
-            value={color}
-          />
+        <div className="flex w-full min-w-0 items-center gap-2">
+          <div className="w-6 shrink-0">
+            <CompactColorSelector
+              label={colorLabel}
+              onChange={(value) => {
+                presentation.clearPlan();
+                void state.changeColor(index, value);
+              }}
+              pickerOnly
+              title={colorLabel}
+              value={color}
+            />
+          </div>
+          <div className="min-w-0 max-w-[320px] flex-1">
+            <PaletteNameEditor
+              key={colorIdentity(color)}
+              color={color}
+              name={state.names?.[colorIdentity(color) ?? ''] ?? ''}
+              onSave={(name) => state.renameColor(color, name)}
+            />
+          </div>
         </div>
       ),
       capabilities: { reorder: true },
@@ -59,40 +65,43 @@ export function PalettesSettings() {
   };
 
   return (
-    <div>
-      <section className="space-y-3">
-        <div
-          aria-label={translate('settings.editor.paletteTitle')}
-          className="flex flex-wrap items-center gap-2"
-          role="group"
-        >
-          {EDITOR_PALETTE_KEYS.map((key) => (
-            <ProductActionButton
-              aria-pressed={state.key === key}
-              key={key}
-              compact
-              tone="toggle"
-              active={state.key === key}
-              onClick={() => state.setKey(key)}
-            >
-              {getEditorPaletteLabel(key)}
-            </ProductActionButton>
-          ))}
+    <section
+      className={[
+        settingsSectionClassName,
+        '[&_[data-settings-collection-item]]:min-h-11',
+        '[&_[data-settings-collection-item]]:gap-2',
+        '[&_[data-settings-collection-item]]:px-2.5',
+        '[&_[data-settings-collection-item]]:py-1.5',
+        '[&_[data-settings-collection-item]_.truncate]:overflow-visible',
+      ].join(' ')}
+      data-ui="settings.editor-resources.palettes"
+    >
+      <div className="space-y-2.5">
+        <div className="w-full max-w-[360px]">
+          <CompactSegmentedSelector<PaletteSettingsKey>
+            ariaLabel={translate('settings.editor.paletteTitle')}
+            columns={2}
+            value={state.key}
+            options={EDITOR_PALETTE_KEYS.map((key) => ({
+              value: key,
+              label: getEditorPaletteLabel(key),
+            }))}
+            onChange={(key) => state.setKey(key)}
+          />
         </div>
-        {state.key === 'drawing' ? (
-          <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
-            {translate('settings.editor.drawingQuickColorsDescription')}
-          </p>
-        ) : null}
-        <SettingsCollection
-          layout="tiles"
-          ariaLabel={translate('settings.editor.paletteTitle')}
-          items={items}
-          onAction={() => undefined}
-          onMove={onMove}
-        />
-      </section>
-    </div>
+        <p className="max-w-[68ch] text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
+          {state.key === 'drawing'
+            ? translate('settings.editor.drawingQuickColorsDescription')
+            : translate('settings.editor.paletteDescription')}
+        </p>
+      </div>
+      <SettingsCollection
+        ariaLabel={translate('settings.editor.paletteTitle')}
+        items={items}
+        onAction={() => undefined}
+        onMove={onMove}
+      />
+    </section>
   );
 }
 
@@ -101,6 +110,7 @@ function PaletteNameEditor(props: {
   name: string;
   onSave: (name: string) => Promise<boolean>;
 }) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const [draft, setDraft] = useState(props.name);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -120,33 +130,50 @@ function PaletteNameEditor(props: {
       setBusy(false);
     }
   };
+  const fieldLabel = `${translate('shared.ui.colorCatalogName')}: ${props.color}`;
   return (
-    <ProductInput
-      type="text"
-      maxLength={80}
-      value={draft}
-      disabled={busy}
-      invalid={failed}
-      aria-invalid={failed || undefined}
-      aria-label={`${translate('shared.ui.colorCatalogName')}: ${props.color}`}
-      placeholder={getCssColorName(props.color) ?? translate('shared.ui.colorCatalogName')}
-      onChange={(event) => {
-        setDraft(event.currentTarget.value);
-        setFailed(false);
-      }}
-      onBlur={() => void save()}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if (event.key === 'Enter') {
-          event.preventDefault();
-          void save();
-        }
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          setDraft(props.name);
-          setFailed(false);
-        }
-      }}
-    />
+    <div className="grid gap-1">
+      <div className="sniptale-text-value" data-framed="">
+        <ProductInput
+          ref={inputRef}
+          className="w-full"
+          type="text"
+          maxLength={80}
+          value={draft}
+          disabled={busy}
+          invalid={failed}
+          aria-invalid={failed || undefined}
+          aria-label={fieldLabel}
+          placeholder={getCssColorName(props.color) ?? translate('shared.ui.colorCatalogName')}
+          onChange={(event) => {
+            setDraft(event.currentTarget.value);
+            setFailed(false);
+          }}
+          onBlur={() => void save()}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              void save();
+            }
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              setDraft(props.name);
+              setFailed(false);
+            }
+          }}
+        />
+        {!busy && draft ? <InspectorFieldClear label={fieldLabel} target={inputRef} /> : null}
+      </div>
+      {failed ? (
+        <span
+          role="alert"
+          className="text-[12px] leading-4 text-[var(--sniptale-color-danger)] whitespace-normal"
+        >
+          {translate('settings.editor.paletteSaveError')}
+        </span>
+      ) : null}
+    </div>
   );
 }

@@ -70,14 +70,37 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it('requires confirmation before deleting local data with preserved preferences and AI keys', async () => {
+it('requires alertdialog confirmation before deleting local data and supports cancel/Escape', async () => {
   await renderSection();
 
   await act(async () => {
     findButton('settings.privacy.startDelete').click();
   });
   expect(requestErasureMock).not.toHaveBeenCalled();
+  const confirmDialog = container?.querySelector('[role="alertdialog"]');
+  expect(confirmDialog).not.toBeNull();
+  expect(confirmDialog?.textContent).toContain(
+    'settings.privacy.dataClasses settings.privacy.deleteLocalDataDescription'
+  );
+  expect(document.activeElement?.textContent).toBe('common.actions.cancel');
 
+  await act(async () => {
+    findButton('common.actions.cancel').click();
+  });
+  expect(container?.querySelector('[role="alertdialog"]')).toBeNull();
+  expect(requestErasureMock).not.toHaveBeenCalled();
+
+  await act(async () => {
+    findButton('settings.privacy.startDelete').click();
+  });
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(container?.querySelector('[role="alertdialog"]')).toBeNull();
+
+  await act(async () => {
+    findButton('settings.privacy.startDelete').click();
+  });
   await act(async () => {
     findButton('settings.privacy.confirmDelete').click();
   });
@@ -89,7 +112,22 @@ it('requires confirmation before deleting local data with preserved preferences 
   expect(container?.textContent).toContain('settings.privacy.success');
 });
 
-it('uses compact settings rows without changing the confirmation flow', async () => {
+it('shows working label only on the running action while disabling both rows', async () => {
+  let finish!: () => void;
+  requestErasureMock.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = () =>
+        resolve({
+          failedRequiredParticipantIds: [],
+          indexedDbStoresCleared: 19,
+          localStorageKeysRemoved: [],
+          participants: [],
+          success: true,
+          sessionStorageKeysRemoved: [],
+          syncStorageKeysRemoved: [],
+        });
+    })
+  );
   await renderSection();
   expect(container?.querySelector('.max-w-\\[720px\\]')).not.toBeNull();
   expect(container?.querySelectorAll('.grid').length).toBe(2);
@@ -97,8 +135,25 @@ it('uses compact settings rows without changing the confirmation flow', async ()
     expect(button.getAttribute('data-command-tone')).toBe('danger');
   }
   await act(async () => findButton('settings.privacy.startFactoryReset').click());
-  expect(findButton('settings.privacy.confirmFactoryReset')).toBeDefined();
+  expect(container?.querySelector('[role="alertdialog"]')).not.toBeNull();
   expect(requestErasureMock).not.toHaveBeenCalled();
+
+  act(() => {
+    findButton('settings.privacy.confirmFactoryReset').click();
+  });
+  const rowButtons = Array.from(
+    container?.querySelectorAll<HTMLButtonElement>('.grid button') ?? []
+  );
+  expect(rowButtons).toHaveLength(2);
+  expect(rowButtons[0]?.textContent).toBe('settings.privacy.startDelete');
+  expect(rowButtons[0]?.disabled).toBe(true);
+  expect(rowButtons[1]?.textContent).toBe('settings.privacy.working');
+  expect(rowButtons[1]?.disabled).toBe(true);
+
+  await act(async () => {
+    finish();
+  });
+  expect(container?.textContent).toContain('settings.privacy.success');
 });
 
 it('runs factory reset with preferences and AI provider secrets included', async () => {

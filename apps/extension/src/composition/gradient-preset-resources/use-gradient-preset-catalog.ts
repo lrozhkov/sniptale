@@ -28,27 +28,40 @@ export const createGradientPresetId = () =>
 export function useGradientPresetCatalog(surface: GradientPresetSurface) {
   const locale = useAppLocale();
   const [catalog, setCatalog] = useState<GradientPresetCatalog | null>(null);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const activeRef = useRef(true);
   const publicationGenerationRef = useRef(0);
+  const reload = useCallback(async () => {
+    const generation = ++publicationGenerationRef.current;
+    setStatus((current) => (current === 'ready' ? current : 'loading'));
+    try {
+      const next = await loadGradientPresetCatalog();
+      if (activeRef.current && generation === publicationGenerationRef.current) {
+        setCatalog(next);
+        setStatus('ready');
+      }
+    } catch {
+      if (activeRef.current && generation === publicationGenerationRef.current) {
+        setStatus((current) => (current === 'ready' ? current : 'error'));
+        showToast(translate('highlighter.paintPicker.loadError'), 'error');
+      }
+    }
+  }, []);
   useEffect(() => {
     activeRef.current = true;
-    const generation = ++publicationGenerationRef.current;
-    void loadGradientPresetCatalog()
-      .then((next) => {
-        if (activeRef.current && generation === publicationGenerationRef.current) setCatalog(next);
-      })
-      .catch(() => {
-        if (activeRef.current) showToast(translate('highlighter.paintPicker.loadError'), 'error');
-      });
+    void reload();
     const unsubscribe = subscribeToGradientPresetCatalog((next) => {
       publicationGenerationRef.current += 1;
-      if (activeRef.current) setCatalog(next);
+      if (activeRef.current) {
+        setCatalog(next);
+        setStatus('ready');
+      }
     });
     return () => {
       activeRef.current = false;
       unsubscribe();
     };
-  }, []);
+  }, [reload]);
   const run = useCallback(
     async (operation: () => Promise<GradientPresetMutationOutcome>): Promise<boolean> => {
       try {
@@ -76,6 +89,8 @@ export function useGradientPresetCatalog(surface: GradientPresetSurface) {
   );
   return useMemo(
     () => ({
+      status,
+      reload,
       presets: (catalog?.presets ?? []).map((preset) => ({
         ...preset,
         name: getGradientPresetDisplayName(preset, locale),
@@ -108,7 +123,7 @@ export function useGradientPresetCatalog(surface: GradientPresetSurface) {
         onRename: (id: string, name: string) => run(() => renameGradientPreset(id, name)),
       },
     }),
-    [catalog, locale, run, surface]
+    [catalog, locale, reload, run, status, surface]
   );
 }
 

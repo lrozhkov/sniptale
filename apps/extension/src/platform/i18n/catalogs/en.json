@@ -81,6 +81,12 @@
     }
   },
   "settings": {
+    "editorDialog": {
+      "discardTitle": "Discard unsaved changes?",
+      "discardMessage": "Closing this form will discard your unsaved edits. Return to the form to keep editing or save.",
+      "keepEditing": "Return to form",
+      "discardAction": "Discard and close"
+    },
     "secretProtection": {
       "title": "Secret protection",
       "transparentDescription": "Local encryption does not store credentials as plain text. Its decryption key stays in this browser profile. A copy of the profile can recover credentials.",
@@ -326,12 +332,14 @@
       }
     },
     "eventsLogs": {
-      "exportZip": "Full history ZIP",
-      "exporting": "Creating ZIP…",
+      "exportZip": "Full history",
+      "exportHint": "Download filtered recent events (JSONL). Export timestamps use UTC.",
+      "exportZipHint": "Full history archive (ZIP): 14 days, up to 50 MiB. Filters do not apply. Export timestamps use UTC.",
+      "exporting": "Preparing archive…",
       "durationUnit": "ms",
       "dropped": "Dropped during overload",
       "title": "Events and logs",
-      "retention": "History: 14 days, up to 50 MiB of ZIP archives. Recent events are shown here; filters apply to them and the JSONL export. Full history is available as ZIP. Export timestamps use UTC.",
+      "retention": "History: 14 days, up to 50 MiB. Filters apply to the list and “Recent events”. The full archive is in “Full history”. Export timestamps use UTC.",
       "all": "All",
       "search": "Search",
       "operation": "Source / operation",
@@ -346,7 +354,7 @@
       "loading": "Loading log…",
       "empty": "No entries match the selected filters.",
       "refresh": "Refresh",
-      "export": "Export JSONL",
+      "export": "Recent events",
       "exportFailed": "Could not export the log.",
       "counts": {
         "intents": "Pending deletions",
@@ -423,11 +431,20 @@
       "title": "Title",
       "index": "Number",
       "tokens": "Insert variable",
+      "insertTarget": "Insert into “{field}”",
       "preview": "Filename previews",
       "invalid": "Use only the listed variables in braces; at most 200 characters.",
       "fallback": "Fallback name: the rule cannot be applied to this example.",
       "save": "Save",
+      "cancel": "Cancel",
+      "edit": "Edit",
       "reset": "Restore standard",
+      "resetRule": "Reset",
+      "standard": "Standard",
+      "inherited": "From default",
+      "custom": "Custom",
+      "result": "Result",
+      "corrupted": "Saved rules are corrupted. Fallback names are active until you save a valid template.",
       "unsaved": "Unsaved changes",
       "saving": "Saving…",
       "saved": "Saved",
@@ -458,6 +475,9 @@
     "appearance": {
       "pageLauncher": "Page launcher",
       "pageLauncherHover": "Show only when hovering over the corner",
+      "pageLauncherHoverDisabledHint": "Available when the on-page launcher button is enabled.",
+      "appearanceGroupTitle": "Appearance",
+      "launchGroupTitle": "Launch",
       "badge": "Interface",
       "title": "Interface",
       "description": "Controls the shared extension UI theme, active language, and Sniptale browser context menu integration. Changes apply immediately in the current window and other open extension pages.",
@@ -497,6 +517,7 @@
       "contextMenuDescription": "Controls which Sniptale sections and pages are available from the browser context menu.",
       "contextMenuEnabledLabel": "Show the Sniptale menu",
       "contextMenuEnabledDescription": "Add the Sniptale root item to the browser context menu.",
+      "contextMenuDisabledHint": "Hidden in the browser. Structure changes are saved and apply once enabled.",
       "contextMenuVisibleItemsLabel": "Menu commands",
       "contextMenuScreenshotsLabel": "Screenshots",
       "contextMenuScreenshotsDescription": "Page preparation and quick actions.",
@@ -528,7 +549,7 @@
       "contextMenuSectionRemovalMessage": "All nested actions will move to the parent section in their current order.",
       "contextMenuNewSection": "New section",
       "contextMenuAddSection": "Add section",
-      "contextMenuRestore": "Restore recommended configuration",
+      "contextMenuRestore": "Restore defaults",
       "contextMenuInvalidName": "Check the new section name. The saved menu stays unchanged until the structure is valid.",
       "contextMenuSaveFailed": "Could not save the menu. Please try again.",
       "contextMenuSaving": "Saving menu…",
@@ -560,7 +581,7 @@
       "contextMenuAfter": "After selected",
       "contextMenuInsideSelected": "Inside selected section",
       "contextMenuCreateSection": "Add",
-      "contextMenuEmptyCatalog": "No commands found",
+      "contextMenuEmptyCatalog": "All available commands are already in the menu",
       "contextMenuRetrySave": "Retry saving",
       "contextMenuEmptyTree": "Add a command from the catalog",
       "contextMenuEmptySection": "No commands in this section. Select a command from the catalog to add it.",
@@ -582,12 +603,14 @@
       "contextMenuAtEnd": "At end of section",
       "contextMenuMainMenu": "Main menu",
       "contextMenuResetDraft": "Discard changes",
-      "contextMenuSaved": "Menu saved"
+      "contextMenuSaved": "Menu saved",
+      "contextMenuRestored": "Default menu settings restored",
+      "contextMenuRestoreUndone": "Previous menu structure restored"
     },
     "navigation": {
       "eventsLogs": "Events and logs",
       "scenarioLayouts": "Scenario layouts",
-      "videoEffects": "Video editor effects",
+      "videoEffects": "Effects",
       "groups": {
         "general": "General",
         "captureSaving": "Capture and saving",
@@ -603,7 +626,7 @@
       "storageDrafts": "Storage and drafts",
       "drafts": "Drafts",
       "annotations": "Frames and annotations",
-      "editorResources": "Editor resources",
+      "editorResources": "Resources",
       "aiConnections": "Connections and models",
       "aiPrompts": "Prompts and templates",
       "accessData": "Access and data",
@@ -855,6 +878,7 @@
         "editTitle": "Edit gradient preset",
         "paint": "Gradient",
         "gradientRequired": "Choose a gradient for this preset.",
+        "empty": "No gradient presets yet.",
         "types": {
           "linear": "Linear",
           "radial": "Radial",
@@ -884,7 +908,12 @@
         "connectionFailed": "The catalog server is unavailable. Try again later.",
         "rateLimited": "The server asked to wait {seconds} seconds.",
         "retry": "Try again",
-        "connection": "Connection"
+        "connection": "Connection",
+        "connectionTest": "Connection test",
+        "deleteCollectionTitle": "Delete collection?",
+        "deleteCollectionMessage": "Collection \"{name}\" will be removed from the local catalog.",
+        "deletePresetTitle": "Delete pack?",
+        "deletePresetMessage": "Installed pack \"{name}\" will be removed."
       }
     },
     "aiProviders": {
@@ -980,6 +1009,9 @@
       "deleteProviderMessagePrefix": "Provider \"",
       "deleteProviderMessageSuffix": "\" and all its models will be deleted. This action cannot be undone.",
       "providerTypeLabel": "Provider",
+      "providerSearchPlaceholder": "Search provider",
+      "providerSearchClear": "Clear search",
+      "providerSearchEmpty": "No providers found",
       "providerManagementLabel": "Model management",
       "providerModeAutomatic": "Automatic",
       "providerModeManual": "Manual",
@@ -1018,6 +1050,7 @@
       "secretProtectionPassphraseLabel": "Passphrase",
       "secretProtectionUnlockAction": "Unlock",
       "secretProtectionUnlockTitle": "Unlock secrets",
+      "secretProtectionMissingUnlockRequest": "Missing unlock request.",
       "modelNameProperty": "Name",
       "modelCodeProperty": "Model ID",
       "modelIdentityTooLong": "Use at most 500 characters.",
@@ -1191,6 +1224,7 @@
       "requiredCategoryPage": "Page interaction",
       "requiredCategoryCapture": "Capture and export",
       "statusGranted": "Granted",
+      "statusNotGranted": "Not granted",
       "statusDenied": "Denied",
       "statusUnknown": "Unknown",
       "statusError": "Check failed",
@@ -1367,6 +1401,7 @@
       "builtInTitle": "Built-in profiles",
       "customTitle": "My profiles",
       "customEmpty": "No custom profiles yet. Add one when the built-in choices are not enough.",
+      "customLimitReached": "Custom profile limit reached.",
       "activeBadge": "Selected",
       "useProfile": "Use",
       "editProfile": "Edit profile",
@@ -1428,6 +1463,7 @@
       "historyNoTranscript": "No transcript yet",
       "historyTitle": "Voice history",
       "historyDescription": "The last 20 audio recordings are stored only in this browser.",
+      "historyOpen": "Open history",
       "historyEmpty": "No voice history yet",
       "historyLoading": "Loading history…",
       "historyRefresh": "Refresh history",
@@ -1464,7 +1500,7 @@
       "textareaPlaceholder": "Recognized text appears here…",
       "allowMicrophone": "Allow microphone",
       "install": "Install dictation package",
-      "start": "Start",
+      "start": "Start recording",
       "microphoneActive": "Microphone active",
       "releaseToStop": "Release to stop",
       "stop": "Stop",
@@ -1642,7 +1678,7 @@
     "settingsTransfer": {
       "exportTab": "Export",
       "importTab": "Import",
-      "exportDescription": "Create a complete backup or select individual settings and templates. The file may contain prompt text and private base URLs. API keys, passphrases, protection data, and device identifiers are never exported.",
+      "exportDescription": "The file may contain prompt text and private base URLs. API keys, passphrases, protection data, and device identifiers are never exported.",
       "exportKindLabel": "Export contents",
       "completeBackup": "Complete backup",
       "selectivePackage": "Selective package",
@@ -2192,7 +2228,8 @@
       "deleteDescription": "The tag will be removed from every template.",
       "saveError": "Could not update tags",
       "loadError": "Could not load tags",
-      "reset": "Restore built-in tag"
+      "reset": "Restore built-in tag",
+      "count": "Custom tags: {count} of {max}"
     },
     "paintPicker": {
       "filterTemplates": "Template type",
@@ -4479,16 +4516,27 @@
       "formatJpegLabel": "JPEG",
       "formatWebpLabel": "WebP",
       "qualityLabel": "Image quality",
+      "standardTitle": "Standard screenshots",
       "fullPageTitle": "Full-page screenshots",
-      "fullPageDescription": "Higher values keep long pages sharper, but use more memory and may reduce browser stability.",
+      "fullPageDescription": "Format, scroll behavior, and memory limits for long pages.",
+      "fullPageCaptureTitle": "Capture behavior",
+      "fullPagePreloadContent": "Preload page content",
+      "fullPagePreloadContentHint": "Scroll the page before capture so deferred images and sections load.",
+      "fullPagePauseMotion": "Pause animations and video",
+      "fullPagePauseMotionHint": "Pause CSS animations and playing video while the screenshot is captured.",
+      "fullPageFloatingLabel": "Pinned elements",
+      "fullPageLimitsTitle": "Size and memory limits",
+      "fullPageLimitsDescription": "Higher values keep long pages sharper, but use more memory and may reduce browser stability.",
       "fullPageProfileLabel": "Profile",
       "fullPageProfileSafe": "Safe",
       "fullPageProfileHighQuality": "High quality",
       "fullPageProfileMaximum": "Maximum",
       "fullPageProfileCustom": "Custom",
-      "fullPageMaxSize": "Max. screenshot size, MP",
+      "fullPageMaxSize": "Max. screenshot size",
       "fullPageMinScale": "Min. page scale",
-      "fullPageMaxFileSize": "Max. file size, MiB",
+      "fullPageMaxFileSize": "Max. file size",
+      "fullPageUnitMp": "MP",
+      "fullPageUnitMib": "MiB",
       "fullPageInvalidValue": "Enter a value within the shown safe range.",
       "fullPageSaveFailed": "The setting could not be saved. Try again."
     }
@@ -4526,7 +4574,7 @@
       "updateFailed": "Could not save the changes. Please try again."
     },
     "groups": {
-      "window": "Window size"
+      "window": "Window size presets"
     },
     "hints": {
       "window": "Outer window size; capture and video dimensions may differ.",

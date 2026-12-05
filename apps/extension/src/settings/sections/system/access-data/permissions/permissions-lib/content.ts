@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, XCircle } from 'lucide-react';
+import { AlertCircle, CheckCircle2, CircleDashed, HelpCircle, XCircle } from 'lucide-react';
 
 import { translate } from '../../../../../../platform/i18n';
 import type { PermissionContent, PermissionInfo } from './types';
@@ -56,9 +56,21 @@ export function getPermissionContent(permission: PermissionInfo): PermissionCont
       badgeIcon: CheckCircle2,
       badgeText: t('settings.permissions.statusGranted'),
       badgeTone:
-        'border-[color:color-mix(in_srgb,var(--sniptale-color-success)_24%,transparent)] ' +
-        'bg-[color:color-mix(in_srgb,var(--sniptale-color-success)_10%,transparent)] ' +
+        'border-[color:color-mix(in_srgb,var(--sniptale-color-success)_28%,transparent)] ' +
+        'bg-[color:color-mix(in_srgb,var(--sniptale-color-success)_8%,transparent)] ' +
         'text-[var(--sniptale-color-success)]',
+    };
+  }
+
+  if (permission.state === 'prompt') {
+    return {
+      ...details,
+      badgeIcon: CircleDashed,
+      badgeText: t('settings.permissions.statusNotGranted'),
+      badgeTone:
+        'border-[color:color-mix(in_srgb,var(--sniptale-color-warning)_30%,transparent)] ' +
+        'bg-[color:color-mix(in_srgb,var(--sniptale-color-warning)_8%,transparent)] ' +
+        'text-[color:color-mix(in_srgb,var(--sniptale-color-warning)_85%,var(--sniptale-color-text-primary)_15%)]',
     };
   }
 
@@ -68,8 +80,8 @@ export function getPermissionContent(permission: PermissionInfo): PermissionCont
       badgeIcon: XCircle,
       badgeText: t('settings.permissions.statusDenied'),
       badgeTone:
-        'border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_24%,transparent)] ' +
-        'bg-[color:color-mix(in_srgb,var(--sniptale-color-danger)_10%,transparent)] ' +
+        'border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_28%,transparent)] ' +
+        'bg-[color:color-mix(in_srgb,var(--sniptale-color-danger)_8%,transparent)] ' +
         'text-[var(--sniptale-color-danger)]',
     };
   }
@@ -80,16 +92,19 @@ export function getPermissionContent(permission: PermissionInfo): PermissionCont
       badgeIcon: AlertCircle,
       badgeText: t('settings.permissions.statusError'),
       badgeTone:
-        'border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_24%,transparent)] ' +
-        'bg-[color:color-mix(in_srgb,var(--sniptale-color-danger)_10%,transparent)] ' +
+        'border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_28%,transparent)] ' +
+        'bg-[color:color-mix(in_srgb,var(--sniptale-color-danger)_8%,transparent)] ' +
         'text-[var(--sniptale-color-danger)]',
     };
   }
 
   return {
     ...details,
-    badgeIcon: AlertCircle,
+    badgeIcon: HelpCircle,
     badgeText: t('settings.permissions.statusUnknown'),
-    badgeTone: 'text-[var(--sniptale-color-text-dim)]',
+    badgeTone:
+      'border-[var(--sniptale-color-border-soft)] ' +
+      'bg-[color:color-mix(in_srgb,var(--sniptale-color-text-dim)_10%,transparent)] ' +
+      'text-[var(--sniptale-color-text-secondary)]',
   };
 }

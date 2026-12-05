@@ -73,14 +73,23 @@ export function QuickActionsList(props: {
   return (
     <SettingsCollection
       ariaLabel={translate('settings.quickActions.savedActionsLabel')}
+      title={
+        props.state.actions.length > 0
+          ? translate('settings.quickActions.savedActionsLabel')
+          : undefined
+      }
       items={items}
       state={props.state.isLoading ? 'loading' : 'ready'}
       emptyState={
         props.state.editingId ? null : (
           <div>
-            <Zap size={32} className="mx-auto mb-3" />
-            <p>{translate('settings.quickActions.emptyTitle')}</p>
-            <p>{translate('settings.quickActions.emptyDescriptionPrefix')}</p>
+            <Zap size={28} className="mx-auto mb-2.5 text-[var(--sniptale-color-text-dim)]" />
+            <p className="mb-1 text-sm text-[var(--sniptale-color-text-primary)]">
+              {translate('settings.quickActions.emptyTitle')}
+            </p>
+            <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
+              {translate('settings.quickActions.emptyDescriptionPrefix')}
+            </p>
           </div>
         )
       }

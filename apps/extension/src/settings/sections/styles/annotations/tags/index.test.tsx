@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { AnnotationTemplateTagState } from '@sniptale/runtime-contracts/highlighter/annotation-template-tags';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi, beforeAll } from 'vitest';
@@ -7,23 +8,26 @@ import {
   prepareSettingsTranslations,
 } from '../../../../catalog-fixture.test-support';
 
-const controller = vi.hoisted(() => ({
-  actions: {
-    create: vi.fn(async () => true),
-    delete: vi.fn(async () => true),
-    merge: vi.fn(async () => true),
-    rename: vi.fn(async () => true),
-    reset: vi.fn(async () => true),
-  },
-  error: false,
-  isLoading: false,
-  state: {
+const controller = vi.hoisted(() => {
+  const state: AnnotationTemplateTagState = {
     activeFilterTagIds: [],
     schemaVersion: 1,
     tags: [{ id: 'review', label: 'Review' }],
-  },
-  usage: new Map([['review', 3]]),
-}));
+  };
+  return {
+    actions: {
+      create: vi.fn(async () => true),
+      delete: vi.fn(async () => true),
+      merge: vi.fn(async () => true),
+      rename: vi.fn(async () => true),
+      reset: vi.fn(async () => true),
+    },
+    error: false,
+    isLoading: false,
+    state,
+    usage: new Map([['review', 3]]),
+  };
+});
 
 vi.mock('./controller', () => ({ useAnnotationTemplateTagsController: () => controller }));
 import { AnnotationTemplateTagsSettings } from '.';
@@ -112,6 +116,31 @@ it('supports merge and confirmed deletion and renders loading, error, and empty 
   act(() => root.unmount());
   host.remove();
   controller.state.tags = [{ id: 'review', label: 'Review' }];
+});
+
+it('counts only custom tags against the remaining custom tag limit', async () => {
+  controller.state.tags = [
+    { id: 'sys-1', label: 'Sniptale', origin: 'system' as const },
+    { id: 'sys-2', label: 'Paper', origin: 'system' as const },
+    { id: 'sys-3', label: 'Neon', origin: 'system' as const },
+    { id: 'sys-4', label: 'Editorial', origin: 'system' as const },
+    { id: 'sys-5', label: 'Retro', origin: 'system' as const },
+    { id: 'review', label: 'Review', origin: 'user' as const },
+  ];
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<AnnotationTemplateTagsSettings />));
+    const status = host.querySelector('[role="status"]');
+    expect(status?.textContent).toContain('1');
+    expect(status?.textContent).toContain('32');
+    expect(status?.textContent).not.toContain('37');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    controller.state.tags = [{ id: 'review', label: 'Review' }];
+  }
 });
 
 vi.mock('../../../../../platform/i18n/catalog-transport', () => ({

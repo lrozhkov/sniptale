@@ -9,7 +9,7 @@ export function MediaQualitySection(props: {
 }) {
   const view = props.view === 'video' ? 'video' : 'image';
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <SettingsSubpageTabs
         activeId={view}
         ariaLabel={translate('settings.navigation.mediaQuality')}

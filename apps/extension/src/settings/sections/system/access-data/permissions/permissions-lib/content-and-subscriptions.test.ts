@@ -111,6 +111,14 @@ it('builds translated permission content for granted, denied, error, unknown, an
     expect.objectContaining({
       name: 'settings.permissions.clipboardName',
       description: 'settings.permissions.clipboardDescription',
+      badgeText: 'settings.permissions.statusNotGranted',
+    })
+  );
+
+  expect(getPermissionContent(createPermissionInfo({ id: 'camera', state: 'unknown' }))).toEqual(
+    expect.objectContaining({
+      name: 'settings.permissions.cameraName',
+      description: 'settings.permissions.cameraDescription',
       badgeText: 'settings.permissions.statusUnknown',
     })
   );

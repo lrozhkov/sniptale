@@ -1,81 +1,119 @@
-import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import type { Ref } from 'react';
+import {
+  createContext,
+  useContext,
+  useId,
+  useMemo,
+  type ButtonHTMLAttributes,
+  type ComponentType,
+  type Ref,
+} from 'react';
+import { useCommandPress } from '@sniptale/ui/control-language/press';
+import { InspectorSectionTabs } from '../../ui/inspector-section-tabs';
+import './subpage-tabs.css';
 
+const SettingsSubpageTabsDisabledContext = createContext(false);
+
+function EmptyTabIcon() {
+  return null;
+}
+
+function SettingsSubpageTabButton({
+  label,
+  className,
+  children,
+  disabled: buttonDisabled,
+  onClick,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+  const groupDisabled = useContext(SettingsSubpageTabsDisabledContext);
+  const disabled = Boolean(groupDisabled || buttonDisabled);
+  const active = props['aria-selected'] === true || props['aria-selected'] === 'true';
+  const press = useCommandPress({ ...props, disabled, onClick });
+
+  return (
+    <button
+      {...props}
+      {...press.props}
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-current={active ? 'page' : undefined}
+      disabled={disabled}
+      className={`review-command sniptale-settings-subpage-tab ${className ?? ''}`}
+      data-command-press=""
+      data-pressing={press.pressed ? 'true' : undefined}
+    >
+      <span className="review-command-content sniptale-command-content">{children}</span>
+    </button>
+  );
+}
+
+/** Reuses Gallery Video Review's top track section switcher (`InspectorSectionTabs` `track` variant). */
 export function SettingsSubpageTabs(props: {
   activeId: string;
   ariaLabel: string;
   disabled?: boolean;
-  items: readonly { id: string; label: string }[];
+  items: readonly { id: string; label: string; icon?: ComponentType<{ size?: number }> }[];
   navRef?: Ref<HTMLElement>;
   onChange?: ((id: string) => void) | undefined;
   placement?: 'inline' | 'sticky';
 }) {
+  const id = useId();
   const sticky = props.placement !== 'inline';
+  const tabItems = useMemo(
+    () =>
+      props.items.map((item) => ({
+        id: item.id,
+        label: item.label,
+        icon: item.icon ?? EmptyTabIcon,
+      })),
+    [props.items]
+  );
+
   return (
-    <nav
-      ref={props.navRef}
-      aria-label={props.ariaLabel}
-      data-ui="settings.subpage-tabs"
-      data-sticky={sticky ? 'true' : undefined}
-      className={[
-        'flex flex-nowrap gap-1 overflow-x-auto',
-        sticky
-          ? [
-              'sticky z-20 border-b border-[var(--sniptale-color-border-soft)]',
-              '-top-[var(--settings-scroll-inset-top,0px)]',
-              '-mt-[var(--settings-scroll-inset-top,0px)]',
-              'pt-[var(--settings-scroll-inset-top,0px)]',
-              '-mx-[var(--settings-scroll-inset-x,0px)]',
-              'px-[var(--settings-scroll-inset-x,0px)]',
-            ].join(' ')
-          : '',
-      ].join(' ')}
-      style={
-        sticky
-          ? {
-              backgroundColor: 'var(--sniptale-color-surface-canvas)',
-              backgroundImage:
-                'linear-gradient(var(--sniptale-color-surface-panel), var(--sniptale-color-surface-panel))',
-            }
-          : undefined
-      }
-    >
-      {props.items.map((item) => {
-        const active = props.activeId === item.id;
-        return (
-          <ContentToolbarButton
-            tone="outline"
-            active={active}
-            title={item.label}
-            key={item.id}
-            type="button"
-            disabled={props.disabled}
-            aria-current={active ? 'page' : undefined}
-            onClick={() => props.onChange?.(item.id)}
-            className={[
-              'relative !h-8 min-h-8 !w-auto flex-none whitespace-nowrap rounded-[4px] !px-3 !py-1',
-              '!border-transparent !bg-transparent text-[13px] leading-[18px] font-normal',
-              'transition-colors',
-              'focus-visible:outline-none focus-visible:text-[var(--sniptale-color-text-primary)]',
-              active
-                ? [
-                    'font-medium text-[var(--sniptale-color-text-primary)]',
-                    '[--sniptale-control-font-weight:var(--sniptale-control-font-weight-active)]',
-                    '[--sniptale-control-font-weight-hover:var(--sniptale-control-font-weight-active)]',
-                    "after:!block after:!content-[''] after:pointer-events-none",
-                    'after:absolute after:inset-x-0 after:bottom-0 after:h-0.5',
-                    'after:bg-[var(--sniptale-color-accent)]',
-                  ].join(' ')
-                : [
-                    'text-[var(--sniptale-color-text-secondary)]',
-                    'hover:text-[var(--sniptale-color-text-primary)]',
-                  ].join(' '),
-            ].join(' ')}
-          >
-            {item.label}
-          </ContentToolbarButton>
-        );
-      })}
-    </nav>
+    <SettingsSubpageTabsDisabledContext value={Boolean(props.disabled)}>
+      <nav
+        ref={props.navRef}
+        aria-label={props.ariaLabel}
+        data-ui="settings.subpage-tabs"
+        data-sticky={sticky ? 'true' : undefined}
+        className={[
+          'sniptale-settings-subpage-tabs flex flex-nowrap overflow-x-auto',
+          sticky
+            ? [
+                'sticky top-0 z-20 border-b border-[var(--sniptale-color-border-soft)] py-2',
+                '-mt-[var(--settings-scroll-inset-top,0px)]',
+                '-mx-[var(--settings-scroll-inset-x,0px)]',
+                'px-[var(--settings-scroll-inset-x,0px)]',
+              ].join(' ')
+            : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        style={
+          sticky
+            ? {
+                backgroundColor: 'var(--sniptale-color-surface-canvas)',
+                backgroundImage:
+                  'linear-gradient(var(--sniptale-color-surface-panel), var(--sniptale-color-surface-panel))',
+              }
+            : undefined
+        }
+      >
+        <InspectorSectionTabs
+          Button={SettingsSubpageTabButton}
+          dataUi="settings.subpage-tabs.bar"
+          id={id}
+          value={props.activeId}
+          items={tabItems}
+          label={props.ariaLabel}
+          variant="track"
+          requireFullTrackLabels
+          onChange={(next) => {
+            if (!props.disabled) props.onChange?.(next);
+          }}
+        />
+      </nav>
+    </SettingsSubpageTabsDisabledContext>
   );
 }

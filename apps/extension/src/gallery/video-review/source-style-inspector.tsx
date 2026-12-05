@@ -24,7 +24,7 @@ import {
   type ReviewInspectorSection,
 } from './inspector-sections';
 import { ReviewPresetField } from './preset-drawer';
-import { ReviewMediaPresetPreview } from './preset-preview';
+import { ReviewMediaPresetPreview } from '../../ui/preset-drawer/media-preview';
 import { ReviewWindowHeaderSettings } from './scene-inspector';
 import { ReviewSourceStyleTransitionEdge } from './transition-preset-fields';
 

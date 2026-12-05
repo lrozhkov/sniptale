@@ -1,6 +1,5 @@
 import { translate } from '../../../../../platform/i18n';
 import { NumericRow } from '../../../../../ui/compact-inspector-controls';
-import { SettingsControlRow } from '../../../../section-surface';
 import type { useImageSettingsSection } from './controller';
 
 export function ImageSettingsSectionQuality({
@@ -11,15 +10,12 @@ export function ImageSettingsSectionQuality({
   const qualityValue = state.isQualityDisabled ? 100 : state.imageQuality;
 
   return (
-    <SettingsControlRow
-      label={translate('imageSettings.section.qualityLabel')}
-      className="!max-w-[480px]"
-    >
+    <div data-ui="settings.control-row" className="w-full min-w-0">
       <NumericRow
         appearance="plain"
+        rangePresentation="field"
         className="w-full"
         label={translate('imageSettings.section.qualityLabel')}
-        labelVisible={false}
         min={1}
         max={100}
         step={1}
@@ -30,6 +26,6 @@ export function ImageSettingsSectionQuality({
         onPreviewValue={state.handleQualityPreview}
         onCommitValue={(quality) => void state.handleQualityCommit(quality)}
       />
-    </SettingsControlRow>
+    </div>
   );
 }

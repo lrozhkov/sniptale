@@ -39,6 +39,19 @@ vi.mock('../../../../section-surface/panel-controls', () => ({
   SettingsRange: (props: React.InputHTMLAttributes<HTMLInputElement>) => (
     <input type="range" {...props} />
   ),
+  SettingsStateChoice: ({
+    label,
+    onChange,
+    value,
+  }: {
+    label: string;
+    onChange: (next: boolean) => void;
+    value: boolean;
+  }) => (
+    <button type="button" aria-label={label} aria-pressed={value} onClick={() => onChange(!value)}>
+      toggle
+    </button>
+  ),
   SettingsSwitch: ({ checked, onClick }: { checked: boolean; onClick: () => void }) => (
     <button type="button" aria-pressed={checked} onClick={onClick}>
       toggle

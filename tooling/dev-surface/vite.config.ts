@@ -15,6 +15,7 @@ import {
   createZodRuntimeFallbackPlugin,
 } from '../../apps/extension/build/injected-build-support.ts';
 import { layoutPolicy } from '../../apps/extension/build/layout.ts';
+import { SURFACE_PROFILES } from './profiles.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const sandboxPage = '/apps/extension/src/effect-runtime-sandbox/index.html';
@@ -178,6 +179,14 @@ export default defineConfig({
       transformIndexHtml: {
         order: 'pre',
         handler(html, context) {
+          if (context.filename === resolve(root, SURFACE_PROFILES.settings.route.slice(1)))
+            return html
+              .replace('<html ', '<html data-sniptale-dev-surface ')
+              .replace(
+                '<div id="root"></div>',
+                '<p id="dev-surface-status" role="status">Preparing development surface…</p>\n    <div id="root"></div>'
+              )
+              .replace('src="./index.tsx"', 'src="/tooling/test/harness/dev-surface.ts"');
           if (context.filename !== resolve(root, 'tooling/test/harness/dev-surface.html'))
             return html;
           return html.replace(

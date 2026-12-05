@@ -37,6 +37,7 @@ vi.mock('../../../../../ui/highlighter-preset-editor', () => ({
 }));
 
 import { HighlighterSectionContent } from './content';
+import { SettingsPresetEditorDrawer } from '../preset-editor-drawer';
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -116,7 +117,9 @@ function verifyRenderedState({ preset, presets, props }: ReturnType<typeof creat
   expect(container?.querySelector('[data-testid="effects-panel"]')).toBeNull();
   expect(borderPresetEditorPropsSpy).toHaveBeenCalledWith(
     expect.objectContaining({
+      dialogContainer: SettingsPresetEditorDrawer,
       isOpen: true,
+      isSaving: false,
       onSave: presets.handleSavePreset,
       preset,
     })

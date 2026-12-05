@@ -94,10 +94,11 @@ it('keeps the global menu disabled while allowing a saved tree draft', async () 
   expect(container?.querySelector('[role="tree"]')).toBeTruthy();
   expect(updateContextMenu).not.toHaveBeenCalled();
 
-  const ownerToggle = container?.querySelector<HTMLButtonElement>(
-    'button[aria-label="Показывать меню Sniptale"]'
+  const enableChoice = container?.querySelector<HTMLButtonElement>(
+    '[role="radiogroup"] button[role="radio"][aria-checked="false"]'
   );
-  ownerToggle?.click();
+  expect(enableChoice).toBeTruthy();
+  await act(async () => enableChoice?.click());
   expect(updateContextMenu).toHaveBeenCalledWith({ enabled: true });
 });
 

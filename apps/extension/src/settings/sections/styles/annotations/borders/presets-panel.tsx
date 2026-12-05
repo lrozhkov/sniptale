@@ -90,14 +90,16 @@ export function HighlighterPresetsPanel({ presets, settings }: HighlighterPreset
       <SettingsCollection
         ariaLabel={translate('highlighter.section.presetsLabel')}
         toolbarControls={
-          <AnnotationTemplateQueryControls
-            activeFilterTagIds={tagState.state.activeFilterTagIds}
-            disabled={tagState.isLoading || tagState.error}
-            onActiveFilterTagIdsChange={tagState.setActiveFilterTagIds}
-            onQueryChange={setQuery}
-            query={query}
-            tags={tagState.state.tags}
-          />
+          <div className="w-full max-w-[320px]">
+            <AnnotationTemplateQueryControls
+              activeFilterTagIds={tagState.state.activeFilterTagIds}
+              disabled={tagState.isLoading || tagState.error}
+              onActiveFilterTagIdsChange={tagState.setActiveFilterTagIds}
+              onQueryChange={setQuery}
+              query={query}
+              tags={tagState.state.tags}
+            />
+          </div>
         }
         items={items}
         addAction={{

@@ -13,6 +13,7 @@ type HighlighterSectionStatus = Pick<
 type HighlighterPresetViewState = {
   editingPreset: BorderPreset | undefined;
   isEditorOpen: boolean;
+  isSaving?: boolean;
 };
 type HighlighterSectionActions = ReturnType<typeof createHighlighterCrudActions> &
   ReturnType<typeof createHighlighterOrderingActions>;
@@ -36,11 +37,13 @@ export function useHighlighterSection(): HighlighterSectionController {
   const persistenceState = useHighlighterSectionState();
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [editingPreset, setEditingPreset] = useState<BorderPreset | undefined>(undefined);
+  const [isSaving, setIsSaving] = useState(false);
 
   const crudActions = createHighlighterCrudActions({
     ...persistenceState,
     setEditingPreset,
     setIsEditorOpen,
+    setIsSaving,
   });
   const orderingActions = createHighlighterOrderingActions({
     ...persistenceState,
@@ -50,6 +53,7 @@ export function useHighlighterSection(): HighlighterSectionController {
   const presets = {
     editingPreset,
     isEditorOpen,
+    isSaving,
     ...crudActions,
     ...orderingActions,
     handleSetDefaultPreset: settingsActions.handleSetDefaultPreset,

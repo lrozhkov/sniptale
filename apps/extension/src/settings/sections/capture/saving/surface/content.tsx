@@ -1,21 +1,22 @@
-import type { CaptureActionType } from '../../../../../contracts/settings';
 import {
   settingsCompactWorkbenchClassName,
   settingsSectionClassName,
 } from '../../../../section-surface';
-import type { SavePresetsListProps, SavePresetsRowHandlers } from '../state/types';
-import { CaptureActionRow, DownloadPresetRows } from './cards';
+import { SavePresetEditorModal } from '../editor-modal';
+import type {
+  SavePresetDefaultField,
+  SavePresetsListProps,
+  SavePresetsRowHandlers,
+} from '../state/types';
+import { DownloadPresetRows } from './cards';
 import { PresetsList } from './list/root';
 
 type SavePresetsSectionContentProps = {
-  captureAction: CaptureActionType;
-  captureActionOptions: { value: CaptureActionType; label: string }[];
   closeDeleteDialog: () => void;
   closeEditor: () => void;
   defaultExportPresetId: string | null;
   defaultImagePresetId: string | null;
   defaultVideoPresetId: string | null;
-  handleCaptureActionChange: (value: CaptureActionType) => Promise<void>;
   handleDefaultExportChange: (value: string) => Promise<void>;
   handleDefaultImageChange: (value: string) => Promise<void>;
   handleDefaultVideoChange: (value: string) => Promise<void>;
@@ -24,8 +25,9 @@ type SavePresetsSectionContentProps = {
   handleTogglePresetEnabled: SavePresetsRowHandlers['onToggleEnabled'];
   isLoading: boolean;
   openEditor: SavePresetsRowHandlers['onEdit'];
+  openEditorForDefaultField?: (field: SavePresetDefaultField) => void;
   presetOptions: { value: string; label: string }[];
-  view: 'settings' | 'templates' | 'files';
+  view: 'templates' | 'files';
 } & Pick<
   SavePresetsListProps,
   | 'confirmDelete'
@@ -67,26 +69,28 @@ export function SavePresetsSectionContent(props: SavePresetsSectionContentProps)
   }
 
   return (
-    <div className={`${settingsSectionClassName} ${settingsCompactWorkbenchClassName} !space-y-0`}>
-      {props.view === 'settings' ? (
-        <CaptureActionRow
-          captureAction={props.captureAction}
-          captureActionOptions={props.captureActionOptions}
-          isLoading={props.isLoading}
-          onCaptureActionChange={props.handleCaptureActionChange}
+    <div className={`${settingsSectionClassName} ${settingsCompactWorkbenchClassName}`}>
+      <DownloadPresetRows
+        defaultExportPresetId={props.defaultExportPresetId}
+        defaultImagePresetId={props.defaultImagePresetId}
+        defaultVideoPresetId={props.defaultVideoPresetId}
+        isEditorOpen={props.isEditorOpen}
+        isLoading={props.isLoading}
+        {...(props.openEditorForDefaultField
+          ? { onAddPresetForField: props.openEditorForDefaultField }
+          : {})}
+        onDefaultExportChange={props.handleDefaultExportChange}
+        onDefaultImageChange={props.handleDefaultImageChange}
+        onDefaultVideoChange={props.handleDefaultVideoChange}
+        presetOptions={props.presetOptions}
+      />
+      {props.isEditorOpen ? (
+        <SavePresetEditorModal
+          onClose={props.closeEditor}
+          onSave={props.handleSavePreset}
+          {...(props.editingPreset === undefined ? {} : { preset: props.editingPreset })}
         />
-      ) : (
-        <DownloadPresetRows
-          defaultExportPresetId={props.defaultExportPresetId}
-          defaultImagePresetId={props.defaultImagePresetId}
-          defaultVideoPresetId={props.defaultVideoPresetId}
-          isLoading={props.isLoading}
-          onDefaultExportChange={props.handleDefaultExportChange}
-          onDefaultImageChange={props.handleDefaultImageChange}
-          onDefaultVideoChange={props.handleDefaultVideoChange}
-          presetOptions={props.presetOptions}
-        />
-      )}
+      ) : null}
     </div>
   );
 }

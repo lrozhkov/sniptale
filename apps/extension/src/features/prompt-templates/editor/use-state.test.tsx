@@ -193,6 +193,45 @@ describe('prompt template editor keyboard shortcuts', () => {
     expect(preventDefault).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('blocks Escape dismissal while saving is in progress', async () => {
+    const onClose = vi.fn();
+    await renderHarness({ isLoading: true, onClose });
+
+    const preventDefault = vi.fn();
+    act(() => {
+      getState().actions.handleKeyDown({
+        key: 'Escape',
+        preventDefault,
+      });
+    });
+
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('tracks hasUnsavedChanges against the initial template values', async () => {
+    await renderHarness({
+      template: {
+        id: 'template-1',
+        name: 'Summary',
+        content: 'Summarize',
+      },
+    });
+    expect(getState().hasUnsavedChanges).toBe(false);
+
+    act(() => {
+      getState().fields.setName('Updated');
+    });
+    await flushEffects();
+    expect(getState().hasUnsavedChanges).toBe(true);
+
+    act(() => {
+      getState().fields.setName('Summary');
+    });
+    await flushEffects();
+    expect(getState().hasUnsavedChanges).toBe(false);
+  });
 });
 
 it('does not move the caret back to Name after the user enters Content', async () => {

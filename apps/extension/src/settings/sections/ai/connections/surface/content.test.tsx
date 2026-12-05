@@ -32,3 +32,29 @@ it.each([
   expect(node.querySelector('textarea')).toBeNull();
   act(() => root.unmount());
 });
+
+it('renders an inline load error alert with retry and hides empty cards when initial load fails', () => {
+  const reloadData = vi.fn(async () => undefined);
+  const state: AiProvidersSectionState = {
+    ...createState(),
+    loadError: 'Load failed',
+    providers: [],
+    models: [],
+    reloadData,
+  };
+  const node = document.createElement('div');
+  const root = createRoot(node);
+  act(() => root.render(<AIProvidersSectionContent state={state} view="integrations" />));
+
+  const alert = node.querySelector('[role="alert"]');
+  expect(alert?.textContent).toContain('Load failed');
+  expect(node.textContent).not.toContain('providers');
+  expect(node.textContent).not.toContain('models');
+
+  const retryButton = alert?.querySelector<HTMLButtonElement>('button');
+  expect(retryButton).not.toBeNull();
+  act(() => retryButton?.click());
+  expect(reloadData).toHaveBeenCalledTimes(1);
+
+  act(() => root.unmount());
+});

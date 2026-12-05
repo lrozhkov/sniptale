@@ -12,6 +12,7 @@ function buildControllerDataState(
 ): AiProvidersSectionControllerBuildProps['dataState'] {
   return {
     isLoading: dataState.isLoading,
+    loadError: dataState.loadError,
     models: dataState.models,
     providers: dataState.providers,
     selection: dataState.selection,

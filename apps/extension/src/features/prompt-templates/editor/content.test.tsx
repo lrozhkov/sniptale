@@ -19,14 +19,16 @@ vi.mock('@sniptale/ui/product-modal/actions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@sniptale/ui/product-modal/actions')>()),
   ProductActionButton: ({
     children,
+    compact,
     disabled,
     onClick,
   }: {
     children: React.ReactNode;
+    compact?: boolean;
     disabled?: boolean;
     onClick?: () => void;
   }) => (
-    <button disabled={disabled} onClick={onClick}>
+    <button data-compact={String(Boolean(compact))} disabled={disabled} onClick={onClick}>
       {children}
     </button>
   ),
@@ -96,6 +98,7 @@ function createState(overrides: Partial<EditorState> = {}): EditorState {
       setContent,
       setName,
     },
+    hasUnsavedChanges: false,
     validation: {
       errors: {},
       isDisabled: false,
@@ -158,6 +161,8 @@ async function verifyNewTemplateShell() {
 
   expect(onClose).toHaveBeenCalledTimes(1);
   expect(state.actions.handleSubmit).toHaveBeenCalledTimes(2);
+  expect(cancelButton?.dataset['compact']).toBe('true');
+  expect(saveButton?.dataset['compact']).toBe('true');
 }
 
 async function verifyEditShell() {
@@ -193,4 +198,40 @@ describe('prompt template editor content', () => {
 
   it('renders the new-template shell without submit errors', verifyNewTemplateShell);
   it('renders the edit shell, loading actions, and submit errors', verifyEditShell);
+  it('delegates container chrome to renderContainer when provided', async () => {
+    const onClose = vi.fn();
+    const requestClose = vi.fn();
+    const state = createState({ hasUnsavedChanges: true });
+
+    await renderContent(
+      <PromptTemplateEditorContent
+        isLoading={false}
+        onClose={onClose}
+        renderContainer={(containerProps) => (
+          <section
+            data-testid="custom-drawer"
+            data-dirty={String(containerProps.hasUnsavedChanges)}
+            data-title={containerProps.title}
+          >
+            {containerProps.children}
+            {containerProps.footer({ requestClose })}
+          </section>
+        )}
+        state={state}
+        submitError={null}
+      />
+    );
+
+    const drawer = container?.querySelector<HTMLElement>('[data-testid="custom-drawer"]');
+    expect(drawer?.dataset['dirty']).toBe('true');
+    expect(drawer?.dataset['title']).toBe('templates.editor.newTitle');
+    const cancelButton = [...(container?.querySelectorAll('button') ?? [])].find(
+      (button) => button.textContent === 'common.actions.cancel'
+    );
+    await act(async () => {
+      cancelButton?.click();
+    });
+    expect(requestClose).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

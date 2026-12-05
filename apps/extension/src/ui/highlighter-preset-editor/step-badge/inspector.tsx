@@ -80,27 +80,9 @@ function ColorEditor(props: {
   const SourceIcon = SOURCE_ICONS[props.source];
   const sourceTitle = `${translate('content.stepBadge.colorSourceLabel')} — ${getSourceLabel(props.source)}`;
   return (
-    <PropertyField label={props.label}>
-      <div className="flex min-w-0 items-center gap-1.5">
-        <fieldset
-          className={
-            props.source === 'custom'
-              ? 'm-0 min-w-0 flex-1 border-0 p-0'
-              : 'm-0 min-w-0 flex-1 border-0 p-0 opacity-55'
-          }
-          disabled={props.source !== 'custom'}
-        >
-          <CompactColorSelector
-            disabled={props.source !== 'custom'}
-            key={props.source}
-            label={props.label}
-            title={props.label}
-            value={value}
-            palette={PALETTE}
-            onChange={props.onColorChange}
-            {...(props.onOpenChange ? { onOpenChange: props.onOpenChange } : {})}
-          />
-        </fieldset>
+    <PropertyField
+      label={props.label}
+      trailing={
         <ProductGlassBoldButton
           aria-label={sourceTitle}
           data-step-badge-color-role={props.colorRole}
@@ -110,7 +92,27 @@ function ColorEditor(props: {
         >
           <SourceIcon aria-hidden="true" size={14} strokeWidth={2} />
         </ProductGlassBoldButton>
-      </div>
+      }
+    >
+      <fieldset
+        className={
+          props.source === 'custom'
+            ? 'm-0 min-w-0 w-full border-0 p-0'
+            : 'm-0 min-w-0 w-full border-0 p-0 opacity-55'
+        }
+        disabled={props.source !== 'custom'}
+      >
+        <CompactColorSelector
+          disabled={props.source !== 'custom'}
+          key={props.source}
+          label={props.label}
+          title={props.label}
+          value={value}
+          palette={PALETTE}
+          onChange={props.onColorChange}
+          {...(props.onOpenChange ? { onOpenChange: props.onOpenChange } : {})}
+        />
+      </fieldset>
     </PropertyField>
   );
 }
