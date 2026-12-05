@@ -1,7 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { ContentToolbarDivider } from '@sniptale/ui/content-toolbar';
 import { FloatingChromeToolbar, floatingChromeClassNames } from '@sniptale/ui/floating-chrome';
+import { useFloatingLayerDismissal } from '@sniptale/ui/floating-interactions/dismissal';
+import { useFloatingFocusOwner } from '../../../composition/frame-annotation-controls/popover/hooks';
 import { useEditorStore } from '../../state/useEditorStore';
 import type { EditorToolbarContentProps } from '../toolbar/types';
 import type { EditorFloatingDocumentController } from './document-bar';
@@ -27,38 +29,28 @@ function useDismissViewPopover(
   closeTransient: () => void
 ) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const focusOwner = useFloatingFocusOwner();
+  const anchorEl = activePopover
+    ? (rootRef.current?.querySelector<HTMLButtonElement>(
+        `[data-ui="editor.floating.view-controls.${activePopover}"]`
+      ) ?? null)
+    : null;
 
-  useEffect(() => {
-    const restoreFocus = () => {
-      if (activePopover) {
-        rootRef.current
-          ?.querySelector<HTMLButtonElement>(
-            `[data-ui="editor.floating.view-controls.${activePopover}"]`
-          )
-          ?.focus();
-      }
-    };
-    const handlePointerDown = (event: PointerEvent) => {
-      if (activePopover !== 'map' && !rootRef.current?.contains(event.target as Node)) {
-        closeTransient();
-        restoreFocus();
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented && activePopover) {
-        event.stopPropagation();
+  useFloatingLayerDismissal({
+    anchorEl,
+    closeOnEscape: true,
+    closeOnOutside: activePopover !== 'map',
+    focusOwner,
+    isOpen: activePopover !== null,
+    onClose: () => {
+      if (activePopover === 'map') {
         closeAny();
-        restoreFocus();
+      } else {
+        closeTransient();
       }
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [activePopover, closeAny, closeTransient]);
+    },
+    surfaceRef: rootRef,
+  });
 
   return rootRef;
 }
@@ -122,6 +114,7 @@ export function EditorFloatingViewControls(
         ref={toolbarRef}
         dataUi="editor.floating.view-controls"
         className={VIEW_CONTROLS_CLASS_NAME}
+        keyboardNavigation
         style={
           {
             '--editor-view-toolbar-width':

@@ -1,12 +1,17 @@
 import type { RefObject } from 'react';
 import { useEffect } from 'react';
 import { isComposedEventWithinElement } from '../dom-events';
+import {
+  useFloatingEscapeLayer,
+  type FloatingEscapeStack,
+} from '../floating-interactions/dismissal';
 
-interface GlassSelectDismissOptions {
+export interface GlassSelectDismissOptions {
   isOpen: boolean;
   setIsOpen: (value: boolean) => void;
   containerRef: RefObject<HTMLDivElement | null>;
   menuRef: RefObject<HTMLDivElement | null>;
+  escapeStack?: FloatingEscapeStack | null;
 }
 
 export function useGlassSelectDismiss({
@@ -14,8 +19,16 @@ export function useGlassSelectDismiss({
   setIsOpen,
   containerRef,
   menuRef,
+  escapeStack = null,
 }: GlassSelectDismissOptions) {
+  const ownerDocument =
+    containerRef.current?.ownerDocument ??
+    menuRef.current?.ownerDocument ??
+    (typeof document === 'undefined' ? null : document);
+
   useEffect(() => {
+    if (!isOpen || !ownerDocument) return;
+
     const handleClickOutside = (event: MouseEvent) => {
       if (
         isComposedEventWithinElement(event, containerRef.current) ||
@@ -27,28 +40,20 @@ export function useGlassSelectDismiss({
       setIsOpen(false);
     };
 
-    if (isOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-    }
+    ownerDocument.addEventListener('mousedown', handleClickOutside);
 
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
+      ownerDocument.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [containerRef, isOpen, menuRef, setIsOpen]);
+  }, [containerRef, isOpen, menuRef, ownerDocument, setIsOpen]);
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setIsOpen(false);
-      }
-    };
-
-    if (isOpen) {
-      document.addEventListener('keydown', handleKeyDown);
-    }
-
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, setIsOpen]);
+  useFloatingEscapeLayer({
+    enabled: isOpen,
+    escapeStack,
+    ownerDocument,
+    onEscape: () => {
+      setIsOpen(false);
+      return true;
+    },
+  });
 }

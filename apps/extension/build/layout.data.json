@@ -233,6 +233,12 @@
       "sourcePath": "tooling/test/harness/dev-surface.html",
       "rollupName": "testHarnessDevSurface",
       "mode": "test-e2e"
+    },
+    {
+      "outputPath": "tooling/test/harness/content-preparation.html",
+      "sourcePath": "tooling/test/harness/content-preparation.html",
+      "rollupName": "testHarnessContentPreparation",
+      "mode": "test-e2e"
     }
   ],
   "requiredReleaseArtifacts": [

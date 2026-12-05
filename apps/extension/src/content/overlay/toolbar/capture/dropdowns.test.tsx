@@ -219,6 +219,25 @@ describe('ToolbarCaptureMenuDropdowns', () => {
     expect(menuSurface?.className.includes('sniptale-popover-up')).toBe(false);
   });
 
+  it('activates timer options via keyboard click without stealing focus on pointer mousedown', () => {
+    const { select, close } = renderDigitMenu('timer', 3);
+    const items = container?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]');
+    expect(items?.length).toBe(3);
+
+    const mouseDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    act(() => items?.[1]?.dispatchEvent(mouseDown));
+    expect(mouseDown.defaultPrevented).toBe(true);
+    expect(select).not.toHaveBeenCalled();
+
+    act(() =>
+      items?.[1]?.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 })
+      )
+    );
+    expect(select).toHaveBeenCalledWith(7);
+    expect(close).toHaveBeenCalledWith(null);
+  });
+
   it('opens the vertical capture dropdown away from the reserved sidebar work area', () => {
     renderVerticalCaptureDropdownWithSidebarInset();
 

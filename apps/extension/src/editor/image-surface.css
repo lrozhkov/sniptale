@@ -41,6 +41,23 @@
 .sniptale-image-workspace button[data-command-icon='tool'][data-active='true']:hover {
   border-color: color-mix(in srgb, var(--sniptale-color-accent) 35%, transparent);
 }
+.sniptale-image-workspace
+  button[data-command-icon]:focus-visible:not([data-focus-restoration='pointer']) {
+  outline: 2px solid var(--sniptale-color-focus-ring);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+[data-sniptale-input-modality='pointer']
+  .sniptale-image-workspace
+  button[data-command-icon]:focus-visible,
+:host([data-sniptale-input-modality='pointer'])
+  .sniptale-image-workspace
+  button[data-command-icon]:focus-visible,
+.sniptale-image-workspace
+  button[data-command-icon][data-focus-restoration='pointer']:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
 
 .sniptale-image-workspace
   [data-ui='editor.floating.tool-rail']

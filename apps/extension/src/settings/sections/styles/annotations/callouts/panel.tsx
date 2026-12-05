@@ -19,6 +19,7 @@ import {
 } from '../../../../../ui/annotation-template-query';
 import { DEFAULT_ANNOTATION_SESSION_DEFAULTS } from '@sniptale/runtime-contracts/highlighter/border-preset';
 import { AnnotationNewSessionDefaults } from '../new-session-defaults';
+import { useDefaultAnnotationFramePreviewContext } from '../preview-frame-context';
 
 type Preset = NonNullable<CalloutPresetCatalogController['catalog']>['presets'][number];
 
@@ -36,6 +37,7 @@ export function CalloutPresetsPanel({
   const locale = useAppLocale();
   const [query, setQuery] = useState('');
   const tagState = useAnnotationTemplateTagState();
+  const previewFrame = useDefaultAnnotationFramePreviewContext();
   const sourcePresets = controller.catalog?.presets ?? [];
   const presets = queryAnnotationTemplateValues({
     activeFilterTagIds: tagState.state.activeFilterTagIds,
@@ -55,7 +57,13 @@ export function CalloutPresetsPanel({
       id: preset.id,
       title: getCalloutPresetDisplayName(preset, locale),
       meta: getConnectorLabel(preset.style.connector.kind),
-      preview: <CalloutPresetPreview placement={preset.placement} style={preset.style} />,
+      preview: (
+        <CalloutPresetPreview
+          frameColors={previewFrame.calloutFrameColors}
+          placement={preset.placement}
+          style={preset.style}
+        />
+      ),
       supplement: (
         <AnnotationTemplateTagChips
           tags={resolveAnnotationTemplateTags(preset.tagIds, tagState.state.tags)}

@@ -1,4 +1,5 @@
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
+import { focusFirstMenuItem } from '@sniptale/ui/floating-interactions/toolbar-navigation';
 import React from 'react';
 import { ToolbarDockingGuides } from './docking-guides';
 import { useToolbarModeTransition } from './mode-transition';
@@ -64,20 +65,49 @@ function useCustomizationFocus(
   editing: boolean,
   recording: boolean | undefined,
   menuOpen: boolean,
-  toolbarRef: ToolbarViewModel['derivedState']['toolbarRef']
+  toolbarRef: ToolbarViewModel['derivedState']['toolbarRef'],
+  focusOwner: ToolbarViewModel['toolbarMenuState']['focusOwner'] | undefined
 ) {
   const wasCustomizing = React.useRef(false);
   React.useLayoutEffect(() => {
     if (wasCustomizing.current && !editing && !recording && !menuOpen) {
-      toolbarRef.current
-        ?.querySelector<HTMLButtonElement>('[data-ui="content.toolbar.settings-button"]')
-        ?.focus({ preventScroll: true });
+      const target =
+        toolbarRef.current?.querySelector<HTMLButtonElement>(
+          '[data-ui="content.toolbar.settings-button"]'
+        ) ?? null;
+      if (focusOwner) {
+        focusOwner.restoreFocus(target);
+      } else {
+        target?.focus({ preventScroll: true });
+      }
     }
     wasCustomizing.current = editing;
-  }, [editing, recording, toolbarRef, menuOpen]);
+  }, [editing, focusOwner, recording, toolbarRef, menuOpen]);
 }
 
-function useToolbarDragGesture(derivedState: ToolbarViewModel['derivedState']) {
+function useKeyboardMenuAutoFocus(
+  activeMenuType: ToolbarViewModel['toolbarMenuState']['activeMenuType'],
+  toolbarRef: ToolbarViewModel['derivedState']['toolbarRef'],
+  focusOwner: ToolbarViewModel['toolbarMenuState']['focusOwner'] | undefined
+) {
+  const previousMenuRef = React.useRef(activeMenuType);
+  React.useEffect(() => {
+    const previousMenu = previousMenuRef.current;
+    previousMenuRef.current = activeMenuType;
+    if (!activeMenuType || activeMenuType === previousMenu || !focusOwner?.isKeyboardNavigation()) {
+      return;
+    }
+    const toolbar = toolbarRef.current;
+    if (!toolbar) return;
+    const menuList = toolbar.querySelector<HTMLElement>('.sniptale-toolbar-menu-list[role="menu"]');
+    focusFirstMenuItem(menuList);
+  }, [activeMenuType, focusOwner, toolbarRef]);
+}
+
+function useToolbarDragGesture(
+  derivedState: ToolbarViewModel['derivedState'],
+  focusOwner: ToolbarViewModel['toolbarMenuState']['focusOwner'] | undefined
+) {
   const [hasDragged, setHasDragged] = React.useState(false);
   const dragFocus = React.useRef<{ positioner: HTMLElement; previous: HTMLElement | null } | null>(
     null
@@ -88,9 +118,14 @@ function useToolbarDragGesture(derivedState: ToolbarViewModel['derivedState']) {
     dragFocus.current = null;
     if (!positioner.matches(':focus')) return;
     positioner.blur();
-    if (previous?.isConnected && !previous.closest('[inert]'))
-      previous.focus({ preventScroll: true });
-  }, [derivedState.isDragging]);
+    if (previous?.isConnected && !previous.closest('[inert]')) {
+      if (focusOwner) {
+        focusOwner.restoreFocus(previous);
+      } else {
+        previous.focus({ preventScroll: true });
+      }
+    }
+  }, [derivedState.isDragging, focusOwner]);
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!derivedState.freePlacement) {
@@ -119,9 +154,15 @@ export function ToolbarShellContent(props: {
 }) {
   const { toolbarProps, viewModel, onHoverCapture, onViewportChange } = props;
   const { derivedState } = viewModel;
-  const dragGesture = useToolbarDragGesture(derivedState);
+  const { focusOwner } = viewModel.toolbarMenuState;
+  const dragGesture = useToolbarDragGesture(derivedState, focusOwner);
   const uiScale = useContentUiScale();
   const menuOpen = viewModel.toolbarMenuState.activeMenuType !== null;
+  useKeyboardMenuAutoFocus(
+    viewModel.toolbarMenuState.activeMenuType,
+    derivedState.toolbarRef,
+    focusOwner
+  );
   useToolbarModeTransition({
     commitLayout: derivedState.commitLayout,
     toolbarRef: derivedState.toolbarRef,
@@ -139,7 +180,8 @@ export function ToolbarShellContent(props: {
     pageControls.editing,
     toolbarProps.videoRecordingMode,
     menuOpen,
-    derivedState.toolbarRef
+    derivedState.toolbarRef,
+    focusOwner
   );
   const recordingControls = useRecordingToolbarControls(
     toolbarProps.videoRecordingMode ?? false,
@@ -195,6 +237,7 @@ export function ToolbarShellContent(props: {
                 className="sniptale-content-ui-zoom-surface sniptale-content-toolbar-adopted"
                 dragging={derivedState.isDragging}
                 dataUi="content.toolbar.root"
+                keyboardNavigation={{ orientation: derivedState.displayMode }}
                 data-display-mode={derivedState.displayMode}
                 data-menu-side={
                   derivedState.displayMode === 'vertical'

@@ -7,6 +7,7 @@ export function InspectorDisclosureView(
   props: Omit<InspectorDisclosureProps, 'preferenceId' | 'initiallyOpen'> & {
     dataUi: string;
     summary?: string;
+    summaryLayout?: 'inline' | 'stacked';
     collapsedChevron?: 'down' | 'right';
     animated?: boolean;
     variant?: 'structural' | 'information';
@@ -24,6 +25,7 @@ export function InspectorDisclosureView(
       className={props.variant ? 'sniptale-disclosure' : undefined}
       data-variant={props.variant ?? 'structural'}
       data-level={level}
+      data-summary-layout={props.summaryLayout}
       data-collapsed-chevron={props.collapsedChevron}
       data-animated={props.animated ? 'true' : undefined}
       open={props.open}

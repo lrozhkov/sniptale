@@ -1,13 +1,11 @@
 import { HighlighterPresetEditorFooter } from '../footer';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type {
+  StepBadgeAnchor,
   StepBadgePreset,
   StepBadgeSettings,
 } from '@sniptale/runtime-contracts/highlighter/step-badge';
-import { ProductField, ProductInput } from '@sniptale/ui/product-form-controls';
-import { CategorizedInspector } from '@sniptale/ui/categorized-inspector';
-import { HighlighterManualInspectorSurface } from '../manual-inspector-surface';
-import { ContentPopoverSection } from '@sniptale/ui/content-popover-adapter';
+import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { ProductModal, ProductModalBody, ProductModalHeader } from '@sniptale/ui/product-modal';
 import { translate, useAppLocale } from '../../../platform/i18n';
 import {
@@ -16,10 +14,12 @@ import {
 } from '../../../features/highlighter/step-badge-presets/catalog';
 import { getStepBadgePresetDisplayName } from '../../../features/highlighter/step-badge-presets/display-name';
 import { usePresetEditorModalLifecycle } from '../modal-lifecycle';
+import { OverflowHintScope } from '../../compact-inspector-controls/overflow-hint';
+import { WorkspaceInspectorTabs } from '../../workspace-inspector-categories';
 import {
   getStepBadgeInspectorSections,
-  StepBadgeColorSection,
-  StepBadgeSizeSection,
+  StepBadgeAppearanceSection,
+  type StepBadgeInspectorSection,
 } from './inspector';
 import { StepBadgeCssSection } from './inspector-css';
 import { StepBadgePositionGrid } from './position-grid';
@@ -28,9 +28,17 @@ import { HighlighterPresetPropertyField as PropertyField } from '../inspector-fi
 import { getDefaultStepBadgeAlphabet } from '../../../composition/frame-annotation-controls/step-badge/helpers';
 import { AnnotationTemplateTagAssignment } from '../../annotation-template-query';
 import { SegmentedRow, ToggleField } from '../../compact-inspector-controls';
-import { useInspectorLayout } from '../../compact-inspector-controls/layout';
 import { InspectorFieldClear } from '../../compact-inspector-controls/text-field';
 import type { PresetEditorDialogContainer } from '../dialog-container';
+import {
+  PRESET_EDITOR_DIALOG_WIDTH,
+  PRESET_EDITOR_INSPECTOR_STYLE,
+  PREVIEW_FRAME_SWATCHES,
+  PresetEditorPreviewStage,
+  PreviewFrameColorSwatches,
+  type PreviewBackdrop,
+  type PreviewFramePreset,
+} from '../preview-stage';
 
 type StepBadgePresetEditorProps = {
   dialogContainer?: PresetEditorDialogContainer;
@@ -43,53 +51,52 @@ type StepBadgePresetEditorProps = {
   onSave: (preset: StepBadgePreset) => void | Promise<void>;
 };
 
-type PresetEditorSection = 'numbering' | 'position' | 'size' | 'colors' | 'css';
-
-const PREVIEW_FRAME = {
-  borderColor: '#f97316',
-  borderWidth: 4,
-  fillColor: '#fff7ed',
-  fillOpacity: 0.16,
-};
+function getAnchorPositionStyle(
+  anchor: StepBadgeAnchor,
+  offsets: readonly ('up' | 'down' | 'left' | 'right')[]
+): CSSProperties {
+  const vertical = anchor.startsWith('top') ? 0 : anchor.startsWith('bottom') ? 100 : 50;
+  const horizontal = anchor.endsWith('left') ? 0 : anchor.endsWith('right') ? 100 : 50;
+  const shiftX = (offsets.includes('right') ? 12 : 0) - (offsets.includes('left') ? 12 : 0);
+  const shiftY = (offsets.includes('down') ? 12 : 0) - (offsets.includes('up') ? 12 : 0);
+  return {
+    left: `${horizontal}%`,
+    top: `${vertical}%`,
+    transform: `translate(calc(-50% + ${shiftX}px), calc(-50% + ${shiftY}px))`,
+  };
+}
 
 function StepBadgePresetSettingsInspector(props: {
+  frame: PreviewFramePreset;
   onPatch: (value: Partial<StepBadgeSettings>) => void;
   settings: StepBadgeSettings;
 }) {
-  const sections = [...getStepBadgeInspectorSections()] as const;
-  const renderSection = (section: PresetEditorSection) => {
+  const sections = [...getStepBadgeInspectorSections()];
+  const renderSection = (section: StepBadgeInspectorSection) => {
     if (section === 'numbering') {
-      return <StepBadgePresetNumberingSection {...props} />;
-    }
-    if (section === 'position') {
       return (
-        <StepBadgePositionGrid
-          anchor={props.settings.anchor ?? 'top-left'}
-          offsets={props.settings.offsetDirections ?? []}
-          onAnchorChange={(anchor) => props.onPatch({ anchor })}
-          onOffsetToggle={(direction) =>
-            props.onPatch({
-              offsetDirections: toggleOffset(props.settings.offsetDirections ?? [], direction),
-            })
-          }
-        />
+        <div className="grid gap-2">
+          <StepBadgePresetNumberingSection onPatch={props.onPatch} settings={props.settings} />
+          <div className="border-t border-solid border-[var(--sniptale-color-border-soft)] pt-2">
+            <StepBadgePositionGrid
+              anchor={props.settings.anchor ?? 'top-left'}
+              offsets={props.settings.offsetDirections ?? []}
+              onAnchorChange={(anchor) => props.onPatch({ anchor })}
+              onOffsetToggle={(direction) =>
+                props.onPatch({
+                  offsetDirections: toggleOffset(props.settings.offsetDirections ?? [], direction),
+                })
+              }
+            />
+          </div>
+        </div>
       );
     }
-    if (section === 'size') {
+    if (section === 'appearance') {
       return (
-        <StepBadgeSizeSection
+        <StepBadgeAppearanceSection
           embedded
-          frame={PREVIEW_FRAME}
-          onChange={props.onPatch}
-          settings={props.settings}
-        />
-      );
-    }
-    if (section === 'colors') {
-      return (
-        <StepBadgeColorSection
-          embedded
-          frame={PREVIEW_FRAME}
+          frame={props.frame}
           onChange={props.onPatch}
           settings={props.settings}
         />
@@ -99,18 +106,21 @@ function StepBadgePresetSettingsInspector(props: {
   };
 
   return (
-    <ContentPopoverSection className="!p-0 overflow-hidden">
-      <HighlighterManualInspectorSurface>
-        <CategorizedInspector
-          ariaLabel={translate('content.stepBadge.manualNavigation')}
-          dataUi="shared.step-badge-preset-editor.inspector"
-          initialSection="numbering"
-          renderSection={renderSection}
-          sections={sections}
-          showSectionHeading
-        />
-      </HighlighterManualInspectorSurface>
-    </ContentPopoverSection>
+    <div
+      className="min-w-0"
+      data-ui="shared.highlighter-manual-inspector-surface"
+      style={PRESET_EDITOR_INSPECTOR_STYLE}
+    >
+      <WorkspaceInspectorTabs
+        ariaLabel={translate('content.stepBadge.manualNavigation')}
+        dataUi="shared.step-badge-preset-editor.inspector"
+        hideSectionHeading
+        initialSection="numbering"
+        renderSection={renderSection}
+        sectionFamily="annotation-step-badge-preset-editor"
+        sections={sections}
+      />
+    </div>
   );
 }
 
@@ -119,19 +129,18 @@ function StepBadgePresetNumberingSection(props: {
   settings: StepBadgeSettings;
 }) {
   const locale = useAppLocale();
-  const inspector = useInspectorLayout();
   const valueInputRef = useRef<HTMLInputElement>(null);
   const isAuto = props.settings.auto !== false;
   const valueLabel = translate('content.stepBadge.valueSection');
   return (
-    <div className={inspector ? 'sniptale-parameter-stack' : 'grid gap-3'}>
-      <ToggleField
-        presentation="segments"
-        label={translate('content.stepBadge.autoTitle')}
-        description={translate('content.stepBadge.autoHint')}
-        value={isAuto}
-        onChange={(auto) => props.onPatch({ auto })}
-      />
+    <div className="sniptale-parameter-stack">
+      <div title={translate('content.stepBadge.autoHint')}>
+        <ToggleField
+          label={translate('content.stepBadge.autoTitle')}
+          value={isAuto}
+          onChange={(auto) => props.onPatch({ auto })}
+        />
+      </div>
       {isAuto ? (
         <>
           <SegmentedRow<'number' | 'letter'>
@@ -195,43 +204,82 @@ function PresetEditorBody(props: {
 }) {
   const template = createStepBadgeTemplateFromSettings(props.settings);
   const nameRef = useRef<HTMLInputElement>(null);
-  const inspector = useInspectorLayout();
-  const nameInput = (
-    <ProductInput
-      ref={nameRef}
-      aria-label={translate('highlighter.stepBadgePresets.editor.name')}
-      placeholder={translate('highlighter.stepBadgePresets.editor.name')}
-      className="cursor-text"
-      maxLength={64}
-      style={{ cursor: 'text' }}
-      value={props.name}
-      onChange={(event) => props.setName(event.target.value)}
-    />
-  );
+  const [backdrop, setBackdrop] = useState<PreviewBackdrop>('light');
+  const [frameSwatch, setFrameSwatch] = useState(PREVIEW_FRAME_SWATCHES[0]!);
+  const anchor = props.settings.anchor ?? 'top-left';
+  const offsets = props.settings.offsetDirections ?? [];
+
   return (
-    <ProductModalBody compact className="space-y-4">
-      <div className="grid grid-cols-[4rem_minmax(0,1fr)] items-center gap-4">
-        <StepBadgePresetPreview settings={template} />
-        <div className="space-y-4">
-          <ProductField label={translate('highlighter.stepBadgePresets.editor.name')}>
-            {inspector ? (
-              <div className="sniptale-text-value" data-framed="">
-                {nameInput}
-                {props.name.length > 0 ? (
-                  <InspectorFieldClear
-                    label={translate('highlighter.stepBadgePresets.editor.name')}
-                    target={nameRef}
-                  />
-                ) : null}
-              </div>
-            ) : (
-              nameInput
-            )}
-          </ProductField>
+    <ProductModalBody compact className="space-y-3">
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-3">
+        <div className="min-w-0">
+          <label
+            className={[
+              'mb-1 block text-[13px] leading-[18px] font-normal',
+              'text-[var(--sniptale-color-text-secondary)]',
+            ].join(' ')}
+          >
+            {translate('highlighter.stepBadgePresets.editor.name')}
+          </label>
+          <div className="sniptale-text-value" data-framed="">
+            <ProductInput
+              ref={nameRef}
+              aria-label={translate('highlighter.stepBadgePresets.editor.name')}
+              placeholder={translate('highlighter.stepBadgePresets.editor.name')}
+              className="cursor-text"
+              maxLength={64}
+              style={{ cursor: 'text' }}
+              value={props.name}
+              onChange={(event) => props.setName(event.target.value)}
+            />
+            {props.name.length > 0 ? (
+              <InspectorFieldClear
+                label={translate('highlighter.stepBadgePresets.editor.name')}
+                target={nameRef}
+              />
+            ) : null}
+          </div>
+        </div>
+        <div className="min-w-0">
           <AnnotationTemplateTagAssignment onChange={props.setTagIds} value={props.tagIds} />
         </div>
       </div>
-      <StepBadgePresetSettingsInspector onPatch={props.onPatch} settings={props.settings} />
+      <div
+        className="grid grid-cols-[240px_minmax(0,1fr)] items-start gap-4"
+        data-ui="shared.step-badge-preset-editor.layout"
+      >
+        <PresetEditorPreviewStage
+          backdrop={backdrop}
+          controls={
+            <PreviewFrameColorSwatches onSelect={setFrameSwatch} selectedId={frameSwatch.id} />
+          }
+          dataUi="shared.step-badge-preset-editor.preview-panel"
+          onBackdropChange={setBackdrop}
+        >
+          <div
+            aria-hidden="true"
+            className="relative h-[96px] w-[140px] rounded-[6px]"
+            data-step-badge-preview-anchor={anchor}
+            data-ui="shared.step-badge-preset-editor.preview-frame"
+            style={{
+              backgroundColor: frameSwatch.fillColor,
+              border: `${frameSwatch.borderWidth}px solid ${frameSwatch.borderColor}`,
+            }}
+          >
+            <div
+              className="absolute transition-transform duration-150"
+              style={getAnchorPositionStyle(anchor, offsets)}
+            >
+              <StepBadgePresetPreview frame={frameSwatch} settings={template} />
+            </div>
+          </div>
+        </PresetEditorPreviewStage>
+        <StepBadgePresetSettingsInspector
+          frame={frameSwatch}
+          onPatch={props.onPatch}
+          settings={props.settings}
+        />
+      </div>
     </ProductModalBody>
   );
 }
@@ -291,25 +339,28 @@ export function StepBadgePresetEditor(props: StepBadgePresetEditorProps) {
   const hasUnsavedChanges =
     initialSnapshot !== null && JSON.stringify({ name, settings, tagIds }) !== initialSnapshot;
   const body = (
-    <PresetEditorBody
-      name={name}
-      onPatch={patch}
-      settings={settings}
-      setName={setName}
-      setTagIds={setTagIds}
-      tagIds={tagIds}
-    />
+    <OverflowHintScope>
+      <PresetEditorBody
+        name={name}
+        onPatch={patch}
+        settings={settings}
+        setName={setName}
+        setTagIds={setTagIds}
+        tagIds={tagIds}
+      />
+    </OverflowHintScope>
   );
   const resetProps = props.onReset ? { onReset: props.onReset } : {};
 
   if (DialogContainer) {
     return (
       <DialogContainer
+        dialogClassName="sniptale-highlighter-preset-editor-dialog"
         title={title}
         onClose={props.onClose}
         closeDisabled={props.isSaving}
         hasUnsavedChanges={hasUnsavedChanges}
-        width="460px"
+        width={PRESET_EDITOR_DIALOG_WIDTH}
       >
         {({ requestClose }) => (
           <>
@@ -332,8 +383,9 @@ export function StepBadgePresetEditor(props: StepBadgePresetEditorProps) {
   return (
     <div ref={modalRootRef} style={{ display: 'contents' }}>
       <ProductModal
+        dialogClassName="sniptale-highlighter-preset-editor-dialog"
         isOpen
-        width="400px"
+        width={PRESET_EDITOR_DIALOG_WIDTH}
         maxWidth="94vw"
         maxHeight="88vh"
         scrollable

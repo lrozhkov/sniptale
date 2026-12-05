@@ -16,6 +16,7 @@ vi.mock('../../../platform/i18n/catalog-transport', () => ({
 
 beforeAll(() => prepareContentTranslations('ru'));
 import { addStepBadgeReorderListener } from '../../platform/page-context/frame-events';
+import { translate } from '../../../platform/i18n';
 import { StepBadgePopoverContent } from '../../../composition/frame-annotation-controls/step-badge/body';
 import { DEFAULT_STEP_BADGE_TEMPLATE } from '../../../features/highlighter/step-badge-presets/catalog';
 import { createSystemStepBadgePresetCatalog } from '../../../features/highlighter/step-badge-presets/catalog';
@@ -124,11 +125,13 @@ function registerStepBadgeDisableActionTest(): void {
     expect(markup).toContain('sniptale-toolbar-menu-title');
     expect(markup).toContain('Нумерация');
     expect(markup).toContain('Назад к шаблонам');
-    expect(markup).toContain('Не сохранено');
+    expect(markup).toContain('Изменён');
+    expect(markup).toContain('data-ui="shared.settings-popover.status-badge"');
     expect(markup).toContain('sniptale-settings-popover-close');
     expect(markup).not.toContain('sniptale-glass-range-meta');
     expect(markup).toContain('data-ui="content.step-badge.manual-section"');
-    expect(markup).toContain('data-ui="shared.categorized-inspector.section-heading"');
+    expect(markup).toContain('data-ui="shared.step-badge-style-inspector"');
+    expect(markup).toContain('data-ui="content.template-fork.footer"');
     expect(markup).toContain('>Нумерация</span>');
     expect(markup).not.toContain('sniptale-glass-preset-list');
     expect(markup).toContain('Выключить');
@@ -137,7 +140,7 @@ function registerStepBadgeDisableActionTest(): void {
 }
 
 function registerStepBadgeConfigurePresetTest(): void {
-  it('forks the selected preset into the inline temporary editing mode', () => {
+  it('customizes the active preset from the footer into inline temporary editing mode', () => {
     const preset = createSystemStepBadgePresetCatalog()[0]!;
     const onApplyPreset = vi.fn();
     const onForkPreset = vi.fn();
@@ -183,18 +186,35 @@ function registerStepBadgeConfigurePresetTest(): void {
       );
     });
 
-    act(() =>
-      container?.querySelector<HTMLButtonElement>('.sniptale-callout-preset-action')?.click()
+    expect(container?.querySelector('.sniptale-callout-preset-action')).toBeNull();
+    expect(container?.querySelector('[data-template-fork-source]')).toBeNull();
+    expect(container?.textContent).not.toContain('Создать копию');
+    expect(container?.textContent).not.toContain('Скрыть из списка');
+    expect(
+      container?.querySelector('[data-ui="content.template-fork.customize-footer"]')
+    ).not.toBeNull();
+
+    const customizeButton = container?.querySelector<HTMLButtonElement>(
+      'button[data-settings-action="customize-current"]'
     );
+    expect(customizeButton).not.toBeNull();
+    act(() => customizeButton?.click());
 
     expect(onForkPreset).toHaveBeenCalledWith(preset);
     expect(onApplyPreset).not.toHaveBeenCalled();
     expect(container?.querySelector('nav')).not.toBeNull();
+    expect(
+      container?.querySelector('[data-ui="content.step-badge.manual-section"]')
+    ).not.toBeNull();
+    expect(container?.querySelector('[data-ui="content.template-fork.footer"]')).not.toBeNull();
+    expect(
+      container?.querySelector('[data-ui="content.template-fork.customize-footer"]')
+    ).toBeNull();
   });
 }
 
 function registerStepBadgeSharedViewActionsTest(): void {
-  it('dispatches shared preset, position, value, and mode actions', () => {
+  it('dispatches shared preset, position, value, and mode actions without copy or hide rows', () => {
     const presets = createSystemStepBadgePresetCatalog()
       .slice(0, 2)
       .map((preset, index) => ({
@@ -253,27 +273,47 @@ function registerStepBadgeSharedViewActionsTest(): void {
       )
     );
     const rows = [...container.querySelectorAll<HTMLElement>('.sniptale-callout-preset-row')];
-    const valueInput = container.querySelector<HTMLInputElement>('.sniptale-step-badge-input');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.style.minHeight).toBe('34px');
+    expect(rows[0]?.querySelectorAll('.sniptale-callout-preset-action')).toHaveLength(1);
+    expect(rows[1]?.querySelectorAll('.sniptale-callout-preset-action')).toHaveLength(0);
+    expect(container.querySelector('[data-template-fork-source]')).toBeNull();
+    expect(container.querySelector('button[title="Создать копию"]')).toBeNull();
+    expect(container.querySelector('button[title="Скрыть из списка"]')).toBeNull();
+    const disabledItem = rows[1]?.querySelector<HTMLButtonElement>('.sniptale-glass-preset-item');
+    expect(disabledItem?.disabled).toBe(true);
+
+    const anchorButton = container.querySelector<HTMLButtonElement>('button[title="top-center"]');
+    const offsetUpTitle = translate('content.stepBadge.offsetUp');
+    const offsetUpButton = container.querySelector<HTMLButtonElement>(
+      `button[title="${offsetUpTitle}"]`
+    );
+    const autoSwitch = container.querySelector<HTMLButtonElement>('.sniptale-glass-switch');
+    const valueInput = container.querySelector<HTMLInputElement>('input[aria-label="Значение"]');
+    expect(anchorButton).not.toBeNull();
+    expect(offsetUpButton).not.toBeNull();
+    expect(autoSwitch).not.toBeNull();
+    expect(valueInput).not.toBeNull();
+
     const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
     act(() => {
       rows[0]?.querySelector<HTMLButtonElement>('.sniptale-glass-preset-item')?.click();
-      rows.forEach((row) =>
-        row
-          .querySelectorAll<HTMLButtonElement>('.sniptale-callout-preset-action')
-          .forEach((button) => button.click())
-      );
-      container?.querySelector<HTMLButtonElement>('[data-step-badge-anchor="top-center"]')?.click();
-      container?.querySelector<HTMLButtonElement>('[data-offset-direction="up"]')?.click();
-      container?.querySelector<HTMLButtonElement>('.sniptale-glass-switch')?.click();
+      rows[0]?.querySelector<HTMLButtonElement>('.sniptale-callout-preset-action')?.click();
+      disabledItem?.click();
+      anchorButton?.click();
+      offsetUpButton?.click();
+      autoSwitch?.click();
       valueSetter?.call(valueInput, '22');
       valueInput?.dispatchEvent(new Event('input', { bubbles: true }));
     });
+    expect(onApply).toHaveBeenCalledTimes(1);
     expect(onApply).toHaveBeenCalledWith(presets[0]);
-    expect(onFork).toHaveBeenCalledTimes(2);
-    expect(onFork).toHaveBeenCalledWith(presets[0]);
-    expect(onFork).toHaveBeenCalledWith(presets[1]);
+    expect(onReset).toHaveBeenCalledTimes(1);
     expect(onReset).toHaveBeenCalledWith(presets[0]);
-    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(onFork).not.toHaveBeenCalled();
+    expect(onToggle).not.toHaveBeenCalled();
+    expect(onAnchorChange).toHaveBeenCalledWith('top-center');
+    expect(onOffsetToggle).toHaveBeenCalledWith('up');
     expect(onAutoModeChange).toHaveBeenCalledWith(true);
     expect(onValueChange).toHaveBeenCalledWith('22');
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('catalog failed');

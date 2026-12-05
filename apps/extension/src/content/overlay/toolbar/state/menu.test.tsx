@@ -3,7 +3,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { registerToolbarMenuEscapeOwner, useToolbarMenuState, type ToolbarMenuState } from './menu';
+import { getDocumentFloatingEscapeStack } from '@sniptale/ui/floating-interactions/dismissal';
+import { useToolbarMenuState, type ToolbarMenuState } from './menu';
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -103,27 +104,52 @@ describe('useToolbarMenuState', () => {
     window.removeEventListener('keydown', handleModeEscape, { capture: true });
   });
 
-  it('restores focus through the registered owner when Escape closes a menu', () => {
-    const trigger = document.createElement('button');
-    const menuItem = document.createElement('button');
-    document.body.append(trigger, menuItem);
-    const escapeOwner = vi.fn(() => {
-      getCurrentState().closeMenu('auto-blur');
-      trigger.focus();
+  it('closes a nested layer on the shared escape stack before closing the parent toolbar menu or mode', () => {
+    const modeEscapeHandler = vi.fn();
+    const handleModeEscape = (event: KeyboardEvent) => {
+      if (!event.defaultPrevented) {
+        modeEscapeHandler();
+      }
+    };
+    window.addEventListener('keydown', handleModeEscape, { capture: true });
+
+    let nestedOpen = true;
+    const closeNested = vi.fn(() => {
+      nestedOpen = false;
     });
-    const unregister = registerToolbarMenuEscapeOwner(escapeOwner);
-    act(() => getCurrentState().toggleMenu('auto-blur'));
-    menuItem.focus();
+    const unregisterNested = getDocumentFloatingEscapeStack(document).push({
+      onEscape: () => {
+        if (!nestedOpen) return false;
+        closeNested();
+        return true;
+      },
+    });
 
-    act(() =>
-      window.dispatchEvent(new KeyboardEvent('keydown', { cancelable: true, key: 'Escape' }))
-    );
+    try {
+      act(() => getCurrentState().toggleMenu('frame-style'));
 
-    expect(getCurrentState().activeMenuType).toBeNull();
-    expect(document.activeElement).toBe(trigger);
-    expect(escapeOwner).toHaveBeenCalledOnce();
-    unregister();
-    trigger.remove();
-    menuItem.remove();
+      const firstEscape = new KeyboardEvent('keydown', { cancelable: true, key: 'Escape' });
+      act(() => window.dispatchEvent(firstEscape));
+
+      expect(closeNested).toHaveBeenCalledOnce();
+      expect(getCurrentState().activeMenuType).toBe('frame-style');
+      expect(firstEscape.defaultPrevented).toBe(true);
+      expect(modeEscapeHandler).not.toHaveBeenCalled();
+
+      const secondEscape = new KeyboardEvent('keydown', { cancelable: true, key: 'Escape' });
+      act(() => window.dispatchEvent(secondEscape));
+
+      expect(getCurrentState().activeMenuType).toBeNull();
+      expect(secondEscape.defaultPrevented).toBe(true);
+      expect(modeEscapeHandler).not.toHaveBeenCalled();
+
+      const thirdEscape = new KeyboardEvent('keydown', { cancelable: true, key: 'Escape' });
+      act(() => window.dispatchEvent(thirdEscape));
+
+      expect(modeEscapeHandler).toHaveBeenCalledOnce();
+    } finally {
+      unregisterNested();
+      window.removeEventListener('keydown', handleModeEscape, { capture: true });
+    }
   });
 });

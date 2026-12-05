@@ -2,6 +2,7 @@ import { Magnet, Map, SlidersHorizontal } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ContentToolbarButton, ContentToolbarGroup } from '@sniptale/ui/content-toolbar';
 import { FloatingChromePanel, floatingChromeClassNames } from '@sniptale/ui/floating-chrome';
+import { FLOATING_INTERACTION_ROOT_ATTRIBUTE } from '@sniptale/ui/floating-interactions/target';
 import { translate } from '../../../platform/i18n';
 import { EditorViewportPreview } from '../viewport-preview';
 import { getDocumentRequiredTitle } from '../toolbar/section-helpers';
@@ -70,6 +71,7 @@ function ViewToolbarPopoverAnchor(props: {
       {props.open ? (
         <FloatingChromePanel
           dataUi={`editor.floating.view-controls.popover.${props.id}`}
+          {...{ [FLOATING_INTERACTION_ROOT_ATTRIBUTE]: 'true' }}
           className={
             props.variant === 'map' ? VIEW_MAP_POPOVER_CLASS_NAME : VIEW_POPOVER_CLASS_NAME
           }

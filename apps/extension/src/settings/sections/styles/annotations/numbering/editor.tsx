@@ -18,6 +18,14 @@ export function StepBadgePresetEditor({
       isOpen={controller.editor.isOpen}
       isSaving={controller.isSaving}
       onClose={controller.actions.closeEditor}
+      {...(controller.editor.preset && preset.origin === 'system' && preset.customized === true
+        ? {
+            onReset: async () => {
+              await controller.actions.reset(preset.id);
+              controller.actions.closeEditor();
+            },
+          }
+        : {})}
       onSave={controller.actions.save}
       preset={preset}
     />

@@ -20,6 +20,7 @@ import {
 } from '../../../selection/design-review';
 import { ToolbarDesignReviewControls } from './design-review';
 import type { ToolbarMenuState } from '../state/menu';
+import { createToolbarMenuFocusOwner } from '../state/menu-focus';
 
 let container: HTMLDivElement;
 let root: Root;
@@ -29,6 +30,7 @@ function createClosedToolbarMenuState(): ToolbarMenuState {
     activeMenuType: null,
     closeMenu: vi.fn(),
     closeMenus: vi.fn(),
+    focusOwner: createToolbarMenuFocusOwner(),
     setActiveMenuType: vi.fn(),
     setShowCaptureMenu: vi.fn(),
     setShowTimerMenu: vi.fn(),

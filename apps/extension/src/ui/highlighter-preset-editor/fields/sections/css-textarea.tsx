@@ -16,7 +16,7 @@ export function HighlighterCssTextarea(props: {
   const labelId = props.id + '-label';
   const helpId = props.id + '-help';
   return (
-    <div className="grid min-w-0 gap-1">
+    <div className="sniptale-highlighter-css-section flex min-h-0 min-w-0 flex-1 flex-col gap-1">
       <span
         className="text-[13px] leading-[18px] font-normal text-[var(--sniptale-color-text-secondary)]"
         id={labelId}

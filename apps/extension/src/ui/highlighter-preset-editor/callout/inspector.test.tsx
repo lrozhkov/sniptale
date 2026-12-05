@@ -211,7 +211,8 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it('edits every shared callout inspector section and connector mode', async () => {
+it('edits every consolidated callout inspector tab and connector mode', async () => {
+  await openSection('content.callout.manualText');
   expect(
     document.querySelector('[data-color-field="content.callout.textColorLabel"]')
   ).not.toBeNull();
@@ -229,8 +230,16 @@ it('edits every shared callout inspector section and connector mode', async () =
   expect(latestSettings.style.typography.textAlign).toBe('justify');
   await changeAllNumbers();
 
-  await openSection('content.callout.manualDivider');
-  await clickAll('[data-color-field]');
+  await openSection('content.callout.manualElements');
+  const titleDisclosure = document.querySelector<HTMLDetailsElement>(
+    '[data-ui="shared.callout-inspector.title-disclosure"]'
+  )!;
+  const dividerDisclosure = document.querySelector<HTMLDetailsElement>(
+    '[data-ui="shared.callout-inspector.divider-disclosure"]'
+  )!;
+  expect(titleDisclosure).not.toBeNull();
+  expect(dividerDisclosure).not.toBeNull();
+  await clickAll('[data-ui="shared.callout-inspector.divider-disclosure"] [data-color-field]');
   await selectOption('content.callout.lineStyleLabel', 'content.callout.lineStyle.dotted');
   await enterNumber('content.callout.dividerWidthLabel', 3);
   expect(latestSettings.style.title).toMatchObject({
@@ -239,7 +248,6 @@ it('edits every shared callout inspector section and connector mode', async () =
     dividerWidth: 3,
   });
 
-  await openSection('content.callout.manualTitle');
   const titleInput = document.querySelector<HTMLInputElement>(
     'input[placeholder="content.callout.titleTextPlaceholder"]'
   );
@@ -255,8 +263,7 @@ it('edits every shared callout inspector section and connector mode', async () =
     titleInput.dispatchEvent(new Event('input', { bubbles: true }));
     titleInput.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await clickAll('[data-color-field]');
-  await changeAllNumbers();
+  await clickAll('[data-color-field="content.callout.titleTextColorLabel"]');
   expect(latestSettings.style.title).toMatchObject({
     textColor: '#123456',
   });
@@ -269,33 +276,22 @@ it('edits every shared callout inspector section and connector mode', async () =
     document.querySelector('button[aria-label="content.callout.titleBackgroundLabel"]')
   ).toBeNull();
   expect(latestSettings.content.titleText).toBe('Saved heading');
-  await clickAll('button[aria-label="content.callout.titleToggle"]');
+  await clickAll('[data-ui="shared.callout-inspector.title-disclosure"] [role="switch"]');
   expect(latestSettings.style.title.enabled).toBe(false);
-  expect(document.querySelector('button[aria-label="content.callout.manualDivider"]')).toBeNull();
-  expect(document.querySelector('button[aria-label="content.callout.manualBadge"]')).not.toBeNull();
+  expect(
+    document.querySelector('[data-ui="shared.callout-inspector.divider-disclosure"]')
+  ).toBeNull();
 
-  await openSection('content.callout.manualBadge');
-  await act(async () =>
-    document
-      .querySelector<HTMLButtonElement>('button[aria-label="content.callout.badgeEnabled"]')
-      ?.click()
-  );
+  await clickAll('[data-ui="shared.callout-inspector.badge-disclosure"] [role="switch"]');
   expect(latestSettings.style.badge).toMatchObject({ enabled: true, placement: 'body-start' });
   expect(
     document.querySelectorAll(
       '[role="option"][data-value="title-start"], [role="option"][data-value="title-end"]'
     )
   ).toHaveLength(0);
-  await act(async () =>
-    document
-      .querySelector<HTMLButtonElement>('button[aria-label="content.callout.badgeEnabled"]')
-      ?.click()
-  );
+  await clickAll('[data-ui="shared.callout-inspector.badge-disclosure"] [role="switch"]');
 
-  await openSection('content.callout.manualSize');
-  await changeAllNumbers();
-
-  await openSection('content.callout.manualBackground');
+  await openSection('content.callout.manualCard');
   await clickAll('[data-color-field]');
   await changeAllNumbers();
 
@@ -324,10 +320,6 @@ it('edits every shared callout inspector section and connector mode', async () =
   );
   await act(async () => none?.click());
 
-  await openSection('content.callout.manualBorder');
-  await clickAll('[data-color-field]');
-  await changeAllNumbers();
-
   await openSection('content.callout.manualCss');
   await enterCss('[title]\ntext-transform: uppercase;');
   expect(latestSettings.style.customCss).toBe('[title]\ntext-transform: uppercase;');
@@ -340,6 +332,7 @@ it('edits every shared callout inspector section and connector mode', async () =
 });
 
 it('uses precise font steppers and preserves larger accepted sizes', async () => {
+  await openSection('content.callout.manualText');
   const bodySize = document.querySelector<HTMLInputElement>(
     'input[aria-label="content.callout.fontSizeLabelPrefix"]'
   );
@@ -347,7 +340,7 @@ it('uses precise font steppers and preserves larger accepted sizes', async () =>
   expect(document.querySelector('input[type="range"]')).toBeNull();
   await enterNumber('content.callout.fontSizeLabelPrefix', 60);
 
-  await openSection('content.callout.manualTitle');
+  await openSection('content.callout.manualElements');
   const titleSize = document.querySelector<HTMLInputElement>(
     'input[aria-label="content.callout.titleFontSizeLabel"]'
   );
@@ -361,13 +354,12 @@ it('uses precise font steppers and preserves larger accepted sizes', async () =>
   expect(latestSettings.style.title.fontSize).toBe(120);
 });
 
-it('offers a compact color-or-surface selector without frame color source cycling', async () => {
-  await openSection('content.callout.manualBackground');
+it('offers a compact color-or-surface selector on the card tab', async () => {
+  await openSection('content.callout.manualCard');
   const backgroundPicker = document.querySelector<HTMLButtonElement>(
     '[data-ui="shared.ui.surface-style-selector.trigger"]'
   );
   expect(backgroundPicker?.disabled).toBe(false);
-  expect(document.querySelector('[data-color-source]')).toBeNull();
   await act(async () => backgroundPicker?.click());
   expect(
     document.querySelector('[aria-label="content.callout.surfaceStyle.backgroundType"]')
@@ -375,24 +367,36 @@ it('offers a compact color-or-surface selector without frame color source cyclin
   expect(document.body.textContent).not.toContain('content.callout.surfaceStyle.advancedCss');
 });
 
-it('inherits the shadow color from the resolved comment background and border', async () => {
-  await openSection('content.callout.manualBackground');
-  const customSource = document.querySelector<HTMLButtonElement>(
-    '[data-shadow-color-source="custom"]'
+it('inherits the shadow color directly via BoundColorSourceField without cycling', async () => {
+  await openSection('content.callout.manualCard');
+  const shadowSpoiler = document.querySelector<HTMLDetailsElement>(
+    '[data-ui="shared.callout-inspector.shadow-spoiler"]'
+  )!;
+  await act(async () => {
+    shadowSpoiler.open = true;
+    shadowSpoiler.dispatchEvent(new Event('toggle'));
+  });
+  const getSelectTrigger = () =>
+    document.querySelector<HTMLButtonElement>(
+      '[data-color-role="shadow"] [data-ui="shared.highlighter-preset-editor.bound-color-source-select"] button'
+    );
+  await act(async () => getSelectTrigger()?.click());
+  const bgOption = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (option) => option.textContent === 'content.callout.shadowColorSource.surface-background'
   );
-  await act(async () => customSource?.click());
+  await act(async () => bgOption?.click());
   expect(latestSettings.style.colorBindings.shadow).toBe('surface-background');
   expect(
-    document
-      .querySelector('[data-color-field="content.callout.shadowColorLabel"]')
-      ?.closest('fieldset')?.disabled
-  ).toBe(true);
+    document.querySelector(
+      '[data-color-role="shadow"] [data-ui="shared.highlighter-preset-editor.bound-color-preview"]'
+    )
+  ).not.toBeNull();
 
-  await act(async () =>
-    document
-      .querySelector<HTMLButtonElement>('[data-shadow-color-source="surface-background"]')
-      ?.click()
+  await act(async () => getSelectTrigger()?.click());
+  const borderOption = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (option) => option.textContent === 'content.callout.shadowColorSource.surface-border'
   );
+  await act(async () => borderOption?.click());
   expect(latestSettings.style.colorBindings.shadow).toBe('surface-border');
 });
 
@@ -427,6 +431,7 @@ it('edits advanced connector routing and rounded corners without attachment mode
 });
 
 it('keeps advanced body, title, and badge typography independently editable', async () => {
+  await openSection('content.callout.manualText');
   await selectOption('content.callout.directionLabel', 'content.callout.direction.rtl');
   await selectOption('content.callout.wordBreakLabel', 'content.callout.wordBreak.break-word');
   await selectOption('content.callout.hyphensLabel', 'content.callout.hyphens.auto');
@@ -438,15 +443,9 @@ it('keeps advanced body, title, and badge typography independently editable', as
     wordBreak: 'break-word',
   });
 
-  await openSection('content.callout.manualTitle');
+  await openSection('content.callout.manualElements');
   await selectOption('content.callout.directionLabel', 'content.callout.direction.ltr');
-  expect(document.querySelector('button[aria-label="content.callout.manualBadge"]')).not.toBeNull();
-  await openSection('content.callout.manualBadge');
-  await act(async () =>
-    document
-      .querySelector<HTMLButtonElement>('button[aria-label="content.callout.badgeEnabled"]')
-      ?.click()
-  );
+  await clickAll('[data-ui="shared.callout-inspector.badge-disclosure"] [role="switch"]');
   expect(latestSettings.style.title.direction).toBe('ltr');
   expect(latestSettings.style.badge.enabled).toBe(true);
   expect(
@@ -465,13 +464,13 @@ it('keeps advanced body, title, and badge typography independently editable', as
   );
   await selectOption('content.callout.badgeShapeLabel', 'content.callout.badgeShape.circle');
   await selectOption('content.callout.badgeFontWeight', 'content.callout.badgeFontWeightNormal');
-  expect(document.querySelectorAll('[data-badge-color-source]')).toHaveLength(2);
   expect(
-    document.querySelectorAll('[data-color-field="content.callout.badgeBackgroundColor"]')
-  ).toHaveLength(1);
-  expect(
-    document.querySelectorAll('[data-color-field="content.callout.badgeTextColor"]')
-  ).toHaveLength(1);
+    document.querySelectorAll(
+      '[data-ui="shared.highlighter-preset-editor.bound-color-source-field"]'
+    )
+  ).toHaveLength(2);
+  expect(document.querySelectorAll('[data-color-role="badge-background"]')).toHaveLength(1);
+  expect(document.querySelectorAll('[data-color-role="badge-text"]')).toHaveLength(1);
   expect(latestSettings.style.badge).toMatchObject({
     fontWeight: 'normal',
     placement: 'body-start',
@@ -479,7 +478,8 @@ it('keeps advanced body, title, and badge typography independently editable', as
   });
 });
 
-it('uses plain aligned numeric controls and exclusive typography choices', () => {
+it('uses plain aligned numeric controls and exclusive typography choices', async () => {
+  await openSection('content.callout.manualText');
   const numericRow = document.querySelector<HTMLElement>(
     '[data-ui="shared.ui.compact-inspector.numeric-row"]'
   );
@@ -491,12 +491,25 @@ it('uses plain aligned numeric controls and exclusive typography choices', () =>
   expect(fontChoices?.querySelectorAll('button')).toHaveLength(4);
 });
 
-it('configures a one-sided accent edge in its own inspector section', async () => {
-  await openSection('content.callout.manualAccent');
-  await clickAll('button[aria-label="content.callout.accentEnabled"]');
+it('configures a one-sided accent edge inside the card disclosure with live summary', async () => {
+  await openSection('content.callout.manualCard');
+  const accentDisclosure = document.querySelector<HTMLDetailsElement>(
+    '[data-ui="shared.callout-inspector.accent-disclosure"]'
+  )!;
+  expect(accentDisclosure.textContent).toContain('shared.ui.stateChoice.shortOff');
+  await act(async () => {
+    accentDisclosure.open = true;
+    accentDisclosure.dispatchEvent(new Event('toggle'));
+  });
+  await clickAll('[data-ui="shared.callout-inspector.accent-disclosure"] .sniptale-glass-switch');
   const bottom = document.querySelector<HTMLButtonElement>('[data-accent-side="bottom"]');
   await act(async () => bottom?.click());
-  await selectOption('content.callout.lineStyleLabel', 'content.callout.lineStyle.dotted');
+  const dotted = [
+    ...accentDisclosure.querySelectorAll<HTMLButtonElement>(
+      '[role="group"][aria-label="content.callout.lineStyleLabel"] button'
+    ),
+  ].find((button) => button.textContent === 'content.callout.lineStyle.dotted');
+  await act(async () => dotted?.click());
   await enterNumber('content.callout.accentWidthLabel', 6);
 
   expect(latestSettings.style.accentEdge).toMatchObject({
@@ -505,26 +518,31 @@ it('configures a one-sided accent edge in its own inspector section', async () =
     side: 'bottom',
     width: 6,
   });
+  expect(accentDisclosure.textContent).toContain('shared.ui.stateChoice.shortOn');
 });
 
-it('places accent edge immediately after the badge section', () => {
-  const labels = [...document.querySelectorAll<HTMLButtonElement>('nav button')].map((button) =>
-    button.getAttribute('aria-label')
+it('consolidates callout inspector into 5 top-level tabs', () => {
+  const labels = [...document.querySelectorAll<HTMLButtonElement>('nav [role="tab"]')].map(
+    (button) => button.getAttribute('aria-label')
   );
-  const badgeIndex = labels.indexOf('content.callout.manualBadge');
-
-  expect(badgeIndex).toBeGreaterThanOrEqual(0);
-  expect(labels[badgeIndex + 1]).toBe('content.callout.manualAccent');
+  expect(labels).toEqual([
+    'content.callout.manualCard',
+    'content.callout.manualText',
+    'content.callout.manualElements',
+    'content.callout.manualConnector',
+    'content.callout.manualCss',
+  ]);
 });
 
 it('uses a width stepper without capping exact input', async () => {
-  await openSection('content.callout.manualSize');
+  await openSection('content.callout.manualCard');
   const widthInput = document.querySelector<HTMLInputElement>(
     'input[aria-label="content.callout.defaultWidthLabel"]'
   );
 
+  const widthRow = widthInput?.closest('[data-ui="shared.ui.compact-inspector.numeric-row"]');
   expect(widthInput?.closest('[data-stepper-placement="sides"]')).toBeTruthy();
-  expect(document.querySelector('input[type="range"]')).toBeNull();
+  expect(widthRow?.querySelector('input[type="range"]')).toBeNull();
   expect(widthInput?.max).toBe('');
 
   await enterNumber('content.callout.defaultWidthLabel', 1400);
@@ -622,6 +640,15 @@ it('clears scoped badge and title text through their existing patch owners', asy
   );
   const badge = container.querySelector<HTMLInputElement>('input[maxlength="64"]')!;
   const title = container.querySelector<HTMLInputElement>('input[maxlength="256"]')!;
+  expect(badge.closest('.sniptale-text-value[data-framed]')).not.toBeNull();
+  expect(title.closest('.sniptale-text-value[data-framed]')).not.toBeNull();
+  expect(title.getAttribute('aria-label')).toBe('content.callout.titleTextLabel');
+  expect(title.getAttribute('placeholder')).toBe('content.callout.titleTextPlaceholder');
+  expect(title.className).toContain('sniptale-input-compact');
+  expect(title.className).toContain('cursor-text');
+  expect(
+    title.closest('[data-ui="shared.highlighter-preset-editor.property-field"]')
+  ).not.toBeNull();
   expect(container.querySelectorAll('.sniptale-field-clear')).toHaveLength(2);
   await act(async () =>
     badge.parentElement!.querySelector<HTMLButtonElement>('.sniptale-field-clear')!.click()
@@ -635,13 +662,64 @@ it('clears scoped badge and title text through their existing patch owners', asy
   expect(title.value).toBe('');
   expect(latestSettings.content.titleText).toBe('');
   expect(document.activeElement).toBe(title);
+  expect(title.parentElement!.querySelector('.sniptale-field-clear')).toBeNull();
   expect(latestSettings.placement).toEqual(createSystemCalloutPresetCatalog()[4]!.placement);
 });
 
-it('keeps unscoped callout text fields without Clear controls', async () => {
+it('renders framed title input in compact row outside InspectorLayout too', async () => {
   await act(async () => root.render(<OrdinaryCalloutTextHarness />));
-  expect(container.querySelectorAll('input[maxlength="64"],input[maxlength="256"]')).toHaveLength(
-    2
+  const title = container.querySelector<HTMLInputElement>(
+    'input[aria-label="content.callout.titleTextLabel"]'
+  )!;
+  expect(title.closest('.sniptale-text-value[data-framed]')).not.toBeNull();
+  expect(title.maxLength).toBe(256);
+  expect(title.className).toContain('sniptale-input-compact');
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  await act(async () => {
+    setter?.call(title, 'Updated title');
+    title.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(latestSettings.content.titleText).toBe('Updated title');
+});
+
+it('wraps badge settings in canonical parameter stack', () => {
+  const preset = createSystemCalloutPresetCatalog()[4]!;
+  const markup = renderToStaticMarkup(
+    <CalloutBadgeSettings
+      onChange={vi.fn()}
+      settings={{
+        content: { bodyHtml: '', titleText: '' },
+        enabled: true,
+        placement: preset.placement,
+        style: {
+          ...preset.style,
+          badge: { ...preset.style.badge, enabled: true },
+        },
+      }}
+    />
   );
-  expect(container.querySelector('.sniptale-field-clear')).toBeNull();
+  expect(markup).toContain('sniptale-parameter-stack');
+});
+
+it('hides duplicate tab heading and uses compact pairs and inline spoilers on Card', async () => {
+  await openSection('content.callout.manualCard');
+  expect(
+    document.querySelector('[data-ui="shared.categorized-inspector.section-heading"]')
+  ).toBeNull();
+  expect(
+    document.querySelector('[data-ui="shared.callout-inspector.border-geometry-pair"]')
+  ).not.toBeNull();
+  const shadowSpoiler = document.querySelector<HTMLDetailsElement>(
+    '[data-ui="shared.callout-inspector.shadow-spoiler"]'
+  );
+  const sizeSpoiler = document.querySelector<HTMLDetailsElement>(
+    '[data-ui="shared.callout-inspector.size-spoiler"]'
+  );
+  const accentSpoiler = document.querySelector<HTMLDetailsElement>(
+    '[data-ui="shared.callout-inspector.accent-disclosure"]'
+  );
+  expect(shadowSpoiler?.open).toBe(false);
+  expect(sizeSpoiler?.open).toBe(false);
+  expect(accentSpoiler?.open).toBe(false);
+  expect(sizeSpoiler?.textContent).toContain(`${latestSettings.style.typography.maxWidth} px`);
 });

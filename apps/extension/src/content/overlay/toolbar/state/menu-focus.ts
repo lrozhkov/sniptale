@@ -1,89 +1,98 @@
+import {
+  createFloatingFocusOwner,
+  type FloatingFocusOwner,
+} from '@sniptale/ui/floating-interactions/focus-owner';
+import { focusFirstActionableControl } from '@sniptale/ui/floating-interactions/toolbar-navigation';
 import { getContentEventTargetElement, resolveContentShadowRoot } from '../../../platform/dom-host';
 
-type Opening = { trigger: HTMLButtonElement; keyboard: boolean; revision: number };
-const POINTER_FOCUS_ATTRIBUTE = 'data-focus-restoration';
+const CONTENT_TRIGGER_SELECTOR =
+  "[aria-haspopup='menu'],[aria-haspopup='dialog'],[data-menu-indicator='true'],[data-menu-open]";
 
-/** Ephemeral input and opening identity for this toolbar's transient menus. */
-export function createToolbarMenuFocusOwner() {
-  let keyboard = false;
-  let pending: Omit<Opening, 'revision'> | null = null;
-  let opening: Opening | null = null;
-  let menu: string | null = null;
-  let revision = 0;
-  const marked = new Set<HTMLButtonElement>();
+const OPEN_MENU_SURFACE_SELECTORS = [
+  '.sniptale-toolbar-root .sniptale-toolbar-menu-list[role="menu"]',
+  '.sniptale-main-toolbar-popover',
+  '.sniptale-popover-menu',
+] as const;
 
-  const clearPointerPresentation = () => {
-    for (const trigger of marked) trigger.removeAttribute(POINTER_FOCUS_ATTRIBUTE);
-    marked.clear();
-  };
-  const onPointer = () => {
-    keyboard = false;
-  };
-  const onKey = (event: Event) => {
-    if (!(event instanceof KeyboardEvent)) return;
-    if (event.key === 'Escape' || event.ctrlKey || event.metaKey || event.altKey) return;
-    keyboard = true;
-    clearPointerPresentation();
-  };
-  const onClick = (event: Event) => {
-    if (!(event instanceof MouseEvent)) return;
-    const trigger =
-      getContentEventTargetElement(event)?.closest<HTMLButtonElement>('button.sniptale-btn');
-    if (!trigger?.closest('.sniptale-toolbar-root') || trigger.disabled) return;
-    if (
-      !trigger.matches(
-        "[aria-haspopup='menu'],[aria-haspopup='dialog'],[data-menu-indicator='true'],[data-menu-open]"
-      )
-    )
-      return;
-    pending = { trigger, keyboard };
-  };
+function resolveContentToolbarTrigger(event: MouseEvent): HTMLButtonElement | null {
+  const trigger =
+    getContentEventTargetElement(event)?.closest<HTMLButtonElement>('button.sniptale-btn');
+  if (!trigger?.closest('.sniptale-toolbar-root') || trigger.disabled) return null;
+  if (!trigger.matches(CONTENT_TRIGGER_SELECTOR)) return null;
+  return trigger;
+}
+
+function isVisibleSurface(element: HTMLElement): boolean {
+  if (!element.isConnected || element.hasAttribute('hidden')) return false;
+  if (element.getAttribute('aria-hidden') === 'true') return false;
+  if (element.closest("[hidden],[inert],[aria-hidden='true']")) return false;
+  if (element.style.display === 'none' || element.style.visibility === 'hidden') return false;
+  const view = element.ownerDocument.defaultView;
+  if (view && typeof view.getComputedStyle === 'function') {
+    const style = view.getComputedStyle(element);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+  }
+  return true;
+}
+
+/** Returns event targets covering both document and the content ShadowRoot when initialized. */
+export function getContentFocusEventTargets(): EventTarget[] {
+  const shadowRoot = resolveContentShadowRoot();
+  // The activation bridge intentionally delivers non-composed mouse events inside this root.
+  return shadowRoot ? [document, shadowRoot] : [document];
+}
+
+/** Returns the active visible content toolbar menu list or portaled toolbar popover surface. */
+export function resolveOpenContentMenuSurface(root?: ParentNode | null): HTMLElement | null {
+  const scope = root ?? resolveContentShadowRoot() ?? document;
+  for (const selector of OPEN_MENU_SURFACE_SELECTORS) {
+    const matches = [...scope.querySelectorAll<HTMLElement>(selector)].filter(isVisibleSurface);
+    if (matches.length > 0) return matches[matches.length - 1] ?? null;
+  }
+  return null;
+}
+
+/** Focuses the first visible actionable control inside the open content menu or popover portal. */
+export function focusOpenContentMenu(root?: ParentNode | null): HTMLElement | null {
+  return focusFirstActionableControl(resolveOpenContentMenuSurface(root));
+}
+
+/** Returns the currently expanded toolbar trigger inside the content toolbar, if any. */
+export function resolveExpandedContentToolbarTrigger(
+  root?: ParentNode | null
+): HTMLButtonElement | null {
+  const scope = root ?? resolveContentShadowRoot() ?? document;
+  return scope.querySelector<HTMLButtonElement>(
+    '.sniptale-toolbar-root button.sniptale-btn[aria-expanded="true"]:not([disabled])'
+  );
+}
+
+let activeContentFocusOwner: FloatingFocusOwner | null = null;
+
+/** Returns the active content Shadow DOM focus owner while the toolbar is mounted. */
+export function getActiveContentFocusOwner(): FloatingFocusOwner | null {
+  return activeContentFocusOwner;
+}
+
+/** Unified focus and input-modality owner for content Shadow DOM toolbars and popovers. */
+export function createToolbarMenuFocusOwner(): FloatingFocusOwner {
+  const owner = createFloatingFocusOwner({
+    getEventTargets: getContentFocusEventTargets,
+    getModalityRoot: () => resolveContentShadowRoot()?.host ?? document.documentElement,
+    resolveTrigger: resolveContentToolbarTrigger,
+  });
+
   return {
+    ...owner,
     bind() {
-      const shadowRoot = resolveContentShadowRoot();
-      const targets: EventTarget[] = shadowRoot ? [document, shadowRoot] : [document];
-      // The activation bridge intentionally delivers non-composed mouse events inside this root.
-      for (const target of targets) {
-        target.addEventListener('pointerdown', onPointer, true);
-        target.addEventListener('mousedown', onPointer, true);
-        target.addEventListener('keydown', onKey, true);
-        target.addEventListener('click', onClick, true);
-      }
+      const unbind = owner.bind();
+      activeContentFocusOwner = owner;
       return () => {
-        for (const target of targets) {
-          target.removeEventListener('pointerdown', onPointer, true);
-          target.removeEventListener('mousedown', onPointer, true);
-          target.removeEventListener('keydown', onKey, true);
-          target.removeEventListener('click', onClick, true);
+        if (activeContentFocusOwner === owner) {
+          activeContentFocusOwner = null;
         }
-        clearPointerPresentation();
-        pending = null;
-        opening = null;
+        unbind();
       };
-    },
-    setMenu(next: string | null) {
-      if (next === menu) return;
-      menu = next;
-      revision += 1;
-      if (next === null) opening = null;
-      else {
-        opening = pending ? { ...pending, revision } : null;
-        pending = null;
-      }
-    },
-    snapshot() {
-      return opening;
-    },
-    restore(snapshot: Opening | null) {
-      if (!snapshot || menu !== null || revision !== snapshot.revision + 1) return;
-      const { trigger } = snapshot;
-      if (!trigger.isConnected || trigger.disabled) return;
-      if (snapshot.keyboard) trigger.removeAttribute(POINTER_FOCUS_ATTRIBUTE);
-      else {
-        trigger.setAttribute(POINTER_FOCUS_ATTRIBUTE, 'pointer');
-        marked.add(trigger);
-      }
-      trigger.focus({ preventScroll: true });
     },
   };
 }

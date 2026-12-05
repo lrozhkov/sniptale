@@ -63,6 +63,7 @@ import { createCalloutSaveSection } from './callout/save-section';
 import { FrameAnnotationCreationFramePopover } from './frame/popover';
 import { getAnchorDotPosition, DEFAULT_POPOVER_ANCHOR_GRID } from './popover/anchor-grid';
 import { SettingsPopoverHeader } from './popover/header';
+import { TemplateSourceRow } from './popover/template-source-row';
 import { StepBadgeAnchorGrid } from './step-badge/anchor-grid';
 import { StepBadgeAutoFields } from './step-badge/auto-fields';
 import { StepBadgePopoverEnabledContent } from './step-badge/enabled-content';
@@ -172,7 +173,9 @@ it('renders both shared element popovers as interactive draggable surfaces', asy
     '[data-ui="content.toolbar.future-step-badge-popover"]'
   );
   act(() =>
-    stepPopover?.querySelector<HTMLButtonElement>(`button[aria-label="Сохранение"]`)?.click()
+    stepPopover
+      ?.querySelector<HTMLButtonElement>('[data-settings-action="toggle-save-panel"]')
+      ?.click()
   );
   const stepName = stepPopover?.querySelector<HTMLInputElement>(
     'input[aria-label="Название шаблона"]'
@@ -344,26 +347,13 @@ it('runs the shared draggable header actions without leaking pointer events', ()
   const action = vi.fn();
   const close = vi.fn();
   const destructive = vi.fn();
-  const source = vi.fn();
   act(() =>
     root?.render(
       <SettingsPopoverHeader
-        action={{ label: 'Mode', onClick: action }}
+        action={{ label: 'Back to templates', onClick: action, textLabel: 'Templates' }}
         closeLabel="Close"
         context="element"
         destructiveAction={{ label: 'Disable', onClick: destructive }}
-        sourceControl={{
-          value: 'forced',
-          onChange: source,
-          options: [
-            {
-              value: 'frame-default',
-              description: 'Use the template linked to the frame',
-              label: 'Frame',
-            },
-            { value: 'forced', description: 'Use default template', label: 'Default' },
-          ],
-        }}
         drag={{
           isDragging: true,
           onPointerDown: vi.fn(),
@@ -372,6 +362,7 @@ it('runs the shared draggable header actions without leaking pointer events', ()
           position: { left: 0, top: 0 },
         }}
         onClose={close}
+        statusBadge="Modified"
         title="Settings"
       />
     )
@@ -381,16 +372,17 @@ it('runs the shared draggable header actions without leaking pointer events', ()
   );
   expect(action).toHaveBeenCalledOnce();
   expect(destructive).toHaveBeenCalledOnce();
-  expect(source).toHaveBeenCalledOnce();
-  expect(source).toHaveBeenCalledWith('frame-default');
-  const sourceButtons = host?.querySelectorAll<HTMLButtonElement>(
-    '[data-ui="shared.annotation-template-source"] button'
-  );
-  expect(sourceButtons).toHaveLength(1);
-  expect(sourceButtons?.[0]?.getAttribute('aria-pressed')).toBe('false');
-  expect(sourceButtons?.[0]?.querySelector('.lucide-unlink-2')).not.toBeNull();
-  expect(sourceButtons?.[0]?.getAttribute('title')).toBe('Use default template');
   expect(close).toHaveBeenCalledOnce();
+  const backButton = host?.querySelector<HTMLButtonElement>(
+    '[data-settings-action="back-to-templates"]'
+  );
+  expect(backButton?.textContent?.trim()).toBe('');
+  expect(backButton?.getAttribute('aria-label')).toBe('Back to templates');
+  expect(backButton?.getAttribute('title')).toBe('Back to templates');
+  expect(backButton?.classList.contains('sniptale-settings-popover-icon-action')).toBe(true);
+  expect(host?.querySelector('[data-ui="shared.settings-popover.status-badge"]')?.textContent).toBe(
+    'Modified'
+  );
 });
 
 function rect(left: number, top: number, width: number, height: number): DOMRect {
@@ -415,16 +407,12 @@ it('keeps frame preset icons unfilled when the authored frame has a fill', () =>
   expect(preview.background).toBe('transparent');
 });
 
-it('shows linked source state and toggles it off through the existing callback', () => {
+it('shows explicit labeled template source options and switches cleanly', () => {
   const onChange = vi.fn();
   act(() =>
     root?.render(
-      <SettingsPopoverHeader
-        closeLabel="Close"
-        context="toolbar"
-        onClose={vi.fn()}
-        title="Settings"
-        sourceControl={{
+      <TemplateSourceRow
+        control={{
           value: 'frame-default',
           onChange,
           options: [
@@ -435,14 +423,13 @@ it('shows linked source state and toggles it off through the existing callback',
       />
     )
   );
-  const button = host!.querySelector<HTMLButtonElement>(
-    '[data-settings-action="toggle-template-source"]'
-  )!;
-  expect(button.getAttribute('aria-pressed')).toBe('true');
-  expect(button.getAttribute('aria-label')).toBe('Frame link on');
-  expect(button.querySelector('.lucide-link-2')).not.toBeNull();
-  expect(button.textContent).toBe('');
-  act(() => button.click());
+  const buttons = [
+    ...host!.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="shared.annotation-template-source"] button'
+    ),
+  ];
+  expect(buttons.map((button) => button.textContent)).toEqual(['Frame', 'Default']);
+  act(() => buttons[1]!.click());
   expect(onChange).toHaveBeenCalledExactlyOnceWith('forced');
 });
 

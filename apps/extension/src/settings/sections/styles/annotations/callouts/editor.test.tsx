@@ -127,20 +127,31 @@ describe('CalloutPresetEditor', () => {
   it('shows line routing and both endpoint markers for a line preset', async () => {
     await renderEditor(4);
     const navigation = [...document.querySelectorAll<HTMLButtonElement>('nav button')];
-    expect(navigation.at(-1)?.getAttribute('aria-label')).toBe('content.callout.positionSection');
+    expect(navigation.map((button) => button.getAttribute('aria-label'))).toEqual([
+      'content.callout.manualCard',
+      'content.callout.manualText',
+      'content.callout.manualElements',
+      'content.callout.manualConnector',
+      'content.callout.manualCss',
+    ]);
     expect(document.querySelectorAll('[data-callout-anchor]')).toHaveLength(0);
-    await openSection('content.callout.positionSection');
+    await openSection('content.callout.manualConnector');
     expect(document.body.textContent).toContain(
       'highlighter.calloutPresets.editor.defaultPosition'
     );
     expect(document.querySelectorAll('[data-callout-anchor]')).toHaveLength(8);
-    await openSection('content.callout.manualConnector');
     expect(document.body.textContent).toContain('content.callout.routingLabel');
     expect(document.body.textContent).toContain('content.callout.frameMarker');
     expect(document.body.textContent).toContain('content.callout.blockMarker');
     await openSection('content.callout.manualText');
     expect(document.body.textContent).toContain('content.callout.fontFamilyLabel');
-    await openSection('content.callout.manualTitle');
+    await openSection('content.callout.manualElements');
+    const titleToggle = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="shared.ui.compact-inspector.disclosure.trigger"]'
+      ),
+    ][0];
+    await act(async () => titleToggle?.click());
     expect(document.body.textContent).toContain('content.callout.titleFontSizeLabel');
     expect(document.querySelector<HTMLInputElement>('input[maxlength="64"]')).not.toBeNull();
   });

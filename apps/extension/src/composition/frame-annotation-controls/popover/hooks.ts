@@ -1,6 +1,75 @@
-import { useEffect } from 'react';
+import { createContext, createElement, useContext, useEffect, type ReactNode } from 'react';
 
+import { getDocumentFloatingEscapeStack } from '@sniptale/ui/floating-interactions/dismissal';
+import {
+  FLOATING_FOCUS_RESTORATION_ATTRIBUTE,
+  FLOATING_INPUT_MODALITY_ATTRIBUTE,
+  type FloatingFocusOwner,
+  type FloatingFocusRestoreOptions,
+} from '@sniptale/ui/floating-interactions/focus-owner';
 import { getOwnedFloatingInteractionLayers } from '@sniptale/ui/floating-interactions/ownership';
+
+const FloatingFocusOwnerContext = createContext<FloatingFocusOwner | null>(null);
+
+export function FloatingFocusOwnerProvider(props: {
+  children: ReactNode;
+  focusOwner: FloatingFocusOwner | null;
+}) {
+  return createElement(
+    FloatingFocusOwnerContext.Provider,
+    { value: props.focusOwner },
+    props.children
+  );
+}
+
+export function useFloatingFocusOwner(): FloatingFocusOwner | null {
+  return useContext(FloatingFocusOwnerContext);
+}
+
+function isPointerModalityActive(target: HTMLElement): boolean {
+  const nearest = target.closest(`[${FLOATING_INPUT_MODALITY_ATTRIBUTE}]`);
+  if (nearest) {
+    return nearest.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE) === 'pointer';
+  }
+  const root = target.getRootNode();
+  if (typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot) {
+    const hostModality = root.host?.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE);
+    if (hostModality) return hostModality === 'pointer';
+  }
+  return (
+    target.ownerDocument.documentElement?.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE) ===
+    'pointer'
+  );
+}
+
+export function restoreFloatingFocus(
+  target: HTMLElement | null,
+  focusOwner: FloatingFocusOwner | null,
+  options?: FloatingFocusRestoreOptions
+): boolean {
+  if (!target?.isConnected) return false;
+  if (focusOwner) {
+    return focusOwner.restoreFocus(target, options);
+  }
+  if (target instanceof HTMLButtonElement && target.disabled) return false;
+  const pointerMode =
+    options?.mode === 'pointer' || (options?.mode === undefined && isPointerModalityActive(target));
+  if (pointerMode) {
+    const clear = () => {
+      target.removeAttribute(FLOATING_FOCUS_RESTORATION_ATTRIBUTE);
+      target.removeEventListener('blur', clear);
+      target.removeEventListener('keydown', clear);
+    };
+    target.setAttribute(FLOATING_FOCUS_RESTORATION_ATTRIBUTE, 'pointer');
+    target.focus({ preventScroll: options?.preventScroll ?? true });
+    target.addEventListener('blur', clear);
+    target.addEventListener('keydown', clear);
+    return true;
+  }
+  target.removeAttribute(FLOATING_FOCUS_RESTORATION_ATTRIBUTE);
+  target.focus({ preventScroll: options?.preventScroll ?? true });
+  return true;
+}
 
 function isEventWithinAnyElement(event: Event, elements: Element[]): boolean {
   const path = event.composedPath();
@@ -37,34 +106,52 @@ function isPopoverInteraction(event: MouseEvent, popover: HTMLElement | null): b
 }
 
 export function usePopoverEscapeClose(
-  props: Pick<PopoverSyncHookProps, 'isOpen' | 'onClose'> & { anchorEl?: HTMLElement | null }
+  props: Pick<PopoverSyncHookProps, 'isOpen' | 'onClose'> & {
+    anchorEl?: HTMLElement | null;
+    deferWhenBlocked?: boolean;
+    focusOwner?: FloatingFocusOwner | null;
+    popoverRef?: React.RefObject<HTMLDivElement | null>;
+    restoreFocus?: boolean;
+  }
 ) {
-  const { anchorEl, isOpen, onClose } = props;
+  const {
+    anchorEl,
+    deferWhenBlocked = false,
+    focusOwner,
+    isOpen,
+    onClose,
+    popoverRef,
+    restoreFocus = true,
+  } = props;
+  const contextFocusOwner = useFloatingFocusOwner();
+  const resolvedFocusOwner = focusOwner ?? contextFocusOwner;
   useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      if (
-        event
-          .composedPath()
-          .some(
-            (target) =>
-              target instanceof HTMLInputElement &&
-              target.type === 'text' &&
-              target.getAttribute('role') === 'spinbutton' &&
-              target.closest('.sniptale-inspector-numeric')
-          )
-      )
-        return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-      onClose();
-      anchorEl?.focus();
-    };
-    window.addEventListener('keydown', handleKeyDown, { capture: true });
-    return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
-  }, [anchorEl, isOpen, onClose]);
+    if (!isOpen && !deferWhenBlocked) return;
+    const ownerDocument =
+      popoverRef?.current?.ownerDocument ??
+      anchorEl?.ownerDocument ??
+      (typeof document === 'undefined' ? null : document);
+    if (!ownerDocument) return;
+
+    const stack = getDocumentFloatingEscapeStack(ownerDocument);
+    return stack.push({
+      onEscape: () => {
+        if (!isOpen) return 'defer';
+        const popover = popoverRef?.current;
+        if (
+          popover &&
+          getOwnedFloatingInteractionLayers(popover, popover.getRootNode() as ParentNode).length > 0
+        ) {
+          return 'defer';
+        }
+        onClose();
+        if (restoreFocus && anchorEl?.isConnected) {
+          restoreFloatingFocus(anchorEl, resolvedFocusOwner);
+        }
+        return true;
+      },
+    });
+  }, [anchorEl, deferWhenBlocked, isOpen, onClose, popoverRef, resolvedFocusOwner, restoreFocus]);
 }
 
 function getPointerDistanceFromElement(event: MouseEvent, element: HTMLElement): number {

@@ -92,7 +92,9 @@ it('outside dismissal keeps the destination focus', async () => {
   const other = document.createElement('button');
   document.body.append(other);
   other.focus();
-  act(() => other.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+  act(() => {
+    other.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
+  });
   expect(query('editor.recent-images.panel')).toBeNull();
   expect(document.activeElement).toBe(other);
   other.remove();

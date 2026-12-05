@@ -16,6 +16,7 @@ export interface BorderPresetEditorProps {
   isSaving?: boolean;
   isOpen: boolean;
   onClose: () => void;
+  onReset?: (() => void | Promise<void>) | undefined;
   onSave: (preset: BorderPreset) => void;
   preset?: BorderPreset;
   linkedTemplateOptions?: LinkedAnnotationTemplateOptions;

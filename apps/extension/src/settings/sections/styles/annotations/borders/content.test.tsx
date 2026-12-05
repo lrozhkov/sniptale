@@ -88,6 +88,7 @@ function createProps() {
     handleSavePreset: vi.fn(),
     handleSetDefaultPreset: vi.fn(),
     handleTogglePresetEnabled: vi.fn(),
+    handleUpdateDefaultEffectMode: vi.fn(),
     isEditorOpen: true,
   };
   const settings: HighlighterSectionContentProps['settings'] = {
@@ -177,5 +178,40 @@ describe('HighlighterSectionContent', () => {
       })
     );
     expect(borderPresetEditorPropsSpy.mock.calls.at(-1)?.[0]).not.toHaveProperty('preset');
+  });
+
+  it('exposes defaultEffectMode in new-session defaults and wires onReset for customized system presets', async () => {
+    const rendered = createProps();
+    const systemPreset = {
+      ...rendered.preset,
+      origin: 'system' as const,
+      customized: true,
+    };
+    await renderComponent(
+      <HighlighterSectionContent
+        presets={{ ...rendered.presets, editingPreset: systemPreset }}
+        settings={{ ...rendered.props.settings, defaultEffectMode: 'blur' }}
+      />
+    );
+
+    const effectGroup = container?.querySelector<HTMLElement>(
+      '[role="group"][aria-label="highlighter.section.newSession.effectModeLabel"]'
+    );
+    const focusButton = [
+      ...(effectGroup?.querySelectorAll<HTMLButtonElement>('button') ?? []),
+    ].find((button) => button.textContent === 'content.interactiveFrame.effectFocus');
+    expect(focusButton).toBeDefined();
+    await act(async () => focusButton?.click());
+    expect(rendered.presets.handleUpdateDefaultEffectMode).toHaveBeenCalledWith('focus');
+
+    const editorProps = borderPresetEditorPropsSpy.mock.calls.at(-1)?.[0] as {
+      onReset?: () => Promise<void>;
+    };
+    expect(editorProps.onReset).toBeTypeOf('function');
+    await act(async () => {
+      await editorProps.onReset?.();
+    });
+    expect(rendered.presets.handleResetPreset).toHaveBeenCalledWith(systemPreset.id);
+    expect(rendered.presets.handleCloseEditor).toHaveBeenCalledOnce();
   });
 });

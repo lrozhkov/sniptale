@@ -150,6 +150,7 @@ export function EditorFrameCallout(props: EditorFrameCalloutProps) {
       frameRect={props.snapshot}
       isEditing={isEditing}
       isFrameEditing={false}
+      isHandlePinned={props.selected && props.snapshot.annotationKind === 'callout'}
       {...(props.onMoveEnd ? { onMoveEnd: props.onMoveEnd } : {})}
       isSettingsOpen={props.isSettingsOpen}
       {...actions}

@@ -38,6 +38,8 @@ type RuntimeLayoutProps = {
   toolbar: {
     drawingController: ContentDrawingController;
     aiController: unknown;
+    futureFrameCalloutActions?: unknown;
+    futureFrameStepBadgeActions?: unknown;
     futureFrameStyle: unknown;
     handleTakeScreenshot: unknown;
     setFutureFrameEffectMode: unknown;
@@ -61,6 +63,8 @@ const runtimeMocks = vi.hoisted(() => {
     addFreeFrame: vi.fn(),
     clearFrames: vi.fn(),
     frames: [],
+    futureFrameCallout: { enable: vi.fn(), set: vi.fn() },
+    futureFrameStepBadge: { enable: vi.fn(), set: vi.fn() },
     getFutureFrameStyle: vi.fn(() => futureFrameStyle),
     hasFrameForElement: vi.fn(() => false),
     removeFrame: vi.fn(),
@@ -261,6 +265,10 @@ it('wires screenshot, AI, dialogs, and quick-action auto-start controllers throu
     })
   );
   expect(toolbarProps.futureFrameStyle).toBe(runtimeMocks.futureFrameStyle);
+  expect(toolbarProps.futureFrameCalloutActions).toBe(runtimeMocks.frameManager.futureFrameCallout);
+  expect(toolbarProps.futureFrameStepBadgeActions).toBe(
+    runtimeMocks.frameManager.futureFrameStepBadge
+  );
   expect(toolbarProps.setFutureFrameEffectMode).toBe(
     runtimeMocks.frameManager.setFutureFrameEffectMode
   );

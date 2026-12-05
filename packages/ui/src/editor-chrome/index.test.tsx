@@ -214,3 +214,32 @@ it('keeps the scoped utility target stable through hold cancellation and native 
   act(() => button?.click());
   expect(onClick).toHaveBeenCalledTimes(1);
 });
+
+it('uses a neutral keyboard focus outline without outline transitions on active buttons', () => {
+  render(
+    <EditorIconButton title="Layers" active aria-pressed="true">
+      <span>L</span>
+    </EditorIconButton>
+  );
+
+  const button = container?.querySelector('button');
+  expect(button?.getAttribute('data-active')).toBe('true');
+  expect(button?.className).toContain('text-[var(--sniptale-color-accent)]');
+  expect(button?.className).toContain(
+    'border-[color:color-mix(in_srgb,var(--sniptale-color-accent)_34%'
+  );
+  expect(button?.className).toContain(
+    'transition-[background-color,border-color,color,opacity,transform,translate]'
+  );
+  expect(button?.className).not.toContain('transition-all');
+  expect(button?.className).not.toContain(' focus-visible:outline-none');
+  expect(button?.className).toContain(
+    'focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2'
+  );
+  expect(button?.className).toContain(
+    'focus-visible:outline-[color:var(--sniptale-color-focus-ring)]'
+  );
+  expect(button?.className).toContain(
+    'data-[focus-restoration=pointer]:focus-visible:outline-none'
+  );
+});

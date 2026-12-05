@@ -1,4 +1,6 @@
 import inspectorDisclosureStyles from '../../../ui/compact-inspector-controls/disclosure.css?inline';
+import inspectorSectionTabsStyles from '../../../ui/inspector-section-tabs.css?inline';
+import workspaceInspectorCategoriesStyles from '../../../ui/workspace-inspector-categories.css?inline';
 import inspectorSurfaceStyles from '../../../ui/compact-inspector-controls/inspector-surface.css?inline';
 import inspectorNumericStyles from '../../../ui/compact-inspector-controls/inspector-numeric-fields.css?inline';
 import inspectorSelectStyles from '../../../ui/compact-inspector-controls/inspector-select.css?inline';
@@ -299,6 +301,8 @@ export function createContentEntrypointStyles(): string {
         inspectorSelectStyles,
         inspectorColorStyles,
         inspectorDisclosureStyles,
+        inspectorSectionTabsStyles,
+        workspaceInspectorCategoriesStyles,
         colorPickerStyles,
         paintTriggerStyles,
         baseStyles,

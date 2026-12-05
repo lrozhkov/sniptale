@@ -193,9 +193,13 @@ it('dismisses on Escape or an outside pointer without dismissing from its own an
   const onCancel = vi.fn();
   renderConfirm({ onCancel });
 
-  act(() => anchor.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+  act(() => {
+    anchor.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
+  });
   expect(onCancel).not.toHaveBeenCalled();
-  act(() => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+  act(() => {
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
+  });
   expect(onCancel).toHaveBeenCalledOnce();
   act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
   expect(onCancel).toHaveBeenCalledTimes(2);
@@ -224,7 +228,9 @@ it('traps forward and reverse Tab navigation inside the anchored dialog', () => 
   act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true })));
   expect(document.activeElement).toBe(confirm);
 
-  act(() => dialog.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+  act(() => {
+    dialog.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
+  });
   expect(onCancel).not.toHaveBeenCalled();
 });
 

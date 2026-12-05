@@ -4,6 +4,11 @@ import { act } from 'react';
 import type { ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import {
+  createFloatingFocusOwner,
+  FLOATING_FOCUS_RESTORATION_ATTRIBUTE,
+} from '@sniptale/ui/floating-interactions/focus-owner';
+import { FloatingFocusOwnerProvider } from '../../../composition/frame-annotation-controls/popover/hooks';
 import { CompactCommandField, type CompactCommand } from '../../inspector/compact';
 import { EditorFloatingViewControls } from './view-controls';
 
@@ -247,7 +252,7 @@ it('disables document-required controls without an image and dismisses transient
   ).not.toBeNull();
 
   act(() => {
-    document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    document.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
   });
 
   expect(
@@ -264,7 +269,7 @@ it('keeps the map popover open on outside clicks until the map button toggles it
   ).not.toBeNull();
 
   act(() => {
-    document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    document.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
   });
   expect(
     container?.querySelector('[data-ui="editor.floating.view-controls.popover.map"]')
@@ -306,7 +311,7 @@ it('keeps inside clicks open, toggles combined settings closed, and omits scenar
   expect(popover?.textContent).toContain('Grid size row');
   expect(popover?.textContent).not.toContain('24px');
   act(() => {
-    popover?.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    popover?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
   });
   expect(
     container?.querySelector('[data-ui="editor.floating.view-controls.popover.workspace"]')
@@ -341,4 +346,88 @@ it('restores focus to the combined launcher when Escape closes the panel', () =>
   expect(document.activeElement).toBe(
     container?.querySelector('[data-ui="editor.floating.view-controls.workspace"]')
   );
+});
+
+it('does not steal focus to trigger on outside pointerdown and supports toolbar arrow nav', () => {
+  const focusOwner = createFloatingFocusOwner({
+    getModalityRoot: () => document.documentElement,
+  });
+  const unbind = focusOwner.bind();
+  const outside = document.createElement('button');
+  document.body.appendChild(outside);
+
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  act(() => {
+    root?.render(
+      <FloatingFocusOwnerProvider focusOwner={focusOwner}>
+        <EditorFloatingViewControls
+          {...({
+            documentController: {
+              applyWorkspaceColor: vi.fn(),
+              gridColorPalette: ['#94a3b8'],
+              recentColors: [],
+              saveWorkspaceColorAsDefault: mocks.saveWorkspaceColorAsDefault,
+              updateWorkspace: mocks.updateWorkspace,
+              workspace: {
+                backgroundColor: '#f2f4f7',
+                gridColor: '#94a3b8',
+                gridEnabled: false,
+                gridSize: 24,
+                gridSnapEnabled: false,
+                magnetEnabled: false,
+              },
+              workspaceBackgroundPalette: ['#f2f4f7', '#111827'],
+              workspaceColorError: null,
+              workspaceColorMatchesDefault: true,
+              workspaceDefaultSavePending: false,
+            },
+            gridEnabled: false,
+            hasImage: true,
+            history: { canRedo: false, canUndo: false, index: 0, size: 1 },
+            inspectorMeta: { subtitle: '', title: '' },
+            onBeforeSelectionAwareAction: vi.fn(),
+            zoomPercent: 125,
+          } as any)}
+        />
+      </FloatingFocusOwnerProvider>
+    );
+  });
+
+  const toolbar = container.querySelector<HTMLElement>('[data-ui="editor.floating.view-controls"]');
+  expect(toolbar?.getAttribute('role')).toBe('toolbar');
+
+  const workspaceBtn = container.querySelector<HTMLButtonElement>(
+    '[data-ui="editor.floating.view-controls.workspace"]'
+  )!;
+  const outsideCanvasBtn = container.querySelector<HTMLButtonElement>(
+    '[data-ui="editor.floating.view-controls.show-outside-canvas"]'
+  )!;
+  workspaceBtn.focus();
+  act(() => {
+    workspaceBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  });
+  expect(document.activeElement).toBe(outsideCanvasBtn);
+
+  click('editor.floating.view-controls.workspace');
+  outside.focus();
+  act(() => {
+    outside.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
+  });
+  expect(
+    container.querySelector('[data-ui="editor.floating.view-controls.popover.workspace"]')
+  ).toBeNull();
+  expect(document.activeElement).toBe(outside);
+
+  document.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
+  click('editor.floating.view-controls.workspace');
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(document.activeElement).toBe(workspaceBtn);
+  expect(workspaceBtn.getAttribute(FLOATING_FOCUS_RESTORATION_ATTRIBUTE)).toBe('pointer');
+
+  outside.remove();
+  unbind();
 });

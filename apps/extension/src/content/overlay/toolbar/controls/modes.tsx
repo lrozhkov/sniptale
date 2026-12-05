@@ -1,6 +1,7 @@
 import { PageToolbarGroup, PageToolbarDivider, PageToolbarSlot } from './page-layout';
 import { readContentUiScaleCompensation } from '@sniptale/ui/floating-interactions/scale';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
+import { preventPointerFocusOnMouseDown } from '@sniptale/ui/floating-interactions/toolbar-navigation';
 import React, { useRef, useState, useCallback, useEffect } from 'react';
 import { Icon } from '@iconify/react';
 import cursorTextIcon from '@iconify-icons/tabler/cursor-text';
@@ -210,11 +211,8 @@ function ModeMenuItem(props: {
   return (
     <ProductToolbarMenuItem
       dataUi={`content.toolbar.mode-option.${props.mode}`}
-      onMouseDown={props.onSelect}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-      }}
+      onMouseDown={preventPointerFocusOnMouseDown}
+      onClick={props.onSelect}
       selected={props.selected}
       {...(props.disabled === undefined ? {} : { disabled: props.disabled })}
     >

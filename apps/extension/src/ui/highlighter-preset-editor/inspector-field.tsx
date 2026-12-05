@@ -19,6 +19,7 @@ export function HighlighterPresetPropertyField(props: {
           <InspectorParameterRow
             className="min-w-0 flex-1 !pr-0"
             label={props.label}
+            overflowTitle
             dataUi="shared.highlighter-preset-editor.property-field"
           >
             {props.children}
@@ -32,6 +33,7 @@ export function HighlighterPresetPropertyField(props: {
     return (
       <InspectorParameterRow
         label={props.label}
+        overflowTitle
         dataUi="shared.highlighter-preset-editor.property-field"
       >
         {props.children}

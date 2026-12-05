@@ -1,10 +1,10 @@
 import type { CalloutShadowColorSource } from '@sniptale/runtime-contracts/highlighter/callout';
-import { PaintBucket, Palette, Square } from 'lucide-react';
-import { ProductGlassBoldButton } from '@sniptale/ui/product-glass-controls';
 import { translate } from '../../../platform/i18n';
+import { BoundColorSourceField } from '../bound-color-source-field';
+import { CompactMetricPair } from '../compact-metric-pair';
 import { CALLOUT_TEXT_PRESETS } from './inspector-palettes';
 import {
-  ColorField,
+  CompactNumericControl,
   NumericProperty,
   SettingsStack,
   type ManualContentProps,
@@ -12,46 +12,34 @@ import {
 import { resolveCalloutColorBindings } from '../../../features/highlighter/callout-color-bindings';
 import { CalloutBackgroundSettings as SharedCalloutBackgroundSettings } from '../../callout-background-settings';
 
-const SHADOW_COLOR_SOURCES: CalloutShadowColorSource[] = [
+const SHADOW_COLOR_SOURCES: readonly CalloutShadowColorSource[] = [
   'custom',
   'surface-background',
   'surface-border',
 ];
 
-const SHADOW_COLOR_SOURCE_ICONS = {
-  custom: Palette,
-  'surface-background': PaintBucket,
-  'surface-border': Square,
-} as const;
-
 function ShadowColorField(props: ManualContentProps) {
   const source = props.settings.style.colorBindings.shadow;
-  const sourceIndex = SHADOW_COLOR_SOURCES.indexOf(source);
-  const nextSource =
-    SHADOW_COLOR_SOURCES[(sourceIndex + 1) % SHADOW_COLOR_SOURCES.length] ?? 'custom';
-  const SourceIcon = SHADOW_COLOR_SOURCE_ICONS[source];
   const label = translate('content.callout.shadowColorLabel');
-  const sourceLabel = translate(`content.callout.shadowColorSource.${source}`);
   const resolvedColor = resolveCalloutColorBindings(props.settings.style, props.frameColors ?? {})
     .surface.shadowColor;
+  const options = SHADOW_COLOR_SOURCES.map((value) => ({
+    label: translate(`content.callout.shadowColorSource.${value}`),
+    value,
+  }));
   return (
-    <ColorField
-      onOpenChange={props.onNestedLayerChange}
-      control={
-        <ProductGlassBoldButton
-          aria-label={`${label} — ${sourceLabel}`}
-          data-shadow-color-source={source}
-          onClick={() => props.onChange({ style: { colorBindings: { shadow: nextSource } } })}
-          title={`${label} — ${sourceLabel}`}
-        >
-          <SourceIcon aria-hidden="true" size={14} strokeWidth={2} />
-        </ProductGlassBoldButton>
-      }
-      disabled={source !== 'custom'}
+    <BoundColorSourceField<CalloutShadowColorSource>
+      customColor={props.settings.style.surface.shadowColor}
+      dataRole="shadow"
       label={label}
-      onChange={(shadowColor) => props.onChange({ style: { surface: { shadowColor } } })}
+      onColorChange={(shadowColor) => props.onChange({ style: { surface: { shadowColor } } })}
+      {...(props.onNestedLayerChange ? { onOpenChange: props.onNestedLayerChange } : {})}
+      onSourceChange={(shadow) => props.onChange({ style: { colorBindings: { shadow } } })}
+      options={options}
       palette={CALLOUT_TEXT_PRESETS}
-      value={source === 'custom' ? props.settings.style.surface.shadowColor : resolvedColor}
+      resolvedColor={resolvedColor}
+      source={source}
+      sourceAriaLabel={`${label} — ${translate('content.callout.colorSourceLabel')}`}
     />
   );
 }
@@ -68,34 +56,53 @@ export function CalloutSizeSettings(props: ManualContentProps) {
         value={typography.maxWidth}
         onChange={(maxWidth) => props.onChange({ style: { typography: { maxWidth } } })}
       />
-      <NumericProperty
-        label={translate('content.callout.paddingXLabel')}
-        min={0}
-        max={48}
-        value={surface.paddingX}
-        onChange={(paddingX) => props.onChange({ style: { surface: { paddingX } } })}
-      />
-      <NumericProperty
-        label={translate('content.callout.paddingYLabel')}
-        min={0}
-        max={48}
-        value={surface.paddingY}
-        onChange={(paddingY) => props.onChange({ style: { surface: { paddingY } } })}
+      <CompactMetricPair
+        ariaLabel={translate('content.callout.manualSpacing')}
+        dataUi="shared.callout-inspector.padding-pair"
+        first={{
+          control: (
+            <CompactNumericControl
+              ariaLabel={translate('content.callout.paddingXLabel')}
+              max={48}
+              min={0}
+              value={surface.paddingX}
+              onChange={(paddingX) => props.onChange({ style: { surface: { paddingX } } })}
+            />
+          ),
+          label: 'X',
+        }}
+        second={{
+          control: (
+            <CompactNumericControl
+              ariaLabel={translate('content.callout.paddingYLabel')}
+              max={48}
+              min={0}
+              value={surface.paddingY}
+              onChange={(paddingY) => props.onChange({ style: { surface: { paddingY } } })}
+            />
+          ),
+          label: 'Y',
+        }}
       />
     </SettingsStack>
   );
 }
 
-export function CalloutBackgroundSettings(props: ManualContentProps) {
+export function CalloutSurfaceField(props: ManualContentProps) {
+  return (
+    <SharedCalloutBackgroundSettings
+      manageStyles={props.manageSurfaceStyles === true}
+      style={props.settings.style}
+      onChange={(style) => props.onChange({ style })}
+      {...(props.onNestedLayerChange ? { onOpenChange: props.onNestedLayerChange } : {})}
+    />
+  );
+}
+
+export function CalloutShadowSettings(props: ManualContentProps) {
   const surface = props.settings.style.surface;
   return (
     <SettingsStack>
-      <SharedCalloutBackgroundSettings
-        manageStyles={props.manageSurfaceStyles === true}
-        style={props.settings.style}
-        onChange={(style) => props.onChange({ style })}
-        {...(props.onNestedLayerChange ? { onOpenChange: props.onNestedLayerChange } : {})}
-      />
       <NumericProperty
         label={translate('content.callout.shadowLabel')}
         scale

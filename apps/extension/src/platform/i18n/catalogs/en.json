@@ -2530,7 +2530,12 @@
       "focusOpacityLabel": "Mask dimming",
       "focusOpacityHint": "Higher values make the outside area darker",
       "focusBlurLabel": "Area blur",
-      "focusBlurHint": "Gaussian blur outside the frame"
+      "focusBlurHint": "Gaussian blur outside the frame",
+      "newSession": {
+        "sectionTitle": "Default values",
+        "sectionDescription": "These settings apply the next time Highlight mode starts.",
+        "effectModeLabel": "Default effect"
+      }
     },
     "editor": {
       "outlineSection": "Outline",
@@ -2588,7 +2593,13 @@
       "customCssHint": "(safe properties: background, font, text-*)",
       "customCssPlaceholder": "background: rgba(249,115,22,0.1); font-weight: bold;",
       "createButton": "Create template",
-      "blockedPropertiesPrefix": "Blocked properties:"
+      "blockedPropertiesPrefix": "Blocked properties:",
+      "appearanceSection": "Appearance",
+      "effectsSection": "Effects",
+      "cssSection": "Styles",
+      "previewBackdropLight": "Light",
+      "previewBackdropDark": "Dark",
+      "previewFrameColor": "Test frame"
     }
   },
   "designSystem": {
@@ -5353,6 +5364,11 @@
       "blockMarkerSize": "Comment marker size",
       "frameMarker": "Frame marker",
       "frameMarkerSize": "Frame marker size",
+      "markersSection": "Markers",
+      "borderWidthShort": "Width",
+      "badgeOutlineSection": "Outline",
+      "badgeSizeShort": "Size",
+      "badgeFontSizeShort": "Font",
       "connector": {
         "none": "None",
         "wedge": "Tail",
@@ -5425,7 +5441,9 @@
       "defaultWidthLabel": "Default width",
       "tailSizeLabelPrefix": "Tail size",
       "disableButton": "Turn off",
-      "unitPxSuffix": "px"
+      "unitPxSuffix": "px",
+      "manualCard": "Card",
+      "manualElements": "Elements"
     },
     "stepBadge": {
       "editValue": "Edit number value",
@@ -5497,7 +5515,8 @@
       "moveUp": "Move higher",
       "autoPlaceholder": "Auto",
       "moveDown": "Move lower",
-      "disableButton": "Turn off"
+      "disableButton": "Turn off",
+      "appearanceTab": "Appearance"
     },
     "templateFork": {
       "fork": "Fork style",
@@ -5511,9 +5530,15 @@
       "futureSettingsTitle": "New frame settings",
       "futureSettingsDescription": "Use the current settings for frames created after this one.",
       "futureSettingsAction": "Use for new frames",
+      "futureSettingsFooterAction": "For new frames",
+      "saveTemplateFooterAction": "Save template",
       "applyToFutureTitle": "Use these settings for new frames?",
       "applyToFutureDescription": "Frame creation settings in the main toolbar will be replaced with the current settings. Existing frames will not change.",
-      "applyToFutureConfirm": "Apply"
+      "applyToFutureConfirm": "Apply",
+      "modifiedBadge": "Modified",
+      "customizeCurrent": "Customize",
+      "sourceLabel": "Source",
+      "templatesButton": "Templates"
     },
     "interactiveFrame": {
       "annotationPlacement": "Placement",

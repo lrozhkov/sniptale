@@ -8,8 +8,10 @@ type ControlDensity = 'compact' | 'default';
 type ControlTone = 'default' | 'accent' | 'danger' | 'info';
 type ControlShape = 'rounded' | 'pill';
 
-const ACTION_FOCUS_RING_CLASS_NAME =
-  'focus-visible:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--sniptale-color-accent)_24%,transparent)]';
+const ACTION_FOCUS_RING_CLASS_NAME = [
+  'focus-visible:shadow-[inset_0_0_0_1px_var(--sniptale-color-focus-ring)]',
+  'data-[focus-restoration=pointer]:focus-visible:shadow-none',
+].join(' ');
 
 const BASE_ACTION_CLASS_NAME = [
   'inline-flex h-10 min-h-10 items-center justify-center gap-2 whitespace-nowrap border-none outline-none',

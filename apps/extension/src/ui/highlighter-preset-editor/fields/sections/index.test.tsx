@@ -127,6 +127,116 @@ it('renders the text-backed preview state and error feedback', async () => {
   expect(container?.querySelector('.border-2')).toBeTruthy();
 });
 
+it('renders focus preview dimming with a box-shadow cutout instead of an excluding mask', async () => {
+  await renderUi(<EditorPreview state={createState()} />);
+
+  const focusButton = Array.from(container?.querySelectorAll('button') ?? []).find(
+    (button) => button.textContent?.trim() === 'content.interactiveFrame.effectFocus'
+  );
+  expect(focusButton).toBeTruthy();
+  await act(async () => {
+    focusButton?.click();
+  });
+
+  const focusLayer = container?.querySelector<HTMLDivElement>('[data-preview-effect="focus"]');
+  expect(focusLayer).toBeTruthy();
+  expect(focusLayer?.style.boxShadow).toContain('0 0 0 9999px rgba(15, 23, 42,');
+  expect(focusLayer?.style.maskComposite).toBe('');
+});
+
+async function clickPreviewOption(label: string) {
+  const button = Array.from(container?.querySelectorAll('button') ?? []).find(
+    (candidate) => candidate.textContent?.trim() === label
+  );
+  expect(button).toBeTruthy();
+  await act(async () => {
+    button?.click();
+  });
+}
+
+it('applies focus backdrop blur, clamps opacity, and toggles dark backdrop styles', async () => {
+  const base = createBaseState();
+  await renderUi(
+    <EditorPreview
+      state={createState({
+        effects: {
+          ...base.effects,
+          focus: { blurAmount: 10, opacity: 1.5 },
+        },
+      })}
+    />
+  );
+
+  await clickPreviewOption('content.interactiveFrame.effectFocus');
+
+  const canvas = container?.querySelector<HTMLDivElement>(
+    '[data-ui="shared.preset-editor.preview-canvas"]'
+  );
+  const backdropBars = canvas?.querySelector<HTMLDivElement>(':scope > div');
+  const focusLayer = container?.querySelector<HTMLDivElement>('[data-preview-effect="focus"]');
+  const frameOverlay = container?.querySelector<HTMLDivElement>('[data-preview-mode="focus"]');
+  const previewTarget = container?.querySelector<HTMLDivElement>(
+    '[data-ui="shared.border-preset-editor.preview-target"]'
+  );
+
+  expect(backdropBars?.style.filter).toBe('blur(4px)');
+  expect(focusLayer?.style.boxShadow).toContain('0 0 0 9999px rgba(15, 23, 42, 1)');
+  expect(frameOverlay?.style.background).toBe('transparent');
+  expect(previewTarget?.className).toContain('bg-white/95');
+
+  await clickPreviewOption('highlighter.editor.previewBackdropDark');
+  expect(previewTarget?.className).toContain('bg-[#27272a]/90');
+
+  await clickPreviewOption('content.interactiveFrame.effectBorder');
+  expect(container?.querySelector('[data-preview-effect="focus"]')).toBeNull();
+  expect(backdropBars?.style.filter).toBe('');
+});
+
+it('renders gaussian, pixelate, solid, and distortion blur overlays across backdrops', async () => {
+  const createBlurState = (
+    blurType: BorderPresetEditorTestState['effects']['blur']['blurType'],
+    amount: number
+  ) => {
+    const base = createBaseState();
+    return createState({
+      effects: {
+        ...base.effects,
+        blur: { amount, blurType },
+      },
+    });
+  };
+
+  await renderUi(<EditorPreview state={createBlurState('gaussian', 12)} />);
+  await clickPreviewOption('content.interactiveFrame.effectBlur');
+
+  const getBlurLayer = () =>
+    container?.querySelector<HTMLDivElement>('[data-preview-effect="blur"]');
+
+  expect(getBlurLayer()?.style.background).toContain('rgba(255, 255, 255, 0.24)');
+
+  await clickPreviewOption('highlighter.editor.previewBackdropDark');
+  expect(getBlurLayer()?.style.background).toContain('rgba(24, 24, 27, 0.24)');
+
+  await renderUi(<EditorPreview state={createBlurState('pixelate', 8)} />);
+  expect(getBlurLayer()?.style.background).toContain('rgba(24, 24, 27, 0.24)');
+
+  await clickPreviewOption('highlighter.editor.previewBackdropLight');
+  expect(getBlurLayer()?.style.background).toContain('rgba(255, 255, 255, 0.24)');
+
+  await renderUi(<EditorPreview state={createBlurState('solid', 10)} />);
+  expect(getBlurLayer()?.style.background).toContain('rgba(148, 163, 184, 0.92)');
+
+  await clickPreviewOption('highlighter.editor.previewBackdropDark');
+  expect(getBlurLayer()?.style.background).toContain('rgba(24, 24, 27, 0.92)');
+
+  await renderUi(<EditorPreview state={createBlurState('distortion', 10)} />);
+  const distortionLayer = getBlurLayer();
+  expect(distortionLayer).toBeTruthy();
+  expect(distortionLayer?.style.borderRadius).toBe('6px');
+  expect(distortionLayer?.style.background).not.toContain('rgba(24, 24, 27,');
+  expect(distortionLayer?.style.background).not.toContain('rgba(148, 163, 184,');
+});
+
 it('wires compact color selectors, numeric inspectors, and style controls', async () => {
   const state = createState({ fillPaint: { kind: 'solid' as const, color: '#00000000' } });
 

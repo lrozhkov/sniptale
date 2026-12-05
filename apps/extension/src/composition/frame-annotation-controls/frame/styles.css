@@ -1,5 +1,4 @@
 .sniptale-frame-settings-popover {
-  --sniptale-preset-list-max-height: min(242px, max(72px, calc(100vh - 360px)));
   cursor: default;
 }
 
@@ -35,7 +34,7 @@
 }
 
 .sniptale-frame-style-preset-row .sniptale-glass-preset-item {
-  padding-right: 66px;
+  padding-right: 34px;
 }
 
 .sniptale-frame-style-preset-row .sniptale-glass-preset-meta {
@@ -47,48 +46,11 @@
   opacity: 0.52;
 }
 
-.sniptale-frame-style-preset-action {
-  transition:
-    color 120ms ease,
-    background-color 120ms ease;
-}
-
-.sniptale-frame-style-preset-action:hover:not(:disabled),
-.sniptale-frame-style-preset-action:focus-visible {
-  background: transparent;
-  color: var(--sniptale-color-accent);
-  outline: none;
-}
-
-.sniptale-frame-style-preset-action:focus-visible {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--sniptale-color-accent) 22%, transparent);
-}
-
-.sniptale-frame-style-preset-action:disabled {
-  cursor: wait;
-  opacity: 0.45;
-}
-
 .sniptale-frame-style-editor-layer {
   display: contents;
 }
 
 .sniptale-content-appearance-surface .sniptale-frame-style-preset-row .sniptale-glass-preset-item {
-  padding-right: 80px;
-}
-
-.sniptale-content-appearance-surface .sniptale-frame-style-preset-actions {
-  gap: 4px;
-}
-
-.sniptale-content-appearance-surface .sniptale-frame-style-preset-action {
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border-radius: 4px;
-}
-
-.sniptale-content-appearance-surface .sniptale-frame-style-preset-action:hover:not(:disabled),
-.sniptale-content-appearance-surface .sniptale-frame-style-preset-action:focus-visible {
-  color: var(--sniptale-color-text-primary);
+  min-height: 34px;
+  padding: 2px 34px 2px 8px;
 }

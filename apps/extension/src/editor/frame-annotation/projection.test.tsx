@@ -543,6 +543,14 @@ it('projects a font selected in shared callout settings into the editor DOM surf
     const editable = sceneRoot.querySelector<HTMLElement>('[contenteditable]');
     expect(editable?.style.fontFamily).toContain('system-ui');
 
+    const textTab = [
+      ...document.querySelectorAll<HTMLButtonElement>('button[role="tab"], nav button'),
+    ].find(
+      (button) => button.textContent?.includes('Text') || button.textContent?.includes('Текст')
+    );
+    if (textTab) {
+      await act(async () => textTab.click());
+    }
     const serif = document.querySelector<HTMLButtonElement>('[role="group"] button[title="Serif"]');
     expect(serif).toBeDefined();
     await act(async () => serif?.click());
@@ -625,4 +633,214 @@ it('keeps a selected standalone badge editable without frame resize or effect co
   host.remove();
   controlsRoot.remove();
   sceneRoot.remove();
+});
+
+it('pins standalone callout settings handle as pointer-interactive only while selected', () => {
+  const host = document.createElement('div');
+  const controlsRoot = document.createElement('div');
+  const sceneRoot = document.createElement('div');
+  document.body.append(host, controlsRoot, sceneRoot);
+  const root = createRoot(host);
+  const onOpenSettings = vi.fn();
+  const snapshot = createFrameAnnotationSnapshot(
+    {
+      id: 'standalone-callout',
+      annotationKind: 'callout',
+      x: 120,
+      y: 80,
+      width: 1,
+      height: 1,
+      callout: {
+        ...createDefaultFrameCallout(),
+        enabled: true,
+        content: { bodyHtml: 'Callout 1', titleText: '' },
+      },
+    },
+    0
+  );
+  const object = createFrameAnnotationProxy({
+    frame: snapshot,
+    label: 'Callout 1',
+    ordering: 0,
+  });
+  const render = (selected: boolean) =>
+    root.render(
+      <FrameProjection
+        coordinateSpace={identityFrameAnnotationCoordinateSpace}
+        controlsRoot={controlsRoot}
+        interactive
+        object={object}
+        sceneRoot={sceneRoot}
+        selected={selected}
+        scale={1}
+        snapshot={snapshot}
+        settingsAnchor={null}
+        settingsMenu={null}
+        onCommand={vi.fn()}
+        onDraftCommit={vi.fn()}
+        onCloseSettings={vi.fn()}
+        onOpenSettings={onOpenSettings}
+        onMoveStart={vi.fn()}
+        onResizeStart={vi.fn()}
+        onSnapshotChange={vi.fn()}
+        onSnapshotPreview={vi.fn()}
+        onStepBadgeReorder={vi.fn()}
+      />
+    );
+
+  act(() => render(true));
+  const settingsHandle = controlsRoot.querySelector<HTMLButtonElement>(
+    '.sniptale-callout-settings-handle'
+  );
+  expect(settingsHandle).not.toBeNull();
+  expect(settingsHandle?.style.opacity).toBe('1');
+  expect(settingsHandle?.style.pointerEvents).toBe('auto');
+
+  act(() => settingsHandle!.click());
+  expect(onOpenSettings).toHaveBeenCalledExactlyOnceWith('callout', settingsHandle);
+
+  act(() => render(false));
+  const hiddenHandle = controlsRoot.querySelector<HTMLButtonElement>(
+    '.sniptale-callout-settings-handle'
+  );
+  expect(hiddenHandle?.style.opacity).toBe('0');
+  expect(hiddenHandle?.style.pointerEvents).toBe('none');
+
+  act(() => root.unmount());
+  document.body.replaceChildren();
+});
+
+it('pins standalone step badge controls as pointer-interactive only while selected', () => {
+  const host = document.createElement('div');
+  const controlsRoot = document.createElement('div');
+  const sceneRoot = document.createElement('div');
+  document.body.append(host, controlsRoot, sceneRoot);
+  const root = createRoot(host);
+  const onOpenSettings = vi.fn();
+  const snapshot = createFrameAnnotationSnapshot(
+    {
+      id: 'standalone-step',
+      annotationKind: 'step-badge',
+      x: 120,
+      y: 80,
+      width: 1,
+      height: 1,
+      stepBadge: { ...createDefaultFrameStepBadge(), enabled: true, value: '2' },
+    },
+    0
+  );
+  const render = (selected: boolean) =>
+    root.render(
+      <FrameProjection
+        coordinateSpace={identityFrameAnnotationCoordinateSpace}
+        controlsRoot={controlsRoot}
+        interactive
+        object={null}
+        sceneRoot={sceneRoot}
+        selected={selected}
+        scale={1}
+        snapshot={snapshot}
+        settingsAnchor={null}
+        settingsMenu={null}
+        onCommand={vi.fn()}
+        onDraftCommit={vi.fn()}
+        onCloseSettings={vi.fn()}
+        onOpenSettings={onOpenSettings}
+        onMoveStart={vi.fn()}
+        onResizeStart={vi.fn()}
+        onSnapshotChange={vi.fn()}
+        onSnapshotPreview={vi.fn()}
+        onStepBadgeReorder={vi.fn()}
+      />
+    );
+
+  act(() => render(true));
+  const positioner = controlsRoot.querySelector<HTMLElement>(
+    '.sniptale-step-badge-controls-positioner'
+  );
+  const settingsHandle = controlsRoot.querySelector<HTMLButtonElement>(
+    '.sniptale-step-badge-settings-handle'
+  );
+  expect(positioner).not.toBeNull();
+  expect(positioner?.style.opacity).toBe('1');
+  expect(positioner?.style.pointerEvents).toBe('auto');
+
+  act(() => settingsHandle!.click());
+  expect(onOpenSettings).toHaveBeenCalledExactlyOnceWith('step', settingsHandle);
+
+  act(() => render(false));
+  const hiddenPositioner = controlsRoot.querySelector<HTMLElement>(
+    '.sniptale-step-badge-controls-positioner'
+  );
+  expect(hiddenPositioner?.style.opacity).toBe('0');
+  expect(hiddenPositioner?.style.pointerEvents).toBe('none');
+
+  act(() => root.unmount());
+  document.body.replaceChildren();
+});
+
+it('keeps attached frame callout and step badge handles hover-only when the frame is selected', () => {
+  const host = document.createElement('div');
+  const controlsRoot = document.createElement('div');
+  const sceneRoot = document.createElement('div');
+  document.body.append(host, controlsRoot, sceneRoot);
+  const root = createRoot(host);
+  const snapshot = createFrameAnnotationSnapshot(
+    {
+      id: 'frame-with-children',
+      x: 100,
+      y: 100,
+      width: 240,
+      height: 160,
+      callout: {
+        ...createDefaultFrameCallout(),
+        enabled: true,
+        content: { bodyHtml: 'Attached', titleText: '' },
+      },
+      stepBadge: { ...createDefaultFrameStepBadge(), enabled: true, value: '1' },
+    },
+    0
+  );
+  const object = createFrameAnnotationProxy({ frame: snapshot, label: 'Frame', ordering: 0 });
+
+  act(() =>
+    root.render(
+      <FrameProjection
+        coordinateSpace={identityFrameAnnotationCoordinateSpace}
+        controlsRoot={controlsRoot}
+        interactive
+        object={object}
+        sceneRoot={sceneRoot}
+        selected
+        scale={1}
+        snapshot={snapshot}
+        settingsAnchor={null}
+        settingsMenu={null}
+        onCommand={vi.fn()}
+        onDraftCommit={vi.fn()}
+        onCloseSettings={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onMoveStart={vi.fn()}
+        onResizeStart={vi.fn()}
+        onSnapshotChange={vi.fn()}
+        onSnapshotPreview={vi.fn()}
+        onStepBadgeReorder={vi.fn()}
+      />
+    )
+  );
+
+  expect(controlsRoot.querySelector('.sniptale-action-toolbar')).not.toBeNull();
+  const calloutHandle = controlsRoot.querySelector<HTMLButtonElement>(
+    '.sniptale-callout-settings-handle'
+  );
+  const stepPositioner = controlsRoot.querySelector<HTMLElement>(
+    '.sniptale-step-badge-controls-positioner'
+  );
+  expect(calloutHandle?.style.opacity).toBe('0');
+  expect(calloutHandle?.style.pointerEvents).toBe('none');
+  expect(stepPositioner?.style.opacity).toBe('0');
+  expect(stepPositioner?.style.pointerEvents).toBe('none');
+
+  act(() => root.unmount());
+  document.body.replaceChildren();
 });

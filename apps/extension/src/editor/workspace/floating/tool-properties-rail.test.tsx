@@ -73,6 +73,7 @@ vi.mock('./raster-tools', () => ({
   ),
 }));
 
+import { getDocumentFloatingEscapeStack } from '@sniptale/ui/floating-interactions/dismissal';
 import { EditorFloatingToolPropertiesRail } from './tool-properties-rail';
 
 let container: HTMLDivElement;
@@ -503,4 +504,56 @@ it('omits the raster action strip when a selected image has no pixel mask', () =
   } finally {
     controller.getRasterRuntime.mockReturnValue(null);
   }
+});
+
+it('closes nested Escape layers before the tool properties popover and supports toolbar arrows', () => {
+  renderRail({ activeTool: 'step' });
+
+  const toolbar = container.querySelector<HTMLElement>(
+    '[data-ui="editor.floating.tool-properties"]'
+  )!;
+  expect(toolbar.getAttribute('role')).toBe('toolbar');
+
+  const fillTrigger = container.querySelector<HTMLButtonElement>(
+    '[data-ui="editor.floating.tool-properties.group.fill"]'
+  )!;
+  const groupButtons = [
+    ...toolbar.querySelectorAll<HTMLButtonElement>(
+      'button[data-ui^="editor.floating.tool-properties.group."]'
+    ),
+  ];
+  expect(groupButtons.length).toBeGreaterThanOrEqual(2);
+  const secondTrigger = groupButtons[1]!;
+  fillTrigger.focus();
+  act(() => {
+    fillTrigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  });
+  expect(document.activeElement).toBe(secondTrigger);
+
+  act(() => fillTrigger.click());
+  expect(
+    container.querySelector('[data-ui="editor.floating.tool-properties.popover.fill"]')
+  ).not.toBeNull();
+
+  const onNestedEscape = vi.fn(() => true);
+  const popNested = getDocumentFloatingEscapeStack(document).push({ onEscape: onNestedEscape });
+  try {
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(onNestedEscape).toHaveBeenCalledOnce();
+    expect(
+      container.querySelector('[data-ui="editor.floating.tool-properties.popover.fill"]')
+    ).not.toBeNull();
+  } finally {
+    popNested();
+  }
+
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(
+    container.querySelector('[data-ui="editor.floating.tool-properties.popover.fill"]')
+  ).toBeNull();
+  expect(document.activeElement).toBe(fillTrigger);
 });

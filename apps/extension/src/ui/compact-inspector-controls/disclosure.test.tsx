@@ -82,3 +82,36 @@ it('shows an optional current-value summary while retaining the mounted editor d
     vi.unstubAllGlobals();
   }
 });
+
+it('exposes opt-in inline summary layout without changing default stacked disclosures', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <InspectorDisclosureView
+          dataUi="test.inline-spoiler"
+          variant="structural"
+          label="Shadow"
+          summary="8%"
+          summaryLayout="inline"
+          open={false}
+          onOpenChange={vi.fn()}
+          bodyClassName="parameters-body"
+        >
+          <span>Body</span>
+        </InspectorDisclosureView>
+      )
+    );
+    const details = host.querySelector('details')!;
+    expect(details.getAttribute('data-summary-layout')).toBe('inline');
+    expect(details.querySelector('.sniptale-disclosure-label')?.textContent).toBe('Shadow');
+    expect(details.querySelector('.sniptale-disclosure-value')?.textContent).toBe('8%');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

@@ -16,11 +16,8 @@ import {
   type CalloutSettingsPatch,
 } from '../../../features/highlighter/frame-annotation/callout/model';
 import { createCalloutSaveSection } from './save-section';
-import {
-  resolvePopoverPortalTarget,
-  SETTINGS_POPOVER_HEIGHT,
-  SETTINGS_POPOVER_WIDTH,
-} from '../popover/surface';
+import { TOOL_DEFAULT_POPOVER_HEIGHT } from '../popover/height-policy';
+import { resolvePopoverPortalTarget, SETTINGS_POPOVER_WIDTH } from '../popover/surface';
 import type { SettingsPopoverContext } from '../popover/header';
 import { useFrameAnnotationPopoverPresentation } from '../popover/presentation';
 import type { TemplateSourceControl } from '../popover/template-source';
@@ -30,6 +27,7 @@ import { useToolbarSettingsPopoverDismissal } from '../popover/toolbar-dismissal
 export function FutureCalloutSettingsPopover(props: {
   anchorEl: HTMLElement | null;
   isOpen: boolean;
+  onApplyToFuture?: () => void;
   onChange: (settings: CalloutSettings) => void;
   onClose: () => void;
   onDisable: () => void;
@@ -65,7 +63,7 @@ export function FutureCalloutSettingsPopover(props: {
   const presentation = useFrameAnnotationPopoverPresentation({
     anchorEl: props.anchorEl,
     context: headerContext,
-    height: SETTINGS_POPOVER_HEIGHT,
+    height: TOOL_DEFAULT_POPOVER_HEIGHT.callout,
     isOpen: props.isOpen,
     popoverRef,
     resetKey: props.resetKey ?? 'future-callout',
@@ -159,13 +157,16 @@ export function FutureCalloutSettingsPopover(props: {
         {...(presentation.drag ? { headerDrag: presentation.drag } : {})}
         localSettings={localSettings}
         onApplyPreset={applyPreset}
+        {...(props.onApplyToFuture ? { onApplyToFuture: props.onApplyToFuture } : {})}
         onForkPreset={forkPreset}
         onClose={props.onClose}
         onNestedLayerChange={setNestedLayerOpen}
         onResetPreset={(preset) => void presets.editor.reset(preset)}
         onShowPresets={presets.catalog.refresh}
         onTogglePreset={(preset) => void presets.catalog.toggle(preset)}
+        parentPopoverRef={popoverRef}
         pendingPresetIds={presets.catalog.pendingPresetIds}
+        portalTarget={portalTarget}
         presetError={presets.catalog.error}
         saveSection={saveSection}
         presets={presets.catalog.visiblePresets}

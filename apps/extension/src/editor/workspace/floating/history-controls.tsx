@@ -38,6 +38,7 @@ export function EditorFloatingToolHistoryControls(props: {
       <FloatingChromeToolbar
         dataUi="editor.floating.tool-rail.history"
         className={TOOL_HISTORY_CONTROLS_CLASS_NAME}
+        keyboardNavigation
       >
         <ContentToolbarButton
           tone="utility"

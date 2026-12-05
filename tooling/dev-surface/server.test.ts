@@ -96,6 +96,14 @@ it('selects profiles from explicit options and production routes without exposin
   ).json();
   expect(explicit.profile).toBe('settings');
   expect(explicit.id).toBeNull();
+  const contentPrep = await (
+    await fetch(
+      server.origin +
+        '/__dev_surface/config?page=' +
+        encodeURIComponent('/tooling/test/harness/content-preparation.html?mode=highlighter')
+    )
+  ).json();
+  expect(contentPrep.profile).toBe('content-preparation');
   expect((await fetch(server.origin + '/__dev_surface/config?profile=unknown')).status).toBe(400);
 });
 

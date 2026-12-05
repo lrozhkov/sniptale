@@ -62,6 +62,7 @@
   --sniptale-color-field-hover: #2c2c2c;
   --sniptale-color-field-border: #3b3b3b;
   --sniptale-color-field-focus: #767676;
+  --sniptale-color-focus-ring: var(--sniptale-color-field-focus);
   --sniptale-color-field-selected: #444444;
   --sniptale-color-surface-hover: rgba(255, 255, 255, 0.08);
   --sniptale-color-surface-muted: color-mix(
@@ -135,6 +136,7 @@
   --sniptale-color-field-hover: #ebebeb;
   --sniptale-color-field-border: #dfdfdf;
   --sniptale-color-field-focus: #969696;
+  --sniptale-color-focus-ring: #767676;
   --sniptale-color-field-selected: #d1d1d1;
   --sniptale-color-surface-hover: rgba(39, 39, 42, 0.075);
   --sniptale-color-surface-muted: color-mix(

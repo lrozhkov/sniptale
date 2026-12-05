@@ -7,6 +7,7 @@ import { ToolbarCaptureActionGroup } from './group';
 import { ToolbarCaptureActions } from '.';
 const historyControlMock = vi.hoisted(() => vi.fn());
 import type { ToolbarMenuState } from '../state/menu';
+import { createToolbarMenuFocusOwner } from '../state/menu-focus';
 import { translate } from '../../../../platform/i18n';
 
 vi.mock('./options', async (importOriginal) => ({
@@ -45,6 +46,7 @@ let root: Root | null = null;
 function createClosedToolbarMenuState(): ToolbarMenuState {
   return {
     activeMenuType: null,
+    focusOwner: createToolbarMenuFocusOwner(),
     showCaptureMenu: false,
     showTimerMenu: false,
     viewportMenuOpen: false,

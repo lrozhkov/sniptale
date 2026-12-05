@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useRef, useState, useLayoutEffect } from 'react';
-import { createToolbarMenuFocusOwner } from './menu-focus';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useFloatingEscapeLayer } from '@sniptale/ui/floating-interactions/dismissal';
+import type { FloatingFocusOwner } from '@sniptale/ui/floating-interactions/focus-owner';
+import { getContentEventTargetElement, resolveContentShadowRoot } from '../../../platform/dom-host';
+import {
+  createToolbarMenuFocusOwner,
+  focusOpenContentMenu,
+  getContentFocusEventTargets,
+  resolveExpandedContentToolbarTrigger,
+  resolveOpenContentMenuSurface,
+} from './menu-focus';
 
 export type ToolbarPopoverMenu =
   | 'quick-actions'
@@ -28,6 +37,7 @@ export type ToolbarCapturePopoverMenu = Extract<
 
 export interface ToolbarMenuState {
   activeMenuType: ToolbarPopoverMenu | null;
+  focusOwner: FloatingFocusOwner;
   showCaptureMenu: boolean;
   showTimerMenu: boolean;
   viewportMenuOpen: boolean;
@@ -40,61 +50,119 @@ export interface ToolbarMenuState {
   toggleMenu: (menu: ToolbarPopoverMenu) => void;
 }
 
-let escapeOwner: { onClose: () => void; shouldDefer: (() => boolean) | undefined } | null = null;
-
-export function registerToolbarMenuEscapeOwner(
-  owner: () => void,
-  shouldDefer?: () => boolean
-): () => void {
-  const registration = { onClose: owner, shouldDefer };
-  escapeOwner = registration;
-  return () => {
-    if (escapeOwner === registration) escapeOwner = null;
-  };
+interface UseToolbarMenuStateOptions {
+  enabled?: boolean;
 }
 
-export function useToolbarMenuState(): ToolbarMenuState {
+export function useToolbarMenuState(options?: UseToolbarMenuStateOptions): ToolbarMenuState {
+  const enabled = options?.enabled ?? true;
   const [activeMenuType, setMenuState] = useState<ToolbarPopoverMenu | null>(null);
   const activeMenuTypeRef = useRef(activeMenuType);
-  const focusOwnerRef = useRef<ReturnType<typeof createToolbarMenuFocusOwner> | null>(null);
+  const focusOwnerRef = useRef<FloatingFocusOwner | null>(null);
   if (!focusOwnerRef.current) focusOwnerRef.current = createToolbarMenuFocusOwner();
   const focusOwner = focusOwnerRef.current;
   const pendingRestore = useRef<ReturnType<typeof focusOwner.snapshot>>(null);
+  const pendingFallbackTrigger = useRef<HTMLButtonElement | null>(null);
+  const previousMenuRef = useRef<ToolbarPopoverMenu | null>(null);
+
   const setActiveMenuType = useCallback(
     (next: ToolbarPopoverMenu | null) => {
       activeMenuTypeRef.current = next;
-      focusOwner.setMenu(next);
+      focusOwner.setActiveLayer(next);
       setMenuState(next);
     },
     [focusOwner]
   );
-  useEffect(() => focusOwner.bind(), [focusOwner]);
-  useLayoutEffect(() => {
-    const snapshot = pendingRestore.current;
-    pendingRestore.current = null;
-    focusOwner.restore(snapshot);
-  });
+
+  useEffect(() => (enabled ? focusOwner.bind() : undefined), [enabled, focusOwner]);
 
   useEffect(() => {
-    const handleEscape = (event: KeyboardEvent) => {
-      const menu = activeMenuTypeRef.current;
-      if (event.key !== 'Escape' || menu === null) {
+    const previousMenu = previousMenuRef.current;
+    previousMenuRef.current = activeMenuType;
+    if (
+      !enabled ||
+      !activeMenuType ||
+      activeMenuType === previousMenu ||
+      !focusOwner.isKeyboardNavigation()
+    ) {
+      return;
+    }
+    if (focusOpenContentMenu()) return;
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return;
+    const frameId = window.requestAnimationFrame(() => {
+      if (activeMenuTypeRef.current === activeMenuType && focusOwner.isKeyboardNavigation()) {
+        focusOpenContentMenu();
+      }
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [activeMenuType, enabled, focusOwner]);
+
+  useEffect(() => {
+    if (!enabled || !activeMenuType) return;
+    const targets = getContentFocusEventTargets();
+    const onKeyDown = (event: Event) => {
+      if (
+        !(event instanceof KeyboardEvent) ||
+        event.defaultPrevented ||
+        event.key !== 'Tab' ||
+        event.shiftKey ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey
+      ) {
         return;
       }
-      if (escapeOwner?.shouldDefer?.()) return;
-
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-      const snapshot = focusOwner.snapshot();
-      escapeOwner?.onClose();
-      if (activeMenuTypeRef.current === menu) setActiveMenuType(null);
-      pendingRestore.current = snapshot;
+      const trigger = focusOwner.snapshot()?.trigger ?? resolveExpandedContentToolbarTrigger();
+      if (!trigger) return;
+      const shadowRoot = resolveContentShadowRoot();
+      const activeElement = shadowRoot?.activeElement ?? document.activeElement;
+      const targetButton =
+        getContentEventTargetElement(event)?.closest<HTMLButtonElement>('button.sniptale-btn');
+      if (activeElement !== trigger && targetButton !== trigger) return;
+      const surface = resolveOpenContentMenuSurface();
+      if (!surface || surface.contains(trigger)) return;
+      if (focusOpenContentMenu()) {
+        event.preventDefault();
+      }
     };
+    for (const target of targets) {
+      target.addEventListener('keydown', onKeyDown, true);
+    }
+    return () => {
+      for (const target of targets) {
+        target.removeEventListener('keydown', onKeyDown, true);
+      }
+    };
+  }, [activeMenuType, enabled, focusOwner]);
 
-    window.addEventListener('keydown', handleEscape, { capture: true });
-    return () => window.removeEventListener('keydown', handleEscape, { capture: true });
-  }, [focusOwner, setActiveMenuType]);
+  useLayoutEffect(() => {
+    const snapshot = pendingRestore.current;
+    const fallbackTrigger = pendingFallbackTrigger.current;
+    pendingRestore.current = null;
+    pendingFallbackTrigger.current = null;
+    if (snapshot) {
+      focusOwner.restore(snapshot);
+    } else if (fallbackTrigger) {
+      focusOwner.restoreFocus(fallbackTrigger);
+    }
+  });
+
+  useFloatingEscapeLayer({
+    enabled,
+    onEscape: () => {
+      const menu = activeMenuTypeRef.current;
+      if (menu === null) {
+        return false;
+      }
+
+      const snapshot = focusOwner.snapshot();
+      const fallbackTrigger = snapshot ? null : resolveExpandedContentToolbarTrigger();
+      setActiveMenuType(null);
+      pendingRestore.current = snapshot;
+      pendingFallbackTrigger.current = fallbackTrigger;
+      return true;
+    },
+  });
 
   const closeMenu = useCallback(
     (menu: ToolbarPopoverMenu) => {
@@ -137,6 +205,7 @@ export function useToolbarMenuState(): ToolbarMenuState {
 
   return {
     activeMenuType,
+    focusOwner,
     showCaptureMenu: activeMenuType === 'capture',
     showTimerMenu: activeMenuType === 'timer',
     viewportMenuOpen: activeMenuType === 'viewport',

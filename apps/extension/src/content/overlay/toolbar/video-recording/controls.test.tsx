@@ -16,6 +16,7 @@ import {
   RecordingToolbarControlsContext,
   type useRecordingToolbarControls,
 } from '../state/recording-controls';
+import { createToolbarMenuFocusOwner } from '../state/menu-focus';
 
 const { showToastMock } = vi.hoisted(() => ({ showToastMock: vi.fn() }));
 
@@ -61,6 +62,7 @@ function renderPhase(
     activeMenuType: null,
     closeMenu: vi.fn(),
     closeMenus: vi.fn(),
+    focusOwner: createToolbarMenuFocusOwner(),
     setActiveMenuType: vi.fn(),
     setShowCaptureMenu: vi.fn(),
     setShowTimerMenu: vi.fn(),

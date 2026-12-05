@@ -1,9 +1,9 @@
 import type { FrameAnnotationCommandId } from '../../features/highlighter/frame-annotation/commands';
-import {
-  createDefaultFrameCallout,
-  createDefaultFrameStepBadge,
-} from '../../features/highlighter/frame-annotation/defaults';
 import type { FrameAnnotationSnapshotV1 } from '../../features/highlighter/frame-annotation';
+import {
+  createEditorDefaultCalloutSettings,
+  createEditorDefaultStepBadgeSettings,
+} from './creation-defaults';
 
 const MIN_FRAME_SIZE = 8;
 
@@ -18,14 +18,14 @@ export function applyFrameAnnotationCommand(
       ...snapshot,
       stepBadge: snapshot.stepBadge
         ? { ...snapshot.stepBadge, enabled: !snapshot.stepBadge.enabled }
-        : createDefaultFrameStepBadge(),
+        : createEditorDefaultStepBadgeSettings(snapshot.borderSettings),
     };
   if (command === 'callout')
     return {
       ...snapshot,
       callout: snapshot.callout
         ? { ...snapshot.callout, enabled: !snapshot.callout.enabled }
-        : createDefaultFrameCallout(),
+        : createEditorDefaultCalloutSettings(snapshot.borderSettings),
     };
   if (command === 'increase')
     return {

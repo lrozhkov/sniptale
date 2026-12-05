@@ -475,7 +475,7 @@ export function EditorFloatingDocumentBar(props: EditorFloatingDocumentBarProps)
 
   return (
     <div ref={layout} data-ui="editor.floating.document-bar" className={DOCUMENT_BAR_CLASS_NAME}>
-      <FloatingChromeToolbar dataUi="editor.floating.document-bar.surface">
+      <FloatingChromeToolbar dataUi="editor.floating.document-bar.surface" keyboardNavigation>
         {standalone && props.hasImage ? <EditorRecentImagesButton /> : null}
         <EditorDocumentTitleEditor
           hasImage={props.hasImage}

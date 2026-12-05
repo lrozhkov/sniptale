@@ -33,6 +33,13 @@ it('contains wheel input inside the compact select menu', () => {
   portalTarget.querySelector('[role="listbox"]')?.dispatchEvent(event);
 
   expect(event.defaultPrevented).toBe(true);
+  const option = portalTarget.querySelector<HTMLButtonElement>('[role="option"]')!;
+  expect(option.className).toContain('font-normal');
+  expect(option.className).not.toContain('font-semibold');
+  expect(option.className).toContain('min-h-7');
+  expect(option.className).toContain('py-1');
+  expect(option.getAttribute('aria-selected')).toBe('true');
+  expect(option.querySelector('.lucide-check')).not.toBeNull();
   act(() => root.unmount());
   container.remove();
   portalTarget.remove();

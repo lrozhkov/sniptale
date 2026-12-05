@@ -2,6 +2,11 @@ import { Check, Images, Image as ImageIcon, LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { FloatingChromePanel } from '@sniptale/ui/floating-chrome';
+import { useFloatingLayerDismissal } from '@sniptale/ui/floating-interactions/dismissal';
+import {
+  restoreFloatingFocus,
+  useFloatingFocusOwner,
+} from '../../../composition/frame-annotation-controls/popover/hooks';
 import { translate, useAppLocale } from '../../../platform/i18n';
 import { subscribeToMediaHubEvents } from '../../../features/media-hub/events';
 import { useEditorStartItems, type EditorStartItem } from '../../../ui/editor-start';
@@ -35,7 +40,8 @@ function RecentImageRow(props: {
         'hover:bg-[var(--sniptale-color-surface-hover)]',
         'aria-current:bg-[var(--sniptale-color-surface-hover)]',
         'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px]',
-        'focus-visible:outline-[var(--sniptale-color-accent)]',
+        'focus-visible:outline-[var(--sniptale-color-focus-ring)]',
+        'data-[focus-restoration=pointer]:!outline-none',
       ].join(' ')}
     >
       <span className="w-28 shrink-0 overflow-hidden rounded">
@@ -72,28 +78,17 @@ function useRecentImagesDismissal(
   anchor: HTMLButtonElement | null,
   onClose: (restoreFocus: boolean) => void
 ) {
-  useEffect(() => {
-    const outside = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        !root.current?.contains(event.target) &&
-        !anchor?.contains(event.target)
-      )
-        onClose(false);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      onClose(true);
-    };
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('keydown', escape, true);
-    return () => {
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('keydown', escape, true);
-    };
-  }, [anchor, onClose, root]);
+  const focusOwner = useFloatingFocusOwner();
+  useFloatingLayerDismissal({
+    anchorEl: anchor,
+    closeOnEscape: true,
+    closeOnOutside: true,
+    focusOwner,
+    isOpen: true,
+    onClose: () => onClose(false),
+    restoreFocusOnEscape: true,
+    surfaceRef: root,
+  });
 }
 
 function useRecentImagePicker(
@@ -153,15 +148,16 @@ function RecentImagesPanel(props: {
     root,
     props.onClose
   );
+  const focusOwner = useFloatingFocusOwner();
   const didFocus = useRef(false);
   useEffect(() => {
     if (didFocus.current || status === 'loading') return;
     const target = root.current?.querySelector<HTMLButtonElement>('[aria-current="true"], button');
     if (target) {
-      target.focus({ preventScroll: true });
+      restoreFloatingFocus(target, focusOwner);
       didFocus.current = true;
     }
-  }, [status]);
+  }, [focusOwner, status]);
   useRecentImagesDismissal(root, props.anchor, props.onClose);
   return (
     <FloatingChromePanel

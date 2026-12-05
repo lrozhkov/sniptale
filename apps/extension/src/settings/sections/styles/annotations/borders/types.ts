@@ -1,8 +1,5 @@
 import type { HighlighterSettings } from '../../../../../features/highlighter/contracts';
-import type {
-  HighlighterEffectActions,
-  HighlighterPresetController,
-} from './useHighlighterSection';
+import type { HighlighterPresetController } from './useHighlighterSection';
 
 export interface HighlighterSectionContentProps {
   presets: HighlighterPresetController;
@@ -10,7 +7,3 @@ export interface HighlighterSectionContentProps {
 }
 
 export type HighlighterPresetsProps = Pick<HighlighterSectionContentProps, 'presets' | 'settings'>;
-export type HighlighterEffectsProps = {
-  effects: HighlighterEffectActions;
-  settings: HighlighterSettings;
-};

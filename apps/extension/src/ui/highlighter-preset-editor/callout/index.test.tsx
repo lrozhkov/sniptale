@@ -52,20 +52,29 @@ it('edits an existing preset in the shared persistent modal', async () => {
   expect(document.querySelector<HTMLInputElement>('input[maxlength="64"]')?.value).toBe(
     'Оранжевый Sniptale'
   );
-  expect(document.querySelector<HTMLElement>('[role="dialog"]')?.style.width).toBe('660px');
+  expect(document.querySelector<HTMLElement>('[role="dialog"]')?.style.width).toBe('720px');
   expect(document.querySelector('.sniptale-highlighter-preset-editor-dialog')).not.toBeNull();
   expect(
     document.querySelector('[data-ui="shared.callout-preset-editor.preview-panel"]')
   ).not.toBeNull();
   expect(
     document.querySelector('[data-ui="shared.callout-preset-editor.layout"]')?.className
-  ).toContain('sm:grid-cols-[176px_minmax(0,1fr)]');
-  const navigation = [...document.querySelectorAll<HTMLButtonElement>('nav button')];
-  expect(navigation.at(-1)?.getAttribute('aria-label')).toBe('Позиция');
+  ).toContain('grid-cols-[240px_minmax(0,1fr)]');
+  expect(
+    document.querySelector('[data-ui="shared.preset-editor.preview-frame-swatches"]')
+  ).not.toBeNull();
+  const navigation = [...document.querySelectorAll<HTMLButtonElement>('nav [role="tab"]')];
+  expect(navigation).toHaveLength(5);
+  expect(navigation.map((button) => button.getAttribute('aria-label'))).toEqual([
+    'Карточка',
+    'Текст',
+    'Элементы',
+    'Указатель',
+    'Стили',
+  ]);
   expect(document.querySelectorAll('[data-callout-anchor]')).toHaveLength(0);
   expect(document.body.textContent).toContain('Изменить шаблон комментария');
   const nameInput = document.querySelector<HTMLInputElement>('input[maxlength="64"]');
-  expect(nameInput?.parentElement?.querySelector('.sniptale-field-clear')).toBeNull();
   const tagAssignment = document.querySelector(
     '[data-ui="shared.annotation-template-tag-assignment"]'
   );
@@ -97,7 +106,7 @@ it('updates the default position and saves it with the live preset preview', asy
   });
 
   await act(async () =>
-    document.querySelector<HTMLButtonElement>('button[aria-label="Позиция"]')?.click()
+    document.querySelector<HTMLButtonElement>('button[role="tab"][aria-label="Указатель"]')?.click()
   );
 
   const positionGrid = document.querySelector<HTMLElement>('[data-position-layout="square"]');
@@ -112,7 +121,7 @@ it('updates the default position and saves it with the live preset preview', asy
   );
   expect(document.querySelector('[data-callout-placement="bottom-right"]')).not.toBeNull();
   await act(async () =>
-    document.querySelector<HTMLButtonElement>('button[aria-label="Заголовок"]')?.click()
+    document.querySelector<HTMLButtonElement>('button[role="tab"][aria-label="Элементы"]')?.click()
   );
   const titleInput = document.querySelector<HTMLInputElement>(
     'input[placeholder="Введите заголовок"]'
@@ -164,12 +173,16 @@ it('shows localized badge weight options in the shared editor', async () => {
       );
     });
     await act(async () =>
-      document.querySelector<HTMLButtonElement>('button[aria-label="Метка"]')?.click()
+      document
+        .querySelector<HTMLButtonElement>('button[role="tab"][aria-label="Элементы"]')
+        ?.click()
     );
-    const badgeToggle = document.querySelector<HTMLButtonElement>(
-      'button[aria-label="Текстовая метка"]'
+    const badgeRow = document.querySelector<HTMLElement>(
+      '[data-ui="shared.callout-inspector.badge-disclosure"]'
     );
-    if (badgeToggle?.getAttribute('aria-pressed') !== 'true') {
+    expect(badgeRow?.textContent).toContain('Выкл');
+    const badgeToggle = badgeRow?.querySelector<HTMLButtonElement>('[role="switch"]');
+    if (badgeToggle?.getAttribute('aria-checked') !== 'true') {
       await act(async () => badgeToggle?.click());
     }
     const weightChoices = document.querySelector('[role="group"][aria-label="Начертание метки"]');

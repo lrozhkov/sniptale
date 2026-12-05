@@ -19,6 +19,7 @@ import {
 } from '../../../../../ui/annotation-template-query';
 import { DEFAULT_ANNOTATION_SESSION_DEFAULTS } from '@sniptale/runtime-contracts/highlighter/border-preset';
 import { AnnotationNewSessionDefaults } from '../new-session-defaults';
+import { useDefaultAnnotationFramePreviewContext } from '../preview-frame-context';
 
 export function StepBadgePresetsPanel({
   controller,
@@ -28,6 +29,7 @@ export function StepBadgePresetsPanel({
   const locale = useAppLocale();
   const [query, setQuery] = useState('');
   const tagState = useAnnotationTemplateTagState();
+  const previewFrame = useDefaultAnnotationFramePreviewContext();
   const sourcePresets = controller.catalog?.presets ?? [];
   const presets = queryAnnotationTemplateValues({
     activeFilterTagIds: tagState.state.activeFilterTagIds,
@@ -48,7 +50,9 @@ export function StepBadgePresetsPanel({
       preset.settings.style.sizeSource === 'frame-border'
         ? translate('content.stepBadge.sizeFromFrame')
         : `${preset.settings.style.diameter} px`,
-    preview: <StepBadgePresetPreview settings={preset.settings} />,
+    preview: (
+      <StepBadgePresetPreview frame={previewFrame.stepBadgeFrame} settings={preset.settings} />
+    ),
     supplement: (
       <AnnotationTemplateTagChips
         tags={resolveAnnotationTemplateTags(preset.tagIds, tagState.state.tags)}

@@ -6,6 +6,7 @@ import {
   isContentEventWithinElement,
 } from '../../../platform/dom-host';
 import type { ToolbarCapturePopoverMenu, ToolbarPopoverMenu } from '../state/menu';
+import { getActiveContentFocusOwner } from '../state/menu-focus';
 import {
   getPointerDistanceFromRect,
   TOOLBAR_MENU_POINTER_DISMISS_DISTANCE_PX,
@@ -242,7 +243,12 @@ export function useCaptureMenuDigits(params: {
         return;
       event.preventDefault();
       event.stopPropagation();
-      trigger.focus({ preventScroll: true });
+      const focusOwner = getActiveContentFocusOwner();
+      if (focusOwner) {
+        focusOwner.restoreFocus(trigger);
+      } else {
+        trigger.focus({ preventScroll: true });
+      }
       params.onSelect(index);
     };
     window.addEventListener('keydown', onKey);

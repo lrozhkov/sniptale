@@ -51,6 +51,7 @@ export type FrameCalloutInteractiveSurfaceProps = {
   frameRect: { x: number; y: number; width: number; height: number };
   isEditing: boolean;
   isFrameEditing: boolean;
+  isHandlePinned?: boolean;
   isSettingsOpen: boolean;
   onAnchorPositionChange?: CalloutAnchorChange | undefined;
   onContentChange?: (htmlContent: string) => void;
@@ -152,6 +153,7 @@ export function FrameCalloutInteractiveSurface(props: FrameCalloutInteractiveSur
     frameBorderWidth: props.frameBorderWidth,
     frameRect: freeAnchor.frameRect,
     isEditing: props.isEditing,
+    ...(props.isHandlePinned ? { isHandlePinned: true } : {}),
     isSettingsOpen: props.isSettingsOpen,
     onPositionChange: props.onPositionChange,
     ...(props.onMoveEnd ? { onMoveEnd: props.onMoveEnd } : {}),

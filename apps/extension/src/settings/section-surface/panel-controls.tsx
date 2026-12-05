@@ -17,7 +17,6 @@ import {
   settingsSuccessBadgeClassName,
 } from './classes';
 
-export const settingsCardClassName = settingsPanelClassName;
 export {
   settingsAddButtonClassName,
   settingsEditorDialogClassName,

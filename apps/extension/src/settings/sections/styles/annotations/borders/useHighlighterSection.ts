@@ -19,11 +19,14 @@ type HighlighterSectionActions = ReturnType<typeof createHighlighterCrudActions>
   ReturnType<typeof createHighlighterOrderingActions>;
 type HighlighterSettingsActions = ReturnType<typeof createHighlighterSettingsActions>;
 type HighlighterSectionPublicActions = HighlighterSectionActions &
-  Pick<HighlighterSettingsActions, 'handleSetDefaultPreset' | 'handleTogglePresetEnabled'>;
+  Pick<
+    HighlighterSettingsActions,
+    'handleSetDefaultPreset' | 'handleTogglePresetEnabled' | 'handleUpdateDefaultEffectMode'
+  >;
 
 export type HighlighterPresetController = HighlighterPresetViewState &
   HighlighterSectionPublicActions;
-export type HighlighterEffectActions = Pick<
+type HighlighterEffectActions = Pick<
   HighlighterSettingsActions,
   'handleUpdateBlurSettings' | 'handleUpdateFocusSettings'
 >;
@@ -58,6 +61,7 @@ export function useHighlighterSection(): HighlighterSectionController {
     ...orderingActions,
     handleSetDefaultPreset: settingsActions.handleSetDefaultPreset,
     handleTogglePresetEnabled: settingsActions.handleTogglePresetEnabled,
+    handleUpdateDefaultEffectMode: settingsActions.handleUpdateDefaultEffectMode,
   };
 
   return {

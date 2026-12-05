@@ -12,6 +12,7 @@ const profiles = [
   'scenario-editor',
   'components',
   'image-inspector',
+  'content-preparation',
   'audio-preview',
 ] as const;
 type Profile = (typeof profiles)[number];
@@ -85,6 +86,8 @@ export function devSurfaceProfileFromUrl(url: URL): Profile | null {
   if (url.pathname.includes('/scenario-editor/')) return 'scenario-editor';
   if (url.pathname.includes('/design-system/')) return 'components';
   if (url.pathname === '/tooling/test/harness/editor.html') return 'image-inspector';
+  if (url.pathname === '/tooling/test/harness/content-preparation.html')
+    return 'content-preparation';
   if (url.pathname.includes('/preview-audio-diagnostic.html')) return 'audio-preview';
   if (url.pathname.includes('/editor/')) return 'image-editor';
   if (url.pathname.includes('/gallery/'))
@@ -201,6 +204,9 @@ async function prepareAdapters(config: DevSurfaceConfig) {
       settingsDevSurface.installSettingsDevChromeExtensionMock();
       settingsDevSurface.installSettingsDevVoiceHistoryPortMock();
     };
+  } else if (config.profile === 'content-preparation') {
+    const contentDevSurface = await import('./dev-surface-content-runtime');
+    runtimeResponses = contentDevSurface.createContentDevRuntimeResponses();
   }
   const storage = {
     'sniptale-locale-preference': config.locale,
@@ -238,6 +244,7 @@ async function prepareCatalogs(config: DevSurfaceConfig): Promise<void> {
     'scenario-editor': 'scenario-editor',
     components: 'design-system',
     'image-inspector': 'editor',
+    'content-preparation': 'content',
     'audio-preview': null,
   };
   const profile = catalogProfiles[config.profile];
@@ -452,6 +459,9 @@ async function mount(profile: Profile) {
       break;
     case 'image-inspector':
       await import('./editor');
+      break;
+    case 'content-preparation':
+      await import('./content-preparation');
       break;
     case 'popup':
       await import('../../../apps/extension/src/popup/shell/app/startup.css');

@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { EditorTool } from '../../../features/editor/document/types';
 import {
   getFrameAnnotationCreationDefaults,
+  getFrameAnnotationTemplateSources,
+  resetFrameAnnotationCreationDefaultsForTesting,
   setFrameAnnotationCreationDefaults,
 } from '../../frame-annotation/creation-defaults';
 import { translate } from '../../../platform/i18n';
@@ -108,6 +110,7 @@ afterEach(() => {
   root = null;
   container?.remove();
   container = null;
+  resetFrameAnnotationCreationDefaultsForTesting();
   setFrameAnnotationCreationDefaults(originalAnnotationDefaults);
   vi.unstubAllGlobals();
 });
@@ -534,4 +537,30 @@ it('does not clear the raster target before toolbar Undo or Redo', async () => {
   } finally {
     controller.getRasterRuntime.mockReturnValue(null);
   }
+});
+
+it('wires templateSourceControl in tool-rail annotation popovers when frame tool is active', async () => {
+  renderToolRail(
+    createProps({
+      activeTool: 'frame-annotation',
+      isToolButtonActive: (tool) => tool === 'frame-annotation',
+    })
+  );
+
+  const calloutMenuTrigger = container?.querySelector<HTMLButtonElement>(
+    '[data-ui="content.toolbar.future-frame-callout.menu"]'
+  );
+  expect(calloutMenuTrigger).not.toBeNull();
+  await act(async () => {
+    calloutMenuTrigger?.click();
+  });
+
+  const sourceRow = document.querySelector('[data-ui="shared.annotation-template-source"]');
+  expect(sourceRow).not.toBeNull();
+  const forcedOption = [...(sourceRow?.querySelectorAll<HTMLButtonElement>('button') ?? [])][1];
+  expect(forcedOption).toBeDefined();
+  await act(async () => {
+    forcedOption?.click();
+  });
+  expect(getFrameAnnotationTemplateSources().callout).toBe('forced');
 });

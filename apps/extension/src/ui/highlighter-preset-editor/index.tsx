@@ -29,6 +29,7 @@ export function BorderPresetEditor(props: BorderPresetEditorProps) {
       hasUnsavedChanges={hasUnsavedChanges}
       isSaving={props.isSaving ?? false}
       onClose={props.onClose}
+      {...(props.onReset ? { onReset: props.onReset } : {})}
       state={state}
       tagIds={tagIds}
       onTagIdsChange={setTagIds}

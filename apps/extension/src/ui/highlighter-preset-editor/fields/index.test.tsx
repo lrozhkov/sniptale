@@ -163,20 +163,18 @@ async function interactWithFields(state: ReturnType<typeof createBaseState>) {
     dashedOption?.click();
   });
 
-  selectCategory('highlighter.editor.fillSection');
   expect(container?.textContent).not.toContain('highlighter.editor.noFill');
   await act(async () => {
     container?.querySelector<HTMLButtonElement>('[data-testid="surface-selector"]')?.click();
   });
 
-  selectCategory('highlighter.editor.geometrySection');
   await act(async () => {
-    container?.querySelector<HTMLButtonElement>('[data-padding-link="all"]')?.click();
-    container?.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')?.click();
+    container
+      ?.querySelector<HTMLElement>('[data-ui="highlighter.editor.padding-spoiler"] > summary')
+      ?.click();
   });
   await act(async () => {
-    container?.querySelector<HTMLButtonElement>('[data-padding-link="vertical"]')?.click();
-    container?.querySelector<HTMLButtonElement>('[data-padding-link="horizontal"]')?.click();
+    container?.querySelector<HTMLButtonElement>('[data-padding-link="all"]')?.click();
   });
   await act(async () => {
     const { paddingInputs } = queryFieldElements();
@@ -193,7 +191,11 @@ async function interactWithFields(state: ReturnType<typeof createBaseState>) {
     setNumericInputValue(radiusInput, '8');
   });
 
-  selectCategory('highlighter.editor.shadowSection');
+  await act(async () => {
+    container
+      ?.querySelector<HTMLElement>('[data-ui="highlighter.editor.shadow-spoiler"] > summary')
+      ?.click();
+  });
   act(() => {
     container
       ?.querySelector<HTMLButtonElement>(
@@ -214,13 +216,11 @@ async function interactWithFields(state: ReturnType<typeof createBaseState>) {
   selectCategory('highlighter.editor.behaviorSection');
   await act(async () => {
     container
-      ?.querySelector<HTMLButtonElement>(
-        'button[aria-label="highlighter.editor.hideFrameDuringCaptureLabel"]'
-      )
+      ?.querySelector<HTMLButtonElement>('[data-ui="highlighter.editor.capture-hide-frame"] button')
       ?.click();
   });
 
-  selectCategory('highlighter.editor.customCssLabel');
+  selectCategory('highlighter.editor.cssSection');
   await act(async () => {
     const { resizeHandle, textarea } = queryFieldElements();
     setInputValue(textarea, 'border-color: blue;');
@@ -283,26 +283,68 @@ describe('BorderPresetEditorFields', () => {
     expect(container?.querySelector('input[type="checkbox"]')).toBeNull();
     expect(
       container?.querySelector('[data-ui="shared.categorized-inspector.section-heading"]')
-        ?.textContent
-    ).toBe('highlighter.editor.outlineSection');
+    ).toBeNull();
+    expect(container?.querySelectorAll('[role="tab"]')).toHaveLength(4);
     expect(
       container?.querySelector('[role="group"][aria-label="highlighter.editor.styleLabel"]')
     ).not.toBeNull();
-    const widthRow = getNumericInput('highlighter.editor.widthLabel').closest<HTMLElement>(
-      '[data-ui="shared.ui.compact-inspector.numeric-row"]'
+    const widthRadiusPair = container?.querySelector<HTMLElement>(
+      '[data-ui="highlighter.editor.width-radius-pair"]'
     );
-    expect(widthRow).not.toBeNull();
+    expect(widthRadiusPair).not.toBeNull();
     expect(
-      widthRow?.querySelector('button[aria-label="highlighter.editor.widthLabel increase"]')
+      widthRadiusPair?.querySelector('button[aria-label="highlighter.editor.widthLabel increase"]')
     ).not.toBeNull();
-    expect(widthRow?.querySelector('input[type="range"]')).toBeNull();
+    expect(
+      widthRadiusPair?.querySelector('button[aria-label="highlighter.editor.radiusLabel increase"]')
+    ).not.toBeNull();
+    expect(widthRadiusPair?.querySelector('input[type="range"]')).toBeNull();
+    expect(
+      container?.querySelector(
+        '[data-ui="highlighter.editor.padding-spoiler"] .sniptale-disclosure-value'
+      )?.textContent
+    ).toBe('2 px');
+    expect(
+      container?.querySelector(
+        '[data-ui="highlighter.editor.shadow-spoiler"] .sniptale-disclosure-value'
+      )?.textContent
+    ).toBe('highlighter.editor.shadowNone');
 
     await interactWithFields(state);
   });
 
+  it('hides the effects tab in popover mode to avoid duplicating blur/focus controls', async () => {
+    const state = createState();
+    if (!container) {
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+    }
+    await act(async () => {
+      root?.render(
+        <BorderStyleInspector
+          cssDraft=""
+          cssError={null}
+          mode="popover"
+          onChange={vi.fn()}
+          onCssDraftChange={vi.fn()}
+          style={state}
+        />
+      );
+    });
+    const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].map((tab) =>
+      tab.getAttribute('aria-label')
+    );
+    expect(tabs).toEqual([
+      'highlighter.editor.appearanceSection',
+      'highlighter.editor.behaviorSection',
+      'highlighter.editor.cssSection',
+    ]);
+  });
+
   it('shows css validation feedback when an error is present', async () => {
     await renderFields(createState({ cssError: 'invalid-css' }));
-    selectCategory('highlighter.editor.customCssLabel');
+    selectCategory('highlighter.editor.cssSection');
 
     expect(container?.textContent).toContain('invalid-css');
     expect(container?.querySelector('.border-2')).toBeTruthy();
@@ -327,7 +369,7 @@ describe('BorderPresetEditorFields', () => {
       );
     });
 
-    selectCategory('highlighter.editor.customCssLabel');
+    selectCategory('highlighter.editor.cssSection');
     const textarea = container.querySelector('textarea');
     expect(textarea?.className).toContain('resize-y');
     expect(textarea?.rows).toBe(5);
@@ -346,6 +388,7 @@ describe('BorderPresetEditorFields', () => {
         <BorderStyleInspector
           cssDraft=""
           cssError={null}
+          mode="preset-editor"
           onChange={vi.fn()}
           onCssDraftChange={vi.fn()}
           style={state}
@@ -353,7 +396,7 @@ describe('BorderPresetEditorFields', () => {
       );
     });
 
-    selectCategory('highlighter.editor.blurSection');
+    selectCategory('highlighter.editor.effectsSection');
     const blurTypeSelect = container.querySelector<HTMLButtonElement>(
       '[aria-label="highlighter.editor.blurTypeLabel"]'
     );
@@ -396,6 +439,18 @@ describe('BorderPresetEditorFields', () => {
     });
 
     selectCategory('highlighter.editor.behaviorSection');
+    expect(
+      container?.querySelector(
+        '[data-ui="highlighter.editor.linked-templates-spoiler"] .sniptale-disclosure-value'
+      )?.textContent
+    ).toBe('highlighter.editor.linkedTemplateNone');
+    await act(async () => {
+      container
+        ?.querySelector<HTMLElement>(
+          '[data-ui="highlighter.editor.linked-templates-spoiler"] > summary'
+        )
+        ?.click();
+    });
     act(() => {
       container
         ?.querySelector<HTMLButtonElement>(
@@ -419,11 +474,9 @@ describe('BorderPresetEditorFields', () => {
   });
 });
 
-it('clears only the migrated border preset name through the existing state callback', async () => {
+it('clears the border preset name through the existing state callback', async () => {
   const state = createState();
   await renderFields(state);
-  const pendingName = queryFieldElements().nameInput;
-  expect(pendingName.parentElement?.querySelector('.sniptale-field-clear')).toBeNull();
   await act(async () =>
     root?.render(
       <CommandPressScope value={true}>

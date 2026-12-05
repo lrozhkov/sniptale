@@ -18,6 +18,10 @@ import {
   type CalloutSurfaceGeometry,
 } from '../../../features/highlighter/frame-annotation/callout/surface-compositor';
 import { resolveFrameCalloutFontFamily } from '../../../features/highlighter/frame-annotation/callout/font-family';
+import {
+  resolveCalloutColorBindings,
+  type CalloutFrameColors,
+} from '../../../features/highlighter/callout-color-bindings';
 import { serializePaintToCss } from '@sniptale/foundation/paint';
 
 const TARGET_COLOR = 'var(--sniptale-color-text-tertiary, #94a3b8)';
@@ -349,27 +353,38 @@ function CalloutPreviewCard(props: {
 export function CalloutPresetPreview({
   compact = false,
   editor = false,
+  frameColors,
   placement,
   style,
 }: {
   compact?: boolean;
   editor?: boolean;
+  frameColors?: CalloutFrameColors;
   placement?: CalloutPreset['placement'];
   style: CalloutVisualStyle;
 }) {
   const id = useId().replaceAll(':', '');
   const clipPathId = `callout-surface-${id}`;
-  const normalizedStyle = cloneCalloutVisualStyle(style);
+  const baseStyle = cloneCalloutVisualStyle(style);
+  const normalizedStyle = frameColors
+    ? resolveCalloutColorBindings(baseStyle, frameColors)
+    : baseStyle;
   const customStyles = resolveCalloutCustomCss(normalizedStyle.customCss).styles;
   const placementPoint = placement ? getPlacementPreviewPoint(placement) : null;
+  const targetStroke = frameColors?.borderColor ?? TARGET_COLOR;
+  const targetFill = frameColors?.fillColor ?? 'none';
 
   return (
     <span
       className={[
         'relative flex flex-shrink-0 items-center justify-center overflow-hidden rounded-[8px]',
-        'border border-[color:var(--sniptale-color-border-soft)]',
-        'bg-[color:var(--sniptale-color-surface-canvas)]',
-        editor ? 'h-[4.875rem] w-36' : compact ? 'h-9 w-16' : 'h-[3.25rem] w-24',
+        editor
+          ? 'h-[124px] w-[208px]'
+          : [
+              'border border-[color:var(--sniptale-color-border-soft)]',
+              'bg-[color:var(--sniptale-color-surface-canvas)]',
+              compact ? 'h-7 w-[52px]' : 'h-[3.25rem] w-24',
+            ].join(' '),
       ].join(' ')}
       aria-hidden="true"
       data-callout-placement={placement?.anchor}
@@ -378,12 +393,14 @@ export function CalloutPresetPreview({
       <svg className="h-full w-full" viewBox="0 0 96 52" xmlns="http://www.w3.org/2000/svg">
         <rect
           data-ui="shared.callout-preview.target"
-          fill="none"
+          fill={targetFill}
+          fillOpacity={frameColors?.fillColor ? '0.24' : undefined}
           height="16"
           rx="3"
-          stroke={TARGET_COLOR}
-          strokeDasharray="2 2"
-          strokeOpacity="0.72"
+          stroke={targetStroke}
+          strokeDasharray={frameColors?.borderColor ? undefined : '2 2'}
+          strokeOpacity={frameColors?.borderColor ? '0.95' : '0.72'}
+          strokeWidth={frameColors?.borderColor ? '1.5' : '1'}
           width="27"
           x="3"
           y="29"
@@ -398,7 +415,7 @@ export function CalloutPresetPreview({
           <circle
             cx={placementPoint.x}
             cy={placementPoint.y}
-            fill="var(--sniptale-color-accent, #f97316)"
+            fill={frameColors?.borderColor ?? 'var(--sniptale-color-accent, #f97316)'}
             r="2"
           />
         ) : null}

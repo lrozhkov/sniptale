@@ -160,7 +160,7 @@ it('activates Drawing through its distinct Working Mode option', () => {
   act(() => {
     document
       .querySelector<HTMLButtonElement>('[data-ui="content.toolbar.mode-option.drawing"]')
-      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   });
   expect(onToggleDrawing).toHaveBeenCalledTimes(1);
 });
@@ -177,12 +177,12 @@ it('shows the selected mode without a persistent focus-like active frame', () =>
   expect(trigger?.classList.contains('sniptale-glass-toolbar-button--active')).toBe(false);
 });
 
-it('activates Video Recording from the real mode-menu mousedown event', () => {
+it('activates Video Recording from the real bridged mode-menu click event', () => {
   const onToggleVideoRecording = vi.fn();
   renderModeButtons({ onToggleVideoRecording });
   act(() => queryModeSelectorButton()?.click());
   const activationEvent = createBridgedMouseEvent(
-    'mousedown',
+    'click',
     new MouseEvent('pointerdown', { button: 0, buttons: 1 })
   );
 
@@ -206,7 +206,7 @@ it('deactivates an active Video Recording surface before selecting another worki
 
   await act(async () => {
     queryQuickEditModeOption()?.dispatchEvent(
-      new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+      new MouseEvent('click', { bubbles: true, cancelable: true })
     );
     await Promise.resolve();
   });
@@ -224,7 +224,7 @@ it('restores Drawing when it is selected after deactivating Video Recording', as
   await act(async () => {
     document
       .querySelector<HTMLButtonElement>('[data-ui="content.toolbar.mode-option.drawing"]')
-      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     await Promise.resolve();
   });
 
@@ -283,7 +283,7 @@ it('opens the vertical mode menu away from the reserved sidebar work area', () =
   expect(menuSurface?.style.zIndex).toBe('2147483647');
 });
 
-it('selects a mode option from the menu mousedown action', () => {
+it('selects a mode option from keyboard and pointer click actions', () => {
   const onToggleQuickEdit = vi.fn();
   renderModeButtons({ onToggleQuickEdit });
 
@@ -292,7 +292,7 @@ it('selects a mode option from the menu mousedown action', () => {
   });
   act(() => {
     queryQuickEditModeOption()?.dispatchEvent(
-      new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+      new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 })
     );
   });
 
@@ -348,7 +348,7 @@ it('closes the menu without toggling off the already selected mode', () => {
   });
   act(() => {
     queryQuickEditModeOption()?.dispatchEvent(
-      new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+      new MouseEvent('click', { bubbles: true, cancelable: true })
     );
   });
 
@@ -367,7 +367,7 @@ it('offers Design Review as a standalone mode and no longer adds a Quick Edit in
     '[data-ui="content.toolbar.mode-option.design-review"]'
   );
   act(() => {
-    option?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    option?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   });
 
   expect(onToggleDesignReview).toHaveBeenCalledOnce();

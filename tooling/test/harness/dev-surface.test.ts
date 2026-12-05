@@ -141,6 +141,11 @@ it('derives profile before runtime configuration and preserves explicit URL over
     'http://localhost/apps/extension/src/gallery/index.html?mode=edit&id=chosen&locale=ru&theme=light'
   );
   expect(devSurfaceProfileFromUrl(url)).toBe('gallery-editor');
+  expect(
+    devSurfaceProfileFromUrl(
+      new URL('http://localhost/tooling/test/harness/content-preparation.html?mode=highlighter')
+    )
+  ).toBe('content-preparation');
   expect(parseDevSurfaceConfig(config, url)).toMatchObject({
     profile: 'gallery-editor',
     id: 'chosen',

@@ -167,7 +167,8 @@
   display: grid;
   grid-template-columns: repeat(var(--review-tab-count, 2), minmax(0, 1fr));
 }
-.review-inspector-tabs[data-variant='track'][data-track-layout='labels'] {
+.review-inspector-tabs[data-variant='track'][data-track-layout='labels'],
+.review-inspector-tabs[data-variant='track'][data-track-layout='labels-compact'] {
   display: flex;
   align-items: center;
 }
@@ -180,6 +181,16 @@
   .review-inspector-tab-motion {
   flex: 0 0 var(--review-tab-width, auto);
   width: var(--review-tab-width, auto);
+}
+.review-inspector-tabs[data-variant='track'][data-track-layout='labels-compact']
+  .review-inspector-tab-motion {
+  flex: 1 0 var(--review-tab-width, auto);
+  min-width: var(--review-tab-width, auto);
+}
+.review-inspector-tabs[data-variant='track'][data-track-layout='labels-compact']
+  .review-inspector-tab
+  svg {
+  display: none;
 }
 .review-inspector-tabs[data-variant='track'] .review-inspector-tab-label,
 .review-inspector-tabs[data-variant='segmented'] .review-inspector-tab-label {
@@ -217,6 +228,10 @@
     .review-inspector-tab.review-command {
     padding: 0 4px !important;
   }
+  .review-inspector-tabs[data-variant='track'][data-track-layout='labels-compact']
+    .review-inspector-tab.review-command {
+    padding: 0 6px !important;
+  }
   .review-inspector-tabs[data-variant='track']
     .review-inspector-tab.review-command
     > .review-command-content,
@@ -234,6 +249,11 @@
     .review-inspector-tab.review-command
     > .review-command-content {
     gap: 4px !important;
+  }
+  .review-inspector-tabs[data-variant='track'][data-track-layout='labels-compact']
+    .review-inspector-tab.review-command
+    > .review-command-content {
+    gap: 0 !important;
   }
   .review-inspector-tabs[data-variant='track'] .review-inspector-tab.review-command:hover,
   .review-inspector-tabs[data-variant='segmented'] .review-inspector-tab.review-command:hover {
@@ -264,14 +284,23 @@
     .review-inspector-tab-label {
     font-weight: 500 !important;
   }
-  .review-inspector-tabs[data-variant='track'] .review-inspector-tab.review-command:focus-visible,
+  .review-inspector-tabs[data-variant='track']
+    .review-inspector-tab.review-command:focus-visible:not([data-focus-restoration='pointer']),
   .review-inspector-tabs[data-variant='segmented']
-    .review-inspector-tab.review-command:focus-visible {
-    outline: 2px solid var(--sniptale-color-accent) !important;
-    outline-offset: -2px !important;
+    .review-inspector-tab.review-command:focus-visible:not([data-focus-restoration='pointer']) {
+    outline: 2px solid var(--sniptale-color-focus-ring);
+    outline-offset: -2px;
     box-shadow: none !important;
     position: relative;
     z-index: 2;
+  }
+  [data-sniptale-input-modality='pointer']
+    .review-inspector-tabs:is([data-variant='track'], [data-variant='segmented'])
+    .review-inspector-tab.review-command:focus-visible,
+  :host([data-sniptale-input-modality='pointer'])
+    .review-inspector-tabs:is([data-variant='track'], [data-variant='segmented'])
+    .review-inspector-tab.review-command:focus-visible {
+    outline: none;
   }
   .review-inspector-tabs[data-variant='track']
     .review-inspector-tab.review-command[aria-selected='true']:focus-visible,

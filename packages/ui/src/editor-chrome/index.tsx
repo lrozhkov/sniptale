@@ -12,7 +12,10 @@ const EDITOR_FIELD_BORDER_CLASS_NAME = 'border-[color:var(--sniptale-color-borde
 const EDITOR_ICON_BUTTON_BASE_CLASS_NAME = [
   'inline-flex shrink-0 items-center justify-center border outline-none',
   'cursor-pointer',
-  'transition-all duration-150 focus-visible:outline-none',
+  'transition-[background-color,border-color,color,opacity,transform,translate] duration-150',
+  'focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2',
+  'focus-visible:outline-[color:var(--sniptale-color-focus-ring)]',
+  'data-[focus-restoration=pointer]:focus-visible:outline-none',
   'disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0',
 ].join(' ');
 const EDITOR_ICON_BUTTON_IDLE_CLASS_NAME = [

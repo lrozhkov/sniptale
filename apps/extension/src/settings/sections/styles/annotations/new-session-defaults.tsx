@@ -1,7 +1,6 @@
 import type { AnnotationSessionDefaults } from '@sniptale/runtime-contracts/highlighter/border-preset';
-import { ProductSelect } from '@sniptale/ui/product-form-controls';
+import { SegmentedRow } from '../../../../ui/compact-inspector-controls';
 import { SettingsControlRow, SettingsGroup, SettingsStateChoice } from '../../../section-surface';
-import { settingsPendingControlClassName } from '../../../section-surface/classes';
 
 export function AnnotationNewSessionDefaults(props: {
   copy: {
@@ -30,15 +29,25 @@ export function AnnotationNewSessionDefaults(props: {
           {...(props.pending ? { className: '[&_button:disabled]:!opacity-100' } : {})}
           onChange={props.onEnabledChange}
         />
-        <SettingsControlRow label={props.copy.sourceLabel}>
-          <ProductSelect<AnnotationSessionDefaults['templateSource']>
-            aria-label={props.copy.sourceLabel}
-            disabled={props.disabled}
-            className={props.pending ? settingsPendingControlClassName : undefined}
+        <SettingsControlRow
+          label={props.copy.sourceLabel}
+          {...(props.pending ? { className: '[&_button:disabled]:!opacity-100' } : {})}
+        >
+          <SegmentedRow<AnnotationSessionDefaults['templateSource']>
+            ariaLabel={props.copy.sourceLabel}
+            columns={2}
             onChange={props.onTemplateSourceChange}
             options={[
-              { label: props.copy.frameTemplate, value: 'frame-default' },
-              { label: props.copy.primaryTemplate, value: 'forced' },
+              {
+                disabled: props.disabled,
+                label: props.copy.frameTemplate,
+                value: 'frame-default',
+              },
+              {
+                disabled: props.disabled,
+                label: props.copy.primaryTemplate,
+                value: 'forced',
+              },
             ]}
             value={props.defaults.templateSource}
           />

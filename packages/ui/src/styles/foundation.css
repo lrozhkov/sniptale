@@ -159,3 +159,26 @@ input:focus::placeholder,
 textarea:focus::placeholder {
   opacity: 0 !important;
 }
+
+/* Shared neutral keyboard focus ring with pointer modality and restoration suppression. */
+.sniptale-focus-ring:focus-visible:not([data-focus-restoration='pointer']) {
+  outline: var(--sniptale-focus-ring-outline, 2px solid var(--sniptale-color-focus-ring));
+  outline-offset: 2px;
+}
+
+[data-sniptale-input-modality='pointer'],
+:host([data-sniptale-input-modality='pointer']) {
+  --sniptale-focus-ring-outline: none;
+}
+
+[data-sniptale-input-modality='keyboard'],
+:host([data-sniptale-input-modality='keyboard']) {
+  --sniptale-focus-ring-outline: 2px solid var(--sniptale-color-focus-ring);
+}
+
+.sniptale-focus-ring:is(
+  :focus:not(:focus-visible),
+  [data-focus-restoration='pointer']:focus-visible
+) {
+  outline: none;
+}

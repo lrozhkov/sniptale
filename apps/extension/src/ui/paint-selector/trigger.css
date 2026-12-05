@@ -40,9 +40,18 @@
 .paint-inspector-field > button:hover:not(:disabled, .sniptale-gradient-value) {
   color: var(--sniptale-color-text-primary-strong);
 }
-.paint-inspector-field > button:focus-visible:not(.sniptale-gradient-value) {
-  outline: 2px solid var(--sniptale-color-accent);
+.paint-inspector-field
+  > button:focus-visible:not(.sniptale-gradient-value, [data-focus-restoration='pointer']) {
+  outline: 2px solid var(--sniptale-color-focus-ring);
   outline-offset: 0;
+}
+[data-sniptale-input-modality='pointer']
+  .paint-inspector-field
+  > button:focus-visible:not(.sniptale-gradient-value),
+:host([data-sniptale-input-modality='pointer'])
+  .paint-inspector-field
+  > button:focus-visible:not(.sniptale-gradient-value) {
+  outline: none;
 }
 .paint-inspector-field > button:disabled {
   opacity: 0.4;

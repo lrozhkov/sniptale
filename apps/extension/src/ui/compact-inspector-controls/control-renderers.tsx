@@ -5,6 +5,7 @@ import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { resolveCompactGridClassName } from '@sniptale/ui/compact-inspector-controls/grid';
 import { cx } from './shared';
 import { measureSegmentWidth, useInspectorFitting, useInspectorLayout } from './layout';
+import { TextWithOverflowHint, useOverflowHintScope } from './overflow-hint';
 import { CompactSelect } from './select';
 
 export function CompactSegmentedSelector<T extends string>(props: {
@@ -113,6 +114,7 @@ function InspectorSegments<T extends string>(
       element.removeEventListener('focusout', afterBlur);
     };
   }, [fitting, iconOnly, labelKey]);
+  const useOverflow = useOverflowHintScope();
   return (
     <div ref={host} className="sniptale-property-choice">
       {dropdown ? (
@@ -136,23 +138,36 @@ function InspectorSegments<T extends string>(
             gridTemplateColumns: `repeat(${props.options.length}, minmax(${iconOnly ? '0' : 'max-content'}, 1fr))`,
           }}
         >
-          {props.options.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              data-segment-face=""
-              aria-label={option.label}
-              title={option.description ?? option.label}
-              aria-pressed={option.value === props.value}
-              disabled={option.disabled}
-              onClick={() => props.onChange(option.value)}
-            >
-              {option.icon}
-              {(!option.icon || props.showOptionLabels) && (
-                <span className="sniptale-interface-label">{option.label}</span>
-              )}
-            </button>
-          ))}
+          {props.options.map((option) => {
+            const showsLabel = !option.icon || Boolean(props.showOptionLabels);
+            const buttonTitle =
+              !useOverflow || !showsLabel || option.description
+                ? (option.description ?? option.label)
+                : undefined;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                data-segment-face=""
+                aria-label={option.label}
+                title={buttonTitle}
+                aria-pressed={option.value === props.value}
+                disabled={option.disabled}
+                onClick={() => props.onChange(option.value)}
+              >
+                {option.icon}
+                {showsLabel &&
+                  (useOverflow && !option.description ? (
+                    <TextWithOverflowHint
+                      className="sniptale-interface-label"
+                      text={option.label}
+                    />
+                  ) : (
+                    <span className="sniptale-interface-label">{option.label}</span>
+                  ))}
+              </button>
+            );
+          })}
         </div>
       )}
     </div>
@@ -171,6 +186,12 @@ function SegmentedOption<T extends string>(props: {
   };
   onChange: (value: T) => void;
 }) {
+  const useOverflow = useOverflowHintScope();
+  const showsLabel = !props.option.icon || Boolean(props.showLabel);
+  const buttonTitle =
+    !useOverflow || !showsLabel || props.option.description
+      ? (props.option.description ?? props.option.label)
+      : undefined;
   return (
     <ProductActionButton
       compact
@@ -181,15 +202,24 @@ function SegmentedOption<T extends string>(props: {
         'min-w-0 !h-auto !min-h-10 !whitespace-normal !px-2 py-2 text-center',
         '!text-[length:var(--sniptale-compact-font-size,11px)] !leading-tight',
       ].join(' ')}
+      aria-label={props.option.label}
       aria-pressed={props.active}
       disabled={props.option.disabled === true}
-      title={props.option.description ?? props.option.label}
+      title={buttonTitle}
       onClick={() => props.onChange(props.option.value)}
     >
       {props.option.icon}
-      {(!props.option.icon || props.showLabel) && (
-        <span className="sniptale-interface-label min-w-0 break-normal">{props.option.label}</span>
-      )}
+      {showsLabel &&
+        (useOverflow && !props.option.description ? (
+          <TextWithOverflowHint
+            className="sniptale-interface-label min-w-0 break-normal"
+            text={props.option.label}
+          />
+        ) : (
+          <span className="sniptale-interface-label min-w-0 break-normal">
+            {props.option.label}
+          </span>
+        ))}
     </ProductActionButton>
   );
 }

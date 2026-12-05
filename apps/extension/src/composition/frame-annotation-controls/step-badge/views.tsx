@@ -1,15 +1,6 @@
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { TextField, ToggleField } from '../../../ui/compact-inspector-controls';
-import { useInspectorLayout } from '../../../ui/compact-inspector-controls/layout';
 import { ContentPopoverSection } from '@sniptale/ui/content-popover-adapter';
-
-import {
-  ProductGlassInput,
-  ProductGlassMiniButton,
-  ProductGlassRow,
-  ProductGlassSwitch,
-  ProductGlassToggleRow,
-} from '@sniptale/ui/product-glass-controls';
 import { translate } from '../../../platform/i18n';
 import type {
   StepBadgeAnchor,
@@ -17,7 +8,6 @@ import type {
 } from '@sniptale/runtime-contracts/highlighter/step-badge';
 import { StepBadgeAnchorGrid } from './anchor-grid';
 import { StepBadgeAutoFields } from './auto-fields';
-import { HighlighterPresetPropertyField as PropertyField } from '../../../ui/highlighter-preset-editor/inspector-field';
 
 export function StepBadgePositionSection(props: {
   embedded?: boolean;
@@ -52,11 +42,12 @@ function StepBadgeReorderButton(props: {
   title: string;
   onReorder?: (direction: 'up' | 'down', frameId: string) => void;
 }) {
-  const inspector = useInspectorLayout();
-  const Button = inspector ? ProductActionButton : ProductGlassMiniButton;
   return (
-    <Button
-      {...(inspector ? { compact: true, tone: 'secondary' as const } : {})}
+    <ProductActionButton
+      compact
+      className="h-7 min-h-[28px] w-7 shrink-0 px-0"
+      data-step-badge-reorder={props.direction}
+      tone="secondary"
       onClick={(event) => {
         event.stopPropagation();
         event.nativeEvent.stopImmediatePropagation();
@@ -66,7 +57,7 @@ function StepBadgeReorderButton(props: {
       onMouseDown={(event) => event.preventDefault()}
     >
       {props.label}
-    </Button>
+    </ProductActionButton>
   );
 }
 
@@ -78,30 +69,15 @@ export function StepBadgeAutoSection(props: {
   onAutoModeChange: (auto: boolean) => void;
   onTypeChange: (type: 'number' | 'letter') => void;
 }) {
-  const inspector = useInspectorLayout();
   const content = (
     <>
-      {inspector ? (
-        <div title={translate('content.stepBadge.autoHint')}>
-          <ToggleField
-            label={translate('content.stepBadge.autoTitle')}
-            value={props.isAuto}
-            onChange={props.onAutoModeChange}
-          />
-        </div>
-      ) : (
-        <ProductGlassToggleRow
-          title={translate('content.stepBadge.autoTitle')}
-          hint={translate('content.stepBadge.autoHint')}
-          control={
-            <ProductGlassSwitch
-              onClick={() => props.onAutoModeChange(!props.isAuto)}
-              on={props.isAuto}
-            />
-          }
+      <div title={translate('content.stepBadge.autoHint')}>
+        <ToggleField
+          label={translate('content.stepBadge.autoTitle')}
+          value={props.isAuto}
+          onChange={props.onAutoModeChange}
         />
-      )}
-
+      </div>
       {props.isAuto ? (
         <StepBadgeAutoFields
           settings={props.settings}
@@ -127,95 +103,43 @@ export function StepBadgeValueSection(props: {
   value: string;
   onReorder?: (direction: 'up' | 'down', frameId: string) => void;
 }) {
-  const inspector = useInspectorLayout();
-  const valueControl = (
-    <ProductGlassRow>
-      {props.isAuto ? (
-        <StepBadgeReorderButton
-          direction="up"
-          frameId={props.frameId}
-          label="-"
-          title={translate('content.stepBadge.moveUp')}
-          {...(props.onReorder ? { onReorder: props.onReorder } : {})}
-        />
-      ) : null}
-
-      <ProductGlassInput
-        aria-label={translate('content.stepBadge.valueSection')}
-        type="text"
-        value={props.value}
-        onChange={(event) => props.onValueChange(event.target.value)}
-        disabled={props.isAuto}
-        maxLength={2}
-        placeholder={props.isAuto ? translate('content.stepBadge.autoPlaceholder') : ''}
-        className="sniptale-step-badge-input"
-      />
-
-      {props.isAuto ? (
-        <StepBadgeReorderButton
-          direction="down"
-          frameId={props.frameId}
-          label="+"
-          title={translate('content.stepBadge.moveDown')}
-          {...(props.onReorder ? { onReorder: props.onReorder } : {})}
-        />
-      ) : null}
-    </ProductGlassRow>
+  const field = (
+    <TextField
+      label={translate('content.stepBadge.valueSection')}
+      type="text"
+      value={props.value}
+      disabled={props.isAuto}
+      maxLength={2}
+      placeholder={props.isAuto ? translate('content.stepBadge.autoPlaceholder') : ''}
+      onChange={(event) => props.onValueChange(event.target.value)}
+    />
   );
-  if (inspector) {
-    const field = (
-      <TextField
-        label={translate('content.stepBadge.valueSection')}
-        type="text"
-        value={props.value}
-        disabled={props.isAuto}
-        maxLength={2}
-        placeholder={props.isAuto ? translate('content.stepBadge.autoPlaceholder') : ''}
-        onChange={(event) => props.onValueChange(event.target.value)}
+  const content = props.isAuto ? (
+    <div className="flex items-center gap-1" data-ui="content.step-badge.reorder-row">
+      <StepBadgeReorderButton
+        direction="up"
+        frameId={props.frameId}
+        label="-"
+        title={translate('content.stepBadge.moveUp')}
+        {...(props.onReorder ? { onReorder: props.onReorder } : {})}
       />
-    );
-    const content = props.isAuto ? (
-      <div className="flex items-center gap-1">
-        <StepBadgeReorderButton
-          direction="up"
-          frameId={props.frameId}
-          label="-"
-          title={translate('content.stepBadge.moveUp')}
-          {...(props.onReorder ? { onReorder: props.onReorder } : {})}
-        />
-        <div className="min-w-0 flex-1">{field}</div>
-        <StepBadgeReorderButton
-          direction="down"
-          frameId={props.frameId}
-          label="+"
-          title={translate('content.stepBadge.moveDown')}
-          {...(props.onReorder ? { onReorder: props.onReorder } : {})}
-        />
-      </div>
-    ) : (
-      field
-    );
-    return props.embedded ? (
-      content
-    ) : (
-      <ContentPopoverSection dataUi="content.step-badge.value-section">
-        {content}
-      </ContentPopoverSection>
-    );
-  }
-  if (props.embedded) {
-    return (
-      <PropertyField label={translate('content.stepBadge.valueSection')}>
-        {valueControl}
-      </PropertyField>
-    );
-  }
-  return (
-    <ContentPopoverSection
-      title={translate('content.stepBadge.valueSection')}
-      dataUi="content.step-badge.value-section"
-    >
-      {valueControl}
+      <div className="min-w-0 flex-1">{field}</div>
+      <StepBadgeReorderButton
+        direction="down"
+        frameId={props.frameId}
+        label="+"
+        title={translate('content.stepBadge.moveDown')}
+        {...(props.onReorder ? { onReorder: props.onReorder } : {})}
+      />
+    </div>
+  ) : (
+    field
+  );
+  return props.embedded ? (
+    content
+  ) : (
+    <ContentPopoverSection dataUi="content.step-badge.value-section">
+      {content}
     </ContentPopoverSection>
   );
 }

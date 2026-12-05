@@ -70,6 +70,11 @@
   display: none !important;
 }
 
+/* Keep the main toolbar above live annotations/handles; overlay popovers stay above by DOM order. */
+.sniptale-app:has(.sniptale-toolbar) {
+  z-index: 2147483647;
+}
+
 /*
  * This is the interactive-chrome subset of the capture-hidden contract below. Geometry previews
  * stay in page scale so their rectangles keep matching the DOM; controls remain physically stable.
@@ -171,6 +176,7 @@
   .sniptale-frame-settings-popover,
   .sniptale-step-badge-popover,
   .sniptale-callout-settings-popover,
+  .sniptale-annotation-secondary-sheet,
   .sniptale-modal,
   .sniptale-scenario-recorder-sidebar,
   [data-ui='content.design-review.popover'],
@@ -185,6 +191,7 @@
     .sniptale-frame-settings-popover,
     .sniptale-step-badge-popover,
     .sniptale-callout-settings-popover,
+    .sniptale-annotation-secondary-sheet,
     .sniptale-modal,
     .sniptale-scenario-recorder-sidebar,
     [data-ui='content.design-review.popover'],
@@ -200,6 +207,7 @@
     .sniptale-frame-settings-popover,
     .sniptale-step-badge-popover,
     .sniptale-callout-settings-popover,
+    .sniptale-annotation-secondary-sheet,
     .sniptale-modal,
     .sniptale-scenario-recorder-sidebar,
     [data-ui='content.design-review.popover'],
@@ -216,7 +224,8 @@
     .sniptale-main-toolbar-popover,
     .sniptale-frame-settings-popover,
     .sniptale-step-badge-popover,
-    .sniptale-callout-settings-popover
+    .sniptale-callout-settings-popover,
+    .sniptale-annotation-secondary-sheet
   )
   ::-webkit-scrollbar-button {
   display: none;
@@ -304,14 +313,10 @@
 }
 
 .sniptale-frame-toolbar-trigger:hover,
-.sniptale-frame-toolbar-trigger:focus-visible,
 .sniptale-frame-quick-action:hover,
-.sniptale-frame-quick-action:focus-visible,
-.sniptale-callout-title-toggle-handle:hover,
-.sniptale-callout-title-toggle-handle:focus-visible {
+.sniptale-callout-title-toggle-handle:hover {
   border-color: var(--sniptale-color-accent) !important;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--sniptale-color-accent) 18%, transparent) !important;
-  outline: none;
 }
 
 .sniptale-callout-title-toggle-handle[data-active='true'] {
@@ -325,10 +330,31 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--sniptale-color-accent) 30%, transparent) !important;
 }
 
-.sniptale-frame-quick-action[data-active='true']:hover,
-.sniptale-frame-quick-action[data-active='true']:focus-visible {
+.sniptale-frame-quick-action[data-active='true']:hover {
   border-color: var(--sniptale-color-accent-emphasis) !important;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--sniptale-color-accent) 24%, transparent) !important;
+}
+
+[data-sniptale-input-modality='pointer'],
+:host([data-sniptale-input-modality='pointer']) {
+  --sniptale-frame-handle-focus-outline: none;
+}
+
+:is(
+    .sniptale-frame-toolbar-trigger,
+    .sniptale-frame-quick-action,
+    .sniptale-callout-title-toggle-handle
+  ):focus-visible:not([data-focus-restoration='pointer']) {
+  outline: var(--sniptale-frame-handle-focus-outline, 2px solid var(--sniptale-color-focus-ring));
+  outline-offset: 2px;
+}
+
+:is(
+  .sniptale-frame-toolbar-trigger,
+  .sniptale-frame-quick-action,
+  .sniptale-callout-title-toggle-handle
+):is(:focus:not(:focus-visible), [data-focus-restoration='pointer']:focus-visible) {
+  outline: none;
 }
 
 /* Highlighter Styles */

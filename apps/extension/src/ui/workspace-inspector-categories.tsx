@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
@@ -10,6 +11,7 @@ import {
 import { createPortal } from 'react-dom';
 import { CategorizedInspector, InspectorSectionHeading } from '@sniptale/ui/categorized-inspector';
 import { useCommandPress } from '@sniptale/ui/control-language/press';
+import { useOverflowHintScope } from './compact-inspector-controls/overflow-hint';
 import { InspectorSectionTabs } from './inspector-section-tabs';
 import { useWorkspaceInspectorSectionMemory } from './workspace-inspector-memory';
 import './workspace-inspector-categories.css';
@@ -41,6 +43,28 @@ export function WorkspaceInspectorCategories<SectionId extends string>({
   );
 }
 
+function needsWorkspaceSectionTabTitle(button: HTMLButtonElement): boolean {
+  const labelNode = button.querySelector<HTMLElement>('.review-inspector-tab-label');
+  if (!labelNode) return true;
+  const tablist = button.closest<HTMLElement>('[role="tablist"]');
+  if (tablist?.dataset['trackLayout'] === 'icons') return true;
+  if (
+    tablist?.dataset['variant'] === 'default' &&
+    tablist.dataset['expandedLabels'] !== 'true' &&
+    button.getAttribute('aria-selected') !== 'true'
+  ) {
+    return true;
+  }
+  const style = typeof getComputedStyle === 'function' ? getComputedStyle(labelNode) : null;
+  if (
+    style &&
+    (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')
+  ) {
+    return true;
+  }
+  return labelNode.scrollWidth > labelNode.clientWidth;
+}
+
 function WorkspaceSectionTab({
   label,
   className,
@@ -48,12 +72,52 @@ function WorkspaceSectionTab({
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
   const press = useCommandPress(props);
+  const useOverflow = useOverflowHintScope();
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const [needsTitle, setNeedsTitle] = useState(false);
+  const ariaSelected = props['aria-selected'];
+
+  useLayoutEffect(() => {
+    if (!useOverflow) {
+      setNeedsTitle(false);
+      return;
+    }
+    const button = buttonRef.current;
+    if (!button) return;
+    const measure = () => {
+      setNeedsTitle(needsWorkspaceSectionTabTitle(button));
+    };
+    measure();
+
+    const resizeObserver =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    resizeObserver?.observe(button);
+    const labelNode = button.querySelector<HTMLElement>('.review-inspector-tab-label');
+    if (labelNode) resizeObserver?.observe(labelNode);
+
+    const tablist = button.closest<HTMLElement>('[role="tablist"]');
+    let mutationObserver: MutationObserver | null = null;
+    if (tablist && typeof MutationObserver !== 'undefined') {
+      mutationObserver = new MutationObserver(measure);
+      mutationObserver.observe(tablist, {
+        attributes: true,
+        attributeFilter: ['data-track-layout', 'data-expanded-labels', 'data-variant'],
+      });
+    }
+
+    return () => {
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+    };
+  }, [useOverflow, label, ariaSelected]);
+
   return (
     <button
       {...props}
       {...press.props}
+      ref={buttonRef}
       type="button"
-      title={label}
+      title={useOverflow ? (needsTitle ? label : undefined) : label}
       aria-label={label}
       className={`review-command ${className ?? ''}`}
       data-command-press=""
@@ -77,15 +141,19 @@ export function WorkspaceSectionTabs(
 
 /** Reuses the source track's compact tabs with scenario-owned section content. */
 export function WorkspaceInspectorTabs<SectionId extends string>({
+  hideSectionHeading = false,
   sectionFamily,
   ...props
-}: Omit<ComponentProps<typeof WorkspaceInspectorCategories<SectionId>>, 'activeSectionRequest'>) {
+}: Omit<ComponentProps<typeof WorkspaceInspectorCategories<SectionId>>, 'activeSectionRequest'> & {
+  hideSectionHeading?: boolean;
+}) {
   const memory = useWorkspaceInspectorSectionMemory(sectionFamily);
   const remembered = props.sections.find(({ id }) => id === memory.remembered)?.id;
   return (
     <WorkspaceInspectorTabPanel
       {...props}
       key={sectionFamily}
+      hideSectionHeading={hideSectionHeading}
       initialSection={remembered ?? props.initialSection}
       onSectionChange={(section) => {
         memory.remember(section);
@@ -98,6 +166,7 @@ export function WorkspaceInspectorTabs<SectionId extends string>({
 function WorkspaceInspectorTabPanel<SectionId extends string>({
   ariaLabel,
   dataUi,
+  hideSectionHeading = false,
   initialSection,
   onSectionChange,
   renderSection,
@@ -106,7 +175,7 @@ function WorkspaceInspectorTabPanel<SectionId extends string>({
 }: Omit<
   ComponentProps<typeof WorkspaceInspectorCategories<SectionId>>,
   'activeSectionRequest' | 'sectionFamily'
->) {
+> & { hideSectionHeading?: boolean }) {
   const id = useId();
   const navigation = useRef<HTMLElement>(null);
   const [active, setActive] = useState(initialSection);
@@ -119,8 +188,14 @@ function WorkspaceInspectorTabPanel<SectionId extends string>({
   const hasTabActions =
     breadcrumb &&
     (headingControl || sections.some(({ id: section }) => renderSectionHeadingControl?.(section)));
+  const showSectionHeading =
+    (!breadcrumb || !hasTabs) && !(hideSectionHeading && hasTabs && !headingControl);
   return (
-    <div data-ui={dataUi} className="sniptale-workspace-inspector-tabs">
+    <div
+      data-ui={dataUi}
+      data-hide-section-heading={hideSectionHeading ? 'true' : undefined}
+      className="sniptale-workspace-inspector-tabs"
+    >
       {breadcrumb?.slot &&
         hasTabs &&
         activeLabelClipped &&
@@ -160,7 +235,7 @@ function WorkspaceInspectorTabPanel<SectionId extends string>({
         id={`${id}-${current.id}`}
         aria-labelledby={sections.length > 1 ? `${id}-${current.id}-tab` : undefined}
       >
-        {(!breadcrumb || !hasTabs) && (
+        {showSectionHeading && (
           <InspectorSectionHeading label={current.label} control={headingControl} />
         )}
         {renderSection(current.id)}

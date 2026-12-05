@@ -5,6 +5,7 @@ import {
   FLOATING_INTERACTION_OWNED_BY_ATTRIBUTE,
   FLOATING_INTERACTION_OWNER_ID_ATTRIBUTE,
   getOwnedFloatingInteractionLayers,
+  isEventWithinOwnedFloatingScope,
 } from './ownership';
 
 describe('floating interaction layer registration', () => {
@@ -55,5 +56,35 @@ describe('floating interaction layer registration', () => {
     scope.remove();
     paintLayer.remove();
     selectLayer.remove();
+  });
+
+  it('includes owner ids placed directly on the scope and nested owned layers', () => {
+    const scope = document.createElement('div');
+    scope.setAttribute(FLOATING_INTERACTION_OWNER_ID_ATTRIBUTE, 'root-owner');
+    const nestedLayer = document.createElement('div');
+    nestedLayer.setAttribute(FLOATING_INTERACTION_OWNED_BY_ATTRIBUTE, 'root-owner');
+    nestedLayer.setAttribute(FLOATING_INTERACTION_OWNER_ID_ATTRIBUTE, 'nested-owner');
+    const leafLayer = document.createElement('div');
+    leafLayer.setAttribute(FLOATING_INTERACTION_OWNED_BY_ATTRIBUTE, 'nested-owner');
+    const leafButton = document.createElement('button');
+    leafLayer.append(leafButton);
+    document.body.append(scope, nestedLayer, leafLayer);
+
+    expect(getOwnedFloatingInteractionLayers(scope, document)).toEqual([nestedLayer, leafLayer]);
+    const insideEvent = new MouseEvent('pointerdown', { bubbles: true });
+    Object.defineProperty(insideEvent, 'target', { configurable: true, value: leafButton });
+    expect(isEventWithinOwnedFloatingScope(insideEvent, scope)).toBe(true);
+
+    const outsideButton = document.createElement('button');
+    document.body.append(outsideButton);
+    const outsideEvent = new MouseEvent('pointerdown', { bubbles: true });
+    Object.defineProperty(outsideEvent, 'target', { configurable: true, value: outsideButton });
+    expect(isEventWithinOwnedFloatingScope(outsideEvent, scope)).toBe(false);
+    expect(isEventWithinOwnedFloatingScope(outsideEvent, scope, [outsideButton])).toBe(true);
+
+    scope.remove();
+    nestedLayer.remove();
+    leafLayer.remove();
+    outsideButton.remove();
   });
 });

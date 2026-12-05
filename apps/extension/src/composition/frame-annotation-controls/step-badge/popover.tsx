@@ -24,11 +24,8 @@ import {
   createStepBadgeTemplateFromSettings,
 } from '../../../features/highlighter/step-badge-presets/catalog';
 import { getLinkedStepBadgeDiameter } from '../../../features/highlighter/step-badge-presets/style';
-import {
-  resolvePopoverPortalTarget,
-  SETTINGS_POPOVER_HEIGHT,
-  SETTINGS_POPOVER_WIDTH,
-} from '../popover/surface';
+import { TOOL_DEFAULT_POPOVER_HEIGHT } from '../popover/height-policy';
+import { resolvePopoverPortalTarget, SETTINGS_POPOVER_WIDTH } from '../popover/surface';
 import { usePopoverInteractionDismissal } from '../popover/interaction-dismissal';
 import type { SettingsPopoverContext } from '../popover/header';
 import { useFrameAnnotationPopoverPresentation } from '../popover/presentation';
@@ -44,6 +41,7 @@ export function FutureStepBadgeSettingsPopover(props: {
     fillColor?: string;
   };
   isOpen: boolean;
+  onApplyToFuture?: () => void;
   onChange: (settings: StepBadgeSettings) => void;
   onClose: () => void;
   onDisable: () => void;
@@ -70,7 +68,7 @@ export function FutureStepBadgeSettingsPopover(props: {
   const presentation = useFrameAnnotationPopoverPresentation({
     anchorEl: props.anchorEl,
     context: headerContext,
-    height: SETTINGS_POPOVER_HEIGHT,
+    height: TOOL_DEFAULT_POPOVER_HEIGHT['step-badge'],
     isOpen: props.isOpen,
     popoverRef,
     resetKey: props.resetKey ?? FUTURE_ID,
@@ -121,7 +119,7 @@ export function FutureStepBadgeSettingsPopover(props: {
         inspector
           ? 'sniptale-compact-workspace sniptale-inspector-surface sniptale-content-appearance-surface'
           : '',
-        'sniptale-callout-settings-popover sniptale-glass-popover',
+        'sniptale-callout-settings-popover sniptale-step-badge-popover sniptale-glass-popover',
         'sniptale-glass-popover--wide sniptale-content-popover--compact',
         'sniptale-content-popover--toolbar-menu sniptale-content-popover--scroll',
         'sniptale-main-toolbar-popover',
@@ -144,6 +142,7 @@ export function FutureStepBadgeSettingsPopover(props: {
         onAlphabetChange={(alphabet: StepBadgeAlphabet) => commit({ alphabet })}
         onAnchorChange={(anchor: StepBadgeAnchor) => commit({ anchor, manualPlacement: undefined })}
         onApplyPreset={applyPreset}
+        {...(props.onApplyToFuture ? { onApplyToFuture: props.onApplyToFuture } : {})}
         onForkPreset={forkPreset}
         onAutoModeChange={(auto) => commit({ auto })}
         onCreatePreset={presets.catalog.create}

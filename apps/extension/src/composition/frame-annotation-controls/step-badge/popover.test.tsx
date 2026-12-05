@@ -82,15 +82,20 @@ it('projects optional template-source and reorder controls through the future po
     )
   );
 
-  const source = portal.querySelector<HTMLButtonElement>(
-    '[data-ui="shared.annotation-template-source"] button[aria-pressed="true"]'
-  );
-  act(() => source?.click());
+  const sourceButtons = [
+    ...portal.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="shared.annotation-template-source"] button'
+    ),
+  ];
+  act(() => sourceButtons[1]?.click());
   expect(onSourceChange).toHaveBeenCalledWith('forced');
   expect(
     portal.querySelector('[data-ui="content.toolbar.future-step-badge-popover"]')
   ).not.toBeNull();
-  act(() => portal.querySelector<HTMLButtonElement>('button[aria-label="Создать копию"]')?.click());
+  expect(portal.querySelector('button[aria-label="Создать копию"]')).toBeNull();
+  act(() =>
+    portal.querySelector<HTMLButtonElement>('[data-settings-action="customize-current"]')?.click()
+  );
 
   act(() => root.unmount());
   controller.catalog.visiblePresets = [];

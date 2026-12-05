@@ -8,10 +8,7 @@ import {
 } from '../../platform/dom-host';
 import { getOwnedFloatingInteractionLayers } from '@sniptale/ui/floating-interactions/ownership';
 import { addHighlighterModeChangedListener } from '../../platform/page-context/mode-events';
-import {
-  usePopoverDistanceClose,
-  usePopoverOutsideClose,
-} from '../../../composition/frame-annotation-controls/popover/hooks';
+import { usePopoverOutsideClose } from '../../../composition/frame-annotation-controls/popover/hooks';
 
 function isClickInsideAnyToolbar(event: MouseEvent) {
   const targetEl = getContentEventTargetElement(event);
@@ -68,10 +65,11 @@ export function useFrameSettingsPopoverModeClose(args: { isOpen: boolean; onClos
   }, [isOpen, onClose]);
 }
 
-export function useFrameSettingsPopoverDistanceClose(args: {
+/** Kept as a no-op compatibility export; distance-based auto-close is intentionally removed. */
+export function useFrameSettingsPopoverDistanceClose(_args: {
   isOpen: boolean;
   onClose: () => void;
   popoverRef: RefObject<HTMLDivElement | null>;
 }) {
-  usePopoverDistanceClose({ ...args, shouldIgnoreEvent: isFramePopoverInteraction });
+  // Intentionally disabled: moving the pointer away from the popover must not dismiss it.
 }

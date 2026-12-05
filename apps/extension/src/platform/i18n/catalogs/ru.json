@@ -2530,7 +2530,12 @@
       "focusOpacityLabel": "Затемнение маски",
       "focusOpacityHint": "Чем выше значение, тем темнее область вне рамки",
       "focusBlurLabel": "Размытие области",
-      "focusBlurHint": "Гауссово размытие области вне рамки"
+      "focusBlurHint": "Гауссово размытие области вне рамки",
+      "newSession": {
+        "sectionTitle": "Значения по умолчанию",
+        "sectionDescription": "Эти параметры применятся при следующем запуске режима выделения.",
+        "effectModeLabel": "Эффект по умолчанию"
+      }
     },
     "editor": {
       "outlineSection": "Контур",
@@ -2588,7 +2593,13 @@
       "customCssHint": "(безопасные свойства: background, font, text-*)",
       "customCssPlaceholder": "background: rgba(249,115,22,0.1); font-weight: bold;",
       "createButton": "Создать шаблон",
-      "blockedPropertiesPrefix": "Заблокированные свойства:"
+      "blockedPropertiesPrefix": "Заблокированные свойства:",
+      "appearanceSection": "Вид",
+      "effectsSection": "Эффекты",
+      "cssSection": "Стили",
+      "previewBackdropLight": "Светлый",
+      "previewBackdropDark": "Тёмный",
+      "previewFrameColor": "Тестовая рамка"
     }
   },
   "designSystem": {
@@ -5353,6 +5364,11 @@
       "blockMarkerSize": "Размер наконечника комментария",
       "frameMarker": "Наконечник у рамки",
       "frameMarkerSize": "Размер наконечника рамки",
+      "markersSection": "Наконечники",
+      "borderWidthShort": "Толщина",
+      "badgeOutlineSection": "Обводка",
+      "badgeSizeShort": "Размер",
+      "badgeFontSizeShort": "Кегль",
       "connector": {
         "none": "Нет",
         "wedge": "Хвостик",
@@ -5425,7 +5441,9 @@
       "defaultWidthLabel": "Ширина по умолчанию",
       "tailSizeLabelPrefix": "Размер хвостика",
       "disableButton": "Выключить",
-      "unitPxSuffix": "пкс"
+      "unitPxSuffix": "пкс",
+      "manualCard": "Карточка",
+      "manualElements": "Элементы"
     },
     "stepBadge": {
       "editValue": "Изменить значение номера",
@@ -5497,7 +5515,8 @@
       "moveUp": "Переместить выше",
       "autoPlaceholder": "Авто",
       "moveDown": "Переместить ниже",
-      "disableButton": "Выключить"
+      "disableButton": "Выключить",
+      "appearanceTab": "Вид"
     },
     "templateFork": {
       "fork": "Создать копию",
@@ -5511,9 +5530,15 @@
       "futureSettingsTitle": "Настройки новых рамок",
       "futureSettingsDescription": "Используйте текущие параметры для рамок, которые будут созданы после этой.",
       "futureSettingsAction": "Использовать для новых рамок",
+      "futureSettingsFooterAction": "Для новых рамок",
+      "saveTemplateFooterAction": "Сохранить шаблон",
       "applyToFutureTitle": "Использовать для новых рамок?",
       "applyToFutureDescription": "Настройки создания рамок в основном тулбаре будут заменены текущими. Уже созданные рамки не изменятся.",
-      "applyToFutureConfirm": "Применить"
+      "applyToFutureConfirm": "Применить",
+      "modifiedBadge": "Изменён",
+      "customizeCurrent": "Настроить",
+      "sourceLabel": "Источник",
+      "templatesButton": "Шаблоны"
     },
     "interactiveFrame": {
       "annotationPlacement": "Размещение",

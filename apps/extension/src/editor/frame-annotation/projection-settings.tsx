@@ -17,6 +17,11 @@ import {
   removeFrameCallout,
   setFrameCallout,
 } from '../../features/highlighter/frame-annotation/callout/collection';
+import {
+  applyEditorCalloutToFutureDefaults,
+  applyEditorFrameToFutureDefaults,
+  applyEditorStepBadgeToFutureDefaults,
+} from './creation-defaults';
 
 export type ProjectionSettingsMenu = 'callout' | 'effect' | 'step' | null;
 export function FrameProjectionSettings(props: {
@@ -45,6 +50,7 @@ export function FrameProjectionSettings(props: {
           headerContext="element"
           hideDisableAction={props.snapshot.annotationKind !== undefined}
           isOpen={props.menu === 'callout'}
+          onApplyToFuture={() => applyEditorCalloutToFutureDefaults(activeCallout)}
           onChange={(callout) =>
             props.onPreview(setFrameCallout(props.snapshot, props.activeCalloutIndex, callout))
           }
@@ -63,6 +69,9 @@ export function FrameProjectionSettings(props: {
         anchorEl={props.anchor}
         headerContext="element"
         isOpen={props.menu === 'effect'}
+        onApplyToFuture={() =>
+          applyEditorFrameToFutureDefaults(resolveFrameStyleSettings(props.snapshot))
+        }
         onChange={(settings) =>
           props.onPreview({
             ...props.snapshot,
@@ -90,6 +99,7 @@ export function FrameProjectionSettings(props: {
           headerContext="element"
           hideDisableAction={props.snapshot.annotationKind !== undefined}
           isOpen={props.menu === 'step'}
+          onApplyToFuture={() => applyEditorStepBadgeToFutureDefaults(props.snapshot.stepBadge!)}
           onChange={(stepBadge) => props.onPreview({ ...props.snapshot, stepBadge })}
           onClose={closeDraft}
           onDisable={() => {

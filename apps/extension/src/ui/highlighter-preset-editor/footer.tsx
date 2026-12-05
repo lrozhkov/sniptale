@@ -11,7 +11,10 @@ export function HighlighterPresetEditorFooter(props: {
   onReset?: (() => void | Promise<void>) | undefined;
   onSave: () => void;
   resetLabel: string;
+  saveDisabled?: boolean;
+  saveLabel?: string;
 }) {
+  const isSaveDisabled = props.saveDisabled ?? !props.name.trim();
   return (
     <ProductModalFooter compact>
       {props.onReset ? (
@@ -35,10 +38,11 @@ export function HighlighterPresetEditorFooter(props: {
       <ProductActionButton
         compact
         tone="primary"
-        disabled={!props.name.trim() || props.isSaving}
+        aria-busy={props.isSaving || undefined}
+        disabled={isSaveDisabled || props.isSaving}
         onClick={props.onSave}
       >
-        {translate('common.actions.save')}
+        {props.saveLabel ?? translate('common.actions.save')}
       </ProductActionButton>
     </ProductModalFooter>
   );

@@ -63,6 +63,9 @@ button.sniptale-inspector-select[aria-haspopup] > svg:last-child {
   font: var(--sniptale-font-weight-interface, 400) 13px/18px
     var(--font-ui, var(--sniptale-font-sans));
 }
+.sniptale-inspector-select-menu[role='listbox'] [role='option'] {
+  font-weight: var(--sniptale-font-weight-interface, 400);
+}
 .sniptale-inspector-select-menu [role='option'][aria-selected='true'] svg.lucide-check {
   color: var(--sniptale-color-text-muted-strong);
 }

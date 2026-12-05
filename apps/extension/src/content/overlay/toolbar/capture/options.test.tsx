@@ -22,6 +22,7 @@ import { getCaptureActionOptions, getCaptureActionTooltip, ToolbarCaptureButtons
 import type { ToolbarCaptureActionsProps } from '../types';
 import { createBridgedMouseEvent } from '../../../platform/trusted-events/synthetic-mouse';
 import { useToolbarMenuState, type ToolbarMenuState } from '../state/menu';
+import { createToolbarMenuFocusOwner } from '../state/menu-focus';
 import { Library } from 'lucide-react';
 import { ImageEditorIcon } from '@sniptale/ui/editor-chrome';
 
@@ -33,6 +34,7 @@ function createClosedToolbarMenuState(): ToolbarMenuState {
     activeMenuType: null,
     closeMenu: vi.fn(),
     closeMenus: vi.fn(),
+    focusOwner: createToolbarMenuFocusOwner(),
     setActiveMenuType: vi.fn(),
     setShowCaptureMenu: vi.fn(),
     setShowTimerMenu: vi.fn(),

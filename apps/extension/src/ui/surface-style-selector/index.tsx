@@ -1,15 +1,20 @@
-import { useId, useLayoutEffect } from 'react';
+import { useId, useLayoutEffect, type MouseEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
   resolveThemeSafePortalTarget,
   useResolvedPortalTheme,
 } from '@sniptale/ui/theme/safe-portal';
-import { bindFloatingInteractionPositionListeners } from '@sniptale/ui/floating-interactions/placement';
+import {
+  bindFloatingInteractionPositionListeners,
+  mergeFloatingInteractionLayerStyle,
+} from '@sniptale/ui/floating-interactions/placement';
 import { resolveCompactSelectMenuStyle } from '@sniptale/ui/compact-inspector-controls/select-helpers';
 import {
+  FLOATING_INTERACTION_CAPTURE_TRANSIENT_ATTRIBUTE,
   FLOATING_INTERACTION_OWNER_ID_ATTRIBUTE,
   FLOATING_INTERACTION_OWNED_BY_ATTRIBUTE,
 } from '@sniptale/ui/floating-interactions/ownership';
+import { useFloatingSurfaceWheelContainment } from '@sniptale/ui/floating-interactions/wheel';
 import { InspectorParameterRow, useInspectorLayout } from '../compact-inspector-controls/layout';
 import { translate } from '../../platform/i18n';
 import { useSurfaceStyleSelectorController } from './controller';
@@ -24,9 +29,18 @@ const FIELD_LABEL_CLASS_NAME =
   'min-w-0 flex-1 truncate text-[12px] font-semibold text-[var(--sniptale-color-text-secondary)]';
 const FIELD_ROW_CLASS_NAME = 'grid min-w-0 grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-2';
 const INSPECTOR_PANEL_CLASS_NAME = [
-  'sniptale-compact-workspace sniptale-parameter-menu fixed z-[2147483647]',
+  'sniptale-compact-workspace sniptale-inspector-surface sniptale-parameter-menu',
+  'pointer-events-auto fixed z-[2147483647]',
   'grid gap-1 overflow-y-auto overscroll-contain outline-none',
 ].join(' ');
+const COMPACT_LAYER_STYLE = mergeFloatingInteractionLayerStyle({});
+
+function stopCompactLayerEventPropagation(
+  event: PointerEvent<HTMLDivElement> | MouseEvent<HTMLDivElement>
+) {
+  event.stopPropagation();
+  event.nativeEvent.stopImmediatePropagation();
+}
 
 export function SurfaceStyleSelector(props: SurfaceStyleSelectorProps) {
   const controller = useSurfaceStyleSelectorController(props);
@@ -36,6 +50,7 @@ export function SurfaceStyleSelector(props: SurfaceStyleSelectorProps) {
   const compact = Boolean(inspector && !management);
   const ownerId = useId();
   const { root, trigger, dialog } = controller.refs;
+  const containedDialogRef = useFloatingSurfaceWheelContainment(dialog);
   const theme = useResolvedPortalTheme(root.current);
   useLayoutEffect(() => {
     const anchor = trigger.current;
@@ -55,7 +70,7 @@ export function SurfaceStyleSelector(props: SurfaceStyleSelectorProps) {
 
   const popup = controller.state.open ? (
     <div
-      ref={dialog}
+      ref={compact ? containedDialogRef : dialog}
       className={
         compact
           ? INSPECTOR_PANEL_CLASS_NAME
@@ -67,7 +82,17 @@ export function SurfaceStyleSelector(props: SurfaceStyleSelectorProps) {
             ].join(' ')
       }
       data-theme={compact ? (theme ?? undefined) : undefined}
-      {...(compact ? { [FLOATING_INTERACTION_OWNED_BY_ATTRIBUTE]: ownerId } : {})}
+      {...(compact
+        ? {
+            [FLOATING_INTERACTION_OWNED_BY_ATTRIBUTE]: ownerId,
+            [FLOATING_INTERACTION_CAPTURE_TRANSIENT_ATTRIBUTE]: 'true',
+            'data-sniptale-activation-bridge': 'defer',
+            onClick: stopCompactLayerEventPropagation,
+            onMouseDown: stopCompactLayerEventPropagation,
+            onPointerDown: stopCompactLayerEventPropagation,
+            style: COMPACT_LAYER_STYLE,
+          }
+        : {})}
       data-floating-ui-root={compact ? 'true' : undefined}
       tabIndex={-1}
       role="dialog"

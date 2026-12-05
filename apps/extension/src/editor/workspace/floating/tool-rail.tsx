@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import type { EditorTool } from '../../../features/editor/document/types';
 import { ContentToolbarDivider } from '@sniptale/ui/content-toolbar';
 import { CanvasToolButtons, type CanvasToolAction } from '@sniptale/ui/canvas-tools';
@@ -16,11 +16,23 @@ import { useEditorEmbedContext } from '../../application/embed-context/context';
 import { useEditorStore } from '../../state/useEditorStore';
 import { TOOL_ICONS, getToolLabel } from '../../chrome/tool-icons';
 import {
+  createEditorDefaultCalloutSettings,
+  createEditorDefaultStepBadgeSettings,
   initializeFrameAnnotationCreationDefaults,
   setFrameAnnotationCreationDefaults,
+  setFrameAnnotationTemplateSource,
   useFrameAnnotationCreationDefaults,
+  useFrameAnnotationTemplateSources,
 } from '../../frame-annotation/creation-defaults';
-import { FrameAnnotationCreationControls } from '../../../composition/frame-annotation-controls/creation-controls';
+import {
+  FrameAnnotationCreationControls,
+  type FrameAnnotationCreationMenu,
+} from '../../../composition/frame-annotation-controls/creation-controls';
+import * as annotationPopoverPosition from '../../../composition/frame-annotation-controls/popover/position';
+import {
+  SETTINGS_POPOVER_HEIGHT,
+  SETTINGS_POPOVER_WIDTH,
+} from '../../../composition/frame-annotation-controls/popover/surface';
 import { loadHighlighterSettings } from '../../../composition/persistence/highlighter';
 import { getDocumentRequiredTitle } from '../toolbar/section-helpers';
 import type { EditorToolbarContentProps } from '../toolbar/types';
@@ -108,6 +120,7 @@ export function EditorFloatingToolRail(props: EditorFloatingToolRailProps) {
     rasterRuntime?.getSnapshot ?? snapshotWithoutRuntime
   );
   const annotationDefaults = useFrameAnnotationCreationDefaults();
+  const annotationTemplateSources = useFrameAnnotationTemplateSources();
   const creationKind = useEditorStore((state) => state.frameAnnotationCreationKind);
   const setCreationKind = useEditorStore((state) => state.setFrameAnnotationCreationKind);
   const annotationModeActive = props.isToolButtonActive('frame-annotation');
@@ -115,6 +128,15 @@ export function EditorFloatingToolRail(props: EditorFloatingToolRailProps) {
   useEffect(() => {
     void initializeFrameAnnotationCreationDefaults(loadHighlighterSettings);
   }, []);
+  const resolveCreationMenuDirection = useCallback(
+    (_menu: FrameAnnotationCreationMenu, anchorEl: HTMLElement | null) =>
+      annotationPopoverPosition.resolveFrameAnnotationSettingsPopoverDirection({
+        anchorEl,
+        width: SETTINGS_POPOVER_WIDTH,
+        height: SETTINGS_POPOVER_HEIGHT,
+      }) ?? 'down',
+    []
+  );
   const selectActions = buildEditorToolActions({
     group: 'primary',
     hasImage: props.hasImage,
@@ -140,6 +162,7 @@ export function EditorFloatingToolRail(props: EditorFloatingToolRailProps) {
         aria-label={translate('shared.ui.commandPaletteToolsSection')}
         className={TOOL_RAIL_CLASS_NAME}
         dataUi="editor.floating.tool-rail"
+        keyboardNavigation
       >
         {rasterSnapshot?.editing && rasterRuntime ? (
           <EditorRasterTools
@@ -157,8 +180,22 @@ export function EditorFloatingToolRail(props: EditorFloatingToolRailProps) {
             <div className="contents">
               <FrameAnnotationCreationControls
                 allowInactiveFrameMenu
+                calloutTemplateSourceControl={{
+                  onChange: (source) => setFrameAnnotationTemplateSource('callout', source),
+                  value: annotationTemplateSources.callout,
+                }}
                 context="content"
                 disabled={!props.hasImage}
+                enableCallout={() =>
+                  createEditorDefaultCalloutSettings(
+                    frameAnnotationActive ? annotationDefaults.borderSettings : undefined
+                  )
+                }
+                enableStepBadge={() =>
+                  createEditorDefaultStepBadgeSettings(
+                    frameAnnotationActive ? annotationDefaults.borderSettings : undefined
+                  )
+                }
                 frameActive={frameAnnotationActive}
                 allowElementPlacement={false}
                 standaloneTool={annotationModeActive ? creationKind : null}
@@ -171,7 +208,12 @@ export function EditorFloatingToolRail(props: EditorFloatingToolRailProps) {
                   props.onActivateTool(active ? 'frame-annotation' : 'select');
                 }}
                 onChange={setFrameAnnotationCreationDefaults}
+                resolveMenuDirection={resolveCreationMenuDirection}
                 settings={annotationDefaults}
+                stepBadgeTemplateSourceControl={{
+                  onChange: (source) => setFrameAnnotationTemplateSource('stepBadge', source),
+                  value: annotationTemplateSources.stepBadge,
+                }}
               />
             </div>
           </>

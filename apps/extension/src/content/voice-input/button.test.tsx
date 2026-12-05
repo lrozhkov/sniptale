@@ -134,6 +134,44 @@ it('uses the contrast surface and inverse icon treatment above arbitrary page co
   expect(Number((contrastRing as HTMLElement | null)?.style.opacity)).toBeCloseTo(0.91);
 });
 
+it('uses the shared neutral focus ring while preserving active recording visuals', async () => {
+  const idleDefault = await renderButton(false);
+  expect(idleDefault.button.className.split(' ')).toContain('sniptale-focus-ring');
+  expect(idleDefault.button.className).not.toContain(
+    'focus-visible:ring-[var(--sniptale-color-accent)]'
+  );
+  expect(idleDefault.button.className).not.toMatch(/focus-visible:ring-/u);
+
+  await act(async () => {
+    root?.render(
+      <ContentVoiceInputButton
+        appearance="contrast"
+        dataUi="content.highlighter.callout-voice-input"
+        disabled={false}
+        labels={{ error: 'Error', start: 'Start', stop: 'Stop' }}
+        onStart={vi.fn()}
+        onStop={vi.fn()}
+        state={{
+          active: true,
+          pending: false,
+          audioLevel: 0.5,
+          errorCode: null,
+          phase: 'listening',
+        }}
+      />
+    );
+  });
+
+  const contrastButton = container?.querySelector('button');
+  expect(contrastButton?.className.split(' ')).toContain('sniptale-focus-ring');
+  expect(contrastButton?.className).not.toMatch(/focus-visible:ring-/u);
+  expect(contrastButton?.className).toContain('shadow-[0_3px_10px_rgba(0,0,0,0.45)]');
+  expect(contrastButton?.className).toContain('text-[var(--sniptale-color-accent-emphasis)]');
+  expect(contrastButton?.querySelector('span')?.className).toContain(
+    'border-[var(--sniptale-color-accent-emphasis)]'
+  );
+});
+
 it('keeps the pointer stable while an internal stop is settling', async () => {
   container = document.createElement('div');
   document.body.append(container);

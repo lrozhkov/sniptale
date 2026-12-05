@@ -86,3 +86,12 @@ it('includes WebDAV proof in functional and optional-permission security builds 
     expect(extensionHarnessInputs(layout, mode).testHarnessWebdavTransfer).toBeUndefined();
   }
 });
+
+it('includes content preparation harness only in the test-e2e build', () => {
+  const input = extensionHarnessInputs(layout, 'test-e2e').testHarnessContentPreparation;
+  expect(input).toBe(path.join(appRoot, 'tooling/test/harness/content-preparation.html'));
+  expect(extensionHarnessInputs(layout, 'release').testHarnessContentPreparation).toBeUndefined();
+  expect(
+    extensionHarnessInputs(layout, 'security-e2e').testHarnessContentPreparation
+  ).toBeUndefined();
+});
