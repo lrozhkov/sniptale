@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createReviewPreviewPresentation,
   createReviewPresentationPaintClock,
-} from './preview-presentation';
+} from '../../workflows/video/preview-presentation';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
 import {
   isQuickEditSourceStyleFamilyInherited,

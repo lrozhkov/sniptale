@@ -1,3 +1,4 @@
+import { resolvePreparedPreviewRollout } from '../../../../workflows/video/preview-rollout';
 import { createNativeGlTrackCanvas } from '../../../../workflows/video/native-composition/gl-track-canvas';
 import type { GpuPreviewFramePresenter } from '../../../../features/video/composition/canvas/preview-presentation';
 import { createVideoPreviewCompositionJoinRenderer } from './joins';
@@ -394,9 +395,7 @@ function usePreviewRenderSchedulerRef(
           if (input.previewRenderer !== 'legacy')
             gpuRef.current ??= createNativeGpuPreviewRenderer(undefined, {
               maximumInFlight: 2,
-              ...(import.meta.env['VITE_SNIPTALE_PREPARED_PREVIEW'] === '1'
-                ? { preparedScene: true }
-                : {}),
+              preparedScene: resolvePreparedPreviewRollout().preparedScene,
               createPreparationExecutor: createVideoEditorEffectPreparationExecutor,
             });
           return joinsRef.current.render({

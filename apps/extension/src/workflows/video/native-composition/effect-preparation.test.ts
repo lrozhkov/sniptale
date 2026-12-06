@@ -44,7 +44,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
-function fixture() {
+function fixture(requestTurn?: (dispatch: () => void) => void) {
   const project = createProject([
     createVideoClip({ id: 'source', duration: 5, sourceDuration: 5 }),
   ]);
@@ -159,7 +159,7 @@ function fixture() {
     dispose: vi.fn(),
     preparePipelines,
   };
-  const owner = createNativeEffectPreparation(create);
+  const owner = createNativeEffectPreparation(create, requestTurn);
   return {
     owner,
     primary,
@@ -363,9 +363,11 @@ it.each(['getter', 'preload', 'missing'] as const)(
 );
 
 it('preloads only accepted candidates and permits a new context to retry readiness', async () => {
-  const f = fixture();
+  const turns: (() => void)[] = [];
+  const f = fixture((dispatch) => turns.push(dispatch));
   io.resolve.mockReturnValueOnce(null);
   f.owner.update(f.input, f.provider);
+  turns.shift()!();
   expect(f.primary.preload).not.toHaveBeenCalled();
   f.owner.update(f.input, f.provider);
   expect(f.primary.preload).not.toHaveBeenCalled();
@@ -379,6 +381,7 @@ it('preloads only accepted candidates and permits a new context to retry readine
     },
   };
   f.owner.update(input, f.provider);
+  turns.shift()!();
   await vi.waitFor(() => expect(f.primary.preload).toHaveBeenCalledOnce());
   controller.abort();
   f.owner.update(input, f.provider);
@@ -433,4 +436,52 @@ it('prepares four startup bitmap frames through the primary capability', async (
   compilation.resolve();
   f.owner.dispose();
   expect(warm.dispose).toHaveBeenCalledOnce();
+});
+
+it('retires a queued first-use dependency without starting an expired warm executor', () => {
+  const turns: (() => void)[] = [];
+  const f = fixture((dispatch) => turns.push(dispatch));
+  f.owner.update(f.input, f.provider);
+  expect(f.create).not.toHaveBeenCalled();
+  expect(turns).toHaveLength(1);
+  io.next.mockReturnValue(null);
+  f.owner.update(
+    { ...f.input, effectPreparation: { context: f.context, project: f.input.project, time: 2 } },
+    f.provider
+  );
+  turns.shift()!();
+  expect(f.create).not.toHaveBeenCalled();
+  expect(f.preparePipelines).not.toHaveBeenCalled();
+  f.owner.dispose();
+});
+
+it('waits for physical retirement before starting another admitted warm dependency', async () => {
+  const turns: (() => void)[] = [];
+  const f = fixture((dispatch) => turns.push(dispatch));
+  const pending = Promise.withResolvers<EffectRuntimeGpuPlanResult>();
+  f.executor.prepareGpuFrame.mockReturnValueOnce(pending.promise);
+  f.owner.update(f.input, f.provider);
+  turns.shift()!();
+  await vi.waitFor(() => expect(f.executor.prepareGpuFrame).toHaveBeenCalledOnce());
+
+  io.next.mockReturnValue({
+    clipId: 'later',
+    effectInstanceId: 'annotation',
+    onset: 3,
+    time: 3 + 1 / 30,
+  });
+  io.resolve.mockReturnValue({ ...f.candidate, onset: 3, time: 3 + 1 / 30 });
+  f.owner.update(
+    { ...f.input, effectPreparation: { context: f.context, project: f.input.project, time: 2.1 } },
+    f.provider
+  );
+  expect(f.executor.dispose).toHaveBeenCalledOnce();
+  turns.shift()!();
+  expect(f.create).toHaveBeenCalledOnce();
+
+  pending.resolve(f.packet(f.executor.prepareGpuFrame.mock.calls[0]![0]));
+  await vi.waitFor(() => expect(turns).toHaveLength(1));
+  turns.shift()!();
+  expect(f.create).toHaveBeenCalledTimes(2);
+  f.owner.dispose();
 });

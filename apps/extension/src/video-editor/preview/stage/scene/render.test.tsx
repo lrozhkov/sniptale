@@ -685,6 +685,7 @@ it('connects reserved preparation only after the live GPU backend is available',
     await options.render(input);
     expect(createGpu).toHaveBeenCalledExactlyOnceWith(undefined, {
       maximumInFlight: 2,
+      preparedScene: true,
       createPreparationExecutor: createVideoEditorEffectPreparationExecutor,
     });
     expect(options.maximumInFlight).toBe(2);

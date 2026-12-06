@@ -24,7 +24,7 @@ import type { useReviewEditorState } from './use-editor-state';
 import {
   createReviewPreviewPresentation,
   ReviewObsoletePresentation,
-} from './preview-presentation';
+} from '../../workflows/video/preview-presentation';
 import { resolveGalleryPreviewRollout } from './preview-rollout';
 
 type Frame = Pick<

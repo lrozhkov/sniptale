@@ -1,3 +1,4 @@
+import { resolvePreparedPreviewRollout } from '../../../../workflows/video/preview-rollout';
 import type { NativePreviewSourceRuntime } from '../types';
 export type { NativePreviewSourceRuntime } from '../types';
 import { useEffect, useMemo, useReducer, useRef } from 'react';
@@ -202,7 +203,12 @@ function createNativeSourceOwner() {
     if (!isCurrent(context)) throw staleSourceRequest();
     if (!context.selected) return null;
     if (provider && provider.projectId !== context.project.id) retire();
-    provider ??= { projectId: context.project.id, value: createPreviewSourceProvider() };
+    provider ??= {
+      projectId: context.project.id,
+      value: createPreviewSourceProvider({
+        preparedPlayback: resolvePreparedPreviewRollout().preparedScene,
+      }),
+    };
     provider.value.retainSources(new Set(Object.values(context.assetUrls)));
     let lease: PreparedPreviewSourceLease | null =
       unsupportedKey === context.key

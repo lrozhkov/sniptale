@@ -1,5 +1,5 @@
 import * as sandboxRuntime from '../video/effect-runtime-sandbox';
-import { createReviewFramePreparationScheduler } from './preview-frame-preparation';
+import { createReviewFramePreparationScheduler } from '../video/preview-frame-preparation';
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';

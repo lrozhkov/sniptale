@@ -30,6 +30,7 @@ export const COVERAGE_ROLLOUT_EXACT_FILES = {
     'apps/extension/src/workflows/media-hub-backup/v6/restore-session.ts',
     'apps/extension/src/workflows/media-hub-backup/v6/staging.ts',
   ],
+  uiProductSurfaces: ['apps/extension/src/workflows/video/preview-presentation.ts'],
   contentParserExport: [
     'apps/extension/src/content/parser/backends/contracts.ts',
     'apps/extension/src/content/parser/backends/index.ts',

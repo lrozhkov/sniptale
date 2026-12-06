@@ -47,6 +47,7 @@ it('publishes a submitted frame when only its loaded header alias retires at the
   const scheduler = createPreviewSceneRenderScheduler({ render, onSuccess, onError: vi.fn() });
   try {
     scheduler.enqueue(first);
+    await vi.advanceTimersByTimeAsync(0);
     scheduler.enqueue({
       ...first,
       currentTime: 1.02,
@@ -85,6 +86,7 @@ it.each(['arrival', 'replacement', 'unrelated', 'retired', 'project'] as const)(
     const scheduler = createPreviewSceneRenderScheduler({ render, onError: vi.fn() });
     try {
       scheduler.enqueue(first);
+      await vi.advanceTimersByTimeAsync(0);
       scheduler.enqueue({
         ...first,
         currentTime: 4.02,
@@ -128,6 +130,7 @@ it('checks the latest raw alias bank again before publishing a completed snapsho
   const scheduler = createPreviewSceneRenderScheduler({ render, onSuccess, onError: vi.fn() });
   try {
     scheduler.enqueue(first);
+    await vi.advanceTimersByTimeAsync(0);
     scheduler.enqueue({
       ...first,
       currentTime: 7.02,

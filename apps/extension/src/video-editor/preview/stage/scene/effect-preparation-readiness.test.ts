@@ -126,6 +126,7 @@ it('recovers timed-out retained Native transport at upcoming preparation before 
     expect(initial!.isConnected).toBe(false);
     const input = futureInput(runtime.executor);
     advisory.update(input, provider);
+    await vi.advanceTimersByTimeAsync(0);
     const replacement = document.querySelector('iframe');
     expect(replacement).not.toBeNull();
     if (!replacement) throw new Error('Expected transport recovery before foreground request');

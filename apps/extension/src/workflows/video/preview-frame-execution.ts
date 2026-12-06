@@ -1,5 +1,8 @@
+type ExecutionLease = (() => void) & { submitted(): void };
+
 type Waiter = {
   exclusive: boolean;
+  requiresSubmission: boolean;
   start(): void;
 };
 type PreparationWaiter = {
@@ -12,6 +15,7 @@ export function createReviewPreviewFrameExecution(maximum: 1 | 2) {
   const waiting: Waiter[] = [];
   let running = 0;
   let exclusive = false;
+  let unsubmittedShared = 0;
   let sharedPreparation = false;
   let reservedPreparation: PreparationWaiter | undefined;
   const drain = () => {
@@ -22,24 +26,43 @@ export function createReviewPreviewFrameExecution(maximum: 1 | 2) {
     }
     while (waiting.length && !exclusive && running < maximum) {
       const next = waiting[0]!;
-      if (next.exclusive && running) return;
+      if ((next.exclusive && running) || (next.requiresSubmission && unsubmittedShared)) return;
       waiting.shift();
       next.start();
     }
   };
-  const occupy = (isExclusive: boolean, preparing = false) => {
+  const occupy = (
+    isExclusive: boolean,
+    preparing = false,
+    requiresSubmission = false
+  ): ExecutionLease => {
     running++;
     exclusive = isExclusive;
     if (preparing) sharedPreparation = true;
     let released = false;
-    return () => {
+    let awaitingSubmission = requiresSubmission && !isExclusive;
+    if (awaitingSubmission) unsubmittedShared++;
+    const settleSubmission = () => {
+      if (awaitingSubmission) {
+        awaitingSubmission = false;
+        unsubmittedShared--;
+      }
+    };
+    const release = () => {
       if (released) return;
       released = true;
       running--;
+      settleSubmission();
       if (isExclusive) exclusive = false;
       if (preparing) sharedPreparation = false;
       drain();
     };
+    return Object.assign(release, {
+      submitted() {
+        settleSubmission();
+        drain();
+      },
+    });
   };
   return {
     tryAcquireExclusive(): (() => void) | undefined {
@@ -90,7 +113,12 @@ export function createReviewPreviewFrameExecution(maximum: 1 | 2) {
         drain();
       });
     },
-    acquire(isExclusive: boolean, signal: AbortSignal): Promise<() => void> {
+    /** A shared producer can require the previous producer's physical submission receipt. */
+    acquire(
+      isExclusive: boolean,
+      signal: AbortSignal,
+      requiresSubmission = false
+    ): Promise<ExecutionLease> {
       signal.throwIfAborted();
       return new Promise((resolve, reject) => {
         const abort = () => {
@@ -103,9 +131,10 @@ export function createReviewPreviewFrameExecution(maximum: 1 | 2) {
         };
         const waiter: Waiter = {
           exclusive: isExclusive,
+          requiresSubmission,
           start() {
             signal.removeEventListener('abort', abort);
-            resolve(occupy(isExclusive));
+            resolve(occupy(isExclusive, false, requiresSubmission));
           },
         };
         waiting.push(waiter);

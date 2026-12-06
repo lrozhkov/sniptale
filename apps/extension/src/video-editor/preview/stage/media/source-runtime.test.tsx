@@ -42,6 +42,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -139,6 +140,36 @@ function SourceHarness({
   capture(useNativePreviewSourceRuntime(params));
   return null;
 }
+
+it.each([
+  [undefined, true],
+  ['0', false],
+  ['1', true],
+] as const)(
+  'uses the shared prepared source policy %s in the mounted live editor',
+  async (setting, enabled) => {
+    vi.stubEnv('VITE_SNIPTALE_PREPARED_PREVIEW', setting);
+    vi.stubEnv('VITE_SNIPTALE_PREPARED_PREVIEW_IMAGES', undefined);
+    const { factory } = mockProvider();
+    let current: NativePreviewSourceRuntime | undefined;
+    await act(async () =>
+      root.render(
+        <SourceHarness
+          params={sourceParams()}
+          capture={(runtime) => {
+            current = runtime;
+          }}
+        />
+      )
+    );
+    const lease = await current!.acquire(
+      [{ id: 'clip-video', url: 'blob:source-fixture', time: 2 }],
+      new AbortController().signal
+    );
+    expect(factory).toHaveBeenCalledExactlyOnceWith({ preparedPlayback: enabled });
+    lease?.release();
+  }
+);
 
 it('keeps the physical provider across effect-only edits while rejecting old logical requests', async () => {
   const { factory, provider, acquire } = mockProvider();

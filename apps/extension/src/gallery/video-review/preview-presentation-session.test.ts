@@ -37,7 +37,10 @@ const io = vi.hoisted(() => ({
   decodedFrame:
     vi.fn<typeof import('./preview-presentation-frame').captureDecodedReviewPreviewFrame>(),
   dispose: vi.fn(),
-  presentation: vi.fn<typeof import('./preview-presentation').createReviewPreviewPresentation>(),
+  presentation:
+    vi.fn<
+      typeof import('../../workflows/video/preview-presentation').createReviewPreviewPresentation
+    >(),
 }));
 vi.mock('../../workflows/video-review/render-preview', () => ({
   createReviewPreviewRenderer: io.renderer,
@@ -72,7 +75,7 @@ vi.mock('./preview-presentation-frame', async (original) => {
         : actual.captureDecodedReviewPreviewFrame(...args),
   };
 });
-vi.mock('./preview-presentation', () => ({
+vi.mock('../../workflows/video/preview-presentation', () => ({
   createReviewPresentationPaintClock: () => ({}),
   createReviewPreviewPresentation: io.presentation.mockImplementation(() => ({
     dispose: vi.fn(),
@@ -1204,10 +1207,12 @@ function isCapturedCursorFrame(value: unknown): value is Pick<RenderFrame, 'reco
 }
 
 async function captureCursorFrame(
-  hooks: Parameters<typeof import('./preview-presentation').createReviewPreviewPresentation>[0],
+  hooks: Parameters<
+    typeof import('../../workflows/video/preview-presentation').createReviewPreviewPresentation
+  >[0],
   ...args: Parameters<
     Parameters<
-      typeof import('./preview-presentation').createReviewPreviewPresentation
+      typeof import('../../workflows/video/preview-presentation').createReviewPreviewPresentation
     >[0]['capture']
   >
 ): Promise<{ value: Pick<RenderFrame, 'recordedCursorAt'>; release(): void }> {

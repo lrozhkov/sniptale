@@ -44,6 +44,13 @@ it('returns the UI thresholds for product surface files', () => {
   ).toEqual(UI_THRESHOLD);
 });
 
+it('preserves mandatory coverage for the shared preview presentation owner', () => {
+  const file = 'apps/extension/src/workflows/video/preview-presentation.ts';
+  expect(findCoverageRolloutGroup(file, { exactOnly: true })?.id).toBe('ui-product-surfaces');
+  expect(resolveCoverageThreshold(file)).toEqual(UI_THRESHOLD);
+  expect(collectCoverageRolloutFiles({ groupIds: ['ui-product-surfaces'] })).toContain(file);
+});
+
 it('resolves thresholds for every rollout file enumerated from the registry', () => {
   const rolloutFiles = collectCoverageRolloutFiles();
 
@@ -137,6 +144,7 @@ it('rejects malformed, missing, duplicate, and out-of-scope exact rollout entrie
       contentHighlighterAndQuickEdit: [],
       contentParserExport: ['docs/not-product-code.ts'],
       contentSelectionAndCapture: ['apps/extension/src/content/missing.ts'],
+      uiProductSurfaces: ['apps/extension/src/workflows/video/missing.ts'],
       coreRuntimeOwners: [
         'apps/extension/src/background/missing.ts',
         'apps/extension/src/background/missing.ts',

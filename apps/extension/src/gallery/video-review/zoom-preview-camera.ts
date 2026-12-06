@@ -24,7 +24,7 @@ import type { ZoomPreviewFrameLoader } from './use-zoom-preview-source';
 import {
   createReviewPreviewPresentation,
   createReviewPresentationPaintClock,
-} from './preview-presentation';
+} from '../../workflows/video/preview-presentation';
 
 /** Selected framing data and commands; the caller retains authoring ownership. */
 export type ZoomPreviewProps = {

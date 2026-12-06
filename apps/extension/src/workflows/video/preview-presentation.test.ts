@@ -2333,3 +2333,40 @@ it('propagates render failure from a draining adopted frame and aborts its sibli
   expect(f.dependencies.publish).not.toHaveBeenCalled();
   f.scheduler.dispose();
 });
+
+it('publishes requested samples while later capture waits, without inventing samples', async () => {
+  const f = fixture(false, 2);
+  const nextCapture = deferred<typeof f.captured>();
+  const firstDraw = deferred<typeof f.completed>();
+  f.dependencies.capture.mockReturnValueOnce(f.captured).mockReturnValueOnce(nextCapture.promise);
+  f.dependencies.render.mockReturnValueOnce(firstDraw.promise);
+  const dependencies = {
+    ...f.dependencies,
+    requestDriven: true,
+    canCoalesceRequests: () => true,
+    canAdmitRequest: () => true,
+    canShareDraw: () => true,
+    sampleTime: () => -1,
+  };
+  const scheduler = createReviewPreviewPresentation(dependencies);
+  scheduler.update({ ...f.state, scene: 'first', pausedTime: 1 });
+  await f.step(0);
+  await flush();
+  scheduler.update({ ...f.state, scene: 'second', pausedTime: 2 });
+  await f.step(34);
+  await flush();
+  expect(f.dependencies.capture.mock.calls.map((call) => call[1])).toEqual([1, 2]);
+  firstDraw.resolve(f.completed);
+  await flush();
+  await f.step(68);
+  expect(f.dependencies.publish).toHaveBeenCalledTimes(1);
+  nextCapture.resolve(f.captured);
+  await flush();
+  await f.step(102);
+  await flush();
+  expect(f.dependencies.publish).toHaveBeenCalledTimes(2);
+  await f.step(136);
+  expect(f.dependencies.capture).toHaveBeenCalledTimes(2);
+  expect(f.ticks.size).toBe(0);
+  scheduler.dispose();
+});

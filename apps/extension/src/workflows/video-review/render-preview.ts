@@ -6,8 +6,8 @@ import { withSourceImageFilterCanvas } from '../../features/video/composition/ca
 import type { GlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
 import { createGlTransitionCanvas } from '../../features/video/composition/canvas/gl-transition';
 import type { VideoCompositionFrameSource } from '../../features/video/composition/draw/media-source';
-import { createReviewPreviewFrameExecution } from './preview-frame-execution';
-import { createReviewFramePreparationScheduler } from './preview-frame-preparation';
+import { createReviewPreviewFrameExecution } from '../video/preview-frame-execution';
+import { createReviewFramePreparationScheduler } from '../video/preview-frame-preparation';
 import {
   REVIEW_GPU_PROGRAM_PREPARATION_LEAD,
   type ReviewPreviewSceneResourceUses,

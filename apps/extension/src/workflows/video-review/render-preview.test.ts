@@ -17,7 +17,7 @@ import { createNewWorkspacePresentationSettings } from '../../features/video/rev
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
 import { createReviewPreviewRenderer } from './render-preview';
-import { createReviewFramePreparationScheduler } from './preview-frame-preparation';
+import { createReviewFramePreparationScheduler } from '../video/preview-frame-preparation';
 import * as previewScene from './preview-scene';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { reviewCutTransitionAt } from '../../features/video/review/cuts';

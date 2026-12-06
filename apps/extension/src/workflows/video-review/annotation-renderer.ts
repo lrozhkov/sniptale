@@ -58,9 +58,9 @@ import type { ReviewFrameSampleDemand } from './cut-transition-frames';
 import {
   createReviewFramePreparationScheduler,
   type ReviewFramePreparation,
-} from './preview-frame-preparation';
+} from '../video/preview-frame-preparation';
 import type { ReviewGpuAnnotationInputDemand } from './gpu-preview-annotations';
-import { createReviewPreviewFrameExecution } from './preview-frame-execution';
+import { createReviewPreviewFrameExecution } from '../video/preview-frame-execution';
 import { PreviewRenderResourceError } from './preview-render-resources';
 
 type Size = { width: number; height: number };

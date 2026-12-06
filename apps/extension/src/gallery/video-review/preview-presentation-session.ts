@@ -35,7 +35,7 @@ import {
   REVIEW_GPU_PROGRAM_PREPARATION_LEAD,
   type ReviewPreviewFrameInputs,
 } from '../../workflows/video-review/preview-frame-inputs';
-import { createReviewFramePreparationScheduler } from '../../workflows/video-review/preview-frame-preparation';
+import { createReviewFramePreparationScheduler } from '../../workflows/video/preview-frame-preparation';
 import {
   quickEditWebcamScreenPlacementAt,
   type QuickEditWebcamPlacement,
@@ -45,7 +45,7 @@ import {
   createReviewPresentationPaintClock,
   ReviewObsoletePresentation,
   type ReviewPresentationCaptureLease,
-} from './preview-presentation';
+} from '../../workflows/video/preview-presentation';
 import type { useReviewCutTransitionProvider } from './cut-transition-preview';
 import { createReviewWebcamPreviewSource } from './webcam-preview';
 import {

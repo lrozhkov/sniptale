@@ -114,3 +114,30 @@ it.each(['reserve lost', 'cancelled'] as const)(
     second();
   }
 );
+
+it.each(['submission', 'release'] as const)(
+  'admits the next shared draw only after prior %s',
+  async (event) => {
+    const owner = createReviewPreviewFrameExecution(2);
+    const signal = new AbortController().signal;
+    const first = await owner.acquire(false, signal, true);
+    const cancelled = new AbortController();
+    const cancelledWait = owner.acquire(false, cancelled.signal, true);
+    cancelled.abort();
+    await expect(cancelledWait).rejects.toBe(cancelled.signal.reason);
+    let admitted = false;
+    const next = owner.acquire(false, signal, true).then((lease) => {
+      admitted = true;
+      return lease;
+    });
+    await Promise.resolve();
+    expect(admitted).toBe(false);
+    if (event === 'submission') first.submitted();
+    else first();
+    const second = await next;
+    expect(admitted).toBe(true);
+    first();
+    second.submitted();
+    second();
+  }
+);

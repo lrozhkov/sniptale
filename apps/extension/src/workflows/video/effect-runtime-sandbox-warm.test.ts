@@ -8,7 +8,7 @@ import type {
   EffectRuntimeSceneResult,
 } from '../../contracts/effect-runtime/types';
 import { createEffectRuntimeFailure } from '../../contracts/effect-runtime/identity';
-import { createReviewFramePreparationScheduler } from '../video-review/preview-frame-preparation';
+import { createReviewFramePreparationScheduler } from './preview-frame-preparation';
 import { createEffectRuntimeSandboxExecutor } from './effect-runtime-sandbox';
 import { createSandboxRenderRequest, FakeImageBitmap } from './effect-runtime-sandbox.test-support';
 

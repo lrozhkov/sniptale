@@ -21,7 +21,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { VideoSample } from 'mediabunny';
 import { createManualPresentationOwner } from './preview-presentation-session';
 import { resolveGalleryPreviewRollout } from './preview-rollout';
-import { createReviewDisplayCadence, ReviewObsoletePresentation } from './preview-presentation';
+import {
+  createReviewDisplayCadence,
+  ReviewObsoletePresentation,
+} from '../../workflows/video/preview-presentation';
 import type {
   PresentationInput,
   Description,
@@ -45,7 +48,10 @@ const io = vi.hoisted(() => ({
     >(),
   provider:
     vi.fn<typeof import('../../workflows/video/preview-source').createPreviewSourceProvider>(),
-  scheduler: vi.fn<typeof import('./preview-presentation').createReviewPreviewPresentation>(),
+  scheduler:
+    vi.fn<
+      typeof import('../../workflows/video/preview-presentation').createReviewPreviewPresentation
+    >(),
   decoded: vi.fn<typeof import('./preview-presentation-frame').captureDecodedReviewPreviewFrame>(),
   legacy: vi.fn<typeof import('./preview-presentation-frame').captureReviewPreviewFrame>(),
   contextLost: vi.fn<(callback: (() => void) | undefined) => void>(),
@@ -73,8 +79,8 @@ vi.mock('../../workflows/video/preview-source', async (original) => ({
 vi.mock('../../workflows/video/preview-html-source', () => ({
   createPreviewHtmlSourceProvider: io.htmlProvider,
 }));
-vi.mock('./preview-presentation', async (original) => ({
-  ...(await original<typeof import('./preview-presentation')>()),
+vi.mock('../../workflows/video/preview-presentation', async (original) => ({
+  ...(await original<typeof import('../../workflows/video/preview-presentation')>()),
   createReviewPresentationPaintClock: () => ({}),
   createReviewPreviewPresentation: io.scheduler,
 }));

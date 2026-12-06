@@ -1,4 +1,4 @@
-import { createReviewPreviewFrameExecution } from '../../workflows/video-review/preview-frame-execution';
+import { createReviewPreviewFrameExecution } from './preview-frame-execution';
 
 /** Signals that an admitted presentation frame became obsolete before drawing. */
 export class ReviewObsoletePresentation extends DOMException {
@@ -125,6 +125,36 @@ export function createReviewDisplayCadence() {
 }
 
 interface Dependencies<Scene, Prepared, Captured, Completed> {
+  /** External transport supplies exact samples instead of requesting recurring clock reads. */
+  requestDriven?: boolean;
+  allowImmediateCapture?(scene: Scene): boolean;
+  canCoalesceRequests?(
+    previous: Scene,
+    next: Scene,
+    active: readonly ReviewPresentationRequest<Scene>[]
+  ): boolean;
+  canAdmitRequest?(
+    scene: Scene,
+    active: readonly ReviewPresentationRequest<Scene>[],
+    draining: readonly ReviewPresentationRequest<Scene>[]
+  ): boolean;
+  captureAheadOfCadence?(
+    scene: Scene,
+    active: readonly ReviewPresentationRequest<Scene>[]
+  ): boolean;
+  /** The already admitted input satisfies this nearby request within the caller's tolerance. */
+  canReuseAdmittedInput?(request: ReviewPresentationRequest<Scene>, next: Scene): boolean;
+  /** An accepted pending input can become obsolete while earlier draws remain valid. */
+  requestObsolete?(request: ReviewPresentationRequest<Scene>, next: Scene): boolean;
+  /** A shared draw can run concurrently only when its input and output are isolated. */
+  requireDrawSubmission?: boolean;
+  canShareDraw?(
+    prepared: Prepared,
+    captured: Captured,
+    request: ReviewPresentationRequest<Scene>
+  ): boolean;
+  onDiscardPending?(scene: Scene): void;
+  deferErrorsUntilDrain?: boolean;
   /** Only opted-in owners can admit a published playing generation on its animation frame. */
   allowPreparedPlayingFrames?: boolean;
   /** Compatible edits can start when their only slot is free after the first gesture frame. */
@@ -142,7 +172,11 @@ interface Dependencies<Scene, Prepared, Captured, Completed> {
     next: Scene,
     active: readonly ReviewPresentationRequest<Scene>[]
   ): boolean;
-  requestTick(callback: (refresh?: number) => void, phase?: ReviewPresentationTickPhase): number;
+  requestTick(
+    callback: (refresh?: number) => void,
+    phase?: ReviewPresentationTickPhase,
+    delay?: number
+  ): number;
   cancelTick(id: number): void;
   now(): number;
   sampleTime(request?: ReviewPresentationRequest<Scene>): number;
@@ -182,7 +216,8 @@ interface Dependencies<Scene, Prepared, Captured, Completed> {
     captured: Captured,
     request: ReviewPresentationRequest<Scene>,
     signal: AbortSignal,
-    retainCapture?: () => () => void
+    retainCapture?: () => () => void,
+    onSubmitted?: () => void
   ): ReviewPresentationLease<Completed> | Promise<ReviewPresentationLease<Completed>>;
   publish(
     completed: Completed,
@@ -198,13 +233,22 @@ interface Dependencies<Scene, Prepared, Captured, Completed> {
 /** New preparation waits until after paint. Prepared playing frames can use the animation frame. */
 export function createReviewPresentationPaintClock() {
   let nextId = 0;
-  const ticks = new Map<number, { frame: number; task?: ReturnType<typeof setTimeout> }>();
+  const ticks = new Map<number, { frame?: number; task?: ReturnType<typeof setTimeout> }>();
   return {
     requestTick(
       callback: (refresh?: number) => void,
-      phase: ReviewPresentationTickPhase = 'after-paint'
+      phase: ReviewPresentationTickPhase = 'after-paint',
+      delay?: number
     ) {
       const id = ++nextId;
+      if (delay !== undefined) {
+        const task = setTimeout(() => {
+          ticks.delete(id);
+          callback();
+        }, Math.ceil(delay));
+        ticks.set(id, { task });
+        return id;
+      }
       const tick: { frame: number; task?: ReturnType<typeof setTimeout> } = {
         frame: requestAnimationFrame((refresh) => {
           if (phase === 'prepared-playing-frame') {
@@ -224,7 +268,7 @@ export function createReviewPresentationPaintClock() {
     cancelTick(id: number) {
       const tick = ticks.get(id);
       if (!tick) return;
-      cancelAnimationFrame(tick.frame);
+      if (tick.frame !== undefined) cancelAnimationFrame(tick.frame);
       if (tick.task !== undefined) clearTimeout(tick.task);
       ticks.delete(id);
     },
@@ -253,6 +297,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     request: ReviewPresentationRequest<Scene>;
     buffered: boolean;
     sampled: boolean;
+    drawing?: boolean;
     displayTime?: number;
     ready?: (present: boolean) => void;
   };
@@ -265,6 +310,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
   let sceneVersion = 0;
   let disposed = false;
   let failed = false;
+  let deferredError: { error: unknown } | undefined;
   let lastPublished = -Infinity;
   let lastAdmitted = -Infinity;
   let publishedEpoch = -1;
@@ -289,6 +335,19 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     if (tick !== null) dependencies.cancelTick(tick);
     tick = null;
   };
+  const discardPending = () => {
+    const discarded = pending;
+    pending = null;
+    if (discarded) dependencies.onDiscardPending?.(discarded.scene);
+  };
+  const setPending = (next: ReviewPresentationState<Scene> | null) => {
+    if (pending?.scene !== next?.scene) discardPending();
+    pending = next;
+  };
+  const activeRequests = () =>
+    [...active]
+      .filter(([controller, entry]) => !controller.signal.aborted && entry.epoch === epoch)
+      .map(([, entry]) => entry.request);
   const bufferAvailability = () =>
     !disposed &&
     !failed &&
@@ -449,9 +508,61 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
       if (entry.buffered && entry.request.time <= lastBufferedTime) entry.ready?.(entry === latest);
     }
   };
+  const admitPending = () => {
+    if (!state || !pending) return;
+    // A paused request is one-shot: wait until it can publish before consuming it.
+    const admissionClock = state.playing || state.interacting ? lastAdmitted : lastPublished;
+    const capacity =
+      state.playing &&
+      !state.interacting &&
+      (dependencies.requestDriven ||
+        (publishedEpoch === epoch && publishedSceneVersion === sceneVersion))
+        ? (dependencies.maximumInFlight?.(state.scene) ?? 1)
+        : 1;
+    const draining = [...active.values()].some(
+      (entry) => entry.epoch !== epoch || entry.sceneVersion !== sceneVersion
+    );
+    const admitted = dependencies.requestDriven
+      ? [...active.values()].filter((entry) => entry.epoch === epoch).length
+      : active.size;
+    if (
+      (!draining || dependencies.requestDriven) &&
+      admitted < capacity &&
+      (!dependencies.requestDriven || active.size < 4) &&
+      pending &&
+      dependencies.canAdmitRequest?.(
+        pending.scene,
+        activeRequests(),
+        [...active]
+          .filter(([controller, entry]) => controller.signal.aborted || entry.epoch !== epoch)
+          .map(([, entry]) => entry.request)
+      ) !== false
+    ) {
+      const clocked =
+        state.playing && !state.interacting && !!dependencies.fillPlaybackDeadlines?.();
+      const ahead = dependencies.captureAheadOfCadence?.(pending.scene, activeRequests());
+      if (clocked || due(admissionClock) || ahead) {
+        const next = pending;
+        pending = null;
+        void present(next, clocked || !!ahead, capacity);
+      }
+    }
+  };
   const schedule = () => {
     if (disposed || failed || !state?.visible) return;
+    if (dependencies.requestDriven && !pending && !publication) return;
     if (state.priming && active.size > 0) return;
+    if (
+      dependencies.requestDriven &&
+      pending &&
+      (state.playing || dependencies.allowImmediateCapture?.(pending.scene))
+    ) {
+      admitPending();
+      if (!pending && !publication) {
+        cancelTick();
+        return;
+      }
+    }
     if (pending && active.size === 0 && canRunImmediateInteraction(epoch)) {
       if (immediateInteractionScheduled) return;
       cancelTick();
@@ -468,7 +579,17 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
       return;
     }
     if (tick !== null) return;
-    if (!state.playing && !state.interacting && (!pending || active.size > 0)) return;
+    if (
+      !publication &&
+      !state.playing &&
+      !state.interacting &&
+      (!pending || (!dependencies.requestDriven && active.size > 0))
+    )
+      return;
+    const delay =
+      dependencies.requestDriven && state.playing && state.frameRate && pending
+        ? 1000 / state.frameRate - (dependencies.now() - lastAdmitted)
+        : 0;
     tick = dependencies.requestTick(
       (refresh) => {
         tick = null;
@@ -503,35 +624,16 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
           schedule();
           return;
         }
-        if (state.playing) pending = state;
-        // A paused request is one-shot: wait until it can publish before consuming it.
-        const admissionClock = state.playing || state.interacting ? lastAdmitted : lastPublished;
-        const capacity =
-          state.playing &&
-          !state.interacting &&
-          publishedEpoch === epoch &&
-          publishedSceneVersion === sceneVersion
-            ? (dependencies.maximumInFlight?.(state.scene) ?? 1)
-            : 1;
-        const draining = [...active.values()].some(
-          (entry) => entry.epoch !== epoch || entry.sceneVersion !== sceneVersion
-        );
-        if (!draining && active.size < capacity && pending) {
-          const clocked =
-            state.playing && !state.interacting && !!dependencies.fillPlaybackDeadlines?.();
-          if (clocked || due(admissionClock)) {
-            const next = pending;
-            pending = null;
-            void present(next, clocked, capacity);
-          }
-        }
+        if (state.playing && !dependencies.requestDriven) pending = state;
+        admitPending();
         schedule();
       },
       dependencies.allowPreparedPlayingFrames &&
         state.playing &&
         !state.priming &&
         !state.interacting &&
-        (publishedEpoch === epoch ||
+        (dependencies.requestDriven ||
+          publishedEpoch === epoch ||
           [...active.values()].some(
             (entry) =>
               entry.buffered &&
@@ -540,7 +642,8 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
               entry.sceneVersion === sceneVersion
           ))
         ? 'prepared-playing-frame'
-        : 'after-paint'
+        : 'after-paint',
+      delay > PRESENTATION_CLOCK_TOLERANCE_MS ? delay : undefined
     );
   };
   const present = async (
@@ -561,7 +664,9 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
           ? 'detailed'
           : 'selected',
       time: description.pausedTime,
-      ...(capacity === 3 || capacity === 4 ? { deadlineSlots: capacity } : {}),
+      ...(!dependencies.requestDriven && (capacity === 3 || capacity === 4)
+        ? { deadlineSlots: capacity }
+        : {}),
     };
     const entry: Entry = {
       epoch: version,
@@ -587,9 +692,10 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     try {
       prepared = await dependencies.prepare(request, controller.signal);
       if (!current(version) || controller.signal.aborted) return;
-      request.time = description.playing
-        ? dependencies.sampleTime(request)
-        : description.pausedTime;
+      request.time =
+        description.playing && !dependencies.requestDriven
+          ? dependencies.sampleTime(request)
+          : description.pausedTime;
       if (!Number.isFinite(request.time)) throw new Error('Invalid presentation time');
       if (!current(version) || dependencies.canCapture?.(request) === false) return;
       const capture = dependencies.capture(
@@ -625,19 +731,33 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         await waitForCaptureInputs(source.ready, controller.signal);
         if (!current(version) || controller.signal.aborted) return;
       }
-      const releaseDraw = buffered
-        ? await bufferedDraws.acquire(false, controller.signal)
-        : undefined;
+      const staleDraw =
+        dependencies.requestDriven &&
+        [...active.values()].some((other) => other.drawing && other.epoch !== version);
+      const shared =
+        buffered ||
+        (!staleDraw && dependencies.canShareDraw?.(prepared.value, captured.value, request));
+      const releaseDraw =
+        buffered || dependencies.canShareDraw
+          ? await bufferedDraws.acquire(
+              !shared,
+              controller.signal,
+              dependencies.requireDrawSubmission
+            )
+          : undefined;
       try {
-        if (!current(version)) return;
+        if (!current(version) || controller.signal.aborted) return;
+        entry.drawing = true;
         completed = await dependencies.render(
           prepared.value,
           captured.value,
           request,
           controller.signal,
-          retainCapture
+          retainCapture,
+          releaseDraw?.submitted
         );
       } finally {
+        entry.drawing = false;
         releaseDraw?.();
       }
       if (buffered) {
@@ -665,17 +785,23 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
           else queueMicrotask(fillBuffer);
         });
         if (!selected || !current(version)) return;
+      } else if (dependencies.requestDriven) {
+        const source = captured;
+        captured = undefined;
+        source.release();
       }
       if (predecessor) await predecessor;
       predecessorReady = true;
-      if (!current(version)) return;
+      if (!current(version) || controller.signal.aborted) return;
       const ready =
         dependencies.publicationReady?.(request) ?? (immediateInteraction ? true : undefined);
       const publicationDue = () => dependencies.publicationReady?.(request) ?? due(lastPublished);
       if (!buffered && !(ready ?? due(lastPublished))) {
         if (!description.playing && !description.interacting) {
-          pending = state;
-          return;
+          if (!dependencies.requestDriven) {
+            pending = state;
+            return;
+          }
         }
         // Keep the sole completed lease until its publication slot instead of rerendering it.
         await new Promise<void>((resolve) => {
@@ -689,8 +815,9 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
           };
           publication = wake;
           controller.signal.addEventListener('abort', finish, { once: true });
+          schedule();
         });
-        if (!current(version)) return;
+        if (!current(version) || controller.signal.aborted) return;
       }
       if (
         dependencies.publish(
@@ -721,9 +848,10 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
       if (current(version)) {
         failed = true;
         for (const request of active.keys()) request.abort();
-        pending = null;
+        discardPending();
         cancelTick();
-        dependencies.onError(error);
+        if (dependencies.deferErrorsUntilDrain) deferredError = { error };
+        else dependencies.onError(error);
       }
     } finally {
       try {
@@ -744,6 +872,15 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
             if (predecessor && !predecessorReady) void predecessor.then(finishOrder);
             else finishOrder();
             if (buffered && entry.sampled && current(version)) queueMicrotask(fillBuffer);
+            if (deferredError && active.size === 0) {
+              const failure = deferredError;
+              deferredError = undefined;
+              if (!disposed) {
+                const failedEpoch = epoch;
+                dependencies.onError(failure.error);
+                if (failed && epoch === failedEpoch && pending) invalidate();
+              }
+            }
             schedule();
           }
         }
@@ -760,9 +897,10 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     bufferedPhase = undefined;
     previousBufferedRefresh = undefined;
     failed = false;
+    if (dependencies.requestDriven) publicationTail = null;
     for (const request of active.keys()) request.abort();
     cancelTick();
-    pending = state?.visible ? state : null;
+    setPending(state?.visible ? state : null);
     schedule();
   };
   return {
@@ -790,7 +928,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         state.interacting !== next.interacting ||
         state.frameRate !== next.frameRate ||
         state.detailedPaused !== next.detailedPaused ||
-        (!next.playing && state.pausedTime !== next.pausedTime);
+        ((!next.playing || dependencies.requestDriven) && state.pausedTime !== next.pausedTime);
       // The new FPS policy follows the published phase after pending admissions are invalidated.
       if (state?.frameRate !== next.frameRate) lastAdmitted = lastPublished;
       const coalescing =
@@ -810,6 +948,18 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
             !next.interacting &&
             state.generation === next.generation &&
             state.scene === next.scene));
+      const coalescingRequests =
+        dependencies.requestDriven &&
+        !failed &&
+        !!state &&
+        state.visible &&
+        next.visible &&
+        state.generation === next.generation &&
+        state.playing === next.playing &&
+        state.interacting === next.interacting &&
+        state.frameRate === next.frameRate &&
+        state.detailedPaused === next.detailedPaused &&
+        dependencies.canCoalesceRequests?.(state.scene, next.scene, activeRequests());
       const adopting =
         changed &&
         !coalescing &&
@@ -844,14 +994,31 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         state.scene === next.scene &&
         state.frameRate === next.frameRate &&
         state.detailedPaused === next.detailedPaused;
+      if (
+        coalescingRequests &&
+        activeRequests().some((request) =>
+          dependencies.canReuseAdmittedInput?.(request, next.scene)
+        )
+      ) {
+        discardPending();
+        dependencies.onDiscardPending?.(next.scene);
+        return false;
+      }
       state = { ...next };
       if (changed) {
-        if (startPrimed) {
+        if (deferredError) {
+          setPending(state.visible ? state : null);
+        } else if (startPrimed) {
           pending = state;
           schedule();
-        } else if (coalescing) {
-          if (dependencies.allowImmediateInteractionFrames) immediateInteractionEpoch = epoch;
-          pending = state;
+        } else if (coalescing || coalescingRequests) {
+          if (state.interacting && dependencies.allowImmediateInteractionFrames)
+            immediateInteractionEpoch = epoch;
+          for (const [controller, entry] of active) {
+            if (entry.epoch === epoch && dependencies.requestObsolete?.(entry.request, next.scene))
+              controller.abort();
+          }
+          setPending(state);
           schedule();
         } else if (adopting) {
           sceneVersion++;
@@ -862,13 +1029,23 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
       return adopting || startPrimed;
     },
     invalidate,
+    wake: schedule,
+    withdraw(scene: Scene, cancelActive: boolean) {
+      if (pending?.scene === scene) discardPending();
+      if (cancelActive) {
+        for (const [controller, entry] of active) {
+          if (entry.request.scene === scene) controller.abort();
+        }
+      }
+      if (dependencies.requestDriven && !pending && !publication) cancelTick();
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
       epoch++;
       sceneVersion++;
       for (const request of active.keys()) request.abort();
-      pending = null;
+      discardPending();
       state = null;
       cancelTick();
     },
