@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import type { MouseEvent, RefObject } from 'react';
 import { translate } from '../../../platform/i18n';
 import type { BrowserDomAnnotationRecord } from '../../parser/page-preparation/annotations';
 import {
@@ -34,7 +34,10 @@ function handleTooltipScroll(
 }
 
 export function AnnotationMarkerTooltip(props: {
+  containerRef?: RefObject<HTMLSpanElement | null>;
   id: string;
+  onMouseEnter?: () => void;
+  onMouseLeave?: (event: MouseEvent<HTMLSpanElement>) => void;
   position: AnnotationMarkerPosition;
   record: BrowserDomAnnotationRecord;
   scrollRef: RefObject<HTMLSpanElement | null>;
@@ -52,10 +55,8 @@ export function AnnotationMarkerTooltip(props: {
   return (
     <span
       className={[
-        'sniptale-annotation-marker-tooltip pointer-events-auto invisible fixed',
-        'z-[2147483647] opacity-0 transition-opacity',
-        'group-hover:visible group-hover:opacity-100 group-focus-within:visible',
-        'group-focus-within:opacity-100 motion-reduce:transition-none',
+        'sniptale-annotation-marker-tooltip pointer-events-auto fixed',
+        'z-[2147483647]',
         ...(props.position.tooltipCorridor === 'none'
           ? []
           : [
@@ -65,6 +66,9 @@ export function AnnotationMarkerTooltip(props: {
             ]),
       ].join(' ')}
       id={props.id}
+      onMouseEnter={props.onMouseEnter}
+      onMouseLeave={props.onMouseLeave}
+      ref={props.containerRef}
       role="tooltip"
       style={{
         bottom: props.position.tooltipBottom ?? undefined,

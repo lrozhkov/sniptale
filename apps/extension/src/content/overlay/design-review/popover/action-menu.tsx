@@ -29,12 +29,12 @@ export function DesignReviewActionMenu(props: {
             aria-pressed={selected}
             title={label}
             className={[
-              'inline-flex h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center gap-0.5',
-              'rounded-[4px] border border-transparent px-1 text-[13px] leading-[18px] font-medium',
+              'inline-flex h-7 min-w-7 shrink-0 cursor-pointer items-center justify-center gap-1',
+              'rounded-[4px] border border-transparent px-1.5 text-[12px] leading-[16px] font-medium',
               'text-[var(--sniptale-color-text-secondary)]',
               'hover:bg-[var(--sniptale-color-surface-input)]',
               'active:bg-[var(--sniptale-color-surface-hover)]',
-              'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-accent)]',
+              'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-border-strong)]',
               selected ? 'bg-[var(--sniptale-color-surface-input)]' : '',
             ].join(' ')}
             onClick={() => props.onSelect(option.action)}

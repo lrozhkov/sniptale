@@ -310,6 +310,70 @@ it('closes the active comment editor on Escape', async () => {
   expect(actions.close).toHaveBeenCalledOnce();
 });
 
+it('cancels active voice input on Escape without closing the comment popover', async () => {
+  const actions = createActions();
+  await renderField(createState({ draft: 'Keep draft' }), actions, {
+    ...idleVoiceState,
+    active: true,
+    phase: 'listening',
+  });
+  const textarea = document.querySelector<HTMLTextAreaElement>('textarea');
+  if (!textarea) throw new Error('Expected Design Review comment field');
+
+  act(() => {
+    textarea.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })
+    );
+  });
+
+  expect(actions.voice.cancel).toHaveBeenCalledOnce();
+  expect(actions.close).not.toHaveBeenCalled();
+});
+
+it('ignores Escape during IME composition without closing or cancelling the draft', async () => {
+  const actions = createActions();
+  await renderField(createState({ draft: 'Composing draft' }), actions, idleVoiceState);
+  const textarea = document.querySelector<HTMLTextAreaElement>('textarea');
+  if (!textarea) throw new Error('Expected Design Review comment field');
+
+  act(() => {
+    textarea.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+  });
+
+  const composingEscape = new KeyboardEvent('keydown', {
+    bubbles: true,
+    cancelable: true,
+    isComposing: true,
+    key: 'Escape',
+  });
+  act(() => {
+    textarea.dispatchEvent(composingEscape);
+  });
+  expect(composingEscape.defaultPrevented).toBe(false);
+  expect(actions.close).not.toHaveBeenCalled();
+  expect(actions.voice.cancel).not.toHaveBeenCalled();
+
+  const legacyImeEscape = new KeyboardEvent('keydown', {
+    bubbles: true,
+    cancelable: true,
+    key: 'Escape',
+  });
+  Object.defineProperty(legacyImeEscape, 'keyCode', { value: 229 });
+  act(() => {
+    textarea.dispatchEvent(legacyImeEscape);
+  });
+  expect(legacyImeEscape.defaultPrevented).toBe(false);
+  expect(actions.close).not.toHaveBeenCalled();
+
+  act(() => {
+    textarea.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    textarea.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })
+    );
+  });
+  expect(actions.close).toHaveBeenCalledOnce();
+});
+
 it('starts at the current caret, supports push-to-talk, and renders before the Enter hint', async () => {
   vi.useFakeTimers();
   const actions = createActions();

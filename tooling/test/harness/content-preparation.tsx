@@ -18,6 +18,7 @@ import {
   PreparationSurface,
   createPreparationSurfaceStyles,
 } from '../../../apps/extension/src/content/public/preparation-surface';
+import { browserAnnotationSession } from '../../../apps/extension/src/content/parser/page-preparation/annotations';
 import { installContentUiActivationBridge } from '../../../apps/extension/src/content/runtime/ui-activation-bridge';
 import { prepareTranslations } from '../../../apps/extension/src/platform/i18n';
 import { ColorCopyActivation } from '../../../apps/extension/src/ui/color-selector/inspector-color-value';
@@ -28,7 +29,17 @@ import {
   parseInitialWorkingMode,
   seedFixtureAnnotations,
 } from './content-preparation-ports';
+import {
+  DESIGN_REVIEW_COMMENT_PRESETS,
+  DESIGN_REVIEW_TARGET_DESCRIPTORS,
+  parseDesignReviewCommentCount,
+  parseDesignReviewPanelOpen,
+  serializeDesignReviewFixtureDocument,
+  type DesignReviewCommentPreset,
+  type DesignReviewTargetDescriptor,
+} from './design-review-fixtures';
 import { parseContentDevAiScenario } from './dev-surface-content-ai';
+import { getActiveContentDevRuntimeController } from './dev-surface-content-runtime';
 
 type ResolvedTheme = 'light' | 'dark' | 'system';
 
@@ -67,6 +78,244 @@ function resolveInitialTheme(): ResolvedTheme {
   return 'light';
 }
 
+function buildDesignReviewPresetHref(count: DesignReviewCommentPreset): string {
+  const url = new URL(window.location.href);
+  url.searchParams.set('mode', 'design-review');
+  url.searchParams.set('comments', String(count));
+  url.searchParams.delete('reviewFixture');
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+function DesignReviewTargetItem(props: {
+  descriptor: DesignReviewTargetDescriptor;
+  cardBg: string;
+  surfaceBg: string;
+  borderCol: string;
+  textCol: string;
+  mutedCol: string;
+  isDark: boolean;
+}) {
+  const { descriptor, cardBg, surfaceBg, borderCol, textCol, mutedCol, isDark } = props;
+  const commonProps = {
+    id: descriptor.elementId,
+    'data-review-target': descriptor.targetKey,
+    'data-review-zone': descriptor.zone,
+    'data-review-kind': descriptor.kind,
+  } as const;
+
+  if (descriptor.kind === 'button') {
+    return (
+      <button
+        type="button"
+        {...commonProps}
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'flex-start',
+          gap: '4px',
+          width: '100%',
+          padding: '12px 14px',
+          borderRadius: '10px',
+          border: `1px solid ${borderCol}`,
+          background: isDark ? '#172554' : '#eff6ff',
+          color: textCol,
+          textAlign: 'left',
+          cursor: 'pointer',
+        }}
+      >
+        <strong style={{ fontSize: '13px' }}>{descriptor.title}</strong>
+        <span style={{ fontSize: '12px', color: mutedCol }}>{descriptor.subtitle}</span>
+      </button>
+    );
+  }
+
+  if (descriptor.kind === 'badge') {
+    return (
+      <div
+        {...commonProps}
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '4px',
+          padding: '12px 14px',
+          borderRadius: '10px',
+          border: `1px solid ${borderCol}`,
+          background: surfaceBg,
+          color: textCol,
+        }}
+      >
+        <strong style={{ fontSize: '13px' }}>{descriptor.title}</strong>
+        <span style={{ fontSize: '12px', color: mutedCol }}>{descriptor.subtitle}</span>
+      </div>
+    );
+  }
+
+  if (descriptor.kind === 'check-contrast') {
+    return (
+      <article
+        {...commonProps}
+        style={{
+          padding: '12px 14px',
+          borderRadius: '10px',
+          border: `1px solid ${borderCol}`,
+          background: isDark ? '#1e293b' : '#f1f5f9',
+          color: isDark ? '#475569' : '#cbd5e1',
+        }}
+      >
+        <div style={{ fontSize: '13px', fontWeight: 600 }}>{descriptor.title}</div>
+        <p style={{ margin: '4px 0 0', fontSize: '12px' }}>{descriptor.subtitle}</p>
+      </article>
+    );
+  }
+
+  if (descriptor.kind === 'check-overflow') {
+    return (
+      <article
+        {...commonProps}
+        style={{
+          padding: '12px 14px',
+          borderRadius: '10px',
+          border: `1px solid ${borderCol}`,
+          background: cardBg,
+          color: textCol,
+          maxWidth: '240px',
+          overflow: 'hidden',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        <div style={{ fontSize: '13px', fontWeight: 600 }}>{descriptor.title}</div>
+        <div style={{ fontSize: '12px', color: mutedCol }}>{descriptor.subtitle}</div>
+      </article>
+    );
+  }
+
+  if (descriptor.kind === 'row') {
+    return (
+      <div
+        {...commonProps}
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '12px',
+          padding: '10px 12px',
+          borderRadius: '8px',
+          border: `1px solid ${borderCol}`,
+          background: surfaceBg,
+          color: textCol,
+        }}
+      >
+        <strong style={{ fontSize: '13px' }}>{descriptor.title}</strong>
+        <span style={{ fontSize: '12px', color: mutedCol }}>{descriptor.subtitle}</span>
+      </div>
+    );
+  }
+
+  return (
+    <article
+      {...commonProps}
+      style={{
+        padding: '14px 16px',
+        borderRadius: '10px',
+        border: `1px solid ${borderCol}`,
+        background: cardBg,
+        color: textCol,
+        ...(descriptor.zone === 'below-fold' ? { minHeight: '88px' } : {}),
+      }}
+    >
+      <div style={{ fontSize: '13px', fontWeight: 600 }}>{descriptor.title}</div>
+      <p style={{ margin: '6px 0 0', fontSize: '12px', color: mutedCol }}>{descriptor.subtitle}</p>
+    </article>
+  );
+}
+
+function DesignReviewTargetsSection(props: {
+  cardBg: string;
+  surfaceBg: string;
+  borderCol: string;
+  textCol: string;
+  mutedCol: string;
+  isDark: boolean;
+}) {
+  const aboveFold = DESIGN_REVIEW_TARGET_DESCRIPTORS.filter((item) => item.zone === 'above-fold');
+  const nestedScroll = DESIGN_REVIEW_TARGET_DESCRIPTORS.filter(
+    (item) => item.zone === 'nested-scroll'
+  );
+  const belowFold = DESIGN_REVIEW_TARGET_DESCRIPTORS.filter((item) => item.zone === 'below-fold');
+
+  return (
+    <section
+      data-fixture-target="design-review-targets"
+      style={{
+        background: props.cardBg,
+        border: `1px solid ${props.borderCol}`,
+        borderRadius: '12px',
+        padding: '18px',
+        display: 'grid',
+        gap: '18px',
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'baseline',
+          flexWrap: 'wrap',
+          gap: '8px',
+        }}
+      >
+        <h2 style={{ margin: 0, fontSize: '16px' }}>Design Review Deterministic Targets (1–50)</h2>
+        <span style={{ fontSize: '12px', color: props.mutedCol }}>
+          10 above-fold · 6 nested-scroll · 34 below-fold
+        </span>
+      </div>
+
+      <div
+        data-fixture-target="design-review-above-fold"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+          gap: '12px',
+        }}
+      >
+        {aboveFold.map((descriptor) => (
+          <DesignReviewTargetItem key={descriptor.elementId} descriptor={descriptor} {...props} />
+        ))}
+      </div>
+
+      <div
+        data-fixture-target="design-review-nested-scroll"
+        style={{
+          maxHeight: '168px',
+          overflowY: 'auto',
+          border: `1px solid ${props.borderCol}`,
+          borderRadius: '10px',
+          padding: '10px',
+          display: 'grid',
+          gap: '8px',
+        }}
+      >
+        {nestedScroll.map((descriptor) => (
+          <DesignReviewTargetItem key={descriptor.elementId} descriptor={descriptor} {...props} />
+        ))}
+      </div>
+
+      <div
+        data-fixture-target="design-review-below-fold"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+          gap: '16px',
+        }}
+      >
+        {belowFold.map((descriptor) => (
+          <DesignReviewTargetItem key={descriptor.elementId} descriptor={descriptor} {...props} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function ContentPreparationFixturePage() {
   const fixtureRef = useRef<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
@@ -79,16 +328,43 @@ function ContentPreparationFixturePage() {
   const [notifyTeam, setNotifyTeam] = useState(true);
   const [submittedCount, setSubmittedCount] = useState(0);
   const activeAiScenario = parseContentDevAiScenario(window.location.search);
+  const initialRequestedMode = parseInitialWorkingMode(window.location.search);
+  const designReviewComments = parseDesignReviewCommentCount(window.location.search);
+  const isDesignReviewPreset =
+    initialRequestedMode === 'design-review' || designReviewComments !== null;
 
   useEffect(() => {
     const search = window.location.search;
     const seedMode = new URLSearchParams(search).get('seed');
     const requestedMode = parseInitialWorkingMode(search);
-    const initialMode = requestedMode ?? (seedMode === 'annotations' ? 'highlighter' : null);
+    const commentPreset = parseDesignReviewCommentCount(search);
+    const initialMode =
+      requestedMode ??
+      (seedMode === 'annotations'
+        ? 'highlighter'
+        : commentPreset !== null
+          ? 'design-review'
+          : null);
+
+    const runtimeController = getActiveContentDevRuntimeController();
+    if (commentPreset !== null && fixtureRef.current && runtimeController) {
+      runtimeController.designReviewSession.setClearDelay(
+        Number(new URLSearchParams(search).get('reviewClearDelay') ?? 0)
+      );
+      browserAnnotationSession.resetForDocument();
+      runtimeController.designReviewSession.setPayload(
+        serializeDesignReviewFixtureDocument({
+          fixtureRoot: fixtureRef.current,
+          count: commentPreset,
+          panelOpen: parseDesignReviewPanelOpen(search, commentPreset),
+        })
+      );
+    }
 
     const { ports, dispose: disposePorts } = createContentPreparationPorts({
       getFixtureRoot: () => fixtureRef.current,
       initialMode,
+      reloadReviewFixture: () => window.location.replace(buildDesignReviewPresetHref(0)),
       onViewportMutated: (next) =>
         setViewport(next ? { width: next.width, height: next.height } : null),
     });
@@ -127,6 +403,10 @@ function ContentPreparationFixturePage() {
         disposeToastHost();
         disposePorts();
         surfaceRoot.unmount();
+        if (commentPreset !== null) {
+          browserAnnotationSession.resetForDocument();
+          getActiveContentDevRuntimeController()?.designReviewSession.reset();
+        }
       } finally {
         host.remove();
       }
@@ -205,6 +485,49 @@ function ContentPreparationFixturePage() {
             <a href="#workflow" onClick={(e) => e.preventDefault()} style={{ color: mutedCol }}>
               Workflow
             </a>
+            {isDesignReviewPreset ? (
+              <div
+                data-fixture-target="design-review-preset-bar"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '2px 8px',
+                  borderRadius: '999px',
+                  border: `1px solid ${borderCol}`,
+                  background: surfaceBg,
+                  fontSize: '12px',
+                }}
+              >
+                <span
+                  style={{ color: mutedCol }}
+                  title="Select Navigate in the design-review toolbar before following a preset link."
+                >
+                  Comments (Navigate):
+                </span>
+                {DESIGN_REVIEW_COMMENT_PRESETS.map((preset) => {
+                  const active = designReviewComments === preset;
+                  return (
+                    <a
+                      key={preset}
+                      href={buildDesignReviewPresetHref(preset)}
+                      data-fixture-preset={`comments-${preset}`}
+                      aria-current={active ? 'page' : undefined}
+                      style={{
+                        padding: '1px 7px',
+                        borderRadius: '999px',
+                        textDecoration: 'none',
+                        fontWeight: active ? 700 : 500,
+                        background: active ? '#2563eb' : 'transparent',
+                        color: active ? '#ffffff' : textCol,
+                      }}
+                    >
+                      {preset}
+                    </a>
+                  );
+                })}
+              </div>
+            ) : null}
             <span
               data-fixture-target="ai-scenario-pill"
               style={{
@@ -290,6 +613,17 @@ function ContentPreparationFixturePage() {
               </button>
             </div>
           </section>
+
+          {isDesignReviewPreset ? (
+            <DesignReviewTargetsSection
+              cardBg={cardBg}
+              surfaceBg={surfaceBg}
+              borderCol={borderCol}
+              textCol={textCol}
+              mutedCol={mutedCol}
+              isDark={isDark}
+            />
+          ) : null}
 
           <section
             data-fixture-target="kpi-grid"

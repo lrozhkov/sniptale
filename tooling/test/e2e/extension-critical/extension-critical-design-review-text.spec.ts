@@ -4,7 +4,6 @@ import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import { openDesignReview } from './extension-critical-page-toolbar.helpers';
 
 const editTextLabel = /^(Edit element text|Изменить текст элемента)$/u;
-const propertiesLabel = /^(Edit element properties|Изменить свойства элемента)$/u;
 
 async function readElementStyles(target: Locator) {
   return target.evaluate((node) => {
@@ -231,14 +230,30 @@ for (const { theme, locale } of [
         if (!popoverBounds) throw new Error('Selected text popover has no rendered bounds');
         expect(popoverBounds.x).toBeGreaterThanOrEqual(0);
         expect(popoverBounds.x + popoverBounds.width).toBeLessThanOrEqual(viewport.size.width);
-        await popover.getByRole('button', { name: propertiesLabel }).click();
-        await popover.getByRole('button', { name: /^(Center|По центру)$/u }).click();
+        const toolPanel = page.locator('[data-ui="content.design-review.tool-panel"]');
+        const typographyMore = toolPanel.locator(
+          '[data-ui="content.design-review.typography-more"]'
+        );
+        await popover.locator('[data-ui="content.design-review.open-inspect"]').click();
+        await expect(toolPanel).toBeVisible();
+        await toolPanel.getByRole('button', { name: /^(Center|По центру)$/u }).click();
         await expect(target).toHaveCSS('text-align', 'center');
-        await popover.getByRole('button', { name: /^(Weight|Насыщенность)$/u }).click();
-        await popover.getByRole('button', { name: /^(Style|Наклон)$/u, exact: true }).click();
+        await toolPanel
+          .getByRole('button', { name: /^(Weight|Насыщенность)$/u })
+          .first()
+          .click();
+        await page.getByRole('option', { name: '700', exact: true }).click();
+        await typographyMore.locator('> summary').click();
+        await typographyMore
+          .getByRole('button', { name: /^(Style|Наклон)$/u, exact: true })
+          .click();
         await expect(target).toHaveCSS('font-weight', '700');
         await expect(target).toHaveCSS('font-style', 'italic');
-        await popover.getByRole('button', { name: propertiesLabel }).click();
+        await toolPanel
+          .locator('footer')
+          .getByRole('button', { name: /Comment|Комментировать/u })
+          .click();
+        await expect(popover).toBeVisible();
         await beginTextEdit(page, target);
         for (const direction of ['right', 'below', 'left'] as const) {
           await selectTextOutside(page, target, direction);
@@ -259,7 +274,7 @@ for (const { theme, locale } of [
         await expect(reset.locator('svg')).toHaveCSS('width', '12px');
         await expect(preview).toHaveAttribute(
           'title',
-          locale === 'ru' ? 'Текст изменён' : 'Text edited'
+          `Edited with Enter\n${locale === 'ru' ? 'Текст изменён' : 'Text edited'}`
         );
 
         await beginTextEdit(page, target);
@@ -285,13 +300,15 @@ for (const { theme, locale } of [
         await expect.poll(() => target.evaluate((node) => node.innerHTML)).toBe(originalMarkup);
         await expect(target).toHaveCSS('text-align', 'center');
         await expect(reset).toHaveCount(0);
-        await popover.getByRole('button', { name: propertiesLabel }).click();
-        const alignReset = popover.getByRole('button', {
+        await popover.locator('[data-ui="content.design-review.open-inspect"]').click();
+        await expect(toolPanel).toBeVisible();
+        await typographyMore.locator('> summary').click();
+        const alignReset = toolPanel.getByRole('button', {
           name: /^(Align: reset|Выравнивание: сбросить)$/u,
         });
         await expect(alignReset).toBeVisible();
         await expect(alignReset).toHaveCSS('opacity', '1');
-        const styleReset = popover.getByRole('button', {
+        const styleReset = toolPanel.getByRole('button', {
           name: /^(Style: reset|Начертание: сбросить)$/u,
         });
         await expect(styleReset).toBeVisible();
@@ -304,7 +321,10 @@ for (const { theme, locale } of [
           path: info.outputPath('text-reset-preserves-property-history.png'),
           fullPage: false,
         });
-        await popover.getByRole('button', { name: propertiesLabel }).click();
+        await toolPanel
+          .locator('footer')
+          .getByRole('button', { name: /Comment|Комментировать/u })
+          .click();
         await page.locator('[data-ui="content.toolbar.history-undo-button"]').click();
         await expect
           .poll(
@@ -362,7 +382,9 @@ for (const { theme, locale } of [
         await page.screenshot({ path: info.outputPath('frame-text-reset.png'), fullPage: false });
         await popover.getByRole('button', { name: /^(Close|Закрыть)$/u }).click();
         await page.locator('[data-ui="content.toolbar.settings-button"]').click();
-        await page.getByRole('button', { name: /^(Clear and close|Очистить и закрыть)$/u }).click();
+        await page
+          .getByRole('menuitem', { name: /^(Clear and close|Очистить и закрыть)$/u })
+          .click();
         await expect(page.locator('[data-ui="content.toolbar.root"]')).toHaveCount(0);
         await page.screenshot({ path: info.outputPath('after-clear.png'), fullPage: false });
         await expect(target).toHaveCSS('text-align', originalStyles.textAlign);

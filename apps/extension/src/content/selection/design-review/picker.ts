@@ -22,6 +22,8 @@ import {
   isTrustedMouseEvent,
   isTrustedPointerEvent,
 } from '../../platform/trusted-events';
+import { browserAnnotationSession } from '../../parser/page-preparation/annotations';
+import { pagePreparationHistory } from '../../parser/page-preparation/history';
 import { createDesignReviewMeasurements } from './measurements';
 import { mountDesignReviewCursor } from './cursor';
 import { hideDesignReviewFrame, removeDesignReviewFrame, showDesignReviewFrame } from './frame';
@@ -78,8 +80,61 @@ const DESIGN_REVIEW_INTERACTION_ROOT_SELECTOR = [
   '[data-ui="content.design-review.popover"]',
   '[data-ui="content.design-review.tool-panel"]',
   '[data-ui="content.design-review.feedback-panel"]',
+  '[data-ui="content.design-review.feedback-filter-menu"]',
   '[data-ui="content.annotation-marker"]',
+  '[role="alertdialog"]',
+  '.sniptale-modal-backdrop',
 ].join(',');
+
+const DESIGN_REVIEW_HIGHER_ESCAPE_LAYER_SELECTOR = [
+  '[role="alertdialog"]',
+  '[role="menu"]',
+  '[role="listbox"]',
+  '[data-ui="content.design-review.action-menu"]',
+  '[data-ui="content.design-review.feedback-filter-menu"]',
+  '[data-ui="content.design-review.feedback-search-controls"]',
+  '[data-ui="content.toolbar.root"][data-menu-open="true"]',
+].join(',');
+
+function isClearMutationFenced(): boolean {
+  return Boolean(
+    browserAnnotationSession.isDesignReviewMutationFenced?.() ||
+    pagePreparationHistory.isTransactionFenced?.('design-review')
+  );
+}
+
+function isVisibleFloatingElement(element: Element): boolean {
+  const view = element.ownerDocument.defaultView;
+  for (let current: Element | null = element; current; current = current.parentElement) {
+    if (current.hasAttribute('hidden') || current.getAttribute('aria-hidden') === 'true') {
+      return false;
+    }
+    if (view) {
+      const style = view.getComputedStyle(current);
+      if (style.display === 'none' || style.visibility === 'hidden') {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function hasHigherPriorityEscapeLayer(): boolean {
+  if (
+    queryAllContentUiElements(DESIGN_REVIEW_HIGHER_ESCAPE_LAYER_SELECTOR).some(
+      isVisibleFloatingElement
+    )
+  ) {
+    return true;
+  }
+  const contentRoot = resolveContentShadowRoot();
+  if (!contentRoot) return false;
+  return queryAllContentUiElements(DESIGN_REVIEW_INTERACTION_ROOT_SELECTOR).some((owner) =>
+    getOwnedFloatingInteractionLayers(owner, contentRoot).some(
+      (layer) => layer.getClientRects().length > 0 && isVisibleFloatingElement(layer)
+    )
+  );
+}
 
 function resolveSelectableSnapshot(element: Element): PageStyleSelectionSnapshot | null {
   return projectSelectablePageElement(element, readPageStyleSelectionSnapshot);
@@ -138,6 +193,7 @@ function refreshPickerFrame(
   const target = state.selectedElement ?? state.framedElement;
   if (
     !state.editingText &&
+    !isClearMutationFenced() &&
     args.isPageInteractionEnabled?.() !== false &&
     !args.isFrameSuppressed?.() &&
     target?.isConnected
@@ -285,8 +341,10 @@ export function startDesignReviewPicker(args: DesignReviewPickerArgs): DesignRev
   let pageInteractionEnabled = true;
   let measurementsEnabled = false;
   let measurementsExpanded = false;
+  const isPagePickingSuspended = () =>
+    state.editingText || args.isPageInteractionEnabled?.() === false || isClearMutationFenced();
   const refreshInteraction = () => {
-    const enabled = !state.editingText && args.isPageInteractionEnabled?.() !== false;
+    const enabled = !isPagePickingSuspended();
     if (enabled !== pageInteractionEnabled) {
       pageInteractionEnabled = enabled;
       cleanupCursor();
@@ -302,10 +360,15 @@ export function startDesignReviewPicker(args: DesignReviewPickerArgs): DesignRev
     }
     refreshPickerFrame(state, args);
   };
+  const syncPickingAvailability = () => {
+    const suspended = isPagePickingSuspended();
+    if (suspended === pageInteractionEnabled) refreshInteraction();
+    return suspended;
+  };
   const cleanupMove = addEventListenerToAllWindowsDynamic<MouseEvent>(
     'mousemove',
     (event, iframe) => {
-      if (state.editingText || args.isPageInteractionEnabled?.() === false) return;
+      if (syncPickingAvailability()) return;
       handlePickerMouseMove(state, event, args, iframe);
       if (isTrustedMouseEvent(event) && !state.inspectorPointerGestureStarted)
         measurements.hover(state.selectedElement ?? resolveSelectablePageElement(event, iframe));
@@ -315,7 +378,7 @@ export function startDesignReviewPicker(args: DesignReviewPickerArgs): DesignRev
   const cleanupLeave = addEventListenerToAllWindowsDynamic<MouseEvent>(
     'mouseleave',
     () => {
-      if (state.editingText || args.isPageInteractionEnabled?.() === false) return;
+      if (syncPickingAvailability()) return;
       handlePickerMouseLeave(state, args);
       measurements.hover(state.selectedElement);
     },
@@ -324,7 +387,7 @@ export function startDesignReviewPicker(args: DesignReviewPickerArgs): DesignRev
   const cleanupClick = addEventListenerToAllWindowsDynamic<MouseEvent>(
     'click',
     (event, iframe) => {
-      if (state.editingText || args.isPageInteractionEnabled?.() === false) return;
+      if (syncPickingAvailability()) return;
       handlePickerClick(state, args, event, iframe);
       if (isTrustedMouseEvent(event)) measurements.hover(state.selectedElement);
     },
@@ -333,8 +396,7 @@ export function startDesignReviewPicker(args: DesignReviewPickerArgs): DesignRev
   const cleanupPointerDown = addEventListenerToAllWindowsDynamic<PointerEvent>(
     'pointerdown',
     (event) => {
-      if (!state.editingText && args.isPageInteractionEnabled?.() !== false)
-        handlePickerPointerDown(state, event);
+      if (!syncPickingAvailability()) handlePickerPointerDown(state, event);
     },
     { capture: true }
   );
@@ -349,43 +411,41 @@ export function startDesignReviewPicker(args: DesignReviewPickerArgs): DesignRev
   const cleanupKeydown = addWindowEventListenerToAllWindowsDynamic<KeyboardEvent>(
     'keydown',
     (event) => {
-      if (state.editingText || args.isPageInteractionEnabled?.() === false) return;
-      if (!isTrustedKeyboardEvent(event) || event.key !== 'Escape') {
-        return;
-      }
+      if (state.editingText || isClearMutationFenced()) return;
       if (
-        queryContentUiElement(
-          [
-            '[data-ui="content.design-review.feedback-panel"]',
-            '[data-ui="content.design-review.action-menu"]',
-            '[data-ui="content.toolbar.root"][data-menu-open="true"]',
-          ].join(',')
-        )
+        !isTrustedKeyboardEvent(event) ||
+        event.key !== 'Escape' ||
+        event.isComposing ||
+        event.keyCode === 229
       ) {
         return;
       }
-      const contentRoot = resolveContentShadowRoot();
-      if (
-        contentRoot &&
-        queryAllContentUiElements(DESIGN_REVIEW_INTERACTION_ROOT_SELECTOR).some((owner) =>
-          getOwnedFloatingInteractionLayers(owner, contentRoot).some(
-            (layer) => layer.getClientRects().length > 0
-          )
-        )
-      )
+      const pageInteractionActive = args.isPageInteractionEnabled?.() !== false;
+      const hasActiveInspector = pageInteractionActive
+        ? Boolean(state.selectedElement || args.hasInspector?.())
+        : Boolean(args.hasInspector?.());
+      if (!pageInteractionActive && !hasActiveInspector) return;
+      if (hasHigherPriorityEscapeLayer()) {
         return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (state.selectedElement || args.hasInspector?.()) {
+      }
+      if (hasActiveInspector) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
         args.onInspectorDismissRequested(event);
         return;
       }
+      if (queryContentUiElement('[data-ui="content.design-review.feedback-panel"]')) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
       args.onDisableRequested();
     },
     { capture: true }
   );
   const cleanupInaccessibleIframes = addInaccessibleIframeSelectionListener((iframe) => {
-    if (state.editingText || args.isPageInteractionEnabled?.() === false) return;
+    if (syncPickingAvailability()) return;
     handleInaccessibleIframeSelection(state, args, iframe);
     measurements.hover(state.selectedElement);
   });
@@ -425,6 +485,7 @@ export function startDesignReviewPicker(args: DesignReviewPickerArgs): DesignRev
     },
     refreshFrame: refreshInteraction,
     selectElement: (element, origin = 'tree') => {
+      if (isClearMutationFenced()) return false;
       const selected = selectPickerElement(state, args, element, origin);
       if (selected) measurements.hover(pageInteractionEnabled ? state.selectedElement : null);
       return selected;

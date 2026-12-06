@@ -19,8 +19,8 @@ function clampPopoverPosition(
   uiScale: number
 ): DesignReviewPopoverPosition {
   const rect = element?.getBoundingClientRect();
-  const width = rect ? rect.width / uiScale : 480;
-  const height = rect ? rect.height / uiScale : 280;
+  const width = rect ? rect.width / uiScale : 420;
+  const height = rect ? rect.height / uiScale : 220;
   const viewport = resolveContentUiViewport({
     clientHeight: window.innerHeight,
     clientWidth: window.innerWidth,

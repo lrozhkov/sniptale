@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Move, ScanSearch } from 'lucide-react';
+import { ArrowUp, Move, RotateCcw, ScanSearch } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { translate } from '../../../../platform/i18n';
 import {
@@ -11,8 +11,18 @@ import { setDesignReviewTool } from '../../../selection/design-review';
 import { bindDesignReviewElementMove } from '../../../selection/design-review/move';
 import { readDesignReviewMoveCoordinates } from '../../../selection/design-review/move-coordinates';
 import { showDesignReviewFrame } from '../../../selection/design-review/frame';
+import { useDesignReviewInputModality } from '../input-modality';
+import { readDesignReviewRecord } from '../runtime/record';
 import { readPixelTranslation } from '../settings/tools-model';
 import type { DesignReviewActions, DesignReviewViewState } from '../types';
+
+function readRecordedTranslateChange(target: Element) {
+  return (
+    readDesignReviewRecord(target)?.propertyChanges.find(
+      (change) => change.property === 'translate'
+    ) ?? null
+  );
+}
 
 /** The Move input owner stays active independently of the inspector workspace. */
 interface MoveSurfaceProps {
@@ -36,9 +46,14 @@ function useElementMove(props: MoveSurfaceProps) {
   const [position, setPosition] = useState(readPosition);
   const [error, setError] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const toolsRef = useRef(props.actions.tools);
-  toolsRef.current = props.actions.tools;
-  const finish = props.actions.tools?.finish;
+  const toolsRef = useRef<{
+    target: Element | null;
+    tools: DesignReviewActions['tools'];
+  }>({ target, tools: props.actions.tools });
+  toolsRef.current = { target, tools: props.actions.tools };
+  const finish = useCallback(() => {
+    toolsRef.current.tools?.finish();
+  }, []);
   const register = props.actions.tools?.registerGestureCancel;
   const failure = useCallback(() => {
     setError(true);
@@ -49,21 +64,29 @@ function useElementMove(props: MoveSurfaceProps) {
     setError(false);
   }, [readPosition, props.state.values.translate]);
   useEffect(() => {
-    if (!props.enabled || !target || !handle.current || !finish || !register) return;
-    const tools = toolsRef.current;
-    if (!tools) return;
+    const boundTools = toolsRef.current.target === target ? toolsRef.current.tools : undefined;
+    if (!props.enabled || !target || !handle.current || !register || !boundTools) return;
+    const resolveTools = () =>
+      toolsRef.current.target === target ? (toolsRef.current.tools ?? boundTools) : boundTools;
     const mover = bindDesignReviewElementMove({
       target,
       handle: handle.current,
       readPosition,
-      finish,
-      apply: (value, deferred) => tools.apply([{ property: 'translate', ...value }], deferred),
+      finish: () => {
+        resolveTools().finish();
+      },
+      apply: (value, deferred) =>
+        resolveTools().apply([{ property: 'translate', ...value }], deferred),
       onPosition: (value) => {
+        if (toolsRef.current.target !== target) return;
         setPosition(value);
         setError(false);
         if (target.isConnected) showDesignReviewFrame(target, true, true);
       },
-      onError: failure,
+      onError: () => {
+        if (toolsRef.current.target !== target) return;
+        failure();
+      },
       onGestureChange: setDragging,
     });
     const unregister = register(mover.cancel);
@@ -71,7 +94,7 @@ function useElementMove(props: MoveSurfaceProps) {
       mover.dispose();
       unregister();
     };
-  }, [props.enabled, target, readPosition, finish, register, failure]);
+  }, [props.enabled, target, readPosition, register, failure]);
   return {
     target,
     handle,
@@ -126,21 +149,58 @@ export function DesignReviewMoveSurface(props: MoveSurfaceProps) {
     setError,
   } = useElementMove(props);
   const uiScale = useContentUiScale();
+  const modality = useDesignReviewInputModality();
   const geometryRevision = useMoveGeometryRevision(props.enabled, target);
   if (!props.enabled || !target) return null;
   const coordinates = readDesignReviewMoveCoordinates(target);
   const supported = Boolean(position && coordinates);
+  const recordedTranslate = readRecordedTranslateChange(target);
+  const reviewModified = Boolean(
+    recordedTranslate || props.state.modifiedProperties.includes('translate')
+  );
+  const canReset = Boolean(supported && reviewModified);
+  const parent = props.state.treeNavigation.parent;
   const { left, top, width } = placeMoveControls(target, uiScale);
+  const resetLabel = [
+    translate('content.designReview.toolMove'),
+    translate('content.designReview.resetProperty'),
+  ].join(': ');
+
+  const resetTranslation = () => {
+    if (!canReset || dragging) return;
+    if (recordedTranslate && props.actions.tools) {
+      const restoreValue = recordedTranslate.before.value || null;
+      const restorePriority = recordedTranslate.before.priority === 'important' ? 'important' : '';
+      void props.actions.tools
+        .apply([{ property: 'translate', value: restoreValue, priority: restorePriority }])
+        .then(() => {
+          finish();
+          setPosition(readPosition());
+          setError(false);
+          if (target.isConnected) showDesignReviewFrame(target, true, true);
+        })
+        .catch(failure);
+      return;
+    }
+    props.actions.resetValue('translate');
+    finish();
+    setPosition(readPosition());
+    setError(false);
+    if (target.isConnected) showDesignReviewFrame(target, true, true);
+  };
+
   return (
     <div
       role="group"
       aria-label={translate('content.designReview.toolMove')}
       data-ui="content.design-review.move-hud"
+      data-focus-modality={modality}
       data-floating-ui-capture-transient="true"
       data-geometry-revision={geometryRevision}
       className={[
         'sniptale-design-review-chrome sniptale-compact-workspace pointer-events-auto fixed z-[2147483646]',
-        'flex items-center gap-2 rounded bg-[var(--sniptale-color-surface-panel)] px-2 py-1 shadow-lg',
+        'flex items-center gap-1.5 rounded-[8px] border border-[var(--sniptale-color-border-soft)]',
+        'bg-[var(--sniptale-color-surface-panel)] px-2 py-1 text-[var(--sniptale-color-text-primary)] shadow-lg',
       ].join(' ')}
       style={{
         left,
@@ -148,6 +208,8 @@ export function DesignReviewMoveSurface(props: MoveSurfaceProps) {
         maxWidth: width,
         backgroundColor: 'rgb(from var(--sniptale-color-surface-panel) r g b / 1)',
       }}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
     >
       <ContentToolbarButton
         ref={handle}
@@ -171,9 +233,9 @@ export function DesignReviewMoveSurface(props: MoveSurfaceProps) {
             failure,
           })
         }
-        onBlur={() => finish?.()}
+        onBlur={finish}
       >
-        <Move size={16} />
+        <Move size={15} />
       </ContentToolbarButton>
       <MoveStatus
         error={error}
@@ -181,15 +243,44 @@ export function DesignReviewMoveSurface(props: MoveSurfaceProps) {
         position={position}
         coordinatesSupported={Boolean(coordinates)}
       />
-      <ContentToolbarButton
-        tone="utility"
-        className="!size-7 !min-h-7 !min-w-7 !p-0 shrink-0"
-        aria-label={translate('content.designReview.toolInspect')}
-        title={translate('content.designReview.toolInspect')}
-        onClick={() => setDesignReviewTool('inspect')}
-      >
-        <ScanSearch size={15} />
-      </ContentToolbarButton>
+      <div className="flex shrink-0 items-center gap-1 border-l border-[var(--sniptale-color-border-soft)] pl-1.5">
+        {canReset ? (
+          <ContentToolbarButton
+            tone="utility"
+            dataUi="content.design-review.move-reset"
+            className="!size-7 !min-h-7 !min-w-7 !p-0 shrink-0"
+            disabled={dragging}
+            aria-label={resetLabel}
+            title={resetLabel}
+            onClick={resetTranslation}
+          >
+            <RotateCcw size={14} />
+          </ContentToolbarButton>
+        ) : null}
+        <ContentToolbarButton
+          tone="utility"
+          dataUi="content.design-review.move-parent"
+          className="!size-7 !min-h-7 !min-w-7 !p-0 shrink-0"
+          disabled={!parent || dragging}
+          aria-label={translate('content.designReview.workspaceParent')}
+          title={translate('content.designReview.workspaceParent')}
+          onClick={() => {
+            if (parent) props.actions.navigateElement(parent);
+          }}
+        >
+          <ArrowUp size={14} />
+        </ContentToolbarButton>
+        <ContentToolbarButton
+          tone="utility"
+          dataUi="content.design-review.move-inspect"
+          className="!size-7 !min-h-7 !min-w-7 !p-0 shrink-0"
+          aria-label={translate('content.designReview.toolInspect')}
+          title={translate('content.designReview.toolInspect')}
+          onClick={() => setDesignReviewTool('inspect')}
+        >
+          <ScanSearch size={14} />
+        </ContentToolbarButton>
+      </div>
     </div>
   );
 }
@@ -242,7 +333,7 @@ function nudgeElement(
 
 function placeMoveControls(target: Element, uiScale: number) {
   const rect = getAbsolutePosition(target);
-  const width = Math.min(300 * uiScale, window.innerWidth - 24);
+  const width = Math.min(360 * uiScale, window.innerWidth - 24);
   const height = 40 * uiScale;
   const below = rect.y + rect.height + 8;
   const above = rect.y - height - 28;
@@ -263,7 +354,13 @@ function MoveStatus({
   coordinatesSupported: boolean;
 }) {
   return (
-    <div className="min-w-0 text-xs tabular-nums" role={error ? 'alert' : undefined}>
+    <div
+      className={[
+        'min-w-0 text-[12px] leading-[17px] font-normal tabular-nums',
+        error ? 'text-[var(--sniptale-color-danger)]' : 'text-[var(--sniptale-color-text-primary)]',
+      ].join(' ')}
+      role={error ? 'alert' : undefined}
+    >
       {error ? (
         translate('content.designReview.toolApplyError')
       ) : supported && position ? (
@@ -271,11 +368,13 @@ function MoveStatus({
           {`X ${position.x} · Y ${position.y}`} {translate('content.callout.unitPxSuffix')}
         </span>
       ) : (
-        translate(
-          coordinatesSupported
-            ? 'content.designReview.moveUnsupported'
-            : 'content.designReview.moveGeometryUnsupported'
-        )
+        <span className="text-[var(--sniptale-color-text-secondary)]">
+          {translate(
+            coordinatesSupported
+              ? 'content.designReview.moveUnsupported'
+              : 'content.designReview.moveGeometryUnsupported'
+          )}
+        </span>
       )}
     </div>
   );

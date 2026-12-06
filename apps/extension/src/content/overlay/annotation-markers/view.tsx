@@ -7,6 +7,9 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type FocusEvent,
+  type MouseEvent,
+  type RefObject,
 } from 'react';
 import { translate } from '../../../platform/i18n';
 import { registerContentOwnedPassiveChrome, useContentUiScale } from '../../platform/dom-host';
@@ -30,12 +33,24 @@ import { AnnotationMarkerTooltip, handleTooltipScroll } from './tooltip';
 
 const ZERO_OFFSET: AnnotationMarkerOffset = { x: 0, y: 0 };
 
-function usePassiveContentChromeRef<T extends Element>() {
+function getTooltipId(annotationId: number): string {
+  return `sniptale-design-review-feedback-${annotationId}`;
+}
+
+function isNodeWithin(target: EventTarget | null, container: Element | null): boolean {
+  return Boolean(container && target instanceof Node && container.contains(target));
+}
+
+function usePassiveContentChromeRef<T extends Element>(elementRef?: RefObject<T | null>) {
   const cleanupRef = useRef<() => void>(() => undefined);
-  const ref = useCallback((element: T | null) => {
-    cleanupRef.current();
-    cleanupRef.current = registerContentOwnedPassiveChrome(element);
-  }, []);
+  const ref = useCallback(
+    (element: T | null) => {
+      if (elementRef) elementRef.current = element;
+      cleanupRef.current();
+      cleanupRef.current = registerContentOwnedPassiveChrome(element);
+    },
+    [elementRef]
+  );
   useLayoutEffect(() => () => cleanupRef.current(), []);
   return ref;
 }
@@ -43,17 +58,22 @@ function usePassiveContentChromeRef<T extends Element>() {
 function AnnotationMarker(
   props: AnnotationMarkerProjection & {
     active: boolean;
+    describedByTooltipId: string | undefined;
     interactive: boolean;
     onCloseRecord?: () => void;
+    onDismissTooltip: () => void;
+    onFocusChange: (annotationId: number, focused: boolean) => void;
+    onHoverChange: (annotationId: number, hovered: boolean) => void;
     showChrome: boolean;
     offset: AnnotationMarkerOffset;
     onOffsetChange: (offset: AnnotationMarkerOffset) => void;
     onOpenRecord?: (annotationId: number) => boolean;
-    position: AnnotationMarkerPosition | undefined;
+    position: AnnotationMarkerPosition;
+    tooltipRef: RefObject<HTMLSpanElement | null>;
+    tooltipScrollRef: RefObject<HTMLSpanElement | null>;
     uiScale: number;
   }
 ) {
-  const tooltipScrollRef = useRef<HTMLSpanElement>(null);
   const markerGroupRef = usePassiveContentChromeRef<HTMLDivElement>();
   const markerButtonRef = usePassiveContentChromeRef<HTMLButtonElement>();
   const drag = useAnnotationMarkerDrag({
@@ -62,24 +82,51 @@ function AnnotationMarker(
     target: props.target,
     uiScale: props.uiScale,
   });
-  if (!props.position || props.record.markerNumber === undefined) return null;
+  if (props.record.markerNumber === undefined) return null;
 
   const action = getDesignReviewRecordAction(props.record);
   const option = getDesignReviewActionOption(action);
   const Icon = option.icon;
-  const tooltipId = `sniptale-design-review-feedback-${props.record.annotationId}`;
   const markerLabel = [
     translate('content.designReview.markerNumberLabel'),
     `${props.record.markerNumber}:`,
     translate(option.labelKey),
   ].join(' ');
-  const showTooltip = props.showChrome && !props.active;
+
+  const handleMouseEnter = () => {
+    if (!props.showChrome) return;
+    props.onHoverChange(props.record.annotationId, true);
+  };
+
+  const handleMouseLeave = (event: MouseEvent<HTMLDivElement>) => {
+    if (isNodeWithin(event.relatedTarget, props.tooltipRef.current)) return;
+    props.onHoverChange(props.record.annotationId, false);
+  };
+
+  const handleFocus = () => {
+    if (!props.showChrome) return;
+    props.onFocusChange(props.record.annotationId, true);
+  };
+
+  const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
+    if (
+      isNodeWithin(event.relatedTarget, event.currentTarget) ||
+      isNodeWithin(event.relatedTarget, props.tooltipRef.current)
+    ) {
+      return;
+    }
+    props.onFocusChange(props.record.annotationId, false);
+  };
 
   return (
     <div
       className="group pointer-events-none fixed"
       data-annotation-id={props.record.annotationId}
       data-ui="content.annotation-marker"
+      onBlur={handleBlur}
+      onFocus={handleFocus}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
       ref={markerGroupRef}
       style={{
         left: props.position.markerLeft ?? undefined,
@@ -93,18 +140,21 @@ function AnnotationMarker(
       >
         <button
           type="button"
-          aria-describedby={showTooltip ? tooltipId : undefined}
+          aria-describedby={props.describedByTooltipId}
           aria-label={markerLabel}
           className={[
-            'inline-flex min-w-8 items-center justify-center gap-0.5',
-            'box-border h-8 overflow-hidden rounded-full border-solid',
-            'border-[color:var(--sniptale-color-surface-canvas)]',
-            'bg-[var(--sniptale-color-surface-canvas)] px-1.5 text-[10px] font-bold',
-            'text-[var(--sniptale-color-text-primary)] shadow-lg outline-none',
-            'focus-visible:border-[color:var(--sniptale-color-accent)]',
+            'inline-flex min-w-6 items-center justify-center gap-1',
+            'box-border h-6 overflow-hidden rounded-full border-solid',
+            props.active
+              ? 'border-[color:var(--sniptale-color-text-primary)]'
+              : 'border-[color:var(--sniptale-color-border-strong)]',
+            'bg-[var(--sniptale-color-surface-canvas)] px-1.5 text-[11px] font-semibold',
+            'leading-none tabular-nums text-[var(--sniptale-color-text-primary)]',
+            'shadow-md outline-none focus-visible:border-[color:var(--sniptale-color-focus-ring)]',
             props.showChrome ? 'pointer-events-auto' : 'pointer-events-none',
             props.interactive ? 'cursor-pointer' : 'cursor-help',
           ].join(' ')}
+          data-active={props.active ? 'true' : undefined}
           data-ui="content.annotation-marker-button"
           onClick={(event) => {
             event.preventDefault();
@@ -116,10 +166,18 @@ function AnnotationMarker(
               props.onOpenRecord?.(props.record.annotationId);
             }
           }}
-          onKeyDown={(event) => handleTooltipScroll(event, tooltipScrollRef.current)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              props.onDismissTooltip();
+              return;
+            }
+            if (props.describedByTooltipId) {
+              handleTooltipScroll(event, props.tooltipScrollRef.current);
+            }
+          }}
           ref={markerButtonRef}
           style={{
-            borderWidth: 3,
+            borderWidth: 2,
             maxWidth: 'calc(var(--sniptale-content-ui-viewport-width) - 8px)',
           }}
           tabIndex={props.showChrome ? 0 : -1}
@@ -127,7 +185,7 @@ function AnnotationMarker(
           <Icon
             aria-hidden="true"
             className={`pointer-events-none ${getDesignReviewActionTone(action)}`}
-            size={13}
+            size={12}
             strokeWidth={2.25}
           />
           <span className="pointer-events-none truncate">{props.record.markerNumber}</span>
@@ -139,10 +197,11 @@ function AnnotationMarker(
             className={[
               'sniptale-annotation-marker-drag-handle pointer-events-auto absolute',
               '-right-1 -top-3 hidden h-5 w-5 touch-none',
-              'items-center justify-center rounded-full border shadow-md',
+              'items-center justify-center rounded-full border shadow-md outline-none',
               'border-[color:var(--sniptale-color-border-soft)]',
               'bg-[var(--sniptale-color-surface-panel)] group-hover:inline-flex',
-              'group-focus-within:inline-flex cursor-grab active:cursor-grabbing',
+              'group-focus-within:inline-flex focus-visible:border-[color:var(--sniptale-color-focus-ring)]',
+              'cursor-grab active:cursor-grabbing',
             ].join(' ')}
             data-sniptale-activation-bridge="off"
             data-ui="content.annotation-marker-drag-handle"
@@ -151,7 +210,10 @@ function AnnotationMarker(
               event.stopPropagation();
             }}
             onPointerCancel={drag.onPointerUp}
-            onPointerDown={drag.onPointerDown}
+            onPointerDown={(event) => {
+              props.onDismissTooltip();
+              drag.onPointerDown(event);
+            }}
             onPointerMove={drag.onPointerMove}
             onPointerUp={drag.onPointerUp}
           >
@@ -159,15 +221,6 @@ function AnnotationMarker(
           </button>
         ) : null}
       </div>
-      {showTooltip ? (
-        <AnnotationMarkerTooltip
-          id={tooltipId}
-          position={props.position}
-          record={props.record}
-          scrollRef={tooltipScrollRef}
-          transformOrigin={props.position.tooltipRight === null ? 'top left' : 'top right'}
-        />
-      ) : null}
     </div>
   );
 }
@@ -187,8 +240,14 @@ export function BrowserAnnotationMarkers(props: {
   onOpenRecord?: (annotationId: number) => boolean;
   showChrome?: boolean;
 }) {
+  const showChrome = props.showChrome ?? true;
   const uiScale = useContentUiScale();
-  const markerLayerRef = usePassiveContentChromeRef<HTMLDivElement>();
+  const markerLayerElementRef = useRef<HTMLDivElement | null>(null);
+  const markerLayerRef = usePassiveContentChromeRef<HTMLDivElement>(markerLayerElementRef);
+  const tooltipRef = useRef<HTMLSpanElement | null>(null);
+  const tooltipScrollRef = useRef<HTMLSpanElement | null>(null);
+  const [hoveredAnnotationId, setHoveredAnnotationId] = useState<number | null>(null);
+  const [focusedAnnotationId, setFocusedAnnotationId] = useState<number | null>(null);
   const [offsets, setOffsets] = useState<ReadonlyMap<number, AnnotationMarkerOffset>>(
     () => new Map()
   );
@@ -198,7 +257,7 @@ export function BrowserAnnotationMarkers(props: {
     () => 0
   );
   const projections = useMemo(() => createMarkerProjections(revision), [revision]);
-  const positions = useMarkerPositions(projections, offsets, uiScale);
+  const positions = useMarkerPositions(projections, offsets, uiScale, markerLayerElementRef);
 
   useEffect(() => {
     const liveIds = new Set(projections.map(({ record }) => record.annotationId));
@@ -206,7 +265,64 @@ export function BrowserAnnotationMarkers(props: {
       const next = new Map([...current].filter(([annotationId]) => liveIds.has(annotationId)));
       return next.size === current.size ? current : next;
     });
+    setHoveredAnnotationId((current) =>
+      current !== null && liveIds.has(current) ? current : null
+    );
+    setFocusedAnnotationId((current) =>
+      current !== null && liveIds.has(current) ? current : null
+    );
   }, [projections]);
+
+  useEffect(() => {
+    setHoveredAnnotationId((current) =>
+      current !== null && positions.has(current) ? current : null
+    );
+    setFocusedAnnotationId((current) =>
+      current !== null && positions.has(current) ? current : null
+    );
+  }, [positions]);
+
+  useEffect(() => {
+    if (!showChrome) {
+      setHoveredAnnotationId(null);
+      setFocusedAnnotationId(null);
+    }
+  }, [showChrome]);
+
+  const handleHoverChange = useCallback((annotationId: number, hovered: boolean) => {
+    setHoveredAnnotationId((current) => {
+      if (hovered) return annotationId;
+      return current === annotationId ? null : current;
+    });
+  }, []);
+
+  const handleFocusChange = useCallback((annotationId: number, focused: boolean) => {
+    setFocusedAnnotationId((current) => {
+      if (focused) return annotationId;
+      return current === annotationId ? null : current;
+    });
+  }, []);
+
+  const handleDismissTooltip = useCallback(() => {
+    setHoveredAnnotationId(null);
+    setFocusedAnnotationId(null);
+  }, []);
+
+  const tooltipAnnotationId = hoveredAnnotationId ?? focusedAnnotationId;
+  const activeTooltip = useMemo(() => {
+    if (!showChrome || tooltipAnnotationId === null) return null;
+    const projection = projections.find(
+      ({ record }) => record.annotationId === tooltipAnnotationId
+    );
+    if (!projection || props.activeTarget === projection.target) return null;
+    const position = positions.get(tooltipAnnotationId);
+    if (!position || projection.record.markerNumber === undefined) return null;
+    return {
+      id: getTooltipId(projection.record.annotationId),
+      position,
+      record: projection.record,
+    };
+  }, [positions, projections, props.activeTarget, showChrome, tooltipAnnotationId]);
 
   return (
     <div
@@ -214,23 +330,57 @@ export function BrowserAnnotationMarkers(props: {
       data-ui="content.annotation-markers"
       ref={markerLayerRef}
     >
-      {projections.map((projection) => (
-        <AnnotationMarker
-          key={projection.record.annotationId}
-          {...projection}
-          active={props.activeTarget === projection.target}
-          interactive={props.interactive ?? false}
-          {...(props.onCloseRecord ? { onCloseRecord: props.onCloseRecord } : {})}
-          showChrome={props.showChrome ?? true}
-          offset={offsets.get(projection.record.annotationId) ?? ZERO_OFFSET}
-          onOffsetChange={(offset) =>
-            setOffsets((current) => new Map(current).set(projection.record.annotationId, offset))
-          }
-          position={positions.get(projection.record.annotationId)}
-          uiScale={uiScale}
-          {...(props.onOpenRecord ? { onOpenRecord: props.onOpenRecord } : {})}
+      {projections.map((projection) => {
+        const position = positions.get(projection.record.annotationId);
+        if (!position || projection.record.markerNumber === undefined) return null;
+        return (
+          <AnnotationMarker
+            key={projection.record.annotationId}
+            {...projection}
+            active={props.activeTarget === projection.target}
+            describedByTooltipId={
+              activeTooltip?.record.annotationId === projection.record.annotationId
+                ? activeTooltip.id
+                : undefined
+            }
+            interactive={props.interactive ?? false}
+            {...(props.onCloseRecord ? { onCloseRecord: props.onCloseRecord } : {})}
+            onDismissTooltip={handleDismissTooltip}
+            onFocusChange={handleFocusChange}
+            onHoverChange={handleHoverChange}
+            showChrome={showChrome}
+            offset={offsets.get(projection.record.annotationId) ?? ZERO_OFFSET}
+            onOffsetChange={(offset) =>
+              setOffsets((current) => new Map(current).set(projection.record.annotationId, offset))
+            }
+            position={position}
+            tooltipRef={tooltipRef}
+            tooltipScrollRef={tooltipScrollRef}
+            uiScale={uiScale}
+            {...(props.onOpenRecord ? { onOpenRecord: props.onOpenRecord } : {})}
+          />
+        );
+      })}
+      {activeTooltip ? (
+        <AnnotationMarkerTooltip
+          containerRef={tooltipRef}
+          id={activeTooltip.id}
+          onMouseEnter={() => setHoveredAnnotationId(activeTooltip.record.annotationId)}
+          onMouseLeave={(event) => {
+            const activeMarker =
+              markerLayerElementRef.current?.querySelector(
+                `[data-annotation-id="${activeTooltip.record.annotationId}"]`
+              ) ?? null;
+            if (!isNodeWithin(event.relatedTarget, activeMarker)) {
+              setHoveredAnnotationId(null);
+            }
+          }}
+          position={activeTooltip.position}
+          record={activeTooltip.record}
+          scrollRef={tooltipScrollRef}
+          transformOrigin={activeTooltip.position.tooltipRight === null ? 'top left' : 'top right'}
         />
-      ))}
+      ) : null}
     </div>
   );
 }

@@ -416,7 +416,7 @@ for (const theme of ['light', 'dark'] as const) {
           .boundingBox())!;
         expect(Math.abs(navigationBoundsFooter.x - panelBounds.x - 13)).toBeLessThanOrEqual(1);
         expect(
-          Math.abs(selectorBounds.x - navigationBoundsFooter.x - navigationBoundsFooter.width - 8)
+          Math.abs(selectorBounds.x - navigationBoundsFooter.x - navigationBoundsFooter.width - 6)
         ).toBeLessThanOrEqual(1);
         await expect.soft(commentLayer).toHaveCSS('padding-top', '32px', { timeout: 500 });
         expect.soft(closeBounds.width, 'Close retains a compact target').toBe(24);
@@ -479,11 +479,11 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(popover).toHaveCount(0);
         await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2);
         await expect(popover).toBeVisible();
-        await popover
-          .getByRole('button', { name: /Edit element properties|Изменить свойства элемента/u })
-          .click();
-        const categories = popover.getByRole('navigation').getByRole('button');
-        const navigation = popover.getByRole('navigation');
+        const toolPanel = page.locator('[data-ui="content.design-review.tool-panel"]');
+        await popover.locator('[data-ui="content.design-review.open-inspect"]').click();
+        await expect(toolPanel).toBeVisible();
+        const navigation = toolPanel.getByRole('navigation');
+        const categories = navigation.getByRole('button');
         const navigationBounds = (await navigation.boundingBox())!;
         for (const category of await categories.all()) {
           const bounds = (await category.boundingBox())!;
@@ -517,7 +517,7 @@ for (const theme of ['light', 'dark'] as const) {
             return { foreground: getComputedStyle(button).color, accent };
           });
           expect(categoryPaint.foreground).not.toBe(categoryPaint.accent);
-          const linkedFields = popover
+          const linkedFields = toolPanel
             .locator('[data-ui="content.design-review.side-field"]')
             .filter({ has: page.locator('[data-ui="content.design-review.side-values-compact"]') });
           for (const field of await linkedFields.all()) {
@@ -526,9 +526,18 @@ for (const theme of ['light', 'dark'] as const) {
               .boundingBox();
             const link = await field.locator('[data-side-link="all"]').boundingBox();
             if (!values || !link) throw new Error('Linked property controls have no bounds');
-            expect(
-              Math.abs(values.y + values.height / 2 - link.y - link.height / 2)
-            ).toBeLessThanOrEqual(1);
+            if (
+              await field.locator('[data-ui="shared.ui.color-selector.picker-trigger"]').count()
+            ) {
+              const fieldBox = (await field.boundingBox())!;
+              expect(values.y).toBeGreaterThanOrEqual(link.y + link.height - 1);
+              expect(values.x).toBeGreaterThanOrEqual(fieldBox.x - 1);
+              expect(values.x + values.width).toBeLessThanOrEqual(fieldBox.x + fieldBox.width + 1);
+            } else {
+              expect(
+                Math.abs(values.y + values.height / 2 - link.y - link.height / 2)
+              ).toBeLessThanOrEqual(1);
+            }
           }
           await page.screenshot({
             path: info.outputPath(`properties-${index}.png`),
@@ -537,10 +546,11 @@ for (const theme of ['light', 'dark'] as const) {
           });
         }
         await categories.nth(0).click();
-        const bold = popover.getByRole('button', { name: /^(Weight|Насыщенность)$/u });
+        const weight = toolPanel.getByRole('button', { name: /^(Weight|Насыщенность)$/u });
         const marker = page.locator('[data-ui="content.annotation-marker-button"]');
         for (let iteration = 0; iteration < 3; iteration++) {
-          await bold.click();
+          await weight.click();
+          await page.getByRole('option', { name: '700', exact: true }).click();
           await expect(marker).toHaveCount(1);
           await expect(marker).toContainText('1');
           await expect(marker.locator('span')).toHaveText('1');
@@ -550,9 +560,15 @@ for (const theme of ['light', 'dark'] as const) {
               fullPage: false,
               animations: 'disabled',
             });
-          await bold.click();
+          await weight.click();
+          await page.getByRole('option', { name: '400', exact: true }).click();
           await expect(marker).toHaveCount(0);
         }
+        await toolPanel
+          .locator('footer')
+          .getByRole('button', { name: /Comment|Комментировать/u })
+          .click();
+        await expect(popover).toBeVisible();
         const comment = popover.getByRole('textbox', {
           name: /Element comment|Комментарий к элементу/u,
         });
@@ -582,23 +598,28 @@ for (const theme of ['light', 'dark'] as const) {
           name: /^(Delete feedback|Удалить замечание)$/u,
         });
         await expect(remove).toBeVisible();
-        const actionCenters = await popover
-          .getByRole('button', {
-            name: /^(Copy element data|Копировать данные элемента|Edit element text|Изменить текст элемента|Edit element properties|Изменить свойства элемента|Delete feedback|Удалить замечание)$/u,
-          })
-          .evaluateAll((buttons) =>
-            buttons.map((button) => {
-              const bounds = button.getBoundingClientRect();
-              return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 };
-            })
+        const actionBoxes = await Promise.all(
+          [
+            popover.getByRole('button', {
+              name: /^(Copy element data|Копировать данные элемента)$/u,
+            }),
+            popover.getByRole('button', { name: /^(Edit element text|Изменить текст элемента)$/u }),
+            popover.locator('[data-ui="content.design-review.open-inspect"]'),
+            remove,
+          ].map(async (button) => (await button.boundingBox())!)
+        );
+        for (let index = 1; index < actionBoxes.length; index++) {
+          expect(actionBoxes[index]!.x).toBeGreaterThanOrEqual(
+            actionBoxes[index - 1]!.x + actionBoxes[index - 1]!.width
           );
-        expect(actionCenters).toHaveLength(4);
-        const actionStep = actionCenters[1]!.x - actionCenters[0]!.x;
-        for (let index = 1; index < actionCenters.length; index++) {
           expect(
-            Math.abs(actionCenters[index]!.x - actionCenters[index - 1]!.x - actionStep)
+            Math.abs(
+              actionBoxes[index]!.y +
+                actionBoxes[index]!.height / 2 -
+                actionBoxes[0]!.y -
+                actionBoxes[0]!.height / 2
+            )
           ).toBeLessThanOrEqual(1);
-          expect(Math.abs(actionCenters[index]!.y - actionCenters[0]!.y)).toBeLessThanOrEqual(1);
         }
         await expect(
           toolbar.locator('[data-ui="content.toolbar.reset-all-button"] .lucide-brush-cleaning')
@@ -612,9 +633,7 @@ for (const theme of ['light', 'dark'] as const) {
           animations: 'disabled',
         });
         await remove.click();
-        const confirmation = popover.locator(
-          '[data-ui="content.design-review.delete-confirmation"]'
-        );
+        const confirmation = page.getByRole('alertdialog');
         await expect(confirmation).toBeVisible();
         await confirmation.getByRole('button', { name: /^(Cancel|Отмена)$/u }).click();
         await expect(confirmation).toHaveCount(0);
@@ -683,19 +702,22 @@ for (const theme of ['light', 'dark'] as const) {
         });
         await page.mouse.click(850, 340);
         await expect(popover).toBeVisible();
-        await popover
-          .getByRole('button', { name: /Edit element properties|Изменить свойства элемента/u })
-          .click();
+        await popover.locator('[data-ui="content.design-review.open-inspect"]').click();
         await expect(
-          popover.locator('[data-ui="content.design-review.settings-image"]')
+          toolPanel.locator('[data-ui="content.design-review.settings-image"]')
         ).toBeVisible();
-        await expect(popover.getByRole('navigation').getByRole('button')).toHaveCount(5);
+        await expect(toolPanel.getByRole('navigation').getByRole('button')).toHaveCount(5);
         await page.screenshot({
           path: info.outputPath('image-properties.png'),
           fullPage: false,
           animations: 'disabled',
         });
-        await close.click();
+        await toolPanel.getByRole('button', { name: /^(Close|Закрыть)$/u }).click();
+        await expect(toolPanel).toBeHidden();
+        await page.locator('[data-ui="content.toolbar.review-tool.comment"]').click();
+        // Returning from Inspector preserves the selected image and opens its comment.
+        // Close that selection before choosing a different page element.
+        if (await popover.isVisible()) await close.click();
         await page.evaluate(() => {
           const parent = document.createElement('div');
           parent.id = 'review-tree-parent';

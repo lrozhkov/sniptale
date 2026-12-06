@@ -167,3 +167,22 @@ it('keeps captured pixels in a closed root that cannot be cloned or serialized',
   expect(image?.width).toBe(100);
   expect(image?.height).toBe(50);
 });
+
+it('positions on mount and panel movement without running a continuous requestAnimationFrame loop', async () => {
+  const raf = vi.spyOn(window, 'requestAnimationFrame');
+  const panel = document.createElement('aside');
+  panel.dataset['ui'] = 'content.design-review.feedback-panel';
+  panel.append(anchor.parentElement!);
+  document.body.append(panel);
+
+  const preview = mount();
+  expect(raf).not.toHaveBeenCalled();
+  expect(preview.style.top).toBe('200px');
+
+  anchorRect = new DOMRect(100, 260, 200, 50);
+  await act(async () => {
+    panel.style.top = '120px';
+  });
+  expect(preview.style.top).toBe('260px');
+  expect(raf).not.toHaveBeenCalled();
+});

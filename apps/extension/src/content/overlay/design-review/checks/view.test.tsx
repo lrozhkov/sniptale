@@ -240,3 +240,44 @@ it('presents each finding evidence and offers Properties only for visual finding
     expect(onFinding).toHaveBeenLastCalledWith(findings[index], 'comment');
   }
 });
+
+it('groups findings by category with counts and keeps diagnostics inside the secondary disclosure', () => {
+  locale.current = 'en';
+  const checks = createChecks();
+  const target = checks.result!.root;
+  const common = { target, label: 'target' };
+  checks.result!.findings = [
+    { ...common, id: 'alt', kind: 'missing-alt', evidence: { attribute: 'alt' } },
+    { ...common, id: 'name', kind: 'missing-name', evidence: { tag: 'button' } },
+    {
+      ...common,
+      id: 'contrast',
+      kind: 'contrast',
+      evidence: { ratio: 2.5, required: 4.5, foreground: '#777', background: '#fff' },
+    },
+    { ...common, id: 'size', kind: 'small-target', evidence: { width: 16, height: 16 } },
+  ];
+  checks.result!.totalFindings = 4;
+  act(() => root.render(<DesignReviewChecksView checks={checks} onFinding={vi.fn()} />));
+
+  expect(
+    host.querySelector('[data-ui="content.design-review.check-group-count.accessibility"]')
+      ?.textContent
+  ).toBe('2');
+  expect(
+    host.querySelector('[data-ui="content.design-review.check-group-count.contrast"]')?.textContent
+  ).toBe('1');
+  expect(
+    host.querySelector('[data-ui="content.design-review.check-group-count.layout"]')?.textContent
+  ).toBe('1');
+  expect(
+    host.querySelector('[data-ui="content.design-review.check-summary"]')?.textContent
+  ).toContain('4 / 4');
+
+  const limits = host.querySelector<HTMLDetailsElement>(
+    '[data-ui="content.design-review.check-limits"]'
+  )!;
+  expect(limits.open).toBe(false);
+  expect(limits.textContent).toContain('2 / 2');
+  expect(limits.textContent).toContain('Unknown: name / contrast: 2 / 3');
+});

@@ -4,8 +4,8 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  Pencil,
   RotateCcw,
+  SlidersHorizontal,
   TextCursorInput,
   Trash2,
 } from 'lucide-react';
@@ -59,11 +59,10 @@ export function DesignReviewElementBar(props: {
   onNavigateElement: (target: Element) => void;
   navigation: DesignReviewViewState['treeNavigation'];
   onDeleteRequest: () => void;
-  onSettingsOpenChange: (open: boolean) => void;
+  onOpenInspect: () => void;
   onEditText: () => void;
   onResetText: () => void;
   selection: PageStyleSelectionSnapshot | null;
-  settingsOpen: boolean;
   text: DesignReviewTextViewState;
 }) {
   const selection = props.selection;
@@ -72,7 +71,7 @@ export function DesignReviewElementBar(props: {
     return null;
   }
   return (
-    <div className="flex min-w-0 items-center gap-2 px-3 pb-2 pt-1">
+    <div className="flex min-w-0 items-center gap-1.5 px-3 pb-2 pt-1">
       <div
         className="inline-flex shrink-0 items-center gap-0.5"
         data-ui="content.design-review.tree-navigation"
@@ -93,7 +92,11 @@ export function DesignReviewElementBar(props: {
             key={label}
             tone="utility"
             type="button"
-            className="!h-6 !min-h-6 !w-5 !min-w-5 shrink-0 !p-0 [&_svg]:!size-3"
+            className={[
+              '!h-6 !min-h-6 !w-5 !min-w-5 shrink-0 !p-0 [&_svg]:!size-3',
+              'focus:outline-none focus-visible:ring-2',
+              'focus-visible:ring-[var(--sniptale-color-border-strong)]',
+            ].join(' ')}
             aria-label={label}
             title={label}
             disabled={!target}
@@ -112,7 +115,8 @@ export function DesignReviewElementBar(props: {
           'min-w-0 flex-1 text-left font-mono text-xs leading-4',
           'text-[var(--sniptale-color-text-dim)]',
           'hover:text-[var(--sniptale-color-text-primary)]',
-          'rounded-[4px] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-accent)]',
+          'rounded-[4px] focus:outline-none focus-visible:ring-2',
+          'focus-visible:ring-[var(--sniptale-color-border-strong)]',
         ].join(' ')}
         aria-label={translate('content.designReview.copyFullPath')}
         title={selection.domPath}
@@ -126,7 +130,11 @@ export function DesignReviewElementBar(props: {
         <ContentToolbarButton
           tone="utility"
           type="button"
-          className="!h-6 !w-6 shrink-0 !p-0 [&_svg]:!size-3"
+          className={[
+            '!h-6 !w-6 shrink-0 !p-0 [&_svg]:!size-3',
+            'focus:outline-none focus-visible:ring-2',
+            'focus-visible:ring-[var(--sniptale-color-border-strong)]',
+          ].join(' ')}
           dataUi="content.design-review.reset-text"
           disabled={!props.text.resettable}
           aria-label={translate('content.designReview.resetText')}
@@ -141,7 +149,7 @@ export function DesignReviewElementBar(props: {
         label={translate('content.designReview.copyElement')}
         onClick={() => void copy.onCopy()}
       >
-        {copy.status === 'copied' ? <Check size={16} /> : <Copy size={16} />}
+        {copy.status === 'copied' ? <Check size={14} /> : <Copy size={14} />}
       </ElementActionButton>
       <span className="sr-only" role="status">
         {copy.status === 'copied' ? translate('content.designReview.elementCopied') : ''}
@@ -151,16 +159,26 @@ export function DesignReviewElementBar(props: {
         label={translate('content.designReview.editText')}
         onClick={props.onEditText}
       >
-        <TextCursorInput size={16} />
+        <TextCursorInput size={14} />
       </ElementActionButton>
-      <ElementActionButton
-        active={props.settingsOpen}
-        expanded={props.settingsOpen}
-        label={translate('content.designReview.editProperties')}
-        onClick={() => props.onSettingsOpenChange(!props.settingsOpen)}
+      <ContentToolbarButton
+        tone="utility"
+        type="button"
+        dataUi="content.design-review.open-inspect"
+        className={[
+          'inline-flex !h-7 !min-h-7 shrink-0 cursor-pointer items-center gap-1 rounded-[4px] !px-2',
+          'border border-transparent text-xs font-medium',
+          'text-[var(--sniptale-color-text-secondary)] hover:bg-[var(--sniptale-color-surface-input)]',
+          'hover:text-[var(--sniptale-color-text-primary)] active:bg-[var(--sniptale-color-surface-hover)]',
+          'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-border-strong)]',
+        ].join(' ')}
+        aria-label={translate('content.designReview.openStylesHint')}
+        title={translate('content.designReview.openStylesHint')}
+        onClick={props.onOpenInspect}
       >
-        <Pencil size={16} />
-      </ElementActionButton>
+        <SlidersHorizontal size={13} />
+        <span>{translate('content.designReview.openStyles')}</span>
+      </ContentToolbarButton>
       {props.hasFeedback ? (
         <ElementActionButton
           danger
@@ -168,7 +186,7 @@ export function DesignReviewElementBar(props: {
           label={translate('content.designReview.deleteFeedback')}
           onClick={props.onDeleteRequest}
         >
-          <Trash2 size={16} className="text-[var(--sniptale-color-danger)]" />
+          <Trash2 size={14} className="text-[var(--sniptale-color-danger)]" />
         </ElementActionButton>
       ) : null}
     </div>
@@ -190,14 +208,14 @@ function ElementActionButton(props: {
       active={props.active ?? false}
       type="button"
       className={[
-        'inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[4px]',
+        'inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[4px]',
         'border border-transparent active:bg-[var(--sniptale-color-surface-hover)]',
-        'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-accent)]',
+        'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-border-strong)]',
         'disabled:cursor-default disabled:opacity-50',
         props.danger
           ? 'text-[var(--sniptale-color-danger)] hover:bg-[var(--sniptale-color-danger-soft)]'
           : props.active
-            ? 'text-[var(--sniptale-color-accent)] bg-[var(--sniptale-color-surface-input)]'
+            ? 'text-[var(--sniptale-color-text-primary)] bg-[var(--sniptale-color-surface-input)]'
             : 'text-[var(--sniptale-color-text-secondary)] hover:bg-[var(--sniptale-color-surface-input)]',
       ].join(' ')}
       aria-label={props.label}

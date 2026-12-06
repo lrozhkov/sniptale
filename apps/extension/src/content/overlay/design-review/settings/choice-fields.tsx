@@ -9,6 +9,7 @@ export function ColorField(props: {
   modified?: boolean | undefined;
   onChange: (value: string) => void;
   onReset?: (() => void) | undefined;
+  stacked?: boolean | undefined;
   value: string;
 }) {
   const palette = [
@@ -28,6 +29,7 @@ export function ColorField(props: {
       label={props.label}
       modified={props.modified}
       onReset={props.onReset}
+      stacked={props.stacked ?? true}
     >
       {props.disabled ? (
         <CompactInput disabled value={props.value} />

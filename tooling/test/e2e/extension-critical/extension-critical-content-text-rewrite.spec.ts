@@ -293,10 +293,12 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await page.bringToFront();
       if (!small) {
         await ui(page, 'content.toolbar.settings-button').click();
-        const vertical = page.getByRole('button', { name: /Vertical view|Вертикальный вид/u });
+        const vertical = page.getByRole('menuitemradio', {
+          name: /Vertical view|Вертикальный вид/u,
+        });
         if (!(await vertical.isVisible()))
           await page
-            .getByRole('button', { name: /Free toolbar placement|Свободное размещение/u })
+            .getByRole('menuitemradio', { name: /Free toolbar placement|Свободное размещение/u })
             .click();
         await vertical.click();
         await ui(page, 'content.toolbar.settings-button').click();

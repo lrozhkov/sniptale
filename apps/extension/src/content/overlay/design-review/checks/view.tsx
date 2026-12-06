@@ -2,13 +2,45 @@ import { useState } from 'react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ProductSelect } from '@sniptale/ui/product-form-controls';
 import { InspectorDisclosureView } from '../../../../ui/compact-inspector-controls/disclosure';
-import { translate } from '../../../../platform/i18n';
+import { translate, type TranslationKey } from '../../../../platform/i18n';
 import type { ReviewCheckFinding } from '../../../selection/design-review/checks/scan';
 import type { DesignReviewChecks } from '../session/checks';
+
+type FindingGroupId = 'accessibility' | 'contrast' | 'layout';
+
+const FINDING_GROUPS: ReadonlyArray<{
+  id: FindingGroupId;
+  labelKey: TranslationKey;
+  kinds: readonly ReviewCheckFinding['kind'][];
+}> = [
+  {
+    id: 'accessibility',
+    labelKey: 'content.designReview.toolAccessibility',
+    kinds: ['missing-alt', 'missing-name', 'missing-label', 'positive-tabindex'],
+  },
+  {
+    id: 'contrast',
+    labelKey: 'content.designReview.checkEvidenceContrast',
+    kinds: ['contrast'],
+  },
+  {
+    id: 'layout',
+    labelKey: 'content.designReview.sectionFrame',
+    kinds: ['small-target', 'text-clipping', 'horizontal-overflow'],
+  },
+];
+
+const VISUAL_FINDING_KINDS = new Set<ReviewCheckFinding['kind']>([
+  'contrast',
+  'small-target',
+  'text-clipping',
+  'horizontal-overflow',
+]);
 
 export function reviewCheckReason(finding: ReviewCheckFinding): string {
   return translate(`content.designReview.check${finding.kind}`);
 }
+
 function evidence(finding: ReviewCheckFinding): string {
   const n = (value: number) => Math.round(value * 100) / 100;
   let label: string;
@@ -49,6 +81,14 @@ function evidence(finding: ReviewCheckFinding): string {
   }
   return `${label}: ${value}`;
 }
+
+function groupFindings(findings: readonly ReviewCheckFinding[]) {
+  return FINDING_GROUPS.map((group) => ({
+    ...group,
+    items: findings.filter((finding) => group.kinds.includes(finding.kind)),
+  })).filter((group) => group.items.length > 0);
+}
+
 export function DesignReviewChecksView(props: {
   checks: DesignReviewChecks;
   onFinding(finding: ReviewCheckFinding, action: 'show' | 'inspect' | 'comment'): void;
@@ -56,144 +96,254 @@ export function DesignReviewChecksView(props: {
   const { checks } = props;
   const [limitsOpen, setLimitsOpen] = useState(false);
   const result = checks.result;
+  const groupedFindings = result ? groupFindings(result.findings) : [];
+
   return (
-    <div className="grid min-w-0 gap-3 py-3" data-ui="content.design-review.checks">
-      <p className="text-[var(--sniptale-color-text-secondary)]">
-        {translate('content.designReview.checkAdvisory')}
-      </p>
-      <ProductSelect
-        controlSize="sm"
-        aria-label={translate('content.designReview.checkScope')}
-        value={checks.scope}
-        options={[
-          { value: 'selected', label: translate('content.designReview.checkSelected') },
-          { value: 'page', label: translate('content.designReview.checkPage') },
-        ]}
-        onChange={(value) => {
-          if (value === 'selected' || value === 'page') checks.setScope(value);
-        }}
-      />
-      <div className="flex flex-wrap gap-1">
-        <ProductActionButton
-          compact
-          tone="secondary"
-          disabled={!checks.canScan}
-          onClick={checks.newScan}
-        >
-          {translate('content.designReview.checkNewScan')}
-        </ProductActionButton>
-        <ProductActionButton compact tone="secondary" disabled={!result} onClick={checks.recheck}>
-          {translate('content.designReview.checkRecheck')}
-        </ProductActionButton>
+    <div
+      className="grid min-w-0 gap-2.5 pt-2.5 text-[12px] leading-[18px] font-normal"
+      data-ui="content.design-review.checks"
+    >
+      <div className="grid gap-1.5">
+        <ProductSelect
+          controlSize="sm"
+          aria-label={translate('content.designReview.checkScope')}
+          value={checks.scope}
+          options={[
+            { value: 'selected', label: translate('content.designReview.checkSelected') },
+            { value: 'page', label: translate('content.designReview.checkPage') },
+          ]}
+          onChange={(value) => {
+            if (value === 'selected' || value === 'page') checks.setScope(value);
+          }}
+        />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <ProductActionButton
+            compact
+            tone="secondary"
+            disabled={!checks.canScan}
+            onClick={checks.newScan}
+          >
+            {translate('content.designReview.checkNewScan')}
+          </ProductActionButton>
+          <ProductActionButton compact tone="secondary" disabled={!result} onClick={checks.recheck}>
+            {translate('content.designReview.checkRecheck')}
+          </ProductActionButton>
+        </div>
+        <p className="text-[12px] leading-[16px] text-[var(--sniptale-color-text-secondary)]">
+          {translate('content.designReview.checkAdvisory')}
+        </p>
       </div>
+
       {checks.unavailable || checks.rootUnavailable ? (
-        <p role="alert">{translate('content.designReview.checkUnavailable')}</p>
+        <p
+          role="alert"
+          className={[
+            'rounded-[6px] border border-[var(--sniptale-color-border-soft)]',
+            'bg-[var(--sniptale-color-surface-input)]/50 px-2.5 py-2',
+            'text-[var(--sniptale-color-danger)]',
+          ].join(' ')}
+        >
+          {translate('content.designReview.checkUnavailable')}
+        </p>
       ) : null}
       {checks.viewportChanged ? (
-        <p role="status">{translate('content.designReview.checkViewportChanged')}</p>
+        <p
+          role="status"
+          className={[
+            'rounded-[6px] border border-[var(--sniptale-color-border-soft)]',
+            'bg-[var(--sniptale-color-surface-input)]/45 px-2.5 py-2',
+            'text-[var(--sniptale-color-text-secondary)]',
+          ].join(' ')}
+        >
+          {translate('content.designReview.checkViewportChanged')}
+        </p>
       ) : null}
       {checks.navigationFailed ? (
-        <p role="alert">{translate('content.designReview.checkNavigationFailed')}</p>
+        <p
+          role="alert"
+          className={[
+            'rounded-[6px] border border-[var(--sniptale-color-border-soft)]',
+            'bg-[var(--sniptale-color-surface-input)]/50 px-2.5 py-2',
+            'text-[var(--sniptale-color-danger)]',
+          ].join(' ')}
+        >
+          {translate('content.designReview.checkNavigationFailed')}
+        </p>
       ) : null}
+
       {result ? (
         <>
-          <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1">
-            <dt>{translate('content.designReview.checkRoot')}</dt>
-            <dd className="break-words">
-              {result.rootLabel} ·{' '}
-              {translate(
-                result.scope === 'page'
-                  ? 'content.designReview.checkPage'
-                  : 'content.designReview.checkSelected'
-              )}
-            </dd>
-            <dt>{translate('content.designReview.checkViewport')}</dt>
-            <dd>
-              {result.viewport.width} × {result.viewport.height}
-              {result.viewport.frame ? ' · iframe' : ''}
-            </dd>
-            <dt>{translate('content.designReview.checkCurrentViewport')}</dt>
-            <dd>
-              {checks.currentViewport?.width ?? '—'} × {checks.currentViewport?.height ?? '—'}
-            </dd>
-            <dt>{translate('content.designReview.checkFindingCount')}</dt>
-            <dd>
-              {result.findings.length} / {result.totalFindings}
-            </dd>
-            <dt>{translate('content.designReview.checkVisited')}</dt>
-            <dd>
-              {result.visited} / {result.inspected}
-            </dd>
-          </dl>
-          {result.truncated ? (
-            <p role="status">{translate('content.designReview.checkTruncated')}</p>
-          ) : null}
-          {!result.findings.length ? (
-            <p role="status">{translate('content.designReview.checkEmpty')}</p>
-          ) : null}
-          <p>
-            {translate('content.designReview.checkUnknownVisible')}: {result.skipped.unknownNames} /{' '}
-            {result.skipped.unknownContrast} / {result.skipped.boundaries}
-          </p>
-          <ol className="grid gap-3">
-            {result.findings.map((finding) => (
-              <li
-                key={finding.id}
-                className="grid min-w-0 gap-1 border-t border-[var(--sniptale-color-border-soft)] pt-3"
-                data-ui="content.design-review.check-finding"
-              >
-                <p className="font-medium">{reviewCheckReason(finding)}</p>
-                <p className="break-words select-text">
-                  {finding.label} · {evidence(finding)}
-                </p>
-                <div className="flex flex-wrap gap-1">
-                  <ProductActionButton
-                    compact
-                    tone="secondary"
-                    onClick={() => props.onFinding(finding, 'show')}
-                  >
-                    {translate('content.designReview.checkShow')}
-                  </ProductActionButton>
-                  {['contrast', 'small-target', 'text-clipping', 'horizontal-overflow'].includes(
-                    finding.kind
-                  ) ? (
-                    <ProductActionButton
-                      compact
-                      tone="secondary"
-                      onClick={() => props.onFinding(finding, 'inspect')}
-                    >
-                      {translate('content.designReview.checkProperties')}
-                    </ProductActionButton>
-                  ) : null}
-                  <ProductActionButton
-                    compact
-                    tone="secondary"
-                    onClick={() => props.onFinding(finding, 'comment')}
-                  >
-                    {translate('content.designReview.checkComment')}
-                  </ProductActionButton>
-                </div>
-              </li>
-            ))}
-          </ol>
-          <InspectorDisclosureView
-            dataUi="content.design-review.check-limits"
-            variant="information"
-            label={translate('content.designReview.checkLimits')}
-            open={limitsOpen}
-            onOpenChange={setLimitsOpen}
-            bodyClassName="pb-2 pt-2"
+          <div
+            className={[
+              'flex min-w-0 items-center justify-between gap-2 rounded-[6px] border',
+              'border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-input)]/35',
+              'px-2.5 py-2',
+            ].join(' ')}
+            data-ui="content.design-review.check-summary"
           >
-            <p>
-              {translate('content.designReview.checkSkipped')}: {result.skipped.hidden} /{' '}
-              {result.skipped.owned} / {result.skipped.boundaries}
+            <div className="min-w-0 truncate text-[12px] leading-[17px]">
+              <span className="text-[var(--sniptale-color-text-primary)]">{result.rootLabel}</span>
+              <span className="text-[var(--sniptale-color-text-secondary)]">
+                {' · '}
+                {translate(
+                  result.scope === 'page'
+                    ? 'content.designReview.checkPage'
+                    : 'content.designReview.checkSelected'
+                )}
+              </span>
+            </div>
+            <span
+              className={[
+                'shrink-0 rounded-[4px] bg-[var(--sniptale-color-surface-hover)] px-1.5 py-0.5',
+                'text-[12px] leading-[16px] tabular-nums text-[var(--sniptale-color-text-primary)]',
+              ].join(' ')}
+              title={translate('content.designReview.checkFindingCount')}
+            >
+              {result.findings.length} / {result.totalFindings}
+            </span>
+          </div>
+
+          {result.truncated ? (
+            <p
+              role="status"
+              className="text-[12px] leading-[17px] text-[var(--sniptale-color-text-secondary)]"
+            >
+              {translate('content.designReview.checkTruncated')}
             </p>
-            <p>
-              {translate('content.designReview.checkUnknown')}: {result.skipped.unknownNames} /{' '}
-              {result.skipped.unknownContrast}
+          ) : null}
+
+          {!result.findings.length ? (
+            <p
+              role="status"
+              data-ui="content.design-review.check-empty"
+              className={[
+                'rounded-[6px] border border-[var(--sniptale-color-border-soft)] px-2.5 py-3',
+                'text-[12px] leading-[17px] text-[var(--sniptale-color-text-secondary)]',
+              ].join(' ')}
+            >
+              {translate('content.designReview.checkEmpty')}
             </p>
-            <p>{translate('content.designReview.checkPaintLimit')}</p>
-          </InspectorDisclosureView>
+          ) : (
+            <div className="grid gap-3">
+              {groupedFindings.map((group) => (
+                <section
+                  key={group.id}
+                  data-ui={`content.design-review.check-group.${group.id}`}
+                  className="grid min-w-0 gap-1.5"
+                >
+                  <div
+                    className={[
+                      'flex items-center justify-between gap-2 border-b',
+                      'border-[var(--sniptale-color-border-soft)] pb-1',
+                    ].join(' ')}
+                  >
+                    <span
+                      className={[
+                        'text-[12px] leading-[16px] font-medium',
+                        'text-[var(--sniptale-color-text-secondary)]',
+                      ].join(' ')}
+                    >
+                      {translate(group.labelKey)}
+                    </span>
+                    <span
+                      data-ui={`content.design-review.check-group-count.${group.id}`}
+                      className="text-[12px] leading-[16px] tabular-nums text-[var(--sniptale-color-text-secondary)]"
+                    >
+                      {group.items.length}
+                    </span>
+                  </div>
+                  <ol className="grid gap-2">
+                    {group.items.map((finding) => (
+                      <li
+                        key={finding.id}
+                        className={[
+                          'grid min-w-0 gap-1.5 rounded-[6px] border',
+                          'border-[var(--sniptale-color-border-soft)] px-2.5 py-2',
+                        ].join(' ')}
+                        data-ui="content.design-review.check-finding"
+                      >
+                        <p className="text-[12px] leading-[17px] font-medium text-[var(--sniptale-color-text-primary)]">
+                          {reviewCheckReason(finding)}
+                        </p>
+                        <p
+                          className={[
+                            'break-words text-[12px] leading-[16px]',
+                            'text-[var(--sniptale-color-text-secondary)] select-text',
+                          ].join(' ')}
+                        >
+                          {finding.label} · {evidence(finding)}
+                        </p>
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          <ProductActionButton
+                            compact
+                            tone="secondary"
+                            onClick={() => props.onFinding(finding, 'show')}
+                          >
+                            {translate('content.designReview.checkShow')}
+                          </ProductActionButton>
+                          {VISUAL_FINDING_KINDS.has(finding.kind) ? (
+                            <ProductActionButton
+                              compact
+                              tone="secondary"
+                              onClick={() => props.onFinding(finding, 'inspect')}
+                            >
+                              {translate('content.designReview.checkProperties')}
+                            </ProductActionButton>
+                          ) : null}
+                          <ProductActionButton
+                            compact
+                            tone="secondary"
+                            onClick={() => props.onFinding(finding, 'comment')}
+                          >
+                            {translate('content.designReview.checkComment')}
+                          </ProductActionButton>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              ))}
+            </div>
+          )}
+
+          <div className="border-t border-[var(--sniptale-color-border-soft)] pt-1">
+            <InspectorDisclosureView
+              dataUi="content.design-review.check-limits"
+              variant="information"
+              label={translate('content.designReview.checkLimits')}
+              open={limitsOpen}
+              onOpenChange={setLimitsOpen}
+              bodyClassName={[
+                'grid gap-2 pb-2 pt-2 text-[12px] leading-[17px]',
+                'text-[var(--sniptale-color-text-secondary)]',
+              ].join(' ')}
+            >
+              <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-1 tabular-nums">
+                <dt>{translate('content.designReview.checkViewport')}</dt>
+                <dd className="text-[var(--sniptale-color-text-primary)]">
+                  {result.viewport.width} × {result.viewport.height}
+                  {result.viewport.frame ? ' · iframe' : ''}
+                </dd>
+                <dt>{translate('content.designReview.checkCurrentViewport')}</dt>
+                <dd className="text-[var(--sniptale-color-text-primary)]">
+                  {checks.currentViewport?.width ?? '—'} × {checks.currentViewport?.height ?? '—'}
+                </dd>
+                <dt>{translate('content.designReview.checkVisited')}</dt>
+                <dd className="text-[var(--sniptale-color-text-primary)]">
+                  {result.visited} / {result.inspected}
+                </dd>
+              </dl>
+              <p>
+                {translate('content.designReview.checkSkipped')}: {result.skipped.hidden} /{' '}
+                {result.skipped.owned} / {result.skipped.boundaries}
+              </p>
+              <p>
+                {translate('content.designReview.checkUnknown')}: {result.skipped.unknownNames} /{' '}
+                {result.skipped.unknownContrast}
+              </p>
+              <p>{translate('content.designReview.checkPaintLimit')}</p>
+            </InspectorDisclosureView>
+          </div>
         </>
       ) : null}
     </div>

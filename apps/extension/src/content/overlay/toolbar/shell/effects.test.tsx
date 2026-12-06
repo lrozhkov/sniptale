@@ -14,6 +14,10 @@ const shellMocks = vi.hoisted(() => ({
   showToast: vi.fn(),
   reviewTool: 'comment' as 'comment' | 'navigate',
   reviewListeners: new Set<() => void>(),
+  designReviewAnnotationFenced: false,
+  annotationFenceListeners: new Set<() => void>(),
+  designReviewHistoryFenced: false,
+  historyListeners: new Set<() => void>(),
 }));
 
 vi.mock('../../../../platform/runtime-messaging', async (importOriginal) => ({
@@ -42,6 +46,27 @@ vi.mock('../../../selection/design-review', () => ({
   subscribeToDesignReviewMode: (listener: () => void) => {
     shellMocks.reviewListeners.add(listener);
     return () => shellMocks.reviewListeners.delete(listener);
+  },
+}));
+
+vi.mock('../../../parser/page-preparation/annotations', () => ({
+  browserAnnotationSession: {
+    isDesignReviewMutationFenced: () => shellMocks.designReviewAnnotationFenced,
+    subscribeDesignReviewMutationFence: (listener: () => void) => {
+      shellMocks.annotationFenceListeners.add(listener);
+      return () => shellMocks.annotationFenceListeners.delete(listener);
+    },
+  },
+}));
+
+vi.mock('../../../parser/page-preparation/history', () => ({
+  pagePreparationHistory: {
+    isTransactionFenced: (scope?: string) =>
+      scope === 'design-review' ? shellMocks.designReviewHistoryFenced : false,
+    subscribe: (listener: () => void) => {
+      shellMocks.historyListeners.add(listener);
+      return () => shellMocks.historyListeners.delete(listener);
+    },
   },
 }));
 
@@ -104,6 +129,11 @@ beforeEach(() => {
   installContentRuntimeMessagingMock(shellMocks.sendRuntimeMessage);
   vi.clearAllMocks();
   shellMocks.reviewTool = 'comment';
+  shellMocks.designReviewAnnotationFenced = false;
+  shellMocks.designReviewHistoryFenced = false;
+  shellMocks.reviewListeners.clear();
+  shellMocks.annotationFenceListeners.clear();
+  shellMocks.historyListeners.clear();
 });
 
 afterEach(() => {
@@ -254,6 +284,98 @@ function registerManagedNavigationLockTests() {
     expect(shellMocks.enableNavigationLock).not.toHaveBeenCalled();
     expect(getNavigationState().navigationLockEnabled).toBe(false);
     expect(getNavigationState().lockDisabled).toBe(true);
+  });
+
+  const setAnnotationFence = (fenced: boolean) => {
+    act(() => {
+      shellMocks.designReviewAnnotationFenced = fenced;
+      shellMocks.annotationFenceListeners.forEach((listener) => listener());
+    });
+  };
+  const setHistoryFence = (fenced: boolean) => {
+    act(() => {
+      shellMocks.designReviewHistoryFenced = fenced;
+      shellMocks.historyListeners.forEach((listener) => listener());
+    });
+  };
+
+  it('unlocks for review clear, permits page clicks, restores on settle, and unsubscribes', async () => {
+    const locker = await vi.importActual<typeof import('../../../selection/locker')>(
+      '../../../selection/locker'
+    );
+    shellMocks.enableNavigationLock.mockImplementation((full?: boolean) =>
+      locker.enableNavigationLock(full)
+    );
+    shellMocks.disableNavigationLock.mockImplementation(() => locker.disableNavigationLock());
+    const cta = Object.assign(document.createElement('a'), { href: '#cta' });
+    const onClick = vi.fn((event: MouseEvent) => {
+      expect(event.defaultPrevented).toBe(false);
+      event.preventDefault();
+    });
+    cta.addEventListener('click', onClick);
+    document.body.append(cta);
+    try {
+      await renderNavigationHarness({ designReviewMode: true });
+      expect(locker.isLockEnabled()).toBe(true);
+      cta.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      expect(onClick).not.toHaveBeenCalled();
+
+      setHistoryFence(true);
+      expect(locker.isLockEnabled()).toBe(false);
+      expect(getNavigationState().navigationLockEnabled).toBe(false);
+      cta.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      expect(onClick).toHaveBeenCalledTimes(1);
+
+      setHistoryFence(false);
+      expect(locker.isLockEnabled()).toBe(true);
+      expect(getNavigationState().navigationLockEnabled).toBe(true);
+      act(() => {
+        root?.unmount();
+      });
+      root = null;
+      expect(shellMocks.historyListeners.size).toBe(0);
+      expect(shellMocks.annotationFenceListeners.size).toBe(0);
+    } finally {
+      locker.disableNavigationLock();
+      shellMocks.enableNavigationLock.mockReset();
+      shellMocks.disableNavigationLock.mockReset();
+      cta.remove();
+    }
+  });
+
+  it('does not relock when a design-review fence settles in navigate tool or cursor mode', async () => {
+    shellMocks.reviewTool = 'navigate';
+    await renderNavigationHarness({ designReviewMode: true });
+    shellMocks.enableNavigationLock.mockClear();
+    setHistoryFence(true);
+    setHistoryFence(false);
+    expect(shellMocks.enableNavigationLock).not.toHaveBeenCalled();
+    expect(getNavigationState().navigationLockEnabled).toBe(false);
+
+    await renderNavigationHarness({ designReviewMode: false, isCursorMode: true });
+    shellMocks.enableNavigationLock.mockClear();
+    setHistoryFence(true);
+    setHistoryFence(false);
+    expect(shellMocks.enableNavigationLock).not.toHaveBeenCalled();
+    expect(getNavigationState().navigationLockEnabled).toBe(false);
+  });
+
+  it('unlocks during a remote-only annotation fence and restores lock only after both fences release', async () => {
+    await renderNavigationHarness({ designReviewMode: true });
+    shellMocks.enableNavigationLock.mockClear();
+    shellMocks.disableNavigationLock.mockClear();
+    setAnnotationFence(true);
+    expect(shellMocks.disableNavigationLock).toHaveBeenCalledTimes(1);
+    expect(getNavigationState().navigationLockEnabled).toBe(false);
+    setAnnotationFence(false);
+    expect(shellMocks.enableNavigationLock).toHaveBeenCalledExactlyOnceWith(false);
+    expect(getNavigationState().navigationLockEnabled).toBe(true);
+    setHistoryFence(true);
+    setAnnotationFence(true);
+    setHistoryFence(false);
+    expect(getNavigationState().navigationLockEnabled).toBe(false);
+    setAnnotationFence(false);
+    expect(getNavigationState().navigationLockEnabled).toBe(true);
   });
 }
 

@@ -20,6 +20,12 @@ vi.mock('../../platform/trusted-events', async (importOriginal) => ({
 
 import { startDesignReviewPicker, type DesignReviewPickerRuntime } from './picker';
 import { showDesignReviewFrame } from './frame';
+import { browserAnnotationSession } from '../../parser/page-preparation/annotations';
+import {
+  pagePreparationHistory,
+  type PagePreparationHistoryBridge,
+} from '../../parser/page-preparation/history';
+import { DEFAULT_BORDER_PRESET } from '../../../features/highlighter/style/defaults';
 
 const inaccessibleIframeMocks = vi.hoisted(() => ({
   onSelect: null as ((iframe: HTMLIFrameElement) => void) | null,
@@ -767,5 +773,175 @@ it.each(['mode', 'annotations-export'])(
     trigger.setAttribute('aria-expanded', 'false');
     document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
     expect(onDisableRequested).toHaveBeenCalledOnce();
+  }
+);
+
+it.each(['comment', 'inspect'] as const)(
+  'defers Escape to visible feedback search before dismissing active %s and closes one layer per Escape',
+  (activeLayer) => {
+    const host = document.createElement('div');
+    const root = host.attachShadow({ mode: 'open' });
+    initializeContentUiRoots(root);
+    const panel = document.createElement('aside');
+    panel.dataset['ui'] = 'content.design-review.feedback-panel';
+    const searchControls = document.createElement('div');
+    searchControls.dataset['ui'] = 'content.design-review.feedback-search-controls';
+    const searchInput = document.createElement('input');
+    searchControls.append(searchInput);
+    panel.append(searchControls);
+    root.append(panel);
+    const target = makeVisible(document.createElement('button'));
+    document.body.append(host, target);
+
+    let inspectorOpen = activeLayer === 'inspect';
+    const onDisableRequested = vi.fn();
+    let runtime: DesignReviewPickerRuntime;
+    const onInspectorDismissRequested = vi.fn(() => {
+      inspectorOpen = false;
+      runtime.dismissSelection();
+      return true;
+    });
+    runtime = startPicker({
+      hasInspector: () => inspectorOpen,
+      onDisableRequested,
+      onInspectorDismissRequested,
+    });
+    if (activeLayer === 'comment') {
+      expect(runtime.selectElement(target)).toBe(true);
+    }
+    searchInput.focus();
+
+    // 1st Escape: visible/focused feedback search owns Escape; active comment/inspect stays open.
+    const firstEscape = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      key: 'Escape',
+    });
+    searchInput.dispatchEvent(firstEscape);
+    expect(firstEscape.defaultPrevented).toBe(false);
+    expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+    expect(onDisableRequested).not.toHaveBeenCalled();
+
+    // Hidden search controls do not block Escape (simulating search closed / hidden ancestor).
+    searchControls.hidden = true;
+
+    // 2nd Escape: closes the active comment/inspect layer, not the feedback panel or mode.
+    const secondEscape = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      key: 'Escape',
+    });
+    document.dispatchEvent(secondEscape);
+    expect(secondEscape.defaultPrevented).toBe(true);
+    expect(onInspectorDismissRequested).toHaveBeenCalledOnce();
+    expect(onDisableRequested).not.toHaveBeenCalled();
+
+    // 3rd Escape: feedback panel still open, so picker defers to panel.
+    const thirdEscape = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      key: 'Escape',
+    });
+    document.dispatchEvent(thirdEscape);
+    expect(thirdEscape.defaultPrevented).toBe(false);
+    expect(onDisableRequested).not.toHaveBeenCalled();
+
+    // 4th Escape: after feedback panel closes, disables Design Review mode.
+    panel.remove();
+    const fourthEscape = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      key: 'Escape',
+    });
+    document.dispatchEvent(fourthEscape);
+    expect(fourthEscape.defaultPrevented).toBe(true);
+    expect(onDisableRequested).toHaveBeenCalledOnce();
+  }
+);
+
+it.each(['annotation-fence', 'history-fence'] as const)(
+  'suspends picking without blocking host page navigation while %s is active and resumes on release',
+  (fenceKind) => {
+    const contentHost = document.createElement('div');
+    document.body.append(contentHost);
+    initializeContentUiRoots(contentHost.attachShadow({ mode: 'open' }));
+    const link = makeVisible(document.createElement('a'));
+    link.href = '#section';
+    document.body.append(link);
+    const onSelection = vi.fn();
+    const onDisableRequested = vi.fn();
+    const onInspectorDismissRequested = vi.fn(() => true);
+    const runtime = startPicker({
+      onDisableRequested,
+      onInspectorDismissRequested,
+      onSelection,
+    });
+
+    const annotationFence =
+      fenceKind === 'annotation-fence'
+        ? browserAnnotationSession.acquireDesignReviewMutationFence()
+        : null;
+    const historyBridge: PagePreparationHistoryBridge | null =
+      fenceKind === 'history-fence'
+        ? {
+            applySnapshot: () => undefined,
+            captureSnapshot: () => ({
+              annotations: browserAnnotationSession.captureSnapshot(),
+              frameSession: {
+                frames: [],
+                globalEffectMode: 'border',
+                globalStepBadgeSettings: { autoMode: true },
+                sessionBorderPreset: DEFAULT_BORDER_PRESET,
+                sessionBlurSettings: { amount: 8, blurType: 'gaussian', showBorder: true },
+                sessionCalloutStyle: null,
+                sessionFocusSettings: { opacity: 0.5, showBorder: false },
+                sessionStepBadgeTemplate: null,
+                stepBadgeOrder: [],
+              },
+            }),
+          }
+        : null;
+    if (historyBridge) pagePreparationHistory.registerBridge(historyBridge);
+    const historyTxKey = 'design-review:picker-fence';
+    const historyTxStarted =
+      fenceKind === 'history-fence'
+        ? pagePreparationHistory.beginTransaction(historyTxKey, null, 'design-review', {
+            exclusive: true,
+          })
+        : false;
+    if (fenceKind === 'history-fence') {
+      expect(historyTxStarted).toBe(true);
+      expect(pagePreparationHistory.isTransactionFenced('design-review')).toBe(true);
+    }
+
+    try {
+      const hostClick = new MouseEvent('click', { bubbles: true, cancelable: true });
+      link.dispatchEvent(hostClick);
+      expect(hostClick.defaultPrevented).toBe(false);
+      expect(onSelection).not.toHaveBeenCalled();
+      expect(document.getElementById('sniptale-design-review-cursor-style')).toBeNull();
+      expect(runtime.selectElement(link)).toBe(false);
+
+      const escape = new KeyboardEvent('keydown', {
+        bubbles: true,
+        cancelable: true,
+        key: 'Escape',
+      });
+      document.dispatchEvent(escape);
+      expect(escape.defaultPrevented).toBe(false);
+      expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+      expect(onDisableRequested).not.toHaveBeenCalled();
+    } finally {
+      annotationFence?.release();
+      if (historyTxStarted) pagePreparationHistory.cancelTransaction(historyTxKey);
+      if (historyBridge) pagePreparationHistory.unregisterBridge(historyBridge);
+    }
+
+    // After fence release, picking and Escape resume immediately.
+    const resumedClick = new MouseEvent('click', { bubbles: true, cancelable: true });
+    link.dispatchEvent(resumedClick);
+    expect(resumedClick.defaultPrevented).toBe(true);
+    expect(onSelection).toHaveBeenCalledOnce();
+    expect(document.getElementById('sniptale-design-review-cursor-style')).not.toBeNull();
   }
 );

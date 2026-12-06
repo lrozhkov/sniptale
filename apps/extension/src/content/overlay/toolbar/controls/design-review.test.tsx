@@ -10,7 +10,9 @@ vi.mock('../../../../platform/i18n', async (importOriginal) => ({
 }));
 
 vi.mock('../design-review/export-menu', () => ({
-  AnnotationExportMenu: () => <div data-ui="test.design-review-export" />,
+  AnnotationExportMenu: (props: { disabled?: boolean }) => (
+    <div data-disabled={String(Boolean(props.disabled))} data-ui="test.design-review-export" />
+  ),
 }));
 
 import {
@@ -18,6 +20,15 @@ import {
   disableDesignReviewMode,
   getDesignReviewModeState,
 } from '../../../selection/design-review';
+import { ReviewSessionContext } from '../../../application/design-review-session/use-session';
+import type {
+  ReviewSessionRuntime,
+  ReviewSessionState,
+} from '../../../application/design-review-session/runtime';
+import {
+  browserAnnotationSession,
+  createBrowserAnnotationTargetEvidence,
+} from '../../../parser/page-preparation/annotations';
 import { ToolbarDesignReviewControls } from './design-review';
 import type { ToolbarMenuState } from '../state/menu';
 import { createToolbarMenuFocusOwner } from '../state/menu-focus';
@@ -52,6 +63,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => {
     disableDesignReviewMode();
+    browserAnnotationSession.resetForDocument();
     root.unmount();
   });
   container.remove();
@@ -184,4 +196,169 @@ it('opens Check without changing the selected page tool', () => {
       .querySelector('[data-ui="content.toolbar.review-tool.compare"]')
       ?.getAttribute('aria-pressed')
   ).toBe('true');
+  const checkButton = container.querySelector<HTMLButtonElement>(
+    '[data-ui="content.toolbar.review-check"]'
+  )!;
+  expect(checkButton.getAttribute('aria-pressed')).toBe('true');
+  expect(checkButton.getAttribute('aria-expanded')).toBe('true');
+  act(() => checkButton.click());
+  expect(getDesignReviewModeState()).toMatchObject({ tool: 'compare', checkOpen: false });
+  expect(checkButton.getAttribute('aria-pressed')).toBe('false');
+  expect(checkButton.getAttribute('aria-expanded')).toBe('false');
+});
+
+it('separates cursor tools, overlays, panels with live feedback count, and export groups', () => {
+  const target = document.createElement('button');
+  document.body.append(target);
+  act(() => {
+    enableDesignReviewMode();
+    root.render(
+      <ToolbarDesignReviewControls
+        compactMenus={false}
+        displayMode="horizontal"
+        panelOpen={false}
+        toolbarMenuState={createClosedToolbarMenuState()}
+        onTogglePanel={vi.fn()}
+      />
+    );
+  });
+
+  expect(
+    container.querySelector('[data-ui="content.toolbar.design-review-tools-group"]')
+  ).not.toBeNull();
+  expect(
+    container.querySelector('[data-ui="content.toolbar.design-review-overlays-group"]')
+  ).not.toBeNull();
+  expect(
+    container.querySelector('[data-ui="content.toolbar.design-review-panels-group"]')
+  ).not.toBeNull();
+  expect(
+    container.querySelector('[data-ui="content.toolbar.design-review-export-group"]')
+  ).not.toBeNull();
+  expect(
+    container.querySelector('[data-ui="content.toolbar.design-review-overlays-divider"]')
+  ).not.toBeNull();
+  expect(
+    container.querySelector('[data-ui="content.toolbar.design-review-panels-divider"]')
+  ).not.toBeNull();
+  expect(
+    container.querySelector('[data-ui="content.toolbar.design-review-export-divider"]')
+  ).not.toBeNull();
+  expect(
+    container.querySelector('[data-ui="content.toolbar.design-review-panel-count"]')
+  ).toBeNull();
+
+  act(() => {
+    browserAnnotationSession.setComment({
+      target,
+      comment: 'Fix alignment',
+      evidence: createBrowserAnnotationTargetEvidence(target),
+    });
+  });
+
+  expect(
+    container.querySelector('[data-ui="content.toolbar.design-review-panel-count"]')?.textContent
+  ).toBe('1');
+  expect(
+    container
+      .querySelector('[data-ui="content.toolbar.design-review-panel-button"]')
+      ?.getAttribute('title')
+  ).toBe('content.designReview.showFeedbackPanel (1)');
+
+  const navigateButton = container.querySelector<HTMLButtonElement>(
+    '[data-ui="content.toolbar.review-tool.navigate"]'
+  )!;
+  expect(navigateButton.getAttribute('title')).toBe('content.designReview.toolNavigateHint');
+  expect(navigateButton.dataset['passthrough']).toBeUndefined();
+  act(() => navigateButton.click());
+  expect(navigateButton.dataset['passthrough']).toBe('true');
+  target.remove();
+});
+
+it('disables review authoring, overlay, check, and export controls during pending clear', () => {
+  const listeners = new Set<() => void>();
+  let snapshot: ReviewSessionState = {
+    revision: 1,
+    active: true,
+    records: [],
+    panelOpen: true,
+    position: { x: 0, y: 0 },
+    available: false,
+    error: false,
+    pending: true,
+    destructiveMutationPending: true,
+    canUndo: false,
+  };
+  const runtime = {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    getSnapshot: () => snapshot,
+    isDestructiveMutationPending: () => snapshot.destructiveMutationPending,
+  } as unknown as ReviewSessionRuntime;
+
+  act(() => {
+    enableDesignReviewMode();
+    root.render(
+      <ReviewSessionContext.Provider value={runtime}>
+        <ToolbarDesignReviewControls
+          compactMenus={false}
+          displayMode="horizontal"
+          panelOpen
+          toolbarMenuState={createClosedToolbarMenuState()}
+          onTogglePanel={vi.fn()}
+        />
+      </ReviewSessionContext.Provider>
+    );
+  });
+
+  const controlsGroup = container.querySelector(
+    '[data-ui="content.toolbar.design-review-controls"]'
+  );
+  expect(controlsGroup?.getAttribute('aria-busy')).toBe('true');
+  expect(controlsGroup?.getAttribute('data-clear-pending')).toBe('true');
+  expect(
+    container.querySelector<HTMLButtonElement>('[data-ui="content.toolbar.review-tool.comment"]')
+      ?.disabled
+  ).toBe(true);
+  expect(
+    container.querySelector<HTMLButtonElement>(
+      '[data-ui="content.toolbar.design-review-measurements-button"]'
+    )?.disabled
+  ).toBe(true);
+  expect(
+    container.querySelector<HTMLButtonElement>('[data-ui="content.toolbar.review-check"]')?.disabled
+  ).toBe(true);
+  expect(
+    container.querySelector('[data-ui="test.design-review-export"]')?.getAttribute('data-disabled')
+  ).toBe('true');
+  expect(
+    container.querySelector<HTMLButtonElement>(
+      '[data-ui="content.toolbar.design-review-panel-button"]'
+    )?.disabled
+  ).toBe(false);
+
+  act(() => {
+    snapshot = { ...snapshot, pending: false, destructiveMutationPending: false };
+    listeners.forEach((listener) => listener());
+  });
+
+  expect(controlsGroup?.getAttribute('aria-busy')).toBeNull();
+  expect(controlsGroup?.getAttribute('data-clear-pending')).toBeNull();
+  expect(
+    container.querySelector<HTMLButtonElement>('[data-ui="content.toolbar.review-tool.comment"]')
+      ?.disabled
+  ).toBe(false);
+  expect(
+    container.querySelector<HTMLButtonElement>(
+      '[data-ui="content.toolbar.design-review-measurements-button"]'
+    )?.disabled
+  ).toBe(false);
+  expect(
+    container.querySelector<HTMLButtonElement>('[data-ui="content.toolbar.review-check"]')?.disabled
+  ).toBe(false);
+  expect(
+    container.querySelector('[data-ui="test.design-review-export"]')?.getAttribute('data-disabled')
+  ).toBe('false');
 });

@@ -20,6 +20,14 @@ type SectionProps = {
   compact?: boolean | undefined;
 };
 
+const FONT_WEIGHT_PRESETS = ['100', '200', '300', '400', '500', '600', '700', '800', '900'];
+
+function getFontWeightOptions(currentValue: string) {
+  return Array.from(new Set([currentValue, ...FONT_WEIGHT_PRESETS]))
+    .filter(Boolean)
+    .map((value) => ({ label: value, value }));
+}
+
 export function TextSection({ actions, disabled, state, compact }: SectionProps) {
   const change = actions.updateValue;
   const [moreOpen, setMoreOpen] = useState(false);
@@ -34,36 +42,19 @@ export function TextSection({ actions, disabled, state, compact }: SectionProps)
           {...fieldState(state, actions, 'font-family')}
           onChange={(value) => change('font-family', value)}
         />
-        <div className="grid grid-cols-2 gap-2">
-          <NumericField
-            disabled={disabled}
-            label={translate('content.designReview.fontSize')}
-            {...fieldState(state, actions, 'font-size')}
-            onChange={(value) => change('font-size', value)}
-          />
-          <TextSelectField
-            disabled={disabled}
-            label={translate('content.designReview.fontWeight')}
-            options={Array.from(
-              new Set([
-                fieldState(state, actions, 'font-weight').value,
-                '100',
-                '200',
-                '300',
-                '400',
-                '500',
-                '600',
-                '700',
-                '800',
-                '900',
-              ])
-            )
-              .filter(Boolean)
-              .map((value) => ({ label: value, value }))}
-            {...fieldState(state, actions, 'font-weight')}
-            onChange={(value) => change('font-weight', value)}
-          />
-        </div>
+        <NumericField
+          disabled={disabled}
+          label={translate('content.designReview.fontSize')}
+          {...fieldState(state, actions, 'font-size')}
+          onChange={(value) => change('font-size', value)}
+        />
+        <TextSelectField
+          disabled={disabled}
+          label={translate('content.designReview.fontWeight')}
+          options={getFontWeightOptions(fieldState(state, actions, 'font-weight').value)}
+          {...fieldState(state, actions, 'font-weight')}
+          onChange={(value) => change('font-weight', value)}
+        />
         <ColorField
           disabled={disabled}
           label={translate('content.designReview.color')}

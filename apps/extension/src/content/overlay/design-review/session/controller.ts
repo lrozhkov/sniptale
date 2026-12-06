@@ -12,6 +12,7 @@ import {
 } from 'react';
 import type { BrowserDesignReviewAction } from '../../../parser/page-preparation/annotations';
 import { browserAnnotationSession } from '../../../parser/page-preparation/annotations';
+import { pagePreparationHistory } from '../../../parser/page-preparation/history';
 import {
   dismissDesignReviewSelection,
   closeDesignReviewChecks,
@@ -54,12 +55,23 @@ interface UseDesignReviewControllerParams {
   session?: ReviewSessionRuntime;
 }
 
+function isDesignReviewClearFenced(session?: ReviewSessionRuntime): boolean {
+  return Boolean(
+    session?.isDestructiveMutationPending?.() ||
+    session?.getSnapshot().destructiveMutationPending ||
+    browserAnnotationSession.isDesignReviewMutationFenced?.() ||
+    pagePreparationHistory.isTransactionFenced?.('design-review')
+  );
+}
+
 function createDesignReviewNavigationAction(args: {
   readTargets: ReturnType<typeof useDesignReviewTreeNavigation>;
   closeComment(): boolean;
   cancelVoiceInput(): void;
+  isFenced(): boolean;
 }) {
   return (target: Element) => {
+    if (args.isFenced()) return;
     const candidates = args.readTargets();
     if (
       target !== candidates.parent &&
@@ -85,10 +97,11 @@ function createDesignReviewTextActions(args: {
   closeComment(): boolean;
   cancelVoiceInput(): void;
   setSettingsOpen: Dispatch<SetStateAction<boolean>>;
+  isFenced(): boolean;
 }) {
   return {
     edit: () => {
-      if (!args.target || !args.closeComment()) return;
+      if (args.isFenced() || !args.target || !args.closeComment()) return;
       args.cancelVoiceInput();
       try {
         flushPendingPageStyleHistory();
@@ -98,7 +111,7 @@ function createDesignReviewTextActions(args: {
       }
     },
     reset: () => {
-      if (!args.target || !args.closeComment()) return;
+      if (args.isFenced() || !args.target || !args.closeComment()) return;
       args.cancelVoiceInput();
       try {
         flushPendingPageStyleHistory();
@@ -119,6 +132,7 @@ function useDesignReviewPopoverDismissal(args: {
   cancelCssEditing(): boolean;
   cancelMeasureLayer(): boolean;
   closeCheck(): boolean;
+  isFenced(): boolean;
 }) {
   const {
     closeComment,
@@ -129,8 +143,10 @@ function useDesignReviewPopoverDismissal(args: {
     closeCheck,
     cancelMeasureLayer,
     cancelCssEditing,
+    isFenced,
   } = args;
   const closePopover = useCallback(() => {
+    if (isFenced()) return false;
     if (closeCheck()) return true;
     if (cancelToolGesture()) return false;
     cancelVoiceInput();
@@ -138,17 +154,20 @@ function useDesignReviewPopoverDismissal(args: {
     dismissDesignReviewSelection();
     setPopoverOpen(false);
     return true;
-  }, [closeComment, setPopoverOpen, cancelVoiceInput, cancelToolGesture, closeCheck]);
+  }, [closeComment, setPopoverOpen, cancelVoiceInput, cancelToolGesture, closeCheck, isFenced]);
 
   const dismissHighestLayer = useCallback(
     (event?: KeyboardEvent) => {
+      if (isFenced()) return false;
+      if (voiceActive) {
+        cancelVoiceInput();
+        return true;
+      }
       if (event && cancelMeasureLayer()) return false;
       if (event && cancelCssEditing()) return false;
-      if (!voiceActive) return closePopover();
-      cancelVoiceInput();
-      return true;
+      return closePopover();
     },
-    [closePopover, cancelVoiceInput, voiceActive, cancelCssEditing, cancelMeasureLayer]
+    [closePopover, cancelVoiceInput, voiceActive, cancelCssEditing, cancelMeasureLayer, isFenced]
   );
 
   useEffect(
@@ -187,6 +206,7 @@ function useCheckFindingNavigation(args: {
   cancelVoiceInput(): void;
   updateDraft(text: string): void;
   setNavigationFailed(failed: boolean): void;
+  isFenced(): boolean;
 }) {
   const {
     checkOpen,
@@ -197,6 +217,7 @@ function useCheckFindingNavigation(args: {
     cancelVoiceInput,
     updateDraft,
     setNavigationFailed,
+    isFenced,
   } = args;
   const pendingFeedback = useRef<{ target: Element; text: string } | null>(null);
   useLayoutEffect(() => {
@@ -207,6 +228,7 @@ function useCheckFindingNavigation(args: {
   }, [target, checkOpen, tool, updateDraft]);
   return useCallback(
     (finding: ReviewCheckFinding, action: 'show' | 'inspect' | 'comment') => {
+      if (isFenced()) return;
       if (!closeComment()) {
         setNavigationFailed(true);
         return;
@@ -233,7 +255,7 @@ function useCheckFindingNavigation(args: {
         setNavigationFailed(true);
       }
     },
-    [closeComment, cancelGesture, cancelVoiceInput, setNavigationFailed]
+    [closeComment, cancelGesture, cancelVoiceInput, setNavigationFailed, isFenced]
   );
 }
 
@@ -263,9 +285,27 @@ function createSelectedElementActions(args: {
   cancelVoiceInput(): void;
   setSettingsOpen: Dispatch<SetStateAction<boolean>>;
   setPopoverOpen: Dispatch<SetStateAction<boolean>>;
+  setDeleteError: Dispatch<SetStateAction<boolean>>;
+  activeTargetRef: { current: Element | null };
+  mountedRef: { current: boolean };
+  deleteRequestIdRef: { current: number };
+  deletingTargetRef: { current: Element | null };
   session: ReviewSessionRuntime | undefined;
+  isFenced(): boolean;
 }) {
-  const { selection, cancelVoiceInput, setSettingsOpen, setPopoverOpen, session } = args;
+  const {
+    selection,
+    cancelVoiceInput,
+    setSettingsOpen,
+    setPopoverOpen,
+    setDeleteError,
+    activeTargetRef,
+    mountedRef,
+    deleteRequestIdRef,
+    deletingTargetRef,
+    session,
+    isFenced,
+  } = args;
   return {
     copyElement: async () =>
       selection
@@ -278,10 +318,13 @@ function createSelectedElementActions(args: {
       if (selection)
         await copyDesignReviewText(selection.domPath, 'content.designReview.pathCopied');
     },
-    delete: () => {
-      if (!selection) return;
+    delete: async () => {
+      if (isFenced() || !selection) return;
+      const target = selection.element;
+      if (deletingTargetRef.current === target) return;
+      setDeleteError(false);
       if (session) {
-        const annotationId = browserAnnotationSession.getAnnotationId(selection.element);
+        const annotationId = browserAnnotationSession.getAnnotationId(target);
         const entry = session
           .getSnapshot()
           .records.find(
@@ -289,17 +332,53 @@ function createSelectedElementActions(args: {
               item.record.evidence.pageUrl === location.href &&
               item.record.annotationId === annotationId
           );
-        if (entry) void session.deleteRecord(entry.id).catch(() => undefined);
-        return;
+        if (entry) {
+          const requestId = ++deleteRequestIdRef.current;
+          deletingTargetRef.current = target;
+          try {
+            await session.deleteRecord(entry.id);
+          } catch {
+            if (deletingTargetRef.current === target) {
+              deletingTargetRef.current = null;
+            }
+            if (!mountedRef.current) return;
+            showToast(translate('content.designReview.sessionSaveFailed'), 'error');
+            if (
+              deleteRequestIdRef.current === requestId &&
+              activeTargetRef.current === target &&
+              getDesignReviewModeState().selection?.snapshot.element === target
+            ) {
+              setDeleteError(true);
+            }
+            return;
+          }
+          if (deletingTargetRef.current === target) {
+            deletingTargetRef.current = null;
+          }
+          if (
+            !mountedRef.current ||
+            deleteRequestIdRef.current !== requestId ||
+            activeTargetRef.current !== target ||
+            getDesignReviewModeState().selection?.snapshot.element !== target
+          ) {
+            return;
+          }
+          cancelVoiceInput();
+          dismissDesignReviewSelection();
+          setSettingsOpen(false);
+          setPopoverOpen(false);
+          return;
+        }
       }
-      deleteDesignReviewRecord(selection.element);
+      deleteDesignReviewRecord(target);
       cancelVoiceInput();
       dismissDesignReviewSelection();
       setSettingsOpen(false);
       setPopoverOpen(false);
     },
     selectAction: (action: BrowserDesignReviewAction) => {
-      if (selection) commitDesignReviewAction({ action, target: selection.element });
+      if (isFenced() || !selection) return;
+      commitDesignReviewAction({ action, target: selection.element });
     },
   };
 }
@@ -351,8 +430,9 @@ function useReviewWorkspaceTransitions(args: {
   closeComment(): boolean;
   cancelGesture(): boolean;
   cancelVoiceInput(): void;
+  isFenced(): boolean;
 }) {
-  const { ui, checkOpen, tool, closeComment, cancelGesture, cancelVoiceInput } = args;
+  const { ui, checkOpen, tool, closeComment, cancelGesture, cancelVoiceInput, isFenced } = args;
   const { setWorkspaceOpen, setWorkspaceCollapsed, workspaceCollapsed } = ui;
   const closeCheck = useCallback(() => {
     if (!checkOpen) return false;
@@ -364,6 +444,7 @@ function useReviewWorkspaceTransitions(args: {
   useEffect(
     () =>
       registerDesignReviewToolSwitchRequestHandler(() => {
+        if (isFenced()) return false;
         if (!closeComment()) return false;
         cancelGesture();
         cancelVoiceInput();
@@ -376,7 +457,14 @@ function useReviewWorkspaceTransitions(args: {
         setWorkspaceCollapsed(false);
         return true;
       }),
-    [closeComment, cancelGesture, cancelVoiceInput, setWorkspaceOpen, setWorkspaceCollapsed]
+    [
+      closeComment,
+      cancelGesture,
+      cancelVoiceInput,
+      setWorkspaceOpen,
+      setWorkspaceCollapsed,
+      isFenced,
+    ]
   );
   return {
     closeCheck,
@@ -384,6 +472,7 @@ function useReviewWorkspaceTransitions(args: {
       collapsed: workspaceCollapsed,
       toggleCollapsed: () => setWorkspaceCollapsed((current) => !current),
       close: () => {
+        if (isFenced()) return;
         closeDesignReviewChecks();
         setWorkspaceOpen(false);
         queryContentUiElement<HTMLElement>(
@@ -393,7 +482,12 @@ function useReviewWorkspaceTransitions(args: {
         )?.focus();
       },
       comment: () => {
+        if (isFenced()) return;
         setDesignReviewTool('comment');
+      },
+      inspect: () => {
+        if (isFenced()) return;
+        setDesignReviewTool('inspect');
       },
     },
   };
@@ -409,21 +503,18 @@ function openRecord(annotationId: number): boolean {
 function useReviewFeedbackPanel(args: {
   enabled: boolean;
   session: ReviewSessionRuntime | undefined;
+  sessionState: ReturnType<ReviewSessionRuntime['getSnapshot']> | null;
   panelOpen: boolean;
   setPanelOpen: Dispatch<SetStateAction<boolean>>;
+  isFenced(): boolean;
 }) {
-  const { enabled, session, panelOpen, setPanelOpen } = args;
-  const sessionState = useSyncExternalStore(
-    session?.subscribe ?? subscribeWithoutReviewSession,
-    session?.getSnapshot ?? getNoReviewSession,
-    getNoReviewSession
-  );
+  const { enabled, session, sessionState, panelOpen, setPanelOpen, isFenced } = args;
   return {
     close: () => {
       setPanelOpen(false);
       session?.setPanelOpen(false);
     },
-    openRecord,
+    openRecord: (annotationId: number) => (isFenced() ? false : openRecord(annotationId)),
     open: enabled && (sessionState?.panelOpen ?? panelOpen),
     toggle: () => {
       if (session) session.setPanelOpen(!sessionState?.panelOpen);
@@ -441,9 +532,40 @@ export function useDesignReviewController(params: UseDesignReviewControllerParam
     getDesignReviewModeState,
     getDesignReviewModeState
   );
+  const sessionState = useSyncExternalStore(
+    params.session?.subscribe ?? subscribeWithoutReviewSession,
+    params.session?.getSnapshot ?? getNoReviewSession,
+    getNoReviewSession
+  );
   const enabled = params.enabled && modeState.enabled;
   const activeSelection = enabled ? modeState.selection : null;
+  const activeElement = activeSelection?.snapshot.element ?? null;
   const { selection, revision: sessionRevision } = useLiveReviewSelection(activeSelection);
+  const isFenced = useCallback(() => isDesignReviewClearFenced(params.session), [params.session]);
+  const clearPending = Boolean(
+    sessionState?.destructiveMutationPending ||
+    browserAnnotationSession.isDesignReviewMutationFenced?.() ||
+    pagePreparationHistory.isTransactionFenced?.('design-review')
+  );
+  const [deleteError, setDeleteError] = useState(false);
+  const mountedRef = useRef(true);
+  const activeTargetRef = useRef<Element | null>(null);
+  const deleteRequestIdRef = useRef(0);
+  const deletingTargetRef = useRef<Element | null>(null);
+  activeTargetRef.current = selection?.element ?? null;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    deleteRequestIdRef.current += 1;
+    deletingTargetRef.current = null;
+    setDeleteError(false);
+  }, [activeElement, enabled]);
   const readTreeNavigation = useDesignReviewTreeNavigation(selection?.element ?? null);
   const ui = useReviewWorkspaceVisibility({
     enabled: params.enabled,
@@ -455,8 +577,10 @@ export function useDesignReviewController(params: UseDesignReviewControllerParam
   const panel = useReviewFeedbackPanel({
     enabled: params.enabled,
     session: params.session,
+    sessionState,
     panelOpen: ui.panelOpen,
     setPanelOpen: ui.setPanelOpen,
+    isFenced,
   });
   const presentation = reviewPresentation({ enabled, mode: modeState, popoverOpen, workspaceOpen });
   const comment = useDesignReviewCommentController({
@@ -467,6 +591,7 @@ export function useDesignReviewController(params: UseDesignReviewControllerParam
   const cancelVoiceInput = comment.cancelVoice;
   const draftState = usePageStyleDraftState(selection);
   const tools = useDesignReviewTools(enabled, selection, draftState.setValues);
+  const { cancelGesture, finish: finishTools } = tools;
   const valueActions = usePageStyleValueActions({
     defaultValues: draftState.defaultValues,
     selection,
@@ -482,6 +607,7 @@ export function useDesignReviewController(params: UseDesignReviewControllerParam
     closeComment,
     cancelGesture: tools.cancelGesture,
     cancelVoiceInput,
+    isFenced,
   });
   const closePopover = useDesignReviewPopoverDismissal({
     closeComment,
@@ -492,9 +618,54 @@ export function useDesignReviewController(params: UseDesignReviewControllerParam
     cancelCssEditing: tools.cssDrafts.cancelEditing,
     cancelMeasureLayer: dismissDesignReviewMeasureLayer,
     closeCheck: transitions.closeCheck,
+    isFenced,
   });
 
+  const wasClearPendingRef = useRef(false);
   useEffect(() => cancelVoiceInput(), [activeSelection, cancelVoiceInput]);
+  useEffect(() => {
+    const enteredPending = clearPending && !wasClearPendingRef.current;
+    wasClearPendingRef.current = clearPending;
+    if (!enteredPending) return;
+    cancelVoiceInput();
+    cancelGesture();
+  }, [clearPending, cancelVoiceInput, cancelGesture]);
+
+  const guardedFinish = useCallback(() => {
+    if (isFenced()) return;
+    finishTools();
+  }, [finishTools, isFenced]);
+
+  const guardedTools = useMemo(
+    () => ({
+      ...tools,
+      cssDrafts: {
+        ...tools.cssDrafts,
+        write: (...args: Parameters<typeof tools.cssDrafts.write>) => {
+          if (isFenced()) return;
+          tools.cssDrafts.write(...args);
+        },
+        accept: (...args: Parameters<typeof tools.cssDrafts.accept>) => {
+          if (isFenced()) return;
+          tools.cssDrafts.accept(...args);
+        },
+        beginApply: (...args: Parameters<typeof tools.cssDrafts.beginApply>) => {
+          if (isFenced()) return null;
+          return tools.cssDrafts.beginApply(...args);
+        },
+        discard: (...args: Parameters<typeof tools.cssDrafts.discard>) => {
+          if (isFenced()) return;
+          tools.cssDrafts.discard(...args);
+        },
+      },
+      apply: async (...args: Parameters<typeof tools.apply>) => {
+        if (isFenced()) return;
+        return tools.apply(...args);
+      },
+      finish: guardedFinish,
+    }),
+    [tools, isFenced, guardedFinish]
+  );
 
   const checks = useDesignReviewChecks(enabled, modeState.checkOpen, selection?.element ?? null);
   const onFinding = useCheckFindingNavigation({
@@ -506,42 +677,88 @@ export function useDesignReviewController(params: UseDesignReviewControllerParam
     cancelVoiceInput,
     updateDraft: comment.draftActions.updateDraft,
     setNavigationFailed: checks.setNavigationFailed,
+    isFenced,
   });
 
   return {
     actions: {
-      tools,
+      tools: guardedTools,
       close: closePopover,
-      comment: comment.draftActions,
+      comment: {
+        commit: () => (isFenced() ? false : comment.draftActions.commit()),
+        endComposition: (value: string) => {
+          if (isFenced()) return;
+          comment.draftActions.endComposition(value);
+        },
+        startComposition: () => {
+          if (isFenced()) return;
+          comment.draftActions.startComposition();
+        },
+        updateDraft: (value: string) => {
+          if (isFenced()) return;
+          comment.draftActions.updateDraft(value);
+        },
+      },
       ...createSelectedElementActions({
         selection,
         cancelVoiceInput,
         setSettingsOpen,
         setPopoverOpen,
+        setDeleteError,
+        activeTargetRef,
+        mountedRef,
+        deleteRequestIdRef,
+        deletingTargetRef,
         session: params.session,
+        isFenced,
       }),
       navigateElement: createDesignReviewNavigationAction({
         readTargets: readTreeNavigation,
         closeComment,
         cancelVoiceInput,
+        isFenced,
       }),
-      resetValue: valueActions.resetValue,
-      setSettingsOpen,
+      resetValue: (property: Parameters<typeof valueActions.resetValue>[0]) => {
+        if (isFenced()) return;
+        valueActions.resetValue(property);
+      },
+      setSettingsOpen: (open: boolean) => {
+        if (open) {
+          if (isFenced()) return;
+          setDesignReviewTool('inspect');
+        } else {
+          setSettingsOpen(false);
+        }
+      },
       text: createDesignReviewTextActions({
         target: selection?.element ?? null,
         closeComment,
         cancelVoiceInput,
         setSettingsOpen,
+        isFenced,
       }),
       setSideFieldLinked: draftState.setSideFieldLinked,
-      updateValue: valueActions.updateValue,
-      updateValues: valueActions.updateValues,
+      updateValue: (
+        property: Parameters<typeof valueActions.updateValue>[0],
+        value: Parameters<typeof valueActions.updateValue>[1]
+      ) => {
+        if (isFenced()) return;
+        valueActions.updateValue(property, value);
+      },
+      updateValues: (updates: Parameters<typeof valueActions.updateValues>[0]) => {
+        if (isFenced()) return;
+        valueActions.updateValues(updates);
+      },
       voice: {
-        start: comment.startVoice,
+        start: (caretPosition: number) => {
+          if (isFenced()) return;
+          comment.startVoice(caretPosition);
+        },
         stop: comment.stopVoice,
         cancel: cancelVoiceInput,
       },
     },
+    clearPending,
     tool: modeState.tool,
     checkOpen: modeState.checkOpen,
     checks,
@@ -549,6 +766,7 @@ export function useDesignReviewController(params: UseDesignReviewControllerParam
     toolPanelOpen: presentation.toolPanelOpen,
     workspace: transitions.workspace,
     inspectorOpen: presentation.inspectorOpen,
+    deleteError,
     enabled,
     panel,
     viewState: {

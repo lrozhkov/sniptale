@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  browserAnnotationSession,
+  createBrowserAnnotationTargetEvidence,
+} from '../../../apps/extension/src/content/parser/page-preparation/annotations';
 import { PREPARATION_SURFACE_RESIZE } from '../../../apps/extension/src/workflows/page-preparation';
 import {
   createContentPreparationPorts,
@@ -9,6 +13,7 @@ import {
 } from './content-preparation-ports';
 
 afterEach(() => {
+  browserAnnotationSession.resetForDocument();
   document.body.innerHTML = '';
   Reflect.deleteProperty(window, '__sniptaleContentSandbox');
 });
@@ -180,5 +185,66 @@ describe('content-preparation-ports', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('reports real browserAnnotationSession state via sandbox bridge and resets annotations', async () => {
+    const fixture = document.createElement('div');
+    const target = document.createElement('button');
+    target.id = 'design-review-target-01';
+    target.textContent = 'Target 1';
+    fixture.append(target);
+    document.body.append(fixture);
+
+    const { ports, dispose } = createContentPreparationPorts({
+      getFixtureRoot: () => fixture,
+      initialMode: 'design-review',
+    });
+    const disconnect = ports.connectPort(vi.fn());
+
+    expect(window.__sniptaleContentSandbox?.getDesignReviewState()).toEqual({
+      annotationCount: 0,
+      markerNumbers: [],
+      nextMarkerNumber: 1,
+      session: null,
+    });
+
+    browserAnnotationSession.setComment({
+      target,
+      comment: 'Check spacing on target 1',
+      evidence: createBrowserAnnotationTargetEvidence(target),
+    });
+
+    expect(window.__sniptaleContentSandbox?.getDesignReviewState()).toEqual({
+      annotationCount: 1,
+      markerNumbers: [1],
+      nextMarkerNumber: 2,
+      session: null,
+    });
+
+    await window.__sniptaleContentSandbox?.reset();
+    expect(window.__sniptaleContentSandbox?.getDesignReviewState()).toEqual({
+      annotationCount: 0,
+      markerNumbers: [],
+      nextMarkerNumber: 1,
+      session: null,
+    });
+
+    disconnect();
+    dispose();
+  });
+  it('reloads the mounted design-review fixture instead of resetting its session in place', async () => {
+    const reloadReviewFixture = vi.fn();
+    const { ports, dispose } = createContentPreparationPorts({
+      getFixtureRoot: () => null,
+      initialMode: 'design-review',
+      reloadReviewFixture,
+    });
+    const onCommand = vi.fn();
+    const disconnect = ports.connectPort(onCommand);
+    await window.__sniptaleContentSandbox?.reset();
+    expect(reloadReviewFixture).toHaveBeenCalledOnce();
+    expect(onCommand).not.toHaveBeenCalled();
+    disconnect();
+    dispose();
   });
 });

@@ -1,7 +1,11 @@
 import { z } from 'zod';
 import type {
-  BrowserDomAnnotationRecord,
+  BrowserAnnotationFrameContext,
+  BrowserAnnotationPropertyChange,
   BrowserAnnotationSessionSnapshot,
+  BrowserAnnotationTargetEvidence,
+  BrowserDomAnnotationRecord,
+  BrowserTextMarker,
 } from '../../parser/page-preparation/annotations';
 import { parseBrowserAnnotationSnapshot } from '../../parser/page-preparation/history/recovery-parser';
 
@@ -113,6 +117,173 @@ export function emptyReviewSessionDocument(): ReviewSessionDocument {
   };
 }
 
+function frameContextsEqual(
+  left: BrowserAnnotationFrameContext,
+  right: BrowserAnnotationFrameContext
+): boolean {
+  if (left.kind !== right.kind) return false;
+  if (left.kind === 'top-document' || right.kind === 'top-document') return true;
+  return left.selector === right.selector && left.name === right.name && left.url === right.url;
+}
+
+function matchesDeletedTarget(
+  candidate: BrowserDomAnnotationRecord,
+  deleted: BrowserDomAnnotationRecord
+): boolean {
+  if (candidate.evidence.pageUrl !== deleted.evidence.pageUrl) return false;
+  if (candidate.annotationId === deleted.annotationId) return true;
+  if (!frameContextsEqual(candidate.evidence.frame, deleted.evidence.frame)) return false;
+  if (
+    candidate.evidence.locator !== '' &&
+    candidate.evidence.locator === deleted.evidence.locator
+  ) {
+    return true;
+  }
+  return (
+    candidate.evidence.targetSelector !== '' &&
+    candidate.evidence.targetSelector === deleted.evidence.targetSelector &&
+    candidate.evidence.targetPath === deleted.evidence.targetPath
+  );
+}
+
+function evidenceEqual(
+  left: BrowserAnnotationTargetEvidence,
+  right: BrowserAnnotationTargetEvidence
+): boolean {
+  return (
+    left.fileLabel === right.fileLabel &&
+    left.locator === right.locator &&
+    left.pageUrl === right.pageUrl &&
+    left.targetPath === right.targetPath &&
+    left.targetRole === right.targetRole &&
+    left.targetSelector === right.targetSelector &&
+    left.targetText === right.targetText &&
+    left.nodePosition.x === right.nodePosition.x &&
+    left.nodePosition.y === right.nodePosition.y &&
+    left.viewport.width === right.viewport.width &&
+    left.viewport.height === right.viewport.height &&
+    frameContextsEqual(left.frame, right.frame)
+  );
+}
+
+function propertyChangesEqual(
+  left: readonly BrowserAnnotationPropertyChange[],
+  right: readonly BrowserAnnotationPropertyChange[]
+): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index++) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (
+      a.order !== b.order ||
+      a.property !== b.property ||
+      a.before.value !== b.before.value ||
+      a.before.priority !== b.before.priority ||
+      a.after.value !== b.after.value ||
+      a.after.priority !== b.after.priority
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function textMarkersEqual(
+  left: readonly BrowserTextMarker[] | undefined,
+  right: readonly BrowserTextMarker[] | undefined
+): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index++) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (
+      a.id !== b.id ||
+      a.start !== b.start ||
+      a.end !== b.end ||
+      a.source !== b.source ||
+      a.color !== b.color
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function domRecordsEqual(
+  left: BrowserDomAnnotationRecord,
+  right: BrowserDomAnnotationRecord
+): boolean {
+  return (
+    left.annotationId === right.annotationId &&
+    left.creationOrder === right.creationOrder &&
+    left.markerNumber === right.markerNumber &&
+    left.comment === right.comment &&
+    left.designReview?.action === right.designReview?.action &&
+    left.textChange?.before === right.textChange?.before &&
+    left.textChange?.after === right.textChange?.after &&
+    propertyChangesEqual(left.propertyChanges, right.propertyChanges) &&
+    textMarkersEqual(left.textMarkers, right.textMarkers) &&
+    evidenceEqual(left.evidence, right.evidence)
+  );
+}
+
+function entriesEqual(
+  left: readonly ReviewSessionEntry[],
+  right: readonly ReviewSessionEntry[]
+): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index++) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (a === b) continue;
+    if (
+      a.id !== b.id ||
+      a.unavailable !== b.unavailable ||
+      a.pageTitle !== b.pageTitle ||
+      a.preview !== b.preview ||
+      !domRecordsEqual(a.record, b.record)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function deduplicateMarkerNumbers(entries: ReviewSessionEntry[]): ReviewSessionEntry[] {
+  const seen = new Set<number>();
+  let maxMarker = 0;
+  for (const entry of entries) {
+    const marker = entry.record.markerNumber;
+    if (marker !== undefined && marker > maxMarker) maxMarker = marker;
+  }
+  let changed = false;
+  const next = entries.map((entry) => {
+    const marker = entry.record.markerNumber;
+    if (marker === undefined) return entry;
+    if (!seen.has(marker)) {
+      seen.add(marker);
+      return entry;
+    }
+    changed = true;
+    maxMarker += 1;
+    seen.add(maxMarker);
+    return {
+      ...entry,
+      record: {
+        ...entry.record,
+        markerNumber: maxMarker,
+      },
+    };
+  });
+  return changed ? next : entries;
+}
+
+interface ReviewSessionControllerRollback {
+  document: ReviewSessionDocument;
+  deleted: { entry: ReviewSessionEntry; index: number } | null;
+}
+
 /** Owns the serializable projection. DOM absence never removes accepted evidence. */
 export class ReviewSessionDocumentController {
   document = emptyReviewSessionDocument();
@@ -120,10 +291,30 @@ export class ReviewSessionDocumentController {
   get canUndo() {
     return this.deleted !== null;
   }
+  captureRollback(): ReviewSessionControllerRollback {
+    return {
+      document: this.document,
+      deleted: this.deleted,
+    };
+  }
+  restoreRollback(rollback: ReviewSessionControllerRollback): void {
+    this.document = rollback.document;
+    this.deleted = rollback.deleted;
+  }
+  otherPagesMarkerFloor(pageUrl: string): number {
+    let maxOther = 0;
+    for (const entry of this.document.entries) {
+      if (entry.record.evidence.pageUrl === pageUrl) continue;
+      const marker = entry.record.markerNumber ?? 0;
+      if (marker > maxOther) maxOther = marker;
+    }
+    return maxOther + 1;
+  }
   restore(payload: string): boolean {
     const document = parseReviewSessionDocument(payload);
     if (!document) return false;
-    this.document = document;
+    const entries = deduplicateMarkerNumbers(document.entries);
+    this.document = entries === document.entries ? document : { ...document, entries };
     this.deleted = null;
     return true;
   }
@@ -203,44 +394,92 @@ export class ReviewSessionDocumentController {
         Boolean(record.comment || record.designReview?.action || record.propertyChanges.length)
     );
     const old = this.document.entries;
-    const incoming = new Set(records.map((record) => record.annotationId));
-    const next = old.filter(
-      (entry) =>
+    const incoming = new Set<number>();
+    const recordIndexByAnnotationId = new Map<number, number>();
+    for (let index = 0; index < records.length; index++) {
+      const annotationId = records[index]!.annotationId;
+      incoming.add(annotationId);
+      recordIndexByAnnotationId.set(annotationId, index);
+    }
+
+    const oldIndexById = new Map<string, number>();
+    const previousByAnnotationId = new Map<number, ReviewSessionEntry>();
+    const next: ReviewSessionEntry[] = [];
+    const usedMarkers = new Set<number>();
+    let maxMarker = 0;
+
+    for (let index = 0; index < old.length; index++) {
+      const entry = old[index]!;
+      oldIndexById.set(entry.id, index);
+      if (entry.record.evidence.pageUrl === pageUrl) {
+        previousByAnnotationId.set(entry.record.annotationId, entry);
+      }
+      if (
         entry.record.evidence.pageUrl !== pageUrl ||
         (!incoming.has(entry.record.annotationId) && !removedIds.has(entry.record.annotationId))
-    );
+      ) {
+        next.push(entry);
+        const marker = entry.record.markerNumber;
+        if (marker !== undefined) {
+          usedMarkers.add(marker);
+          if (marker > maxMarker) maxMarker = marker;
+        }
+      }
+    }
+
     for (const record of records) {
-      const previous = old.find(
-        (entry) =>
-          entry.record.evidence.pageUrl === pageUrl &&
-          entry.record.annotationId === record.annotationId
-      );
+      if (record.markerNumber !== undefined && record.markerNumber > maxMarker) {
+        maxMarker = record.markerNumber;
+      }
+    }
+
+    for (const record of records) {
+      const previous = previousByAnnotationId.get(record.annotationId);
+      let normalizedRecord = record;
+      if (normalizedRecord.markerNumber !== undefined) {
+        if (usedMarkers.has(normalizedRecord.markerNumber)) {
+          maxMarker += 1;
+          normalizedRecord = { ...normalizedRecord, markerNumber: maxMarker };
+        }
+        usedMarkers.add(normalizedRecord.markerNumber!);
+      }
+      const nextPageTitle = pageTitle === undefined ? previous?.pageTitle : pageTitle;
+      if (
+        previous &&
+        previous.pageTitle === nextPageTitle &&
+        domRecordsEqual(previous.record, normalizedRecord)
+      ) {
+        next.push(previous);
+        continue;
+      }
       next.push({
         id: previous?.id ?? crypto.randomUUID(),
-        record: structuredClone(record),
+        record: structuredClone(normalizedRecord),
         unavailable: previous?.unavailable ?? false,
-        ...(pageTitle === undefined
-          ? previous?.pageTitle
-            ? { pageTitle: previous.pageTitle }
-            : {}
-          : { pageTitle }),
+        ...(nextPageTitle === undefined ? {} : { pageTitle: nextPageTitle }),
         ...(previous?.preview ? { preview: previous.preview } : {}),
       });
     }
+
+    let deletedInvalidated = false;
+    if (
+      this.deleted &&
+      records.some((record) => matchesDeletedTarget(record, this.deleted!.entry.record))
+    ) {
+      this.deleted = null;
+      deletedInvalidated = true;
+    }
+
     // Keep chronological order stable while replacing a page's current records.
-    next.sort((a, b) => {
-      const ai = old.findIndex((entry) => entry.id === a.id);
-      const bi = old.findIndex((entry) => entry.id === b.id);
-      return (
-        (ai < 0
-          ? old.length + records.findIndex((r) => r.annotationId === a.record.annotationId)
-          : ai) -
-        (bi < 0
-          ? old.length + records.findIndex((r) => r.annotationId === b.record.annotationId)
-          : bi)
-      );
-    });
-    if (JSON.stringify(old) === JSON.stringify(next)) return false;
+    const orderKey = (entry: ReviewSessionEntry): number => {
+      const existingIndex = oldIndexById.get(entry.id);
+      if (existingIndex !== undefined) return existingIndex;
+      const incomingIndex = recordIndexByAnnotationId.get(entry.record.annotationId) ?? 0;
+      return old.length + incomingIndex;
+    };
+    next.sort((a, b) => orderKey(a) - orderKey(b));
+
+    if (!deletedInvalidated && entriesEqual(old, next)) return false;
     this.document = { ...this.document, entries: next };
     return true;
   }
@@ -257,8 +496,33 @@ export class ReviewSessionDocumentController {
   undo(): void {
     if (!this.deleted) return;
     const entries = [...this.document.entries];
-    if (!entries.some((entry) => entry.id === this.deleted!.entry.id))
-      entries.splice(this.deleted.index, 0, this.deleted.entry);
+    const deletedEntry = this.deleted.entry;
+    const conflicts = entries.some(
+      (entry) =>
+        entry.id === deletedEntry.id || matchesDeletedTarget(entry.record, deletedEntry.record)
+    );
+    if (!conflicts) {
+      let restoredEntry = deletedEntry;
+      const desiredMarker = restoredEntry.record.markerNumber;
+      if (
+        desiredMarker !== undefined &&
+        entries.some((entry) => entry.record.markerNumber === desiredMarker)
+      ) {
+        const nextMarker = Math.max(
+          1,
+          ...entries.map((entry) => (entry.record.markerNumber ?? 0) + 1)
+        );
+        restoredEntry = {
+          ...restoredEntry,
+          record: {
+            ...restoredEntry.record,
+            markerNumber: nextMarker,
+          },
+        };
+      }
+      const index = Math.min(this.deleted.index, entries.length);
+      entries.splice(index, 0, restoredEntry);
+    }
     this.document = { ...this.document, entries };
     this.deleted = null;
   }
@@ -305,7 +569,10 @@ export class ReviewSessionDocumentController {
         frameOrders: [],
         nextAnnotationId: domRecords.length + 1,
         nextCreationOrder: domRecords.length + 1,
-        nextMarkerNumber: domRecords.length + 1,
+        nextMarkerNumber: Math.max(
+          domRecords.length + 1,
+          ...domRecords.map((record) => (record.markerNumber ?? 0) + 1)
+        ),
       },
       previews,
     };

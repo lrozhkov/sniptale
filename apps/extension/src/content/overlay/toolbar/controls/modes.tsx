@@ -2,7 +2,7 @@ import { PageToolbarGroup, PageToolbarDivider, PageToolbarSlot } from './page-la
 import { readContentUiScaleCompensation } from '@sniptale/ui/floating-interactions/scale';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import { preventPointerFocusOnMouseDown } from '@sniptale/ui/floating-interactions/toolbar-navigation';
-import React, { useRef, useState, useCallback, useEffect } from 'react';
+import React, { useRef, useState, useCallback, useEffect, useSyncExternalStore } from 'react';
 import { Icon } from '@iconify/react';
 import cursorTextIcon from '@iconify-icons/tabler/cursor-text';
 import {
@@ -39,6 +39,12 @@ import type { ToolbarPageEditingMode } from '../types';
 import { PageControlVisibility, PageProtectedControls } from './control-visibility';
 import { isEditableElementTarget } from '../../../../ui/keyboard/editable-target';
 import { isTrustedKeyboardEvent } from '../../../platform/trusted-events';
+import { useReviewSessionRuntime } from '../../../application/design-review-session/use-session';
+import { browserAnnotationSession } from '../../../parser/page-preparation/annotations';
+import { pagePreparationHistory } from '../../../parser/page-preparation/history';
+
+const subscribeWithoutRuntime = () => () => undefined;
+const getNoSession = () => null;
 
 const MODE_ICON_CLASS_NAME = 'sniptale-toolbar-mode-icon h-[18px] w-[18px] shrink-0';
 const TOOLBAR_SIDEBAR_RIGHT_INSET_PX = 348;
@@ -58,6 +64,23 @@ const TOOLBAR_INTERACTION_MODES: readonly ToolbarInteractionMode[] = [
   'design-review',
   'video-recording',
 ];
+const CLEAR_FENCED_AUTHORING_MODES: ReadonlySet<ToolbarInteractionMode> = new Set([
+  'drawing',
+  'highlighter',
+  'quick-edit',
+]);
+
+function isAuthoringModeClearFenced(
+  runtime: ReturnType<typeof useReviewSessionRuntime>,
+  session: ReturnType<NonNullable<ReturnType<typeof useReviewSessionRuntime>>['getSnapshot']> | null
+): boolean {
+  return Boolean(
+    session?.destructiveMutationPending ||
+    runtime?.isDestructiveMutationPending?.() ||
+    browserAnnotationSession.isDesignReviewMutationFenced?.() ||
+    pagePreparationHistory.isTransactionFenced?.('design-review')
+  );
+}
 
 function getSelectedMode(props: ToolbarModeButtonsProps): ToolbarInteractionMode {
   if (props.pendingMode) {
@@ -145,12 +168,16 @@ function createModeSelectionHandler(
   mode: ToolbarInteractionMode,
   selected: boolean,
   props: ToolbarModeButtonsProps,
-  onClose: () => void
+  onClose: () => void,
+  clearPending = false
 ) {
   return (event: React.SyntheticEvent<HTMLElement> | KeyboardEvent) => {
     const activationEvent = 'nativeEvent' in event ? event.nativeEvent : event;
     event.preventDefault();
     event.stopPropagation();
+    if (clearPending && CLEAR_FENCED_AUTHORING_MODES.has(mode)) {
+      return;
+    }
     if (selected) {
       onClose();
       return;
@@ -265,6 +292,7 @@ function resolveModeMenuLayout(props: {
 }
 
 function ToolbarModeMenu(props: {
+  clearPending: boolean;
   menuRef: React.RefObject<HTMLDivElement | null>;
   onClose: () => void;
   triggerRef: React.RefObject<HTMLButtonElement | null>;
@@ -290,19 +318,23 @@ function ToolbarModeMenu(props: {
       >
         {TOOLBAR_INTERACTION_MODES.map((mode) => {
           const selected = selectedMode === mode;
+          const authoringFenced = props.clearPending && CLEAR_FENCED_AUTHORING_MODES.has(mode);
           return (
             <ModeMenuItem
               key={mode}
               mode={mode}
               selected={selected}
               disabled={
-                props.triggerProps.videoRecordingModeLocked === true && mode !== 'video-recording'
+                (props.triggerProps.videoRecordingModeLocked === true &&
+                  mode !== 'video-recording') ||
+                authoringFenced
               }
               onSelect={createModeSelectionHandler(
                 mode,
                 selected,
                 props.triggerProps,
-                props.onClose
+                props.onClose,
+                props.clearPending
               )}
             />
           );
@@ -395,7 +427,7 @@ function PageEditingModeButton(props: {
 }
 
 function ToolbarQuickEditModeButtons(
-  props: ToolbarModeButtonsProps & { selectionToolActive?: boolean }
+  props: ToolbarModeButtonsProps & { clearPending?: boolean; selectionToolActive?: boolean }
 ) {
   if (getSelectedMode(props) !== 'quick-edit') {
     return null;
@@ -406,7 +438,8 @@ function ToolbarQuickEditModeButtons(
     : props.quickEditDocumentMode
       ? 'direct-text'
       : 'block-selection';
-  const pending = props.pendingMode !== null && props.pendingMode !== undefined;
+  const pending =
+    (props.pendingMode !== null && props.pendingMode !== undefined) || props.clearPending === true;
 
   return (
     <PageToolbarGroup className="sniptale-page-editing-mode-group">
@@ -452,6 +485,13 @@ function acceptsModeDigit(event: KeyboardEvent, trigger: HTMLButtonElement | nul
 
 export function ToolbarModeButtons(props: ToolbarModeButtonsProps) {
   const { onSelectPageEditingMode } = props;
+  const reviewSession = useReviewSessionRuntime();
+  const reviewSessionState = useSyncExternalStore(
+    reviewSession?.subscribe ?? subscribeWithoutRuntime,
+    reviewSession?.getSnapshot ?? getNoSession,
+    getNoSession
+  );
+  const clearPending = isAuthoringModeClearFenced(reviewSession, reviewSessionState);
   const [selectionTool, setSelectionTool] = useState<'marker' | 'ai-text' | null>(null);
   const pendingSelectionToolRef = useRef<'marker' | 'ai-text' | null>(null);
   const canSelectText = Boolean(
@@ -496,6 +536,7 @@ export function ToolbarModeButtons(props: ToolbarModeButtonsProps) {
     [canSelectText, onSelectPageEditingMode]
   );
   const selectEditingMode = (mode: ToolbarPageEditingMode) => {
+    if (clearPending) return;
     pendingSelectionToolRef.current = null;
     setSelectionTool(null);
     props.onSelectPageEditingMode(mode);
@@ -519,16 +560,21 @@ export function ToolbarModeButtons(props: ToolbarModeButtonsProps) {
         pending ||
         !open ||
         (props.videoRecordingModeLocked && mode !== 'video-recording') ||
+        (clearPending && CLEAR_FENCED_AUTHORING_MODES.has(mode)) ||
         !acceptsModeDigit(event, triggerRef.current)
       )
         return;
-      createModeSelectionHandler(mode, mode === selectedMode, props, () =>
-        props.toolbarMenuState.closeMenu('mode')
+      createModeSelectionHandler(
+        mode,
+        mode === selectedMode,
+        props,
+        () => props.toolbarMenuState.closeMenu('mode'),
+        clearPending
       )(event);
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [props, pending, selectedMode, open]);
+  }, [props, pending, selectedMode, open, clearPending]);
 
   useToolbarFloatingMenuDismissal({
     menuRef,
@@ -560,6 +606,7 @@ export function ToolbarModeButtons(props: ToolbarModeButtonsProps) {
 
             {open ? (
               <ToolbarModeMenu
+                clearPending={clearPending}
                 menuRef={menuRef}
                 onClose={() => props.toolbarMenuState.closeMenu('mode')}
                 triggerProps={props}
@@ -577,6 +624,7 @@ export function ToolbarModeButtons(props: ToolbarModeButtonsProps) {
       )}
       <ToolbarQuickEditModeButtons
         {...props}
+        clearPending={clearPending}
         selectionToolActive={canSelectText && selectionTool !== null}
         onSelectPageEditingMode={selectEditingMode}
       />
@@ -589,7 +637,7 @@ export function ToolbarModeButtons(props: ToolbarModeButtonsProps) {
       <TextRewriteControl
         visible={getSelectedMode(props) === 'quick-edit'}
         active={canSelectText && selectionTool === 'ai-text'}
-        disabled={pending}
+        disabled={pending || clearPending}
         onActiveChange={changeAITextActive}
       />
     </>

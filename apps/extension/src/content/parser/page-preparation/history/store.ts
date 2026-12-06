@@ -2,6 +2,7 @@ import { createLogger } from '@sniptale/platform/observability/logger';
 import {
   applyHistoryEntry,
   getPagePreparationHistoryDomain,
+  hasExclusiveTransaction,
   isHistoryDomainBlocked,
   createHistoryStoreState,
   notifyHistoryReachabilityChanged,
@@ -69,6 +70,9 @@ function createHistoryStoreStateApi(state: HistoryStoreRuntimeState) {
       return [...state.transactions.values()].some(
         (pending) => scope === undefined || pending.scope === scope
       );
+    },
+    isTransactionFenced(scope?: PagePreparationChangeScope): boolean {
+      return hasExclusiveTransaction(state, scope);
     },
     hasChanges(scope?: PagePreparationChangeScope): boolean {
       if (scope === undefined) return state.past.length > 0;

@@ -66,7 +66,9 @@ async function savedSession(popup: Page, page: Page): Promise<string> {
 
 async function addComment(page: Page, target: string, value: string): Promise<void> {
   await page.locator('[data-ui="content.toolbar.review-tool.comment"]').click();
-  const box = (await page.locator(target).boundingBox())!;
+  const targetLocator = page.locator(target);
+  await targetLocator.scrollIntoViewIfNeeded();
+  const box = (await targetLocator.boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   const popover = page.locator('[data-ui="content.design-review.popover"]');
   const comment = popover.getByRole('textbox', { name: /Element comment|Комментарий к элементу/u });
@@ -354,8 +356,15 @@ async function proveClearRestartsMarkers(
   const confirmation = page.getByRole('alertdialog');
   await confirmation.getByRole('button', { name: clearName }).click();
   await expect(confirmation).toBeHidden();
+  await expect(
+    page.locator('[data-ui="content.design-review.clear-pending-indicator"]')
+  ).toHaveCount(0);
+  await expect(
+    page.locator('[data-ui="content.design-review.clear-pending-scope"]')
+  ).not.toHaveAttribute('data-clear-pending', 'true');
   await expect(rows).toHaveCount(0);
   await addComment(page, '#review-a-target', 'First feedback after Clear');
+  await page.locator('#review-a-target').scrollIntoViewIfNeeded();
   const marker = page.locator('[data-ui="content.annotation-marker-button"]');
   await expect(marker).toHaveCount(1);
   await expect(marker).toHaveAttribute('aria-label', /(?:Feedback|Замечание|Отзыв) 1:/u);
@@ -369,6 +378,7 @@ async function proveClearRestartsMarkers(
   expect(report).toContain('Feedback marker: 1');
   await page.reload();
   await expect(rows).toHaveCount(1);
+  await page.locator('#review-a-target').scrollIntoViewIfNeeded();
   await expect(marker).toHaveAttribute('aria-label', /(?:Feedback|Замечание|Отзыв) 1:/u);
   await page.screenshot({ path: info.outputPath('clear-restarts-markers.png'), fullPage: false });
 }
@@ -625,10 +635,31 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       const panel = page.locator('[data-ui="content.design-review.feedback-panel"]');
       const rows = panel.locator('[data-ui="content.design-review.feedback-item"]');
       const navigate = page.locator('[data-ui="content.toolbar.review-tool.navigate"]');
-      await addComment(page, '#review-a-target', COMMENT_A);
       if (!(await panel.isVisible())) {
         await page.locator('[data-ui="content.toolbar.design-review-panel-button"]').click();
       }
+      // The opener registers page access and starts the asynchronous session.
+      // Prove native session admission before writing the first review entry. The
+      // native startup can temporarily refuse persistence; exercise the explicit
+      // recovery control rather than assuming that a rendered toolbar is admitted.
+      const retryAdmission = panel.getByRole('button', { name: /^(Retry|Повторить)$/u });
+      let admissionRetried = false;
+      await expect
+        .poll(async () => {
+          const saved = await savedSession(popup, page);
+          if (
+            !saved.includes('"enabled":true') &&
+            !admissionRetried &&
+            (await retryAdmission.isVisible()) &&
+            (await retryAdmission.isEnabled())
+          ) {
+            admissionRetried = true;
+            await retryAdmission.click();
+          }
+          return saved;
+        })
+        .toContain('"enabled":true');
+      await addComment(page, '#review-a-target', COMMENT_A);
       await expect(rows).toHaveCount(1);
       await expect(rows.first()).toContainText(COMMENT_A);
       await proveFeedbackCommandAccess(page, panel, rows, viewport.size);

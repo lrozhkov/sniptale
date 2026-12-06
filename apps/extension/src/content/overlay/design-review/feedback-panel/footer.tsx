@@ -41,6 +41,7 @@ export function FeedbackPanelFooter(props: {
   runtime: ReviewSessionRuntime | null;
   session: ReviewSessionState | null;
   recordCount: number;
+  clearPending?: boolean;
   onClear?: () => void;
 }) {
   const [busy, setBusy] = useState<ReportAction['action'] | null>(null);
@@ -51,7 +52,10 @@ export function FeedbackPanelFooter(props: {
     const timer = setTimeout(() => setCopied(false), 2000);
     return () => clearTimeout(timer);
   }, [copied]);
-  const disabled = props.recordCount === 0 || Boolean(props.session?.pending) || busy !== null;
+  const sessionBusy = Boolean(
+    props.clearPending || props.session?.pending || props.session?.destructiveMutationPending
+  );
+  const disabled = props.recordCount === 0 || sessionBusy || busy !== null;
   const exportReport = async (option: ReportAction, event: MouseEvent<HTMLButtonElement>) => {
     if (disabled || busyRef.current) return;
     const source = createTrustedContentActionIntentSource(event.nativeEvent);
@@ -85,7 +89,11 @@ export function FeedbackPanelFooter(props: {
           className="sniptale-feedback-icon-button"
           dataUi="content.design-review.feedback-clear"
           aria-label={translate('content.designReview.panelClearAll')}
-          title={translate('content.designReview.panelClearAll')}
+          title={
+            props.recordCount > 0
+              ? `${translate('content.designReview.panelClearAll')} (${props.recordCount})`
+              : translate('content.designReview.panelClearAll')
+          }
           disabled={disabled}
           onClick={props.onClear}
         >
@@ -98,7 +106,7 @@ export function FeedbackPanelFooter(props: {
           className="sniptale-feedback-icon-button"
           aria-label={translate('content.designReview.panelUndoDelete')}
           title={translate('content.designReview.panelUndoDelete')}
-          disabled={Boolean(props.session.pending) || busy !== null}
+          disabled={sessionBusy || busy !== null}
           onClick={() => void props.runtime?.undoDelete().catch(() => undefined)}
         >
           <Undo2 aria-hidden="true" size={18} />

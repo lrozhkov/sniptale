@@ -39,6 +39,7 @@ export function PageStyleCommentField(props: {
     .filter(Boolean)
     .join(' ');
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const composingRef = useRef(false);
   const focusModality = useDesignReviewInputModality();
 
   useLayoutEffect(() => {
@@ -91,21 +92,40 @@ export function PageStyleCommentField(props: {
           disabled={props.disabled}
           autoFocus
           id={inputId}
-          onBlur={props.actions.commit}
+          onBlur={() => {
+            composingRef.current = false;
+            props.actions.commit();
+          }}
           onChange={(event) => {
             if (props.voice.active || props.voice.pending) props.actions.voice.cancel();
             resizeCommentTextarea(event.currentTarget);
             props.actions.updateDraft(event.currentTarget.value);
           }}
-          onCompositionEnd={(event) => props.actions.endComposition(event.currentTarget.value)}
-          onCompositionStart={props.actions.startComposition}
+          onCompositionEnd={(event) => {
+            composingRef.current = false;
+            props.actions.endComposition(event.currentTarget.value);
+          }}
+          onCompositionStart={() => {
+            composingRef.current = true;
+            props.actions.startComposition();
+          }}
           onKeyDown={(event) => {
+            const composing =
+              event.nativeEvent.isComposing || event.keyCode === 229 || composingRef.current;
             if (event.key === 'Escape') {
+              if (composing) {
+                return;
+              }
               event.preventDefault();
-              props.actions.close();
+              event.stopPropagation();
+              if (props.voice.active || props.voice.pending) {
+                props.actions.voice.cancel();
+              } else {
+                props.actions.close();
+              }
               return;
             }
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (event.key === 'Enter' && !event.shiftKey && !composing) {
               event.preventDefault();
               props.actions.close();
             }

@@ -9,6 +9,7 @@ import type { ScenarioPageDescriptor } from '@sniptale/runtime-contracts/scenari
 import { rasterizeFrameAnnotations } from '../../../apps/extension/src/composition/frame-annotation-raster-client';
 import type { ToolbarViewportSelection } from '../../../apps/extension/src/content/overlay/toolbar/types';
 import { isContentOwnedElement } from '../../../apps/extension/src/content/platform/dom-host';
+import { browserAnnotationSession } from '../../../apps/extension/src/content/parser/page-preparation/annotations';
 import {
   createPreparationPopupExportController,
   createPreparationScenarioAutoClickCaptureTransport,
@@ -36,6 +37,7 @@ import {
 import type { ContentDevAiScenario } from './dev-surface-content-ai';
 import {
   getActiveContentDevRuntimeController,
+  type ContentDevDesignReviewSessionState,
   type ContentDevRuntimeState,
 } from './dev-surface-content-runtime';
 
@@ -51,6 +53,13 @@ const VALID_WORKING_MODES: readonly ToolbarWorkingMode[] = [
 
 const SKIPPED_CAPTURE_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'META', 'LINK', 'TITLE']);
 
+export interface ContentSandboxDesignReviewState {
+  annotationCount: number;
+  markerNumbers: number[];
+  nextMarkerNumber: number;
+  session: ContentDevDesignReviewSessionState | null;
+}
+
 export interface ContentSandboxBridge {
   sendCommand: (command: ViewerPreparationCommand) => Promise<void>;
   selectMode: (mode: ToolbarWorkingMode) => Promise<void>;
@@ -58,6 +67,7 @@ export interface ContentSandboxBridge {
   setViewport: (viewport: ToolbarViewportSelection) => Promise<void>;
   reset: () => Promise<void>;
   getState: () => ContentDevRuntimeState | null;
+  getDesignReviewState: () => ContentSandboxDesignReviewState;
 }
 
 declare global {
@@ -384,6 +394,8 @@ export interface CreateContentPreparationPortsOptions {
   getFixtureRoot: () => HTMLElement | null;
   initialMode?: ToolbarWorkingMode | null;
   onViewportMutated?: (viewport: ToolbarViewportSelection) => void;
+  /** Reload a live review fixture rather than invalidating its mounted session lease. */
+  reloadReviewFixture?: () => void;
 }
 
 /**
@@ -463,15 +475,42 @@ export function createContentPreparationPorts(options: CreateContentPreparationP
         });
       },
       reset: async () => {
-        getActiveContentDevRuntimeController()?.reset();
-        await mutateViewport(null);
+        const runtime = getActiveContentDevRuntimeController();
+        if (
+          options.reloadReviewFixture &&
+          (options.initialMode === 'design-review' ||
+            runtime?.designReviewSession.getState().hasPayload)
+        ) {
+          options.reloadReviewFixture();
+          return;
+        }
         await dispatchCommand({ type: MessageType.DISABLE_SCREENSHOT_MODE });
+        browserAnnotationSession.resetForDocument();
+        runtime?.reset();
+        await mutateViewport(null);
         await dispatchCommand({
           type: MessageType.ENABLE_SCREENSHOT_MODE,
           toolbarVisible: true,
         });
       },
       getState: () => getActiveContentDevRuntimeController()?.getState() ?? null,
+      getDesignReviewState: () => {
+        const snapshot = browserAnnotationSession.getState();
+        const designReviewRecords = snapshot.domRecords.filter(
+          (record) =>
+            Boolean(record.comment) ||
+            Boolean(record.designReview?.action) ||
+            record.propertyChanges.length > 0
+        );
+        return {
+          annotationCount: designReviewRecords.length,
+          markerNumbers: designReviewRecords
+            .map((record) => record.markerNumber)
+            .filter((marker): marker is number => marker !== undefined),
+          nextMarkerNumber: snapshot.nextMarkerNumber,
+          session: getActiveContentDevRuntimeController()?.designReviewSession.getState() ?? null,
+        };
+      },
     };
 
     return () => {

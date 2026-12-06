@@ -4,14 +4,16 @@ import type { ReviewCheckFinding } from '../../../selection/design-review/checks
 import { useRef, useState } from 'react';
 import { ArrowUp, ChevronDown, ChevronUp, GripVertical, MessageSquare, X } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { InspectorShellPanel } from '@sniptale/ui/inspector-shell';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { InspectorDisclosureView } from '../../../../ui/compact-inspector-controls/disclosure';
 import { ProductSelect } from '@sniptale/ui/product-form-controls';
 import { useFloatingSurfaceWheelContainment } from '@sniptale/ui/floating-interactions/wheel';
-import { translate, type TranslationKey } from '../../../../platform/i18n';
+import { InspectorDisclosureView } from '../../../../ui/compact-inspector-controls/disclosure';
 import { InspectorLayout } from '../../../../ui/compact-inspector-controls/layout';
+import { translate, type TranslationKey } from '../../../../platform/i18n';
 import { useContentUiScale } from '../../../platform/dom-host';
 import type { DesignReviewTool } from '../../../selection/design-review';
+import { useDesignReviewInputModality } from '../input-modality';
 import type { DesignReviewActions, DesignReviewViewState } from '../types';
 import { DesignReviewMeasureSection, type MeasureModel } from './measure';
 import { ReviewToolsSection } from '../settings/sections/tools';
@@ -35,19 +37,24 @@ function WorkspaceTree(props: {
     <div
       className={
         props.compact
-          ? 'grid gap-2'
-          : 'grid shrink-0 gap-2 border-b border-[var(--sniptale-color-border-soft)] p-3'
+          ? 'grid gap-1.5'
+          : 'grid shrink-0 gap-1.5 border-b border-[var(--sniptale-color-border-soft)] px-3 py-2'
       }
+      data-ui="content.design-review.workspace-tree"
     >
-      <div className="truncate text-xs font-medium" title={props.state.selection.domPath}>
+      <div
+        className="truncate text-[12px] leading-[17px] font-medium text-[var(--sniptale-color-text-primary)]"
+        title={props.state.selection.domPath}
+      >
         {props.state.selection.selectorLabel}
       </div>
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-1.5">
         <ContentToolbarButton
           tone="utility"
           className="!size-7 !min-h-7 !min-w-7 !p-0"
           disabled={!props.state.treeNavigation.parent}
           aria-label={translate('content.designReview.workspaceParent')}
+          title={translate('content.designReview.workspaceParent')}
           onClick={() => {
             if (props.state.treeNavigation.parent)
               props.actions.navigateElement(props.state.treeNavigation.parent);
@@ -98,10 +105,11 @@ export function DesignReviewToolPanel(props: ToolPanelProps) {
   const elementRef = useRef<HTMLElement | null>(null);
   const containedRef = useFloatingSurfaceWheelContainment(elementRef);
   const uiScale = useContentUiScale();
+  const modality = useDesignReviewInputModality();
   const metrics = useDesignReviewPopoverMetrics({
     active: props.open,
     elementRef,
-    measurementKey: `${props.tool}:${props.workspace.collapsed}`,
+    measurementKey: `${props.tool}:${props.checkOpen ? 'check' : 'tool'}:${props.workspace.collapsed}`,
     uiScale,
   });
   const viewportWidth = metrics?.viewportWidth ?? window.innerWidth / uiScale;
@@ -117,6 +125,7 @@ export function DesignReviewToolPanel(props: ToolPanelProps) {
   });
   const top = Math.max(12, drag.position.top * uiScale);
   const title = translate(props.checkOpen ? 'content.designReview.checkTitle' : LABELS[props.tool]);
+
   return (
     <aside
       ref={containedRef}
@@ -124,11 +133,12 @@ export function DesignReviewToolPanel(props: ToolPanelProps) {
       aria-label={title}
       hidden={!props.open}
       data-ui="content.design-review.tool-panel"
+      data-focus-modality={modality}
       data-floating-ui-capture-transient="true"
       className={[
         'sniptale-design-review-chrome sniptale-compact-workspace pointer-events-auto fixed z-[2147483646]',
-        'flex min-h-0 flex-col overflow-hidden rounded bg-[var(--sniptale-color-surface-panel)]',
-        'text-[var(--sniptale-color-text-primary)] shadow-xl',
+        'flex min-h-0 flex-col overflow-hidden rounded-[8px] border border-[var(--sniptale-color-border-soft)]',
+        'bg-[var(--sniptale-color-surface-panel)] text-[var(--sniptale-color-text-primary)] shadow-xl',
       ].join(' ')}
       style={{
         display: props.open ? undefined : 'none',
@@ -141,22 +151,35 @@ export function DesignReviewToolPanel(props: ToolPanelProps) {
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
     >
-      <ToolPanelHeader title={title} drag={drag} workspace={props.workspace} />
-      <div
-        className="flex min-h-0 flex-col"
-        style={{ display: props.workspace.collapsed ? 'none' : undefined }}
+      <InspectorShellPanel
+        dataUi="content.design-review.tool-panel-shell"
+        className="min-h-0 flex-1 bg-transparent shadow-none"
       >
-        <ToolPanelHierarchy {...props} />
-        <ToolPanelContents {...props} />
-        {!props.checkOpen && props.state.selection ? (
-          <footer className="flex shrink-0 border-t border-[var(--sniptale-color-border-soft)] p-2">
-            <ProductActionButton tone="secondary" compact onClick={props.workspace.comment}>
-              <MessageSquare size={14} />
-              {translate('content.designReview.workspaceComment')}
-            </ProductActionButton>
-          </footer>
+        <ToolPanelHeader title={title} drag={drag} workspace={props.workspace} />
+        {props.open ? (
+          <div
+            hidden={props.workspace.collapsed}
+            style={props.workspace.collapsed ? { display: 'none' } : undefined}
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            <ToolPanelHierarchy {...props} />
+            <ToolPanelContents {...props} />
+            {!props.checkOpen && props.state.selection ? (
+              <footer
+                className={[
+                  'flex shrink-0 items-center border-t',
+                  'border-[var(--sniptale-color-border-soft)] px-3 py-2',
+                ].join(' ')}
+              >
+                <ProductActionButton tone="secondary" compact onClick={props.workspace.comment}>
+                  <MessageSquare size={14} />
+                  {translate('content.designReview.workspaceComment')}
+                </ProductActionButton>
+              </footer>
+            ) : null}
+          </div>
         ) : null}
-      </div>
+      </InspectorShellPanel>
     </aside>
   );
 }
@@ -173,19 +196,22 @@ function ToolPanelHeader({
   return (
     <header
       className={[
-        'flex min-h-10 shrink-0 items-center gap-1 border-b',
+        'flex min-h-9 shrink-0 items-center gap-1 border-b',
         'border-[var(--sniptale-color-border-soft)] px-2',
       ].join(' ')}
     >
       <div
-        className="flex min-w-0 flex-1 cursor-grab touch-none items-center gap-2 self-stretch text-xs font-semibold"
+        className={[
+          'flex min-w-0 flex-1 cursor-grab touch-none items-center gap-1.5 self-stretch',
+          'text-[13px] leading-[18px] font-medium',
+        ].join(' ')}
         onPointerDown={drag.onPointerDown}
         onPointerMove={drag.onPointerMove}
         onPointerUp={drag.onPointerUp}
         onPointerCancel={drag.onPointerUp}
       >
         <GripVertical size={14} className="shrink-0 text-[var(--sniptale-color-text-secondary)]" />
-        {title}
+        <span className="truncate">{title}</span>
       </div>
       <ContentToolbarButton
         tone="utility"
@@ -213,18 +239,29 @@ function ToolPanelHeader({
 }
 
 function ToolPanelContents(props: ToolPanelProps) {
+  const isInspect = !props.checkOpen && props.tool === 'inspect';
   return (
-    <div className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-3 text-xs">
+    <div
+      className={[
+        'min-h-0 flex-1 overflow-y-auto overscroll-contain text-[12px] leading-[18px] font-normal',
+        isInspect ? '' : 'px-3 pb-3',
+      ].join(' ')}
+    >
+      {!props.checkOpen && props.state.valueError ? (
+        <p
+          role="alert"
+          className={[
+            'text-[12px] leading-[17px] text-[var(--sniptale-color-danger)]',
+            isInspect ? 'px-3 pt-2' : 'pt-2',
+          ].join(' ')}
+        >
+          {translate('content.designReview.workspaceValueError')}
+        </p>
+      ) : null}
       {props.checkOpen && props.checks && props.onFinding ? (
         <DesignReviewChecksView checks={props.checks} onFinding={props.onFinding} />
-      ) : null}
-      <div style={{ display: !props.checkOpen && props.tool === 'inspect' ? undefined : 'none' }}>
+      ) : isInspect ? (
         <InspectorLayout>
-          {props.state.valueError ? (
-            <p role="alert" className="py-2">
-              {translate('content.designReview.workspaceValueError')}
-            </p>
-          ) : null}
           <ReviewToolsSection
             actions={props.actions}
             state={props.state}
@@ -232,13 +269,14 @@ function ToolPanelContents(props: ToolPanelProps) {
             tool="inspect"
           />
           {!props.state.selection && !props.actions.tools?.cssDrafts.items.length ? (
-            <p className="py-3" role="status">
+            <p className="px-3 py-3 text-[var(--sniptale-color-text-secondary)]" role="status">
               {translate('content.designReview.toolChooseElement')}
             </p>
           ) : null}
         </InspectorLayout>
-      </div>
-      <ActiveToolContents {...props} />
+      ) : (
+        <ActiveToolContents {...props} />
+      )}
     </div>
   );
 }
@@ -249,14 +287,14 @@ function ToolPanelHierarchy(props: ToolPanelProps) {
     <>
       {!props.checkOpen && props.state.selection ? (
         props.tool === 'compare' ? (
-          <div className="shrink-0 border-b border-[var(--sniptale-color-border-soft)] px-1 py-1">
+          <div className="shrink-0 border-b border-[var(--sniptale-color-border-soft)] px-2 py-1">
             <InspectorDisclosureView
               dataUi="content.design-review.measure-hierarchy"
               variant="structural"
               label={translate('content.designReview.measureTreeNavigation')}
               open={treeOpen}
               onOpenChange={setTreeOpen}
-              bodyClassName="px-2 pb-2 pt-1"
+              bodyClassName="px-1 pb-1.5 pt-1"
             >
               <WorkspaceTree actions={props.actions} state={props.state} compact />
             </InspectorDisclosureView>
@@ -281,7 +319,7 @@ function ActiveToolContents(props: ToolPanelProps) {
     );
   if (!props.state.selection)
     return (
-      <p className="py-3" role="status">
+      <p className="py-3 text-[var(--sniptale-color-text-secondary)]" role="status">
         {translate('content.designReview.toolChooseElement')}
       </p>
     );

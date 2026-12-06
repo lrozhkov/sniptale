@@ -2,10 +2,10 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { InspectorDisclosureView } from '../../../../../ui/compact-inspector-controls/disclosure';
 import { TextareaField } from '../../../../../ui/compact-inspector-controls/textarea-field';
 import { ProductInput, ProductSelect } from '@sniptale/ui/product-form-controls';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { DesignReviewSettings } from '../view';
 import { openDesignReviewTarget } from '../../../../selection/design-review';
 import { copyDesignReviewText } from '../../session/clipboard';
-import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { translate } from '../../../../../platform/i18n';
 import type { DesignReviewTool } from '../../../../selection/design-review';
 import type { DesignReviewActions, DesignReviewViewState } from '../../types';
@@ -33,13 +33,13 @@ function useReviewCssEditor({ actions, state }: Props) {
   useEffect(
     () =>
       registerEditorCancel?.(() => {
-        if (!editing.current || !target) return false;
+        if (!editing.current || !target || drafts?.isPending(target)) return false;
         write?.(target, selectorLabel ?? target.tagName, checkpoint.current);
         editing.current = false;
         textarea.current?.blur();
         return true;
       }),
-    [registerEditorCancel, write, target, selectorLabel]
+    [registerEditorCancel, write, drafts, target, selectorLabel]
   );
   return {
     textarea,
@@ -70,40 +70,44 @@ function useReviewCssEditor({ actions, state }: Props) {
 type ReviewCssEditor = ReturnType<typeof useReviewCssEditor>;
 
 function useReviewCssApply(editor: ReviewCssEditor, { actions, state }: Props) {
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-  const revision = useRef(0);
+  const [validationError, setValidationError] = useState<string | null>(null);
   const { currentTarget, target, draft, drafts, editableTarget, checkpoint } = editor;
+  const activeTargetRef = useRef(target);
+  activeTargetRef.current = target;
+  const pending = Boolean(drafts?.isPending(target));
+  const error = validationError ?? drafts?.readError(target) ?? null;
+
   useEffect(() => {
-    revision.current += 1;
-    setError(null);
-    setPending(false);
-  }, [currentTarget]);
+    setValidationError(null);
+  }, [currentTarget, target, draft]);
+
   const apply = () => {
     if (!target || !editableTarget || !actions.tools || !drafts || pending) return;
-    const request = ++revision.current;
-    setError(null);
+    setValidationError(null);
+    const submittedText = draft;
     try {
       if (!state.selection || state.selection.element !== target) return;
-      const declarations = parseReviewCss(state.selection.element, draft);
+      const declarations = parseReviewCss(state.selection.element, submittedText);
       actions.tools.finish();
-      setPending(true);
+      const token = drafts.beginApply(target, submittedText);
+      if (token === null) return;
       void actions.tools
         .apply(declarations)
         .then(() => {
           actions.tools?.finish();
-          drafts.accept(target);
-          checkpoint.current = draft;
+          drafts.finishApply(target, token, { ok: true });
+          if (activeTargetRef.current === target) {
+            checkpoint.current = submittedText;
+          }
         })
         .catch(() => {
-          if (request === revision.current)
-            setError(translate('content.designReview.cssDraftError'));
-        })
-        .finally(() => {
-          if (request === revision.current) setPending(false);
+          drafts.finishApply(target, token, {
+            ok: false,
+            error: translate('content.designReview.cssDraftError'),
+          });
         });
     } catch (failure) {
-      setError(
+      setValidationError(
         failure instanceof ReviewCssValidationError
           ? translate(`content.designReview.cssError${failure.reason}`).replace(
               '{property}',
@@ -141,8 +145,13 @@ function ReviewCssDraftNavigation({ editor }: { editor: ReviewCssEditor }) {
         />
       ) : null}
       {target && !editableTarget ? (
-        <div className="grid gap-1 text-xs">
-          <p role="status">
+        <div
+          className={[
+            'grid gap-1.5 rounded-[6px] border border-[var(--sniptale-color-border-soft)]',
+            'bg-[var(--sniptale-color-surface-input)]/50 px-2.5 py-2 text-[12px] leading-[17px] font-normal',
+          ].join(' ')}
+        >
+          <p role="status" className="text-[var(--sniptale-color-text-secondary)]">
             {translate(
               target.isConnected
                 ? 'content.designReview.cssOtherTarget'
@@ -150,13 +159,15 @@ function ReviewCssDraftNavigation({ editor }: { editor: ReviewCssEditor }) {
             )}
           </p>
           {target.isConnected ? (
-            <ProductActionButton
-              compact
-              tone="secondary"
-              onClick={() => openDesignReviewTarget(target, 'draft')}
-            >
-              {translate('content.designReview.cssVisitTarget')}
-            </ProductActionButton>
+            <div>
+              <ProductActionButton
+                compact
+                tone="secondary"
+                onClick={() => openDesignReviewTarget(target, 'draft')}
+              >
+                {translate('content.designReview.cssVisitTarget')}
+              </ProductActionButton>
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -177,7 +188,7 @@ function ReviewCssActions({
 }) {
   const { draft, editableTarget } = editor;
   return (
-    <div className="flex flex-wrap gap-1">
+    <div className="flex flex-wrap items-center gap-1.5">
       <ProductActionButton
         compact
         type="submit"
@@ -231,7 +242,11 @@ function ReviewCssControl(props: Props) {
         aria-describedby={error ? errorId : undefined}
       />
       {error ? (
-        <p id={errorId} role="alert">
+        <p
+          id={errorId}
+          role="alert"
+          className="text-[12px] leading-[17px] font-normal text-[var(--sniptale-color-danger)]"
+        >
           {error}
         </p>
       ) : null}
@@ -259,69 +274,92 @@ export function ReviewToolsSection(props: Props & { tool: Exclude<DesignReviewTo
     ? inspectReviewElement(selection.element, selection.selectorLabel)
     : null;
   const cssLabel = translate('content.designReview.directCss');
-  const draftBadge = props.actions.tools?.cssDrafts.items.length
-    ? ` · ${translate('content.designReview.cssDraftBadge')}`
-    : '';
+  const draftCount = props.actions.tools?.cssDrafts.items.length ?? 0;
   const computedValues = Object.entries(current?.values ?? {}).filter(([key, value]) =>
     `${key} ${value}`.toLowerCase().includes(computedFilter.trim().toLowerCase())
   );
   return (
-    <div className="grid min-w-0 gap-3 text-xs" data-ui="content.design-review.inspector-controls">
+    <div
+      className="grid min-w-0 text-[12px] leading-[18px] font-normal"
+      data-ui="content.design-review.inspector-controls"
+    >
       {selection ? <DesignReviewSettings {...props} presentation="workspace" /> : null}
-      <InspectorDisclosureView
-        dataUi="content.design-review.css-section"
-        variant="structural"
-        level="section"
-        label={`${cssLabel}${draftBadge}`}
-        open={cssOpen}
-        onOpenChange={setCssOpen}
-        bodyClassName="px-2 pb-3 pt-2"
+      <div
+        className={[
+          'grid min-w-0 gap-0.5 px-2.5 py-2',
+          selection ? 'border-t border-[var(--sniptale-color-border-soft)]' : '',
+        ].join(' ')}
       >
-        <ReviewCssControl {...props} />
-      </InspectorDisclosureView>
-      <InspectorDisclosureView
-        dataUi="content.design-review.computed-section"
-        variant="structural"
-        level="section"
-        label={translate('content.designReview.inspectStyles')}
-        open={computedOpen}
-        onOpenChange={setComputedOpen}
-        bodyClassName="px-2 pb-3 pt-2"
-      >
-        <div className="mb-2 flex min-w-0 gap-1">
-          <ProductInput
-            className="min-w-0 flex-1"
-            aria-label={translate('content.designReview.computedFilter')}
-            placeholder={translate('content.designReview.computedFilter')}
-            value={computedFilter}
-            onChange={(event) => setComputedFilter(event.currentTarget.value)}
-          />
-          <ProductActionButton
-            compact
-            tone="secondary"
-            disabled={!computedValues.length}
-            onClick={() =>
-              void copyDesignReviewText(
-                computedValues.map(([key, value]) => `${key}: ${value};`).join('\n'),
-                'content.designReview.computedCopied'
-              )
-            }
-          >
-            {translate('content.designReview.computedCopy')}
-          </ProductActionButton>
-        </div>
-        {!computedValues.length ? (
-          <p role="status">{translate('content.designReview.computedEmpty')}</p>
-        ) : null}
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 select-text">
-          {computedValues.map(([key, value]) => (
-            <div key={key} className="contents">
-              <dt>{key}</dt>
-              <dd className="break-all">{value || '—'}</dd>
-            </div>
-          ))}
-        </dl>
-      </InspectorDisclosureView>
+        <InspectorDisclosureView
+          dataUi="content.design-review.css-section"
+          variant="structural"
+          level="group"
+          label={cssLabel}
+          {...(draftCount ? { summary: translate('content.designReview.cssDraftBadge') } : {})}
+          open={cssOpen}
+          onOpenChange={setCssOpen}
+          bodyClassName="px-1 pb-2 pt-1.5"
+        >
+          <ReviewCssControl {...props} />
+        </InspectorDisclosureView>
+        <InspectorDisclosureView
+          dataUi="content.design-review.computed-section"
+          variant="structural"
+          level="group"
+          label={translate('content.designReview.inspectStyles')}
+          summary={String(computedValues.length)}
+          open={computedOpen}
+          onOpenChange={setComputedOpen}
+          bodyClassName="px-1 pb-2 pt-1.5"
+        >
+          <div className="mb-2 flex min-w-0 items-center gap-1.5">
+            <ProductInput
+              className="min-w-0 flex-1"
+              aria-label={translate('content.designReview.computedFilter')}
+              placeholder={translate('content.designReview.computedFilter')}
+              value={computedFilter}
+              onChange={(event) => setComputedFilter(event.currentTarget.value)}
+            />
+            <ProductActionButton
+              compact
+              tone="secondary"
+              disabled={!computedValues.length}
+              onClick={() =>
+                void copyDesignReviewText(
+                  computedValues.map(([key, value]) => `${key}: ${value};`).join('\n'),
+                  'content.designReview.computedCopied'
+                )
+              }
+            >
+              {translate('content.designReview.computedCopy')}
+            </ProductActionButton>
+          </div>
+          {!computedValues.length ? (
+            <p
+              role="status"
+              className="py-1 text-[12px] leading-[17px] text-[var(--sniptale-color-text-secondary)]"
+            >
+              {translate('content.designReview.computedEmpty')}
+            </p>
+          ) : (
+            <dl
+              className={[
+                'grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1',
+                'text-[12px] leading-[17px] font-normal tabular-nums select-text',
+              ].join(' ')}
+            >
+              {computedValues.map(([key, value]) => (
+                <div key={key} className="contents">
+                  <dt className="text-[var(--sniptale-color-text-secondary)]">{key}</dt>
+                  <dd className="break-all text-[var(--sniptale-color-text-primary)]">
+                    {value || '—'}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </InspectorDisclosureView>
+      </div>
     </div>
   );
 }

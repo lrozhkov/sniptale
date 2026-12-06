@@ -53,9 +53,17 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       .locator('[data-ui="content.design-review.check-finding"]')
       .filter({ hasText: /Text contrast is below|Контраст текста ниже/u });
     const recheck = checks.getByRole('button', { name: /^(Recheck|Повторить проверку)$/u });
+    const limits = checks.locator('[data-ui="content.design-review.check-limits"]');
+    const openLimits = async () => {
+      if ((await limits.getAttribute('open')) === null) await limits.locator('> summary').click();
+      await expect(limits).toHaveAttribute('open', '');
+    };
     const assertRoot = async () => {
-      await expect(checks.locator('dd').first()).toContainText('audit-root');
-      await expect(checks.locator('dd').nth(1)).toContainText(
+      await expect(checks.locator('[data-ui="content.design-review.check-summary"]')).toContainText(
+        'audit-root'
+      );
+      await openLimits();
+      await expect(limits.locator('dd').first()).toContainText(
         `${page.viewportSize()!.width} × ${page.viewportSize()!.height}`
       );
     };
@@ -182,10 +190,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true
       );
-      await checks.locator('[data-ui="content.design-review.check-limits"] > summary').click();
-      await expect(
-        checks.locator('[data-ui="content.design-review.check-limits"]')
-      ).toHaveAttribute('open', '');
+      await openLimits();
       await page.screenshot({ path: info.outputPath('check-short.png'), fullPage: false });
     }
     await popup.close();

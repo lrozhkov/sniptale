@@ -1,10 +1,15 @@
-import { InspectorDisclosureView } from '../../../../ui/compact-inspector-controls/disclosure';
+import {
+  CategorizedInspector,
+  type CategorizedInspectorSection,
+} from '@sniptale/ui/categorized-inspector';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
-import { InspectorLayout } from '../../../../ui/compact-inspector-controls/layout';
+import type { PageStyleProperty } from '@sniptale/runtime-contracts/page-style';
 import { Droplets, Image, Maximize2, Square, Type } from 'lucide-react';
-import { useLayoutEffect, useState, type ComponentType } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ComponentType } from 'react';
+import { InspectorLayout } from '../../../../ui/compact-inspector-controls/layout';
 import { translate, type TranslationKey } from '../../../../platform/i18n';
 import { useDesignReviewInputModality } from '../input-modality';
+import { propertyModified } from '../value-editing/values';
 import type { DesignReviewActions, DesignReviewViewState } from '../types';
 import { ImageSection } from './image-section';
 import { AppearanceSection } from './sections/appearance';
@@ -18,14 +23,80 @@ type SectionOption = {
   icon: ComponentType<{ size?: number }>;
   key: SettingsSection;
   labelKey: TranslationKey;
+  properties: readonly PageStyleProperty[];
 };
 
-const BASE_SECTIONS: SectionOption[] = [
-  { icon: Type, key: 'text', labelKey: 'content.designReview.sectionText' },
-  { icon: Maximize2, key: 'layout', labelKey: 'content.designReview.sectionFrame' },
-  { icon: Droplets, key: 'appearance', labelKey: 'content.designReview.sectionAppearance' },
-  { icon: Square, key: 'border', labelKey: 'content.designReview.sectionBorder' },
+const BASE_SECTIONS: readonly SectionOption[] = [
+  {
+    icon: Type,
+    key: 'text',
+    labelKey: 'content.designReview.sectionText',
+    properties: [
+      'color',
+      'font-family',
+      'font-size',
+      'font-weight',
+      'font-style',
+      'text-decoration',
+      'text-align',
+      'line-height',
+      'letter-spacing',
+    ],
+  },
+  {
+    icon: Maximize2,
+    key: 'layout',
+    labelKey: 'content.designReview.sectionFrame',
+    properties: [
+      'width',
+      'height',
+      'margin-top',
+      'margin-right',
+      'margin-bottom',
+      'margin-left',
+      'padding-top',
+      'padding-right',
+      'padding-bottom',
+      'padding-left',
+    ],
+  },
+  {
+    icon: Droplets,
+    key: 'appearance',
+    labelKey: 'content.designReview.sectionAppearance',
+    properties: ['background-color', 'box-shadow'],
+  },
+  {
+    icon: Square,
+    key: 'border',
+    labelKey: 'content.designReview.sectionBorder',
+    properties: [
+      'border-top-width',
+      'border-right-width',
+      'border-bottom-width',
+      'border-left-width',
+      'border-top-style',
+      'border-right-style',
+      'border-bottom-style',
+      'border-left-style',
+      'border-top-color',
+      'border-right-color',
+      'border-bottom-color',
+      'border-left-color',
+      'border-top-left-radius',
+      'border-top-right-radius',
+      'border-bottom-right-radius',
+      'border-bottom-left-radius',
+    ],
+  },
 ];
+
+const IMAGE_SECTION: SectionOption = {
+  icon: Image,
+  key: 'image',
+  labelKey: 'content.designReview.sectionImage',
+  properties: ['object-fit', 'object-position'],
+};
 
 function SettingsContent(props: {
   actions: DesignReviewActions;
@@ -56,48 +127,34 @@ export function DesignReviewSettings(props: {
 }) {
   const modality = useDesignReviewInputModality();
   const imageSelected = props.state.selection?.kind === 'image';
-  const sections: SectionOption[] = imageSelected
-    ? [
-        ...BASE_SECTIONS,
-        { icon: Image, key: 'image' as const, labelKey: 'content.designReview.sectionImage' },
-      ]
-    : BASE_SECTIONS;
-  const [section, setSection] = useState<SettingsSection | null>(imageSelected ? 'image' : 'text');
+  const isWorkspace = props.presentation === 'workspace';
+  const tokenRef = useRef(0);
+  const [sectionRequest, setSectionRequest] = useState<
+    { id: SettingsSection; token: number } | undefined
+  >(undefined);
 
   useLayoutEffect(() => {
-    if (props.presentation !== 'workspace') setSection(imageSelected ? 'image' : 'text');
-    else if (!imageSelected) setSection((current) => (current === 'image' ? 'text' : current));
-  }, [imageSelected, props.state.selection?.element, props.presentation]);
+    if (!isWorkspace || imageSelected) {
+      tokenRef.current += 1;
+      setSectionRequest({ id: imageSelected ? 'image' : 'text', token: tokenRef.current });
+    }
+  }, [imageSelected, props.state.selection?.element, isWorkspace]);
 
-  if (props.presentation === 'workspace')
-    return (
-      <InspectorLayout>
-        <div
-          data-ui="content.design-review.settings"
-          data-focus-modality={modality}
-          className="sniptale-inspector-surface min-w-0"
-        >
-          {sections.map((option) => (
-            <InspectorDisclosureView
-              key={option.key}
-              dataUi={`content.design-review.workspace-section.${option.key}`}
-              variant="structural"
-              level="section"
-              label={translate(option.labelKey)}
-              open={section === option.key}
-              onOpenChange={(open) =>
-                setSection((current) =>
-                  open ? option.key : current === option.key ? null : current
-                )
-              }
-              bodyClassName="px-2 pb-3 pt-2"
-            >
-              <SettingsContent {...props} section={option.key} compact />
-            </InspectorDisclosureView>
-          ))}
-        </div>
-      </InspectorLayout>
-    );
+  const sections = useMemo<CategorizedInspectorSection<SettingsSection>[]>(() => {
+    const options = imageSelected ? [...BASE_SECTIONS, IMAGE_SECTION] : BASE_SECTIONS;
+    return options.map((option) => {
+      const modifiedCount = option.properties.reduce(
+        (count, property) => count + (propertyModified(props.state, property) ? 1 : 0),
+        0
+      );
+      return {
+        id: option.key,
+        icon: option.icon,
+        label: translate(option.labelKey),
+        ...(modifiedCount > 0 ? { status: String(modifiedCount) } : {}),
+      };
+    });
+  }, [imageSelected, props.state]);
 
   return (
     <CommandPressScope value={true}>
@@ -105,45 +162,23 @@ export function DesignReviewSettings(props: {
         <div
           className={[
             'sniptale-design-review-chrome sniptale-compact-workspace sniptale-inspector-surface',
-            'grid min-h-40 grid-cols-[3rem_minmax(0,1fr)]',
+            'min-w-0',
           ].join(' ')}
           data-ui="content.design-review.settings"
           data-focus-modality={modality}
         >
-          <nav
-            className={[
-              'grid content-start justify-items-center gap-1 border-r border-solid p-1',
-              'border-[color:var(--sniptale-color-border-soft)]',
-            ].join(' ')}
-            aria-label={translate('content.designReview.settingsNavigation')}
-          >
-            {sections.map((option) => {
-              const Icon = option.icon;
-              return (
-                <button
-                  key={option.key}
-                  type="button"
-                  className={[
-                    'inline-flex h-9 w-9 items-center justify-center rounded-[4px]',
-                    section === option.key
-                      ? 'bg-[var(--sniptale-color-surface-hover)] text-[var(--sniptale-color-text-primary)]'
-                      : 'text-[var(--sniptale-color-text-secondary)] hover:bg-[var(--sniptale-color-surface-input)]',
-                    'active:bg-[var(--sniptale-color-surface-hover)] focus:outline-none',
-                    'focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-accent)]',
-                  ].join(' ')}
-                  aria-label={translate(option.labelKey)}
-                  aria-pressed={section === option.key}
-                  title={translate(option.labelKey)}
-                  onClick={() => setSection(option.key)}
-                >
-                  <Icon size={17} />
-                </button>
-              );
-            })}
-          </nav>
-          <div className="min-w-0 p-2">
-            <SettingsContent {...props} section={section ?? 'text'} />
-          </div>
+          <CategorizedInspector
+            {...(sectionRequest ? { activeSectionRequest: sectionRequest } : {})}
+            ariaLabel={translate('content.designReview.settingsNavigation')}
+            className="min-h-40"
+            dataUi="content.design-review.settings-categories"
+            initialSection={imageSelected ? 'image' : 'text'}
+            sections={sections}
+            showSectionHeading={isWorkspace}
+            renderSection={(activeSection) => (
+              <SettingsContent {...props} compact={isWorkspace} section={activeSection} />
+            )}
+          />
         </div>
       </InspectorLayout>
     </CommandPressScope>

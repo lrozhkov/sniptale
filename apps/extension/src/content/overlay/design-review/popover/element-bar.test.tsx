@@ -33,12 +33,11 @@ const base = {
   onCopyPath: vi.fn(),
   onNavigateElement: vi.fn(),
   onDeleteRequest: vi.fn(),
-  onSettingsOpenChange: vi.fn(),
+  onOpenInspect: vi.fn(),
   onEditText: vi.fn(),
   onResetText: vi.fn(),
   text: { editable: true, modified: false, preview: 'Heading', resettable: false },
   selection,
-  settingsOpen: false,
 };
 
 beforeEach(() => {
@@ -156,11 +155,25 @@ it('blocks duplicate copying and ignores completion after selection replacement'
   expect(copyButton().disabled).toBe(false);
 });
 
-it('marks the properties button active only while properties are open', () => {
+it('hands off to the Inspect tool from the compact Styles button with neutral focus', () => {
   const copy = async () => true;
-  act(() => root.render(<DesignReviewElementBar {...base} settingsOpen onCopyElement={copy} />));
-  const pencil = () => container.querySelector('button[aria-label="Изменить свойства элемента"]');
-  expect(pencil()?.getAttribute('aria-pressed')).toBe('true');
-  act(() => root.render(<DesignReviewElementBar {...base} onCopyElement={copy} />));
-  expect(pencil()?.getAttribute('aria-pressed')).toBe('false');
+  const onOpenInspect = vi.fn();
+  act(() =>
+    root.render(
+      <DesignReviewElementBar {...base} onOpenInspect={onOpenInspect} onCopyElement={copy} />
+    )
+  );
+  const stylesButton = container.querySelector<HTMLButtonElement>(
+    '[data-ui="content.design-review.open-inspect"]'
+  );
+  expect(stylesButton?.textContent).toBe('Стили');
+  expect(stylesButton?.getAttribute('aria-label')).toBe('Открыть стили элемента в инспекторе');
+  expect(stylesButton?.className).toContain(
+    'focus-visible:ring-[var(--sniptale-color-border-strong)]'
+  );
+  expect(stylesButton?.className).not.toContain(
+    'focus-visible:ring-[var(--sniptale-color-accent)]'
+  );
+  act(() => stylesButton?.click());
+  expect(onOpenInspect).toHaveBeenCalledOnce();
 });

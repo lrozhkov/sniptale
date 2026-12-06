@@ -9,6 +9,11 @@ import { ToolbarModeButtons } from './modes';
 import { useToolbarMenuState } from '../state/menu';
 import type { ToolbarModeButtonsProps } from './mode-types';
 import { createBridgedMouseEvent } from '../../../platform/trusted-events/synthetic-mouse';
+import { ReviewSessionContext } from '../../../application/design-review-session/use-session';
+import type {
+  ReviewSessionRuntime,
+  ReviewSessionState,
+} from '../../../application/design-review-session/runtime';
 
 const trustedKeyboard = vi.hoisted(() => vi.fn(() => true));
 vi.mock('../../../platform/trusted-events', async (importOriginal) => ({
@@ -809,5 +814,94 @@ it('leaves digits untouched while the mode menu is closed, including after selec
   expect(onToggleDrawing).toHaveBeenCalledOnce();
   expect(queryModeSelectorButton()?.getAttribute('aria-expanded')).toBe('false');
   expect(pressDigit('2').defaultPrevented).toBe(false);
+  expect(onToggleDrawing).toHaveBeenCalledOnce();
+});
+
+it('blocks switching into authoring modes during a pending Design Review clear and restores them on settle', () => {
+  const listeners = new Set<() => void>();
+  let snapshot: ReviewSessionState = {
+    revision: 1,
+    active: true,
+    records: [],
+    panelOpen: true,
+    position: { x: 0, y: 0 },
+    available: false,
+    error: false,
+    pending: true,
+    destructiveMutationPending: true,
+    canUndo: false,
+  };
+  const runtime = {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    getSnapshot: () => snapshot,
+    isDestructiveMutationPending: () => snapshot.destructiveMutationPending,
+  } as unknown as ReviewSessionRuntime;
+
+  const onEnableCursorMode = vi.fn();
+  const onToggleDrawing = vi.fn();
+  const onToggleHighlighter = vi.fn();
+  const onToggleQuickEdit = vi.fn();
+
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+
+  act(() => {
+    root?.render(
+      <ReviewSessionContext.Provider value={runtime}>
+        <CommandPressScope value={true}>
+          <ModeButtonsHarness
+            designReviewMode={true}
+            isCursorMode={false}
+            onEnableCursorMode={onEnableCursorMode}
+            onToggleDrawing={onToggleDrawing}
+            onToggleHighlighter={onToggleHighlighter}
+            onToggleQuickEdit={onToggleQuickEdit}
+          />
+        </CommandPressScope>
+      </ReviewSessionContext.Provider>
+    );
+  });
+
+  act(() => queryModeSelectorButton()?.click());
+
+  for (const mode of ['drawing', 'highlighter', 'quick-edit'] as const) {
+    const option = document.querySelector<HTMLButtonElement>(
+      `[data-ui="content.toolbar.mode-option.${mode}"]`
+    );
+    expect(option?.disabled).toBe(true);
+    act(() => {
+      option?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+  }
+  expect(pressDigit('2').defaultPrevented).toBe(false);
+  expect(pressDigit('3').defaultPrevented).toBe(false);
+  expect(pressDigit('4').defaultPrevented).toBe(false);
+  expect(onToggleDrawing).not.toHaveBeenCalled();
+  expect(onToggleHighlighter).not.toHaveBeenCalled();
+  expect(onToggleQuickEdit).not.toHaveBeenCalled();
+
+  // Ordinary cursor mode remains selectable.
+  const cursorOption = document.querySelector<HTMLButtonElement>(
+    '[data-ui="content.toolbar.mode-option.cursor"]'
+  );
+  expect(cursorOption?.disabled).toBe(false);
+
+  // Settle clear -> authoring modes immediately re-enable.
+  act(() => {
+    snapshot = { ...snapshot, pending: false, destructiveMutationPending: false };
+    listeners.forEach((listener) => listener());
+  });
+
+  for (const mode of ['drawing', 'highlighter', 'quick-edit'] as const) {
+    const option = document.querySelector<HTMLButtonElement>(
+      `[data-ui="content.toolbar.mode-option.${mode}"]`
+    );
+    expect(option?.disabled).toBe(false);
+  }
+  expect(pressDigit('2').defaultPrevented).toBe(true);
   expect(onToggleDrawing).toHaveBeenCalledOnce();
 });

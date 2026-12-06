@@ -45,6 +45,7 @@ vi.mock('../../../../platform/i18n', async (importOriginal) => ({
 }));
 
 import { DesignReviewFeedbackPanel } from './view';
+import { FEEDBACK_PREVIEW_DELAY_MS } from './list';
 import { DesignReviewActionMenu } from '../popover/action-menu';
 
 let container: HTMLDivElement;
@@ -93,6 +94,7 @@ afterEach(() => {
   act(() => root.unmount());
   browserAnnotationSession.resetForDocument();
   document.body.replaceChildren();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -131,11 +133,15 @@ it('lists only Design Review feedback and opens the live element from the row or
       ?.classList.contains('truncate')
   ).toBe(true);
 
+  vi.useFakeTimers();
   act(() => items[0]?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+  expect(document.querySelector('[data-ui="content.design-review.feedback-preview"]')).toBeNull();
+  act(() => vi.advanceTimersByTime(FEEDBACK_PREVIEW_DELAY_MS));
   const preview = document.querySelector('[data-ui="content.design-review.feedback-preview"]');
   expect(preview).not.toBeNull();
   expect(preview?.textContent).toContain('BUTTON · Save changes');
   expect(preview?.closest('[data-ui="content.design-review.feedback-panel"]')).toBeNull();
+  vi.useRealTimers();
 
   act(() => items[0]?.querySelector<HTMLButtonElement>('button')?.click());
   expect(onOpenRecord).toHaveBeenCalledWith(1);
@@ -371,15 +377,16 @@ function configureSavedReview() {
     available: false,
     error: false,
     pending: false,
+    destructiveMutationPending: false,
     canUndo: false,
   };
   const runtime = {
     getSnapshot: () => review.snapshot!,
-    subscribe: vi.fn(() => () => undefined),
+    subscribe: vi.fn((_listener: () => void) => () => undefined),
     openRecord: vi.fn(async () => false),
     deleteRecord: vi.fn(async () => undefined),
     undoDelete: vi.fn(async () => undefined),
-    clear: vi.fn(async () => undefined),
+    clear: vi.fn(async (): Promise<void> => undefined),
     resume: vi.fn(async () => undefined),
     retry: vi.fn(async () => undefined),
     setPanelOpen: vi.fn(),
@@ -400,10 +407,13 @@ it('keeps unavailable saved feedback and snapshots visible and separates open fr
   )!;
   expect(row.textContent).not.toContain('content.designReview.targetUnavailable');
   expect(row.querySelector('button button')).toBeNull();
+  vi.useFakeTimers();
   act(() => row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+  act(() => vi.advanceTimersByTime(FEEDBACK_PREVIEW_DELAY_MS));
   const image = document.querySelector<HTMLElement>(
     '[data-ui="content.design-review.feedback-snapshot"]'
   );
+  vi.useRealTimers();
   expect(image).not.toBeNull();
   expect(
     document.querySelector('[data-ui="content.design-review.feedback-preview"]')?.textContent
@@ -512,6 +522,14 @@ it('keeps foreign-origin authored evidence private in rows, previews, and DOM cl
   entry.record.evidence.pageUrl = 'https://foreign.example.test/private-review';
   entry.record.evidence.targetText = 'Private foreign target';
   entry.record.evidence.targetPath = 'html > body > private-foreign-path';
+  entry.record.propertyChanges = [
+    {
+      order: 1,
+      property: 'color',
+      before: { value: '', priority: '' },
+      after: { value: 'rgb(255, 0, 0)', priority: '' },
+    },
+  ];
   const attachShadow = vi.spyOn(Element.prototype, 'attachShadow');
   act(() =>
     root.render(
@@ -521,13 +539,18 @@ it('keeps foreign-origin authored evidence private in rows, previews, and DOM cl
   const row = container.querySelector<HTMLElement>(
     '[data-ui="content.design-review.feedback-item"]'
   )!;
+  expect(row.querySelector('[data-ui="content.design-review.feedback-meta-css"]')).toBeNull();
+  expect(row.textContent).not.toContain('CSS');
   expect(row.textContent).not.toContain(entry.record.comment);
   expect(row.textContent).not.toContain('Private foreign target');
   expect(row.textContent).not.toContain('/private-review');
+  vi.useFakeTimers();
   act(() => row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+  act(() => vi.advanceTimersByTime(FEEDBACK_PREVIEW_DELAY_MS));
   const preview = document.querySelector<HTMLElement>(
     '[data-ui="content.design-review.feedback-preview"]'
   )!;
+  vi.useRealTimers();
   expect(preview.textContent).not.toContain(entry.record.comment);
   expect(preview.textContent).not.toContain('private-foreign-path');
   expect(preview.cloneNode(true).textContent).not.toContain('private-foreign-path');
@@ -795,4 +818,390 @@ it('does not expose foreign page metadata through synthetic search probes', () =
   const unmatched = probe('unmatched-probe-c63d');
   for (const value of Object.values({ ...evidence, comment: 'Keep this feedback' }))
     if (typeof value === 'string') expect(probe(value)).toEqual(unmatched);
+});
+
+it('filters by status, shows visible/total count, and resets filters from the empty match state', () => {
+  configureSavedReview();
+  const liveTarget = document.createElement('button');
+  document.body.append(liveTarget);
+  const currentEvidence = createEvidence('button.live');
+  currentEvidence.pageUrl = location.href;
+  browserAnnotationSession.setComment({
+    comment: 'Live current-page note',
+    evidence: currentEvidence,
+    target: liveTarget,
+  });
+  const liveRecord = browserAnnotationSession.getState().domRecords[0]!;
+  review.snapshot = {
+    ...review.snapshot!,
+    records: [
+      { id: 'live-entry', record: liveRecord, unavailable: false },
+      ...review.snapshot!.records,
+    ],
+  };
+
+  act(() =>
+    root.render(
+      <DesignReviewFeedbackPanel open onClose={vi.fn()} onOpenRecord={vi.fn(() => true)} />
+    )
+  );
+
+  const count = () =>
+    container.querySelector('[data-ui="content.design-review.feedback-count"]')?.textContent;
+  expect(count()).toBe('2');
+
+  const filterTrigger = container.querySelector<HTMLButtonElement>(
+    '[aria-label="content.designReview.panelFilter"]'
+  );
+  act(() => filterTrigger?.click());
+  const statusUnavailable = Array.from(
+    container.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="content.design-review.feedback-filter-menu"] button'
+    )
+  ).find((button) => button.textContent === 'content.designReview.feedbackStatusUnavailable');
+  expect(statusUnavailable?.getAttribute('role')).toBe('menuitemradio');
+  act(() => statusUnavailable?.click());
+
+  expect(count()).toBe('1 / 2');
+  expect(
+    container.querySelectorAll('[data-ui="content.design-review.feedback-item"]')
+  ).toHaveLength(1);
+});
+
+it('enables Clear All with count confirmation for local records and reverts CSS', async () => {
+  const first = document.createElement('button');
+  const second = document.createElement('div');
+  document.body.append(first, second);
+  first.style.setProperty('color', 'rgb(255, 0, 0)');
+  browserAnnotationSession.setComment({
+    comment: 'First local note',
+    evidence: createEvidence('button.first'),
+    target: first,
+  });
+  browserAnnotationSession.recordPropertyChanges({
+    changes: [
+      {
+        order: 1,
+        property: 'color',
+        before: { value: '', priority: '' },
+        after: { value: 'rgb(255, 0, 0)', priority: '' },
+      },
+    ],
+    evidence: createEvidence('button.first'),
+    target: first,
+  });
+  browserAnnotationSession.setComment({
+    comment: 'Second local note',
+    evidence: createEvidence('div.second'),
+    target: second,
+  });
+
+  act(() =>
+    root.render(
+      <DesignReviewFeedbackPanel open onClose={vi.fn()} onOpenRecord={vi.fn(() => true)} />
+    )
+  );
+
+  const clearButton = container.querySelector<HTMLButtonElement>(
+    '[data-ui="content.design-review.feedback-clear"]'
+  );
+  expect(clearButton).not.toBeNull();
+  expect(clearButton?.title).toContain('(2)');
+
+  const batchClear = vi.spyOn(browserAnnotationSession, 'clearAllDesignReview');
+  try {
+    act(() => clearButton?.click());
+    const dialog = document.querySelector('[role="dialog"], [role="alertdialog"]');
+    expect(dialog?.textContent).toContain('content.designReview.panelClearConfirm (2)');
+    const confirm = Array.from(dialog?.querySelectorAll('button') ?? []).find(
+      (button) => button.textContent === 'content.designReview.panelClearAll'
+    );
+    await act(async () => confirm?.click());
+    expect(batchClear).toHaveBeenCalledOnce();
+    expect(browserAnnotationSession.getState().domRecords).toHaveLength(0);
+    expect(first.style.getPropertyValue('color')).toBe('');
+
+    // Re-adding a local record re-enables Clear All and invokes browserAnnotationSession.clearAllDesignReview again.
+    act(() => {
+      browserAnnotationSession.setComment({
+        comment: 'Batch-cleared note',
+        evidence: createEvidence('button.batch'),
+        target: first,
+      });
+    });
+    act(() =>
+      container
+        .querySelector<HTMLButtonElement>('[data-ui="content.design-review.feedback-clear"]')
+        ?.click()
+    );
+    const confirmBatch = Array.from(
+      document.querySelectorAll('[role="dialog"] button, [role="alertdialog"] button')
+    ).find((button) => button.textContent === 'content.designReview.panelClearAll');
+    await act(async () => (confirmBatch as HTMLButtonElement | undefined)?.click());
+    expect(batchClear).toHaveBeenCalledTimes(2);
+    expect(browserAnnotationSession.getState().domRecords).toHaveLength(0);
+  } finally {
+    batchClear.mockRestore();
+  }
+});
+
+it('only marks a row active after runtime.openRecord resolves true', async () => {
+  const runtime = configureSavedReview();
+  act(() =>
+    root.render(
+      <DesignReviewFeedbackPanel open onClose={vi.fn()} onOpenRecord={vi.fn(() => true)} />
+    )
+  );
+  const openButton = container.querySelector<HTMLButtonElement>(
+    '[data-ui="content.design-review.feedback-item"] [data-feedback-row-open="true"]'
+  )!;
+  await act(async () => openButton.click());
+  expect(runtime.openRecord).toHaveBeenCalledWith('saved-entry');
+  expect(openButton.getAttribute('aria-current')).toBeNull();
+  expect(
+    container
+      .querySelector('[data-ui="content.design-review.feedback-item"]')
+      ?.getAttribute('data-selected')
+  ).toBeNull();
+
+  runtime.openRecord.mockResolvedValueOnce(true);
+  await act(async () => openButton.click());
+  expect(openButton.getAttribute('aria-current')).toBe('true');
+  expect(
+    container
+      .querySelector('[data-ui="content.design-review.feedback-item"]')
+      ?.getAttribute('data-selected')
+  ).toBe('true');
+});
+
+it('flips, clamps, and enables scroll for the filter menu in a short bottom viewport', () => {
+  vi.stubGlobal('innerHeight', 260);
+  vi.stubGlobal('innerWidth', 480);
+  act(() =>
+    root.render(
+      <DesignReviewFeedbackPanel open onClose={vi.fn()} onOpenRecord={vi.fn(() => true)} />
+    )
+  );
+
+  const filterTrigger = container.querySelector<HTMLButtonElement>(
+    '[aria-label="content.designReview.panelFilter"]'
+  )!;
+  vi.spyOn(filterTrigger, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 210, 32, 32));
+
+  act(() => filterTrigger.click());
+  const filterMenu = container.querySelector<HTMLElement>(
+    '[data-ui="content.design-review.feedback-filter-menu"]'
+  )!;
+  expect(filterMenu).not.toBeNull();
+  expect(filterMenu.getAttribute('data-placement')).toBe('up');
+  expect(Number.parseInt(filterMenu.style.top, 10)).toBeLessThan(0);
+  expect(Number.parseInt(filterMenu.style.maxHeight, 10)).toBeLessThanOrEqual(201);
+  expect(filterMenu.classList.contains('overflow-y-auto')).toBe(true);
+});
+
+it('defers Escape to an active comment overlay while still closing a nested filter dropdown first', async () => {
+  const onClose = vi.fn();
+  const commentPopover = document.createElement('aside');
+  commentPopover.dataset['ui'] = 'content.design-review.popover';
+  document.body.append(commentPopover);
+
+  act(() =>
+    root.render(
+      <DesignReviewFeedbackPanel open onClose={onClose} onOpenRecord={vi.fn(() => true)} />
+    )
+  );
+
+  // Nested filter dropdown still closes on Escape even if a comment overlay exists.
+  const filterTrigger = container.querySelector<HTMLButtonElement>(
+    '[aria-label="content.designReview.panelFilter"]'
+  )!;
+  act(() => filterTrigger.click());
+  expect(
+    container.querySelector('[data-ui="content.design-review.feedback-filter-menu"]')
+  ).not.toBeNull();
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { cancelable: true, key: 'Escape' }));
+  });
+  expect(
+    container.querySelector('[data-ui="content.design-review.feedback-filter-menu"]')
+  ).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+
+  // With only the panel open and an active comment overlay present, Escape defers to the overlay.
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { cancelable: true, key: 'Escape' }));
+  });
+  expect(onClose).not.toHaveBeenCalled();
+
+  // Once the comment overlay closes, Escape dismisses the feedback panel.
+  commentPopover.remove();
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { cancelable: true, key: 'Escape' }));
+  });
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('closes clear confirm immediately on deferred clear and preserves search focus', async () => {
+  const runtime = configureSavedReview();
+  const listeners = new Set<() => void>();
+  runtime.subscribe.mockImplementation((listener: () => void) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      return undefined;
+    };
+  });
+  const publishSnapshot = (patch: Partial<ReviewSessionState>) => {
+    review.snapshot = { ...review.snapshot!, ...patch };
+    listeners.forEach((listener) => listener());
+  };
+
+  let rejectClear: ((error: Error) => void) | null = null;
+  runtime.clear.mockImplementation(
+    () =>
+      new Promise<void>((_, reject) => {
+        publishSnapshot({ pending: true, destructiveMutationPending: true, error: false });
+        rejectClear = (error) => {
+          publishSnapshot({ pending: false, destructiveMutationPending: false, error: true });
+          reject(error);
+        };
+      })
+  );
+
+  const onClose = vi.fn();
+  act(() =>
+    root.render(
+      <DesignReviewFeedbackPanel open onClose={onClose} onOpenRecord={vi.fn(() => true)} />
+    )
+  );
+
+  // Open search and keep focus in search input.
+  act(() =>
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="content.designReview.panelSearch"]')
+      ?.click()
+  );
+  const searchInput = container.querySelector<HTMLInputElement>('input');
+  expect(searchInput).not.toBeNull();
+  searchInput?.focus();
+  expect(document.activeElement).toBe(searchInput);
+
+  // Opening Clear All confirm must not close search or steal focus back to search trigger.
+  const clearButton = () =>
+    container.querySelector<HTMLButtonElement>('[data-ui="content.design-review.feedback-clear"]');
+  act(() => clearButton()?.click());
+  await act(async () => {
+    await Promise.resolve();
+  });
+  const confirmDialog = () => document.querySelector('[role="alertdialog"]');
+  expect(confirmDialog()).not.toBeNull();
+  expect(container.querySelector<HTMLInputElement>('input')).not.toBeNull();
+  expect(confirmDialog()?.contains(document.activeElement)).toBe(true);
+
+  // Escape closes only the confirm dialog while preserving search and panel.
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { cancelable: true, key: 'Escape' }));
+  });
+  expect(confirmDialog()).toBeNull();
+  expect(container.querySelector<HTMLInputElement>('input')).not.toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+
+  // Confirming deferred clear unmounts the modal synchronously and shows pending status.
+  act(() => clearButton()?.click());
+  const confirmButton = Array.from(confirmDialog()?.querySelectorAll('button') ?? []).find(
+    (button) => button.textContent === 'content.designReview.panelClearAll'
+  );
+  act(() => confirmButton?.click());
+  expect(confirmDialog()).toBeNull();
+  expect(document.querySelector('.sniptale-modal-backdrop')).toBeNull();
+  expect(runtime.clear).toHaveBeenCalledOnce();
+  expect(clearButton()?.disabled).toBe(true);
+  expect(container.querySelector('[role="status"]')?.textContent).toContain(
+    'content.designReview.sessionSavePending'
+  );
+
+  // Rejecting deferred clear surfaces failure status without swallowing it.
+  await act(async () => {
+    rejectClear?.(new Error('clear failed'));
+    await Promise.resolve();
+  });
+  expect(container.querySelector('[role="status"]')?.textContent).toContain(
+    'content.designReview.sessionSaveFailed'
+  );
+  expect(clearButton()?.disabled).toBe(false);
+
+  // Escape policy remains intact: closes search first, then closes panel.
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { cancelable: true, key: 'Escape' }));
+  });
+  expect(container.querySelector<HTMLInputElement>('input')).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { cancelable: true, key: 'Escape' }));
+  });
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('surfaces local clear failures, reopens count confirmation on retry, and clears error on success', async () => {
+  const first = document.createElement('button');
+  const second = document.createElement('div');
+  document.body.append(first, second);
+  browserAnnotationSession.setComment({
+    comment: 'First local note',
+    evidence: createEvidence('button.first'),
+    target: first,
+  });
+  browserAnnotationSession.setComment({
+    comment: 'Second local note',
+    evidence: createEvidence('div.second'),
+    target: second,
+  });
+
+  act(() =>
+    root.render(
+      <DesignReviewFeedbackPanel open onClose={vi.fn()} onOpenRecord={vi.fn(() => true)} />
+    )
+  );
+
+  const findDialog = () => document.querySelector('[role="dialog"], [role="alertdialog"]');
+  const findDialogButton = (label: string) =>
+    Array.from(findDialog()?.querySelectorAll('button') ?? []).find(
+      (button) => button.textContent === label
+    );
+
+  const clearAll = vi
+    .spyOn(browserAnnotationSession, 'clearAllDesignReview')
+    .mockImplementationOnce(() => {
+      throw new Error('local clear failed');
+    });
+  try {
+    act(() =>
+      container
+        .querySelector<HTMLButtonElement>('[data-ui="content.design-review.feedback-clear"]')
+        ?.click()
+    );
+    expect(findDialog()?.textContent).toContain('content.designReview.panelClearConfirm (2)');
+
+    await act(async () => findDialogButton('content.designReview.panelClearAll')?.click());
+    expect(findDialog()).toBeNull();
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(container.querySelector('[role="status"]')?.textContent).toContain(
+      'content.designReview.sessionSaveFailed'
+    );
+    expect(browserAnnotationSession.getState().domRecords).toHaveLength(2);
+
+    const retry = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent === 'content.designReview.sessionRetry'
+    );
+    act(() => retry?.click());
+    expect(findDialog()?.textContent).toContain('content.designReview.panelClearConfirm (2)');
+
+    await act(async () => findDialogButton('content.designReview.panelClearAll')?.click());
+    expect(findDialog()).toBeNull();
+    expect(container.querySelector('[role="status"]')).toBeNull();
+    expect(browserAnnotationSession.getState().domRecords).toHaveLength(0);
+    expect(clearAll).toHaveBeenCalledTimes(2);
+  } finally {
+    clearAll.mockRestore();
+  }
 });

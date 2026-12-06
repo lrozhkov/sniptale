@@ -66,7 +66,7 @@ function LinkToggle(props: {
       className={[
         'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border-0 bg-transparent',
         'hover:brightness-110 disabled:opacity-50 focus:outline-none',
-        'focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-accent)]',
+        'focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-focus-ring)]',
         props.linked
           ? 'text-[var(--sniptale-color-text-primary)]'
           : 'text-[var(--sniptale-color-text-secondary)]',
@@ -129,6 +129,11 @@ function CompactSideValues(props: {
   );
 }
 
+function isColorSideGroup(properties: readonly PageStyleProperty[]): boolean {
+  const first = properties[0];
+  return first !== undefined && resolveSideValueKind(first) === 'color';
+}
+
 function ExpandedAxisGroup(props: {
   axis: SideAxis;
   disabled: boolean;
@@ -140,6 +145,7 @@ function ExpandedAxisGroup(props: {
 }) {
   const indexes = AXIS_SIDE_INDEXES[props.axis];
   const visibleIndexes = props.linked ? [indexes[0]] : indexes;
+  const stackedRow = isColorSideGroup(props.properties);
   return (
     <div className={`${AXIS_GROUP_CLASS_NAME} w-full`} data-side-axis={props.axis}>
       <div className="grid gap-0.5">
@@ -152,7 +158,11 @@ function ExpandedAxisGroup(props: {
             : translate(SIDE_LABEL_KEYS[index] ?? SIDE_LABEL_KEYS[0]);
           return (
             <div
-              className="grid grid-cols-[minmax(5rem,0.7fr)_minmax(0,1fr)] items-center gap-2"
+              className={
+                stackedRow
+                  ? 'grid grid-cols-1 gap-1'
+                  : 'grid grid-cols-[minmax(5rem,0.7fr)_minmax(0,1fr)] items-center gap-2'
+              }
               key={property}
             >
               <span
@@ -213,6 +223,11 @@ export function LinkedSideFields(props: {
 }) {
   const linking = useSideFieldLinking(props);
   const expanded = !linking.model.linked;
+  const stackedCompact = isColorSideGroup(props.properties);
+  const headerGridClassName =
+    expanded || stackedCompact
+      ? 'grid min-w-0 grid-cols-[minmax(0,1fr)_1.75rem] items-center gap-x-1.5 gap-y-1'
+      : 'grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_1.75rem] items-center gap-x-1.5 gap-y-1';
 
   return (
     <div
@@ -220,8 +235,8 @@ export function LinkedSideFields(props: {
       data-ui="content.design-review.side-field"
       data-side-field-label={props.label}
     >
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_1.75rem] items-center gap-x-1.5 gap-y-1">
-        <div className={expanded ? 'col-span-2 min-w-0' : 'min-w-0'}>
+      <div className={headerGridClassName}>
+        <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-1">
             <SideFieldLabel label={props.label} modifiedCount={linking.model.modifiedCount} />
             {linking.model.modifiedCount > 0 && !props.disabled ? (
@@ -237,7 +252,7 @@ export function LinkedSideFields(props: {
             ) : null}
           </div>
         </div>
-        {!expanded ? (
+        {!expanded && !stackedCompact ? (
           <div className="min-w-0">
             <CompactSideValues
               disabled={props.disabled}
@@ -254,6 +269,16 @@ export function LinkedSideFields(props: {
           onClick={linking.toggleAll}
         />
       </div>
+      {!expanded && stackedCompact ? (
+        <div className="min-w-0">
+          <CompactSideValues
+            disabled={props.disabled}
+            properties={props.properties}
+            state={props.state}
+            onSideChange={linking.updateSide}
+          />
+        </div>
+      ) : null}
       {expanded ? (
         <div className="grid w-full gap-1.5" data-ui="content.design-review.side-values-expanded">
           <ExpandedAxisGroup

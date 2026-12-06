@@ -8,6 +8,7 @@ import { FeedbackFilter } from './filter';
 
 export function FeedbackPanelHeader(props: {
   count: number;
+  visibleCount?: number;
   onClose: () => void;
   searchOpen: boolean;
   searchTriggerRef: RefObject<HTMLButtonElement | null>;
@@ -22,6 +23,8 @@ export function FeedbackPanelHeader(props: {
   onPointerCancel: PointerEventHandler<HTMLElement>;
   onLostPointerCapture: PointerEventHandler<HTMLElement>;
 }) {
+  const showFilteredCount = props.visibleCount !== undefined && props.visibleCount !== props.count;
+
   return (
     <header
       className={[
@@ -51,12 +54,20 @@ export function FeedbackPanelHeader(props: {
             onPointerCancel={props.onPointerCancel}
             onLostPointerCapture={props.onLostPointerCapture}
           >
-            <FeedbackCollectionIcon size={17} />
-            <strong className="ml-1 text-[14px] leading-5 font-medium">
+            <FeedbackCollectionIcon size={16} />
+            <span
+              className={[
+                'ml-1.5 truncate text-[13px] leading-5 font-medium',
+                'text-[var(--sniptale-color-text-primary)]',
+              ].join(' ')}
+            >
               {translate('content.designReview.panelTitle')}
-            </strong>
-            <span className="ml-1 text-xs tabular-nums text-[var(--sniptale-color-text-dim)]">
-              {props.count}
+            </span>
+            <span
+              data-ui="content.design-review.feedback-count"
+              className="ml-1.5 shrink-0 text-xs tabular-nums text-[var(--sniptale-color-text-dim)]"
+            >
+              {showFilteredCount ? `${props.visibleCount} / ${props.count}` : props.count}
             </span>
           </div>
           <div

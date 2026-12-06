@@ -50,7 +50,8 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     const geometry = panel.locator('[data-ui="content.design-review.measure-geometry"]');
     await expect(geometry).toContainText(/60 (?:px|пкс)/u);
     await expect(geometry).toContainText(/preview|предпросмотр/u);
-    await expect(b).not.toContainText('measure-b');
+    await expect(b).toContainText('measure-b');
+    await expect(b).toContainText(/preview|предпросмотр/u);
     const previewGeometry = await geometry.textContent();
     const previewLabel = page
       .locator('[data-ui="content.design-review.measure-guide-label"]')
@@ -66,12 +67,14 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     );
     await expect(geometry).toHaveText(previewGeometry!);
     await expect(geometry).toContainText(/preview|предпросмотр/u);
-    await expect(b).not.toContainText('measure-b');
+    await expect(b).toContainText('measure-b');
+    await expect(b).toContainText(/preview|предпросмотр/u);
     await expect(previewLabel).toBeVisible();
     expect(await previewLabel.boundingBox()).toEqual(previewBounds);
     await hover('#measure-b');
     await click('#measure-b');
     await expect(b).toContainText('measure-b');
+    await expect(b).not.toContainText(/preview|предпросмотр/u);
     await expect(geometry).not.toContainText(/preview|предпросмотр/u);
     await expect(
       page.locator('[data-ui="content.design-review.measure-projection"]')

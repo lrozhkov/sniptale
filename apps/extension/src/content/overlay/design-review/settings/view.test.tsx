@@ -99,7 +99,9 @@ it('uses compact non-collapsible navigation and renders only the active logical 
     )
   ).toEqual(['Текст', 'Размер и отступы', 'Фон и эффекты', 'Границы и скругление']);
   expect(navigation?.className).toContain('border-solid');
-  expect(navigation?.className).toContain('justify-items-center');
+  expect(
+    container.querySelector('[data-ui="content.design-review.settings-categories"]')
+  ).not.toBeNull();
   expect(container.querySelector('details')).toBeNull();
   expect(container.querySelector('summary')).toBeNull();
   expect(container.textContent).toContain('Цвет');
@@ -458,4 +460,45 @@ it.each([
   expect(wheel.defaultPrevented).toBe(true);
   expect(onChange).toHaveBeenCalledWith(expected);
   expect(document.activeElement).toBe(input);
+});
+
+it('uses CategorizedInspector with keyboard navigation and modified counts in workspace presentation', () => {
+  const modifiedState: DesignReviewViewState = {
+    ...state,
+    values: {
+      ...state.values,
+      color: 'rgb(255, 0, 0)',
+      'font-size': '20px',
+      width: '200px',
+    },
+  };
+  act(() =>
+    root.render(
+      <DesignReviewSettings
+        actions={actions}
+        disabled={false}
+        presentation="workspace"
+        state={modifiedState}
+      />
+    )
+  );
+
+  const navButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('nav button'));
+  expect(navButtons).toHaveLength(4);
+  expect(navButtons[0]?.getAttribute('aria-pressed')).toBe('true');
+  expect(
+    container.querySelector('[data-ui="shared.categorized-inspector.section-heading"]')?.textContent
+  ).toBe(translate('content.designReview.sectionText'));
+  const statuses = Array.from(
+    container.querySelectorAll('[data-ui="shared.categorized-inspector.section-status"]')
+  ).map((node) => node.textContent);
+  expect(statuses).toEqual(['2', '1']);
+
+  act(() => {
+    navButtons[0]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  });
+  expect(navButtons[1]?.getAttribute('aria-pressed')).toBe('true');
+  expect(
+    container.querySelector('[data-ui="shared.categorized-inspector.section-heading"]')?.textContent
+  ).toBe(translate('content.designReview.sectionFrame'));
 });

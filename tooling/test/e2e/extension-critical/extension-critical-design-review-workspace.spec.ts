@@ -46,9 +46,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await chooseTarget('#review-neighbor');
     await expect(panel.getByRole('button', { name: /^(Font|Шрифт)$/u })).toContainText('Arial');
     await expect(
-      panel
-        .locator('[data-ui="content.design-review.workspace-section.text"]')
-        .getByText(/^#0a141e$/iu)
+      panel.locator('[data-ui="content.design-review.settings-text"]').getByText(/^#0a141e$/iu)
     ).toBeVisible();
     const selectedFrame = page.locator('.sniptale-design-review-frame[data-state="selected"]');
     const candidateFrame = page.locator('.sniptale-design-review-candidate-frame');
@@ -91,24 +89,20 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await chooseTarget('#measurement-target');
     await expect(candidateFrame).toBeHidden();
     await expect(selectedFrame).toContainText('measurement-target');
-    const layoutHeader = panel.locator(
-      '[data-ui="content.design-review.workspace-section.layout"] > summary'
-    );
-    await layoutHeader.click();
+    const nav = panel.getByRole('navigation');
+    const layoutNav = nav.getByRole('button', { name: /^(Size and spacing|Размер и отступы)$/u });
+    const textNav = nav.getByRole('button', { name: /^(Text|Текст)$/u });
+    await layoutNav.click();
+    await expect(layoutNav).toHaveAttribute('aria-pressed', 'true');
     await expect(target).toHaveCSS('width', '200px');
     await expect(panel.getByRole('textbox', { name: /^(Width|Ширина)$/u })).toHaveValue('200');
     await page.evaluate(() => document.getElementById('review-cascade-fixture')?.remove());
     await chooseTarget('#review-neighbor');
     await chooseTarget('#measurement-target');
     await expect(panel.getByRole('textbox', { name: /^(Width|Ширина)$/u })).toHaveValue('100');
-    await panel
-      .locator('[data-ui="content.design-review.workspace-section.text"] > summary')
-      .click();
-    const sectionHeader = panel.locator(
-      '[data-ui="content.design-review.workspace-section.text"] > summary'
-    );
-    await expect(sectionHeader).toHaveCSS('display', 'flex');
-    await expect(sectionHeader).toHaveCSS('list-style-type', 'none');
+    await textNav.click();
+    await expect(textNav).toHaveAttribute('aria-pressed', 'true');
+    await expect(panel.locator('[data-ui="content.design-review.settings-text"]')).toBeVisible();
     const originalPosition = (await panel.boundingBox())!;
     const fontSize = panel.getByRole('textbox', { name: /^(Size|Размер)$/u });
     await fontSize.fill('22');
@@ -148,7 +142,8 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await expect(computed.getByRole('button', { name: /^(Copy|Копировать)$/u })).toBeDisabled();
     await filter.fill('');
     await computed.locator('summary').click();
-    await panel.locator('[data-ui="content.design-review.css-section"] > summary').click();
+    const cssSummary = panel.locator('[data-ui="content.design-review.css-section"] > summary');
+    await cssSummary.click();
     const css = panel.getByRole('textbox', { name: /CSS declarations|Декларации CSS/u });
     await css.fill('color: rgb(20, 40, 60);');
     await chooseTarget('#review-neighbor');
@@ -168,6 +163,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await expect(panel).toBeHidden();
     await expect(toolbarInspect).toHaveAttribute('aria-pressed', 'true');
     await toolbarInspect.click();
+    await cssSummary.click();
     await expect(css).toHaveValue('color: rgb(20, 40, 60);');
     await panel.getByRole('button', { name: /^(Apply CSS|Применить CSS)$/u }).click();
     await expect(target).toHaveCSS('color', 'rgb(20, 40, 60)');
@@ -179,6 +175,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await css.fill('padding: 12px;');
     await page.locator('[data-ui="content.toolbar.review-tool.move"]').click();
     await toolbarInspect.click();
+    await cssSummary.click();
     await expect(css).toHaveValue('padding: 12px;');
     await panel.getByRole('button', { name: /^(Collapse|Свернуть)/u }).click();
     await expect(css).toBeHidden();

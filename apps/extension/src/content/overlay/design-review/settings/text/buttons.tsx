@@ -20,6 +20,7 @@ function ToggleButton(props: {
       active={props.active}
       aria-label={props.label}
       aria-pressed={props.active}
+      className="!w-full !min-w-0 !px-0"
       title={props.label}
       disabled={props.disabled}
       onClick={props.onClick}
@@ -42,7 +43,7 @@ function IconButtonRow(props: {
       modified={props.modified}
       onReset={props.disabled ? undefined : props.onReset}
     >
-      <div className="flex flex-wrap gap-1">{props.children}</div>
+      <div className="grid w-full min-w-0 grid-cols-4 gap-1">{props.children}</div>
     </Field>
   );
 }

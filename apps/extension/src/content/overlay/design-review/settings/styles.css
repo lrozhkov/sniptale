@@ -1,14 +1,28 @@
 /* Native focus is retained; pointer interaction does not inherit keyboard paint. */
-[data-ui='content.design-review.settings'][data-focus-modality='pointer'] button:focus {
+:is(
+    [data-ui='content.design-review.settings'],
+    [data-ui='content.design-review.tool-panel'],
+    [data-ui='content.design-review.move-hud']
+  )[data-focus-modality='pointer']
+  button:focus {
   outline: none !important;
   box-shadow: none !important;
 }
-[data-ui='content.design-review.settings'][data-focus-modality='pointer']
+:is(
+    [data-ui='content.design-review.settings'],
+    [data-ui='content.design-review.tool-panel'],
+    [data-ui='content.design-review.move-hud']
+  )[data-focus-modality='pointer']
   button:focus-visible:not(:hover):not([aria-expanded='true']):not([aria-pressed='true']) {
   border-color: var(--sniptale-color-border-soft) !important;
 }
-[data-ui='content.design-review.settings'][data-focus-modality='keyboard'] button:focus-visible {
-  outline: 2px solid var(--sniptale-color-accent);
+:is(
+    [data-ui='content.design-review.settings'],
+    [data-ui='content.design-review.tool-panel'],
+    [data-ui='content.design-review.move-hud']
+  )[data-focus-modality='keyboard']
+  button:focus-visible {
+  outline: 2px solid var(--sniptale-color-focus-ring);
   outline-offset: 2px;
 }
 
@@ -53,15 +67,64 @@
 .sniptale-design-review-chrome .sniptale-feedback-search-field {
   border-color: var(--sniptale-color-border-soft);
   background: var(--sniptale-color-surface-input);
+  color: var(--sniptale-color-text-primary);
 }
 .sniptale-design-review-chrome .sniptale-feedback-search-field:is(:hover, :focus) {
   background: var(--sniptale-color-surface-hover);
 }
 .sniptale-design-review-chrome .sniptale-feedback-search-field:focus {
   border-color: var(--sniptale-color-border-strong);
+  outline: none;
 }
 .sniptale-design-review-chrome .sniptale-feedback-search-field:focus::placeholder {
   color: transparent;
+}
+
+.sniptale-design-review-chrome .sniptale-feedback-list {
+  scrollbar-gutter: stable;
+}
+.sniptale-design-review-chrome .sniptale-feedback-list:focus {
+  outline: none;
+}
+
+.sniptale-design-review-chrome .sniptale-feedback-filter-menu {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sniptale-design-review-chrome .sniptale-feedback-row {
+  border-radius: 6px;
+  transition: background-color 120ms ease;
+}
+.sniptale-design-review-chrome .sniptale-feedback-row:hover {
+  background: var(--sniptale-color-surface-input);
+}
+.sniptale-design-review-chrome .sniptale-feedback-row[data-selected='true'] {
+  background: var(--sniptale-color-surface-hover);
+}
+
+.sniptale-design-review-chrome .sniptale-feedback-list:focus-visible,
+.sniptale-design-review-chrome .sniptale-feedback-row-open:focus-visible,
+.sniptale-design-review-chrome .sniptale-feedback-resize-handle:focus-visible,
+.sniptale-design-review-chrome .sniptale-feedback-icon-button:focus-visible,
+.sniptale-design-review-chrome .sniptale-feedback-copy-button:focus-visible {
+  outline: 1px solid var(--sniptale-color-border-strong);
+  outline-offset: -1px;
+}
+
+.sniptale-design-review-chrome .sniptale-feedback-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--sniptale-color-border-soft);
+  background: var(--sniptale-color-surface-input);
+  color: var(--sniptale-color-text-dim);
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 /* Fixed icon hit areas must not inherit the toolbar's text-button padding. */
@@ -73,7 +136,7 @@
   min-height: 32px;
   padding: 0;
   flex-shrink: 0;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 
 .sniptale-design-review-chrome .sniptale-feedback-copy-button {
@@ -84,7 +147,7 @@
   padding: 0 10px;
   gap: 8px;
   flex-shrink: 0;
-  border-radius: 4px;
+  border-radius: 6px;
   white-space: nowrap;
 }
 
@@ -106,7 +169,7 @@
   height: 32px;
   min-height: 32px;
   padding: 0 12px;
-  border-radius: 4px;
+  border-radius: 6px;
   border-color: var(--sniptale-color-border-soft);
   /* The injected toolbar legacy reset marks transparent button backgrounds important. */
   background: var(--sniptale-color-surface-input) !important;

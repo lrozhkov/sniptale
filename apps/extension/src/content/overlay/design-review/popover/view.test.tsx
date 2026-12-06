@@ -16,11 +16,6 @@ vi.mock('../../../../platform/i18n/catalog-transport', () => ({
 
 beforeAll(() => prepareContentTranslations('ru'));
 import type { DesignReviewActions, DesignReviewViewState } from '../types';
-
-vi.mock('../settings/view', () => ({
-  DesignReviewSettings: () => <div data-ui="compact-settings" />,
-}));
-
 import { DesignReviewPopover } from './view';
 
 const actions: DesignReviewActions = {
@@ -91,7 +86,7 @@ function dispatchPointer(
   target.dispatchEvent(event);
 }
 
-it('renders the mock-aligned comment, action, element bar, and compact settings', () => {
+it('renders the compact comment popover with visible marker badge, action tags, and Styles handoff', () => {
   const markup = renderToStaticMarkup(
     <DesignReviewPopover actions={actions} open={true} state={state} />
   );
@@ -102,9 +97,14 @@ it('renders the mock-aligned comment, action, element bar, and compact settings'
   expect(markup).toContain('Что нужно изменить или проверить?');
   expect(markup).toContain('Доработать');
   expect(markup).toContain('html &gt; body &gt; main &gt; h1:nth-of-type(1)');
-  expect(markup).toContain('compact-settings');
+  expect(markup).not.toContain('compact-settings');
   expect(markup).not.toContain('input type="file"');
   expect(markup).not.toContain('Enter — готово');
+  expect(markup).not.toContain('focus-visible:ring-[var(--sniptale-color-accent)]');
+  const markerBadge = root.querySelector(
+    '[data-ui="content.design-review.popover-drag-handle"] [data-ui="content.design-review.marker-badge"]'
+  );
+  expect(markerBadge?.textContent).toBe('#1');
   expect(
     root.querySelector('[data-ui="content.design-review.comment-footer"]')?.className
   ).not.toContain('border-t');
@@ -113,7 +113,7 @@ it('renders the mock-aligned comment, action, element bar, and compact settings'
   ).not.toBeNull();
   for (const label of [
     'Копировать данные элемента',
-    'Изменить свойства элемента',
+    'Открыть стили элемента в инспекторе',
     'Удалить замечание',
   ]) {
     expect(root.querySelector(`button[aria-label="${label}"]`)?.className).toContain(
@@ -131,6 +131,9 @@ it('renders the mock-aligned comment, action, element bar, and compact settings'
   expect(commentField?.className).not.toContain('focus-within:ring-2');
   const copyButton = root.querySelector('button[aria-label="Копировать данные элемента"]');
   expect(copyButton?.className).toContain('focus-visible:ring-2');
+  expect(copyButton?.className).toContain(
+    'focus-visible:ring-[var(--sniptale-color-border-strong)]'
+  );
   expect(copyButton?.className).toContain('hover:bg-');
   expect(copyButton?.className).toContain('active:bg-');
   const deleteButton = root.querySelector('button[aria-label="Удалить замечание"]');
@@ -239,79 +242,80 @@ it('does not render without an active click selection', () => {
   ).toBe('');
 });
 
-it('shows edit and delete together for saved feedback in both panel states', () => {
-  for (const settingsOpen of [false, true]) {
-    const root = document.createElement('div');
-    root.innerHTML = renderToStaticMarkup(
-      <DesignReviewPopover actions={actions} open state={{ ...state, settingsOpen }} />
-    );
-    expect(root.querySelector('[aria-label="Изменить свойства элемента"]')).not.toBeNull();
-    expect(root.querySelector('[aria-label="Удалить замечание"]')).not.toBeNull();
-  }
-});
+it('shows styles handoff and delete together for saved feedback and hides badge/delete without feedback', () => {
+  const savedRoot = document.createElement('div');
+  savedRoot.innerHTML = renderToStaticMarkup(
+    <DesignReviewPopover actions={actions} open state={state} />
+  );
+  expect(
+    savedRoot.querySelector('[data-ui="content.design-review.marker-badge"]')?.textContent
+  ).toBe('#1');
+  expect(savedRoot.querySelector('[data-ui="content.design-review.open-inspect"]')).not.toBeNull();
+  expect(savedRoot.querySelector('[aria-label="Удалить замечание"]')).not.toBeNull();
 
-it('hides delete when the selected element has no saved feedback', () => {
-  const root = document.createElement('div');
-  root.innerHTML = renderToStaticMarkup(
+  const unsavedRoot = document.createElement('div');
+  unsavedRoot.innerHTML = renderToStaticMarkup(
     <DesignReviewPopover
       actions={actions}
       open
       state={{ ...state, comment: { ...state.comment, marker: null } }}
     />
   );
-  expect(root.querySelector('[aria-label="Удалить замечание"]')).toBeNull();
+  expect(unsavedRoot.querySelector('[data-ui="content.design-review.marker-badge"]')).toBeNull();
+  expect(unsavedRoot.querySelector('[aria-label="Удалить замечание"]')).toBeNull();
 });
 
-it('switches edit and delete panels without showing both or losing the actions', () => {
+it('hands off to Inspect from Styles and confirms deletion through the shared ProductConfirmDialog', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
-  const setSettingsOpen = vi.fn();
-  const scopedActions = { ...actions, setSettingsOpen };
-  const render = (settingsOpen: boolean) =>
-    act(() =>
-      root.render(
-        <DesignReviewPopover actions={scopedActions} open state={{ ...state, settingsOpen }} />
-      )
-    );
+  const onOpenInspect = vi.fn();
+  const onDelete = vi.fn();
+  const scopedActions = { ...actions, delete: onDelete };
 
   try {
-    render(true);
-    const edit = () =>
-      container.querySelector<HTMLButtonElement>('button[aria-label="Изменить свойства элемента"]');
-    const remove = () =>
-      container.querySelector<HTMLButtonElement>('button[aria-label="Удалить замечание"]');
-    expect(edit()).not.toBeNull();
-    expect(remove()).not.toBeNull();
-    act(() => remove()?.click());
-    expect(setSettingsOpen).toHaveBeenLastCalledWith(false);
-    render(false);
-    expect(
-      container.querySelector('[data-ui="content.design-review.delete-confirmation"]')
-    ).not.toBeNull();
-    expect(container.querySelector('[data-ui="compact-settings"]')).toBeNull();
+    act(() =>
+      root.render(
+        <DesignReviewPopover
+          actions={scopedActions}
+          onOpenInspect={onOpenInspect}
+          open
+          state={{ ...state, settingsOpen: false }}
+        />
+      )
+    );
+    const stylesButton = container.querySelector<HTMLButtonElement>(
+      '[data-ui="content.design-review.open-inspect"]'
+    );
+    const removeButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Удалить замечание"]'
+    );
+    expect(stylesButton).not.toBeNull();
+    expect(removeButton).not.toBeNull();
 
-    act(() => edit()?.click());
-    expect(setSettingsOpen).toHaveBeenLastCalledWith(true);
-    render(true);
-    expect(
-      container.querySelector('[data-ui="content.design-review.delete-confirmation"]')
-    ).toBeNull();
-    expect(container.querySelector('[data-ui="compact-settings"]')).not.toBeNull();
-    act(() => edit()?.click());
-    expect(setSettingsOpen).toHaveBeenLastCalledWith(false);
-    render(false);
-    expect(container.querySelector('[data-ui="compact-settings"]')).toBeNull();
+    act(() => stylesButton?.click());
+    expect(onOpenInspect).toHaveBeenCalledOnce();
 
-    act(() => remove()?.click());
-    expect(
-      container.querySelector('[data-ui="content.design-review.delete-confirmation"]')
-    ).not.toBeNull();
-    act(() => remove()?.click());
-    expect(
-      container.querySelector('[data-ui="content.design-review.delete-confirmation"]')
-    ).toBeNull();
+    act(() => removeButton?.click());
+    const dialog = document.body.querySelector('[role="alertdialog"]');
+    expect(dialog).not.toBeNull();
+
+    const cancelButton = [...(dialog?.querySelectorAll('button') ?? [])].find(
+      (button) => button.textContent === 'Отмена'
+    );
+    act(() => cancelButton?.click());
+    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(onDelete).not.toHaveBeenCalled();
+
+    act(() => removeButton?.click());
+    const confirmDialog = document.body.querySelector('[role="alertdialog"]');
+    const confirmButton = [...(confirmDialog?.querySelectorAll('button') ?? [])].find(
+      (button) => button.textContent === 'Удалить'
+    );
+    act(() => confirmButton?.click());
+    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(onDelete).toHaveBeenCalledOnce();
   } finally {
     act(() => root.unmount());
     container.remove();
@@ -476,36 +480,19 @@ it('measures and reclamps base, delete, and action-menu states inside the viewpo
     if (!deleteButton) {
       throw new Error('Expected delete action');
     }
-    popoverHeight = 320;
     act(() => deleteButton.click());
-    expect(actions.setSettingsOpen).toHaveBeenCalledWith(false);
-    act(() =>
-      root.render(
-        <DesignReviewPopover
-          actions={actions}
-          open={true}
-          state={{ ...state, settingsOpen: false, anchor: { x: 310, y: 230 } }}
-        />
-      )
-    );
-    act(() => {
-      (resizeCallback as ResizeObserverCallback)([], {} as ResizeObserver);
-    });
-    const deleteConfirmation = container.querySelector<HTMLElement>(
-      '[data-ui="content.design-review.delete-confirmation"]'
-    );
-    expect(deleteConfirmation).not.toBeNull();
-    expect(deleteConfirmation?.className).not.toContain('absolute');
-    expect(deleteConfirmation?.closest('.overflow-y-auto')).not.toBeNull();
+    const confirmDialog = document.body.querySelector<HTMLElement>('[role="alertdialog"]');
+    expect(confirmDialog).not.toBeNull();
     expect(popover.style.top).toBe('12px');
 
-    const cancelButton = [...container.querySelectorAll('button')].find(
+    const cancelButton = [...(confirmDialog?.querySelectorAll('button') ?? [])].find(
       (button) => button.textContent === 'Отмена'
     );
     if (!cancelButton) {
       throw new Error('Expected delete cancellation');
     }
     act(() => cancelButton.click());
+    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull();
     act(() => {
       root.render(
         <DesignReviewPopover
@@ -754,9 +741,7 @@ it('collapses delete confirmation when the same selection is reopened', () => {
     );
     if (!deleteButton) throw new Error('Expected delete action');
     act(() => deleteButton.click());
-    expect(
-      container.querySelector('[data-ui="content.design-review.delete-confirmation"]')
-    ).not.toBeNull();
+    expect(document.body.querySelector('[role="alertdialog"]')).not.toBeNull();
 
     act(() => {
       root.render(
@@ -777,12 +762,22 @@ it('collapses delete confirmation when the same selection is reopened', () => {
       );
     });
 
-    expect(
-      container.querySelector('[data-ui="content.design-review.delete-confirmation"]')
-    ).toBeNull();
+    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull();
   } finally {
     act(() => root.unmount());
     container.remove();
     vi.unstubAllGlobals();
   }
+});
+
+it('shows a local delete error alert while keeping the selected popover open', () => {
+  const markup = renderToStaticMarkup(
+    <DesignReviewPopover actions={actions} deleteError open state={state} />
+  );
+  const root = document.createElement('div');
+  root.innerHTML = markup;
+
+  const alert = root.querySelector('[data-ui="content.design-review.delete-error"]');
+  expect(alert?.getAttribute('role')).toBe('alert');
+  expect(alert?.textContent?.trim().length).toBeGreaterThan(0);
 });

@@ -111,10 +111,11 @@ function button(key: TranslationKey): HTMLButtonElement {
   if (!match) throw new Error(`Missing button: ${label}`);
   return match;
 }
-it('keeps Close and Collapse separate from element feedback and retains content while hidden', () => {
+it('keeps Close and Collapse separate, hides body on collapse, and unmounts on close', () => {
   const props = createProps();
   selectElement(props);
   render(props);
+  expect(host.querySelector('[data-tool-fields="inspect"]')).not.toBeNull();
   act(() => button('content.designReview.workspaceCollapse').click());
   expect(props.workspace.toggleCollapsed).toHaveBeenCalledOnce();
   expect(props.workspace.close).not.toHaveBeenCalled();
@@ -123,21 +124,27 @@ it('keeps Close and Collapse separate from element feedback and retains content 
   expect(button('content.designReview.workspaceExpand').getAttribute('aria-expanded')).toBe(
     'false'
   );
-  expect(
-    host.querySelector<HTMLElement>('header')!.nextElementSibling?.getAttribute('style')
-  ).toContain('display: none');
+  const collapsedBody = host.querySelector<HTMLElement>('header')!
+    .nextElementSibling as HTMLElement | null;
+  expect(collapsedBody).not.toBeNull();
+  expect(collapsedBody!.hidden).toBe(true);
+  expect(collapsedBody!.style.display).toBe('none');
+  expect(host.querySelector('[data-tool-fields="inspect"]')).not.toBeNull();
   act(() => button('content.designReview.workspaceExpand').click());
   act(() => button('content.designReview.close').click());
   expect(props.workspace.close).toHaveBeenCalledOnce();
   expect(props.actions.close).not.toHaveBeenCalled();
   props.workspace.collapsed = false;
   render(props);
+  expect(collapsedBody!.hidden).toBe(false);
+  expect(host.querySelector('[data-tool-fields="inspect"]')).not.toBeNull();
   act(() => button('content.designReview.workspaceComment').click());
   expect(props.workspace.comment).toHaveBeenCalledOnce();
   props.open = false;
   render(props);
   expect(host.querySelector('aside')!.hidden).toBe(true);
   expect(host.querySelector('aside')!.style.display).toBe('none');
+  expect(host.querySelector('[data-tool-fields="inspect"]')).toBeNull();
 });
 it('navigates to the exact parent or chosen child and disables missing directions', () => {
   const props = createProps();
@@ -189,6 +196,7 @@ it('uses a disclosure for Measure hierarchy and renders its dedicated controls',
   });
   expect(tree.open).toBe(true);
   expect(host.querySelector('[data-measure-fields]')).not.toBeNull();
+  expect(host.querySelector('[data-tool-fields="inspect"]')).toBeNull();
   props.tool = 'move';
   render(props);
   expect(host.querySelector('[data-measure-fields]')).toBeNull();

@@ -8,7 +8,16 @@ import {
   isRecentCaptureEditorAssetCapability,
 } from '@sniptale/runtime-contracts/protocol/content-privileged-action';
 import { describe, expect, it, vi } from 'vitest';
-import { createContentDevRuntimeController } from './dev-surface-content-runtime';
+import {
+  DESIGN_REVIEW_SESSION_PORT,
+  parseDesignReviewSessionReply,
+  type DesignReviewSessionReply,
+  type DesignReviewSessionRequest,
+} from '../../../apps/extension/src/contracts/design-review-session';
+import {
+  createContentDevRuntimeController,
+  installContentDevDesignReviewSessionPortMock,
+} from './dev-surface-content-runtime';
 import { isRuntimeResponseOverrideHandler } from './browser-mocks/browser-mocks.types';
 
 async function invoke(
@@ -213,5 +222,100 @@ describe('dev-surface-content-runtime', () => {
 
     controller.reset();
     expect(controller.getState().ai.scenario).toBe('success');
+  });
+
+  it('handles local DESIGN_REVIEW_SESSION_PORT open, save, stale, clear, and resume lifecycle', async () => {
+    const controller = createContentDevRuntimeController();
+    const port = controller.designReviewSession.createPort();
+
+    const send = (request: DesignReviewSessionRequest): Promise<DesignReviewSessionReply> =>
+      new Promise((resolve) => {
+        const listener = (message: unknown) => {
+          port.onMessage.removeListener(listener);
+          const parsed = parseDesignReviewSessionReply(message);
+          expect(parsed).not.toBeNull();
+          resolve(parsed!);
+        };
+        port.onMessage.addListener(listener);
+        port.postMessage(request);
+      });
+
+    const openReply = await send({
+      kind: 'open',
+      requestId: '40000000-0000-4000-8000-000000000001',
+    });
+    expect(openReply.status).toBe('ready');
+    expect(openReply.lease).toBeTruthy();
+    expect(openReply.revision).toBe(0);
+    expect(openReply.available).toBe(false);
+
+    const saveReply = await send({
+      kind: 'save',
+      requestId: '40000000-0000-4000-8000-000000000002',
+      lease: openReply.lease!,
+      expectedRevision: 0,
+      payload: '{"version":1,"entries":[]}',
+    });
+    expect(saveReply.status).toBe('ready');
+    expect(saveReply.revision).toBe(1);
+
+    const staleReply = await send({
+      kind: 'save',
+      requestId: '40000000-0000-4000-8000-000000000003',
+      lease: openReply.lease!,
+      expectedRevision: 0,
+      payload: '{"version":1,"entries":["stale"]}',
+    });
+    expect(staleReply.status).toBe('stale');
+    expect(staleReply.revision).toBe(1);
+
+    controller.designReviewSession.setClearDelay(25);
+    const pendingClear = send({
+      kind: 'clear',
+      requestId: '40000000-0000-4000-8000-000000000004',
+      lease: openReply.lease!,
+      expectedRevision: 1,
+      payload: '{"version":1,"entries":[]}',
+    });
+    expect(controller.getState().designReviewSession.clearCount).toBe(0);
+    const clearReply = await pendingClear;
+    expect(clearReply.status).toBe('ready');
+    expect(clearReply.revision).toBe(2);
+
+    controller.designReviewSession.setPayload(null);
+    controller.designReviewSession.setResumablePayload('{"version":1,"resumed":true}');
+    const resumeReply = await send({
+      kind: 'resume',
+      requestId: '40000000-0000-4000-8000-000000000005',
+      lease: openReply.lease!,
+      expectedRevision: 2,
+    });
+    expect(resumeReply.status).toBe('ready');
+    expect(resumeReply.payload).toBe('{"version":1,"resumed":true}');
+    expect(controller.getState().designReviewSession.saveCount).toBe(1);
+    expect(controller.getState().designReviewSession.clearCount).toBe(1);
+    expect(controller.getState().designReviewSession.resumeCount).toBe(1);
+
+    port.disconnect();
+    controller.reset();
+    expect(controller.getState().designReviewSession.hasPayload).toBe(false);
+    expect(controller.getState().designReviewSession.revision).toBe(0);
+  });
+
+  it('intercepts only DESIGN_REVIEW_SESSION_PORT in chrome.runtime.connect', () => {
+    const controller = createContentDevRuntimeController();
+    const fallbackPort = { name: 'other-port' } as chrome.runtime.Port;
+    const baseConnect = vi.fn(() => fallbackPort);
+    const fakeHost = { chrome: { runtime: { connect: baseConnect } } };
+
+    installContentDevDesignReviewSessionPortMock(() => controller.designReviewSession, fakeHost);
+
+    const reviewPort = fakeHost.chrome.runtime.connect({ name: DESIGN_REVIEW_SESSION_PORT });
+    expect(reviewPort.name).toBe(DESIGN_REVIEW_SESSION_PORT);
+    expect(baseConnect).not.toHaveBeenCalled();
+
+    const otherPort = fakeHost.chrome.runtime.connect({ name: 'other-port' });
+    expect(otherPort).toBe(fallbackPort);
+    expect(baseConnect).toHaveBeenCalledOnce();
   });
 });

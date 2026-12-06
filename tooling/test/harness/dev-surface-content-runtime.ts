@@ -10,6 +10,13 @@ import type {
   ContentPrivilegedActionTrustedEventProof,
   RecentCaptureEditorAssetCapability,
 } from '@sniptale/runtime-contracts/protocol/content-privileged-action';
+import {
+  DESIGN_REVIEW_SESSION_PORT,
+  parseDesignReviewSessionReply,
+  parseDesignReviewSessionRequest,
+  type DesignReviewSessionReply,
+} from '../../../apps/extension/src/contracts/design-review-session';
+import { ChromeEvent } from './browser-mocks/browser-mocks.shared';
 import type { RuntimeResponseOverride } from './browser-mocks/browser-mocks.types';
 import {
   createContentDevAiRuntimeController,
@@ -29,6 +36,27 @@ type FrameAnnotationRasterReference = Parameters<
 const FORK_SESSION_STORAGE_KEY = 'sniptale-dev-surface:annotation-fork-session';
 const TOKEN_TTL_MS = 120_000;
 
+export interface ContentDevDesignReviewSessionState {
+  hasPayload: boolean;
+  hasResumablePayload: boolean;
+  revision: number;
+  sessionId: string;
+  openCount: number;
+  saveCount: number;
+  clearCount: number;
+  resumeCount: number;
+}
+
+export interface ContentDevDesignReviewSessionController {
+  createPort: () => chrome.runtime.Port;
+  getPayload: () => string | null;
+  getState: () => ContentDevDesignReviewSessionState;
+  setPayload: (payload: string | null) => void;
+  setResumablePayload: (payload: string | null) => void;
+  setClearDelay: (milliseconds: number) => void;
+  reset: () => void;
+}
+
 export interface ContentDevRuntimeState {
   screenshotModeEnabled: boolean;
   viewport: AppliedViewportPresetPayload | null;
@@ -38,15 +66,242 @@ export interface ContentDevRuntimeState {
   forkRevision: number;
   forkPayload: string | null;
   ai: ContentDevAiState;
+  designReviewSession: ContentDevDesignReviewSessionState;
 }
 
 export interface ContentDevRuntimeController {
   ai: ContentDevAiRuntimeController;
+  designReviewSession: ContentDevDesignReviewSessionController;
   responses: Record<string, RuntimeResponseOverride>;
   getState: () => ContentDevRuntimeState;
   setAiScenario: (scenario: ContentDevAiScenario) => void;
   setViewport: (viewport: AppliedViewportPresetPayload | null) => void;
   reset: () => void;
+}
+
+type RuntimeWithConnect = {
+  connect?: (connectInfo?: chrome.runtime.ConnectInfo) => chrome.runtime.Port;
+};
+
+type ChromeGlobalHost = {
+  chrome?: {
+    runtime?: RuntimeWithConnect;
+  };
+};
+
+const wrappedDesignReviewConnects = new WeakSet<NonNullable<RuntimeWithConnect['connect']>>();
+
+function createDeterministicUuid(group: '8000' | '9000', seq: number): string {
+  return `20000000-0000-4000-${group}-${String(seq).padStart(12, '0')}`;
+}
+
+/**
+ * Local in-memory port owner for DESIGN_REVIEW_SESSION_PORT without a background worker.
+ * Enforces contract validation, leases, and optimistic revision checks.
+ */
+export function createContentDevDesignReviewSessionController(): ContentDevDesignReviewSessionController {
+  let sessionSeq = 1;
+  let leaseSeq = 0;
+  let sessionId = createDeterministicUuid('8000', sessionSeq);
+  let activeLease: string | null = null;
+  let revision = 0;
+  let payload: string | null = null;
+  let resumablePayload: string | null = null;
+  let openCount = 0;
+  let saveCount = 0;
+  let clearCount = 0;
+  let resumeCount = 0;
+  let clearDelay = 0;
+
+  const isAvailable = () => payload === null && resumablePayload !== null;
+
+  const createPort = (): chrome.runtime.Port => {
+    const onDisconnect = new ChromeEvent<[chrome.runtime.Port]>();
+    const onMessage = new ChromeEvent<[unknown, chrome.runtime.Port]>();
+    let disconnected = false;
+    let portLease: string | null = null;
+
+    const emitReply = (reply: DesignReviewSessionReply) => {
+      if (disconnected) return;
+      const validated = parseDesignReviewSessionReply(reply);
+      if (!validated) return;
+      onMessage.emit(validated, port);
+    };
+
+    const port = {
+      name: DESIGN_REVIEW_SESSION_PORT,
+      onDisconnect,
+      onMessage,
+      postMessage: (raw: unknown) => {
+        if (disconnected) return;
+        const request = parseDesignReviewSessionRequest(raw);
+        if (!request) {
+          port.disconnect();
+          return;
+        }
+
+        const respond = () => {
+          if (disconnected) return;
+
+          if (request.kind === 'open') {
+            leaseSeq += 1;
+            activeLease = createDeterministicUuid('9000', leaseSeq);
+            portLease = activeLease;
+            openCount += 1;
+            emitReply({
+              requestId: request.requestId,
+              status: 'ready',
+              lease: activeLease,
+              sessionId,
+              revision,
+              available: isAvailable(),
+              ...(payload !== null ? { payload } : {}),
+            });
+            return;
+          }
+
+          if (!activeLease || request.lease !== activeLease || request.lease !== portLease) {
+            emitReply({
+              requestId: request.requestId,
+              status: 'refused',
+              lease: null,
+              sessionId,
+              revision,
+              available: isAvailable(),
+            });
+            return;
+          }
+
+          if (request.expectedRevision !== revision) {
+            emitReply({
+              requestId: request.requestId,
+              status: 'stale',
+              lease: activeLease,
+              sessionId,
+              revision,
+              available: isAvailable(),
+              ...(payload !== null ? { payload } : {}),
+            });
+            return;
+          }
+
+          if (request.kind === 'save') {
+            payload = request.payload;
+            resumablePayload = null;
+            revision += 1;
+            saveCount += 1;
+            emitReply({
+              requestId: request.requestId,
+              status: 'ready',
+              lease: activeLease,
+              sessionId,
+              revision,
+              available: false,
+            });
+            return;
+          }
+
+          if (request.kind === 'clear') {
+            payload = request.payload;
+            resumablePayload = null;
+            revision += 1;
+            clearCount += 1;
+            emitReply({
+              requestId: request.requestId,
+              status: 'ready',
+              lease: activeLease,
+              sessionId,
+              revision,
+              available: false,
+            });
+            return;
+          }
+
+          if (resumablePayload === null) {
+            emitReply({
+              requestId: request.requestId,
+              status: 'refused',
+              lease: activeLease,
+              sessionId,
+              revision,
+              available: false,
+            });
+            return;
+          }
+
+          payload = resumablePayload;
+          resumablePayload = null;
+          revision += 1;
+          resumeCount += 1;
+          emitReply({
+            requestId: request.requestId,
+            status: 'ready',
+            lease: activeLease,
+            sessionId,
+            revision,
+            available: false,
+            payload,
+          });
+        };
+        if (request.kind === 'clear' && clearDelay > 0) {
+          setTimeout(respond, clearDelay);
+        } else {
+          queueMicrotask(respond);
+        }
+      },
+      disconnect: () => {
+        if (disconnected) return;
+        disconnected = true;
+        if (portLease !== null && activeLease === portLease) {
+          activeLease = null;
+        }
+        onDisconnect.emit(port);
+      },
+    } as chrome.runtime.Port;
+
+    return port;
+  };
+
+  return {
+    createPort,
+    getPayload: () => payload,
+    getState: () => ({
+      hasPayload: payload !== null,
+      hasResumablePayload: resumablePayload !== null,
+      revision,
+      sessionId,
+      openCount,
+      saveCount,
+      clearCount,
+      resumeCount,
+    }),
+    setPayload: (nextPayload) => {
+      payload = nextPayload;
+      resumablePayload = null;
+      if (nextPayload !== null) {
+        revision += 1;
+      }
+    },
+    setResumablePayload: (nextPayload) => {
+      resumablePayload = nextPayload;
+    },
+    setClearDelay: (milliseconds) => {
+      clearDelay = Number.isFinite(milliseconds) ? Math.max(0, Math.min(5000, milliseconds)) : 0;
+    },
+    reset: () => {
+      sessionSeq += 1;
+      sessionId = createDeterministicUuid('8000', sessionSeq);
+      activeLease = null;
+      revision = 0;
+      payload = null;
+      resumablePayload = null;
+      openCount = 0;
+      saveCount = 0;
+      clearCount = 0;
+      resumeCount = 0;
+      clearDelay = 0;
+    },
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -188,9 +443,10 @@ export function createContentDevRuntimeController(options?: {
     ...(options?.aiScenario === undefined ? {} : { scenario: options.aiScenario }),
     ...(options?.aiTiming === undefined ? {} : { timing: options.aiTiming }),
   });
+  const designReviewSessionController = createContentDevDesignReviewSessionController();
   let tokenSeq = 0;
 
-  const state: Omit<ContentDevRuntimeState, 'ai'> = {
+  const state: Omit<ContentDevRuntimeState, 'ai' | 'designReviewSession'> = {
     screenshotModeEnabled: true,
     viewport: null,
     lastSavedAssetId: null,
@@ -355,8 +611,13 @@ export function createContentDevRuntimeController(options?: {
 
   return {
     ai: aiController,
+    designReviewSession: designReviewSessionController,
     responses,
-    getState: () => ({ ...state, ai: aiController.getState() }),
+    getState: () => ({
+      ...state,
+      ai: aiController.getState(),
+      designReviewSession: designReviewSessionController.getState(),
+    }),
     setAiScenario: (scenario) => {
       aiController.setScenario(scenario);
     },
@@ -373,8 +634,37 @@ export function createContentDevRuntimeController(options?: {
       state.forkRevision += 1;
       writeStoredForkPayload(null);
       aiController.reset();
+      designReviewSessionController.reset();
     },
   };
+}
+
+/** Wraps chrome.runtime.connect for DESIGN_REVIEW_SESSION_PORT only, delegating all other ports. */
+export function installContentDevDesignReviewSessionPortMock(
+  resolveController: () => ContentDevDesignReviewSessionController | null,
+  host: ChromeGlobalHost = globalThis as ChromeGlobalHost
+): void {
+  const runtime = host.chrome?.runtime;
+  if (!runtime || typeof runtime.connect !== 'function') return;
+  const baseConnect = runtime.connect;
+  if (wrappedDesignReviewConnects.has(baseConnect)) return;
+
+  const wrappedConnect = (connectInfo?: chrome.runtime.ConnectInfo): chrome.runtime.Port => {
+    if (connectInfo?.name === DESIGN_REVIEW_SESSION_PORT) {
+      const controller = resolveController();
+      if (controller) {
+        return controller.createPort();
+      }
+    }
+    return baseConnect.call(runtime, connectInfo);
+  };
+  wrappedDesignReviewConnects.add(wrappedConnect);
+
+  Object.defineProperty(runtime, 'connect', {
+    configurable: true,
+    writable: true,
+    value: wrappedConnect,
+  });
 }
 
 let activeController: ContentDevRuntimeController | null = null;
@@ -390,4 +680,5 @@ export function createContentDevRuntimeResponses(): Record<string, RuntimeRespon
 
 export function installContentDevRuntimeMocks(): void {
   installContentDevAiTextPortMock(() => activeController?.ai ?? null);
+  installContentDevDesignReviewSessionPortMock(() => activeController?.designReviewSession ?? null);
 }
