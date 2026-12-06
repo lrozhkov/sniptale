@@ -146,9 +146,26 @@ export function createFloatingFocusOwner(
   };
 
   const onKey = (event: Event) => {
-    if (!(event instanceof KeyboardEvent)) return;
+    // The content bridge replays editable keydown locally as an ordinary Event.
+    // This metadata is used solely for presentation, never for admitting an action.
+    const localKey =
+      event.currentTarget instanceof ShadowRoot &&
+      event.type === 'keydown' &&
+      !event.composed &&
+      !event.isTrusted &&
+      'key' in event &&
+      typeof event.key === 'string' &&
+      'ctrlKey' in event &&
+      typeof event.ctrlKey === 'boolean' &&
+      'metaKey' in event &&
+      typeof event.metaKey === 'boolean' &&
+      'altKey' in event &&
+      typeof event.altKey === 'boolean';
+    if (!(event instanceof KeyboardEvent) && !localKey) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.key === 'Escape' || MODIFIER_KEYS.has(event.key)) return;
+    if (typeof event.key !== 'string' || event.key === 'Escape' || MODIFIER_KEYS.has(event.key)) {
+      return;
+    }
     keyboard = true;
     syncModalityRoot();
     clearPointerPresentation();

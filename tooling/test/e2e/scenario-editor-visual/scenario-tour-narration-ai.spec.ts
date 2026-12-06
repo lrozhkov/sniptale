@@ -341,8 +341,8 @@ for (const [locale, theme, viewport] of [
     await selector.focus();
     await selector.press('Enter');
     const menu = form(page).locator('.sniptale-dropdown-menu');
-    await menu.getByRole('textbox').fill('Alternate');
-    const option = menu.getByRole('button', { name: 'Alternate fixture speech', exact: true });
+    await menu.getByRole('combobox').fill('Alternate');
+    const option = menu.getByRole('option', { name: 'Alternate fixture speech', exact: true });
     await option.focus();
     await option.press('Enter');
     await expect(selector).toContainText('Alternate fixture speech');
@@ -382,7 +382,7 @@ for (const [locale, theme, viewport] of [
       await selector.click();
       await form(page)
         .locator('.sniptale-dropdown-menu')
-        .getByRole('button', { name: 'Alternate fixture speech', exact: true })
+        .getByRole('option', { name: 'Alternate fixture speech', exact: true })
         .click();
     };
     await chooseAlternate();
@@ -625,7 +625,7 @@ for (const [locale, theme, viewport] of [
     await openSingle(page, locale);
     await approve(page);
     await form(page).locator('.sniptale-ai-model-selector-trigger').click();
-    await form(page).getByRole('button', { name: 'Alternate fixture speech', exact: true }).click();
+    await form(page).getByRole('option', { name: 'Alternate fixture speech', exact: true }).click();
     await expect(form(page).locator('[data-ai-consent]')).not.toBeChecked();
     await expect(form(page).locator('[data-ai-generate]')).toBeDisabled();
     expect(await requests(page)).toEqual([]);

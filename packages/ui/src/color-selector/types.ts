@@ -18,6 +18,7 @@ export interface CompactColorSelectorProps {
   allowTransparent?: boolean;
   className?: string;
   disabled?: boolean;
+  layerClassName?: string;
   floatingBoundaryRef?: RefObject<HTMLElement | null>;
   floatingPlacement?: 'auto' | 'side';
   label: string;
@@ -29,6 +30,8 @@ export interface CompactColorSelectorProps {
   /** Show palette swatches above picker controls for compact drawing tool palettes. */
   paletteInPicker?: boolean;
   pickerOnly?: boolean;
+  /** Let a pointer edit the visible hex input directly without selecting its entire value. */
+  nativeValuePointerEditing?: boolean;
   recentColors?: readonly string[];
   title: string;
   /** Swatch presentation shows the editable formatted value beside the picker swatch. */

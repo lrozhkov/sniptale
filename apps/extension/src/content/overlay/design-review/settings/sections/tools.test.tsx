@@ -25,6 +25,7 @@ import type {
   PagePreparationHistoryBridge,
   FrameSessionSnapshot,
 } from '../../../../parser/page-preparation/history/types';
+import * as snapshots from '../../../../selection/design-review/snapshot';
 import { readPageStyleSelectionSnapshot } from '../../../../selection/design-review/snapshot';
 import {
   createPageStyleValuesFromPatch,
@@ -35,6 +36,7 @@ import type { DesignReviewActions, DesignReviewViewState } from '../../types';
 import { ReviewToolsSection } from './tools';
 import { DesignReviewMoveSurface } from '../../tools/move';
 import { InspectorLayout } from '../../../../../ui/compact-inspector-controls/layout';
+import { translate, type TranslationKey } from '../../../../../platform/i18n';
 import { useState } from 'react';
 
 let root: Root;
@@ -164,7 +166,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+async function openSection(key: TranslationKey) {
+  const button = host.querySelector<HTMLButtonElement>(
+    `nav button[aria-label="${translate(key)}"]`
+  );
+  if (!button) throw new Error(`Missing section: ${key}`);
+  await act(async () => button.click());
+}
+
 async function css(value: string) {
+  if (!host.querySelector('textarea')) await openSection('content.designReview.directCss');
   const field = host.querySelector('textarea')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
@@ -254,6 +265,7 @@ it('commits one pointer gesture and restores the exact prior inline value on can
 
 it('preserves source and draft when a chosen target disappears and releases comparison on disable', async () => {
   await act(async () => root.render(<Harness />));
+  await openSection('content.designReview.directCss');
   const field = host.querySelector('textarea')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
@@ -304,6 +316,7 @@ it('restores important translation without a residual report change after pointe
 
 it('cancels only the current CSS focus edit and leaves the saved per-target draft', async () => {
   await act(async () => root.render(<Harness />));
+  await openSection('content.designReview.directCss');
   const field = host.querySelector('textarea')!;
   await act(async () => {
     tools.cssDrafts.write(target, 'Target', 'color: red;');
@@ -375,6 +388,7 @@ it('preserves pending CSS apply across collapse, close, and target switch withou
   document.body.append(secondTarget);
 
   await act(async () => root.render(<Harness applyOverride={applyOverride} />));
+  await openSection('content.designReview.directCss');
   const field = host.querySelector('textarea')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
@@ -405,6 +419,7 @@ it('preserves pending CSS apply across collapse, close, and target switch withou
   // Close (unmount body) and reopen preserves per-target pending state & draft in session owner.
   await act(async () => root.render(<Harness mounted={false} applyOverride={applyOverride} />));
   await act(async () => root.render(<Harness mounted applyOverride={applyOverride} />));
+  await openSection('content.designReview.directCss');
   expect(host.querySelector('textarea')!.value).toBe('color: red;');
   expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
   await act(async () => {
@@ -494,4 +509,79 @@ it('restores host-authored class translate on Move Reset by removing only the in
   expect(target.style.translate).toBe('');
   expect(getComputedStyle(target).translate).toBe('24px 12px');
   expect(browserAnnotationSession.captureSnapshot().domRecords).toHaveLength(0);
+});
+
+it('exposes CSS and Computed Styles categories and preserves state across switches', async () => {
+  await act(async () => root.render(<Harness />));
+  expect(host.querySelector('[data-ui="content.design-review.css-section"] > summary')).toBeNull();
+  expect(
+    host.querySelector('[data-ui="content.design-review.computed-section"] > summary')
+  ).toBeNull();
+  await openSection('content.designReview.directCss');
+  expect(host.querySelector('[data-ui="content.design-review.css-section"]')).not.toBeNull();
+  const area = host.querySelector('textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+      area,
+      'color: red;'
+    );
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await openSection('content.designReview.inspectStyles');
+  expect(host.querySelector('[data-ui="content.design-review.computed-section"]')).not.toBeNull();
+  const copyLabel = translate('content.designReview.computedCopy');
+  const copy = host.querySelector<HTMLButtonElement>(`button[aria-label="${copyLabel}"]`)!;
+  expect(copy.title).toBe(copyLabel);
+  expect(copy.textContent).toBe('');
+  expect(copy.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+  const filter = host.querySelector<HTMLInputElement>(
+    `input[aria-label="${translate('content.designReview.computedFilter')}"]`
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      filter,
+      'color'
+    );
+    filter.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await openSection('content.designReview.directCss');
+  expect(host.querySelector('textarea')!.value).toBe('color: red;');
+  await openSection('content.designReview.inspectStyles');
+  expect(
+    host.querySelector('[data-ui="content.design-review.computed-filter"]')?.className
+  ).toContain('sniptale-inspector-search');
+  expect(
+    host.querySelector<HTMLInputElement>(
+      `input[aria-label="${translate('content.designReview.computedFilter')}"]`
+    )!.value
+  ).toBe('color');
+  const clearFilter = host.querySelector<HTMLButtonElement>(
+    '[data-ui="content.design-review.computed-filter"] .sniptale-field-clear'
+  );
+  expect(clearFilter).not.toBeNull();
+  await act(async () => clearFilter!.click());
+  expect(
+    host.querySelector<HTMLInputElement>(
+      `input[aria-label="${translate('content.designReview.computedFilter')}"]`
+    )!.value
+  ).toBe('');
+});
+
+it('refreshes the full selection only after deferred Move completion', async () => {
+  const read = vi.spyOn(snapshots, 'readPageStyleSelectionSnapshot');
+  try {
+    await act(async () => root.render(<Harness tool="move" />));
+    read.mockClear();
+    await act(async () => {
+      await tools.apply([{ property: 'translate', value: '4px 8px' }], true);
+      await tools.apply([{ property: 'translate', value: '8px 16px' }], true);
+    });
+    expect(target.style.translate).toBe('8px 16px');
+    expect(read).not.toHaveBeenCalled();
+    await act(async () => tools.finish());
+    expect(read).toHaveBeenCalled();
+    expect(host.textContent).toContain(`X 8 · Y 16 ${translate('content.callout.unitPxSuffix')}`);
+  } finally {
+    read.mockRestore();
+  }
 });

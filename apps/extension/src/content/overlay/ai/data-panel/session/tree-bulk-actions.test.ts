@@ -14,19 +14,15 @@ function createBaseState() {
   return {
     dataContainerRef: { current: null },
     isDataSpoilerOpen: true,
-    jsonPreviewRef: { current: null },
-    setCopied: vi.fn(),
     setExcludedColumns: vi.fn(),
     setIsDataResizing: vi.fn(),
     setIsDataSpoilerOpen: vi.fn(),
-    setIsJsonResizing: vi.fn(),
     setTreeState: vi.fn(),
   };
 }
 
 function createDerivedState() {
   return {
-    formattedJSON: '{"name":"Alice"}',
     isAnyExpanded: true,
     isAnySelected: false,
   };

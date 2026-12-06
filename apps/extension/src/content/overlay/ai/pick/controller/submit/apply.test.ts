@@ -266,3 +266,14 @@ describe('ai-pick-controller-submit-apply', () => {
     expectNoAppliedTargetsKeepsEditorOpen
   );
 });
+
+it('keeps an all-stale apply visible without duplicating the retained review failure as a toast', async () => {
+  applyAiChangesWithHistoryMock.mockReturnValue({ appliedCount: 0, notFoundCount: 1, targets: [] });
+  const context = { ...createContext(), setFailure: vi.fn() };
+  const requestId = context.requestGate.begin();
+  expect(
+    await applyAiResponseChanges(createParsedResponse(), context.treeData, context, requestId)
+  ).toBe(false);
+  expect(context.completeAiPickApply).not.toHaveBeenCalled();
+  expect(showToastMock).not.toHaveBeenCalled();
+});

@@ -13,6 +13,7 @@ import { translate } from '../../../../../platform/i18n';
 import { ProductField, ProductTextarea } from '@sniptale/ui/product-form-controls';
 import type { useAIModalState } from '../session';
 import { AIModalPromptActions } from './prompt-actions';
+import { useAIComposerKeyboardFocus } from './composer-focus';
 
 export function AIModalPromptField(props: {
   disabled: boolean;
@@ -27,6 +28,7 @@ export function AIModalPromptField(props: {
   templatesLoading: boolean;
   onSelectTemplate: ReturnType<typeof useAIModalState>['handleSelectTemplate'];
 }) {
+  const composerFocus = useAIComposerKeyboardFocus();
   const hintId = useId();
   const voiceErrorId = useId();
   const hasVoiceError = props.voice.state.errorCode !== null;
@@ -65,14 +67,21 @@ export function AIModalPromptField(props: {
       >
         {translate('aiModal.promptLabel')}
       </label>
-      <div className="sniptale-ai-modal-prompt-field sniptale-ai-drawer-composer-box">
+      <div
+        className="sniptale-ai-modal-prompt-field sniptale-ai-drawer-composer-box"
+        data-keyboard-focus={composerFocus.keyboardFocus || undefined}
+      >
         <ProductTextarea
           ref={props.textareaRef as Ref<HTMLTextAreaElement>}
           aria-describedby={[hintId, hasVoiceError ? voiceErrorId : null].filter(Boolean).join(' ')}
           className="sniptale-ai-modal-prompt-textarea sniptale-compact-text-scroll"
           id="ai-prompt"
           value={props.prompt}
+          onFocus={composerFocus.onFocus}
+          onBlur={composerFocus.clear}
+          onPointerDown={composerFocus.clear}
           onChange={(event) => {
+            composerFocus.clear();
             if (props.voice.state.active || props.voice.state.pending) props.voice.actions.cancel();
             resizePromptTextarea(event.currentTarget);
             props.setPrompt(event.target.value);

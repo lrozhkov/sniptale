@@ -54,13 +54,7 @@
   max-width: calc(100% - 104px);
 }
 
-.sniptale-ai-modal-template-select {
-  width: 146px;
-  max-width: calc(100% - 34px);
-}
-
 .sniptale-ai-modal-template-menu {
-  width: min(620px, calc(100vw - 24px)) !important;
   max-height: 286px;
   overflow-x: hidden;
 }
@@ -331,11 +325,6 @@
   max-width: calc(100% - 88px);
 }
 
-.sniptale-ai-modal-adopted .sniptale-ai-modal-template-select {
-  width: 180px;
-  max-width: calc(100% - 36px);
-}
-
 .sniptale-ai-modal-adopted .sniptale-ai-modal-prompt-voice-control {
   left: auto;
   right: auto;
@@ -399,25 +388,41 @@
 }
 
 .sniptale-ai-template-menu-adopted.sniptale-ai-modal-template-menu {
-  width: min(420px, calc(100vw - 24px)) !important;
   font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
+}
+
+/* Keep the searchable list's grid track constrained by the popup, not its longest label. */
+.sniptale-ai-template-menu-adopted .sniptale-select-options {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  overflow-x: hidden;
+}
+
+.sniptale-ai-template-menu-adopted .sniptale-select-option {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .sniptale-ai-template-menu-adopted .sniptale-select-value-label-menu {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
   font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .sniptale-ai-template-menu-adopted .sniptale-select-option-description {
+  min-width: 0;
+  max-width: 100%;
   color: var(--sniptale-color-text-secondary);
   font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .sniptale-ai-template-menu-adopted .sniptale-select-option:focus-visible {
-  outline: 2px solid var(--sniptale-color-border-accent-strong);
+  outline: var(--sniptale-focus-ring-outline, 2px solid var(--sniptale-color-focus-ring));
   outline-offset: -2px;
 }
 
@@ -634,6 +639,8 @@
 }
 
 .sniptale-ai-drawer .sniptale-column-exclusion-item {
+  max-width: 100%;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -749,23 +756,6 @@
   color: var(--sniptale-color-text-secondary);
 }
 
-.sniptale-ai-json-disclosure-wrap {
-  border-top: 1px solid var(--sniptale-color-border-subtle);
-  padding-top: 6px;
-}
-
-.sniptale-ai-json-disclosure-body {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 6px 0 0;
-}
-
-.sniptale-ai-json-disclosure-toolbar {
-  display: flex;
-  justify-content: flex-end;
-}
-
 .sniptale-ai-drawer-composer-region {
   flex: 0 0 auto;
   padding: 8px 12px;
@@ -783,7 +773,8 @@
   color: var(--sniptale-color-text-secondary);
 }
 
-.sniptale-ai-drawer-composer-box {
+.sniptale-ai-drawer-composer-box,
+.sniptale-ai-text-composer-box {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--sniptale-color-border-soft);
@@ -792,18 +783,30 @@
   overflow: visible;
 }
 
-.sniptale-ai-drawer-composer-box:focus-within {
-  border-color: var(--sniptale-color-border-strong);
+.sniptale-ai-drawer-composer-box[data-keyboard-focus='true'],
+.sniptale-ai-text-composer-box[data-keyboard-focus='true'] {
+  outline: var(--sniptale-focus-ring-outline, 1px solid var(--sniptale-color-focus-ring));
+  outline-offset: 1px;
 }
 
-.sniptale-ai-drawer .sniptale-ai-modal-prompt-textarea {
+.sniptale-ai-drawer .sniptale-ai-modal-prompt-textarea,
+.sniptale-ai-text-composer-box .sniptale-ai-text-composer-input {
   min-height: 60px;
   padding: 8px 10px 6px;
   border: 0 !important;
+  outline: none !important;
   border-radius: 4px 4px 0 0;
-  background: transparent;
+  background: transparent !important;
   box-shadow: none !important;
   font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
+}
+
+.sniptale-ai-drawer.sniptale-ai-modal-adopted .sniptale-ai-modal-prompt-textarea:focus,
+[data-ui='content.ai-text.popover']
+  .sniptale-ai-text-composer-box
+  .sniptale-ai-text-composer-input:focus {
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 .sniptale-ai-drawer-composer-bar {
@@ -812,7 +815,8 @@
   justify-content: space-between;
   gap: 6px;
   padding: 4px 6px 6px;
-  border-top: 1px solid var(--sniptale-color-border-subtle);
+  border-top: 1px solid transparent;
+  background: transparent;
 }
 
 .sniptale-ai-drawer-composer-bar .sniptale-ai-modal-template-picker {
@@ -1028,30 +1032,37 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  border-block: 1px solid var(--sniptale-color-border-soft);
 }
 
 .sniptale-ai-drawer-review-item {
-  border: 1px solid var(--sniptale-color-border-soft);
-  border-radius: 4px;
-  background: var(--sniptale-color-surface-input);
+  min-width: 0;
+  background: transparent;
+}
+
+.sniptale-ai-drawer-review-item + .sniptale-ai-drawer-review-item {
+  border-top: 1px solid var(--sniptale-color-border-soft);
+}
+
+.sniptale-ai-drawer-review-item:is(:hover, :focus-within) {
+  background: color-mix(in srgb, var(--sniptale-color-surface-hover) 45%, transparent);
 }
 
 .sniptale-ai-drawer-review-item-label-row {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 8px 9px;
+  padding: 7px 4px;
   cursor: pointer;
 }
 
-.sniptale-ai-drawer-review-checkbox {
+.sniptale-ai-drawer-review-item-label-row > .sniptale-checkbox {
   margin: 2px 0 0;
   flex: 0 0 auto;
   cursor: pointer;
 }
 
-.sniptale-ai-drawer-review-checkbox:disabled {
+.sniptale-ai-drawer-review-item-label-row > .sniptale-checkbox:disabled {
   cursor: not-allowed;
 }
 
@@ -1064,16 +1075,16 @@
 }
 
 .sniptale-ai-drawer-review-item-name {
-  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+  font: var(--sniptale-font-weight-interface-emphasis) 12px / 16px var(--sniptale-font-interface);
   color: var(--sniptale-color-text-primary);
   overflow-wrap: anywhere;
 }
 
 .sniptale-ai-drawer-review-diff {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 6px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: start;
+  gap: 6px;
   font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
   overflow-wrap: anywhere;
   user-select: text;
@@ -1081,7 +1092,6 @@
 
 .sniptale-ai-drawer-review-before {
   color: var(--sniptale-color-text-secondary);
-  text-decoration: line-through;
 }
 
 .sniptale-ai-drawer-review-arrow {
@@ -1091,7 +1101,15 @@
 
 .sniptale-ai-drawer-review-after {
   color: var(--sniptale-color-text-primary);
-  font-weight: var(--sniptale-font-weight-interface);
+  font-weight: var(--sniptale-font-weight-interface-emphasis);
+}
+
+.sniptale-ai-drawer-review-value {
+  min-width: 0;
+}
+
+.sniptale-ai-drawer-review-diff[data-expanded='true'] .sniptale-ai-drawer-review-value {
+  white-space: pre-wrap;
 }
 
 .sniptale-ai-drawer-review-value[data-empty='true'] {
@@ -1133,19 +1151,157 @@
 
 /* Scoped action and prompt typography for both AI content surfaces (drawer + small text popover). */
 .sniptale-ai-drawer-footer .sniptale-ai-modal-footer-actions button,
-[data-ui='content.ai-text.popover'] [data-ui='content.ai-text.footer'] button {
+[data-ui='content.ai-text.popover'] [data-ui='content.ai-text.footer'] button,
+[data-ui='content.ai-text.popover'] [data-ui='content.ai-text.review-footer'] button {
   font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
 }
 
-.sniptale-ai-drawer-footer
-  .sniptale-ai-modal-footer-actions
-  button[data-command-tone='primary']:not(:disabled),
-[data-ui='content.ai-text.popover']
-  [data-ui='content.ai-text.footer']
-  button[data-command-tone='primary']:not(:disabled) {
-  font-weight: var(--sniptale-font-weight-interface-emphasis);
+@layer utilities {
+  /* Reserve the solid neutral action face for Generate/Apply, not Back, Cancel or Stop. */
+  .sniptale-ai-drawer-footer
+    .sniptale-ai-modal-footer-actions
+    button[data-command-tone='primary']:enabled,
+  [data-ui='content.ai-text.popover']
+    :is([data-ui='content.ai-text.footer'], [data-ui='content.ai-text.review-footer'])
+    button[data-command-tone='primary']:enabled {
+    --sniptale-ai-primary-face: var(--sniptale-color-text-primary);
+    border-color: var(--sniptale-ai-primary-face) !important;
+    background: var(--sniptale-ai-primary-face) !important;
+    color: var(--sniptale-color-surface-panel) !important;
+    font-weight: var(--sniptale-font-weight-interface-emphasis) !important;
+  }
+
+  .sniptale-ai-drawer-footer
+    .sniptale-ai-modal-footer-actions
+    button[data-command-tone='primary']:enabled:hover,
+  [data-ui='content.ai-text.popover']
+    :is([data-ui='content.ai-text.footer'], [data-ui='content.ai-text.review-footer'])
+    button[data-command-tone='primary']:enabled:hover {
+    --sniptale-ai-primary-face: color-mix(
+      in srgb,
+      var(--sniptale-color-text-primary) 85%,
+      var(--sniptale-color-surface-panel)
+    );
+  }
 }
 
 [data-ui='content.ai-text.popover'] .sniptale-textarea {
   font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
+}
+
+.sniptale-ai-drawer-review-diff[data-expanded='false'] .sniptale-ai-drawer-review-value {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sniptale-ai-drawer-review-expand {
+  margin: 0 4px 6px 30px;
+}
+
+.sniptale-ai-drawer-review-expand[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.sniptale-ai-drawer .sniptale-column-exclusion-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The template button stays compact regardless of label length; menu width is independent. */
+.sniptale-ai-template-trigger-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.sniptale-ai-template-icon-select {
+  width: 28px;
+}
+
+.sniptale-ai-template-icon-trigger {
+  width: 28px !important;
+  min-width: 28px !important;
+  padding: 0 !important;
+  --sniptale-field-bg-idle: transparent;
+  --sniptale-field-border-idle: transparent;
+  --sniptale-field-bg-hover: transparent;
+  --sniptale-field-border-hover: transparent;
+  --sniptale-field-bg-active: transparent;
+  --sniptale-field-border-active: transparent;
+}
+
+/* Only the opened menu gives the icon a filled backing. */
+.sniptale-ai-template-icon-select .sniptale-ai-template-icon-trigger.sniptale-select-open {
+  background: var(--sniptale-color-surface-hover);
+  border-color: var(--sniptale-color-border-soft);
+}
+
+.sniptale-ai-template-icon-trigger
+  > :is(.sniptale-select-placeholder, .sniptale-select-value, .sniptale-select-chevron) {
+  display: none;
+}
+
+.sniptale-ai-template-trigger-icon {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  color: var(--sniptale-color-text-secondary);
+}
+
+.sniptale-ai-template-selected-dot {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--sniptale-color-accent);
+  pointer-events: none;
+}
+
+.sniptale-ai-drawer .sniptale-ai-drawer-composer-region {
+  border-top: 0;
+  border-bottom: 1px solid var(--sniptale-color-border-soft);
+}
+
+/* Data tree uses the drawer's data-region scroll. */
+.sniptale-ai-drawer .sniptale-data-container,
+.sniptale-ai-drawer .sniptale-spoiler-content.open {
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  flex-shrink: 0;
+}
+
+.sniptale-ai-drawer .sniptale-ai-data-section {
+  flex: 0 0 auto;
+}
+
+/* The editable field border is still visible on mouse focus; keyboard-only outline follows the shared modality. */
+:is(.sniptale-ai-drawer, [data-ui='content.ai-text.popover'])
+  :is(
+    button,
+    input,
+    summary,
+    textarea:not(.sniptale-ai-text-composer-input, .sniptale-ai-modal-prompt-textarea)
+  ):focus-visible {
+  outline: var(--sniptale-focus-ring-outline, 2px solid var(--sniptale-color-focus-ring));
+  outline-offset: 2px;
+}
+
+:is(.sniptale-ai-drawer, [data-ui='content.ai-text.popover'])
+  [data-focus-restoration='pointer']:focus-visible {
+  outline: none;
+}
+
+[data-sniptale-input-modality='pointer']
+  :is(.sniptale-ai-drawer, [data-ui='content.ai-text.popover'])
+  button:focus-visible,
+:host([data-sniptale-input-modality='pointer'])
+  :is(.sniptale-ai-drawer, [data-ui='content.ai-text.popover'])
+  button:focus-visible {
+  box-shadow: none;
 }

@@ -12,32 +12,6 @@ export async function expandBodyDataPanel() {
   await clickBodyElement('.sniptale-ai-spoiler-toggle');
 }
 
-export async function toggleBodyJsonPreview() {
-  const details = getBodyHarnessContainer()?.querySelector<HTMLDetailsElement>(
-    '[data-ui="ai-modal.json-disclosure"]'
-  );
-  await act(async () => {
-    if (!details) return;
-    details.open = !details.open;
-    details.dispatchEvent(new Event('toggle'));
-  });
-}
-
-export function readBodyJsonPreview() {
-  return getBodyHarnessContainer()?.querySelector('.sniptale-json-preview')?.textContent ?? '';
-}
-
-export async function toggleBodyCheckboxAt(index: number) {
-  const checkboxes = Array.from(
-    getBodyHarnessContainer()?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? []
-  );
-  const checkbox = checkboxes.at(index);
-
-  await act(async () => {
-    checkbox?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-  });
-}
-
 export async function unsetBodyModel() {
   await clickBodyElement('#clear-model');
 }

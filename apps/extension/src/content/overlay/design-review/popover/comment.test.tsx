@@ -217,16 +217,18 @@ it('keeps a neutral field surface while action buttons are pressed and focus cha
   )?.parentElement;
   if (!field) throw new Error('Expected comment field');
   expect(field.dataset['focusModality']).toBe('pointer');
-  expect(field.className).toContain('border-[color:var(--sniptale-color-border-strong)]');
+  expect(field.className).toContain('border-[color:var(--sniptale-color-field-border)]');
   expect(field.className).not.toContain('active:bg-');
-  expect(field.className).toContain('has-[textarea:focus]:ring-1');
+  expect(field.className).toContain('sniptale-design-review-comment-field');
+  expect(field.className).not.toContain('has-[textarea:focus]:ring-1');
   expect(field.className).not.toContain('focus-within:');
 
   act(() => {
     document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Tab' }));
   });
   expect(field.dataset['focusModality']).toBe('keyboard');
-  expect(field.className).toContain('has-[textarea:focus]:ring-1');
+  expect(field.className).toContain('sniptale-design-review-comment-field');
+  expect(field.className).not.toContain('has-[textarea:focus]:ring-1');
   expect(field.className).not.toContain('focus-within:ring-2');
 
   act(() => {

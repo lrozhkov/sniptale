@@ -25,6 +25,7 @@ export {
   closeDesignReviewChecks,
   type DesignReviewTool,
   toggleDesignReviewMeasurements,
+  toggleDesignReviewSelectionFrame,
   toggleDesignReviewMeasurementDetails,
   type DesignReviewModeState,
 } from './mode';

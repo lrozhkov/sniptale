@@ -2,7 +2,14 @@ import { PageToolbarGroup, PageToolbarDivider, PageToolbarSlot } from './page-la
 import { readContentUiScaleCompensation } from '@sniptale/ui/floating-interactions/scale';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import { preventPointerFocusOnMouseDown } from '@sniptale/ui/floating-interactions/toolbar-navigation';
-import React, { useRef, useState, useCallback, useEffect, useSyncExternalStore } from 'react';
+import React, {
+  useRef,
+  useState,
+  useCallback,
+  useEffect,
+  useSyncExternalStore,
+  useContext,
+} from 'react';
 import { Icon } from '@iconify/react';
 import cursorTextIcon from '@iconify-icons/tabler/cursor-text';
 import {
@@ -37,6 +44,7 @@ import { useToolbarMenuDirection } from '../menu/direction';
 import { ModeSelectorButton } from './mode-selector-button';
 import type { ToolbarPageEditingMode } from '../types';
 import { PageControlVisibility, PageProtectedControls } from './control-visibility';
+import { PageToolbarControlsContext } from '../state/page-controls';
 import { isEditableElementTarget } from '../../../../ui/keyboard/editable-target';
 import { isTrustedKeyboardEvent } from '../../../platform/trusted-events';
 import { useReviewSessionRuntime } from '../../../application/design-review-session/use-session';
@@ -397,7 +405,8 @@ function PageEditingModeButton(props: {
     <ContentToolbarButton
       type="button"
       active={props.active}
-      data-content-tool="true"
+      tone={props.mode === 'ai' ? 'property' : 'default'}
+      data-content-tool={props.mode === 'ai' ? undefined : 'true'}
       aria-pressed={props.active}
       aria-label={copy.label}
       dataUi={`content.toolbar.page-editing-mode.${props.mode}`}
@@ -443,7 +452,7 @@ function ToolbarQuickEditModeButtons(
 
   return (
     <PageToolbarGroup className="sniptale-page-editing-mode-group">
-      {(['block-selection', 'direct-text', 'ai'] as ToolbarPageEditingMode[]).map((mode) => (
+      {(['block-selection', 'direct-text'] as ToolbarPageEditingMode[]).map((mode) => (
         <PageEditingModeButton
           key={mode}
           active={!props.selectionToolActive && selectedMode === mode}
@@ -453,6 +462,46 @@ function ToolbarQuickEditModeButtons(
         />
       ))}
     </PageToolbarGroup>
+  );
+}
+
+/** AI text and structured-data editing share one toolbar group, independent of manual tools. */
+function ToolbarQuickEditAiButtons(props: {
+  visible: boolean;
+  dataActive: boolean;
+  textActive: boolean;
+  disabled: boolean;
+  onSelectPageEditingMode(mode: ToolbarPageEditingMode): void;
+  onTextActiveChange(active: boolean): void;
+}) {
+  const preferences = useContext(PageToolbarControlsContext);
+  const showGroup =
+    props.visible &&
+    (preferences?.isVisible('editing-ai') !== false ||
+      preferences?.isVisible('editing-ai-text') !== false);
+  return (
+    <>
+      {showGroup ? <PageToolbarDivider dataUi="content.toolbar.editing-ai-divider" /> : null}
+      <PageToolbarGroup
+        className="sniptale-page-editing-ai-group"
+        style={!showGroup ? { display: 'none' } : undefined}
+      >
+        {props.visible ? (
+          <PageEditingModeButton
+            active={props.dataActive}
+            disabled={props.disabled}
+            mode="ai"
+            onSelect={props.onSelectPageEditingMode}
+          />
+        ) : null}
+        <TextRewriteControl
+          visible={props.visible}
+          active={props.textActive}
+          disabled={props.disabled}
+          onActiveChange={props.onTextActiveChange}
+        />
+      </PageToolbarGroup>
+    </>
   );
 }
 
@@ -634,11 +683,13 @@ export function ToolbarModeButtons(props: ToolbarModeButtonsProps) {
         visible={getSelectedMode(props) === 'quick-edit'}
         onActiveChange={changeMarkerActive}
       />
-      <TextRewriteControl
-        visible={getSelectedMode(props) === 'quick-edit'}
-        active={canSelectText && selectionTool === 'ai-text'}
+      <ToolbarQuickEditAiButtons
+        visible={selectedMode === 'quick-edit'}
+        dataActive={Boolean(props.aiPickMode)}
+        textActive={canSelectText && selectionTool === 'ai-text'}
         disabled={pending || clearPending}
-        onActiveChange={changeAITextActive}
+        onSelectPageEditingMode={selectEditingMode}
+        onTextActiveChange={changeAITextActive}
       />
     </>
   );

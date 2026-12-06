@@ -12,16 +12,19 @@ export function normalizeInspectorValue(value: string | null | undefined): strin
 export function isInspectorValueModified(args: {
   defaultValues: PageStyleDeclarationValueMap;
   property: PageStyleProperty;
+  recordedProperties?: ReadonlySet<PageStyleProperty>;
   values: PageStyleDeclarationValueMap;
 }): boolean {
   return (
+    Boolean(args.recordedProperties?.has(args.property)) ||
     normalizeInspectorValue(args.values[args.property]) !==
-    normalizeInspectorValue(args.defaultValues[args.property])
+      normalizeInspectorValue(args.defaultValues[args.property])
   );
 }
 
 export function listModifiedPageStyleProperties(args: {
   defaultValues: PageStyleDeclarationValueMap;
+  recordedProperties?: ReadonlySet<PageStyleProperty>;
   values: PageStyleDeclarationValueMap;
 }): PageStyleProperty[] {
   return PAGE_STYLE_ALLOWED_PROPERTIES.filter((property) =>
@@ -31,6 +34,7 @@ export function listModifiedPageStyleProperties(args: {
 
 export function createManualPageStylePatch(args: {
   defaultValues: PageStyleDeclarationValueMap;
+  recordedProperties?: ReadonlySet<PageStyleProperty>;
   values: PageStyleDeclarationValueMap;
 }): PageStylePatch {
   return {

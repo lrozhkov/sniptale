@@ -20,7 +20,8 @@ import {
 import { ensureContentUiMountTarget, useContentUiScale } from '../../../platform/dom-host';
 
 const DELETE_CONFIRM_DIALOG_CLASS = [
-  'sniptale-compact-workspace !bg-[rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_1)]',
+  'sniptale-design-review-focus-layer sniptale-compact-workspace',
+  '!bg-[rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_1)]',
   '[&_.sniptale-modal-header-sm]:!border-b-0 [&_.sniptale-modal-header-sm]:!bg-transparent',
   '[&_.sniptale-modal-header-sm]:!pb-2 [&_.sniptale-modal-body-sm]:!py-2',
   '[&_.sniptale-modal-footer-sm]:!border-t-0 [&_.sniptale-modal-footer-sm]:!bg-transparent',
@@ -115,8 +116,9 @@ function ElementIdentity(props: {
       ) : null}
       <span
         className={[
-          'shrink-0 rounded-[4px] text-xs text-[var(--sniptale-color-text-dim)] outline-none',
-          'focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-border-strong)]',
+          'shrink-0 rounded-[4px] bg-[var(--sniptale-color-surface-input)] px-1.5 py-0.5',
+          'font-mono text-[10px] font-medium leading-none text-[var(--sniptale-color-text-secondary)] outline-none',
+          'focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-border-strong)]',
         ].join(' ')}
         data-ui="content.design-review.element-tag"
         tabIndex={0}
@@ -171,7 +173,7 @@ export function DesignReviewPopover(props: {
         className={[
           'sniptale-design-review-chrome sniptale-compact-workspace',
           'pointer-events-auto fixed z-[2147483646] cursor-default overflow-visible',
-          'rounded-[4px] border shadow-2xl',
+          'rounded-[8px] border',
           'border-[color:var(--sniptale-color-border-soft)]',
           'bg-[var(--sniptale-color-surface-panel)] text-[var(--sniptale-color-text-primary)]',
         ].join(' ')}
@@ -185,33 +187,20 @@ export function DesignReviewPopover(props: {
         onPointerDown={(event) => event.stopPropagation()}
         onClick={(event) => event.stopPropagation()}
       >
-        <ContentToolbarButton
-          tone="close"
-          type="button"
-          className={[
-            'sniptale-dismiss-button',
-            'pointer-events-auto absolute right-1 top-1 z-50 inline-flex !h-6 !min-h-6 !w-6 !min-w-6 !p-0',
-            'cursor-pointer items-center justify-center !rounded-[4px] [&_svg]:!size-3.5',
-            'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-border-strong)]',
-          ].join(' ')}
-          aria-label={translate('content.designReview.close')}
-          title={translate('content.designReview.close')}
-          onClick={props.actions.close}
-        >
-          <X size={14} />
-        </ContentToolbarButton>
         <div
-          className="grid grid-rows-[auto_minmax(0,1fr)] overflow-visible"
+          className="grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] overflow-visible"
           data-ui="content.design-review.popover-layout"
           style={{ maxHeight: view.basePosition.maxHeight }}
         >
-          <div
-            className="relative z-20 p-3 pb-2 pt-8"
-            data-ui="content.design-review.comment-layer"
+          <header
+            className={[
+              'flex h-9 shrink-0 items-center gap-1.5 rounded-t-[8px] border-b border-transparent',
+              'bg-[var(--sniptale-color-surface-input)]/25 pl-3 pr-1.5',
+            ].join(' ')}
           >
             <div
               className={[
-                'absolute inset-x-0 top-0 z-10 flex h-8 touch-none items-center gap-2 pl-3 pr-9',
+                'flex min-w-0 flex-1 touch-none items-center gap-1.5 self-stretch',
                 'cursor-grab active:cursor-grabbing',
               ].join(' ')}
               data-ui="content.design-review.popover-drag-handle"
@@ -227,6 +216,26 @@ export function DesignReviewPopover(props: {
                 text={props.state.text}
               />
             </div>
+            <ContentToolbarButton
+              tone="close"
+              type="button"
+              className={[
+                'sniptale-dismiss-button',
+                'inline-flex !h-6 !min-h-6 !w-6 !min-w-6 shrink-0 !p-0',
+                'cursor-pointer items-center justify-center !rounded-[5px] [&_svg]:!size-3.5',
+                'focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-border-strong)]',
+              ].join(' ')}
+              aria-label={translate('content.designReview.close')}
+              title={translate('content.designReview.close')}
+              onClick={props.actions.close}
+            >
+              <X size={14} />
+            </ContentToolbarButton>
+          </header>
+          <div
+            className="relative z-20 min-w-0 p-3 pb-2.5"
+            data-ui="content.design-review.comment-layer"
+          >
             <PageStyleCommentField
               actions={{
                 ...props.actions.comment,

@@ -146,7 +146,7 @@ export function FeedbackPreview(props: {
       data-floating-ui-capture-transient="true"
       className={[
         'sniptale-design-review-chrome sniptale-compact-workspace',
-        'pointer-events-none fixed z-[2147483647] rounded-[6px] border p-3 shadow-xl',
+        'pointer-events-none fixed z-[2147483647] rounded-[8px] border p-3',
         'border-[color:var(--sniptale-color-border-soft)]',
         'bg-[rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_1)] text-[var(--sniptale-color-text-primary)]',
       ].join(' ')}

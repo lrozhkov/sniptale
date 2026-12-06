@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeftRight, RotateCcw, X } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { useOverflowTitle } from '../../../../ui/compact-inspector-controls/overflow-hint';
 import { InspectorDisclosureView } from '../../../../ui/compact-inspector-controls/disclosure';
 import { translate, type TranslationKey } from '../../../../platform/i18n';
 import {
@@ -142,14 +143,13 @@ function TargetSlot(props: { slot: 'a' | 'b'; state: DesignReviewMeasureState })
         .filter(Boolean)
         .join(' · ')
     : translate('content.designReview.measureNotChosen');
+  const targetHint = useOverflowTitle<HTMLSpanElement>(labelText);
 
   return (
     <div
       className={[
-        'flex min-w-0 items-center gap-2 rounded-[6px] border px-2 py-1.5 transition-colors',
-        choosing
-          ? 'border-[var(--sniptale-color-accent)] bg-[var(--sniptale-color-surface-input)]/70'
-          : 'border-[var(--sniptale-color-border-soft)] bg-transparent',
+        'flex min-w-0 items-center gap-2 px-2 py-1.5 transition-colors',
+        choosing ? 'bg-[var(--sniptale-color-surface-hover)]/70' : 'bg-transparent',
       ].join(' ')}
       data-ui={`content.design-review.measure-target.${props.slot}`}
       data-active={choosing ? 'true' : undefined}
@@ -174,13 +174,15 @@ function TargetSlot(props: { slot: 'a' | 'b'; state: DesignReviewMeasureState })
             ? 'text-[var(--sniptale-color-text-primary)]'
             : 'text-[var(--sniptale-color-text-secondary)]',
         ].join(' ')}
-        title={measureTargetLabel(displayedTarget)}
+        ref={targetHint.ref}
+        title={targetHint.title}
       >
         {labelText}
       </span>
       <ProductActionButton
         compact
         tone="secondary"
+        className="!h-6 !min-h-6 !rounded-[5px] !px-2 text-[11px]"
         aria-pressed={choosing}
         disabled={disabled}
         aria-label={translate(
@@ -222,30 +224,51 @@ export function DesignReviewMeasureSection(props: {
       className="grid min-w-0 gap-2.5 pt-2.5 text-[12px] leading-[18px] font-normal"
       data-ui="content.design-review.measure-controls"
     >
-      <div className="grid gap-1.5">
+      <div
+        className={[
+          'divide-y divide-[var(--sniptale-color-border-soft)] overflow-hidden',
+          'rounded-[6px] border border-[var(--sniptale-color-border-soft)]',
+          'bg-[var(--sniptale-color-surface-input)]/20',
+        ].join(' ')}
+        data-ui="content.design-review.measure-pair"
+      >
         <TargetSlot slot="a" state={state} />
         <TargetSlot slot="b" state={state} />
-        <div className="flex items-center justify-end gap-1">
-          <ContentToolbarButton
-            tone="utility"
-            className="!size-6 !min-h-6 !min-w-6 !p-0"
+        <div
+          className={[
+            'flex flex-wrap items-center justify-between gap-1',
+            'bg-[var(--sniptale-color-surface-input)]/35 px-1.5 py-1',
+          ].join(' ')}
+          data-ui="content.design-review.measure-pair-actions"
+        >
+          <ProductActionButton
+            compact
+            tone="secondary"
+            className={[
+              '!h-auto !min-h-6 max-w-full !whitespace-normal !gap-1.5 !rounded-[5px] !px-2',
+              '!py-0.5 text-left text-[11px] leading-[14px]',
+            ].join(' ')}
             disabled={!state.a || !state.b}
             aria-label={translate('content.designReview.measureSwap')}
-            title={translate('content.designReview.measureSwap')}
             onClick={swapDesignReviewMeasureTargets}
           >
-            <ArrowLeftRight size={14} />
-          </ContentToolbarButton>
-          <ContentToolbarButton
-            tone="utility"
-            className="!size-6 !min-h-6 !min-w-6 !p-0"
+            <ArrowLeftRight size={12} aria-hidden="true" className="shrink-0" />
+            {translate('content.designReview.measureSwap')}
+          </ProductActionButton>
+          <ProductActionButton
+            compact
+            tone="secondary"
+            className={[
+              '!h-auto !min-h-6 max-w-full !whitespace-normal !gap-1.5 !rounded-[5px] !px-2',
+              '!py-0.5 text-left text-[11px] leading-[14px]',
+            ].join(' ')}
             disabled={!state.a && !state.b}
             aria-label={translate('content.designReview.measureClear')}
-            title={translate('content.designReview.measureClear')}
             onClick={clearDesignReviewMeasure}
           >
-            <RotateCcw size={14} />
-          </ContentToolbarButton>
+            <RotateCcw size={12} aria-hidden="true" className="shrink-0" />
+            {translate('content.designReview.measureClear')}
+          </ProductActionButton>
         </div>
       </div>
 
@@ -320,6 +343,11 @@ function MeasureSelectionPrompt({
   );
 }
 
+function formatMeasureDelta(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return `${rounded > 0 ? '+' : ''}${rounded}`;
+}
+
 function MeasureGeometry({
   model,
   previewSlot,
@@ -328,54 +356,78 @@ function MeasureGeometry({
   previewSlot: 'a' | 'b' | null;
 }) {
   const px = translate('content.callout.unitPxSuffix');
+  const dw = model.rectB.width - model.rectA.width;
+  const dh = model.rectB.height - model.rectA.height;
   return (
     <div className="grid gap-1.5">
-      <dl
+      <div
         className={[
-          'grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 rounded-[6px] border',
-          'border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-input)]/35',
-          'px-2.5 py-2 text-[12px] leading-[17px] font-normal tabular-nums',
+          'divide-y divide-[var(--sniptale-color-border-soft)] overflow-hidden rounded-[6px]',
+          'border border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-input)]/25',
+          'text-[12px] leading-[17px] font-normal tabular-nums',
         ].join(' ')}
         data-ui="content.design-review.measure-geometry"
       >
-        <dt className="text-[var(--sniptale-color-text-secondary)]">
-          A{previewSlot === 'a' ? ` · ${translate('content.designReview.measurePreview')}` : ''}
-        </dt>
-        <dd className="text-right">
-          {formatMeasureNumber(model.rectA.width)} × {formatMeasureNumber(model.rectA.height)} {px}
-        </dd>
-        <dt className="text-[var(--sniptale-color-text-secondary)]">
-          B{previewSlot === 'b' ? ` · ${translate('content.designReview.measurePreview')}` : ''}
-        </dt>
-        <dd className="text-right">
-          {formatMeasureNumber(model.rectB.width)} × {formatMeasureNumber(model.rectB.height)} {px}
-        </dd>
-        <dt
-          className={[
-            'border-t border-[var(--sniptale-color-border-soft)] pt-1.5',
-            'text-[var(--sniptale-color-text-secondary)]',
-          ].join(' ')}
-        >
-          {translate(
-            model.geometry.overlapX > 0
-              ? 'content.designReview.measureOverlapX'
-              : 'content.designReview.measureGapX'
-          )}
-        </dt>
-        <dd className="border-t border-[var(--sniptale-color-border-soft)] pt-1.5 text-right">
-          {formatMeasureNumber(model.geometry.overlapX || model.geometry.gapX)} {px}
-        </dd>
-        <dt className="text-[var(--sniptale-color-text-secondary)]">
-          {translate(
-            model.geometry.overlapY > 0
-              ? 'content.designReview.measureOverlapY'
-              : 'content.designReview.measureGapY'
-          )}
-        </dt>
-        <dd className="text-right">
-          {formatMeasureNumber(model.geometry.overlapY || model.geometry.gapY)} {px}
-        </dd>
-      </dl>
+        <div className="grid grid-cols-2 divide-x divide-[var(--sniptale-color-border-soft)]">
+          <div className="grid gap-0.5 px-2.5 py-1.5">
+            <span className="text-[11px] leading-[14px] text-[var(--sniptale-color-text-secondary)]">
+              A{previewSlot === 'a' ? ` · ${translate('content.designReview.measurePreview')}` : ''}
+            </span>
+            <span className="font-medium">
+              {formatMeasureNumber(model.rectA.width)} × {formatMeasureNumber(model.rectA.height)}{' '}
+              {px}
+            </span>
+          </div>
+          <div className="grid gap-0.5 px-2.5 py-1.5">
+            <span className="text-[11px] leading-[14px] text-[var(--sniptale-color-text-secondary)]">
+              B{previewSlot === 'b' ? ` · ${translate('content.designReview.measurePreview')}` : ''}
+            </span>
+            <span className="font-medium">
+              {formatMeasureNumber(model.rectB.width)} × {formatMeasureNumber(model.rectB.height)}{' '}
+              {px}
+            </span>
+          </div>
+        </div>
+        {dw !== 0 || dh !== 0 ? (
+          <div
+            className={[
+              'flex items-center justify-between px-2.5 py-1 text-[11px] leading-[15px]',
+              'text-[var(--sniptale-color-text-secondary)]',
+            ].join(' ')}
+          >
+            <span>{translate('content.designReview.measureDelta')}</span>
+            <span>
+              {formatMeasureDelta(dw)} × {formatMeasureDelta(dh)} {px}
+            </span>
+          </div>
+        ) : null}
+        <dl className="grid grid-cols-2 divide-x divide-[var(--sniptale-color-border-soft)]">
+          <div className="grid gap-0.5 px-2.5 py-1.5">
+            <dt className="text-[11px] leading-[14px] text-[var(--sniptale-color-text-secondary)]">
+              {translate(
+                model.geometry.overlapX > 0
+                  ? 'content.designReview.measureOverlapX'
+                  : 'content.designReview.measureGapX'
+              )}
+            </dt>
+            <dd className="font-medium">
+              {formatMeasureNumber(model.geometry.overlapX || model.geometry.gapX)} {px}
+            </dd>
+          </div>
+          <div className="grid gap-0.5 px-2.5 py-1.5">
+            <dt className="text-[11px] leading-[14px] text-[var(--sniptale-color-text-secondary)]">
+              {translate(
+                model.geometry.overlapY > 0
+                  ? 'content.designReview.measureOverlapY'
+                  : 'content.designReview.measureGapY'
+              )}
+            </dt>
+            <dd className="font-medium">
+              {formatMeasureNumber(model.geometry.overlapY || model.geometry.gapY)} {px}
+            </dd>
+          </div>
+        </dl>
+      </div>
       {model.geometry.insets ? (
         <p
           className={[
@@ -442,25 +494,65 @@ function MeasureDifferences({
           dataUi={`content.design-review.measure-difference.${item.group}`}
           variant="structural"
           level="group"
+          summaryLayout="inline"
           label={translate(GROUP_LABELS[item.group] ?? 'content.designReview.inspectStyles')}
           summary={String(item.values.length)}
           open={activeGroup === item.group}
           onOpenChange={(open) => setGroup(open ? item.group : null)}
-          bodyClassName="grid gap-2 px-1.5 pb-2 pt-1"
+          bodyClassName="px-1 pb-2 pt-1"
         >
-          {item.values.map((value) => (
-            <div key={value.property} className="min-w-0">
-              <p className="mb-0.5 text-[12px] leading-[16px] text-[var(--sniptale-color-text-secondary)]">
-                {PROPERTY_LABELS[value.property]
-                  ? translate(PROPERTY_LABELS[value.property]!)
-                  : value.property}
-              </p>
-              <div className="grid grid-cols-2 gap-2 text-[12px] leading-[17px] tabular-nums">
-                <div className="min-w-0 break-words">{`A · ${value.a || '—'}`}</div>
-                <div className="min-w-0 break-words">{`B · ${value.b || '—'}`}</div>
-              </div>
-            </div>
-          ))}
+          <table
+            aria-label={translate(GROUP_LABELS[item.group] ?? 'content.designReview.inspectStyles')}
+            className="w-full table-fixed border-collapse text-left text-[11px] leading-[15px] tabular-nums"
+            data-ui={`content.design-review.measure-diff-table.${item.group}`}
+          >
+            <colgroup>
+              <col className="w-[32%]" />
+              <col className="w-[34%]" />
+              <col className="w-[34%]" />
+            </colgroup>
+            <thead>
+              <tr
+                className={[
+                  'border-b border-[var(--sniptale-color-border-soft)]/70 font-medium',
+                  'text-[var(--sniptale-color-text-secondary)]',
+                ].join(' ')}
+              >
+                <th scope="col" className="px-1 pb-1 text-left font-medium">
+                  {translate('content.designReview.reportProperty')}
+                </th>
+                <th scope="col" className="px-1 pb-1 text-left font-medium">
+                  A
+                </th>
+                <th scope="col" className="px-1 pb-1 text-left font-medium">
+                  B
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--sniptale-color-border-soft)]/70">
+              {item.values.map((value) => (
+                <tr key={value.property} className="align-top">
+                  <th
+                    scope="row"
+                    className={[
+                      'break-words px-1 py-1.5 text-left font-normal',
+                      'text-[var(--sniptale-color-text-secondary)]',
+                    ].join(' ')}
+                  >
+                    {PROPERTY_LABELS[value.property]
+                      ? translate(PROPERTY_LABELS[value.property]!)
+                      : value.property}
+                  </th>
+                  <td className="break-words px-1 py-1.5 text-[var(--sniptale-color-text-primary)]">
+                    {value.a || '—'}
+                  </td>
+                  <td className="break-words px-1 py-1.5 text-[var(--sniptale-color-text-primary)]">
+                    {value.b || '—'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </InspectorDisclosureView>
       ))}
     </div>

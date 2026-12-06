@@ -86,7 +86,7 @@ function DataPanelStateHarness(props: {
   const state = useAIModalDataPanelState(props);
   const tableExpanded = state.treeState.get('table-1')?.expanded ?? false;
   const rowSelected = state.treeState.get('row-1')?.selected ?? false;
-  const roleIncluded = state.formattedJSON.includes('"Role": "Owner"');
+  const roleIncluded = state.selectedData.includes('"Role":"Owner"');
 
   return (
     <div>
@@ -102,6 +102,20 @@ function DataPanelStateHarness(props: {
       >
         toggle role column
       </button>
+      <button id="bulk-visible" onClick={state.toggleSelectFiltered}>
+        bulk visible
+      </button>
+      <button id="section-visible" onClick={() => state.toggleVisibleNode('section-1', false)}>
+        clear visible section
+      </button>
+      <button
+        id="toggle-name-column"
+        onClick={() => state.toggleColumnExclusion('table-1', 'Name')}
+      >
+        toggle name
+      </button>
+      <div id="visible-count" data-state={String(state.filteredCount)} />
+      <div id="section-coverage" data-state={JSON.stringify(state.coverage.get('section-1'))} />
       <button id="filter-status" onClick={() => state.setFilterQuery('Status')}>
         filter status
       </button>
@@ -221,4 +235,33 @@ describe('useAIModalDataPanelState', () => {
     expect(readFlag('#selected-state')).toBe('false');
     expect(readFlag('#visible-sections')).toBe('1');
   });
+});
+
+it('keeps hidden field selection and excluded columns through filtered bulk and ancestor actions', async () => {
+  const { onSelectedDataChange } = await renderDataPanelStateHarness();
+  clickHarnessButton('#toggle-role-column');
+  clickHarnessButton('#filter-owner');
+  expect(readFlag('#visible-count')).toBe('1');
+  clickHarnessButton('#bulk-visible');
+  expect(readFlag('#selected-state')).toBe('true');
+  expect(readFlag('#role-column-state')).toBe('false');
+  expect(readFlag('#section-coverage')).toBe(
+    JSON.stringify({ selected: 1, total: 2, available: 1 })
+  );
+  expect(onSelectedDataChange).toHaveBeenLastCalledWith(expect.stringContaining('"Status"'));
+  clickHarnessButton('#section-visible');
+  expect(readFlag('#selected-state')).toBe('false');
+  expect(onSelectedDataChange).toHaveBeenLastCalledWith(expect.stringContaining('"Status"'));
+  clickHarnessButton('#bulk-visible');
+  clickHarnessButton('#toggle-name-column');
+  expect(readFlag('#visible-count')).toBe('0');
+  expect(readFlag('#section-coverage')).toBe(
+    JSON.stringify({ selected: 0, total: 2, available: 0 })
+  );
+  expect(onSelectedDataChange).toHaveBeenLastCalledWith(expect.not.stringContaining('"Alice"'));
+  clickHarnessButton('#bulk-visible');
+  clickHarnessButton('#toggle-name-column');
+  expect(readFlag('#selected-state')).toBe('true');
+  expect(readFlag('#role-column-state')).toBe('false');
+  expect(onSelectedDataChange).toHaveBeenLastCalledWith(expect.stringContaining('"Alice"'));
 });

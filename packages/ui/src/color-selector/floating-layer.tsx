@@ -261,6 +261,7 @@ export function useColorSelectorLayerStyle(
 
 export function ColorSelectorFloatingLayer(props: {
   children: ReactNode;
+  className?: string | undefined;
   layerRef: RefObject<HTMLDivElement | null>;
   ownerId: string;
   portalTheme: string | null;
@@ -281,9 +282,9 @@ export function ColorSelectorFloatingLayer(props: {
   return (
     <div
       ref={layerRef}
-      className={
-        scoped ? `sniptale-compact-workspace ${floatingPanelClassName}` : floatingPanelClassName
-      }
+      className={[scoped && 'sniptale-compact-workspace', floatingPanelClassName, props.className]
+        .filter(Boolean)
+        .join(' ')}
       data-theme={props.portalTheme ?? undefined}
       data-floating-ui-root="true"
       {...{ [FLOATING_INTERACTION_CAPTURE_TRANSIENT_ATTRIBUTE]: 'true' }}

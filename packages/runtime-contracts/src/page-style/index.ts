@@ -39,6 +39,7 @@ export const PAGE_STYLE_ALLOWED_PROPERTIES = [
   'text-decoration',
   'translate',
   'width',
+  'z-index',
 ] as const;
 
 export type PageStyleProperty = (typeof PAGE_STYLE_ALLOWED_PROPERTIES)[number];

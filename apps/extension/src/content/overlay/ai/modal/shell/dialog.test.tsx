@@ -147,7 +147,7 @@ afterEach(() => {
 });
 
 describe('AIModalDialog', () => {
-  it('renders a non-modal right-side drawer with structure before prompt and empty-data fallback', async () => {
+  it('renders a non-modal right-side drawer with prompt before structure and empty-data fallback', async () => {
     await renderDialog();
 
     const drawer = container?.querySelector<HTMLElement>('[data-ui="content.ai-drawer"]');
@@ -166,7 +166,7 @@ describe('AIModalDialog', () => {
       Boolean(
         dataRegion &&
         composerRegion &&
-        dataRegion.compareDocumentPosition(composerRegion) & Node.DOCUMENT_POSITION_FOLLOWING
+        composerRegion.compareDocumentPosition(dataRegion) & Node.DOCUMENT_POSITION_FOLLOWING
       )
     ).toBe(true);
 
@@ -713,9 +713,10 @@ it('keeps the parent and voice session when the template list consumes Escape', 
   await act(async () => trigger?.click());
   const option = document.querySelector<HTMLElement>('[role="option"]');
   expect(option).not.toBeNull();
-  expect(document.activeElement).toBe(option);
+  const search = document.querySelector<HTMLInputElement>('[role="combobox"]');
+  expect(document.activeElement).toBe(search);
   await act(async () => {
-    option?.dispatchEvent(
+    search?.dispatchEvent(
       new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })
     );
   });

@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, expect, it, vi } from 'vitest';
 import {
@@ -17,6 +19,7 @@ beforeAll(() => prepareContentTranslations('ru'));
 import type { DesignReviewActions, DesignReviewViewState } from '../../types';
 import { AppearanceSection } from './appearance';
 import { TextSection } from './text';
+import { translate } from '../../../../../platform/i18n';
 
 const actions: DesignReviewActions = {
   close: vi.fn(),
@@ -64,7 +67,7 @@ function createState(values: DesignReviewViewState['values']): DesignReviewViewS
   };
 }
 
-it('avoids nested half-width rows and keeps 360px text controls readable on single rows', () => {
+it('pairs size and weight while keeping full-width color and alignment rows', () => {
   const state = createState({
     'font-family': '-apple-system, sans-serif',
     'font-size': '16px',
@@ -82,14 +85,18 @@ it('avoids nested half-width rows and keeps 360px text controls readable on sing
 
   const sizeField = section?.querySelector('[data-field-label="Размер"]');
   const weightField = section?.querySelector('[data-field-label="Насыщенность"]');
-  expect(sizeField?.parentElement).toBe(section);
-  expect(weightField?.parentElement).toBe(section);
+  const metrics = section?.querySelector('[data-ui="content.design-review.font-metrics"]');
+  expect(metrics?.className).toContain('sniptale-design-review-pair');
+  expect(sizeField?.parentElement).toBe(metrics);
+  expect(weightField?.parentElement).toBe(metrics);
+  expect(sizeField?.querySelector('[data-layout]')?.getAttribute('data-layout')).toBe('stacked');
+  expect(weightField?.querySelector('[data-layout]')?.getAttribute('data-layout')).toBe('stacked');
   expect(sizeField?.querySelector<HTMLInputElement>('input')?.value).toBe('16');
   expect(weightField?.textContent).toContain('400');
 
   const colorField = section?.querySelector('[data-field-label="Цвет"]');
   expect(colorField?.querySelector('.sniptale-parameter-row')?.getAttribute('data-layout')).toBe(
-    'stacked'
+    'inline'
   );
   expect(colorField?.querySelectorAll('.sniptale-parameter-name')).toHaveLength(1);
 
@@ -99,8 +106,8 @@ it('avoids nested half-width rows and keeps 360px text controls readable on sing
   expect(alignButtons[0]?.parentElement?.className).toContain('grid-cols-4');
   expect(alignButtons[0]?.parentElement?.className).not.toContain('flex-wrap');
   for (const button of alignButtons) {
-    expect(button.className).toContain('!w-full');
-    expect(button.className).toContain('!min-w-0');
+    expect(button.className).toContain('min-w-0');
+    expect(button.getAttribute('aria-pressed')).toMatch(/^(true|false)$/u);
   }
 });
 
@@ -120,7 +127,7 @@ it('preserves empty and auto font-size values without fabricating a numeric fall
   }
 });
 
-it('stacks appearance background color field for full 360px hex and alpha visibility', () => {
+it('keeps appearance background color on one compact row with a single label', () => {
   const state = createState({
     'background-color': '#0f172a',
     'box-shadow': 'none',
@@ -132,7 +139,166 @@ it('stacks appearance background color field for full 360px hex and alpha visibi
 
   const colorField = root.querySelector('[data-field-label="Цвет фона"]');
   expect(colorField?.querySelector('.sniptale-parameter-row')?.getAttribute('data-layout')).toBe(
-    'stacked'
+    'inline'
   );
   expect(colorField?.querySelectorAll('.sniptale-parameter-name')).toHaveLength(1);
 });
+
+it.each([true, false])('edits typography metrics as exact CSS in compact=%s', (compact) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const updateValue = vi.fn();
+  const state = createState({ 'line-height': '1.37', 'letter-spacing': '-0.25em' });
+  try {
+    act(() =>
+      root.render(
+        <TextSection
+          actions={{ ...actions, updateValue }}
+          compact={compact}
+          disabled={false}
+          state={state}
+        />
+      )
+    );
+    if (compact)
+      act(() =>
+        host
+          .querySelector<HTMLElement>('[data-ui="content.design-review.typography-more"] > summary')
+          ?.click()
+      );
+    const pair = host.querySelector('[data-ui="content.design-review.text-spacing"]')!;
+    const line = pair.querySelector<HTMLInputElement>(
+      `input[aria-label="${translate('content.designReview.lineHeight')}"]`
+    )!;
+    const spacing = pair.querySelector<HTMLInputElement>(
+      `input[aria-label="${translate('content.designReview.letterSpacing')}"]`
+    )!;
+    expect(line.value).toBe('1.37');
+    expect(spacing.value).toBe('-0.25em');
+    const edit = (input: HTMLInputElement, value: string) => {
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          input,
+          value
+        );
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    edit(line, 'calc(1em + 2px)');
+    expect(updateValue).not.toHaveBeenCalled();
+    act(() => line.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(updateValue).toHaveBeenCalledExactlyOnceWith('line-height', 'calc(1em + 2px)');
+    expect(
+      line
+        .closest('[data-ui="shared.ui.compact-inspector.numeric-value-field"]')
+        ?.querySelector('button')?.disabled
+    ).toBe(true);
+    act(() =>
+      spacing.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    );
+    expect(updateValue).toHaveBeenLastCalledWith('letter-spacing', '-0.26em');
+    edit(spacing, 'normal');
+    act(() => {
+      spacing.focus();
+      spacing.blur();
+    });
+    expect(updateValue).toHaveBeenLastCalledWith('letter-spacing', 'normal');
+    expect(spacing.value).toBe('normal');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  ['line-height', 'lineHeight', '1.37', '1.42', '1.9'],
+  ['letter-spacing', 'letterSpacing', '-0.25em', '-0.24em', '2px'],
+] as const)(
+  'retires %s holds and uncommitted drafts when selection changes at the same value',
+  (property, labelKey, value, steppedValue, uncommitted) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.useFakeTimers();
+    const host = document.createElement('div');
+    const targetA = document.createElement('div');
+    const targetB = document.createElement('div');
+    document.body.append(host, targetA, targetB);
+    const root = createRoot(host);
+    const updateA = vi.fn();
+    const updateB = vi.fn();
+    const label = translate(`content.designReview.${labelKey}`);
+    const stateFor = (element: HTMLElement): DesignReviewViewState => ({
+      ...createState({ 'line-height': '1.37', 'letter-spacing': '-0.25em' }),
+      selection: {
+        element,
+        domPath: 'div',
+        selectorLabel: 'div',
+        tagName: 'div',
+        kind: 'block',
+        patch: { declarations: [] },
+        textPreview: '',
+      },
+    });
+    const render = (element: HTMLElement, updateValue: typeof updateA) => {
+      act(() =>
+        root.render(
+          <TextSection
+            actions={{ ...actions, updateValue }}
+            disabled={false}
+            state={stateFor(element)}
+          />
+        )
+      );
+    };
+    const findInput = () => host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    const findStepper = () =>
+      host.querySelector<HTMLButtonElement>(
+        `button[aria-label="${label} ${translate('editor.compact.increaseAriaSuffix')}"]`
+      )!;
+    const pointer = (type: string) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      return event;
+    };
+    try {
+      render(targetA, updateA);
+      const oldStepper = findStepper();
+      act(() => oldStepper.dispatchEvent(pointer('pointerdown')));
+      expect(updateA).toHaveBeenCalledWith(property, steppedValue);
+      act(() => vi.advanceTimersByTime(320));
+      const oldCount = updateA.mock.calls.length;
+      const field = findInput();
+      act(() => {
+        field.focus();
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          field,
+          uncommitted
+        );
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(field.value).toBe(uncommitted);
+      expect(updateA).toHaveBeenCalledTimes(oldCount);
+      render(targetB, updateB);
+      expect(findStepper()).not.toBe(oldStepper);
+      expect(findInput().value).toBe(value);
+      act(() => {
+        vi.advanceTimersByTime(500);
+        window.dispatchEvent(pointer('pointercancel'));
+        findInput().blur();
+      });
+      expect(updateA).toHaveBeenCalledTimes(oldCount);
+      expect(updateB).not.toHaveBeenCalled();
+      act(() => findStepper().click());
+      expect(updateB).toHaveBeenCalledExactlyOnceWith(property, steppedValue);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      targetA.remove();
+      targetB.remove();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  }
+);

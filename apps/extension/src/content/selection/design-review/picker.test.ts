@@ -301,13 +301,17 @@ it('keeps feedback and marker clicks inside the Design Review dismissal boundary
   marker.dataset['ui'] = 'content.annotation-marker';
   const markerButton = document.createElement('button');
   marker.append(markerButton);
-  contentRoot.append(feedbackPanel, marker);
+  const moveHud = document.createElement('div');
+  moveHud.dataset['ui'] = 'content.design-review.move-hud';
+  const moveInspect = document.createElement('button');
+  moveHud.append(moveInspect);
+  contentRoot.append(feedbackPanel, marker, moveHud);
   const selected = makeVisible(document.createElement('button'));
   document.body.append(selected);
   const onInspectorDismissRequested = vi.fn(() => true);
   const runtime = startPicker({ onInspectorDismissRequested });
 
-  for (const trigger of [feedbackItem, markerButton]) {
+  for (const trigger of [feedbackItem, markerButton, moveInspect]) {
     expect(runtime.selectElement(selected)).toBe(true);
     trigger.dispatchEvent(
       new MouseEvent('click', { bubbles: true, cancelable: true, composed: true })
@@ -390,6 +394,27 @@ it('programmatically selects the same visible label proxy as pointer navigation'
   expect(runtime.selectElement(input)).toBe(true);
   expect(queryContentUiElement('[data-ui="content.design-review.measurements"]')).not.toBeNull();
   expect(onSelection.mock.calls[0]?.[0].snapshot.element).toBe(label);
+});
+
+it('does not project official findings to a label or ancestor when the exact target is unavailable', () => {
+  const container = makeVisible(document.createElement('section'));
+  const input = makeVisible(document.createElement('input'));
+  input.id = 'unrendered-finding';
+  input.style.opacity = '0';
+  const label = makeVisible(document.createElement('label'));
+  label.htmlFor = input.id;
+  container.append(input, label);
+  document.body.append(container);
+  const onSelection = vi.fn();
+  const runtime = startPicker({ onSelection });
+  expect(runtime.selectElement(input, 'finding', true)).toBe(false);
+  expect(onSelection).not.toHaveBeenCalled();
+  expect(runtime.selectElement(input, 'finding')).toBe(true);
+  expect(onSelection.mock.calls[0]?.[0].snapshot.element).toBe(label);
+  expect(runtime.selectElement(label, 'finding', true)).toBe(true);
+  expect(onSelection.mock.calls.at(-1)?.[0].snapshot.element).toBe(label);
+  input.remove();
+  expect(runtime.selectElement(input, 'finding', true)).toBe(false);
 });
 
 it('opens the exact live DOM element near its trailing-edge marker', () => {
@@ -945,3 +970,107 @@ it.each(['annotation-fence', 'history-fence'] as const)(
     expect(document.getElementById('sniptale-design-review-cursor-style')).not.toBeNull();
   }
 );
+
+it('defers Escape only while the Move HUD z-index input is focused and dismisses on HUD focus', () => {
+  const host = document.createElement('div');
+  const root = host.attachShadow({ mode: 'open' });
+  initializeContentUiRoots(root);
+  const moveHud = document.createElement('div');
+  moveHud.dataset['ui'] = 'content.design-review.move-hud';
+  const zInput = document.createElement('input');
+  zInput.dataset['ui'] = 'content.design-review.move-z-index-value';
+  const hudButton = document.createElement('button');
+  hudButton.dataset['ui'] = 'content.design-review.move-z-index-increment';
+  moveHud.append(zInput, hudButton);
+  root.append(moveHud);
+  const target = makeVisible(document.createElement('button'));
+  document.body.append(host, target);
+
+  const onDisableRequested = vi.fn();
+  const onInspectorDismissRequested = vi.fn(() => true);
+  const runtime = startPicker({ onDisableRequested, onInspectorDismissRequested });
+  expect(runtime.selectElement(target)).toBe(true);
+
+  const localEscape = vi.fn((event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      zInput.blur();
+    }
+  });
+  zInput.addEventListener('keydown', localEscape);
+
+  // Focused Move HUD z-index input owns Escape so its local draft-cancel handler runs.
+  zInput.focus();
+  expect(root.activeElement).toBe(zInput);
+  const inputEscape = new KeyboardEvent('keydown', {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    key: 'Escape',
+  });
+  zInput.dispatchEvent(inputEscape);
+  expect(localEscape).toHaveBeenCalledOnce();
+  expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+  expect(onDisableRequested).not.toHaveBeenCalled();
+  expect(root.activeElement).not.toBe(zInput);
+
+  // Once focus moves to another Move HUD control, Escape is no longer deferred and dismisses.
+  hudButton.focus();
+  expect(root.activeElement).toBe(hudButton);
+  const hudEscape = new KeyboardEvent('keydown', {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    key: 'Escape',
+  });
+  hudButton.dispatchEvent(hudEscape);
+  expect(hudEscape.defaultPrevented).toBe(true);
+  expect(onInspectorDismissRequested).toHaveBeenCalledOnce();
+  expect(onDisableRequested).not.toHaveBeenCalled();
+});
+
+it('defers Escape to the active owned hex editor only while it is editable', () => {
+  const host = document.createElement('div');
+  const root = host.attachShadow({ mode: 'open' });
+  initializeContentUiRoots(root);
+  const inspector = document.createElement('aside');
+  inspector.dataset['ui'] = 'content.design-review.tool-panel';
+  const editor = document.createElement('div');
+  editor.dataset['ui'] = 'shared.ui.color-selector.value-editor';
+  const hexInput = document.createElement('input');
+  editor.append(hexInput);
+  inspector.append(editor);
+  root.append(inspector);
+  const target = makeVisible(document.createElement('button'));
+  document.body.append(host, target);
+  const onDisableRequested = vi.fn();
+  const onInspectorDismissRequested = vi.fn(() => true);
+  const runtime = startPicker({ onDisableRequested, onInspectorDismissRequested });
+  expect(runtime.selectElement(target)).toBe(true);
+  const localEscape = vi.fn((event: KeyboardEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    hexInput.readOnly = true;
+  });
+  hexInput.addEventListener('keydown', localEscape);
+  hexInput.focus();
+  expect(root.activeElement).toBe(hexInput);
+  const escape = () =>
+    new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      key: 'Escape',
+    });
+  hexInput.dispatchEvent(escape());
+  expect(localEscape).toHaveBeenCalledOnce();
+  expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+  expect(onDisableRequested).not.toHaveBeenCalled();
+
+  // A non-editable field must not suppress the workspace Escape action.
+  hexInput.dispatchEvent(escape());
+  expect(localEscape).toHaveBeenCalledOnce();
+  expect(onInspectorDismissRequested).toHaveBeenCalledOnce();
+  expect(onDisableRequested).not.toHaveBeenCalled();
+});

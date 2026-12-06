@@ -1,5 +1,6 @@
 import type React from 'react';
 import { translate } from '../../../../../platform/i18n';
+import { useOverflowTitle } from '../../../../../ui/compact-inspector-controls/overflow-hint';
 import { SearchField } from '../../../../../ui/compact-inspector-controls/row-controls';
 import { ExpandChevronIcon } from '../preview/icons';
 import { DataSelectionPreviewActions } from './actions';
@@ -8,6 +9,7 @@ import { ListFilter } from 'lucide-react';
 type DataSpoilerHeaderProps = {
   getSummaryToneClass: () => string;
   handleToggleSpoiler: () => void;
+  filteredCount?: number | undefined;
   isAnyExpanded: boolean;
   isAnySelected: boolean;
   isDataSpoilerOpen: boolean;
@@ -30,18 +32,19 @@ export function DataSelectionPreviewHeader({
   isLoading,
   spoilerSummary,
   filterQuery,
+  filteredCount,
   setFilterQuery,
   setShowSelectedOnly,
   showSelectedOnly,
   toggleExpandAll,
   toggleSelectAll,
 }: DataSpoilerHeaderProps) {
+  const summaryHint = useOverflowTitle<HTMLSpanElement>(spoilerSummary);
   const stopHeaderToggle = (event: React.SyntheticEvent) => event.stopPropagation();
   return (
     <div className="sniptale-spoiler-header">
       <button
         aria-expanded={isDataSpoilerOpen}
-        title={translate('aiModal.dataForProcessingLabel')}
         className="sniptale-ai-spoiler-toggle"
         onClick={handleToggleSpoiler}
         type="button"
@@ -51,7 +54,8 @@ export function DataSelectionPreviewHeader({
           {translate('aiModal.dataForProcessingLabel')}
         </span>
         <span
-          title={spoilerSummary}
+          ref={summaryHint.ref}
+          title={summaryHint.title}
           className={`sniptale-ai-spoiler-summary ${getSummaryToneClass()}`}
         >
           {spoilerSummary}
@@ -89,6 +93,7 @@ export function DataSelectionPreviewHeader({
             <ListFilter aria-hidden="true" size={13} />
           </button>
           <DataSelectionPreviewActions
+            filteredCount={filteredCount}
             isAnyExpanded={isAnyExpanded}
             isAnySelected={isAnySelected}
             isLoading={isLoading}

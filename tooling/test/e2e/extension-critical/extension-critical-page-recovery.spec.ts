@@ -520,11 +520,13 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       const popover = page.locator('[data-ui="content.ai-text.popover"]');
       await expect(popover).toBeVisible();
       await popover.locator('.sniptale-ai-model-selector-trigger').click();
-      await page.getByRole('button', { name: provider.modelName, exact: true }).click();
+      await page.getByRole('option', { name: provider.modelName, exact: true }).click();
       await page
         .locator('[data-ui="content.ai-text.prompt"]')
         .fill('Rewrite only this selected title.');
       await page.locator('[data-ui="content.ai-text.submit"]').click();
+      await expect(page.locator('[data-ui="content.ai-text.review"]')).toBeVisible();
+      await page.locator('[data-ui="content.ai-text.review-apply"]').click();
       await expect(page.getByTestId('host-page-title')).toHaveText(provider.replacement);
       await expect.poll(provider.requests).toBe(1);
       await expect.poll(() => page.evaluate(() => CSS.highlights.size)).toBe(0);
@@ -579,7 +581,10 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       const inspectedBounds = (await title.boundingBox())!;
       await page.mouse.click(inspectedBounds.x + 12, inspectedBounds.y + 12);
       const panel = page.locator('[data-ui="content.design-review.tool-panel"]');
-      await panel.locator('[data-ui="content.design-review.css-section"] > summary').click();
+      await panel
+        .getByRole('navigation')
+        .getByRole('button', { name: /CSS declarations|Декларации CSS/u })
+        .click();
       await panel
         .getByRole('textbox', { name: /CSS declarations|Декларации CSS/u })
         .fill('color: rgb(20, 40, 60);');
@@ -710,12 +715,14 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
           });
           const popover = page.locator('[data-ui="content.ai-text.popover"]');
           await popover.locator('.sniptale-ai-model-selector-trigger').click();
-          await page.getByRole('button', { name: TEXT_MODEL_NAME, exact: true }).click();
+          await page.getByRole('option', { name: TEXT_MODEL_NAME, exact: true }).click();
           await page.screenshot({
             path: info.outputPath('new-ai-dictated-instruction.png'),
             fullPage: false,
           });
           await page.locator('[data-ui="content.ai-text.submit"]').click();
+          await expect(page.locator('[data-ui="content.ai-text.review"]')).toBeVisible();
+          await page.locator('[data-ui="content.ai-text.review-apply"]').click();
           await expect(title).toHaveText(CORRECTED_TRANSCRIPT);
           await expect.poll(() => provider.corrections.length).toBe(3);
           expect(provider.corrections[2]).toMatchObject({

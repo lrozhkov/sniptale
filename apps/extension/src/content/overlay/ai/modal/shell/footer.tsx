@@ -17,6 +17,7 @@ export function AIModalFooter({
   disabledSubmit,
   hasSelectedData = true,
   isLoading,
+  retry = false,
   onCancelLoading,
   onClose,
   onSelectModel,
@@ -31,6 +32,7 @@ export function AIModalFooter({
   disabledSubmit: boolean;
   hasSelectedData?: boolean;
   isLoading: boolean;
+  retry?: boolean;
   onCancelLoading?: () => void;
   onClose: () => void;
   onSelectModel: (modelId: string | null) => void;
@@ -139,7 +141,7 @@ export function AIModalFooter({
             title={submitTitle}
             tone="primary"
           >
-            {translate('aiModal.submitShortcutTitle')}
+            {translate(retry ? 'aiModal.retryRequest' : 'aiModal.submitShortcutTitle')}
           </ProductActionButton>
         )}
       </div>

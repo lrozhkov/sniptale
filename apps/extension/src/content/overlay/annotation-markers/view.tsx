@@ -144,13 +144,17 @@ function AnnotationMarker(
           aria-label={markerLabel}
           className={[
             'inline-flex min-w-6 items-center justify-center gap-1',
-            'box-border h-6 overflow-hidden rounded-full border-solid',
+            'box-border h-6 overflow-hidden rounded-full border-solid transition-colors',
             props.active
-              ? 'border-[color:var(--sniptale-color-text-primary)]'
-              : 'border-[color:var(--sniptale-color-border-strong)]',
+              ? 'border-[color:var(--sniptale-color-accent)]'
+              : [
+                  'border-[color:var(--sniptale-color-border-strong)]',
+                  'hover:border-[color:var(--sniptale-color-text-primary)]',
+                ].join(' '),
             'bg-[var(--sniptale-color-surface-canvas)] px-1.5 text-[11px] font-semibold',
             'leading-none tabular-nums text-[var(--sniptale-color-text-primary)]',
-            'shadow-md outline-none focus-visible:border-[color:var(--sniptale-color-focus-ring)]',
+            'shadow-[0_2px_8px_rgba(0,0,0,0.28)] outline-none',
+            'focus-visible:border-[color:var(--sniptale-color-focus-ring)]',
             props.showChrome ? 'pointer-events-auto' : 'pointer-events-none',
             props.interactive ? 'cursor-pointer' : 'cursor-help',
           ].join(' ')}

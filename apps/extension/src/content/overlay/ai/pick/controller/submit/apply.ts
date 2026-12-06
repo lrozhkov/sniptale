@@ -6,7 +6,7 @@ import { showToast } from '@sniptale/ui/product-feedback/toast-service';
 import { flashAppliedAiTargets } from '../../runtime/dom-apply/highlight';
 import type { ResolvedAiChange } from '../../runtime/dom-apply/apply/resolved';
 import { applyAiChangesWithHistory } from './history';
-import type { AiPickControllerContext } from '../types';
+import type { AiPickControllerContext, AiPickFailure } from '../types';
 
 const logger = createLogger({ namespace: 'ContentAiPickSubmit' });
 
@@ -14,7 +14,9 @@ type AiPickApplyContext = Pick<
   AiPickControllerContext,
   'completeAiPickApply' | 'requestGate' | 'setIsAIModalOpen' | 'setTreeData'
 > &
-  Partial<Pick<AiPickControllerContext, 'invalidateAiPickEnableSession' | 'setAiPickMode'>>;
+  Partial<Pick<AiPickControllerContext, 'invalidateAiPickEnableSession' | 'setAiPickMode'>> & {
+    setFailure?: (failure: AiPickFailure) => void;
+  };
 
 function showAiParseErrors(errors: string[]) {
   if (errors.length === 0) {
@@ -65,7 +67,7 @@ export function applyAiResponseChanges(
   requestId: number,
   boundTargets?: Array<ResolvedAiChange | null>
 ) {
-  if (!context.requestGate.isCurrent(requestId)) return;
+  if (!context.requestGate.isCurrent(requestId)) return false;
   const { changes, errors } = parsedResponse;
   logger.debug('Parsed AI response', {
     changeCount: changes.length,
@@ -80,7 +82,7 @@ export function applyAiResponseChanges(
   }
   if (changes.length === 0) {
     showAiNoChangesInfo();
-    return;
+    return false;
   }
 
   const { appliedCount, notFoundCount, targets } = boundTargets
@@ -92,8 +94,8 @@ export function applyAiResponseChanges(
     notFoundCount,
   });
   if (appliedCount === 0) {
-    showAiApplyToast(appliedCount, notFoundCount);
-    return;
+    if (!context.setFailure) showAiApplyToast(appliedCount, notFoundCount);
+    return false;
   }
   const highlightTargets = collectConnectedTargets(targets);
   clearAllSniptaleIds();
@@ -113,4 +115,5 @@ export function applyAiResponseChanges(
       logger.warn('Could not highlight applied AI changes');
     }
   }
+  return true;
 }

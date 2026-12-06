@@ -80,7 +80,15 @@ it('copies the selected template through the canonical selection action', () => 
     expect.objectContaining({
       menuClassName: 'sniptale-ai-modal-template-menu sniptale-ai-template-menu-adopted',
       menuScrollable: true,
-      options: [{ description: 'Rewrite', label: 'Rewrite', value: 'template-1' }],
+      searchable: true,
+      options: [
+        expect.objectContaining({
+          description: 'Rewrite',
+          label: 'Rewrite',
+          value: 'template-1',
+          renderMenuLabel: expect.any(Function),
+        }),
+      ],
     })
   );
 });
@@ -106,4 +114,27 @@ it('opens Prompt and Templates settings from the adjacent action', () => {
     { section: 'ai-prompts' },
     expect.any(Event)
   );
+});
+
+it('uses a fixed icon trigger and identifies the matching applied template', () => {
+  act(() => {
+    root.render(
+      <AIModalPromptTemplatePicker
+        prompt="Rewrite"
+        disabled={false}
+        isLoading={false}
+        onSelectTemplate={vi.fn(async () => undefined)}
+        templates={[{ content: 'Rewrite', enabled: true, id: 'template-1', name: 'Rewrite' }]}
+      />
+    );
+  });
+  expect(productSelectMock).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      value: 'template-1',
+      menuWidth: 300,
+      'aria-label': expect.stringContaining('Rewrite'),
+      className: 'sniptale-ai-template-icon-trigger',
+    })
+  );
+  expect(container.querySelector('.sniptale-ai-template-selected-dot')).not.toBeNull();
 });

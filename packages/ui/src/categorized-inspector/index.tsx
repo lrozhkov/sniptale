@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type ComponentType,
@@ -44,15 +45,20 @@ function InspectorSectionNavigationItem<SectionId extends string>(props: {
   onClick: () => void;
   onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
   section: CategorizedInspectorSection<SectionId>;
+  statusPresentation?: 'below' | 'badge' | undefined;
 }) {
   const Icon = props.section.icon;
+  const status = props.section.status;
+  const statusId = useId();
+  const hasBadge = props.statusPresentation === 'badge' && !!status && /^\d+$/u.test(status);
   return (
     <div className="flex min-w-0 flex-col items-center gap-0.5">
       <button
         aria-label={props.section.label}
         aria-pressed={props.active}
+        aria-describedby={hasBadge ? statusId : undefined}
         className={[
-          'inline-flex h-9 w-9 items-center justify-center rounded-[7px]',
+          'relative inline-flex h-9 w-9 items-center justify-center rounded-[7px]',
           'focus-visible:outline-none focus-visible:ring-2',
           'focus-visible:ring-[var(--sniptale-color-focus-ring)]',
           props.active
@@ -63,12 +69,34 @@ function InspectorSectionNavigationItem<SectionId extends string>(props: {
         onKeyDown={props.onKeyDown}
         ref={props.buttonRef}
         tabIndex={props.tabIndex}
-        title={props.section.label}
+        title={hasBadge ? `${props.section.label} (${status})` : props.section.label}
         type="button"
       >
         <Icon aria-hidden="true" size={17} />
+        {hasBadge ? (
+          <>
+            <span
+              aria-hidden="true"
+              className={[
+                'pointer-events-none absolute -right-0.5 -top-0.5 inline-flex h-4 min-w-4',
+                'items-center justify-center rounded-full border',
+                'border-[color:var(--sniptale-color-border-strong)]',
+                'bg-[var(--sniptale-color-surface-panel)] px-0.5 text-[10px] font-medium',
+                'tabular-nums leading-none text-[var(--sniptale-color-warning)]',
+              ].join(' ')}
+              data-ui="shared.categorized-inspector.section-status"
+              data-status-presentation="badge"
+              title={status}
+            >
+              {Number(status) > 99 ? '99+' : Number(status)}
+            </span>
+            <span id={statusId} className="sr-only">
+              {status}
+            </span>
+          </>
+        ) : null}
       </button>
-      {props.section.status ? (
+      {status && !hasBadge ? (
         <span
           className={[
             'max-w-11 rounded-full px-1 text-center text-[8px] font-bold leading-[10px]',
@@ -108,6 +136,8 @@ function useRequestedInspectorSection<SectionId extends string>(
   };
 }
 
+export type CategorizedInspectorScrollLayout = 'shared' | 'content';
+
 export function CategorizedInspector<SectionId extends string>(props: {
   activeSectionRequest?: { id: SectionId; token: number };
   ariaLabel: string;
@@ -117,16 +147,27 @@ export function CategorizedInspector<SectionId extends string>(props: {
   onSectionChange?: (section: SectionId) => void;
   renderSection: (section: SectionId) => ReactNode;
   renderSectionHeadingControl?: (section: SectionId) => ReactNode;
+  scrollLayout?: CategorizedInspectorScrollLayout;
   sections: readonly CategorizedInspectorSection<SectionId>[];
   singleTabStop?: boolean;
   showSectionHeading?: boolean;
+  /** Overlay numeric section counts on the icon; arbitrary status text remains below. */
+  statusPresentation?: 'below' | 'badge';
 }) {
+  const isContentScroll = props.scrollLayout === 'content';
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const { activeSection: resolvedSection, setActiveSection } = useRequestedInspectorSection(
     props.initialSection,
     props.activeSectionRequest,
     props.sections
   );
+
+  useEffect(() => {
+    if (isContentScroll && contentRef.current) {
+      contentRef.current.scrollTop = 0;
+    }
+  }, [isContentScroll, resolvedSection]);
 
   const handleNavigation = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const nextIndex = getNextSectionIndex(event.key, index, props.sections.length);
@@ -146,9 +187,14 @@ export function CategorizedInspector<SectionId extends string>(props: {
 
   return (
     <div
-      className={['grid min-h-48 grid-cols-[3rem_minmax(0,1fr)]', props.className]
+      className={[
+        'grid grid-cols-[3rem_minmax(0,1fr)]',
+        isContentScroll ? 'min-h-0 flex-1 grid-rows-[minmax(0,1fr)] overflow-hidden' : 'min-h-48',
+        props.className,
+      ]
         .filter(Boolean)
         .join(' ')}
+      data-scroll-layout={isContentScroll ? 'content' : undefined}
       data-ui={props.dataUi}
     >
       <nav
@@ -156,7 +202,11 @@ export function CategorizedInspector<SectionId extends string>(props: {
         className={[
           'grid content-start gap-1 border-r border-solid p-1.5',
           'border-[color:var(--sniptale-color-border-soft)]',
-        ].join(' ')}
+          isContentScroll ? 'min-h-0 overflow-y-auto overscroll-contain' : undefined,
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        data-ui="shared.categorized-inspector.navigation"
       >
         {props.sections.map((section, index) => (
           <InspectorSectionNavigationItem
@@ -171,11 +221,23 @@ export function CategorizedInspector<SectionId extends string>(props: {
             }}
             onKeyDown={(event) => handleNavigation(event, index)}
             section={section}
+            statusPresentation={props.statusPresentation}
             tabIndex={props.singleTabStop ? (section.id === resolvedSection ? 0 : -1) : undefined}
           />
         ))}
       </nav>
-      <div className="min-w-0 p-2.5">
+      <div
+        className={[
+          'min-w-0 p-2.5',
+          isContentScroll
+            ? 'min-h-0 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]'
+            : undefined,
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        data-ui="shared.categorized-inspector.content"
+        ref={contentRef}
+      >
         {props.showSectionHeading && resolvedSectionDefinition ? (
           <InspectorSectionHeading
             control={props.renderSectionHeadingControl?.(resolvedSection)}

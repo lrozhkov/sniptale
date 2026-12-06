@@ -101,6 +101,7 @@ function createTarget(text: string): QuickEditTextReplacementTarget {
     element,
     isCurrent: vi.fn(() => true),
     text,
+    hasInlineMarkup: false,
   };
 }
 

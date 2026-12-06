@@ -20,11 +20,13 @@ import {
   canResetDesignReviewText,
   getDesignReviewModeState,
   openDesignReviewTarget,
+  openDesignReviewChecks,
   registerDesignReviewInspectorDismissRequestHandler,
   resetDesignReviewText,
   startDesignReviewTextEditing,
   subscribeToDesignReviewMode,
   setDesignReviewTool,
+  toggleDesignReviewSelectionFrame,
   dismissDesignReviewMeasureLayer,
   registerDesignReviewToolSwitchRequestHandler,
 } from '../../../selection/design-review';
@@ -32,7 +34,7 @@ import { usePageStyleDraftState } from './draft';
 import { readPageStyleSelectionSnapshot } from '../../../selection/design-review/snapshot';
 import { useDesignReviewTreeNavigation } from './tree-navigation';
 import { useDesignReviewCommentController } from './comment-controller';
-import { usePageStyleValueActions } from '../value-editing/actions';
+import { getInspectorResetDeclarations, usePageStyleValueActions } from '../value-editing/actions';
 import {
   commitDesignReviewAction,
   deleteDesignReviewRecord,
@@ -47,7 +49,8 @@ import { useDesignReviewTools } from './tools';
 import { readPropertiesComment } from '../runtime/comment';
 import { useDesignReviewChecks } from './checks';
 import { reviewCheckReason } from '../checks/view';
-import type { ReviewCheckFinding } from '../../../selection/design-review/checks/scan';
+import { isSelectablePageElement } from '../../../selection/page-element-target';
+import type { ReviewCheckActionFinding } from '../../../selection/design-review/checks/scan';
 import { queryContentUiElement } from '../../../platform/dom-host';
 
 interface UseDesignReviewControllerParams {
@@ -206,6 +209,7 @@ function useCheckFindingNavigation(args: {
   cancelVoiceInput(): void;
   updateDraft(text: string): void;
   setNavigationFailed(failed: boolean): void;
+  onInspectFromChecks(): void;
   isFenced(): boolean;
 }) {
   const {
@@ -217,6 +221,7 @@ function useCheckFindingNavigation(args: {
     cancelVoiceInput,
     updateDraft,
     setNavigationFailed,
+    onInspectFromChecks,
     isFenced,
   } = args;
   const pendingFeedback = useRef<{ target: Element; text: string } | null>(null);
@@ -227,8 +232,15 @@ function useCheckFindingNavigation(args: {
     updateDraft(pending.text);
   }, [target, checkOpen, tool, updateDraft]);
   return useCallback(
-    (finding: ReviewCheckFinding, action: 'show' | 'inspect' | 'comment') => {
+    (finding: ReviewCheckActionFinding, action: 'show' | 'inspect' | 'comment') => {
       if (isFenced()) return;
+      if (
+        !isSelectablePageElement(finding.target) ||
+        (finding.kind === 'accessibility' && !finding.actionable)
+      ) {
+        setNavigationFailed(true);
+        return;
+      }
       if (!closeComment()) {
         setNavigationFailed(true);
         return;
@@ -237,17 +249,27 @@ function useCheckFindingNavigation(args: {
       cancelVoiceInput();
       try {
         flushPendingPageStyleHistory();
-        if (!openDesignReviewTarget(finding.target, 'finding')) {
+        const opened = openDesignReviewTarget(finding.target, 'finding', true);
+        if (!opened) {
           setNavigationFailed(true);
           return;
         }
         setNavigationFailed(false);
-        if (action === 'inspect') setDesignReviewTool('inspect');
+        if (action === 'inspect' && setDesignReviewTool('inspect') && checkOpen) {
+          onInspectFromChecks();
+        }
         if (action === 'comment') {
           const existing = readPropertiesComment(finding.target).comment;
           pendingFeedback.current = {
             target: finding.target,
-            text: [existing, reviewCheckReason(finding)].filter(Boolean).join('\n\n'),
+            text: [
+              existing,
+              finding.kind === 'accessibility'
+                ? [finding.title, finding.message].filter(Boolean).join('\n')
+                : reviewCheckReason(finding),
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
           };
           if (!setDesignReviewTool('comment')) pendingFeedback.current = null;
         }
@@ -255,7 +277,15 @@ function useCheckFindingNavigation(args: {
         setNavigationFailed(true);
       }
     },
-    [closeComment, cancelGesture, cancelVoiceInput, setNavigationFailed, isFenced]
+    [
+      closeComment,
+      cancelGesture,
+      cancelVoiceInput,
+      setNavigationFailed,
+      isFenced,
+      checkOpen,
+      onInspectFromChecks,
+    ]
   );
 }
 
@@ -424,6 +454,7 @@ function useReviewWorkspaceVisibility(args: {
 }
 
 function useReviewWorkspaceTransitions(args: {
+  enabled: boolean;
   ui: ReturnType<typeof useReviewWorkspaceVisibility>;
   checkOpen: boolean;
   tool: ReturnType<typeof getDesignReviewModeState>['tool'];
@@ -432,7 +463,13 @@ function useReviewWorkspaceTransitions(args: {
   cancelVoiceInput(): void;
   isFenced(): boolean;
 }) {
-  const { ui, checkOpen, tool, closeComment, cancelGesture, cancelVoiceInput, isFenced } = args;
+  const { enabled, ui, checkOpen, tool, closeComment, cancelGesture, cancelVoiceInput, isFenced } =
+    args;
+  const [inspectFromChecks, setInspectFromChecks] = useState(false);
+  const onInspectFromChecks = useCallback(() => setInspectFromChecks(true), []);
+  useEffect(() => {
+    if (!enabled) setInspectFromChecks(false);
+  }, [enabled]);
   const { setWorkspaceOpen, setWorkspaceCollapsed, workspaceCollapsed } = ui;
   const closeCheck = useCallback(() => {
     if (!checkOpen) return false;
@@ -453,6 +490,7 @@ function useReviewWorkspaceTransitions(args: {
         } catch {
           return false;
         }
+        setInspectFromChecks(false);
         setWorkspaceOpen(true);
         setWorkspaceCollapsed(false);
         return true;
@@ -468,11 +506,13 @@ function useReviewWorkspaceTransitions(args: {
   );
   return {
     closeCheck,
+    onInspectFromChecks,
     workspace: {
       collapsed: workspaceCollapsed,
       toggleCollapsed: () => setWorkspaceCollapsed((current) => !current),
       close: () => {
         if (isFenced()) return;
+        setInspectFromChecks(false);
         closeDesignReviewChecks();
         setWorkspaceOpen(false);
         queryContentUiElement<HTMLElement>(
@@ -481,6 +521,13 @@ function useReviewWorkspaceTransitions(args: {
             : `[data-ui="content.toolbar.review-tool.${tool}"]`
         )?.focus();
       },
+      returnToChecks:
+        inspectFromChecks && !checkOpen && tool === 'inspect'
+          ? () => {
+              if (isFenced()) return;
+              openDesignReviewChecks();
+            }
+          : undefined,
       comment: () => {
         if (isFenced()) return;
         setDesignReviewTool('comment');
@@ -601,6 +648,7 @@ export function useDesignReviewController(params: UseDesignReviewControllerParam
   const action = record?.designReview?.action ?? 'refine';
 
   const transitions = useReviewWorkspaceTransitions({
+    enabled,
     ui,
     checkOpen: modeState.checkOpen,
     tool: modeState.tool,
@@ -677,6 +725,7 @@ export function useDesignReviewController(params: UseDesignReviewControllerParam
     cancelVoiceInput,
     updateDraft: comment.draftActions.updateDraft,
     setNavigationFailed: checks.setNavigationFailed,
+    onInspectFromChecks: transitions.onInspectFromChecks,
     isFenced,
   });
 
@@ -718,6 +767,11 @@ export function useDesignReviewController(params: UseDesignReviewControllerParam
         cancelVoiceInput,
         isFenced,
       }),
+      toggleSelectionFrame: toggleDesignReviewSelectionFrame,
+      resetAllValues: () => {
+        if (isFenced()) return;
+        valueActions.resetAllValues();
+      },
       resetValue: (property: Parameters<typeof valueActions.resetValue>[0]) => {
         if (isFenced()) return;
         valueActions.resetValue(property);
@@ -772,6 +826,12 @@ export function useDesignReviewController(params: UseDesignReviewControllerParam
     viewState: {
       action,
       valueError: valueActions.error,
+      selectionFrameHidden: modeState.selectionFrameHidden === true,
+      canResetAllValues: Boolean(
+        modeState.tool === 'inspect' &&
+        selection &&
+        getInspectorResetDeclarations(selection.element, record).length
+      ),
       measure: modeState.measure,
       anchor: activeSelection?.anchor ?? null,
       comment: comment.view.comment,

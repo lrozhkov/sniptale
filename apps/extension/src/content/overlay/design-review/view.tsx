@@ -18,9 +18,10 @@ function DesignReviewNavigateIndicator(props: { onReturnToComment: () => void })
         data-ui="content.design-review.navigate-indicator"
         className={[
           'sniptale-design-review-chrome sniptale-compact-workspace',
-          'inline-flex items-center gap-2 rounded-[6px] border px-2.5 py-1 shadow-md',
+          'inline-flex items-center gap-2 rounded-[8px] border px-3 py-1.5',
+          'shadow-[0_10px_28px_-8px_rgba(0,0,0,0.36)]',
           'border-[color:var(--sniptale-color-border-soft)]',
-          'bg-[rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_0.96)]',
+          'bg-[rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_0.98)]',
           'text-xs font-normal leading-4 text-[var(--sniptale-color-text-primary)]',
         ].join(' ')}
       >
@@ -40,7 +41,7 @@ function DesignReviewNavigateIndicator(props: { onReturnToComment: () => void })
             'border-[color:var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-input)]',
             'text-[11px] font-medium leading-none text-[var(--sniptale-color-text-primary)]',
             'hover:bg-[var(--sniptale-color-surface-hover)]',
-            'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-border-strong)]',
+            'focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-border-strong)]',
           ].join(' ')}
           onClick={(event) => {
             event.stopPropagation();
@@ -63,9 +64,10 @@ function DesignReviewClearPendingIndicator() {
         data-ui="content.design-review.clear-pending-indicator"
         className={[
           'sniptale-design-review-chrome sniptale-compact-workspace',
-          'inline-flex items-center gap-2 rounded-[6px] border px-2.5 py-1 shadow-md',
+          'inline-flex items-center gap-2 rounded-[8px] border px-3 py-1.5',
+          'shadow-[0_10px_28px_-8px_rgba(0,0,0,0.36)]',
           'border-[color:var(--sniptale-color-border-soft)]',
-          'bg-[rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_0.96)]',
+          'bg-[rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_0.98)]',
           'text-xs font-normal leading-4 text-[var(--sniptale-color-text-primary)]',
         ].join(' ')}
       >
@@ -153,6 +155,7 @@ export function DesignReviewSurface(props: {
             <DesignReviewMoveSurface
               enabled={controller.enabled && !controller.checkOpen && controller.tool === 'move'}
               actions={controller.actions}
+              onOpenInspect={controller.workspace.inspect}
               state={controller.viewState}
             />
             <DesignReviewPopover

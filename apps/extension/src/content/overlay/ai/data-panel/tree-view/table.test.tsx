@@ -87,6 +87,9 @@ describe('TableSection', () => {
 
     expect(getDefaultTreeNodeStateMock).toHaveBeenCalledWith('table-1', false, treeRenderProps);
     expect(controlsMock).toHaveBeenCalledWith({
+      coverage: undefined,
+      disabled: undefined,
+      toggleSelected: treeRenderProps.toggleSelected,
       expanded: true,
       table,
       tableExcludedColumns: ['Role'],

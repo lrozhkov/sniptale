@@ -12,6 +12,7 @@ export function DataSelectionPreview({
   isLoading,
   spoilerSummary,
   filterQuery,
+  filteredCount,
   setFilterQuery,
   setShowSelectedOnly,
   showSelectedOnly,
@@ -37,6 +38,7 @@ export function DataSelectionPreview({
         isLoading={isLoading}
         spoilerSummary={spoilerSummary}
         filterQuery={filterQuery}
+        filteredCount={filteredCount}
         setFilterQuery={setFilterQuery}
         setShowSelectedOnly={setShowSelectedOnly}
         showSelectedOnly={showSelectedOnly}

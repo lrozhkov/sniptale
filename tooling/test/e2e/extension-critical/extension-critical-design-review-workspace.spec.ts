@@ -56,7 +56,8 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     const selectedBox = (await page.locator('#review-neighbor').boundingBox())!;
     await expect
       .poll(async () => {
-        const frame = (await selectedFrame.boundingBox())!;
+        const frame = await selectedFrame.boundingBox();
+        if (!frame) return Number.POSITIVE_INFINITY;
         return (
           Math.abs(frame.x - selectedBox.x) +
           Math.abs(frame.y - selectedBox.y) +
@@ -73,7 +74,8 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await expect(selectedFrame).toHaveCSS('border-top-width', '2px');
     await expect
       .poll(async () => {
-        const frame = (await candidateFrame.boundingBox())!;
+        const frame = await candidateFrame.boundingBox();
+        if (!frame) return Number.POSITIVE_INFINITY;
         return (
           Math.abs(frame.x - hoverBox.x) +
           Math.abs(frame.y - hoverBox.y) +
@@ -129,8 +131,8 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     });
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: hostOrigin });
     const computed = panel.locator('[data-ui="content.design-review.computed-section"]');
-    await computed.locator('summary').click();
-    const filter = computed.getByRole('textbox', { name: /Filter properties|Фильтр свойств/u });
+    await nav.getByRole('button', { name: /Computed styles|Вычисленные стили/u }).click();
+    const filter = computed.getByRole('searchbox', { name: /Filter properties|Фильтр свойств/u });
     await filter.fill('font-weight');
     await expect(computed.locator('dt')).toHaveText(['font-weight']);
     await expect(computed.locator('dd')).toHaveText(['600']);
@@ -141,8 +143,9 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await filter.fill('no-such-property');
     await expect(computed.getByRole('button', { name: /^(Copy|Копировать)$/u })).toBeDisabled();
     await filter.fill('');
-    await computed.locator('summary').click();
-    const cssSummary = panel.locator('[data-ui="content.design-review.css-section"] > summary');
+    const cssSummary = panel
+      .getByRole('navigation')
+      .getByRole('button', { name: /CSS declarations|Декларации CSS/u });
     await cssSummary.click();
     const css = panel.getByRole('textbox', { name: /CSS declarations|Декларации CSS/u });
     await css.fill('color: rgb(20, 40, 60);');

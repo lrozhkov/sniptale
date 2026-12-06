@@ -300,7 +300,7 @@ async function checkRecognitionFailures(
     );
     const panel = page.locator('[data-ui="video-editor.recognition.panel"]');
     await panel.locator('.sniptale-ai-model-selector-trigger').click();
-    await panel.getByRole('button', { name: ASR_MODEL, exact: true }).click();
+    await panel.getByRole('option', { name: ASR_MODEL, exact: true }).click();
     const before = provider.posts.length;
     await click(
       panel.getByRole('button', {
@@ -355,7 +355,7 @@ async function openSpeechSource(page: Page) {
   await click(text.locator('[data-project-text-voice]').last());
   const voice = page.locator('[data-ui="video-editor.text-voice.panel"]');
   await voice.locator('.sniptale-ai-model-selector-trigger').click();
-  await voice.getByRole('button', { name: SPEECH_MODEL, exact: true }).click();
+  await voice.getByRole('option', { name: SPEECH_MODEL, exact: true }).click();
   await voice
     .getByRole('textbox', { name: label('gallery.videoReview.speechVoice'), exact: true })
     .fill('alloy');
@@ -378,7 +378,7 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
       await page
         .getByPlaceholder(label('aiModal.modelSearchPlaceholder'), { exact: true })
         .fill(TEXT_MODEL);
-      await page.getByTitle(TEXT_MODEL, { exact: true }).click();
+      await page.getByRole('option', { name: TEXT_MODEL, exact: true }).click();
       await expect(picker).toContainText(connection.name);
       await dialog.locator('textarea').fill('Improve the selected text.');
       for (const failure of failures) {
@@ -443,7 +443,7 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
       }
       const beforeChoice = provider.posts.length;
       await voice.locator('.sniptale-ai-model-selector-trigger').click();
-      await voice.getByRole('button', { name: SPEECH_MODEL, exact: true }).click();
+      await voice.getByRole('option', { name: SPEECH_MODEL, exact: true }).click();
       await expect(voice.getByRole('alert')).toHaveCount(0);
       expect(provider.posts.length).toBe(beforeChoice);
       await page.goto(url);

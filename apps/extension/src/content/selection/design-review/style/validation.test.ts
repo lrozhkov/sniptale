@@ -24,3 +24,21 @@ it('rejects URL and CSS variable payloads', () => {
     validateCssDeclaration(element, { property: 'color', value: 'var(--host-color)' }).status
   ).toBe('invalid');
 });
+
+it('validates integer and auto z-index values and rejects invalid ones', () => {
+  const element = document.createElement('div');
+  expect(validateCssDeclaration(element, { property: 'z-index', value: 'auto' })).toMatchObject({
+    status: 'valid',
+    value: 'auto',
+  });
+  expect(validateCssDeclaration(element, { property: 'z-index', value: '-2' })).toMatchObject({
+    status: 'valid',
+    value: '-2',
+  });
+  expect(validateCssDeclaration(element, { property: 'z-index', value: '1.5' }).status).toBe(
+    'invalid'
+  );
+  expect(validateCssDeclaration(element, { property: 'z-index', value: '10px' }).status).toBe(
+    'invalid'
+  );
+});

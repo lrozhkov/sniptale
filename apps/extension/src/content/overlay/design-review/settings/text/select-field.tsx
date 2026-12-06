@@ -1,5 +1,5 @@
 import { CompactSelect } from '../../../../../ui/compact-inspector-controls';
-import { Field, PAGE_STYLE_SELECT_CLASS_NAME } from '../field-shell';
+import { Field } from '../field-shell';
 import type { TextSelectOption } from './options';
 
 export function TextSelectField(props: {
@@ -11,6 +11,7 @@ export function TextSelectField(props: {
   onChange: (value: string) => void;
   onReset?: (() => void) | undefined;
   options: readonly TextSelectOption[];
+  stacked?: boolean | undefined;
   value: string;
 }) {
   return (
@@ -20,13 +21,14 @@ export function TextSelectField(props: {
       label={props.label}
       modified={props.modified}
       onReset={props.onReset}
+      stacked={props.stacked}
     >
       <CompactSelect
+        menuClassName="sniptale-design-review-focus-layer"
+        appearance="plain"
         aria-label={props.label}
-        className={PAGE_STYLE_SELECT_CLASS_NAME}
         disabled={props.disabled}
         options={props.options}
-        title={props.value}
         value={props.value}
         onChange={props.onChange}
       />

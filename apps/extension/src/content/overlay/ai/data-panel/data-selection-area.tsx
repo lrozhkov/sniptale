@@ -8,6 +8,7 @@ export type DataSelectionAreaProps = {
   getSummaryToneClass: () => string;
   handleDataResizeStart: (event: React.MouseEvent) => void;
   handleToggleSpoiler: () => void;
+  filteredCount?: number | undefined;
   isAnyExpanded: boolean;
   isAnySelected: boolean;
   isDataResizing: boolean;
@@ -41,6 +42,7 @@ export function DataSelectionArea(props: DataSelectionAreaProps) {
       isLoading={props.isLoading}
       spoilerSummary={props.spoilerSummary}
       filterQuery={props.filterQuery}
+      filteredCount={props.filteredCount}
       setFilterQuery={props.setFilterQuery}
       setShowSelectedOnly={props.setShowSelectedOnly}
       showSelectedOnly={props.showSelectedOnly}

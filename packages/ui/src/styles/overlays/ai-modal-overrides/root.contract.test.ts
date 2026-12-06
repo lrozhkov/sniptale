@@ -64,6 +64,17 @@ describe('overlays.ai-modal-overrides contract', () => {
     ]);
   });
 
+  it('constrains the AI template menu and uses a transparent closed icon button', () => {
+    expectStylesheetToContain(aiModalOverridesSurfaceStylesheet, [
+      '.sniptale-ai-template-menu-adopted .sniptale-select-options {',
+      'grid-template-columns: minmax(0, 1fr);',
+      'overflow-x: hidden;',
+      '--sniptale-field-bg-idle: transparent;',
+      '.sniptale-ai-template-icon-select .sniptale-ai-template-icon-trigger.sniptale-select-open {',
+      'text-overflow: ellipsis;',
+    ]);
+  });
+
   it('keeps overlay actions on the actions owner', () => {
     expectStylesheetToContain(aiModalOverridesActionsStylesheet, [
       '.sniptale-ai-modal-root .sniptale-ctrl-btn,',
@@ -97,7 +108,8 @@ describe('overlays.ai-modal-overrides contract', () => {
       'font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);',
       'font: var(--sniptale-font-weight-interface-heading) 13px / 18px var(--sniptale-font-interface);',
       "[data-ui='content.ai-text.popover'] .sniptale-textarea {",
-      "[data-ui='content.ai-text.popover'] [data-ui='content.ai-text.footer'] button {",
+      "[data-ui='content.ai-text.popover'] [data-ui='content.ai-text.footer'] button,",
+      "[data-ui='content.ai-text.popover'] [data-ui='content.ai-text.review-footer'] button {",
     ]);
     expect(aiModalOverridesSurfaceStylesheet).not.toMatch(
       /\.sniptale-ai-(?:drawer|modal-adopted)[^}]*font:\s*600\b/s
@@ -110,6 +122,22 @@ describe('overlays.ai-modal-overrides contract', () => {
     );
     expect(aiModalPreviewDataStylesheet).toContain(
       '.sniptale-ai-modal-adopted .sniptale-ai-field-label {\n  color: var(--sniptale-color-text-secondary);\n  font-weight: var(--sniptale-font-weight-interface);'
+    );
+  });
+
+  it('distinguishes AI primary actions and uses a neutral comparison list without row fills', () => {
+    expect(aiModalOverridesSurfaceStylesheet).toContain('@layer utilities {');
+    expect(aiModalOverridesSurfaceStylesheet).toContain(
+      '--sniptale-ai-primary-face: var(--sniptale-color-text-primary);'
+    );
+    expect(aiModalOverridesSurfaceStylesheet).toContain(
+      '.sniptale-ai-drawer-review-before {\n  color: var(--sniptale-color-text-secondary);\n}'
+    );
+    expect(aiModalOverridesSurfaceStylesheet).toContain(
+      '.sniptale-ai-drawer-review-item + .sniptale-ai-drawer-review-item {\n  border-top:'
+    );
+    expect(aiModalPreviewDataStylesheet).toContain(
+      '.sniptale-ai-modal-adopted .sniptale-tree-row-field-selected {\n  border-color: transparent;\n  border-left-width: 1px;\n  background: transparent;'
     );
   });
 });

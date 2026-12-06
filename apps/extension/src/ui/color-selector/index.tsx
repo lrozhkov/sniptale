@@ -53,6 +53,7 @@ function PickerLayer(props: {
   };
   return createPortal(
     <ColorSelectorFloatingLayer
+      className={options.layerClassName}
       layerRef={state.layerRef}
       ownerId={props.ownerId}
       portalTheme={portalTheme}
@@ -128,6 +129,7 @@ export function CompactColorSelector(props: CompactColorSelectorProps) {
         formatMode={state.formatMode}
         label={props.label}
         pickerOnly={props.pickerOnly === true}
+        nativeValuePointerEditing={props.nativeValuePointerEditing === true}
         value={state.draftColor}
         onCommit={state.handleRecentSelect}
         onOpenPicker={state.handleOpenPicker}

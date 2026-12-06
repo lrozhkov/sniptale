@@ -192,6 +192,11 @@
       "source": "LICENSES/dependencies/ai-7.0.143.txt"
     },
     {
+      "archivePath": "LICENSES/dependencies/axe-core-4.14.1.txt",
+      "sha256": "af175b9d96ee93c21a036152e1b905b0b95304d4ae8c2c921c7609100ba8df7e",
+      "source": "LICENSES/dependencies/axe-core-4.14.1.txt"
+    },
+    {
       "archivePath": "LICENSES/dependencies/color-name-1.1.4.txt",
       "sha256": "c064f7a3e353bc1bc977f3c897941c75ef763f44f41677e0a15370ca0853d6e2",
       "source": "LICENSES/dependencies/color-name-1.1.4.txt"
@@ -466,12 +471,12 @@
     },
     {
       "archivePath": "THIRD_PARTY_DEPENDENCIES.json",
-      "sha256": "9b5d9c4af20cb9987129bd1f702fa9a5967fb8d210cd8c513802d43cdfcb61d8",
+      "sha256": "fbf5ef907b5db7f102754d27b7e27eab0b11316daeadeed7ac4f97538b575972",
       "source": "THIRD_PARTY_DEPENDENCIES.json"
     },
     {
       "archivePath": "THIRD_PARTY_NOTICES.md",
-      "sha256": "29ee320935b288b372a2e921ea933b3d2dec3638f98ab8d94511990d09f2e812",
+      "sha256": "2d01955b471d718bc1b061770313e7e09a516fd4be0ebb785e1a484c8b721cb5",
       "source": "THIRD_PARTY_NOTICES.md"
     },
     {

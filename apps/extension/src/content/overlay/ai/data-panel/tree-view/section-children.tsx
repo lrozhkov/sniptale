@@ -22,11 +22,20 @@ export function TreeSectionChildren({ section, treeRenderProps }: TreeSectionChi
     >
       {section.children.map((child) => {
         if (child.type === 'field') {
+          const state = getDefaultTreeNodeState(child.id, true, treeRenderProps);
           return (
             <FieldRow
               key={child.id}
               field={child as FieldNode}
-              state={getDefaultTreeNodeState(child.id, true, treeRenderProps)}
+              state={{
+                ...state,
+                selected: treeRenderProps.coverage
+                  ? Boolean(treeRenderProps.coverage.get(child.id)?.selected)
+                  : state.selected,
+              }}
+              disabled={
+                treeRenderProps.disabled || treeRenderProps.coverage?.get(child.id)?.total === 0
+              }
               toggleSelected={treeRenderProps.toggleSelected}
             />
           );

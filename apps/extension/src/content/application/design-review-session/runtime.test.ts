@@ -708,3 +708,98 @@ it('does not resurrect cleared doc when history invalidates or commit fails post
     document.body.replaceChildren();
   }
 });
+
+it('persists a deferred Move once at the committed annotation notification boundary', async () => {
+  const ctx = setup();
+  const annotations = createBrowserAnnotationSession();
+  const target = document.createElement('button');
+  document.body.append(target);
+  const runtime = createReviewSessionRuntime({ ...ctx.ports, annotations, resolve: () => target });
+  const unsubscribe = annotations.subscribe(runtime.changed);
+  try {
+    await runtime.open();
+    await runtime.flush();
+    ctx.ports.request.mockClear();
+    const evidence = record(pageA).evidence;
+    const sample = (before: string, after: string) =>
+      annotations.recordPropertyChanges(
+        {
+          target,
+          evidence,
+          changes: [
+            {
+              property: 'translate',
+              order: 1,
+              before: { value: before, priority: '' },
+              after: { value: after, priority: '' },
+            },
+          ],
+        },
+        { deferNotification: true }
+      );
+    sample('', '10px 2px');
+    sample('10px 2px', '20px 4px');
+    expect(annotations.captureSnapshot().domRecords[0]?.propertyChanges[0]?.after.value).toBe(
+      '20px 4px'
+    );
+    expect(ctx.ports.request).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot().records[0]?.record.propertyChanges).toEqual([]);
+    annotations.flushDeferredPropertyChangeNotifications();
+    await runtime.flush();
+    expect(
+      ctx.ports.request.mock.calls.filter(([request]) => request.kind === 'save')
+    ).toHaveLength(1);
+    expect(runtime.getSnapshot().records[0]?.record.propertyChanges[0]?.after.value).toBe(
+      '20px 4px'
+    );
+    expect(ctx.saved()).toContain('20px 4px');
+  } finally {
+    unsubscribe();
+    runtime.dispose();
+    target.remove();
+  }
+});
+
+it('retains accepted deferred Move state if a concurrent clear command is rejected', async () => {
+  const ctx = setup();
+  const annotations = createBrowserAnnotationSession();
+  const target = document.createElement('button');
+  document.body.append(target);
+  const runtime = createReviewSessionRuntime({ ...ctx.ports, annotations, resolve: () => target });
+  const unsubscribe = annotations.subscribe(runtime.changed);
+  try {
+    await runtime.open();
+    const request = ctx.ports.request.getMockImplementation()!;
+    ctx.ports.request.mockImplementation(async (message) => {
+      if (message.kind === 'clear') throw new Error('Clear rejected');
+      return request(message);
+    });
+    annotations.recordPropertyChanges(
+      {
+        target,
+        evidence: record(pageA).evidence,
+        changes: [
+          {
+            property: 'translate',
+            order: 1,
+            before: { value: '', priority: '' },
+            after: { value: '20px 4px', priority: '' },
+          },
+        ],
+      },
+      { deferNotification: true }
+    );
+    expect(runtime.getSnapshot().records[0]?.record.propertyChanges).toEqual([]);
+    await expect(runtime.clear()).rejects.toThrow('Clear rejected');
+    expect(runtime.getSnapshot().records[0]?.record.propertyChanges[0]?.after.value).toBe(
+      '20px 4px'
+    );
+    expect(annotations.captureSnapshot().domRecords[0]?.propertyChanges[0]?.after.value).toBe(
+      '20px 4px'
+    );
+  } finally {
+    unsubscribe();
+    runtime.dispose();
+    target.remove();
+  }
+});

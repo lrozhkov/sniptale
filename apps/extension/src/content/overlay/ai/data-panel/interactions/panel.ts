@@ -1,10 +1,6 @@
 import type React from 'react';
-import { createLogger } from '@sniptale/platform/observability/logger';
 import { translate } from '../../../../../platform/i18n';
-import { showToast } from '@sniptale/ui/product-feedback/toast-service';
 import { resizeElement, type ResizePointerEvent } from './resize';
-
-const logger = createLogger({ namespace: 'ContentAiDataPanelActions' });
 
 export function createToggleSpoilerHandler(
   isDataSpoilerOpen: boolean,
@@ -22,38 +18,6 @@ export function createDataResizeStartHandler(props: {
 }) {
   return (event: ResizePointerEvent) =>
     resizeElement(event, props.dataContainerRef.current, props.setIsDataResizing);
-}
-
-export function createJsonResizeStartHandler(props: {
-  jsonPreviewRef: React.RefObject<HTMLPreElement | null>;
-  setIsJsonResizing: React.Dispatch<React.SetStateAction<boolean>>;
-}) {
-  return (event: ResizePointerEvent) =>
-    resizeElement(event, props.jsonPreviewRef.current, props.setIsJsonResizing);
-}
-
-export function createCopyFormattedJsonHandler(props: {
-  formattedJSON: string;
-  setCopied: React.Dispatch<React.SetStateAction<boolean>>;
-}) {
-  return () => runFormattedJsonCopyWorkflow(props);
-}
-
-function runFormattedJsonCopyWorkflow(props: {
-  formattedJSON: string;
-  setCopied: React.Dispatch<React.SetStateAction<boolean>>;
-}) {
-  void navigator.clipboard
-    .writeText(props.formattedJSON)
-    .then(() => {
-      props.setCopied(true);
-      setTimeout(() => props.setCopied(false), 1500);
-    })
-    .catch((error) => {
-      logger.error('Failed to copy formatted JSON to clipboard', error);
-      props.setCopied(false);
-      showToast(translate('content.runtime.copyTextFailed'), 'error');
-    });
 }
 
 export function getSummaryToneClass(spoilerSummary: string) {

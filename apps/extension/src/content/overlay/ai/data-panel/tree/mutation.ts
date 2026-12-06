@@ -55,6 +55,7 @@ export function toggleSelectedNodes(
         });
       }
     });
+    syncAncestorSelection(next, treeData);
     return;
   }
 

@@ -67,7 +67,8 @@ it('uses the neighboring utility shell for delete without losing its danger cue 
   expect(remove.className).toContain('sniptale-btn-utility');
   expect(remove.className).not.toContain('sniptale-btn-danger');
   expect(remove.classList.contains('ml-1')).toBe(false);
-  expect(remove.className).toContain('text-[var(--sniptale-color-danger)]');
+  expect(remove.className).toContain('text-[var(--sniptale-color-text-secondary)]');
+  expect(remove.className).toContain('hover:text-[var(--sniptale-color-danger)]');
   act(() => remove.click());
   expect(base.onDeleteRequest).toHaveBeenCalledOnce();
 });
@@ -168,6 +169,12 @@ it('hands off to the Inspect tool from the compact Styles button with neutral fo
   );
   expect(stylesButton?.textContent).toBe('Стили');
   expect(stylesButton?.getAttribute('aria-label')).toBe('Открыть стили элемента в инспекторе');
+  expect(stylesButton?.className).toContain('!w-auto');
+  expect(stylesButton?.className).toContain('!min-w-fit');
+  expect(stylesButton?.className).toContain('!h-7');
+  expect(container.querySelector('[data-ui="content.design-review.feedback-actions"] button')).toBe(
+    container.querySelector('button[aria-label="Удалить замечание"]')
+  );
   expect(stylesButton?.className).toContain(
     'focus-visible:ring-[var(--sniptale-color-border-strong)]'
   );
@@ -176,4 +183,39 @@ it('hands off to the Inspect tool from the compact Styles button with neutral fo
   );
   act(() => stylesButton?.click());
   expect(onOpenInspect).toHaveBeenCalledOnce();
+});
+
+it('shows the full DOM path only when the visible selector is clipped', () => {
+  let measure: ResizeObserverCallback | undefined;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        measure = callback;
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
+  act(() =>
+    root.render(
+      <DesignReviewElementBar
+        {...base}
+        selection={{ ...selection, domPath: 'main > section > h1', selectorLabel: 'section > h1' }}
+        onCopyElement={async () => true}
+      />
+    )
+  );
+  const selector = container.querySelector<HTMLSpanElement>(
+    '[data-ui="content.design-review.element-selector"]'
+  )!;
+  expect(selector.closest('button')?.hasAttribute('title')).toBe(false);
+  expect(selector.hasAttribute('title')).toBe(false);
+  Object.defineProperty(selector, 'clientWidth', { configurable: true, value: 50 });
+  Object.defineProperty(selector, 'scrollWidth', { configurable: true, value: 120 });
+  act(() => measure?.([], {} as ResizeObserver));
+  expect(selector.title).toBe('main > section > h1');
+  Object.defineProperty(selector, 'scrollWidth', { configurable: true, value: 40 });
+  act(() => measure?.([], {} as ResizeObserver));
+  expect(selector.hasAttribute('title')).toBe(false);
 });

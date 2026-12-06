@@ -541,3 +541,57 @@ describe('AIModal review panel', () => {
     ).toBe('Применить (2)');
   });
 });
+
+it('retains unchecked proposals across applying and failure, and expands long changes explicitly', async () => {
+  const review = createSampleReview({
+    items: [
+      { id: 0, label: 'Title', before: 'Old title', after: 'New title' },
+      { id: 1, label: 'Description', before: 'Before '.repeat(30), after: 'After '.repeat(40) },
+    ],
+  });
+  const onApplyReview = vi.fn();
+  const onDiscardReview = vi.fn();
+  await renderModal({ pendingReview: review, onApplyReview, onDiscardReview });
+  const checks = () =>
+    container?.querySelectorAll<HTMLInputElement>(
+      '[data-ui="content.ai-drawer.review-item"] input[type="checkbox"]'
+    );
+  await act(async () => checks()?.[0]?.click());
+  await renderModal({ pendingReview: review, isLoading: true, onApplyReview, onDiscardReview });
+  expect(checks()?.[0]?.checked).toBe(false);
+  expect(checks()?.[1]?.checked).toBe(true);
+  await renderModal({
+    pendingReview: review,
+    failure: { phase: 'apply', message: 'Apply failed' },
+    onApplyReview,
+    onDiscardReview,
+  });
+  expect(checks()?.[0]?.checked).toBe(false);
+  expect(container?.querySelector('[data-ui="content.ai-drawer.apply-error"]')?.textContent).toBe(
+    'Apply failed'
+  );
+  const expand = container?.querySelector<HTMLButtonElement>('.sniptale-ai-drawer-review-expand');
+  expect(expand?.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => expand?.click());
+  expect(expand?.getAttribute('aria-expanded')).toBe('true');
+  await dispatchClick(container?.querySelector('[data-ui="content.ai-drawer.review-apply"]'));
+  expect(onApplyReview).toHaveBeenCalledWith([1]);
+});
+
+it('shows inline request failure with a retry action and preserves the existing prompt', async () => {
+  const onSubmit = vi.fn();
+  await renderModal({
+    failure: { phase: 'request', message: 'Context window exceeded' },
+    onSubmit,
+  });
+  expect(container?.querySelector('[data-ui="content.ai-drawer.request-error"]')?.textContent).toBe(
+    'Context window exceeded'
+  );
+  expect(container?.querySelector<HTMLTextAreaElement>('#ai-prompt')?.value).toBe('Stored prompt');
+  const retry = [...(container?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+    (button) => button.textContent?.trim() === 'Retry request'
+  );
+  expect(retry?.disabled).toBe(false);
+  await dispatchClick(retry);
+  expect(onSubmit).toHaveBeenCalledWith('Stored prompt', expect.any(String), expect.any(String));
+});

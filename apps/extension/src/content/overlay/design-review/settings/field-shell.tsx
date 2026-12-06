@@ -4,10 +4,6 @@ import { InspectorParameterRow } from '../../../../ui/compact-inspector-controls
 import type { ReactNode } from 'react';
 import { translate } from '../../../../platform/i18n';
 
-export const PAGE_STYLE_CONTROL_CLASS_NAME =
-  '!h-8 !rounded-[4px] !px-2 !text-[13px] !leading-[18px] !font-normal';
-export const PAGE_STYLE_SELECT_CLASS_NAME = PAGE_STYLE_CONTROL_CLASS_NAME;
-
 export function Field(props: {
   children: ReactNode;
   className?: string | undefined;
@@ -46,10 +42,12 @@ export function FieldResetButton(props: { label: string; onReset: () => void }) 
     <ContentToolbarButton
       tone="utility"
       type="button"
+      dataUi="content.design-review.field-reset"
       aria-label={`${props.label}: ${translate('content.designReview.resetProperty')}`}
       title={translate('content.designReview.resetProperty')}
       className={[
-        'inline-flex !h-6 !w-6 !p-0 shrink-0 items-center justify-center rounded-[4px] [&_svg]:!size-3',
+        'inline-flex !h-5 !min-h-5 !w-5 !min-w-5 !p-0 shrink-0',
+        'items-center justify-center rounded-[4px] [&_svg]:!size-3',
         'text-[var(--sniptale-color-text-secondary)] hover:text-[var(--sniptale-color-text-primary)]',
       ].join(' ')}
       onClick={(event) => {

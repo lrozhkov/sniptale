@@ -723,7 +723,7 @@ for (const input of ['ai', 'file', 'library', 'microphone', 'microphone-interrup
         let expectedDuration = input === 'ai' ? 3 : 12;
         if (input === 'ai') {
           await voice.locator('.sniptale-ai-model-selector-trigger').click();
-          await page.getByRole('button', { name: 'Fixture speech', exact: true }).click();
+          await page.getByRole('option', { name: 'Fixture speech', exact: true }).click();
           await chooseInspectorValue(page, voice, label('gallery.videoReview.speechFormat'), 'WAV');
           await page.evaluate(() => document.fonts.ready);
           expect(await voice.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
@@ -1275,7 +1275,7 @@ for (const variant of [
       const scope = voice.locator('[data-ui="video-editor.text-voice.batch"]');
       await expect(scope.locator('[data-project-voice-take]')).toHaveCount(2);
       await voice.locator('.sniptale-ai-model-selector-trigger').click();
-      await page.getByRole('button', { name: 'Fixture speech', exact: true }).click();
+      await page.getByRole('option', { name: 'Fixture speech', exact: true }).click();
       await chooseInspectorValue(page, voice, label('gallery.videoReview.speechFormat'), 'WAV');
       const generate = voice.getByRole('button', {
         name: label('gallery.videoReview.speechGenerateSelected'),

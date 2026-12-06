@@ -1,13 +1,22 @@
-import { useContext } from 'react';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { CommandPressScope, useCommandPress } from '@sniptale/ui/control-language/press';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { ChevronDown, X } from 'lucide-react';
-import type { CSSProperties, Dispatch, MouseEvent as ReactMouseEvent, SetStateAction } from 'react';
+import type {
+  CSSProperties,
+  Dispatch,
+  MouseEvent as ReactMouseEvent,
+  KeyboardEvent as ReactKeyboardEvent,
+  SetStateAction,
+} from 'react';
 import type { Ref, RefObject } from 'react';
 import { translate } from '../../../platform/i18n';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
 import {
-  ProductDropdownItem,
+  isFloatingCompositionKey,
+  setFloatingInputComposing,
+} from '@sniptale/ui/floating-interactions/dismissal';
+import {
   ProductDropdownMenu,
   ProductDropdownSectionLabel,
 } from '@sniptale/ui/product-menus/dropdown';
@@ -31,6 +40,7 @@ export function Trigger(props: {
   isOpen: boolean;
   menuId: string;
   onToggle: () => void;
+  onOpenKey: () => void;
   triggerLabel: string;
 }) {
   const compact = useContext(CommandPressScope);
@@ -39,6 +49,13 @@ export function Trigger(props: {
     enabled: compact,
     disabled: effectiveDisabled,
     onClick: props.onToggle,
+    onKeyDown: (event) => {
+      if (effectiveDisabled || props.isOpen || !['ArrowDown', 'ArrowUp'].includes(event.key))
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      props.onOpenKey();
+    },
   });
   const informativeDisabled = !props.canOpen;
   const labelToneClass = informativeDisabled
@@ -70,7 +87,8 @@ export function Trigger(props: {
         .filter(Boolean)
         .join(' ')}
       aria-busy={props.fieldState === 'loading' || undefined}
-      aria-controls={props.isOpen ? props.menuId : undefined}
+      aria-haspopup="listbox"
+      aria-controls={props.isOpen ? `${props.menuId}-list` : undefined}
       aria-expanded={props.canOpen ? props.isOpen : undefined}
       disabled={effectiveDisabled}
     >
@@ -98,16 +116,110 @@ export function Dropdown(props: {
   style: CSSProperties;
   filteredProviders: ReturnType<typeof getFilteredAIProviders>;
   onSelect: (modelId: string) => void;
+  onClose: () => void;
+  isKeyboardSelectionTrusted?: ((event: globalThis.KeyboardEvent) => boolean) | undefined;
   searchInputRef: RefObject<HTMLInputElement | null>;
   searchQuery: string;
   selectedModelId: string | null;
   setSearchQuery: Dispatch<SetStateAction<string>>;
 }) {
   const compact = useContext(CommandPressScope);
+  const { isKeyboardSelectionTrusted, onSelect, searchInputRef } = props;
+  const { maxHeight } = props.style;
+  const [activeId, setActiveId] = useState<string | null>(props.selectedModelId);
+  const models = props.filteredProviders.flatMap((group) => group.models);
+  const indexes = new Map(models.map((model, index) => [model.id, index]));
+  const matchedIndex = activeId ? (indexes.get(activeId) ?? -1) : -1;
+  const activeIndex = matchedIndex >= 0 ? matchedIndex : models.length ? 0 : -1;
+  const activeModelId = models[activeIndex]?.id;
+  const listId = `${props.id}-list`;
+  const optionId = (index: number) => `${listId}-${index}`;
+  const listRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (activeIndex < 0 || typeof maxHeight !== 'number') return;
+    listRef.current
+      ?.querySelectorAll('[role="option"]')
+      [activeIndex]?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeIndex, activeModelId, maxHeight]);
+  const nativeSelection = useRef({ activeModelId, onSelect });
+  useLayoutEffect(() => {
+    nativeSelection.current = { activeModelId, onSelect };
+  }, [activeModelId, onSelect]);
+  useLayoutEffect(() => {
+    const input = searchInputRef.current;
+    const ownerWindow = input?.ownerDocument.defaultView;
+    const admit = isKeyboardSelectionTrusted;
+    if (!input || !ownerWindow || !admit) return;
+    const onNativeEnter = (event: globalThis.KeyboardEvent) => {
+      if (
+        event.key !== 'Enter' ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        !event.composedPath().includes(input) ||
+        !admit(event) ||
+        isFloatingCompositionKey(event)
+      )
+        return;
+      // The content editable bridge may deliver a non-composed local replay first.
+      // Accept the original trusted user event here, exactly once, as for prompt submission.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const current = nativeSelection.current;
+      if (current.activeModelId) current.onSelect(current.activeModelId);
+    };
+    ownerWindow.addEventListener('keydown', onNativeEnter, true);
+    return () => ownerWindow.removeEventListener('keydown', onNativeEnter, true);
+  }, [isKeyboardSelectionTrusted, searchInputRef]);
+  const changeQuery = (query: string) => {
+    setActiveId(null);
+    props.setSearchQuery(query);
+  };
+  const handleSearchKey = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (isFloatingCompositionKey(event.nativeEvent) || event.keyCode === 229) {
+      if (event.key === 'Escape') event.stopPropagation();
+      return;
+    }
+    if (event.key === 'Tab') {
+      // Focus the source trigger before the browser performs native sequential navigation.
+      props.onClose();
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      props.onClose();
+      return;
+    }
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.key === 'Enter') {
+      if (props.isKeyboardSelectionTrusted) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (activeModelId) props.onSelect(activeModelId);
+      return;
+    }
+    const nextIndex =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? models.length - 1
+          : event.key === 'ArrowDown'
+            ? Math.min(models.length - 1, activeIndex + 1)
+            : event.key === 'ArrowUp'
+              ? Math.max(0, activeIndex - 1)
+              : -1;
+    if (!['Home', 'End', 'ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setActiveId(models[nextIndex]?.id ?? null);
+  };
   return (
     <ProductDropdownMenu
       id={props.id}
       style={props.style}
+      data-floating-ui-root="true"
       className={[
         compact ? 'sniptale-compact-workspace' : '',
         '!flex !flex-col !min-w-0 !rounded-[4px] !p-[5px]',
@@ -117,12 +229,20 @@ export function Dropdown(props: {
       <DropdownSearchField
         searchInputRef={props.searchInputRef}
         searchQuery={props.searchQuery}
-        setSearchQuery={props.setSearchQuery}
+        setSearchQuery={changeQuery}
+        listId={listId}
+        activeOptionId={activeIndex >= 0 ? optionId(activeIndex) : undefined}
+        onKeyDown={handleSearchKey}
       />
-
-      <div className="min-h-0 overflow-y-auto overflow-x-hidden">
+      <div
+        ref={listRef}
+        id={listId}
+        role="listbox"
+        aria-label={translate('aiModal.modelSearchPlaceholder')}
+        className="min-h-0 overflow-y-auto overflow-x-hidden"
+      >
         {props.filteredProviders.length === 0 ? (
-          <div className="px-3 py-2 text-xs text-[var(--sniptale-color-text-muted)]">
+          <div role="status" className="px-3 py-2 text-xs text-[var(--sniptale-color-text-muted)]">
             {translate('aiModal.modelsNotFound')}
           </div>
         ) : (
@@ -130,6 +250,8 @@ export function Dropdown(props: {
             filteredProviders={props.filteredProviders}
             onSelect={props.onSelect}
             selectedModelId={props.selectedModelId}
+            activeModelId={activeModelId}
+            optionId={(modelId) => optionId(indexes.get(modelId) ?? -1)}
           />
         )}
       </div>
@@ -140,13 +262,27 @@ export function Dropdown(props: {
 function DropdownSearchField(props: {
   searchInputRef: RefObject<HTMLInputElement | null>;
   searchQuery: string;
-  setSearchQuery: Dispatch<SetStateAction<string>>;
+  setSearchQuery: (query: string) => void;
+  listId: string;
+  activeOptionId?: string | undefined;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLInputElement>) => void;
 }) {
   return (
     <div className="group/clearable relative shrink-0 px-1 pb-2">
       <ProductInput
         ref={props.searchInputRef as Ref<HTMLInputElement>}
         type="text"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded="true"
+        aria-controls={props.listId}
+        aria-activedescendant={props.activeOptionId}
+        onKeyDown={props.onKeyDown}
+        onCompositionStart={(event) => setFloatingInputComposing(event.currentTarget, true)}
+        onCompositionEnd={(event) => setFloatingInputComposing(event.currentTarget, false)}
+        onBlur={(event) => setFloatingInputComposing(event.currentTarget, false)}
+        autoComplete="off"
+        spellCheck={false}
         className="!rounded-[4px] !pr-8 !text-[13px] !leading-[18px] !font-normal"
         value={props.searchQuery}
         onChange={(event) => props.setSearchQuery(event.target.value)}
@@ -158,6 +294,7 @@ function DropdownSearchField(props: {
       {props.searchQuery ? (
         <ContentToolbarButton
           tone="close"
+          tabIndex={-1}
           title={translate('shared.ui.clearField').replace(
             '{field}',
             translate('aiModal.modelSearchPlaceholder')
@@ -171,11 +308,7 @@ function DropdownSearchField(props: {
           onClick={() => {
             const input = props.searchInputRef.current;
             if (!input || input.matches(':disabled') || input.readOnly) return;
-            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
-              input,
-              ''
-            );
-            input.dispatchEvent(new Event('input', { bubbles: true }));
+            props.setSearchQuery('');
             input.focus();
           }}
         >
@@ -186,24 +319,21 @@ function DropdownSearchField(props: {
   );
 }
 
-function handleDropdownModelSelect(
-  event: ReactMouseEvent,
-  modelId: string,
-  onSelect: (modelId: string) => void
-) {
-  event.preventDefault();
-  event.stopPropagation();
-  onSelect(modelId);
-}
-
 function DropdownProviderSections(props: {
   filteredProviders: ReturnType<typeof getFilteredAIProviders>;
   onSelect: (modelId: string) => void;
   selectedModelId: string | null;
+  activeModelId: string | undefined;
+  optionId: (modelId: string) => string;
 }) {
   const compact = useContext(CommandPressScope);
   return props.filteredProviders.map(({ provider, models }) => (
-    <div key={provider.id} className="flex min-w-0 flex-col gap-0.5">
+    <div
+      key={provider.id}
+      role="group"
+      aria-label={provider.name}
+      className="flex min-w-0 flex-col gap-0.5"
+    >
       <ProductDropdownSectionLabel
         className={
           compact
@@ -216,9 +346,11 @@ function DropdownProviderSections(props: {
       {models.map((model) => (
         <ModelOption
           key={model.id}
-          id={model.id}
+          id={props.optionId(model.id)}
+          modelId={model.id}
           label={model.displayName}
           selected={model.id === props.selectedModelId}
+          active={model.id === props.activeModelId}
           onSelect={props.onSelect}
         />
       ))}
@@ -228,52 +360,70 @@ function DropdownProviderSections(props: {
 
 function ModelOption(props: {
   id: string;
+  modelId: string;
   label: string;
   selected: boolean;
+  active: boolean;
   onSelect(id: string): void;
 }) {
   const compact = useContext(CommandPressScope);
-  const mouseDown = (event: ReactMouseEvent) =>
-    handleDropdownModelSelect(event, props.id, props.onSelect);
+  const interaction = {
+    id: props.id,
+    role: 'option',
+    tabIndex: -1,
+    'aria-selected': props.selected,
+    'data-active-option': props.active || undefined,
+    'data-sniptale-activation-bridge': 'defer',
+    onMouseDown: (event: ReactMouseEvent<HTMLButtonElement>) => event.preventDefault(),
+    onClick: (event: ReactMouseEvent<HTMLButtonElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      props.onSelect(props.modelId);
+    },
+  } as const;
+  const activeClass = props.active
+    ? [
+        '!bg-[var(--sniptale-color-surface-hover)] outline outline-1',
+        '-outline-offset-1 outline-[var(--sniptale-color-field-focus)]',
+      ].join(' ')
+    : '';
   const content = (
     <>
-      <ClippedLabel text={props.label} className="flex-1 truncate text-left" />
+      <ClippedLabel text={props.label} className="min-w-0 flex-1 truncate text-left" />
       {props.selected ? <CheckIcon /> : null}
     </>
   );
   return compact ? (
     <ContentToolbarButton
+      type="button"
       tone="property"
       active={props.selected}
-      aria-pressed={props.selected}
-      onMouseDown={mouseDown}
-      onClick={(event) => {
-        if (event.detail === 0) handleDropdownModelSelect(event, props.id, props.onSelect);
-      }}
-      className="!h-8 !min-h-8 !w-full !justify-start !gap-2 !rounded-[4px] !px-2 !font-normal"
+      {...interaction}
+      className={`!h-8 !min-h-8 !w-full !justify-start !gap-2 !rounded-[4px] !px-2 !font-normal ${activeClass}`}
     >
       {content}
     </ContentToolbarButton>
   ) : (
-    <ProductDropdownItem
-      onMouseDown={mouseDown}
-      onClick={(event) => {
-        if (event.detail === 0) handleDropdownModelSelect(event, props.id, props.onSelect);
-      }}
-      selected={props.selected}
+    <button
+      type="button"
+      {...interaction}
       className={[
+        'sniptale-dropdown-item',
+        props.selected ? 'sniptale-popover-item-selected' : '',
         '!min-h-8 !rounded-[4px] !px-2 !py-1.5 !text-[13px] !leading-[18px]',
         '!font-normal !shadow-none cursor-pointer',
+        activeClass,
       ].join(' ')}
     >
       {content}
-    </ProductDropdownItem>
+    </button>
   );
 }
 
 function CheckIcon() {
   return (
     <svg
+      aria-hidden="true"
       className="h-3.5 w-3.5 shrink-0 text-[var(--sniptale-color-accent)]"
       viewBox="0 0 24 24"
       fill="none"

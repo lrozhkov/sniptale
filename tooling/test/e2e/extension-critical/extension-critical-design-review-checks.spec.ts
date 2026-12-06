@@ -49,9 +49,34 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     const popover = page.locator('[data-ui="content.design-review.popover"]');
     const a = panel.locator('[data-ui="content.design-review.measure-target.a"]');
     const b = panel.locator('[data-ui="content.design-review.measure-target.b"]');
-    const contrastFinding = checks
-      .locator('[data-ui="content.design-review.check-finding"]')
-      .filter({ hasText: /Text contrast is below|Контраст текста ниже/u });
+    const findings = checks.locator('[data-ui^="content.design-review.check-accessibility-rule."]');
+    const contrastRule = checks.locator(
+      '[data-ui="content.design-review.check-accessibility-rule.color-contrast.violation"]'
+    );
+    const contrastFinding = contrastRule.locator(
+      '[data-ui="content.design-review.check-accessibility-occurrence"]'
+    );
+    const openContrast = async (reopen = false) => {
+      await expect(contrastRule).toBeVisible();
+      if (reopen && (await contrastRule.getAttribute('open')) !== null) {
+        await contrastRule.locator('> summary').click();
+        await expect(contrastRule).not.toHaveAttribute('open', '');
+      }
+      if ((await contrastRule.getAttribute('open')) === null) {
+        await contrastRule.locator('> summary').click();
+      }
+      await expect(contrastFinding).toHaveCount(1);
+      const detail = contrastFinding.locator(
+        '[data-ui="content.design-review.check-accessibility-detail"]'
+      );
+      if (!(await detail.isVisible())) {
+        await contrastFinding
+          .locator('[data-ui="content.design-review.check-accessibility-occurrence-select"]')
+          .click();
+      }
+      await expect(detail).toBeVisible();
+      return detail;
+    };
     const recheck = checks.getByRole('button', { name: /^(Recheck|Повторить проверку)$/u });
     const limits = checks.locator('[data-ui="content.design-review.check-limits"]');
     const openLimits = async () => {
@@ -59,6 +84,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expect(limits).toHaveAttribute('open', '');
     };
     const assertRoot = async () => {
+      await expect(checks.locator('[data-ui="content.design-review.check-running"]')).toBeHidden();
       await expect(checks.locator('[data-ui="content.design-review.check-summary"]')).toContainText(
         'audit-root'
       );
@@ -69,10 +95,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     };
     const click = async (selector: string, corner = false) => {
       const box = (await page.locator(selector).boundingBox())!;
-      await page.mouse.click(
-        box.x + (corner ? box.width - 10 : box.width / 2),
-        box.y + (corner ? 10 : box.height / 2)
-      );
+      await page.mouse.click(box.x + box.width / 2, box.y + (corner ? 10 : box.height / 2));
     };
     await measure.click();
     await click('#measurement-target');
@@ -82,12 +105,15 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await checkButton.click();
     await expect(measure).toHaveAttribute('aria-pressed', 'true');
     await assertRoot();
-    await expect(contrastFinding).toHaveCount(1);
-    await contrastFinding.getByRole('button', { name: /^(Show|Показать)$/u }).click();
+    await expect(contrastRule).toBeVisible();
+    await openContrast(true);
+    await expect(
+      page.locator('.sniptale-design-review-frame[data-state="selected"]')
+    ).toContainText('audit-contrast');
     await expect(popover).toBeHidden();
     await recheck.click();
     await assertRoot();
-    await expect(contrastFinding).toHaveCount(1);
+    await expect(contrastRule).toBeVisible();
     expect(await root.evaluate((element) => element.outerHTML)).toBe(source);
     await expect(page.locator('[data-ui="content.toolbar.history-undo-button"]')).toBeDisabled();
     await page.screenshot({ path: info.outputPath('check-original-root.png'), fullPage: false });
@@ -122,48 +148,75 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await expect(page.locator('[data-ui="content.toolbar.history-undo-button"]')).toBeDisabled();
 
     await checkButton.click();
-    await contrastFinding
+    await (
+      await openContrast()
+    )
       .getByRole('button', { name: /^(Add feedback|Добавить замечание)$/u })
       .click();
     const comment = popover.getByRole('textbox', {
       name: /Element comment|Комментарий к элементу/u,
     });
-    await expect(comment).toHaveValue(/Text contrast is below|Контраст текста ниже/u);
+    await expect(comment).toHaveValue(/contrast|контраст/iu);
     await comment.fill('Please improve the contrast of this text.');
     await expect(comment).toHaveValue('Please improve the contrast of this text.');
     await comment.press('Enter');
     await expect(popover).toBeHidden();
     await checkButton.click();
     await expect(commentTool).toHaveAttribute('aria-pressed', 'true');
-    await contrastFinding.getByRole('button', { name: /^(Show|Показать)$/u }).click();
+    await openContrast(true);
+    await expect(
+      page.locator('.sniptale-design-review-frame[data-state="selected"]')
+    ).toContainText('audit-contrast');
     await expect(popover).toBeHidden();
     await expect(commentTool).toHaveAttribute('aria-pressed', 'true');
     await assertRoot();
 
-    await contrastFinding.getByRole('button', { name: /^(Properties|Свойства)$/u }).click();
+    const properties = (await openContrast()).getByRole('button', {
+      name: /^(Properties|Свойства)$/u,
+    });
+    await properties.scrollIntoViewIfNeeded();
+    const priorCheckScroll = await panel
+      .locator('[data-ui="content.design-review.tool-panel-body"]')
+      .evaluate((node) => node.scrollTop);
+    await properties.click();
     await expect(page.locator('[data-ui="content.toolbar.review-tool.inspect"]')).toHaveAttribute(
       'aria-pressed',
       'true'
     );
     await expect(panel).toContainText('audit-contrast');
-    await panel.locator('[data-ui="content.design-review.css-section"] > summary').click();
+    await panel
+      .getByRole('navigation')
+      .getByRole('button', { name: /CSS declarations|Декларации CSS/u })
+      .click();
     await panel
       .getByRole('textbox', { name: /CSS declarations|Декларации CSS/u })
       .fill('color: rgb(0, 0, 0);');
     await panel.getByRole('button', { name: /^(Apply CSS|Применить CSS)$/u }).click();
     await expect(page.locator('#audit-contrast')).toHaveCSS('color', 'rgb(0, 0, 0)');
-    await checkButton.click();
+    const back = panel.locator('[data-ui="content.design-review.return-to-checks"]');
+    await expect(back).toBeVisible();
+    await back.click();
+    await expect(checks).toBeVisible();
+    await expect(contrastRule).toHaveAttribute('open', '');
+    await expect(
+      contrastFinding.locator('[data-ui="content.design-review.check-accessibility-detail"]')
+    ).toBeVisible();
+    expect(
+      await panel
+        .locator('[data-ui="content.design-review.tool-panel-body"]')
+        .evaluate((node) => node.scrollTop)
+    ).toBeCloseTo(priorCheckScroll, 0);
     await recheck.click();
     await assertRoot();
-    await expect(contrastFinding).toHaveCount(0);
+    await expect(contrastRule).toHaveCount(0);
     await page.screenshot({
       path: info.outputPath('check-after-explicit-fix.png'),
       fullPage: false,
     });
 
-    const retainedFindings = await checks
-      .locator('[data-ui="content.design-review.check-finding"]')
-      .allTextContents();
+    const retainedFindings = await findings.evaluateAll((rows) =>
+      rows.map((row) => [row.getAttribute('data-ui'), row.querySelector('summary')?.textContent])
+    );
     expect(retainedFindings.length).toBeGreaterThan(0);
     // A same-ID replacement must not become the accepted scan root.
     await page.evaluate(() => {
@@ -173,17 +226,19 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       const text = document.getElementById('audit-contrast');
       if (text instanceof HTMLElement) text.style.color = 'rgb(190, 190, 190)';
     });
-    await recheck.click();
+    await expect(recheck).toBeDisabled();
     await expect(checks.getByRole('alert')).toContainText(/unavailable|недоступен/u);
     expect(
-      await checks.locator('[data-ui="content.design-review.check-finding"]').allTextContents()
+      await findings.evaluateAll((rows) =>
+        rows.map((row) => [row.getAttribute('data-ui'), row.querySelector('summary')?.textContent])
+      )
     ).toEqual(retainedFindings);
     await assertRoot();
-    await expect(contrastFinding).toHaveCount(0);
+    await expect(contrastRule).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('check-stale-root.png'), fullPage: false });
     if (viewport.name === '1920x900') {
       await page.setViewportSize({ width: 1024, height: 560 });
-      await recheck.click();
+      await expect(recheck).toBeDisabled();
       const bounds = (await panel.boundingBox())!;
       expect(bounds.x).toBeGreaterThanOrEqual(0);
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(1024);

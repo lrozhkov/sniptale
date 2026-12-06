@@ -92,7 +92,7 @@ async function recognizeSource(page: Page, label: Label, clipId: string) {
   );
   const panel = page.locator('[data-ui="video-editor.recognition.panel"]');
   await panel.locator('.sniptale-ai-model-selector-trigger').click();
-  await page.getByRole('button', { name: 'Fixture recognition', exact: true }).click();
+  await page.getByRole('option', { name: 'Fixture recognition', exact: true }).click();
   await operate(
     panel.getByRole('button', {
       name: label('gallery.videoReview.recognitionStart'),
@@ -271,7 +271,7 @@ async function checkSelectedPhrases(page: Page, label: Label) {
     label('gallery.videoReview.textRewriteSelectedScope').replace('{count}', '2')
   );
   await form.locator('.sniptale-ai-model-selector-trigger').click();
-  await page.getByRole('button', { name: 'Fixture text', exact: true }).click();
+  await page.getByRole('option', { name: 'Fixture text', exact: true }).click();
   await form
     .getByRole('textbox', { name: label('gallery.videoReview.textRewritePrompt'), exact: true })
     .fill('Rewrite only the two explicitly selected phrases.');
@@ -470,7 +470,7 @@ for (const variant of variants) {
       const form = page.locator('[data-ui="video-editor.text-rewrite.panel"]');
       await expect(form).toBeVisible();
       await form.locator('.sniptale-ai-model-selector-trigger').click();
-      await page.getByRole('button', { name: 'Fixture text', exact: true }).click();
+      await page.getByRole('option', { name: 'Fixture text', exact: true }).click();
       await form
         .getByRole('textbox', { name: label('gallery.videoReview.textRewritePrompt'), exact: true })
         .fill('Shorten the phrase. Сохранить имена и смысл. Łukasz 中文');

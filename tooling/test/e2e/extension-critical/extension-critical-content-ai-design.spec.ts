@@ -437,9 +437,9 @@ async function geometry(page: Page, c: Composition) {
   if (!headerBox || !dataBox || !composerBox || !footerBox) {
     throw new Error('AI drawer layout regions missing bounds');
   }
-  expect(headerBox.y).toBeLessThan(dataBox.y);
-  expect(dataBox.y).toBeLessThan(composerBox.y);
-  expect(composerBox.y).toBeLessThan(footerBox.y);
+  expect(headerBox.y).toBeLessThan(composerBox.y);
+  expect(composerBox.y).toBeLessThan(dataBox.y);
+  expect(dataBox.y).toBeLessThan(footerBox.y);
 
   const prompt = page.locator('#ai-prompt');
   const composerBoxEl = drawer.locator('.sniptale-ai-drawer-composer-box');
@@ -463,13 +463,15 @@ async function geometry(page: Page, c: Composition) {
   await prompt.fill(initialPrompt);
   const promptFrame = await composerBoxEl.evaluate((node) => {
     const probe = document.createElement('span');
-    probe.style.color = 'var(--sniptale-color-border-strong)';
+    probe.style.color = 'var(--sniptale-color-field-border)';
     node.parentElement!.append(probe);
     const neutral = getComputedStyle(probe).color;
     probe.remove();
     return { neutral };
   });
   await expect.soft(composerBoxEl).toHaveCSS('border-color', promptFrame.neutral);
+  await expect(prompt).toHaveCSS('outline-style', 'none');
+  await expect(composerBoxEl).toHaveCSS('outline-style', 'none');
   await expect(drawer.locator('.sniptale-ai-modal-context-info')).toHaveCSS('font-size', '12px');
   await expect(drawer.locator('.sniptale-ai-modal-context-info')).toHaveCSS('line-height', '16px');
   await inViewport(page, drawer);
@@ -697,7 +699,7 @@ async function models(
   await expect(page.locator('#ai-prompt')).toHaveValue(promptText);
   const trigger = page.locator('.sniptale-ai-model-selector-trigger');
   await trigger.click();
-  const search = page.getByRole('textbox', {
+  const search = page.getByRole('combobox', {
     name: tr(c, 'aiModal.modelSearchPlaceholder'),
     exact: true,
   });
@@ -738,7 +740,7 @@ async function models(
   await expect(settingsButton).toHaveCSS('outline-width', '2px');
   await expect(settingsButton).toHaveCSS('outline-style', 'solid');
   await trigger.click();
-  await page.getByRole('button', { name: modelName, exact: true }).click();
+  await page.getByRole('option', { name: modelName, exact: true }).click();
   await expect(trigger).toContainText(modelName);
   // A model alone is not sufficient: the user must explicitly select editable data.
   await expect(named(drawerRoot(page), c, 'aiModal.submitShortcutTitle')).toBeDisabled();
@@ -865,73 +867,10 @@ async function dataControls(page: Page, c: Composition, info: TestInfo) {
     .getByRole('checkbox')
     .check();
   await expect(named(drawer, c, 'aiModal.submitShortcutTitle')).toBeEnabled();
-  const jsonDisclosure = ui(page, 'ai-modal.json-disclosure');
-  const jsonSummary = jsonDisclosure.locator(':scope > summary');
-  await expect(jsonDisclosure).toBeVisible();
-  if ((await jsonDisclosure.getAttribute('open')) !== null) await jsonSummary.click();
-  await expect(jsonDisclosure).not.toHaveAttribute('open', '');
-  await expect(jsonSummary).toContainText(tr(c, 'aiModal.showJsonButton'));
-  await jsonSummary.click();
-  await expect(jsonDisclosure).toHaveAttribute('open', '');
-  await expect(jsonSummary).toContainText(tr(c, 'aiModal.hideJsonButton'));
-  const json = drawer.locator('.sniptale-json-preview');
-  await expect(json).toBeVisible();
-  expect(await json.evaluate((node) => getComputedStyle(node).fontFamily)).toContain('monospace');
-  await expect(json).toHaveCSS('user-select', 'text');
-  const original = await json.innerText();
-  expect(original).toContain('Selected reference paragraph');
-  const tokenContrasts = await json.evaluate((node) => {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 1;
-    const context = canvas.getContext('2d')!;
-    const parse = (value: string) => {
-      context.clearRect(0, 0, 1, 1);
-      context.fillStyle = value;
-      context.fillRect(0, 0, 1, 1);
-      return [...context.getImageData(0, 0, 1, 1).data];
-    };
-    const luminance = (channels: number[]) =>
-      channels
-        .slice(0, 3)
-        .map((channel) => {
-          const value = channel / 255;
-          return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-        })
-        .reduce((sum, value, i) => sum + value * [0.2126, 0.7152, 0.0722][i]!, 0);
-    let background = parse(
-      getComputedStyle(node).getPropertyValue('--sniptale-color-surface-canvas')
-    );
-    const ancestors: Element[] = [];
-    for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement)
-      ancestors.unshift(ancestor);
-    for (const ancestor of ancestors) {
-      const next = parse(getComputedStyle(ancestor).backgroundColor);
-      background = next
-        .slice(0, 3)
-        .map((value, i) => (value * next[3]!) / 255 + background[i]! * (1 - next[3]! / 255));
-    }
-    const backdrop = luminance(background);
-    return [
-      ...new Set([...node.querySelectorAll('span')].map((token) => getComputedStyle(token).color)),
-    ].map((color) => {
-      const foreground = luminance(parse(color));
-      return {
-        color,
-        ratio: (Math.max(foreground, backdrop) + 0.05) / (Math.min(foreground, backdrop) + 0.05),
-      };
-    });
-  });
-  expect
-    .soft(
-      tokenContrasts.filter(({ ratio }) => ratio < 4.5),
-      'JSON preview text contrast'
-    )
-    .toEqual([]);
-  await named(drawer, c, 'aiModal.copyButton').click();
-  await expect(named(drawer, c, 'aiModal.copied')).toBeVisible();
+  await expect(ui(page, 'ai-modal.json-disclosure')).toHaveCount(0);
+  await expect(drawer.locator('.sniptale-json-preview')).toHaveCount(0);
   await resizeDrawer(page, c);
-  await expect(json).toHaveText(original);
-  return original;
+  await expect(named(drawer, c, 'aiModal.submitShortcutTitle')).toBeEnabled();
 }
 
 async function waitingAndRecovery(
@@ -942,12 +881,16 @@ async function waitingAndRecovery(
 ) {
   const drawer = drawerRoot(page);
   const prompt = page.locator('#ai-prompt');
-  const json = drawer.locator('.sniptale-json-preview');
-  const selected = await json.innerText();
+  const selectedFields = drawer.locator('.sniptale-tree-row-field input:checked');
+  const selectedRows = drawer.locator('.sniptale-tree-row-table input:checked');
+  const selectedFieldCount = await selectedFields.count();
+  const selectedRowCount = await selectedRows.count();
   const sourceText = await page.locator('#synthetic-paragraph').innerText();
   const applesQty = page.locator('tbody tr').first().locator('td').nth(1);
   const originalQty = await applesQty.innerText();
-  const submit = named(drawer, c, 'aiModal.submitShortcutTitle');
+  const submit = named(drawer, c, 'aiModal.submitShortcutTitle').or(
+    named(drawer, c, 'aiModal.retryRequest')
+  );
   const footer = ui(page, 'content.ai-drawer.footer');
   const footerBefore = await footer.boundingBox();
   if (!footerBefore) throw new Error('AI drawer footer bounds missing before submit');
@@ -972,7 +915,8 @@ async function waitingAndRecovery(
   await stop.click();
   await expect(ui(page, 'ai-modal.loading-state')).toHaveCount(0);
   await expect(prompt).toHaveValue(promptText);
-  await expect(json).toHaveText(selected);
+  await expect(selectedFields).toHaveCount(selectedFieldCount);
+  await expect(selectedRows).toHaveCount(selectedRowCount);
   await provider.release();
   await page.evaluate(
     () =>
@@ -989,10 +933,14 @@ async function waitingAndRecovery(
     const count = provider.received();
     await submit.click();
     await expect.poll(provider.received).toBeGreaterThan(count);
-    await expect(page.locator('.sniptale-toast-error')).toBeVisible({ timeout: 20_000 });
+    await expect(ui(page, 'content.ai-drawer.request-error')).toBeVisible({ timeout: 20_000 });
+    await expect(ui(page, 'content.ai-drawer.request-error')).not.toBeEmpty();
+    await expect(named(drawer, c, 'aiModal.retryRequest')).toBeEnabled();
+    await expect(page.locator('.sniptale-toast-error')).toHaveCount(0);
     await expect(ui(page, 'ai-modal.loading-state')).toHaveCount(0);
     await expect(prompt).toHaveValue(promptText);
-    await expect(json).toHaveText(selected);
+    await expect(selectedFields).toHaveCount(selectedFieldCount);
+    await expect(selectedRows).toHaveCount(selectedRowCount);
     await expect(submit).toBeEnabled();
     await page.screenshot({
       path: info.outputPath(`provider-error-${attempt}.png`),

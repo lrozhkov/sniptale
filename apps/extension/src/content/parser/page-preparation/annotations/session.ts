@@ -36,6 +36,7 @@ interface BrowserAnnotationRuntimeState {
   nextCreationOrder: number;
   nextMarkerNumber: number;
   revision: number;
+  propertyNotificationPending: boolean;
 }
 
 function createEmptyRuntimeState(): BrowserAnnotationRuntimeState {
@@ -52,6 +53,7 @@ function createEmptyRuntimeState(): BrowserAnnotationRuntimeState {
     nextCreationOrder: 1,
     nextMarkerNumber: 1,
     revision: 0,
+    propertyNotificationPending: false,
   };
 }
 
@@ -116,8 +118,8 @@ function createSnapshot(state: BrowserAnnotationRuntimeState): BrowserAnnotation
   };
 }
 
-function publish(state: BrowserAnnotationRuntimeState): void {
-  state.revision += 1;
+function notifyListeners(state: BrowserAnnotationRuntimeState): void {
+  state.propertyNotificationPending = false;
   state.listeners.forEach((listener) => {
     try {
       listener();
@@ -125,6 +127,16 @@ function publish(state: BrowserAnnotationRuntimeState): void {
       logger.error('Annotation session listener failed', error);
     }
   });
+}
+
+function publish(state: BrowserAnnotationRuntimeState, deferNotification = false): void {
+  // Snapshot/rollback revisions remain truthful even when a pointer gesture batches UI notifications.
+  state.revision += 1;
+  if (deferNotification) {
+    state.propertyNotificationPending = true;
+    return;
+  }
+  notifyListeners(state);
 }
 
 function notifyDesignReviewFenceListeners(state: BrowserAnnotationRuntimeState): void {
@@ -333,7 +345,8 @@ function normalizePropertyChanges(
 
 function recordPropertyChanges(
   state: BrowserAnnotationRuntimeState,
-  input: BrowserAnnotationPropertyChangesInput
+  input: BrowserAnnotationPropertyChangesInput,
+  deferNotification = false
 ): void {
   assertDesignReviewMutationNotFenced(state);
   const existingRecord = getRecordForTarget(state, input.target);
@@ -365,7 +378,7 @@ function recordPropertyChanges(
   syncDesignReviewMarker(state, record);
   removeEmptyRecord(state, record);
   resetMarkerCounterIfEmpty(state);
-  publish(state);
+  publish(state, deferNotification);
 }
 
 function applyTextChange(
@@ -634,8 +647,13 @@ export function createBrowserAnnotationSession() {
       ...createSnapshot(state),
       revision: state.revision,
     }),
-    recordPropertyChanges: (input: BrowserAnnotationPropertyChangesInput): void =>
-      recordPropertyChanges(state, input),
+    recordPropertyChanges: (
+      input: BrowserAnnotationPropertyChangesInput,
+      options?: { deferNotification: boolean }
+    ): void => recordPropertyChanges(state, input, options?.deferNotification),
+    flushDeferredPropertyChangeNotifications: (): void => {
+      if (state.propertyNotificationPending) notifyListeners(state);
+    },
     setTextMarkers: (input: TextMarkersInput): void => setTextMarkerGroups(state, [input]),
     setTextMarkerGroups: (inputs: readonly TextMarkersInput[]): void =>
       setTextMarkerGroups(state, inputs),

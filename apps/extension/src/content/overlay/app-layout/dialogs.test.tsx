@@ -203,6 +203,7 @@ describe('ContentDialogStack', () => {
     props.dialogs.aiController = {
       ...props.dialogs.aiController,
       pendingReview,
+      failure: { phase: 'apply', message: 'Failed' },
       handleApplyAiReview,
       handleDiscardAiReview,
     };
@@ -212,6 +213,7 @@ describe('ContentDialogStack', () => {
     expect(aiModalMock).toHaveBeenCalledWith(
       expect.objectContaining({
         pendingReview,
+        failure: { phase: 'apply', message: 'Failed' },
         onApplyReview: handleApplyAiReview,
         onDiscardReview: handleDiscardAiReview,
       })

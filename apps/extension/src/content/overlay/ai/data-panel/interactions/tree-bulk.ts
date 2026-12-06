@@ -49,7 +49,7 @@ export function createToggleSelectAllHandler(props: {
   setTreeState: React.Dispatch<React.SetStateAction<Map<string, TreeNodeState>>>;
   treeData: ParsedDOMTree | null;
 }) {
-  return (scopeTreeData?: ParsedDOMTree) => {
+  return (scopeTreeData?: ParsedDOMTree, selected?: boolean) => {
     const treeData = scopeTreeData ?? props.treeData;
     if (!treeData) {
       return;
@@ -58,13 +58,13 @@ export function createToggleSelectAllHandler(props: {
     props.setTreeState((prev) => {
       const next = new Map(prev);
       const scopeIds = getAIModalTreeNodeIds(treeData);
-      const newValue = !scopeIds.every((id) => next.get(id)?.selected === true);
+      const newValue = selected ?? !scopeIds.every((id) => next.get(id)?.selected === true);
       setTreeDataSelected(treeData, next, newValue);
       if (props.treeData) syncAncestorSelection(next, props.treeData);
       return next;
     });
 
-    props.setExcludedColumns(new Map());
+    // Column exclusions are independent of row selection, including filtered bulk operations.
   };
 }
 

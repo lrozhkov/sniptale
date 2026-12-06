@@ -19,6 +19,7 @@ export function AIModalPromptActions(props: AIModalPromptActionsProps) {
     <>
       <AIModalPromptTemplatePicker
         placement="inline"
+        prompt={props.prompt}
         disabled={false}
         isLoading={props.templatesLoading}
         onSelectTemplate={props.onSelectTemplate}

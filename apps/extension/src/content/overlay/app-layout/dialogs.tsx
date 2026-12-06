@@ -46,6 +46,7 @@ function ContentAIModal(props: ContentAppLayoutDialogsProps['aiController']) {
         onSubmit={props.handleSubmitAIPrompt}
         isLoading={props.isAILoading}
         treeData={props.treeData}
+        {...(props.failure === undefined ? {} : { failure: props.failure })}
         {...(props.handleCancelAIPrompt === undefined
           ? {}
           : { onCancelLoading: props.handleCancelAIPrompt })}

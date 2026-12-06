@@ -12,7 +12,7 @@ import type {
 } from '../../../application/design-review-session/runtime';
 
 const CONFIRM_DIALOG_CLASS_NAME = [
-  'sniptale-compact-workspace',
+  'sniptale-design-review-focus-layer sniptale-compact-workspace',
   '!bg-[rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_1)]',
   '[&_.sniptale-modal-header-sm]:!border-b-0 [&_.sniptale-modal-header-sm]:!bg-transparent',
   '[&_.sniptale-modal-header-sm]:!pb-2 [&_.sniptale-modal-body-sm]:!py-2',

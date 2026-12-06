@@ -23,6 +23,16 @@ export function useTreeDataInitialization(props: {
 
     setIsDataSpoilerOpen(true);
     setTreeState(buildInitialTreeState(treeData));
-    setExcludedColumns(new Map());
+    setExcludedColumns(
+      new Map(
+        treeData.structure.flatMap((section) =>
+          section.children.flatMap((child) =>
+            child.type === 'table' && child.excludedColumns?.length
+              ? [[child.id, child.excludedColumns] as [string, string[]]]
+              : []
+          )
+        )
+      )
+    );
   }, [onSelectedDataChange, setExcludedColumns, setIsDataSpoilerOpen, setTreeState, treeData]);
 }

@@ -49,6 +49,7 @@ it('cancels voice ownership when the selected element changes and rejects later 
   const second = document.createElement('p');
   second.textContent = 'Second source';
   document.body.append(second);
+  await click(ui('content.ai-text.close'));
   await click(second);
   expect(voiceFixture.client.cancel).toHaveBeenCalledWith('session-1');
   voiceFixture.emit({

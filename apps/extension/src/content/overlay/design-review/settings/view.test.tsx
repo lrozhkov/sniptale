@@ -119,9 +119,14 @@ it('uses compact non-collapsible navigation and renders only the active logical 
     2
   );
   expect(container.querySelector('[data-ui="content.design-review.side-values"]')).toBeNull();
-  expect(container.querySelector('[data-ui="content.design-review.field"]')?.className).toContain(
-    '!grid-cols-1'
-  );
+  expect(
+    container
+      .querySelector('[data-field-label="Ширина"] .sniptale-parameter-row')
+      ?.getAttribute('data-layout')
+  ).toBe('stacked');
+  expect(
+    container.querySelector('[data-ui="content.design-review.frame-size"]')?.children
+  ).toHaveLength(2);
   expect(container.querySelector('[data-ui="content.design-review.close-settings"]')).toBeNull();
   expect(container.querySelector('input[type="file"]')).toBeNull();
 });
@@ -370,24 +375,45 @@ it('keeps section field updates attached to their page CSS property and selected
   };
   edit(translate('content.designReview.fontSize'), '18');
   expect(updateValue).toHaveBeenLastCalledWith('font-size', '18px');
-  for (const [key, option, property] of [
-    ['fontFamily', 'Inter', 'font-family'],
-    ['lineHeight', '1.5', 'line-height'],
-    ['letterSpacing', '1px', 'letter-spacing'],
+  act(() => button(translate('content.designReview.fontFamily')).click());
+  const fontChoice = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[role="option"]')
+  ).find((node) => node.textContent?.trim() === 'Inter');
+  expect(fontChoice).toBeDefined();
+  expect(fontChoice?.closest('[role="listbox"]')?.classList).toContain(
+    'sniptale-design-review-focus-layer'
+  );
+  await act(async () => fontChoice!.click());
+  expect(updateValue).toHaveBeenLastCalledWith('font-family', expect.any(String));
+  for (const [key, value, property] of [
+    ['lineHeight', '1.37', 'line-height'],
+    ['letterSpacing', '-0.25em', 'letter-spacing'],
   ] as const) {
-    act(() => button(translate(`content.designReview.${key}`)).click());
-    const choice = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(
-      (node) => node.textContent?.trim() === option
-    );
-    expect(choice).toBeDefined();
-    await act(async () => choice!.click());
-    expect(updateValue).toHaveBeenLastCalledWith(property, expect.any(String));
+    const label = translate(`content.designReview.${key}`);
+    updateValue.mockClear();
+    edit(label, value);
+    expect(updateValue).not.toHaveBeenCalled();
+    const input = Array.from(container.querySelectorAll<HTMLInputElement>('input')).find(
+      (node) => node.getAttribute('aria-label') === label
+    )!;
+    act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(updateValue).toHaveBeenCalledExactlyOnceWith(property, value);
   }
   act(() => button(translate('content.designReview.sectionFrame')).click());
   edit(translate('content.designReview.width'), '50%');
   expect(updateValue).toHaveBeenLastCalledWith('width', '50%');
   edit(translate('content.designReview.height'), '3em');
   expect(updateValue).toHaveBeenLastCalledWith('height', '3em');
+  edit(translate('content.designReview.zIndex'), '10');
+  const layerInput = container.querySelector<HTMLInputElement>(
+    '[data-ui="content.design-review.z-index"] input'
+  )!;
+  act(() =>
+    layerInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  );
+  expect(updateValue).toHaveBeenLastCalledWith('z-index', '10');
+  act(() => button(translate('content.designReview.zIndexIncrement')).click());
+  expect(updateValue).toHaveBeenLastCalledWith('z-index', '11');
   act(() => button(translate('content.designReview.sectionAppearance')).click());
   act(() => button(translate('content.designReview.boxShadow')).click());
   const enabled = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(
@@ -501,4 +527,62 @@ it('uses CategorizedInspector with keyboard navigation and modified counts in wo
   expect(
     container.querySelector('[data-ui="shared.categorized-inspector.section-heading"]')?.textContent
   ).toBe(translate('content.designReview.sectionFrame'));
+});
+
+it('reuses shared inspector and stepper controls while preserving arbitrary CSS', () => {
+  const onChange = vi.fn();
+  act(() => root.render(<DesignReviewSettings actions={actions} disabled={false} state={state} />));
+
+  const settings = container.querySelector('[data-ui="content.design-review.settings"]');
+  expect(settings?.className).toContain('sniptale-inspector-fields');
+  expect(
+    container.querySelector('[data-ui="content.design-review.settings-categories"]')?.className
+  ).toContain('sniptale-workspace-inspector-categories');
+  expect(
+    container.querySelector('[data-ui="shared.ui.compact-inspector.segmented-row"]')
+  ).not.toBeNull();
+  expect(
+    container
+      .querySelector('[data-ui="content.design-review.text-style-toggles"]')
+      ?.hasAttribute('data-property-segments')
+  ).toBe(true);
+
+  act(() =>
+    root.render(
+      <NumericField
+        disabled={false}
+        label="Gap"
+        value="var(--space-2)"
+        defaultValue="8px"
+        onChange={onChange}
+      />
+    )
+  );
+  const arbitraryField = container.querySelector(
+    '[data-ui="shared.ui.compact-inspector.numeric-value-field"]'
+  );
+  expect(arbitraryField?.getAttribute('data-css-arbitrary')).toBe('true');
+  expect(arbitraryField?.querySelector('input')?.value).toBe('var(--space-2)');
+  expect(
+    arbitraryField?.querySelector('[data-ui="shared.ui.compact-inspector.numeric-stepper"]')
+  ).not.toBeNull();
+
+  const increase = container.querySelector<HTMLButtonElement>('button[aria-label="Gap: +1"]')!;
+  act(() => increase.click());
+  expect(onChange).toHaveBeenLastCalledWith('1px');
+
+  act(() =>
+    root.render(
+      <NumericField
+        disabled={false}
+        label="Gap"
+        value="12em"
+        defaultValue="8px"
+        onChange={onChange}
+      />
+    )
+  );
+  const decrease = container.querySelector<HTMLButtonElement>('button[aria-label="Gap: -1"]')!;
+  act(() => decrease.click());
+  expect(onChange).toHaveBeenLastCalledWith('11em');
 });

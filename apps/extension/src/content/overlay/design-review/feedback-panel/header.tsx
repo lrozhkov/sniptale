@@ -28,8 +28,9 @@ export function FeedbackPanelHeader(props: {
   return (
     <header
       className={[
-        'flex h-11 shrink-0 cursor-default items-center gap-1 px-2',
+        'flex h-10 shrink-0 cursor-default items-center gap-1 rounded-t-[8px] px-2.5',
         'border-b border-solid border-[color:var(--sniptale-color-border-soft)]',
+        'bg-[var(--sniptale-color-surface-input)]/25',
       ].join(' ')}
     >
       {props.searchOpen ? (
@@ -65,7 +66,11 @@ export function FeedbackPanelHeader(props: {
             </span>
             <span
               data-ui="content.design-review.feedback-count"
-              className="ml-1.5 shrink-0 text-xs tabular-nums text-[var(--sniptale-color-text-dim)]"
+              className={[
+                'ml-1.5 inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center',
+                'rounded-full bg-[var(--sniptale-color-surface-input)] px-1.5',
+                'text-[11px] font-medium leading-none tabular-nums text-[var(--sniptale-color-text-secondary)]',
+              ].join(' ')}
             >
               {showFilteredCount ? `${props.visibleCount} / ${props.count}` : props.count}
             </span>

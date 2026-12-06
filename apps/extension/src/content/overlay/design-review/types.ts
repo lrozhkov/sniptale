@@ -11,6 +11,8 @@ import type {
 export interface DesignReviewViewState {
   action: BrowserDesignReviewAction;
   valueError?: boolean;
+  selectionFrameHidden?: boolean;
+  canResetAllValues?: boolean;
   measure?: DesignReviewMeasureState;
   anchor: { x: number; y: number } | null;
   comment: DesignReviewCommentViewState;
@@ -41,6 +43,8 @@ export interface DesignReviewActions {
   navigateElement: (target: Element) => void;
   delete: () => void;
   resetValue: (property: PageStyleProperty) => void;
+  resetAllValues?: () => void;
+  toggleSelectionFrame?: () => void;
   selectAction: (action: BrowserDesignReviewAction) => void;
   setSideFieldLinked?: (fieldKey: string, linked: boolean) => void;
   setSettingsOpen: (open: boolean) => void;

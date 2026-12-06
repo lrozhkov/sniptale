@@ -178,6 +178,59 @@ it('keeps selection A while previewing B and clears the candidate on exit and re
   expect(candidate?.isConnected).toBe(false);
 });
 
+it('retains the comparison preview when leaving a descendant for owned inspector chrome', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = host.attachShadow({ mode: 'open' });
+  initializeContentUiRoots(root);
+  const panel = document.createElement('aside');
+  panel.dataset['ui'] = 'content.design-review.tool-panel';
+  const control = document.createElement('button');
+  panel.append(control);
+  root.append(panel);
+  const first = makeVisible(document.createElement('button'));
+  const second = makeVisible(document.createElement('p'));
+  document.body.append(first, second);
+  const onHover = vi.fn();
+  const picker = startPicker({ onHover, trackHover: () => true });
+  picker.selectElement(first);
+
+  second.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+  expect(onHover).toHaveBeenLastCalledWith(second);
+  const previewUpdates = onHover.mock.calls.length;
+
+  // Native mouseleave does not bubble, but a document capture listener sees it.
+  second.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: host }));
+  control.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, composed: true }));
+  expect(onHover).toHaveBeenCalledTimes(previewUpdates);
+  expect(onHover).toHaveBeenLastCalledWith(second);
+
+  document.dispatchEvent(new MouseEvent('mouseleave'));
+  expect(onHover).toHaveBeenLastCalledWith(null);
+});
+
+it('clears comparison hover on an actual accessible frame document exit, not its descendants', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  initializeContentUiRoots(host.attachShadow({ mode: 'open' }));
+  const iframe = makeVisible(document.createElement('iframe'));
+  document.body.append(iframe);
+  const frameDocument = iframe.contentDocument!;
+  const target = makeVisible(frameDocument.createElement('button'));
+  frameDocument.body.append(target);
+  const onHover = vi.fn();
+  startPicker({ onHover, trackHover: () => true });
+
+  target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+  expect(onHover).toHaveBeenLastCalledWith(target);
+  const previewUpdates = onHover.mock.calls.length;
+  target.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: frameDocument.body }));
+  expect(onHover).toHaveBeenCalledTimes(previewUpdates);
+
+  frameDocument.dispatchEvent(new MouseEvent('mouseleave'));
+  expect(onHover).toHaveBeenLastCalledWith(null);
+});
+
 it('clears the candidate during inspector interaction, suppression, and editing', () => {
   const host = document.createElement('div');
   document.body.append(host);
@@ -460,4 +513,31 @@ it('ignores Escape during IME composition so composing drafts are not dismissed'
   expect(legacyImeEscape.defaultPrevented).toBe(false);
   expect(onInspectorDismissRequested).not.toHaveBeenCalled();
   expect(onDisableRequested).not.toHaveBeenCalled();
+});
+
+it('keeps the selection and hover candidate while only the selected outline is toggled', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  initializeContentUiRoots(host.attachShadow({ mode: 'open' }));
+  const selected = makeVisible(document.createElement('button'));
+  const candidate = makeVisible(document.createElement('p'));
+  document.body.append(selected, candidate);
+  let hidden = false;
+  const onSelection = vi.fn();
+  const picker = startPicker({ onSelection, isSelectedFrameHidden: () => hidden });
+  expect(picker.selectElement(selected)).toBe(true);
+  candidate.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+  const selectedFrame = queryContentUiElement<HTMLElement>('.sniptale-design-review-frame');
+  const hoverFrame = queryContentUiElement<HTMLElement>('.sniptale-design-review-candidate-frame');
+  expect(selectedFrame?.style.display).toBe('block');
+  expect(hoverFrame?.style.display).toBe('block');
+  hidden = true;
+  picker.refreshFrame();
+  expect(selectedFrame?.style.display).toBe('none');
+  expect(hoverFrame?.style.display).toBe('block');
+  expect(onSelection).toHaveBeenCalledOnce();
+  hidden = false;
+  picker.refreshFrame();
+  expect(selectedFrame?.style.display).toBe('block');
+  expect(onSelection).toHaveBeenCalledOnce();
 });

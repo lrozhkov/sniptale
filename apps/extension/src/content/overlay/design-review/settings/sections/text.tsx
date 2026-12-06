@@ -5,11 +5,8 @@ import { ColorField } from '../choice-fields';
 import { NumericField } from '../numeric-field';
 import { fieldState } from '../helpers';
 import { TextAlignButtons, TextModeButtons } from '../text/buttons';
-import {
-  getFontFamilyOptions,
-  getLetterSpacingOptions,
-  getLineHeightOptions,
-} from '../text/options';
+import { getFontFamilyOptions } from '../text/options';
+import { normalizeTypographyCssMetric, stepTypographyCssMetric } from '../text/metrics';
 import { TextSelectField } from '../text/select-field';
 import type { DesignReviewActions, DesignReviewViewState } from '../../types';
 
@@ -34,7 +31,7 @@ export function TextSection({ actions, disabled, state, compact }: SectionProps)
 
   if (compact)
     return (
-      <div className="grid gap-1" data-ui="content.design-review.settings-text">
+      <div className="sniptale-parameter-stack" data-ui="content.design-review.settings-text">
         <TextSelectField
           disabled={disabled}
           label={translate('content.designReview.fontFamily')}
@@ -42,19 +39,24 @@ export function TextSection({ actions, disabled, state, compact }: SectionProps)
           {...fieldState(state, actions, 'font-family')}
           onChange={(value) => change('font-family', value)}
         />
-        <NumericField
-          disabled={disabled}
-          label={translate('content.designReview.fontSize')}
-          {...fieldState(state, actions, 'font-size')}
-          onChange={(value) => change('font-size', value)}
-        />
-        <TextSelectField
-          disabled={disabled}
-          label={translate('content.designReview.fontWeight')}
-          options={getFontWeightOptions(fieldState(state, actions, 'font-weight').value)}
-          {...fieldState(state, actions, 'font-weight')}
-          onChange={(value) => change('font-weight', value)}
-        />
+        <div className="sniptale-design-review-pair" data-ui="content.design-review.font-metrics">
+          <NumericField
+            stacked
+            disabled={disabled}
+            label={translate('content.designReview.fontSize')}
+            target={state.selection?.element}
+            {...fieldState(state, actions, 'font-size')}
+            onChange={(value) => change('font-size', value)}
+          />
+          <TextSelectField
+            stacked
+            disabled={disabled}
+            label={translate('content.designReview.fontWeight')}
+            options={getFontWeightOptions(fieldState(state, actions, 'font-weight').value)}
+            {...fieldState(state, actions, 'font-weight')}
+            onChange={(value) => change('font-weight', value)}
+          />
+        </div>
         <ColorField
           disabled={disabled}
           label={translate('content.designReview.color')}
@@ -68,37 +70,21 @@ export function TextSection({ actions, disabled, state, compact }: SectionProps)
           label={translate('content.designReview.typographyMore')}
           open={moreOpen}
           onOpenChange={setMoreOpen}
-          bodyClassName="grid gap-1 pt-2"
+          bodyClassName="sniptale-parameter-stack pt-1.5"
         >
           <TextModeButtons actions={actions} disabled={disabled} state={state} />
-          <TextSelectField
-            disabled={disabled}
-            label={translate('content.designReview.lineHeight')}
-            options={getLineHeightOptions(fieldState(state, actions, 'line-height').value)}
-            {...fieldState(state, actions, 'line-height')}
-            onChange={(value) => change('line-height', value)}
-          />
-          <TextSelectField
-            disabled={disabled}
-            label={translate('content.designReview.letterSpacing')}
-            options={getLetterSpacingOptions(fieldState(state, actions, 'letter-spacing').value)}
-            {...fieldState(state, actions, 'letter-spacing')}
-            onChange={(value) => change('letter-spacing', value)}
-          />
+          <TextSpacingFields actions={actions} disabled={disabled} state={state} />
         </InspectorDisclosureView>
       </div>
     );
 
   return (
-    <div className="grid gap-1" data-ui="content.design-review.settings-text">
-      <div className="grid gap-1">
+    <div className="sniptale-parameter-stack" data-ui="content.design-review.settings-text">
+      <div className="sniptale-parameter-stack">
         <TextModeButtons actions={actions} disabled={disabled} state={state} />
         <TextAlignButtons actions={actions} disabled={disabled} state={state} />
       </div>
-      <div
-        data-ui="content.design-review.typography-fields"
-        className="grid grid-cols-1 gap-x-2 gap-y-1"
-      >
+      <div data-ui="content.design-review.typography-fields" className="sniptale-parameter-stack">
         <div className="col-span-1">
           <ColorField
             disabled={disabled}
@@ -129,24 +115,43 @@ function TextNumericFields({ actions, disabled, state }: SectionProps) {
       <NumericField
         disabled={disabled}
         label={translate('content.designReview.fontSize')}
+        target={state.selection?.element}
         {...fieldState(state, actions, 'font-size')}
         onChange={(value) => change('font-size', value)}
       />
-      <TextSelectField
+      <TextSpacingFields actions={actions} disabled={disabled} state={state} />
+    </>
+  );
+}
+
+function TextSpacingFields({ actions, disabled, state }: SectionProps) {
+  return (
+    <div className="sniptale-design-review-pair" data-ui="content.design-review.text-spacing">
+      <NumericField
+        stacked
+        rawCss
         disabled={disabled}
         label={translate('content.designReview.lineHeight')}
-        options={getLineHeightOptions(fieldState(state, actions, 'line-height').value)}
+        target={state.selection?.element}
         {...fieldState(state, actions, 'line-height')}
-        onChange={(value) => change('line-height', value)}
+        onStep={(value, direction) => stepTypographyCssMetric('line-height', value, direction)}
+        onChange={(value) => actions.updateValue('line-height', value)}
       />
-      <TextSelectField
-        className="col-span-1"
+      <NumericField
+        stacked
+        rawCss
         disabled={disabled}
         label={translate('content.designReview.letterSpacing')}
-        options={getLetterSpacingOptions(fieldState(state, actions, 'letter-spacing').value)}
+        target={state.selection?.element}
         {...fieldState(state, actions, 'letter-spacing')}
-        onChange={(value) => change('letter-spacing', value)}
+        onStep={(value, direction) => stepTypographyCssMetric('letter-spacing', value, direction)}
+        onChange={(value) =>
+          actions.updateValue(
+            'letter-spacing',
+            normalizeTypographyCssMetric('letter-spacing', value)
+          )
+        }
       />
-    </>
+    </div>
   );
 }

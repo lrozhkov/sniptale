@@ -172,7 +172,7 @@
 
 .sniptale-ai-modal-adopted
   :is(.sniptale-expand-btn, .sniptale-ai-column-toggle, .sniptale-ai-spoiler-toggle):focus-visible {
-  outline: 2px solid var(--sniptale-color-border-strong);
+  outline: var(--sniptale-focus-ring-outline, 2px solid var(--sniptale-color-focus-ring));
   outline-offset: 1px;
 }
 

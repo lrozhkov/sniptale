@@ -49,10 +49,12 @@ function createTree(): ParsedDOMTree {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  pagePreparationHistoryMock.beginTransaction.mockReturnValue(true);
+  pagePreparationHistoryMock.commitTransaction.mockReturnValue(true);
   resolveAiChangesMock.mockReturnValue([{ element: document.createElement('div') }]);
   collectResolvedAiHistoryTargetsMock.mockReturnValue([document.createElement('div')]);
   captureDomStateMapMock.mockReturnValue(new Map());
-  createDomMutationBatchMock.mockReturnValue({ mutations: [] });
+  createDomMutationBatchMock.mockReturnValue({ patches: [] });
   applyResolvedAiChangesMock.mockReturnValue({ appliedCount: 1, notFoundCount: 0 });
 });
 
@@ -80,7 +82,7 @@ describe('ai-pick-controller-submit-history', () => {
     expect(applyResolvedAiChangesMock).toHaveBeenCalledWith(resolved);
     expect(pagePreparationHistoryMock.commitTransaction).toHaveBeenCalledWith(
       expect.stringMatching(/^ai-apply:/),
-      { mutations: [] }
+      { patches: [] }
     );
     expect(result).toEqual({ appliedCount: 1, notFoundCount: 0, targets });
   });
@@ -97,4 +99,12 @@ describe('ai-pick-controller-submit-history', () => {
     );
     expect(pagePreparationHistoryMock.commitTransaction).not.toHaveBeenCalled();
   });
+});
+
+it('does not apply or allocate history locators when the transaction is refused', () => {
+  pagePreparationHistoryMock.beginTransaction.mockReturnValueOnce(false);
+  expect(() => applyAiChangesWithHistory(createTree(), [])).toThrow('transaction was refused');
+  expect(captureDomStateMapMock).not.toHaveBeenCalled();
+  expect(applyResolvedAiChangesMock).not.toHaveBeenCalled();
+  expect(pagePreparationHistoryMock.cancelTransaction).not.toHaveBeenCalled();
 });

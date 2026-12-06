@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { applyPageStylePatchWithHistory } from '../runtime/actions';
+import { applyPageStylePatchWithHistory, flushPendingPageStyleHistory } from '../runtime/actions';
+import { readDesignReviewRecord } from '../runtime/record';
 import type {
   PageStyleDeclarationValueMap,
   PageStyleSelectionSnapshot,
 } from '../../../selection/design-review/snapshot';
-import type { PageStyleProperty } from '@sniptale/runtime-contracts/page-style';
+import type { PageStyleMutationElement } from '../../../selection/design-review/style/types';
+import {
+  isPageStyleProperty,
+  type PageStyleDeclaration,
+  type PageStyleProperty,
+} from '@sniptale/runtime-contracts/page-style';
 import type { DesignReviewActions } from '../types';
 import { normalizeInspectorValue } from './state';
 import {
@@ -63,51 +69,124 @@ function updateLocalValues(
   }));
 }
 
+function createRestoredDeclaration(
+  property: PageStyleProperty,
+  value: string,
+  priority: string
+): PageStyleDeclaration {
+  const normalizedValue = value.trim();
+  if (!normalizedValue) {
+    return { property, value: null };
+  }
+  return priority.trim().toLowerCase() === 'important'
+    ? { priority: 'important', property, value: normalizedValue }
+    : { property, value: normalizedValue };
+}
+
+/** Only still-current recorded inspector CSS changes belong to the batch restore. */
+export function getInspectorResetDeclarations(
+  element: PageStyleMutationElement,
+  record = readDesignReviewRecord(element)
+): PageStyleDeclaration[] {
+  return (record?.propertyChanges ?? []).flatMap((change) => {
+    const property = change.property;
+    if (
+      !isPageStyleProperty(property) ||
+      property === 'translate' ||
+      element.style.getPropertyValue(property) !== change.after.value ||
+      element.style.getPropertyPriority(property) !== change.after.priority
+    )
+      return [];
+    return [createRestoredDeclaration(property, change.before.value, change.before.priority)];
+  });
+}
+
+function resolveOriginalDeclaration(
+  element: PageStyleMutationElement,
+  property: PageStyleProperty
+): PageStyleDeclaration {
+  const recorded = readDesignReviewRecord(element)?.propertyChanges.find(
+    (change) => change.property === property
+  );
+  if (recorded) {
+    return createRestoredDeclaration(property, recorded.before.value, recorded.before.priority);
+  }
+  return createRestoredDeclaration(
+    property,
+    element.style.getPropertyValue(property),
+    element.style.getPropertyPriority(property)
+  );
+}
+
+function createValueDeclaration(args: {
+  defaultValues: PageStyleDeclarationValueMap;
+  element: PageStyleMutationElement;
+  property: PageStyleProperty;
+  value: string;
+}): PageStyleDeclaration {
+  const defaultValue = args.defaultValues[args.property];
+  if (
+    defaultValue !== undefined &&
+    normalizeInspectorValue(args.value) === normalizeInspectorValue(defaultValue)
+  ) {
+    return resolveOriginalDeclaration(args.element, args.property);
+  }
+
+  return {
+    property: args.property,
+    value: args.value.trim() || null,
+  };
+}
+
 function createSingleValueDeclarations(args: {
   defaultValues: PageStyleDeclarationValueMap;
+  element: PageStyleMutationElement;
   property: PageStyleProperty;
   updates: Array<{ property: PageStyleProperty; value: string }>;
   value: string;
-}) {
-  const defaultValue = args.defaultValues[args.property] ?? '';
-  const patchValue =
-    normalizeInspectorValue(args.value) === normalizeInspectorValue(defaultValue)
-      ? null
-      : args.value.trim() || null;
-
+}): PageStyleDeclaration[] {
   return [
-    { property: args.property, value: patchValue },
+    createValueDeclaration({
+      defaultValues: args.defaultValues,
+      element: args.element,
+      property: args.property,
+      value: args.value,
+    }),
     ...args.updates
       .filter((update) => update.property !== args.property)
       .map((update) => ({ property: update.property, value: update.value })),
   ];
 }
 
-function createPatchDeclarations(
-  defaultValues: PageStyleDeclarationValueMap,
-  updates: Array<{ property: PageStyleProperty; value: string }>
-) {
-  return updates.map((update) => {
-    const defaultValue = defaultValues[update.property] ?? '';
-    const patchValue =
-      normalizeInspectorValue(update.value) === normalizeInspectorValue(defaultValue)
-        ? null
-        : update.value.trim() || null;
-
-    return { property: update.property, value: patchValue };
-  });
+function createPatchDeclarations(args: {
+  defaultValues: PageStyleDeclarationValueMap;
+  element: PageStyleMutationElement;
+  updates: Array<{ property: PageStyleProperty; value: string }>;
+}): PageStyleDeclaration[] {
+  return args.updates.map((update) =>
+    createValueDeclaration({
+      defaultValues: args.defaultValues,
+      element: args.element,
+      property: update.property,
+      value: update.value,
+    })
+  );
 }
 
 async function applyValueUpdates(args: {
-  declarations: ReturnType<typeof createPatchDeclarations>;
+  declarations: PageStyleDeclaration[];
   selection: PageStyleSelectionSnapshot;
+  isolatedCommit?: boolean;
 }) {
-  await applyPageStylePatchWithHistory({
+  if (args.isolatedCommit) flushPendingPageStyleHistory();
+  const result = await applyPageStylePatchWithHistory({
     element: args.selection.element,
     patch: {
       declarations: args.declarations,
     },
   });
+  if (args.isolatedCommit) flushPendingPageStyleHistory();
+  return result;
 }
 
 export function usePageStyleValueActions(args: {
@@ -126,19 +205,35 @@ export function usePageStyleValueActions(args: {
     setError(false);
   }, [selectedTarget]);
   const apply = useCallback(
-    (request: Parameters<typeof applyValueUpdates>[0]) => {
+    (
+      request: Parameters<typeof applyValueUpdates>[0],
+      options?: { syncSnapshotOnSuccess?: boolean }
+    ) => {
       const revision = ++requestRevision.current;
       setError(false);
-      void applyValueUpdates(request).catch(() => {
-        if (
-          activeTarget.current !== request.selection.element ||
-          revision !== requestRevision.current
-        )
-          return;
-        const accepted = readPageStyleSelectionSnapshot(request.selection.element);
-        if (accepted) setValues(createPageStyleValuesFromPatch(accepted.patch));
-        setError(true);
-      });
+      void applyValueUpdates(request)
+        .then((result) => {
+          if (
+            !options?.syncSnapshotOnSuccess ||
+            !result?.applied ||
+            activeTarget.current !== request.selection.element ||
+            revision !== requestRevision.current
+          ) {
+            return;
+          }
+          const accepted = readPageStyleSelectionSnapshot(request.selection.element);
+          if (accepted) setValues(createPageStyleValuesFromPatch(accepted.patch));
+        })
+        .catch(() => {
+          if (
+            activeTarget.current !== request.selection.element ||
+            revision !== requestRevision.current
+          )
+            return;
+          const accepted = readPageStyleSelectionSnapshot(request.selection.element);
+          if (accepted) setValues(createPageStyleValuesFromPatch(accepted.patch));
+          setError(true);
+        });
     },
     [setValues]
   );
@@ -155,7 +250,13 @@ export function usePageStyleValueActions(args: {
 
       updateLocalValues(setValues, updates);
       apply({
-        declarations: createSingleValueDeclarations({ defaultValues, property, updates, value }),
+        declarations: createSingleValueDeclarations({
+          defaultValues,
+          element: selection.element,
+          property,
+          updates,
+          value,
+        }),
         selection,
       });
     },
@@ -172,7 +273,11 @@ export function usePageStyleValueActions(args: {
 
       updateLocalValues(setValues, expandedUpdates);
       apply({
-        declarations: createPatchDeclarations(defaultValues, expandedUpdates),
+        declarations: createPatchDeclarations({
+          defaultValues,
+          element: selection.element,
+          updates: expandedUpdates,
+        }),
         selection,
       });
     },
@@ -180,9 +285,36 @@ export function usePageStyleValueActions(args: {
   );
 
   const resetValue = useCallback<DesignReviewActions['resetValue']>(
-    (property) => updateValue(property, defaultValues[property] ?? ''),
-    [defaultValues, updateValue]
+    (property) => {
+      if (!selection) {
+        return;
+      }
+
+      const declaration = resolveOriginalDeclaration(selection.element, property);
+      const restoredDisplayValue = defaultValues[property] ?? declaration.value ?? '';
+      updateLocalValues(setValues, [{ property, value: restoredDisplayValue }]);
+      apply(
+        {
+          declarations: [declaration],
+          selection,
+        },
+        { syncSnapshotOnSuccess: defaultValues[property] === undefined }
+      );
+    },
+    [defaultValues, selection, setValues, apply]
   );
 
-  return { error, resetValue, updateValue, updateValues };
+  const resetAllValues = useCallback(() => {
+    if (!selection) return;
+    const declarations = getInspectorResetDeclarations(selection.element);
+    if (declarations.length === 0) return;
+    const updates = declarations.map(({ property, value }) => ({
+      property,
+      value: defaultValues[property] ?? value ?? '',
+    }));
+    updateLocalValues(setValues, updates);
+    apply({ declarations, selection, isolatedCommit: true }, { syncSnapshotOnSuccess: true });
+  }, [selection, defaultValues, setValues, apply]);
+
+  return { error, resetValue, resetAllValues, updateValue, updateValues };
 }

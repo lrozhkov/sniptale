@@ -4,6 +4,7 @@ import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import type { ModelSelectorProps } from './types';
 import { AIModelSelector } from '../../../../../features/ai/model-selector';
 import { isContentEventWithinElement } from '../../../../platform/dom-host';
+import { isTrustedKeyboardEvent } from '../../../../platform/trusted-events';
 import { translate } from '../../../../../platform/i18n';
 
 export function ModelSelector({
@@ -29,6 +30,7 @@ export function ModelSelector({
         disabled={disabled}
         loading={loading}
         isEventWithinElement={isContentEventWithinElement}
+        isKeyboardSelectionTrusted={isTrustedKeyboardEvent}
         models={models}
         onSelect={onSelect}
         {...(onOpen ? { onOpen } : {})}

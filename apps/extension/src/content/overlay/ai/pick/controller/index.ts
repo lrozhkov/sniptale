@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { ParsedDOMTree } from '@sniptale/runtime-contracts/dom-tree';
-import { showToast } from '@sniptale/ui/product-feedback/toast-service';
 import { translate } from '../../../../../platform/i18n';
 import { addPagePreparationHistoryAppliedListener } from '../../../../parser/page-preparation/history';
 import { clearAllSniptaleIds } from '../../../../platform/frame';
@@ -13,6 +12,7 @@ import { commitReviewedAiChangesDeferred, submitAiPickPromptDeferred } from './s
 import type { BoundAiPendingReview } from './submit/review-targets';
 import type {
   AiPickControllerContext,
+  AiPickFailure,
   AiPickPreviousQuickEditSubmode,
   UseAiPickControllerParams,
   UseAiPickControllerResult,
@@ -151,6 +151,7 @@ export function useAiPickController({
   setQuickEditMode,
 }: UseAiPickControllerParams): UseAiPickControllerResult {
   const aiState = useAiPickControllerState();
+  const [failure, setFailure] = useState<AiPickFailure | null>(null);
   const [pendingReview, setPendingReview] = useState<BoundAiPendingReview | null>(null);
   const pendingReviewRef = useRef<BoundAiPendingReview | null>(null);
   const stageReview = useCallback((review: BoundAiPendingReview | null) => {
@@ -160,6 +161,7 @@ export function useAiPickController({
   const cancelActiveAiRequest = useCallback(() => {
     aiState.requestGate.cancel();
     stageReview(null);
+    setFailure(null);
   }, [aiState.requestGate, stageReview]);
   const context = useAiPickRuntimeContext(
     {
@@ -182,41 +184,54 @@ export function useAiPickController({
   const handleAiPickContentStartAction = () => handleAiPickContentStart(context);
   const handleEnableAiPickModeAction = () => handleEnableAiPickMode(context);
   const handleCancelAIPromptAction = createCancelAiPromptHandler({
-    cancelActiveAiRequest,
+    cancelActiveAiRequest: () => {
+      aiState.requestGate.cancel();
+      setFailure(null);
+    },
     setIsAILoading: aiState.setIsAILoading,
   });
   const handleCloseAIModalAction = () => handleCloseAIModal(context);
-  const submitContext = { ...context, stageReview };
+  const submitContext = {
+    ...context,
+    stageReview,
+    ...(aiState.isAIModalOpen ? { setFailure } : {}),
+  };
   const handleSubmitAIPrompt = async (
     prompt: string,
     selectedData?: string,
     modelId?: string | null
   ) => {
-    if (pendingReviewRef.current || aiState.isAILoading) return;
+    if (pendingReviewRef.current || aiState.requestGate.hasActive()) return;
     const requestId = aiState.requestGate.begin();
+    setFailure(null);
     aiState.setIsAILoading(true);
     try {
       await submitAiPickPromptDeferred(submitContext, prompt, selectedData, modelId, requestId);
     } catch {
       if (aiState.requestGate.isCurrent(requestId))
-        showToast(translate('common.errors.externalServiceDetail'), 'error');
+        setFailure({ phase: 'request', message: translate('common.errors.externalServiceDetail') });
     } finally {
       if (aiState.requestGate.finish(requestId)) aiState.setIsAILoading(false);
     }
   };
   const handleApplyAiReview = async (itemIds: readonly number[]) => {
     const review = pendingReviewRef.current;
-    if (!review || review.treeData !== aiState.treeData || aiState.isAILoading) return;
+    if (!review || review.treeData !== aiState.treeData || aiState.requestGate.hasActive()) return;
     if (!review.view.items.some((item) => itemIds.includes(item.id))) return;
     const requestId = aiState.requestGate.begin();
+    setFailure(null);
     aiState.setIsAILoading(true);
-    stageReview(null);
     try {
-      await commitReviewedAiChangesDeferred(submitContext, review, itemIds, requestId);
+      const applied = await commitReviewedAiChangesDeferred(
+        submitContext,
+        review,
+        itemIds,
+        requestId
+      );
+      if (applied && pendingReviewRef.current === review) stageReview(null);
     } catch {
       if (aiState.requestGate.isCurrent(requestId)) {
-        stageReview(review);
-        showToast(translate('common.errors.saveFailed'), 'error');
+        setFailure({ phase: 'apply', message: translate('common.errors.saveFailed') });
       }
     } finally {
       if (aiState.requestGate.finish(requestId)) aiState.setIsAILoading(false);
@@ -231,7 +246,12 @@ export function useAiPickController({
     handleEnableAiPickMode: handleEnableAiPickModeAction,
     handleSubmitAIPrompt,
     handleApplyAiReview,
-    handleDiscardAiReview: () => stageReview(null),
+    handleDiscardAiReview: () => {
+      if (aiState.requestGate.hasActive()) return;
+      stageReview(null);
+      setFailure(null);
+    },
+    failure,
     pendingReview: pendingReview?.view ?? null,
     isAILoading: aiState.isAILoading,
     isAIModalOpen: aiState.isAIModalOpen,

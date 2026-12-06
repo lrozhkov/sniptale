@@ -429,10 +429,11 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         }
       });
       await popover.locator('.sniptale-ai-model-selector-trigger').click();
-      await page.getByRole('button', { name: modelName, exact: true }).click();
-      await expect(submit).toHaveAttribute('title', modelTitlePattern);
-      await expect(submit).toHaveAttribute('title', disclosureDataPattern);
-      await expect(submit).toHaveAttribute('title', disclosureHistoryPattern);
+      await page.getByRole('option', { name: modelName, exact: true }).click();
+      await expect(ui(page, 'content.ai-text.model')).toContainText(modelTitlePattern);
+      const disclosure = ui(page, 'content.ai-text.disclosure');
+      await expect(disclosure).toContainText(disclosureDataPattern);
+      await expect(disclosure).toContainText(disclosureHistoryPattern);
       const beforeDrag = (await popover.boundingBox())!;
       const handle = (await ui(page, 'content.ai-text.drag').boundingBox())!;
       await page.mouse.move(handle.x + 20, handle.y + handle.height / 2);
@@ -448,10 +449,15 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expectWithinViewport(page, submit);
       await page.screenshot({ path: info.outputPath('plain-text-ready.png'), fullPage: false });
       await prompt.press('Control+Enter');
+      await expect(ui(page, 'content.ai-text.review')).toBeVisible();
+      await expect(source).toHaveJSProperty('innerHTML', originalMarkup);
+      await expect(ui(page, 'content.ai-text.markup-warning')).toBeVisible();
+      await expect(ui(page, 'content.ai-text.review-after')).toHaveValue(replacement);
+      await ui(page, 'content.ai-text.review-apply').click();
       await expect(source).toHaveText(replacement);
       await expect(source.locator('b')).toHaveCount(0);
       await expect(popover).toHaveCount(0);
-      await expect(ui(page, 'content.toolbar.ai-text')).toHaveAttribute('aria-pressed', 'false');
+      await expect(ui(page, 'content.toolbar.ai-text')).toHaveAttribute('aria-pressed', 'true');
       await expect.poll(provider.received).toBe(1);
       expect(provider.plain()).toBe(1);
       await expect.poll(() => page.evaluate(() => CSS.highlights.size)).toBe(0);
@@ -463,7 +469,6 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await ui(page, 'content.toolbar.history-undo-button').click();
 
       provider.setMode('hold');
-      await ui(page, 'content.toolbar.ai-text').click();
       await expect(ui(page, 'content.toolbar.ai-text')).toHaveAttribute('aria-pressed', 'true');
       await source.click();
       await expect(popover).toBeVisible();
@@ -487,13 +492,13 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await ui(page, 'content.ai-text.close').click();
       await expect.poll(provider.aborted).toBe(abortedBeforeClose + 1);
       await expect(popover).toHaveCount(0);
+      await expect(ui(page, 'content.toolbar.ai-text')).toHaveAttribute('aria-pressed', 'true');
       await expect(source).toHaveText('Original selected words');
 
       provider.setMode('error');
-      await ui(page, 'content.toolbar.ai-text').click();
       await source.click();
       await popover.locator('.sniptale-ai-model-selector-trigger').click();
-      await page.getByRole('button', { name: modelName, exact: true }).click();
+      await page.getByRole('option', { name: modelName, exact: true }).click();
       await prompt.fill('Explicit retry after a provider failure.');
       await expectProviderFailures(page, provider, locale, originalMarkup, info);
       provider.setMode('truncated');
@@ -505,25 +510,29 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expect(source).toHaveText('Original selected words');
       provider.setMode('success');
       await submit.click();
+      await expect(ui(page, 'content.ai-text.review')).toBeVisible();
+      await expect(source).toHaveJSProperty('innerHTML', originalMarkup);
+      await ui(page, 'content.ai-text.review-apply').click();
       await expect(source).toHaveText(replacement);
       await expect(popover).toHaveCount(0);
-      await expect(ui(page, 'content.toolbar.ai-text')).toHaveAttribute('aria-pressed', 'false');
+      await expect(ui(page, 'content.toolbar.ai-text')).toHaveAttribute('aria-pressed', 'true');
 
       const frameSource = page.frameLocator('#ai-text-frame').locator('#ai-frame-source');
-      await ui(page, 'content.toolbar.ai-text').click();
       await expect(ui(page, 'content.toolbar.ai-text')).toHaveAttribute('aria-pressed', 'true');
       await frameSource.click();
       await expect(popover).toBeVisible();
       await prompt.fill('Rewrite this frame text.');
       await expect(submit).toBeEnabled();
       await submit.click();
+      await expect(ui(page, 'content.ai-text.review')).toBeVisible();
+      await expect(frameSource).toHaveText('Frame source text');
+      await ui(page, 'content.ai-text.review-apply').click();
       await expect(frameSource).toHaveText(replacement);
       await expect(popover).toHaveCount(0);
-      await expect(ui(page, 'content.toolbar.ai-text')).toHaveAttribute('aria-pressed', 'false');
+      await expect(ui(page, 'content.toolbar.ai-text')).toHaveAttribute('aria-pressed', 'true');
       await ui(page, 'content.toolbar.history-undo-button').click();
       await expect(frameSource).toHaveText('Frame source text');
       provider.setMode('hold');
-      await ui(page, 'content.toolbar.ai-text').click();
       await expect(ui(page, 'content.toolbar.ai-text')).toHaveAttribute('aria-pressed', 'true');
       await frameSource.click();
       await expect(popover).toBeVisible();

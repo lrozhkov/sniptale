@@ -164,6 +164,12 @@ export function readPageStyleSelectionSnapshot(
   }
 
   const accepted = readAcceptedInspectorDimensions(element);
+  // These two text metrics can be authored as relative values. Preserve explicit inline
+  // declarations rather than showing a resolved pixel number and losing the original unit.
+  for (const property of ['line-height', 'letter-spacing'] as const) {
+    const authored = element.style.getPropertyValue(property).trim();
+    if (authored && !accepted.has(property)) accepted.set(property, authored);
+  }
   return {
     domPath: createReadableDomPath(element),
     element,

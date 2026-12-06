@@ -47,16 +47,12 @@ describe('useDataPanelBaseState', () => {
 
     expect(latestState).toEqual(
       expect.objectContaining({
-        copied: false,
         excludedColumns: new Map(),
         isDataResizing: false,
         isDataSpoilerOpen: true,
-        isJsonResizing: false,
-        showDataPreview: false,
         treeState: new Map(),
       })
     );
     expect(latestState?.dataContainerRef.current).toBeNull();
-    expect(latestState?.jsonPreviewRef.current).toBeNull();
   });
 });

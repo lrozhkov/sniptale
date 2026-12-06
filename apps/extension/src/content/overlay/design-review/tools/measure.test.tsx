@@ -24,6 +24,7 @@ vi.mock('../../../selection/design-review', () => selectionMocks);
 
 beforeAll(() => prepareContentTranslations('en'));
 
+import { translate } from '../../../../platform/i18n';
 import {
   createDesignReviewMeasureState,
   type DesignReviewMeasureState,
@@ -186,6 +187,49 @@ it('renders active slot state, geometry metrics, diff counts, and empty differen
   expect(textDiff?.open).toBe(true);
   expect(textDiff?.textContent).toContain('14px');
   expect(textDiff?.textContent).toContain('18px');
+  expect(textDiff?.textContent).not.toContain('A · 14px');
+  expect(
+    host.querySelector('[data-ui="content.design-review.measure-geometry"]')?.textContent
+  ).toContain('-20 × 0');
+  const diffTable = host.querySelector<HTMLTableElement>(
+    '[data-ui="content.design-review.measure-diff-table.text"]'
+  )!;
+  expect(diffTable.tagName).toBe('TABLE');
+  expect(
+    [...diffTable.querySelectorAll('thead th[scope="col"]')].map((cell) => cell.textContent)
+  ).toEqual(['Property', 'A', 'B']);
+  const firstDiffRow = diffTable.querySelector('tbody tr')!;
+  expect(firstDiffRow.querySelector('th[scope="row"]')?.textContent).toBe(
+    translate('content.designReview.fontSize')
+  );
+  expect([...firstDiffRow.querySelectorAll('td')].map((cell) => cell.textContent)).toEqual([
+    '14px',
+    '18px',
+  ]);
+
+  const pairActions = host.querySelector<HTMLElement>(
+    '[data-ui="content.design-review.measure-pair-actions"]'
+  )!;
+  expect(pairActions.className).toContain('flex-wrap');
+  const swap = pairActions.querySelector<HTMLButtonElement>('[aria-label="Swap A and B"]')!;
+  const reset = pairActions.querySelector<HTMLButtonElement>('[aria-label="Reset measurement"]')!;
+  expect(swap.textContent).toContain('Swap A and B');
+  expect(reset.textContent).toContain('Reset measurement');
+  expect(swap.hasAttribute('title')).toBe(false);
+  expect(reset.hasAttribute('title')).toBe(false);
+  const targetSlot = host.querySelector('[data-ui="content.design-review.measure-target.a"]')!;
+  expect(targetSlot.querySelector('span.truncate')?.hasAttribute('title')).toBe(false);
+  for (const actionButton of [swap, reset]) {
+    expect(actionButton.className).toContain('!h-auto');
+    expect(actionButton.className).toContain('!whitespace-normal');
+    expect(actionButton.className).toContain('max-w-full');
+  }
+  act(() => {
+    swap.click();
+    reset.click();
+  });
+  expect(selectionMocks.swapDesignReviewMeasureTargets).toHaveBeenCalledOnce();
+  expect(selectionMocks.clearDesignReviewMeasure).toHaveBeenCalledOnce();
 
   const chooseA = host.querySelector<HTMLButtonElement>('[aria-label="Choose A"]')!;
   act(() => chooseA.click());

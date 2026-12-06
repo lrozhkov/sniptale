@@ -112,7 +112,7 @@ async function selectTextModel(
   await page
     .getByPlaceholder(translate('aiModal.modelSearchPlaceholder', 'en'), { exact: true })
     .fill(connection.displayName);
-  await page.getByTitle(connection.displayName, { exact: true }).click();
+  await page.getByRole('option', { name: connection.displayName, exact: true }).click();
   await expect(picker).toContainText(connection.displayName);
 }
 

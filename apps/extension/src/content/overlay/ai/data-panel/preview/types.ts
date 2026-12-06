@@ -7,6 +7,7 @@ export type DataSelectionPreviewProps = {
   getSummaryToneClass: () => string;
   handleDataResizeStart?: (event: React.MouseEvent) => void;
   handleToggleSpoiler: () => void;
+  filteredCount?: number | undefined;
   isAnyExpanded: boolean;
   isAnySelected: boolean;
   isDataResizing?: boolean;
@@ -21,16 +22,4 @@ export type DataSelectionPreviewProps = {
   toggleSelectAll: () => void;
   treeData: ParsedDOMTree;
   treeRenderProps: TreeRenderProps;
-};
-
-export type JsonPreviewProps = {
-  copied: boolean;
-  copyFormattedJson: () => void;
-  formattedJSON: string;
-  handleJsonResizeStart?: (event: React.MouseEvent) => void;
-  isJsonResizing?: boolean;
-  isLoading: boolean;
-  jsonPreviewRef: React.RefObject<HTMLPreElement | null>;
-  setShowDataPreview: React.Dispatch<React.SetStateAction<boolean>>;
-  showDataPreview: boolean;
 };

@@ -8,12 +8,14 @@ import { isTrustedKeyboardEvent, isTrustedMouseEvent } from '../../platform/trus
 import { resolveQuickEditTextTarget } from './target';
 import { canEditQuickEditTarget } from './target-session';
 import { createQuickEditHistoryTracker } from './history';
+import { canReplayDomHistoryMarkupLosslessly } from '../../parser/page-preparation/history';
 import { createQuickEditOverlayActions } from './overlays';
 import { createQuickEditOverlayState } from './overlay.state';
 
 export interface QuickEditTextReplacementTarget {
   readonly element: HTMLElement;
   readonly text: string;
+  readonly hasInlineMarkup: boolean;
   readonly anchor: { x: number; y: number };
   isCurrent(): boolean;
   apply(text: string): boolean;
@@ -33,24 +35,71 @@ function belongsToCurrentPage(element: HTMLElement): boolean {
   }
 }
 
+// Only ordinary inline formatting is safe to flatten with an explicit review warning.
+const INLINE_FORMATTING_TAGS = new Set([
+  'abbr',
+  'b',
+  'bdi',
+  'bdo',
+  'br',
+  'cite',
+  'code',
+  'del',
+  'em',
+  'i',
+  'ins',
+  'kbd',
+  'mark',
+  'q',
+  's',
+  'samp',
+  'small',
+  'span',
+  'strong',
+  'sub',
+  'sup',
+  'time',
+  'u',
+  'var',
+  'wbr',
+]);
+function isReplaceableText(
+  element: HTMLElement,
+  canReplayMarkup = canReplayDomHistoryMarkupLosslessly
+): boolean {
+  return (
+    canEditQuickEditTarget(element) &&
+    Array.from(element.querySelectorAll('*')).every(
+      (child) =>
+        INLINE_FORMATTING_TAGS.has(child.localName) &&
+        !child.matches(
+          '[contenteditable], [tabindex], [role], [onclick], [onmousedown], [onpointerdown]'
+        )
+    ) &&
+    (Array.from(element.childNodes).every((node) => node.nodeType === Node.TEXT_NODE) ||
+      canReplayMarkup(element.innerHTML))
+  );
+}
+
 /** Captures one source and applies a replacement through the canonical QuickEdit transaction. */
 export function createQuickEditTextReplacementTarget(
   element: HTMLElement,
   anchor: { x: number; y: number }
 ): QuickEditTextReplacementTarget | null {
-  if (!belongsToCurrentPage(element) || !canEditQuickEditTarget(element)) return null;
+  if (!belongsToCurrentPage(element) || !isReplaceableText(element)) return null;
   const text = element.textContent ?? '';
   const markup = element.innerHTML;
   let applied = false;
   const isCurrent = () =>
     !applied &&
     belongsToCurrentPage(element) &&
-    canEditQuickEditTarget(element) &&
+    isReplaceableText(element) &&
     element.textContent === text &&
     element.innerHTML === markup;
   return {
     element,
     text,
+    hasInlineMarkup: Array.from(element.childNodes).some((node) => node.nodeType !== 3),
     anchor: { ...anchor },
     isCurrent,
     apply(replacement) {
@@ -79,15 +128,31 @@ export function createQuickEditTextReplacementTarget(
 export function startQuickEditTextPicker(args: {
   onSelect(target: QuickEditTextReplacementTarget): void;
   onFinish(): void;
+  onUnavailable?(): void;
 }) {
   const overlays = createQuickEditOverlayActions(createQuickEditOverlayState());
   let selected: HTMLElement | null = null;
-  const cleanups: Array<() => void> = [
-    mountStyleInAccessibleDocuments({
-      styleId: 'sniptale-text-replacement-picker',
-      textContent: 'body,body *{cursor:crosshair!important}',
-    }),
-  ];
+  let recentMarkup: { markup: string; replayable: boolean } | null = null;
+  const canReplayHoveredMarkup = (markup: string) => {
+    if (recentMarkup?.markup === markup) return recentMarkup.replayable;
+    const replayable = canReplayDomHistoryMarkupLosslessly(markup);
+    recentMarkup = { markup, replayable };
+    return replayable;
+  };
+  let removePickerStyle: (() => void) | null = null;
+  const setPickingCursor = (picking: boolean) => {
+    if (picking && !removePickerStyle) {
+      removePickerStyle = mountStyleInAccessibleDocuments({
+        styleId: 'sniptale-text-replacement-picker',
+        textContent: 'body,body *{cursor:crosshair!important}',
+      });
+    } else if (!picking && removePickerStyle) {
+      removePickerStyle();
+      removePickerStyle = null;
+    }
+  };
+  setPickingCursor(true);
+  const cleanups: Array<() => void> = [];
   const claim = (event: Event, prevent = false) => {
     if (prevent) event.preventDefault();
     event.stopImmediatePropagation();
@@ -108,8 +173,14 @@ export function startQuickEditTextPicker(args: {
       (event, _view, iframe) => {
         if (!isTrustedMouseEvent(event) || isContentOwnedEvent(event)) return;
         claim(event);
-        const target = selected?.isConnected ? selected : resolveQuickEditTextTarget(event, iframe);
-        if (target) overlays.showHoverOverlay(target);
+        const target =
+          selected === null
+            ? resolveQuickEditTextTarget(event, iframe)
+            : selected.isConnected && belongsToCurrentPage(selected)
+              ? selected
+              : null;
+        if (target && isReplaceableText(target, canReplayHoveredMarkup))
+          overlays.showHoverOverlay(target);
         else overlays.hideHoverOverlay();
       },
       { capture: true }
@@ -119,14 +190,22 @@ export function startQuickEditTextPicker(args: {
       (event, _view, iframe) => {
         if (isContentOwnedEvent(event)) return;
         claim(event, true);
-        if (!isTrustedMouseEvent(event) || event.button !== 0) return;
+        if (!isTrustedMouseEvent(event) || event.button !== 0 || selected !== null) return;
         const element = resolveQuickEditTextTarget(event, iframe);
-        if (!element) return;
+        if (!element) {
+          args.onUnavailable?.();
+          return;
+        }
         const target = createQuickEditTextReplacementTarget(
           element,
           getViewportClientPoint(event.clientX, event.clientY, iframe)
         );
-        if (target) args.onSelect(target);
+        if (target) {
+          selected = element;
+          setPickingCursor(false);
+          overlays.showHoverOverlay(element);
+          args.onSelect(target);
+        } else args.onUnavailable?.();
       },
       { capture: true }
     ),
@@ -137,6 +216,7 @@ export function startQuickEditTextPicker(args: {
           !isTrustedKeyboardEvent(event) ||
           event.defaultPrevented ||
           event.isComposing ||
+          event.keyCode === 229 ||
           isContentOwnedEvent(event) ||
           event.key !== 'Escape'
         )
@@ -154,6 +234,7 @@ export function startQuickEditTextPicker(args: {
           !isTrustedKeyboardEvent(event) ||
           event.defaultPrevented ||
           event.isComposing ||
+          event.keyCode === 229 ||
           !isContentOwnedEvent(event) ||
           event.key !== 'Escape'
         )
@@ -177,10 +258,12 @@ export function startQuickEditTextPicker(args: {
   return {
     setSelectedTarget(element: HTMLElement | null) {
       selected = element;
+      setPickingCursor(element === null);
       if (element?.isConnected) overlays.showHoverOverlay(element);
       else overlays.hideHoverOverlay();
     },
     dispose() {
+      setPickingCursor(false);
       cleanups.splice(0).forEach((cleanup) => cleanup());
       overlays.removeHoverOverlay();
     },

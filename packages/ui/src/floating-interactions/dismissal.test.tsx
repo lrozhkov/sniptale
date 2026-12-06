@@ -217,3 +217,26 @@ describe('useFloatingLayerDismissal', () => {
     act(() => root.unmount());
   });
 });
+
+it('does not dismiss floating layers while Escape belongs to IME composition', () => {
+  const stack = createFloatingEscapeStack(window);
+  const onEscape = vi.fn(() => true);
+  const unregister = stack.push({ onEscape });
+  try {
+    for (const extra of [{ isComposing: true }, { keyCode: 229 }]) {
+      const event = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+        ...extra,
+      });
+      window.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(onEscape).not.toHaveBeenCalled();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(onEscape).toHaveBeenCalledOnce();
+  } finally {
+    unregister();
+  }
+});

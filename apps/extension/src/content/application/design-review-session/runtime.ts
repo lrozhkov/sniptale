@@ -45,6 +45,7 @@ interface RuntimePorts {
     rebindTargets(resolve: (record: BrowserDomAnnotationRecord) => Element | null): void;
     getLiveTarget(id: number): Element | null;
     getRecoveryTarget?(id: number): Element | null;
+    flushDeferredPropertyChangeNotifications?(): void;
     subscribe(listener: () => void): () => void;
   };
   pageUrl(): string;
@@ -257,6 +258,8 @@ class ReviewSessionRuntimeOwner {
   private enqueueCommand(operation: () => Promise<void>): Promise<void> {
     const run = this.commandQueue.then(async () => {
       if (this.disposed) return;
+      // A command rollback must include accepted style samples from any still-active Move.
+      this.ports.annotations.flushDeferredPropertyChangeNotifications?.();
       this.pendingMutationCount += 1;
       try {
         await operation();

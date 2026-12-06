@@ -13,7 +13,12 @@ export function TreeSection({
   treeRenderProps: TreeRenderProps;
 }) {
   const state = getDefaultTreeNodeState(section.id, true, treeRenderProps);
-  const rowClasses = ['sniptale-tree-row', state.selected && 'sniptale-tree-row-selected']
+  const coverage = treeRenderProps.coverage?.get(section.id);
+  const selected = coverage
+    ? coverage.total > 0 && coverage.selected === coverage.total
+    : state.selected;
+  const mixed = Boolean(coverage && coverage.selected > 0 && coverage.selected < coverage.total);
+  const rowClasses = ['sniptale-tree-row', (selected || mixed) && 'sniptale-tree-row-selected']
     .filter(Boolean)
     .join(' ');
 
@@ -23,9 +28,19 @@ export function TreeSection({
         <input
           type="checkbox"
           className="sniptale-checkbox"
-          checked={state.selected}
+          checked={selected}
+          aria-checked={mixed ? 'mixed' : selected}
+          ref={(input) => {
+            if (input) input.indeterminate = mixed;
+          }}
+          disabled={treeRenderProps.disabled || coverage?.available === 0}
           aria-label={section.title}
-          onChange={() => treeRenderProps.toggleSelected(section.id)}
+          onChange={() =>
+            treeRenderProps.toggleSelected(
+              section.id,
+              !(coverage ? coverage.selected === coverage.available : selected)
+            )
+          }
           onClick={(event) => event.stopPropagation()}
         />
         <button

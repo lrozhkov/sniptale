@@ -1,6 +1,7 @@
 // policyStateIds: [] - session-local history coordination grants no capability or authorization.
 import type { PageStylePatch } from '@sniptale/runtime-contracts/page-style';
 import {
+  browserAnnotationSession,
   createBrowserAnnotationTargetEvidence,
   type BrowserAnnotationTargetEvidence,
 } from '../../../parser/page-preparation/annotations';
@@ -47,7 +48,10 @@ function clearPendingHistoryTimer(): void {
 }
 
 export function flushPendingPageStyleHistory(): void {
-  if (!pendingHistoryCommit) return;
+  if (!pendingHistoryCommit) {
+    browserAnnotationSession.flushDeferredPropertyChangeNotifications();
+    return;
+  }
 
   clearPendingHistoryTimer();
   const pending = pendingHistoryCommit;
@@ -68,6 +72,8 @@ export function flushPendingPageStyleHistory(): void {
     pagePreparationHistory.cancelTransaction(pending.transactionId);
     pendingHistoryCommit = null;
     throw error;
+  } finally {
+    browserAnnotationSession.flushDeferredPropertyChangeNotifications();
   }
 }
 
@@ -157,6 +163,7 @@ function throwFailedPageStyleMutation(args: {
 }
 
 function publishAppliedPageStyleMutation(args: {
+  deferNotification: boolean;
   element: PageStyleMutationElement;
   evidence: BrowserAnnotationTargetEvidence;
   mutation: PageStyleMutationBatch;
@@ -166,6 +173,7 @@ function publishAppliedPageStyleMutation(args: {
   try {
     publishPageStyleAnnotation({
       changes: args.mutation.declarations,
+      deferNotification: args.deferNotification,
       evidence: args.evidence,
       target: args.element,
     });
@@ -202,10 +210,15 @@ export async function applyPageStylePatchWithHistory(args: {
   element: PageStyleMutationElement;
   patch: PageStylePatch;
 }): Promise<PageStylePatchApplyResult> {
-  const evidence = createBrowserAnnotationTargetEvidence(args.element);
+  const deferNotification = Boolean(
+    args.deferCommit &&
+    args.patch.declarations.length === 1 &&
+    args.patch.declarations[0]?.property === 'translate'
+  );
   const operationId = createInspectorMutationId('inspector-preview');
 
   try {
+    const evidence = createBrowserAnnotationTargetEvidence(args.element);
     const prepared = preparePageStylePatchMutation({ ...args, operationId });
     const pending = ensurePendingPageStyleHistory(args.element, evidence);
     const result = applyPreparedPageStylePatchMutation(prepared);
@@ -217,6 +230,7 @@ export async function applyPageStylePatchWithHistory(args: {
     }
 
     publishAppliedPageStyleMutation({
+      deferNotification,
       element: args.element,
       evidence,
       mutation: result.mutation,
@@ -224,6 +238,7 @@ export async function applyPageStylePatchWithHistory(args: {
     });
     if (args.deferCommit) clearPendingHistoryTimer();
     else schedulePendingPageStyleHistoryCommit();
+    if (!deferNotification) browserAnnotationSession.flushDeferredPropertyChangeNotifications();
     return result;
   } catch (error) {
     if (!pendingHistoryCommit?.mutation) {
@@ -231,6 +246,7 @@ export async function applyPageStylePatchWithHistory(args: {
     } else {
       schedulePendingPageStyleHistoryCommit();
     }
+    browserAnnotationSession.flushDeferredPropertyChangeNotifications();
     throw error;
   }
 }

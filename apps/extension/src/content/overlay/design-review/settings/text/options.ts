@@ -14,14 +14,6 @@ const FONT_FAMILY_VALUES = [
   'system-ui, sans-serif',
 ];
 
-const LINE_HEIGHT_VALUES = ['normal', '1', '1.15', '1.25', '1.4', '1.5', '1.75', '2'];
-
-const LETTER_SPACING_VALUES = ['normal', '0px', '0.2px', '0.5px', '1px', '2px', '4px'];
-
-function createValueOptions(values: readonly string[]): TextSelectOption[] {
-  return values.map((value) => ({ label: value, value }));
-}
-
 function normalizeOptionKey(value: string): string {
   return value.trim().toLowerCase();
 }
@@ -39,7 +31,10 @@ function addCurrentOption(
 
   const currentKey = normalizeOptionKey(trimmedValue);
   if (options.some((option) => normalizeOptionKey(option.value) === currentKey)) {
-    return [...options];
+    // CompactSelect identifies the selected entry by exact value, not display label.
+    return options.map((option) =>
+      normalizeOptionKey(option.value) === currentKey ? { ...option, value: currentValue } : option
+    );
   }
 
   return [{ value: currentValue, label: resolveLabel(trimmedValue) }, ...options];
@@ -54,16 +49,9 @@ export function getFontFamilyOptions(currentValue: string): TextSelectOption[] {
 }
 
 function getPrimaryFontFamilyName(value: string): string {
-  const primaryFamily = value.split(',')[0]?.trim() ?? value;
-  const quotedFamily = primaryFamily.match(/^(?:"([^"]+)"|'([^']+)')$/);
-  const unquotedFamily = quotedFamily?.[1] ?? quotedFamily?.[2] ?? primaryFamily;
+  const trimmed = value.trim();
+  const quotedFamily = trimmed.match(/^(?:"([^"]+)"|'([^']+)')(?=\s*(?:,|$))/u);
+  const unquotedFamily =
+    quotedFamily?.[1] ?? quotedFamily?.[2] ?? trimmed.split(',')[0]?.trim() ?? trimmed;
   return unquotedFamily.toLowerCase() === 'system-ui' ? 'System UI' : unquotedFamily;
-}
-
-export function getLineHeightOptions(currentValue: string): TextSelectOption[] {
-  return addCurrentOption(createValueOptions(LINE_HEIGHT_VALUES), currentValue);
-}
-
-export function getLetterSpacingOptions(currentValue: string): TextSelectOption[] {
-  return addCurrentOption(createValueOptions(LETTER_SPACING_VALUES), currentValue);
 }

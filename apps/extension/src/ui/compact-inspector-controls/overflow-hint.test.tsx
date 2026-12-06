@@ -133,3 +133,20 @@ describe('overflow hints', () => {
     expect(buttons[2]?.getAttribute('title')).toBe('Right');
   });
 });
+
+it('detects vertical clipping only when requested for line-clamped menu labels', () => {
+  act(() =>
+    root?.render(
+      <TextWithOverflowHint text="A long child label" className="child-label" includeVertical />
+    )
+  );
+  const label = container?.querySelector<HTMLElement>('.child-label');
+  if (!label || !observerCallback) throw new Error('Expected observed menu label');
+  Object.defineProperty(label, 'clientHeight', { configurable: true, value: 36 });
+  Object.defineProperty(label, 'scrollHeight', { configurable: true, value: 54 });
+  act(() => observerCallback?.([], {} as ResizeObserver));
+  expect(label.title).toBe('A long child label');
+  Object.defineProperty(label, 'scrollHeight', { configurable: true, value: 36 });
+  act(() => observerCallback?.([], {} as ResizeObserver));
+  expect(label.hasAttribute('title')).toBe(false);
+});

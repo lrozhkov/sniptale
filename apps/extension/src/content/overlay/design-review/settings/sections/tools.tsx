@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { InspectorDisclosureView } from '../../../../../ui/compact-inspector-controls/disclosure';
+import { Code2, Copy, ListFilter } from 'lucide-react';
+import { CompactSelect, SearchField } from '../../../../../ui/compact-inspector-controls';
 import { TextareaField } from '../../../../../ui/compact-inspector-controls/textarea-field';
-import { ProductInput, ProductSelect } from '@sniptale/ui/product-form-controls';
+import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { DesignReviewSettings } from '../view';
+import { DesignReviewSettings, type ExtraInspectorSection } from '../view';
 import { openDesignReviewTarget } from '../../../../selection/design-review';
 import { copyDesignReviewText } from '../../session/clipboard';
 import { translate } from '../../../../../platform/i18n';
@@ -13,11 +14,15 @@ import { inspectReviewElement, parseReviewCss, ReviewCssValidationError } from '
 
 type Props = { actions: DesignReviewActions; disabled: boolean; state: DesignReviewViewState };
 
-function useReviewCssEditor({ actions, state }: Props) {
+function useReviewCssEditor({
+  actions,
+  state,
+  shownDraft,
+  setShownDraft,
+}: Props & { shownDraft: Element | null; setShownDraft: (target: Element | null) => void }) {
   const textarea = useRef<HTMLTextAreaElement>(null);
   const checkpoint = useRef('');
   const editing = useRef(false);
-  const [shownDraft, setShownDraft] = useState<Element | null>(null);
   const drafts = actions.tools?.cssDrafts;
   const target = shownDraft ?? state.selection?.element ?? drafts?.items[0]?.target ?? null;
   const draft = drafts?.read(target) ?? '';
@@ -29,7 +34,7 @@ function useReviewCssEditor({ actions, state }: Props) {
     setShownDraft(null);
     editing.current = false;
     textarea.current?.blur();
-  }, [currentTarget]);
+  }, [currentTarget, setShownDraft]);
   useEffect(
     () =>
       registerEditorCancel?.(() => {
@@ -125,8 +130,9 @@ function ReviewCssDraftNavigation({ editor }: { editor: ReviewCssEditor }) {
   return (
     <>
       {drafts?.items.length ? (
-        <ProductSelect
-          controlSize="sm"
+        <CompactSelect
+          menuClassName="sniptale-design-review-focus-layer"
+          appearance="plain"
           aria-label={translate('content.designReview.cssSavedDrafts')}
           placeholder={translate('content.designReview.cssSavedDrafts')}
           value={
@@ -214,12 +220,15 @@ function ReviewCssActions({
   );
 }
 
-function ReviewCssControl(props: Props) {
+function ReviewCssControl(
+  props: Props & { shownDraft: Element | null; setShownDraft: (target: Element | null) => void }
+) {
   const errorId = useId();
   const editor = useReviewCssEditor(props);
   const { error, pending, apply } = useReviewCssApply(editor, props);
   return (
     <form
+      data-ui="content.design-review.css-section"
       className="grid gap-2"
       onSubmit={(event) => {
         event.preventDefault();
@@ -229,6 +238,8 @@ function ReviewCssControl(props: Props) {
       <ReviewCssDraftNavigation editor={editor} />
       <TextareaField
         ref={editor.textarea}
+        className="[&>.sniptale-parameter-name]:sr-only"
+        minHeightClassName="font-mono"
         label={translate('content.designReview.directCss')}
         value={editor.draft}
         maxLength={16000}
@@ -261,10 +272,17 @@ function ReviewCssControl(props: Props) {
 }
 
 /** Each page tool exposes only its own controls, outside the comment composer. */
-export function ReviewToolsSection(props: Props & { tool: Exclude<DesignReviewTool, 'comment'> }) {
-  const [cssOpen, setCssOpen] = useState(false);
-  const [computedOpen, setComputedOpen] = useState(false);
-  const [computedFilter, setComputedFilter] = useState('');
+export function ReviewToolsSection(
+  props: Props & {
+    tool: Exclude<DesignReviewTool, 'comment'>;
+    computedFilter?: string;
+    onComputedFilterChange?: (value: string) => void;
+  }
+) {
+  const [localFilter, setLocalFilter] = useState('');
+  const [shownDraft, setShownDraft] = useState<Element | null>(null);
+  const computedFilter = props.computedFilter ?? localFilter;
+  const setComputedFilter = props.onComputedFilterChange ?? setLocalFilter;
   const selection = props.state.selection;
   if (!selection && (props.tool !== 'inspect' || !props.actions.tools?.cssDrafts.items.length))
     return null;
@@ -273,93 +291,103 @@ export function ReviewToolsSection(props: Props & { tool: Exclude<DesignReviewTo
   const current = selection
     ? inspectReviewElement(selection.element, selection.selectorLabel)
     : null;
-  const cssLabel = translate('content.designReview.directCss');
   const draftCount = props.actions.tools?.cssDrafts.items.length ?? 0;
   const computedValues = Object.entries(current?.values ?? {}).filter(([key, value]) =>
     `${key} ${value}`.toLowerCase().includes(computedFilter.trim().toLowerCase())
   );
+  const extraSections: ExtraInspectorSection[] = [
+    {
+      id: 'css',
+      icon: Code2,
+      label: translate('content.designReview.directCss'),
+      ...(draftCount ? { status: String(draftCount) } : {}),
+      render: () => (
+        <ReviewCssControl {...props} shownDraft={shownDraft} setShownDraft={setShownDraft} />
+      ),
+    },
+    ...(selection
+      ? [
+          {
+            id: 'computed',
+            icon: ListFilter,
+            label: translate('content.designReview.inspectStyles'),
+            render: () => (
+              <div data-ui="content.design-review.computed-section">
+                <div className="mb-2 flex min-w-0 items-center gap-1.5">
+                  <SearchField
+                    className="min-w-0 flex-1"
+                    dataUi="content.design-review.computed-filter"
+                    disableTextAssistance
+                    label={translate('content.designReview.computedFilter')}
+                    placeholder={translate('content.designReview.computedFilter')}
+                    value={computedFilter}
+                    onChange={setComputedFilter}
+                  />
+                  <ContentToolbarButton
+                    tone="utility"
+                    type="button"
+                    className="!size-8 !min-h-8 !min-w-8 shrink-0 !p-0"
+                    aria-label={translate('content.designReview.computedCopy')}
+                    title={translate('content.designReview.computedCopy')}
+                    disabled={!computedValues.length}
+                    onClick={() =>
+                      void copyDesignReviewText(
+                        computedValues.map(([key, value]) => `${key}: ${value};`).join('\n'),
+                        'content.designReview.computedCopied'
+                      )
+                    }
+                  >
+                    <Copy size={15} aria-hidden="true" />
+                  </ContentToolbarButton>
+                </div>
+                {!computedValues.length ? (
+                  <p
+                    role="status"
+                    className="py-1 text-[12px] leading-[17px] text-[var(--sniptale-color-text-secondary)]"
+                  >
+                    {translate('content.designReview.computedEmpty')}
+                  </p>
+                ) : (
+                  <dl
+                    className={[
+                      'grid grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] gap-x-2',
+                      'text-[12px] leading-[17px] font-normal tabular-nums select-text',
+                    ].join(' ')}
+                  >
+                    {computedValues.map(([key, value]) => (
+                      <div key={key} className="contents">
+                        <dt
+                          className={[
+                            'break-words border-b border-[var(--sniptale-color-border-subtle)] py-1',
+                            'text-[var(--sniptale-color-text-secondary)]',
+                          ].join(' ')}
+                        >
+                          {key}
+                        </dt>
+                        <dd
+                          className={[
+                            'min-w-0 break-words border-b border-[var(--sniptale-color-border-subtle)] py-1',
+                            'font-mono text-[11px] text-[var(--sniptale-color-text-primary)]',
+                          ].join(' ')}
+                        >
+                          {value || '—'}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+              </div>
+            ),
+          },
+        ]
+      : []),
+  ];
   return (
     <div
       className="grid min-w-0 text-[12px] leading-[18px] font-normal"
       data-ui="content.design-review.inspector-controls"
     >
-      {selection ? <DesignReviewSettings {...props} presentation="workspace" /> : null}
-      <div
-        className={[
-          'grid min-w-0 gap-0.5 px-2.5 py-2',
-          selection ? 'border-t border-[var(--sniptale-color-border-soft)]' : '',
-        ].join(' ')}
-      >
-        <InspectorDisclosureView
-          dataUi="content.design-review.css-section"
-          variant="structural"
-          level="group"
-          label={cssLabel}
-          {...(draftCount ? { summary: translate('content.designReview.cssDraftBadge') } : {})}
-          open={cssOpen}
-          onOpenChange={setCssOpen}
-          bodyClassName="px-1 pb-2 pt-1.5"
-        >
-          <ReviewCssControl {...props} />
-        </InspectorDisclosureView>
-        <InspectorDisclosureView
-          dataUi="content.design-review.computed-section"
-          variant="structural"
-          level="group"
-          label={translate('content.designReview.inspectStyles')}
-          summary={String(computedValues.length)}
-          open={computedOpen}
-          onOpenChange={setComputedOpen}
-          bodyClassName="px-1 pb-2 pt-1.5"
-        >
-          <div className="mb-2 flex min-w-0 items-center gap-1.5">
-            <ProductInput
-              className="min-w-0 flex-1"
-              aria-label={translate('content.designReview.computedFilter')}
-              placeholder={translate('content.designReview.computedFilter')}
-              value={computedFilter}
-              onChange={(event) => setComputedFilter(event.currentTarget.value)}
-            />
-            <ProductActionButton
-              compact
-              tone="secondary"
-              disabled={!computedValues.length}
-              onClick={() =>
-                void copyDesignReviewText(
-                  computedValues.map(([key, value]) => `${key}: ${value};`).join('\n'),
-                  'content.designReview.computedCopied'
-                )
-              }
-            >
-              {translate('content.designReview.computedCopy')}
-            </ProductActionButton>
-          </div>
-          {!computedValues.length ? (
-            <p
-              role="status"
-              className="py-1 text-[12px] leading-[17px] text-[var(--sniptale-color-text-secondary)]"
-            >
-              {translate('content.designReview.computedEmpty')}
-            </p>
-          ) : (
-            <dl
-              className={[
-                'grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-3 gap-y-1',
-                'text-[12px] leading-[17px] font-normal tabular-nums select-text',
-              ].join(' ')}
-            >
-              {computedValues.map(([key, value]) => (
-                <div key={key} className="contents">
-                  <dt className="text-[var(--sniptale-color-text-secondary)]">{key}</dt>
-                  <dd className="break-all text-[var(--sniptale-color-text-primary)]">
-                    {value || '—'}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          )}
-        </InspectorDisclosureView>
-      </div>
+      <DesignReviewSettings {...props} presentation="workspace" extraSections={extraSections} />
     </div>
   );
 }

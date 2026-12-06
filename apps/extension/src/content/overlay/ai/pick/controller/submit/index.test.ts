@@ -287,3 +287,26 @@ describe('submitAiPickPrompt', () => {
     expectLateCancelledResponseToBeIgnored
   );
 });
+
+it.each([
+  ['boom', 'content.toolbar.aiErrorPrefix. common.errors.externalServiceDetail'],
+  ['context-window-exceeded', 'background.runtime.llmContextWindowExceeded'],
+  ['response-truncated', 'background.runtime.llmResponseTruncated'],
+])('reports %s once in the visible drawer instead of a duplicate toast', async (code, message) => {
+  const context = { ...createContext(), setFailure: vi.fn() };
+  requestAiResponseMock.mockRejectedValueOnce(new Error(code));
+  await submitAiPickPrompt(context, 'Summarize', '{"selected":true}', 'model-1');
+  expect(context.setFailure).toHaveBeenCalledExactlyOnceWith({ phase: 'request', message });
+  expect(showToastMock).not.toHaveBeenCalled();
+  expect(context.setIsAILoading).toHaveBeenLastCalledWith(false);
+});
+
+it('shows validation failure inline when the visible drawer owns feedback', async () => {
+  const context = { ...createContext(), setFailure: vi.fn() };
+  await submitAiPickPrompt(context, '   ');
+  expect(context.setFailure).toHaveBeenCalledExactlyOnceWith({
+    phase: 'request',
+    message: 'content.toolbar.aiPromptRequired',
+  });
+  expect(showToastMock).not.toHaveBeenCalled();
+});

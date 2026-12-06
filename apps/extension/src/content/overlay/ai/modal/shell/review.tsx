@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Square } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Square } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { translate } from '../../../../../platform/i18n';
 import type { AiReviewItem, AiReviewView } from '../../pick/controller/submit/review';
@@ -7,6 +7,7 @@ import { requireTrustedAIModalInteraction } from './helpers';
 
 interface AIModalReviewPanelProps {
   isLoading: boolean;
+  failure?: string;
   onApply?: (itemIds: readonly number[]) => void | Promise<void>;
   onCancelLoading?: () => void;
   onDiscard?: () => void;
@@ -15,6 +16,7 @@ interface AIModalReviewPanelProps {
 
 export function AIModalReviewPanel({
   isLoading,
+  failure,
   onApply,
   onCancelLoading,
   onDiscard,
@@ -82,6 +84,15 @@ export function AIModalReviewPanel({
           ) : null}
         </div>
 
+        {failure ? (
+          <p
+            role="alert"
+            data-ui="content.ai-drawer.apply-error"
+            className="sniptale-ai-drawer-review-issues"
+          >
+            {failure}
+          </p>
+        ) : null}
         {review.issueCount > 0 ? (
           <div
             className="sniptale-ai-drawer-review-issues"
@@ -214,6 +225,12 @@ function AIModalReviewRow({
   item: AiReviewItem;
   onToggle: (id: number) => void;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const expandable =
+    item.before.length > 90 ||
+    item.after.length > 90 ||
+    item.before.includes('\n') ||
+    item.after.includes('\n');
   const emptyValue = translate('aiModal.reviewEmptyValue');
   const beforeLabel = translate('aiModal.reviewBeforeLabel');
   const afterLabel = translate('aiModal.reviewAfterLabel');
@@ -223,7 +240,7 @@ function AIModalReviewRow({
       <label className="sniptale-ai-drawer-review-item-label-row">
         <input
           type="checkbox"
-          className="sniptale-ai-drawer-review-checkbox"
+          className="sniptale-checkbox"
           checked={checked}
           disabled={disabled}
           aria-label={translate('aiModal.reviewSelectItem').replace('{label}', item.label)}
@@ -231,7 +248,10 @@ function AIModalReviewRow({
         />
         <span className="sniptale-ai-drawer-review-item-content">
           <span className="sniptale-ai-drawer-review-item-name">{item.label}</span>
-          <span className="sniptale-ai-drawer-review-diff">
+          <span
+            className="sniptale-ai-drawer-review-diff"
+            data-expanded={expanded || !expandable ? 'true' : 'false'}
+          >
             <span
               className="sniptale-ai-drawer-review-value sniptale-ai-drawer-review-before"
               data-empty={item.before === '' ? 'true' : undefined}
@@ -252,6 +272,17 @@ function AIModalReviewRow({
           </span>
         </span>
       </label>
+      {expandable ? (
+        <button
+          type="button"
+          className="sniptale-ctrl-btn sniptale-ai-drawer-review-expand"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((value) => !value)}
+        >
+          <ChevronDown aria-hidden="true" size={12} />
+          {translate(expanded ? 'aiModal.collapseReviewChange' : 'aiModal.expandReviewChange')}
+        </button>
+      ) : null}
     </li>
   );
 }

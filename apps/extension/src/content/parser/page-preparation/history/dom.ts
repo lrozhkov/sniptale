@@ -69,6 +69,11 @@ const HISTORY_DOM_SANITIZER_OPTIONS = {
 };
 const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 
+/** Flattening a text target is reversible only when the existing replay profile preserves its markup. */
+export function canReplayDomHistoryMarkupLosslessly(markup: string): boolean {
+  return sanitizeHtmlFragment(markup, HISTORY_DOM_SANITIZER_OPTIONS) === markup;
+}
+
 /** Recovery compares the same safe rich-text profile that history can apply. */
 function createPortableHistoryHtml(html: string): string {
   const template = document.createElement('template');

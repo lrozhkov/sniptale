@@ -1,10 +1,9 @@
 import { useMemo } from 'react';
 import type { ParsedDOMTree } from '@sniptale/runtime-contracts/dom-tree';
-import { formatSelectedDataJson } from '../json/format';
 import type { TreeNodeState } from '../types';
 import { getSelectionFlags } from './flags';
-import { buildSelectedDataPayload } from './payload';
-import { getDataSpoilerSummary } from './summary';
+import { buildSelectedDataProjection, serializeSelectedDataProjection } from './payload';
+import { getAllPayloadLeafCounts, getDataSpoilerSummary, getPayloadLeafCounts } from './summary';
 
 export function useSelectedDataState(props: {
   excludedColumns: Map<string, string[]>;
@@ -13,27 +12,39 @@ export function useSelectedDataState(props: {
 }) {
   const { excludedColumns, treeData, treeState } = props;
 
-  const selectedData = useMemo(() => {
+  const selectedProjection = useMemo(() => {
     if (!treeData) {
-      return '';
+      return null;
     }
 
-    return buildSelectedDataPayload(excludedColumns, treeData, treeState);
+    return buildSelectedDataProjection(excludedColumns, treeData, treeState);
   }, [excludedColumns, treeData, treeState]);
 
-  const formattedJSON = useMemo(() => formatSelectedDataJson(selectedData), [selectedData]);
+  const selectedData = useMemo(
+    () => serializeSelectedDataProjection(selectedProjection),
+    [selectedProjection]
+  );
+  const selectedCounts = useMemo(
+    () => getPayloadLeafCounts(selectedProjection),
+    [selectedProjection]
+  );
 
+  const allCounts = useMemo(
+    () => (treeData ? getAllPayloadLeafCounts(treeData) : new Map<string, number>()),
+    [treeData]
+  );
   const spoilerSummary = useMemo(
-    () => getDataSpoilerSummary(treeData, treeState),
-    [treeData, treeState]
+    () => getDataSpoilerSummary(treeData, treeState, excludedColumns, selectedCounts, allCounts),
+    [treeData, treeState, excludedColumns, selectedCounts, allCounts]
   );
 
   const { isAnyExpanded, isAnySelected } = useMemo(() => getSelectionFlags(treeState), [treeState]);
 
   return {
-    formattedJSON,
+    allCounts,
     isAnyExpanded,
     isAnySelected,
+    selectedCounts,
     selectedData,
     spoilerSummary,
   };

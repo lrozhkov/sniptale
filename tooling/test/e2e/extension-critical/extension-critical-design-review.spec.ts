@@ -123,7 +123,10 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     }
     await inspect.click();
     await chooseTarget('#measurement-target');
-    await panel.locator('[data-ui="content.design-review.css-section"] > summary').click();
+    await panel
+      .getByRole('navigation')
+      .getByRole('button', { name: /CSS declarations|Декларации CSS/u })
+      .click();
     await panel
       .getByRole('textbox', { name: /CSS declarations|Декларации CSS/u })
       .fill('color: rgb(20, 40, 60); width: 140px;');

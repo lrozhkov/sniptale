@@ -239,11 +239,12 @@ function removeTransientIdentityAttributes(selector: string): SanitizedSelectorC
   return { unavailable: output.trim() === '', value: output.trim() };
 }
 
-function sanitizeExportSelector(selector: string): string {
+export function sanitizeExportSelector(
+  selector: string,
+  unavailableLabel = '(selector unavailable after removing transient preview identity)'
+): string {
   const sanitized = removeTransientIdentityAttributes(normalizeText(selector));
-  return sanitized.unavailable
-    ? '(selector unavailable after removing transient preview identity)'
-    : sanitized.value;
+  return sanitized.unavailable ? unavailableLabel : sanitized.value;
 }
 
 function formatQuoted(value: string): string {

@@ -253,7 +253,7 @@ for (const variant of variants) {
       const panel = page.locator('[data-ui="video-editor.recognition.panel"]');
       await expect(panel).toBeVisible();
       await panel.locator('.sniptale-ai-model-selector-trigger').click();
-      await page.getByRole('button', { name: 'Fixture recognition', exact: true }).click();
+      await page.getByRole('option', { name: 'Fixture recognition', exact: true }).click();
       const start = panel.getByRole('button', {
         name: label('gallery.videoReview.recognitionStart'),
         exact: true,
@@ -405,7 +405,7 @@ for (const variant of variants) {
           });
         }
         await panel.locator('.sniptale-ai-model-selector-trigger').click();
-        await page.getByRole('button', { name: 'Fixture audio chat', exact: true }).click();
+        await page.getByRole('option', { name: 'Fixture audio chat', exact: true }).click();
         await chooseInspectorValue(
           page,
           panel,

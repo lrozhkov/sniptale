@@ -13,13 +13,30 @@ export interface FloatingEscapeStack {
   size: () => number;
 }
 
+// Some IMEs send the terminating key without setting isComposing/keyCode.
+const composingFloatingInputs = new WeakSet<EventTarget>();
+
+/** Call from an owned input's composition start/end (and blur) handlers. */
+export function setFloatingInputComposing(input: HTMLInputElement, composing: boolean): void {
+  if (composing) composingFloatingInputs.add(input);
+  else composingFloatingInputs.delete(input);
+}
+
+/** Shared by capture-phase dismissal and the input's own keyboard navigation. */
+export function isFloatingCompositionKey(event?: KeyboardEvent): boolean {
+  if (!event) return false;
+  if (event.isComposing || event.keyCode === 229) return true;
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+  return path.some((target) => target !== null && composingFloatingInputs.has(target));
+}
+
 /** Per-surface LIFO Escape stack so nested floating layers dismiss deepest-first. */
 export function createFloatingEscapeStack(targetWindow?: Window | null): FloatingEscapeStack {
   const stack: FloatingEscapeEntry[] = [];
   let listeningWindow: Window | null = null;
 
   const handleKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || stack.length === 0) return;
+    if (event.key !== 'Escape' || stack.length === 0 || isFloatingCompositionKey(event)) return;
     if (isEditableSpinbuttonEscape(event)) return;
     for (let index = stack.length - 1; index >= 0; index -= 1) {
       const entry = stack[index];

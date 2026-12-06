@@ -49,6 +49,7 @@ export interface DesignReviewModeState {
   measurementsEnabled: boolean;
   measurementsExpanded: boolean;
   selection: DesignReviewSelection | null;
+  selectionFrameHidden?: boolean;
 }
 
 type DesignReviewModeListener = () => void;
@@ -173,6 +174,8 @@ export function enableDesignReviewMode(): void {
     trackHover: () => !state.checkOpen && state.tool === 'compare',
     isFrameSuppressed: () =>
       !state.checkOpen && state.tool === 'compare' && Boolean(state.measure.a),
+    isSelectedFrameHidden: () =>
+      state.tool === 'inspect' && !state.checkOpen && state.selectionFrameHidden === true,
     onHover: (element) => {
       if (state.tool !== 'compare' || state.checkOpen) return;
       const measure = previewMeasureTarget(state.measure, element);
@@ -199,7 +202,8 @@ export function enableDesignReviewMode(): void {
 
 export function openDesignReviewTarget(
   target: Element,
-  origin: DesignReviewSelectionOrigin = 'tree'
+  origin: DesignReviewSelectionOrigin = 'tree',
+  exact = false
 ): boolean {
   if (!state.enabled || state.editingText || !target.isConnected || !pickerRuntime) {
     return false;
@@ -214,7 +218,9 @@ export function openDesignReviewTarget(
     });
     current = current.ownerDocument.defaultView?.frameElement ?? null;
   }
-  return pickerRuntime.selectElement(target, origin);
+  return exact
+    ? pickerRuntime.selectElement(target, origin, true)
+    : pickerRuntime.selectElement(target, origin);
 }
 
 export function disableDesignReviewMode(): void {
@@ -315,6 +321,14 @@ export function resetDesignReviewText(target: Element): boolean {
     reportTextEditFailure(error, true);
     return false;
   }
+}
+
+/** Temporarily hides only the inspector's selected frame, retaining selection and hover. */
+export function toggleDesignReviewSelectionFrame(): void {
+  if (!state.enabled || state.tool !== 'inspect' || !state.selection || !pickerRuntime) return;
+  state = { ...state, selectionFrameHidden: !state.selectionFrameHidden };
+  pickerRuntime.refreshFrame();
+  publish();
 }
 
 /** Toggles ephemeral rulers without changing the current inspector selection. */

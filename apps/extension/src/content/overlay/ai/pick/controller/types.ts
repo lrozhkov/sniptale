@@ -18,6 +18,8 @@ export interface UseAiPickControllerParams {
   setQuickEditMode: (enabled: boolean) => void;
 }
 
+export type AiPickFailure = { phase: 'request' | 'apply'; message: string };
+
 export interface UseAiPickControllerResult {
   handleAiPickContentStart: () => void;
   handleCancelAIPrompt: () => void;
@@ -33,6 +35,7 @@ export interface UseAiPickControllerResult {
   isAIModalOpen: boolean;
   treeData: ParsedDOMTree | null;
   pendingReview?: AiReviewView | null;
+  failure?: AiPickFailure | null;
   handleDiscardAiReview?: () => void;
   handleApplyAiReview?: (itemIds: readonly number[]) => Promise<void>;
 }

@@ -1,4 +1,5 @@
 import type { KeyboardEvent } from 'react';
+import { isFloatingCompositionKey } from '../floating-interactions/dismissal';
 
 export interface ProductSelectControllerOption {
   disabled?: boolean;
@@ -124,6 +125,50 @@ export function createOptionKeyDownHandler(args: {
 
     if (event.key === 'Tab') {
       args.closeMenu(false);
+    }
+  };
+}
+
+export function createSearchKeyDownHandler<T extends ProductSelectControllerOption>(args: {
+  activeIndex: number;
+  closeMenu: (restoreFocus?: boolean | 'sequential') => void;
+  moveToAdjacent: (direction: 1 | -1, fallback: 'start' | 'end') => void;
+  onSelect: (option: T) => void;
+  options: readonly T[];
+}) {
+  return (event: KeyboardEvent<HTMLInputElement>) => {
+    if (isFloatingCompositionKey(event.nativeEvent) || event.keyCode === 229) return;
+
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (args.options.length > 0) {
+        args.moveToAdjacent(
+          event.key === 'ArrowDown' ? 1 : -1,
+          event.key === 'ArrowDown' ? 'start' : 'end'
+        );
+      }
+      return;
+    }
+
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const option = args.activeIndex >= 0 ? args.options[args.activeIndex] : undefined;
+      if (option && !option.disabled) {
+        args.onSelect(option);
+      }
+      return;
+    }
+
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      args.closeMenu(true);
+      return;
+    }
+
+    if (event.key === 'Tab') {
+      // Resume native sequential focus navigation from the trigger without a delayed refocus.
+      args.closeMenu('sequential');
     }
   };
 }

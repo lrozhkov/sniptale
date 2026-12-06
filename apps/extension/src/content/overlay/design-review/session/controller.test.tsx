@@ -95,8 +95,18 @@ vi.mock('../../../selection/design-review', () => ({
   enableDesignReviewMode: vi.fn(),
   getDesignReviewModeState: () => designReviewModeState,
   openDesignReviewTarget: controllerMocks.openTarget,
+  openDesignReviewChecks: vi.fn(() => {
+    if (
+      controllerMocks.toolSwitchRequestHandler &&
+      !controllerMocks.toolSwitchRequestHandler(designReviewModeState.tool)
+    )
+      return false;
+    designReviewModeState.checkOpen = true;
+    return true;
+  }),
   registerDesignReviewInspectorDismissRequestHandler: controllerMocks.registerDismissRequestHandler,
   setDesignReviewTool: controllerMocks.setTool,
+  toggleDesignReviewSelectionFrame: vi.fn(),
   dismissDesignReviewMeasureLayer: vi.fn(() => false),
   registerDesignReviewToolSwitchRequestHandler: controllerMocks.registerToolSwitchRequestHandler,
   subscribeToDesignReviewMode: () => () => undefined,
@@ -142,8 +152,10 @@ vi.mock('./draft', () => ({
 }));
 
 vi.mock('../value-editing/actions', () => ({
+  getInspectorResetDeclarations: vi.fn(() => []),
   usePageStyleValueActions: () => ({
     resetValue: vi.fn(),
+    resetAllValues: vi.fn(),
     updateValue: vi.fn(),
     updateValues: vi.fn(),
   }),
@@ -186,6 +198,10 @@ beforeEach(async () => {
     configurable: true,
     value: () => [new DOMRect(0, 0, 1280, 560)],
   });
+  Object.defineProperty(target, 'getClientRects', {
+    configurable: true,
+    value: () => [new DOMRect(0, 0, 200, 40)],
+  });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   controllerMocks.closeComment.mockReturnValue(true);
   controllerMocks.openTarget.mockReturnValue(true);
@@ -206,6 +222,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   Reflect.deleteProperty(document.body, 'getClientRects');
+  Reflect.deleteProperty(target, 'getClientRects');
   act(() => root?.unmount());
   root = null;
   latest = null;
@@ -360,8 +377,59 @@ it('shows a finding through its origin without selecting a page tool', () => {
     evidence: { value: 2 },
   };
   act(() => latest?.onFinding(finding, 'show'));
-  expect(controllerMocks.openTarget).toHaveBeenCalledWith(target, 'finding');
+  expect(controllerMocks.openTarget).toHaveBeenCalledWith(target, 'finding', true);
   expect(latest?.checks.navigationFailed).toBe(false);
+});
+
+it('rejects hidden local findings rather than navigating to their ancestors', () => {
+  const finding = {
+    id: 'f',
+    target,
+    label: 'button',
+    kind: 'positive-tabindex' as const,
+    evidence: { value: 2 },
+  };
+  try {
+    target.style.display = 'none';
+    act(() => latest?.onFinding(finding, 'show'));
+    expect(controllerMocks.openTarget).not.toHaveBeenCalled();
+    expect(latest?.checks.navigationFailed).toBe(true);
+  } finally {
+    target.style.removeProperty('display');
+  }
+});
+
+it('returns to retained checks only from a successful finding inspection', async () => {
+  designReviewModeState.checkOpen = true;
+  await act(async () => root?.render(<Harness />));
+  const finding = {
+    id: 'f',
+    target,
+    label: 'button',
+    kind: 'positive-tabindex' as const,
+    evidence: { value: 2 },
+  };
+  await act(async () => {
+    latest?.onFinding(finding, 'inspect');
+    root?.render(<Harness />);
+  });
+  expect(designReviewModeState.tool).toBe('inspect');
+  expect(latest?.checkOpen).toBe(false);
+  expect(latest?.workspace.returnToChecks).toBeTypeOf('function');
+  controllerMocks.closeComment.mockReturnValue(false);
+  await act(async () => {
+    latest?.workspace.returnToChecks?.();
+    root?.render(<Harness />);
+  });
+  expect(latest?.checkOpen).toBe(false);
+  expect(latest?.workspace.returnToChecks).toBeTypeOf('function');
+  controllerMocks.closeComment.mockReturnValue(true);
+  await act(async () => {
+    latest?.workspace.returnToChecks?.();
+    root?.render(<Harness />);
+  });
+  expect(latest?.checkOpen).toBe(true);
+  expect(latest?.workspace.returnToChecks).toBeUndefined();
 });
 
 it('appends a finding to existing feedback only after explicit Comment handoff', async () => {

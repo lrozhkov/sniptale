@@ -2,9 +2,13 @@
 import { afterEach, expect, it } from 'vitest';
 import {
   inspectReviewElement,
+  normalizeZIndexValue,
   parseReviewCss,
   readPixelTranslation,
   ReviewCssValidationError,
+  stepZIndexValue,
+  Z_INDEX_MAX,
+  Z_INDEX_MIN,
 } from './tools-model';
 
 afterEach(() => document.body.replaceChildren());
@@ -68,4 +72,22 @@ it('identifies the unsupported, invalid or duplicate property without accepting 
     }
   }
   expect(element.getAttribute('style')).toBeNull();
+});
+
+it('normalizes, clamps, and steps z-index as a 32-bit signed integer without floats or exponents', () => {
+  expect(normalizeZIndexValue('')).toBe('auto');
+  expect(normalizeZIndexValue(' AUTO ')).toBe('auto');
+  expect(normalizeZIndexValue('Авто', 'Авто')).toBe('auto');
+  expect(normalizeZIndexValue('-0')).toBe('0');
+  expect(normalizeZIndexValue('007')).toBe('7');
+  expect(normalizeZIndexValue('3000000000')).toBe(String(Z_INDEX_MAX));
+  expect(normalizeZIndexValue('-3000000000')).toBe(String(Z_INDEX_MIN));
+  expect(normalizeZIndexValue('99999999999999999999999999')).toBe(String(Z_INDEX_MAX));
+  for (const invalid of ['1e5', '1e+20', '1.5', '-0.5', '10px', 'NaN']) {
+    expect(normalizeZIndexValue(invalid)).toBeNull();
+  }
+  expect(stepZIndexValue('auto', 1)).toBe('1');
+  expect(stepZIndexValue('auto', -1)).toBe('-1');
+  expect(stepZIndexValue(String(Z_INDEX_MAX), 1)).toBe(String(Z_INDEX_MAX));
+  expect(stepZIndexValue(String(Z_INDEX_MIN), -1)).toBe(String(Z_INDEX_MIN));
 });

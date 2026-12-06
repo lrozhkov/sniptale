@@ -32,7 +32,7 @@ export function getFilteredAIProviders(
   models: AIModel[],
   searchQuery: string
 ): FilteredAIProviderGroup[] {
-  const normalizedQuery = searchQuery.toLowerCase();
+  const normalizedQuery = searchQuery.trim().toLowerCase();
 
   return providers
     .map((provider) => ({
@@ -43,7 +43,7 @@ export function getFilteredAIProviders(
         }
 
         return (
-          searchQuery === '' ||
+          normalizedQuery === '' ||
           model.displayName.toLowerCase().includes(normalizedQuery) ||
           model.modelCode.toLowerCase().includes(normalizedQuery) ||
           provider.name.toLowerCase().includes(normalizedQuery)

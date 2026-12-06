@@ -267,6 +267,19 @@ it('registers locally scoped property focus styles in the content bundle', () =>
   expect(styles).toContain(
     "[data-ui='content.design-review.settings'][data-focus-modality='keyboard']"
   );
+  expect(styles).toContain(":host([data-sniptale-input-modality='pointer'])");
+  expect(styles).toContain('--sniptale-review-root-focus-outline: none');
+  expect(styles).toContain('1px solid var(--sniptale-color-field-focus)');
+  expect(styles).toContain('outline: var(--sniptale-review-focus-outline) !important');
+  expect(styles).toContain(
+    '.sniptale-framed-stepper:has(> .sniptale-numeric-entry > input:focus-visible)'
+  );
+  expect(styles).toContain('.sniptale-framed-stepper .sniptale-numeric-entry:focus-within');
+  expect(styles).toContain("[data-ui='shared.ui.compact-inspector.numeric-stepper']");
+  expect(styles).toContain('.sniptale-design-review-comment-field:has(> textarea:focus-visible)');
+  expect(styles).toContain('.sniptale-design-review-focus-layer');
+  expect(styles).toContain("[data-ui='content.toolbar.design-review-controls']");
+  expect(styles).toContain('@media (forced-colors: active)');
 });
 
 it.each(['ui', 'text'])('maps bundled Golos %s VF from supported source forms', (role) => {
@@ -426,4 +439,12 @@ it('keeps the main toolbar layer above annotation callouts and handles even with
   expect(toolbarLayer).toBeGreaterThan(FRAME_ANNOTATION_Z_INDEX.calloutViewing + 1);
   expect(toolbarLayer).toBeGreaterThan(FRAME_ANNOTATION_Z_INDEX.calloutEditing);
   expect(toolbarLayer).toBe(FRAME_ANNOTATION_Z_INDEX.floatingUi);
+});
+
+it('registers Check action styles in the content ShadowRoot bundle', () => {
+  const source = readFileSync(STYLES_SOURCE_PATH, 'utf8');
+  expect(source).toContain(
+    "import designReviewCheckStyles from '../../overlay/design-review/checks/styles.css?inline'"
+  );
+  expect(source).toContain('        designReviewCheckStyles,');
 });

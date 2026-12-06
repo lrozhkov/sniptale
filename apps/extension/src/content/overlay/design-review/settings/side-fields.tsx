@@ -1,4 +1,5 @@
 import { Link2, Unlink2 } from 'lucide-react';
+import { TextWithOverflowHint } from '../../../../ui/compact-inspector-controls/overflow-hint';
 import type { PageStyleProperty } from '@sniptale/runtime-contracts/page-style';
 import { translate } from '../../../../platform/i18n';
 import type { DesignReviewActions, DesignReviewViewState } from '../types';
@@ -22,7 +23,8 @@ const COMPACT_VALUES_CLASS_NAME = ['w-full min-w-0'].join(' ');
 
 const AXIS_GROUP_CLASS_NAME = [
   'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5 rounded-[4px]',
-  'border border-[var(--sniptale-color-border-soft)] px-2 py-1',
+  'border border-[var(--sniptale-color-border-soft)]',
+  'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-input)_38%,transparent)] px-1.5 py-1',
 ].join(' ');
 
 export function createSideProperty(prefix: 'margin' | 'padding', side: Side): PageStyleProperty {
@@ -64,9 +66,10 @@ function LinkToggle(props: {
       aria-label={title}
       aria-pressed={props.linked}
       className={[
-        'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border-0 bg-transparent',
-        'hover:brightness-110 disabled:opacity-50 focus:outline-none',
-        'focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-focus-ring)]',
+        'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[4px] border-0 bg-transparent',
+        'hover:bg-[var(--sniptale-color-surface-hover)] hover:text-[var(--sniptale-color-text-primary)]',
+        'disabled:opacity-45 focus:outline-none',
+        'focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-focus-ring)]',
         props.linked
           ? 'text-[var(--sniptale-color-text-primary)]'
           : 'text-[var(--sniptale-color-text-secondary)]',
@@ -100,6 +103,7 @@ function SideValueControl(props: {
         ariaLabel={label}
         compact={props.compact === true}
         disabled={props.disabled}
+        target={props.state.selection?.element ?? null}
         fallbackValue={props.state.defaultValues[props.property]}
         kind={resolveSideValueKind(props.property)}
         value={propertyValue(props.state, props.property)}
@@ -161,18 +165,17 @@ function ExpandedAxisGroup(props: {
               className={
                 stackedRow
                   ? 'grid grid-cols-1 gap-1'
-                  : 'grid grid-cols-[minmax(5rem,0.7fr)_minmax(0,1fr)] items-center gap-2'
+                  : 'grid grid-cols-[minmax(0,0.7fr)_minmax(0,1fr)] items-center gap-1.5'
               }
               key={property}
             >
-              <span
+              <TextWithOverflowHint
+                text={label}
                 className={[
                   'truncate text-[13px] leading-[18px] font-normal',
                   'text-[var(--sniptale-color-text-secondary)]',
                 ].join(' ')}
-              >
-                {label}
-              </span>
+              />
               <SideValueControl
                 disabled={props.disabled}
                 index={index}
@@ -227,11 +230,14 @@ export function LinkedSideFields(props: {
   const headerGridClassName =
     expanded || stackedCompact
       ? 'grid min-w-0 grid-cols-[minmax(0,1fr)_1.75rem] items-center gap-x-1.5 gap-y-1'
-      : 'grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_1.75rem] items-center gap-x-1.5 gap-y-1';
+      : [
+          'grid min-w-0 grid-cols-[minmax(0,min(var(--sniptale-parameter-label-width),42%))_minmax(0,1fr)_1.75rem]',
+          'items-center gap-x-1.5 gap-y-1',
+        ].join(' ');
 
   return (
     <div
-      className="grid gap-1.5"
+      className="grid gap-1"
       data-ui="content.design-review.side-field"
       data-side-field-label={props.label}
     >

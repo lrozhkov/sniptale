@@ -49,11 +49,9 @@ import {
   cleanupBodyHarness,
   dispatchBodyModalEscape,
   dispatchBodyTextareaSubmitShortcut,
-  readBodyJsonPreview,
   readTokenCounter,
   renderBodyHarness,
   selectFirstBodyModel,
-  toggleBodyJsonPreview,
   unsetBodyModel,
 } from './body.test-support';
 import { getBodyHarnessContainer } from './body.test-support.harness';
@@ -127,17 +125,10 @@ describe('AIModalContent token counter', () => {
     expect(readTokenCounter()).not.toBe(initialTokens);
   });
 
-  it('updates the visible JSON preview when a row checkbox changes', async () => {
+  it('does not expose the raw outgoing preview', async () => {
     await renderBodyHarness();
     expectBodyDataPanelOpen();
-    await toggleBodyJsonPreview();
-
-    expect(readBodyJsonPreview()).toContain('Alice Example');
-
-    await uncheckBodySelection('row');
-
-    expect(readBodyJsonPreview()).not.toContain('Alice Example');
-    expect(readBodyJsonPreview()).toContain('Bob Example');
+    expect(document.querySelector('.sniptale-json-preview')).toBeNull();
   });
 });
 

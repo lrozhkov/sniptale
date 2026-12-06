@@ -134,11 +134,11 @@ for (const theme of ['light', 'dark'] as const) {
       .click();
     const modelSearch = inspector.locator('input[type="text"]');
     await modelSearch.fill('unmatched-model-filter');
-    await expect(inspector.getByRole('button', { name: 'Test model', exact: true })).toHaveCount(0);
+    await expect(inspector.getByRole('option', { name: 'Test model', exact: true })).toHaveCount(0);
     await inspector.getByRole('button', { name: 'Clear Search model...', exact: true }).click();
     await expect(modelSearch).toHaveValue('');
     await expect(modelSearch).toBeFocused();
-    await expect(inspector.getByRole('button', { name: 'Test model', exact: true })).toBeVisible();
+    await expect(inspector.getByRole('option', { name: 'Test model', exact: true })).toBeVisible();
     await inspector.locator('input[type="text"]').press('Escape');
     await expect(inspector).toBeVisible();
     await expect(
@@ -513,7 +513,7 @@ for (const locale of ['ru', 'en'] as const)
         expect(
           await inspector.evaluate((node) => node.scrollWidth - node.clientWidth)
         ).toBeLessThanOrEqual(1);
-        const options = menu.getByRole('button', { name: /^Model /u });
+        const options = menu.getByRole('option', { name: /^Model /u });
         await expect(options).toHaveCount(80);
         const first = (await options.nth(0).boundingBox())!;
         const next = (await options.nth(1).boundingBox())!;
@@ -536,10 +536,13 @@ for (const locale of ['ru', 'en'] as const)
         await expect(options).toHaveCount(80);
         await search.fill('Model 80');
         await search.press('Tab');
-        await expect(clear).toBeFocused();
-        await page.keyboard.press('Tab');
-        await expect(options.first()).toBeFocused();
-        await page.keyboard.press('Enter');
+        await expect(menu).toHaveCount(0);
+        await expect(trigger).not.toBeFocused();
+        await trigger.click();
+        await search.fill('Model 80');
+        await expect(search).toBeFocused();
+        await expect(options.first()).toBeVisible();
+        await search.press('Enter');
         await expect(menu).toHaveCount(0);
         await expect(trigger).toContainText('Model 80');
         await expect(trigger).toBeFocused();

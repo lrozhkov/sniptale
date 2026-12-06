@@ -178,7 +178,7 @@ export function ToolbarDesignReviewControls(props: {
             label={translate('content.designReview.showDistances')}
           >
             <ContentToolbarButton
-              data-content-tool="true"
+              tone="property"
               active={mode.enabled && mode.measurementsEnabled}
               aria-pressed={mode.enabled && mode.measurementsEnabled}
               disabled={!mode.enabled || clearPending}
@@ -202,7 +202,7 @@ export function ToolbarDesignReviewControls(props: {
             label={translate('content.designReview.showLayoutGuides')}
           >
             <ContentToolbarButton
-              data-content-tool="true"
+              tone="property"
               active={mode.enabled && mode.measurementsExpanded}
               aria-pressed={mode.enabled && mode.measurementsExpanded}
               disabled={!mode.enabled || clearPending}
@@ -260,8 +260,8 @@ export function ToolbarDesignReviewControls(props: {
                       'pointer-events-none absolute -right-1.5 -top-1.5 inline-flex h-4 min-w-4',
                       'items-center justify-center rounded-full border',
                       'border-[color:var(--sniptale-color-border-strong)]',
-                      'bg-[var(--sniptale-color-surface-panel)] px-1 text-[10px] font-medium',
-                      'tabular-nums leading-none text-[var(--sniptale-color-text-primary)]',
+                      'bg-[rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_1)] px-1 text-[10px] font-semibold',
+                      'tabular-nums leading-none text-[var(--sniptale-color-text-primary)] shadow-sm',
                     ].join(' ')}
                   >
                     {feedbackCount > 99 ? '99+' : feedbackCount}

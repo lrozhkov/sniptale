@@ -24,28 +24,40 @@ export function useOverflowHintScope(): boolean {
   return useContext(OverflowHintScopeContext);
 }
 
-function isElementClipped(element: HTMLElement, matchDescendantsSelector?: string): boolean {
-  if (element.scrollWidth > element.clientWidth) return true;
+function isElementClipped(
+  element: HTMLElement,
+  matchDescendantsSelector?: string,
+  includeVertical?: boolean
+): boolean {
+  const clipped = (node: HTMLElement) =>
+    node.scrollWidth > node.clientWidth ||
+    (includeVertical && node.scrollHeight > node.clientHeight);
+  if (clipped(element)) return true;
   if (!matchDescendantsSelector) return false;
   for (const child of element.querySelectorAll<HTMLElement>(matchDescendantsSelector)) {
-    if (child.scrollWidth > child.clientWidth) return true;
+    if (clipped(child)) return true;
   }
   return false;
 }
 
 export function useOverflowTitle<TElement extends HTMLElement>(
   text: string | undefined,
-  options?: { enabled?: boolean | undefined; matchDescendantsSelector?: string | undefined }
+  options?: {
+    enabled?: boolean | undefined;
+    matchDescendantsSelector?: string | undefined;
+    includeVertical?: boolean | undefined;
+  }
 ) {
   const enabled = options?.enabled !== false && Boolean(text);
   const matchDescendantsSelector = options?.matchDescendantsSelector;
+  const includeVertical = options?.includeVertical;
   const ref = useRef<TElement>(null);
   const [isClipped, setIsClipped] = useState(false);
   const measure = useCallback(() => {
     const element = ref.current;
     if (!element) return;
-    setIsClipped(isElementClipped(element, matchDescendantsSelector));
-  }, [matchDescendantsSelector]);
+    setIsClipped(isElementClipped(element, matchDescendantsSelector, includeVertical));
+  }, [matchDescendantsSelector, includeVertical]);
 
   useLayoutEffect(() => {
     if (!enabled) {
@@ -82,9 +94,12 @@ export function PresetNameWithOverflowHint({ name }: { name: string }) {
 export function TextWithOverflowHint(props: {
   className?: string | undefined;
   id?: string | undefined;
+  includeVertical?: boolean | undefined;
   text: string;
 }) {
-  const overflow = useOverflowTitle<HTMLSpanElement>(props.text);
+  const overflow = useOverflowTitle<HTMLSpanElement>(props.text, {
+    includeVertical: props.includeVertical,
+  });
   return (
     <span className={props.className} id={props.id} ref={overflow.ref} title={overflow.title}>
       {props.text}

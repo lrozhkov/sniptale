@@ -7,6 +7,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ToolbarModeButtons } from './modes';
 import { useToolbarMenuState } from '../state/menu';
+import { PageToolbarControlsContext, usePageToolbarControls } from '../state/page-controls';
+import type { PageToolbarControl } from '../../../../contracts/settings';
 import type { ToolbarModeButtonsProps } from './mode-types';
 import { createBridgedMouseEvent } from '../../../platform/trusted-events/synthetic-mouse';
 import { ReviewSessionContext } from '../../../application/design-review-session/use-session';
@@ -26,25 +28,31 @@ vi.mock('../../../../platform/i18n', async (importOriginal) => ({
   translate: (key: string) => key,
 }));
 
-vi.mock('../../ai/text-rewrite/view', () => ({
-  TextRewriteControl: (props: {
-    visible: boolean;
-    active: boolean;
-    onActiveChange(active: boolean): void;
-  }) =>
-    props.visible ? (
-      <button
-        data-ui="content.toolbar.ai-text"
-        aria-pressed={props.active}
-        onClick={() => props.onActiveChange(!props.active)}
-      />
-    ) : null,
-}));
+vi.mock('../../ai/text-rewrite/view', async () => {
+  const { PageControlVisibility } = await import('./control-visibility');
+  return {
+    TextRewriteControl: (props: {
+      visible: boolean;
+      active: boolean;
+      onActiveChange(active: boolean): void;
+    }) =>
+      props.visible ? (
+        <PageControlVisibility control="editing-ai-text" label="AI text">
+          <button
+            data-ui="content.toolbar.ai-text"
+            aria-pressed={props.active}
+            onClick={() => props.onActiveChange(!props.active)}
+          />
+        </PageControlVisibility>
+      ) : null,
+  };
+});
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 
 function ModeButtonsHarness(params: {
+  hiddenControls?: readonly PageToolbarControl[];
   aiPickMode?: boolean;
   designReviewMode?: boolean;
   drawingMode?: boolean;
@@ -64,6 +72,7 @@ function ModeButtonsHarness(params: {
   isCursorMode?: boolean;
 }) {
   const toolbarMenuState = useToolbarMenuState();
+  const preferences = usePageToolbarControls(false, 'quick-edit');
   const props: ToolbarModeButtonsProps = {
     isCursorMode: params.isCursorMode ?? true,
     aiPickMode: params.aiPickMode ?? false,
@@ -94,13 +103,22 @@ function ModeButtonsHarness(params: {
       <button data-ui="test.other-menu" onClick={() => toolbarMenuState.setActiveMenuType('timer')}>
         Timer
       </button>
-      <ToolbarModeButtons {...props} />
+      <PageToolbarControlsContext.Provider
+        value={
+          params.hiddenControls
+            ? { ...preferences, isVisible: (control) => !params.hiddenControls?.includes(control) }
+            : null
+        }
+      >
+        <ToolbarModeButtons {...props} />
+      </PageToolbarControlsContext.Provider>
     </>
   );
 }
 
 function renderModeButtons(
   params: {
+    hiddenControls?: readonly PageToolbarControl[];
     aiPickMode?: boolean;
     designReviewMode?: boolean;
     drawingMode?: boolean;
@@ -408,6 +426,23 @@ it('keeps AI Editor out of Working Mode and groups it under Content Editing', ()
   expect(document.querySelector('[data-ui="content.toolbar.mode-option.ai"]')).toBeNull();
 });
 
+it('uses the neutral panel-active property tone only for structured AI editing', () => {
+  renderModeButtons({ aiPickMode: true, quickEditMode: true });
+  const ai = document.querySelector('[data-ui="content.toolbar.page-editing-mode.ai"]');
+  expect(ai?.getAttribute('aria-pressed')).toBe('true');
+  expect(ai?.getAttribute('data-command-property')).toBe('true');
+  expect(ai?.getAttribute('data-content-tool')).toBeNull();
+  expect(ai?.className).not.toContain('sniptale-glass-toolbar-button--active');
+  for (const mode of ['block-selection', 'direct-text']) {
+    const button = document.querySelector(`[data-ui="content.toolbar.page-editing-mode.${mode}"]`);
+    expect(button?.getAttribute('data-content-tool')).toBe('true');
+    expect(button?.getAttribute('data-command-property')).toBeNull();
+  }
+  renderModeButtons({ quickEditMode: true });
+  expect(ai?.getAttribute('aria-pressed')).toBe('false');
+  expect(ai?.getAttribute('data-command-property')).toBe('true');
+});
+
 it('uses direct-edit and AI glyphs that describe their distinct actions', () => {
   renderModeButtons({ quickEditMode: true });
 
@@ -536,6 +571,36 @@ it('projects requested editing submodes before the previous runtime mode finishe
   const group = document.querySelector('.sniptale-page-editing-mode-group');
   expect(group).not.toBeNull();
   expect([...group!.querySelectorAll('button')].every((button) => button.disabled)).toBe(true);
+});
+
+it('groups AI data and text after the marker and only shows their divider for visible AI controls', () => {
+  renderModeButtons({ quickEditMode: true, hiddenControls: [] });
+  const divider = () => document.querySelector('[data-ui="content.toolbar.editing-ai-divider"]');
+  const marker = document.querySelector('[data-ui="content.toolbar.text-marker"]');
+  const aiGroup = () => document.querySelector<HTMLElement>('.sniptale-page-editing-ai-group');
+  expect(divider()).not.toBeNull();
+  expect(marker?.compareDocumentPosition(divider()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(divider()?.nextElementSibling).toBe(aiGroup());
+  expect([...aiGroup()!.querySelectorAll('button')].map((button) => button.dataset['ui'])).toEqual([
+    'content.toolbar.page-editing-mode.ai',
+    'content.toolbar.ai-text',
+  ]);
+  renderModeButtons({ quickEditMode: true, hiddenControls: ['editing-ai'] });
+  expect(divider()).not.toBeNull();
+  expect(aiGroup()?.querySelector('[data-ui="content.toolbar.page-editing-mode.ai"]')).toBeNull();
+  expect(aiGroup()?.querySelector('[data-ui="content.toolbar.ai-text"]')).not.toBeNull();
+  renderModeButtons({ quickEditMode: true, hiddenControls: ['editing-ai-text'] });
+  expect(divider()).not.toBeNull();
+  expect(aiGroup()?.querySelector('[data-ui="content.toolbar.ai-text"]')).toBeNull();
+  expect(
+    aiGroup()?.querySelector('[data-ui="content.toolbar.page-editing-mode.ai"]')
+  ).not.toBeNull();
+  renderModeButtons({ quickEditMode: true, hiddenControls: ['editing-ai', 'editing-ai-text'] });
+  expect(divider()).toBeNull();
+  expect(aiGroup()?.querySelector('button')).toBeNull();
+  expect(aiGroup()?.style.display).toBe('none');
+  renderModeButtons({ quickEditMode: false, hiddenControls: [] });
+  expect(divider()).toBeNull();
 });
 
 it('keeps the marker and the single-text AI picker mutually exclusive within Content Editing', () => {

@@ -122,6 +122,7 @@
     "@webav/mp4box.js": "^0.5.7",
     "@zip.js/zip.js": "^2.24.0",
     "@zumer/snapdom": "3.3.5",
+    "axe-core": "4.14.1",
     "color-name": "1.1.4",
     "color-name-list": "14.72.0",
     "dompurify": "^3.4.17",

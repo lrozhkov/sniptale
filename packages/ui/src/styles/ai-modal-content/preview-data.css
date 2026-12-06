@@ -192,8 +192,8 @@
 }
 
 .sniptale-ai-modal-adopted .sniptale-checkbox:focus-visible {
-  outline: 2px solid var(--sniptale-color-border-accent-strong);
-  outline-offset: 0;
+  outline: var(--sniptale-focus-ring-outline, 1px solid var(--sniptale-color-focus-ring));
+  outline-offset: 2px;
 }
 
 .sniptale-ai-modal-adopted .sniptale-tree-row {
@@ -205,8 +205,12 @@
 .sniptale-ai-modal-adopted .sniptale-tree-row-field-selected {
   border-color: transparent;
   border-left-width: 1px;
-  background: var(--sniptale-color-surface-hover);
+  background: transparent;
   box-shadow: none;
+}
+
+.sniptale-ai-modal-adopted .sniptale-tree-row:is(:hover, :focus-within) {
+  background: color-mix(in srgb, var(--sniptale-color-surface-hover) 65%, transparent);
 }
 
 .sniptale-ai-modal-adopted .sniptale-ai-field-row {
@@ -222,4 +226,20 @@
 
 .sniptale-ai-modal-adopted .sniptale-ai-field-value {
   color: var(--sniptale-color-text-primary);
+}
+
+.sniptale-ai-modal-adopted .sniptale-checkbox:indeterminate {
+  border-color: var(--sniptale-color-text-primary);
+  background: var(--sniptale-color-text-primary);
+}
+
+.sniptale-ai-modal-adopted .sniptale-checkbox:indeterminate::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  right: 3px;
+  height: 2px;
+  background: var(--sniptale-color-surface-panel);
+  transform: translateY(-50%);
 }

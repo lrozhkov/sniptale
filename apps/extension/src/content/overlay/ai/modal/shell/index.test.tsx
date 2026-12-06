@@ -192,10 +192,6 @@ function readTokenCounter() {
   return container?.querySelector('.sniptale-ai-modal-token-text')?.textContent ?? '';
 }
 
-function readJsonPreview() {
-  return container?.querySelector('.sniptale-json-preview')?.textContent ?? '';
-}
-
 async function clickElement(element: Element | null | undefined, admitted = true) {
   const event = new MouseEvent('click', { bubbles: true });
   if (admitted) trusted.add(event);
@@ -208,17 +204,6 @@ async function expandDataPanel() {
   expect(
     container?.querySelector('.sniptale-ai-spoiler-toggle')?.getAttribute('aria-expanded')
   ).toBe('true');
-}
-
-async function toggleJsonPreview() {
-  const details = container?.querySelector<HTMLDetailsElement>(
-    '[data-ui="ai-modal.json-disclosure"]'
-  );
-  await act(async () => {
-    if (!details) return;
-    details.open = !details.open;
-    details.dispatchEvent(new Event('toggle'));
-  });
 }
 
 async function toggleRowCheckboxByText(text: string) {
@@ -298,16 +283,19 @@ describe('AIModal integration', () => {
     expect(readTokenCounter()).not.toBe(initialTokens);
   });
 
-  it('updates the visible JSON preview when table row selection changes on the real modal state path', async () => {
-    await renderModal();
+  it('submits canonical selection without exposing a raw payload preview', async () => {
+    const submit = vi.fn();
+    await renderModal(true, submit);
     await expandDataPanel();
-    await toggleJsonPreview();
-
-    expect(readJsonPreview()).toContain('Bob Example');
-
+    expect(container?.querySelector('.sniptale-json-preview')).toBeNull();
     await toggleRowCheckboxByText('Bob Example');
-
-    expect(readJsonPreview()).not.toContain('Bob Example');
+    await clickElement(button('Отправить запрос'));
+    expect(submit).toHaveBeenCalledWith(
+      'Stored prompt',
+      expect.not.stringContaining('Bob Example'),
+      'model-1'
+    );
+    expect(submit.mock.calls[0]?.[1]).toContain('Alice Example');
   });
 });
 
@@ -451,7 +439,11 @@ it.each(['catalog', 'preference'])(
   async (failure) => {
     const submit = vi.fn();
     await renderModal(true, submit);
-    const originalData = readJsonPreview();
+    const originalData = Array.from(
+      container?.querySelectorAll<HTMLInputElement>(
+        '.sniptale-data-container input[type="checkbox"]'
+      ) ?? []
+    ).map((input) => input.checked);
     if (failure === 'catalog')
       requestAIScenarioModelSelectionMock.mockRejectedValueOnce(new Error('read refused'));
     else rememberAIScenarioModelSelectionMock.mockRejectedValueOnce(new Error('write refused'));
@@ -460,7 +452,13 @@ it.each(['catalog', 'preference'])(
     expect(container?.querySelector<HTMLTextAreaElement>('#ai-prompt')?.value).toBe(
       'Stored prompt'
     );
-    expect(readJsonPreview()).toBe(originalData);
+    expect(
+      Array.from(
+        container?.querySelectorAll<HTMLInputElement>(
+          '.sniptale-data-container input[type="checkbox"]'
+        ) ?? []
+      ).map((input) => input.checked)
+    ).toEqual(originalData);
     expect(container?.querySelector('[role="alert"]')).not.toBeNull();
   }
 );
@@ -675,7 +673,9 @@ it('blocks submit when all items are deselected and re-enables click and Ctrl+En
   expect(button('Отправить запрос')?.disabled).toBe(false);
   expect(container?.querySelector('[data-ui="content.ai-drawer.selection-required"]')).toBeNull();
 
-  await clickElement(button('Снять всё'));
+  await clickElement(
+    container?.querySelector<HTMLButtonElement>('[data-ui="content.ai-drawer.select-visible"]')
+  );
 
   expect(button('Отправить запрос')?.disabled).toBe(true);
   expect(
@@ -699,7 +699,9 @@ it('blocks submit when all items are deselected and re-enables click and Ctrl+En
   expect(submit).not.toHaveBeenCalled();
   expect(rememberAIScenarioModelSelectionMock).not.toHaveBeenCalled();
 
-  await clickElement(button('Выделить всё'));
+  await clickElement(
+    container?.querySelector<HTMLButtonElement>('[data-ui="content.ai-drawer.select-visible"]')
+  );
 
   expect(button('Отправить запрос')?.disabled).toBe(false);
   expect(container?.querySelector('[data-ui="content.ai-drawer.selection-required"]')).toBeNull();

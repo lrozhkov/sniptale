@@ -96,7 +96,8 @@ it('renders the compact comment popover with visible marker badge, action tags, 
   expect(markup).toContain('content.design-review.popover');
   expect(markup).toContain('Что нужно изменить или проверить?');
   expect(markup).toContain('Доработать');
-  expect(markup).toContain('html &gt; body &gt; main &gt; h1:nth-of-type(1)');
+  expect(markup).not.toContain('html &gt; body &gt; main &gt; h1:nth-of-type(1)');
+  expect(markup).toContain('h1:nth-of-type(1)');
   expect(markup).not.toContain('compact-settings');
   expect(markup).not.toContain('input type="file"');
   expect(markup).not.toContain('Enter — готово');
@@ -105,9 +106,20 @@ it('renders the compact comment popover with visible marker badge, action tags, 
     '[data-ui="content.design-review.popover-drag-handle"] [data-ui="content.design-review.marker-badge"]'
   );
   expect(markerBadge?.textContent).toBe('#1');
+  const header = markerBadge?.closest('header');
+  expect(header?.className).toContain('border-b border-transparent');
+  expect(header?.className).toContain('h-9');
+  const footer = root.querySelector(
+    '[data-ui="content.design-review.tree-navigation"]'
+  )?.parentElement;
+  expect(footer?.className).toContain('border-t border-transparent');
+  expect(footer?.className).toContain('px-2.5 py-1.5');
+  expect(
+    root.querySelector('[data-ui="content.design-review.popover-layout"]')?.className
+  ).toContain('grid-cols-[minmax(0,1fr)]');
   expect(
     root.querySelector('[data-ui="content.design-review.comment-footer"]')?.className
-  ).not.toContain('border-t');
+  ).toContain('border-t');
   expect(
     root.querySelector('[data-ui="content.design-review.comment-submit-hint"]')
   ).not.toBeNull();
@@ -126,11 +138,11 @@ it('renders the compact comment popover with visible marker badge, action tags, 
   const commentField = root.querySelector(
     '[data-ui="content.design-review.comment"] textarea'
   )?.parentElement;
-  expect(commentField?.className).toContain('border-[color:var(--sniptale-color-border-strong)]');
-  expect(commentField?.className).toContain('has-[textarea:focus]:ring-1');
+  expect(commentField?.className).toContain('border-[color:var(--sniptale-color-field-border)]');
+  expect(commentField?.className).toContain('sniptale-design-review-comment-field');
   expect(commentField?.className).not.toContain('focus-within:ring-2');
   const copyButton = root.querySelector('button[aria-label="Копировать данные элемента"]');
-  expect(copyButton?.className).toContain('focus-visible:ring-2');
+  expect(copyButton?.className).toContain('focus-visible:ring-1');
   expect(copyButton?.className).toContain(
     'focus-visible:ring-[var(--sniptale-color-border-strong)]'
   );
@@ -140,23 +152,24 @@ it('renders the compact comment popover with visible marker badge, action tags, 
   expect(deleteButton?.className).toContain('text-[var(--sniptale-color-danger)]');
   expect(deleteButton?.className).not.toContain('ml-1');
   const closeButton = root.querySelector('button[aria-label="Закрыть"]');
-  expect(closeButton?.className).toContain('pointer-events-auto');
+  expect(closeButton?.closest('header')).not.toBeNull();
   expect(closeButton?.className).toContain('cursor-pointer');
-  expect(closeButton?.className).toContain('z-50');
+  expect(closeButton?.className).toContain('shrink-0');
   expect(closeButton?.className).toContain('sniptale-dismiss-button');
   expect(closeButton?.className).not.toContain('-right-3');
   expect(closeButton?.className).not.toContain('-top-3');
   expect(closeButton?.className).not.toContain('hover:bg-[var(--sniptale-color-surface-input)]');
-  expect(closeButton?.className).toContain('absolute right-1 top-1');
+  expect(closeButton?.className).not.toContain('absolute');
   expect(root.querySelector('[data-ui="content.design-review.close-backing"]')).toBeNull();
   expect(closeButton?.querySelector('svg')?.getAttribute('width')).toBe('14');
   expect(closeButton?.className).toContain('!h-6 !min-h-6 !w-6 !min-w-6');
   const commentLayer = root.querySelector('[data-ui="content.design-review.comment-layer"]');
-  expect(commentLayer?.className).toContain('pt-8');
+  expect(commentLayer?.className).toContain('min-w-0');
+  expect(commentLayer?.className).not.toContain('pt-8');
   expect(commentLayer?.className).not.toContain('pt-10');
 });
 
-it('uses native non-layout hints for the element tag and full path', () => {
+it('retains contextual tag hints without showing an unclipped selector duplicate', () => {
   const root = document.createElement('div');
   root.innerHTML = renderToStaticMarkup(
     <DesignReviewPopover actions={actions} open={true} state={state} />
@@ -170,7 +183,10 @@ it('uses native non-layout hints for the element tag and full path', () => {
       .querySelector('[data-ui="content.design-review.element-selector"]')
       ?.closest('button')
       ?.getAttribute('title')
-  ).toBe('html > body > main > h1:nth-of-type(1)');
+  ).toBeNull();
+  expect(
+    root.querySelector('[data-ui="content.design-review.element-selector"]')?.hasAttribute('title')
+  ).toBe(false);
   expect(
     root.querySelector('[data-ui="content.design-review.element-tag"]')?.getAttribute('title')
   ).toBe('<h1> — заголовок');
@@ -336,6 +352,7 @@ it('shows five compact action choices with only the selected label and colored i
     [...choices].filter((button) => button.getAttribute('aria-pressed') === 'true')
   ).toHaveLength(1);
   expect(choices[0]?.textContent).toContain('Доработать');
+  expect(choices[0]?.hasAttribute('title')).toBe(false);
   expect(choices[1]?.textContent).toBe('');
   expect(choices[1]?.getAttribute('title')).toBe('Исправить');
   expect(choices[0]?.querySelector('svg')?.getAttribute('class')).toContain('text-[#8b5cf6]');
@@ -391,7 +408,7 @@ it('keeps the compact switch interactive across the content shadow boundary', ()
     );
     if (!fix) throw new Error('Expected Fix action');
     expect(fix.getAttribute('title')).toBe('Исправить');
-    expect(fix.className).toContain('focus-visible:ring-2');
+    expect(fix.className).toContain('focus-visible:ring-1');
     act(() => fix.click());
     expect(selectAction).toHaveBeenCalledWith('fix');
     expect(
@@ -678,7 +695,8 @@ it('moves from the popover header and stays clamped to the viewport', () => {
       '[data-ui="content.design-review.popover-drag-handle"]'
     );
     if (!popover || !handle) throw new Error('Expected draggable Design Review popover');
-    expect(handle.closest('[data-ui="content.design-review.comment-layer"]')).not.toBeNull();
+    expect(handle.closest('header')).not.toBeNull();
+    expect(handle.closest('[data-ui="content.design-review.comment-layer"]')).toBeNull();
     vi.spyOn(popover, 'getBoundingClientRect').mockImplementation(() => ({
       bottom: 52 + popoverHeight,
       height: popoverHeight,

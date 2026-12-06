@@ -79,8 +79,9 @@ export function FeedbackPanelFooter(props: {
     <footer
       data-ui="content.design-review.feedback-footer"
       className={[
-        'flex h-10 shrink-0 items-center gap-1 border-t border-solid px-2',
+        'flex h-10 shrink-0 items-center gap-1 border-t border-solid px-2.5',
         'border-[color:var(--sniptale-color-border-soft)]',
+        'bg-[var(--sniptale-color-surface-input)]/25',
       ].join(' ')}
     >
       {props.onClear ? (

@@ -125,8 +125,8 @@ test('Gallery recognition remembers selection and preserves disabled-provider wo
   expect(await selections(page)).toEqual(beforeChoices);
   await selector.click();
   const menu = review.locator('.sniptale-dropdown-menu');
-  await menu.getByRole('textbox').fill(connection.displayName);
-  await menu.getByRole('button', { name: connection.displayName, exact: true }).click();
+  await menu.getByRole('combobox').fill(connection.displayName);
+  await menu.getByRole('option', { name: connection.displayName, exact: true }).click();
   await test.step('Consent, recognize and Apply the original source', async () => {
     await recognizeSource(page, panel, connection, true);
   });

@@ -82,7 +82,7 @@ describe('DataSelectionPreviewActions', () => {
 
     expect(parentClick).not.toHaveBeenCalled();
     expect(buttons[0]?.getAttribute('title')).toBe('aiModal.collapseAllGroupsTitle');
-    expect(buttons[1]?.getAttribute('title')).toBe('aiModal.selectAllTitle');
+    expect(buttons[1]?.getAttribute('title')).toBeNull();
     expect(toggleExpandAll).toHaveBeenCalled();
     expect(toggleSelectAll).toHaveBeenCalled();
   });

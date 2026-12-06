@@ -5,17 +5,6 @@ import { useDesignReviewInputModality } from '../input-modality';
 import type { DesignReviewActions, DesignReviewViewState } from '../types';
 import { DesignReviewCommentVoiceButton } from './comment-voice-button';
 
-const COMMENT_FOCUS_CLASS_NAMES = {
-  keyboard: [
-    'has-[textarea:focus]:ring-1',
-    'has-[textarea:focus]:ring-[color:var(--sniptale-color-border-strong)]',
-  ].join(' '),
-  pointer: [
-    'has-[textarea:focus]:ring-1',
-    'has-[textarea:focus]:ring-[color:var(--sniptale-color-border-soft)]',
-  ].join(' '),
-} as const;
-
 export function PageStyleCommentField(props: {
   actions: DesignReviewActions['comment'] & {
     close: () => void;
@@ -55,7 +44,10 @@ export function PageStyleCommentField(props: {
   }, [props.voice.caretPosition]);
 
   return (
-    <section className="grid cursor-default gap-1.5" data-ui="content.design-review.comment">
+    <section
+      className="grid min-w-0 grid-cols-[minmax(0,1fr)] cursor-default gap-1.5"
+      data-ui="content.design-review.comment"
+    >
       <div className="sr-only">
         <label
           className="text-[11px] font-bold text-[var(--sniptale-color-text-primary)]"
@@ -72,9 +64,9 @@ export function PageStyleCommentField(props: {
       <div
         data-focus-modality={focusModality}
         className={[
-          'overflow-visible rounded-[4px] border bg-[var(--sniptale-color-surface-input)]',
-          'border-[color:var(--sniptale-color-border-strong)]',
-          COMMENT_FOCUS_CLASS_NAMES[focusModality],
+          'sniptale-design-review-comment-field min-w-0 overflow-visible rounded-[6px] border transition-colors',
+          'bg-[var(--sniptale-color-field)]',
+          'border-[color:var(--sniptale-color-field-border)]',
         ].join(' ')}
       >
         <textarea
@@ -136,7 +128,10 @@ export function PageStyleCommentField(props: {
         />
         {props.footer ? (
           <div
-            className="flex min-h-10 flex-wrap items-center gap-1 px-2 py-1"
+            className={[
+              'flex min-h-9 flex-wrap items-center gap-1 border-t',
+              'border-[color:var(--sniptale-color-border-subtle)] px-2 py-1',
+            ].join(' ')}
             data-ui="content.design-review.comment-footer"
           >
             <div className="min-w-0 flex-[1_1_210px]">{props.footer}</div>

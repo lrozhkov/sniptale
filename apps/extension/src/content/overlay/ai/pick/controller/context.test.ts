@@ -38,6 +38,7 @@ function createRuntimeContextArgs() {
   const setTreeData = vi.fn();
   const preloadAIModal = vi.fn(async () => undefined);
   const requestGate: AiSubmitRequestGate = {
+    hasActive: vi.fn(() => false),
     begin: vi.fn(() => 1),
     cancel: vi.fn(),
     finish: vi.fn(() => true),

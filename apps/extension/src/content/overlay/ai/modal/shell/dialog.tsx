@@ -145,7 +145,7 @@ export function AIModalDialog({
               type="button"
               dataUi="content.ai-drawer.close"
               disabled={Boolean(isLoading)}
-              className="sniptale-dismiss-button shrink-0 !size-6 !min-h-6 !min-w-6 !p-0"
+              className="sniptale-dismiss-button shrink-0 !size-6 !min-h-6 !min-w-6 !rounded-[5px] !p-0"
               aria-label={translate('aiModal.closeTitle')}
               title={translate('aiModal.closeTitle')}
               onClick={onClose}
@@ -158,12 +158,21 @@ export function AIModalDialog({
             <>
               {isLoading ? (
                 <div className="sniptale-ai-drawer-review-loading">
-                  <AIModalLoadingBar />
+                  <AIModalLoadingBar applying />
                 </div>
               ) : null}
               {reviewPanel}
             </>
           ) : null}
+
+          <div
+            className="sniptale-ai-drawer-composer-region"
+            data-ui="content.ai-drawer.composer-region"
+            hidden={hasReview}
+          >
+            {promptField}
+            {isLoading && !hasReview ? <AIModalLoadingBar /> : null}
+          </div>
 
           <div
             className="sniptale-ai-drawer-data-region sniptale-modal-scroll"
@@ -188,15 +197,6 @@ export function AIModalDialog({
             ) : null}
           </div>
 
-          <div
-            className="sniptale-ai-drawer-composer-region"
-            data-ui="content.ai-drawer.composer-region"
-            hidden={hasReview}
-          >
-            {promptField}
-            {isLoading && !hasReview ? <AIModalLoadingBar /> : null}
-          </div>
-
           <div className="sniptale-ai-drawer-compose-footer" hidden={hasReview}>
             {children}
           </div>
@@ -206,7 +206,7 @@ export function AIModalDialog({
   );
 }
 
-function AIModalLoadingBar() {
+function AIModalLoadingBar({ applying = false }: { applying?: boolean }) {
   const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
@@ -226,14 +226,14 @@ function AIModalLoadingBar() {
           aria-hidden="true"
         />
         <span className="sniptale-ai-drawer-loading-title">
-          {translate('aiModal.waitingTitle')}
+          {translate(applying ? 'aiModal.applyingTitle' : 'aiModal.waitingTitle')}
         </span>
         <span className="sniptale-ai-drawer-loading-elapsed" role="timer" aria-live="off">
           {translate('aiModal.elapsedSeconds').replace('{seconds}', String(elapsed))}
         </span>
       </div>
       <p className="sniptale-ai-drawer-loading-description">
-        {translate('aiModal.waitingDescription')}
+        {translate(applying ? 'aiModal.applyingDescription' : 'aiModal.waitingDescription')}
       </p>
     </div>
   );

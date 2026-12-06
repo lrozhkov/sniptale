@@ -17,6 +17,7 @@ import type { useAIModalState } from '../session';
 
 export function AIModalContent({
   isLoading,
+  failure,
   onApplyReview,
   onCancelLoading,
   onClose,
@@ -120,6 +121,15 @@ export function AIModalContent({
             state,
           })}
           <AIModalSelectionFeedback selection={state.modelSelection} />
+          {failure?.phase === 'request' ? (
+            <p
+              role="alert"
+              className="sniptale-ai-drawer-review-issues"
+              data-ui="content.ai-drawer.request-error"
+            >
+              {failure.message}
+            </p>
+          ) : null}
         </>
       }
       state={state}
@@ -134,6 +144,7 @@ export function AIModalContent({
               <AIModalReviewPanel
                 isLoading={Boolean(isLoading)}
                 review={pendingReview}
+                {...(failure?.phase === 'apply' ? { failure: failure.message } : {})}
                 {...(onApplyReview === undefined ? {} : { onApply: onApplyReview })}
                 {...(handleCancelLoading === undefined
                   ? {}
@@ -145,7 +156,7 @@ export function AIModalContent({
         : {})}
       {...(treeData === undefined ? {} : { treeData })}
     >
-      <AIModalFooter {...footerProps} />
+      <AIModalFooter {...footerProps} retry={failure?.phase === 'request'} />
     </AIModalDialog>
   );
 }

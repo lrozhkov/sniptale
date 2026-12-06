@@ -119,11 +119,20 @@ it('toggles rulers through the mode owner and reflects reset on exit', () => {
   expect(details.disabled).toBe(false);
   act(() => toggle.click());
   expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  expect(toggle.getAttribute('data-content-tool')).toBeNull();
+  expect(toggle.className).not.toContain('sniptale-glass-toolbar-button--active');
   expect(toggle.title).toBe('content.designReview.hideDistances');
   expect(getDesignReviewModeState().measurementsEnabled).toBe(true);
   expect(details.disabled).toBe(false);
   act(() => details.click());
   expect(details.getAttribute('aria-pressed')).toBe('true');
+  expect(details.getAttribute('data-content-tool')).toBeNull();
+  expect(details.className).not.toContain('sniptale-glass-toolbar-button--active');
+  expect(
+    container
+      .querySelector('[data-ui="content.toolbar.review-tool.comment"]')
+      ?.getAttribute('data-content-tool')
+  ).toBe('true');
   expect(getDesignReviewModeState().measurementsExpanded).toBe(true);
   act(() => toggle.click());
   expect(details.disabled).toBe(false);

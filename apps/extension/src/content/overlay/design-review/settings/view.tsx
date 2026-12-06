@@ -5,8 +5,16 @@ import {
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import type { PageStyleProperty } from '@sniptale/runtime-contracts/page-style';
 import { Droplets, Image, Maximize2, Square, Type } from 'lucide-react';
-import { useLayoutEffect, useMemo, useRef, useState, type ComponentType } from 'react';
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from 'react';
 import { InspectorLayout } from '../../../../ui/compact-inspector-controls/layout';
+import { OverflowHintScope } from '../../../../ui/compact-inspector-controls/overflow-hint';
 import { translate, type TranslationKey } from '../../../../platform/i18n';
 import { useDesignReviewInputModality } from '../input-modality';
 import { propertyModified } from '../value-editing/values';
@@ -58,6 +66,7 @@ const BASE_SECTIONS: readonly SectionOption[] = [
       'padding-right',
       'padding-bottom',
       'padding-left',
+      'z-index',
     ],
   },
   {
@@ -119,9 +128,18 @@ function SettingsContent(props: {
   }
 }
 
+export type ExtraInspectorSection = {
+  id: string;
+  icon: ComponentType<{ size?: number }>;
+  label: string;
+  status?: string;
+  render: () => ReactNode;
+};
+
 export function DesignReviewSettings(props: {
   actions: DesignReviewActions;
   disabled: boolean;
+  extraSections?: readonly ExtraInspectorSection[];
   state: DesignReviewViewState;
   presentation?: 'comment' | 'workspace';
 }) {
@@ -129,9 +147,9 @@ export function DesignReviewSettings(props: {
   const imageSelected = props.state.selection?.kind === 'image';
   const isWorkspace = props.presentation === 'workspace';
   const tokenRef = useRef(0);
-  const [sectionRequest, setSectionRequest] = useState<
-    { id: SettingsSection; token: number } | undefined
-  >(undefined);
+  const [sectionRequest, setSectionRequest] = useState<{ id: string; token: number } | undefined>(
+    undefined
+  );
 
   useLayoutEffect(() => {
     if (!isWorkspace || imageSelected) {
@@ -140,47 +158,68 @@ export function DesignReviewSettings(props: {
     }
   }, [imageSelected, props.state.selection?.element, isWorkspace]);
 
-  const sections = useMemo<CategorizedInspectorSection<SettingsSection>[]>(() => {
-    const options = imageSelected ? [...BASE_SECTIONS, IMAGE_SECTION] : BASE_SECTIONS;
-    return options.map((option) => {
-      const modifiedCount = option.properties.reduce(
-        (count, property) => count + (propertyModified(props.state, property) ? 1 : 0),
-        0
-      );
-      return {
-        id: option.key,
-        icon: option.icon,
-        label: translate(option.labelKey),
-        ...(modifiedCount > 0 ? { status: String(modifiedCount) } : {}),
-      };
-    });
-  }, [imageSelected, props.state]);
+  const sections = useMemo<CategorizedInspectorSection<string>[]>(() => {
+    const base = props.state.selection
+      ? (imageSelected ? [...BASE_SECTIONS, IMAGE_SECTION] : BASE_SECTIONS).map((option) => {
+          const modifiedCount = option.properties.reduce(
+            (count, property) => count + (propertyModified(props.state, property) ? 1 : 0),
+            0
+          );
+          return {
+            id: option.key,
+            icon: option.icon,
+            label: translate(option.labelKey),
+            ...(modifiedCount > 0 ? { status: String(modifiedCount) } : {}),
+          };
+        })
+      : [];
+    const extras = (props.extraSections ?? []).map(({ id, icon, label, status }) => ({
+      id,
+      icon,
+      label,
+      ...(status ? { status } : {}),
+    }));
+    return [...base, ...extras];
+  }, [imageSelected, props.extraSections, props.state]);
 
   return (
     <CommandPressScope value={true}>
-      <InspectorLayout>
-        <div
-          className={[
-            'sniptale-design-review-chrome sniptale-compact-workspace sniptale-inspector-surface',
-            'min-w-0',
-          ].join(' ')}
-          data-ui="content.design-review.settings"
-          data-focus-modality={modality}
-        >
-          <CategorizedInspector
-            {...(sectionRequest ? { activeSectionRequest: sectionRequest } : {})}
-            ariaLabel={translate('content.designReview.settingsNavigation')}
-            className="min-h-40"
-            dataUi="content.design-review.settings-categories"
-            initialSection={imageSelected ? 'image' : 'text'}
-            sections={sections}
-            showSectionHeading={isWorkspace}
-            renderSection={(activeSection) => (
-              <SettingsContent {...props} compact={isWorkspace} section={activeSection} />
-            )}
-          />
-        </div>
-      </InspectorLayout>
+      <OverflowHintScope>
+        <InspectorLayout>
+          <div
+            className={[
+              'sniptale-design-review-chrome sniptale-compact-workspace sniptale-inspector-surface',
+              'sniptale-inspector-fields min-w-0',
+            ].join(' ')}
+            data-ui="content.design-review.settings"
+            data-focus-modality={modality}
+          >
+            <CategorizedInspector
+              {...(sectionRequest ? { activeSectionRequest: sectionRequest } : {})}
+              ariaLabel={translate('content.designReview.settingsNavigation')}
+              className="sniptale-workspace-inspector-categories min-h-40"
+              dataUi="content.design-review.settings-categories"
+              initialSection={imageSelected ? 'image' : (sections[0]?.id ?? 'text')}
+              scrollLayout={isWorkspace ? 'content' : 'shared'}
+              statusPresentation="badge"
+              sections={sections}
+              showSectionHeading={isWorkspace}
+              renderSection={(activeSection) => {
+                const extra = props.extraSections?.find((section) => section.id === activeSection);
+                return extra ? (
+                  extra.render()
+                ) : (
+                  <SettingsContent
+                    {...props}
+                    compact={isWorkspace}
+                    section={activeSection as SettingsSection}
+                  />
+                );
+              }}
+            />
+          </div>
+        </InspectorLayout>
+      </OverflowHintScope>
     </CommandPressScope>
   );
 }
