@@ -14,10 +14,8 @@ import { createAIModalDataPanelTreeNodeActions } from './tree-node-actions';
 function createBaseState() {
   return {
     dataContainerRef: { current: null },
-    isDataSpoilerOpen: true,
     setExcludedColumns: vi.fn(),
     setIsDataResizing: vi.fn(),
-    setIsDataSpoilerOpen: vi.fn(),
     setTreeState: vi.fn(),
   };
 }

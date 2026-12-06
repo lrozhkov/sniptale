@@ -4,7 +4,6 @@ import type { ParsedDOMTree } from '@sniptale/runtime-contracts/dom-tree';
 const actionBuilders = vi.hoisted(() => ({
   createAIModalDataPanelPanelActions: vi.fn(() => ({
     handleDataResizeStart: 'resize-data',
-    handleToggleSpoiler: 'toggle-spoiler',
   })),
   createAIModalDataPanelTreeActions: vi.fn(() => ({
     toggleColumnExclusion: 'exclude-column',
@@ -28,10 +27,8 @@ import { createAIModalDataPanelActions } from './actions';
 function createBaseState() {
   return {
     dataContainerRef: { current: null },
-    isDataSpoilerOpen: true,
     setExcludedColumns: vi.fn(),
     setIsDataResizing: vi.fn(),
-    setIsDataSpoilerOpen: vi.fn(),
     setTreeState: vi.fn(),
   };
 }
@@ -51,7 +48,6 @@ describe('createAIModalDataPanelActions', () => {
 
     expect(createAIModalDataPanelActions({ base, derived, treeData })).toEqual({
       handleDataResizeStart: 'resize-data',
-      handleToggleSpoiler: 'toggle-spoiler',
       toggleColumnExclusion: 'exclude-column',
       toggleExpandAll: 'expand-all',
       toggleExpanded: 'expand-one',

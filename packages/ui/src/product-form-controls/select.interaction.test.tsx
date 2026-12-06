@@ -367,3 +367,48 @@ it('focuses the active option once when the listbox is positioned', async () => 
   expect(optionFocusAttempts[1]?.hidden).toBe(false);
   expect(document.activeElement).toBe(reopenedOptions[0]);
 });
+
+it('places an optional search action outside the listbox and keeps it keyboard reachable', async () => {
+  const action = vi.fn();
+  renderLanguageSelect({
+    searchable: true,
+    options: [],
+    searchAction: { label: 'Settings', icon: <span aria-hidden="true">S</span>, onClick: action },
+  });
+  openRenderedSelect();
+  await flushMicrotasks();
+  const search = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+  const settings = document.querySelector<HTMLButtonElement>('[aria-label="Settings"]')!;
+  expect(getRenderedMenu()?.contains(settings)).toBe(false);
+  dispatchKeydown(search, 'Tab');
+  expect(document.activeElement).toBe(settings);
+  act(() => {
+    settings.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })
+    );
+  });
+  expect(document.activeElement).toBe(search);
+  act(() => settings.click());
+  expect(action).toHaveBeenCalledTimes(1);
+  expect(getRenderedMenu()).toBeNull();
+});
+
+it('allows selection owner to restore its own native editor focus', async () => {
+  const textarea = document.createElement('textarea');
+  document.body.append(textarea);
+  try {
+    renderLanguageSelect({
+      searchable: true,
+      restoreFocusOnSelect: false,
+      onChange: () => textarea.focus(),
+    });
+    openRenderedSelect();
+    await flushMicrotasks();
+    act(() => getRenderedOptions()[0]?.click());
+    await flushMicrotasks();
+    expect(document.activeElement).toBe(textarea);
+    expect(getRenderedMenu()).toBeNull();
+  } finally {
+    textarea.remove();
+  }
+});

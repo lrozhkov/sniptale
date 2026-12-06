@@ -24,7 +24,6 @@ vi.mock('../../data-panel', async (importOriginal) => ({
 
 import { translate } from '../../../../../platform/i18n';
 import { AIModalDialog } from './dialog';
-import { AI_DRAWER_EDGE_GAP, resolveAIDrawerDockInsets } from './dock';
 import { AIModalPromptTemplatePicker } from './prompt-template-picker';
 import {
   resetAIDrawerWidthForTests,
@@ -261,7 +260,7 @@ describe('AIModalDialog', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('clears an overlapping top floating toolbar at 1280x720 while staying full-height at 1920x1080', async () => {
+  it('stays flush at 1280x720 and 1920x1080 independent of toolbar position', async () => {
     const originalWidth = window.innerWidth;
     const originalHeight = window.innerHeight;
     const toolbar = document.createElement('div');
@@ -286,9 +285,9 @@ describe('AIModalDialog', () => {
       await renderDialog({ treeData: createDialogTreeData() });
 
       const drawer = container?.querySelector<HTMLElement>('[data-ui="content.ai-drawer"]');
-      expect(drawer?.style.top).toBe('66px');
-      expect(drawer?.style.right).toBe('8px');
-      expect(drawer?.style.bottom).toBe('8px');
+      expect(drawer?.style.top).toBe('0px');
+      expect(drawer?.style.right).toBe('0px');
+      expect(drawer?.style.bottom).toBe('0px');
       expect(document.body.style.overflow).toBe('');
 
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 });
@@ -312,9 +311,9 @@ describe('AIModalDialog', () => {
         await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
       });
 
-      expect(drawer?.style.top).toBe('8px');
-      expect(drawer?.style.right).toBe('8px');
-      expect(drawer?.style.bottom).toBe('8px');
+      expect(drawer?.style.top).toBe('0px');
+      expect(drawer?.style.right).toBe('0px');
+      expect(drawer?.style.bottom).toBe('0px');
     } finally {
       toolbar.remove();
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
@@ -323,36 +322,7 @@ describe('AIModalDialog', () => {
     }
   });
 
-  it('computes safe dock insets for top, bottom, and right-vertical toolbars', () => {
-    expect(
-      resolveAIDrawerDockInsets({
-        drawerWidth: 460,
-        viewportWidth: 1280,
-        viewportHeight: 720,
-        toolbarRects: [{ left: 327, top: 8, right: 953, bottom: 58, width: 626, height: 50 }],
-      })
-    ).toEqual({ top: 66, right: 8, bottom: 8 });
-
-    expect(
-      resolveAIDrawerDockInsets({
-        drawerWidth: 460,
-        viewportWidth: 1280,
-        viewportHeight: 720,
-        toolbarRects: [{ left: 327, top: 662, right: 953, bottom: 712, width: 626, height: 50 }],
-      })
-    ).toEqual({ top: 8, right: 8, bottom: 66 });
-
-    expect(
-      resolveAIDrawerDockInsets({
-        drawerWidth: 460,
-        viewportWidth: 1280,
-        viewportHeight: 720,
-        toolbarRects: [{ left: 1222, top: 120, right: 1272, bottom: 560, width: 50, height: 440 }],
-      })
-    ).toEqual({ top: 8, right: 66, bottom: 8 });
-  });
-
-  it('clamps drawer width and ARIA max to viewport - dock.right - EDGE_GAP beside a vertical toolbar', async () => {
+  it('clamps flush drawer width and ARIA max to available viewport', async () => {
     const originalWidth = window.innerWidth;
     const originalHeight = window.innerHeight;
     const toolbar = document.createElement('div');
@@ -380,8 +350,8 @@ describe('AIModalDialog', () => {
       const separator = container?.querySelector<HTMLElement>(
         '[data-ui="content.ai-drawer.resize"]'
       );
-      const expectedRight = 66;
-      const expectedMax = 800 - expectedRight - AI_DRAWER_EDGE_GAP;
+      const expectedRight = 0;
+      const expectedMax = 760;
 
       expect(drawer?.style.right).toBe(`${expectedRight}px`);
       expect(drawer?.style.getPropertyValue('--sniptale-ai-drawer-right')).toBe(
@@ -419,7 +389,7 @@ describe('AIModalDialog', () => {
         await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
       });
 
-      const narrowedMax = 600 - expectedRight - AI_DRAWER_EDGE_GAP;
+      const narrowedMax = 600;
       expect(drawer?.style.width).toBe(`${narrowedMax}px`);
       expect(separator?.getAttribute('aria-valuenow')).toBe(String(narrowedMax));
       expect(separator?.getAttribute('aria-valuemax')).toBe(String(narrowedMax));
@@ -433,17 +403,17 @@ describe('AIModalDialog', () => {
 
   it('computes available drawer width accounting for right inset and UI scale', () => {
     expect(resolveAIDrawerAvailableWidth({ viewportWidth: 800, rightInset: 66, uiScale: 1 })).toBe(
-      726
+      734
     );
     expect(
       resolveAIDrawerAvailableWidth({ viewportWidth: 1000, rightInset: 66, uiScale: 1.25 })
-    ).toBe(726);
+    ).toBe(734);
     expect(resolveAIDrawerAvailableWidth({ viewportWidth: 1280, rightInset: 8, uiScale: 1 })).toBe(
       760
     );
   });
 
-  it('keeps pointer resize active across the vertical toolbar dock threshold and clears data-resizing', async () => {
+  it('keeps pointer resize active and flush across toolbar intersection', async () => {
     const originalWidth = window.innerWidth;
     const originalHeight = window.innerHeight;
     const toolbar = document.createElement('div');
@@ -506,7 +476,7 @@ describe('AIModalDialog', () => {
         releasePointerCapture: { configurable: true, value: releasePointerCapture },
       });
 
-      expect(drawer?.style.right).toBe(`${AI_DRAWER_EDGE_GAP}px`);
+      expect(drawer?.style.right).toBe(`0px`);
       expect(drawer?.style.width).toBe('460px');
       expect(drawer?.getAttribute('data-resizing')).toBeNull();
 
@@ -518,16 +488,16 @@ describe('AIModalDialog', () => {
       expect(setPointerCapture).toHaveBeenCalledWith(7);
       expect(drawer?.getAttribute('data-resizing')).toBe('true');
 
-      // Drag left across the floating vertical toolbar overlap threshold so dock.right shifts.
+      // Drag left across the floating vertical toolbar overlap threshold while drawer remains right-flush.
       act(() => {
         separator?.dispatchEvent(createPointerEvent('pointermove', { pointerId: 7, clientX: 712 }));
       });
-      expect(drawer?.style.right).toBe('588px');
+      expect(drawer?.style.right).toBe('0px');
       expect(drawer?.style.width).toBe('560px');
       expect(drawer?.getAttribute('data-resizing')).toBe('true');
       expect(releasePointerCapture).not.toHaveBeenCalled();
 
-      // Continue dragging in the same gesture after the dock shift.
+      // Continue dragging in the same gesture without a drawer offset.
       act(() => {
         separator?.dispatchEvent(createPointerEvent('pointermove', { pointerId: 7, clientX: 672 }));
       });
@@ -541,9 +511,9 @@ describe('AIModalDialog', () => {
       expect(releasePointerCapture).toHaveBeenCalledWith(7);
       expect(drawer?.getAttribute('data-resizing')).toBeNull();
       expect(drawer?.style.width).toBe('600px');
-      expect(drawer?.style.right).toBe('588px');
+      expect(drawer?.style.right).toBe('0px');
       expect(separator?.getAttribute('aria-valuenow')).toBe('600');
-      expect(separator?.getAttribute('aria-valuemax')).toBe('684');
+      expect(separator?.getAttribute('aria-valuemax')).toBe('760');
     } finally {
       toolbar.remove();
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
@@ -573,7 +543,7 @@ describe('AIModalDialog', () => {
 
     function ResizeGateHarness({ open }: { open: boolean }) {
       const drawerRef = useRef<HTMLDivElement | null>(null);
-      const resize = useAIDrawerResize(drawerRef, open, 1, AI_DRAWER_EDGE_GAP);
+      const resize = useAIDrawerResize(drawerRef, open, 1, 0);
       return (
         <div
           ref={drawerRef}

@@ -120,6 +120,12 @@ it('lists only Design Review feedback and opens the live element from the row or
   });
 
   expect(container.querySelector('.lucide-messages-square')).not.toBeNull();
+  expect(container.querySelector('header')?.className).toContain(
+    'border-b border-solid border-transparent'
+  );
+  expect(
+    container.querySelector('[data-ui="content.design-review.feedback-footer"]')?.className
+  ).toContain('border-transparent');
   const items = container.querySelectorAll('[data-ui="content.design-review.feedback-item"]');
   expect(items).toHaveLength(1);
   expect(items[0]?.textContent).toContain('content.designReview.actionFix');
@@ -430,6 +436,12 @@ it('keeps unavailable saved feedback and snapshots visible and separates open fr
       .querySelector<HTMLButtonElement>('[aria-label="content.designReview.panelDelete"]')
       ?.click()
   );
+  expect(runtime.deleteRecord).not.toHaveBeenCalled();
+  const inlineConfirm = container.querySelector<HTMLButtonElement>(
+    '[data-ui="content.design-review.inline-delete-confirm"]'
+  )!;
+  expect(inlineConfirm).not.toBeNull();
+  await act(async () => inlineConfirm.click());
   expect(runtime.deleteRecord).toHaveBeenCalledWith('saved-entry');
   expect(runtime.openRecord).toHaveBeenCalledTimes(1);
 });
@@ -682,6 +694,15 @@ it('accepts the canonical private mouse bridge while rejecting unbranded script 
   expect(runtime.openRecord).toHaveBeenCalledTimes(1);
   await act(async () => {
     remove.dispatchEvent(createBridgedMouseEvent('click', new MouseEvent('mouseup')));
+  });
+  expect(runtime.deleteRecord).not.toHaveBeenCalled();
+  const inlineConfirm = container.querySelector<HTMLButtonElement>(
+    '[data-ui="content.design-review.inline-delete-confirm"]'
+  )!;
+  await act(async () => inlineConfirm.click());
+  expect(runtime.deleteRecord).not.toHaveBeenCalled();
+  await act(async () => {
+    inlineConfirm.dispatchEvent(createBridgedMouseEvent('click', new MouseEvent('mouseup')));
   });
   expect(runtime.deleteRecord).toHaveBeenCalledWith('saved-entry');
   await act(async () => remove.click());

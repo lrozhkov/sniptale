@@ -1,3 +1,5 @@
+import { Settings2 } from 'lucide-react';
+import { openAIModalSettings } from './settings-navigation';
 import { requireTrustedAIModalInteraction } from './helpers';
 import type { useAIModalState } from '../session';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
@@ -36,6 +38,12 @@ export function ModelSelector({
         {...(onOpen ? { onOpen } : {})}
         providers={providers}
         selectedModelId={selectedModelId}
+        searchAction={{
+          label: translate('aiModal.openModelSettings'),
+          icon: <Settings2 aria-hidden="true" size={14} />,
+          onClick: (event) =>
+            void openAIModalSettings({ section: 'ai-connections' }, event.nativeEvent),
+        }}
       />
       {showMissingAlert ? (
         <span className="sniptale-ai-modal-model-error" role="alert">

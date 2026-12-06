@@ -15,8 +15,9 @@ vi.mock('../../../../../platform/i18n/catalog-transport', () => ({
 
 beforeAll(() => prepareContentTranslations('ru'));
 
-const { openAIModalSettingsMock } = vi.hoisted(() => ({
+const { openAIModalSettingsMock, modelSelectorMock } = vi.hoisted(() => ({
   openAIModalSettingsMock: vi.fn(),
+  modelSelectorMock: vi.fn(),
 }));
 
 vi.mock('./settings-navigation', () => ({
@@ -24,11 +25,26 @@ vi.mock('./settings-navigation', () => ({
 }));
 vi.mock('../../../../../features/ai/model-selector', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../features/ai/model-selector')>()),
-  AIModelSelector: (props: { selectedModelId: string | null }) => (
-    <button type="button" data-ui="ai-model-selector.trigger">
-      {props.selectedModelId ?? 'unset'}
-    </button>
-  ),
+  AIModelSelector: (props: {
+    selectedModelId: string | null;
+    searchAction?: { label: string; onClick: React.MouseEventHandler<HTMLButtonElement> };
+  }) => {
+    modelSelectorMock(props);
+    return (
+      <>
+        <button type="button" data-ui="ai-model-selector.trigger">
+          {props.selectedModelId ?? 'unset'}
+        </button>
+        {props.searchAction ? (
+          <button
+            type="button"
+            aria-label={props.searchAction.label}
+            onClick={props.searchAction.onClick}
+          />
+        ) : null}
+      </>
+    );
+  },
 }));
 vi.mock('@sniptale/ui/product-modal/actions', () => ({
   ProductActionButton: ({
@@ -126,17 +142,16 @@ async function renderFooter(
   });
 }
 
-it('renders the submit action after Cancel and opens model settings from a subtle action', async () => {
+it('renders the submit action after Cancel and opens model settings from the model search action', async () => {
   await renderFooter();
 
   const footerButtons = Array.from(
     container.querySelectorAll('.sniptale-ai-modal-footer-actions > button')
   );
   expect(footerButtons.map((button) => button.textContent)).toEqual(['Отмена', 'Отправить запрос']);
-  const settings = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Открыть настройки подключений и моделей"]'
-  );
-  act(() => settings?.click());
+  const action = modelSelectorMock.mock.calls.at(-1)?.[0].searchAction;
+  expect(action.label).toBe('Открыть настройки подключений и моделей');
+  act(() => action.onClick({ nativeEvent: new MouseEvent('click') }));
 
   expect(openAIModalSettingsMock).toHaveBeenCalledWith(
     { section: 'ai-connections' },

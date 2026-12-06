@@ -192,6 +192,37 @@
   overflow: visible;
 }
 
+/* Search actions sit alongside the input, never inside the listbox. */
+.sniptale-select-search-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.sniptale-select-search-row > .sniptale-select-search {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sniptale-select-search-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sniptale-color-text-secondary);
+  cursor: pointer;
+}
+
+.sniptale-select-search-action:hover {
+  background: var(--sniptale-color-surface-hover);
+}
+
 .sniptale-select-search {
   display: flex;
   align-items: center;

@@ -432,23 +432,24 @@
 
 .sniptale-ai-drawer {
   position: fixed;
-  top: 8px;
-  right: 8px;
-  bottom: 8px;
+  top: 0;
+  right: 0;
+  bottom: 0;
   z-index: 2147483646;
   container-type: size;
   max-width: calc(
-    var(--sniptale-content-ui-viewport-width, 100vw) - var(--sniptale-ai-drawer-right, 8px) - 8px
+    var(--sniptale-content-ui-viewport-width, 100vw) - var(--sniptale-ai-drawer-right, 0px)
   );
   max-height: calc(
-    var(--sniptale-content-ui-viewport-height, 100vh) - var(--sniptale-ai-drawer-top, 8px) -
-      var(--sniptale-ai-drawer-bottom, 8px)
+    var(--sniptale-content-ui-viewport-height, 100vh) - var(--sniptale-ai-drawer-top, 0px) -
+      var(--sniptale-ai-drawer-bottom, 0px)
   );
   display: flex;
   flex-direction: column;
   pointer-events: auto;
-  border: 1px solid var(--sniptale-color-border-soft);
-  border-radius: 6px;
+  border: 0;
+  border-left: 1px solid var(--sniptale-color-border-soft);
+  border-radius: 6px 0 0 6px;
   background: rgb(from var(--sniptale-color-surface-panel) r g b / 1);
   color: var(--sniptale-color-text-primary);
   box-shadow: 0 12px 32px color-mix(in srgb, var(--sniptale-color-overlay) 18%, transparent);
@@ -503,7 +504,7 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  border-radius: 6px;
+  border-radius: 6px 0 0 6px;
 }
 
 .sniptale-ai-drawer-header {
@@ -513,7 +514,8 @@
   flex: 0 0 auto;
   min-height: 40px;
   padding: 6px 10px 6px 12px;
-  border-bottom: 1px solid var(--sniptale-color-border-soft);
+  border-bottom: 1px solid transparent;
+  background: transparent;
 }
 
 .sniptale-ai-drawer-title {
@@ -575,13 +577,18 @@
 }
 
 .sniptale-ai-drawer .sniptale-spoiler-header {
+  cursor: default;
   flex-direction: column;
   align-items: stretch;
   gap: 6px;
   min-height: 0;
 }
 
-.sniptale-ai-drawer .sniptale-ai-spoiler-toggle {
+.sniptale-ai-drawer .sniptale-ai-data-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   flex: 0 0 auto;
   width: 100%;
   padding: 2px 0;
@@ -891,8 +898,8 @@
   flex-direction: column;
   gap: 8px;
   padding: 8px 12px 10px;
-  border-top: 1px solid var(--sniptale-color-border-soft);
-  background: var(--sniptale-color-surface-panel);
+  border-top: 1px solid transparent;
+  background: transparent;
 }
 
 .sniptale-ai-drawer-footer-model-row {
@@ -1207,6 +1214,12 @@
 .sniptale-ai-drawer .sniptale-column-exclusion-text {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* The model search is focused on open; retain its actionable placeholder. */
+.sniptale-ai-model-search-input:focus::placeholder {
+  color: var(--sniptale-color-text-muted) !important;
+  opacity: 0.8 !important;
 }
 
 /* The template button stays compact regardless of label length; menu width is independent. */

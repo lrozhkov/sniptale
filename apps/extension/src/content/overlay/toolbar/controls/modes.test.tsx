@@ -582,8 +582,8 @@ it('groups AI data and text after the marker and only shows their divider for vi
   expect(marker?.compareDocumentPosition(divider()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(divider()?.nextElementSibling).toBe(aiGroup());
   expect([...aiGroup()!.querySelectorAll('button')].map((button) => button.dataset['ui'])).toEqual([
-    'content.toolbar.page-editing-mode.ai',
     'content.toolbar.ai-text',
+    'content.toolbar.page-editing-mode.ai',
   ]);
   renderModeButtons({ quickEditMode: true, hiddenControls: ['editing-ai'] });
   expect(divider()).not.toBeNull();
@@ -620,6 +620,29 @@ it('keeps the marker and the single-text AI picker mutually exclusive within Con
   expect(textAI?.getAttribute('aria-pressed')).toBe('true');
   act(() => direct?.click());
   expect(textAI?.getAttribute('aria-pressed')).toBe('false');
+  expect(selectMode).toHaveBeenLastCalledWith('direct-text');
+});
+
+it('commits marker deactivation before activating direct document editing', () => {
+  const selectMode = vi.fn((mode: string) => {
+    if (mode === 'direct-text') {
+      expect(
+        document
+          .querySelector('[data-ui="content.toolbar.text-marker"]')
+          ?.getAttribute('aria-pressed')
+      ).toBe('false');
+    }
+  });
+  renderModeButtons({ onSelectPageEditingMode: selectMode, quickEditMode: true });
+  const marker = document.querySelector<HTMLButtonElement>(
+    '[data-ui="content.toolbar.text-marker"]'
+  );
+  const direct = document.querySelector<HTMLButtonElement>(
+    '[data-ui="content.toolbar.page-editing-mode.direct-text"]'
+  );
+  act(() => marker?.click());
+  expect(marker?.getAttribute('aria-pressed')).toBe('true');
+  act(() => direct?.click());
   expect(selectMode).toHaveBeenLastCalledWith('direct-text');
 });
 
@@ -954,6 +977,17 @@ it('blocks switching into authoring modes during a pending Design Review clear a
     '[data-ui="content.toolbar.mode-option.cursor"]'
   );
   expect(cursorOption?.disabled).toBe(false);
+
+  // Unrelated session publications must not re-render the mode menu or remeasure
+  // its anchor while the destructive-mutation fence itself has not changed.
+  const selector = queryModeSelectorButton();
+  expect(selector).not.toBeNull();
+  const measure = vi.spyOn(selector!, 'getBoundingClientRect');
+  act(() => {
+    snapshot = { ...snapshot, revision: snapshot.revision + 1 };
+    listeners.forEach((listener) => listener());
+  });
+  expect(measure).not.toHaveBeenCalled();
 
   // Settle clear -> authoring modes immediately re-enable.
   act(() => {

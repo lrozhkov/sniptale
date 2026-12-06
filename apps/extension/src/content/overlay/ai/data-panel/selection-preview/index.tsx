@@ -5,10 +5,8 @@ import { DataSelectionPreviewHeader } from './header';
 export function DataSelectionPreview({
   dataContainerRef,
   getSummaryToneClass,
-  handleToggleSpoiler,
   isAnyExpanded,
   isAnySelected,
-  isDataSpoilerOpen,
   isLoading,
   spoilerSummary,
   filterQuery,
@@ -31,10 +29,8 @@ export function DataSelectionPreview({
     <div className="sniptale-ai-data-section">
       <DataSelectionPreviewHeader
         getSummaryToneClass={getSummaryToneClass}
-        handleToggleSpoiler={handleToggleSpoiler}
         isAnyExpanded={isAnyExpanded}
         isAnySelected={isAnySelected}
-        isDataSpoilerOpen={isDataSpoilerOpen}
         isLoading={isLoading}
         spoilerSummary={spoilerSummary}
         filterQuery={filterQuery}
@@ -45,17 +41,13 @@ export function DataSelectionPreview({
         toggleExpandAll={toggleExpandAll}
         toggleSelectAll={toggleSelectAll}
       />
-      <div className={`sniptale-spoiler-content ${isDataSpoilerOpen ? 'open' : 'closed'}`}>
-        {isDataSpoilerOpen ? (
-          <DataSelectionPreviewBody
-            dataContainerRef={dataContainerRef}
-            hasActiveFilters={hasActiveFilters}
-            onResetFilters={resetFilters}
-            treeData={treeData}
-            treeRenderProps={treeRenderProps}
-          />
-        ) : null}
-      </div>
+      <DataSelectionPreviewBody
+        dataContainerRef={dataContainerRef}
+        hasActiveFilters={hasActiveFilters}
+        onResetFilters={resetFilters}
+        treeData={treeData}
+        treeRenderProps={treeRenderProps}
+      />
     </div>
   );
 }

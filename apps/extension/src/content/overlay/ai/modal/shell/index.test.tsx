@@ -201,9 +201,7 @@ async function clickElement(element: Element | null | undefined, admitted = true
 }
 
 async function expandDataPanel() {
-  expect(
-    container?.querySelector('.sniptale-ai-spoiler-toggle')?.getAttribute('aria-expanded')
-  ).toBe('true');
+  expect(container?.querySelector('[data-ui="content.ai-drawer.data-heading"]')).not.toBeNull();
 }
 
 async function toggleRowCheckboxByText(text: string) {

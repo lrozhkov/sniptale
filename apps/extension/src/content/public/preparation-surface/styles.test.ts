@@ -276,7 +276,10 @@ it('registers locally scoped property focus styles in the content bundle', () =>
   );
   expect(styles).toContain('.sniptale-framed-stepper .sniptale-numeric-entry:focus-within');
   expect(styles).toContain("[data-ui='shared.ui.compact-inspector.numeric-stepper']");
-  expect(styles).toContain('.sniptale-design-review-comment-field:has(> textarea:focus-visible)');
+  expect(styles).toContain(".sniptale-design-review-comment-field[data-keyboard-focus='true']");
+  expect(styles).toContain(
+    '.sniptale-design-review-chrome .sniptale-design-review-comment-field > textarea:focus'
+  );
   expect(styles).toContain('.sniptale-design-review-focus-layer');
   expect(styles).toContain("[data-ui='content.toolbar.design-review-controls']");
   expect(styles).toContain('@media (forced-colors: active)');

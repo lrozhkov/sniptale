@@ -342,10 +342,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await ui(page, 'content.toolbar.page-editing-mode.ai').click();
       const drawer = ui(page, 'content.ai-drawer');
       await expect(drawer).toBeVisible();
-      await expect(drawer.locator('.sniptale-ai-spoiler-toggle')).toHaveAttribute(
-        'aria-expanded',
-        'true'
-      );
+      await expect(ui(page, 'content.ai-drawer.data-heading')).toBeVisible();
       await command(drawer, locale, 'aiModal.closeTitle').click();
       await expect(drawer).toHaveCount(0);
       await expect(ui(page, 'content.toolbar.page-editing-mode.ai')).toHaveAttribute(

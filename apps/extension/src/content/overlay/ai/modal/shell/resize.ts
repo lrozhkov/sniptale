@@ -7,7 +7,7 @@ import {
   type PointerEvent,
   type RefObject,
 } from 'react';
-import { AI_DRAWER_EDGE_GAP } from './dock';
+const AI_DRAWER_EDGE_GAP = 0;
 
 const DEFAULT_WIDTH = 460;
 const MIN_WIDTH = 360;

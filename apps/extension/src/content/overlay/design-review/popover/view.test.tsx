@@ -17,6 +17,7 @@ vi.mock('../../../../platform/i18n/catalog-transport', () => ({
 beforeAll(() => prepareContentTranslations('ru'));
 import type { DesignReviewActions, DesignReviewViewState } from '../types';
 import { DesignReviewPopover } from './view';
+import { createBridgedMouseEvent } from '../../../platform/trusted-events/synthetic-mouse';
 
 const actions: DesignReviewActions = {
   close: vi.fn(),
@@ -119,7 +120,7 @@ it('renders the compact comment popover with visible marker badge, action tags, 
   ).toContain('grid-cols-[minmax(0,1fr)]');
   expect(
     root.querySelector('[data-ui="content.design-review.comment-footer"]')?.className
-  ).toContain('border-t');
+  ).toContain('border-t border-transparent');
   expect(
     root.querySelector('[data-ui="content.design-review.comment-submit-hint"]')
   ).not.toBeNull();
@@ -281,7 +282,7 @@ it('shows styles handoff and delete together for saved feedback and hides badge/
   expect(unsavedRoot.querySelector('[aria-label="Удалить замечание"]')).toBeNull();
 });
 
-it('hands off to Inspect from Styles and confirms deletion through the shared ProductConfirmDialog', () => {
+it('hands off to Inspect from Styles and confirms deletion inline without a modal and restores cancel focus', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -314,23 +315,38 @@ it('hands off to Inspect from Styles and confirms deletion through the shared Pr
     expect(onOpenInspect).toHaveBeenCalledOnce();
 
     act(() => removeButton?.click());
-    const dialog = document.body.querySelector('[role="alertdialog"]');
+    const dialog = container.querySelector(
+      '[data-ui="content.design-review.inline-delete-confirmation"]'
+    );
     expect(dialog).not.toBeNull();
+    expect(document.querySelector('[role="alertdialog"], .sniptale-modal-backdrop')).toBeNull();
 
     const cancelButton = [...(dialog?.querySelectorAll('button') ?? [])].find(
       (button) => button.textContent === 'Отмена'
     );
+    expect(document.activeElement).toBe(cancelButton);
     act(() => cancelButton?.click());
-    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(document.activeElement).toBe(removeButton);
+    expect(
+      container.querySelector('[data-ui="content.design-review.inline-delete-confirmation"]')
+    ).toBeNull();
     expect(onDelete).not.toHaveBeenCalled();
 
     act(() => removeButton?.click());
-    const confirmDialog = document.body.querySelector('[role="alertdialog"]');
+    const confirmDialog = container.querySelector(
+      '[data-ui="content.design-review.inline-delete-confirmation"]'
+    );
     const confirmButton = [...(confirmDialog?.querySelectorAll('button') ?? [])].find(
       (button) => button.textContent === 'Удалить'
     );
     act(() => confirmButton?.click());
-    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(onDelete).not.toHaveBeenCalled();
+    act(() =>
+      confirmButton?.dispatchEvent(createBridgedMouseEvent('click', new MouseEvent('mouseup')))
+    );
+    expect(
+      container.querySelector('[data-ui="content.design-review.inline-delete-confirmation"]')
+    ).toBeNull();
     expect(onDelete).toHaveBeenCalledOnce();
   } finally {
     act(() => root.unmount());
@@ -498,7 +514,9 @@ it('measures and reclamps base, delete, and action-menu states inside the viewpo
       throw new Error('Expected delete action');
     }
     act(() => deleteButton.click());
-    const confirmDialog = document.body.querySelector<HTMLElement>('[role="alertdialog"]');
+    const confirmDialog = container.querySelector<HTMLElement>(
+      '[data-ui="content.design-review.inline-delete-confirmation"]'
+    );
     expect(confirmDialog).not.toBeNull();
     expect(popover.style.top).toBe('12px');
 
@@ -509,7 +527,9 @@ it('measures and reclamps base, delete, and action-menu states inside the viewpo
       throw new Error('Expected delete cancellation');
     }
     act(() => cancelButton.click());
-    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(
+      container.querySelector('[data-ui="content.design-review.inline-delete-confirmation"]')
+    ).toBeNull();
     act(() => {
       root.render(
         <DesignReviewPopover
@@ -759,7 +779,9 @@ it('collapses delete confirmation when the same selection is reopened', () => {
     );
     if (!deleteButton) throw new Error('Expected delete action');
     act(() => deleteButton.click());
-    expect(document.body.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-ui="content.design-review.inline-delete-confirmation"]')
+    ).not.toBeNull();
 
     act(() => {
       root.render(
@@ -780,7 +802,40 @@ it('collapses delete confirmation when the same selection is reopened', () => {
       );
     });
 
-    expect(document.body.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(
+      container.querySelector('[data-ui="content.design-review.inline-delete-confirmation"]')
+    ).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('does not carry an inline deletion confirmation to a replaced selection or marker', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const selection = state.selection!;
+  const render = (next = state) =>
+    root.render(<DesignReviewPopover actions={actions} open state={next} />);
+  const confirmation = () =>
+    container.querySelector('[data-ui="content.design-review.inline-delete-confirmation"]');
+  const request = () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="Удалить замечание"]')!.click();
+  try {
+    act(() => render());
+    act(request);
+    expect(confirmation()).not.toBeNull();
+    act(() => render({ ...state, comment: { ...state.comment, marker: 2 } }));
+    expect(confirmation()).toBeNull();
+    act(request);
+    expect(confirmation()).not.toBeNull();
+    act(() =>
+      render({ ...state, selection: { ...selection, element: document.createElement('p') } })
+    );
+    expect(confirmation()).toBeNull();
   } finally {
     act(() => root.unmount());
     container.remove();

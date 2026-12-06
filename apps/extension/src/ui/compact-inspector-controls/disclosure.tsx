@@ -10,6 +10,8 @@ export function InspectorDisclosureView(
     summaryLayout?: 'inline' | 'stacked';
     collapsedChevron?: 'down' | 'right';
     animated?: boolean;
+    /** Commit mutually exclusive groups together instead of waiting for a native toggle event. */
+    atomicToggle?: boolean;
     variant?: 'structural' | 'information';
     bodyClassName: string;
     open: boolean;
@@ -33,7 +35,16 @@ export function InspectorDisclosureView(
         if (event.currentTarget.open !== props.open) props.onOpenChange(event.currentTarget.open);
       }}
     >
-      <summary>
+      <summary
+        onClick={
+          props.atomicToggle
+            ? (event) => {
+                event.preventDefault();
+                props.onOpenChange(!props.open);
+              }
+            : undefined
+        }
+      >
         {Icon ? <Icon size={16} aria-hidden="true" /> : null}
         {props.variant === 'information' ? (
           <span>{props.label}</span>

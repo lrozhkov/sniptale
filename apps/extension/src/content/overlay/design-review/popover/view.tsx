@@ -1,8 +1,6 @@
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
 import { X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useFloatingSurfaceWheelContainment } from '@sniptale/ui/floating-interactions/wheel';
 import { translate } from '../../../../platform/i18n';
 import type { DesignReviewActions, DesignReviewViewState } from '../types';
@@ -17,28 +15,36 @@ import {
   resolveDesignReviewPopoverPosition,
   useDesignReviewPopoverMetrics,
 } from './position';
-import { ensureContentUiMountTarget, useContentUiScale } from '../../../platform/dom-host';
-
-const DELETE_CONFIRM_DIALOG_CLASS = [
-  'sniptale-design-review-focus-layer sniptale-compact-workspace',
-  '!bg-[rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_1)]',
-  '[&_.sniptale-modal-header-sm]:!border-b-0 [&_.sniptale-modal-header-sm]:!bg-transparent',
-  '[&_.sniptale-modal-header-sm]:!pb-2 [&_.sniptale-modal-body-sm]:!py-2',
-  '[&_.sniptale-modal-footer-sm]:!border-t-0 [&_.sniptale-modal-footer-sm]:!bg-transparent',
-].join(' ');
+import { queryContentUiElement, useContentUiScale } from '../../../platform/dom-host';
+import { InlineFeedbackDeleteConfirmation, restoreFeedbackFocus } from '../delete-confirmation';
 
 function useDesignReviewPopoverViewModel(props: {
   deleteError?: boolean;
   open: boolean;
   state: DesignReviewViewState;
 }) {
-  const [deleteRequested, setDeleteRequested] = useState(false);
+  const [deleteRequest, setDeleteRequest] = useState<{ element: Element; marker: number } | null>(
+    null
+  );
   const popoverRef = useRef<HTMLElement | null>(null);
   const containedPopoverRef = useFloatingSurfaceWheelContainment(popoverRef);
-  const previousSelectionRef = useRef<Element | null>(null);
   const selectionElement = props.state.selection?.element ?? null;
-  const uiScale = useContentUiScale();
+  const marker = props.state.comment.marker;
   const active = Boolean(props.open && props.state.anchor && props.state.selection);
+  const deleteRequested = Boolean(
+    active &&
+    deleteRequest &&
+    selectionElement === deleteRequest.element &&
+    marker === deleteRequest.marker
+  );
+  const setDeleteRequested = (requested: boolean) => {
+    setDeleteRequest(
+      requested && selectionElement && marker !== null
+        ? { element: selectionElement, marker }
+        : null
+    );
+  };
+  const uiScale = useContentUiScale();
   const metrics = useDesignReviewPopoverMetrics({
     active,
     elementRef: popoverRef,
@@ -46,6 +52,7 @@ function useDesignReviewPopoverViewModel(props: {
       props.state.selection?.domPath ?? '',
       props.state.comment.marker ?? '',
       props.deleteError ? '1' : '0',
+      deleteRequested ? 'confirm' : '',
     ].join(':'),
     uiScale,
   });
@@ -71,15 +78,8 @@ function useDesignReviewPopoverViewModel(props: {
   });
 
   useEffect(() => {
-    if (!props.open) {
-      setDeleteRequested(false);
-      return;
-    }
-    if (previousSelectionRef.current !== selectionElement) {
-      previousSelectionRef.current = selectionElement;
-      setDeleteRequested(false);
-    }
-  }, [props.open, selectionElement]);
+    if (!deleteRequested && deleteRequest) setDeleteRequest(null);
+  }, [deleteRequested, deleteRequest]);
 
   return {
     basePosition,
@@ -87,6 +87,7 @@ function useDesignReviewPopoverViewModel(props: {
     deleteRequested,
     drag,
     setDeleteRequested,
+    popoverRef,
     uiScale,
   };
 }
@@ -151,10 +152,53 @@ export function DesignReviewPopover(props: {
   state: DesignReviewViewState;
 }) {
   const view = useDesignReviewPopoverViewModel(props);
+  const deleteFocus = useRef<{ target: Element; root: Node } | null>(null);
+  const selectionElement = props.state.selection?.element ?? null;
+  const active = Boolean(props.open && props.state.anchor && selectionElement);
+  useLayoutEffect(() => {
+    const pending = deleteFocus.current;
+    if (!pending) return;
+    if (props.deleteError || (active && selectionElement !== pending.target)) {
+      deleteFocus.current = null;
+      return;
+    }
+    if (active) return;
+    deleteFocus.current = null;
+    const root = pending.root;
+    const focused =
+      root instanceof ShadowRoot || root instanceof Document ? root.activeElement : null;
+    if (focused && focused !== document.body && focused !== document.documentElement) return;
+    const pageFocus = document.activeElement;
+    if (
+      root instanceof ShadowRoot &&
+      pageFocus &&
+      pageFocus !== root.host &&
+      pageFocus !== document.body &&
+      pageFocus !== document.documentElement
+    )
+      return;
+    restoreFeedbackFocus(
+      queryContentUiElement<HTMLButtonElement>(
+        '[data-ui="content.toolbar.review-tool.comment"]:not(:disabled)'
+      ) ??
+        queryContentUiElement<HTMLButtonElement>(
+          '[data-ui="content.toolbar.mode-selector-button"]:not(:disabled)'
+        )
+    );
+  }, [active, props.deleteError, selectionElement]);
 
   if (!props.open || !props.state.anchor || !props.state.selection) {
     return null;
   }
+
+  const cancelDelete = () => {
+    view.setDeleteRequested(false);
+    restoreFeedbackFocus(
+      view.popoverRef.current?.querySelector<HTMLButtonElement>(
+        '[data-ui="content.design-review.feedback-actions"] button'
+      ) ?? null
+    );
+  };
 
   const handleOpenInspect = () => {
     view.setDeleteRequested(false);
@@ -195,7 +239,7 @@ export function DesignReviewPopover(props: {
           <header
             className={[
               'flex h-9 shrink-0 items-center gap-1.5 rounded-t-[8px] border-b border-transparent',
-              'bg-[var(--sniptale-color-surface-input)]/25 pl-3 pr-1.5',
+              'pl-3 pr-1.5',
             ].join(' ')}
           >
             <div
@@ -272,33 +316,29 @@ export function DesignReviewPopover(props: {
               onEditText={props.actions.text.edit}
               onResetText={props.actions.text.reset}
               text={props.state.text}
-              onDeleteRequest={() => view.setDeleteRequested((requested) => !requested)}
+              onDeleteRequest={() =>
+                view.deleteRequested ? cancelDelete() : view.setDeleteRequested(true)
+              }
               onOpenInspect={handleOpenInspect}
               selection={props.state.selection}
               navigation={props.state.treeNavigation}
             />
+            {view.deleteRequested && props.state.comment.marker !== null ? (
+              <InlineFeedbackDeleteConfirmation
+                marker={props.state.comment.marker}
+                onCancel={cancelDelete}
+                onConfirm={() => {
+                  const root = view.popoverRef.current?.getRootNode();
+                  if (root && selectionElement)
+                    deleteFocus.current = { target: selectionElement, root };
+                  cancelDelete();
+                  props.actions.delete();
+                }}
+              />
+            ) : null}
           </div>
         </div>
       </aside>
-      {view.deleteRequested
-        ? createPortal(
-            <ProductConfirmDialog
-              isOpen
-              title={translate('content.designReview.deleteConfirmTitle')}
-              message={translate('content.designReview.deleteConfirmBody')}
-              confirmText={translate('content.designReview.delete')}
-              cancelText={translate('content.designReview.cancel')}
-              onCancel={() => view.setDeleteRequested(false)}
-              onConfirm={() => {
-                view.setDeleteRequested(false);
-                props.actions.delete();
-              }}
-              dialogClassName={DELETE_CONFIRM_DIALOG_CLASS}
-              backdropClassName="!z-[2147483648]"
-            />,
-            ensureContentUiMountTarget()
-          )
-        : null}
     </>
   );
 }

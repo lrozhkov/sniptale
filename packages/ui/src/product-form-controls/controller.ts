@@ -33,6 +33,7 @@ interface ProductSelectControllerArgs<T extends ProductSelectSearchableOption> {
   menuPlacement?: 'auto' | 'bottom';
   menuWidth?: number;
   onChange: (value: string) => void;
+  restoreFocusOnSelect?: boolean;
   options: readonly T[];
   searchable?: boolean;
   value: string;
@@ -144,11 +145,12 @@ function createOpenMenu(args: {
 function createHandleSelect<T extends ProductSelectControllerOption>(args: {
   closeMenu: (restoreFocus?: boolean) => void;
   onChange: (value: string) => void;
+  restoreFocusOnSelect: boolean;
 }) {
   return (option: T) => {
     if (!option.disabled) {
       args.onChange(option.value);
-      args.closeMenu(true);
+      args.closeMenu(args.restoreFocusOnSelect);
     }
   };
 }
@@ -268,6 +270,7 @@ function createControllerHandlers<T extends ProductSelectSearchableOption>(args:
   isOpen: boolean;
   moveToAdjacent: (direction: 1 | -1, fallback: 'start' | 'end') => void;
   moveToBoundary: (direction: 'start' | 'end') => void;
+  restoreFocusOnSelect: boolean;
   onChange: (value: string) => void;
   openMenu: (nextIndex?: number) => void;
   options: readonly T[];
@@ -282,6 +285,7 @@ function createControllerHandlers<T extends ProductSelectSearchableOption>(args:
   const handleSelect = createHandleSelect<T>({
     closeMenu: args.closeMenu,
     onChange: args.onChange,
+    restoreFocusOnSelect: args.restoreFocusOnSelect,
   });
 
   return {
@@ -390,6 +394,7 @@ export function useProductSelectController<T extends ProductSelectSearchableOpti
     moveToAdjacent,
     moveToBoundary,
     onChange: args.onChange,
+    restoreFocusOnSelect: args.restoreFocusOnSelect ?? true,
     openMenu,
     options: args.options,
     selectedIndex,
@@ -404,6 +409,7 @@ export function useProductSelectController<T extends ProductSelectSearchableOpti
   return {
     controls: {
       ...handlers,
+      closeMenu,
       setActiveIndex,
     },
     overlay: {

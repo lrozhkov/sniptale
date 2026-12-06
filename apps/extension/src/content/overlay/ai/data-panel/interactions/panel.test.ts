@@ -44,11 +44,7 @@ vi.mock('./resize', async () => {
   };
 });
 
-import {
-  createDataResizeStartHandler,
-  createToggleSpoilerHandler,
-  getSummaryToneClass,
-} from './panel';
+import { createDataResizeStartHandler, getSummaryToneClass } from './panel';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -67,16 +63,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-});
-
-describe('createToggleSpoilerHandler', () => {
-  it('toggles the local spoiler state', () => {
-    const setIsDataSpoilerOpen = vi.fn();
-
-    createToggleSpoilerHandler(false, setIsDataSpoilerOpen)();
-
-    expect(setIsDataSpoilerOpen).toHaveBeenCalledWith(true);
-  });
 });
 
 describe('resize handlers', () => {

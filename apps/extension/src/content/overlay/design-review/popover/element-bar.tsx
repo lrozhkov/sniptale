@@ -76,7 +76,7 @@ export function DesignReviewElementBar(props: {
     <div
       className={[
         'flex min-w-0 items-center gap-1.5 rounded-b-[8px] border-t border-transparent',
-        'bg-[var(--sniptale-color-surface-input)]/25 px-2.5 py-1.5',
+        'px-2.5 py-1.5',
       ].join(' ')}
     >
       <div

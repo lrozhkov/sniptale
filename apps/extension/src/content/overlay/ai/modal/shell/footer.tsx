@@ -1,6 +1,6 @@
 import { translate } from '../../../../../platform/i18n';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { AlertTriangle, Settings2, Square } from 'lucide-react';
+import { AlertTriangle, Square } from 'lucide-react';
 import {
   formatAIContextUsageLabel,
   getAIContextUsage,
@@ -9,7 +9,6 @@ import {
 } from './helpers';
 import { ModelSelector } from './model-selector';
 import type { useAIModalState } from '../session';
-import { openAIModalSettings } from './settings-navigation';
 
 export function AIModalFooter({
   availableModels,
@@ -72,19 +71,6 @@ export function AIModalFooter({
             loading={modelSelection.configuration === null && !modelSelection.configurationFailed}
             configurationFailed={modelSelection.configurationFailed}
           />
-          <ProductActionButton
-            tone="secondary"
-            aria-label={translate('aiModal.openModelSettings')}
-            className="sniptale-ai-modal-inline-settings"
-            disabled={isLoading}
-            onClick={(event) =>
-              void openAIModalSettings({ section: 'ai-connections' }, event.nativeEvent)
-            }
-            title={translate('aiModal.openModelSettings')}
-            type="button"
-          >
-            <Settings2 aria-hidden="true" size={14} />
-          </ProductActionButton>
         </div>
         <AIModalTokenCounter contextUsage={contextUsage} contextWarning={contextWarning} />
       </div>

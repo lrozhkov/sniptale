@@ -5,7 +5,6 @@ import { buildAIModalDataPanelViewState } from './view-state';
 function createActions() {
   return {
     handleDataResizeStart: vi.fn(),
-    handleToggleSpoiler: vi.fn(),
     toggleColumnExclusion: vi.fn(),
     toggleExpandAll: vi.fn(),
     toggleExpanded: vi.fn(),
@@ -19,7 +18,6 @@ function createBaseState() {
     dataContainerRef: { current: null },
     excludedColumns: new Map([['table-1', ['Role']]]),
     isDataResizing: false,
-    isDataSpoilerOpen: true,
     treeState: new Map([['node-1', { expanded: true, id: 'node-1', selected: true }]]),
   };
 }
@@ -44,11 +42,9 @@ describe('buildAIModalDataPanelViewState', () => {
       dataContainerRef: base.dataContainerRef,
       excludedColumns: base.excludedColumns,
       handleDataResizeStart: actions.handleDataResizeStart,
-      handleToggleSpoiler: actions.handleToggleSpoiler,
       isAnyExpanded: derived.isAnyExpanded,
       isAnySelected: derived.isAnySelected,
       isDataResizing: base.isDataResizing,
-      isDataSpoilerOpen: base.isDataSpoilerOpen,
       selectedData: derived.selectedData,
       spoilerSummary: derived.spoilerSummary,
       toggleColumnExclusion: actions.toggleColumnExclusion,

@@ -10,6 +10,7 @@ import React, {
   useSyncExternalStore,
   useContext,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { Icon } from '@iconify/react';
 import cursorTextIcon from '@iconify-icons/tabler/cursor-text';
 import {
@@ -53,6 +54,7 @@ import { pagePreparationHistory } from '../../../parser/page-preparation/history
 
 const subscribeWithoutRuntime = () => () => undefined;
 const getNoSession = () => null;
+const getNoFence = () => false;
 
 const MODE_ICON_CLASS_NAME = 'sniptale-toolbar-mode-icon h-[18px] w-[18px] shrink-0';
 const TOOLBAR_SIDEBAR_RIGHT_INSET_PX = 348;
@@ -486,6 +488,12 @@ function ToolbarQuickEditAiButtons(props: {
         className="sniptale-page-editing-ai-group"
         style={!showGroup ? { display: 'none' } : undefined}
       >
+        <TextRewriteControl
+          visible={props.visible}
+          active={props.textActive}
+          disabled={props.disabled}
+          onActiveChange={props.onTextActiveChange}
+        />
         {props.visible ? (
           <PageEditingModeButton
             active={props.dataActive}
@@ -494,12 +502,6 @@ function ToolbarQuickEditAiButtons(props: {
             onSelect={props.onSelectPageEditingMode}
           />
         ) : null}
-        <TextRewriteControl
-          visible={props.visible}
-          active={props.textActive}
-          disabled={props.disabled}
-          onActiveChange={props.onTextActiveChange}
-        />
       </PageToolbarGroup>
     </>
   );
@@ -535,12 +537,15 @@ function acceptsModeDigit(event: KeyboardEvent, trigger: HTMLButtonElement | nul
 export function ToolbarModeButtons(props: ToolbarModeButtonsProps) {
   const { onSelectPageEditingMode } = props;
   const reviewSession = useReviewSessionRuntime();
-  const reviewSessionState = useSyncExternalStore(
-    reviewSession?.subscribe ?? subscribeWithoutRuntime,
-    reviewSession?.getSnapshot ?? getNoSession,
-    getNoSession
+  const readClearPending = useCallback(
+    () => isAuthoringModeClearFenced(reviewSession, (reviewSession?.getSnapshot ?? getNoSession)()),
+    [reviewSession]
   );
-  const clearPending = isAuthoringModeClearFenced(reviewSession, reviewSessionState);
+  const clearPending = useSyncExternalStore(
+    reviewSession?.subscribe ?? subscribeWithoutRuntime,
+    readClearPending,
+    getNoFence
+  );
   const [selectionTool, setSelectionTool] = useState<'marker' | 'ai-text' | null>(null);
   const pendingSelectionToolRef = useRef<'marker' | 'ai-text' | null>(null);
   const canSelectText = Boolean(
@@ -587,13 +592,31 @@ export function ToolbarModeButtons(props: ToolbarModeButtonsProps) {
   const selectEditingMode = (mode: ToolbarPageEditingMode) => {
     if (clearPending) return;
     pendingSelectionToolRef.current = null;
-    setSelectionTool(null);
+    // Release the previous selection tool before document mode takes the input shield.
+    flushSync(() => setSelectionTool(null));
     props.onSelectPageEditingMode(mode);
   };
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuSide = useToolbarMenuDirection(() =>
-    resolveModeMenuLayout({ triggerProps: props, triggerRef })
-  );
+  const menuSide = useToolbarMenuDirection(() => {
+    const anchor = triggerRef.current;
+    const placement = getToolbarMenuPosition(anchor, 320);
+    // Horizontal disclosure depends only on available vertical space. Menu sizing,
+    // clamping and scroll height are needed only when the actual menu is rendered.
+    if (props.displayMode !== 'vertical') {
+      return { placement, style: anchor ? {} : null };
+    }
+    return {
+      placement: 'side',
+      style: resolveToolbarFloatingMenuStyle({
+        anchorEl: anchor,
+        displayMode: 'vertical',
+        menuHeight: 320,
+        menuWidth: 280,
+        placement,
+        viewportRightInset: props.sidebarVisible ? TOOLBAR_SIDEBAR_RIGHT_INSET_PX : 0,
+      }),
+    };
+  });
   const menuRef = useRef<HTMLDivElement>(null);
   const selectedMode = getSelectedMode(props);
   const buttonCopy = getModeCopy(selectedMode);

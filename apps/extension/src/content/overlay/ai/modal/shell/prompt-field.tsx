@@ -60,11 +60,7 @@ export function AIModalPromptField(props: {
 
   return (
     <ProductField>
-      <label
-        className="sniptale-ai-drawer-composer-label"
-        data-ui="content.ai-drawer.prompt-label"
-        htmlFor="ai-prompt"
-      >
+      <label className="sr-only" data-ui="content.ai-drawer.prompt-label" htmlFor="ai-prompt">
         {translate('aiModal.promptLabel')}
       </label>
       <div

@@ -13,6 +13,17 @@ describe('check panel visual contract', () => {
     );
     expect(stylesheet).toContain('min-height: 28px !important;');
   });
+  it('keeps scan primary hover and pressed faces neutral without layout motion', () => {
+    expect(stylesheet).toContain(
+      "button[data-check-primary='true']:enabled:is(:hover, :focus-visible, :active)"
+    );
+    expect(stylesheet).toContain("button[data-check-primary='true']:enabled:active");
+    expect(stylesheet).toContain(
+      'transition-property: background-color, border-color, color !important;'
+    );
+    expect(stylesheet).toContain('translate: none !important;');
+    expect(stylesheet).toContain('box-shadow: none !important;');
+  });
   it('keeps header and detail context actions in the existing scroll container', () => {
     expect(stylesheet).toContain('.sniptale-check-header');
     expect(stylesheet).toContain('position: sticky;');

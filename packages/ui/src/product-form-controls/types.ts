@@ -3,6 +3,7 @@ import type {
   CSSProperties,
   KeyboardEvent,
   MutableRefObject,
+  MouseEvent,
   ReactNode,
   Ref,
 } from 'react';
@@ -18,6 +19,12 @@ export interface ProductSelectOption<T extends string = string> {
   group?: string;
   icon?: ReactNode;
   disabled?: boolean;
+}
+
+interface ProductSelectSearchAction {
+  label: string;
+  icon: ReactNode;
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 }
 
 export interface ProductSelectProps<T extends string = string> extends Omit<
@@ -37,6 +44,10 @@ export interface ProductSelectProps<T extends string = string> extends Omit<
   menuScrollable?: boolean;
   /** Enables a top search input inside the opened popup to filter options by label and description. */
   searchable?: boolean;
+  /** Optional action adjacent to the search input, outside the listbox. */
+  searchAction?: ProductSelectSearchAction;
+  /** Disable trigger refocus when selection deliberately restores another editor. */
+  restoreFocusOnSelect?: boolean;
   /** Localized placeholder for the popup search input when `searchable` is enabled. */
   searchPlaceholder?: string;
   /** Localized accessible label for the popup search input. Falls back to the search placeholder or trigger label. */
@@ -59,6 +70,8 @@ export type ProductSelectTriggerDomProps<T extends string = string> = Omit<
   | 'options'
   | 'placeholder'
   | 'searchable'
+  | 'searchAction'
+  | 'restoreFocusOnSelect'
   | 'searchAriaLabel'
   | 'searchEmptyLabel'
   | 'searchPlaceholder'
@@ -86,6 +99,7 @@ export interface ProductSelectMenuProps<T extends string = string> {
   menuClassName: string;
   menuId: string;
   menuRef: MutableRefObject<HTMLDivElement | null>;
+  onClose: (restoreFocus?: boolean | 'sequential') => void;
   onOptionKeyDown: (index: number) => (event: KeyboardEvent<HTMLButtonElement>) => void;
   onOptionMouseEnter: (index: number) => void;
   onSearchChange: (value: string) => void;
@@ -96,6 +110,7 @@ export interface ProductSelectMenuProps<T extends string = string> {
   portalStyle: CSSProperties;
   portalTheme: AppTheme | null;
   searchable: boolean;
+  searchAction: ProductSelectSearchAction | undefined;
   searchAriaLabel: string | undefined;
   searchEmptyLabel: string | undefined;
   searchInputRef: MutableRefObject<HTMLInputElement | null>;

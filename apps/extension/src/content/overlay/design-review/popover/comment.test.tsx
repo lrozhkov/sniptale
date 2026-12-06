@@ -238,6 +238,21 @@ it('keeps a neutral field surface while action buttons are pressed and focus cha
   expect(field.className).not.toContain('focus-within:ring-2');
 });
 
+it('keeps pointer typing quiet, adds focus only on keyboard entry, and clears on a pointer press', async () => {
+  await renderField();
+  const input = host.querySelector('textarea')!;
+  const field = input.parentElement!;
+  expect(field.dataset['keyboardFocus']).toBeUndefined();
+  act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true })));
+  expect(field.dataset['keyboardFocus']).toBeUndefined();
+  act(() => input.blur());
+  act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })));
+  act(() => input.focus());
+  expect(field.dataset['keyboardFocus']).toBe('true');
+  act(() => input.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+  expect(field.dataset['keyboardFocus']).toBeUndefined();
+});
+
 it('grows from two lines with the draft and caps long comments inside the composer', async () => {
   const { actions } = await renderField(createState({ draft: '' }));
   const textarea = document.querySelector<HTMLTextAreaElement>('textarea');

@@ -2,6 +2,7 @@ import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import { focusFirstMenuItem } from '@sniptale/ui/floating-interactions/toolbar-navigation';
 import React from 'react';
 import { ToolbarDockingGuides } from './docking-guides';
+import { resolveToolbarDrawerPlacement, useToolbarDrawerGeometry } from './drawer-placement';
 import { useToolbarModeTransition } from './mode-transition';
 import { useRecordingCaptureVisibility } from './recording-capture-visibility';
 import { ContentToolbarDragHandle, ContentToolbarShell } from '@sniptale/ui/content-toolbar';
@@ -158,6 +159,11 @@ export function ToolbarShellContent(props: {
   const dragGesture = useToolbarDragGesture(derivedState, focusOwner);
   const uiScale = useContentUiScale();
   const menuOpen = viewModel.toolbarMenuState.activeMenuType !== null;
+  const drawerGeometry = useToolbarDrawerGeometry(derivedState.toolbarRef);
+  const drawerPlacement = resolveToolbarDrawerPlacement(
+    derivedState.position.x * uiScale,
+    drawerGeometry
+  );
   useKeyboardMenuAutoFocus(
     viewModel.toolbarMenuState.activeMenuType,
     derivedState.toolbarRef,
@@ -225,11 +231,16 @@ export function ToolbarShellContent(props: {
             tabIndex={-1}
             data-dragging={derivedState.isDragging ? 'true' : 'false'}
             data-drag-started={dragGesture.hasDragged ? 'true' : undefined}
-            style={getToolbarVisibilityStyle(
-              derivedState.positionReady,
-              derivedState.position,
-              uiScale
-            )}
+            style={{
+              ...getToolbarVisibilityStyle(
+                derivedState.positionReady,
+                derivedState.position,
+                uiScale
+              ),
+              left: `${drawerPlacement.left}px`,
+              maxWidth: drawerPlacement.maxWidth,
+              overflowX: drawerPlacement.maxWidth === undefined ? undefined : 'auto',
+            }}
           >
             <CommandPressScope value={true}>
               <ContentToolbarShell
@@ -241,7 +252,7 @@ export function ToolbarShellContent(props: {
                 data-display-mode={derivedState.displayMode}
                 data-menu-side={
                   derivedState.displayMode === 'vertical'
-                    ? derivedState.position.x * uiScale < window.innerWidth / 2
+                    ? drawerPlacement.left < window.innerWidth / 2
                       ? 'right'
                       : 'left'
                     : derivedState.position.y * uiScale < window.innerHeight / 2

@@ -20,6 +20,7 @@ import { isDesignReviewRecordFromCurrentOrigin } from '../records';
 import { FeedbackEvidenceText, FeedbackPreview } from './preview';
 import type { FeedbackActionFilter, FeedbackStatusFilter } from './filter';
 import { buildFeedbackListItems, filterFeedbackListItems, type FeedbackListItem } from './items';
+import { InlineFeedbackDeleteConfirmation, restoreFeedbackFocus } from '../delete-confirmation';
 
 export const FEEDBACK_ROW_HEIGHT = 56;
 export const FEEDBACK_PREVIEW_DELAY_MS = 180;
@@ -62,6 +63,8 @@ interface FeedbackRowProps {
   selected: boolean;
   pending: boolean;
   canDelete: boolean;
+  confirming: boolean;
+  onRequestDelete: (key: string | null) => void;
   onOpen: (item: FeedbackListItem) => void;
   onDelete: (item: FeedbackListItem, index: number) => void;
   onPreviewSchedule: (item: FeedbackListItem, anchor: HTMLElement) => void;
@@ -69,7 +72,20 @@ interface FeedbackRowProps {
 }
 
 const FeedbackRow = memo(function FeedbackRow(props: FeedbackRowProps) {
-  const { item, index, selected, pending, canDelete } = props;
+  const { item, index, selected, pending, canDelete, confirming } = props;
+  const deleteTriggerRef = useRef<HTMLButtonElement>(null);
+  const restoreDeleteRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!confirming && restoreDeleteRef.current) {
+      restoreDeleteRef.current = false;
+      const trigger = deleteTriggerRef.current;
+      const row = trigger?.closest('[data-ui="content.design-review.feedback-item"]');
+      restoreFeedbackFocus(
+        row?.querySelector<HTMLButtonElement>('[data-feedback-row-open]') ?? null
+      );
+      restoreFeedbackFocus(trigger);
+    }
+  }, [confirming]);
   const { record, action, otherPage, unavailable } = item;
   const option = getDesignReviewActionOption(action);
   const Icon = option.icon;
@@ -77,10 +93,10 @@ const FeedbackRow = memo(function FeedbackRow(props: FeedbackRowProps) {
   const showCssCount = cssCount > 0 && isDesignReviewRecordFromCurrentOrigin(record);
 
   const handleMouseEnter = (event: MouseEvent<HTMLDivElement>) => {
-    props.onPreviewSchedule(item, event.currentTarget);
+    if (!confirming) props.onPreviewSchedule(item, event.currentTarget);
   };
   const handleFocus = (event: FocusEvent<HTMLDivElement>) => {
-    props.onPreviewSchedule(item, event.currentTarget);
+    if (!confirming) props.onPreviewSchedule(item, event.currentTarget);
   };
 
   return (
@@ -95,90 +111,109 @@ const FeedbackRow = memo(function FeedbackRow(props: FeedbackRowProps) {
       onFocus={handleFocus}
       onBlur={props.onPreviewDismiss}
     >
-      <button
-        type="button"
-        data-feedback-row-open="true"
-        aria-current={selected ? 'true' : undefined}
-        className="sniptale-feedback-row-open min-w-0 flex-1 rounded-[6px] px-2 py-1.5 text-left outline-none"
-        disabled={pending}
-        onClick={(event) => {
-          event.stopPropagation();
-          props.onOpen(item);
-        }}
-      >
-        <span className="flex min-w-0 items-center gap-1.5">
-          <Icon className={`shrink-0 ${getDesignReviewActionTone(action)}`} size={14} />
-          <span
-            className={[
-              'min-w-0 truncate text-[12px] leading-4 font-medium',
-              'text-[var(--sniptale-color-text-primary)]',
-            ].join(' ')}
+      {confirming ? (
+        <InlineFeedbackDeleteConfirmation
+          compact
+          marker={record.markerNumber}
+          disabled={pending}
+          onCancel={() => {
+            restoreDeleteRef.current = true;
+            props.onRequestDelete(null);
+          }}
+          onConfirm={() => props.onDelete(item, index)}
+        />
+      ) : (
+        <>
+          <button
+            type="button"
+            data-feedback-row-open="true"
+            aria-current={selected ? 'true' : undefined}
+            className="sniptale-feedback-row-open min-w-0 flex-1 rounded-[6px] px-2 py-1.5 text-left outline-none"
+            disabled={pending}
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onOpen(item);
+            }}
           >
-            {record.markerNumber !== undefined ? (
-              <span className="tabular-nums text-[var(--sniptale-color-text-dim)]">
-                #{record.markerNumber} ·{' '}
+            <span className="flex min-w-0 items-center gap-1.5">
+              <Icon className={`shrink-0 ${getDesignReviewActionTone(action)}`} size={14} />
+              <span
+                className={[
+                  'min-w-0 truncate text-[12px] leading-4 font-medium',
+                  'text-[var(--sniptale-color-text-primary)]',
+                ].join(' ')}
+              >
+                {record.markerNumber !== undefined ? (
+                  <span className="tabular-nums text-[var(--sniptale-color-text-dim)]">
+                    #{record.markerNumber} ·{' '}
+                  </span>
+                ) : null}
+                {translate(option.labelKey)}
               </span>
-            ) : null}
-            {translate(option.labelKey)}
-          </span>
-          {showCssCount || otherPage || unavailable ? (
-            <span className="ml-auto flex shrink-0 items-center gap-1">
-              {showCssCount ? (
-                <span
-                  className="sniptale-feedback-meta-chip tabular-nums"
-                  data-ui="content.design-review.feedback-meta-css"
-                >
-                  CSS {cssCount}
-                </span>
-              ) : null}
-              {otherPage ? (
-                <span
-                  className="sniptale-feedback-meta-chip"
-                  data-ui="content.design-review.feedback-meta-other-page"
-                >
-                  {translate('content.designReview.feedbackBadgeOtherPage')}
-                </span>
-              ) : unavailable ? (
-                <span
-                  className="sniptale-feedback-meta-chip"
-                  data-ui="content.design-review.feedback-meta-unavailable"
-                >
-                  {translate('content.designReview.feedbackBadgeUnavailable')}
+              {showCssCount || otherPage || unavailable ? (
+                <span className="ml-auto flex shrink-0 items-center gap-1">
+                  {showCssCount ? (
+                    <span
+                      className="sniptale-feedback-meta-chip tabular-nums"
+                      data-ui="content.design-review.feedback-meta-css"
+                    >
+                      CSS {cssCount}
+                    </span>
+                  ) : null}
+                  {otherPage ? (
+                    <span
+                      className="sniptale-feedback-meta-chip"
+                      data-ui="content.design-review.feedback-meta-other-page"
+                    >
+                      {translate('content.designReview.feedbackBadgeOtherPage')}
+                    </span>
+                  ) : unavailable ? (
+                    <span
+                      className="sniptale-feedback-meta-chip"
+                      data-ui="content.design-review.feedback-meta-unavailable"
+                    >
+                      {translate('content.designReview.feedbackBadgeUnavailable')}
+                    </span>
+                  ) : null}
                 </span>
               ) : null}
             </span>
+            <span
+              className={[
+                'sniptale-design-review-authored-text mt-1 block truncate pl-[20px] text-[12px] leading-4',
+                'text-[var(--sniptale-color-text-secondary)]',
+              ].join(' ')}
+              data-ui="content.design-review.feedback-summary"
+            >
+              <FeedbackEvidenceText record={record} text={getRecordSummary(record)} />
+            </span>
+          </button>
+          {canDelete ? (
+            <ContentToolbarButton
+              ref={deleteTriggerRef}
+              type="button"
+              aria-expanded={confirming}
+              className={[
+                'sniptale-feedback-icon-button mr-1 inline-flex h-7 w-7 shrink-0',
+                'items-center justify-center rounded-[6px]',
+                'invisible group-hover/feedback-item:visible group-focus-within/feedback-item:visible',
+                'opacity-0 group-hover/feedback-item:opacity-100',
+                'group-focus-within/feedback-item:opacity-100 focus-visible:opacity-100',
+              ].join(' ')}
+              aria-label={translate('content.designReview.panelDelete')}
+              title={translate('content.designReview.panelDelete')}
+              disabled={pending}
+              onClick={(event) => {
+                event.stopPropagation();
+                props.onPreviewDismiss();
+                props.onRequestDelete(item.key);
+              }}
+            >
+              <Trash2 size={15} />
+            </ContentToolbarButton>
           ) : null}
-        </span>
-        <span
-          className={[
-            'sniptale-design-review-authored-text mt-1 block truncate pl-[20px] text-[12px] leading-4',
-            'text-[var(--sniptale-color-text-secondary)]',
-          ].join(' ')}
-          data-ui="content.design-review.feedback-summary"
-        >
-          <FeedbackEvidenceText record={record} text={getRecordSummary(record)} />
-        </span>
-      </button>
-      {canDelete ? (
-        <ContentToolbarButton
-          type="button"
-          className={[
-            'sniptale-feedback-icon-button mr-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px]',
-            'invisible group-hover/feedback-item:visible group-focus-within/feedback-item:visible',
-            'opacity-0 group-hover/feedback-item:opacity-100',
-            'group-focus-within/feedback-item:opacity-100 focus-visible:opacity-100',
-          ].join(' ')}
-          aria-label={translate('content.designReview.panelDelete')}
-          title={translate('content.designReview.panelDelete')}
-          disabled={pending}
-          onClick={(event) => {
-            event.stopPropagation();
-            props.onDelete(item, index);
-          }}
-        >
-          <Trash2 size={15} />
-        </ContentToolbarButton>
-      ) : null}
+        </>
+      )}
     </div>
   );
 });
@@ -250,6 +285,7 @@ export function FeedbackList(props: {
   const viewportHeightRef = useRef(DEFAULT_VIEWPORT_HEIGHT);
   const [focusRestoreTick, setFocusRestoreTick] = useState(0);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [confirmingKey, setConfirmingKey] = useState<string | null>(null);
   const [hovered, setHovered] = useState<{
     item: FeedbackListItem;
     anchor: HTMLElement;
@@ -331,6 +367,7 @@ export function FeedbackList(props: {
   useLayoutEffect(() => {
     if (previousFilterSignatureRef.current === filterSignature) return;
     previousFilterSignatureRef.current = filterSignature;
+    setConfirmingKey(null);
     const container = listRef.current;
     if (!container) return;
     if (container.scrollTop !== 0) {
@@ -474,7 +511,8 @@ export function FeedbackList(props: {
   const handleDelete = useCallback(
     (item: FeedbackListItem, index: number) => {
       dismissPreview();
-      if (!item.entry || !onDeleteEntry) return;
+      setConfirmingKey(null);
+      if (!item.entry || !onDeleteEntry || props.pending) return;
       const intent: PendingFocusIntent = {
         kind: 'delete',
         index,
@@ -501,7 +539,7 @@ export function FeedbackList(props: {
         );
       }
     },
-    [dismissPreview, onDeleteEntry]
+    [dismissPreview, onDeleteEntry, props.pending]
   );
 
   const handleScroll = useCallback(() => {
@@ -593,10 +631,20 @@ export function FeedbackList(props: {
   const clampedStart = Math.min(range.start, visibleItems.length);
   const clampedEnd = Math.min(range.end, visibleItems.length);
   const windowedItems = visibleItems.slice(clampedStart, clampedEnd);
+  useEffect(() => {
+    if (
+      confirmingKey &&
+      !visibleItems.slice(clampedStart, clampedEnd).some((item) => item.key === confirmingKey)
+    ) {
+      setConfirmingKey(null);
+    }
+  }, [confirmingKey, visibleItems, clampedStart, clampedEnd]);
   const topSpacerHeight = clampedStart * FEEDBACK_ROW_HEIGHT;
   const bottomSpacerHeight = Math.max(0, (visibleItems.length - clampedEnd) * FEEDBACK_ROW_HEIGHT);
   const activeHovered =
-    hovered && visibleItems.some((item) => item.key === hovered.item.key) ? hovered : null;
+    hovered && !confirmingKey && visibleItems.some((item) => item.key === hovered.item.key)
+      ? hovered
+      : null;
 
   return (
     <div
@@ -648,6 +696,8 @@ export function FeedbackList(props: {
               selected={effectiveSelectedKey === item.key}
               pending={props.pending ?? false}
               canDelete={Boolean(item.entry && onDeleteEntry)}
+              confirming={confirmingKey === item.key}
+              onRequestDelete={setConfirmingKey}
               onOpen={handleOpen}
               onDelete={handleDelete}
               onPreviewSchedule={schedulePreview}

@@ -5,8 +5,6 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   ArrowLeft,
-  ChevronDown,
-  ChevronUp,
   GripVertical,
   MessageSquare,
   X,
@@ -167,8 +165,6 @@ interface ToolPanelProps {
   open: boolean;
   measureModel: MeasureModel;
   workspace: {
-    collapsed: boolean;
-    toggleCollapsed(): void;
     close(): void;
     comment(): void;
     returnToChecks?: (() => void) | undefined;
@@ -183,7 +179,7 @@ export function DesignReviewToolPanel(props: ToolPanelProps) {
   const metrics = useDesignReviewPopoverMetrics({
     active: props.open,
     elementRef,
-    measurementKey: `${props.tool}:${props.checkOpen ? 'check' : 'tool'}:${props.workspace.collapsed}`,
+    measurementKey: `${props.tool}:${props.checkOpen ? 'check' : 'tool'}`,
     uiScale,
   });
   const viewportWidth = metrics?.viewportWidth ?? window.innerWidth / uiScale;
@@ -234,8 +230,8 @@ export function DesignReviewToolPanel(props: ToolPanelProps) {
         <ToolPanelHeader title={title} drag={drag} workspace={props.workspace} />
         {props.open || props.workspace.returnToChecks ? (
           <div
-            hidden={!props.open || props.workspace.collapsed}
-            style={!props.open || props.workspace.collapsed ? { display: 'none' } : undefined}
+            hidden={!props.open}
+            style={!props.open ? { display: 'none' } : undefined}
             className="flex min-h-0 flex-1 flex-col"
           >
             <ToolPanelHierarchy {...props} />
@@ -243,9 +239,8 @@ export function DesignReviewToolPanel(props: ToolPanelProps) {
             {!props.checkOpen && props.state.selection ? (
               <footer
                 className={[
-                  'flex shrink-0 items-center gap-2 border-t',
-                  'border-[var(--sniptale-color-border-soft)]',
-                  'bg-[var(--sniptale-color-surface-input)]/25 px-3 py-2',
+                  'flex shrink-0 items-center gap-2 border-t border-transparent',
+                  'px-3 py-2',
                 ].join(' ')}
               >
                 <ProductActionButton tone="secondary" compact onClick={props.workspace.comment}>
@@ -276,9 +271,8 @@ function ToolPanelHeader({
   return (
     <header
       className={[
-        'flex min-h-9 shrink-0 items-center gap-1 border-b',
-        'border-[var(--sniptale-color-border-soft)]',
-        'bg-[var(--sniptale-color-surface-input)]/25 px-2',
+        'flex min-h-9 shrink-0 items-center gap-1 border-b border-transparent',
+        'px-2',
       ].join(' ')}
     >
       {workspace.returnToChecks ? (
@@ -316,19 +310,6 @@ function ToolPanelHeader({
         />
         <span className="truncate">{title}</span>
       </div>
-      <ContentToolbarButton
-        tone="utility"
-        className="!size-6 !min-h-6 !min-w-6 !rounded-[5px] !p-0"
-        aria-label={translate(
-          workspace.collapsed
-            ? 'content.designReview.workspaceExpand'
-            : 'content.designReview.workspaceCollapse'
-        )}
-        aria-expanded={!workspace.collapsed}
-        onClick={workspace.toggleCollapsed}
-      >
-        {workspace.collapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
-      </ContentToolbarButton>
       <ContentToolbarButton
         tone="close"
         className="!size-5 !min-h-5 !min-w-5 !rounded-[5px] !p-0"
@@ -448,7 +429,7 @@ function ToolPanelContents(props: ToolPanelProps) {
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3 text-[12px] leading-[18px]"
         >
           <DesignReviewChecksView
-            active={Boolean(props.checkOpen && props.open && !props.workspace.collapsed)}
+            active={Boolean(props.checkOpen && props.open)}
             checks={props.checks}
             onFinding={(finding, action) => {
               if (action === 'inspect' && checksBodyRef.current) {

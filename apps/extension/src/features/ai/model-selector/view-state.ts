@@ -47,6 +47,7 @@ export function createDismissStateArgs(args: {
 
 export function resolveModelSelectorViewState(args: {
   loading: boolean;
+  hasSearchAction?: boolean;
   models: AIModel[];
   onSelect: (modelId: string | null) => void;
   providers: AIModelSelectorProvider[];
@@ -61,7 +62,10 @@ export function resolveModelSelectorViewState(args: {
     modelsCount: args.models.length,
     selectedLabel,
   });
-  const canOpen = fieldState === 'selected' || fieldState === 'unresolved';
+  const canOpen =
+    (Boolean(args.hasSearchAction) && fieldState !== 'loading') ||
+    fieldState === 'selected' ||
+    fieldState === 'unresolved';
   const triggerLabel =
     fieldState === 'selected'
       ? (selectedLabel ?? translate('aiModal.modelUnsetOption'))

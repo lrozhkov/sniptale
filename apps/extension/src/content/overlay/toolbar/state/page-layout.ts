@@ -71,8 +71,8 @@ const MODE_ITEMS: Record<PageToolbarMode, PageToolbarLayoutItem[]> = {
     'editing-direct-text',
     'editing-marker',
     'separator:editing-ai',
-    'editing-ai',
     'editing-ai-text',
+    'editing-ai',
   ],
   'design-review': [
     'review-navigate',

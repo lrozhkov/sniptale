@@ -58,8 +58,7 @@ afterEach(() => {
 });
 
 describe('DataSelectionPreviewHeader', () => {
-  it('renders spoiler summary and delegates the bulk-action contract when open', async () => {
-    const handleToggleSpoiler = vi.fn();
+  it('renders ordinary heading and delegates always-visible bulk actions', async () => {
     const toggleExpandAll = vi.fn();
     const toggleSelectAll = vi.fn();
     const setFilterQuery = vi.fn();
@@ -68,10 +67,8 @@ describe('DataSelectionPreviewHeader', () => {
     await renderNode(
       <DataSelectionPreviewHeader
         getSummaryToneClass={() => 'tone-ok'}
-        handleToggleSpoiler={handleToggleSpoiler}
         isAnyExpanded={true}
         isAnySelected={false}
-        isDataSpoilerOpen={true}
         isLoading={false}
         spoilerSummary="2 groups"
         filterQuery=""
@@ -83,12 +80,9 @@ describe('DataSelectionPreviewHeader', () => {
       />
     );
 
-    const header = container?.querySelector('.sniptale-ai-spoiler-toggle');
-
-    act(() => {
-      header?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
+    const header = container?.querySelector('[data-ui="content.ai-drawer.data-heading"]');
+    expect(header?.querySelector('h3')?.textContent).toBe('aiModal.dataForProcessingLabel');
+    expect(header?.getAttribute('aria-expanded')).toBeNull();
     expect(container?.querySelector('.sniptale-ai-spoiler-summary')?.className).toContain(
       'tone-ok'
     );
@@ -100,8 +94,7 @@ describe('DataSelectionPreviewHeader', () => {
       toggleExpandAll,
       toggleSelectAll,
     });
-    expect(handleToggleSpoiler).toHaveBeenCalledTimes(1);
-    expect(header?.tagName).toBe('BUTTON');
+    expect(header?.tagName).toBe('DIV');
 
     act(() => {
       const search = container?.querySelector<HTMLInputElement>(
@@ -119,7 +112,6 @@ describe('DataSelectionPreviewHeader', () => {
         ?.click()
     );
     expect(setShowSelectedOnly).toHaveBeenCalledWith(expect.any(Function));
-    expect(handleToggleSpoiler).toHaveBeenCalledTimes(1);
   });
 
   it('shows a dedicated clear action only for a non-empty filter', async () => {
@@ -128,10 +120,8 @@ describe('DataSelectionPreviewHeader', () => {
       <DataSelectionPreviewHeader
         filterQuery="customer"
         getSummaryToneClass={() => 'tone-ok'}
-        handleToggleSpoiler={vi.fn()}
         isAnyExpanded={false}
         isAnySelected={false}
-        isDataSpoilerOpen={true}
         isLoading={false}
         setFilterQuery={setFilterQuery}
         setShowSelectedOnly={vi.fn()}
@@ -159,59 +149,6 @@ describe('DataSelectionPreviewHeader', () => {
     expect(setFilterQuery).toHaveBeenCalledWith('');
     expect(nativeInput).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(search);
-    expect(
-      container?.querySelector('.sniptale-ai-spoiler-toggle')?.getAttribute('aria-expanded')
-    ).toBe('true');
-  });
-});
-
-describe('DataSelectionPreviewHeader keyboard support', () => {
-  it('uses a native button for keyboard toggle semantics', async () => {
-    const handleToggleSpoiler = vi.fn();
-
-    await renderNode(
-      <DataSelectionPreviewHeader
-        getSummaryToneClass={() => 'tone-ok'}
-        handleToggleSpoiler={handleToggleSpoiler}
-        isAnyExpanded={false}
-        isAnySelected={false}
-        isDataSpoilerOpen={false}
-        isLoading={false}
-        spoilerSummary="idle"
-        filterQuery=""
-        setFilterQuery={vi.fn()}
-        setShowSelectedOnly={vi.fn()}
-        showSelectedOnly={false}
-        toggleExpandAll={vi.fn()}
-        toggleSelectAll={vi.fn()}
-      />
-    );
-
-    expect(container?.querySelector('.sniptale-ai-spoiler-toggle')?.tagName).toBe('BUTTON');
-    expect(handleToggleSpoiler).not.toHaveBeenCalled();
-  });
-});
-
-describe('DataSelectionPreviewHeader closed state', () => {
-  it('omits bulk actions when the spoiler is closed', async () => {
-    await renderNode(
-      <DataSelectionPreviewHeader
-        getSummaryToneClass={() => 'tone-idle'}
-        handleToggleSpoiler={vi.fn()}
-        isAnyExpanded={false}
-        isAnySelected={false}
-        isDataSpoilerOpen={false}
-        isLoading={false}
-        spoilerSummary="idle"
-        filterQuery=""
-        setFilterQuery={vi.fn()}
-        setShowSelectedOnly={vi.fn()}
-        showSelectedOnly={false}
-        toggleExpandAll={vi.fn()}
-        toggleSelectAll={vi.fn()}
-      />
-    );
-
-    expect(actionsMock).not.toHaveBeenCalled();
+    expect(container?.querySelector('[data-ui="content.ai-drawer.data-heading"]')).not.toBeNull();
   });
 });

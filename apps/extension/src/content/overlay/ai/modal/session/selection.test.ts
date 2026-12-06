@@ -11,13 +11,12 @@ afterEach(() => {
 });
 
 describe('createTemplateSelectHandler', () => {
-  it('inserts content into the active textarea selection and blurs after update', async () => {
+  it('uses captured textarea selection for fallback and keeps the editor focused', async () => {
     const textarea = document.createElement('textarea');
     textarea.value = 'Before After';
     document.body.appendChild(textarea);
     textarea.focus();
     textarea.setSelectionRange(7, 12);
-    const blurSpy = vi.spyOn(textarea, 'blur');
     const setPrompt = vi.fn();
     const stopVoiceInput = vi.fn();
 
@@ -28,11 +27,8 @@ describe('createTemplateSelectHandler', () => {
       textareaRef: { current: textarea },
     })({ content: 'Template', id: 'template-1', name: 'Template 1' });
 
-    expect(setPrompt).toHaveBeenCalledWith(expect.any(Function));
-    expect(setPrompt.mock.calls[0]?.[0]('Before After')).toBe('Before Added');
-    expect(textarea.selectionStart).toBe(12);
-    expect(textarea.selectionEnd).toBe(12);
-    expect(blurSpy).toHaveBeenCalledTimes(1);
+    expect(setPrompt).toHaveBeenCalledWith('Before Added');
+    expect(document.activeElement).toBe(textarea);
     expect(stopVoiceInput).toHaveBeenCalledTimes(2);
   });
 
@@ -50,6 +46,31 @@ describe('createTemplateSelectHandler', () => {
     expect(setPrompt).toHaveBeenCalledWith(expect.any(Function));
     expect(setPrompt.mock.calls[0]?.[0]('Existing prompt')).toBe('Inserted\n\nExisting prompt');
     expect(stopVoiceInput).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not duplicate a partially inserted native template', async () => {
+    const textarea = document.createElement('textarea');
+    textarea.value = 'Original';
+    document.body.append(textarea);
+    const setPrompt = vi.fn();
+    const command = vi.fn(() => {
+      textarea.setRangeText('Partial', 0, 0, 'end');
+      return false;
+    });
+    const original = Object.getOwnPropertyDescriptor(document, 'execCommand');
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: command });
+    try {
+      await createTemplateSelectHandler({
+        selectTemplate: vi.fn().mockResolvedValue('Partial template'),
+        setPrompt,
+        stopVoiceInput: vi.fn(),
+        textareaRef: { current: textarea },
+      })({ content: 'Template', id: 'template-1', name: 'Template 1' });
+      expect(setPrompt).toHaveBeenCalledExactlyOnceWith('PartialOriginal');
+    } finally {
+      if (original) Object.defineProperty(document, 'execCommand', original);
+      else Reflect.deleteProperty(document, 'execCommand');
+    }
   });
 
   it('invalidates voice before loading and again before committing a delayed template', async () => {

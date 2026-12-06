@@ -338,6 +338,15 @@ it('pops Escape in strict layer order: alertdialog -> active selection -> feedba
     expect(onInspectorDismissRequested).not.toHaveBeenCalled();
     expect(onDisableRequested).not.toHaveBeenCalled();
 
+    // A non-modal inline confirmation also owns Escape before the selected page target.
+    dialog.removeAttribute('role');
+    dialog.dataset['ui'] = 'content.design-review.inline-delete-confirmation';
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })
+    );
+    expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+    expect(onDisableRequested).not.toHaveBeenCalled();
+
     // 2. With dialog closed, active selection owns Escape above feedback panel and stops propagation.
     dialog.remove();
     laterPanelListener.mockClear();

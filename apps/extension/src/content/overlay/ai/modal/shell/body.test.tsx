@@ -58,10 +58,8 @@ import { getBodyHarnessContainer } from './body.test-support.harness';
 
 function expectBodyDataPanelOpen() {
   expect(
-    getBodyHarnessContainer()
-      ?.querySelector('.sniptale-ai-spoiler-toggle')
-      ?.getAttribute('aria-expanded')
-  ).toBe('true');
+    getBodyHarnessContainer()?.querySelector('[data-ui="content.ai-drawer.data-heading"]')
+  ).not.toBeNull();
 }
 
 async function uncheckBodySelection(target: 'section' | 'row' | 'column') {

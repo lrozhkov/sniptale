@@ -104,7 +104,7 @@ export function AnnotationMarkerTooltip(props: {
         <span className="mt-1 block truncate font-mono text-[10px] text-[var(--sniptale-color-text-dim)]">
           {props.record.evidence.targetPath}
         </span>
-        <span className="my-2 block border-t border-[color:var(--sniptale-color-border-soft)]" />
+        <span aria-hidden="true" className="my-2 block border-t border-transparent" />
         <span className="sniptale-design-review-authored-text block leading-5">{summary}</span>
         <span className="mt-2 block text-right text-[10px] text-[var(--sniptale-color-text-dim)]">
           {translate('content.designReview.panelClickHint')}

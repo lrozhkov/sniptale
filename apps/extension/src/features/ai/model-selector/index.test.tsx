@@ -775,3 +775,26 @@ it('admits only the original keyboard selection in a content-owned model picker'
   expect(latestSelect).toHaveBeenCalledExactlyOnceWith('model-2');
   expect(document.activeElement).toBe(trigger);
 });
+
+it('offers a searchable model settings action even in an empty catalog', async () => {
+  const onClick = vi.fn();
+  await renderUi(
+    <AIModelSelector
+      models={[]}
+      providers={[]}
+      selectedModelId={null}
+      onSelect={() => undefined}
+      searchAction={{ label: 'Model settings', icon: <span aria-hidden="true">S</span>, onClick }}
+    />
+  );
+  const trigger = getButtons()[0]!;
+  expect(trigger.disabled).toBe(false);
+  expect(container?.querySelector('[aria-label="Model settings"]')).toBeNull();
+  await act(async () => trigger.click());
+  const action = container?.querySelector<HTMLButtonElement>('[aria-label="Model settings"]');
+  if (!action) throw new Error('Model settings action is missing');
+  expect(container?.querySelector('[role="listbox"]')?.contains(action)).toBe(false);
+  await act(async () => action.click());
+  expect(onClick).toHaveBeenCalledTimes(1);
+  expect(container?.querySelector('[aria-label="Model settings"]')).toBeNull();
+});

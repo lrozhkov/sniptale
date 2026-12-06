@@ -49,7 +49,6 @@ describe('useDataPanelBaseState', () => {
       expect.objectContaining({
         excludedColumns: new Map(),
         isDataResizing: false,
-        isDataSpoilerOpen: true,
         treeState: new Map(),
       })
     );

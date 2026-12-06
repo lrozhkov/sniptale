@@ -93,6 +93,7 @@ const DESIGN_REVIEW_INTERACTION_ROOT_SELECTOR = [
 ].join(',');
 
 const DESIGN_REVIEW_HIGHER_ESCAPE_LAYER_SELECTOR = [
+  '[data-ui="content.design-review.inline-delete-confirmation"]',
   '[role="alertdialog"]',
   '[role="menu"]',
   '[role="listbox"]',

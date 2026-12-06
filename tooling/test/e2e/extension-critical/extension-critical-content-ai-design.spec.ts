@@ -204,10 +204,7 @@ async function enter(page: Page) {
     'aria-pressed',
     'true'
   );
-  await expect(drawerRoot(page).locator('.sniptale-ai-spoiler-toggle')).toHaveAttribute(
-    'aria-expanded',
-    'true'
-  );
+  await expect(ui(page, 'content.ai-drawer.data-heading')).toBeVisible();
   await expectNoToolbarOverlap(page, drawerRoot(page));
 }
 
@@ -416,7 +413,8 @@ async function geometry(page: Page, c: Composition) {
   await expect(heading).toHaveCSS('font-size', '13px');
   await expect(heading).toHaveCSS('line-height', '18px');
   await expect(heading).toHaveCSS('font-weight', '500');
-  await expect(drawer).toHaveCSS('border-radius', '6px');
+  await expect(drawer).toHaveCSS('border-top-right-radius', '0px');
+  await expect(drawer).toHaveCSS('border-bottom-right-radius', '0px');
   await interfaceFont(drawer);
   const alpha = await drawer.evaluate((node) => {
     const canvas = document.createElement('canvas');
@@ -499,14 +497,8 @@ async function geometry(page: Page, c: Composition) {
     })
   );
   expect.soft(Math.max(...centers) - Math.min(...centers)).toBeLessThanOrEqual(1);
-  for (const key of [
-    'aiModal.openModelSettings',
-    'aiModal.openPromptTemplatesSettings',
-    'aiModal.cancelButton',
-  ] as const) {
-    await command(named(drawer, c, key));
-    await inViewport(page, named(drawer, c, key));
-  }
+  await command(named(drawer, c, 'aiModal.cancelButton'));
+  await inViewport(page, named(drawer, c, 'aiModal.cancelButton'));
 }
 
 async function templates(page: Page, c: Composition, info: TestInfo) {
@@ -591,7 +583,12 @@ async function settingsFromModal(
   c: Composition,
   key: TranslationKey
 ) {
-  await named(drawerRoot(page), c, key).click();
+  const trigger =
+    key === 'aiModal.openModelSettings'
+      ? drawerRoot(page).locator('.sniptale-ai-model-selector-trigger')
+      : ui(page, 'ai-modal.template-picker').locator('button').first();
+  await trigger.click();
+  await page.getByRole('button', { name: tr(c, key), exact: true }).click();
   const section = key === 'aiModal.openModelSettings' ? 'ai-connections' : 'ai-prompts';
   let opened: Page | undefined;
   await expect
@@ -734,12 +731,12 @@ async function models(
   await expect(search).toHaveCount(0);
   await expect(trigger).toBeFocused();
   await expect(drawerRoot(page)).toBeVisible();
+  await trigger.click();
   await page.keyboard.press('Tab');
   const settingsButton = named(drawerRoot(page), c, 'aiModal.openModelSettings');
   await expect(settingsButton).toBeFocused();
   await expect(settingsButton).toHaveCSS('outline-width', '2px');
   await expect(settingsButton).toHaveCSS('outline-style', 'solid');
-  await trigger.click();
   await page.getByRole('option', { name: modelName, exact: true }).click();
   await expect(trigger).toContainText(modelName);
   // A model alone is not sufficient: the user must explicitly select editable data.
@@ -785,8 +782,7 @@ async function resizeDrawer(page: Page, c: Composition) {
 
 async function dataControls(page: Page, c: Composition, info: TestInfo) {
   const drawer = drawerRoot(page);
-  const spoiler = drawer.locator('.sniptale-ai-spoiler-toggle');
-  if ((await spoiler.getAttribute('aria-expanded')) !== 'true') await spoiler.click();
+  await expect(ui(page, 'content.ai-drawer.data-heading')).toBeVisible();
   const section = drawer
     .locator('.sniptale-tree-row')
     .filter({ has: page.locator('.sniptale-expand-btn') })

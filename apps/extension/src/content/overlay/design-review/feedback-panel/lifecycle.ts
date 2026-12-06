@@ -7,7 +7,11 @@ import {
 } from '../../../platform/dom-host';
 
 const PANEL_TOGGLE_SELECTOR = '[data-ui="content.toolbar.design-review-panel-button"]';
-const MODAL_OVERLAY_SELECTOR = ['[role="alertdialog"]', '.sniptale-modal-backdrop'].join(',');
+const MODAL_OVERLAY_SELECTOR = [
+  '[role="alertdialog"]',
+  '.sniptale-modal-backdrop',
+  '[data-ui="content.design-review.inline-delete-confirmation"]',
+].join(',');
 const HIGHER_PRIORITY_TOOL_OVERLAY_SELECTOR = [
   '[data-ui="content.design-review.popover"]',
   '[data-ui="content.design-review.tool-panel"]',

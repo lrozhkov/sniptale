@@ -633,10 +633,14 @@ for (const theme of ['light', 'dark'] as const) {
           animations: 'disabled',
         });
         await remove.click();
-        const confirmation = page.getByRole('alertdialog');
+        const confirmation = popover.locator(
+          '[data-ui="content.design-review.inline-delete-confirmation"]'
+        );
         await expect(confirmation).toBeVisible();
+        await expect(page.getByRole('alertdialog')).toHaveCount(0);
         await confirmation.getByRole('button', { name: /^(Cancel|Отмена)$/u }).click();
         await expect(confirmation).toHaveCount(0);
+        await expect(remove).toBeFocused();
         await close.click();
         await toolbar.locator('[data-ui="content.toolbar.design-review-panel-button"]').click();
         await expect(

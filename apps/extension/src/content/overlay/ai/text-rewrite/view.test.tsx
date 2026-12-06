@@ -325,6 +325,9 @@ it('offers ready prompts and places public dictation inside the prompt field', a
   await selectTarget();
   expect(ui('content.ai-text.prompt-field').contains(ui('content.ai-text.prompt'))).toBe(true);
   expect(ui('content.ai-text.prompt-field').contains(ui('content.ai-text.voice'))).toBe(true);
+  expect(ui('content.ai-text.composer-actions').contains(ui('ai-modal.template-picker'))).toBe(
+    true
+  );
   expect(ui('content.ai-text.footer').contains(ui('content.ai-text.voice'))).toBe(false);
   const picker = ui('ai-modal.template-picker');
   await click(picker.querySelector<HTMLButtonElement>('button')!);
@@ -591,32 +594,29 @@ it('shows a loading selector with status until the delayed catalog resolves with
   expect(mocks.remember).not.toHaveBeenCalled();
 });
 
-it('expands long selected source text with a character counter and exposes model settings', async () => {
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100);
-  vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(200);
-  const longText = 'A'.repeat(120);
+it('keeps source context accessible without adding a visible row before review', async () => {
+  const longText = 'A'.repeat(200);
   const longParagraph = document.createElement('p');
   longParagraph.textContent = longText;
   document.body.append(longParagraph);
   await click(longParagraph);
 
-  expect(ui('content.ai-text.model-settings')).not.toBeNull();
-  const toggle = ui<HTMLButtonElement>('content.ai-text.source-toggle');
-  expect(toggle.getAttribute('aria-expanded')).toBe('false');
-  expect(shadow.querySelector('[data-ui="content.ai-text.source-full"]')).toBeNull();
-
-  await click(toggle);
-  expect(toggle.getAttribute('aria-expanded')).toBe('true');
-  expect(ui('content.ai-text.source-full').textContent).toContain(longText);
-  expect(ui('content.ai-text.char-count').textContent).toContain('content.toolbar.aiTextCharCount');
+  const source = ui('content.ai-text.source');
+  expect(source.classList.contains('sr-only')).toBe(true);
+  expect(source.textContent).toHaveLength(120);
+  expect(ui('content.ai-text.popover').getAttribute('aria-describedby')).toBe(source.id);
+  expect(shadow.querySelector('[data-ui="content.ai-text.source-toggle"]')).toBeNull();
+  await fill('Shorten');
+  await submit();
+  expect(ui('content.ai-text.review-before').textContent).toBe(longText);
 });
 
-it('renders a visible instruction label associated with the text prompt', async () => {
+it('keeps an accessible instruction label without a visible row', async () => {
   await selectTarget();
   const label = ui<HTMLLabelElement>('content.ai-text.prompt-label');
   const textarea = ui<HTMLTextAreaElement>('content.ai-text.prompt');
 
-  expect(label.classList.contains('sr-only')).toBe(false);
+  expect(label.classList.contains('sr-only')).toBe(true);
   expect(label.htmlFor).toBe(textarea.id);
   expect(textarea.id.length).toBeGreaterThan(0);
   expect(label.textContent).toBe('content.toolbar.aiTextPrompt');

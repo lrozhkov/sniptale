@@ -59,7 +59,6 @@ export function useAIModalDataPanelState({
   useTreeDataInitialization({
     onSelectedDataChange,
     setExcludedColumns: base.setExcludedColumns,
-    setIsDataSpoilerOpen: base.setIsDataSpoilerOpen,
     setTreeState: base.setTreeState,
     treeData,
   });

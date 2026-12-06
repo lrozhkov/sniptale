@@ -155,7 +155,11 @@
     padding: 0 10px !important;
     font: var(--sniptale-font-weight-interface-emphasis) 12px / 16px var(--sniptale-font-interface) !important;
   }
-  [data-ui='content.design-review.checks'] button[data-check-primary='true']:enabled {
+  /* Keep scan commands on one neutral face in every interaction state. The generic
+     action hover face otherwise wins against the idle check primary and washes out its text. */
+  [data-ui='content.design-review.checks'] button[data-check-primary='true']:enabled,
+  [data-ui='content.design-review.checks']
+    button[data-check-primary='true']:enabled:is(:hover, :focus-visible, :active) {
     --sniptale-check-primary-face: var(--sniptale-color-text-primary);
     border-width: 1px !important;
     border-style: solid !important;
@@ -169,6 +173,21 @@
       var(--sniptale-color-text-primary) 85%,
       var(--sniptale-color-surface-panel)
     );
+  }
+  [data-ui='content.design-review.checks'] button[data-check-primary='true']:enabled:active {
+    --sniptale-check-primary-face: color-mix(
+      in srgb,
+      var(--sniptale-color-text-primary) 92%,
+      var(--sniptale-color-surface-panel)
+    );
+  }
+  [data-ui='content.design-review.checks']
+    button:is([data-check-primary='true'], [data-ui='content.design-review.check-recheck']) {
+    translate: none !important;
+    transform: none !important;
+    box-shadow: none !important;
+    transition-property: background-color, border-color, color !important;
+    transition-duration: 120ms !important;
   }
   [data-ui='content.design-review.checks'] button.sniptale-check-icon-button {
     width: 28px !important;
@@ -184,6 +203,19 @@
   [data-ui='content.design-review.checks']
     button.sniptale-check-icon-button[data-filter-active='true'] {
     background: var(--sniptale-color-surface-hover) !important;
+    border-color: var(--sniptale-color-border-strong) !important;
+  }
+  [data-ui='content.design-review.checks']
+    button.sniptale-check-icon-button[data-ui='content.design-review.check-recheck']:enabled:is(
+      :hover,
+      :focus-visible,
+      :active
+    ) {
+    color: var(--sniptale-color-text-primary) !important;
+  }
+  [data-ui='content.design-review.checks']
+    button.sniptale-check-icon-button[data-ui='content.design-review.check-recheck']:enabled:active {
+    background: var(--sniptale-color-field-hover) !important;
     border-color: var(--sniptale-color-border-strong) !important;
   }
 }

@@ -110,8 +110,6 @@ function createController(): ReturnType<typeof useDesignReviewController> {
       voice: { start: vi.fn(), stop: vi.fn(), cancel: vi.fn() },
     },
     workspace: {
-      collapsed: false,
-      toggleCollapsed: vi.fn(),
       returnToChecks: undefined,
       close: vi.fn(),
       comment: vi.fn(),

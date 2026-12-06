@@ -1,9 +1,9 @@
 import { PageControlVisibility } from '../../toolbar/controls/control-visibility';
 import { PageToolbarControlsContext } from '../../toolbar/state/page-controls';
 import { getActiveContentFocusOwner } from '../../toolbar/state/menu-focus';
-import { useContext, useEffect, useRef, useState, type RefObject } from 'react';
+import { useContext, useId, useRef, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronUp, Sparkles, X } from 'lucide-react';
+import { Sparkles, X } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import { useFloatingSurfaceWheelContainment } from '@sniptale/ui/floating-interactions/wheel';
@@ -18,7 +18,6 @@ import {
 } from '../../design-review/popover/position';
 import { useDesignReviewPopoverDrag } from '../../design-review/popover/drag';
 import { useTextRewriteSession } from './session';
-import { useOverflowTitle } from '../../../../ui/compact-inspector-controls/overflow-hint';
 import { isTextRewriteCompositionKey, TextRewriteForm } from './prompt-form';
 type Session = ReturnType<typeof useTextRewriteSession>;
 function useTextRewritePosition(
@@ -73,17 +72,12 @@ function TextRewritePopover({
 }) {
   const ref = useRef<HTMLElement | null>(null);
   const containedRef = useFloatingSurfaceWheelContainment(ref);
-  const [sourceExpanded, setSourceExpanded] = useState(false);
+  const sourceId = useId();
   const position = useTextRewritePosition(session, ref, trigger);
   const target = session.target;
 
-  useEffect(() => {
-    setSourceExpanded(false);
-  }, [target]);
-
   const source = target?.text ?? '';
-  const overflow = useOverflowTitle<HTMLSpanElement>(source);
-  const isLongSource = !!overflow.title || source.includes('\n');
+  const accessibleSource = source.length > 120 ? `${source.slice(0, 119)}…` : source;
   const isTooLarge = source.length > CONTENT_TEXT_MAX_CHARS;
   const charCountLabel = translate('content.toolbar.aiTextCharCount')
     .replace('{count}', String(source.length))
@@ -96,6 +90,7 @@ function TextRewritePopover({
       ref={containedRef}
       role="dialog"
       aria-label={translate('content.toolbar.aiTextTitle')}
+      aria-describedby={session.request.proposal ? undefined : sourceId}
       data-ui="content.ai-text.popover"
       data-floating-ui-capture-transient="true"
       className={[
@@ -128,7 +123,7 @@ function TextRewritePopover({
       <div
         className={[
           'flex min-h-9 shrink-0 items-center gap-1.5 rounded-t-[8px] border-b border-transparent',
-          'bg-[var(--sniptale-color-surface-input)]/25 pl-3 pr-2',
+          'pl-3 pr-2',
         ].join(' ')}
       >
         <div
@@ -144,23 +139,23 @@ function TextRewritePopover({
           onPointerCancel={position.drag.onPointerUp}
           onLostPointerCapture={position.drag.cancelPointerDrag}
         >
-          <Sparkles
-            size={14}
-            aria-hidden="true"
-            className="shrink-0 text-[var(--sniptale-color-text-secondary)]"
-          />
-          <span
-            className="min-w-0 truncate text-[13px] font-medium leading-[18px]"
+          <h2
+            className="m-0 min-w-0 truncate text-[13px] font-medium leading-[18px]"
             data-ui="content.ai-text.title"
           >
             {translate('content.toolbar.aiTextTitle')}
-          </span>
+          </h2>
         </div>
         <ContentToolbarButton
           tone="close"
           type="button"
           dataUi="content.ai-text.close"
-          className="sniptale-dismiss-button shrink-0 !size-6 !min-h-6 !min-w-6 !rounded-[5px] !p-0"
+          className={[
+            'sniptale-dismiss-button',
+            'inline-flex !h-6 !min-h-6 !w-6 !min-w-6 shrink-0 !p-0',
+            'cursor-pointer items-center justify-center !rounded-[5px] [&_svg]:!size-3.5',
+            'focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-border-strong)]',
+          ].join(' ')}
           aria-label={translate('content.toolbar.aiTextClose')}
           title={translate('content.toolbar.aiTextClose')}
           onClick={onReselect}
@@ -168,92 +163,17 @@ function TextRewritePopover({
           <X size={14} />
         </ContentToolbarButton>
       </div>
-      {target && !session.request.proposal ? (
-        <div
-          className={[
-            'flex min-w-0 shrink-0 items-center gap-1.5 border-b',
-            'border-[color:var(--sniptale-color-border-soft)]',
-            'bg-[var(--sniptale-color-surface-input)]/35 px-3 py-1.5',
-          ].join(' ')}
-        >
-          <span
-            ref={overflow.ref}
-            data-ui="content.ai-text.source"
-            className="min-w-0 flex-1 truncate text-xs select-text"
-            title={overflow.title}
-          >
-            {source}
-          </span>
-          {isLongSource ? (
-            <button
-              type="button"
-              data-ui="content.ai-text.source-toggle"
-              aria-expanded={sourceExpanded}
-              aria-label={translate(
-                sourceExpanded
-                  ? 'content.toolbar.aiTextCollapseSource'
-                  : 'content.toolbar.aiTextExpandSource'
-              )}
-              title={translate(
-                sourceExpanded
-                  ? 'content.toolbar.aiTextCollapseSource'
-                  : 'content.toolbar.aiTextExpandSource'
-              )}
-              className={[
-                'inline-flex size-6 shrink-0 items-center justify-center rounded-[4px] border-0 bg-transparent',
-                'text-[var(--sniptale-color-text-secondary)] hover:bg-[var(--sniptale-color-surface-hover)]',
-                'hover:text-[var(--sniptale-color-text-primary)]',
-                'focus-visible:outline focus-visible:outline-2',
-                'focus-visible:outline-[var(--sniptale-color-border-strong)]',
-              ].join(' ')}
-              onClick={() => setSourceExpanded((prev) => !prev)}
-            >
-              {target && sourceExpanded ? (
-                <ChevronUp size={14} aria-hidden="true" />
-              ) : (
-                <ChevronDown size={14} aria-hidden="true" />
-              )}
-            </button>
-          ) : null}
-        </div>
+      {!session.request.proposal ? (
+        <span id={sourceId} className="sr-only" data-ui="content.ai-text.source">
+          {accessibleSource}
+        </span>
       ) : null}
-      {target && sourceExpanded && !session.request.proposal ? (
-        <div
-          data-ui="content.ai-text.source-full"
-          className={[
-            'shrink-0 border-b border-[color:var(--sniptale-color-border-soft)]',
-            'bg-[var(--sniptale-color-surface-input)] px-3 py-2',
-          ].join(' ')}
-        >
-          <div
-            className={[
-              'max-h-28 overflow-y-auto whitespace-pre-wrap break-words',
-              'text-[12px] font-normal leading-[18px]',
-              'text-[var(--sniptale-color-text-primary)] select-text',
-            ].join(' ')}
-          >
-            {source}
-          </div>
-          <div
-            data-ui="content.ai-text.char-count"
-            className={[
-              'mt-1.5 text-right text-[12px] font-normal leading-4 tabular-nums',
-              isTooLarge
-                ? 'text-[var(--sniptale-color-danger)]'
-                : 'text-[var(--sniptale-color-text-secondary)]',
-            ].join(' ')}
-          >
-            {charCountLabel}
-          </div>
-        </div>
-      ) : null}
-      {isTooLarge && !sourceExpanded ? (
+      {isTooLarge ? (
         <p
           role="alert"
           data-ui="content.ai-text.too-large-hint"
           className={[
-            'shrink-0 border-b border-[color:var(--sniptale-color-border-soft)]',
-            'px-3 py-1.5 text-xs leading-4 text-[var(--sniptale-color-danger)]',
+            'shrink-0 px-3 py-1.5 text-xs leading-4 text-[var(--sniptale-color-danger)]',
           ].join(' ')}
         >
           {translate('content.toolbar.aiTextTooLarge')} ({charCountLabel})

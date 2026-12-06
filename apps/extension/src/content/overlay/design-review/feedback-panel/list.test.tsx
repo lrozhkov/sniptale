@@ -15,6 +15,15 @@ vi.mock('../../../../platform/i18n', async (importOriginal) => ({
 }));
 
 import { FEEDBACK_PREVIEW_DELAY_MS, FEEDBACK_ROW_HEIGHT, FeedbackList } from './list';
+import { createBridgedMouseEvent } from '../../../platform/trusted-events/synthetic-mouse';
+
+function confirmDelete() {
+  const confirm = container.querySelector<HTMLButtonElement>(
+    '[data-ui="content.design-review.inline-delete-confirm"]'
+  );
+  if (!confirm) throw new Error('Missing inline delete confirmation');
+  act(() => confirm.dispatchEvent(createBridgedMouseEvent('click', new MouseEvent('mouseup'))));
+}
 
 const ACTIONS: readonly BrowserDesignReviewAction[] = [
   'refine',
@@ -296,6 +305,7 @@ it('preserves scroll position and moves focus cleanly across delete, Undo restor
     '[data-index="11"] [aria-label="content.designReview.panelDelete"]'
   )!;
   act(() => deleteBtn.click());
+  confirmDelete();
   expect(onDeleteEntry).toHaveBeenCalledWith('entry-12');
   act(renderList);
   expect(list.scrollTop).toBe(10 * FEEDBACK_ROW_HEIGHT);
@@ -350,6 +360,7 @@ it('preserves delete focus across pending rerenders, restores on failure, and fa
     '[data-index="0"] [aria-label="content.designReview.panelDelete"]'
   )!;
   act(() => firstDelete.click());
+  confirmDelete();
   currentEntries = initialEntries.slice(1);
   pending = true;
   act(() => renderInPanel(true));
@@ -373,6 +384,7 @@ it('preserves delete focus across pending rerenders, restores on failure, and fa
     '[data-index="0"] [aria-label="content.designReview.panelDelete"]'
   )!;
   act(() => failedDelete.click());
+  confirmDelete();
   pending = true;
   act(() => renderInPanel(true));
   pending = false;
@@ -392,6 +404,7 @@ it('preserves delete focus across pending rerenders, restores on failure, and fa
     '[data-index="0"] [aria-label="content.designReview.panelDelete"]'
   )!;
   act(() => lastDelete.click());
+  confirmDelete();
   currentEntries = [];
   pending = true;
   act(() => renderInPanel(true));
@@ -411,6 +424,7 @@ it('preserves delete focus across pending rerenders, restores on failure, and fa
     '[data-index="0"] [aria-label="content.designReview.panelDelete"]'
   )!;
   act(() => emptyListDelete.click());
+  confirmDelete();
   currentEntries = [];
   pending = false;
   await act(async () => {
@@ -593,6 +607,7 @@ it('does not steal focus after delayed delete when focus moves to search or leav
     firstDelete.focus();
     firstDelete.click();
   });
+  confirmDelete();
   currentEntries = currentEntries.slice(1);
   pending = true;
   act(renderInPanel);
@@ -615,6 +630,7 @@ it('does not steal focus after delayed delete when focus moves to search or leav
     secondDelete.focus();
     secondDelete.click();
   });
+  confirmDelete();
   currentEntries = currentEntries.slice(1);
   pending = true;
   act(renderInPanel);

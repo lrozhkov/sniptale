@@ -181,6 +181,13 @@ async function proveFooterUndo(args: {
     .locator('[data-ui="content.design-review.feedback-export.copy"]')
     .boundingBox())!;
   await missing.getByRole('button', { name: /Delete feedback|Удалить отзыв/u }).click();
+  const deleteConfirm = panel.locator(
+    '[data-ui="content.design-review.inline-delete-confirmation"]'
+  );
+  await expect(deleteConfirm).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(undo).toHaveCount(0);
+  await deleteConfirm.locator('[data-ui="content.design-review.inline-delete-confirm"]').click();
   await expect(undo).toBeVisible();
   expect(await undo.textContent()).toBe('');
   expect((await footer.boundingBox())!.height).toBe(footerBefore.height);

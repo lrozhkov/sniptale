@@ -11,6 +11,7 @@ import {
   type SetStateAction,
 } from 'react';
 import type { AIModel } from '../../../contracts/settings';
+import type { ProductSelectProps } from '@sniptale/ui/product-form-controls';
 import {
   useAIModelSelectorDismissState,
   useAIModelSelectorSearchFocus,
@@ -32,6 +33,7 @@ export interface AIModelSelectorProps {
   isEventWithinElement?: EventWithinElementResolver;
   /** Content-owned callers admit only the original user keyboard activation, not local replays. */
   isKeyboardSelectionTrusted?: ((event: KeyboardEvent) => boolean) | undefined;
+  searchAction?: ProductSelectProps['searchAction'];
   models: AIModel[];
   onSelect: (modelId: string | null) => void;
   /** Notifies an explicit menu opening without changing the accepted model. */
@@ -49,6 +51,7 @@ function renderAIModelSelectorDropdown(props: {
   portalMenu: boolean;
   anchorRef: RefObject<HTMLDivElement | null>;
   menuRef: RefObject<HTMLDivElement | null>;
+  searchAction: ProductSelectProps['searchAction'];
   searchInputRef: RefObject<HTMLInputElement | null>;
   searchQuery: string;
   selectedModelId: string | null;
@@ -66,6 +69,7 @@ function renderAIModelSelectorDropdown(props: {
       onSelect={props.viewState.handleSelect}
       onClose={props.onClose}
       isKeyboardSelectionTrusted={props.isKeyboardSelectionTrusted}
+      searchAction={props.searchAction}
       searchInputRef={props.searchInputRef}
       searchQuery={props.searchQuery}
       selectedModelId={props.selectedModelId}
@@ -91,6 +95,7 @@ export function AIModelSelector(props: AIModelSelectorProps) {
 
   const viewState = resolveModelSelectorViewState({
     loading: props.loading ?? false,
+    hasSearchAction: Boolean(props.searchAction),
     models: props.models,
     onSelect: (modelId) => {
       props.onSelect(modelId);
@@ -175,6 +180,7 @@ export function AIModelSelector(props: AIModelSelectorProps) {
         portalMenu: props.portalMenu ?? false,
         anchorRef: dropdownRef,
         menuRef,
+        searchAction: props.searchAction,
         searchInputRef,
         searchQuery,
         selectedModelId: props.selectedModelId,

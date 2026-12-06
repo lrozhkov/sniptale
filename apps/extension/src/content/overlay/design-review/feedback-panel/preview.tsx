@@ -185,7 +185,7 @@ export function FeedbackPreview(props: {
           {translate('content.designReview.targetUnavailable')}
         </p>
       ) : null}
-      <div className="my-3 border-t border-solid border-[color:var(--sniptale-color-border-soft)]" />
+      <div aria-hidden="true" className="my-3 border-t border-solid border-transparent" />
       <p className="sniptale-design-review-authored-text whitespace-pre-wrap break-words text-xs leading-5">
         <FeedbackEvidenceText record={props.record} text={props.summary} />
       </p>

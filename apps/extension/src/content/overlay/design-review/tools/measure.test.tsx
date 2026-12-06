@@ -249,3 +249,46 @@ it('renders active slot state, geometry metrics, diff counts, and empty differen
   );
   expect(host.textContent).toContain('The compared CSS properties are equal.');
 });
+
+it('switches the only open difference group directly without a transient native expansion', () => {
+  const a = createRectElement({ x: 10, y: 20, width: 100, height: 40 });
+  const b = createRectElement({ x: 130, y: 20, width: 80, height: 40 });
+  a.element.style.cssText = 'font-size:14px;background-color:red';
+  b.element.style.cssText = 'font-size:18px;background-color:blue';
+  const state: DesignReviewMeasureState = {
+    ...createDesignReviewMeasureState(),
+    a: a.element,
+    b: b.element,
+    slot: 'b',
+  };
+  act(() =>
+    root.render(
+      <DesignReviewMeasureSection
+        state={state}
+        model={readMeasurePair(state)}
+        current={b.element}
+      />
+    )
+  );
+  const group = (name: string) =>
+    host.querySelector<HTMLDetailsElement>(
+      `[data-ui="content.design-review.measure-difference.${name}"]`
+    )!;
+  const openGroups = () => [...host.querySelectorAll('details[open]')];
+  expect(openGroups()).toEqual([group('text')]);
+
+  const switchGroup = (name: string) => {
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+    act(() => group(name).querySelector('summary')!.dispatchEvent(event));
+    // Prevent the browser from opening a second group before the owner's update.
+    expect(event.defaultPrevented).toBe(true);
+  };
+  switchGroup('fill');
+  expect(openGroups()).toEqual([group('fill')]);
+  act(() => group('text').dispatchEvent(new Event('toggle')));
+  expect(openGroups()).toEqual([group('fill')]);
+  switchGroup('fill');
+  expect(openGroups()).toEqual([]);
+  switchGroup('text');
+  expect(openGroups()).toEqual([group('text')]);
+});

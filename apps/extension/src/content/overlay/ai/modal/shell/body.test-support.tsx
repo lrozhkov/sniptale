@@ -2,7 +2,6 @@ export { cleanupBodyHarness, renderBodyHarness } from './body.test-support.harne
 export {
   dispatchBodyModalEscape,
   dispatchBodyTextareaSubmitShortcut,
-  expandBodyDataPanel,
   readTokenCounter,
   selectFirstBodyModel,
   unsetBodyModel,

@@ -5,7 +5,6 @@ import { getSummaryToneClass } from '../interactions/panel';
 
 type DataPanelActions = {
   handleDataResizeStart: (event: React.MouseEvent) => void;
-  handleToggleSpoiler: () => void;
   toggleColumnExclusion: (tableId: string, column: string) => void;
   toggleExpandAll: () => void;
   toggleExpanded: (nodeId: string) => void;
@@ -17,7 +16,6 @@ type DataPanelViewBaseState = {
   dataContainerRef: React.RefObject<HTMLDivElement | null>;
   excludedColumns: Map<string, string[]>;
   isDataResizing: boolean;
-  isDataSpoilerOpen: boolean;
   treeState: Map<string, TreeNodeState>;
 };
 
@@ -45,7 +43,6 @@ function createAIModalDataPanelBaseView(base: DataPanelViewBaseState) {
     dataContainerRef: base.dataContainerRef,
     excludedColumns: base.excludedColumns,
     isDataResizing: base.isDataResizing,
-    isDataSpoilerOpen: base.isDataSpoilerOpen,
     treeState: base.treeState,
   };
 }
@@ -62,7 +59,6 @@ function createAIModalDataPanelDerivedView(derived: DataPanelViewDerivedState) {
 function createAIModalDataPanelActions(actions: DataPanelActions, spoilerSummary: string) {
   return {
     handleDataResizeStart: actions.handleDataResizeStart,
-    handleToggleSpoiler: actions.handleToggleSpoiler,
     toggleColumnExclusion: actions.toggleColumnExclusion,
     toggleExpandAll: actions.toggleExpandAll,
     toggleExpanded: actions.toggleExpanded,

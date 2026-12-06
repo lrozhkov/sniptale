@@ -566,7 +566,7 @@ body.sniptale-navigation-locked {
 }
 
 .sniptale-ai-drawer.sniptale-ai-modal-adopted {
-  border-radius: 8px;
+  border-radius: 8px 0 0 8px;
   border-color: var(--sniptale-color-border-soft);
   box-shadow:
     0 18px 42px -12px color-mix(in srgb, var(--sniptale-color-shadow-strong) 38%, transparent),
@@ -575,13 +575,13 @@ body.sniptale-navigation-locked {
 }
 
 .sniptale-ai-drawer.sniptale-ai-modal-adopted .sniptale-ai-drawer-inner {
-  border-radius: 8px;
+  border-radius: 8px 0 0 8px;
 }
 
 .sniptale-ai-drawer.sniptale-ai-modal-adopted .sniptale-ai-drawer-header {
   min-height: 40px;
   padding: 6px 8px 6px 12px;
-  background: color-mix(in srgb, var(--sniptale-color-surface-input) 32%, transparent);
+  background: transparent;
 }
 
 .sniptale-ai-drawer.sniptale-ai-modal-adopted .sniptale-ai-drawer-composer-box {

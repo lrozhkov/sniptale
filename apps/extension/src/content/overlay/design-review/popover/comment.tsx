@@ -1,7 +1,8 @@
 import { CornerDownLeft } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { translate } from '../../../../platform/i18n';
 import { useDesignReviewInputModality } from '../input-modality';
+import { getActiveContentFocusOwner } from '../../toolbar/state/menu-focus';
 import type { DesignReviewActions, DesignReviewViewState } from '../types';
 import { DesignReviewCommentVoiceButton } from './comment-voice-button';
 
@@ -30,6 +31,7 @@ export function PageStyleCommentField(props: {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const composingRef = useRef(false);
   const focusModality = useDesignReviewInputModality();
+  const [keyboardFocus, setKeyboardFocus] = useState(false);
 
   useLayoutEffect(() => {
     resizeCommentTextarea(textareaRef.current);
@@ -63,6 +65,7 @@ export function PageStyleCommentField(props: {
       </div>
       <div
         data-focus-modality={focusModality}
+        data-keyboard-focus={keyboardFocus || undefined}
         className={[
           'sniptale-design-review-comment-field min-w-0 overflow-visible rounded-[6px] border transition-colors',
           'bg-[var(--sniptale-color-field)]',
@@ -84,7 +87,14 @@ export function PageStyleCommentField(props: {
           disabled={props.disabled}
           autoFocus
           id={inputId}
+          onFocus={() =>
+            setKeyboardFocus(
+              getActiveContentFocusOwner()?.isKeyboardNavigation() ?? focusModality === 'keyboard'
+            )
+          }
+          onPointerDown={() => setKeyboardFocus(false)}
           onBlur={() => {
+            setKeyboardFocus(false);
             composingRef.current = false;
             props.actions.commit();
           }}
@@ -130,7 +140,7 @@ export function PageStyleCommentField(props: {
           <div
             className={[
               'flex min-h-9 flex-wrap items-center gap-1 border-t',
-              'border-[color:var(--sniptale-color-border-subtle)] px-2 py-1',
+              'border-transparent px-2 py-1',
             ].join(' ')}
             data-ui="content.design-review.comment-footer"
           >

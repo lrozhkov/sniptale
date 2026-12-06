@@ -3,12 +3,13 @@ import { ProductTextarea } from '@sniptale/ui/product-form-controls';
 import { isFloatingCompositionKey } from '@sniptale/ui/floating-interactions/dismissal';
 import { getAIProviderFailureKey } from '../../../../features/ai/provider-failure-copy';
 import { useEffect, useId, useLayoutEffect, useRef, type SyntheticEvent } from 'react';
-import { Send, Settings2, Square } from 'lucide-react';
+import { CornerDownLeft, Send, Settings2, Square } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { CONTENT_AI_PAYLOAD_LIMITS } from '@sniptale/runtime-contracts/ai/payload-policy';
 import { usePromptTemplates } from '../../../../features/prompt-templates/hooks/use-prompt-templates';
 import { AIModalPromptTemplatePicker } from '../modal/shell/prompt-template-picker';
 import { useAIComposerKeyboardFocus } from '../modal/shell/composer-focus';
+import { insertPromptText, normalizePromptText } from '../modal/session/native-prompt-edit';
 import { formatAIContextUsageLabel, getAIContextUsage } from '../modal/shell/helpers';
 import { openAIModalSettings } from '../modal/shell/settings-navigation';
 import { AIModelSelector } from '../../../../features/ai/model-selector';
@@ -252,29 +253,9 @@ function TextRewritePromptFields({
   const { textareaRef, voice, voiceBusy } = prompt;
   return (
     <>
-      <div className="mb-1.5 flex items-center justify-between gap-2">
-        <label
-          data-ui="content.ai-text.prompt-label"
-          className="shrink-0 text-[12px] font-normal leading-4 text-[var(--sniptale-color-text-secondary)]"
-          htmlFor={inputId}
-        >
-          {translate('content.toolbar.aiTextPrompt')}
-        </label>
-        <div className="min-w-0">
-          <AIModalPromptTemplatePicker
-            placement="inline"
-            prompt={session.prompt}
-            templates={templates.templates}
-            isLoading={templates.isLoading}
-            disabled={session.request.busy}
-            onSelectTemplate={async (template) => {
-              voice.actions.cancel();
-              session.setPrompt(template.content);
-              textareaRef.current?.focus();
-            }}
-          />
-        </div>
-      </div>
+      <label data-ui="content.ai-text.prompt-label" className="sr-only" htmlFor={inputId}>
+        {translate('content.toolbar.aiTextPrompt')}
+      </label>
       {templates.error ? (
         <p role="alert" className="mb-1.5 text-xs text-[var(--sniptale-color-danger)]">
           {templates.error}
@@ -313,26 +294,60 @@ function TextRewritePromptFields({
           className="flex min-w-0 items-center justify-between gap-2 px-2 pb-1"
           data-ui="content.ai-text.composer-actions"
         >
+          <div className="shrink-0">
+            <AIModalPromptTemplatePicker
+              placement="inline"
+              prompt={session.prompt}
+              templates={templates.templates}
+              isLoading={templates.isLoading}
+              disabled={session.request.busy}
+              onSelectTemplate={async (template) => {
+                voice.actions.cancel();
+                const textarea = textareaRef.current;
+                if (
+                  textarea &&
+                  insertPromptText(textarea, 0, textarea.value.length, template.content)
+                ) {
+                  session.setPrompt(textarea.value);
+                } else {
+                  session.setPrompt(normalizePromptText(template.content));
+                  textarea?.focus({ preventScroll: true });
+                }
+              }}
+            />
+          </div>
           <TextContextWarning session={session} />
-          <ContentVoiceInputButton
-            className="ms-auto shrink-0"
-            dataUi="content.ai-text.voice"
-            disabled={session.request.busy}
-            labels={{
-              error: translate('aiModal.voiceInputError'),
-              start: translate('aiModal.voiceInputStart'),
-              stop: translate('aiModal.voiceInputStop'),
-            }}
-            onStart={() =>
-              voice.actions.start(
-                session.prompt,
-                textareaRef.current?.selectionStart ?? session.prompt.length
-              )
-            }
-            onStop={voice.actions.stop}
-            onCancel={voice.actions.cancel}
-            state={voice.state}
-          />
+          <div className="ms-auto flex shrink-0 items-center gap-1">
+            <div onMouseDown={(event) => event.preventDefault()}>
+              <ContentVoiceInputButton
+                dataUi="content.ai-text.voice"
+                disabled={session.request.busy}
+                labels={{
+                  error: translate('aiModal.voiceInputError'),
+                  start: translate('aiModal.voiceInputStart'),
+                  stop: translate('aiModal.voiceInputStop'),
+                }}
+                onStart={() =>
+                  voice.actions.start(
+                    session.prompt,
+                    textareaRef.current?.selectionStart ?? session.prompt.length
+                  )
+                }
+                onStop={voice.actions.stop}
+                onCancel={voice.actions.cancel}
+                state={voice.state}
+              />
+            </div>
+            <span
+              aria-label={translate('aiModal.submitShortcutDescription')}
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center text-[var(--sniptale-color-text-dim)]"
+              data-ui="content.ai-text.submit-hint"
+              role="img"
+              title={translate('aiModal.submitShortcutDescription')}
+            >
+              <CornerDownLeft size={14} strokeWidth={1.8} aria-hidden="true" />
+            </span>
+          </div>
         </div>
       </div>
     </>
@@ -363,7 +378,7 @@ function TextRewriteFooter({ session, voiceBusy }: { session: Session; voiceBusy
     <div
       className={[
         'flex min-w-0 shrink-0 flex-wrap items-center gap-1.5 rounded-b-[8px] border-t border-transparent',
-        'bg-[var(--sniptale-color-surface-input)]/25 px-3 py-2',
+        'px-3 py-2',
       ].join(' ')}
       data-ui="content.ai-text.footer"
     >
@@ -384,22 +399,14 @@ function TextRewriteFooter({ session, voiceBusy }: { session: Session; voiceBusy
             isEventWithinElement={isContentEventWithinElement}
             isKeyboardSelectionTrusted={isTrustedKeyboardEvent}
             disabled={session.request.busy || session.models.pending}
+            searchAction={{
+              label: translate('aiModal.openModelSettings'),
+              icon: <Settings2 aria-hidden="true" size={14} />,
+              onClick: (event) =>
+                void openAIModalSettings({ section: 'ai-connections' }, event.nativeEvent),
+            }}
           />
         </div>
-        <ProductActionButton
-          tone="secondary"
-          type="button"
-          data-ui="content.ai-text.model-settings"
-          aria-label={translate('aiModal.openModelSettings')}
-          title={translate('aiModal.openModelSettings')}
-          className="sniptale-ai-modal-inline-settings"
-          disabled={session.request.busy}
-          onClick={(event) =>
-            void openAIModalSettings({ section: 'ai-connections' }, event.nativeEvent)
-          }
-        >
-          <Settings2 aria-hidden="true" size={14} />
-        </ProductActionButton>
       </div>
       <ProductActionButton
         compact
@@ -440,7 +447,7 @@ function TextComposeForm({ session }: { session: Session }) {
   const prompt = useTextRewritePrompt(session);
   return (
     <div className="flex min-h-0 flex-col">
-      <div className="min-h-0 overflow-y-auto px-3 py-2.5">
+      <div className="min-h-0 overflow-y-auto px-3 pt-1 pb-2.5">
         <TextRewritePromptFields session={session} prompt={prompt} />
         <TextRequestFeedback session={session} />
       </div>
@@ -515,7 +522,7 @@ function TextReview({ session }: { session: Session }) {
         data-ui="content.ai-text.review-footer"
         className={[
           'flex shrink-0 items-center justify-between gap-2 rounded-b-[8px] border-t border-transparent',
-          'bg-[var(--sniptale-color-surface-input)]/25 px-3 py-2',
+          'px-3 py-2',
         ].join(' ')}
       >
         <ProductActionButton

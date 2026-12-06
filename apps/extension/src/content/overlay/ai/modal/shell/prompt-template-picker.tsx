@@ -3,7 +3,6 @@ import { useState } from 'react';
 
 import type { PromptTemplate } from '../../../../../contracts/settings';
 import { translate } from '../../../../../platform/i18n';
-import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ProductSelect } from '@sniptale/ui/product-form-controls';
 import { openAIModalSettings } from './settings-navigation';
 import { TextWithOverflowHint } from '../../../../../ui/compact-inspector-controls/overflow-hint';
@@ -46,10 +45,17 @@ export function AIModalPromptTemplatePicker(props: {
           containerClassName={'sniptale-ai-template-icon-select'}
           controlSize="sm"
           dataUi="ai-modal.template-picker"
-          disabled={props.disabled || props.isLoading || enabledTemplates.length === 0}
+          disabled={props.disabled}
           menuClassName="sniptale-ai-modal-template-menu sniptale-ai-template-menu-adopted"
           menuScrollable
           searchable
+          restoreFocusOnSelect={false}
+          searchAction={{
+            label: translate('aiModal.openPromptTemplatesSettings'),
+            icon: <Settings2 aria-hidden="true" size={14} />,
+            onClick: (event) =>
+              void openAIModalSettings({ section: 'ai-prompts' }, event.nativeEvent),
+          }}
           searchPlaceholder={translate('aiModal.templateSearchPlaceholder')}
           searchEmptyLabel={translate('aiModal.templateSearchEmpty')}
           onChange={(templateId) => {
@@ -59,7 +65,7 @@ export function AIModalPromptTemplatePicker(props: {
               void props.onSelectTemplate(template);
             }
           }}
-          options={enabledTemplates.map((template) => ({
+          options={(props.isLoading ? [] : enabledTemplates).map((template) => ({
             description: getTemplatePreview(template.content),
             label: template.name,
             renderMenuLabel: (label, className) => (
@@ -79,17 +85,6 @@ export function AIModalPromptTemplatePicker(props: {
           <span aria-hidden="true" className="sniptale-ai-template-selected-dot" />
         ) : null}
       </div>
-      <ProductActionButton
-        tone="secondary"
-        aria-label={translate('aiModal.openPromptTemplatesSettings')}
-        className="sniptale-ai-modal-inline-settings"
-        disabled={props.disabled}
-        onClick={(event) => void openAIModalSettings({ section: 'ai-prompts' }, event.nativeEvent)}
-        title={translate('aiModal.openPromptTemplatesSettings')}
-        type="button"
-      >
-        <Settings2 aria-hidden="true" size={14} />
-      </ProductActionButton>
     </div>
   );
 }

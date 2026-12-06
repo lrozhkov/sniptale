@@ -8,7 +8,6 @@ import { useContentUiScale } from '../../../../platform/dom-host';
 import { AIModalDataPanel } from '../../data-panel';
 import type { AIModalProps } from './types';
 import type { useAIModalState } from '../session';
-import { useAIDrawerDock } from './dock';
 import { getInitialAIDrawerWidth, useAIDrawerResize } from './resize';
 
 type AIModalState = ReturnType<typeof useAIModalState>;
@@ -69,15 +68,7 @@ export function AIModalDialog({
   const containedRef = useFloatingSurfaceWheelContainment(drawerRef);
   const uiScale = useContentUiScale();
   const [preferredWidth, setPreferredWidth] = useState(getInitialAIDrawerWidth);
-  const dock = useAIDrawerDock(drawerRef, preferredWidth, true, uiScale);
-  const resize = useAIDrawerResize(
-    drawerRef,
-    true,
-    uiScale,
-    dock.right,
-    preferredWidth,
-    setPreferredWidth
-  );
+  const resize = useAIDrawerResize(drawerRef, true, uiScale, 0, preferredWidth, setPreferredWidth);
   const hasStructure = Boolean(treeData && treeData.structure.length > 0);
   const hasReview = Boolean(reviewPanel);
   const drawerStyle: React.CSSProperties & {
@@ -86,12 +77,12 @@ export function AIModalDialog({
     '--sniptale-ai-drawer-bottom': string;
   } = {
     width: `${resize.width}px`,
-    top: `${dock.top}px`,
-    right: `${dock.right}px`,
-    bottom: `${dock.bottom}px`,
-    '--sniptale-ai-drawer-top': `${dock.top}px`,
-    '--sniptale-ai-drawer-right': `${dock.right}px`,
-    '--sniptale-ai-drawer-bottom': `${dock.bottom}px`,
+    top: '0px',
+    right: '0px',
+    bottom: '0px',
+    '--sniptale-ai-drawer-top': '0px',
+    '--sniptale-ai-drawer-right': '0px',
+    '--sniptale-ai-drawer-bottom': '0px',
   };
 
   return (

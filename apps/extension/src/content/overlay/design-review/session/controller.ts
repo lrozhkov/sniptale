@@ -424,7 +424,6 @@ function useReviewWorkspaceVisibility(args: {
   const [panelOpen, setPanelOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(true);
-  const [workspaceCollapsed, setWorkspaceCollapsed] = useState(false);
   useLayoutEffect(() => {
     setPopoverOpen(Boolean(selection));
     setSettingsOpen(false);
@@ -448,8 +447,6 @@ function useReviewWorkspaceVisibility(args: {
     setSettingsOpen,
     workspaceOpen,
     setWorkspaceOpen,
-    workspaceCollapsed,
-    setWorkspaceCollapsed,
   };
 }
 
@@ -470,7 +467,7 @@ function useReviewWorkspaceTransitions(args: {
   useEffect(() => {
     if (!enabled) setInspectFromChecks(false);
   }, [enabled]);
-  const { setWorkspaceOpen, setWorkspaceCollapsed, workspaceCollapsed } = ui;
+  const { setWorkspaceOpen } = ui;
   const closeCheck = useCallback(() => {
     if (!checkOpen) return false;
     closeDesignReviewChecks();
@@ -492,24 +489,14 @@ function useReviewWorkspaceTransitions(args: {
         }
         setInspectFromChecks(false);
         setWorkspaceOpen(true);
-        setWorkspaceCollapsed(false);
         return true;
       }),
-    [
-      closeComment,
-      cancelGesture,
-      cancelVoiceInput,
-      setWorkspaceOpen,
-      setWorkspaceCollapsed,
-      isFenced,
-    ]
+    [closeComment, cancelGesture, cancelVoiceInput, setWorkspaceOpen, isFenced]
   );
   return {
     closeCheck,
     onInspectFromChecks,
     workspace: {
-      collapsed: workspaceCollapsed,
-      toggleCollapsed: () => setWorkspaceCollapsed((current) => !current),
       close: () => {
         if (isFenced()) return;
         setInspectFromChecks(false);

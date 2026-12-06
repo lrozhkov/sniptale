@@ -305,7 +305,7 @@ describe('AI Modal prompt voice control', () => {
     expect(textarea.style.overflowY).toBe('hidden');
   });
 
-  it('renders a visible instruction label associated with the prompt textarea', () => {
+  it('keeps a screen-reader instruction label associated with the prompt textarea', () => {
     renderField();
     const label = container.querySelector<HTMLLabelElement>(
       '[data-ui="content.ai-drawer.prompt-label"]'
@@ -313,7 +313,7 @@ describe('AI Modal prompt voice control', () => {
     const textarea = container.querySelector<HTMLTextAreaElement>('#ai-prompt');
 
     expect(label).not.toBeNull();
-    expect(label?.classList.contains('sr-only')).toBe(false);
+    expect(label?.classList.contains('sr-only')).toBe(true);
     expect(label?.htmlFor).toBe(textarea?.id);
     expect(label?.textContent).toBe(translate('aiModal.promptLabel'));
   });

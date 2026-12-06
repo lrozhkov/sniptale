@@ -105,6 +105,8 @@ test('Design Review remains interactive with 50 real comments and resets numberi
       .first()
       .getByRole('button', { name: /Delete feedback|Удалить отзыв/u })
       .click();
+    await expect(rows).toHaveCount(1);
+    await ui(page, 'content.design-review.inline-delete-confirm').click();
     await expect(rows).toHaveCount(0);
     await panel.getByRole('button', { name: /Undo deletion|Отменить удаление/u }).click();
     await expect(rows).toHaveCount(1);

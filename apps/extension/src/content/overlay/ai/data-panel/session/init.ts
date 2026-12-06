@@ -6,12 +6,10 @@ import { buildInitialTreeState } from './tree';
 export function useTreeDataInitialization(props: {
   onSelectedDataChange: (selectedData: string) => void;
   setExcludedColumns: React.Dispatch<React.SetStateAction<Map<string, string[]>>>;
-  setIsDataSpoilerOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setTreeState: React.Dispatch<React.SetStateAction<Map<string, TreeNodeState>>>;
   treeData: ParsedDOMTree | null;
 }) {
-  const { onSelectedDataChange, setExcludedColumns, setIsDataSpoilerOpen, setTreeState, treeData } =
-    props;
+  const { onSelectedDataChange, setExcludedColumns, setTreeState, treeData } = props;
 
   useEffect(() => {
     if (!treeData) {
@@ -21,7 +19,6 @@ export function useTreeDataInitialization(props: {
       return;
     }
 
-    setIsDataSpoilerOpen(true);
     setTreeState(buildInitialTreeState(treeData));
     setExcludedColumns(
       new Map(
@@ -34,5 +31,5 @@ export function useTreeDataInitialization(props: {
         )
       )
     );
-  }, [onSelectedDataChange, setExcludedColumns, setIsDataSpoilerOpen, setTreeState, treeData]);
+  }, [onSelectedDataChange, setExcludedColumns, setTreeState, treeData]);
 }

@@ -101,6 +101,11 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           `position:absolute;left:${left}px;top:330px;width:120px;` +
           'white-space:pre;font:24px/36px Arial';
         document.body.append(editable);
+        const direct = document.createElement('p');
+        direct.id = 'marker-direct-proof';
+        direct.textContent = 'Direct editing after marker';
+        direct.style.cssText = `position:absolute;left:${left}px;top:390px;width:320px;font:24px/36px Arial`;
+        document.body.append(direct);
       },
       viewport.name === '1280x560' ? 500 : 100
     );
@@ -249,8 +254,16 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         fullPage: false,
       });
     }
-    await page.locator('[data-ui="content.toolbar.page-editing-mode.block-selection"]').click();
+    await page.locator('[data-ui="content.toolbar.page-editing-mode.direct-text"]').click();
     await expect(panel).toBeHidden();
+    const direct = page.locator('#marker-direct-proof');
+    await direct.click();
+    await page.keyboard.press('End');
+    await page.keyboard.insertText(' edited');
+    await expect(direct).toHaveText('Direct editing after marker edited');
+    await page.locator('[data-ui="content.toolbar.page-editing-mode.block-selection"]').click();
+    await page.locator('[data-ui="content.toolbar.history-undo-button"]').click();
+    await expect(direct).toHaveText('Direct editing after marker');
     await expect.poll(() => page.evaluate(() => CSS.highlights.size)).toBe(1);
     await page.locator('[data-ui="content.toolbar.mode-selector-button"]').click();
     await page.locator('[data-ui="content.toolbar.mode-option.design-review"]').click();

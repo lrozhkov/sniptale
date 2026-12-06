@@ -93,7 +93,7 @@ it('copies the selected template through the canonical selection action', () => 
   );
 });
 
-it('opens Prompt and Templates settings from the adjacent action', () => {
+it('opens Prompt and Templates settings from the search action even without templates', () => {
   act(() => {
     root.render(
       <AIModalPromptTemplatePicker
@@ -104,11 +104,11 @@ it('opens Prompt and Templates settings from the adjacent action', () => {
       />
     );
   });
-  act(() =>
-    container
-      .querySelector<HTMLButtonElement>('[aria-label="Открыть настройки промптов и шаблонов"]')
-      ?.click()
-  );
+  const selectProps = productSelectMock.mock.calls.at(-1)?.[0];
+  expect(selectProps.disabled).toBe(false);
+  expect(selectProps.searchAction.label).toBe('Открыть настройки промптов и шаблонов');
+  const nativeEvent = new MouseEvent('click');
+  act(() => selectProps.searchAction.onClick({ nativeEvent }));
 
   expect(openAIModalSettingsMock).toHaveBeenCalledWith(
     { section: 'ai-prompts' },

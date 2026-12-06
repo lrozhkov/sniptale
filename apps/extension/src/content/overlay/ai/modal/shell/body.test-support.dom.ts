@@ -8,10 +8,6 @@ export function readTokenCounter() {
   );
 }
 
-export async function expandBodyDataPanel() {
-  await clickBodyElement('.sniptale-ai-spoiler-toggle');
-}
-
 export async function unsetBodyModel() {
   await clickBodyElement('#clear-model');
 }

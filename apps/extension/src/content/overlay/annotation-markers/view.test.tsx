@@ -276,6 +276,7 @@ it('registers marker projection and note as passive while keeping its tooltip in
   );
   act(() => markerNote?.focus());
   const tooltip = shadowRoot.querySelector('[role="tooltip"]');
+  expect(tooltip?.querySelector('.border-t')?.className).toContain('border-transparent');
   expect(isContentOwnedPassiveChrome(markerLayer)).toBe(true);
   expect(isContentOwnedPassiveChrome(markerGroup)).toBe(true);
   expect(isContentOwnedPassiveChrome(markerNote)).toBe(true);

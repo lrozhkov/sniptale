@@ -71,9 +71,13 @@
   .sniptale-numeric-value:not(.sniptale-framed-stepper)
   .sniptale-numeric-entry:has(> input:focus-visible),
 .sniptale-design-review-chrome
-  [data-ui='shared.ui.color-selector.value-editor']:has(> input:focus-visible),
-.sniptale-design-review-comment-field:has(> textarea:focus-visible) {
+  [data-ui='shared.ui.color-selector.value-editor']:has(> input:focus-visible) {
   outline: var(--sniptale-review-focus-outline) !important;
+  outline-offset: -1px !important;
+  box-shadow: none !important;
+}
+.sniptale-design-review-comment-field[data-keyboard-focus='true'] {
+  outline: 1px solid var(--sniptale-color-field-focus) !important;
   outline-offset: -1px !important;
   box-shadow: none !important;
 }
@@ -94,7 +98,7 @@
 .sniptale-design-review-chrome
   :is(.sniptale-numeric-entry, [data-ui='shared.ui.color-selector.value-editor'])
   > input:focus,
-.sniptale-design-review-comment-field > textarea:focus {
+.sniptale-design-review-chrome .sniptale-design-review-comment-field > textarea:focus {
   outline: none !important;
   box-shadow: none !important;
 }

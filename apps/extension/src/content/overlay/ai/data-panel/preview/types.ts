@@ -6,12 +6,10 @@ export type DataSelectionPreviewProps = {
   dataContainerRef: React.RefObject<HTMLDivElement | null>;
   getSummaryToneClass: () => string;
   handleDataResizeStart?: (event: React.MouseEvent) => void;
-  handleToggleSpoiler: () => void;
   filteredCount?: number | undefined;
   isAnyExpanded: boolean;
   isAnySelected: boolean;
   isDataResizing?: boolean;
-  isDataSpoilerOpen: boolean;
   isLoading: boolean;
   spoilerSummary: string;
   filterQuery: string;

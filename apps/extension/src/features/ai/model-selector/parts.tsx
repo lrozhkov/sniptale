@@ -1,3 +1,4 @@
+import type { ProductSelectProps } from '@sniptale/ui/product-form-controls';
 import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { CommandPressScope, useCommandPress } from '@sniptale/ui/control-language/press';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
@@ -118,6 +119,7 @@ export function Dropdown(props: {
   onSelect: (modelId: string) => void;
   onClose: () => void;
   isKeyboardSelectionTrusted?: ((event: globalThis.KeyboardEvent) => boolean) | undefined;
+  searchAction: ProductSelectProps['searchAction'];
   searchInputRef: RefObject<HTMLInputElement | null>;
   searchQuery: string;
   selectedModelId: string | null;
@@ -226,14 +228,30 @@ export function Dropdown(props: {
         '!bg-[rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_1)]',
       ].join(' ')}
     >
-      <DropdownSearchField
-        searchInputRef={props.searchInputRef}
-        searchQuery={props.searchQuery}
-        setSearchQuery={changeQuery}
-        listId={listId}
-        activeOptionId={activeIndex >= 0 ? optionId(activeIndex) : undefined}
-        onKeyDown={handleSearchKey}
-      />
+      <div className="sniptale-select-search-row px-1 pb-2">
+        <DropdownSearchField
+          searchInputRef={props.searchInputRef}
+          searchQuery={props.searchQuery}
+          setSearchQuery={changeQuery}
+          listId={listId}
+          activeOptionId={activeIndex >= 0 ? optionId(activeIndex) : undefined}
+          onKeyDown={handleSearchKey}
+        />
+        {props.searchAction ? (
+          <button
+            type="button"
+            aria-label={props.searchAction.label}
+            title={props.searchAction.label}
+            className="sniptale-select-search-action sniptale-focus-ring"
+            onClick={(event) => {
+              props.searchAction?.onClick(event);
+              props.onClose();
+            }}
+          >
+            {props.searchAction.icon}
+          </button>
+        ) : null}
+      </div>
       <div
         ref={listRef}
         id={listId}
@@ -268,7 +286,7 @@ function DropdownSearchField(props: {
   onKeyDown: (event: ReactKeyboardEvent<HTMLInputElement>) => void;
 }) {
   return (
-    <div className="group/clearable relative shrink-0 px-1 pb-2">
+    <div className="group/clearable relative min-w-0 flex-1">
       <ProductInput
         ref={props.searchInputRef as Ref<HTMLInputElement>}
         type="text"
@@ -283,7 +301,7 @@ function DropdownSearchField(props: {
         onBlur={(event) => setFloatingInputComposing(event.currentTarget, false)}
         autoComplete="off"
         spellCheck={false}
-        className="!rounded-[4px] !pr-8 !text-[13px] !leading-[18px] !font-normal"
+        className="sniptale-ai-model-search-input !rounded-[4px] !pr-8 !text-[13px] !leading-[18px] !font-normal"
         value={props.searchQuery}
         onChange={(event) => props.setSearchQuery(event.target.value)}
         aria-label={translate('aiModal.modelSearchPlaceholder')}

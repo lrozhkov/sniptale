@@ -29,8 +29,7 @@ export function FeedbackPanelHeader(props: {
     <header
       className={[
         'flex h-10 shrink-0 cursor-default items-center gap-1 rounded-t-[8px] px-2.5',
-        'border-b border-solid border-[color:var(--sniptale-color-border-soft)]',
-        'bg-[var(--sniptale-color-surface-input)]/25',
+        'border-b border-solid border-transparent',
       ].join(' ')}
     >
       {props.searchOpen ? (

@@ -82,6 +82,7 @@ it.each([60, 200, 500])('aligns the preview with the row at y=%i', (y) => {
   expect(preview.style.top).toBe(`${y}px`);
   expect(preview.style.left).toBe('312px');
   expect(preview.parentElement).toBe(document.body);
+  expect(preview.querySelector('.border-t')?.className).toContain('border-transparent');
 });
 it('flips left, clamps measured height and refreshes after scroll, resize and clipping', () => {
   anchorRect = new DOMRect(700, 610, 200, 40);

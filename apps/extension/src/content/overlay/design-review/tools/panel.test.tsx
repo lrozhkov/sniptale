@@ -46,7 +46,7 @@ function createProps(): Props {
     tool: 'inspect',
     open: true,
     measureModel: { kind: 'incomplete', a: null, b: null, rectA: null, rectB: null },
-    workspace: { collapsed: false, toggleCollapsed: vi.fn(), close: vi.fn(), comment: vi.fn() },
+    workspace: { close: vi.fn(), comment: vi.fn() },
     actions: {
       close: vi.fn(),
       comment: {
@@ -140,32 +140,17 @@ function button(key: TranslationKey): HTMLButtonElement {
   if (!match) throw new Error(`Missing button: ${label}`);
   return match;
 }
-it('keeps Close and Collapse separate, hides body on collapse, and unmounts on close', () => {
+it('keeps inspector content visible without a collapse control and unmounts on close', () => {
   const props = createProps();
   selectElement(props);
   render(props);
   expect(host.querySelector('[data-tool-fields="inspect"]')).not.toBeNull();
-  act(() => button('content.designReview.workspaceCollapse').click());
-  expect(props.workspace.toggleCollapsed).toHaveBeenCalledOnce();
-  expect(props.workspace.close).not.toHaveBeenCalled();
-  props.workspace.collapsed = true;
-  render(props);
-  expect(button('content.designReview.workspaceExpand').getAttribute('aria-expanded')).toBe(
-    'false'
-  );
-  const collapsedBody = host.querySelector<HTMLElement>('header')!
-    .nextElementSibling as HTMLElement | null;
-  expect(collapsedBody).not.toBeNull();
-  expect(collapsedBody!.hidden).toBe(true);
-  expect(collapsedBody!.style.display).toBe('none');
-  expect(host.querySelector('[data-tool-fields="inspect"]')).not.toBeNull();
-  act(() => button('content.designReview.workspaceExpand').click());
+  expect(host.querySelector('header button[aria-expanded]')).toBeNull();
+  expect(host.querySelector('header')?.className).toContain('border-b border-transparent');
+  expect(host.querySelector('footer')?.className).toContain('border-t border-transparent');
   act(() => button('content.designReview.close').click());
   expect(props.workspace.close).toHaveBeenCalledOnce();
   expect(props.actions.close).not.toHaveBeenCalled();
-  props.workspace.collapsed = false;
-  render(props);
-  expect(collapsedBody!.hidden).toBe(false);
   expect(host.querySelector('[data-tool-fields="inspect"]')).not.toBeNull();
   act(() => button('content.designReview.workspaceComment').click());
   expect(props.workspace.comment).toHaveBeenCalledOnce();

@@ -448,9 +448,6 @@ function MeasureGeometry({
             .replace('{bottom}', formatMeasureNumber(model.geometry.insets.bottom))}
         </p>
       ) : null}
-      <p className="text-[12px] leading-[16px] text-[var(--sniptale-color-text-secondary)]">
-        {translate('content.designReview.measureGeometryHint')}
-      </p>
     </div>
   );
 }
@@ -495,6 +492,7 @@ function MeasureDifferences({
           variant="structural"
           level="group"
           summaryLayout="inline"
+          atomicToggle
           label={translate(GROUP_LABELS[item.group] ?? 'content.designReview.inspectStyles')}
           summary={String(item.values.length)}
           open={activeGroup === item.group}
