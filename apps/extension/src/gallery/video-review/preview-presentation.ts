@@ -134,6 +134,8 @@ interface Dependencies<Scene, Prepared, Captured, Completed> {
   maximumQueuedFrames?(): number | undefined;
   /** Opt in only when preparation and capture retain one immutable gesture frame packet. */
   canCoalesceInteraction?(previous: Scene, next: Scene): boolean;
+  /** Independent unclocked samples in one immutable generation may publish in request order. */
+  coalescePausedSamples?: boolean;
   /** Opt in only when every active playing request is provably unchanged on the next scene. */
   canAdoptPlayingScene?(
     previous: Scene,
@@ -797,12 +799,17 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         next.visible &&
         !state.playing &&
         !next.playing &&
-        state.interacting &&
-        next.interacting &&
         state.frameRate === next.frameRate &&
         state.detailedPaused === next.detailedPaused &&
-        state.pausedTime === next.pausedTime &&
-        dependencies.canCoalesceInteraction?.(state.scene, next.scene);
+        ((state.interacting &&
+          next.interacting &&
+          state.pausedTime === next.pausedTime &&
+          dependencies.canCoalesceInteraction?.(state.scene, next.scene)) ||
+          (dependencies.coalescePausedSamples &&
+            !state.interacting &&
+            !next.interacting &&
+            state.generation === next.generation &&
+            state.scene === next.scene));
       const adopting =
         changed &&
         !coalescing &&

@@ -25,7 +25,7 @@ const telemetry: RecordingTelemetryEntry = {
   signals: [],
   actionEvents: [],
 };
-function setup() {
+function setup(previewRetention = false, archive?: RecordingTelemetryEntry['recordingEvents']) {
   const advanced = createQuickEditAdvancedState();
   advanced.ui.mode = 'advanced';
   advanced.clickAnimations = [
@@ -65,8 +65,9 @@ function setup() {
     {
       project,
       source,
-      telemetry,
+      telemetry: { ...telemetry, ...(archive ? { recordingEvents: archive } : {}) },
       advanced,
+      previewRetention,
       edits: [
         {
           id: 'speed',
@@ -106,6 +107,41 @@ it('retains two endpoint windows and refuses a read after cancellation', async (
   await expect(
     owner.read(500, 125, { width: 160, height: 90, frameDuration: 1 / 30 }, signal)
   ).rejects.toThrow();
+  owner.dispose();
+});
+const compactArchive: NonNullable<RecordingTelemetryEntry['recordingEvents']> = {
+  format: 'recording-events-v1',
+  formatVersion: 1,
+  algorithm: 'lossless-v1',
+  encoding: 'json-utf8-v1',
+  eventStreamId: 'a'.repeat(32),
+  streamSha256: 'b'.repeat(64),
+  finalized: true,
+  state: 'incomplete',
+  totalBlocks: 4,
+  totalBytes: 8000,
+  totalRecords: 24,
+};
+it('retains a compact advisory archive and its derived scene across distant and repeated samples', async () => {
+  const { owner, reader } = setup(true, compactArchive);
+  const output = { width: 160, height: 90, frameDuration: 1 / 30 };
+  const first = await owner.read(100, 25, output);
+  const last = await owner.read(500, 125, output);
+  const reverse = await owner.read(100, 25, output);
+  expect(reader.read).toHaveBeenCalledExactlyOnceWith(100, { start: 0, end: 1000 }, undefined);
+  expect(last.effective).toBe(first.effective);
+  expect(reverse.clickCues).toBe(first.clickCues);
+  owner.dispose();
+});
+it('uses bounded coverage rather than rereading each position in an oversized advisory archive', async () => {
+  const { owner, reader } = setup(true, { ...compactArchive, totalBlocks: 24 });
+  const output = { width: 160, height: 90, frameDuration: 1 / 30 };
+  const first = await owner.read(100, 25, output);
+  const inside = await owner.read(110, 27.5, output);
+  expect(inside.effective).toBe(first.effective);
+  expect(reader.read).toHaveBeenCalledExactlyOnceWith(100, { start: 16, end: 184 }, undefined);
+  await owner.read(500, 125, output);
+  expect(reader.read).toHaveBeenLastCalledWith(500, { start: 416, end: 584 }, undefined);
   owner.dispose();
 });
 it('propagates a source read failure and releases the history owner', async () => {

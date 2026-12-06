@@ -218,6 +218,8 @@ type Frame = {
   pausedAtPlaybackQuality?: boolean;
   exportEnhancer?: ExportEnhancer;
   recordingHistory?: ReviewRecordingRenderSource;
+  /** The prepared scene already contains the exact current frame's recording facts. */
+  recordingHistoryPrepared?: true;
   recordedCursorAt?:
     | ((sourceTime: number, signal: AbortSignal) => Promise<ReviewCursorRecordedFacts | null>)
     | undefined;
@@ -1033,6 +1035,12 @@ async function drawPreparedFrame(
   const historyScenes = new Map<string, Promise<Scene>>();
   const readHistoryScene = (resultTime: number, sourceTime: number): Promise<Scene> => {
     if (!frame.recordingHistory && !frame.recordedCursorAt) return Promise.resolve(prepared.scene);
+    if (
+      frame.recordingHistoryPrepared &&
+      resultTime === frame.resultTime &&
+      sourceTime === frame.sourceTime
+    )
+      return Promise.resolve(prepared.scene);
     const key = frame.recordingHistory ? `${sourceTime}:${resultTime}` : `cursor:${sourceTime}`;
     let pending = historyScenes.get(key);
     if (!pending) {

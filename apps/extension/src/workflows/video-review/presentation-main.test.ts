@@ -50,7 +50,11 @@ const io = vi.hoisted(() => ({
   audio: vi.fn(),
   rendererOptions: vi.fn(),
   prepare: vi.fn(),
+  prepareFrameInputs: vi.fn(),
+  previewAcquire: vi.fn(),
+  previewDispose: vi.fn(),
   render: vi.fn(),
+  renderPresentation: vi.fn(),
   realRenderer: false,
   retainedSpatialBytes: 0,
   resolution: 1000,
@@ -61,6 +65,15 @@ const io = vi.hoisted(() => ({
   missingSample: false,
   allocation: 4096,
   captionConflicts: [] as ReviewCaptionConflict[],
+}));
+
+vi.mock('../video/preview-source', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../video/preview-source')>()),
+  createPreviewSourceProvider: () => ({
+    acquire: io.previewAcquire,
+    retainSources: vi.fn(),
+    dispose: io.previewDispose,
+  }),
 }));
 
 it('forwards the borrowed export enhancer without transferring its job ownership', async () => {
@@ -160,9 +173,17 @@ vi.mock('./render-preview', async (importOriginal) => {
                 maximumManagedBytes: graph.maximumManagedBytes + io.retainedSpatialBytes,
               });
             },
+            prepareFrameInputs: io.prepareFrameInputs,
             render: async (_prepared: unknown, frame: unknown) => {
               await io.render(frame);
               return args.resources.canvas('publication', { width: 64, height: 36 });
+            },
+            renderPresentation: async (_prepared: unknown, frame: unknown) => {
+              await io.renderPresentation(frame);
+              return {
+                ...args.resources.canvas('publication', { width: 64, height: 36 }),
+                outputKind: 'canvas2d',
+              };
             },
             dispose: vi.fn(),
           };
@@ -226,6 +247,8 @@ beforeEach(() => {
   io.allocation = 4096;
   io.captionConflicts = [];
   io.prepare.mockResolvedValue(undefined);
+  io.prepareFrameInputs.mockReturnValue(undefined);
+  io.previewAcquire.mockResolvedValue(null);
   io.audio.mockResolvedValue(null);
   io.render.mockImplementation(() => undefined);
   io.sample.mockImplementation(async (time: number) => {
@@ -266,6 +289,163 @@ beforeEach(() => {
       return canvas;
     },
   });
+});
+
+it('publishes advisory surfaces through the live renderer and retains the previous result until release', async () => {
+  const owner = await open({
+    ...fixture(),
+    fragmentOffset: 0,
+    advisorySourceUrl: 'blob:recording',
+  });
+  const interest = new AbortController().signal;
+  const first = await owner.renderAdvisoryAtTime(1.2, interest, vi.fn());
+  const second = await owner.renderAdvisoryAtTime(1.3, interest, vi.fn());
+  expect(first.canvas).not.toBe(second.canvas);
+  expect(io.renderPresentation).toHaveBeenCalledTimes(2);
+  expect(io.render).not.toHaveBeenCalled();
+  const firstRevision = io.prepare.mock.calls[0]?.[3];
+  expect(firstRevision).toBe(io.prepare.mock.calls[0]?.[0]);
+  expect(io.prepare.mock.calls[1]?.[3]).toBe(firstRevision);
+  first.release();
+  owner.dispose();
+  // The main player can take over after the advisory owner has retired.
+  expect(second.canvas.width).toBe(64);
+  expect(io.inputs[0]?.dispose).not.toHaveBeenCalled();
+  second.release();
+  expect(io.inputs[0]?.dispose).toHaveBeenCalledOnce();
+});
+
+it('declares an exact advisory frame before capture and reuses the shared source provider', async () => {
+  const scope = { ready: Promise.resolve(), release: vi.fn() };
+  io.prepareFrameInputs.mockReturnValue(scope);
+  const release = vi.fn(),
+    draw = vi.fn();
+  io.previewAcquire.mockImplementation(async ([demand]) => ({
+    bindings: new Map([
+      ['source', { timestamp: demand.time, source: { sourceWidth: 64, sourceHeight: 36, draw } }],
+    ]),
+    release,
+  }));
+  const owner = await open({
+    ...fixture(),
+    fragmentOffset: 0,
+    renderer: 'gpu',
+    preparedScene: true,
+    advisorySourceUrl: 'blob:recording',
+  });
+  const frame = await owner.renderAtTime(1.25);
+  expect(io.previewAcquire).toHaveBeenCalledWith(
+    [
+      expect.objectContaining({
+        id: 'source',
+        url: 'blob:recording',
+        time: 1.25,
+        sourceTimeGrid: { start: 0, end: 3 },
+      }),
+    ],
+    expect.any(AbortSignal),
+    expect.objectContaining({ discontinuity: true })
+  );
+  expect(io.prepareFrameInputs).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ resultTime: 1.25, firstUse: 1.25 }),
+    expect.any(AbortSignal)
+  );
+  expect(io.prepareFrameInputs.mock.invocationCallOrder[0]).toBeLessThan(
+    io.previewAcquire.mock.invocationCallOrder[0]!
+  );
+  expect(io.single).not.toHaveBeenCalled();
+  expect(io.render).toHaveBeenCalledWith(
+    expect.objectContaining({
+      resultTime: 1.25,
+      source: expect.objectContaining({ timestamp: 1.25 }),
+      annotationInputs: scope,
+    })
+  );
+  expect(release).toHaveBeenCalledOnce();
+  expect(scope.release).toHaveBeenCalledOnce();
+  frame.release();
+  (await owner.renderAtTime(1.5)).release();
+  (await owner.renderAtTime(0.75)).release();
+  expect(io.previewAcquire.mock.calls.map(([, , options]) => options.discontinuity)).toEqual([
+    true,
+    false,
+    true,
+  ]);
+  expect(release).toHaveBeenCalledTimes(3);
+  owner.dispose();
+  expect(io.previewDispose).toHaveBeenCalledOnce();
+});
+
+it('retires an obsolete advisory lease and all required inputs before accepting a new sample', async () => {
+  const begun = Promise.withResolvers<void>();
+  const result = Promise.withResolvers<unknown>();
+  const release = vi.fn();
+  const scope = { ready: Promise.resolve(), release: vi.fn() };
+  io.prepareFrameInputs.mockReturnValue(scope);
+  io.previewAcquire.mockImplementationOnce(() => {
+    begun.resolve();
+    return result.promise;
+  });
+  const owner = await open({
+    ...fixture(),
+    fragmentOffset: 0,
+    preparedScene: true,
+    advisorySourceUrl: 'blob:recording',
+  });
+  const controller = new AbortController();
+  const obsolete = owner.renderAtTime(1, controller.signal);
+  await begun.promise;
+  controller.abort();
+  result.resolve({
+    bindings: new Map([
+      ['source', { timestamp: 1, source: { sourceWidth: 64, sourceHeight: 36, draw: vi.fn() } }],
+    ]),
+    release,
+  });
+  await expect(obsolete).rejects.toMatchObject({ name: 'AbortError' });
+  expect(release).toHaveBeenCalledOnce();
+  expect(scope.release).toHaveBeenCalledOnce();
+  expect(io.render).not.toHaveBeenCalled();
+  const next = await owner.renderAtTime(2);
+  expect(io.render).toHaveBeenCalledWith(expect.objectContaining({ resultTime: 2 }));
+  next.release();
+});
+
+it('starts the declared independent camera sample while the advisory primary decoder waits', async () => {
+  const args = fixture();
+  args.fragmentOffset = 0;
+  args.advisorySourceUrl = 'blob:recording';
+  args.preparedScene = true;
+  args.effective.webcam = createQuickEditWebcam(
+    'project-asset:camera',
+    { width: 64, height: 36 },
+    { width: 64, height: 36 }
+  );
+  args.effective.webcam.offsetSeconds = 0.5;
+  const owner = await open(args);
+  const blocked = Promise.withResolvers<unknown>();
+  const cameraStarted = Promise.withResolvers<void>();
+  const implementation = io.sample.getMockImplementation()!;
+  io.sample.mockImplementation(async (time: number) => {
+    cameraStarted.resolve();
+    return implementation(time);
+  });
+  io.previewAcquire.mockReturnValueOnce(blocked.promise);
+  const pending = owner.renderAtTime(1.25);
+  await cameraStarted.promise;
+  expect(io.render).not.toHaveBeenCalled();
+  blocked.resolve({
+    bindings: new Map([
+      ['source', { timestamp: 1.25, source: { sourceWidth: 64, sourceHeight: 36, draw: vi.fn() } }],
+    ]),
+    release: vi.fn(),
+  });
+  const output = await pending;
+  expect(io.render).toHaveBeenCalledWith(
+    expect.objectContaining({ camera: expect.objectContaining({ representedMediaTime: 0.75 }) })
+  );
+  output.release();
 });
 afterEach(() => {
   for (const owner of owners.splice(0)) owner.dispose();
@@ -1138,6 +1318,38 @@ it('retains one accounted transition pair for sequential export and releases it 
   outside.release();
   owner.dispose();
   for (const sample of io.samples) expect(sample.close).toHaveBeenCalledOnce();
+});
+
+it('retains exact advisory transition endpoints across pointer samples and reversal', async () => {
+  const args = fixture();
+  args.fragmentOffset = 0;
+  args.advisorySourceUrl = 'blob:recording';
+  args.preparedScene = true;
+  args.edits = [
+    {
+      id: 'cut',
+      kind: 'cut',
+      start: 0.5,
+      end: 1,
+      requestedStart: 0.5,
+      requestedEnd: 1,
+      transition: { type: 'dissolve', before: 0.5, after: 0.5 },
+    },
+  ];
+  const owner = await open(args);
+  const first = await owner.renderAtTime(0.25);
+  const endpoints = io.render.mock.calls[0]![0].transition.frames;
+  first.release();
+  (await owner.renderAtTime(0.4)).release();
+  (await owner.renderAtTime(0.25, new AbortController().signal)).release();
+  expect(
+    io.render.mock.calls.slice(1).every(([frame]) => frame.transition.frames === endpoints)
+  ).toBe(true);
+  expect(endpoints.left.close).not.toHaveBeenCalled();
+  expect(endpoints.right.close).not.toHaveBeenCalled();
+  (await owner.renderAtTime(1.25)).release();
+  expect(endpoints.left.close).toHaveBeenCalledOnce();
+  expect(endpoints.right.close).toHaveBeenCalledOnce();
 });
 
 it('holds export transition sources until an interrupted render settles', async () => {

@@ -16,7 +16,8 @@ import { useReviewPlayback } from './use-playback';
 import { createReviewPlaybackPresentationClock } from './playback-presentation-clock.test-support';
 
 const io = vi.hoisted(() => ({ create: vi.fn() }));
-vi.mock('../../workflows/video-review/recording-review', () => ({
+vi.mock('../../workflows/video-review/recording-review', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../workflows/video-review/recording-review')>()),
   createReviewRecordingHistorySource: io.create,
 }));
 const source = { duration: 20, width: 160, height: 90, mimeType: 'video/mp4', size: 10 };

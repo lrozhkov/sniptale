@@ -259,10 +259,15 @@ export async function createReviewWebcamRenderer(
     return {
       duration,
       dispose: release,
-      async readFrame(sourceTime: number, resultTime: number, tick?: number) {
+      async readFrame(
+        sourceTime: number,
+        resultTime: number,
+        tick?: number,
+        planned?: NonNullable<ReturnType<typeof quickEditWebcamFrameAt>>
+      ) {
         signal.throwIfAborted();
         if (disposed) throw missingFrame();
-        const frame = quickEditWebcamFrameAt(webcam, sourceTime, duration, resultTime);
+        const frame = planned ?? quickEditWebcamFrameAt(webcam, sourceTime, duration, resultTime);
         if (!frame) return null;
         if (plannedFrames && tick !== undefined)
           decoder ??= createPresentationDecoder(sink, visibleSchedule, signal, {

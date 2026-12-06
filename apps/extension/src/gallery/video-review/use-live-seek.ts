@@ -21,71 +21,132 @@ import { resolveReviewOutputProfile } from '../../workflows/video-review/render-
 import type { QuickPreviewPreferences } from '../../features/video/preview/quick-preferences';
 import type { LoadedReview } from './use-session';
 import type { useReviewEditorState } from './use-editor-state';
+import {
+  createReviewPreviewPresentation,
+  ReviewObsoletePresentation,
+} from './preview-presentation';
+import { resolveGalleryPreviewRollout } from './preview-rollout';
 
 type Frame = Pick<
-  Awaited<ReturnType<Awaited<ReturnType<typeof createReviewPresentationMain>>['renderAtTime']>>,
+  Awaited<
+    ReturnType<Awaited<ReturnType<typeof createReviewPresentationMain>>['renderAdvisoryAtTime']>
+  >,
   'canvas' | 'release'
 >;
-type Renderer = { renderAtTime(time: number): Promise<Frame>; dispose(): void };
+type Renderer = {
+  renderAtTime(time: number, signal: AbortSignal): Promise<Frame>;
+  dispose(): void;
+};
 
-/** Advisory seeking owns one decoder job and only the newest pending time; it never drives transport. */
+/** Advisory samples use the presentation scheduler without driving the transport clock. */
 export function createReviewLiveSeekQueue(
   open: (signal: AbortSignal) => Promise<Renderer>,
-  present: (frame: Frame, time: number) => void,
+  present: (frame: Frame, time: number) => boolean | void,
   clear: () => void
 ) {
   const controller = new AbortController();
   let renderer: Renderer | null = null;
-  let pending: { time: number; revision: number } | null = null;
-  let revision = 0;
-  let running = false;
+  let pass = 0;
+  let previous: number | null = null;
+  let direction = 0;
   let disposed = false;
-  const pump = async () => {
-    if (running || disposed || !pending) return;
-    running = true;
-    try {
+  let nextTick = 0;
+  const ticks = new Set<number>();
+  const scheduler = createReviewPreviewPresentation<
+    number,
+    Renderer,
+    number,
+    { frame: Frame; retained: boolean }
+  >({
+    coalescePausedSamples: true,
+    allowImmediateInteractionFrames: true,
+    // Pointer events provide demand; no continuous playback clock is needed.
+    requestTick(callback) {
+      const id = ++nextTick;
+      ticks.add(id);
+      queueMicrotask(() => {
+        if (ticks.delete(id)) callback();
+      });
+      return id;
+    },
+    cancelTick(id) {
+      ticks.delete(id);
+    },
+    now: () => performance.now(),
+    sampleTime: (request) => request?.time ?? 0,
+    async prepare() {
       if (!renderer) {
         const opened = await open(controller.signal);
         if (disposed) {
           opened.dispose();
-          return;
+          throw new ReviewObsoletePresentation();
         }
         renderer = opened;
       }
-      while (pending && !disposed) {
-        const request = pending;
-        pending = null;
-        const frame = await renderer.renderAtTime(request.time);
-        try {
-          if (!disposed && request.revision === revision) present(frame, request.time);
-        } finally {
-          frame.release();
-        }
-      }
-    } catch {
+      return { value: renderer, release() {} };
+    },
+    capture(_renderer, time) {
+      return { value: time, release() {} };
+    },
+    async render(owner, time, _request, signal) {
+      const frame = await owner.renderAtTime(time, signal);
+      const value = { frame, retained: false };
+      return {
+        value,
+        release: () => {
+          if (!value.retained) frame.release();
+        },
+      };
+    },
+    publish(value, request) {
+      value.retained = present(value.frame, request.time) === true;
+    },
+    onError() {
       renderer?.dispose();
       renderer = null;
-      pending = null;
+      previous = null;
+      direction = 0;
+      pass++;
       if (!disposed) clear();
-    } finally {
-      running = false;
-      if (pending && !disposed) void pump();
-    }
+    },
+  });
+  const update = (time: number | null) => {
+    scheduler.update({
+      scene: pass,
+      generation: String(pass),
+      visible: time !== null,
+      playing: false,
+      interacting: false,
+      frameRate: null,
+      detailedPaused: false,
+      pausedTime: time ?? 0,
+    });
   };
   return {
     request(time: number | null) {
       if (disposed) return;
-      const next = ++revision;
-      pending =
-        time !== null && Number.isFinite(time) && time >= 0 ? { time, revision: next } : null;
-      if (pending) void pump();
-      else clear();
+      if (time === null || !Number.isFinite(time) || time < 0) {
+        previous = null;
+        direction = 0;
+        pass++;
+        update(null);
+        clear();
+        return;
+      }
+      if (previous !== null) {
+        const next = Math.sign(time - previous);
+        if (next !== 0) {
+          if (direction !== 0 && next !== direction) pass++;
+          direction = next;
+        }
+      }
+      previous = time;
+      update(time);
     },
     dispose() {
       if (disposed) return;
       disposed = true;
-      pending = null;
-      ++revision;
+      scheduler.dispose();
       controller.abort();
       renderer?.dispose();
       renderer = null;
@@ -109,7 +170,7 @@ type LiveSeekState = {
   keyCues: EditorState['keyCues'];
   clickCues: EditorState['clickCues'];
 };
-type LiveSeekResource = Pick<LoadedReview, 'file' | 'telemetry' | 'historyProject'> & {
+type LiveSeekResource = Pick<LoadedReview, 'file' | 'url' | 'telemetry' | 'historyProject'> & {
   session: Pick<LoadedReview['session'], 'readAnnotationResource'>;
 };
 
@@ -125,7 +186,8 @@ export function useReviewLiveSeek(
   const [localEnabled, setLocalEnabled] = useState(true);
   const enabled = preference?.enabled ?? localEnabled;
   const setEnabled = preference?.onChange ?? setLocalEnabled;
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const host = useRef<HTMLDivElement>(null);
+  const front = useRef<Frame | null>(null);
   const queue = useRef<ReturnType<typeof createReviewLiveSeekQueue> | null>(null);
   const [presented, setPresented] = useState<{
     input: object;
@@ -141,17 +203,29 @@ export function useReviewLiveSeek(
   } | null>(null);
   const latest = useRef({ time: state.resultTime, enabled, blocked, resource });
   latest.current = { time: state.resultTime, enabled, blocked, resource };
+  const releaseFront = useCallback(() => {
+    const previous = front.current;
+    front.current = null;
+    if (host.current) {
+      host.current.replaceChildren();
+      delete host.current.dataset['time'];
+    }
+    previous?.release();
+  }, []);
+  useLayoutEffect(() => releaseFront, [releaseFront]);
   const dismiss = useCallback(() => {
     if (handoff.current || !shown.current) return;
     setPresented(null);
     shown.current = null;
-  }, []);
+    releaseFront();
+  }, [releaseFront]);
   const cancelHandoff = useCallback(() => {
     if (!handoff.current && !shown.current) return;
     handoff.current = null;
     shown.current = null;
+    releaseFront();
     setPresented(null);
-  }, []);
+  }, [releaseFront]);
   const { advanced, snapshot, source, exporter, keyCues, clickCues } = state;
   const edits = useMemo(
     () => resolveQuickEditEffectiveEdits(snapshot.document.edits, advanced.ui.mode),
@@ -183,6 +257,9 @@ export function useReviewLiveSeek(
       });
       return {
         file: resource.file,
+        ...(resolveGalleryPreviewRollout().preparedScene
+          ? { advisorySourceUrl: resource.url, preparedScene: true, prepareTransitions: true }
+          : {}),
         index: exporter.index,
         edits,
         effective,
@@ -231,6 +308,7 @@ export function useReviewLiveSeek(
                 source,
                 advanced,
                 edits,
+                previewRetention: true,
               })
             : null;
         try {
@@ -246,7 +324,13 @@ export function useReviewLiveSeek(
             ...(history ? { recordingHistory: history } : {}),
           });
           return {
-            renderAtTime: main.renderAtTime,
+            renderAtTime: (time, interest) =>
+              main.renderAdvisoryAtTime(time, interest, (canvas) => {
+                if (!host.current) throw new ReviewObsoletePresentation();
+                canvas.hidden = true;
+                canvas.className = 'absolute inset-0 h-full w-full';
+                host.current.append(canvas);
+              }),
             dispose() {
               main.dispose();
               history?.dispose();
@@ -259,15 +343,21 @@ export function useReviewLiveSeek(
       },
       (frame, time) => {
         if (handoff.current || anchor !== latest.current.time) return;
-        const node = canvas.current;
-        const context = node?.getContext('2d');
-        if (!node || !context) return;
-        if (node.width !== frame.canvas.width) node.width = frame.canvas.width;
-        if (node.height !== frame.canvas.height) node.height = frame.canvas.height;
-        context.clearRect(0, 0, node.width, node.height);
-        context.drawImage(frame.canvas, 0, 0);
+        const node = host.current;
+        if (!node) return;
+        frame.canvas.className = 'absolute inset-0 h-full w-full';
+        frame.canvas.hidden = false;
+        node.replaceChildren(frame.canvas);
+        node.dataset['time'] = String(time);
+        const previousFront = front.current;
+        front.current = frame;
+        previousFront?.release();
+        const previous = shown.current;
         shown.current = { input, anchor, time };
-        setPresented(shown.current);
+        // Coordinates and completed pixels advance independently of editor React commits.
+        if (!previous || previous.input !== input || previous.anchor !== anchor)
+          setPresented(shown.current);
+        return true;
       },
       dismiss
     );
@@ -370,7 +460,7 @@ export function useReviewLiveSeek(
   return {
     enabled,
     setEnabled,
-    canvas,
+    host,
     hover,
     clear,
     hold,
@@ -384,6 +474,5 @@ export function useReviewLiveSeek(
       !blocked &&
       ((handoff.current?.frame === presented && handoff.current.resource === resource) ||
         (presented.input === input && presented.anchor === state.resultTime)),
-    time: presented?.time ?? null,
   };
 }

@@ -460,7 +460,7 @@ function ReviewTimelineSurface(
             />
             <ReviewTimelineResizeGuide
               key={props.sourceId}
-              hover={hover.hover}
+              hoverSource={hover.source}
               viewport={viewport}
               gutter={gutter}
               width={Math.max(1, width * zoom)}

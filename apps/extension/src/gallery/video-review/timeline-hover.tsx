@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
   type PointerEvent,
   type RefObject,
@@ -29,6 +30,25 @@ type Hover = {
   pointerX?: number;
   pointerY?: number;
 };
+function createHoverSource() {
+  let current: Hover | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    read: () => current,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    publish(next: Hover | null) {
+      if (current === next) return;
+      current = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+type HoverSource = ReturnType<typeof createHoverSource>;
+const readEmptyHover = () => null;
+const subscribeEmptyHover = () => () => {};
 export type ReviewPlacementHints = Partial<
   Record<'source' | 'focus' | 'original', string | undefined>
 >;
@@ -61,12 +81,22 @@ const rangeCursor = `url("data:image/svg+xml,${encodeURIComponent(cursorSvg)}") 
 
 /** Hover is advisory; pointer gestures keep their own capture and commit owner. */
 export function useReviewTimelineHover(options: HoverOptions) {
-  const [hover, setHover] = useState<Hover | null>(null);
+  const [source] = useState(createHoverSource);
+  const [lane, setLane] = useState<HoverLane | null>(null);
+  const publish = useCallback(
+    (next: Hover | null) => {
+      const previousLane = source.read()?.lane ?? null;
+      source.publish(next);
+      const nextLane = next?.lane ?? null;
+      if (previousLane !== nextLane) setLane(nextLane);
+    },
+    [source]
+  );
   const { onPreview } = options;
   const clear = useCallback(() => {
-    setHover(null);
+    publish(null);
     onPreview?.(null);
-  }, [onPreview]);
+  }, [onPreview, publish]);
   useEffect(
     () => clear(),
     [
@@ -95,7 +125,7 @@ export function useReviewTimelineHover(options: HoverOptions) {
         '[data-ui="gallery.videoReview.webcamTrack"],[data-ui="gallery.videoReview.historyTrack"]'
       )
     ) {
-      setHover(null);
+      publish(null);
       options.onPreview?.(
         event.buttons === 0 ? planeTime(event, options.duration, options.gutter) : null
       );
@@ -111,7 +141,7 @@ export function useReviewTimelineHover(options: HoverOptions) {
         options.annotationEnabled
       );
     if (hit === 'item' || hit === 'control') {
-      setHover(null);
+      publish(null);
       options.onPreview?.(
         event.buttons === 0 ? planeTime(event, options.duration, options.gutter) : null
       );
@@ -123,8 +153,7 @@ export function useReviewTimelineHover(options: HoverOptions) {
       lane === 'source' && options.snapRangePreview && options.boundaries?.length
         ? nearestReviewBoundary(pointerTime, options.boundaries)
         : pointerTime;
-    options.onPreview?.(event.buttons === 0 ? time : null);
-    setHover({
+    publish({
       time,
       pointerX: x,
       pointerY: event.clientY - bounds.top,
@@ -135,10 +164,11 @@ export function useReviewTimelineHover(options: HoverOptions) {
       snapped: time !== pointerTime,
       lane,
     });
+    options.onPreview?.(event.buttons === 0 ? time : null);
   };
   const blocked =
-    hover && (hover.lane === 'source' || hover.lane === 'focus' || hover.lane === 'original')
-      ? options.placementHints?.[hover.lane]
+    lane && (lane === 'source' || lane === 'focus' || lane === 'original')
+      ? options.placementHints?.[lane]
       : undefined;
   return {
     reason: blocked,
@@ -146,27 +176,29 @@ export function useReviewTimelineHover(options: HoverOptions) {
     clear,
     cursor: blocked
       ? 'crosshair'
-      : !options.busy &&
-          hover &&
-          hover.lane !== 'seek' &&
-          hover.lane !== 'text' &&
-          hover.lane !== 'track'
+      : !options.busy && lane && lane !== 'seek' && lane !== 'text' && lane !== 'track'
         ? rangeCursor
         : 'default',
-    hover,
+    source,
   };
 }
 
 /** Preview marker stays above the sticky ruler (z-40) and never captures input. */
 export function ReviewTimelineHoverGuide(props: {
-  hover: Hover | null;
+  hover?: Hover | null;
+  hoverSource?: HoverSource | undefined;
   resizing?: boolean;
   label?: ReactNode;
   viewport: RefObject<HTMLDivElement | null>;
   gutter: number;
   width: number;
 }) {
-  const { hover } = props;
+  // Only the marker subscribes to coordinates; lanes keep their committed render.
+  const liveHover = useSyncExternalStore(
+    props.hoverSource?.subscribe ?? subscribeEmptyHover,
+    props.hoverSource?.read ?? readEmptyHover
+  );
+  const hover = props.hoverSource ? liveHover : (props.hover ?? null);
   const active = hover !== null;
   const label = useRef<HTMLSpanElement>(null);
   const [labelWidth, setLabelWidth] = useState(70);

@@ -1,8 +1,11 @@
 import type { ReviewRecordingRenderSource } from './recording-render';
 import { createPresentationDecoder } from './presentation-decoder';
 import {
+  createPreviewSourceProvider,
   readPreviewSourceLeadingSampleTime,
   reviewSourceTimeOnGrid,
+  type PreviewSourceBinding,
+  type PreviewSourceLease,
 } from '../video/preview-source';
 import { ALL_FORMATS, BlobSource, Input, VideoSampleSink, type InputAudioTrack } from 'mediabunny';
 import type { PresentationCandidate } from '../../features/video/review/presentation-sequence';
@@ -18,6 +21,7 @@ import { createReviewDecodedSampleSink } from './decoded-video-sample';
 import { createReviewTransitionFrames } from './cut-transition-frames';
 import { createReviewWebcamRenderer } from './render-webcam';
 import { createReviewPreviewRenderer } from './render-preview';
+import { planReviewPreviewFrameInputs } from './preview-frame-inputs';
 import { createPreviewRenderResources } from './preview-render-resources';
 import { resolvePreviewRenderAllocation } from './preview-render-allocation';
 import type { PreviewRenderAllocationInput } from './preview-render-allocation';
@@ -27,10 +31,25 @@ import type { ReviewTimeSegment } from '../../features/video/review/time-segment
 import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
 
 type Renderer = ReturnType<typeof createReviewPreviewRenderer>;
+type PresentedOutput = Awaited<ReturnType<Renderer['renderPresentation']>>;
+type CanvasOutput = Awaited<ReturnType<Renderer['render']>>;
+type RenderOutput = PresentedOutput | CanvasOutput;
+type RenderPrepared<Output extends RenderOutput> = (
+  prepared: Parameters<Renderer['render']>[0],
+  frame: Parameters<Renderer['render']>[1],
+  signal: AbortSignal
+) => Promise<Output>;
 type Scene = Parameters<Renderer['prepare']>[0];
 type Frame = Parameters<Renderer['render']>[1];
 type SampleSink = ReturnType<typeof createReviewDecodedSampleSink>;
 type Camera = Awaited<ReturnType<typeof createReviewWebcamRenderer>>;
+type PrimaryCapture =
+  | { binding: PreviewSourceBinding; lease: PreviewSourceLease; sample?: never }
+  | {
+      sample: NonNullable<Awaited<ReturnType<SampleSink['getSample']>>>;
+      lease?: never;
+      binding?: never;
+    };
 import type { ExportEnhancer } from '../../features/video/composition/export-enhancement/enhancer';
 
 export interface ReviewPresentationMainInput {
@@ -41,6 +60,8 @@ export interface ReviewPresentationMainInput {
   renderer?: import('../../features/video/preview/preferences').VideoPreviewRenderer;
   /** The presentation consumer can select prepared GPU execution for its own render. */
   preparedScene?: boolean | undefined;
+  /** An advisory consumer owns an independent position in the common preview decoder. */
+  advisorySourceUrl?: string;
   prepareTransitions?: boolean;
   exportEnhancer?: ExportEnhancer;
   recordingHistory?: ReviewRecordingRenderSource;
@@ -77,6 +98,7 @@ export async function createReviewPresentationMain(args: ReviewPresentationMainI
     return {
       render: owner.render.bind(owner),
       renderAtTime: owner.renderAtTime.bind(owner),
+      renderAdvisoryAtTime: owner.renderAdvisoryAtTime.bind(owner),
       /** Borrowed from the same Input; expires on disposal or cancellation. */
       audioTrack: owner.audioTrack,
       dispose: owner.dispose,
@@ -102,13 +124,17 @@ class PresentationMain {
   private sink: SampleSink | null = null;
   private transitionSink: SampleSink | null = null;
   private decoder: ReturnType<typeof createPresentationDecoder> | null = null;
+  private readonly advisoryProvider;
+  private advisorySourceTime: number | undefined;
+  private advisoryUnsupported = false;
   private camera: Camera | null = null;
   private resolution = 0;
   private leadingSampleTime: number | undefined;
   private disposed = false;
   private busy = false;
   private frameGeneration = 0;
-  private front: Awaited<ReturnType<Renderer['render']>> | null = null;
+  private readonly fronts = new Set<RenderOutput>();
+  private liveOutput = false;
   private sourceTime = 0;
   private resultTime = 0;
   private sourceBytes: number | null = null;
@@ -136,6 +162,9 @@ class PresentationMain {
       args.transitionFragment
     );
     this.input = new Input({ source: new BlobSource(args.file), formats: ALL_FORMATS });
+    this.advisoryProvider = args.advisorySourceUrl
+      ? createPreviewSourceProvider({ preparedPlayback: true, bidirectional: true })
+      : undefined;
     this.renderer = createReviewPreviewRenderer({
       resources: this.resources,
       renderer: args.renderer ?? 'legacy',
@@ -153,6 +182,8 @@ class PresentationMain {
 
   private graph = () => {
     if (!this.scene) throw new Error('Main presentation is not ready');
+    const front = this.fronts.values().next().value;
+    const retired = front?.outputKind === 'gpu-surface' && front.isRetiredProvider();
     return resolvePreviewRenderAllocation({
       scene: this.scene,
       dimensions: this.args.dimensions,
@@ -162,7 +193,10 @@ class PresentationMain {
       sourceBacking: this.scene.source,
       camera: { retainedBytes: null, activeBytes: this.cameraBytes },
       transitionBytes: this.transitionBytes,
-      previousFront: null,
+      previousFront: front ? { width: front.canvas.width, height: front.canvas.height } : null,
+      ...(this.liveOutput && this.args.renderer === 'gpu' ? { outputKind: 'gpu-surface' } : {}),
+      ...(front?.outputKind ? { previousFrontKind: front.outputKind } : {}),
+      ...(retired ? { previousProviderBytes: front.retainedProviderBytes() } : {}),
       assets: this.assets,
     });
   };
@@ -277,13 +311,7 @@ class PresentationMain {
         { ...this.args.dimensions.backing, frameDuration: 1 / (this.args.fps ?? 30) },
         signal
       );
-      this.scene = {
-        ...this.scene,
-        zoomRegions: history.effective.zoomRegions,
-        keys: history.keyCues,
-        clicks: history.clickCues,
-        recordedCursor: history.effective.recordedCursor,
-      };
+      this.applyHistory(history);
     }
     if (effective.captions) {
       this.scene = { ...this.scene, webcamDuration: this.camera?.duration };
@@ -298,6 +326,25 @@ class PresentationMain {
         prepared.release();
       }
     }
+  }
+
+  private applyHistory(history: Awaited<ReturnType<ReviewRecordingRenderSource['read']>>) {
+    const scene = this.scene!;
+    const { zoomRegions, recordedCursor } = history.effective;
+    if (
+      scene.zoomRegions === zoomRegions &&
+      scene.recordedCursor === recordedCursor &&
+      scene.keys === history.keyCues &&
+      scene.clicks === history.clickCues
+    )
+      return;
+    this.scene = {
+      ...scene,
+      zoomRegions,
+      recordedCursor,
+      keys: history.keyCues,
+      clicks: history.clickCues,
+    };
   }
 
   private *plannedSourceTimes() {
@@ -349,6 +396,7 @@ class PresentationMain {
       return {
         sampleTime: sourceTime,
         sourceTime,
+        sourceTimeGrid: undefined,
         resultTime: this.args.fragmentOffset + localTime,
         localTime,
       };
@@ -372,6 +420,7 @@ class PresentationMain {
     return {
       sampleTime,
       sourceTime,
+      sourceTimeGrid: { start: segment.sourceStart, end: segment.sourceEnd },
       resultTime: this.args.fragmentOffset + localTime,
       localTime,
     };
@@ -388,51 +437,132 @@ class PresentationMain {
     return this.renderFrame(
       this.map(candidate, options.heldMainLocalTime),
       candidate.tick,
+      this.renderCanvas,
       candidate.tick,
       !options.cameraEndpoint && candidate.mapping.kind === 'main' && !candidate.mapping.holdLast
     );
   }
 
   /** Ordinary export preserves the original segment-relative frame schedule. */
-  async renderAtTime(localTime: number) {
+  async renderAtTime(localTime: number, signal?: AbortSignal) {
     const generation = ++this.frameGeneration;
     return this.renderFrame(
       this.mapTime(localTime),
       generation,
-      this.args.plannedMainTimes ? generation - 1 : undefined
+      this.renderCanvas,
+      this.args.plannedMainTimes ? generation - 1 : undefined,
+      true,
+      signal
     );
   }
 
-  private async renderFrame(
+  private renderCanvas: RenderPrepared<CanvasOutput> = (prepared, frame, signal) =>
+    this.renderer.render(prepared, frame, signal);
+
+  /** The mounted advisory consumer owns the completed live surface until replacement or handoff. */
+  async renderAdvisoryAtTime(
+    localTime: number,
+    signal: AbortSignal,
+    attach: (canvas: HTMLCanvasElement) => void
+  ) {
+    this.liveOutput = true;
+    return this.renderFrame(
+      this.mapTime(localTime),
+      ++this.frameGeneration,
+      (prepared, frame, interest) =>
+        this.renderer.renderPresentation(prepared, frame, interest, (size, backend) => {
+          const lease = this.resources.presentationCanvas(size, backend);
+          try {
+            attach(lease.canvas);
+          } catch (error) {
+            lease.release();
+            throw error;
+          }
+          return {
+            ...lease,
+            release() {
+              lease.canvas.remove();
+              lease.release();
+            },
+          };
+        }),
+      undefined,
+      true,
+      signal
+    );
+  }
+
+  private async readAdvisorySource(
+    mapped: ReturnType<PresentationMain['mapTime']>,
+    signal: AbortSignal
+  ) {
+    const url = this.args.advisorySourceUrl;
+    if (!url || !this.advisoryProvider || this.advisoryUnsupported) return null;
+    const lease = await this.advisoryProvider.acquire(
+      [
+        {
+          id: 'source',
+          url,
+          time: mapped.sampleTime,
+          rangeStart: 0,
+          rangeEnd: this.args.index.duration,
+          holdEnd: true,
+          ...(mapped.sourceTimeGrid ? { sourceTimeGrid: mapped.sourceTimeGrid } : {}),
+        },
+      ],
+      signal,
+      {
+        discontinuity:
+          this.advisorySourceTime === undefined || mapped.sampleTime < this.advisorySourceTime,
+      }
+    );
+    if (signal.aborted) {
+      lease?.release();
+      signal.throwIfAborted();
+    }
+    if (!lease) this.advisoryUnsupported = true;
+    else this.advisorySourceTime = mapped.sampleTime;
+    return lease;
+  }
+
+  private async renderFrame<Output extends RenderOutput>(
     mapped: ReturnType<PresentationMain['mapTime']>,
     generation: number,
+    draw: RenderPrepared<Output>,
     plannedTick?: number,
-    useCameraSchedule = true
+    useCameraSchedule = true,
+    requestSignal?: AbortSignal
   ) {
-    if (this.disposed || this.busy || this.front)
+    if (this.disposed || this.busy || this.fronts.size >= (this.liveOutput ? 2 : 1))
       throw new Error('Main presentation frame is unavailable');
     this.busy = true;
     this.sourceTime = mapped.sourceTime;
     this.resultTime = mapped.resultTime;
-    const signal = this.controller.signal;
+    const signal = requestSignal
+      ? AbortSignal.any([this.controller.signal, requestSignal])
+      : this.controller.signal;
     const leases: { release(): void }[] = [];
+    const retainTransition =
+      this.args.transitionFrameRetention === 'transition' ||
+      (this.args.transitionFrameRetention !== 'frame' && !!this.args.advisorySourceUrl);
     const blend = reviewCutTransitionAt(mapped.localTime, this.transitions);
     if (this.transitionPlan !== (blend?.plan ?? null)) this.releaseTransition();
-    if (blend && !this.transitionFrames) {
-      this.transitionFrames = createReviewTransitionFrames(
-        this.transitionSink!,
-        signal,
-        this.resolution
-      );
-      this.transitionPlan = blend.plan;
-    }
     let camera: Awaited<ReturnType<Camera['readFrame']>> = null;
-    let source: Awaited<ReturnType<SampleSink['getSample']>> = null;
+    let primaryCapture: PrimaryCapture | undefined;
+    let annotationInputs: Frame['annotationInputs'];
     let raw: VideoFrame | undefined;
     let cameraRaw: VideoFrame | undefined;
     let prepared: Awaited<ReturnType<Renderer['prepare']>> | undefined;
     try {
       signal.throwIfAborted();
+      if (blend && !this.transitionFrames) {
+        this.transitionFrames = createReviewTransitionFrames(
+          this.transitionSink!,
+          retainTransition ? this.controller.signal : signal,
+          this.resolution
+        );
+        this.transitionPlan = blend.plan;
+      }
       if (this.args.recordingHistory) {
         const history = await this.args.recordingHistory.read(
           this.sourceTime,
@@ -440,74 +570,165 @@ class PresentationMain {
           { ...this.args.dimensions.backing, frameDuration: 1 / (this.args.fps ?? 30) },
           signal
         );
-        this.scene = {
-          ...this.scene!,
-          zoomRegions: history.effective.zoomRegions,
-          keys: history.keyCues,
-          clicks: history.clickCues,
-          recordedCursor: history.effective.recordedCursor,
-        };
+        this.applyHistory(history);
       }
-      prepared = await this.renderer.prepare(this.scene!, this.args.dimensions, signal);
+      prepared = await this.renderer.prepare(
+        this.scene!,
+        this.args.dimensions,
+        signal,
+        this.liveOutput ? this.scene! : undefined
+      );
       signal.throwIfAborted();
       this.assets = prepared.allocationAssets;
-      source = await (this.decoder
-        ? this.decoder.read(plannedTick, mapped.sampleTime)
-        : this.sink!.getSample(mapped.sampleTime));
-      signal.throwIfAborted();
-      if (!source) throw new Error('Source frame is unavailable.');
-      const endpoints = blend ? await this.transitionFrames!.load(blend.plan) : null;
-      signal.throwIfAborted();
-      if (blend && !endpoints) throw new QuickEditExportUnavailable(['transition-frames']);
-      camera =
-        (await this.camera?.readFrame(
+      const readPrimary = async (): Promise<PrimaryCapture> => {
+        const lease = this.args.advisorySourceUrl
+          ? await this.readAdvisorySource(mapped, signal)
+          : null;
+        if (lease) {
+          const binding = lease.bindings.get('source');
+          if (!binding) {
+            lease.release();
+            throw new Error('Source frame is unavailable.');
+          }
+          return { binding, lease };
+        }
+        const sample = await (this.decoder
+          ? this.decoder.read(plannedTick, mapped.sampleTime)
+          : this.sink!.getSample(mapped.sampleTime));
+        if (!sample) throw new Error('Source frame is unavailable.');
+        return { sample };
+      };
+      const readEndpoints = async () => {
+        const endpoints = blend ? await this.transitionFrames!.load(blend.plan) : null;
+        signal.throwIfAborted();
+        if (blend && !endpoints) throw new QuickEditExportUnavailable(['transition-frames']);
+        return endpoints;
+      };
+      const fps = this.args.fps ?? this.args.index.frameRate ?? 30;
+      const prepareInputs = (transition?: Frame['transition']) => {
+        const inputs = this.renderer.prepareFrameInputs(
+          prepared!,
+          {
+            resultTime: this.resultTime,
+            firstUse: this.resultTime,
+            fps,
+            ...(transition ? { transition } : {}),
+          },
+          signal
+        );
+        void inputs?.ready.catch(() => undefined);
+        return inputs;
+      };
+      let endpoints: Awaited<ReturnType<typeof readEndpoints>>;
+      if (this.args.advisorySourceUrl) {
+        const webcam = this.args.effective.webcam;
+        const inputs = planReviewPreviewFrameInputs(
           this.sourceTime,
           this.resultTime,
-          useCameraSchedule ? plannedTick : undefined
-        )) ?? null;
+          webcam ? { settings: webcam, duration: this.camera?.duration } : undefined,
+          blend ?? null
+        );
+        if (!blend) annotationInputs = prepareInputs();
+        // All three inputs have an independent source lifetime; drain started work before reusing it.
+        const [primary, transition, cameraRead] = await Promise.allSettled([
+          readPrimary(),
+          readEndpoints(),
+          inputs.camera?.kind === 'sample'
+            ? this.camera?.readFrame(
+                this.sourceTime,
+                this.resultTime,
+                undefined,
+                inputs.camera.sample
+              )
+            : null,
+        ]);
+        if (primary.status === 'fulfilled') primaryCapture = primary.value;
+        if (cameraRead.status === 'fulfilled') camera = cameraRead.value ?? null;
+        if (primary.status === 'rejected') throw primary.reason;
+        if (transition.status === 'rejected') throw transition.reason;
+        if (cameraRead.status === 'rejected') throw cameraRead.reason;
+        endpoints = transition.value;
+        if (blend && endpoints)
+          annotationInputs = prepareInputs({
+            blend,
+            frames: endpoints,
+            resultOffset: this.args.fragmentOffset,
+          });
+        await annotationInputs?.ready;
+      } else {
+        primaryCapture = await readPrimary();
+        signal.throwIfAborted();
+        endpoints = await readEndpoints();
+        camera =
+          (await this.camera?.readFrame(
+            this.sourceTime,
+            this.resultTime,
+            useCameraSchedule ? plannedTick : undefined
+          )) ?? null;
+      }
       signal.throwIfAborted();
-      this.sourceBytes = source.allocationSize();
-      this.cameraBytes = camera?.allocationBytes() ?? null;
+      // The read functions commit their leases only after the exact sample has been obtained.
+      if (!primaryCapture) throw new Error('Source frame is unavailable.');
+      const { binding: primaryBinding, sample: primarySample } = primaryCapture;
+      const cameraSample = camera;
+      if (this.args.renderer === 'gpu' && typeof VideoFrame !== 'undefined') {
+        raw = primaryBinding
+          ? primaryBinding.source.toVideoFrame?.()
+          : primarySample!.toVideoFrame();
+        if (cameraSample?.toVideoFrame) cameraRaw = cameraSample.toVideoFrame();
+      }
+      this.sourceBytes = primaryBinding
+        ? (raw?.allocationSize() ??
+          primaryBinding.source.sourceWidth * primaryBinding.source.sourceHeight * 4)
+        : primarySample!.allocationSize();
+      this.cameraBytes = cameraSample?.allocationBytes() ?? null;
       this.transitionBytes = endpoints
         ? [endpoints.left.allocationSize!(), endpoints.right.allocationSize!()]
         : null;
-      if (this.args.renderer === 'gpu' && typeof VideoFrame !== 'undefined') {
-        raw = source.toVideoFrame();
-        if (camera?.toVideoFrame) cameraRaw = camera.toVideoFrame();
-      }
+      const orientation = primaryBinding
+        ? primaryBinding.source.orientation
+        : primarySample && { rotation: primarySample.rotation, flip: primarySample.flip };
       const frame: Frame = {
         ...(this.args.exportEnhancer ? { exportEnhancer: this.args.exportEnhancer } : {}),
         ...(this.args.recordingHistory ? { recordingHistory: this.args.recordingHistory } : {}),
+        ...(this.liveOutput && this.args.recordingHistory
+          ? { recordingHistoryPrepared: true as const }
+          : {}),
         generation,
-        fps: this.args.fps ?? this.args.index.frameRate ?? 30,
+        fps,
+        ...(annotationInputs ? { annotationInputs } : {}),
         sourceTime: this.sourceTime,
         resultTime: this.resultTime,
         source: {
-          timestamp: source.timestamp,
+          timestamp: primaryBinding?.timestamp ?? primarySample!.timestamp,
           backing: this.scene!.source,
-          draw: source.draw.bind(source),
+          draw: primaryBinding
+            ? primaryBinding.source.draw.bind(primaryBinding.source)
+            : primarySample!.draw.bind(primarySample),
           ...(raw
             ? {
                 videoFrame: () => raw!,
-                orientation: { rotation: source.rotation, flip: source.flip },
+                ...(orientation ? { orientation } : {}),
               }
             : {}),
         },
-        ...(camera
+        ...(cameraSample
           ? {
               camera: {
-                representedMediaTime: camera.representedMediaTime,
+                representedMediaTime: cameraSample.representedMediaTime,
                 generation,
-                source: camera.source,
-                placement: camera.placement,
-                ...(camera.crop ? { crop: camera.crop } : {}),
+                source: cameraSample.source,
+                placement: cameraSample.placement,
+                ...(cameraSample.crop ? { crop: cameraSample.crop } : {}),
                 drawable: cameraRaw
                   ? {
-                      draw: camera.drawable.draw.bind(camera.drawable),
+                      draw: cameraSample.drawable.draw.bind(cameraSample.drawable),
                       videoFrame: () => cameraRaw!,
-                      ...(camera.orientation ? { orientation: camera.orientation } : {}),
+                      ...(cameraSample.orientation
+                        ? { orientation: cameraSample.orientation }
+                        : {}),
                     }
-                  : camera.drawable,
+                  : cameraSample.drawable,
               },
             }
           : {}),
@@ -523,27 +744,39 @@ class PresentationMain {
         this.transitionReservations.push(
           this.resources.bytes('main-transition', this.transitionBytes[0] + this.transitionBytes[1])
         );
-      const output = await this.renderer.render(prepared, frame, signal);
-      this.front = output;
+      const output = await draw(prepared, frame, signal);
+      if (signal.aborted) {
+        output.release();
+        signal.throwIfAborted();
+      }
+      this.fronts.add(output);
       let released = false;
       return {
-        canvas: output.canvas,
-        context: output.context,
+        ...output,
         release: () => {
           if (released) return;
           released = true;
           output.release();
-          if (this.front === output) this.front = null;
+          if (this.fronts.delete(output) && this.disposed && !this.busy && this.fronts.size === 0)
+            this.retire();
         },
       };
     } catch (error) {
-      this.releaseTransition();
+      if (
+        !retainTransition ||
+        !requestSignal?.aborted ||
+        this.controller.signal.aborted ||
+        this.transitionReservations.length === 0
+      )
+        this.releaseTransition();
       throw error;
     } finally {
       cameraRaw?.close();
       raw?.close();
-      source?.close();
-      if (this.args.transitionFrameRetention !== 'transition') this.releaseTransition();
+      primaryCapture?.sample?.close();
+      primaryCapture?.lease?.release();
+      void annotationInputs?.release();
+      if (!retainTransition) this.releaseTransition();
       try {
         camera?.release();
       } finally {
@@ -551,7 +784,7 @@ class PresentationMain {
         prepared?.release();
         this.sourceBytes = this.cameraBytes = null;
         this.busy = false;
-        if (this.disposed) this.retire();
+        if (this.disposed && (!this.liveOutput || this.fronts.size === 0)) this.retire();
         signal.throwIfAborted();
       }
     }
@@ -562,7 +795,7 @@ class PresentationMain {
     this.disposed = true;
     this.args.signal.removeEventListener('abort', this.dispose);
     this.controller.abort();
-    if (!this.busy) this.retire();
+    if (!this.busy && (!this.liveOutput || this.fronts.size === 0)) this.retire();
   };
 
   private releaseTransition() {
@@ -577,9 +810,10 @@ class PresentationMain {
   private retire() {
     this.releaseTransition();
     this.camera?.dispose();
-    this.front?.release();
-    this.front = null;
+    for (const front of this.fronts) front.release();
+    this.fronts.clear();
     this.renderer.dispose();
+    this.advisoryProvider?.dispose();
     this.resources.dispose();
     this.input.dispose();
     // Input disposal above terminates native decoding; pending iterator cleanup can reject on abort.

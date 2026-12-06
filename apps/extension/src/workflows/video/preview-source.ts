@@ -121,6 +121,11 @@ export class PreviewSourceSupersededError extends DOMException {
 }
 
 const ROUNDING_SECONDS = 0.000002;
+// Keep a bounded recently decoded interval for independent bidirectional sample demand.
+const BIDIRECTIONAL_LOOKBEHIND_SECONDS = 0.5;
+// Native decoder surfaces are scarce independently of the application byte budget.
+// Reserve room for the selected sample, its successor and decoder progress.
+const MAX_LOOKBEHIND_SAMPLES = 4;
 // Avoid restarting the decoder to save a short run of already queued packets.
 const MIN_FORWARD_KEYFRAME_SKIP_SECONDS = 0.75;
 const unavailable = (cause?: unknown) =>
@@ -398,7 +403,10 @@ class PreviewSourceOwner implements PreviewSourceProvider {
   private pending: Acquisition | null = null;
   private retainedURLs: ReadonlySet<string> | null = null;
 
-  constructor(private readonly open: OpenSource) {}
+  constructor(
+    private readonly open: OpenSource,
+    private readonly lookbehind = 0
+  ) {}
 
   async acquire(
     demands: readonly PreviewSourceDemand[],
@@ -571,15 +579,19 @@ class PreviewSourceOwner implements PreviewSourceProvider {
     selected?: SampleEntry,
     retained?: ReadonlySet<SampleEntry>
   ): void {
-    for (const entry of [...state.ring]) {
-      if (
+    const consumed = state.ring.filter(
+      (entry) =>
         entry !== selected &&
         entry.nextTimestamp !== null &&
         entry.nextTimestamp <= target &&
         !retained?.has(entry)
+    );
+    for (const [index, entry] of consumed.entries())
+      if (
+        index < consumed.length - MAX_LOOKBEHIND_SAMPLES ||
+        entry.nextTimestamp! <= target - this.lookbehind
       )
         this.remove(entry);
-    }
   }
 
   private covering(
@@ -691,7 +703,16 @@ class PreviewSourceOwner implements PreviewSourceProvider {
         target + (retainedEnd === undefined ? ROUNDING_SECONDS : 0) <
           state.ring[0]!.sample.timestamp)
     ) {
-      await this.restart(state, target, request);
+      const reverse = decodedThrough !== undefined && target < decodedThrough;
+      const previous = state.ring.at(-2)?.sample.timestamp;
+      const interval =
+        decodedThrough === undefined || previous === undefined ? 0 : decodedThrough - previous;
+      // A reverse seek must not decode a larger aperture than the retained surface capacity.
+      const aperture =
+        interval > 0
+          ? Math.min(this.lookbehind, interval * MAX_LOOKBEHIND_SAMPLES)
+          : this.lookbehind;
+      await this.restart(state, reverse ? Math.max(0, target - aperture) : target, request);
     } else if (
       retainedEnd === undefined &&
       !request.retainedSamples &&
@@ -837,11 +858,17 @@ class PreviewSourceOwner implements PreviewSourceProvider {
 
 /** Construct a bounded sequential source owner, independently of rendering and playback clocks. */
 export function createPreviewSourceProvider(
-  options: { open?: OpenSource; preparedPlayback?: boolean | undefined } = {}
+  options: {
+    open?: OpenSource;
+    preparedPlayback?: boolean | undefined;
+    /** Retain a bounded recent decode interval for independent forward and reverse requests. */
+    bidirectional?: boolean;
+  } = {}
 ): PreviewSourceProvider {
   const preparedPlayback =
     options.preparedPlayback ?? import.meta.env['VITE_SNIPTALE_PREPARED_PREVIEW'] === '1';
   return new PreviewSourceOwner(
-    options.open ?? ((url, signal) => openPreviewSource(url, signal, preparedPlayback))
+    options.open ?? ((url, signal) => openPreviewSource(url, signal, preparedPlayback)),
+    options.bidirectional ? BIDIRECTIONAL_LOOKBEHIND_SECONDS : 0
   );
 }

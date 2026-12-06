@@ -30,6 +30,41 @@ import type { ReviewSource } from '../../features/video/review/types';
 import { createRecordingEventsRenderer } from './recording-events';
 import { createRecordingCursorTrajectoryRenderer } from './cursor-trajectory';
 
+// Bound both archive IO and the number of decoded records retained by the preview.
+const MAX_RETAINED_HISTORY_BLOCKS = 16;
+const MAX_RETAINED_HISTORY_BYTES = 512 * 1024;
+const MAX_RETAINED_HISTORY_RECORDS = 2048;
+
+/** Retain only a finalized archive within the bounded decoded preview budget. */
+export function canRetainReviewPreviewHistory(
+  telemetry: RecordingTelemetryEntry | null | undefined,
+  includeCursor: boolean
+) {
+  const events = telemetry?.recordingEvents;
+  const cursor = includeCursor ? telemetry?.cursorTrajectory : undefined;
+  return (
+    (events?.finalized === true || cursor?.finalized === true) &&
+    (!events || events.finalized) &&
+    (!cursor || cursor.finalized) &&
+    (events?.totalBlocks ?? 0) + (cursor?.totalBlocks ?? 0) <= MAX_RETAINED_HISTORY_BLOCKS &&
+    (events?.totalBytes ?? 0) + (cursor?.totalBytes ?? 0) <= MAX_RETAINED_HISTORY_BYTES &&
+    (events?.totalRecords ?? 0) + (cursor?.totalRecords ?? 0) <= MAX_RETAINED_HISTORY_RECORDS
+  );
+}
+
+/** The retained source range includes both animation reach and a bounded preview reserve. */
+export function reviewPreviewHistoryRange(
+  time: number,
+  reach: number,
+  duration: number,
+  retain: boolean
+) {
+  if (retain) return { start: 0, end: duration };
+  // Bounded lookahead absorbs archive latency instead of chasing each moving frame.
+  const radius = reach + Math.max(2, reach * 2);
+  return { start: Math.max(0, time - radius), end: Math.min(duration, time + radius) };
+}
+
 /** Builds a disposable source-time project. The recording retains all canonical archive facts. */
 export function createReviewRecordingHistoryProject(
   telemetry: RecordingTelemetryEntry,

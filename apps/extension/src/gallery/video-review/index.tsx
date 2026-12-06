@@ -523,11 +523,10 @@ function ReviewEditor({
                 <ReviewPreviewBinding
                   annotationMagnetEnabled={annotationMagnetEnabled}
                   previewOverlay={
-                    <canvas
-                      ref={liveSeek.canvas}
+                    <div
+                      ref={liveSeek.host}
                       hidden={!liveSeek.visible}
                       data-ui="gallery.videoReview.liveSeekFrame"
-                      data-time={liveSeek.time ?? undefined}
                       className="pointer-events-none absolute inset-0 z-30 h-full w-full"
                     />
                   }

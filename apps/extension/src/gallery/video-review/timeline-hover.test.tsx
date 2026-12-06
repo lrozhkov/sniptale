@@ -2,7 +2,68 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { useReviewTimelineHover } from './timeline-hover';
+import { ReviewTimelineHoverGuide, useReviewTimelineHover } from './timeline-hover';
+import { useRef } from 'react';
+
+it('updates the pointer marker without rendering the surrounding timeline during a pass', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div'),
+    root = createRoot(host);
+  const preview = vi.fn();
+  let renders = 0;
+  function Harness() {
+    renders++;
+    const viewport = useRef<HTMLDivElement>(null);
+    const hover = useReviewTimelineHover({
+      onPreview: preview,
+      busy: false,
+      duration: 10,
+      gutter: 100,
+      width: 1000,
+      zoom: 1,
+      focusEnabled: false,
+      originalEnabled: false,
+      sourceRangeTool: false,
+      snapRangePreview: false,
+      boundaries: undefined,
+    });
+    return (
+      <div data-plane ref={viewport} onPointerMove={hover.move} onPointerLeave={hover.clear}>
+        <div data-ui="gallery.videoReview.ruler" />
+        <ReviewTimelineHoverGuide
+          hoverSource={hover.source}
+          viewport={viewport}
+          gutter={100}
+          width={1000}
+        />
+      </div>
+    );
+  }
+  try {
+    await act(async () => root.render(<Harness />));
+    const plane = host.querySelector<HTMLDivElement>('[data-plane]')!;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1100, 400));
+    Object.defineProperty(plane, 'clientWidth', { value: 1100 });
+    const ruler = host.querySelector('[data-ui="gallery.videoReview.ruler"]')!;
+    const move = async (x: number) =>
+      act(async () =>
+        ruler.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: x }))
+      );
+    await move(400);
+    const initial = renders;
+    for (const x of [450, 500, 525, 490, 600]) {
+      await move(x);
+      const marker = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.hoverTime"]');
+      expect(marker?.style.left).toBe(`${x}px`);
+    }
+    expect(renders).toBe(initial);
+    expect(preview).toHaveBeenLastCalledWith(5);
+  } finally {
+    await act(async () => root.unmount());
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
 
 it('previews time on ruler, objects and empty lanes but clears for gutter, drag and leave', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

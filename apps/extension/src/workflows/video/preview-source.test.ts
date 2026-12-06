@@ -407,6 +407,97 @@ it('restarts only the iterator for a backward seek outside retained storage and 
   expect(clones.map((clone) => vi.mocked(clone.close).mock.calls.length)).toEqual([1, 1]);
 });
 
+it('reuses a bounded decoded lookbehind while sampling repeatedly backwards', async () => {
+  const f = fixture([], 3);
+  vi.mocked(f.stream.samples).mockImplementation(async function* (start: number) {
+    for (let tick = Math.floor(start * 10); tick < 30; tick++) yield sample(tick / 10);
+  });
+  const provider = createPreviewSourceProvider({ open: f.open, bidirectional: true });
+  for (const time of [0.02, 0.52, 0.32]) {
+    const lease = await provider.acquire([demand(time)], signal(), {
+      discontinuity: time === 0.32,
+    });
+    expect(binding(lease).timestamp).toBeCloseTo(Math.floor(time * 10) / 10);
+    lease?.release();
+  }
+  expect(f.stream.samples).toHaveBeenCalledOnce();
+  const before = await provider.acquire([demand(1.52)], signal());
+  before?.release();
+  const distant = await provider.acquire([demand(0.82)], signal(), { discontinuity: true });
+  expect(binding(distant).timestamp).toBeCloseTo(0.8);
+  distant?.release();
+  // The new reverse window supplies earlier samples without another seek.
+  const reverse = await provider.acquire([demand(0.52)], signal(), { discontinuity: true });
+  expect(binding(reverse).timestamp).toBeCloseTo(0.5);
+  reverse?.release();
+  expect(f.stream.samples).toHaveBeenCalledTimes(2);
+  provider.dispose();
+});
+
+it('leaves native decoder surfaces available while skipping ahead with a lookbehind', async () => {
+  let live = 0;
+  const stream: PreviewSourceStream = {
+    end: 3,
+    async *samples(start) {
+      for (let tick = Math.floor(start * 60); tick < 180; tick++) {
+        // A decoder with a finite output pool cannot produce another surface
+        // while its consumer retains every previously decoded sample.
+        if (live >= 6) throw new Error('All decoder surfaces are retained');
+        const value = sample(tick / 60);
+        live++;
+        const close = value.close.bind(value);
+        vi.spyOn(value, 'close').mockImplementation(() => {
+          live--;
+          close();
+        });
+        yield value;
+      }
+    },
+    dispose: vi.fn(),
+  };
+  const provider = createPreviewSourceProvider({ open: async () => stream, bidirectional: true });
+  try {
+    const held = await provider.acquire([demand(0.02)], signal());
+    held?.release();
+    const next = await provider.acquire([demand(1.51)], signal());
+    expect(binding(next).timestamp).toBeCloseTo(1.5);
+    next?.release();
+    const reverse = await provider.acquire([demand(1.49)], signal(), { discontinuity: true });
+    expect(binding(reverse).timestamp).toBeCloseTo(89 / 60);
+    reverse?.release();
+  } finally {
+    provider.dispose();
+  }
+  expect(live).toBe(0);
+});
+
+it('decodes only the retained sample aperture on a distant reverse request', async () => {
+  const f = fixture([], 3);
+  let decoded = 0;
+  vi.mocked(f.stream.samples).mockImplementation(async function* (start: number) {
+    for (let tick = Math.floor(start * 60); tick < 180; tick++) {
+      decoded++;
+      yield sample(tick / 60);
+    }
+  });
+  const provider = createPreviewSourceProvider({ open: f.open, bidirectional: true });
+  try {
+    const forward = await provider.acquire([demand(1.51)], signal());
+    forward?.release();
+    decoded = 0;
+    const reverse = await provider.acquire([demand(0.75)], signal(), { discontinuity: true });
+    expect(binding(reverse).timestamp).toBeCloseTo(0.75);
+    reverse?.release();
+    expect(decoded).toBeLessThanOrEqual(7);
+    const previous = await provider.acquire([demand(0.72)], signal(), { discontinuity: true });
+    expect(binding(previous).timestamp).toBeCloseTo(43 / 60);
+    previous?.release();
+    expect(f.stream.samples).toHaveBeenCalledTimes(2);
+  } finally {
+    provider.dispose();
+  }
+});
+
 it('bounds the decoded ring by entry count while advancing one continuous iterator', async () => {
   const values: VideoSample[] = [];
   const closeCounts = new Map<VideoSample, number>();
