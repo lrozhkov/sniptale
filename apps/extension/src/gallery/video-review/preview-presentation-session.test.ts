@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createManualPresentationOwner } from './preview-presentation-session';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
@@ -81,6 +81,11 @@ vi.mock('./preview-presentation', () => ({
     readyFrameCount: vi.fn(() => 12),
   })),
 }));
+
+beforeEach(() => {
+  // These partial renderer and source fixtures exercise the fallback owner.
+  vi.stubEnv('VITE_SNIPTALE_GALLERY_PREPARED_PREVIEW', '0');
+});
 
 afterEach(() => {
   io.renderer.mockClear();

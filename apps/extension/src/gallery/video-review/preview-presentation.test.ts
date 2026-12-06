@@ -1617,13 +1617,16 @@ it('retains the cadence of a ready frame selected one refresh ahead of the old p
 it.each([
   { elapsedRefreshes: 1, continuation: 'ready', lagMs: 9.65, selected: 1 },
   { elapsedRefreshes: 1, continuation: 'ready', lagMs: 16.73, selected: 1 },
+  { elapsedRefreshes: 1, continuation: 'ready', lagMs: 16.919, selected: 1 },
+  { elapsedRefreshes: 1, continuation: 'ready', lagMs: 24.9, selected: 1 },
+  { elapsedRefreshes: 1, continuation: 'ready', lagMs: 25.5, selected: 3, holdFollowing: true },
   { elapsedRefreshes: 2, continuation: 'ready', lagMs: 9.65, selected: 3 },
   { elapsedRefreshes: 1, continuation: 'expired', lagMs: 9.65, selected: 2 },
   { elapsedRefreshes: 1, continuation: 'pending', lagMs: 9.65, selected: 2 },
   { elapsedRefreshes: 1, continuation: 'last-opportunity', lagMs: 6, selected: 2 },
 ])(
   'preserves a legal sequential phase after $elapsedRefreshes refreshes ($continuation, $lagMs ms)',
-  async ({ elapsedRefreshes, continuation, lagMs, selected }) => {
+  async ({ elapsedRefreshes, continuation, lagMs, selected, holdFollowing }) => {
     const fps = 60;
     const period = 1000 / fps;
     const targets = Array.from({ length: 4 }, (_, index) => (107 + index) / fps);
@@ -1643,11 +1646,13 @@ it.each([
     const outputs = targets.map((time) => f.lease(String(time)));
     const first = deferred<(typeof outputs)[number]>();
     const next = deferred<(typeof outputs)[number]>();
+    const following = deferred<void>();
     f.dependencies.sampleTime.mockImplementation(() => (audioTime ? targets[filled++]! : 0));
     f.dependencies.render.mockImplementation((_prepared, _captured, request) => {
       const index = targets.indexOf((request as { time: number }).time);
       if (index === 0) return first.promise;
       if (index === 1) return next.promise;
+      if (index >= 2 && holdFollowing) return following.promise.then(() => outputs[index]!);
       return outputs[index] ?? f.completed;
     });
     const boundary = targets[2]! + 0.004;
@@ -1681,6 +1686,7 @@ it.each([
         String(targets[0]),
       ]);
       if (continuation !== 'pending') next.resolve(outputs[1]!);
+      following.resolve();
       for (let turn = 0; turn < 24; turn++) await flush();
       audioTime = origin + ((6 + elapsedRefreshes) * period) / 1000;
       await f.step((6 + elapsedRefreshes) * period);
@@ -1713,6 +1719,7 @@ it.each([
     } finally {
       first.resolve(outputs[0]!);
       next.resolve(outputs[1]!);
+      following.resolve();
       f.scheduler.dispose();
       await flush();
     }

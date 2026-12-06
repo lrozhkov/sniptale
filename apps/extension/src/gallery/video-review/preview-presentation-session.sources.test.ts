@@ -17,9 +17,10 @@ import { reviewPreviewSceneKey } from '../../workflows/video-review/preview-scen
 import type { ReviewPreviewRangeRequest } from '../../workflows/video-review/preview-rendered-range';
 import * as cameraSources from './webcam-preview';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { VideoSample } from 'mediabunny';
 import { createManualPresentationOwner } from './preview-presentation-session';
+import { resolveGalleryPreviewRollout } from './preview-rollout';
 import { createReviewDisplayCadence, ReviewObsoletePresentation } from './preview-presentation';
 import type {
   PresentationInput,
@@ -123,6 +124,11 @@ vi.mock('../../workflows/video-review/render-preview', () => ({
 }));
 
 const cleanups: Array<() => void> = [];
+beforeEach(() => {
+  // Keep the explicit legacy diagnostic cases independent of the production default.
+  vi.stubEnv('VITE_SNIPTALE_PREPARED_PREVIEW', '0');
+  vi.stubEnv('VITE_SNIPTALE_PREPARED_PREVIEW_IMAGES', '0');
+});
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
   vi.restoreAllMocks();
@@ -261,14 +267,19 @@ function sourceSession(
 }
 
 it.each([
+  [undefined, undefined, true],
   ['1', '0', true],
   ['0', '1', false],
 ] as const)(
-  'uses the Gallery setting %s over the shared settings %s',
+  'uses the Gallery setting %s with shared settings %s',
   async (gallery, shared, enabled) => {
     vi.stubEnv('VITE_SNIPTALE_GALLERY_PREPARED_PREVIEW', gallery);
     vi.stubEnv('VITE_SNIPTALE_PREPARED_PREVIEW', shared);
     vi.stubEnv('VITE_SNIPTALE_PREPARED_PREVIEW_IMAGES', shared);
+    expect(resolveGalleryPreviewRollout()).toEqual({
+      preparedScene: enabled,
+      readyImages: enabled,
+    });
     const f = sourceSession();
     const prepared = await f.prepare();
     expect(io.preparedScene).toHaveBeenCalledWith(enabled);

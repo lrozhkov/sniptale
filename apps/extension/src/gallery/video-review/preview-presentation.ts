@@ -336,10 +336,16 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     let through = interval?.latestTime ?? Infinity;
     let phaseTime: number | undefined;
     const tolerance = (2 * PRESENTATION_CLOCK_TOLERANCE_MS) / 1000;
+    // The display estimate is the midpoint of a physical interval. Preserve a
+    // selected phase against its earlier edge, not against an exact arrival time.
+    const intervalUncertainty = interval ? interval.latestTime - interval.expectedTime : 0;
     if (bufferedPhase && interval) {
       const period = 1 / bufferedPhase.fps;
       phaseTime = bufferedPhase.time + (refresh - bufferedPhase.refresh) / 1000;
-      if (Math.abs(phaseTime - interval.expectedTime) > period + tolerance)
+      if (
+        phaseTime > interval.expectedTime + period + tolerance ||
+        phaseTime < interval.expectedTime - intervalUncertainty - period - tolerance
+      )
         bufferedPhase = undefined;
       else {
         // Keep the selected refresh phase instead of repeatedly rounding the next
@@ -352,7 +358,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     const sinceSelection =
       lastBufferedRefresh === undefined ? Infinity : refresh - lastBufferedRefresh;
     // Only preserve a sequential sample if one output opportunity elapsed and
-    // it is still within one output period of the authoritative display time.
+    // it is still within one output period of the admissible display interval.
     const canContinue =
       !!bufferedPhase &&
       !!interval &&
@@ -402,7 +408,8 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         canContinue &&
         interval &&
         entry.request.time <= lastBufferedTime + outputPeriod + tolerance &&
-        entry.request.time >= interval.expectedTime - outputPeriod - tolerance &&
+        entry.request.time >=
+          interval.expectedTime - intervalUncertainty - outputPeriod - tolerance &&
         (!sequential || sequential.request.time < entry.request.time)
       ) {
         sequential = entry;

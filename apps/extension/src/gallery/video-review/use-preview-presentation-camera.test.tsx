@@ -65,6 +65,8 @@ const assets = {
 };
 
 beforeEach(() => {
+  // The mocked compositor exercises the fallback presentation contract.
+  vi.stubEnv('VITE_SNIPTALE_GALLERY_PREPARED_PREVIEW', '0');
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   time = 0;
@@ -153,6 +155,7 @@ afterEach(async () => {
   vi.resetAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 function Harness() {
   result = useReviewPreviewPresentation(props);
