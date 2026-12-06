@@ -283,3 +283,21 @@ it.each([
   expect(JSON.stringify(h.events)).not.toContain('PRIVATE_RESPONSE_BODY');
   expect(h.requestProvider).toHaveBeenCalledOnce();
 });
+
+it.each(['context-window-exceeded', 'response-truncated'] as const)(
+  'returns request-specific %s without marking provider health as unavailable',
+  async (code) => {
+    const h = await fixture();
+    h.requestProvider.mockRejectedValueOnce(
+      new AIProviderRequestError('unknown', 'PRIVATE_RESPONSE', code)
+    );
+    h.connection.receive(h.request);
+    await h.service.reserveErasureExclusion().waitForActiveMutations();
+    expect(h.events.at(-1)).toEqual({
+      type: 'failure',
+      requestId: h.request.requestId,
+      code,
+    });
+    expect(JSON.stringify(h.events)).not.toContain('PRIVATE_RESPONSE');
+  }
+);

@@ -1,6 +1,6 @@
 import type { TableRow } from '@sniptale/runtime-contracts/dom-tree';
 import { createLogger } from '@sniptale/platform/observability/logger';
-import { applyCommentEdit } from './comment';
+import { applyCommentEdit, resolveCommentHistoryTarget } from './comment';
 import { resolveTargetCell, shouldSkipComplexTableCell } from './table-target';
 
 const logger = createLogger({ namespace: 'ContentAiDomApplyTable' });
@@ -11,6 +11,22 @@ function isCommentRowElement(rowElement: HTMLElement) {
     rowElement.classList.contains('GAQEVERBV') ||
     rowElement.hasAttribute('data-comment-row')
   );
+}
+
+/** Capturing a row's innerHTML cannot preserve native table-cell markup on Undo. */
+export function resolveTableEditHistoryTargets(
+  rowElement: HTMLElement,
+  tableRow: TableRow,
+  columns: readonly string[]
+): HTMLElement[] {
+  return columns.flatMap((column) => {
+    if (isCommentRowElement(rowElement)) {
+      const target = resolveCommentHistoryTarget(rowElement, column);
+      return target ? [target] : [];
+    }
+    const target = resolveTargetCell(rowElement, tableRow, column);
+    return target && !shouldSkipComplexTableCell(tableRow, target, column) ? [target] : [];
+  });
 }
 
 function logTableEditStart(
@@ -63,7 +79,15 @@ export function applyTableEdit(
 
   const targetCell = resolveTargetCell(rowElement, tableRow, columnName);
   if (!targetCell) {
-    logger.warn('Cell not found for column, skipping', columnName);
+    logger.warn('Cell not found for column, skipping', {
+      columnName,
+      rowId: tableRow.id,
+      targetId: tableRow.targetRef?.sniptaleId,
+      rowTag: rowElement.tagName,
+      rowAnchorMatches: rowElement.getAttribute('data-sniptale-id') === tableRow.id,
+      bodyCellCount: rowElement.querySelectorAll('td').length,
+      hasHeader: Boolean(rowElement.closest('table')?.querySelector('thead th')),
+    });
     return false;
   }
 

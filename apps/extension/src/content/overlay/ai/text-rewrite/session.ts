@@ -13,8 +13,13 @@ import { setNavigationInputShieldSuspended } from '../../../selection/locker';
 import { isTrustedDomEvent } from '../../../platform/trusted-events';
 import { isBridgedMouseEvent } from '../../../platform/trusted-events/synthetic-mouse';
 import { requestTextReplacement } from './request';
+import {
+  isAITextRequestFailureCode,
+  type AITextRequestFailureCode,
+} from '../../../../contracts/ai/text-request-failure';
 
 type RequestError =
+  | AITextRequestFailureCode
   | 'stale'
   | 'failed'
   | 'model-unavailable'
@@ -42,6 +47,7 @@ function useTextReplacementModels(active: boolean) {
 
 function requestError(error: unknown): RequestError {
   const message = error instanceof Error ? error.message : '';
+  if (isAITextRequestFailureCode(message)) return message;
   if (
     message === 'stale' ||
     message === 'model-unavailable' ||
@@ -145,6 +151,13 @@ function useTextReplacementRequest(args: {
     try {
       const prepared = await args.models.prepare(controller.signal);
       controller.signal.throwIfAborted();
+      if (
+        flight.current !== controller ||
+        controller.signal.aborted ||
+        !scope.current.active ||
+        scope.current.target !== target
+      )
+        return;
       if (!target.isCurrent()) throw new Error('stale');
       const selectedModel = prepared.catalog.models.find((entry) => entry.id === prepared.modelId);
       if (!selectedModel) throw new Error('model-unavailable');
@@ -166,7 +179,12 @@ function useTextReplacementRequest(args: {
       if (!target.apply(text)) throw new Error('stale');
       applied = true;
     } catch (failure) {
-      if (flight.current === controller && !controller.signal.aborted) {
+      if (
+        flight.current === controller &&
+        !controller.signal.aborted &&
+        scope.current.active &&
+        scope.current.target === target
+      ) {
         const code = failure instanceof Error ? failure.message : '';
         if (code !== 'catalog-unavailable' && code !== 'selection-write-failed')
           setError({

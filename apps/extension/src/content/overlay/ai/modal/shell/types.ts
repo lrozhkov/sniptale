@@ -1,6 +1,7 @@
 import type { AIProviderSelectorEntry } from '../../../../../contracts/messaging/ai-settings-runtime';
 import type { AIModel } from '../../../../../contracts/settings';
 import type { ParsedDOMTree } from '@sniptale/runtime-contracts/dom-tree';
+import type { AiReviewView } from '../../pick/controller/submit/review';
 
 export interface AIModalProps {
   isOpen: boolean;
@@ -9,6 +10,9 @@ export interface AIModalProps {
   onSubmit: (prompt: string, selectedData?: string, modelId?: string | null) => void;
   isLoading?: boolean;
   treeData?: ParsedDOMTree | null;
+  pendingReview?: AiReviewView | null;
+  onApplyReview?: (itemIds: readonly number[]) => void | Promise<void>;
+  onDiscardReview?: () => void;
 }
 
 export interface AIModalTemplateDraft {

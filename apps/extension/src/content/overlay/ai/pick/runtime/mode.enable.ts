@@ -116,7 +116,7 @@ export function createEnableAiPickMode(props: {
     logger.log('Enabling AI pick mode');
     const enableSequence = ++props.state.enableSequence;
 
-    props.state.pendingEnable = (async () => {
+    const pending = (async () => {
       const source = resolveAiPickSource(options);
       props.state.source = source;
       const nextParsedTree = await props.parseDomTree('ai-pick', source?.snapshotSource);
@@ -137,11 +137,12 @@ export function createEnableAiPickMode(props: {
       props.setModeEnabled('ai-pick', true);
       logger.debug('AI pick mode enabled');
     })();
+    props.state.pendingEnable = pending;
 
     try {
-      await props.state.pendingEnable;
+      await pending;
     } finally {
-      props.state.pendingEnable = null;
+      if (props.state.pendingEnable === pending) props.state.pendingEnable = null;
     }
   };
 }

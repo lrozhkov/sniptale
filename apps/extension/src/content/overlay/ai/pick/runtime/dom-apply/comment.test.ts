@@ -23,7 +23,7 @@ vi.mock('@sniptale/ui/product-feedback/toast-service', async (importOriginal) =>
   showToast: showToastMock,
 }));
 
-import { applyCommentEdit } from './comment';
+import { applyCommentEdit, resolveCommentHistoryTarget } from './comment';
 
 function createCommentRow() {
   const rowElement = document.createElement('div');
@@ -43,6 +43,42 @@ beforeEach(() => {
 });
 
 describe('ai-pick comment edit helpers', () => {
+  it('resolves the exact comment field for history rather than capturing the entire row', () => {
+    const { rowElement, textElement } = createCommentRow();
+    const author = document.createElement('div');
+    author.className = 'Comment__author';
+    rowElement.append(author);
+    expect(resolveCommentHistoryTarget(rowElement, 'Автор')).toBe(author);
+    expect(resolveCommentHistoryTarget(rowElement, 'Текст')).toBe(textElement);
+    expect(resolveCommentHistoryTarget(rowElement, 'Дата')).toBeNull();
+    expect(resolveCommentHistoryTarget(rowElement, 'Other')).toBeNull();
+  });
+
+  it('captures the accessible rich-text iframe body for the same edit target', () => {
+    const { rowElement, textElement } = createCommentRow();
+    const iframe = document.createElement('iframe');
+    textElement.append(iframe);
+    expect(resolveCommentHistoryTarget(rowElement, 'Текст')).toBe(iframe.contentDocument?.body);
+  });
+
+  it('captures the local editable fallback when an iframe body is unavailable', () => {
+    const { rowElement, textElement } = createCommentRow();
+    const iframe = document.createElement('iframe');
+    textElement.append(iframe);
+    Object.defineProperty(iframe, 'contentDocument', {
+      configurable: true,
+      get() {
+        throw new Error('Frame unavailable');
+      },
+    });
+    const editable = document.createElement('div');
+    editable.setAttribute('contenteditable', 'true');
+    rowElement.append(editable);
+    expect(resolveCommentHistoryTarget(rowElement, 'Текст')).toBe(editable);
+    editable.remove();
+    expect(resolveCommentHistoryTarget(rowElement, 'Текст')).toBe(textElement);
+  });
+
   it('updates rich-text iframe comments and emits the success toast', () => {
     const { rowElement, textElement } = createCommentRow();
     const iframe = document.createElement('iframe');

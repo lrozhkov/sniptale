@@ -238,6 +238,9 @@ it('wires screenshot, AI, dialogs, and quick-action auto-start controllers throu
     expect.objectContaining({
       aiPickSource: runtimeMocks.resolveAiPickSource,
       setAiPickMode: runtimeMocks.modeState?.setAiPickMode,
+      quickEditMode: runtimeMocks.modeState?.quickEditMode,
+      quickEditDocumentMode: runtimeMocks.modeState?.quickEditDocumentMode,
+      restoreQuickEditSubmode: expect.any(Function),
     })
   );
   expect(runtimeMocks.useScreenshotController).toHaveBeenCalledWith(

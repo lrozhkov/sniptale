@@ -13,7 +13,14 @@ export async function expandBodyDataPanel() {
 }
 
 export async function toggleBodyJsonPreview() {
-  await clickBodyElement('.sniptale-toggle-btn');
+  const details = getBodyHarnessContainer()?.querySelector<HTMLDetailsElement>(
+    '[data-ui="ai-modal.json-disclosure"]'
+  );
+  await act(async () => {
+    if (!details) return;
+    details.open = !details.open;
+    details.dispatchEvent(new Event('toggle'));
+  });
 }
 
 export function readBodyJsonPreview() {
@@ -50,7 +57,7 @@ export async function dispatchBodyTextareaSubmitShortcut() {
 export async function dispatchBodyModalEscape() {
   await act(async () => {
     getBodyHarnessContainer()
-      ?.querySelector<HTMLElement>('[data-ui="ai-modal.product-modal"]')
+      ?.querySelector<HTMLElement>('[data-ui="content.ai-drawer"]')
       ?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
   });
 }

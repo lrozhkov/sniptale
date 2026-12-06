@@ -5,11 +5,9 @@ import { DataSelectionPreviewHeader } from './header';
 export function DataSelectionPreview({
   dataContainerRef,
   getSummaryToneClass,
-  handleDataResizeStart,
   handleToggleSpoiler,
   isAnyExpanded,
   isAnySelected,
-  isDataResizing,
   isDataSpoilerOpen,
   isLoading,
   spoilerSummary,
@@ -22,9 +20,14 @@ export function DataSelectionPreview({
   treeData,
   treeRenderProps,
 }: DataSelectionPreviewProps) {
+  const hasActiveFilters = filterQuery.trim().length > 0 || showSelectedOnly;
+  const resetFilters = () => {
+    setFilterQuery('');
+    setShowSelectedOnly(false);
+  };
+
   return (
-    <div style={{ marginTop: '-4px' }}>
-      <div className="sniptale-soft-divider" />
+    <div className="sniptale-ai-data-section">
       <DataSelectionPreviewHeader
         getSummaryToneClass={getSummaryToneClass}
         handleToggleSpoiler={handleToggleSpoiler}
@@ -44,8 +47,8 @@ export function DataSelectionPreview({
         {isDataSpoilerOpen ? (
           <DataSelectionPreviewBody
             dataContainerRef={dataContainerRef}
-            handleDataResizeStart={handleDataResizeStart}
-            isDataResizing={isDataResizing}
+            hasActiveFilters={hasActiveFilters}
+            onResetFilters={resetFilters}
             treeData={treeData}
             treeRenderProps={treeRenderProps}
           />

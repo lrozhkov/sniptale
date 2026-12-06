@@ -38,12 +38,12 @@ function useProductSelectOverlay(
   isOpen: boolean,
   setIsOpen: Dispatch<SetStateAction<boolean>>,
   placement: 'auto' | 'bottom',
-  menuWidth?: number
+  menuWidth: number | undefined,
+  onEscapeDismiss: () => void
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const portalTheme = useResolvedPortalTheme(containerRef.current);
   const { portalStyle } = useGlassSelectOverlay({
     portal: true,
@@ -53,6 +53,7 @@ function useProductSelectOverlay(
     menuRef,
     placement,
     ...(menuWidth === undefined ? {} : { menuWidth }),
+    onEscapeDismiss,
   });
 
   return {
@@ -61,7 +62,6 @@ function useProductSelectOverlay(
     optionRefs,
     portalStyle,
     portalTheme,
-    triggerRef,
   };
 }
 
@@ -88,6 +88,12 @@ function focusActiveOption(optionRefs: Array<HTMLButtonElement | null>, activeIn
   }
 }
 
+function focusSelectTrigger(trigger: HTMLButtonElement | null) {
+  if (trigger?.isConnected && !trigger.disabled) {
+    trigger.focus({ preventScroll: true });
+  }
+}
+
 function createCloseMenu(args: {
   setActiveIndex: (index: number) => void;
   setIsOpen: Dispatch<SetStateAction<boolean>>;
@@ -98,8 +104,9 @@ function createCloseMenu(args: {
     args.setActiveIndex(-1);
 
     if (restoreFocus) {
+      focusSelectTrigger(args.triggerRef.current);
       queueMicrotask(() => {
-        args.triggerRef.current?.focus();
+        focusSelectTrigger(args.triggerRef.current);
       });
     }
   };
@@ -234,18 +241,20 @@ export function useProductSelectController<T extends ProductSelectControllerOpti
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const menuId = useId();
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const closeMenu = createCloseMenu({
+    setActiveIndex,
+    setIsOpen,
+    triggerRef,
+  });
   const overlayState = useProductSelectOverlay(
     isOpen,
     setIsOpen,
     args.menuPlacement ?? 'auto',
-    args.menuWidth
+    args.menuWidth,
+    () => closeMenu(true)
   );
   const { selectedIndex, selectedOption } = useSelectedOption(args.options, args.value);
-  const closeMenu = createCloseMenu({
-    setActiveIndex,
-    setIsOpen,
-    triggerRef: overlayState.triggerRef,
-  });
   const openMenu = createOpenMenu({
     disabled: args.disabled,
     options: args.options,
@@ -267,7 +276,7 @@ export function useProductSelectController<T extends ProductSelectControllerOpti
     options: args.options,
     selectedIndex,
     setActiveIndex,
-    triggerRef: overlayState.triggerRef,
+    triggerRef,
   });
 
   return {

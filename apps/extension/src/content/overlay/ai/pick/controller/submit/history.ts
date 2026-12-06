@@ -1,6 +1,10 @@
 import type { AIEditChange, ParsedDOMTree } from '@sniptale/runtime-contracts/dom-tree';
-import { applyAIChanges } from '../../runtime/dom-apply/apply';
-import { findAIChangeTargets } from '../../runtime/target-resolution/change-targets';
+import {
+  applyResolvedAiChanges,
+  collectResolvedAiHistoryTargets,
+  resolveAiChanges,
+  type ResolvedAiChange,
+} from '../../runtime/dom-apply/apply/resolved';
 import {
   captureDomStateMap,
   createDomMutationBatch,
@@ -13,14 +17,19 @@ interface AiHistoryApplyResult {
   targets: Element[];
 }
 
-export function applyAiChangesWithHistory(treeData: ParsedDOMTree, changes: AIEditChange[]) {
+export function applyAiChangesWithHistory(
+  treeData: ParsedDOMTree,
+  changes: AIEditChange[],
+  boundTargets?: Array<ResolvedAiChange | null>
+) {
   const historyTransactionKey = `ai-apply:${Date.now()}`;
-  const targets = findAIChangeTargets(treeData, changes);
+  const resolved = boundTargets ?? resolveAiChanges(treeData, changes);
+  const targets = collectResolvedAiHistoryTargets(resolved);
   const beforeStates = captureDomStateMap(targets);
 
   pagePreparationHistory.beginTransaction(historyTransactionKey, null, 'content-editing');
   try {
-    const result = applyAIChanges(treeData, changes);
+    const result = applyResolvedAiChanges(resolved);
     pagePreparationHistory.commitTransaction(
       historyTransactionKey,
       createDomMutationBatch(targets, beforeStates)

@@ -338,13 +338,22 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await ui(page, 'content.toolbar.mode-selector-button').click();
       await ui(page, 'content.toolbar.mode-option.quick-edit').click();
       await ui(page, 'content.toolbar.page-editing-mode.ai').click();
-      const table = page.locator('.sniptale-ai-modal-root');
-      await expect(table).toBeVisible();
-      await expect(table.locator('.sniptale-ai-spoiler-toggle')).toHaveAttribute(
+      const drawer = ui(page, 'content.ai-drawer');
+      await expect(drawer).toBeVisible();
+      await expect(drawer.locator('.sniptale-ai-spoiler-toggle')).toHaveAttribute(
         'aria-expanded',
         'true'
       );
-      await command(table, locale, 'aiModal.closeTitle').click();
+      await command(drawer, locale, 'aiModal.closeTitle').click();
+      await expect(drawer).toHaveCount(0);
+      await expect(ui(page, 'content.toolbar.page-editing-mode.ai')).toHaveAttribute(
+        'aria-pressed',
+        'false'
+      );
+      await expect(ui(page, 'content.toolbar.page-editing-mode.block-selection')).toHaveAttribute(
+        'aria-pressed',
+        'true'
+      );
 
       const source = page.locator('#ai-text-source');
       await ui(page, 'content.toolbar.text-marker').click();
@@ -440,6 +449,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expect(source).toHaveText(replacement);
       await expect(source.locator('b')).toHaveCount(0);
       await expect(popover).toHaveCount(0);
+      await expect(ui(page, 'content.toolbar.ai-text')).toHaveAttribute('aria-pressed', 'false');
       await expect.poll(provider.received).toBe(1);
       expect(provider.plain()).toBe(1);
       await expect.poll(() => page.evaluate(() => CSS.highlights.size)).toBe(0);
@@ -451,8 +461,12 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await ui(page, 'content.toolbar.history-undo-button').click();
 
       provider.setMode('hold');
+      await ui(page, 'content.toolbar.ai-text').click();
+      await expect(ui(page, 'content.toolbar.ai-text')).toHaveAttribute('aria-pressed', 'true');
       await source.click();
+      await expect(popover).toBeVisible();
       await prompt.fill('Keep this instruction after Stop.');
+      await expect(submit).toBeEnabled();
       await submit.click();
       await expect.poll(provider.received).toBe(2);
       await expect(ui(page, 'content.ai-text.status')).toContainText(
@@ -483,24 +497,36 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       provider.setMode('truncated');
       await submit.click();
       await expect(popover.getByRole('alert')).toHaveText(
-        translate('content.toolbar.aiTextError', locale)
+        translate('background.runtime.llmResponseTruncated', locale)
       );
       await expect(submit).toHaveText(translate('content.toolbar.aiTextSend', locale));
       await expect(source).toHaveText('Original selected words');
       provider.setMode('success');
       await submit.click();
       await expect(source).toHaveText(replacement);
+      await expect(popover).toHaveCount(0);
+      await expect(ui(page, 'content.toolbar.ai-text')).toHaveAttribute('aria-pressed', 'false');
 
       const frameSource = page.frameLocator('#ai-text-frame').locator('#ai-frame-source');
+      await ui(page, 'content.toolbar.ai-text').click();
+      await expect(ui(page, 'content.toolbar.ai-text')).toHaveAttribute('aria-pressed', 'true');
       await frameSource.click();
+      await expect(popover).toBeVisible();
       await prompt.fill('Rewrite this frame text.');
+      await expect(submit).toBeEnabled();
       await submit.click();
       await expect(frameSource).toHaveText(replacement);
+      await expect(popover).toHaveCount(0);
+      await expect(ui(page, 'content.toolbar.ai-text')).toHaveAttribute('aria-pressed', 'false');
       await ui(page, 'content.toolbar.history-undo-button').click();
       await expect(frameSource).toHaveText('Frame source text');
       provider.setMode('hold');
+      await ui(page, 'content.toolbar.ai-text').click();
+      await expect(ui(page, 'content.toolbar.ai-text')).toHaveAttribute('aria-pressed', 'true');
       await frameSource.click();
+      await expect(popover).toBeVisible();
       await prompt.fill('Refuse a stale frame response.');
+      await expect(submit).toBeEnabled();
       const beforeFrame = provider.received();
       await submit.click();
       await expect.poll(provider.received).toBe(beforeFrame + 1);

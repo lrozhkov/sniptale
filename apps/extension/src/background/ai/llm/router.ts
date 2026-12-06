@@ -19,6 +19,7 @@ import {
 } from './router.helpers';
 import { processMultiProviderRequest } from './router-processing';
 import { hasPreauthorizedLlmRouteMessage } from './authorization/preauthorization';
+import { AIProviderRequestError } from '../providers';
 
 const logger = createLogger({ namespace: 'BackgroundLlmRoute' });
 
@@ -101,6 +102,9 @@ function processLlmRequestWithHistory(
     })
     .catch((error) => {
       persistFailedLegacyHistory(message, error);
+      if (error instanceof AIProviderRequestError && error.requestFailureCode) {
+        return { success: false, requestFailureCode: error.requestFailureCode };
+      }
       throw error;
     });
 }

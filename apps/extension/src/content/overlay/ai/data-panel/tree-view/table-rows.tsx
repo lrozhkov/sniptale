@@ -22,33 +22,47 @@ type TableRowItemProps = {
 
 function TableRowItem({ excluded, headers, row, state, toggleSelected }: TableRowItemProps) {
   const contentId = useId();
+  const visibleHeaders = headers.filter((header) => !excluded.includes(header));
+  const rowSummary = visibleHeaders
+    .map((header) => `${header}: ${row.data[header] || '—'}`)
+    .join(' · ');
+
   return (
     <div
-      className={['sniptale-tree-row', state.selected && 'sniptale-tree-row-field-selected']
+      className={[
+        'sniptale-tree-row sniptale-tree-row-table',
+        state.selected && 'sniptale-tree-row-field-selected',
+      ]
         .filter(Boolean)
         .join(' ')}
-      style={{ padding: '4px 10px', marginBottom: '2px' }}
     >
       <input
         type="checkbox"
-        className="sniptale-checkbox"
-        style={{ marginTop: '2px' }}
+        className="sniptale-checkbox sniptale-checkbox-sm"
         checked={state.selected}
         aria-labelledby={contentId}
         onChange={() => toggleSelected(row.id)}
       />
-      <div id={contentId} className="sniptale-ai-table-row-content">
-        {headers
-          .filter((header) => !excluded.includes(header))
-          .map((header, index, filtered) => (
-            <span key={header}>
-              <span className="sniptale-ai-table-row-label">{header}:</span>{' '}
+      <div
+        id={contentId}
+        className="sniptale-ai-table-row-content"
+        {...(rowSummary ? { title: rowSummary } : {})}
+      >
+        {visibleHeaders.length > 0 ? (
+          visibleHeaders.map((header, index) => (
+            <span key={header} className="sniptale-ai-table-cell">
+              <span className="sniptale-ai-table-row-label">{header}: </span>
               <span className="sniptale-ai-table-row-value">{row.data[header] || '—'}</span>
-              {index < filtered.length - 1 && (
-                <span className="sniptale-ai-table-row-separator">·</span>
-              )}
+              {index < visibleHeaders.length - 1 ? (
+                <span className="sniptale-ai-table-row-separator" aria-hidden="true">
+                  ·
+                </span>
+              ) : null}
             </span>
-          ))}
+          ))
+        ) : (
+          <span className="sniptale-ai-table-row-value">—</span>
+        )}
       </div>
     </div>
   );

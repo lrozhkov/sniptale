@@ -133,12 +133,45 @@ export function startQuickEditTextPicker(args: {
     addWindowEventListenerToAllWindowsDynamic<KeyboardEvent>(
       'keydown',
       (event) => {
-        if (!isTrustedKeyboardEvent(event) || isContentOwnedEvent(event) || event.key !== 'Escape')
+        if (
+          !isTrustedKeyboardEvent(event) ||
+          event.defaultPrevented ||
+          event.isComposing ||
+          isContentOwnedEvent(event) ||
+          event.key !== 'Escape'
+        )
           return;
         claim(event, true);
         args.onFinish();
       },
       { capture: true }
+    ),
+    addWindowEventListenerToAllWindowsDynamic<KeyboardEvent>(
+      'keydown',
+      (event) => {
+        if (
+          selected !== null ||
+          !isTrustedKeyboardEvent(event) ||
+          event.defaultPrevented ||
+          event.isComposing ||
+          !isContentOwnedEvent(event) ||
+          event.key !== 'Escape'
+        )
+          return;
+        const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+        if (
+          path.some(
+            (node) =>
+              node instanceof Element &&
+              node.matches('[role="dialog"], [role="menu"], [role="listbox"], [aria-modal="true"]')
+          )
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        args.onFinish();
+      },
+      { capture: false }
     )
   );
   return {

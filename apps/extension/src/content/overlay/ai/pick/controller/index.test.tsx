@@ -226,11 +226,11 @@ function expectAiPickStartFlow() {
   });
 }
 
-function expectAiPickReopenFlow() {
-  enableAiPickModeDeferredMock.mockResolvedValueOnce(undefined);
+function expectAiPickToggleOffFlow() {
+  const setAiPickMode = vi.fn();
   renderHarness({
     aiPickMode: true,
-    setAiPickMode: vi.fn(),
+    setAiPickMode,
     setHighlighterMode: vi.fn(),
     setQuickEditDocumentMode: vi.fn(),
     setQuickEditMode: vi.fn(),
@@ -238,10 +238,9 @@ function expectAiPickReopenFlow() {
 
   clickControl('[data-ui="test.ai-pick-trigger"]');
 
+  expect(setAiPickMode).toHaveBeenCalledWith(false);
   expect(disableAiPickModeMock).toHaveBeenCalledTimes(1);
-  expect(enableAiPickModeDeferredMock).toHaveBeenCalledWith(expect.any(Function), {
-    openTable: true,
-  });
+  expect(enableAiPickModeDeferredMock).not.toHaveBeenCalled();
   expect(showToastMock).not.toHaveBeenCalled();
 }
 
@@ -268,8 +267,8 @@ function runUseAiPickControllerSuite() {
     await expectAiPickStartFlow();
   });
 
-  it('reopens the table when the owner is active without a modal', () => {
-    expectAiPickReopenFlow();
+  it('toggles AI mode off when the toolbar trigger repeats while active', () => {
+    expectAiPickToggleOffFlow();
   });
 
   it('routes the dedicated disable control through the AI disable seam', () => {

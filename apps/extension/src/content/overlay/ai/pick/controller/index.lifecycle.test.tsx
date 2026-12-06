@@ -204,7 +204,8 @@ async function expectSubmissionDelegationAfterEnableFailure() {
     }),
     'Prompt',
     'Selected data',
-    'model-1'
+    'model-1',
+    expect.any(Number)
   );
 }
 

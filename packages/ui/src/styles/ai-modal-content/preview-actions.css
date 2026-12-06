@@ -217,6 +217,10 @@
   gap: 4px;
 }
 
+.sniptale-ai-modal-adopted .sniptale-ai-json-actions :is(.sniptale-toggle-btn, .sniptale-copy-btn) {
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+}
+
 .sniptale-ai-modal-adopted :is(.sniptale-copy-btn, .sniptale-toggle-btn) svg {
   width: 16px;
   height: 16px;
@@ -225,7 +229,7 @@
 
 .sniptale-ai-modal-adopted .sniptale-ai-table-row-content {
   min-width: 0;
-  font: 500 13px / 18px var(--sniptale-font-interface);
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
   color: var(--sniptale-color-text-primary);
   user-select: text;
   overflow-wrap: anywhere;
@@ -242,7 +246,7 @@
 
 .sniptale-ai-modal-adopted .sniptale-ai-section-title {
   min-width: 0;
-  font: 500 12px / 16px var(--sniptale-font-interface);
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
   color: var(--sniptale-color-text-primary);
   overflow-wrap: anywhere;
 }
@@ -253,7 +257,7 @@
 }
 
 .sniptale-ai-modal-adopted .sniptale-column-exclusion-label {
-  font: 400 12px / 16px var(--sniptale-font-interface);
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
   color: var(--sniptale-color-text-secondary);
 }
 
@@ -261,7 +265,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font: 500 13px / 18px var(--sniptale-font-interface);
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
   color: var(--sniptale-color-text-primary);
 }
 
@@ -271,7 +275,7 @@
   border-radius: 4px;
   border-color: transparent;
   background: transparent;
-  font: 500 12px/16px var(--sniptale-font-interface);
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
   color: var(--sniptale-color-text-secondary);
 }
 

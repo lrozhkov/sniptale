@@ -192,7 +192,7 @@ export async function prepareDevSurface(config: DevSurfaceConfig, ports: Surface
 }
 async function prepareAdapters(config: DevSurfaceConfig) {
   let runtimeResponses: SniptaleHarnessBootstrap['runtimeResponses'];
-  let installSettingsMocks: (() => void) | undefined;
+  let installProfileMocks: (() => void) | undefined;
   if (config.profile === 'settings') {
     // Show browser capability UI without probing the host's speech engine from the fixture.
     for (const name of ['SpeechRecognition', 'webkitSpeechRecognition']) {
@@ -200,13 +200,16 @@ async function prepareAdapters(config: DevSurfaceConfig) {
     }
     const settingsDevSurface = await import('./dev-surface-settings');
     runtimeResponses = settingsDevSurface.createSettingsDevRuntimeResponses();
-    installSettingsMocks = () => {
+    installProfileMocks = () => {
       settingsDevSurface.installSettingsDevChromeExtensionMock();
       settingsDevSurface.installSettingsDevVoiceHistoryPortMock();
     };
   } else if (config.profile === 'content-preparation') {
     const contentDevSurface = await import('./dev-surface-content-runtime');
     runtimeResponses = contentDevSurface.createContentDevRuntimeResponses();
+    installProfileMocks = () => {
+      contentDevSurface.installContentDevRuntimeMocks();
+    };
   }
   const storage = {
     'sniptale-locale-preference': config.locale,
@@ -231,7 +234,7 @@ async function prepareAdapters(config: DevSurfaceConfig) {
   document.documentElement.style.colorScheme = document.documentElement.dataset['theme'];
   const { harnessReady } = await import('./browser-mocks/browser-mocks');
   await harnessReady;
-  installSettingsMocks?.();
+  installProfileMocks?.();
 }
 async function prepareCatalogs(config: DevSurfaceConfig): Promise<void> {
   const catalogProfiles: Record<Profile, CatalogProfile | null> = {

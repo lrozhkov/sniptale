@@ -1,13 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { ParsedDOMTree } from '@sniptale/runtime-contracts/dom-tree';
+import { showToast } from '@sniptale/ui/product-feedback/toast-service';
+import { translate } from '../../../../../platform/i18n';
 import { addPagePreparationHistoryAppliedListener } from '../../../../parser/page-preparation/history';
+import { clearAllSniptaleIds } from '../../../../platform/frame';
+import { disableAiPickModeIfLoaded } from '../runtime/lazy';
 import { createAiPickControllerRuntimeContext, createCancelAiPromptHandler } from './context';
 import { handleCloseAIModal, resetAiPickControllerAfterHistoryApply } from './lifecycle';
 import { handleAiPickContentStart, handleDisableAiPickMode, handleEnableAiPickMode } from './mode';
 import { createAiSubmitRequestGate } from './submit/gate';
-import { submitAiPickPromptDeferred } from './submit/lazy';
+import { commitReviewedAiChangesDeferred, submitAiPickPromptDeferred } from './submit/lazy';
+import type { BoundAiPendingReview } from './submit/review-targets';
 import type {
   AiPickControllerContext,
+  AiPickPreviousQuickEditSubmode,
   UseAiPickControllerParams,
   UseAiPickControllerResult,
 } from './types';
@@ -18,6 +24,7 @@ function useAiPickControllerState() {
   const [treeData, setTreeData] = useState<ParsedDOMTree | null>(null);
   const requestGateRef = useRef(createAiSubmitRequestGate());
   const enableSessionRef = useRef({ enabled: false, epoch: 0 });
+  const previousQuickEditSubmodeRef = useRef<AiPickPreviousQuickEditSubmode>(null);
   const beginAiPickEnableSession = useCallback(() => {
     const epoch = enableSessionRef.current.epoch + 1;
     enableSessionRef.current = { enabled: true, epoch };
@@ -32,9 +39,18 @@ function useAiPickControllerState() {
   const isCurrentAiPickEnableSession = useCallback((epoch: number) => {
     return enableSessionRef.current.enabled && enableSessionRef.current.epoch === epoch;
   }, []);
+  const setPreviousQuickEditSubmode = useCallback((submode: AiPickPreviousQuickEditSubmode) => {
+    previousQuickEditSubmodeRef.current = submode;
+  }, []);
+  const consumePreviousQuickEditSubmode = useCallback((): AiPickPreviousQuickEditSubmode => {
+    const previous = previousQuickEditSubmodeRef.current;
+    previousQuickEditSubmodeRef.current = null;
+    return previous;
+  }, []);
 
   return {
     beginAiPickEnableSession,
+    consumePreviousQuickEditSubmode,
     isAILoading,
     isAIModalOpen,
     invalidateAiPickEnableSession,
@@ -42,35 +58,20 @@ function useAiPickControllerState() {
     requestGate: requestGateRef.current,
     setIsAILoading,
     setIsAIModalOpen,
+    setPreviousQuickEditSubmode,
     setTreeData,
     treeData,
   };
 }
 
-function useAiPickHistoryResetEffect(
-  cancelActiveAiRequest: () => void,
-  invalidateAiPickEnableSession: () => void,
-  setIsAILoading: (value: boolean) => void,
-  setIsAIModalOpen: (value: boolean) => void,
-  setTreeData: (tree: ParsedDOMTree | null) => void
-) {
+function useAiPickHistoryResetEffect(contextRef: RefObject<AiPickControllerContext>) {
   useEffect(() => {
-    return addPagePreparationHistoryAppliedListener(() =>
-      resetAiPickControllerAfterHistoryApply({
-        cancelActiveAiRequest,
-        invalidateAiPickEnableSession,
-        setIsAILoading,
-        setIsAIModalOpen,
-        setTreeData,
-      })
-    );
-  }, [
-    cancelActiveAiRequest,
-    invalidateAiPickEnableSession,
-    setIsAILoading,
-    setIsAIModalOpen,
-    setTreeData,
-  ]);
+    return addPagePreparationHistoryAppliedListener(() => {
+      if (contextRef.current) {
+        resetAiPickControllerAfterHistoryApply(contextRef.current);
+      }
+    });
+  }, [contextRef]);
 }
 
 function useAiPickRuntimeContext(
@@ -84,26 +85,55 @@ function useAiPickRuntimeContext(
     aiState,
     cancelActiveAiRequest,
     preloadAIModal: params.preloadAIModal,
+    ...(params.quickEditDocumentMode === undefined
+      ? {}
+      : { quickEditDocumentMode: params.quickEditDocumentMode }),
+    ...(params.quickEditMode === undefined ? {} : { quickEditMode: params.quickEditMode }),
+    ...(params.restoreQuickEditSubmode
+      ? { restoreQuickEditSubmode: params.restoreQuickEditSubmode }
+      : {}),
     setAiPickMode: params.setAiPickMode,
     setHighlighterMode: params.setHighlighterMode,
     setQuickEditDocumentMode: params.setQuickEditDocumentMode,
     setQuickEditMode: params.setQuickEditMode,
   });
-  const { invalidateAiPickEnableSession } = aiState;
-
-  useAiPickHistoryResetEffect(
-    cancelActiveAiRequest,
+  const contextRef = useRef(context);
+  contextRef.current = context;
+  const wasAiPickModeRef = useRef(params.aiPickMode);
+  const {
+    consumePreviousQuickEditSubmode,
     invalidateAiPickEnableSession,
-    aiState.setIsAILoading,
-    aiState.setIsAIModalOpen,
-    aiState.setTreeData
-  );
+    setIsAILoading,
+    setIsAIModalOpen,
+    setTreeData,
+  } = aiState;
+
+  useAiPickHistoryResetEffect(contextRef);
 
   useEffect(() => {
+    const wasActive = wasAiPickModeRef.current;
+    wasAiPickModeRef.current = params.aiPickMode;
     if (!params.aiPickMode) {
       invalidateAiPickEnableSession();
+      if (wasActive) {
+        consumePreviousQuickEditSubmode();
+        cancelActiveAiRequest();
+        clearAllSniptaleIds();
+        setIsAILoading(false);
+        setIsAIModalOpen(false);
+        setTreeData(null);
+        disableAiPickModeIfLoaded();
+      }
     }
-  }, [params.aiPickMode, invalidateAiPickEnableSession]);
+  }, [
+    params.aiPickMode,
+    invalidateAiPickEnableSession,
+    consumePreviousQuickEditSubmode,
+    cancelActiveAiRequest,
+    setIsAILoading,
+    setIsAIModalOpen,
+    setTreeData,
+  ]);
 
   return context;
 }
@@ -112,18 +142,33 @@ export function useAiPickController({
   aiPickSource,
   aiPickMode,
   preloadAIModal,
+  quickEditDocumentMode,
+  quickEditMode,
+  restoreQuickEditSubmode,
   setAiPickMode,
   setHighlighterMode,
   setQuickEditDocumentMode,
   setQuickEditMode,
 }: UseAiPickControllerParams): UseAiPickControllerResult {
   const aiState = useAiPickControllerState();
-  const cancelActiveAiRequest = () => aiState.requestGate.cancel();
+  const [pendingReview, setPendingReview] = useState<BoundAiPendingReview | null>(null);
+  const pendingReviewRef = useRef<BoundAiPendingReview | null>(null);
+  const stageReview = useCallback((review: BoundAiPendingReview | null) => {
+    pendingReviewRef.current = review;
+    setPendingReview(review);
+  }, []);
+  const cancelActiveAiRequest = useCallback(() => {
+    aiState.requestGate.cancel();
+    stageReview(null);
+  }, [aiState.requestGate, stageReview]);
   const context = useAiPickRuntimeContext(
     {
       aiPickSource,
       aiPickMode,
       preloadAIModal,
+      ...(quickEditDocumentMode === undefined ? {} : { quickEditDocumentMode }),
+      ...(quickEditMode === undefined ? {} : { quickEditMode }),
+      ...(restoreQuickEditSubmode ? { restoreQuickEditSubmode } : {}),
       setAiPickMode,
       setHighlighterMode,
       setQuickEditDocumentMode,
@@ -141,8 +186,42 @@ export function useAiPickController({
     setIsAILoading: aiState.setIsAILoading,
   });
   const handleCloseAIModalAction = () => handleCloseAIModal(context);
-  const handleSubmitAIPrompt = (prompt: string, selectedData?: string, modelId?: string | null) =>
-    handleSubmitAIPromptImpl(context, prompt, selectedData, modelId);
+  const submitContext = { ...context, stageReview };
+  const handleSubmitAIPrompt = async (
+    prompt: string,
+    selectedData?: string,
+    modelId?: string | null
+  ) => {
+    if (pendingReviewRef.current || aiState.isAILoading) return;
+    const requestId = aiState.requestGate.begin();
+    aiState.setIsAILoading(true);
+    try {
+      await submitAiPickPromptDeferred(submitContext, prompt, selectedData, modelId, requestId);
+    } catch {
+      if (aiState.requestGate.isCurrent(requestId))
+        showToast(translate('common.errors.externalServiceDetail'), 'error');
+    } finally {
+      if (aiState.requestGate.finish(requestId)) aiState.setIsAILoading(false);
+    }
+  };
+  const handleApplyAiReview = async (itemIds: readonly number[]) => {
+    const review = pendingReviewRef.current;
+    if (!review || review.treeData !== aiState.treeData || aiState.isAILoading) return;
+    if (!review.view.items.some((item) => itemIds.includes(item.id))) return;
+    const requestId = aiState.requestGate.begin();
+    aiState.setIsAILoading(true);
+    stageReview(null);
+    try {
+      await commitReviewedAiChangesDeferred(submitContext, review, itemIds, requestId);
+    } catch {
+      if (aiState.requestGate.isCurrent(requestId)) {
+        stageReview(review);
+        showToast(translate('common.errors.saveFailed'), 'error');
+      }
+    } finally {
+      if (aiState.requestGate.finish(requestId)) aiState.setIsAILoading(false);
+    }
+  };
 
   return {
     handleAiPickContentStart: handleAiPickContentStartAction,
@@ -151,17 +230,11 @@ export function useAiPickController({
     handleDisableAiPickMode: handleDisableAiPickModeAction,
     handleEnableAiPickMode: handleEnableAiPickModeAction,
     handleSubmitAIPrompt,
+    handleApplyAiReview,
+    handleDiscardAiReview: () => stageReview(null),
+    pendingReview: pendingReview?.view ?? null,
     isAILoading: aiState.isAILoading,
     isAIModalOpen: aiState.isAIModalOpen,
     treeData: aiState.treeData,
   };
-}
-
-async function handleSubmitAIPromptImpl(
-  context: AiPickControllerContext,
-  prompt: string,
-  selectedData?: string,
-  modelId?: string | null
-) {
-  await submitAiPickPromptDeferred(context, prompt, selectedData, modelId);
 }

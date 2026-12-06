@@ -5,16 +5,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { bodyMock, headerMock } = vi.hoisted(() => ({
+const { bodyMock } = vi.hoisted(() => ({
   bodyMock: vi.fn((_props: unknown) => <div data-testid="body" />),
-  headerMock: vi.fn((_props: unknown) => <div data-testid="header" />),
-}));
-
-vi.mock('./header', () => ({
-  JsonPreviewHeader: (props: unknown) => {
-    headerMock(props);
-    return <div data-testid="header" />;
-  },
 }));
 
 vi.mock('./body', () => ({
@@ -34,8 +26,6 @@ function createProps() {
     copied: false,
     copyFormattedJson: vi.fn(),
     formattedJSON: '{"ok":true}',
-    handleJsonResizeStart: vi.fn(),
-    isJsonResizing: false,
     isLoading: false,
     jsonPreviewRef: { current: null },
     setShowDataPreview: vi.fn(),
@@ -61,7 +51,6 @@ beforeAll(() => {
 
 beforeEach(() => {
   bodyMock.mockClear();
-  headerMock.mockClear();
 });
 
 afterEach(() => {
@@ -74,35 +63,44 @@ afterEach(() => {
 });
 
 describe('JsonPreview', () => {
-  it('passes props to the header and visible body owners', async () => {
+  it('renders an inspector disclosure with copy action and body when open with data', async () => {
     const props = createProps();
 
     await renderNode(<JsonPreview {...props} />);
 
-    expect(headerMock).toHaveBeenCalledWith({
-      copied: props.copied,
-      copyFormattedJson: props.copyFormattedJson,
-      formattedJSON: props.formattedJSON,
-      isLoading: props.isLoading,
-      setShowDataPreview: props.setShowDataPreview,
-      showDataPreview: props.showDataPreview,
-    });
+    const details = container?.querySelector<HTMLDetailsElement>(
+      '[data-ui="ai-modal.json-disclosure"]'
+    );
+    expect(details?.open).toBe(true);
     expect(bodyMock).toHaveBeenCalledWith({
       formattedJSON: props.formattedJSON,
-      handleJsonResizeStart: props.handleJsonResizeStart,
-      isJsonResizing: props.isJsonResizing,
       jsonPreviewRef: props.jsonPreviewRef,
     });
+
+    const copyButton = container?.querySelector<HTMLButtonElement>('.sniptale-copy-btn');
+    expect(copyButton).not.toBeNull();
+    act(() => copyButton?.click());
+    expect(props.copyFormattedJson).toHaveBeenCalledTimes(1);
   });
 
-  it('skips body rendering when preview is hidden or json is empty', async () => {
+  it('keeps the disclosure closed and skips body rendering when preview is hidden or empty', async () => {
     const props = createProps();
     props.showDataPreview = false;
     props.formattedJSON = '';
 
     await renderNode(<JsonPreview {...props} />);
 
-    expect(headerMock).toHaveBeenCalledOnce();
+    const details = container?.querySelector<HTMLDetailsElement>(
+      '[data-ui="ai-modal.json-disclosure"]'
+    );
+    expect(details?.open).toBe(false);
     expect(bodyMock).not.toHaveBeenCalled();
+
+    act(() => {
+      if (!details) return;
+      details.open = true;
+      details.dispatchEvent(new Event('toggle'));
+    });
+    expect(props.setShowDataPreview).toHaveBeenCalledWith(true);
   });
 });

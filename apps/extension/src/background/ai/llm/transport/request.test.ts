@@ -449,6 +449,6 @@ it('refuses provider-declared partial text when the caller requires the full cor
       userPrompt: 'Long dictation',
       rejectTruncated: true,
     })
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({ requestFailureCode: 'response-truncated' });
   expect(fetchMock).toHaveBeenCalledOnce();
 });

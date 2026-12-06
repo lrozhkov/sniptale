@@ -4,16 +4,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AIEditChange, ParsedDOMTree } from '@sniptale/runtime-contracts/dom-tree';
 
 const {
-  applyAIChangesMock,
+  applyResolvedAiChangesMock,
   captureDomStateMapMock,
+  collectResolvedAiHistoryTargetsMock,
   createDomMutationBatchMock,
-  findAIChangeTargetsMock,
+  resolveAiChangesMock,
   pagePreparationHistoryMock,
 } = vi.hoisted(() => ({
-  applyAIChangesMock: vi.fn(),
+  applyResolvedAiChangesMock: vi.fn(),
   captureDomStateMapMock: vi.fn(),
+  collectResolvedAiHistoryTargetsMock: vi.fn(),
   createDomMutationBatchMock: vi.fn(),
-  findAIChangeTargetsMock: vi.fn(),
+  resolveAiChangesMock: vi.fn(),
   pagePreparationHistoryMock: {
     beginTransaction: vi.fn(),
     cancelTransaction: vi.fn(),
@@ -21,12 +23,10 @@ const {
   },
 }));
 
-vi.mock('../../runtime/dom-apply/apply', () => ({
-  applyAIChanges: applyAIChangesMock,
-}));
-
-vi.mock('../../runtime/target-resolution/change-targets', () => ({
-  findAIChangeTargets: findAIChangeTargetsMock,
+vi.mock('../../runtime/dom-apply/apply/resolved', () => ({
+  applyResolvedAiChanges: applyResolvedAiChangesMock,
+  collectResolvedAiHistoryTargets: collectResolvedAiHistoryTargetsMock,
+  resolveAiChanges: resolveAiChangesMock,
 }));
 
 vi.mock('../../../../../parser/page-preparation/history', async (importOriginal) => ({
@@ -49,10 +49,11 @@ function createTree(): ParsedDOMTree {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  findAIChangeTargetsMock.mockReturnValue([document.createElement('div')]);
+  resolveAiChangesMock.mockReturnValue([{ element: document.createElement('div') }]);
+  collectResolvedAiHistoryTargetsMock.mockReturnValue([document.createElement('div')]);
   captureDomStateMapMock.mockReturnValue(new Map());
   createDomMutationBatchMock.mockReturnValue({ mutations: [] });
-  applyAIChangesMock.mockReturnValue({ appliedCount: 1, notFoundCount: 0 });
+  applyResolvedAiChangesMock.mockReturnValue({ appliedCount: 1, notFoundCount: 0 });
 });
 
 describe('ai-pick-controller-submit-history', () => {
@@ -62,18 +63,21 @@ describe('ai-pick-controller-submit-history', () => {
       { fieldId: 'field-1', fieldName: 'Field 1', newValue: 'updated', type: 'field' },
     ];
     const targets = [document.createElement('div')];
-    findAIChangeTargetsMock.mockReturnValue(targets);
+    const resolved = targets.map((element) => ({ element }));
+    resolveAiChangesMock.mockReturnValue(resolved);
+    collectResolvedAiHistoryTargetsMock.mockReturnValue(targets);
 
     const result = applyAiChangesWithHistory(tree, changes);
 
-    expect(findAIChangeTargetsMock).toHaveBeenCalledWith(tree, changes);
+    expect(resolveAiChangesMock).toHaveBeenCalledWith(tree, changes);
+    expect(collectResolvedAiHistoryTargetsMock).toHaveBeenCalledWith(resolved);
     expect(captureDomStateMapMock).toHaveBeenCalledWith(expect.any(Array));
     expect(pagePreparationHistoryMock.beginTransaction).toHaveBeenCalledWith(
       expect.stringMatching(/^ai-apply:/),
       null,
       'content-editing'
     );
-    expect(applyAIChangesMock).toHaveBeenCalledWith(tree, changes);
+    expect(applyResolvedAiChangesMock).toHaveBeenCalledWith(resolved);
     expect(pagePreparationHistoryMock.commitTransaction).toHaveBeenCalledWith(
       expect.stringMatching(/^ai-apply:/),
       { mutations: [] }

@@ -1,5 +1,6 @@
 import { clearAllSniptaleIds } from '../../../../platform/frame';
-import { handleResumeAiPickMode } from './mode';
+import { disableAiPickModeIfLoaded } from '../runtime/lazy';
+import { exitAiPickModeAndRestorePreviousQuickEdit, restorePreviousQuickEditSubmode } from './mode';
 import type { AiPickControllerContext } from './types';
 
 type AiPickControllerResetContext = Pick<
@@ -9,7 +10,18 @@ type AiPickControllerResetContext = Pick<
   | 'setIsAILoading'
   | 'setIsAIModalOpen'
   | 'setTreeData'
->;
+> &
+  Partial<
+    Pick<
+      AiPickControllerContext,
+      | 'aiPickMode'
+      | 'consumePreviousQuickEditSubmode'
+      | 'restoreQuickEditSubmode'
+      | 'setAiPickMode'
+      | 'setQuickEditDocumentMode'
+      | 'setQuickEditMode'
+    >
+  >;
 
 export function resetAiPickControllerAfterHistoryApply(context: AiPickControllerResetContext) {
   context.invalidateAiPickEnableSession();
@@ -18,13 +30,23 @@ export function resetAiPickControllerAfterHistoryApply(context: AiPickController
   context.setIsAILoading(false);
   context.setIsAIModalOpen(false);
   context.setTreeData(null);
+  if (context.aiPickMode) {
+    context.setAiPickMode?.(false);
+    disableAiPickModeIfLoaded();
+    restorePreviousQuickEditSubmode(context);
+  }
 }
 
 export function handleCloseAIModal(context: AiPickControllerContext) {
-  context.invalidateAiPickEnableSession();
-  clearAllSniptaleIds();
-  context.cancelActiveAiRequest();
-  context.setIsAIModalOpen(false);
-  context.setTreeData(null);
-  handleResumeAiPickMode(context);
+  exitAiPickModeAndRestorePreviousQuickEdit(context, {
+    cancelRequest: true,
+    restoreFocus: true,
+  });
+}
+
+export function handleCompleteAiPickApply(context: AiPickControllerContext) {
+  exitAiPickModeAndRestorePreviousQuickEdit(context, {
+    cancelRequest: false,
+    restoreFocus: true,
+  });
 }

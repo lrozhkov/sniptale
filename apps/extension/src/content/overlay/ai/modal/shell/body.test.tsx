@@ -183,3 +183,31 @@ describe('AIModalContent keyboard shortcuts', () => {
     }
   );
 });
+
+describe('AIModalContent loading recovery', () => {
+  it('routes Stop safely during loading and keeps data checkboxes and prompt editable after failure', async () => {
+    const onCancelLoading = vi.fn();
+
+    await renderBodyHarness({ isLoading: true, onCancelLoading });
+    const container = getBodyHarnessContainer();
+    const stopButton = container?.querySelector<HTMLButtonElement>(
+      '[data-ui="content.ai-drawer.stop"]'
+    );
+    expect(stopButton).not.toBeNull();
+    expect(stopButton?.disabled).toBe(false);
+    expect(container?.querySelector<HTMLTextAreaElement>('textarea')?.disabled).toBe(true);
+
+    await act(async () => {
+      stopButton?.click();
+    });
+    expect(onCancelLoading).toHaveBeenCalledTimes(1);
+
+    await renderBodyHarness({ isLoading: false, onCancelLoading });
+    expect(container?.querySelector('[data-ui="content.ai-drawer.stop"]')).toBeNull();
+    expect(container?.querySelector<HTMLTextAreaElement>('textarea')?.disabled).toBe(false);
+
+    const initialTokens = readTokenCounter();
+    await uncheckBodySelection('row');
+    expect(readTokenCounter()).not.toBe(initialTokens);
+  });
+});

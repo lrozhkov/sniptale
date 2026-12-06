@@ -157,7 +157,11 @@ async function flushModalEffects() {
   });
 }
 
-async function renderModal(isOpen = true, onSubmit = vi.fn()) {
+async function renderModal(
+  isOpen = true,
+  onSubmit = vi.fn(),
+  treeData: ComponentProps<typeof AIModal>['treeData'] = integrationTreeData
+) {
   if (!container) {
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -171,7 +175,7 @@ async function renderModal(isOpen = true, onSubmit = vi.fn()) {
         isOpen={isOpen}
         onClose={vi.fn()}
         onSubmit={onSubmit}
-        treeData={integrationTreeData}
+        treeData={treeData}
         isLoading={false}
       />
     );
@@ -207,7 +211,14 @@ async function expandDataPanel() {
 }
 
 async function toggleJsonPreview() {
-  await clickElement(container?.querySelector('.sniptale-toggle-btn'));
+  const details = container?.querySelector<HTMLDetailsElement>(
+    '[data-ui="ai-modal.json-disclosure"]'
+  );
+  await act(async () => {
+    if (!details) return;
+    details.open = !details.open;
+    details.dispatchEvent(new Event('toggle'));
+  });
 }
 
 async function toggleRowCheckboxByText(text: string) {
@@ -584,4 +595,130 @@ it('ignores trusted shortcuts outside the prompt and during IME composition', as
   } finally {
     outside.remove();
   }
+});
+
+it.each<[string, ComponentProps<typeof AIModal>['treeData']]>([
+  ['null tree', null],
+  ['empty structure tree', { context: '', title: 'Empty page', structure: [] }],
+])(
+  'disables submit and blocks click/Ctrl+Enter inference for %s while keeping prompt and model editable',
+  async (_label, emptyTree) => {
+    const submit = vi.fn();
+    const payload = createIntegrationBootstrapPayload();
+    requestAIScenarioModelSelectionMock.mockResolvedValue({
+      ...payload,
+      models: [
+        ...payload.models,
+        {
+          displayName: 'GPT 4.1 Mini',
+          id: 'model-2',
+          modelCode: 'gpt-4.1-mini',
+          providerId: 'provider-1',
+          systemPrompt: '',
+        },
+      ],
+    });
+
+    await renderModal(true, submit, emptyTree);
+
+    const emptyHint = container?.querySelector('[data-ui="content.ai-drawer.empty-data"]');
+    expect(emptyHint?.textContent).toContain('Для отправки запроса нужны выбранные данные');
+    expect(emptyHint?.textContent).not.toContain('всё равно можете отправить');
+
+    const selectionHint = container?.querySelector(
+      '[data-ui="content.ai-drawer.selection-required"]'
+    );
+    expect(selectionHint?.textContent).toContain('Выберите хотя бы одно редактируемое поле');
+    expect(button('Отправить запрос')?.disabled).toBe(true);
+
+    await clickElement(button('Отправить запрос'));
+    const shortcutEvent = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    });
+    trusted.add(shortcutEvent);
+    await act(async () => {
+      container?.querySelector('#ai-prompt')?.dispatchEvent(shortcutEvent);
+    });
+    expect(submit).not.toHaveBeenCalled();
+    expect(rememberAIScenarioModelSelectionMock).not.toHaveBeenCalled();
+
+    const textarea = container?.querySelector<HTMLTextAreaElement>('#ai-prompt');
+    expect(textarea?.disabled).toBe(false);
+    const setTextareaValue = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value'
+    )?.set;
+    await act(async () => {
+      setTextareaValue?.call(textarea, 'Edited instruction');
+      textarea?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(textarea?.value).toBe('Edited instruction');
+
+    expect(getModelTrigger()?.disabled).toBe(false);
+    await clickElement(getModelTrigger());
+    await clickElement(button('GPT 4.1 Mini'));
+    await flushModalEffects();
+    expect(getModelTrigger()?.textContent).toContain('GPT 4.1 Mini');
+    expect(button('Отправить запрос')?.disabled).toBe(true);
+    expect(submit).not.toHaveBeenCalled();
+  }
+);
+
+it('blocks submit when all items are deselected and re-enables click and Ctrl+Enter on selection', async () => {
+  const submit = vi.fn();
+  await renderModal(true, submit);
+
+  expect(button('Отправить запрос')?.disabled).toBe(false);
+  expect(container?.querySelector('[data-ui="content.ai-drawer.selection-required"]')).toBeNull();
+
+  await clickElement(button('Снять всё'));
+
+  expect(button('Отправить запрос')?.disabled).toBe(true);
+  expect(
+    container?.querySelector('[data-ui="content.ai-drawer.selection-required"]')?.textContent
+  ).toContain('Выберите хотя бы одно редактируемое поле');
+  expect(container?.querySelector<HTMLTextAreaElement>('#ai-prompt')?.disabled).toBe(false);
+  expect(getModelTrigger()?.disabled).toBe(false);
+
+  await clickElement(button('Отправить запрос'));
+  const blockedShortcut = new KeyboardEvent('keydown', {
+    key: 'Enter',
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+  });
+  trusted.add(blockedShortcut);
+  await act(async () => {
+    container?.querySelector('#ai-prompt')?.dispatchEvent(blockedShortcut);
+  });
+  expect(submit).not.toHaveBeenCalled();
+  expect(rememberAIScenarioModelSelectionMock).not.toHaveBeenCalled();
+
+  await clickElement(button('Выделить всё'));
+
+  expect(button('Отправить запрос')?.disabled).toBe(false);
+  expect(container?.querySelector('[data-ui="content.ai-drawer.selection-required"]')).toBeNull();
+
+  const allowedShortcut = new KeyboardEvent('keydown', {
+    key: 'Enter',
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+  });
+  trusted.add(allowedShortcut);
+  await act(async () => {
+    container?.querySelector('#ai-prompt')?.dispatchEvent(allowedShortcut);
+  });
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(submit).toHaveBeenCalledWith(
+    'Stored prompt',
+    expect.stringContaining('"id":"field-1"'),
+    'model-1'
+  );
 });

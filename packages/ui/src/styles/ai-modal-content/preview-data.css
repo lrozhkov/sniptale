@@ -210,13 +210,14 @@
 }
 
 .sniptale-ai-modal-adopted .sniptale-ai-field-row {
-  font: 500 13px / 18px var(--sniptale-font-interface);
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
   user-select: text;
   overflow-wrap: anywhere;
 }
 
 .sniptale-ai-modal-adopted .sniptale-ai-field-label {
   color: var(--sniptale-color-text-secondary);
+  font-weight: var(--sniptale-font-weight-interface);
 }
 
 .sniptale-ai-modal-adopted .sniptale-ai-field-value {

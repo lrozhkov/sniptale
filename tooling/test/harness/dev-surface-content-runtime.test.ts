@@ -177,4 +177,41 @@ describe('dev-surface-content-runtime', () => {
       })
     ).toEqual({ success: false, error: 'Invalid frame annotation raster reference' });
   });
+
+  it('wires AI settings and session handlers and resets AI sandbox state', async () => {
+    const controller = createContentDevRuntimeController({
+      aiScenario: 'success',
+      aiTiming: { successDelayMs: 0, slowDelayMs: 0, errorDelayMs: 0 },
+    });
+
+    expect(controller.getState().ai).toEqual({
+      scenario: 'success',
+      requestCount: 0,
+      cancelledCount: 0,
+      lastPrompt: null,
+      lastMode: null,
+    });
+
+    const catalog = await invoke(controller, {
+      type: MessageType.AI_SETTINGS_QUERY,
+      operation: 'read-model-selection-bootstrap',
+    });
+    expect(catalog['success']).toBe(true);
+    expect(
+      ((catalog['modelSelection'] as { models: unknown[] } | undefined)?.models ?? []).length
+    ).toBeGreaterThanOrEqual(2);
+
+    controller.setAiScenario('empty');
+    expect(controller.getState().ai.scenario).toBe('empty');
+    const emptyCatalog = await invoke(controller, {
+      type: MessageType.AI_SETTINGS_QUERY,
+      operation: 'read-model-selection-bootstrap',
+    });
+    expect((emptyCatalog['modelSelection'] as { models: unknown[] } | undefined)?.models).toEqual(
+      []
+    );
+
+    controller.reset();
+    expect(controller.getState().ai.scenario).toBe('success');
+  });
 });

@@ -33,6 +33,7 @@ import {
   type ViewerPopupExportMessage,
   type ViewerPreparationCommand,
 } from '../../../apps/extension/src/workflows/page-preparation';
+import type { ContentDevAiScenario } from './dev-surface-content-ai';
 import {
   getActiveContentDevRuntimeController,
   type ContentDevRuntimeState,
@@ -53,6 +54,7 @@ const SKIPPED_CAPTURE_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'META', 'LI
 export interface ContentSandboxBridge {
   sendCommand: (command: ViewerPreparationCommand) => Promise<void>;
   selectMode: (mode: ToolbarWorkingMode) => Promise<void>;
+  setAiScenario: (scenario: ContentDevAiScenario) => void;
   setViewport: (viewport: ToolbarViewportSelection) => Promise<void>;
   reset: () => Promise<void>;
   getState: () => ContentDevRuntimeState | null;
@@ -450,6 +452,9 @@ export function createContentPreparationPorts(options: CreateContentPreparationP
           toolbarVisible: true,
           workingMode: mode,
         } as ViewerPreparationCommand),
+      setAiScenario: (scenario) => {
+        getActiveContentDevRuntimeController()?.setAiScenario(scenario);
+      },
       setViewport: async (viewport) => {
         await mutateViewport(viewport);
         await dispatchCommand({

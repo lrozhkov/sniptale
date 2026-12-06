@@ -11,7 +11,15 @@ type TreeSectionChildrenProps = {
 
 export function TreeSectionChildren({ section, treeRenderProps }: TreeSectionChildrenProps) {
   return (
-    <div style={{ marginLeft: '28px', marginTop: '4px' }}>
+    <div
+      className="sniptale-ai-tree-children"
+      style={{
+        marginLeft: '14px',
+        paddingLeft: '8px',
+        marginTop: '4px',
+        borderLeft: '1px solid var(--sniptale-color-border-subtle)',
+      }}
+    >
       {section.children.map((child) => {
         if (child.type === 'field') {
           return (

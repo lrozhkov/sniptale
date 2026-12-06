@@ -190,12 +190,19 @@ function usePreparationCaptureAdapter(
 
 function usePreparationAiController(
   modeState: ContentAppModeState,
-  ports: PreparationHostPorts
+  ports: PreparationHostPorts,
+  baseModeController: ReturnType<typeof useToolbarModeController>
 ): PreparationSurfaceControllers['aiController'] {
   return useAiPickController({
     aiPickSource: ports.resolveAiPickSource,
     aiPickMode: modeState.aiPickMode,
     preloadAIModal,
+    quickEditMode: modeState.quickEditMode,
+    quickEditDocumentMode: modeState.quickEditDocumentMode,
+    restoreQuickEditSubmode: (submode) => {
+      baseModeController.handleToggleQuickEditMode(true);
+      if (submode === 'direct-text') baseModeController.handleToggleQuickEditDocumentMode(true);
+    },
     setAiPickMode: modeState.setAiPickMode,
     setHighlighterMode: modeState.setHighlighterMode,
     setQuickEditDocumentMode: modeState.setQuickEditDocumentMode,
@@ -237,7 +244,6 @@ function usePreparationControllers(
   drawingController: ContentDrawingController,
   captureAdapter: ReturnType<PreparationHostPorts['createCaptureAdapter']>
 ): PreparationSurfaceControllers {
-  const aiController = usePreparationAiController(modeState, ports);
   const scenarioController = usePreparationScenarioController({
     captureAdapter,
     modeState,
@@ -256,6 +262,7 @@ function usePreparationControllers(
     highlighterMode: modeState.highlighterMode,
     quickEditMode: modeState.quickEditMode,
   });
+  const aiController = usePreparationAiController(modeState, ports, baseModeController);
   const { disableDrawing, modeController } = useDrawingModeIntegration({
     baseModeController,
     controller: drawingController,

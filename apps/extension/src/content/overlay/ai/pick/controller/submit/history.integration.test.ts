@@ -90,3 +90,58 @@ it('restores applied AI text through toolbar history after parser ids are cleane
   pagePreparationHistory.undo();
   expect(link.textContent).toBe('Before');
 });
+
+it('applies a plain table cell using its resolved row while history rebinds the transient ID', () => {
+  const table = document.createElement('table');
+  table.innerHTML =
+    '<thead><tr><th>Service</th><th>Status</th></tr></thead>' +
+    '<tbody><tr><td>First</td><td>Healthy</td></tr><tr><td>Second</td><td>Pending</td></tr></tbody>';
+  document.body.append(table);
+  const row = table.querySelectorAll('tbody tr')[1] as HTMLElement;
+  setSniptaleId(row, 'row-2');
+  const tree = {
+    context: 'test',
+    title: 'Page',
+    structure: [
+      {
+        id: 'section-1',
+        type: 'section',
+        title: 'Inventory',
+        children: [
+          {
+            type: 'table',
+            id: 'table-1',
+            headers: ['Service', 'Status'],
+            rows: [
+              {
+                id: 'row-2',
+                selected: true,
+                selector: 'tr',
+                targetRef: {
+                  realmId: 'document',
+                  sniptaleId: 'row-2',
+                  selectors: ['tr'],
+                  anchorStrategy: 'sniptale',
+                  editable: true,
+                },
+                data: { Service: 'Second', Status: 'Pending' },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  } satisfies ParsedDOMTree;
+  pagePreparationHistory.registerBridge(bridge);
+
+  const result = applyAiChangesWithHistory(tree, [
+    { type: 'tableRow', rowId: 'row-2', columnEdits: { Status: 'Complete' } },
+  ]);
+
+  expect(result.appliedCount).toBe(1);
+  expect(result.notFoundCount).toBe(0);
+  expect(table.querySelectorAll('tbody td')[1]?.textContent).toBe('Healthy');
+  expect(table.querySelectorAll('tbody td')[3]?.textContent).toBe('Complete');
+  pagePreparationHistory.undo();
+  expect(table.querySelectorAll('tbody td')[3]?.textContent).toBe('Pending');
+});

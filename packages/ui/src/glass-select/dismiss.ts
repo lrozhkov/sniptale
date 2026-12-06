@@ -12,6 +12,7 @@ export interface GlassSelectDismissOptions {
   containerRef: RefObject<HTMLDivElement | null>;
   menuRef: RefObject<HTMLDivElement | null>;
   escapeStack?: FloatingEscapeStack | null;
+  onEscapeDismiss?: () => void;
 }
 
 export function useGlassSelectDismiss({
@@ -20,6 +21,7 @@ export function useGlassSelectDismiss({
   containerRef,
   menuRef,
   escapeStack = null,
+  onEscapeDismiss,
 }: GlassSelectDismissOptions) {
   const ownerDocument =
     containerRef.current?.ownerDocument ??
@@ -52,7 +54,11 @@ export function useGlassSelectDismiss({
     escapeStack,
     ownerDocument,
     onEscape: () => {
-      setIsOpen(false);
+      if (onEscapeDismiss) {
+        onEscapeDismiss();
+      } else {
+        setIsOpen(false);
+      }
       return true;
     },
   });

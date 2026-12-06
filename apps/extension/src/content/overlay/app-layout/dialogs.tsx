@@ -49,6 +49,13 @@ function ContentAIModal(props: ContentAppLayoutDialogsProps['aiController']) {
         {...(props.handleCancelAIPrompt === undefined
           ? {}
           : { onCancelLoading: props.handleCancelAIPrompt })}
+        {...(props.pendingReview === undefined ? {} : { pendingReview: props.pendingReview })}
+        {...(props.handleApplyAiReview === undefined
+          ? {}
+          : { onApplyReview: props.handleApplyAiReview })}
+        {...(props.handleDiscardAiReview === undefined
+          ? {}
+          : { onDiscardReview: props.handleDiscardAiReview })}
       />
     </Suspense>
   );

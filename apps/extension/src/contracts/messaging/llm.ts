@@ -2,6 +2,7 @@ import type { MessageType } from '@sniptale/runtime-contracts/messaging/message-
 import type { AIEditChange } from '@sniptale/runtime-contracts/dom-tree';
 import type { AiEgressAuthority } from '../ai/egress-authority';
 import type { AiPrivacyProof } from '@sniptale/runtime-contracts/protocol/ai-privacy';
+import type { AITextRequestFailureCode } from '../ai/text-request-failure';
 
 export interface DOMNode {
   id: string;
@@ -32,6 +33,7 @@ export interface ProcessWithLLMResponse {
   changes?: AIEditChange[] | undefined;
   error?: string | undefined;
   parseErrors?: string[] | undefined;
+  requestFailureCode?: AITextRequestFailureCode | undefined;
 }
 
 export type LlmSessionPurpose =

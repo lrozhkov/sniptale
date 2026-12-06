@@ -453,31 +453,53 @@ function acceptsModeDigit(event: KeyboardEvent, trigger: HTMLButtonElement | nul
 export function ToolbarModeButtons(props: ToolbarModeButtonsProps) {
   const { onSelectPageEditingMode } = props;
   const [selectionTool, setSelectionTool] = useState<'marker' | 'ai-text' | null>(null);
-  useEffect(() => {
-    if (!props.quickEditMode || props.aiPickMode || props.quickEditDocumentMode)
-      setSelectionTool(null);
-  }, [props.quickEditMode, props.aiPickMode, props.quickEditDocumentMode]);
-  const changeMarkerActive = useCallback(
-    (active: boolean) => {
-      if (active) onSelectPageEditingMode('block-selection');
-      setSelectionTool((current) => (active ? 'marker' : current === 'marker' ? null : current));
-    },
-    [onSelectPageEditingMode]
-  );
-  const changeAITextActive = useCallback(
-    (active: boolean) => {
-      if (active) onSelectPageEditingMode('block-selection');
-      setSelectionTool((current) => (active ? 'ai-text' : current === 'ai-text' ? null : current));
-    },
-    [onSelectPageEditingMode]
-  );
-  const selectEditingMode = (mode: ToolbarPageEditingMode) => {
-    setSelectionTool(null);
-    props.onSelectPageEditingMode(mode);
-  };
+  const pendingSelectionToolRef = useRef<'marker' | 'ai-text' | null>(null);
   const canSelectText = Boolean(
     props.quickEditMode && !props.quickEditDocumentMode && !props.aiPickMode
   );
+  useEffect(() => {
+    if (canSelectText) {
+      if (pendingSelectionToolRef.current !== null) {
+        setSelectionTool(pendingSelectionToolRef.current);
+        pendingSelectionToolRef.current = null;
+      }
+      return;
+    }
+
+    if (!props.quickEditMode && !props.aiPickMode) {
+      pendingSelectionToolRef.current = null;
+    }
+    setSelectionTool(null);
+  }, [canSelectText, props.quickEditMode, props.aiPickMode]);
+  const changeMarkerActive = useCallback(
+    (active: boolean) => {
+      if (active) {
+        pendingSelectionToolRef.current = canSelectText ? null : 'marker';
+        onSelectPageEditingMode('block-selection');
+      } else if (pendingSelectionToolRef.current === 'marker') {
+        pendingSelectionToolRef.current = null;
+      }
+      setSelectionTool((current) => (active ? 'marker' : current === 'marker' ? null : current));
+    },
+    [canSelectText, onSelectPageEditingMode]
+  );
+  const changeAITextActive = useCallback(
+    (active: boolean) => {
+      if (active) {
+        pendingSelectionToolRef.current = canSelectText ? null : 'ai-text';
+        onSelectPageEditingMode('block-selection');
+      } else if (pendingSelectionToolRef.current === 'ai-text') {
+        pendingSelectionToolRef.current = null;
+      }
+      setSelectionTool((current) => (active ? 'ai-text' : current === 'ai-text' ? null : current));
+    },
+    [canSelectText, onSelectPageEditingMode]
+  );
+  const selectEditingMode = (mode: ToolbarPageEditingMode) => {
+    pendingSelectionToolRef.current = null;
+    setSelectionTool(null);
+    props.onSelectPageEditingMode(mode);
+  };
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuSide = useToolbarMenuDirection(() =>
     resolveModeMenuLayout({ triggerProps: props, triggerRef })

@@ -1,13 +1,16 @@
 import { ProductTextarea } from '@sniptale/ui/product-form-controls';
 import { getAIProviderFailureKey } from '../../../../features/ai/provider-failure-copy';
 import { useEffect, useId, useLayoutEffect, useRef, type SyntheticEvent } from 'react';
-import { Send, Square } from 'lucide-react';
+import { Send, Settings2, Square } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { CONTENT_AI_PAYLOAD_LIMITS } from '@sniptale/runtime-contracts/ai/payload-policy';
 import { usePromptTemplates } from '../../../../features/prompt-templates/hooks/use-prompt-templates';
 import { AIModalPromptTemplatePicker } from '../modal/shell/prompt-template-picker';
+import { formatAIContextUsageLabel, getAIContextUsage } from '../modal/shell/helpers';
+import { openAIModalSettings } from '../modal/shell/settings-navigation';
 import { AIModelSelector } from '../../../../features/ai/model-selector';
 import { translate } from '../../../../platform/i18n';
+import { estimateTokens } from '../../../parser/dom-tree-parser/ai/markdown';
 import { isContentEventWithinElement } from '../../../platform/dom-host';
 import { ContentVoiceInputButton } from '../../../voice-input/button';
 import { useAIModalPromptVoiceInput } from '../modal/session/prompt-voice-input';
@@ -16,6 +19,43 @@ import { isBridgedMouseEvent } from '../../../platform/trusted-events/synthetic-
 import type { useTextRewriteSession } from './session';
 
 type Session = ReturnType<typeof useTextRewriteSession>;
+function TextContextWarning({ session }: { session: Session }) {
+  if (session.request.busy) return null;
+  const selectedModel = session.models.models.find(
+    (entry) => entry.id === session.models.selectedModelId
+  );
+  const contextWindow = selectedModel?.capabilities?.contextWindow;
+  if (contextWindow === undefined) return null;
+  const estimatedTokens =
+    estimateTokens(session.target?.text ?? '') +
+    estimateTokens(session.prompt) +
+    estimateTokens(selectedModel?.systemPrompt?.trim() ?? '');
+  const contextUsage = getAIContextUsage(estimatedTokens, contextWindow);
+  if (contextUsage.status !== 'near' && contextUsage.status !== 'exceeds') return null;
+  const usageLabel = formatAIContextUsageLabel(contextUsage, translate('aiModal.tokensSuffix'));
+  const message = translate(
+    contextUsage.status === 'exceeds'
+      ? 'content.toolbar.aiTextContextExceeded'
+      : 'content.toolbar.aiTextContextNear'
+  ).replace('{usage}', usageLabel);
+  return (
+    <p
+      role="status"
+      data-ui="content.ai-text.context-warning"
+      data-context-status={contextUsage.status}
+      className="mt-2 text-xs leading-5"
+      style={{
+        color:
+          contextUsage.status === 'exceeds'
+            ? 'var(--sniptale-color-danger)'
+            : 'var(--sniptale-color-warning)',
+      }}
+    >
+      {message}
+    </p>
+  );
+}
+
 function TextRequestFeedback({ session }: { session: Session }) {
   const error = session.request.error;
   const providerReason = session.request.providerFailureReason;
@@ -27,6 +67,8 @@ function TextRequestFeedback({ session }: { session: Session }) {
     'too-large': 'content.toolbar.aiTextTooLarge',
     timeout: 'content.toolbar.aiTextTimeout',
     cancelled: 'content.toolbar.aiTextCancelled',
+    'context-window-exceeded': 'background.runtime.llmContextWindowExceeded',
+    'response-truncated': 'background.runtime.llmResponseTruncated',
   } as const;
   return (
     <>
@@ -34,10 +76,14 @@ function TextRequestFeedback({ session }: { session: Session }) {
         <p
           role="status"
           data-ui="content.ai-text.status"
-          className="mt-2 flex gap-2 text-xs text-[var(--sniptale-color-text-secondary)]"
+          className="mt-2 flex items-center gap-2 text-xs text-[var(--sniptale-color-text-secondary)]"
         >
-          {translate('content.toolbar.aiTextWaiting')}
-          <span role="timer" aria-live="off">
+          <span
+            className="sniptale-spinner-inline inline-block size-3.5 shrink-0"
+            aria-hidden="true"
+          />
+          <span>{translate('content.toolbar.aiTextWaiting')}</span>
+          <span role="timer" aria-live="off" className="ms-auto tabular-nums">
             {translate('content.toolbar.aiTextElapsed').replace(
               '{seconds}',
               String(session.request.elapsed)
@@ -66,6 +112,7 @@ function TextRequestFeedback({ session }: { session: Session }) {
           {translate(providerKey ?? errorKeys[error])}
         </p>
       ) : null}
+      <TextContextWarning session={session} />
       {session.models.pending && !session.request.busy ? (
         <p role="status" className="sr-only">
           {translate('common.states.saving')}
@@ -169,27 +216,33 @@ function TextRewritePromptFields({
   const { textareaRef, voice, voiceBusy } = prompt;
   return (
     <>
-      <label className="sr-only" htmlFor={inputId}>
-        {translate('content.toolbar.aiTextPrompt')}
-      </label>
-      <div className="mb-2">
-        <AIModalPromptTemplatePicker
-          placement="inline"
-          templates={templates.templates}
-          isLoading={templates.isLoading}
-          disabled={session.request.busy}
-          onSelectTemplate={async (template) => {
-            voice.actions.cancel();
-            session.setPrompt(template.content);
-            textareaRef.current?.focus();
-          }}
-        />
-        {templates.error ? (
-          <p role="alert" className="mt-1 text-xs text-[var(--sniptale-color-danger)]">
-            {templates.error}
-          </p>
-        ) : null}
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <label
+          data-ui="content.ai-text.prompt-label"
+          className="shrink-0 text-[12px] font-normal leading-4 text-[var(--sniptale-color-text-secondary)]"
+          htmlFor={inputId}
+        >
+          {translate('content.toolbar.aiTextPrompt')}
+        </label>
+        <div className="min-w-0">
+          <AIModalPromptTemplatePicker
+            placement="inline"
+            templates={templates.templates}
+            isLoading={templates.isLoading}
+            disabled={session.request.busy}
+            onSelectTemplate={async (template) => {
+              voice.actions.cancel();
+              session.setPrompt(template.content);
+              textareaRef.current?.focus();
+            }}
+          />
+        </div>
       </div>
+      {templates.error ? (
+        <p role="alert" className="mb-1.5 text-xs text-[var(--sniptale-color-danger)]">
+          {templates.error}
+        </p>
+      ) : null}
       <div className="relative" data-ui="content.ai-text.prompt-field">
         <ProductTextarea
           ref={textareaRef}
@@ -240,24 +293,43 @@ function requireTrustedModelInteraction(event: SyntheticEvent) {
 function TextRewriteFooter({ session, voiceBusy }: { session: Session; voiceBusy: boolean }) {
   return (
     <div
-      className="flex min-w-0 shrink-0 items-center gap-2 px-3 pb-3"
+      className={[
+        'flex min-w-0 shrink-0 items-center gap-1.5 border-t',
+        'border-[color:var(--sniptale-color-border-soft)] px-3 py-2.5',
+      ].join(' ')}
       data-ui="content.ai-text.footer"
     >
       <div
-        className="min-w-0 flex-1"
+        className="flex min-w-0 flex-1 items-center gap-1"
         onMouseDownCapture={requireTrustedModelInteraction}
         onClickCapture={requireTrustedModelInteraction}
       >
-        <AIModelSelector
-          loading={session.models.loading}
-          models={session.models.models}
-          providers={session.models.providers}
-          selectedModelId={session.models.selectedModelId}
-          onSelect={session.models.select}
-          onOpen={session.models.reload}
-          isEventWithinElement={isContentEventWithinElement}
-          disabled={session.request.busy || session.models.pending}
-        />
+        <div className="min-w-0 flex-1">
+          <AIModelSelector
+            loading={session.models.loading}
+            models={session.models.models}
+            providers={session.models.providers}
+            selectedModelId={session.models.selectedModelId}
+            onSelect={session.models.select}
+            onOpen={session.models.reload}
+            isEventWithinElement={isContentEventWithinElement}
+            disabled={session.request.busy || session.models.pending}
+          />
+        </div>
+        <ProductActionButton
+          tone="secondary"
+          type="button"
+          data-ui="content.ai-text.model-settings"
+          aria-label={translate('aiModal.openModelSettings')}
+          title={translate('aiModal.openModelSettings')}
+          className="sniptale-ai-modal-inline-settings"
+          disabled={session.request.busy}
+          onClick={(event) =>
+            void openAIModalSettings({ section: 'ai-connections' }, event.nativeEvent)
+          }
+        >
+          <Settings2 aria-hidden="true" size={14} />
+        </ProductActionButton>
       </div>
       <ProductActionButton
         compact
@@ -296,7 +368,7 @@ export function TextRewriteForm({ session }: { session: Session }) {
   const prompt = useTextRewritePrompt(session);
   return (
     <div className="flex min-h-0 flex-col">
-      <div className="min-h-0 overflow-y-auto px-3 pb-2">
+      <div className="min-h-0 overflow-y-auto px-3 py-2.5">
         <TextRewritePromptFields session={session} prompt={prompt} />
         <TextRequestFeedback session={session} />
       </div>

@@ -66,9 +66,37 @@ interface ChatRequestOptions {
   rejectTruncated?: boolean;
 }
 
+function hasContextWindowEvidence(error: APICallError): boolean {
+  if (error.statusCode !== 400 && error.statusCode !== 413) return false;
+  let data = error.data;
+  if (data === undefined && error.responseBody && error.responseBody.length <= 4096) {
+    try {
+      data = JSON.parse(error.responseBody);
+    } catch {
+      return false;
+    }
+  }
+  if (typeof data !== 'object' || data === null || !('error' in data)) return false;
+  const details = data.error;
+  if (typeof details !== 'object' || details === null) return false;
+  if ('code' in details && details.code === 'context_length_exceeded') return true;
+  if (!('message' in details) || typeof details.message !== 'string') return false;
+  // Classify bounded provider evidence without forwarding the original message or payload.
+  return /maximum context length|context window|context length exceeded|контекстн[а-яё]+ окно/i.test(
+    details.message.slice(0, 512)
+  );
+}
+
 function createChatFailure(error: unknown, options: ChatRequestOptions): Error {
   if (options.signal?.aborted) return new DOMException('Cancelled', 'AbortError');
   if (error instanceof AIProviderRequestError) return error;
+  if (APICallError.isInstance(error) && hasContextWindowEvidence(error)) {
+    return new AIProviderRequestError(
+      'unknown',
+      translate('background.runtime.llmContextWindowExceeded'),
+      'context-window-exceeded'
+    );
+  }
   if (APICallError.isInstance(error) && error.statusCode === 400) {
     const label = options.providerErrorLabel ? ` (${options.providerErrorLabel})` : '';
     return new AIProviderRequestError(
@@ -170,11 +198,14 @@ async function sendChatRequest(options: ChatRequestOptions, content: UserContent
         return [];
       },
     });
-    if (
-      options.rejectTruncated &&
-      (result.finalStep.finishReason === 'length' ||
-        result.finalStep.finishReason === 'content-filter')
-    ) {
+    if (options.rejectTruncated && result.finalStep.finishReason === 'length') {
+      throw new AIProviderRequestError(
+        'unknown',
+        translate('background.runtime.llmResponseTruncated'),
+        'response-truncated'
+      );
+    }
+    if (options.rejectTruncated && result.finalStep.finishReason === 'content-filter') {
       throw new AIProviderRequestError(
         'unknown',
         translate('background.runtime.llmUnexpectedResponse')
@@ -192,7 +223,7 @@ async function sendChatRequest(options: ChatRequestOptions, content: UserContent
   } catch (error) {
     if (admissionFailed) throw admissionFailure;
     const failure = createChatFailure(error, options);
-    if (failure instanceof AIProviderRequestError)
+    if (failure instanceof AIProviderRequestError && !failure.requestFailureCode)
       await observation.observe({ kind: 'failure', reason: failure.reason });
     throw failure;
   }

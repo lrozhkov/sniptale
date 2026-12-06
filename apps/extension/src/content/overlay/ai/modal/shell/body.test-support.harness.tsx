@@ -9,6 +9,8 @@ import { AIModalContent } from './body';
 import { integrationTreeData } from './test-fixtures';
 
 type BodyHarnessProps = {
+  isLoading?: boolean;
+  onCancelLoading?: () => void;
   onClose?: () => void;
   onStopVoice?: () => void;
   onSubmit?: (...args: unknown[]) => void;
@@ -117,7 +119,8 @@ function BodyHarness(props: BodyHarnessProps) {
       <button id="clear-model" type="button" onClick={() => setSelectedModelId(null)} />
       <AIModalContent
         isOpen
-        isLoading={false}
+        isLoading={props.isLoading ?? false}
+        {...(props.onCancelLoading === undefined ? {} : { onCancelLoading: props.onCancelLoading })}
         onClose={props.onClose ?? vi.fn()}
         onSubmit={(props.onSubmit ?? vi.fn()) as never}
         state={createBodyState({

@@ -8,6 +8,9 @@ type ScreenshotControllerMockArgs = {
     restoreEditingMode: (mode: 'ai-pick' | 'drawing' | 'quick-edit-document') => void;
   };
 };
+type AiPickControllerMockArgs = {
+  restoreQuickEditSubmode?: (submode: 'block-selection' | 'direct-text') => void;
+};
 type ToolbarModeControllerMockArgs = { disableAiPickMode: () => void };
 
 const mocks = vi.hoisted(() => ({
@@ -33,7 +36,7 @@ const mocks = vi.hoisted(() => ({
   },
   handleAiPickContentStart: vi.fn(),
   handleEnableAiPickMode: vi.fn(),
-  useAiPickController: vi.fn(() => ({
+  useAiPickController: vi.fn((_args: AiPickControllerMockArgs) => ({
     kind: 'ai-controller',
     handleAiPickContentStart: mocks.handleAiPickContentStart,
     handleEnableAiPickMode: mocks.handleEnableAiPickMode,
@@ -52,8 +55,12 @@ const mocks = vi.hoisted(() => ({
   useScreenshotController: vi.fn(
     (_args: ScreenshotControllerMockArgs) => mocks.screenshotController
   ),
+  handleToggleQuickEditDocumentMode: vi.fn(),
+  handleToggleQuickEditMode: vi.fn(),
   useToolbarModeController: vi.fn((_args: ToolbarModeControllerMockArgs) => ({
     kind: 'mode-controller',
+    handleToggleQuickEditDocumentMode: mocks.handleToggleQuickEditDocumentMode,
+    handleToggleQuickEditMode: mocks.handleToggleQuickEditMode,
   })),
   videoRecordingController: { kind: 'video-recording-controller' },
   useVideoRecordingSurfaceController: vi.fn(
@@ -214,6 +221,9 @@ function expectAiAndToolbarControllerArgs(modeState: ReturnType<typeof createMod
   expect(mocks.useAiPickController).toHaveBeenCalledWith({
     aiPickMode: true,
     preloadAIModal: mocks.preloadAIModal,
+    quickEditDocumentMode: false,
+    quickEditMode: true,
+    restoreQuickEditSubmode: expect.any(Function),
     setAiPickMode: modeState.setAiPickMode,
     setHighlighterMode: modeState.setHighlighterMode,
     setQuickEditDocumentMode: modeState.setQuickEditDocumentMode,
@@ -367,7 +377,11 @@ async function expectDrawingModeWiring() {
     })
   );
   expect(mocks.useDrawingModeIntegration).toHaveBeenCalledWith({
-    baseModeController: { kind: 'mode-controller' },
+    baseModeController: {
+      kind: 'mode-controller',
+      handleToggleQuickEditDocumentMode: mocks.handleToggleQuickEditDocumentMode,
+      handleToggleQuickEditMode: mocks.handleToggleQuickEditMode,
+    },
     controller: mocks.drawingController,
     modeState,
     registerMode: registerContentMode,
@@ -441,4 +455,18 @@ it(
   'restores Drawing after area selection without resetting its active tool',
   expectDrawingModeRestorationPreservesTool
 );
+it('restores previous quick-edit submode from AI controller through the toolbar mode controller', async () => {
+  await renderHarness();
+  const aiArgs = mocks.useAiPickController.mock.calls[0]?.[0];
+
+  aiArgs?.restoreQuickEditSubmode?.('block-selection');
+  expect(mocks.handleToggleQuickEditMode).toHaveBeenCalledTimes(1);
+  expect(mocks.handleToggleQuickEditMode).toHaveBeenCalledWith(true);
+  expect(mocks.handleToggleQuickEditDocumentMode).not.toHaveBeenCalled();
+
+  aiArgs?.restoreQuickEditSubmode?.('direct-text');
+  expect(mocks.handleToggleQuickEditMode).toHaveBeenCalledTimes(2);
+  expect(mocks.handleToggleQuickEditDocumentMode).toHaveBeenCalledWith(true);
+});
+
 it('restores AI pick through its enable action', expectAiModeRestorationUsesEnableAction);

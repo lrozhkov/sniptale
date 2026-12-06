@@ -101,7 +101,7 @@ describe('DataSelectionPreview', () => {
 
     await renderNode(<DataSelectionPreview {...props} />);
 
-    expect(container?.querySelector('.sniptale-soft-divider')).toBeTruthy();
+    expect(container?.querySelector('.sniptale-ai-data-section')).toBeTruthy();
     expect(headerMock).toHaveBeenCalledWith({
       getSummaryToneClass: props.getSummaryToneClass,
       handleToggleSpoiler: props.handleToggleSpoiler,
@@ -119,8 +119,8 @@ describe('DataSelectionPreview', () => {
     });
     expect(bodyMock).toHaveBeenCalledWith({
       dataContainerRef: props.dataContainerRef,
-      handleDataResizeStart: props.handleDataResizeStart,
-      isDataResizing: props.isDataResizing,
+      hasActiveFilters: false,
+      onResetFilters: expect.any(Function),
       treeData: props.treeData,
       treeRenderProps: props.treeRenderProps,
     });

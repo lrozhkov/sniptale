@@ -208,3 +208,53 @@ it('refuses a source whose owning iframe was removed while the request was pendi
   expect(captured?.apply('Late frame response')).toBe(false);
   expect(paragraph.textContent).toBe('Frame source');
 });
+
+it('exits on trusted Escape from toolbar chrome with no open popover without stealing dialog or IME Escape', () => {
+  const finish = vi.fn();
+  const owner = document.createElement('div');
+  document.body.append(owner);
+  const shadow = owner.attachShadow({ mode: 'open' });
+  initializeContentUiRoots(shadow);
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  appendToContentOverlayRoot(trigger);
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  const dialogInput = document.createElement('textarea');
+  dialog.append(dialogInput);
+  appendToContentOverlayRoot(dialog);
+
+  picker = startQuickEditTextPicker({ onSelect: vi.fn(), onFinish: finish });
+
+  const composingEscape = new KeyboardEvent('keydown', {
+    key: 'Escape',
+    isComposing: true,
+    bubbles: true,
+    composed: true,
+    cancelable: true,
+  });
+  trusted.add(composingEscape);
+  trigger.dispatchEvent(composingEscape);
+  expect(finish).not.toHaveBeenCalled();
+
+  const dialogEscape = new KeyboardEvent('keydown', {
+    key: 'Escape',
+    bubbles: true,
+    composed: true,
+    cancelable: true,
+  });
+  trusted.add(dialogEscape);
+  dialogInput.dispatchEvent(dialogEscape);
+  expect(finish).not.toHaveBeenCalled();
+
+  const triggerEscape = new KeyboardEvent('keydown', {
+    key: 'Escape',
+    bubbles: true,
+    composed: true,
+    cancelable: true,
+  });
+  trusted.add(triggerEscape);
+  trigger.dispatchEvent(triggerEscape);
+  expect(finish).toHaveBeenCalledOnce();
+  expect(triggerEscape.defaultPrevented).toBe(true);
+});

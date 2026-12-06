@@ -762,6 +762,43 @@ it('respects recording customization disabled fieldsets and resumes after custom
   expect(onToggleDrawing).toHaveBeenCalledOnce();
 });
 
+it('activates single-text AI picker after transitioning asynchronously out of AI table mode', () => {
+  const selectMode = vi.fn();
+  renderModeButtons({
+    aiPickMode: true,
+    onSelectPageEditingMode: selectMode,
+    quickEditMode: false,
+  });
+  const textAI = document.querySelector<HTMLButtonElement>('[data-ui="content.toolbar.ai-text"]');
+  expect(textAI?.getAttribute('aria-pressed')).toBe('false');
+
+  act(() => textAI?.click());
+  expect(selectMode).toHaveBeenCalledWith('block-selection');
+  expect(textAI?.getAttribute('aria-pressed')).toBe('false');
+
+  renderModeButtons({
+    aiPickMode: false,
+    onSelectPageEditingMode: selectMode,
+    quickEditMode: true,
+  });
+  expect(
+    document
+      .querySelector<HTMLButtonElement>('[data-ui="content.toolbar.ai-text"]')
+      ?.getAttribute('aria-pressed')
+  ).toBe('true');
+
+  act(() => {
+    document
+      .querySelector<HTMLButtonElement>('[data-ui="content.toolbar.page-editing-mode.ai"]')
+      ?.click();
+  });
+  expect(
+    document
+      .querySelector<HTMLButtonElement>('[data-ui="content.toolbar.ai-text"]')
+      ?.getAttribute('aria-pressed')
+  ).toBe('false');
+});
+
 it('leaves digits untouched while the mode menu is closed, including after selection', () => {
   const onToggleDrawing = vi.fn();
   renderModeButtons({ onToggleDrawing });

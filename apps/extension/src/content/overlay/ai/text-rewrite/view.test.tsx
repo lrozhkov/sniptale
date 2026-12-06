@@ -41,6 +41,7 @@ it('opens the selected text form, rejects synthetic submission and commits liter
   expect(target.textContent).toBe('<b>Literal answer</b>');
   expect(target.querySelector('b')).toBeNull();
   expect(shadow.querySelector('[data-ui="content.ai-text.popover"]')).toBeNull();
+  expect(ui('content.toolbar.ai-text').getAttribute('aria-pressed')).toBe('false');
   expect(shadow.activeElement).toBe(ui('content.toolbar.ai-text'));
   act(() => pagePreparationHistory.undo('page-editing'));
   expect(target.querySelector('strong')?.textContent).toBe('Original');
@@ -442,6 +443,7 @@ it('accepts private bridged Submit once and refuses the retained event on a late
   expect(mocks.request).toHaveBeenCalledOnce();
   expect(target.textContent).toBe('Edited source');
   act(() => pagePreparationHistory.undo('page-editing'));
+  await click(ui('content.toolbar.ai-text'));
   await selectTarget();
   await fill('Retained instruction');
   mocks.request.mockClear();
@@ -528,3 +530,134 @@ it('shows a loading selector with status until the delayed catalog resolves with
   expect(ui<HTMLButtonElement>('content.ai-text.submit').disabled).toBe(false);
   expect(mocks.remember).not.toHaveBeenCalled();
 });
+
+it('expands long selected source text with a character counter and exposes model settings', async () => {
+  const longText = 'A'.repeat(120);
+  const longParagraph = document.createElement('p');
+  longParagraph.textContent = longText;
+  document.body.append(longParagraph);
+  await click(longParagraph);
+
+  expect(ui('content.ai-text.model-settings')).not.toBeNull();
+  const toggle = ui<HTMLButtonElement>('content.ai-text.source-toggle');
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  expect(shadow.querySelector('[data-ui="content.ai-text.source-full"]')).toBeNull();
+
+  await click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(ui('content.ai-text.source-full').textContent).toContain(longText);
+  expect(ui('content.ai-text.char-count').textContent).toContain('content.toolbar.aiTextCharCount');
+});
+
+it('renders a visible instruction label associated with the text prompt', async () => {
+  await selectTarget();
+  const label = ui<HTMLLabelElement>('content.ai-text.prompt-label');
+  const textarea = ui<HTMLTextAreaElement>('content.ai-text.prompt');
+
+  expect(label.classList.contains('sr-only')).toBe(false);
+  expect(label.htmlFor).toBe(textarea.id);
+  expect(textarea.id.length).toBeGreaterThan(0);
+  expect(label.textContent).toBe('content.toolbar.aiTextPrompt');
+});
+
+it('omits any context warning when the selected model has no known contextWindow', async () => {
+  const longParagraph = document.createElement('p');
+  longParagraph.textContent = 'Word '.repeat(200);
+  document.body.append(longParagraph);
+  await click(longParagraph);
+  await fill('Rewrite concisely');
+
+  expect(shadow.querySelector('[data-ui="content.ai-text.context-warning"]')).toBeNull();
+});
+
+it('shows a concise non-blocking context warning only when near or exceeding a known contextWindow', async () => {
+  await click(ui('content.toolbar.ai-text'));
+  mocks.models.mockResolvedValue({
+    scenario: 'page-edit',
+    remembered: null,
+    resolution: { status: 'initial', modelId: 'bounded', previousSelection: null, reason: null },
+    models: [
+      {
+        id: 'bounded',
+        providerId: 'provider',
+        modelCode: 'qwen-small',
+        displayName: 'Bounded model',
+        capabilities: {
+          operations: {},
+          input: {},
+          output: {},
+          features: {},
+          contextWindow: 100,
+        },
+      },
+    ],
+    providers: [
+      {
+        id: 'provider',
+        name: 'Provider',
+        connectionType: 'alibaba',
+        incarnation: 'page-provider-incarnation',
+        createdAt: 1,
+        hasStoredApiKey: true,
+        destinationKind: 'external',
+        destinationBinding: `sha256:${'a'.repeat(64)}`,
+      },
+    ],
+  });
+  await click(ui('content.toolbar.ai-text'));
+
+  // Well below limit: no extra UI
+  await selectTarget();
+  await fill('Short');
+  expect(shadow.querySelector('[data-ui="content.ai-text.context-warning"]')).toBeNull();
+
+  // Near limit (~85 / 100 tokens): concise warning, submit remains enabled
+  const nearParagraph = document.createElement('p');
+  nearParagraph.textContent = 'A'.repeat(340);
+  document.body.append(nearParagraph);
+  await click(nearParagraph);
+  await fill('Short');
+  const nearWarning = ui('content.ai-text.context-warning');
+  expect(nearWarning.dataset['contextStatus']).toBe('near');
+  expect(nearWarning.textContent).toContain('content.toolbar.aiTextContextNear');
+  expect(ui<HTMLButtonElement>('content.ai-text.submit').disabled).toBe(false);
+
+  // Exceeds limit (~120 / 100 tokens): concise warning, still non-blocking
+  const overParagraph = document.createElement('p');
+  overParagraph.textContent = 'B'.repeat(480);
+  document.body.append(overParagraph);
+  await click(overParagraph);
+  await fill('Short');
+  const overWarning = ui('content.ai-text.context-warning');
+  expect(overWarning.dataset['contextStatus']).toBe('exceeds');
+  expect(overWarning.textContent).toContain('content.toolbar.aiTextContextExceeded');
+  expect(ui<HTMLButtonElement>('content.ai-text.submit').disabled).toBe(false);
+
+  await submit();
+  expect(mocks.request).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['context-window-exceeded', 'background.runtime.llmContextWindowExceeded'],
+  ['response-truncated', 'background.runtime.llmResponseTruncated'],
+] as const)(
+  'keeps prompt editable, model preserved and retry working after %s failure',
+  async (code, expectedKey) => {
+    await selectTarget();
+    const before = target.innerHTML;
+    await fill('Keep this instruction');
+    mocks.request.mockRejectedValueOnce(new Error(code));
+    await submit();
+
+    expect(ui('content.ai-text.feedback').textContent).toBe(expectedKey);
+    expect(target.innerHTML).toBe(before);
+    const textarea = ui<HTMLTextAreaElement>('content.ai-text.prompt');
+    expect(textarea.disabled).toBe(false);
+    expect(textarea.value).toBe('Keep this instruction');
+    expect(ui<HTMLButtonElement>('content.ai-text.submit').disabled).toBe(false);
+
+    await fill('Shorter instruction');
+    await submit();
+    expect(target.textContent).toBe('Edited source');
+  }
+);

@@ -22,6 +22,18 @@ const aiModalOverridesTemplateEditorStylesheet = readFileSync(
   new URL('./template-editor.css', import.meta.url),
   'utf8'
 );
+const designTokensStylesheet = readFileSync(
+  new URL('../../design-tokens.css', import.meta.url),
+  'utf8'
+);
+const aiModalPreviewActionsStylesheet = readFileSync(
+  new URL('../../ai-modal-content/preview-actions.css', import.meta.url),
+  'utf8'
+);
+const aiModalPreviewDataStylesheet = readFileSync(
+  new URL('../../ai-modal-content/preview-data.css', import.meta.url),
+  'utf8'
+);
 
 function expectStylesheetToContain(stylesheet: string, selectors: string[]): void {
   selectors.forEach((selector) => {
@@ -74,5 +86,30 @@ describe('overlays.ai-modal-overrides contract', () => {
       '.sniptale-ai-template-editor-modal {',
       '.sniptale-ai-template-editor-modal .sniptale-textarea,',
     ]);
+  });
+
+  it('aligns AI drawer and small text popover typography to inspector tokens and interface fallbacks', () => {
+    expect(designTokensStylesheet).toContain(
+      "'Sniptale Interface', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,"
+    );
+    expectStylesheetToContain(aiModalOverridesSurfaceStylesheet, [
+      '--sniptale-font-sans: var(--sniptale-font-interface);',
+      'font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);',
+      'font: var(--sniptale-font-weight-interface-heading) 13px / 18px var(--sniptale-font-interface);',
+      "[data-ui='content.ai-text.popover'] .sniptale-textarea {",
+      "[data-ui='content.ai-text.popover'] [data-ui='content.ai-text.footer'] button {",
+    ]);
+    expect(aiModalOverridesSurfaceStylesheet).not.toMatch(
+      /\.sniptale-ai-(?:drawer|modal-adopted)[^}]*font:\s*600\b/s
+    );
+    expect(aiModalOverridesSurfaceStylesheet).not.toMatch(
+      /\.sniptale-ai-drawer[^}]*font:[^;]*\b11px\b/s
+    );
+    expect(aiModalPreviewActionsStylesheet).toContain(
+      '.sniptale-ai-modal-adopted .sniptale-ai-table-row-content {\n  min-width: 0;\n  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);'
+    );
+    expect(aiModalPreviewDataStylesheet).toContain(
+      '.sniptale-ai-modal-adopted .sniptale-ai-field-label {\n  color: var(--sniptale-color-text-secondary);\n  font-weight: var(--sniptale-font-weight-interface);'
+    );
   });
 });

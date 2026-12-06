@@ -1,12 +1,14 @@
 import { PageControlVisibility } from '../../toolbar/controls/control-visibility';
 import { PageToolbarControlsContext } from '../../toolbar/state/page-controls';
-import { useContext, useRef, type RefObject } from 'react';
+import { useContext, useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { Sparkles, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Sparkles, X } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import { useFloatingSurfaceWheelContainment } from '@sniptale/ui/floating-interactions/wheel';
+import { CONTENT_TEXT_MAX_CHARS } from '../../../../contracts/ai/content-text';
 import { translate } from '../../../../platform/i18n';
+import { InspectorLayout } from '../../../../ui/compact-inspector-controls/layout';
 import { resolveContentOverlayRoot, useContentUiScale } from '../../../platform/dom-host';
 import {
   readDesignReviewPopoverTargetRect,
@@ -54,9 +56,22 @@ function useTextRewritePosition(session: Session, ref: RefObject<HTMLElement | n
 function TextRewritePopover({ session }: { session: Session }) {
   const ref = useRef<HTMLElement | null>(null);
   const containedRef = useFloatingSurfaceWheelContainment(ref);
+  const [sourceExpanded, setSourceExpanded] = useState(false);
   const position = useTextRewritePosition(session, ref);
   const target = session.target;
+
+  useEffect(() => {
+    setSourceExpanded(false);
+  }, [target]);
+
   if (!target) return null;
+
+  const isLongSource = target.text.length > 80 || target.text.includes('\n');
+  const isTooLarge = target.text.length > CONTENT_TEXT_MAX_CHARS;
+  const charCountLabel = translate('content.toolbar.aiTextCharCount')
+    .replace('{count}', String(target.text.length))
+    .replace('{max}', String(CONTENT_TEXT_MAX_CHARS));
+
   return (
     <aside
       ref={containedRef}
@@ -87,7 +102,12 @@ function TextRewritePopover({ session }: { session: Session }) {
         session.close();
       }}
     >
-      <div className="flex min-h-10 shrink-0 items-center gap-2 px-3">
+      <div
+        className={[
+          'flex min-h-10 shrink-0 items-center gap-1.5 border-b',
+          'border-[color:var(--sniptale-color-border-soft)] px-3',
+        ].join(' ')}
+      >
         <div
           className="flex min-w-0 flex-1 cursor-grab touch-none items-center gap-2 active:cursor-grabbing"
           data-ui="content.ai-text.drag"
@@ -97,15 +117,50 @@ function TextRewritePopover({ session }: { session: Session }) {
           onPointerUp={position.drag.onPointerUp}
           onPointerCancel={position.drag.onPointerUp}
         >
-          <Sparkles size={14} aria-hidden="true" className="shrink-0" />
+          <Sparkles
+            size={14}
+            aria-hidden="true"
+            className="shrink-0 text-[var(--sniptale-color-text-secondary)]"
+          />
           <span
-            className="min-w-0 truncate text-xs font-medium"
+            className="min-w-0 truncate text-[13px] font-normal leading-[18px]"
             data-ui="content.ai-text.source"
             title={target.text}
           >
             {target.text}
           </span>
         </div>
+        {isLongSource ? (
+          <button
+            type="button"
+            data-ui="content.ai-text.source-toggle"
+            aria-expanded={sourceExpanded}
+            aria-label={translate(
+              sourceExpanded
+                ? 'content.toolbar.aiTextCollapseSource'
+                : 'content.toolbar.aiTextExpandSource'
+            )}
+            title={translate(
+              sourceExpanded
+                ? 'content.toolbar.aiTextCollapseSource'
+                : 'content.toolbar.aiTextExpandSource'
+            )}
+            className={[
+              'inline-flex size-6 shrink-0 items-center justify-center rounded-[4px] border-0 bg-transparent',
+              'text-[var(--sniptale-color-text-secondary)] hover:bg-[var(--sniptale-color-surface-hover)]',
+              'hover:text-[var(--sniptale-color-text-primary)]',
+              'focus-visible:outline focus-visible:outline-2',
+              'focus-visible:outline-[var(--sniptale-color-border-strong)]',
+            ].join(' ')}
+            onClick={() => setSourceExpanded((prev) => !prev)}
+          >
+            {sourceExpanded ? (
+              <ChevronUp size={14} aria-hidden="true" />
+            ) : (
+              <ChevronDown size={14} aria-hidden="true" />
+            )}
+          </button>
+        ) : null}
         <ContentToolbarButton
           tone="close"
           type="button"
@@ -118,7 +173,51 @@ function TextRewritePopover({ session }: { session: Session }) {
           <X size={14} />
         </ContentToolbarButton>
       </div>
-      <TextRewriteForm session={session} />
+      {sourceExpanded ? (
+        <div
+          data-ui="content.ai-text.source-full"
+          className={[
+            'shrink-0 border-b border-[color:var(--sniptale-color-border-soft)]',
+            'bg-[var(--sniptale-color-surface-input)] px-3 py-2',
+          ].join(' ')}
+        >
+          <div
+            className={[
+              'max-h-28 overflow-y-auto whitespace-pre-wrap break-words',
+              'text-[12px] font-normal leading-[18px]',
+              'text-[var(--sniptale-color-text-primary)] select-text',
+            ].join(' ')}
+          >
+            {target.text}
+          </div>
+          <div
+            data-ui="content.ai-text.char-count"
+            className={[
+              'mt-1.5 text-right text-[12px] font-normal leading-4 tabular-nums',
+              isTooLarge
+                ? 'text-[var(--sniptale-color-danger)]'
+                : 'text-[var(--sniptale-color-text-secondary)]',
+            ].join(' ')}
+          >
+            {charCountLabel}
+          </div>
+        </div>
+      ) : null}
+      {isTooLarge && !sourceExpanded ? (
+        <p
+          role="alert"
+          data-ui="content.ai-text.too-large-hint"
+          className={[
+            'shrink-0 border-b border-[color:var(--sniptale-color-border-soft)]',
+            'px-3 py-1.5 text-xs leading-4 text-[var(--sniptale-color-danger)]',
+          ].join(' ')}
+        >
+          {translate('content.toolbar.aiTextTooLarge')} ({charCountLabel})
+        </p>
+      ) : null}
+      <InspectorLayout>
+        <TextRewriteForm session={session} />
+      </InspectorLayout>
     </aside>
   );
 }
@@ -140,7 +239,10 @@ export function TextRewriteControl(props: {
       props.onActiveChange(false);
       triggerRef.current?.focus();
     },
-    onApplied: () => triggerRef.current?.focus(),
+    onApplied: () => {
+      props.onActiveChange(false);
+      triggerRef.current?.focus();
+    },
   });
   const portal = resolveContentOverlayRoot();
   if (!props.visible) return null;

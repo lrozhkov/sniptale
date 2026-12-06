@@ -28,6 +28,7 @@ import {
   parseInitialWorkingMode,
   seedFixtureAnnotations,
 } from './content-preparation-ports';
+import { parseContentDevAiScenario } from './dev-surface-content-ai';
 
 type ResolvedTheme = 'light' | 'dark' | 'system';
 
@@ -36,6 +37,13 @@ const FIXTURE_METRICS = [
   { id: 'INV-2042', service: 'Media Pipeline', latency: '118 ms', status: 'Warning' },
   { id: 'INV-2043', service: 'Search Index', latency: '29 ms', status: 'Healthy' },
   { id: 'INV-2044', service: 'Webhook Worker', latency: '214 ms', status: 'Degraded' },
+];
+
+const FIXTURE_RECORD_FIELDS = [
+  { label: 'Account Owner', value: 'Elena Morozova' },
+  { label: 'Deployment Region', value: 'eu-central-1 (Frankfurt)' },
+  { label: 'Monthly Quota', value: '125,000 requests · $490.00' },
+  { label: 'Support Tier', value: 'Priority 24/7 response' },
 ];
 
 const SCROLL_EVENTS = [
@@ -64,9 +72,13 @@ function ContentPreparationFixturePage() {
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
   const [selectedRow, setSelectedRow] = useState<string>(FIXTURE_METRICS[0]?.id ?? 'INV-2041');
   const [noteInput, setNoteInput] = useState('Highlight onboarding header and KPI summary');
+  const [releaseSummary, setReleaseSummary] = useState(
+    'Prepare concise release notes for checkout latency improvements and dark-mode contrast checks.'
+  );
   const [releaseChannel, setReleaseChannel] = useState('stable');
   const [notifyTeam, setNotifyTeam] = useState(true);
   const [submittedCount, setSubmittedCount] = useState(0);
+  const activeAiScenario = parseContentDevAiScenario(window.location.search);
 
   useEffect(() => {
     const search = window.location.search;
@@ -193,6 +205,18 @@ function ContentPreparationFixturePage() {
             <a href="#workflow" onClick={(e) => e.preventDefault()} style={{ color: mutedCol }}>
               Workflow
             </a>
+            <span
+              data-fixture-target="ai-scenario-pill"
+              style={{
+                padding: '3px 10px',
+                borderRadius: '999px',
+                fontSize: '12px',
+                background: isDark ? '#1e3a8a' : '#dbeafe',
+                color: isDark ? '#bfdbfe' : '#1e40af',
+              }}
+            >
+              AI: {activeAiScenario}
+            </span>
             <span
               data-fixture-target="viewport-pill"
               style={{
@@ -366,51 +390,116 @@ function ContentPreparationFixturePage() {
               }}
             >
               <h2 style={{ margin: 0, fontSize: '16px' }}>Review Notes Form</h2>
-              <label style={{ display: 'grid', gap: '4px', fontSize: '13px' }}>
-                <span>Annotation summary</span>
-                <input
-                  type="text"
-                  value={noteInput}
-                  onChange={(e) => setNoteInput(e.target.value)}
-                  style={{
-                    padding: '8px 10px',
-                    borderRadius: '6px',
-                    border: `1px solid ${borderCol}`,
-                    background: surfaceBg,
-                    color: textCol,
-                  }}
-                />
-              </label>
-              <label style={{ display: 'grid', gap: '4px', fontSize: '13px' }}>
-                <span>Target channel</span>
-                <select
-                  value={releaseChannel}
-                  onChange={(e) => setReleaseChannel(e.target.value)}
-                  style={{
-                    padding: '8px 10px',
-                    borderRadius: '6px',
-                    border: `1px solid ${borderCol}`,
-                    background: surfaceBg,
-                    color: textCol,
-                  }}
-                >
-                  <option value="stable">Stable</option>
-                  <option value="beta">Beta</option>
-                  <option value="canary">Canary</option>
-                </select>
-              </label>
-              <label
-                style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setSubmittedCount((count) => count + 1);
+                }}
+                style={{ display: 'grid', gap: '12px' }}
               >
-                <input
-                  type="checkbox"
-                  checked={notifyTeam}
-                  onChange={(e) => setNotifyTeam(e.target.checked)}
-                />
-                <span>Include step numbers in exported guide</span>
-              </label>
+                <label style={{ display: 'grid', gap: '4px', fontSize: '13px' }}>
+                  <span>Annotation summary</span>
+                  <input
+                    type="text"
+                    name="annotationSummary"
+                    value={noteInput}
+                    onChange={(e) => setNoteInput(e.target.value)}
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: '6px',
+                      border: `1px solid ${borderCol}`,
+                      background: surfaceBg,
+                      color: textCol,
+                    }}
+                  />
+                </label>
+                <label style={{ display: 'grid', gap: '4px', fontSize: '13px' }}>
+                  <span>Release note draft</span>
+                  <textarea
+                    name="releaseSummary"
+                    rows={3}
+                    value={releaseSummary}
+                    onChange={(e) => setReleaseSummary(e.target.value)}
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: '6px',
+                      border: `1px solid ${borderCol}`,
+                      background: surfaceBg,
+                      color: textCol,
+                      fontFamily: 'inherit',
+                      resize: 'vertical',
+                    }}
+                  />
+                </label>
+                <label style={{ display: 'grid', gap: '4px', fontSize: '13px' }}>
+                  <span>Target channel</span>
+                  <select
+                    name="releaseChannel"
+                    value={releaseChannel}
+                    onChange={(e) => setReleaseChannel(e.target.value)}
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: '6px',
+                      border: `1px solid ${borderCol}`,
+                      background: surfaceBg,
+                      color: textCol,
+                    }}
+                  >
+                    <option value="stable">Stable</option>
+                    <option value="beta">Beta</option>
+                    <option value="canary">Canary</option>
+                  </select>
+                </label>
+                <label
+                  style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={notifyTeam}
+                    onChange={(e) => setNotifyTeam(e.target.checked)}
+                  />
+                  <span>Include step numbers in exported guide</span>
+                </label>
+              </form>
             </section>
           </div>
+
+          <section
+            data-fixture-target="record-fields"
+            style={{
+              background: cardBg,
+              border: `1px solid ${borderCol}`,
+              borderRadius: '12px',
+              padding: '16px',
+            }}
+          >
+            <h2 style={{ margin: '0 0 12px', fontSize: '16px' }}>Workspace Record Fields</h2>
+            <dl
+              style={{
+                margin: 0,
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                gap: '12px',
+              }}
+            >
+              {FIXTURE_RECORD_FIELDS.map((field) => (
+                <div
+                  key={field.label}
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    border: `1px solid ${borderCol}`,
+                    background: surfaceBg,
+                  }}
+                >
+                  <dt style={{ fontSize: '12px', color: mutedCol, marginBottom: '4px' }}>
+                    {field.label}
+                  </dt>
+                  <dd style={{ margin: 0, fontSize: '14px', fontWeight: 500 }}>{field.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
 
           <section
             data-fixture-target="scroll-panel"
@@ -480,10 +569,11 @@ function ContentPreparationFixturePage() {
 
 async function mountStandaloneIfNeeded(): Promise<void> {
   if (!window.__sniptaleDevSurface) {
-    const [{ createContentDevRuntimeResponses }, { harnessReady }] = await Promise.all([
-      import('./dev-surface-content-runtime'),
-      import('./browser-mocks/browser-mocks'),
-    ]);
+    const [{ createContentDevRuntimeResponses, installContentDevRuntimeMocks }, { harnessReady }] =
+      await Promise.all([
+        import('./dev-surface-content-runtime'),
+        import('./browser-mocks/browser-mocks'),
+      ]);
     window.__sniptaleHarnessBootstrap = {
       preserveMediaLibrary: true,
       runtimeResponses: createContentDevRuntimeResponses(),
@@ -491,6 +581,7 @@ async function mountStandaloneIfNeeded(): Promise<void> {
       ...window.__sniptaleHarnessBootstrap,
     };
     await harnessReady;
+    installContentDevRuntimeMocks();
     await prepareTranslations('content');
   }
 

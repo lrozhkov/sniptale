@@ -4,7 +4,10 @@ import type { AIModalProps } from './types';
 import { useAIModalState } from '../session';
 
 export default function AIModal(props: AIModalProps) {
-  const state = useAIModalState({ isOpen: props.isOpen, isLoading: Boolean(props.isLoading) });
+  const state = useAIModalState({
+    isOpen: props.isOpen,
+    isLoading: Boolean(props.isLoading) || Boolean(props.pendingReview),
+  });
 
   if (!props.isOpen) {
     return null;

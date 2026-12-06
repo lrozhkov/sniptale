@@ -11,6 +11,14 @@ import type {
   RecentCaptureEditorAssetCapability,
 } from '@sniptale/runtime-contracts/protocol/content-privileged-action';
 import type { RuntimeResponseOverride } from './browser-mocks/browser-mocks.types';
+import {
+  createContentDevAiRuntimeController,
+  installContentDevAiTextPortMock,
+  type ContentDevAiRuntimeController,
+  type ContentDevAiScenario,
+  type ContentDevAiState,
+  type ContentDevAiTimingOptions,
+} from './dev-surface-content-ai';
 
 type FrameAnnotationRasterJobsModule =
   typeof import('../../../apps/extension/src/composition/persistence/frame-annotation-raster-jobs');
@@ -29,11 +37,14 @@ export interface ContentDevRuntimeState {
   lastSavedFilename: string | null;
   forkRevision: number;
   forkPayload: string | null;
+  ai: ContentDevAiState;
 }
 
 export interface ContentDevRuntimeController {
+  ai: ContentDevAiRuntimeController;
   responses: Record<string, RuntimeResponseOverride>;
   getState: () => ContentDevRuntimeState;
+  setAiScenario: (scenario: ContentDevAiScenario) => void;
   setViewport: (viewport: AppliedViewportPresetPayload | null) => void;
   reset: () => void;
 }
@@ -164,15 +175,22 @@ async function handleFrameAnnotationRasterize(message: unknown): Promise<unknown
  * Handles toolbar/annotation/capture/editor workflow messages without a background worker.
  */
 export function createContentDevRuntimeController(options?: {
+  aiScenario?: ContentDevAiScenario;
+  aiTiming?: ContentDevAiTimingOptions;
   now?: () => number;
   openEditorUrl?: (url: string) => void;
   persistImage?: (dataUrl: string, filename: string) => Promise<{ assetId: string }>;
 }): ContentDevRuntimeController {
   const now = options?.now ?? (() => Date.now());
   const persistImage = options?.persistImage ?? persistDataUrlToMediaLibrary;
+  const aiController = createContentDevAiRuntimeController({
+    now,
+    ...(options?.aiScenario === undefined ? {} : { scenario: options.aiScenario }),
+    ...(options?.aiTiming === undefined ? {} : { timing: options.aiTiming }),
+  });
   let tokenSeq = 0;
 
-  const state: ContentDevRuntimeState = {
+  const state: Omit<ContentDevRuntimeState, 'ai'> = {
     screenshotModeEnabled: true,
     viewport: null,
     lastSavedAssetId: null,
@@ -263,6 +281,7 @@ export function createContentDevRuntimeController(options?: {
   };
 
   const responses: Record<string, RuntimeResponseOverride> = {
+    ...aiController.responses,
     [MessageType.SCREENSHOT_MODE_STATUS]: () => ({
       success: true,
       enabled: state.screenshotModeEnabled,
@@ -335,8 +354,12 @@ export function createContentDevRuntimeController(options?: {
   };
 
   return {
+    ai: aiController,
     responses,
-    getState: () => ({ ...state }),
+    getState: () => ({ ...state, ai: aiController.getState() }),
+    setAiScenario: (scenario) => {
+      aiController.setScenario(scenario);
+    },
     setViewport: (viewport) => {
       state.viewport = viewport;
     },
@@ -349,6 +372,7 @@ export function createContentDevRuntimeController(options?: {
       state.forkPayload = null;
       state.forkRevision += 1;
       writeStoredForkPayload(null);
+      aiController.reset();
     },
   };
 }
@@ -362,4 +386,8 @@ export function getActiveContentDevRuntimeController(): ContentDevRuntimeControl
 export function createContentDevRuntimeResponses(): Record<string, RuntimeResponseOverride> {
   activeController = createContentDevRuntimeController();
   return activeController.responses;
+}
+
+export function installContentDevRuntimeMocks(): void {
+  installContentDevAiTextPortMock(() => activeController?.ai ?? null);
 }

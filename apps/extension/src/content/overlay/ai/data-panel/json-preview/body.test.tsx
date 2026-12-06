@@ -48,30 +48,17 @@ afterEach(() => {
 });
 
 describe('JsonPreviewBody', () => {
-  it('renders highlighted json and delegates resize start', async () => {
-    const handleJsonResizeStart = vi.fn();
+  it('renders highlighted json without a manual resizer', async () => {
     const jsonPreviewRef = { current: null };
 
     await renderNode(
-      <JsonPreviewBody
-        formattedJSON={'{"ok":true}'}
-        handleJsonResizeStart={handleJsonResizeStart}
-        isJsonResizing={true}
-        jsonPreviewRef={jsonPreviewRef}
-      />
+      <JsonPreviewBody formattedJSON={'{"ok":true}'} jsonPreviewRef={jsonPreviewRef} />
     );
-
-    const resizer = container?.querySelector('.sniptale-resizer');
-
-    act(() => {
-      resizer?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    });
 
     expect(renderHighlightedJSONMock).toHaveBeenCalledWith('{"ok":true}');
     expect(container?.querySelector('.sniptale-json-preview')?.textContent).toContain(
       'rendered:{"ok":true}'
     );
-    expect(resizer?.className).toContain('active');
-    expect(handleJsonResizeStart).toHaveBeenCalled();
+    expect(container?.querySelector('.sniptale-resizer')).toBeNull();
   });
 });

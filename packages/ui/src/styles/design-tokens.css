@@ -5,7 +5,9 @@
 [data-theme='light'],
 :host([data-theme='dark']),
 :host([data-theme='light']) {
-  --sniptale-font-interface: 'Sniptale Interface', 'Segoe UI', sans-serif;
+  --sniptale-font-interface:
+    'Sniptale Interface', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Noto Sans', sans-serif;
   --sniptale-font-weight-interface: 400;
   --sniptale-font-weight-interface-heading: 500;
   --sniptale-font-weight-interface-emphasis: 500;

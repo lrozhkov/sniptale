@@ -71,11 +71,13 @@ function createTree(): ParsedDOMTree {
   };
 }
 
-function createContext() {
+function createContext(overrides: { withCompleteHandler?: boolean } = {}) {
   return {
+    ...(overrides.withCompleteHandler === false ? {} : { completeAiPickApply: vi.fn() }),
+    invalidateAiPickEnableSession: vi.fn(),
     isAILoading: false,
     requestGate: createAiSubmitRequestGate(),
-    resumeAiPickMode: vi.fn(),
+    setAiPickMode: vi.fn(),
     setIsAILoading: vi.fn(),
     setIsAIModalOpen: vi.fn(),
     setTreeData: vi.fn(),
@@ -156,10 +158,8 @@ async function expectWarningAndCommitBranch() {
     defaultParsedChanges
   );
   expect(clearAllSniptaleIdsMock).toHaveBeenCalledTimes(1);
-  expect(context.setIsAIModalOpen).toHaveBeenCalledWith(false);
-  expect(context.setTreeData).toHaveBeenCalledWith(null);
-  expect(context.resumeAiPickMode).toHaveBeenCalledTimes(1);
-  expect(findAIChangeTargetsMock).toHaveBeenCalledWith(context.treeData, defaultParsedChanges);
+  expect(context.completeAiPickApply).toHaveBeenCalledTimes(1);
+  expect(findAIChangeTargetsMock).not.toHaveBeenCalled();
   expect(parsePageSnapshotAfterIframePreflightMock).not.toHaveBeenCalled();
   expect(flashAppliedAiTargetsMock).toHaveBeenCalledWith(targets);
   expect(showToastMock).toHaveBeenCalledWith(
@@ -168,95 +168,78 @@ async function expectWarningAndCommitBranch() {
   );
 }
 
-async function expectFreshTargetFallbackBranch() {
-  const detachedHistoryTarget = document.createElement('div');
-  const refreshedTree = createTree();
-  const refreshedTarget = document.createElement('div');
-  document.body.append(refreshedTarget);
-  const refreshedTargets = [refreshedTarget];
+async function expectFallbackCleanupWithoutCompleteHandler() {
+  const connectedTarget = document.createElement('div');
+  document.body.append(connectedTarget);
   applyAiChangesWithHistoryMock.mockReturnValue({
     appliedCount: 1,
     notFoundCount: 0,
-    targets: [detachedHistoryTarget],
+    targets: [connectedTarget],
   });
-  findAIChangeTargetsMock.mockReturnValueOnce([]).mockReturnValueOnce(refreshedTargets);
-  parsePageSnapshotAfterIframePreflightMock.mockResolvedValue(refreshedTree);
-  const context = createContext();
+  findAIChangeTargetsMock.mockReturnValue([connectedTarget]);
+  const context = createContext({ withCompleteHandler: false });
   const requestId = context.requestGate.begin();
 
   await applyAiResponseChanges(createParsedResponse(), context.treeData, context, requestId);
 
-  expect(findAIChangeTargetsMock).toHaveBeenNthCalledWith(
-    1,
-    context.treeData,
-    defaultParsedChanges
-  );
-  expect(parsePageSnapshotAfterIframePreflightMock).toHaveBeenCalledWith('ai-pick-apply-highlight');
-  expect(findAIChangeTargetsMock).toHaveBeenNthCalledWith(2, refreshedTree, defaultParsedChanges);
-  expect(flashAppliedAiTargetsMock).toHaveBeenCalledWith(refreshedTargets);
-  expect(showToastMock).toHaveBeenCalledWith(
-    'content.toolbar.aiAppliedSuccessPrefix1content.toolbar.aiAppliedSuccessSuffix',
-    'success'
-  );
+  expect(clearAllSniptaleIdsMock).toHaveBeenCalledTimes(1);
+  expect(context.invalidateAiPickEnableSession).toHaveBeenCalledTimes(1);
+  expect(context.setIsAIModalOpen).toHaveBeenCalledWith(false);
+  expect(context.setTreeData).toHaveBeenCalledWith(null);
+  expect(context.setAiPickMode).toHaveBeenCalledWith(false);
 }
 
-async function expectMixedConnectedAndReplacedTargetBranch() {
-  const connectedTarget = document.createElement('div');
-  const replacementTarget = document.createElement('div');
-  document.body.append(connectedTarget);
-  document.body.append(replacementTarget);
-  applyAiChangesWithHistoryMock.mockReturnValue({
-    appliedCount: 2,
-    notFoundCount: 0,
-    targets: [connectedTarget, document.createElement('div')],
-  });
-  findAIChangeTargetsMock.mockReturnValueOnce([connectedTarget, replacementTarget]);
-  const context = createContext();
-  const requestId = context.requestGate.begin();
-
-  await applyAiResponseChanges(createParsedResponse(), context.treeData, context, requestId);
-
-  expect(parsePageSnapshotAfterIframePreflightMock).not.toHaveBeenCalled();
-  expect(flashAppliedAiTargetsMock).toHaveBeenCalledWith([connectedTarget, replacementTarget]);
-}
-
-async function expectStaleRequestAfterHighlightResolutionToAbortUiCommit() {
-  const context = createContext();
-  const staleRequestId = context.requestGate.begin();
-  let resolveRefresh!: (tree: ParsedDOMTree) => void;
+async function expectDetachedTargetsDoNotReparse() {
   applyAiChangesWithHistoryMock.mockReturnValue({
     appliedCount: 1,
     notFoundCount: 0,
     targets: [document.createElement('div')],
   });
-  findAIChangeTargetsMock
-    .mockReturnValueOnce([])
-    .mockReturnValueOnce([document.createElement('div')]);
-  parsePageSnapshotAfterIframePreflightMock.mockImplementation(
-    () =>
-      new Promise<ParsedDOMTree>((resolve) => {
-        resolveRefresh = resolve;
-      })
-  );
-
-  const applyPromise = applyAiResponseChanges(
-    createParsedResponse(),
-    context.treeData,
-    context,
-    staleRequestId
-  );
-
-  const nextRequestId = context.requestGate.begin();
-  resolveRefresh(createTree());
-  await applyPromise;
-
-  expect(context.requestGate.isCurrent(nextRequestId)).toBe(true);
-  expect(clearAllSniptaleIdsMock).not.toHaveBeenCalled();
-  expect(context.setIsAIModalOpen).not.toHaveBeenCalled();
-  expect(context.setTreeData).not.toHaveBeenCalled();
-  expect(context.resumeAiPickMode).not.toHaveBeenCalled();
+  const context = createContext();
+  const requestId = context.requestGate.begin();
+  await applyAiResponseChanges(createParsedResponse(), context.treeData, context, requestId);
+  expect(findAIChangeTargetsMock).not.toHaveBeenCalled();
+  expect(parsePageSnapshotAfterIframePreflightMock).not.toHaveBeenCalled();
   expect(flashAppliedAiTargetsMock).not.toHaveBeenCalled();
+  expect(context.completeAiPickApply).toHaveBeenCalledTimes(1);
+}
+
+async function expectOnlyConnectedHistoryTargets() {
+  const connectedTarget = document.createElement('div');
+  document.body.append(connectedTarget);
+  applyAiChangesWithHistoryMock.mockReturnValue({
+    appliedCount: 2,
+    notFoundCount: 0,
+    targets: [connectedTarget, document.createElement('div')],
+  });
+  const context = createContext();
+  const requestId = context.requestGate.begin();
+  await applyAiResponseChanges(createParsedResponse(), context.treeData, context, requestId);
+  expect(parsePageSnapshotAfterIframePreflightMock).not.toHaveBeenCalled();
+  expect(flashAppliedAiTargetsMock).toHaveBeenCalledWith([connectedTarget]);
+}
+
+async function expectStaleRequestBeforeApply() {
+  const context = createContext();
+  const staleRequestId = context.requestGate.begin();
+  const nextRequestId = context.requestGate.begin();
+  await applyAiResponseChanges(createParsedResponse(), context.treeData, context, staleRequestId);
+  expect(context.requestGate.isCurrent(nextRequestId)).toBe(true);
+  expect(applyAiChangesWithHistoryMock).not.toHaveBeenCalled();
+  expect(context.completeAiPickApply).not.toHaveBeenCalled();
   expect(showToastMock).not.toHaveBeenCalled();
+}
+
+async function expectNoAppliedTargetsKeepsEditorOpen() {
+  applyAiChangesWithHistoryMock.mockReturnValue({ appliedCount: 0, notFoundCount: 1, targets: [] });
+  const context = createContext();
+  const requestId = context.requestGate.begin();
+  await applyAiResponseChanges(createParsedResponse(), context.treeData, context, requestId);
+  expect(context.completeAiPickApply).not.toHaveBeenCalled();
+  expect(showToastMock).toHaveBeenCalledWith(
+    'content.toolbar.aiAppliedWithMissingPrefix0content.toolbar.aiAppliedWithMissingMiddle1',
+    'warning'
+  );
 }
 
 describe('ai-pick-controller-submit-apply', () => {
@@ -265,19 +248,21 @@ describe('ai-pick-controller-submit-apply', () => {
     expectNoChangeInfoBranch
   );
   it(
-    'delegates parse warnings, history-backed apply flow, and final modal cleanup to owner-local seams',
+    'delegates parse warnings, history-backed apply flow, and clean ai-pick exit to owner-local seams',
     expectWarningAndCommitBranch
   );
   it(
-    'falls back to current and refreshed DOM targets when pre-apply elements are detached',
-    expectFreshTargetFallbackBranch
+    'falls back to clearing aiPickMode and modal state when completeAiPickApply is omitted',
+    expectFallbackCleanupWithoutCompleteHandler
   );
   it(
-    'merges still-connected history targets with re-resolved replacements from the current DOM',
-    expectMixedConnectedAndReplacedTargetBranch
+    'does not reparse or highlight a replacement for detached committed targets',
+    expectDetachedTargetsDoNotReparse
   );
+  it('highlights only still-connected history targets', expectOnlyConnectedHistoryTargets);
+  it('checks the gate before making any DOM edits', expectStaleRequestBeforeApply);
   it(
-    'skips modal teardown and highlight side effects when the request becomes stale after async target refresh',
-    expectStaleRequestAfterHighlightResolutionToAbortUiCommit
+    'keeps the editor open when all reviewed targets are stale',
+    expectNoAppliedTargetsKeepsEditorOpen
   );
 });

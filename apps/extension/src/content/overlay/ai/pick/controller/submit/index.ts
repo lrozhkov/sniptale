@@ -2,23 +2,34 @@ import { translate } from '../../../../../../platform/i18n';
 import { createUserFacingErrorMessage } from '../../../../../../platform/i18n/user-facing-error';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import { showToast } from '@sniptale/ui/product-feedback/toast-service';
+import { isAITextRequestFailureCode } from '../../../../../../contracts/ai/text-request-failure';
 import { applyAiResponseChanges } from './apply';
 import { canSubmitAiPickPrompt } from './preconditions';
 import { requestAiResponse } from './request';
+import { createAiPendingReview, selectAiReviewedChanges } from './review';
+import {
+  bindAiPendingReview,
+  captureAiReviewSelection,
+  getBoundReviewedChanges,
+  type BoundAiPendingReview,
+} from './review-targets';
 import type { AiPickControllerContext } from '../types';
 
 const logger = createLogger({ namespace: 'ContentAiPickSubmit' });
 
-type AiPickSubmitContext = Pick<
+export type AiPickSubmitContext = Pick<
   AiPickControllerContext,
+  | 'completeAiPickApply'
   | 'isAILoading'
   | 'requestGate'
-  | 'resumeAiPickMode'
   | 'setIsAILoading'
   | 'setIsAIModalOpen'
   | 'setTreeData'
   | 'treeData'
->;
+> &
+  Partial<Pick<AiPickControllerContext, 'invalidateAiPickEnableSession' | 'setAiPickMode'>> & {
+    stageReview: (review: BoundAiPendingReview) => void;
+  };
 
 function validateAiPickSubmission(
   context: AiPickSubmitContext,
@@ -76,7 +87,7 @@ function logAiPickSubmission(args: {
   });
 }
 
-async function requestAndApplyAiPickChanges(args: {
+async function requestAndStageAiPickChanges(args: {
   context: AiPickSubmitContext;
   modelId?: string | null;
   prompt: string;
@@ -96,20 +107,44 @@ async function requestAndApplyAiPickChanges(args: {
     ...(args.modelId === undefined ? {} : { modelId: args.modelId }),
     ...(args.selectedData === undefined ? {} : { selectedData: args.selectedData }),
   });
+  const selection = captureAiReviewSelection(args.treeData, jsonData);
   const parsedResponse = await requestAiResponse(cleanedRequest);
   if (!args.context.requestGate.isCurrent(args.requestId)) {
     return;
   }
 
-  await applyAiResponseChanges(parsedResponse, args.treeData, args.context, args.requestId);
+  args.context.stageReview(
+    bindAiPendingReview(createAiPendingReview(args.treeData, jsonData, parsedResponse), selection)
+  );
+}
+
+export async function commitReviewedAiChanges(
+  context: AiPickSubmitContext,
+  review: BoundAiPendingReview,
+  selectedItemIds: readonly number[],
+  requestId: number
+): Promise<void> {
+  try {
+    if (!context.requestGate.isCurrent(requestId) || context.treeData !== review.treeData) return;
+    const changes = selectAiReviewedChanges(review, selectedItemIds);
+    if (changes.length === 0) return;
+    const resolved = getBoundReviewedChanges(review, selectedItemIds);
+    applyAiResponseChanges({ changes, errors: [] }, review.treeData, context, requestId, resolved);
+  } catch (error) {
+    if (context.requestGate.isCurrent(requestId)) handleAiSubmissionError(error);
+  } finally {
+    if (context.requestGate.finish(requestId)) context.setIsAILoading(false);
+  }
 }
 
 export async function submitAiPickPrompt(
   context: AiPickSubmitContext,
   prompt: string,
   selectedData?: string,
-  modelId?: string | null
+  modelId?: string | null,
+  admittedRequestId?: number
 ) {
+  if (admittedRequestId !== undefined && !context.requestGate.isCurrent(admittedRequestId)) return;
   const validationMessage = validateAiPickSubmission(context, prompt, modelId);
   if (validationMessage !== null) {
     if (validationMessage) {
@@ -125,10 +160,10 @@ export async function submitAiPickPrompt(
     return;
   }
 
-  const requestId = context.requestGate.begin();
+  const requestId = admittedRequestId ?? context.requestGate.begin();
   context.setIsAILoading(true);
   try {
-    await requestAndApplyAiPickChanges({
+    await requestAndStageAiPickChanges({
       context,
       prompt: trimmedPrompt,
       requestId,
@@ -148,6 +183,17 @@ export async function submitAiPickPrompt(
 }
 
 function handleAiSubmissionError(error: unknown) {
+  if (error instanceof Error && isAITextRequestFailureCode(error.message)) {
+    showToast(
+      translate(
+        error.message === 'context-window-exceeded'
+          ? 'background.runtime.llmContextWindowExceeded'
+          : 'background.runtime.llmResponseTruncated'
+      ),
+      'error'
+    );
+    return;
+  }
   logger.error('AI prompt submission failed', error);
   showToast(
     createUserFacingErrorMessage({

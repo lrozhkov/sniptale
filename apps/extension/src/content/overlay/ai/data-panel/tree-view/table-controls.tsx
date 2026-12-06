@@ -19,10 +19,7 @@ export function TableSectionControls({
   toggleExpanded,
 }: TableSectionControlsProps) {
   return (
-    <div
-      className="sniptale-column-exclusion"
-      style={{ display: 'flex', alignItems: 'center', marginBottom: '4px' }}
-    >
+    <div className="sniptale-column-exclusion" data-ui="ai-modal.table-columns">
       <button
         type="button"
         className="sniptale-ai-column-toggle"
@@ -37,23 +34,26 @@ export function TableSectionControls({
       <span className="sniptale-column-exclusion-label">
         {translate('aiModal.excludeColumnsLabel')}
       </span>
-      {table.headers.map((header) => {
-        const isExcluded = tableExcludedColumns.includes(header);
-        return (
-          <label
-            key={header}
-            className={`sniptale-column-exclusion-item ${isExcluded ? 'excluded' : ''}`}
-          >
-            <input
-              type="checkbox"
-              className="sniptale-checkbox sniptale-checkbox-sm"
-              checked={!isExcluded}
-              onChange={() => toggleColumnExclusion(table.id, header)}
-            />
-            {header}
-          </label>
-        );
-      })}
+      <div className="sniptale-column-exclusion-list">
+        {table.headers.map((header) => {
+          const isExcluded = tableExcludedColumns.includes(header);
+          return (
+            <label
+              key={header}
+              className={`sniptale-column-exclusion-item${isExcluded ? ' excluded' : ''}`}
+              title={header}
+            >
+              <input
+                type="checkbox"
+                className="sniptale-checkbox sniptale-checkbox-sm"
+                checked={!isExcluded}
+                onChange={() => toggleColumnExclusion(table.id, header)}
+              />
+              <span className="sniptale-column-exclusion-text">{header}</span>
+            </label>
+          );
+        })}
+      </div>
     </div>
   );
 }
