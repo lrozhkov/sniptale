@@ -251,6 +251,13 @@ it('keeps inspector draft interaction and rendering live independently of local 
     );
     expect(io.present.mock.lastCall![0].interacting).toBe(false);
     expect(io.present.mock.lastCall![0].deferFrames ?? false).toBe(false);
+    props.preview = { ...props.preview!, preparingPlayback: true };
+    render(false);
+    expect(io.present.mock.lastCall![0].preparingPlayback).toBe(true);
+    expect(io.present.mock.lastCall![0].deferFrames ?? false).toBe(false);
+    props.preview = { ...props.preview!, preparingPlayback: false };
+    render(false);
+    expect(io.present.mock.lastCall![0].preparingPlayback).toBe(false);
     render(true);
     expect(io.present.mock.lastCall![0].deferFrames ?? false).toBe(false);
     render(false);

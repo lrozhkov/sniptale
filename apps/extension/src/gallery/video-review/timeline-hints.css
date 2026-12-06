@@ -1,5 +1,9 @@
 .review-timeline-hint {
   position: fixed;
+  position-area: block-start span-all;
+  justify-self: anchor-center;
+  margin: 8px;
+  position-try-fallbacks: flip-block, --review-timeline-hint-fit;
   z-index: 100;
   pointer-events: auto;
   width: max-content;
@@ -18,4 +22,12 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   text-align: start;
+}
+
+@position-try --review-timeline-hint-fit {
+  position-area: none;
+  inset: 8px;
+  margin: 0;
+  justify-self: anchor-center;
+  align-self: center;
 }

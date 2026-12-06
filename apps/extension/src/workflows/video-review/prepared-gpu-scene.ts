@@ -23,7 +23,10 @@ import { reviewGpuSourcePlane } from './gpu-preview-geometry';
 import { reviewGpuContentLayers, reviewGpuDimSpotlightLayers } from './gpu-preview-layers';
 import {
   reviewGpuBackgroundInverse,
+  reviewGpuBackgroundWaveGroup,
+  reviewGpuBackgroundWaveSampling,
   reviewGpuStaticBackgroundDrift,
+  reviewGpuStaticBackgroundWave,
   reviewGpuVideoFiltering,
   uniformBackgroundEdges,
   type buildReviewGpuScene,
@@ -92,11 +95,23 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
     layers,
   });
   const backgroundCache = { key: 'background', revision: artwork.backgroundRevision };
+  const wave = artwork.retainedWaveRaster ? reviewGpuStaticBackgroundWave(scene.background) : null;
+  const waveGroup =
+    wave && artwork.retainedWaveRaster
+      ? reviewGpuBackgroundWaveGroup({
+          source: artwork.background,
+          cache: backgroundCache,
+          logical: dimensions.canonical,
+          raster: artwork.retainedWaveRaster,
+          motion: wave,
+          time: 0,
+        })
+      : undefined;
   const background: GpuPreviewLayer = {
-    source: artwork.background,
+    source: waveGroup ?? artwork.background,
     rect: full,
     inverse: identity,
-    cache: backgroundCache,
+    ...(waveGroup ? {} : { cache: backgroundCache }),
     ...(artwork.uniformBackground ? { clampSourceEdges: uniformBackgroundEdges } : {}),
     ...(drift ? { clip: { rect: full, radius: 0, shape: 'hard-rect' as const } } : {}),
   };
@@ -233,6 +248,12 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
           dimensions.canonical.height
         );
       backgroundCache.revision = frame.artwork.backgroundRevision;
+      if (wave && waveGroup && artwork.retainedWaveRaster)
+        waveGroup.layers[0]!.backgroundWave = reviewGpuBackgroundWaveSampling(
+          wave,
+          frame.geometry.resultTime,
+          artwork.retainedWaveRaster.height
+        );
       if (shadow && frame.artwork.decoration) {
         shadow.source = frame.artwork.decoration;
         shadow.rect = plane.shadowRect(frame.artwork.rect);
@@ -256,6 +277,9 @@ export function prepareReviewGpuScene({ scene, dimensions, artwork, header, radi
         const overlays = await reviewGpuContentLayers({
           scene,
           dimensions,
+          ...(frame.annotationDimensions
+            ? { annotationDimensions: frame.annotationDimensions }
+            : {}),
           base: frame.base,
           geometry: frame.geometry,
           sourceTime: frame.sourceTime,

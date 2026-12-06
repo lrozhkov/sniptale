@@ -9,8 +9,14 @@ import {
   type ReviewCutPreviewBinding,
 } from './cut-transition-preview';
 import type { ReviewTransitionSample } from '../../workflows/video-review/cut-transition-frames';
+import { EFFECT_RUNTIME_RESOURCE_LIMITS } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
 
 const state = vi.hoisted(() => ({
+  open: vi.fn(),
+  sink: vi.fn(),
+  batchEnabled: false,
+  batch: vi.fn<(times: readonly number[]) => AsyncIterable<ReviewTransitionSample | null>>(),
+  packetAt: vi.fn(async (_time: number) => null),
   dispose: vi.fn(),
   sample: vi.fn<() => Promise<ReviewTransitionSample | null>>(),
   right: vi.fn<() => ReviewTransitionSample>(),
@@ -18,14 +24,25 @@ const state = vi.hoisted(() => ({
 vi.mock('mediabunny', () => ({
   ALL_FORMATS: [],
   BlobSource: class {},
+  EncodedPacketSink: class {
+    getPacket = state.packetAt;
+  },
   Input: class {
+    constructor() {
+      state.open();
+    }
     getPrimaryVideoTrack = async () => ({
       getDecoderConfig: async () => ({ codec: 'avc1.640028' }),
+      getTimeResolution: async () => 1_000,
     });
     dispose = state.dispose;
   },
   VideoSampleSink: class {
+    constructor() {
+      state.sink();
+    }
     getSample = state.sample;
+    samplesAtTimestamps = state.batchEnabled ? state.batch : undefined;
     async *samples() {
       yield state.right();
     }
@@ -41,6 +58,9 @@ let cleanup: (() => void) | undefined;
 afterEach(() => {
   cleanup?.();
   cleanup = undefined;
+  state.batchEnabled = false;
+  state.batch.mockReset();
+  state.packetAt.mockClear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -311,6 +331,8 @@ function mountProvider(
   admit?: (bytes: readonly [number, number]) => { release(): void }
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  state.open.mockClear();
+  state.sink.mockClear();
   state.dispose.mockClear();
   const root = createRoot(document.createElement('div'));
   const binding: ReviewCutPreviewBinding = {
@@ -333,14 +355,25 @@ function mountProvider(
   function Harness(props: {
     binding: ReviewCutPreviewBinding | undefined;
     duringRender?: () => void;
+    seekRevision?: number;
   }) {
-    provider = useReviewCutTransitionProvider(props.binding, managed, admit);
+    provider = useReviewCutTransitionProvider(props.binding, managed, admit, props.seekRevision);
     props.duringRender?.();
     return null;
   }
-  const render = async (value: ReviewCutPreviewBinding | undefined, duringRender?: () => void) => {
+  const render = async (
+    value: ReviewCutPreviewBinding | undefined,
+    duringRender?: () => void,
+    seekRevision?: number
+  ) => {
     await act(async () =>
-      root.render(<Harness binding={value} {...(duringRender ? { duringRender } : {})} />)
+      root.render(
+        <Harness
+          binding={value}
+          {...(duringRender ? { duringRender } : {})}
+          {...(seekRevision === undefined ? {} : { seekRevision })}
+        />
+      )
     );
   };
   cleanup = () => act(() => root.unmount());
@@ -371,6 +404,42 @@ it('provides result-clock endpoints without creating hybrid canvases or requesti
   expect(lease.active).toBe(false);
   expect(view.provider.read(1.75)).toBeNull();
   expect(state.dispose).toHaveBeenCalledOnce();
+});
+
+it('uses one sparse batch in the managed endpoint owner when its source supports it', async () => {
+  const left = { ...sample(1.967), allocationSize: () => 16 };
+  const right = { ...sample(4), allocationSize: () => 16 };
+  state.batchEnabled = true;
+  state.batch.mockImplementation(async function* () {
+    yield left;
+    yield right;
+  });
+  state.sample.mockClear();
+  state.right.mockClear();
+  const view = mountProvider(true);
+  await view.render(view.binding);
+  expect(view.provider.read(1.75, false)?.frames).toEqual({ left, right });
+  expect(state.batch).toHaveBeenCalledExactlyOnceWith([1.999, 4]);
+  expect(state.packetAt).toHaveBeenCalledExactlyOnceWith(4, {
+    metadataOnly: true,
+    skipLiveWait: true,
+  });
+  expect(state.sample).not.toHaveBeenCalled();
+  expect(state.right).not.toHaveBeenCalled();
+});
+
+it('retains the unmanaged endpoint read path when the source supports sparse batches', async () => {
+  const left = sample(1.967);
+  const right = sample(4);
+  state.batchEnabled = true;
+  state.sample.mockReset().mockResolvedValue(left);
+  state.right.mockReset().mockReturnValue(right);
+  const view = mountProvider();
+  await view.render(view.binding);
+  expect(view.provider.read(1.75)?.frames).toEqual({ left, right });
+  expect(state.batch).not.toHaveBeenCalled();
+  expect(state.sample).toHaveBeenCalledOnce();
+  expect(state.right).toHaveBeenCalledOnce();
 });
 
 it('keeps a managed standalone decoder open when only its effect changes', async () => {
@@ -452,6 +521,36 @@ it('keeps the active final endpoint pair ready for a backward seek and releases 
   expect(view.provider.read(2.15, false)?.frames).toBeNull();
   expect(lease.active).toBe(false);
   expect(state.sample).not.toHaveBeenCalled();
+  expect(state.dispose).toHaveBeenCalledOnce();
+});
+
+it('closes the reusable decoder when the last transition is removed without closing borrowed frames', async () => {
+  const left = { ...sample(1.9), allocationSize: () => 16 };
+  const right = { ...sample(4.1), allocationSize: () => 16 };
+  const replacement = { ...sample(1.8), allocationSize: () => 16 };
+  state.sample.mockReset().mockResolvedValueOnce(left).mockResolvedValueOnce(replacement);
+  state.right
+    .mockReset()
+    .mockReturnValueOnce(right)
+    .mockReturnValueOnce({
+      ...sample(4.2),
+      allocationSize: () => 16,
+    });
+  const view = mountProvider(true);
+  await view.render(view.binding);
+  const lease = view.provider.read(1.75, false)!.lease!;
+  const release = lease.retain()!;
+  await view.render({ ...view.binding, edits: [] });
+  expect(state.dispose).toHaveBeenCalledOnce();
+  expect(lease.active).toBe(false);
+  expect(left.close).not.toHaveBeenCalled();
+  expect(right.close).not.toHaveBeenCalled();
+  await view.render(view.binding);
+  expect(state.open).toHaveBeenCalledTimes(2);
+  expect(view.provider.read(1.75, false)?.frames?.left).toBe(replacement);
+  release();
+  expect(left.close).toHaveBeenCalledOnce();
+  expect(right.close).toHaveBeenCalledOnce();
   expect(state.dispose).toHaveBeenCalledOnce();
 });
 
@@ -646,8 +745,460 @@ it('loads the next seam from transport reads while the parent time remains uncha
   expect(second.blend.plan.id).toBe('second');
   expect(second.frames?.left.timestamp).toBe(5.9);
   expect(second.frames?.right.timestamp).toBe(8.1);
-  expect(first.lease?.active).toBe(false);
+  expect(first.lease?.active).toBe(true);
+  expect(view.provider.read(1.75, false)?.frames).toBe(first.frames);
   expect(binding.time).toBe(1.75);
+});
+
+it('reuses the ready endpoint pair before Play after seeking to the same result time', async () => {
+  const allocated = (time: number) => ({ ...sample(time), allocationSize: () => 300 });
+  const first = allocated(1.9),
+    second = allocated(5.9),
+    returned = allocated(1.9);
+  state.sample
+    .mockReset()
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(second)
+    .mockResolvedValueOnce(returned);
+  state.right
+    .mockReset()
+    .mockReturnValueOnce(allocated(4.1))
+    .mockReturnValueOnce(allocated(8.1))
+    .mockReturnValueOnce(allocated(4.1));
+  const view = mountProvider(true);
+  const binding = {
+    ...view.binding,
+    duration: 10,
+    edits: [
+      ...view.binding.edits,
+      {
+        id: 'second',
+        kind: 'cut' as const,
+        start: 6,
+        end: 8,
+        requestedStart: 6,
+        requestedEnd: 8,
+        transition: { type: 'dissolve' as const, before: 0.5, after: 0.5 },
+      },
+    ],
+  };
+  await view.render(binding, undefined, 1);
+  expect(view.provider.read(1.75, false)?.frames?.left).toBe(first);
+  await act(async () => {
+    expect(view.provider.read(3)).toBeNull();
+  });
+  expect(view.provider.read(3.75, false)?.frames?.left).toBe(second);
+  await view.render({ ...binding, time: 3 }, undefined, 1);
+  await view.render(binding, undefined, 2);
+  expect(view.provider.read(1.75, false)?.frames?.left).toBe(first);
+  expect(view.provider.current?.frames?.left).toBe(first);
+  expect(state.sample).toHaveBeenCalledTimes(2);
+  const leases = [view.provider.read(1.75, false)?.lease, view.provider.read(3.75, false)?.lease];
+  await view.render({ ...binding, edits: [] }, undefined, 3);
+  expect(leases.map((lease) => lease?.active)).toEqual([false, false]);
+  expect(first.close).toHaveBeenCalledOnce();
+  expect(second.close).toHaveBeenCalledOnce();
+});
+
+it('cancels an unready endpoint pair when a new selection replaces it', async () => {
+  const allocated = (time: number) => ({ ...sample(time), allocationSize: () => 300 });
+  let resolve!: (value: ReviewTransitionSample) => void;
+  const second = allocated(5.9);
+  state.sample
+    .mockReset()
+    .mockReturnValueOnce(new Promise((done) => (resolve = done)))
+    .mockResolvedValueOnce(second);
+  state.right.mockReset().mockReturnValueOnce(allocated(8.1));
+  const view = mountProvider(true);
+  const binding = {
+    ...view.binding,
+    duration: 10,
+    edits: [
+      ...view.binding.edits,
+      {
+        id: 'second',
+        kind: 'cut' as const,
+        start: 6,
+        end: 8,
+        requestedStart: 6,
+        requestedEnd: 8,
+        transition: { type: 'dissolve' as const, before: 0.5, after: 0.5 },
+      },
+    ],
+  };
+  await view.render(binding);
+  expect(view.provider.read(1.75, false)?.frames).toBeNull();
+  expect(state.open).toHaveBeenCalledOnce();
+  await act(async () => {
+    expect(view.provider.read(3)).toBeNull();
+  });
+  expect(view.provider.read(3.75, false)?.frames?.left).toBe(second);
+  expect(state.open).toHaveBeenCalledTimes(2);
+  expect(state.dispose).toHaveBeenCalledOnce();
+  const late = allocated(1.9);
+  await act(async () => resolve(late));
+  expect(late.close).toHaveBeenCalledOnce();
+  expect(state.dispose).toHaveBeenCalledOnce();
+  expect(view.provider.read(1.75, false)?.frames).toBeNull();
+  expect(view.provider.read(3.75, false)?.frames?.left).toBe(second);
+});
+
+it.each(['ready', 'cancelled', 'promoted'] as const)(
+  'keeps the selected endpoint pair readable while future preparation is %s',
+  async (status) => {
+    const allocated = (time: number) => ({ ...sample(time), allocationSize: () => 300 });
+    const first = allocated(1.9),
+      second = allocated(5.9);
+    const pending = Promise.withResolvers<ReviewTransitionSample>();
+    state.sample.mockReset().mockResolvedValueOnce(first).mockReturnValueOnce(pending.promise);
+    state.right.mockReset().mockReturnValueOnce(allocated(4.1)).mockReturnValueOnce(allocated(8.1));
+    const view = mountProvider(true);
+    const binding = {
+      ...view.binding,
+      duration: 10,
+      edits: [
+        ...view.binding.edits,
+        {
+          id: 'second',
+          kind: 'cut' as const,
+          start: 6,
+          end: 8,
+          requestedStart: 6,
+          requestedEnd: 8,
+          transition: { type: 'dissolve' as const, before: 0.5, after: 0.5 },
+        },
+      ],
+    };
+    await view.render(binding);
+    const next = view.provider.plans[1]!;
+    const controller = new AbortController();
+    const preparation = view.provider.prepareEndpoints(next, controller.signal);
+    expect(preparation).toBeInstanceOf(Promise);
+    expect(view.provider.read(1.75, false)?.frames?.left).toBe(first);
+    expect(view.provider.current?.frames?.left).toBe(first);
+    expect(view.provider.hasEndpoints(next)).toBe(false);
+    await vi.waitFor(() => expect(state.sample).toHaveBeenCalledTimes(2));
+    if (status === 'promoted') {
+      await act(async () => {
+        expect(view.provider.read(3)).toBeNull();
+      });
+    }
+    if (status !== 'ready') controller.abort();
+    await act(async () => {
+      pending.resolve(second);
+      await preparation;
+    });
+    if (status === 'cancelled') {
+      expect(second.close).toHaveBeenCalledOnce();
+      expect(view.provider.hasEndpoints(next)).toBe(false);
+      expect(view.provider.read(1.75, false)?.frames?.left).toBe(first);
+      return;
+    }
+    expect(view.provider.hasEndpoints(next)).toBe(true);
+    expect(view.provider.read(3.75, false)?.frames?.left).toBe(second);
+    if (status === 'ready') {
+      expect(view.provider.current?.frames?.left).toBe(first);
+      await act(async () => {
+        expect(view.provider.read(3)).toBeNull();
+      });
+    }
+    expect(view.provider.current?.frames?.left).toBe(second);
+    expect(state.sample).toHaveBeenCalledTimes(2);
+    expect(first.close).not.toHaveBeenCalled();
+  }
+);
+
+it('prepares three small endpoint pairs before their first use without evicting the earlier pair', async () => {
+  const allocated = (time: number) => ({ ...sample(time), allocationSize: () => 300 });
+  const first = allocated(1.9),
+    second = allocated(4.55),
+    third = allocated(7.15);
+  state.sample
+    .mockReset()
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(second)
+    .mockResolvedValueOnce(third);
+  state.right
+    .mockReset()
+    .mockReturnValueOnce(allocated(4.1))
+    .mockReturnValueOnce(allocated(6.7))
+    .mockReturnValueOnce(allocated(9.3));
+  const view = mountProvider(true);
+  const binding = {
+    ...view.binding,
+    duration: 12,
+    edits: [
+      ...view.binding.edits,
+      ...[4.6, 7.2].map((start) => ({
+        id: `cut-${start}`,
+        kind: 'cut' as const,
+        start,
+        end: start + 2,
+        requestedStart: start,
+        requestedEnd: start + 2,
+        transition: { type: 'dissolve' as const, before: 0.2, after: 0.2 },
+      })),
+    ],
+  };
+  await view.render(binding);
+  const [a, b, c] = view.provider.plans;
+  const controller = new AbortController();
+  await act(async () => {
+    await view.provider.prepareEndpoints(b!, controller.signal);
+    await view.provider.prepareEndpoints(c!, controller.signal);
+  });
+  expect([a!, b!, c!].every((plan) => view.provider.hasEndpoints(plan))).toBe(true);
+  expect(view.provider.current?.frames?.left).toBe(first);
+  expect(state.open).toHaveBeenCalledOnce();
+  expect(state.sample).toHaveBeenCalledTimes(3);
+  for (const frame of [first, second, third]) expect(frame.close).not.toHaveBeenCalled();
+});
+
+it('defers an oversized future pair without blocking retry or evicting an earlier deadline', async () => {
+  const budget = EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterBytes;
+  const allocated = (time: number, bytes: number) => ({
+    ...sample(time),
+    allocationSize: () => bytes,
+  });
+  const first = allocated(1.9, budget / 16);
+  const second = allocated(4.55, budget / 16);
+  const rejected = allocated(7.15, (7 * budget) / 16);
+  const rejectedRight = allocated(9.3, (7 * budget) / 16);
+  const third = allocated(7.15, (7 * budget) / 16);
+  const thirdRight = allocated(9.3, (7 * budget) / 16);
+  state.sample
+    .mockReset()
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(second)
+    .mockResolvedValueOnce(rejected)
+    .mockResolvedValueOnce(third);
+  state.right
+    .mockReset()
+    .mockReturnValueOnce(allocated(4.1, budget / 16))
+    .mockReturnValueOnce(allocated(6.7, budget / 16))
+    .mockReturnValueOnce(rejectedRight)
+    .mockReturnValueOnce(thirdRight);
+  const admit = vi.fn(() => ({ release: vi.fn() }));
+  const view = mountProvider(true, admit);
+  const binding = {
+    ...view.binding,
+    duration: 12,
+    edits: [
+      ...view.binding.edits,
+      ...[4.6, 7.2].map((start) => ({
+        id: `cut-${start}`,
+        kind: 'cut' as const,
+        start,
+        end: start + 2,
+        requestedStart: start,
+        requestedEnd: start + 2,
+        transition: { type: 'dissolve' as const, before: 0.2, after: 0.2 },
+      })),
+    ],
+  };
+  await view.render(binding);
+  const [a, b, c] = view.provider.plans;
+  const controller = new AbortController();
+  await act(async () => {
+    await view.provider.prepareEndpoints(b!, controller.signal);
+    await view.provider.prepareEndpoints(c!, controller.signal);
+  });
+  expect(view.provider.hasEndpoints(a!)).toBe(true);
+  expect(view.provider.hasEndpoints(b!)).toBe(true);
+  expect(view.provider.hasEndpoints(c!)).toBe(false);
+  expect(admit).toHaveBeenCalledTimes(2);
+  expect(rejected.close).toHaveBeenCalledOnce();
+  expect(rejectedRight.close).toHaveBeenCalledOnce();
+  controller.abort();
+  await act(async () => {
+    await view.provider.prepareEndpoints(c!, new AbortController().signal);
+  });
+  expect(view.provider.hasEndpoints(a!)).toBe(true);
+  expect(view.provider.hasEndpoints(b!)).toBe(false);
+  expect(view.provider.hasEndpoints(c!)).toBe(true);
+  expect(admit).toHaveBeenCalledTimes(3);
+  expect(second.close).toHaveBeenCalledOnce();
+  expect(third.close).not.toHaveBeenCalled();
+  expect(state.open).toHaveBeenCalledOnce();
+});
+
+it.each(['advance', 'cancelled-ready', 'reused-ready', 'earlier-deadline'] as const)(
+  'retains the earlier ready dependency while a later transition waits for physical capacity (%s)',
+  async (status) => {
+    const allocated = (time: number) => ({
+      ...sample(time),
+      allocationSize: () => EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterBytes / 4,
+    });
+    const first = allocated(1.9),
+      second = allocated(4.55),
+      third = allocated(7.15);
+    state.sample
+      .mockReset()
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(status === 'earlier-deadline' ? third : second)
+      .mockResolvedValueOnce(status === 'earlier-deadline' ? second : third);
+    state.right
+      .mockReset()
+      .mockReturnValueOnce(allocated(4.1))
+      .mockReturnValueOnce(allocated(status === 'earlier-deadline' ? 9.3 : 6.7))
+      .mockReturnValueOnce(allocated(status === 'earlier-deadline' ? 6.7 : 9.3));
+    const view = mountProvider(true);
+    const binding = {
+      ...view.binding,
+      duration: 12,
+      edits: [
+        ...view.binding.edits,
+        ...[4.6, 7.2].map((start) => ({
+          id: `cut-${start}`,
+          kind: 'cut' as const,
+          start,
+          end: start + 2,
+          requestedStart: start,
+          requestedEnd: start + 2,
+          transition: { type: 'dissolve' as const, before: 0.2, after: 0.2 },
+        })),
+      ],
+    };
+    await view.render(binding);
+    const [a, b, c] = view.provider.plans;
+    expect([a, b, c].every(Boolean)).toBe(true);
+    expect(b!.seam - b!.before).toBeLessThan(c!.seam - c!.before);
+    let controller = new AbortController();
+    if (status === 'earlier-deadline') {
+      await act(async () => {
+        await view.provider.prepareEndpoints(c!, controller.signal);
+      });
+      expect(view.provider.hasEndpoints(c!)).toBe(true);
+      await act(async () => {
+        await view.provider.prepareEndpoints(b!, controller.signal);
+      });
+      expect(view.provider.hasEndpoints(b!)).toBe(true);
+      expect(view.provider.hasEndpoints(c!)).toBe(false);
+      expect(third.close).toHaveBeenCalledOnce();
+      expect(first.close).not.toHaveBeenCalled();
+      return;
+    }
+    await act(async () => {
+      await view.provider.prepareEndpoints(b!, controller.signal);
+    });
+    expect(view.provider.hasEndpoints(b!)).toBe(true);
+    if (status === 'cancelled-ready' || status === 'reused-ready') {
+      controller.abort();
+      expect(view.provider.hasEndpoints(b!)).toBe(true);
+      controller = new AbortController();
+      if (status === 'cancelled-ready') {
+        await act(async () => {
+          await view.provider.prepareEndpoints(c!, controller.signal);
+        });
+        expect(view.provider.hasEndpoints(c!)).toBe(true);
+        expect(view.provider.hasEndpoints(b!)).toBe(false);
+        expect(second.close).toHaveBeenCalledOnce();
+        expect(first.close).not.toHaveBeenCalled();
+        return;
+      }
+      expect(view.provider.retainReadyEndpoints(b!, controller.signal)).toBe(true);
+    }
+    expect(view.provider.prepareEndpoints(c!, controller.signal)).toBeUndefined();
+    expect(view.provider.hasEndpoints(b!)).toBe(true);
+    expect(second.close).not.toHaveBeenCalled();
+    expect(state.sample).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      expect(view.provider.read(b!.seam)?.frames?.left).toBe(second);
+    });
+    await act(async () => {
+      await view.provider.prepareEndpoints(c!, controller.signal);
+    });
+    expect(view.provider.hasEndpoints(b!)).toBe(true);
+    expect(view.provider.hasEndpoints(c!)).toBe(true);
+    expect(state.sample).toHaveBeenCalledTimes(3);
+    expect(first.close).toHaveBeenCalledOnce();
+    expect(second.close).not.toHaveBeenCalled();
+  }
+);
+
+it('evicts the oldest of three endpoint pairs and releases its bytes after the last borrow', async () => {
+  const allocated = (time: number) => ({
+    ...sample(time),
+    allocationSize: () => EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterBytes / 4,
+  });
+  const first = allocated(1.9),
+    second = allocated(5.9),
+    third = allocated(9.9),
+    returned = allocated(1.9);
+  const right = allocated(4.1);
+  state.sample
+    .mockReset()
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(second)
+    .mockResolvedValueOnce(third)
+    .mockResolvedValueOnce(returned);
+  state.right
+    .mockReset()
+    .mockReturnValueOnce(right)
+    .mockReturnValueOnce(allocated(8.1))
+    .mockReturnValueOnce(allocated(12.1))
+    .mockReturnValueOnce(allocated(4.1));
+  const reservations: ReturnType<typeof vi.fn>[] = [];
+  const view = mountProvider(true, () => {
+    const release = vi.fn();
+    reservations.push(release);
+    return { release };
+  });
+  const binding = {
+    ...view.binding,
+    duration: 14,
+    edits: [
+      ...view.binding.edits,
+      ...[6, 10].map((start) => ({
+        id: `cut-${start}`,
+        kind: 'cut' as const,
+        start,
+        end: start + 2,
+        requestedStart: start,
+        requestedEnd: start + 2,
+        transition: { type: 'dissolve' as const, before: 0.5, after: 0.5 },
+      })),
+    ],
+  };
+  await view.render(binding, undefined, 1);
+  const lease = view.provider.read(1.75, false)!.lease!;
+  const release = lease.retain()!;
+  await act(async () => {
+    expect(view.provider.read(3)).toBeNull();
+  });
+  expect(view.provider.read(3.75, false)?.frames?.left).toBe(second);
+  expect(lease.active).toBe(true);
+  await act(async () => {
+    expect(view.provider.read(5)).toBeNull();
+  });
+  expect(view.provider.read(5.75, false)?.frames?.left).toBe(third);
+  expect(view.provider.read(1.75, false)?.frames).toBeNull();
+  expect(lease.active).toBe(false);
+  expect(first.close).not.toHaveBeenCalled();
+  expect(right.close).not.toHaveBeenCalled();
+  expect(reservations[0]).not.toHaveBeenCalled();
+  const [oldest, middle] = view.provider.plans;
+  expect(view.provider.prepareEndpoints(oldest!, new AbortController().signal)).toBeUndefined();
+  expect(view.provider.hasEndpoints(middle!)).toBe(true);
+  expect(state.sample).toHaveBeenCalledTimes(3);
+  release();
+  release();
+  expect(first.close).toHaveBeenCalledOnce();
+  expect(right.close).toHaveBeenCalledOnce();
+  expect(reservations[0]).toHaveBeenCalledOnce();
+  await view.render({ ...binding, time: 5 }, undefined, 1);
+  await view.render(binding, undefined, 2);
+  expect(view.provider.read(1.75, false)?.frames?.left).toBe(returned);
+  expect(view.provider.current?.frames?.left).toBe(returned);
+  expect(state.sample).toHaveBeenCalledTimes(4);
+  expect(state.open).toHaveBeenCalledOnce();
+  expect(state.sink).toHaveBeenCalledOnce();
+  expect(state.dispose).not.toHaveBeenCalled();
+  expect(second.close).toHaveBeenCalledOnce();
+  expect(reservations[1]).toHaveBeenCalledOnce();
+  await view.render(undefined);
+  expect(state.dispose).toHaveBeenCalledOnce();
+  expect(reservations.every((release) => release.mock.calls.length === 1)).toBe(true);
 });
 
 it('keeps a standalone fade out of the native raster and scene blackout before publication', async () => {

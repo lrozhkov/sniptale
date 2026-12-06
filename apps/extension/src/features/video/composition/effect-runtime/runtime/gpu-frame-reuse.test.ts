@@ -100,7 +100,10 @@ function fixture(enabled = true) {
     maximumConcurrentPreparationRequests: 2 as const,
     renderFrame: vi.fn(),
     prepareGpuFrame: vi.fn(
-      async (request: EffectRuntimeRenderCommand): Promise<EffectRuntimeSceneResult> => {
+      async (
+        request: EffectRuntimeRenderCommand,
+        _signal?: AbortSignal
+      ): Promise<EffectRuntimeSceneResult> => {
         if (disposed) return createEffectRuntimeFailure(request, 'crashed');
         const payload = await request.materializeImmutablePayloads();
         const document = parseRuntimeAnimationDocument(JSON.parse(payload.documentSource));
@@ -224,9 +227,12 @@ it('preserves uncached ownership for executors without an explicit reuse context
   first.dispose();
   expect(f.bitmaps[0]!.close).toHaveBeenCalledTimes(1);
   const second = frame(await f.prepare(plan(0.01)));
+  expect(first.rasterCache?.revision).toBe(first.source);
+  expect(second.rasterCache?.revision).toBe(second.source);
+  expect(second.rasterCache?.key).not.toBe(first.rasterCache?.key);
   second.dispose();
   expect(f.executor.prepareGpuFrame).toHaveBeenCalledTimes(2);
-  expect(second.rasterCache).toBeUndefined();
+  expect(f.bitmaps[1]!.close).toHaveBeenCalledTimes(1);
   expect(f.ledger.snapshot().liveDecodedRasterBytes).toBe(0);
 });
 it('refuses an aborted cache hit while preserving valid completed contents', async () => {
@@ -347,43 +353,52 @@ it('bounds retained entries while preserving live views from an evicted entry', 
   expect(f.ledger.snapshot().liveDecodedRasterBytes).toBe(0);
 });
 
-it('does not share cancellation between simultaneous requests for the same canonical frame', async () => {
+it('shares one physical canonical raster while cancelling only the departed consumer', async () => {
   const f = fixture();
-  const commands: EffectRuntimeRenderCommand[] = [];
-  const completions: Array<(value: EffectRuntimeSceneResult) => void> = [];
-  let bothStarted: (() => void) | undefined;
-  const started = new Promise<void>((resolve) => {
-    bothStarted = resolve;
+  const started = Promise.withResolvers<EffectRuntimeRenderCommand>();
+  const held = Promise.withResolvers<EffectRuntimeSceneResult>();
+  const original = new Bitmap();
+  const unexpected = new Bitmap();
+  f.executor.prepareGpuFrame.mockImplementationOnce((request) => {
+    started.resolve(request);
+    return held.promise;
   });
-  f.executor.prepareGpuFrame.mockImplementation((request) => {
-    commands.push(request);
-    if (commands.length === 2) bothStarted!();
-    return new Promise((resolve) => {
-      completions.push(resolve);
-    });
-  });
+  f.executor.prepareGpuFrame.mockImplementation(async (request) => reply(request, unexpected));
   const controller = new AbortController();
   const cancelled = f.prepare(plan(), controller.signal);
   const rejected = expect(cancelled).rejects.toThrow();
+  const command = await started.promise;
+  const verified = Promise.withResolvers<void>();
+  const parse = runtimeAnimation.parseRuntimeAnimationFrame;
+  const validation = vi
+    .spyOn(runtimeAnimation, 'parseRuntimeAnimationFrame')
+    .mockImplementationOnce((value, document) => {
+      const result = parse(value, document);
+      verified.resolve();
+      return result;
+    });
   const successful = f.prepare(plan(0.01));
-  await started;
-  controller.abort();
-  const survivingBitmap = new Bitmap();
-  completions[1]!(reply(commands[1]!, survivingBitmap));
-  const surviving = frame(await successful);
-  const lateBitmap = new Bitmap();
-  completions[0]!(reply(commands[0]!, lateBitmap));
-  await rejected;
-  expect(lateBitmap.close).toHaveBeenCalledTimes(1);
-  expect(survivingBitmap.close).not.toHaveBeenCalled();
-  const hit = frame(await f.prepare(plan(0.02)));
-  expect(hit.source).toBe(surviving.source);
-  expect(f.executor.prepareGpuFrame).toHaveBeenCalledTimes(2);
-  surviving.dispose();
-  hit.dispose();
-  f.owner.dispose();
-  expect(survivingBitmap.close).toHaveBeenCalledTimes(1);
-  expect(f.ledger.snapshot().liveDecodedRasterBytes).toBe(0);
+  try {
+    await verified.promise;
+    await Promise.resolve();
+    controller.abort();
+    held.resolve(reply(command, original));
+    const surviving = frame(await successful);
+    await rejected;
+    expect(f.executor.prepareGpuFrame).toHaveBeenCalledTimes(1);
+    expect(surviving.source).toBe(original);
+    expect(original.close).not.toHaveBeenCalled();
+    const hit = frame(await f.prepare(plan(0.02)));
+    expect(hit.source).toBe(surviving.source);
+    surviving.dispose();
+    hit.dispose();
+    f.owner.dispose();
+    expect(original.close).toHaveBeenCalledOnce();
+    expect(f.ledger.snapshot().liveDecodedRasterBytes).toBe(0);
+  } finally {
+    held.resolve(reply(command, original));
+    validation.mockRestore();
+  }
 });
 
 it('keeps identical Lottie hold pixels while rendering the authored entrance and exit', async () => {
@@ -426,6 +441,7 @@ it('keeps identical Lottie hold pixels while rendering the authored entrance and
     const undone = frame(await f.prepare(input(0.8)));
     views.push(undone);
     expect(undone.source).not.toBe(edited.source);
+    expect(undone.source).toBe(first.source);
     const retained = frame(await f.prepare(input(1.2)));
     views.push(retained);
     expect(retained.source).toBe(undone.source);
@@ -435,7 +451,7 @@ it('keeps identical Lottie hold pixels while rendering the authored entrance and
     const entrance = frame(await f.prepare(input(0.05)));
     views.push(entrance);
     expect(entrance.source).not.toBe(first.source);
-    expect(f.executor.prepareGpuFrame).toHaveBeenCalledTimes(5);
+    expect(f.executor.prepareGpuFrame).toHaveBeenCalledTimes(4);
   } finally {
     for (const view of views) view.dispose();
     f.owner.dispose();
@@ -503,6 +519,117 @@ it('separates reuse cache keys across different sceneScale values even with iden
   scaled2x.dispose();
   unequal.dispose();
   omitted.dispose();
+  f.owner.dispose();
+  expect(f.ledger.snapshot().liveDecodedRasterBytes).toBe(0);
+});
+
+it('delivers a shared ready raster without waiting for an unrelated resource in its physical batch', async () => {
+  const f = fixture();
+  const first = Promise.withResolvers<EffectRuntimeRenderCommand>();
+  const sibling = Promise.withResolvers<EffectRuntimeRenderCommand>();
+  const firstResult = Promise.withResolvers<EffectRuntimeSceneResult>();
+  const siblingResult = Promise.withResolvers<EffectRuntimeSceneResult>();
+  f.executor.prepareGpuFrame.mockImplementation((request) => {
+    if (request.effectInstanceId === 'sibling') {
+      sibling.resolve(request);
+      return siblingResult.promise;
+    }
+    first.resolve(request);
+    return firstResult.promise;
+  });
+  const original = f.owner.prepare({
+    executor: f.executor,
+    ledger: f.ledger,
+    plans: [plan(), plan(0, 'sibling')],
+  });
+  const [a, b] = await Promise.all([first.promise, sibling.promise]);
+  const shared = f.prepare(plan(0.01));
+  const bitmap = new Bitmap(),
+    other = new Bitmap();
+  try {
+    firstResult.resolve(reply(a, bitmap));
+    const result = frame(await shared);
+    expect(result.source).toBe(bitmap);
+    expect(f.executor.prepareGpuFrame).toHaveBeenCalledTimes(2);
+    result.dispose();
+    siblingResult.resolve(reply(b, other));
+    for (const view of (await original).values()) view.dispose();
+  } finally {
+    firstResult.resolve(reply(a, bitmap));
+    siblingResult.resolve(reply(b, other));
+    f.owner.dispose();
+  }
+  expect(bitmap.close).toHaveBeenCalledOnce();
+  expect(other.close).toHaveBeenCalledOnce();
+  expect(f.ledger.snapshot().liveDecodedRasterBytes).toBe(0);
+});
+
+it('does not replace a later requested raster when an older physical result finishes last', async () => {
+  const f = fixture();
+  const entered = Promise.withResolvers<EffectRuntimeRenderCommand>();
+  const held = Promise.withResolvers<EffectRuntimeSceneResult>();
+  f.executor.prepareGpuFrame.mockImplementationOnce((request) => {
+    entered.resolve(request);
+    return held.promise;
+  });
+  const older = f.prepare(plan(0));
+  const command = await entered.promise;
+  const newer = frame(await f.prepare(plan(0.04)));
+  const oldBitmap = new Bitmap();
+  held.resolve(reply(command, oldBitmap));
+  const oldView = frame(await older);
+  const hit = frame(await f.prepare(plan(0.05)));
+  expect(hit.source).toBe(newer.source);
+  expect(f.executor.prepareGpuFrame).toHaveBeenCalledTimes(2);
+  oldView.dispose();
+  expect(oldBitmap.close).toHaveBeenCalledOnce();
+  newer.dispose();
+  hit.dispose();
+  f.owner.dispose();
+  expect(f.ledger.snapshot().liveDecodedRasterBytes).toBe(0);
+});
+
+it('retires a submitted canonical resource when its last consumer cancels and drains the reply', async () => {
+  const f = fixture();
+  const entered = Promise.withResolvers<EffectRuntimeRenderCommand>();
+  const held = Promise.withResolvers<EffectRuntimeSceneResult>();
+  const caller = new AbortController();
+  let physical: AbortSignal | undefined;
+  f.executor.prepareGpuFrame.mockImplementationOnce((request, signal?: AbortSignal) => {
+    physical = signal;
+    entered.resolve(request);
+    return held.promise;
+  });
+  const cancelled = f.prepare(plan(), caller.signal);
+  const rejected = expect(cancelled).rejects.toThrow();
+  const command = await entered.promise;
+  caller.abort();
+  expect(physical?.aborted).toBe(true);
+  const old = new Bitmap();
+  held.resolve(reply(command, old));
+  await rejected;
+  expect(old.close).toHaveBeenCalledOnce();
+  const fresh = frame(await f.prepare(plan(0.01)));
+  expect(fresh.source).not.toBe(old);
+  expect(f.executor.prepareGpuFrame).toHaveBeenCalledTimes(2);
+  fresh.dispose();
+  f.owner.dispose();
+  expect(f.ledger.snapshot().liveDecodedRasterBytes).toBe(0);
+});
+
+it('borrows an earlier canonical raster while an existing consumer is still holding it', async () => {
+  const f = fixture();
+  const old = frame(await f.prepare(plan(0)));
+  const current = frame(await f.prepare(plan(0.04)));
+  const shared = frame(await f.prepare(plan(0.01)));
+  expect(shared.source).toBe(old.source);
+  expect(shared.source).not.toBe(current.source);
+  expect(f.executor.prepareGpuFrame).toHaveBeenCalledTimes(2);
+  old.dispose();
+  expect(f.bitmaps[0]!.close).not.toHaveBeenCalled();
+  shared.dispose();
+  expect(f.bitmaps[0]!.close).toHaveBeenCalledOnce();
+  current.dispose();
   f.owner.dispose();
   expect(f.ledger.snapshot().liveDecodedRasterBytes).toBe(0);
 });

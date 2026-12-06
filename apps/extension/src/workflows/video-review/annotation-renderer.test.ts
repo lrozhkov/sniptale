@@ -1,4 +1,5 @@
 import * as sandboxRuntime from '../video/effect-runtime-sandbox';
+import { createReviewFramePreparationScheduler } from './preview-frame-preparation';
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
@@ -18,6 +19,7 @@ import type {
   EffectRuntimeGpuPlanResult,
   EffectRuntimeRenderCommand,
   EffectRuntimeSandboxExecutor,
+  EffectRuntimeWarmAdoptionGate,
 } from '../../contracts/effect-runtime/types';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import { initializeReviewAnnotationEffectAnchors } from '../../features/video/review/annotation-effects/layout';
@@ -34,6 +36,7 @@ import {
   reviewAnnotationPreparationBytes,
   type ReviewAnnotationScene,
 } from './annotation-renderer';
+import { PreviewRenderResourceError } from './preview-render-resources';
 
 const density = { content: { width: 0.5, height: 0.5 }, viewport: { width: 0.5, height: 0.5 } };
 async function fixture(names = ['title']) {
@@ -834,7 +837,14 @@ it('borrows both ready fixed cut samples at exact times and releases them after 
     createWarmExecutor: () => standby,
   });
   const signal = f.deps.signal;
-  const cutInputs = { cut: {}, times: [3, 2.9999999999999996], mapRevision: 7 };
+  const cutInputs = {
+    cut: {},
+    samples: [
+      { time: 3, firstUse: 2.7 },
+      { time: 2.9999999999999996, firstUse: 3 },
+    ],
+    mapRevision: 7,
+  };
   const prepare = vi.fn();
   const args = {
     time: 2.4,
@@ -848,13 +858,30 @@ it('borrows both ready fixed cut samples at exact times and releases them after 
   renderer.warmUpcomingGpu(args);
   await vi.waitFor(() => expect(standby.dispose).toHaveBeenCalledOnce());
   expect(standby.prepareGpuFrame).toHaveBeenCalledTimes(4);
-  const first = await renderer.prepareGpu(cutInputs.times[0]!, density, 30, signal);
-  const second = await renderer.prepareGpu(cutInputs.times[1]!, density, 30, signal);
+  const first = await renderer.prepareGpu(cutInputs.samples[0]!.time, density, 30, signal);
+  const second = await renderer.prepareGpu(cutInputs.samples[1]!.time, density, 30, signal);
+  const again = renderer.borrowReadyCutGpu(cutInputs.samples[0]!.time, density, 30)!;
+  for (const [index, entry] of first.entries.entries()) {
+    const repeated = again.entries[index]!;
+    const different = second.entries[index]!;
+    const cache = 'rasterCache' in entry ? entry.rasterCache : undefined;
+    expect(cache?.revision).toBe(entry.source);
+    expect(repeated.rasterCache).toBe(cache);
+    expect('rasterCache' in different ? different.rasterCache?.key : undefined).not.toBe(
+      cache?.key
+    );
+  }
+  again.release();
   expect(first.entries.map((entry) => entry.source)).toEqual(f.bitmaps.slice(0, 2));
   expect(second.entries.map((entry) => entry.source)).toEqual(f.bitmaps.slice(2, 4));
   expect(foreground.prepareGpuFrame).not.toHaveBeenCalled();
   const differentViewport = { ...density, viewport: { width: 0.8, height: 0.8 } };
-  const resized = await renderer.prepareGpu(cutInputs.times[0]!, differentViewport, 30, signal);
+  const resized = await renderer.prepareGpu(
+    cutInputs.samples[0]!.time,
+    differentViewport,
+    30,
+    signal
+  );
   expect(foreground.prepareGpuFrame).toHaveBeenCalledTimes(2);
   resized.release();
   const fence = second.retain();
@@ -865,11 +892,147 @@ it('borrows both ready fixed cut samples at exact times and releases them after 
   for (const bitmap of f.bitmaps.slice(0, 2)) expect(bitmap.close).toHaveBeenCalledOnce();
   fence.release();
   for (const bitmap of f.bitmaps.slice(2, 4)) expect(bitmap.close).toHaveBeenCalledOnce();
-  const afterSeek = await renderer.prepareGpu(cutInputs.times[1]!, density, 30, signal);
+  const afterSeek = await renderer.prepareGpu(cutInputs.samples[1]!.time, density, 30, signal);
   expect(afterSeek.entries[0]!.source).not.toBe(f.bitmaps[2]);
   expect(afterSeek.entries[1]!.source).not.toBe(f.bitmaps[3]);
   afterSeek.release();
   renderer.dispose();
+});
+
+it('prepares each exact input once in earliest first-use order and retains a remaining consumer', async () => {
+  const f = await fixture();
+  const standby = {
+    ...f.executor,
+    dispose: vi.fn(),
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+  };
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createWarmExecutor: () => standby,
+  });
+  const signal = f.deps.signal;
+  const cut = {};
+  const args = {
+    time: 2.4,
+    fps: 30,
+    context: {},
+    signal,
+    densityAt: () => density,
+    prepare: vi.fn(),
+    cutInputs: {
+      cut,
+      samples: [
+        { time: 3.1, firstUse: 2.9 },
+        { time: 3, firstUse: 2.85 },
+        { time: 3, firstUse: 2.6 },
+      ],
+      mapRevision: 7,
+    },
+  };
+  try {
+    renderer.warmUpcomingGpu(args);
+    await vi.waitFor(() => expect(standby.dispose).toHaveBeenCalledOnce());
+    expect(standby.prepareGpuFrame.mock.calls.map(([request]) => request.time)).toEqual([
+      renderer.describe(3, density, 30)[0]!.plan.time,
+      renderer.describe(3.1, density, 30)[0]!.plan.time,
+    ]);
+    const first = renderer.borrowReadyCutGpu(3, density, 30)!;
+    try {
+      renderer.warmUpcomingGpu({
+        ...args,
+        time: 2.5,
+        cutInputs: { cut, mapRevision: 7, samples: [{ time: 3, firstUse: 2.85 }] },
+      });
+      expect(renderer.borrowReadyCutGpu(3.1, density, 30)).toBeUndefined();
+      const remaining = renderer.borrowReadyCutGpu(3, density, 30)!;
+      try {
+        expect(remaining.entries[0]!.source).toBe(first.entries[0]!.source);
+        expect(standby.prepareGpuFrame).toHaveBeenCalledTimes(2);
+      } finally {
+        remaining.release();
+      }
+    } finally {
+      first.release();
+    }
+  } finally {
+    renderer.dispose();
+  }
+});
+
+it('returns admission to the shared scheduler between exact samples on one executor', async () => {
+  const f = await fixture();
+  const turns: (() => void)[] = [];
+  let headroom = false;
+  const scheduler = createReviewFramePreparationScheduler(
+    (turn) => turns.push(turn),
+    undefined,
+    () => headroom
+  );
+  const firstDone = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const standby = {
+    ...f.executor,
+    dispose: vi.fn(),
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => {
+      events.push(standby.prepareGpuFrame.mock.calls.length === 1 ? 'first' : 'second');
+      if (standby.prepareGpuFrame.mock.calls.length === 1) await firstDone.promise;
+      return f.success(request);
+    }),
+  };
+  const createWarmExecutor = vi.fn(() => standby);
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createWarmExecutor,
+    scheduler,
+  });
+  const signal = f.deps.signal;
+  try {
+    renderer.warmUpcomingGpu({
+      time: 2.4,
+      fps: 30,
+      context: {},
+      signal,
+      densityAt: () => density,
+      prepare: vi.fn(),
+      cutInputs: {
+        cut: {},
+        mapRevision: 7,
+        samples: [
+          { time: 3, firstUse: 2.6 },
+          { time: 3.1, firstUse: 2.9 },
+        ],
+      },
+    });
+    scheduler.offer({
+      key: {},
+      scope: {},
+      firstUse: 2.7,
+      signal,
+      rendersPixels: true,
+      tryStart() {
+        events.push('other-material');
+        return Promise.resolve();
+      },
+    });
+    turns.shift()?.();
+    expect(events).toEqual([]);
+    headroom = true;
+    scheduler.retry();
+    turns.shift()?.();
+    await vi.waitFor(() => expect(events).toEqual(['first']));
+    firstDone.resolve();
+    await vi.waitFor(() => expect(turns.length).toBeGreaterThan(0));
+    turns.shift()?.();
+    await vi.waitFor(() => expect(events).toContain('other-material'));
+    await vi.waitFor(() => expect(turns.length).toBeGreaterThan(0));
+    turns.shift()?.();
+    await vi.waitFor(() => expect(standby.dispose).toHaveBeenCalledOnce());
+    expect(events).toEqual(['first', 'other-material', 'second']);
+    expect(createWarmExecutor).toHaveBeenCalledOnce();
+  } finally {
+    firstDone.resolve();
+    renderer.dispose();
+  }
 });
 
 it('borrows both admitted working rasters at the same fixed cut time', async () => {
@@ -902,7 +1065,7 @@ it('borrows both admitted working rasters at the same fixed cut time', async () 
     prepare: vi.fn(),
     cutInputs: {
       cut: {},
-      times: [3],
+      samples: [{ time: 3, firstUse: 2.7 }],
       mapRevision: 7,
       rasters: [
         { identity: {}, densityAt: () => density },
@@ -969,7 +1132,7 @@ it.each(['ready', 'pending', 'discarded'] as const)(
       prepare: vi.fn(),
       cutInputs: {
         cut: {},
-        times: [3],
+        samples: [{ time: 3, firstUse: 2.7 }],
         mapRevision: 7,
         rasters: [{ identity: {}, densityAt: () => density }, scaled],
       },
@@ -1025,7 +1188,7 @@ it('shares the warm raster budget between retained cut packets and ordinary warm
   };
   const foreground = {
     ...f.executor,
-    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => largeFrame(request)),
   };
   const renderer = await createReviewAnnotationRenderer(f.scene, {
     ...f.deps,
@@ -1047,7 +1210,11 @@ it('shares the warm raster budget between retained cut packets and ordinary warm
     prepare,
     cutInputs: {
       cut: {},
-      times: [3, 3.01],
+      samples: [
+        { time: 3, firstUse: 1.8 },
+        { time: 3.01, firstUse: 1.9 },
+        { time: 3.02, firstUse: 1.95 },
+      ],
       mapRevision: 7,
       rasters: [
         { identity: {}, densityAt: () => density },
@@ -1057,19 +1224,24 @@ it('shares the warm raster budget between retained cut packets and ordinary warm
   };
   try {
     renderer.warmUpcomingGpu(args);
-    await vi.waitFor(() => expect(standby.dispose).toHaveBeenCalledOnce());
-    expect(standby.prepareGpuFrame).toHaveBeenCalledTimes(4);
-    renderer.warmUpcomingGpu({ ...args, time: 1.6 });
     await vi.waitFor(() => expect(standby.dispose).toHaveBeenCalledTimes(2));
-    expect(standby.prepareGpuFrame).toHaveBeenCalledTimes(5);
+    expect(standby.prepareGpuFrame).toHaveBeenCalledTimes(6);
     expect(prepare).not.toHaveBeenCalled();
     expect(f.bitmaps[4]!.close).toHaveBeenCalledOnce();
+    expect(f.bitmaps[5]!.close).toHaveBeenCalledOnce();
     const live = await renderer.prepareGpu(2.1, density, 30, signal);
     const fixed = await renderer.prepareGpu(3, reduced, 30, signal);
     expect(foreground.prepareGpuFrame).toHaveBeenCalledOnce();
-    expect(fixed.entries[0]!.source).toBe(f.bitmaps[2]);
+    // Both rasters of the earliest sample precede the later sample deadlines.
+    expect(fixed.entries[0]!.source).toBe(f.bitmaps[1]);
+    const required = await renderer.prepareGpu(3.02, reduced, 30, signal);
+    expect(required.entries[0]!.source).toBe(f.bitmaps[7]);
+    expect(foreground.prepareGpuFrame).toHaveBeenCalledTimes(2);
+    expect(renderer.borrowReadyCutGpu(3.02, reduced, 30)).toBeUndefined();
+    expect(f.bitmaps[7]!.close).not.toHaveBeenCalled();
     live.release();
     fixed.release();
+    required.release();
   } finally {
     renderer.dispose();
   }
@@ -1100,7 +1272,7 @@ it('preserves pending exact input across an observation refresh and retires it w
     instances: f.scene.lane.instances,
     densityAt: () => density,
     prepare: vi.fn(),
-    cutInputs: { cut: {}, times: [3], mapRevision: 7 },
+    cutInputs: { cut: {}, samples: [{ time: 3, firstUse: 2.7 }], mapRevision: 7 },
   };
   renderer.warmUpcomingGpu(args);
   await vi.waitFor(() => expect(standby.prepareGpuFrame).toHaveBeenCalledOnce());
@@ -1149,7 +1321,7 @@ it.each(['crashed', 'stale'] as const)(
       signal: f.deps.signal,
       densityAt: () => density,
       prepare: vi.fn(),
-      cutInputs: { cut: {}, times: [3], mapRevision: 1 },
+      cutInputs: { cut: {}, samples: [{ time: 3, firstUse: 2.7 }], mapRevision: 1 },
     };
     renderer.warmUpcomingGpu(args);
     await vi.waitFor(() => expect(first.dispose).toHaveBeenCalledOnce());
@@ -1160,6 +1332,229 @@ it.each(['crashed', 'stale'] as const)(
     renderer.dispose();
   }
 );
+
+it('retries only samples whose first screen use still has preparation time', async () => {
+  const f = await fixture();
+  const releaseFirstRetry = Promise.withResolvers<void>();
+  const first = {
+    ...f.executor,
+    dispose: vi.fn(),
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) =>
+      createEffectRuntimeFailure(request, 'crashed')
+    ),
+  };
+  const second = {
+    ...first,
+    dispose: vi.fn(),
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => {
+      await releaseFirstRetry.promise;
+      return f.success(request);
+    }),
+  };
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createWarmExecutor: vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second),
+  });
+  const args = {
+    time: 2.15,
+    fps: 30,
+    context: {},
+    signal: f.deps.signal,
+    densityAt: () => density,
+    prepare: vi.fn(),
+    cutInputs: {
+      cut: {},
+      samples: [
+        { time: 3, firstUse: 2.25 },
+        { time: 3.1, firstUse: 2.6 },
+        { time: 3.2, firstUse: 2.7 },
+        { time: 3.3, firstUse: 2.95 },
+      ],
+      mapRevision: 7,
+    },
+  };
+  try {
+    renderer.warmUpcomingGpu(args);
+    await vi.waitFor(() => expect(first.dispose).toHaveBeenCalledOnce());
+    renderer.warmUpcomingGpu({ ...args, time: 2.3 });
+    await vi.waitFor(() => expect(second.prepareGpuFrame).toHaveBeenCalledOnce());
+    renderer.warmUpcomingGpu({ ...args, time: 2.72 });
+    renderer.cancelWarm(true, { preserveCutInputs: true });
+    releaseFirstRetry.resolve();
+    await vi.waitFor(() => expect(second.dispose).toHaveBeenCalledOnce());
+    expect(second.prepareGpuFrame.mock.calls.map(([request]) => request.time)).toEqual(
+      [3.1, 3.3].map((time) => renderer.describe(time, density, 30)[0]!.plan.time)
+    );
+  } finally {
+    releaseFirstRetry.resolve();
+    renderer.dispose();
+  }
+});
+
+it('admits annotation preparation by first use and starts the next job after it settles', async () => {
+  const f = await fixture();
+  const turns: (() => void)[] = [];
+  const scheduler = createReviewFramePreparationScheduler((turn) => turns.push(turn));
+  const prepareOtherInput = vi.fn(() => Promise.resolve());
+  const finishOrdinary = Promise.withResolvers<void>();
+  const finishCompilation = Promise.withResolvers<void>();
+  const ordinary = {
+    ...f.executor,
+    dispose: vi.fn(),
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => {
+      await finishOrdinary.promise;
+      return f.success(request);
+    }),
+  };
+  const exact = {
+    ...f.executor,
+    dispose: vi.fn(),
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+  };
+  const createWarmExecutor = vi.fn().mockReturnValueOnce(ordinary).mockReturnValueOnce(exact);
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createWarmExecutor,
+    scheduler,
+  });
+  const args = {
+    time: 1.5,
+    fps: 30,
+    context: {},
+    signal: f.deps.signal,
+    densityAt: () => density,
+    prepare: vi.fn(() => finishCompilation.promise),
+    cutInputs: { cut: {}, samples: [{ time: 3, firstUse: 2.7 }], mapRevision: 7 },
+  };
+  try {
+    renderer.warmUpcomingGpu(args);
+    scheduler.offer({
+      key: {},
+      scope: {},
+      firstUse: 1.8,
+      signal: args.signal,
+      tryStart: prepareOtherInput,
+    });
+    expect(createWarmExecutor).not.toHaveBeenCalled();
+    turns.shift()?.();
+    await vi.waitFor(() => expect(ordinary.prepareGpuFrame).toHaveBeenCalledOnce());
+    expect(prepareOtherInput).toHaveBeenCalledBefore(createWarmExecutor);
+    const firstPresentableTick = renderer.describe(2 + 1 / 30, density, 30)[0]!.plan.time;
+    expect(ordinary.prepareGpuFrame.mock.calls[0]![0].time).toBe(firstPresentableTick);
+    renderer.warmUpcomingGpu({ ...args, time: 1.6 });
+    expect(createWarmExecutor).toHaveBeenCalledOnce();
+    expect(ordinary.dispose).not.toHaveBeenCalled();
+
+    finishOrdinary.resolve();
+    await vi.waitFor(() => expect(ordinary.dispose).toHaveBeenCalledOnce());
+    expect(args.prepare).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(turns).toHaveLength(1));
+    turns.shift()?.();
+    await vi.waitFor(() => expect(exact.dispose).toHaveBeenCalledOnce());
+    expect(exact.prepareGpuFrame.mock.calls.map(([request]) => request.time)).toEqual([
+      renderer.describe(3, density, 30)[0]!.plan.time,
+    ]);
+  } finally {
+    finishOrdinary.resolve();
+    finishCompilation.resolve();
+    renderer.dispose();
+  }
+});
+
+it.each([false, true])(
+  'admits a later exact sample without a new frame when the earliest deadline expires (first admission refused: %s)',
+  async (refused) => {
+    const f = await fixture();
+    const turns: (() => void)[] = [];
+    const scheduler = createReviewFramePreparationScheduler((turn) => turns.push(turn));
+    const standby = {
+      ...f.executor,
+      dispose: vi.fn(),
+      prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+    };
+    const createWarmExecutor = vi.fn().mockReturnValue(standby);
+    if (refused) createWarmExecutor.mockReturnValueOnce(undefined);
+    const renderer = await createReviewAnnotationRenderer(f.scene, {
+      ...f.deps,
+      scheduler,
+      createWarmExecutor,
+    });
+    const args = {
+      time: 2.1,
+      fps: 30,
+      context: {},
+      signal: f.deps.signal,
+      densityAt: () => density,
+      prepare: vi.fn(),
+      cutInputs: {
+        cut: {},
+        samples: [
+          { time: 3, firstUse: 2.3 },
+          { time: 3.1, firstUse: 2.8 },
+        ],
+        mapRevision: 7,
+      },
+    };
+    try {
+      scheduler.observe(args.time);
+      renderer.warmUpcomingGpu(args);
+      if (refused) {
+        turns.shift()?.();
+        expect(createWarmExecutor).toHaveBeenCalledOnce();
+      }
+      scheduler.observe(2.4);
+      turns.shift()?.();
+      await vi.waitFor(() => expect(standby.dispose).toHaveBeenCalledOnce());
+      expect(standby.prepareGpuFrame.mock.calls.map(([request]) => request.time)).toEqual([
+        renderer.describe(3.1, density, 30)[0]!.plan.time,
+      ]);
+    } finally {
+      renderer.dispose();
+    }
+  }
+);
+
+it('retries admission when the executor was unavailable before its earlier foreground use', async () => {
+  const f = await fixture();
+  const completeFrame = async (request: EffectRuntimeRenderCommand) => f.success(request);
+  const ordinary = {
+    ...f.executor,
+    prepareGpuFrame: vi.fn(completeFrame),
+  };
+  const exact = { ...ordinary, prepareGpuFrame: vi.fn(completeFrame) };
+  const createWarmExecutor = vi
+    .fn()
+    .mockReturnValueOnce(ordinary)
+    .mockReturnValueOnce(undefined)
+    .mockReturnValueOnce(exact);
+  const renderer = await createReviewAnnotationRenderer(f.scene, { ...f.deps, createWarmExecutor });
+  const args = {
+    time: 1.5,
+    fps: 30,
+    context: {},
+    signal: f.deps.signal,
+    densityAt: () => density,
+    prepare: vi.fn(),
+    cutInputs: { cut: {}, samples: [{ time: 3, firstUse: 2.7 }], mapRevision: 7 },
+  };
+  try {
+    renderer.warmUpcomingGpu(args);
+    await vi.waitFor(() => expect(createWarmExecutor).toHaveBeenCalledTimes(2));
+    const adoption = createWarmExecutor.mock.calls[0]![1];
+    expect(adoption()).toBe('reserved');
+
+    const foreground = await renderer.prepareGpu(2.1, density, 30, f.deps.signal);
+    foreground.release();
+    expect(adoption()).toBe(true);
+    renderer.warmUpcomingGpu({ ...args, time: 2.1 });
+    await vi.waitFor(() => expect(exact.prepareGpuFrame).toHaveBeenCalledOnce());
+    expect(exact.prepareGpuFrame.mock.calls[0]![0].time).toBe(
+      renderer.describe(3, density, 30)[0]!.plan.time
+    );
+  } finally {
+    renderer.dispose();
+  }
+});
 
 it.each([1, 5])(
   'keeps ordinary annotation warm-up for an inadmissible future cut (%s packages)',
@@ -1185,7 +1580,7 @@ it.each([1, 5])(
       signal: f.deps.signal,
       densityAt: () => density,
       prepare,
-      cutInputs: { cut: {}, times: [3], mapRevision: 7 },
+      cutInputs: { cut: {}, samples: [{ time: 3, firstUse: 1.8 }], mapRevision: 7 },
     });
     await vi.waitFor(() => expect(prepare).toHaveBeenCalledTimes(Math.min(count, 4)));
     expect(standby.prepareGpuFrame).toHaveBeenCalledTimes(Math.min(count, 4));
@@ -1193,6 +1588,114 @@ it.each([1, 5])(
     renderer.dispose();
   }
 );
+
+it('retains the first required exact cut sample while the moving side advances', async () => {
+  const f = await fixture();
+  vi.stubGlobal(
+    'ImageBitmap',
+    class {
+      static [Symbol.hasInstance](value: unknown) {
+        return f.bitmaps.some((bitmap) => bitmap === value);
+      }
+    }
+  );
+  const foreground = {
+    ...f.executor,
+    gpuFrameReuseContext: {},
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+  };
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: () => foreground,
+    createWarmExecutor: () => undefined,
+  });
+  const lifetime = new AbortController();
+  const signal = f.deps.signal;
+  renderer.warmUpcomingGpu({
+    time: 2.4,
+    fps: 30,
+    context: {},
+    signal: lifetime.signal,
+    densityAt: () => density,
+    prepare: vi.fn(),
+    cutInputs: { cut: {}, samples: [{ time: 3, firstUse: 2.7 }], mapRevision: 7 },
+  });
+  try {
+    expect(renderer.borrowReadyCutGpu(3, density, 30)).toBeUndefined();
+    const fixed = await renderer.prepareGpu(3, density, 30, signal, undefined, {
+      advanceClock: false,
+    });
+    const moving = await renderer.prepareGpu(2.92, density, 30, signal);
+    moving.release();
+    const repeated = await renderer.prepareGpu(3, density, 30, signal, undefined, {
+      advanceClock: false,
+    });
+    expect(repeated.entries[0]!.source).toBe(fixed.entries[0]!.source);
+    expect(foreground.prepareGpuFrame).toHaveBeenCalledTimes(2);
+    const differentDensity = {
+      content: { width: density.content.width * 2, height: density.content.height * 2 },
+      viewport: { width: density.viewport.width * 2, height: density.viewport.height * 2 },
+    };
+    expect(renderer.borrowReadyCutGpu(3, differentDensity, 30)).toBeUndefined();
+    const ready = renderer.borrowReadyCutGpu(3, density, 30);
+    expect(ready?.entries[0]!.source).toBe(fixed.entries[0]!.source);
+    lifetime.abort();
+    expect(renderer.borrowReadyCutGpu(3, density, 30)).toBeUndefined();
+    expect(f.bitmaps[0]!.close).not.toHaveBeenCalled();
+    repeated.release();
+    expect(f.bitmaps[0]!.close).not.toHaveBeenCalled();
+    fixed.release();
+    expect(f.bitmaps[0]!.close).not.toHaveBeenCalled();
+    ready?.release();
+    expect(f.bitmaps[0]!.close).toHaveBeenCalledOnce();
+  } finally {
+    renderer.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps the first required exact raster when optional cut retention is refused', async () => {
+  const f = await fixture();
+  const required = {
+    ...f.executor,
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+  };
+  const allocate = f.deps.resources.bytes.getMockImplementation()!;
+  f.deps.resources.bytes.mockImplementation((role, bytes) => {
+    if (role === 'annotation-warm-plan-resources') throw new PreviewRenderResourceError();
+    return allocate(role, bytes);
+  });
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: () => required,
+    createWarmExecutor: () => undefined,
+  });
+  const signal = f.deps.signal;
+  renderer.warmUpcomingGpu({
+    time: 2.4,
+    fps: 30,
+    context: {},
+    signal,
+    densityAt: () => density,
+    prepare: vi.fn(),
+    cutInputs: { cut: {}, samples: [{ time: 3, firstUse: 2.7 }], mapRevision: 7 },
+  });
+  try {
+    const batch = await renderer.prepareGpu(3, density, 30, signal, undefined, {
+      advanceClock: false,
+    });
+    expect(batch.entries[0]!.source).toBe(f.bitmaps[0]);
+    expect(required.prepareGpuFrame).toHaveBeenCalledOnce();
+    expect(renderer.borrowReadyCutGpu(3, density, 30)).toBeUndefined();
+    expect(f.bitmaps[0]!.close).not.toHaveBeenCalled();
+    batch.release();
+    expect(f.bitmaps[0]!.close).toHaveBeenCalledOnce();
+    expect(f.managed()).toBeGreaterThan(0);
+  } finally {
+    renderer.dispose();
+  }
+  expect(f.managed()).toBe(0);
+});
 
 it('keeps foreground preparation independent of a pending cut sample and closes its late reply', async () => {
   const f = await fixture();
@@ -1224,7 +1727,7 @@ it('keeps foreground preparation independent of a pending cut sample and closes 
     signal: sceneLifetime.signal,
     densityAt: () => density,
     prepare: vi.fn(),
-    cutInputs: { cut: {}, times: [3], mapRevision: 7 },
+    cutInputs: { cut: {}, samples: [{ time: 3, firstUse: 2.7 }], mapRevision: 7 },
   });
   await vi.waitFor(() => expect(standby.prepareGpuFrame).toHaveBeenCalledOnce());
   const batch = await renderer.prepareGpu(3, density, 30, f.deps.signal);
@@ -1763,6 +2266,98 @@ it('preserves documents, executor initialization, and warm cancellation on empty
   }
 });
 
+it('prepares an upcoming model on the current GPU executor and renders at the actual play time', async () => {
+  const f = await fixture();
+  vi.stubGlobal('ImageBitmap', class {});
+  const modelPreparationContext = {};
+  const foreground = {
+    ...f.executor,
+    modelPreparationContext,
+    gpuFrameReuseContext: modelPreparationContext,
+    observeModelUses: vi.fn<NonNullable<EffectRuntimeSandboxExecutor['observeModelUses']>>(),
+    verifyModelInputs: vi.fn<NonNullable<EffectRuntimeSandboxExecutor['verifyModelInputs']>>(
+      async (request) => ({
+        requestId: request.requestId,
+        sequenceId: request.sequenceId,
+        effectInstanceId: request.effectInstanceId,
+        snapshotId: request.snapshotId,
+        acknowledged: {
+          documentId: request.documentRef.id,
+          assetSelectionId: request.assetSelectionRef.id,
+        },
+        kind: 'model-inputs-verified',
+      })
+    ),
+    prepareModel: vi.fn<NonNullable<EffectRuntimeSandboxExecutor['prepareModel']>>(
+      async (request) => ({
+        requestId: request.requestId,
+        sequenceId: request.sequenceId,
+        effectInstanceId: request.effectInstanceId,
+        snapshotId: request.snapshotId,
+        acknowledged: {
+          documentId: request.documentRef.id,
+          assetSelectionId: request.assetSelectionRef.id,
+        },
+        kind: 'model-ready',
+      })
+    ),
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+  };
+  const createWarmExecutor = vi.fn();
+  const scheduler = createReviewFramePreparationScheduler((turn) => turn());
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: () => foreground,
+    createWarmExecutor,
+    scheduler,
+  });
+  const signal = f.deps.signal;
+  const context = {};
+  const args = { time: 1.5, fps: 30, context, signal, densityAt: () => density, prepare: vi.fn() };
+  try {
+    (await renderer.prepareGpu(args.time, density, 30, signal)).release();
+    renderer.warmUpcomingGpu(args);
+    await vi.waitFor(() => expect(foreground.verifyModelInputs).toHaveBeenCalledOnce());
+    const uses = foreground.observeModelUses.mock.lastCall![0];
+    expect(uses.uses).toEqual([
+      { effectInstanceId: f.scene.lane.instances[0]!.id, start: 2, end: 10 },
+    ]);
+    scheduler.observe(1.8);
+    expect(uses.observedTime()).toBe(1.8);
+    scheduler.observe(1.2);
+    expect(uses.observedTime()).toBe(1.2);
+    expect(foreground.prepareModel).not.toHaveBeenCalled();
+    const playing = { ...args, preparationSignal: new AbortController().signal };
+    renderer.warmUpcomingGpu(playing);
+    await vi.waitFor(() => expect(foreground.prepareModel).toHaveBeenCalledOnce());
+    renderer.warmUpcomingGpu({ ...playing, time: 1.8 });
+    expect(foreground.prepareGpuFrame).not.toHaveBeenCalled();
+    expect(createWarmExecutor).not.toHaveBeenCalled();
+    const [model] = foreground.prepareModel.mock.calls[0]!;
+    expect(model).toMatchObject({
+      effectInstanceId: f.scene.lane.instances[0]!.id,
+      documentRef: { id: f.scene.snapshots[0]!.sha256 },
+      progress: 0,
+      inputFrames: {},
+    });
+    const playTime = 2.5;
+    const frame = await renderer.prepareGpu(playTime, density, 30, signal);
+    try {
+      expect(frame.entries).toHaveLength(1);
+      expect(foreground.prepareGpuFrame).toHaveBeenCalledOnce();
+      expect(foreground.prepareModel).toHaveBeenCalledOnce();
+      const request = foreground.prepareGpuFrame.mock.calls[0]![0];
+      expect(request.documentRef).toEqual(model.documentRef);
+      expect(request.time).toBe(renderer.describe(playTime, density, 30)[0]!.plan.time);
+      expect(request.time).toBeGreaterThan(model.time);
+    } finally {
+      frame.release();
+    }
+  } finally {
+    renderer.dispose();
+  }
+});
+
 it('keeps adoption and warm speculation monotonic until the playback clock resets', async () => {
   const f = await fixture(['title', 'frame']);
   f.scene.lane.instances[0]!.start = 2;
@@ -1776,8 +2371,8 @@ it('keeps adoption and warm speculation monotonic until the playback clock reset
     dispose: vi.fn(),
   };
   const warmExecutors: EffectRuntimeSandboxExecutor[] = [];
-  let latestCanAdopt: (() => boolean) | undefined;
-  const createWarmExecutor = vi.fn((_primary, canAdopt?: () => boolean) => {
+  let latestCanAdopt: EffectRuntimeWarmAdoptionGate | undefined;
+  const createWarmExecutor = vi.fn((_primary, canAdopt?: EffectRuntimeWarmAdoptionGate) => {
     latestCanAdopt = canAdopt;
     const isolated: EffectRuntimeSandboxExecutor = {
       renderFrame: vi.fn(),
@@ -1847,6 +2442,330 @@ it('keeps adoption and warm speculation monotonic until the playback clock reset
     });
     expect(createWarmExecutor).toHaveBeenCalledTimes(3);
   } finally {
+    renderer.dispose();
+  }
+});
+
+it('waits for the resident model and raster headroom instead of creating a cold exact executor', async () => {
+  const f = await fixture();
+  const physical = Promise.withResolvers<void>();
+  let resident = false;
+  let headroom = false;
+  const borrowed = {
+    ...f.executor,
+    dispose: vi.fn(),
+    maximumWarmFrames: 4 as const,
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => {
+      await physical.promise;
+      return f.success(request);
+    }),
+  };
+  const foreground = {
+    ...f.executor,
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+    borrowResidentFrameExecutor: vi.fn<
+      NonNullable<EffectRuntimeSandboxExecutor['borrowResidentFrameExecutor']>
+    >((_requests, admit) => (resident && admit() ? borrowed : undefined)),
+  };
+  const createWarmExecutor = vi.fn();
+  const turns: (() => void)[] = [];
+  const scheduler = createReviewFramePreparationScheduler(
+    (turn) => turns.push(turn),
+    undefined,
+    () => headroom
+  );
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: () => foreground,
+    createWarmExecutor,
+    scheduler,
+  });
+  const signal = f.deps.signal;
+  const time = 3;
+  try {
+    (await renderer.prepareGpu(2.4, density, 30, signal)).release();
+    foreground.prepareGpuFrame.mockClear();
+    renderer.warmUpcomingGpu({
+      time: 2.4,
+      fps: 30,
+      context: {},
+      signal,
+      densityAt: () => density,
+      prepare: vi.fn(),
+      cutInputs: { cut: {}, mapRevision: 1, samples: [{ time, firstUse: 2.8 }] },
+    });
+    turns.shift()?.();
+    expect(foreground.borrowResidentFrameExecutor).not.toHaveBeenCalled();
+    headroom = true;
+    scheduler.retry();
+    turns.shift()?.();
+    await vi.waitFor(() => expect(turns.length).toBeGreaterThan(0));
+    turns.shift()?.();
+    expect(foreground.borrowResidentFrameExecutor).toHaveBeenCalledOnce();
+    expect(borrowed.prepareGpuFrame).not.toHaveBeenCalled();
+    expect(createWarmExecutor).not.toHaveBeenCalled();
+    resident = true;
+    scheduler.retry();
+    turns.shift()?.();
+    await vi.waitFor(() => expect(borrowed.prepareGpuFrame).toHaveBeenCalledOnce());
+    const required = renderer.prepareGpu(time, density, 30, signal);
+    expect(foreground.prepareGpuFrame).not.toHaveBeenCalled();
+    physical.resolve();
+    const visible = await required;
+    visible.release();
+    await vi.waitFor(() => expect(borrowed.dispose).toHaveBeenCalledOnce());
+    expect(borrowed.prepareGpuFrame).toHaveBeenCalledOnce();
+    expect(borrowed.prepareGpuFrame.mock.calls[0]![0].time).toBeCloseTo(0.625);
+    const batch = renderer.borrowReadyCutGpu(time, density, 30);
+    expect(batch?.entries).toHaveLength(1);
+    batch?.release();
+    expect(foreground.prepareGpuFrame).not.toHaveBeenCalled();
+    expect(createWarmExecutor).not.toHaveBeenCalled();
+  } finally {
+    physical.resolve();
+    renderer.dispose();
+  }
+});
+
+it('offers earliest model uses before raster lookahead without a second verification', async () => {
+  const f = await fixture(['title', 'frame']);
+  f.scene.lane.instances[1]!.start = 5;
+  for (let index = 0; index < 9; index++)
+    f.scene.lane.instances.push({
+      ...f.scene.lane.instances[1]!,
+      id: `future-${index}`,
+      start: 6 + index * 0.25,
+    });
+  const prepared: string[] = [];
+  const foreground = {
+    ...f.executor,
+    modelPreparationContext: {},
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+    verifyModelInputs: vi.fn<NonNullable<EffectRuntimeSandboxExecutor['verifyModelInputs']>>(
+      async (request) => ({
+        requestId: request.requestId,
+        sequenceId: request.sequenceId,
+        effectInstanceId: request.effectInstanceId,
+        snapshotId: request.snapshotId,
+        acknowledged: {
+          documentId: request.documentRef.id,
+          assetSelectionId: request.assetSelectionRef.id,
+        },
+        kind: 'model-inputs-verified',
+      })
+    ),
+    prepareModel: vi.fn<NonNullable<EffectRuntimeSandboxExecutor['prepareModel']>>(
+      async (request, _signal, schedule) => {
+        prepared.push(`${request.effectInstanceId}:${schedule?.firstUse}`);
+        return {
+          requestId: request.requestId,
+          sequenceId: request.sequenceId,
+          effectInstanceId: request.effectInstanceId,
+          snapshotId: request.snapshotId,
+          acknowledged: {
+            documentId: request.documentRef.id,
+            assetSelectionId: request.assetSelectionRef.id,
+          },
+          kind: 'model-ready',
+        };
+      }
+    ),
+  };
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: () => foreground,
+    createWarmExecutor: vi.fn(),
+  });
+  const signal = f.deps.signal;
+  try {
+    (await renderer.prepareGpu(1.5, density, 30, signal)).release();
+    renderer.warmUpcomingGpu({
+      time: 1.5,
+      fps: 30,
+      context: {},
+      signal,
+      preparationSignal: signal,
+      modelSamples: [{ time: 5, firstUse: 4.5 }],
+      densityAt: () => density,
+      prepare: vi.fn(),
+    });
+    const expected = [
+      'instance-title:2',
+      'instance-frame:4.5',
+      ...Array.from({ length: 6 }, (_, index) => `future-${index}:${6 + index * 0.25}`),
+    ];
+    await vi.waitFor(() => expect([...prepared].sort()).toEqual(expected.sort()));
+    expect(foreground.verifyModelInputs).not.toHaveBeenCalled();
+    expect(foreground.prepareGpuFrame).not.toHaveBeenCalled();
+  } finally {
+    renderer.dispose();
+  }
+});
+
+it('consumes the exact accepted GPU input without repeating a non-cacheable physical batch', async () => {
+  const f = await fixture();
+  vi.stubGlobal(
+    'ImageBitmap',
+    class {
+      static [Symbol.hasInstance](value: unknown) {
+        return f.bitmaps.some((bitmap) => bitmap === value);
+      }
+    }
+  );
+  const gate = Promise.withResolvers<void>();
+  const executor = {
+    ...f.executor,
+    maximumGpuFramesInFlight: 2 as const,
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => {
+      await gate.promise;
+      return f.success(request);
+    }),
+  };
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: () => executor,
+  });
+  const input = { time: 6, firstUse: 6, density, fps: 30 };
+  const scope = renderer.createGpuFrameInputs([input], f.deps.signal)!;
+  try {
+    await vi.waitFor(() => expect(executor.prepareGpuFrame).toHaveBeenCalledOnce());
+    const required = scope.prepareGpu(6, density, 30, f.deps.signal);
+    gate.resolve();
+    await scope.ready;
+    const first = await required;
+    const second = await scope.prepareGpu(6, density, 30, f.deps.signal);
+    expect(executor.prepareGpuFrame).toHaveBeenCalledOnce();
+    expect(first.entries[0]?.source).toBe(second.entries[0]?.source);
+    first.release();
+    second.release();
+    expect(f.bitmaps[0]!.close).not.toHaveBeenCalled();
+    await scope.release();
+    expect(f.bitmaps[0]!.close).toHaveBeenCalledOnce();
+  } finally {
+    gate.resolve();
+    await scope.release();
+    renderer.dispose();
+    vi.unstubAllGlobals();
+  }
+  expect(f.managed()).toBe(0);
+});
+
+it('admits frame input scopes at the physical capacity and retires each before admitting the next', async () => {
+  const f = await fixture();
+  vi.stubGlobal(
+    'ImageBitmap',
+    class {
+      static [Symbol.hasInstance](value: unknown) {
+        return f.bitmaps.some((bitmap) => bitmap === value);
+      }
+    }
+  );
+  const executor = {
+    ...f.executor,
+    maximumGpuFramesInFlight: 2 as const,
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+  };
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: () => executor,
+  });
+  const begin = (time: number) =>
+    renderer.createGpuFrameInputs([{ time, firstUse: time, density, fps: 30 }], f.deps.signal)!;
+  const first = begin(6),
+    second = begin(7),
+    third = begin(8);
+  try {
+    await Promise.all([first.ready, second.ready]);
+    expect(executor.prepareGpuFrame).toHaveBeenCalledTimes(2);
+    const view = await first.prepareGpu(6, density, 30, f.deps.signal);
+    const held = view.retain();
+    view.release();
+    const retire = first.release();
+    let retired = false;
+    void retire.then(() => {
+      retired = true;
+    });
+    try {
+      for (let turn = 0; turn < 12; turn++) await Promise.resolve();
+      expect(retired).toBe(false);
+      expect(executor.prepareGpuFrame).toHaveBeenCalledTimes(2);
+      expect(f.bitmaps[0]!.close).not.toHaveBeenCalled();
+    } finally {
+      held.release();
+    }
+    await retire;
+    await third.ready;
+    expect(executor.prepareGpuFrame).toHaveBeenCalledTimes(3);
+    expect(f.bitmaps[0]!.close).toHaveBeenCalledOnce();
+  } finally {
+    await Promise.all([first.release(), second.release(), third.release()]);
+    renderer.dispose();
+    vi.unstubAllGlobals();
+  }
+  expect(f.managed()).toBe(0);
+});
+
+it('preserves the first physical input failure for the required consumer', async () => {
+  const f = await fixture();
+  const executor = {
+    ...f.executor,
+    maximumGpuFramesInFlight: 2 as const,
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) =>
+      createEffectRuntimeFailure(request, 'crashed')
+    ),
+  };
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: () => executor,
+  });
+  const scope = renderer.createGpuFrameInputs(
+    [{ time: 6, firstUse: 6, density, fps: 30 }],
+    f.deps.signal
+  )!;
+  try {
+    await scope.ready;
+    await expect(scope.prepareGpu(6, density, 30, f.deps.signal)).rejects.toMatchObject({
+      code: 'crashed',
+    });
+    expect(executor.prepareGpuFrame).toHaveBeenCalledOnce();
+  } finally {
+    await scope.release();
+    renderer.dispose();
+  }
+});
+
+it('does not admit another frame while a canceled physical input is still settling', async () => {
+  const f = await fixture();
+  const pending = Promise.withResolvers<void>();
+  const executor = {
+    ...f.executor,
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => {
+      if (executor.prepareGpuFrame.mock.calls.length === 1) await pending.promise;
+      return f.success(request);
+    }),
+  };
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: () => executor,
+  });
+  const begin = (time: number) =>
+    renderer.createGpuFrameInputs([{ time, firstUse: time, density, fps: 30 }], f.deps.signal)!;
+  const first = begin(6);
+  const next = begin(7);
+  try {
+    await vi.waitFor(() => expect(executor.prepareGpuFrame).toHaveBeenCalledOnce());
+    const retired = first.release();
+    for (let turn = 0; turn < 12; turn++) await Promise.resolve();
+    expect(executor.prepareGpuFrame).toHaveBeenCalledOnce();
+    pending.resolve();
+    await retired;
+    await next.ready;
+    expect(executor.prepareGpuFrame).toHaveBeenCalledTimes(2);
+    const batch = await next.prepareGpu(7, density, 30, f.deps.signal);
+    batch.release();
+  } finally {
+    pending.resolve();
+    await Promise.all([first.release(), next.release()]);
     renderer.dispose();
   }
 });

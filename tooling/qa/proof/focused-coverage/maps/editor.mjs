@@ -36,6 +36,16 @@ export const EDITOR_OWNER_MAPPINGS = [
     ],
   },
   {
+    owner: 'gallery-transition-endpoint-owner',
+    productionFile: 'apps/extension/src/gallery/video-review/preview-transition-endpoints.ts',
+    reason:
+      'Mounted consumers prove decoded pair admission, deadlines, retained borrows, cancellation and disposal.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/cut-transition-preview.test.tsx',
+      'apps/extension/src/gallery/video-review/preview-presentation-session.sources.test.ts',
+    ],
+  },
+  {
     owner: 'gallery-presentation-admission',
     productionFile: 'apps/extension/src/gallery/video-review/preview-presentation-admission.ts',
     reason:

@@ -93,7 +93,10 @@ import {
   sourceToReviewResult,
 } from '../../../../apps/extension/src/features/video/review/timeline';
 import { projectReviewWebcam } from '../../../../apps/extension/src/features/video/review/timeline-placement';
-import { createReviewCut } from '../../../../apps/extension/src/features/video/review/cuts';
+import {
+  createReviewCut,
+  planReviewCutTransitions,
+} from '../../../../apps/extension/src/features/video/review/cuts';
 import { projectReviewFocus } from '../../../../apps/extension/src/features/video/review/focus-edits';
 import { createReviewAnnotationTextClip } from '../../../../apps/extension/src/features/video/review/annotation-effects/text-animation';
 import { legacyReviewTextAppearance } from '../../../../apps/extension/src/features/video/review/annotation-effects/text-appearance';
@@ -128,6 +131,8 @@ interface PerformanceScenario {
   recordedFeedback?: 'click' | 'gesture' | 'keyboard' | 'lens';
   motion?: 'clockwise' | 'counterclockwise' | 'pulse' | 'ripple';
   zoom?: boolean | 'sequence';
+  zoomWindows?: readonly [{ start: number; end: number }, { start: number; end: number }];
+  spatialRange?: { start: number; end: number };
   masks?: readonly ('dim' | 'blur' | 'magnify')[];
   maskInterval?: { start: number; duration: number };
   optical?: boolean;
@@ -140,12 +145,14 @@ interface PerformanceScenario {
     follow?: true;
   };
   camera?: boolean;
+  cameraVisibleRange?: { start: number; end: number };
   cameraHold?: 'moving' | 'held';
-  cameraJoin?: boolean;
+  cameraJoin?: 'dissolve' | 'gl';
   release?: boolean;
   audio?: import('./preview-audio-landmarks').AudioScene;
   glTransitions?: readonly string[];
   filterKinds?: readonly SourceImageFilter['kind'][];
+  sourceFilterStack?: readonly SourceImageFilter['kind'][];
   packages?: readonly (typeof catalogue.documents)[number][];
   textRange?: { start: number; end: number };
   textAnimation?:
@@ -281,6 +288,49 @@ const authoredScenarios = [
   { id: 'source-filters-2', release: true, filterKinds: ['vignette', 'grain', 'blur', 'bloom'] },
   { id: 'source-color-controls', release: true },
   { id: 'source-filter-order', release: true },
+  {
+    id: 'dense-source-filters-typical',
+    release: true,
+    sourceFilterStack: ['color', 'sharpen'],
+    zoom: 'sequence',
+    zoomWindows: [
+      { start: 3.25, end: 5.25 },
+      { start: 5.25, end: 7.75 },
+    ],
+    borders: 1,
+    borderRange: { start: 2.5, end: 8.5 },
+    annotations: 1,
+    annotationRange: { start: 3, end: 8 },
+  },
+  {
+    id: 'dense-source-filters-high',
+    release: true,
+    sourceFilterStack: ['color', 'bloom', 'grain'],
+    zoom: 'sequence',
+    zoomWindows: [
+      { start: 3.25, end: 5.25 },
+      { start: 5.25, end: 7.75 },
+    ],
+    borders: 2,
+    moving: true,
+    borderRange: { start: 2.5, end: 8.5 },
+    annotations: 3,
+    annotationRange: { start: 3, end: 8 },
+  },
+  {
+    id: 'dense-source-filters-spatial-camera',
+    release: true,
+    sourceFilterStack: ['blur', 'bloom'],
+    decorated: true,
+    spatialRange: { start: 3.25, end: 7.75 },
+    borders: 2,
+    borderRange: { start: 2.5, end: 8.5 },
+    annotations: 2,
+    annotationRange: { start: 3, end: 8 },
+    camera: true,
+    cameraVariant: 'rounded',
+    cameraVisibleRange: { start: 2, end: 9 },
+  },
   { id: 'local-style-filter-join', release: true, textRange: { start: 4, end: 20 } },
   { id: 'gl-single-accordion', release: true, glTransitions: ['Accordion'] },
   { id: 'gl-single-block-cover', release: true, glTransitions: ['BlockCover'] },
@@ -384,7 +434,15 @@ const authoredScenarios = [
     release: true,
     camera: true,
     cameraHold: 'held',
-    cameraJoin: true,
+    cameraJoin: 'dissolve',
+    textRange: { start: 9.75, end: 22 },
+  },
+  {
+    id: 'webcam-cut-freeze-gl-join',
+    release: true,
+    camera: true,
+    cameraHold: 'held',
+    cameraJoin: 'gl',
     textRange: { start: 9.75, end: 22 },
   },
   { id: 'webcam-split-layout', release: true, camera: true, cameraVariant: 'layout' },
@@ -658,7 +716,7 @@ export function sceneRegions(recipe: Recipe): QuickEditZoomRegion[] {
       enter: { type: 'none', duration: 0 },
       exit: { type: 'none', duration: 0 },
     });
-  if (recipe === 'bg-header-3d' || recipe === 'spatial-components') {
+  if (recipe === 'bg-header-3d' || recipe === 'spatial-components' || scenario.spatialRange) {
     const components =
       recipe === 'spatial-components'
         ? (['perspective', 'depthOfField', 'motionBlur'] as const)
@@ -668,8 +726,10 @@ export function sceneRegions(recipe: Recipe): QuickEditZoomRegion[] {
       regions.push({
         ...createQuickEditZoomRegion({
           id: all ? 'spatial-window' : component,
-          at: all ? 6 : 2 + 9 * index,
-          duration: 8,
+          at: scenario.spatialRange?.start ?? (all ? 6 : 2 + 9 * index),
+          duration: scenario.spatialRange
+            ? scenario.spatialRange.end - scenario.spatialRange.start
+            : 8,
           endMax: 40,
         }),
         transform: { scale: 1.15, centerX: 0.47, centerY: 0.52 },
@@ -792,16 +852,26 @@ export function sceneRegions(recipe: Recipe): QuickEditZoomRegion[] {
       {
         ...createQuickEditZoomRegion({
           id: 'first-zoom',
-          at: phases ? 3 : 2,
-          duration: phases ? 9 : 12,
+          at: scenario.zoomWindows?.[0].start ?? (phases ? 3 : 2),
+          duration: scenario.zoomWindows
+            ? scenario.zoomWindows[0].end - scenario.zoomWindows[0].start
+            : phases
+              ? 9
+              : 12,
         }),
         transform: { scale: 1.4, centerX: 0.38, centerY: 0.45 },
       },
       {
         ...createQuickEditZoomRegion({
           id: 'second-zoom',
-          at: mixed ? 14.5 : phases ? 16 : 17,
-          duration: mixed ? 11.5 : phases ? 10 : 14,
+          at: scenario.zoomWindows?.[1].start ?? (mixed ? 14.5 : phases ? 16 : 17),
+          duration: scenario.zoomWindows
+            ? scenario.zoomWindows[1].end - scenario.zoomWindows[1].start
+            : mixed
+              ? 11.5
+              : phases
+                ? 10
+                : 14,
         }),
         transform: { scale: 1.8, centerX: 0.64, centerY: 0.55 },
       }
@@ -895,7 +965,10 @@ export function performanceEdits(recipe: Recipe, fps: number, duration?: number)
         shiftCamera: cameraHold === 'held',
       },
     ];
-    if (cameraJoin)
+    if (cameraJoin) {
+      const selection = cameraJoin === 'gl' ? createGlTransitionSelection('BookFlip') : undefined;
+      if (cameraJoin === 'gl' && !selection)
+        throw new Error('The physical GL join fixture requires BookFlip.');
       edits.push({
         id: 'camera-text-join',
         kind: 'cut',
@@ -903,8 +976,11 @@ export function performanceEdits(recipe: Recipe, fps: number, duration?: number)
         requestedEnd: 20,
         start: 19,
         end: 20,
-        transition: { type: 'dissolve', before: 0.6, after: 0.6 },
+        transition: selection
+          ? { type: 'gl', selection, easing: 'LINEAR', before: 0.6, after: 0.6 }
+          : { type: 'dissolve', before: 0.6, after: 0.6 },
       });
+    }
     return edits;
   }
   if (recipe === 'source-trim-head' || recipe === 'source-trim-tail') {
@@ -1196,6 +1272,22 @@ export function performanceSourceStyles(
   });
 }
 
+/** The source inspector stack applies all filters to the same video frame, in order. */
+export function performanceSourceFilterStack(recipe: Recipe) {
+  const kinds = performanceScenario(recipe).sourceFilterStack;
+  if (!kinds) return undefined;
+  const filters = kinds.map((kind) => {
+    const filter = createSourceImageFilter(kind, kind);
+    return filter.kind === 'color'
+      ? { ...filter, parameters: { ...filter.parameters, contrast: 1.2, saturation: 0.8 } }
+      : filter;
+  });
+  for (const filter of filters)
+    if (!hasSourceImageFilters({ version: 1, filters: [filter] }))
+      throw new Error('Neutral filter in the simultaneous stack: ' + filter.id);
+  return { version: 1 as const, filters };
+}
+
 export function performanceCaptions(recipe: Recipe) {
   if (recipe === 'captions-only') {
     const captions = { ...createReviewCaptionSettings(), enabled: true };
@@ -1259,12 +1351,13 @@ export function performanceWebcam(recipe: Recipe, acquired: QuickEditWebcam | un
     cameraVariant: variant,
     cameraShadowDirection = 'angle',
     cameraHold: montage,
+    cameraVisibleRange = { start: 2, end: 25 },
   } = performanceScenario(recipe);
   if (!variant && recipe !== 'webcam-text-captions' && !montage) return undefined;
   if (!acquired) throw new Error('Camera acquisition did not persist');
   const hiddenRanges = [
-    { id: 'camera-before', start: 0, end: 2 },
-    { id: 'camera-after', start: 25, end: 39 },
+    { id: 'camera-before', start: 0, end: cameraVisibleRange.start },
+    { id: 'camera-after', start: cameraVisibleRange.end, end: 39 },
   ];
   if (montage)
     return {
@@ -2467,8 +2560,21 @@ export function performanceEffectWindows(
         const seam = segments.find(
           (segment) => segment.kind === 'cut' && segment.sourceStart === join?.start
         )?.resultStart;
-        if (join?.kind !== 'cut' || !join.transition || seam === undefined)
+        if (join?.kind !== 'cut' || join.transition?.type !== cameraJoin || seam === undefined)
           throw new Error('The saved Gallery project lost the camera and text transition.');
+        if (cameraJoin === 'gl') {
+          const plan = planReviewCutTransitions(source.duration, edits).find(
+            (candidate) => candidate.seam === seam
+          );
+          if (
+            plan?.type !== 'gl' ||
+            plan.scope === 'video' ||
+            plan.sourceSplit !== undefined ||
+            plan.before <= 0 ||
+            plan.after <= 0
+          )
+            throw new Error('The saved GL join lost one physical composition side.');
+        }
         for (const time of [seam - join.transition.before, seam, seam + join.transition.after]) {
           const segment = reviewSegmentAtResult(segments, time);
           if (
@@ -2498,9 +2604,14 @@ export function performanceEffectWindows(
     const camera = content.webcam;
     if (!camera || !isDeepStrictEqual(camera, performanceWebcam(recipe, camera)))
       throw new Error('The saved Gallery project lost its camera variant: ' + recipe);
-    around('camera-entry', 2);
-    around('camera-exit', 25);
-    if (!camera.positions.length) around('camera-appearance', 11, 13);
+    const customRange = performanceScenario(recipe).cameraVisibleRange;
+    const range = customRange ?? { start: 2, end: 25 };
+    around('camera-entry', range.start);
+    around('camera-exit', range.end);
+    if (!camera.positions.length) {
+      const midpoint = customRange ? (range.start + range.end) / 2 : 12;
+      around('camera-appearance', midpoint - 1, midpoint + 1);
+    }
     for (const [index, position] of camera.positions.entries()) {
       const { time, transition } = position;
       const end = time + transition.duration;
@@ -2509,7 +2620,7 @@ export function performanceEffectWindows(
         around(`${position.id}-middle`, (time + end) / 2);
         around(`${position.id}-exit`, end);
       }
-      const next = camera.positions[index + 1]?.time ?? 25;
+      const next = camera.positions[index + 1]?.time ?? range.end;
       windows.push({ name: `${position.id}-held`, start: end + 0.25, end: next - 0.25 });
     }
   }
@@ -2566,6 +2677,79 @@ export function performanceEffectWindows(
     around(region.id + '-exit', region.end - region.exit.duration, region.end);
   }
   const clips = content.annotationEffects;
+  const expectedStack = performanceSourceFilterStack(recipe);
+  if (expectedStack) {
+    const scenario = performanceScenario(recipe);
+    if (
+      !isDeepStrictEqual(content.sourceFilters, expectedStack) ||
+      content.sourceStyles?.length ||
+      !content.zoom.enabled ||
+      !clips?.enabled
+    )
+      throw new Error('The saved Gallery project lost its simultaneous main-video filter stack.');
+    const authoredRegions = sceneRegions(recipe);
+    const regions = authoredRegions.map((region) => {
+      const saved = focus.find((item) => item.id === region.id && !item.dormant);
+      if (
+        !saved ||
+        saved.start !== region.start ||
+        saved.end !== region.end ||
+        !isDeepStrictEqual(saved.transform, region.transform) ||
+        !isDeepStrictEqual(saved.perspective, region.perspective) ||
+        !isDeepStrictEqual(saved.depthOfField, region.depthOfField) ||
+        !isDeepStrictEqual(saved.motionBlur, region.motionBlur) ||
+        !isDeepStrictEqual(saved.border, region.border) ||
+        !isDeepStrictEqual(saved.enter, region.enter) ||
+        !isDeepStrictEqual(saved.exit, region.exit)
+      )
+        throw new Error('Missing or changed dense workload region: ' + region.id);
+      return saved;
+    });
+    const borders = regions.filter((region) => region.border);
+    const cameras = regions.filter((region) => !region.border);
+    const annotations = clips.instances.filter((clip) => clip.enabled);
+    if (
+      annotations.length !== scenario.annotations ||
+      borders.length !== scenario.borders ||
+      annotations.some(
+        (clip, index) =>
+          clip.id !== `performance-annotation-${index}` ||
+          clip.start !== scenario.annotationRange?.start ||
+          clip.end !== scenario.annotationRange?.end
+      )
+    )
+      throw new Error('The saved Gallery project lost a simultaneous border or annotation.');
+    const projectedCamera = projectReviewWebcam(content.webcam, segments);
+    for (const region of cameras) {
+      const { start, end } = region;
+      if (
+        borders.some((border) => border.start > start || border.end < end) ||
+        annotations.some(
+          (clip) =>
+            !projectReviewAnnotationEffect(clip, segments).slices.some(
+              (slice) => slice.start <= start && slice.end >= end
+            )
+        )
+      )
+        throw new Error('The dense workload layers fail to overlap: ' + region.id);
+      if (
+        scenario.camera &&
+        (!projectedCamera ||
+          [start + 0.05, (start + end) / 2, end - 0.05].some(
+            (time) => !quickEditWebcamFrameAt(projectedCamera, time, source.duration, time)
+          ))
+      )
+        throw new Error('The dense 3D workload lost the overlapping webcam.');
+      const prefix = 'dense-all-layers-' + region.id;
+      const middle = (start + end) / 2;
+      windows.push(
+        { name: prefix + '-motion-in', start: start + 0.05, end: start + 0.55 },
+        { name: prefix + '-middle', start: middle - 0.25, end: middle + 0.25 },
+        { name: prefix + '-motion-out', start: end - 0.55, end: end - 0.05 },
+        { name: prefix + '-active', start, end }
+      );
+    }
+  }
   if (recipe === 'static-text-attachment-order') {
     const expected = performanceTextClips(recipe);
     if (

@@ -92,6 +92,38 @@ it('retains retired poses through every GPU borrow and closes each raster once',
   expect(bitmap.close).toHaveBeenCalledOnce();
   expect(ledger.snapshot().liveDecodedRasterBytes).toBe(0);
 });
+
+it('declares distinct physical identities for immutable packets of the same effect', async () => {
+  const firstBitmap = new Bitmap(),
+    secondBitmap = new Bitmap();
+  const ledger = createEffectRuntimeGpuFrameLedger(undefined, 2);
+  const prepare = async (bitmap: Bitmap) =>
+    (
+      await prepareEffectRuntimeGpuFramePlans({
+        executor: executor(bitmap),
+        plans: [plan()],
+        ledger,
+      })
+    ).get('effect')!;
+  const first = await prepare(firstBitmap);
+  const second = await prepare(secondBitmap);
+  try {
+    expect(first.rasterCache?.revision).toBe(firstBitmap);
+    expect(second.rasterCache?.revision).toBe(secondBitmap);
+    expect(first.rasterCache?.key).toBeDefined();
+    expect(second.rasterCache?.key).toBeDefined();
+    expect(first.rasterCache?.key).not.toBe(second.rasterCache?.key);
+    const borrow = first.retain();
+    first.dispose();
+    expect(firstBitmap.close).not.toHaveBeenCalled();
+    borrow.release();
+    expect(firstBitmap.close).toHaveBeenCalledOnce();
+  } finally {
+    first.dispose();
+    second.dispose();
+  }
+  expect(ledger.snapshot().liveDecodedRasterBytes).toBe(0);
+});
 it('closes late results after cancellation without adding them to the scene', async () => {
   const bitmap = new Bitmap(),
     abort = new AbortController(),

@@ -4,6 +4,7 @@ import { createGlTransitionGpu, loadLocalGlTransitionAsset } from './gl-transiti
 import { GpuPreviewDeviceError, GpuPreviewValidationError } from './gpu-preview-device-error';
 export { GpuPreviewDeviceError } from './gpu-preview-device-error';
 import { createGpuPreviewSlot } from './gpu-preview-slot';
+import { createGpuPreviewCssFilterProgram } from './gpu-preview-css-filter';
 import { createGpuPreviewFilterProgram } from './gpu-preview-filter';
 import { createGpuPreviewSharedRasterStore } from './gpu-preview-shared-raster';
 import { createSpotlightCoveragePipeline } from './gpu-preview-spotlight';
@@ -12,6 +13,8 @@ import {
   MAX_TEXTURE_BYTES,
   previewPipelineKey,
   validSize,
+  isGroup,
+  isGpuMaterial,
   validateGpuPreviewFrame,
   omitLeadingGroupCopies,
   type PreviewPipelineVariant,
@@ -19,9 +22,15 @@ import {
 } from './gpu-preview-plan';
 export { GPU_PREVIEW_LIMITS, GPU_PREVIEW_UNIFORM_BYTES } from './gpu-preview-plan';
 import { gpuPreviewShader } from './gpu-preview-shaders';
-import type { GpuPreviewRenderer } from './gpu-preview-types';
+import type {
+  GpuPreviewMaterial,
+  GpuPreviewLayer,
+  GpuPreviewRasterProgram,
+  GpuPreviewRenderer,
+} from './gpu-preview-types';
 export type {
   GpuPreviewGroup,
+  GpuPreviewMaterial,
   GpuPreviewLayer,
   GpuPreviewRenderer,
   GpuPreviewPresentationSurface,
@@ -52,6 +61,12 @@ const MASKED_VIDEO_VARIANT: PreviewPipelineVariant = {
   masked: true,
 };
 const MASKED_VIDEO_KEY = previewPipelineKey(MASKED_VIDEO_VARIANT);
+const rasterProgramVariants: Record<GpuPreviewRasterProgram, PreviewPipelineVariant> = {
+  border: BORDER_VARIANT,
+  'masked-video': MASKED_VIDEO_VARIANT,
+  'raster-effects': RASTER_EFFECTS_VARIANT,
+  'masked-raster-effects': MASKED_RASTER_EFFECTS_VARIANT,
+};
 function createPreviewPipelineCache(device: GPUDevice, format: GPUTextureFormat) {
   type Entry = { advisory: boolean; promise: Promise<GPURenderPipeline> };
   const modules = new Map<string, GPUShaderModule>();
@@ -81,6 +96,7 @@ function createPreviewPipelineCache(device: GPUDevice, format: GPUTextureFormat)
       module = device.createShaderModule({
         code: gpuPreviewShader(variant.external, variant.effects, variant.masked, {
           ...(variant.border ? { border: true } : {}),
+          ...(variant.backgroundWave ? { backgroundWave: true } : {}),
           clip: variant.clip,
           tint: variant.tint,
         }),
@@ -174,12 +190,15 @@ export async function createGpuPreviewRenderer(
     maximumPresentationBytes?: number;
     /** Use prepared GL programs and direct render targets in the interactive preview. */
     prepareTransitions?: boolean;
+    /** Request optional GPU timestamp support for interactive quality feedback. */
+    measureGpuWork?: boolean;
   } = {}
 ): Promise<GpuPreviewRenderer | null> {
   assertPresentationLimits(args);
   if (!navigator.gpu) return null;
   let device: GPUDevice;
   let fuseBloom: boolean;
+  let measuresGpuWork = false;
   try {
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter) return null;
@@ -188,7 +207,14 @@ export async function createGpuPreviewRenderer(
     // Intel Gen9 preserves that value in validation. Other adapters keep the separate passes.
     fuseBloom =
       info?.vendor === 'intel' && info.architecture === 'gen-9' && info.isFallbackAdapter === false;
-    device = await adapter.requestDevice();
+    if (args.measureGpuWork && adapter.features?.has('timestamp-query')) {
+      try {
+        device = await adapter.requestDevice({ requiredFeatures: ['timestamp-query'] });
+        measuresGpuWork = true;
+      } catch {
+        device = await adapter.requestDevice();
+      }
+    } else device = await adapter.requestDevice();
   } catch (error) {
     throw new GpuPreviewDeviceError('GPU preview device is unavailable.', { cause: error });
   }
@@ -212,11 +238,21 @@ export async function createGpuPreviewRenderer(
     const advisoryTimers = new Map<string, ReturnType<typeof setTimeout>>();
     type Slot = Awaited<ReturnType<typeof createSlot>>;
     const slots: { busy: boolean; value?: Slot }[] = [{ busy: false }];
+    type Material = {
+      texture: GPUTexture;
+      reservation: Reservation;
+      ready: boolean;
+      retired: boolean;
+      readers: number;
+    };
+    const materials = new Map<GpuPreviewMaterial, Material>();
+    let materialBytes = 0;
     const cleanAll = () => {
       if (
         destroyed ||
         !disposed ||
         pendingPreparations > 0 ||
+        materials.size > 0 ||
         slots.some((slot) => slot.busy) ||
         presentation?.pending ||
         presentation?.allocatedBytes
@@ -303,7 +339,9 @@ export async function createGpuPreviewRenderer(
       variants: ReadonlyMap<string, PreviewPipelineVariant>,
       transitions: readonly GlTransitionSelection[],
       signal: AbortSignal,
-      includeSpotlightCoverage = false
+      includeSpotlightCoverage: boolean,
+      includeCssFilter: boolean,
+      sourceFilters: { includeBloom: boolean } | undefined
     ) => {
       pendingPreparations++;
       try {
@@ -317,7 +355,8 @@ export async function createGpuPreviewRenderer(
             let compiling: ReturnType<typeof preparePipelines>;
             let validation: Promise<GPUError | null>;
             try {
-              compiling = preparePipelines(variants);
+              // A required draw that joins an optional launch retains its one retry.
+              compiling = preparePipelines(variants, { advisory: true });
             } finally {
               try {
                 validation = device.popErrorScope();
@@ -348,6 +387,17 @@ export async function createGpuPreviewRenderer(
                 })(),
               ]
             : []),
+          ...(includeCssFilter
+            ? [
+                (async () => {
+                  await prepareCssFilterProgram();
+                  check(signal);
+                })(),
+              ]
+            : []),
+          ...(sourceFilters
+            ? [compileSourceFilterPrograms(sourceFilters.includeBloom, signal)]
+            : []),
           ...transitions.map((selection) => prepareGlProgram(selection, signal)),
         ]);
         for (const result of results) if (result.status === 'rejected') throw result.reason;
@@ -377,6 +427,49 @@ export async function createGpuPreviewRenderer(
         },
       };
     };
+    const releaseMaterial = (source: GpuPreviewMaterial, entry: Material) => {
+      if (!entry.retired || entry.readers || !materials.delete(source)) return;
+      materialBytes -= source.width * source.height * 4;
+      entry.texture.destroy();
+      entry.reservation.release();
+      cleanAll();
+    };
+    const retireMaterial = (source: GpuPreviewMaterial, entry: Material) => {
+      entry.retired = true;
+      releaseMaterial(source, entry);
+    };
+    const borrowMaterials = (layers: readonly GpuPreviewLayer[]) => {
+      const borrowed = new Map<GpuPreviewMaterial, Material>();
+      const visited = new Set<object>();
+      const release = () => {
+        for (const [source, entry] of borrowed) {
+          entry.readers--;
+          releaseMaterial(source, entry);
+        }
+        borrowed.clear();
+      };
+      const visit = (children: readonly GpuPreviewLayer[]) => {
+        for (const { source } of children) {
+          if (isGpuMaterial(source)) {
+            if (borrowed.has(source)) continue;
+            const entry = materials.get(source);
+            if (!entry?.ready || entry.retired) throw new Error('GPU material is unavailable.');
+            entry.readers++;
+            borrowed.set(source, entry);
+          } else if (isGroup(source) && !visited.has(source)) {
+            visited.add(source);
+            visit(source.layers);
+          }
+        }
+      };
+      try {
+        visit(layers);
+        return release;
+      } catch (error) {
+        release();
+        throw error;
+      }
+    };
     const sharedRasters = createGpuPreviewSharedRasterStore(device, reserve);
     const glTransitions = createGlTransitionGpu({
       device,
@@ -390,6 +483,15 @@ export async function createGpuPreviewRenderer(
       device,
       (error) => new GpuPreviewValidationError(error.message, { cause: error })
     );
+    const compileSourceFilterPrograms = async (includeBloom: boolean, signal?: AbortSignal) => {
+      if (signal) check(signal);
+      await imageFilterPrograms.get('fragment', true);
+      if (signal) check(signal);
+      if (includeBloom && fuseBloom && !disposed && !failure) {
+        await imageFilterPrograms.get('fragmentKawaseBloom', true);
+        if (signal) check(signal);
+      }
+    };
     let spotlightCoveragePipelinePromise: Promise<GPURenderPipeline | null> | null = null;
     const prepareSpotlightCoveragePipeline = (): Promise<GPURenderPipeline | null> => {
       if (!spotlightCoveragePipelinePromise) {
@@ -404,6 +506,12 @@ export async function createGpuPreviewRenderer(
     };
     let filterProgram: ReturnType<typeof createGpuPreviewFilterProgram> | undefined;
     const prepareFilterProgram = () => (filterProgram ??= createGpuPreviewFilterProgram(device));
+    let cssFilterProgram: ReturnType<typeof createGpuPreviewCssFilterProgram> | undefined;
+    const prepareCssFilterProgram = () =>
+      (cssFilterProgram ??= createGpuPreviewCssFilterProgram(device).catch((error: unknown) => {
+        cssFilterProgram = undefined;
+        throw error;
+      }));
     const createSlot = () =>
       createGpuPreviewSlot({
         device,
@@ -411,16 +519,23 @@ export async function createGpuPreviewRenderer(
         sampler,
         reserve,
         sharedRasters,
+        readMaterial(source) {
+          const entry = materials.get(source);
+          if (!entry?.ready || !entry.readers) throw new Error('GPU material is unavailable.');
+          return entry.texture;
+        },
         check,
         drain,
         preparePipelines: (variants, signal) =>
           preparePipelines(variants, { retryAdvisory: () => check(signal) }),
         prepareFilterProgram,
+        prepareCssFilterProgram,
         prepareSpotlightCoveragePipeline,
         glTransitions,
         imageFilterPrograms,
         fuseBloom,
         directTransitions: args.prepareTransitions === true,
+        measuresGpuWork,
       });
     slots[0]!.value = await createSlot();
     const execute = async (request: GpuPreviewRequest, outputTexture?: () => GPUTexture) => {
@@ -431,6 +546,7 @@ export async function createGpuPreviewRenderer(
         slots.push(slot);
       }
       if (!slot) throw new Error('GPU preview already has a frame in flight.');
+      const releaseMaterials = borrowMaterials(request.layers);
       slot.busy = true;
       const encoding = enterEncoding();
       try {
@@ -441,6 +557,7 @@ export async function createGpuPreviewRenderer(
       } finally {
         encoding.release();
         slot.busy = false;
+        releaseMaterials();
         cleanAll();
       }
     };
@@ -460,6 +577,7 @@ export async function createGpuPreviewRenderer(
     });
     const presentationOwner = presentation;
     return {
+      measuresGpuWork,
       get allocatedBytes() {
         return bytes + presentationOwner.allocatedBytes;
       },
@@ -526,24 +644,42 @@ export async function createGpuPreviewRenderer(
           plan.pipelines,
           [...transitions.values()],
           request.signal,
-          plan.hasSpotlightDim
+          plan.hasSpotlightDim,
+          plan.hasCssFilter,
+          plan.imageFilters.size
+            ? {
+                includeBloom: [...plan.imageFilters.values()].some((program) =>
+                  program.steps.some((step) => step.kind === 'kawase-bloom')
+                ),
+              }
+            : undefined
         );
       },
       prepareGlTransition(selection, signal) {
         check(signal);
         return prepareGlProgram(selection, signal);
       },
-      async prepareSourceImageFilterPipeline(includeBloom = false) {
+      async prepareSourceImageFilterPipeline(includeBloom = false, signal) {
         if (disposed || failure) return;
         pendingPreparations++;
         try {
-          await imageFilterPrograms.get('fragment', true);
-          if (includeBloom && fuseBloom && !disposed && !failure)
-            await imageFilterPrograms.get('fragmentKawaseBloom', true);
+          await compileSourceFilterPrograms(includeBloom, signal);
         } finally {
           pendingPreparations--;
           cleanAll();
         }
+      },
+      prepareRasterProgram(program, signal) {
+        check(signal);
+        const variant = rasterProgramVariants[program];
+        return compilePreparedVariants(
+          new Map([[previewPipelineKey(variant), variant]]),
+          [],
+          signal,
+          false,
+          false,
+          undefined
+        );
       },
       warmRasterEffectsPipeline(masking) {
         const variant =
@@ -557,6 +693,42 @@ export async function createGpuPreviewRenderer(
         warmPipeline(MASKED_VIDEO_KEY, MASKED_VIDEO_VARIANT);
       },
       createSurface: (canvas, options) => presentationOwner.create(canvas, options),
+      async renderMaterial(request) {
+        check(request.signal);
+        const { width, height } = request.output;
+        validSize(request.output, device.limits.maxTextureDimension2D);
+        const count = width * height * 4;
+        if (materialBytes + count > MAX_TEXTURE_BYTES)
+          throw new Error('GPU material budget exceeded.');
+        const reservation = reserve(count);
+        const source: GpuPreviewMaterial = Object.freeze({ kind: 'gpu-material', width, height });
+        let entry: Material;
+        try {
+          const texture = device.createTexture({
+            size: [width, height],
+            format,
+            usage: 0x04 | 0x10, // TEXTURE_BINDING | RENDER_ATTACHMENT
+          });
+          entry = { texture, reservation, ready: false, retired: false, readers: 1 };
+          materials.set(source, entry);
+          materialBytes += count;
+        } catch (error) {
+          reservation.release();
+          throw error;
+        }
+        try {
+          await execute(request, () => entry.texture);
+          check(request.signal);
+          entry.ready = true;
+          return { source, release: () => retireMaterial(source, entry) };
+        } catch (error) {
+          retireMaterial(source, entry);
+          throw error;
+        } finally {
+          entry.readers--;
+          releaseMaterial(source, entry);
+        }
+      },
       async render(request) {
         const bitmap = await execute(request);
         if (!bitmap) throw new Error('GPU preview bitmap output is unavailable.');
@@ -568,6 +740,7 @@ export async function createGpuPreviewRenderer(
         for (const timer of advisoryTimers.values()) clearTimeout(timer);
         advisoryTimers.clear();
         presentationOwner.dispose();
+        for (const [source, entry] of materials) retireMaterial(source, entry);
         cleanAll();
       },
     };

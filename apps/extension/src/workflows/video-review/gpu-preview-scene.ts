@@ -60,6 +60,50 @@ export function reviewGpuStaticBackgroundDrift(background: PreviewScene['backgro
     : null;
 }
 
+/** The wave changes sampling, not the static (possibly blurred) base artwork. */
+export function reviewGpuStaticBackgroundWave(background: PreviewScene['background']) {
+  return background.enabled &&
+    background.type !== 'solid' &&
+    background.motion?.mode === 'waves' &&
+    hasSceneBackgroundMotion(background.motion)
+    ? background.motion
+    : null;
+}
+
+export function reviewGpuBackgroundWaveSampling(
+  motion: NonNullable<ReturnType<typeof reviewGpuStaticBackgroundWave>>,
+  time: number,
+  rasterHeight: number
+) {
+  const frame = evaluateSceneBackgroundMotion(motion, time);
+  return { time: frame.time, amount: frame.amount, rasterHeight };
+}
+
+/** Keep the authored wave raster before applying the surrounding camera transform. */
+export function reviewGpuBackgroundWaveGroup(args: {
+  source: HTMLCanvasElement;
+  cache: NonNullable<GpuPreviewLayer['cache']>;
+  logical: PreviewSceneDimensions['canonical'];
+  raster: PreviewSceneDimensions['backing'];
+  motion: NonNullable<ReturnType<typeof reviewGpuStaticBackgroundWave>>;
+  time: number;
+}): GpuPreviewGroup {
+  return {
+    kind: 'group',
+    output: args.raster,
+    logical: args.logical,
+    layers: [
+      {
+        source: args.source,
+        cache: args.cache,
+        rect: { x: 0, y: 0, ...args.logical },
+        inverse: identity,
+        backgroundWave: reviewGpuBackgroundWaveSampling(args.motion, args.time, args.raster.height),
+      },
+    ],
+  };
+}
+
 /** Bind the original source plane and its adjacent header edge in both scene executors. */
 export function reviewGpuVideoFiltering({
   scene,
@@ -109,6 +153,8 @@ export async function buildReviewGpuScene(args: {
   sourceFilterReuseToken?: object | undefined;
   sourceFilterReuseMode?: NonNullable<GpuPreviewLayer['imageFilters']>['reuseMode'];
   dimensions: PreviewSceneDimensions;
+  /** Announced annotation material raster, independent of the scalable draw target. */
+  annotationDimensions?: PreviewSceneDimensions;
   playback?: boolean;
   prepareViewportText?: boolean;
   shareMotionMaterial?: boolean;
@@ -122,6 +168,7 @@ export async function buildReviewGpuScene(args: {
     backgroundRevision: number;
     uniformBackground?: boolean;
     retainedDrift: boolean;
+    retainedWaveRaster?: PreviewSceneDimensions['backing'];
     backgroundSettings: PreviewScene['background'];
     backgroundImage?: ImageBitmap | null;
     decorationRevision: object;
@@ -173,12 +220,19 @@ export async function buildReviewGpuScene(args: {
     artwork.retainedDrift && sameArtworkBackground
       ? reviewGpuStaticBackgroundDrift(currentScene.background)
       : null;
+  const wave =
+    artwork.retainedWaveRaster && sameArtworkBackground
+      ? reviewGpuStaticBackgroundWave(currentScene.background)
+      : null;
   const animatedEndpoint =
     currentScene.background.enabled &&
     hasSceneBackgroundMotion(currentScene.background.motion) &&
     currentGeometry.resultTime !== resultTime;
   const needsEndpointPaint =
-    !sameArtworkBackground || (!drift && (animatedEndpoint || artwork.retainedDrift));
+    !sameArtworkBackground ||
+    (!drift &&
+      !wave &&
+      (animatedEndpoint || artwork.retainedDrift || Boolean(artwork.retainedWaveRaster)));
   const endpointBackground = needsEndpointPaint
     ? primitives.raster('preview-gpu-transition-background', dimensions.backing, (context) => {
         const bgScale =
@@ -201,8 +255,19 @@ export async function buildReviewGpuScene(args: {
         });
       })
     : artwork.background;
+  const waveGroup =
+    wave && artwork.retainedWaveRaster
+      ? reviewGpuBackgroundWaveGroup({
+          source: artwork.background,
+          cache: { key: 'background', revision: artwork.backgroundRevision },
+          logical: dimensions.canonical,
+          raster: artwork.retainedWaveRaster,
+          motion: wave,
+          time: currentGeometry.resultTime,
+        })
+      : undefined;
   const bg: GpuPreviewLayer = {
-    source: endpointBackground,
+    source: waveGroup ?? endpointBackground,
     rect: drift
       ? sceneBackgroundDriftRect(
           evaluateSceneBackgroundMotion(drift, currentGeometry.resultTime),
@@ -215,7 +280,7 @@ export async function buildReviewGpuScene(args: {
       ? { clampSourceEdges: uniformBackgroundEdges }
       : {}),
     ...(drift ? { clip: { rect: full, radius: 0, shape: 'hard-rect' as const } } : {}),
-    ...(needsEndpointPaint
+    ...(needsEndpointPaint || waveGroup
       ? {}
       : { cache: { key: 'background', revision: artwork.backgroundRevision } }),
   };
@@ -449,6 +514,7 @@ export async function buildReviewGpuScene(args: {
   const overlays = await reviewGpuContentLayers({
     scene: currentScene,
     dimensions,
+    ...(args.annotationDimensions ? { annotationDimensions: args.annotationDimensions } : {}),
     base,
     geometry: currentGeometry,
     annotationTextTime: resultTime,

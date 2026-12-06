@@ -1297,6 +1297,64 @@ describe('Gallery native activation and seek receipts', () => {
 });
 
 describe('Gallery transport cancellation and recovery', () => {
+  it('prepares audio and the first visual output concurrently before starting the transport clock', async () => {
+    const f = fixture();
+    const audio = deferred<boolean>();
+    const visual = deferred<void>();
+    vi.mocked(f.dependencies.audio.prepare).mockReturnValueOnce(audio.promise);
+    const prepare = vi.fn(() => visual.promise);
+    f.controller.registerVisualStart(prepare);
+    const pending = f.controller.play();
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(f.dependencies.audio.prepare).toHaveBeenCalledOnce();
+    audio.resolve(true);
+    await Promise.resolve();
+    expect(f.controller.getStatusSnapshot().mode).toBe('preparing');
+    expect(f.dependencies.media.play).not.toHaveBeenCalled();
+    expect(f.dependencies.audio.start).not.toHaveBeenCalled();
+    visual.resolve();
+    await pending;
+    expect(f.dependencies.media.play).toHaveBeenCalledOnce();
+    expect(f.dependencies.audio.start).toHaveBeenCalledOnce();
+    expect(f.controller.getStatusSnapshot().playing).toBe(true);
+  });
+
+  it('cancels the accepted visual interest on audio refusal without waiting for the visual provider', async () => {
+    const f = fixture();
+    const visual = deferred<void>();
+    const prepare = vi.fn((_request: unknown, _signal: AbortSignal) => visual.promise);
+    f.controller.registerVisualStart(prepare);
+    vi.mocked(f.dependencies.audio.prepare).mockResolvedValueOnce(false);
+    await f.controller.play();
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(prepare.mock.calls[0]![1].aborted).toBe(true);
+    expect(f.controller.getStatusSnapshot().mode).toBe('paused');
+    expect(f.dependencies.audio.start).not.toHaveBeenCalled();
+    visual.resolve();
+  });
+
+  it.each(['pause', 'seek', 'detach'] as const)(
+    'releases an outstanding visual start gate on %s',
+    async (operation) => {
+      const f = fixture();
+      const visual = deferred<void>();
+      const prepare = vi.fn((_request: unknown, _signal: AbortSignal) => visual.promise);
+      const detach = f.controller.registerVisualStart(prepare);
+      const pending = f.controller.play();
+      await Promise.resolve();
+      expect(f.dependencies.media.play).not.toHaveBeenCalled();
+      if (operation === 'pause') f.controller.pause();
+      if (operation === 'seek') f.controller.seekSource(7, false);
+      if (operation === 'detach') detach();
+      await pending;
+      expect(prepare.mock.calls[0]![1].aborted).toBe(true);
+      expect(f.controller.getStatusSnapshot().playing).toBe(operation === 'detach');
+      expect(f.dependencies.audio.start).toHaveBeenCalledTimes(operation === 'detach' ? 1 : 0);
+      visual.resolve();
+      detach();
+    }
+  );
+
   it.each(['pause', 'seek', 'replace', 'dispose'] as const)(
     'rejects audio preparation after %s',
     async (operation) => {

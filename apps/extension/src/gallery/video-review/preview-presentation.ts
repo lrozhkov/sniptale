@@ -13,12 +13,31 @@ interface ReviewPresentationLease<T> {
   release(): void;
 }
 
+/** Media sampling is complete; remaining required inputs must settle before render. */
+export interface ReviewPresentationCaptureLease<T> extends ReviewPresentationLease<T> {
+  ready?: Promise<void>;
+}
+
+async function waitForCaptureInputs(ready: Promise<void>, signal: AbortSignal) {
+  const cancelled = Promise.withResolvers<void>();
+  const abort = () => cancelled.reject(signal.reason);
+  signal.addEventListener('abort', abort, { once: true });
+  if (signal.aborted) abort();
+  try {
+    await Promise.race([ready, cancelled.promise]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
 /** Generation binds the immutable scene, source, seek and presentation settings. */
 export interface ReviewPresentationState<Scene> {
   scene: Scene;
   generation: string;
   visible: boolean;
   playing: boolean;
+  /** Prepare one playing-quality output while transport still holds its result clock. */
+  priming?: boolean;
   interacting: boolean;
   frameRate: number | null;
   detailedPaused: boolean;
@@ -35,12 +54,15 @@ interface ReviewPresentationRequest<Scene> {
 }
 
 type ReviewPresentationTickPhase = 'after-paint' | 'prepared-playing-frame';
-type DisplayClock = { segment: object; time: number; fps: number };
+/** The result clock remains continuous across preparation spans within one transport revision. */
+type DisplayClock = { epoch: number; mapRevision: number; time: number; fps: number };
 const PRESENTATION_CLOCK_TOLERANCE_MS = 0.1;
 
-/** Select a ready media PTS for the physical display of this refresh. Audio transport stays at the output device. */
+/** Predict the physical display time and its admissible late edge. Audio transport stays at the output device. */
 export function createReviewDisplayCadence() {
-  let anchor: { segment: object; fps: number; refresh: number; audio: number } | undefined;
+  let anchor:
+    | { epoch: number; mapRevision: number; fps: number; refresh: number; audio: number }
+    | undefined;
   let previousRefresh: number | undefined;
   const intervals: number[] = [];
   return (clock: DisplayClock, refresh: number, now: number) => {
@@ -58,25 +80,47 @@ export function createReviewDisplayCadence() {
     const atRefresh = clock.time - callbackDelay;
     if (
       !anchor ||
-      anchor.segment !== clock.segment ||
+      anchor.epoch !== clock.epoch ||
+      anchor.mapRevision !== clock.mapRevision ||
       anchor.fps !== fps ||
       Math.abs(atRefresh - anchor.audio - (refresh - anchor.refresh) / 1000) > 1 / fps
     ) {
-      anchor = { segment: clock.segment, fps, refresh, audio: atRefresh };
+      anchor = {
+        epoch: clock.epoch,
+        mapRevision: clock.mapRevision,
+        fps,
+        refresh,
+        audio: atRefresh,
+      };
     }
-    const projected = anchor.audio + (refresh - anchor.refresh) / 1000;
     // On the composed path the front reached the screen two to three refreshes after rAF.
     // Use their midpoint and the observed refresh rate. A single missed refresh must not double the horizon.
     const period =
       intervals.length >= 3
         ? intervals.toSorted((a, b) => a - b)[Math.floor(intervals.length / 2)]! / 1000
         : 0;
+    // A delayed callback cannot present to the refreshes that elapsed before it started.
+    // Advance on the measured display grid, keeping only its remaining fractional delay.
+    const missed = period ? Math.floor(callbackDelay / period) : 0;
+    const displayRefresh = refresh + missed * period * 1000;
+    const remainingDelay = callbackDelay - missed * period;
+    const projected = anchor.audio + (displayRefresh - anchor.refresh) / 1000;
     const lead = Math.min(2.5 * period, 3 / fps);
-    const upperBound = clock.time + Math.max(0, Math.min(3 * period, 3 / fps) - callbackDelay);
-    // A sub-millisecond clock difference must not defer an already prepared frame by a refresh.
+    const upperBound = clock.time + Math.max(0, Math.min(3 * period, 3 / fps) - remainingDelay);
+    // Rounding in the anchor and current clock observations can accumulate by two clock samples.
     const horizon =
-      projected + lead + (period ? PRESENTATION_CLOCK_TOLERANCE_MS / 1000 : -0.25 / fps);
-    return Math.min(upperBound, horizon);
+      projected + lead + (period ? (2 * PRESENTATION_CLOCK_TOLERANCE_MS) / 1000 : -0.25 / fps);
+    const expectedTime = Math.min(upperBound, horizon);
+    // Two to three refreshes describe an interval, not an exact arrival time.
+    // A ready frame which starts inside that interval may use this refresh, but
+    // never move its phase by more than half an output period from the estimate.
+    const latestTime = Math.min(upperBound, expectedTime + Math.min(period, 1 / fps) / 2);
+    return {
+      expectedTime,
+      latestTime,
+      refresh: displayRefresh,
+      nextExpectedTime: period ? expectedTime + period : undefined,
+    };
   };
 }
 
@@ -103,10 +147,19 @@ interface Dependencies<Scene, Prepared, Captured, Completed> {
   fillPlaybackDeadlines?(): boolean | 3 | 4 | undefined;
   /** Undefined hands playback to the regular scheduler. False means its decoded lookahead is full. */
   canBufferPlayback?(): boolean | undefined;
+  /** Observes the live transport independently of frame admission and buffering. */
+  observePlaybackClock?(): void;
   bufferedDisplayClock?(): DisplayClock | undefined;
   canCapture?(request: ReviewPresentationRequest<Scene>): boolean;
   /** A ready independent source can supersede an outgoing decode that is still in progress. */
   captureObsolete?(request: ReviewPresentationRequest<Scene>): boolean;
+  /** First legal display use can precede the first result sample of a new interval. */
+  publicationFirstUse?(request: ReviewPresentationRequest<Scene>): number | undefined;
+  /** The sampled composition is valid at this result time, independent of its exact sample PTS. */
+  publicationIntervalContains?(
+    request: ReviewPresentationRequest<Scene>,
+    displayTime: number
+  ): boolean | undefined;
   /** For an elapsed display deadline, false means the sampled segment is no longer visible. */
   publicationReady?(
     request: ReviewPresentationRequest<Scene>,
@@ -121,12 +174,13 @@ interface Dependencies<Scene, Prepared, Captured, Completed> {
     time: number,
     signal: AbortSignal,
     request?: ReviewPresentationRequest<Scene>
-  ): ReviewPresentationLease<Captured> | Promise<ReviewPresentationLease<Captured>>;
+  ): ReviewPresentationCaptureLease<Captured> | Promise<ReviewPresentationCaptureLease<Captured>>;
   render(
     prepared: Prepared,
     captured: Captured,
     request: ReviewPresentationRequest<Scene>,
-    signal: AbortSignal
+    signal: AbortSignal,
+    retainCapture?: () => () => void
   ): ReviewPresentationLease<Completed> | Promise<ReviewPresentationLease<Completed>>;
   publish(
     completed: Completed,
@@ -134,6 +188,8 @@ interface Dependencies<Scene, Prepared, Captured, Completed> {
     fromPreviousScene?: boolean,
     displayTime?: number
   ): void | false;
+  /** A completed startup output is retained in the same bounded publication queue. */
+  onPrimed?(request: ReviewPresentationRequest<Scene>): void;
   onError(error: unknown): void;
 }
 
@@ -214,7 +270,10 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
   let immediateInteractionEpoch = -1;
   let immediateInteractionScheduled = false;
   let lastBufferedTime = -Infinity;
+  let lastBufferedRefresh: number | undefined;
   let displayCadence = createReviewDisplayCadence();
+  let bufferedPhase: (DisplayClock & { refresh: number }) | undefined;
+  let previousBufferedRefresh: number | undefined;
   const current = (version: number) => !disposed && !failed && state?.visible && epoch === version;
   const canRunImmediateInteraction = (version: number) =>
     current(version) && immediateInteractionEpoch === version && publishedEpoch === version;
@@ -233,6 +292,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     !failed &&
     state?.visible &&
     state.playing &&
+    !state.priming &&
     !state.interacting &&
     publishedEpoch === epoch &&
     publishedSceneVersion === sceneVersion
@@ -257,35 +317,132 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     // Two GPU draws can borrow sources while the decoder prepares the next one.
     if (working < 3) void present(state, true, capacity, true);
   };
-  const showBuffered = (refresh: number) => {
+  const showBuffered = (rawRefresh: number) => {
     const clock = dependencies.bufferedDisplayClock?.();
-    const through = clock ? displayCadence(clock, refresh, dependencies.now()) : Infinity;
+    const interval = clock ? displayCadence(clock, rawRefresh, dependencies.now()) : undefined;
+    const refresh = interval?.refresh ?? rawRefresh;
+    const elapsed = refresh - (previousBufferedRefresh ?? refresh);
+    previousBufferedRefresh = refresh;
+    if (
+      !clock ||
+      !bufferedPhase ||
+      bufferedPhase.epoch !== clock.epoch ||
+      bufferedPhase.mapRevision !== clock.mapRevision ||
+      bufferedPhase.fps !== clock.fps ||
+      elapsed < 0 ||
+      elapsed > 100
+    )
+      bufferedPhase = undefined;
+    let through = interval?.latestTime ?? Infinity;
+    let phaseTime: number | undefined;
+    const tolerance = (2 * PRESENTATION_CLOCK_TOLERANCE_MS) / 1000;
+    if (bufferedPhase && interval) {
+      const period = 1 / bufferedPhase.fps;
+      phaseTime = bufferedPhase.time + (refresh - bufferedPhase.refresh) / 1000;
+      if (Math.abs(phaseTime - interval.expectedTime) > period + tolerance)
+        bufferedPhase = undefined;
+      else {
+        // Keep the selected refresh phase instead of repeatedly rounding the next
+        // PTS against a moving interval edge. The transport still bounds phase error.
+        const relativeDeadline = phaseTime + tolerance;
+        through = Math.max(through, Math.min(relativeDeadline, interval.expectedTime + period));
+      }
+    }
+    const outputPeriod = clock ? 1 / clock.fps : 0;
+    const sinceSelection =
+      lastBufferedRefresh === undefined ? Infinity : refresh - lastBufferedRefresh;
+    // Only preserve a sequential sample if one output opportunity elapsed and
+    // it is still within one output period of the authoritative display time.
+    const canContinue =
+      !!bufferedPhase &&
+      !!interval &&
+      outputPeriod > 0 &&
+      sinceSelection > 0 &&
+      Math.round(sinceSelection / (outputPeriod * 1000)) <= 1;
+    let sequential: Entry | undefined;
+    let sequentialDisplayTime: number | undefined;
     let latest: Entry | undefined;
+    let latestDisplayTime: number | undefined;
+    let latestAtLastOpportunity = false;
     for (const entry of active.values()) {
-      if (
-        !entry.ready ||
-        entry.epoch !== epoch ||
-        entry.request.time <= lastBufferedTime ||
-        entry.request.time > through
-      )
-        continue;
-      if (dependencies.publicationReady?.(entry.request, clock ? through : undefined) === false) {
+      if (!entry.ready || entry.epoch !== epoch || entry.request.time <= lastBufferedTime) continue;
+      let lastOpportunity = false;
+      if (entry.request.time > through) {
+        const firstUse = dependencies.publicationFirstUse?.(entry.request);
+        const period = clock ? 1 / clock.fps : 0;
+        const firstUseDue =
+          interval &&
+          firstUse !== undefined &&
+          Number.isFinite(firstUse) &&
+          firstUse <= interval.expectedTime &&
+          entry.request.time - firstUse <= period;
+        // A short authored tail may end before the next physical refresh. Use its
+        // last legal opportunity, at most one refresh/one output period ahead.
+        // Ordinary frames and intervals which have not started keep the normal horizon.
+        lastOpportunity =
+          interval?.nextExpectedTime !== undefined &&
+          entry.request.time <= interval.nextExpectedTime &&
+          entry.request.time - interval.expectedTime <= period &&
+          dependencies.publicationIntervalContains?.(entry.request, interval.expectedTime) ===
+            true &&
+          dependencies.publicationIntervalContains(entry.request, interval.nextExpectedTime) ===
+            false;
+        if (!firstUseDue && !lastOpportunity) continue;
+      }
+      const displayTime = interval
+        ? Math.max(interval.expectedTime, entry.request.time)
+        : undefined;
+      if (dependencies.publicationReady?.(entry.request, displayTime) === false) {
         // A missed refresh may leave every output slot holding the outgoing side of a cut.
         // Without a display clock a negative response can still mean the frame is early.
         if (clock) entry.ready(false);
         continue;
       }
-      if (!latest || latest.request.time < entry.request.time) latest = entry;
+      if (
+        canContinue &&
+        interval &&
+        entry.request.time <= lastBufferedTime + outputPeriod + tolerance &&
+        entry.request.time >= interval.expectedTime - outputPeriod - tolerance &&
+        (!sequential || sequential.request.time < entry.request.time)
+      ) {
+        sequential = entry;
+        sequentialDisplayTime = displayTime;
+      }
+      if (!latest || latest.request.time < entry.request.time) {
+        latest = entry;
+        latestDisplayTime = displayTime;
+        latestAtLastOpportunity = lastOpportunity;
+      }
     }
     if (!latest) return;
-    if (clock) latest.displayTime = through;
+    // The next refresh would expire this authored interval. Its last legal
+    // sample takes precedence over an earlier ordinarily admissible phase.
+    const continued = sequential !== undefined && sequential !== latest && !latestAtLastOpportunity;
+    if (sequential && continued) {
+      latest = sequential;
+      latestDisplayTime = sequentialDisplayTime;
+    }
+    if (
+      clock &&
+      (!bufferedPhase ||
+        continued ||
+        (phaseTime !== undefined &&
+          latest.request.time > phaseTime + (2 * PRESENTATION_CLOCK_TOLERANCE_MS) / 1000))
+    ) {
+      // A frame selected earlier by the admissible interval establishes a new physical
+      // phase. Retaining an older, later phase would delay the next ready frame.
+      bufferedPhase = { ...clock, time: latest.request.time, refresh };
+    }
+    if (latestDisplayTime !== undefined) latest.displayTime = latestDisplayTime;
     lastBufferedTime = latest.request.time;
+    lastBufferedRefresh = refresh;
     for (const entry of active.values()) {
       if (entry.buffered && entry.request.time <= lastBufferedTime) entry.ready?.(entry === latest);
     }
   };
   const schedule = () => {
     if (disposed || failed || !state?.visible) return;
+    if (state.priming && active.size > 0) return;
     if (pending && active.size === 0 && canRunImmediateInteraction(epoch)) {
       if (immediateInteractionScheduled) return;
       cancelTick();
@@ -308,6 +465,14 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         tick = null;
         if (!state?.visible || failed || disposed) return;
         publication?.();
+        if (state.priming) {
+          if (active.size === 0 && pending) {
+            const next = pending;
+            pending = null;
+            void present(next, true, dependencies.maximumInFlight?.(next.scene) ?? 1, true);
+          }
+          return;
+        }
         if (state.playing && !state.interacting && dependencies.captureObsolete) {
           for (const [controller, entry] of active) {
             if (
@@ -320,8 +485,11 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
           }
         }
         const buffering = bufferAvailability();
-        if (buffering !== undefined || [...active.values()].some((entry) => entry.buffered)) {
-          showBuffered(refresh ?? dependencies.now());
+        const buffered =
+          buffering !== undefined || [...active.values()].some((entry) => entry.buffered);
+        if (buffered) showBuffered(refresh ?? dependencies.now());
+        if (state.playing && !state.interacting) dependencies.observePlaybackClock?.();
+        if (buffered) {
           if (buffering) fillBuffer();
           schedule();
           return;
@@ -352,8 +520,16 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
       },
       dependencies.allowPreparedPlayingFrames &&
         state.playing &&
+        !state.priming &&
         !state.interacting &&
-        publishedEpoch === epoch
+        (publishedEpoch === epoch ||
+          [...active.values()].some(
+            (entry) =>
+              entry.buffered &&
+              entry.ready &&
+              entry.epoch === epoch &&
+              entry.sceneVersion === sceneVersion
+          ))
         ? 'prepared-playing-frame'
         : 'after-paint'
     );
@@ -413,10 +589,33 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         controller.signal,
         request
       );
-      captured = capture instanceof Promise ? await capture : capture;
-      if (!current(version) || controller.signal.aborted) return;
+      const source = capture instanceof Promise ? await capture : capture;
+      let captureBorrows = 0;
+      let captureRetired = false;
+      const retainCapture = () => {
+        if (captureRetired) throw new ReviewObsoletePresentation();
+        captureBorrows++;
+        let held = true;
+        return () => {
+          if (!held) return;
+          held = false;
+          if (--captureBorrows === 0) {
+            captureRetired = true;
+            source.release();
+          }
+        };
+      };
+      captured = { value: source.value, release: retainCapture() };
+      if (!current(version) || controller.signal.aborted) {
+        void source.ready?.catch(() => {});
+        return;
+      }
       entry.sampled = true;
       if (buffered) queueMicrotask(fillBuffer);
+      if (source.ready) {
+        await waitForCaptureInputs(source.ready, controller.signal);
+        if (!current(version) || controller.signal.aborted) return;
+      }
       const releaseDraw = buffered
         ? await bufferedDraws.acquire(false, controller.signal)
         : undefined;
@@ -426,7 +625,8 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
           prepared.value,
           captured.value,
           request,
-          controller.signal
+          controller.signal,
+          retainCapture
         );
       } finally {
         releaseDraw?.();
@@ -452,7 +652,8 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
           const discard = () => settle(false);
           entry.ready = settle;
           controller.signal.addEventListener('abort', discard, { once: true });
-          queueMicrotask(fillBuffer);
+          if (state?.priming) dependencies.onPrimed?.(request);
+          else queueMicrotask(fillBuffer);
         });
         if (!selected || !current(version)) return;
       }
@@ -489,8 +690,10 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
           admittedSceneVersion !== sceneVersion,
           entry.displayTime
         ) === false
-      )
+      ) {
+        if (buffered && bufferedPhase?.time === request.time) bufferedPhase = undefined;
         return;
+      }
       if (current(version)) {
         lastPublished = ready === undefined ? advanceClock(lastPublished) : dependencies.now();
         const firstPublication = publishedEpoch !== version;
@@ -543,7 +746,10 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     epoch++;
     sceneVersion++;
     lastBufferedTime = -Infinity;
+    lastBufferedRefresh = undefined;
     displayCadence = createReviewDisplayCadence();
+    bufferedPhase = undefined;
+    previousBufferedRefresh = undefined;
     failed = false;
     for (const request of active.keys()) request.abort();
     cancelTick();
@@ -551,6 +757,16 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     schedule();
   };
   return {
+    readyFrameCount() {
+      if (publishedEpoch !== epoch || publishedSceneVersion !== sceneVersion) return 0;
+      let ready = 0;
+      for (const entry of active.values()) {
+        if (entry.epoch !== epoch || entry.request.time <= lastBufferedTime) continue;
+        if (!entry.buffered || entry.sceneVersion !== sceneVersion || !entry.ready) break;
+        ready++;
+      }
+      return ready;
+    },
     update(next: ReviewPresentationState<Scene>) {
       if (disposed) return false;
       if (next.frameRate !== null && (!Number.isFinite(next.frameRate) || next.frameRate <= 0))
@@ -561,6 +777,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         state.scene !== next.scene ||
         state.visible !== next.visible ||
         state.playing !== next.playing ||
+        !!state.priming !== !!next.priming ||
         state.interacting !== next.interacting ||
         state.frameRate !== next.frameRate ||
         state.detailedPaused !== next.detailedPaused ||
@@ -599,9 +816,26 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
           next.scene,
           [...active.values()].map((entry) => entry.request)
         );
+      const startPrimed =
+        !failed &&
+        !!state?.priming &&
+        !next.priming &&
+        state.playing &&
+        next.playing &&
+        state.visible &&
+        next.visible &&
+        !state.interacting &&
+        !next.interacting &&
+        state.generation === next.generation &&
+        state.scene === next.scene &&
+        state.frameRate === next.frameRate &&
+        state.detailedPaused === next.detailedPaused;
       state = { ...next };
       if (changed) {
-        if (coalescing) {
+        if (startPrimed) {
+          pending = state;
+          schedule();
+        } else if (coalescing) {
           if (dependencies.allowImmediateInteractionFrames) immediateInteractionEpoch = epoch;
           pending = state;
           schedule();
@@ -611,7 +845,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
           schedule();
         } else invalidate();
       }
-      return adopting;
+      return adopting || startPrimed;
     },
     invalidate,
     dispose() {

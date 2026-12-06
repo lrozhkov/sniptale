@@ -1417,6 +1417,8 @@ export function useReviewPreviewInputs(
       readPosition: state.readPosition,
       readTimeMap: rangeTransport?.getTimeMapSnapshot,
       onDecodedSurfaceOwnership: rangeTransport?.setDecodedSurfaceOwnership,
+      registerVisualStart:
+        preparedScene && readyImages ? rangeTransport?.registerVisualStart : undefined,
       nativeVisualGated: rangeTransport
         ? {
             read: rangeTransport.isNativeVisualGated,
@@ -1513,6 +1515,7 @@ export function useReviewPreviewInputs(
       rangeRevision,
       resource.telemetry,
       preparedScene,
+      readyImages,
       rangeIndexReady,
       readRangeAsset,
       outerFadePlan,

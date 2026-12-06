@@ -16,6 +16,12 @@ export type GpuPreviewBorder = Pick<
 
 type Size = { width: number; height: number };
 type Raster = HTMLCanvasElement | OffscreenCanvas | ImageBitmap;
+/** An opaque immutable raster issued by the composition device. */
+export type GpuPreviewMaterial = Readonly<{ kind: 'gpu-material'; width: number; height: number }>;
+interface GpuPreviewMaterialLease {
+  readonly source: GpuPreviewMaterial;
+  release(): void;
+}
 export type GpuPreviewPaintSource = {
   kind: 'paint';
   width: number;
@@ -64,10 +70,13 @@ export interface GpuPreviewLayer {
     | Raster
     | VideoFrame
     | GpuPreviewGroup
+    | GpuPreviewMaterial
     | GpuPreviewPaintSource
     | GpuPreviewSpotlightDimSource;
   rect: CameraSpatialRect;
   inverse: QuickEditHomography;
+  /** Sample a retained background through the authored 96-strip wave mapping. */
+  backgroundWave?: { time: number; amount: number; rasterHeight: number };
   /** Draw the authored contour with a retained one-pixel ink texture. */
   border?: GpuPreviewBorder;
   /** Hard rectangles partition adjoining source planes; exterior contours retain antialiasing. */
@@ -116,9 +125,18 @@ export interface GpuPreviewLayer {
   cache?: { key: string; revision: object | string | number; deviceShared?: true };
 }
 
+/** Immutable device shader variants, independent of pixels or presentation slots. */
+export type GpuPreviewRasterProgram =
+  | 'border'
+  | 'masked-video'
+  | 'raster-effects'
+  | 'masked-raster-effects';
+
 /** The caller retains frame/publication authority and closes each returned bitmap. */
 export interface GpuPreviewRenderer {
   readonly allocatedBytes: number;
+  /** Direct GPU command timing is available for opt-in interactive requests. */
+  readonly measuresGpuWork?: boolean;
   /** Retire the scene's reusable uploads while GPU readers finish their current requests. */
   clearSharedRasters?(): void;
   /** Upload an immutable future raster without borrowing a frame slot or presentation surface. */
@@ -139,7 +157,8 @@ export interface GpuPreviewRenderer {
    */
   prepareGlTransition?(selection: GlTransitionSelection, signal: AbortSignal): Promise<void>;
   /** Compiles the requested source-filter programs without acquiring frame textures or a surface. */
-  prepareSourceImageFilterPipeline?(includeBloom?: boolean): Promise<void>;
+  prepareSourceImageFilterPipeline?(includeBloom?: boolean, signal?: AbortSignal): Promise<void>;
+  prepareRasterProgram?(program: GpuPreviewRasterProgram, signal: AbortSignal): Promise<void>;
   /**
    * Advisory background warm-up of a source-over raster effects pipeline on this device.
    * Defers compilation to a later task without acquiring a frame slot, encoding lock, or surface.
@@ -159,15 +178,21 @@ export interface GpuPreviewRenderer {
     canvas: HTMLCanvasElement,
     options?: { offscreen?: boolean }
   ): GpuPreviewPresentationSurface;
+  /** Materialize an immutable subgraph without transferring pixels out of this device. */
+  renderMaterial?(args: Request): Promise<GpuPreviewMaterialLease>;
   render(args: {
     output: Size;
     logical: Size;
     layers: readonly GpuPreviewLayer[];
     signal: AbortSignal;
+    /** Live consumers may bound physical source rasters; all logical sampling remains unchanged. */
+    sourceRasterPixelLimit?: number;
     /** The scene owner holds these layer descriptors immutable until the request settles. */
     retainDraws?: true;
     /** Synchronous notice after submit; inputs remain borrowed until this request settles. */
     onSubmitted?: () => void;
+    /** Advisory asynchronous execution duration, undefined if timing becomes unavailable. */
+    onGpuWork?: (gpuMs: number | undefined) => void;
   }): Promise<ImageBitmap>;
   dispose(): void;
 }

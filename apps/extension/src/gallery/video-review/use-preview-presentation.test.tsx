@@ -203,6 +203,50 @@ const step = async (value: number) => {
   });
 };
 
+it('registers one visual start owner and releases it when the mounted presentation changes source', async () => {
+  const unregister = vi.fn();
+  const register = vi.fn(() => unregister);
+  props.registerVisualStart = register;
+  await render();
+  expect(register).toHaveBeenCalledOnce();
+  props = { ...props, preparingPlayback: true };
+  await render();
+  props = { ...props, preparingPlayback: false, playing: true };
+  await render();
+  expect(register).toHaveBeenCalledOnce();
+  expect(unregister).not.toHaveBeenCalled();
+  props = { ...props, sourceIdentity: 'replacement' };
+  await render();
+  expect(unregister).toHaveBeenCalledOnce();
+  expect(register).toHaveBeenCalledTimes(2);
+});
+
+it('uses one playing-quality scene generation across visual preparation and running clock', () => {
+  const input = {
+    ...props,
+    registerVisualStart: vi.fn(() => vi.fn()),
+    preferences: { ...props.preferences, pausedQuality: 'detailed' as const },
+  };
+  const paused = resolvePresentationDescription(input, {}, null, false, null);
+  const preparing = resolvePresentationDescription(
+    { ...input, preparingPlayback: true },
+    {},
+    null,
+    false,
+    paused
+  );
+  const playing = resolvePresentationDescription(
+    { ...input, playing: true },
+    {},
+    null,
+    false,
+    preparing
+  );
+  expect(preparing.generation).toBe(paused.generation + 1);
+  expect(playing).toBe(preparing);
+  expect(playing.description).toBe(preparing.description);
+});
+
 it('preserves Current mode and allocates no manual renderer for an FPS readout', async () => {
   props.preferences = { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, showFrameRate: true };
   await render();

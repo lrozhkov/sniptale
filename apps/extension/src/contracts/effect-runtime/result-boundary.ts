@@ -6,6 +6,9 @@ import { isEffectRuntimeImmutableId } from './immutable-refs';
 import {
   type EffectRuntimeErrorCode,
   type EffectRuntimeFrameResult,
+  type EffectRuntimeModelCacheReceipt,
+  type EffectRuntimeModelPreparationResult,
+  type EffectRuntimeModelVerificationResult,
   type EffectRuntimeRendererResetCode,
 } from './types';
 
@@ -55,6 +58,15 @@ const SUCCESS_KEYS = [
   'width',
 ] as const;
 const ACKNOWLEDGEMENT_KEYS = ['assetSelectionId', 'documentId'] as const;
+const MODEL_RECEIPT_KEYS = [
+  'acknowledged',
+  'effectInstanceId',
+  'kind',
+  'requestId',
+  'sequenceId',
+  'snapshotId',
+] as const;
+const MODEL_CACHE_KEYS = ['revision', 'sequence'] as const;
 
 export function parseEffectRuntimeFrameResult(
   value: unknown,
@@ -66,6 +78,54 @@ export function parseEffectRuntimeFrameResult(
   return value['kind'] === 'error'
     ? parseEffectRuntimeErrorResult(value, identity, options?.allowRendererReset === true)
     : parseEffectRuntimeFrame(value, identity);
+}
+
+/** A model request accepts only its own resource-free reply or a validated error. */
+export function parseEffectRuntimeModelPreparationResult(
+  value: unknown,
+  options?: ParseEffectRuntimeFrameResultOptions
+): EffectRuntimeModelPreparationResult | null {
+  return parseEffectRuntimeModelReceipt(value, 'model-ready', options);
+}
+
+export function parseEffectRuntimeModelVerificationResult(
+  value: unknown,
+  options?: ParseEffectRuntimeFrameResultOptions
+): EffectRuntimeModelVerificationResult | null {
+  return parseEffectRuntimeModelReceipt(value, 'model-inputs-verified', options);
+}
+
+function parseEffectRuntimeModelReceipt<Kind extends 'model-ready' | 'model-inputs-verified'>(
+  value: unknown,
+  kind: Kind,
+  options?: ParseEffectRuntimeFrameResultOptions
+) {
+  if (!isRecord(value)) return null;
+  const identity = parseEffectRuntimeIdentity(value);
+  if (!identity) return null;
+  if (value['kind'] === 'error') {
+    const failure = parseEffectRuntimeErrorResult(
+      value,
+      identity,
+      options?.allowRendererReset === true
+    );
+    return failure?.kind === 'error' ? failure : null;
+  }
+  const physicalReceipt = kind === 'model-ready' && 'modelCache' in value;
+  const modelCache = physicalReceipt ? parseModelCache(value['modelCache']) : undefined;
+  if (
+    value['kind'] !== kind ||
+    !hasExactKeys(
+      value,
+      physicalReceipt ? [...MODEL_RECEIPT_KEYS, 'modelCache'] : MODEL_RECEIPT_KEYS
+    ) ||
+    (physicalReceipt && !modelCache)
+  )
+    return null;
+  const acknowledged = parseAcknowledgement(value['acknowledged']);
+  return acknowledged
+    ? { ...identity, acknowledged, kind, ...(modelCache ? { modelCache } : {}) }
+    : null;
 }
 
 function parseEffectRuntimeErrorResult(
@@ -143,9 +203,12 @@ function parseEffectRuntimeFrame(
   identity: NonNullable<ReturnType<typeof parseEffectRuntimeIdentity>>
 ): EffectRuntimeFrameResult | null {
   const acknowledgement = parseAcknowledgement(value['acknowledged']);
+  const physicalReceipt = 'modelCache' in value;
+  const modelCache = physicalReceipt ? parseModelCache(value['modelCache']) : undefined;
   if (
     value['kind'] !== 'frame' ||
-    !hasExactKeys(value, SUCCESS_KEYS) ||
+    !hasExactKeys(value, physicalReceipt ? [...SUCCESS_KEYS, 'modelCache'] : SUCCESS_KEYS) ||
+    (physicalReceipt && !modelCache) ||
     !acknowledgement ||
     !isImageBitmap(value['bitmap']) ||
     value['width'] !== value['bitmap'].width ||
@@ -160,7 +223,21 @@ function parseEffectRuntimeFrame(
     height: value['bitmap'].height,
     kind: 'frame',
     width: value['bitmap'].width,
+    ...(modelCache ? { modelCache } : {}),
   };
+}
+
+function parseModelCache(value: unknown): EffectRuntimeModelCacheReceipt | null {
+  if (!isRecord(value) || !hasExactKeys(value, MODEL_CACHE_KEYS)) return null;
+  const { revision, sequence } = value;
+  return typeof revision === 'number' &&
+    Number.isSafeInteger(revision) &&
+    revision >= 0 &&
+    typeof sequence === 'number' &&
+    Number.isSafeInteger(sequence) &&
+    sequence > 0
+    ? { revision, sequence }
+    : null;
 }
 
 function parseAcknowledgement(value: unknown) {

@@ -10,8 +10,11 @@ import {
 } from '../../contracts/effect-runtime/sandbox-connection';
 import {
   EFFECT_RUNTIME_SANDBOX_CONNECT_MESSAGE,
+  type EffectRuntimeCommandResult,
   type EffectRuntimeFrameFailure,
   type EffectRuntimeFrameResult,
+  type EffectRuntimeModelPreparationResult,
+  type EffectRuntimeModelVerificationResult,
   type EffectRuntimeSceneResult,
   type EffectRuntimeRenderCommand,
 } from '../../contracts/effect-runtime/types';
@@ -30,11 +33,13 @@ export class EffectRuntimeSandboxSessionManager {
   private readonly acknowledgedAssetSelections = new Set<string>();
   private readonly acknowledgedDocuments = new Set<string>();
   private requestCount = 0;
+  private modelPending = false;
   private readonly waitingRequests: { start(): void; refuse(): void }[] = [];
   private disposed = false;
   private startupUnavailable = false;
   private speculativeTimeout = false;
   private frameReuseContext = {};
+  private modelGeneration = {};
   private session: EffectRuntimeSandboxSession | null = null;
   private sessionLoaded = false;
   private sessionHealthy = false;
@@ -53,6 +58,10 @@ export class EffectRuntimeSandboxSessionManager {
     return this.disposed ? undefined : this.frameReuseContext;
   }
 
+  get modelPreparationContext(): object | undefined {
+    return this.disposed ? undefined : this.modelGeneration;
+  }
+
   /** Reuse requires a loaded current session with no active/waiting work and no failure since readiness. */
   isReusableIdle(): boolean {
     return (
@@ -63,6 +72,7 @@ export class EffectRuntimeSandboxSessionManager {
       this.session !== null &&
       this.sessionLoaded &&
       this.session.controlPort !== null &&
+      !this.modelPending &&
       this.requestCount === 0 &&
       this.waitingRequests.length === 0 &&
       this.active.size === 0
@@ -127,10 +137,124 @@ export class EffectRuntimeSandboxSessionManager {
     return result;
   }
 
-  private withAdmission<T extends EffectRuntimeSceneResult>(
+  /** Admit only an idle, loaded physical owner with both immutable references acknowledged. */
+  prepareResidentGpuFrame(
+    command: EffectRuntimeRenderCommand,
+    signal: AbortSignal | undefined,
+    admit: () => boolean
+  ): Promise<EffectRuntimeSceneResult> | undefined {
+    if (
+      this.configuration.compositionBackend !== 'gpu-scene' ||
+      signal?.aborted ||
+      Object.keys(command.inputFrames).length ||
+      !this.isReusableIdle() ||
+      !this.acknowledgedDocuments.has(command.documentRef.id) ||
+      !this.acknowledgedAssetSelections.has(command.assetSelectionRef.id) ||
+      !admit()
+    )
+      return;
+    return this.withAdmission(
+      command,
+      () =>
+        renderEffectRuntimeSandboxFrame(
+          this.createRenderAuthority(),
+          command,
+          'prepareGpuFrame',
+          signal,
+          undefined,
+          admit
+        ),
+      signal,
+      false,
+      true
+    );
+  }
+
+  verifyModelInputs(
+    command: EffectRuntimeRenderCommand,
+    signal?: AbortSignal
+  ): Promise<EffectRuntimeModelVerificationResult> | undefined {
+    if (
+      this.configuration.compositionBackend !== 'gpu-scene' ||
+      this.disposed ||
+      signal?.aborted ||
+      this.modelPending
+    )
+      return;
+    if (Object.keys(command.inputFrames).length) {
+      closeEffectRuntimeBitmaps(command.inputFrames);
+      return Promise.resolve(createEffectRuntimeFailure(command, 'inputRejected'));
+    }
+    this.modelPending = true;
+    return this.withAdmission(
+      command,
+      () =>
+        renderEffectRuntimeSandboxFrame(
+          this.createRenderAuthority(),
+          command,
+          'verifyModelInputs',
+          signal
+        ),
+      signal,
+      'verify'
+    ).finally(() => {
+      this.modelPending = false;
+    });
+  }
+
+  /** Acknowledgements belong to this loaded broker, never to another physical owner. */
+  hasVerifiedModelInputs(command: EffectRuntimeRenderCommand): boolean {
+    return (
+      !this.disposed &&
+      this.sessionLoaded &&
+      this.acknowledgedDocuments.has(command.documentRef.id) &&
+      this.acknowledgedAssetSelections.has(command.assetSelectionRef.id)
+    );
+  }
+
+  prepareModel(
+    command: EffectRuntimeRenderCommand,
+    signal?: AbortSignal,
+    canAuthorize?: () => boolean
+  ): Promise<EffectRuntimeModelPreparationResult> | undefined {
+    if (
+      this.configuration.compositionBackend !== 'gpu-scene' ||
+      signal?.aborted ||
+      !this.isReusableIdle()
+    )
+      return;
+    if (Object.keys(command.inputFrames).length) {
+      closeEffectRuntimeBitmaps(command.inputFrames);
+      return Promise.resolve(createEffectRuntimeFailure(command, 'inputRejected'));
+    }
+    this.modelPending = true;
+    return this.withAdmission(
+      command,
+      () =>
+        renderEffectRuntimeSandboxFrame(
+          this.createRenderAuthority(),
+          command,
+          'prepareModel',
+          signal,
+          () =>
+            !this.disposed &&
+            this.requestCount === 0 &&
+            this.waitingRequests.length === 0 &&
+            (canAuthorize?.() ?? true)
+        ),
+      signal,
+      'model'
+    ).finally(() => {
+      this.modelPending = false;
+    });
+  }
+
+  private withAdmission<T extends EffectRuntimeCommandResult>(
     command: EffectRuntimeRenderCommand,
     operation: () => Promise<T>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    advisory: false | 'verify' | 'model' = false,
+    residentOnly = false
   ): Promise<T | EffectRuntimeFrameFailure> {
     const fail = (code: 'crashed' | 'stale' | 'queueDepthExceeded') => {
       closeEffectRuntimeBitmaps(command.inputFrames);
@@ -155,24 +279,38 @@ export class EffectRuntimeSandboxSessionManager {
             refuse('stale');
             return;
           }
-          this.requestCount++;
+          if (!advisory) this.requestCount++;
           try {
-            const result = await operation();
+            const result: T | EffectRuntimeFrameFailure = await operation();
+            if (residentOnly && result.kind === 'error' && result.code === 'cacheMiss') {
+              this.modelGeneration = {};
+              resolve(result);
+              return;
+            }
             if (
               result.kind === 'error' &&
               (result.code === 'cacheMiss' || result.rendererReset !== true)
             ) {
-              if (result.code !== 'stale') this.sessionHealthy = false;
-              if (result.code !== 'stale' && result.code !== 'queueDepthExceeded')
-                this.frameReuseContext = {};
+              if (!advisory && result.code !== 'stale') this.sessionHealthy = false;
+              if (result.code !== 'stale' && result.code !== 'queueDepthExceeded') {
+                if (!advisory) this.frameReuseContext = {};
+                if (
+                  advisory !== 'verify' &&
+                  (!advisory || ['crashed', 'malformed', 'timeout'].includes(result.code))
+                )
+                  this.modelGeneration = {};
+              }
             }
             resolve(result);
           } catch (error) {
-            this.sessionHealthy = false;
-            this.frameReuseContext = {};
+            if (!advisory) {
+              this.sessionHealthy = false;
+              this.frameReuseContext = {};
+            }
+            if (advisory !== 'verify') this.modelGeneration = {};
             reject(error);
           } finally {
-            this.requestCount--;
+            if (!advisory) this.requestCount--;
             this.drainRequests();
           }
         },
@@ -185,7 +323,8 @@ export class EffectRuntimeSandboxSessionManager {
         refuse('stale');
         this.drainRequests();
       };
-      if (this.requestCount < EFFECT_RUNTIME_RESOURCE_LIMITS.maxQueueDepth) void waiter.start();
+      if (advisory || this.requestCount < EFFECT_RUNTIME_RESOURCE_LIMITS.maxQueueDepth)
+        void waiter.start();
       else if (this.waitingRequests.length < EFFECT_RUNTIME_RESOURCE_LIMITS.maxQueueDepth) {
         this.waitingRequests.push(waiter);
         signal?.addEventListener('abort', abort, { once: true });
@@ -278,6 +417,7 @@ export class EffectRuntimeSandboxSessionManager {
     this.sessionLoaded = false;
     this.sessionHealthy = false;
     this.frameReuseContext = {};
+    this.modelGeneration = {};
     this.refuseWaitingRequests();
     this.clearAcknowledgements();
     expected.cancelLoad();

@@ -413,9 +413,10 @@ it('retains publication admission after blur when the final typing write fails u
   expect(f.checkpointRelease).not.toHaveBeenCalled();
   await act(async () => {
     await writer.retry();
-    await f.session.saveBuffered();
   });
   expect(f.checkpointRelease).toHaveBeenCalledOnce();
+  expect(f.checkpointAcquire).toHaveBeenCalledOnce();
+  expect(f.session.getSnapshot().dirty).toBe(false);
   expect(editor.document.fragments[0]?.text).toBe('Latest');
 });
 

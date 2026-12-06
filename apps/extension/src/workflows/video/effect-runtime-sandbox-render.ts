@@ -3,9 +3,14 @@ import { closeEffectRuntimeBitmaps } from '../../contracts/effect-runtime/bitmap
 import { createEffectRuntimeFailure } from '../../contracts/effect-runtime/identity';
 import {
   EFFECT_RUNTIME_PROTOCOL_VERSION,
+  type EffectRuntimeCommandResult,
+  type EffectRuntimeFrameFailure,
   type EffectRuntimeFrameInputs,
   type EffectRuntimeFrameResult,
   type EffectRuntimeSceneResult,
+  isEffectRuntimeModelRequestKind,
+  type EffectRuntimeModelPreparationResult,
+  type EffectRuntimeModelVerificationResult,
   type EffectRuntimeRenderCommand,
   type EffectRuntimeRenderMessage,
 } from '../../contracts/effect-runtime/types';
@@ -87,14 +92,22 @@ async function createRenderMessage(
 function sendRenderRequest(
   authority: EffectRuntimeSandboxRenderAuthority,
   current: EffectRuntimeSandboxSession,
-  request: EffectRuntimeRenderMessage
-): Promise<EffectRuntimeSceneResult> {
+  request: EffectRuntimeRenderMessage,
+  signal?: AbortSignal,
+  canAuthorizeModel?: () => boolean
+): Promise<EffectRuntimeCommandResult> {
+  if (signal?.aborted) {
+    closeEffectRuntimeBitmaps(request.inputFrames);
+    return Promise.resolve(createEffectRuntimeFailure(request, 'stale'));
+  }
   return new PendingEffectRuntimeRequest({
     active: authority.active,
     clearSession: () => authority.clearSession(current),
     current,
     request,
     timeoutMs: authority.requestTimeoutMs,
+    ...(signal ? { signal } : {}),
+    ...(canAuthorizeModel ? { canAuthorizeModel } : {}),
   }).start();
 }
 
@@ -102,8 +115,8 @@ function rejectStaleSessionResult(
   authority: EffectRuntimeSandboxRenderAuthority,
   current: EffectRuntimeSandboxSession,
   command: EffectRuntimeRenderCommand,
-  result: EffectRuntimeSceneResult
-): EffectRuntimeSceneResult | null {
+  result: EffectRuntimeCommandResult
+): EffectRuntimeFrameFailure | null {
   if (authority.isCurrentSession(current)) return null;
   closeEffectRuntimeGpuSceneResources(result);
   return createEffectRuntimeFailure(command, 'stale');
@@ -127,10 +140,14 @@ async function requestFrameWithCacheRetry(
   authority: EffectRuntimeSandboxRenderAuthority,
   current: EffectRuntimeSandboxSession,
   command: EffectRuntimeRenderCommand,
-  kind: EffectRuntimeRenderMessage['kind']
-): Promise<EffectRuntimeSceneResult> {
+  kind: EffectRuntimeRenderMessage['kind'],
+  signal?: AbortSignal,
+  canAuthorizeModel?: () => boolean,
+  admitResidentFrame?: () => boolean
+): Promise<EffectRuntimeCommandResult | undefined> {
   const sendFullDocument = !authority.acknowledgedDocuments.has(command.documentRef.id);
   const sendFullAssets = !authority.acknowledgedAssetSelections.has(command.assetSelectionRef.id);
+  if (admitResidentFrame && (sendFullDocument || sendFullAssets || !admitResidentFrame())) return;
   let retryInputs: EffectRuntimeFrameInputs | null = null;
   try {
     const request = await createRenderMessage(command, {
@@ -139,12 +156,17 @@ async function requestFrameWithCacheRetry(
       sendFullAssets,
       sendFullDocument,
     });
-    let result = await sendRenderRequest(authority, current, request);
+    if (admitResidentFrame && !admitResidentFrame()) return;
+    let result = await sendRenderRequest(authority, current, request, signal, canAuthorizeModel);
     const staleInitial = rejectStaleSessionResult(authority, current, command, result);
     if (staleInitial) return staleInitial;
     if (result.kind === 'error' && result.code === 'cacheMiss') {
       retryInputs = result.retryInputs ?? {};
       forgetMissingRef(authority, command, result.missingRef);
+      if (admitResidentFrame) {
+        // An advisory miss must not turn into a cold request on the presentation path.
+        return { ...result, retryInputs: {} };
+      }
       const retry = await createRenderMessage(command, {
         kind,
         inputFrames: retryInputs ?? {},
@@ -152,12 +174,12 @@ async function requestFrameWithCacheRetry(
         sendFullDocument: true,
       });
       retryInputs = null;
-      result = await sendRenderRequest(authority, current, retry);
+      result = await sendRenderRequest(authority, current, retry, signal, canAuthorizeModel);
       const staleRetry = rejectStaleSessionResult(authority, current, command, result);
       if (staleRetry) return staleRetry;
       if (result.kind === 'error' && result.code === 'cacheMiss') {
         closeEffectRuntimeGpuSceneResources(result);
-        authority.clearSession(current);
+        if (!isEffectRuntimeModelRequestKind(kind)) authority.clearSession(current);
         return createEffectRuntimeFailure(command, 'inputRejected');
       }
     }
@@ -181,15 +203,16 @@ function acceptRenderResult(
   authority: EffectRuntimeSandboxRenderAuthority,
   current: EffectRuntimeSandboxSession,
   command: EffectRuntimeRenderCommand,
-  result: EffectRuntimeSceneResult
-): EffectRuntimeSceneResult {
+  result: EffectRuntimeCommandResult,
+  kind: EffectRuntimeRenderMessage['kind']
+): EffectRuntimeCommandResult {
   if (result.kind !== 'error') {
     const expected =
       result.acknowledged.documentId === command.documentRef.id &&
       result.acknowledged.assetSelectionId === command.assetSelectionRef.id;
     if (!expected) {
       closeEffectRuntimeGpuSceneResources(result);
-      authority.clearSession(current);
+      if (!isEffectRuntimeModelRequestKind(kind)) authority.clearSession(current);
       return createEffectRuntimeFailure(command, 'outputRejected');
     }
     rememberBounded(authority.acknowledgedDocuments, result.acknowledged.documentId, 8);
@@ -200,6 +223,11 @@ function acceptRenderResult(
     );
   } else if (result.code !== 'cacheMiss' && result.rendererReset === true) {
     return result;
+  } else if (kind === 'verifyModelInputs') {
+    // The verification operation cannot retire the physical renderer or other verified entries.
+    return result;
+  } else if (kind === 'prepareModel') {
+    if (result.code !== 'stale') authority.clearAcknowledgements();
   } else if (['crashed', 'malformed', 'stale'].includes(result.code)) {
     authority.clearSession(current);
   } else if (result.code === 'timeout' || result.code === 'outputRejected') {
@@ -210,18 +238,37 @@ function acceptRenderResult(
 
 export function renderEffectRuntimeSandboxFrame(
   authority: EffectRuntimeSandboxRenderAuthority,
+  command: EffectRuntimeRenderCommand,
+  kind: 'verifyModelInputs',
+  signal?: AbortSignal
+): Promise<EffectRuntimeModelVerificationResult>;
+export function renderEffectRuntimeSandboxFrame(
+  authority: EffectRuntimeSandboxRenderAuthority,
+  command: EffectRuntimeRenderCommand,
+  kind: 'prepareModel',
+  signal?: AbortSignal,
+  canAuthorizeModel?: () => boolean
+): Promise<EffectRuntimeModelPreparationResult>;
+export function renderEffectRuntimeSandboxFrame(
+  authority: EffectRuntimeSandboxRenderAuthority,
   command: EffectRuntimeRenderCommand
 ): Promise<EffectRuntimeFrameResult>;
 export function renderEffectRuntimeSandboxFrame(
   authority: EffectRuntimeSandboxRenderAuthority,
   command: EffectRuntimeRenderCommand,
-  kind: 'prepareGpuFrame'
+  kind: 'prepareGpuFrame',
+  signal?: AbortSignal,
+  canAuthorizeModel?: undefined,
+  admitResidentFrame?: () => boolean
 ): Promise<EffectRuntimeSceneResult>;
 export async function renderEffectRuntimeSandboxFrame(
   authority: EffectRuntimeSandboxRenderAuthority,
   command: EffectRuntimeRenderCommand,
-  kind: EffectRuntimeRenderMessage['kind'] = 'renderFrame'
-): Promise<EffectRuntimeSceneResult> {
+  kind: EffectRuntimeRenderMessage['kind'] = 'renderFrame',
+  signal?: AbortSignal,
+  canAuthorizeModel?: () => boolean,
+  admitResidentFrame?: () => boolean
+): Promise<EffectRuntimeCommandResult> {
   if (authority.isDisposed()) return failUntransferredRequest(command);
   if (authority.isStartupUnavailable()) {
     closeEffectRuntimeBitmaps(command.inputFrames);
@@ -233,12 +280,22 @@ export async function renderEffectRuntimeSandboxFrame(
     if (authority.isDisposed() || !authority.isCurrentSession(current)) {
       return failUntransferredRequest(command);
     }
-    const result = await requestFrameWithCacheRetry(authority, current, command, kind);
+    const result = await requestFrameWithCacheRetry(
+      authority,
+      current,
+      command,
+      kind,
+      signal,
+      canAuthorizeModel,
+      admitResidentFrame
+    );
+    if (!result) return createEffectRuntimeFailure(command, 'stale');
     const stale = rejectStaleSessionResult(authority, current, command, result);
     if (stale) return stale;
-    return acceptRenderResult(authority, current, command, result);
+    if (admitResidentFrame && result.kind === 'error' && result.code === 'cacheMiss') return result;
+    return acceptRenderResult(authority, current, command, result, kind);
   } catch {
-    authority.clearSession();
+    if (!isEffectRuntimeModelRequestKind(kind)) authority.clearSession();
     closeEffectRuntimeBitmaps(command.inputFrames);
     return createEffectRuntimeFailure(
       command,

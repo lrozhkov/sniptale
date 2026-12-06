@@ -78,6 +78,7 @@ vi.mock('./preview-presentation', () => ({
     dispose: vi.fn(),
     invalidate: vi.fn(),
     update: vi.fn(),
+    readyFrameCount: vi.fn(() => 12),
   })),
 }));
 
@@ -446,7 +447,12 @@ it('cancels annotation preparation on seek and resumes the source clock only aft
     maximumInFlight: () => 2,
     cancelWarmAnnotations: cancelWarm,
   });
-  io.presentation.mockReturnValueOnce({ dispose: vi.fn(), invalidate, update: vi.fn() });
+  io.presentation.mockReturnValueOnce({
+    dispose: vi.fn(),
+    invalidate,
+    update: vi.fn(),
+    readyFrameCount: vi.fn(() => 12),
+  });
   const video = document.createElement('video');
   const input = {
     video: { current: video },
@@ -839,6 +845,7 @@ it('requires exact pose equality for recorded camera updates during GPU playback
     return {
       dispose: vi.fn(),
       invalidate: vi.fn(),
+      readyFrameCount: vi.fn(() => 12),
       update: vi.fn((next: { scene: unknown }) => {
         const scene = next.scene as Description;
         const adopted = lastScene

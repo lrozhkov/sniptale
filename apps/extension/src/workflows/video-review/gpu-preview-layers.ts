@@ -290,6 +290,7 @@ export function reviewGpuViewportAnnotationLayers(args: {
 export async function reviewGpuContentLayers(args: {
   scene: PreviewScene;
   dimensions: PreviewSceneDimensions;
+  annotationDimensions?: PreviewSceneDimensions;
   base: ReviewPresentedGeometry['layout'];
   geometry: ReviewPresentedGeometry;
   annotationTextTime?: number;
@@ -315,7 +316,7 @@ export async function reviewGpuContentLayers(args: {
   const scale = dimensions.canonical.width / (scene.canvas?.width ?? scene.source.width);
   const density = reviewGpuAnnotationDensity(
     scene.source,
-    dimensions,
+    args.annotationDimensions ?? dimensions,
     geometry.layout.videoTransform
   );
   const plans =

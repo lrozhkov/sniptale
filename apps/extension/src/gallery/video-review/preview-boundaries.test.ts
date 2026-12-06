@@ -6,6 +6,7 @@ import {
   nearestReviewCut,
   nextReviewCutDeadline,
   nextReviewPlaybackDeadline,
+  reviewPlaybackFirstUse,
   reviewTransitionFrameSpan,
   reviewSpeedFrameTimes,
   reviewPlaybackSpans,
@@ -15,6 +16,17 @@ const edits = [
   { kind: 'cut', id: 'skip', start: 6, end: 10, requestedStart: 6, requestedEnd: 10 },
 ] as const;
 const segments = buildReviewTimeMap(20, edits);
+
+it('declares the authored interval start only for its first off-grid output sample', () => {
+  const fps = 39.52;
+  const time = 1220 / fps;
+  const segment = { ...segments.at(-1)!, resultStart: 1219 / fps + 0.005, resultEnd: 32 };
+  expect(reviewPlaybackFirstUse(segment, time, fps)).toBe(segment.resultStart);
+  expect(reviewPlaybackFirstUse(segment, time + 1 / fps, fps)).toBeUndefined();
+  expect(reviewPlaybackFirstUse({ ...segment, resultStart: time }, time, fps)).toBeUndefined();
+  expect(reviewPlaybackFirstUse(segment, segment.resultStart, fps)).toBeUndefined();
+  expect(reviewPlaybackFirstUse(undefined, time, fps)).toBeUndefined();
+});
 
 it('keeps rate changes and a hold on the current source frame on one grid and separates cuts', () => {
   const map = buildReviewTimeMap(20, [
@@ -128,10 +140,10 @@ it('selects only the bounded deadlines inside a fast span offset from the regula
       audio: 'speed',
     },
   ]);
-  expect(reviewSpeedFrameTimes(map[1]!, 0, 30, 15)).toEqual(
+  expect(reviewSpeedFrameTimes(map[1]!, 30, 15)).toEqual(
     Array.from({ length: 15 }, (_, index) => (166 + index) / 30)
   );
-  expect(reviewSpeedFrameTimes(map[1]!, 0, 30, 14)).toEqual([]);
+  expect(reviewSpeedFrameTimes(map[1]!, 30, 14)).toEqual([]);
 });
 
 it.each(['dissolve', 'fade-black'] as const)(
@@ -211,7 +223,24 @@ it('starts lookahead at the first upcoming frame before filling the dissolve res
   expect(nextReviewCutDeadline(5.121, 6, 30, 0.175, null)).toBeCloseTo(5.1333333333, 8);
 });
 
-it('plans the first exact transition frame even if the ordinary grid has reached its limit', () => {
+it('keeps one output sample lattice through an off-grid transition entry and its prepared range', () => {
+  const fps = 29.99975;
+  const transition: ReviewCutTransitionPlan = {
+    id: 'off-grid-transition',
+    type: 'dissolve',
+    seam: 10.25,
+    before: 0.6,
+    after: 0.6,
+    left: { start: 0, end: 10.25 },
+    right: { start: 10.45, end: 20 },
+  };
+  const first = Math.ceil((transition.seam - transition.before) * fps) / fps;
+  const next = nextReviewPlaybackDeadline(first - 0.3, fps, 0.4, first, [transition]);
+  expect(next).toBeCloseTo(first + 1 / fps, 9);
+  expect(reviewTransitionFrameSpan(transition, fps)).toMatchObject({ start: first, frames: 36 });
+});
+
+it('plans the first regular transition frame only when its deadline is inside the lookahead', () => {
   const transition: ReviewCutTransitionPlan = {
     id: 'precise-entry',
     type: 'dissolve',
@@ -222,12 +251,12 @@ it('plans the first exact transition frame even if the ordinary grid has reached
     right: { start: 5, end: 10 },
   };
   const plans = [transition];
-  expect(reviewTransitionFrameSpan(transition, 30)).toMatchObject({ start: 4.15, frames: 36 });
-  expect(nextReviewPlaybackDeadline(3.75, 0, 30, 0.405, 4.1, plans)).toBeCloseTo(124 / 30, 8);
-  expect(nextReviewPlaybackDeadline(3.75, 0, 30, 0.398, 124 / 30, plans)).toBeNull();
-  expect(nextReviewPlaybackDeadline(3.75, 0, 30, 0.405, 124 / 30, plans)).toBeCloseTo(4.15, 8);
-  expect(nextReviewPlaybackDeadline(3.77, 0, 30, 0.405, 4.15, plans)).toBeNull();
-  expect(nextReviewPlaybackDeadline(3.79, 0, 30, 0.405, 4.15, plans)).toBeCloseTo(4.15 + 1 / 30, 8);
+  expect(reviewTransitionFrameSpan(transition, 30)).toMatchObject({ start: 125 / 30, frames: 36 });
+  expect(nextReviewPlaybackDeadline(3.75, 30, 0.405, 4.1, plans)).toBeCloseTo(124 / 30, 8);
+  expect(nextReviewPlaybackDeadline(3.75, 30, 0.405, 124 / 30, plans)).toBeNull();
+  expect(nextReviewPlaybackDeadline(3.75, 30, 0.42, 124 / 30, plans)).toBeCloseTo(125 / 30, 8);
+  expect(nextReviewPlaybackDeadline(3.77, 30, 0.405, 125 / 30, plans)).toBeNull();
+  expect(nextReviewPlaybackDeadline(3.8, 30, 0.405, 125 / 30, plans)).toBeCloseTo(126 / 30, 8);
 });
 
 it('does not skip a minimum-length transition between two ordinary frames', () => {
@@ -240,14 +269,8 @@ it('does not skip a minimum-length transition between two ordinary frames', () =
     left: { start: 0, end: 4.15 },
     right: { start: 4.15, end: 10 },
   };
-  expect(nextReviewPlaybackDeadline(4.125, 0, 30, 0.15, 124 / 30, [transition])).toBeCloseTo(
-    4.15,
-    8
-  );
-  expect(nextReviewPlaybackDeadline(4.125, 0, 30, 0.15, 4.15, [transition])).toBeCloseTo(
-    125 / 30,
-    8
-  );
+  expect(nextReviewPlaybackDeadline(4.125, 30, 0.15, 124 / 30, [transition])).toBeCloseTo(4.15, 8);
+  expect(nextReviewPlaybackDeadline(4.125, 30, 0.15, 4.15, [transition])).toBeCloseTo(125 / 30, 8);
 });
 
 it.each([0.31, 0.4])(
@@ -265,13 +288,36 @@ it.each([0.31, 0.4])(
       right: { start: 2.2, end: 5 },
     };
     const previous = sourceCut - 19 / fps;
-    const firstFrame = nextReviewPlaybackDeadline(1.1, sourceCut, fps, lead, previous, [
-      transition,
-    ]);
+    const firstFrame = nextReviewPlaybackDeadline(1.1, fps, lead, previous, [transition]);
     expect(firstFrame).toBeCloseTo(sourceCut - 18 / fps, 8);
-    const nextFrame = nextReviewPlaybackDeadline(1.15, sourceCut, fps, lead, firstFrame, [
-      transition,
-    ]);
-    expect(nextFrame).toBeCloseTo(reviewTransitionFrameSpan(transition, fps).start, 8);
+    const nextFrame = nextReviewPlaybackDeadline(1.15, fps, lead, firstFrame, [transition]);
+    expect(firstFrame).toBeCloseTo(reviewTransitionFrameSpan(transition, fps).start, 8);
+    expect(nextFrame).toBeCloseTo(firstFrame! + 1 / fps, 8);
+  }
+);
+
+it.each([24, 25, 29.97, 29.99975, 30, 50, 59.94, 59.9995, 60])(
+  'preserves the regular sample before an off-grid transition phase at %s FPS',
+  (fps) => {
+    const transition: ReviewCutTransitionPlan = {
+      id: 'fractional-entry',
+      type: 'dissolve',
+      seam: 7.5,
+      before: 0.6,
+      after: 0.6,
+      left: { start: 0, end: 7.5 },
+      right: { start: 8, end: 12 },
+    };
+    const firstPhase = reviewTransitionFrameSpan(transition, fps).start;
+    for (const offset of [0.05, 0.25, 0.499, 0.5, 0.75, 0.95]) {
+      const previous = firstPhase - (1 + offset) / fps;
+      const current = previous - 0.15;
+      const bridge = nextReviewPlaybackDeadline(current, fps, 0.3, previous, [transition]);
+      expect(bridge).toBeCloseTo(firstPhase - 1 / fps, 8);
+      expect(nextReviewPlaybackDeadline(current, fps, 0.3, bridge, [transition])).toBeCloseTo(
+        firstPhase,
+        8
+      );
+    }
   }
 );

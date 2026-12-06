@@ -216,8 +216,16 @@ export async function resolveEffectRuntimeRequestPayload(
   if ('ok' in selection) return selection;
   const fields = parseResolvedRequestFields(params.value, resolved.document);
   if (!fields) return reject(params.identity);
+  const kind = params.value['kind'];
+  if (
+    kind !== 'renderFrame' &&
+    kind !== 'prepareGpuFrame' &&
+    kind !== 'prepareModel' &&
+    kind !== 'verifyModelInputs'
+  )
+    return reject(params.identity, 'malformed');
   return createAcceptedRequest({
-    kind: params.value['kind'] === 'prepareGpuFrame' ? 'prepareGpuFrame' : 'renderFrame',
+    kind,
     assetSelectionId: params.assetSelectionRef.id,
     assetSelectionPayloadIncluded: selection.payloadIncluded,
     assets: selection.assets,

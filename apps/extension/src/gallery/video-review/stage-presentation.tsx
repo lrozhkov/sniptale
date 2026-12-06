@@ -68,6 +68,8 @@ type PresentationProps = {
     | {
         preferences: PreviewInput['preferences'];
         playing: boolean;
+        preparingPlayback?: boolean;
+        registerVisualStart?: PreviewInput['registerVisualStart'];
         onPresentationActive?: PreviewInput['onPresentationActive'];
         onDecodedSurfaceOwnership?: PreviewInput['onDecodedSurfaceOwnership'];
         interacting?: boolean;
@@ -220,6 +222,8 @@ export function useStagePresentation(
     css: size,
     preferences: props.preview?.preferences ?? DEFAULT_QUICK_PREVIEW_PREFERENCES,
     playing: props.preview?.playing ?? false,
+    preparingPlayback: props.preview?.preparingPlayback ?? false,
+    registerVisualStart: props.preview?.registerVisualStart,
     interacting: interaction !== null || !!props.preview?.interacting,
     annotationMovement: props.annotationEditing?.editor.movement,
     annotationGesture: props.annotationEditing?.editor.lane?.instances.find(

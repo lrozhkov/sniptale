@@ -1,8 +1,10 @@
+import type { ReviewTransportVisualStart } from './transport';
 import { resolveGalleryPreviewRollout } from './preview-rollout';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import { canCoalescePresentationInteraction } from './preview-presentation-state';
 import type { VideoPreviewRenderer } from '../../features/video/preview/preferences';
+import { resolveQuickPreviewRasterSize } from '../../features/video/preview/raster';
 import { prepareReviewCameraPlans } from '../../features/video/review/advanced/camera-plan-preparation';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
 import { quickEditMotionBlurCameras } from '../../features/video/review/advanced/motion-blur';
@@ -25,9 +27,15 @@ import { resolveReviewPreviewSceneAtTime } from '../../workflows/video-review/pr
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
 import {
   canPrepareReviewFrameJoin,
+  canPrepareReviewPreviewConfigurationTransition,
+  planReviewPreviewConfiguration,
+  planReviewFixedRangeUse,
   planReviewPreviewFrameInputs,
+  planReviewSceneResourceUses,
+  REVIEW_GPU_PROGRAM_PREPARATION_LEAD,
   type ReviewPreviewFrameInputs,
 } from '../../workflows/video-review/preview-frame-inputs';
+import { createReviewFramePreparationScheduler } from '../../workflows/video-review/preview-frame-preparation';
 import {
   quickEditWebcamScreenPlacementAt,
   type QuickEditWebcamPlacement,
@@ -36,6 +44,7 @@ import {
   createReviewPreviewPresentation,
   createReviewPresentationPaintClock,
   ReviewObsoletePresentation,
+  type ReviewPresentationCaptureLease,
 } from './preview-presentation';
 import type { useReviewCutTransitionProvider } from './cut-transition-preview';
 import { createReviewWebcamPreviewSource } from './webcam-preview';
@@ -58,11 +67,14 @@ import {
   reviewSegmentAtResult,
   reviewSegmentSourceTime,
 } from '../../features/video/review/timeline';
+import { reviewCutTransitionAt } from '../../features/video/review/cuts';
 import {
   buildReviewPreviewBoundaries,
   nearestReviewCut,
   nextReviewPlaybackDeadline,
   reviewIncomingSourceKind,
+  reviewPlaybackFirstUse,
+  reviewPlaybackFrameAtOrAfter,
   reviewSpeedFrameTimes,
   reviewPlaybackSpans,
   reviewTransitionFrameSpan,
@@ -72,8 +84,10 @@ import {
   reviewPreviewReadyFrameCapacity,
 } from './preview-presentation-admission';
 import {
-  supportsPreparedReviewCutSide,
   upcomingReviewCutAnnotationInputs,
+  planReviewCutAnnotationSamples,
+  upcomingReviewCutPrograms,
+  planUpcomingReviewCutSideInputs,
 } from '../../workflows/video-review/cut-transition-frames';
 import { reviewPresentedGeometry } from '../../workflows/video-review/gpu-preview-geometry';
 import {
@@ -107,6 +121,7 @@ type Position = ReturnType<NonNullable<PresentationInput['readPosition']>>;
 type TransitionInput = ReturnType<PresentationSnapshot['cut']['read']>;
 type FrameRequestPlan = {
   readonly position: Position;
+  readonly firstUse?: number;
   readonly inputs?: ReviewPreviewFrameInputs;
   readonly range?: PreparedRangeOwner;
 };
@@ -131,6 +146,7 @@ type PreparedSourcePosition = {
   speedSamples?: PreparedSpeedSamples;
 };
 const SOURCE_PREPARATION_LEAD = 1;
+const IDLE_RANGE_PREPARATION_MS = 750;
 const ANNOTATION_PREPARATION_LEAD = 2;
 // This prepares the entire bounded speed interval while ordinary playback still owns the screen.
 const FAST_SOURCE_PREPARATION_LEAD = 3;
@@ -163,6 +179,7 @@ type PreparedRangeOwner = {
   controller: AbortController;
   start: number;
   end: number;
+  pending: boolean;
   ready?: ReviewRenderedPreviewRange;
   video?: ReturnType<typeof createReviewReadyVideoLayer>;
   renderTurn?: { promise: Promise<void>; resume(): void } | undefined;
@@ -220,10 +237,27 @@ class ManualPresentationSession {
   private disposed = false;
   private waiting = false;
   private playing = false;
+  private priming = false;
+  private visualStart:
+    | {
+        position: Position;
+        signal: AbortSignal;
+        ready: PromiseWithResolvers<void>;
+        cancel(): void;
+      }
+    | undefined;
   private interacting = false;
   private sequence = 0;
   private current: Description | null = null;
   private renderedRange: PreparedRangeOwner | undefined;
+  private idleRangePreparation:
+    | {
+        description: Description;
+        time: number;
+        source: ReviewPreviewRangeSource;
+        timer: ReturnType<typeof setTimeout>;
+      }
+    | undefined;
   private cameraDescription: Description | null = null;
   private resultTime = 0;
   private front: PresentedFrame | null = null;
@@ -264,18 +298,37 @@ class ManualPresentationSession {
     spans: ReturnType<typeof reviewPlaybackSpans>;
   } | null = null;
   private readonly preparedSources: PreparedSourcePosition[] = [];
+  private readonly speedPreparationKeys = new WeakMap<Boundaries[number], object>();
   private deadlineSample: Position | null = null;
   private readonly deadlineRequests = new WeakSet<object>();
   private readonly skippedRequests = new WeakSet<object>();
-  private warmedBoundaries = new WeakSet<
-    Boundaries[number] | PresentationSnapshot['cut']['plans'][number]
-  >();
+  private warmedBoundaries = new WeakSet<Boundaries[number]>();
+  private boundaryPreparationLifetime: AbortController | undefined;
+  private scenePreparation:
+    | {
+        description: Description;
+        sourceIdentity: string;
+        seekRevision: PresentationInput['seekRevision'];
+        mapRevision: number | undefined;
+        plans: PresentationSnapshot['cut']['plans'];
+        modelSamples: ReturnType<typeof planReviewCutAnnotationSamples>;
+        resources: ReturnType<typeof planReviewSceneResourceUses>;
+        controller: AbortController;
+      }
+    | undefined;
+  private preparationObservation: { epoch: number; mapRevision: number; time: number } | undefined;
+  private readonly readPreparationTime = () =>
+    this.latest().input.readPosition?.().resultTime ?? undefined;
+  private readonly preparation = createReviewFramePreparationScheduler(
+    undefined,
+    this.readPreparationTime,
+    this.rollout.preparedScene ? () => this.hasAdvisoryRenderReserve() : undefined
+  );
   private cutSidePreparation:
     | {
         plan: PresentationSnapshot['cut']['plans'][number];
         controller: AbortController;
-        side: 'before' | 'after' | 'done';
-        pending: boolean;
+        keys: Record<'before' | 'after', object>;
       }
     | undefined;
   private sourceReady = false;
@@ -324,29 +377,131 @@ class ManualPresentationSession {
       sampleTime: this.sampleTime,
       fillPlaybackDeadlines: this.fillPlaybackDeadlines,
       canBufferPlayback: this.canBufferPlayback,
+      observePlaybackClock: () => {
+        if (!this.rollout.preparedScene) return;
+        const live = this.latest().input.readPosition?.();
+        if (live?.source && live.resultTime !== null) this.observePreparation(live);
+      },
       bufferedDisplayClock: () => {
         const live = this.latest().input.readPosition?.();
         const range = this.renderedRange;
         if (range?.video) range.video.advance(this.readReadyVideoClock(range, live));
         if (live?.resultTime == null) return;
         const fps = this.current?.fps ?? 30;
+        // Ready outputs keep their clock even when the next frame cannot acquire its inputs.
+        if (
+          this.rollout.preparedScene &&
+          this.playing &&
+          !this.interacting &&
+          live.source &&
+          this.boundaryPlan?.mapRevision === live.mapRevision
+        )
+          return { epoch: live.epoch, mapRevision: live.mapRevision, time: live.resultTime, fps };
         const cut = this.deadlineCut(live);
-        const segment = this.ordinaryDeadlineSegment(live);
-        if (!segment) return;
-        const span = cut ?? this.boundaryPlan!.spans.get(segment)!;
-        return { segment: span, time: live.resultTime, fps };
+        const segment = !cut && this.ordinaryDeadlineSegment(live);
+        const span = cut ?? (segment ? this.boundaryPlan!.spans.get(segment) : undefined);
+        if (span)
+          return { epoch: live.epoch, mapRevision: live.mapRevision, time: live.resultTime, fps };
       },
       canCapture: (request) => !this.skippedRequests.has(request),
       captureObsolete: this.captureObsolete,
       publicationReady: this.publicationReady,
+      publicationFirstUse: (request) => this.requestPlans.get(request)?.firstUse,
+      publicationIntervalContains: this.publicationIntervalContains,
       prepare: this.prepare,
       capture: this.capture,
       render: this.render,
       publish: (value, _request, fromPreviousScene, displayTime) =>
         this.publish(value, fromPreviousScene, displayTime),
+      onPrimed: (request) => {
+        const start = this.visualStart;
+        if (!start || start.signal.aborted) return;
+        const position = this.requestPlans.get(request)?.position;
+        if (position === start.position && request.time === position.resultTime)
+          start.ready.resolve();
+      },
       onError: this.onError,
     });
     this.connectSources();
+  }
+
+  /** Accept one exact advancing sample while the transport prepares its audio graph. */
+  readonly prepareVisualStart: ReviewTransportVisualStart = (request, signal) => {
+    const input = this.latest().input;
+    const description = this.current;
+    const position = request.position;
+    const binding = input.cut;
+    if (
+      !this.rollout.preparedScene ||
+      !this.rollout.readyImages ||
+      this.disposed ||
+      !description ||
+      !binding ||
+      !this.canDecodeSource() ||
+      this.sourceUnsupported ||
+      !this.video ||
+      this.video.readyState < 1 ||
+      input.deferFrames ||
+      this.contextLost ||
+      this.diagnosed ||
+      this.interacting ||
+      input.assetsPending ||
+      (description.renderer ?? 'gpu') !== 'gpu' ||
+      signal.aborted ||
+      position.resultTime === null ||
+      !position.source ||
+      request.seekRevision !== input.seekRevision
+    )
+      return;
+    const map = binding.readTimeMap?.();
+    if (map && map.mapRevision !== position.mapRevision) return;
+    const segments = map?.segments ?? buildReviewTimeMap(binding.duration, binding.edits);
+    const fps = description.fps ?? 30;
+    const time = nextReviewPlaybackDeadline(
+      position.resultTime,
+      fps,
+      1 / fps,
+      position.resultTime,
+      this.latest().cut.plans
+    );
+    if (time === null || time <= position.resultTime) return;
+    const segment = reviewSegmentAtResult(segments, time);
+    if (!segment || segment.kind === 'cut') return;
+    const target =
+      segment.kind === 'freeze'
+        ? this.positionForHeldFrame(position, segment, time)
+        : this.positionForVideoFrame(position, segment, `video:${segments.indexOf(segment)}`, time);
+    this.finishVisualStart();
+    const ready = Promise.withResolvers<void>();
+    const cancel = () => {
+      this.finishVisualStart();
+      if (this.priming && this.current) {
+        this.priming = false;
+        this.scheduler.update({
+          scene: this.current,
+          generation: String(this.sequence),
+          visible: false,
+          playing: false,
+          interacting: false,
+          frameRate: null,
+          detailedPaused: false,
+          pausedTime: input.pausedResultTime,
+        });
+      }
+    };
+    this.visualStart = { position: target, signal, ready, cancel };
+    signal.addEventListener('abort', cancel, { once: true });
+    if (input.preparingPlayback) this.update(description, this.sequence, false);
+    return ready.promise;
+  };
+
+  private finishVisualStart(error?: unknown) {
+    const start = this.visualStart;
+    if (!start) return;
+    this.visualStart = undefined;
+    start.signal.removeEventListener('abort', start.cancel);
+    if (error !== undefined) start.ready.reject(error);
+    else start.ready.resolve();
   }
 
   private reportClock(active: boolean) {
@@ -463,6 +618,27 @@ class ManualPresentationSession {
     return Math.max(fallback, (capacity + (imageOutput ? 0.5 : 0)) / fps);
   }
 
+  private hasAdvisoryRenderReserve() {
+    const { input } = this.latest();
+    if (!this.playing)
+      return (
+        // Paused pixel admission exists only while the accepted idle rendition owns it.
+        this.renderedRange?.pending === true &&
+        !!this.front &&
+        !input.playing &&
+        !input.preparingPlayback &&
+        input.visible !== false &&
+        !this.priming &&
+        !this.interacting &&
+        !input.assetsPending &&
+        !this.contextLost &&
+        !this.disposed
+      );
+    // Cold advisory drawing has held the shared device for about 145 ms.
+    const reserve = Math.ceil((this.current?.fps ?? 30) * 0.15);
+    return this.scheduler.readyFrameCount() >= reserve;
+  }
+
   private rendererScene(scene: Description['scene']): Description['scene'] {
     if (!scene.captions || !scene.webcam) return scene;
     const webcamDuration =
@@ -484,6 +660,8 @@ class ManualPresentationSession {
       maximumInFlight: this.rendererPreference === 'gpu' ? 2 : 1,
       allowCameraCaptureOverlap: true,
       allowBoundaryStaging: this.rendererPreference === 'gpu',
+      readPreparationTime: this.readPreparationTime,
+      preparationScheduler: this.preparation,
       annotationExecutor: () =>
         createEffectRuntimeSandboxExecutor(
           this.rendererPreference === 'gpu' ? { compositionBackend: 'gpu-scene' } : {}
@@ -507,6 +685,8 @@ class ManualPresentationSession {
           this.diagnostics.reportFailure(error, 'compose');
           this.diagnosed = true;
           this.contextLost = true;
+          this.resetBoundaryPreparation();
+          this.resetScenePreparation();
           this.releaseRenderedRange();
           this.cancelFixedCutPreparation();
           this.releasePreparedSource();
@@ -525,13 +705,47 @@ class ManualPresentationSession {
     this.admission.resetAssets();
   }
 
+  private observePreparation(position: Position) {
+    const time = position.resultTime;
+    if (time === null) return;
+    const previous = this.preparationObservation;
+    if (
+      this.rollout.preparedScene &&
+      previous?.epoch === position.epoch &&
+      previous.mapRevision === position.mapRevision &&
+      previous.time === time
+    ) {
+      this.preparation.retry();
+      return;
+    }
+    this.preparation.observe(time);
+    this.prepareIncomingSource(position);
+    this.prepareHiddenCamera(position);
+    if (this.rollout.preparedScene)
+      this.preparationObservation = {
+        epoch: position.epoch,
+        mapRevision: position.mapRevision,
+        time,
+      };
+  }
+
   private sampleTime = (request?: object) => {
+    const start = this.priming ? this.visualStart : undefined;
+    if (start && request) {
+      if (start.signal.aborted) throw new ReviewObsoletePresentation();
+      const position = start.position;
+      const time = position.resultTime!;
+      this.requestPlans.set(request, { position });
+      this.deadlineRequests.add(request);
+      this.deadlineSample = position;
+      this.clockSample = { sourceTime: position.source!.mediaTime, resultTime: time, position };
+      return time;
+    }
     let position = this.latest().input.readPosition?.();
     if (position) {
       if (!position.source || position.resultTime === null) throw new PendingPresentation();
       const liveResult = position.resultTime;
-      this.prepareIncomingSource(position);
-      this.prepareHiddenCamera(position);
+      this.observePreparation(position);
       if (request) {
         const plan = this.planPlaybackFrame(request, position, liveResult);
         position = plan.position;
@@ -573,8 +787,28 @@ class ManualPresentationSession {
       : `video:${plan.segments.indexOf(target)}`;
   }
 
-  private publicationReady = (request: { time: number }, displayTime?: number) => {
-    if (!this.deadlineRequests.has(request)) return;
+  private matchesPublicationInterval(
+    sampled: Position,
+    live: Position | undefined,
+    displayTime: number | undefined
+  ) {
+    if (sampled.source?.segmentId === this.displaySegmentId(live, displayTime)) return true;
+    const plan = this.boundaryPlan;
+    if (
+      displayTime === undefined ||
+      sampled.resultTime === null ||
+      displayTime < sampled.resultTime ||
+      plan?.mapRevision !== sampled.mapRevision
+    )
+      return false;
+    // Both samples belong to the same composed interval even when its moving source changes.
+    const transition = reviewCutTransitionAt(sampled.resultTime, plan.transitions)?.plan;
+    return (
+      !!transition && reviewCutTransitionAt(displayTime, plan.transitions)?.plan === transition
+    );
+  }
+
+  private publicationPosition(request: { time: number }) {
     const live = this.latest().input.readPosition?.();
     const sampled = this.requestPlans.get(request)?.position;
     if (
@@ -584,11 +818,25 @@ class ManualPresentationSession {
       live.mapRevision !== sampled.mapRevision ||
       live.resultTime === null
     )
-      return true;
-    if (displayTime === undefined) return live.resultTime >= request.time;
+      return;
+    return { live, sampled, resultTime: live.resultTime };
+  }
+
+  private publicationIntervalContains = (request: { time: number }, displayTime: number) => {
+    if (!this.rollout.preparedScene || !this.deadlineRequests.has(request)) return;
+    const position = this.publicationPosition(request);
+    if (position)
+      return this.matchesPublicationInterval(position.sampled, position.live, displayTime);
+  };
+
+  private publicationReady = (request: { time: number }, displayTime?: number) => {
+    if (!this.deadlineRequests.has(request)) return;
+    const position = this.publicationPosition(request);
+    if (!position) return true;
+    const { live, sampled, resultTime } = position;
+    if (displayTime === undefined) return resultTime >= request.time;
     return (
-      displayTime >= request.time &&
-      sampled.source?.segmentId === this.displaySegmentId(live, displayTime)
+      displayTime >= request.time && this.matchesPublicationInterval(sampled, live, displayTime)
     );
   };
 
@@ -612,15 +860,20 @@ class ManualPresentationSession {
   };
 
   private deadlineCut(live: Position) {
+    const plan = this.boundaryPlan;
     if (
+      !this.playing ||
+      this.interacting ||
+      !this.sourceReady ||
       this.front?.outputKind !== 'gpu-surface' ||
       this.rendererPreference !== 'gpu' ||
       this.sourceUnsupported ||
-      live.resultTime === null
+      !live.source ||
+      live.resultTime === null ||
+      plan?.mapRevision !== live.mapRevision
     )
       return;
-    const plan = this.boundaryPlan;
-    const cut = plan && nearestReviewCut(plan.boundaries, live.resultTime, CUT_DEADLINE_WINDOW);
+    const cut = nearestReviewCut(plan.boundaries, live.resultTime, CUT_DEADLINE_WINDOW);
     if (!cut || !this.current?.scene.webcam?.enabled) return cut;
     if (this.front.bufferedPlayback && this.canBufferIncomingFrame(cut, live)) return cut;
   }
@@ -634,10 +887,19 @@ class ManualPresentationSession {
       this.boundaryPlan?.mapRevision !== live.mapRevision
     )
       return false;
-    if (!this.renderedRangeAt(cut.time)) {
-      const transition = this.latest().cut.read(cut.time, false);
-      if (!this.readyPlaybackInputs(cut.incoming.time, cut.time, transition, cut.time))
-        return false;
+    const firstUse = reviewPlaybackFrameAtOrAfter(cut.time, this.current?.fps ?? 30);
+    const segments = this.boundaryPlan!.segments;
+    const target = reviewSegmentAtResult(segments, firstUse);
+    if (
+      !target ||
+      target.kind === 'freeze' ||
+      `video:${segments.indexOf(target)}` !== cut.incoming.segmentId
+    )
+      return false;
+    if (!this.renderedRangeAt(firstUse)) {
+      const transition = this.latest().cut.read(firstUse, false);
+      const sourceTime = previewVideoMediaTime(target, reviewSegmentSourceTime(target, firstUse));
+      if (!this.readyPlaybackInputs(sourceTime, firstUse, transition, cut.time)) return false;
     }
     const incoming = this.preparedSourceForSegment(cut.incoming.segmentId);
     const previousPhase = this.deadlineSample;
@@ -720,14 +982,7 @@ class ManualPresentationSession {
     const previous =
       last?.epoch === live.epoch && last.mapRevision === live.mapRevision ? last.resultTime : null;
     const lead = this.readyPlaybackLead(fps, 4 / fps);
-    const time = nextReviewPlaybackDeadline(
-      live.resultTime,
-      span.resultStart,
-      fps,
-      lead,
-      previous,
-      transitions
-    );
+    const time = nextReviewPlaybackDeadline(live.resultTime, fps, lead, previous, transitions);
     return time !== null && time < span.resultEnd ? time : null;
   }
 
@@ -741,18 +996,9 @@ class ManualPresentationSession {
     const target = time < segment.resultEnd ? segment : reviewSegmentAtResult(segments, time)!;
     const segmentId =
       target === segment ? live.source!.segmentId : `video:${segments.indexOf(target)}`;
-    const position: Position =
+    const position =
       target.kind === 'freeze'
-        ? {
-            ...live,
-            resultTime: time,
-            source: {
-              kind: 'freeze',
-              sourceTime: target.sourceStart,
-              mediaTime: target.frameTime!,
-              segmentId: `freeze:${target.freezeId}`,
-            },
-          }
+        ? this.positionForHeldFrame(live, target, time)
         : this.positionForVideoFrame(live, target, segmentId, time);
     return this.readyTimelineFrame(position, time);
   }
@@ -761,9 +1007,9 @@ class ManualPresentationSession {
     const live = this.latest().input.readPosition?.();
     if (live?.resultTime == null) return;
     const cut = this.deadlineCut(live);
-    const segment = this.ordinaryDeadlineSegment(live);
-    if (!segment) return;
     if (!cut) {
+      const segment = this.ordinaryDeadlineSegment(live);
+      if (!segment) return;
       const candidate = this.ordinaryFrameCandidate(live, segment);
       return candidate === undefined ? undefined : candidate !== null;
     }
@@ -783,15 +1029,16 @@ class ManualPresentationSession {
     validLast: number | null
   ) {
     const resultTime = live.resultTime;
+    const firstUse = reviewPlaybackFrameAtOrAfter(cut.time, fps);
     if (
       resultTime === null ||
       !Number.isFinite(fps) ||
       fps <= 0 ||
       resultTime >= cut.time ||
       proposedTime >= cut.time ||
-      cut.time - resultTime > JOIN_SEAM_PRIORITY_WINDOW ||
+      firstUse - resultTime > JOIN_SEAM_PRIORITY_WINDOW ||
       proposedTime - resultTime > 1 / fps + JOIN_SEAM_LEAD_EPSILON ||
-      (validLast !== null && validLast >= cut.time)
+      (validLast !== null && validLast >= firstUse)
     )
       return null;
     const snapshot = this.latest();
@@ -820,15 +1067,15 @@ class ManualPresentationSession {
       return null;
     const seamIndex = plan.segments.findIndex(
       (segment) =>
-        segment.kind !== 'cut' && segment.resultStart <= cut.time && cut.time < segment.resultEnd
+        segment.kind !== 'cut' && segment.resultStart <= firstUse && firstUse < segment.resultEnd
     );
     const seamSegment = plan.segments[seamIndex];
     if (!seamSegment || seamSegment.kind === 'freeze' || `video:${seamIndex}` !== targetSegmentId)
       return null;
-    const position = this.positionForVideoFrame(live, seamSegment, targetSegmentId, cut.time);
-    const range = this.renderedRangeAt(cut.time, description);
+    const position = this.positionForVideoFrame(live, seamSegment, targetSegmentId, firstUse);
+    const range = this.renderedRangeAt(firstUse, description);
     if (range) return { position, range };
-    const seamBlend = snapshot.cut.read(cut.time, false);
+    const seamBlend = snapshot.cut.read(firstUse, false);
     if (
       !seamBlend?.frames ||
       seamBlend.blend.plan.seam !== cut.time ||
@@ -837,7 +1084,7 @@ class ManualPresentationSession {
       return null;
     const inputs = this.readyPlaybackInputs(
       position.source!.mediaTime,
-      cut.time,
+      firstUse,
       seamBlend,
       cut.time
     );
@@ -852,7 +1099,7 @@ class ManualPresentationSession {
       !this.renderer.hasPreparedCutSide(
         description,
         { blend: seamBlend.blend, frames: seamBlend.frames },
-        cut.time,
+        firstUse,
         fps
       )
     )
@@ -876,7 +1123,6 @@ class ManualPresentationSession {
     );
     const proposedTime = nextReviewPlaybackDeadline(
       resultTime,
-      cut.time,
       fps,
       lead,
       validLast,
@@ -901,7 +1147,15 @@ class ManualPresentationSession {
       if (prepared) return prepared;
     }
     const segment = proposedSegment;
-    if (!segment || segment.kind === 'freeze') return;
+    if (!segment) return;
+    if (segment.kind === 'freeze') {
+      const current = reviewSegmentAtResult(plan.segments, resultTime);
+      if (!current || plan.spans.get(current) !== plan.spans.get(segment)) return;
+      return this.readyTimelineFrame(
+        this.positionForHeldFrame(live, segment, proposedTime),
+        proposedTime
+      );
+    }
     const segmentId = `video:${proposedIndex}`;
     const changesSource = segmentId !== live.source?.segmentId;
     if (changesSource && !this.preparedSourceForSegment(segmentId)?.ready) return;
@@ -929,11 +1183,37 @@ class ManualPresentationSession {
         return { position: live };
       }
       this.deadlineSample = next.position;
-      return next;
+      const time = next.position.resultTime;
+      const firstUse =
+        time !== null && plan?.mapRevision === live.mapRevision
+          ? reviewPlaybackFirstUse(
+              reviewSegmentAtResult(plan.segments, time),
+              time,
+              this.current?.fps ?? 30
+            )
+          : undefined;
+      return firstUse === undefined ? next : { ...next, firstUse };
     }
     if (validLast !== null && resultTime <= validLast) this.skippedRequests.add(request);
     else this.deadlineSample = null;
     return { position: live };
+  }
+
+  private positionForHeldFrame(
+    live: Position,
+    segment: ReturnType<typeof buildReviewTimeMap>[number],
+    time: number
+  ): Position {
+    return {
+      ...live,
+      resultTime: time,
+      source: {
+        kind: 'freeze',
+        sourceTime: segment.sourceStart,
+        mediaTime: segment.frameTime!,
+        segmentId: `freeze:${segment.freezeId}`,
+      },
+    };
   }
 
   private positionForVideoFrame(
@@ -980,11 +1260,13 @@ class ManualPresentationSession {
     // This session emits decimal generation values; capture keeps the admitted job's sequence.
     this.sequence = Number(request.generation);
     this.resultTime =
-      this.latest().input.playing && this.video
-        ? (position?.resultTime ??
-          this.latest().input.sourceToResult(this.video.currentTime) ??
-          request.time)
-        : request.time;
+      this.priming && this.visualStart
+        ? this.visualStart.position.resultTime!
+        : this.latest().input.playing && this.video
+          ? (position?.resultTime ??
+            this.latest().input.sourceToResult(this.video.currentTime) ??
+            request.time)
+          : request.time;
     // Independent providers need metadata; only direct HTML capture waits for its native seek.
     if (
       !this.video ||
@@ -994,7 +1276,7 @@ class ManualPresentationSession {
       throw new PendingPresentation();
     if (this.canDecodeSource() && !this.sourceReady)
       await this.prepareSource(
-        this.latest().input.playing
+        this.latest().input.playing || this.priming
           ? (position?.source?.mediaTime ?? this.video.currentTime)
           : request.scene.sourceTime,
         signal
@@ -1033,7 +1315,9 @@ class ManualPresentationSession {
           this.rendererScene(current.scene),
           current.dimensions,
           signal,
-          this.latest().input.playing && rendererPreference === 'gpu' ? current : undefined
+          (this.latest().input.playing || this.priming) && rendererPreference === 'gpu'
+            ? current
+            : undefined
         )
       ));
     this.admission.replaceAssets(prepared.allocationAssets);
@@ -1158,10 +1442,11 @@ class ManualPresentationSession {
     const plan = request && this.requestPlans.get(request);
     const sampled = plan?.position ?? this.clockSample?.position;
     const position = sampled?.resultTime === time ? sampled : undefined;
-    const sourceTime = snapshot.input.playing
-      ? (position?.source?.mediaTime ??
-        (this.clockSample?.resultTime === time ? this.clockSample.sourceTime : video.currentTime))
-      : description.sourceTime;
+    const sourceTime =
+      snapshot.input.playing || this.priming
+        ? (position?.source?.mediaTime ??
+          (this.clockSample?.resultTime === time ? this.clockSample.sourceTime : video.currentTime))
+        : description.sourceTime;
     const planned = plan?.inputs;
     if (
       planned &&
@@ -1206,9 +1491,19 @@ class ManualPresentationSession {
     }
     const borrow = transition?.lease?.retain();
     if (!borrow)
-      return this.captureFrame(description, video, prepared, inputs, transition, signal, position);
-    const attach = (frame: { value: RenderFrame; release(): void }) => ({
+      return this.captureFrame(
+        description,
+        video,
+        prepared,
+        inputs,
+        transition,
+        signal,
+        position,
+        plan?.firstUse
+      );
+    const attach = (frame: ReviewPresentationCaptureLease<RenderFrame>) => ({
       value: frame.value,
+      ...(frame.ready ? { ready: frame.ready } : {}),
       release() {
         try {
           frame.release();
@@ -1225,7 +1520,8 @@ class ManualPresentationSession {
         inputs,
         transition,
         signal,
-        position
+        position,
+        plan?.firstUse
       );
       return captured instanceof Promise
         ? captured.then(attach, (error: unknown) => {
@@ -1301,7 +1597,108 @@ class ManualPresentationSession {
     );
   }
 
+  private effectPixelLimit(fps: number | undefined) {
+    if (
+      !(this.playing || this.priming) ||
+      this.rendererPreference !== 'gpu' ||
+      !this.rollout.preparedScene ||
+      !this.rollout.readyImages
+    )
+      return;
+    return this.liveEffectPixelBudget(fps);
+  }
+
+  private liveEffectPixelBudget(fps: number | undefined) {
+    // Keep the selected output raster. Scalable live passes need no more pixels than the display.
+    const { input } = this.latest();
+    const display = resolveQuickPreviewRasterSize({
+      canonical: input.canonical,
+      css: input.css,
+      dpr: window.devicePixelRatio || 1,
+      rasterPreset: 'current',
+      pausedQuality: 'same',
+      paused: false,
+    });
+    const timeBudget = (PREVIEW_EFFECT_PIXELS_AT_30_FPS * 30) / Math.max(30, fps ?? 30);
+    return Math.min(timeBudget, display.width * display.height);
+  }
+
   private captureFrame(
+    description: Description,
+    video: HTMLVideoElement,
+    prepared: Prepared,
+    inputs: ReviewPreviewFrameInputs,
+    transition: Parameters<typeof captureReviewPreviewFrame>[0]['transition'],
+    signal: AbortSignal,
+    sampled: Position | undefined,
+    firstUse = inputs.resultTime
+  ) {
+    const capture = () =>
+      this.captureFrameMedia(description, video, prepared, inputs, transition, signal, sampled);
+    const effectPixelLimit = this.effectPixelLimit(description.fps);
+    const scope =
+      this.rollout.preparedScene &&
+      (this.playing || this.priming) &&
+      !this.interacting &&
+      this.rendererPreference === 'gpu' &&
+      (description.renderer ?? 'gpu') === 'gpu' &&
+      this.canDecodeSource()
+        ? this.renderer.prepareFrameInputs(
+            prepared,
+            {
+              resultTime: inputs.resultTime,
+              firstUse,
+              fps: description.fps ?? 30,
+              ...(effectPixelLimit !== undefined ? { effectPixelLimit } : {}),
+              ...(transition?.frames
+                ? { transition: { blend: transition.blend, frames: transition.frames } }
+                : {}),
+              ...(description.cameraTransform
+                ? { cameraOverride: description.cameraTransform }
+                : {}),
+            },
+            signal
+          )
+        : undefined;
+    if (!scope) return capture();
+    try {
+      return Promise.resolve(capture()).then(
+        (frame) => {
+          try {
+            signal.throwIfAborted();
+            frame.value.annotationInputs = scope;
+            let released = false;
+            return {
+              value: frame.value,
+              ready: scope.ready,
+              release() {
+                if (released) return;
+                released = true;
+                try {
+                  void scope.release();
+                } finally {
+                  frame.release();
+                }
+              },
+            };
+          } catch (error) {
+            void scope.release();
+            frame.release();
+            throw error;
+          }
+        },
+        (error: unknown) => {
+          void scope.release();
+          throw error;
+        }
+      );
+    } catch (error) {
+      void scope.release();
+      throw error;
+    }
+  }
+
+  private captureFrameMedia(
     description: Description,
     video: HTMLVideoElement,
     prepared: Prepared,
@@ -1312,6 +1709,8 @@ class ManualPresentationSession {
   ) {
     const { sourceTime, resultTime: time } = inputs;
     const snapshot = this.latest();
+    // Priming advances the accepted source cursor before transport starts its clock.
+    const advancing = snapshot.input.playing || (this.priming && !this.sourceDiscontinuity);
     const cameraSource = this.cameraSource;
     const cameraState = this.cameraState;
     const recordedCursorAt = this.transitionRecordedCursorAt(description, transition);
@@ -1355,7 +1754,8 @@ class ManualPresentationSession {
           cameraState,
           cameraSource,
           this.admission.cameraResources,
-          interest
+          interest,
+          advancing
         );
       try {
         if (
@@ -1363,8 +1763,8 @@ class ManualPresentationSession {
           !captured &&
           !this.sourceUnsupported &&
           !this.sourceDiscontinuity &&
-          this.playing &&
-          snapshot.input.playing &&
+          (this.playing || this.priming) &&
+          (snapshot.input.playing || this.priming) &&
           !this.interacting &&
           inputs.camera?.kind === 'sample' &&
           cameraSource?.canOverlapCapture
@@ -1543,6 +1943,7 @@ class ManualPresentationSession {
     if (
       this.disposed ||
       this.contextLost ||
+      this.diagnosed ||
       !input.playing ||
       !binding ||
       input.sourceIdentity !== this.sourceIdentity ||
@@ -1554,6 +1955,7 @@ class ManualPresentationSession {
       return;
     const acceptedMap = binding.readTimeMap?.();
     if (acceptedMap && acceptedMap.mapRevision !== position.mapRevision) {
+      if (this.boundaryPlan) this.resetBoundaryPreparation();
       this.boundaryPlan = null;
       this.releasePreparedSource();
       return;
@@ -1569,7 +1971,7 @@ class ManualPresentationSession {
       this.boundaryPlan.regions !== regions ||
       this.boundaryPlan.transitions !== cut.plans
     ) {
-      this.warmedBoundaries = new WeakSet();
+      this.resetBoundaryPreparation();
       const segments = acceptedMap?.segments ?? buildReviewTimeMap(duration, edits);
       this.boundaryPlan = {
         segments,
@@ -1581,6 +1983,33 @@ class ManualPresentationSession {
         transitions: cut.plans,
         boundaries: buildReviewPreviewBoundaries(segments, cut.plans, regions),
       };
+    }
+    if (this.rollout.preparedScene) {
+      const { sourceIdentity, seekRevision } = input;
+      const file = binding.file;
+      for (const transition of this.boundaryPlan.transitions) {
+        const firstUse = transition.seam - transition.before;
+        if (firstUse <= now || firstUse > now + SOURCE_PREPARATION_LEAD) continue;
+        const signal = this.preparationInterest();
+        if (cut.retainReadyEndpoints(transition, signal)) continue;
+        this.preparation.offer({
+          key: transition,
+          scope: signal,
+          firstUse,
+          signal,
+          tryStart: () => {
+            const snapshot = this.acceptedPreparationSnapshot(
+              position,
+              file,
+              sourceIdentity,
+              seekRevision,
+              firstUse
+            );
+            if (!snapshot) return false;
+            return snapshot.cut.prepareEndpoints(transition, signal);
+          },
+        });
+      }
     }
     const oldest = this.preparedSource;
     if (
@@ -1602,24 +2031,19 @@ class ManualPresentationSession {
       this.matchesPreparedSource(prepared, input, binding, this.boundaryPlan.segments) &&
       now <= prepared.boundary.time + SOURCE_HANDOFF_WINDOW
     ) {
-      if (
-        this.rollout.preparedScene &&
-        prepared.ready &&
-        prepared.boundary.kind === 'cut' &&
-        this.preparedSources.length === 1
-      ) {
+      if (this.rollout.preparedScene && prepared.ready && this.preparedSources.length === 1) {
         const next = this.boundaryPlan.boundaries.find(
-          (item) => item.incoming && item.time > prepared.boundary.time
+          (item) =>
+            item.incoming &&
+            item.time > prepared.boundary.time &&
+            item.time > now &&
+            item.time <= now + sourcePreparationLead(item)
         );
-        // A short keep gives the second decoder too little time if warming starts at the first handoff.
-        if (
-          next?.kind === 'cut' &&
-          next.incoming &&
-          next.time > now &&
-          next.time <= now + SOURCE_PREPARATION_LEAD &&
-          next.time - prepared.boundary.time <= SOURCE_HANDOFF_WINDOW
-        )
-          this.startIncomingSource(next, next.incoming.time, binding.file, position);
+        if (next?.incoming) {
+          const speedSamples =
+            next.kind === 'speed-exit' ? this.planSpeedSamples(next, now) : undefined;
+          this.offerIncomingSource(next, next.incoming.time, binding.file, position, speedSamples);
+        }
       }
       return;
     }
@@ -1634,7 +2058,7 @@ class ManualPresentationSession {
     if (!boundary?.incoming) return;
     const speedSamples =
       boundary.kind === 'speed-exit' ? this.planSpeedSamples(boundary, now) : undefined;
-    this.startIncomingSource(
+    this.offerIncomingSource(
       boundary,
       boundary.incoming.time,
       binding.file,
@@ -1643,21 +2067,93 @@ class ManualPresentationSession {
     );
   }
 
-  private startIncomingSource(
+  private acceptedPreparationSnapshot(
+    position: Position,
+    file: File,
+    sourceIdentity: string,
+    seekRevision: PresentationInput['seekRevision'],
+    firstUse: number
+  ) {
+    const snapshot = this.latest();
+    const { input } = snapshot;
+    const live = input.readPosition?.();
+    if (
+      this.disposed ||
+      this.contextLost ||
+      this.diagnosed ||
+      !input.playing ||
+      this.rendererPreference !== 'gpu' ||
+      input.sourceIdentity !== sourceIdentity ||
+      sourceIdentity !== this.sourceIdentity ||
+      input.cut?.file !== file ||
+      input.seekRevision !== seekRevision ||
+      !live ||
+      live.epoch !== position.epoch ||
+      live.mapRevision !== position.mapRevision ||
+      live.resultTime === null ||
+      live.resultTime >= firstUse
+    )
+      return;
+    return snapshot;
+  }
+
+  private offerIncomingSource(
     boundary: Boundaries[number],
     time: number,
     file: File,
     position: Position,
     speedSamples?: PreparedSpeedSamples
   ) {
+    if (!boundary.incoming) return;
+    const { seekRevision, sourceIdentity } = this.latest().input;
+    const demand = this.sourceDemand(time);
+    const signal = this.preparationInterest();
+    const firstUse = speedSamples?.resultStart ?? boundary.time;
+    let key: object = boundary.incoming;
+    if (speedSamples) {
+      key = this.speedPreparationKeys.get(boundary) ?? {};
+      this.speedPreparationKeys.set(boundary, key);
+    }
+    this.preparation.offer({
+      key,
+      scope: signal,
+      signal,
+      firstUse,
+      tryStart: () => {
+        if (
+          !this.acceptedPreparationSnapshot(
+            position,
+            file,
+            sourceIdentity,
+            seekRevision,
+            firstUse
+          ) ||
+          this.preparedSources.length >= 2 ||
+          !samePreviewSourceDemand(demand, this.sourceDemand(time))
+        )
+          return false;
+        return this.startIncomingSource(boundary, time, demand, file, position, speedSamples);
+      },
+    });
+  }
+
+  private startIncomingSource(
+    boundary: Boundaries[number],
+    time: number,
+    demand: PreviewSourceDemand,
+    file: File,
+    position: Position,
+    speedSamples?: PreparedSpeedSamples
+  ) {
     const input = this.latest().input;
+    const sourceIdentity = input.sourceIdentity;
     const owner: PreparedSourcePosition = {
       boundary,
       provider: createPreviewSourceProvider({ preparedPlayback: this.rollout.preparedScene }),
       controller: new AbortController(),
       sourceIdentity: input.sourceIdentity,
       file,
-      demand: this.sourceDemand(time),
+      demand,
       mapRevision: position.mapRevision,
       epoch: position.epoch,
       seekRevision: input.seekRevision,
@@ -1666,44 +2162,72 @@ class ManualPresentationSession {
       ...(speedSamples ? { speedSamples } : {}),
     };
     this.preparedSources.push(owner);
-    if (
-      boundary.kind !== 'speed-exit' &&
-      this.rollout.preparedScene &&
-      input.webcam &&
-      this.frameInputs(time, boundary.time, null).camera?.kind === 'sample'
-    ) {
-      this.cameraSource?.prepareIncomingFrame(
-        input.webcam.settings,
-        time,
-        boundary.time,
-        owner.controller.signal
-      );
+    const cameraSource = this.cameraSource;
+    const settings = input.webcam?.settings;
+    if (boundary.kind !== 'speed-exit' && this.rollout.preparedScene && settings && cameraSource) {
+      const { camera } = this.frameInputs(time, boundary.time, null);
+      if (camera?.kind === 'sample') {
+        const signal = owner.controller.signal;
+        if (camera.program && this.current)
+          this.renderer.offerSceneProgram(this.current, camera.program, signal);
+        this.preparation.offer({
+          key: owner,
+          scope: signal,
+          signal,
+          firstUse: boundary.time,
+          tryStart: () => {
+            const latest = this.acceptedPreparationSnapshot(
+              position,
+              file,
+              sourceIdentity,
+              owner.seekRevision,
+              boundary.time
+            );
+            if (
+              !latest ||
+              this.cameraSource !== cameraSource ||
+              latest.input.webcam?.settings !== settings ||
+              !this.preparedSources.includes(owner)
+            )
+              return false;
+            return cameraSource.prepareIncomingFrame(
+              settings,
+              time,
+              boundary.time,
+              signal,
+              camera.sample
+            );
+          },
+        });
+      }
     }
-    void this.warmIncomingSource(owner).catch(() => {
-      // A speculative decoder failure leaves the current decoder responsible for capture.
-    });
+    return this.warmIncomingSource(owner);
   }
 
   private prepareHiddenCamera(position: Position) {
-    if (!this.rollout.preparedScene || !this.cameraSource) return;
+    const cameraSource = this.cameraSource;
+    if (!this.rollout.preparedScene || !cameraSource) return;
     const { input } = this.latest();
     const plan = this.boundaryPlan;
+    const file = input.cut?.file;
     if (
       !input.playing ||
       this.interacting ||
       this.contextLost ||
+      !file ||
       !plan ||
       plan.mapRevision !== position.mapRevision
     ) {
-      this.cameraSource.cancelWarmFrame();
+      cameraSource.cancelWarmFrame();
       return;
     }
     const webcam = input.webcam?.settings;
     if (!webcam || !position.source || position.resultTime === null) return;
+    const { seekRevision, sourceIdentity } = input;
     const { resultTime, source } = position;
     const fps = this.current?.fps ?? 30;
     const lead = SOURCE_PREPARATION_LEAD + (this.maximumQueuedFrames() ?? 4) / fps;
-    this.cameraSource.prepareHiddenFrame(
+    cameraSource.prepareHiddenFrame(
       webcam,
       resultTime,
       (time) => {
@@ -1711,7 +2235,38 @@ class ManualPresentationSession {
         const segment = reviewSegmentAtResult(plan.segments, time);
         return segment ? reviewSegmentSourceTime(segment, time) : undefined;
       },
-      lead
+      lead,
+      (firstUse, prepare) => {
+        const signal = this.preparationInterest();
+        const segment = reviewSegmentAtResult(plan.segments, firstUse);
+        const camera =
+          segment &&
+          this.frameInputs(reviewSegmentSourceTime(segment, firstUse), firstUse, null).camera;
+        if (camera?.kind === 'sample' && camera.program && this.current)
+          this.renderer.offerSceneProgram(this.current, camera.program, signal);
+        this.preparation.offer({
+          key: cameraSource,
+          scope: signal,
+          signal,
+          firstUse,
+          tryStart: () => {
+            const latest = this.acceptedPreparationSnapshot(
+              position,
+              file,
+              sourceIdentity,
+              seekRevision,
+              firstUse
+            );
+            if (
+              !latest ||
+              this.cameraSource !== cameraSource ||
+              latest.input.webcam?.settings !== webcam
+            )
+              return false;
+            return prepare(signal);
+          },
+        });
+      }
     );
   }
 
@@ -1735,8 +2290,7 @@ class ManualPresentationSession {
         limits.maxDecodedRasterEntries,
         Math.floor(limits.maxDecodedRasterBytes / (width * height))
       ) - 2;
-    const origin = plan.spans.get(speed)!.resultStart;
-    const resultTimes = reviewSpeedFrameTimes(speed, origin, this.current?.fps ?? 30, limit);
+    const resultTimes = reviewSpeedFrameTimes(speed, this.current?.fps ?? 30, limit);
     if (resultTimes.length === 0) return;
     return {
       segmentId: `video:${next - 1}`,
@@ -1810,7 +2364,8 @@ class ManualPresentationSession {
     this.releasePreparedSource();
     this.releaseRenderedRange();
     this.cancelFixedCutPreparation();
-    this.warmedBoundaries = new WeakSet();
+    this.resetBoundaryPreparation();
+    this.resetScenePreparation();
     this.sourceProvider?.dispose();
     for (const provider of this.retiringSources) provider.dispose();
     this.retiringSources.clear();
@@ -1935,7 +2490,8 @@ class ManualPresentationSession {
     let lease: PreparedPreviewSourceLease | null = null;
     const html = this.htmlSourceProvider;
     const discontinuity =
-      !futureProvider && (this.sourceDiscontinuity || !this.latest().input.playing);
+      !futureProvider &&
+      (this.sourceDiscontinuity || !(this.latest().input.playing || this.priming));
     this.sourceDiscontinuity = false;
     const predecessor = this.sourceReads.get(provider);
     let finishRead!: () => void;
@@ -2021,53 +2577,130 @@ class ManualPresentationSession {
     this.sourceFrameCallback = null;
   }
 
-  private upcomingGpuBoundary(frame: RenderFrame) {
-    if (!this.playing || !this.boundaryPlan) return;
-    if (this.current?.scene.annotationEffects?.lane.enabled) return;
-    const period = 1 / (frame.fps ?? 30);
-    const candidate = this.boundaryPlan.boundaries.find(
-      (boundary) =>
-        boundary.kind !== 'gl' &&
-        boundary.kind !== 'speed-exit' &&
-        boundary.time >= frame.resultTime + period * 2 &&
-        boundary.time <= frame.resultTime + SOURCE_PREPARATION_LEAD &&
-        !this.warmedBoundaries.has(boundary)
+  private resetBoundaryPreparation() {
+    this.boundaryPreparationLifetime?.abort();
+    this.boundaryPreparationLifetime = undefined;
+    this.warmedBoundaries = new WeakSet();
+    this.preparationObservation = undefined;
+  }
+
+  private preparationInterest() {
+    this.boundaryPreparationLifetime ??= new AbortController();
+    return this.boundaryPreparationLifetime.signal;
+  }
+
+  private resetScenePreparation() {
+    this.scenePreparation?.controller.abort();
+    this.scenePreparation = undefined;
+  }
+
+  /** Immutable scene work survives transport-only Play/Pause updates at the same accepted position. */
+  private scenePreparationInterest(description: Description, enabled: boolean) {
+    const { input, cut } = this.latest();
+    if (
+      !enabled ||
+      !this.rollout.preparedScene ||
+      input.assetsPending ||
+      (description.renderer ?? 'gpu') !== 'gpu' ||
+      this.contextLost ||
+      this.disposed
+    ) {
+      this.resetScenePreparation();
+      return;
+    }
+    const mapRevision = input.readPosition?.()?.mapRevision;
+    const previous = this.scenePreparation;
+    const before = previous?.description;
+    const sameScene =
+      before &&
+      (before.scene === description.scene ||
+        (before.sceneKey &&
+          description.sceneKey &&
+          sameReviewPreviewSceneKey(
+            { ...before.sceneKey, context: '', recordedCursor: null },
+            { ...description.sceneKey, context: '', recordedCursor: null }
+          )));
+    if (
+      previous &&
+      before &&
+      sameScene &&
+      previous.sourceIdentity === input.sourceIdentity &&
+      previous.seekRevision === input.seekRevision &&
+      previous.mapRevision === mapRevision &&
+      previous.plans === cut.plans &&
+      before.dimensions.canonical.width === description.dimensions.canonical.width &&
+      before.dimensions.canonical.height === description.dimensions.canonical.height
+    )
+      return previous;
+    this.resetScenePreparation();
+    const scope = {
+      description,
+      sourceIdentity: input.sourceIdentity,
+      seekRevision: input.seekRevision,
+      mapRevision,
+      plans: cut.plans,
+      modelSamples: planReviewCutAnnotationSamples(cut.plans),
+      resources: planReviewSceneResourceUses(description.scene, cut.plans),
+      controller: new AbortController(),
+    };
+    this.scenePreparation = scope;
+    return scope;
+  }
+
+  private upcomingGpuBoundary(frame: RenderFrame, retainCapture?: () => () => void) {
+    if (!this.playing || !this.boundaryPlan || !this.current) return;
+    const configuration = planReviewPreviewConfiguration(
+      this.boundaryPlan.boundaries,
+      this.current.scene,
+      frame.resultTime,
+      frame.fps ?? 30,
+      SOURCE_PREPARATION_LEAD,
+      (boundary) => this.warmedBoundaries.has(boundary)
     );
-    if (!candidate) return;
-    const resultTime = candidate.time + period / 2;
+    if (!configuration) return;
+    const { key: candidate, resultTime, firstUse } = configuration;
     const transition = this.latest().cut.read(resultTime, false);
     if (
-      transition &&
-      (transition.blend.plan.type === 'gl' || !transition.frames || !transition.lease?.active)
+      !canPrepareReviewPreviewConfigurationTransition(
+        transition?.blend.plan,
+        !!transition?.frames && transition.lease?.active === true
+      )
     )
       return;
+    let transitionBorrow = transition?.lease?.retain();
+    if (transition && !transitionBorrow) return;
     const claims = this.warmedBoundaries;
     claims.add(candidate);
+    const signal = this.preparationInterest();
     return {
       value: {
+        key: candidate,
+        firstUse,
         resultTime,
+        signal,
+        ...(retainCapture
+          ? {
+              retainInputs() {
+                const releaseCapture = retainCapture();
+                const releaseTransition = transitionBorrow;
+                transitionBorrow = undefined;
+                return () => {
+                  try {
+                    releaseCapture();
+                  } finally {
+                    releaseTransition?.();
+                  }
+                };
+              },
+            }
+          : {}),
         ...(transition?.frames
           ? { transition: { blend: transition.blend, frames: transition.frames } }
           : {}),
       },
       releaseClaim: () => claims.delete(candidate),
-      release: transition?.lease?.retain(),
+      release: () => transitionBorrow?.(),
     };
-  }
-
-  private upcomingGlTransition(frame: RenderFrame) {
-    if (!this.playing || !this.boundaryPlan) return;
-    const period = 1 / (frame.fps ?? 30);
-    for (const plan of this.boundaryPlan.transitions) {
-      if (plan.type !== 'gl' || this.warmedBoundaries.has(plan)) continue;
-      const start = plan.seam - plan.before;
-      if (
-        start >= frame.resultTime + period * 2 &&
-        start <= frame.resultTime + SOURCE_PREPARATION_LEAD
-      )
-        return plan;
-    }
-    return undefined;
   }
 
   private cancelFixedCutPreparation() {
@@ -2077,72 +2710,99 @@ class ManualPresentationSession {
     this.renderer.clearFixedCutSides();
   }
 
-  private prepareUpcomingCutSides(prepared: Prepared, frame: RenderFrame) {
+  private prepareUpcomingCutSides(description: Description, frame: RenderFrame) {
     const snapshot = this.latest();
-    const scene = this.current?.scene;
+    const { input } = snapshot;
+    const file = input.cut?.file;
+    const position = input.readPosition?.();
     if (
       !this.rollout.preparedScene ||
+      this.rendererPreference !== 'gpu' ||
       !this.playing ||
-      !snapshot.input.playing ||
+      !input.playing ||
+      !file ||
+      !position ||
       this.interacting ||
       this.sourceUnsupported ||
-      !scene ||
-      scene.webcam?.enabled ||
-      frame.cameraTransform ||
-      frame.recordingHistory ||
-      frame.recordedCursorAt
+      this.current !== description
     )
       return;
 
     const fps = frame.fps ?? 30;
-    const minLead = 2 / fps;
-    const plan = snapshot.cut.plans.find(
-      (candidate) =>
-        candidate.before > 0 &&
-        candidate.after > 0 &&
-        supportsPreparedReviewCutSide(candidate, scene) &&
-        candidate.seam - frame.resultTime >= minLead &&
-        candidate.seam - candidate.before <= frame.resultTime + SOURCE_PREPARATION_LEAD
-    );
-    if (!plan) return;
+    const effectPixelLimit = frame.effectPixelLimit;
+    const demand = planUpcomingReviewCutSideInputs(
+      snapshot.cut.plans,
+      description.scene,
+      {
+        resultTime: frame.resultTime,
+        fps,
+        cameraOverride: Boolean(frame.cameraTransform),
+        recordingHistory: Boolean(frame.recordingHistory),
+      },
+      SOURCE_PREPARATION_LEAD
+    ).find((candidate) => candidate.reusable);
+    if (!demand) return;
+    const { plan, sides } = demand;
     if (this.cutSidePreparation?.plan !== plan) {
       this.cancelFixedCutPreparation();
       this.cutSidePreparation = {
         plan,
         controller: new AbortController(),
-        side: 'before',
-        pending: false,
+        keys: { before: {}, after: {} },
       };
     }
     const preparation = this.cutSidePreparation;
-    if (preparation.pending || preparation.side === 'done') return;
-    const start = plan.seam - plan.before;
-    const before = preparation.side === 'before' && start - frame.resultTime >= minLead;
-    const time = before ? start + Math.min(plan.before / 2, 0.5 / fps) : plan.seam;
-    const cut = snapshot.cut.read(time, false);
-    if (!cut?.frames || cut.failed || cut.blend.plan !== plan) return;
-    const transition = { blend: cut.blend, frames: cut.frames };
-    if (snapshot.input.recordingHistory && needsTransitionRecordedCursor(scene, cut)) return;
-    const release = cut.lease?.retain();
-    if (!release) return;
-    const work = this.renderer.prepareFixedCutSide(
-      prepared,
-      transition,
-      fps,
-      preparation.controller.signal
-    );
-    if (!work) {
-      release();
-      return;
-    }
-    preparation.side = before ? 'after' : 'done';
-    preparation.pending = true;
-    void work
-      .catch(() => false)
-      .finally(() => {
-        preparation.pending = false;
-        release();
+    const signal = preparation.controller.signal;
+    const { sourceIdentity, seekRevision } = input;
+    for (const { phase, probeTime: time, firstUse } of sides) {
+      const key = preparation.keys[phase];
+      if (this.renderer.hasPreparedCutDependency(description, key)) continue;
+      this.preparation.offer({
+        key,
+        scope: description,
+        firstUse,
+        signal,
+        rendersPixels: true,
+        tryStart: (admit) => {
+          const latest = this.acceptedPreparationSnapshot(
+            position,
+            file,
+            sourceIdentity,
+            seekRevision,
+            firstUse
+          );
+          if (!latest || this.current !== description || !latest.cut.plans.includes(plan))
+            return false;
+          if (this.renderer.hasPreparedCutDependency(description, key)) return false;
+          const { cut: provider } = latest;
+          const cut = provider.read(time, false);
+          if (cut?.failed) return false;
+          if (!cut?.frames || cut.blend.plan !== plan) return;
+          const transition = { blend: cut.blend, frames: cut.frames };
+          const recordedCursorAt = this.transitionRecordedCursorAt(description, cut);
+          if (
+            !recordedCursorAt &&
+            this.renderer.hasPreparedCutSide(description, transition, time, fps)
+          )
+            return false;
+          const release = cut.lease?.retain();
+          if (!release) return;
+          let work: Promise<boolean> | undefined;
+          try {
+            work = this.renderer.prepareFixedCutSide(description, transition, fps, signal, {
+              ...(admit ? { admit } : {}),
+              key,
+              resultTime: time,
+              effectPixelLimit,
+              ...(recordedCursorAt ? { recordedCursorAt } : {}),
+            });
+            return work?.finally(release);
+          } finally {
+            if (!work) release();
+          }
+        },
       });
+    }
   }
 
   private beforePresentationDraw(
@@ -2170,10 +2830,12 @@ class ManualPresentationSession {
   }
 
   private matchesRenderedRange(owner: PreparedRangeOwner, description: Description) {
-    const binding = this.latest().input.cut;
+    const { input } = this.latest();
+    const binding = input.cut;
     const { canonical, backing } = description.dimensions;
     const previous = owner.description;
     if (
+      input.preferences.rasterPreset === 'current' ||
       binding?.file !== owner.file ||
       binding.renderedRange?.revision !== owner.revision ||
       (description.fps ?? 30) !== (previous.fps ?? 30) ||
@@ -2193,12 +2855,19 @@ class ManualPresentationSession {
   }
 
   private releaseRenderedRange() {
+    this.cancelIdleRangePreparation();
     const owner = this.renderedRange;
     this.renderedRange = undefined;
     owner?.video?.dispose();
     owner?.controller.abort();
     owner?.renderTurn?.resume();
     owner?.ready?.dispose();
+  }
+
+  private cancelIdleRangePreparation() {
+    if (!this.idleRangePreparation) return;
+    clearTimeout(this.idleRangePreparation.timer);
+    this.idleRangePreparation = undefined;
   }
 
   private readReadyVideoClock(owner: PreparedRangeOwner, position: Position | undefined) {
@@ -2243,7 +2912,7 @@ class ManualPresentationSession {
     }
   }
 
-  private warmRenderedRange(description: Description) {
+  private warmRenderedRange(description: Description, idle = false) {
     const { input, cut } = this.latest();
     const binding = input.cut;
     const source = binding?.renderedRange;
@@ -2254,28 +2923,66 @@ class ManualPresentationSession {
       this.front?.outputKind !== 'gpu-surface' ||
       this.playing ||
       input.playing ||
+      input.preparingPlayback ||
       this.interacting ||
       input.assetsPending ||
       input.recordingHistory ||
       this.rendererPreference !== 'gpu' ||
-      this.contextLost ||
-      description.cameraTransform ||
-      description.scene.outerFadePlan?.segments.some((segment) => segment.name !== 'main') ||
-      description.scene.comments.some((comment) => !comment.renderToVideo)
-    )
+      this.contextLost
+    ) {
+      this.cancelIdleRangePreparation();
       return;
-    const transition = cut.plans.find(
-      (plan) =>
-        plan.type === 'gl' &&
-        plan.seam + plan.after > input.pausedResultTime &&
-        plan.seam - plan.before < input.pausedResultTime + 4
-    );
-    if (!transition) return;
+    }
+    const { width, height } = description.dimensions.backing;
+    if (
+      this.rollout.preparedScene &&
+      width * height > this.liveEffectPixelBudget(description.fps)
+    ) {
+      // Do not speculate on more pixels than the live renderer will need. An already
+      // completed compatible range is still useful and has no remaining preparation cost.
+      if (this.renderedRange && !this.renderedRange.ready) this.releaseRenderedRange();
+      else this.cancelIdleRangePreparation();
+      return;
+    }
+    const plan = planReviewFixedRangeUse({
+      scene: description.scene,
+      cuts: cut.plans,
+      rasterPreset: input.preferences.rasterPreset,
+      pausedResultTime: input.pausedResultTime,
+      interactiveCamera: !!description.cameraTransform,
+    });
+    if (!plan) {
+      this.cancelIdleRangePreparation();
+      return;
+    }
     const fps = description.fps ?? 30;
-    const { start, frames } = reviewTransitionFrameSpan(transition, fps);
+    const { start, frames } = reviewTransitionFrameSpan(plan.transition, fps);
     if (frames < 1 || start < 0) return;
     const end = start + frames / fps;
     if (this.renderedRange?.start === start && this.renderedRange.end === end) return;
+    if (this.rollout.preparedScene && !idle) {
+      const time = input.pausedResultTime;
+      const pending = this.idleRangePreparation;
+      if (
+        pending?.description === description &&
+        pending.time === time &&
+        pending.source === source
+      )
+        return;
+      this.releaseRenderedRange();
+      const timer = setTimeout(() => {
+        this.idleRangePreparation = undefined;
+        const latest = this.latest().input;
+        if (
+          this.current === description &&
+          latest.pausedResultTime === time &&
+          latest.cut?.renderedRange === source
+        )
+          this.warmRenderedRange(description, true);
+      }, IDLE_RANGE_PREPARATION_MS);
+      this.idleRangePreparation = { description, time, source, timer };
+      return;
+    }
     const resultEnd = supportsReviewReadyVideo()
       ? (
           binding.readTimeMap?.()?.segments ?? buildReviewTimeMap(binding.duration, binding.edits)
@@ -2299,34 +3006,74 @@ class ManualPresentationSession {
       controller: new AbortController(),
       start,
       end,
+      pending: true,
     };
     this.renderedRange = owner;
-    void source
-      .prepare(
-        {
-          start,
-          frames,
-          fps,
-          dimensions: description.dimensions,
-          ...(handoffFrames ? { handoffFrames } : {}),
-        },
-        owner.controller.signal,
-        () => this.waitForRangeRenderTurn(owner, source.playback)
-      )
-      .then((ready) => {
-        if (this.renderedRange === owner && !owner.controller.signal.aborted && ready) {
-          owner.ready = ready;
-          this.attachReadyVideo(owner);
-        } else ready?.dispose();
-      })
-      .catch(() => undefined);
+    const request = {
+      start,
+      frames,
+      fps,
+      dimensions: description.dimensions,
+      ...(handoffFrames ? { handoffFrames } : {}),
+    };
+    const signal = owner.controller.signal;
+    const prepare = () =>
+      source
+        .prepare(request, signal, () => this.waitForRangeRenderTurn(owner, source.playback))
+        .then((ready) => {
+          if (this.renderedRange === owner && !signal.aborted && ready) {
+            owner.ready = ready;
+            this.attachReadyVideo(owner);
+          } else ready?.dispose();
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          owner.pending = false;
+        });
+    if (!this.rollout.preparedScene) {
+      void prepare();
+      return;
+    }
+    const paused = input.pausedResultTime;
+    const next = reviewPlaybackFrameAtOrAfter(paused, fps);
+    const firstUse =
+      plan.firstUse > paused
+        ? plan.firstUse
+        : Math.max(start, next > paused ? next : (Math.round(next * fps) + 1) / fps);
+    let started = false;
+    this.preparation.offer({
+      key: owner,
+      scope: owner,
+      signal,
+      firstUse,
+      rendersPixels: true,
+      tryStart: () => {
+        const latest = this.latest().input;
+        if (
+          firstUse >= end ||
+          this.renderedRange !== owner ||
+          this.current !== description ||
+          latest.pausedResultTime !== paused ||
+          latest.cut?.renderedRange !== source ||
+          latest.playing ||
+          latest.preparingPlayback
+        )
+          return false;
+        started = true;
+        return prepare();
+      },
+      release: () => {
+        if (!started && this.renderedRange === owner) this.releaseRenderedRange();
+      },
+    });
   }
 
   private waitForRangeRenderTurn(
     owner: PreparedRangeOwner,
     playback: ReviewPreviewRangeSource['playback']
   ) {
-    if (owner.controller.signal.aborted || !(playback?.isBusy() ?? this.playing)) return;
+    const busy = playback?.isBusy() ?? (this.playing || this.latest().input.preparingPlayback);
+    if (owner.controller.signal.aborted || !busy) return;
     if (owner.renderTurn) return owner.renderTurn.promise;
     const { promise, resolve } = Promise.withResolvers<void>();
     let unsubscribe: (() => void) | undefined;
@@ -2426,8 +3173,9 @@ class ManualPresentationSession {
   private render = async (
     prepared: Prepared,
     frame: CapturedFrame,
-    request: { deadlineSlots?: 3 | 4 },
-    signal: AbortSignal
+    request: { scene: Description; deadlineSlots?: 3 | 4 },
+    signal: AbortSignal,
+    retainCapture?: () => () => void
   ) => {
     const position = this.requestPlans.get(request)?.position;
     if ('rangeOutput' in frame) {
@@ -2441,18 +3189,22 @@ class ManualPresentationSession {
       frame.transfer();
       return result;
     }
-    const boundary = this.upcomingGpuBoundary(frame);
+    const boundary = this.upcomingGpuBoundary(frame, retainCapture);
     const beforePresentationDraw = this.beforePresentationDraw(request, boundary?.releaseClaim);
     const preferences = this.latest().input.preferences;
-    const effectPixelLimit =
-      this.playing &&
-      this.rendererPreference === 'gpu' &&
-      preferences.rasterPreset === 'current' &&
-      this.rollout.preparedScene &&
-      this.rollout.readyImages
-        ? (PREVIEW_EFFECT_PIXELS_AT_30_FPS * 30) / Math.max(30, frame.fps ?? 30)
-        : undefined;
+    const effectPixelLimit = this.effectPixelLimit(frame.fps);
     const boundaryPlan = this.boundaryPlan;
+    const transitionPrograms =
+      !this.rollout.preparedScene &&
+      this.playing &&
+      boundaryPlan &&
+      (!position || position.mapRevision === boundaryPlan.mapRevision)
+        ? upcomingReviewCutPrograms(
+            boundaryPlan.transitions,
+            frame.resultTime + 2 / (frame.fps ?? 30),
+            frame.resultTime + REVIEW_GPU_PROGRAM_PREPARATION_LEAD
+          )
+        : undefined;
     const annotationCutInputs =
       this.playing &&
       !this.interacting &&
@@ -2466,11 +3218,34 @@ class ManualPresentationSession {
             ANNOTATION_PREPARATION_LEAD
           )
         : undefined;
+    const scenePreparation =
+      this.current === request.scene && !signal.aborted
+        ? this.scenePreparationInterest(request.scene, !this.interacting)
+        : undefined;
     const presentationFrame = {
       ...frame,
-      playback: this.playing,
+      playback: this.playing || this.priming,
+      ...(this.playing ? { preparationSignal: this.preparationInterest() } : {}),
+      ...(scenePreparation
+        ? {
+            scenePreparationSignal: scenePreparation.controller.signal,
+            annotationModelSamples: scenePreparation.modelSamples,
+            sceneResources: scenePreparation.resources,
+          }
+        : {}),
+      ...(transitionPrograms?.length ? { transitionPrograms } : {}),
       effectPixelLimit,
-      pausedAtPlaybackQuality: !this.playing && preferences.pausedQuality === 'same',
+      ...(effectPixelLimit
+        ? {
+            readEffectPlaybackPressure: () => {
+              const resultTime = this.latest().input.readPosition?.().resultTime;
+              if (this.playing && resultTime != null)
+                return { resultTime, readyFrames: this.scheduler.readyFrameCount() };
+            },
+          }
+        : {}),
+      pausedAtPlaybackQuality:
+        !this.playing && !this.priming && preferences.pausedQuality === 'same',
       ...(this.decodedSourceFrames.has(frame) &&
       (!frame.camera || this.cameraSource?.canOverlapCapture)
         ? { hasDecodedInputs: true as const }
@@ -2482,6 +3257,9 @@ class ManualPresentationSession {
         : {}),
       ...(beforePresentationDraw ? { beforePresentationDraw } : {}),
     };
+    if (!signal.aborted && !this.disposed) {
+      this.prepareUpcomingCutSides(request.scene, presentationFrame);
+    }
     const renderLive = () =>
       this.renderer.renderPresentation(prepared, presentationFrame, signal, (size, backend) => {
         const host = this.latest().input.host.current;
@@ -2505,15 +3283,6 @@ class ManualPresentationSession {
     const completed = await reviewExportPhase(signal, 'compose', renderLive).finally(() =>
       boundary?.release?.()
     );
-    if (completed.outputKind === 'gpu-surface' && !signal.aborted && !this.disposed) {
-      this.prepareUpcomingCutSides(prepared, frame);
-      const glTransition = this.upcomingGlTransition(frame);
-      if (
-        glTransition &&
-        this.renderer.prepareGlTransition?.(prepared, glTransition.selection, signal)
-      )
-        this.warmedBoundaries.add(glTransition);
-    }
     const source = this.decodedSourceFrames.has(frame) ? 'decoded' : 'compatibility';
     return this.completePresentation(prepared, completed, source, position);
   };
@@ -2608,7 +3377,7 @@ class ManualPresentationSession {
       this.playing &&
       this.rendererPreference === 'gpu' &&
       value.position?.source &&
-      value.position.source.segmentId !== this.displaySegmentId(position, displayTime)
+      !this.matchesPublicationInterval(value.position, position, displayTime)
     )
       return false as const;
     const host = this.latest().input.host.current;
@@ -2659,10 +3428,15 @@ class ManualPresentationSession {
 
   private onError = (error: unknown) => {
     this.waiting = error instanceof PendingPresentation;
+    if (this.priming && !this.waiting) this.finishVisualStart(error);
+    else if (this.priming && this.sourceUnsupported) this.visualStart?.cancel();
     this.renderedRange?.video?.advance(undefined);
     this.reportDecodedSurface(null);
     this.reportClock(false);
     if (!this.waiting) {
+      this.resetBoundaryPreparation();
+      this.resetScenePreparation();
+      this.cancelFixedCutPreparation();
       this.releasePreparedSource();
       this.reportFailureContext(error);
       this.diagnostics.reportFailure(error);
@@ -2778,6 +3552,7 @@ class ManualPresentationSession {
     this.sourceDiscontinuity = true;
     this.renderer.cancelWarmAnnotations?.();
     this.cancelFixedCutPreparation();
+    this.resetBoundaryPreparation();
     this.publications.length = 0;
     this.waiting = true;
     this.reportDecodedSurface(null);
@@ -2884,7 +3659,13 @@ class ManualPresentationSession {
   }
 
   update(description: Description, generation: number, interacting: boolean, active = true) {
-    generation = this.requestGeneration = Math.max(this.requestGeneration + 1, generation);
+    const previousPriming = this.priming;
+    const starting = this.latest().input.playing && previousPriming && this.current === description;
+    if (starting) generation = this.sequence;
+    else {
+      this.requestGeneration = Math.max(this.requestGeneration + 1, generation);
+      generation = this.requestGeneration;
+    }
     interacting = interacting || !!this.latest().input.annotationGesture;
     if (!description.annotationMove) {
       const baseline = this.movementBase,
@@ -2928,14 +3709,20 @@ class ManualPresentationSession {
       this.interacting &&
       this.current &&
       canCoalescePresentationInteraction(this.current, description);
-    const deferFrames = !input.playing && !!input.deferFrames;
+    const preparingPlayback = !input.playing && !!input.preparingPlayback;
+    const inspectorDeferral = !input.playing && !!input.deferFrames;
+    this.priming =
+      active && preparingPlayback && !!this.visualStart && !interacting && !inspectorDeferral;
+    const deferFrames = (preparingPlayback && !this.priming) || inspectorDeferral;
+    this.scenePreparationInterest(description, active && !interacting && !inspectorDeferral);
     this.pausedPosition =
       active && !input.playing && !deferFrames ? input.readPosition?.() : undefined;
     const adopted = this.scheduler.update({
       scene: description,
       generation: String(generation),
       visible: active && !deferFrames,
-      playing: input.playing,
+      playing: input.playing || this.priming,
+      priming: this.priming,
       interacting,
       frameRate:
         input.preferences.frameRate === 'current' ? null : Number(input.preferences.frameRate),
@@ -2959,6 +3746,7 @@ class ManualPresentationSession {
         this.renderer.cancelWarmAnnotations?.({ preserveCutInputs: true });
       else this.renderer.cancelWarmAnnotations?.();
       this.cancelFixedCutPreparation();
+      if (!adopted) this.resetBoundaryPreparation();
     }
     if (!coalescing && !adopted) {
       if (this.current !== description) {
@@ -2973,25 +3761,34 @@ class ManualPresentationSession {
     this.interacting = interacting;
     if (this.playing !== input.playing || !active) this.publications.length = 0;
     this.playing = active && input.playing;
+    if (
+      !this.priming &&
+      this.visualStart &&
+      (!preparingPlayback || !active || interacting || inspectorDeferral)
+    )
+      this.finishVisualStart();
+    if (!active || this.playing || this.priming || interacting || deferFrames)
+      this.cancelIdleRangePreparation();
     const range = this.renderedRange;
     if (
       range &&
       (!active ||
         interacting ||
-        deferFrames ||
+        inspectorDeferral ||
         input.assetsPending ||
         this.contextLost ||
+        (this.rollout.preparedScene && (this.playing || preparingPlayback) && !range.ready) ||
         !this.matchesRenderedRange(range, description))
     )
       this.releaseRenderedRange();
-    if (!this.playing && !input.cut?.renderedRange?.playback)
+    if (!this.playing && !preparingPlayback && !input.cut?.renderedRange?.playback)
       this.renderedRange?.renderTurn?.resume();
-    if (active && !deferFrames) this.warmRenderedRange(description);
+    if (active && !deferFrames && !this.priming) this.warmRenderedRange(description);
     const videoRange = this.renderedRange;
     if (videoRange?.video)
       videoRange.video.advance(this.readReadyVideoClock(videoRange, input.readPosition?.()));
     if (!this.playing) {
-      this.warmedBoundaries = new WeakSet();
+      this.resetBoundaryPreparation();
       this.deadlineSample = null;
     }
     const position = this.preparedSource && input.readPosition?.();
@@ -3049,6 +3846,7 @@ class ManualPresentationSession {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.finishVisualStart();
     this.releaseRenderedRange();
     this.reportDecodedSurface(null);
     this.reportClock(false);
@@ -3394,7 +4192,8 @@ async function capturePresentationCamera(
   state: PresentationCameraState,
   source: CameraSource | null,
   resources: RenderResources,
-  signal: AbortSignal
+  signal: AbortSignal,
+  advancing: boolean
 ) {
   const binding = snapshot.input.webcam;
   if (!binding || !inputs.camera) return undefined;
@@ -3416,8 +4215,8 @@ async function capturePresentationCamera(
       resultTime,
       settings: binding.settings,
       plannedSample: inputs.camera.sample,
-      playing: snapshot.input.playing,
-      ...(snapshot.input.playing
+      playing: advancing,
+      ...(advancing
         ? { liveResultTime: snapshot.input.readPosition?.().resultTime ?? resultTime }
         : {}),
       placement: split

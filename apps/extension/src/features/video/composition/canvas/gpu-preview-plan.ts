@@ -10,6 +10,7 @@ import {
 } from '../../../../contracts/effect-runtime/gpu-plan';
 import type {
   GpuPreviewPaintSource,
+  GpuPreviewMaterial,
   GpuPreviewSpotlightDimRegion,
   GpuPreviewSpotlightDimSource,
   GpuPreviewGroup,
@@ -34,8 +35,12 @@ export type Raster =
   | HTMLCanvasElement
   | OffscreenCanvas
   | ImageBitmap
+  | GpuPreviewMaterial
   | GpuPreviewPaintSource
   | GpuPreviewSpotlightDimSource;
+export function isGpuMaterial(source: GpuPreviewLayer['source']): source is GpuPreviewMaterial {
+  return 'kind' in source && source.kind === 'gpu-material';
+}
 export function isPaintSource(source: Raster): source is GpuPreviewPaintSource {
   return 'kind' in source && source.kind === 'paint';
 }
@@ -116,6 +121,7 @@ export function layerValues(layer: GpuPreviewLayer, output: Size, logical: Size)
   const opacity = layer.opacity ?? 1;
   const radius = layer.clip?.radius ?? 0;
   const lens = layer.lens;
+  const wave = layer.backgroundWave;
   const depth = layer.depth;
   const plane = depth?.planeInverse ?? [1, 0, 0, 0, 1, 0, 0, 0, 1];
   const window = depth?.window ?? r;
@@ -141,6 +147,32 @@ export function layerValues(layer: GpuPreviewLayer, output: Size, logical: Size)
     )
       throw new Error('GPU preview lens is unavailable.');
   }
+  if (
+    wave &&
+    (!Number.isFinite(wave.time) ||
+      wave.time < 0 ||
+      wave.time >= 120 ||
+      !Number.isFinite(wave.amount) ||
+      wave.amount < 0 ||
+      wave.amount > 1 ||
+      !Number.isInteger(wave.rasterHeight) ||
+      wave.rasterHeight <= 0 ||
+      lens ||
+      depth ||
+      layer.blur ||
+      layer.border ||
+      layer.orientation ||
+      layer.alphaMask ||
+      layer.operationClip ||
+      layer.tint ||
+      layer.cssFilter ||
+      layer.imageFilters ||
+      layer.source instanceof VideoFrame ||
+      isGroup(layer.source) ||
+      isPaintSource(layer.source) ||
+      isSpotlightDimSource(layer.source))
+  )
+    throw new Error('GPU preview background sampling is unavailable.');
   if (
     !m.every(Number.isFinite) ||
     !Number.isFinite(opacity) ||
@@ -197,9 +229,9 @@ export function layerValues(layer: GpuPreviewLayer, output: Size, logical: Size)
     opacity,
     layer.clip ? 1 : 0,
     layer.clip?.shape === 'hard-rect' ? 2 : layer.clip?.shape === 'ellipse' ? 1 : 0,
-    lens?.bounds.x ?? 0,
-    lens?.bounds.y ?? 0,
-    lens?.bounds.width ?? 1,
+    wave?.time ?? lens?.bounds.x ?? 0,
+    wave?.amount ?? lens?.bounds.y ?? 0,
+    wave?.rasterHeight ?? lens?.bounds.width ?? 1,
     lens?.bounds.height ?? 1,
     lens?.scale ?? 0,
     lens?.optics === 'optical' ? 1 : 0,
@@ -261,6 +293,7 @@ export function layerValues(layer: GpuPreviewLayer, output: Size, logical: Size)
 
 export type PreviewPipelineVariant = {
   border?: true;
+  backgroundWave?: true;
   blend: number;
   external: boolean;
   effects: boolean;
@@ -275,6 +308,7 @@ export function previewPipelineVariant(
 ): PreviewPipelineVariant {
   return {
     ...(layer.border ? { border: true as const } : {}),
+    ...(layer.backgroundWave ? { backgroundWave: true as const } : {}),
     blend:
       layer.blend === 'atop'
         ? 5
@@ -326,6 +360,16 @@ export function requiresGpuPreviewFilter(layer: GpuPreviewLayer) {
   return !!layer.depth || (layer.blur ?? 0) > 0;
 }
 
+function nativeRasterSize(source: VideoFrame, limit: number | undefined): Size {
+  const size = { width: source.displayWidth, height: source.displayHeight };
+  if (limit === undefined || size.width * size.height <= limit) return size;
+  const scale = Math.sqrt(limit / (size.width * size.height));
+  return {
+    width: Math.max(1, Math.floor(size.width * scale)),
+    height: Math.max(1, Math.floor(size.height * scale)),
+  };
+}
+
 /** Validate the complete graph before any resource mutation or command encoding. */
 export function validateGpuPreviewFrame(
   request: GpuPreviewRequest,
@@ -336,6 +380,12 @@ export function validateGpuPreviewFrame(
   if (request.layers.length > MAX_LAYERS) throw new Error('GPU preview layer budget exceeded.');
   validSize(request.output, maximumTextureDimension);
   validLogicalSize(request.logical);
+  const sourceRasterLimit = request.sourceRasterPixelLimit;
+  if (
+    sourceRasterLimit !== undefined &&
+    (!Number.isSafeInteger(sourceRasterLimit) || sourceRasterLimit < 1)
+  )
+    throw new Error('GPU preview source raster budget is unavailable.');
   const retainedKeys = new Set<string>();
   const packedLayers = request.retainDraws
     ? new Map<string, { layer: GpuPreviewLayer; values: ReturnType<typeof layerValues> }>()
@@ -357,6 +407,7 @@ export function validateGpuPreviewFrame(
   let layerCount = 0;
   const pipelines = new Map<string, PreviewPipelineVariant>();
   const nativeFrames = new Set<VideoFrame>();
+  const nativeRasters = new Map<VideoFrame, Size>();
   let staticFilterFrames:
     | Map<
         VideoFrame,
@@ -388,6 +439,10 @@ export function validateGpuPreviewFrame(
     raster: { source: Raster; cache?: GpuPreviewLayer['cache'] },
     path: string
   ) => {
+    if (isGpuMaterial(raster.source)) {
+      validSize(raster.source, maximumTextureDimension);
+      return;
+    }
     if (
       raster.cache?.deviceShared &&
       (typeof HTMLCanvasElement === 'undefined' ||
@@ -443,12 +498,19 @@ export function validateGpuPreviewFrame(
       packedLayers?.set(path, { layer, values });
       hasCssFilter ||= !!layer.cssFilter;
       const native = layer.source instanceof VideoFrame;
-      const rasterized =
-        layer.source instanceof VideoFrame &&
-        (requiresRasterSource(layer) || needsNativeRgbSource(layer.source));
+      const pixelProcessing = requiresRasterSource(layer);
+      const nativeRgb = layer.source instanceof VideoFrame && needsNativeRgbSource(layer.source);
+      const rasterized = native && (pixelProcessing || nativeRgb);
       const variant = previewPipelineVariant(layer, native && !rasterized);
       pipelines.set(previewPipelineKey(variant), variant);
-      if (rasterized) {
+      if (rasterized && layer.source instanceof VideoFrame) {
+        const source = layer.source;
+        const size = nativeRasterSize(source, pixelProcessing ? sourceRasterLimit : undefined);
+        validSize(size, maximumTextureDimension);
+        const previous = nativeRasters.get(source);
+        // A shared decoded input must satisfy every materialized consumer in this graph.
+        if (!previous || size.width * size.height > previous.width * previous.height)
+          nativeRasters.set(source, size);
         const conversion: PreviewPipelineVariant = {
           blend: 0,
           external: true,
@@ -463,12 +525,7 @@ export function validateGpuPreviewFrame(
       if (layer.alphaMask) {
         retainRaster(layer.alphaMask, `${path}/alpha-mask`);
       }
-      if (
-        requiresRasterSource(layer) &&
-        layer.source instanceof VideoFrame &&
-        !needsNativeRgbSource(layer.source)
-      )
-        targetKeys.add(`${path}/decoded`);
+      if (pixelProcessing && native && !nativeRgb) targetKeys.add(`${path}/decoded`);
       if (isGroup(layer.source)) {
         const group = layer.source;
         if (visiting.has(group)) throw new Error('GPU preview groups contain a cycle.');
@@ -543,6 +600,7 @@ export function validateGpuPreviewFrame(
     imageFilters,
     pipelines,
     nativeFrames,
+    nativeRasters,
     staticFilterFrames,
     glTransitions,
   };
@@ -551,6 +609,7 @@ export function validateGpuPreviewFrame(
 function isNeutralFullLayer(layer: GpuPreviewLayer, logical: Size, origin = { x: 0, y: 0 }) {
   const effects = [
     'border',
+    'backgroundWave',
     'lens',
     'blur',
     'depth',
@@ -605,14 +664,14 @@ export function isGpuPreviewGroupCopy(
 }
 
 /** An immutable fixed-size bitmap can already be the GL input texture. */
-export function isGpuPreviewRetainedBitmapCopy(
+export function isGpuPreviewRetainedRasterCopy(
   layer: GpuPreviewLayer,
   parent: Pick<GpuPreviewRequest, 'output' | 'logical'>
 ): boolean {
   const { source } = layer;
   return (
-    typeof ImageBitmap !== 'undefined' &&
-    source instanceof ImageBitmap &&
+    (isGpuMaterial(source) ||
+      (typeof ImageBitmap !== 'undefined' && source instanceof ImageBitmap)) &&
     layer.cache?.revision === source &&
     source.width === parent.output.width &&
     source.height === parent.output.height &&

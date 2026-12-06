@@ -2,13 +2,24 @@ type Waiter = {
   exclusive: boolean;
   start(): void;
 };
+type PreparationWaiter = {
+  admit(): boolean;
+  finish(release?: () => void): void;
+};
 
 /** Execution leases are separate from the caller's bounded capture and publication leases. */
 export function createReviewPreviewFrameExecution(maximum: 1 | 2) {
   const waiting: Waiter[] = [];
   let running = 0;
   let exclusive = false;
+  let sharedPreparation = false;
+  let reservedPreparation: PreparationWaiter | undefined;
   const drain = () => {
+    if (reservedPreparation && !exclusive && !sharedPreparation && running < maximum) {
+      const next = reservedPreparation;
+      reservedPreparation = undefined;
+      next.finish(next.admit() ? occupy(false, true) : undefined);
+    }
     while (waiting.length && !exclusive && running < maximum) {
       const next = waiting[0]!;
       if (next.exclusive && running) return;
@@ -16,22 +27,68 @@ export function createReviewPreviewFrameExecution(maximum: 1 | 2) {
       next.start();
     }
   };
-  const occupy = (isExclusive: boolean) => {
+  const occupy = (isExclusive: boolean, preparing = false) => {
     running++;
     exclusive = isExclusive;
+    if (preparing) sharedPreparation = true;
     let released = false;
     return () => {
       if (released) return;
       released = true;
       running--;
       if (isExclusive) exclusive = false;
+      if (preparing) sharedPreparation = false;
       drain();
     };
   };
   return {
-    tryAcquireShared(): (() => void) | undefined {
-      if (waiting.length || exclusive || running >= maximum) return;
-      return occupy(false);
+    tryAcquireExclusive(): (() => void) | undefined {
+      if (waiting.length || running) return;
+      return occupy(true);
+    },
+    /** Admit one advisory shared lease and leave further shared capacity for foreground work. */
+    tryAcquireSharedPreparation(): (() => void) | undefined {
+      if (
+        waiting.length ||
+        exclusive ||
+        sharedPreparation ||
+        reservedPreparation ||
+        running >= maximum
+      )
+        return;
+      return occupy(false, true);
+    },
+    /** One admitted dependency may reserve the next existing shared slot, subject to live revalidation. */
+    reserveSharedPreparation(
+      admit: () => boolean,
+      signal: AbortSignal
+    ): Promise<(() => void) | undefined> | undefined {
+      const permitted = () => {
+        try {
+          return !signal.aborted && admit();
+        } catch {
+          return false;
+        }
+      };
+      if (sharedPreparation || reservedPreparation || !permitted()) return;
+      return new Promise((resolve) => {
+        const cancel = () => {
+          if (reservedPreparation !== waiter) return;
+          reservedPreparation = undefined;
+          waiter.finish();
+          drain();
+        };
+        const waiter: PreparationWaiter = {
+          admit: permitted,
+          finish(release) {
+            signal.removeEventListener('abort', cancel);
+            resolve(release);
+          },
+        };
+        reservedPreparation = waiter;
+        signal.addEventListener('abort', cancel, { once: true });
+        drain();
+      });
     },
     acquire(isExclusive: boolean, signal: AbortSignal): Promise<() => void> {
       signal.throwIfAborted();

@@ -54,6 +54,7 @@ interface PendingVerificationJob {
   readonly digest: string;
   dispatched: boolean;
   readonly job: number;
+  readonly result: Promise<EffectRuntimeDocumentVerificationResult>;
   resolve(result: EffectRuntimeDocumentVerificationResult): void;
   readonly source: string;
   timer: ReturnType<typeof setTimeout> | undefined;
@@ -324,25 +325,32 @@ export function createEffectRuntimeDocumentVerifier(
       ) {
         return Promise.resolve({ code: 'inputRejected', ok: false });
       }
+      for (const entry of pending.values()) {
+        if (entry.digest !== digest || entry.source !== source) continue;
+        // A shared check has one deadline and one caller that reports startup failure.
+        return entry.result.then((result) =>
+          !result.ok && result.startupFailureCode ? { code: result.code, ok: false } : result
+        );
+      }
       if (pending.size >= EFFECT_RUNTIME_RESOURCE_LIMITS.maxQueueDepth) {
         return Promise.resolve({ code: 'queueDepthExceeded', ok: false });
       }
       const activeStartup = ensureStartup();
       if (!activeStartup) return Promise.resolve(createUnavailableResult());
-      return new Promise<EffectRuntimeDocumentVerificationResult>((resolve) => {
-        const job = ++nextJob;
-        const entry: PendingVerificationJob = {
-          deadline: 0,
-          digest,
-          dispatched: false,
-          job,
-          resolve,
-          source,
-          timer: undefined,
-        };
-        pending.set(job, entry);
-        if (activeStartup.ready) attachReadyWorker(activeStartup);
+      const { promise, resolve } = Promise.withResolvers<EffectRuntimeDocumentVerificationResult>();
+      const job = ++nextJob;
+      pending.set(job, {
+        deadline: 0,
+        digest,
+        dispatched: false,
+        job,
+        result: promise,
+        resolve,
+        source,
+        timer: undefined,
       });
+      if (activeStartup.ready) attachReadyWorker(activeStartup);
+      return promise;
     },
   };
 }

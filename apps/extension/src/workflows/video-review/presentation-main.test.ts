@@ -452,6 +452,7 @@ it('reuses transition endpoint admission in edit-local time and closes the endpo
     })
   );
   expect(io.samples).toHaveLength(3);
+  expect(io.single).toHaveBeenCalledWith(0.499);
   expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
   frame.release();
 });

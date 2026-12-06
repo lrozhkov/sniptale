@@ -27,6 +27,8 @@ it('updates open hints, dismisses gestures and restores native descriptions', as
       )
     );
     const button = host.querySelector('button')!;
+    button.style.setProperty('anchor-name', '--existing-anchor');
+    const measure = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
     const over = () =>
       act(() => button.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
     over();
@@ -35,6 +37,10 @@ it('updates open hints, dismisses gestures and restores native descriptions', as
     act(() => vi.advanceTimersByTime(1));
     const tooltip = host.querySelector('[role="tooltip"]')!;
     expect(tooltip.textContent).toBe(hint);
+    expect(measure).not.toHaveBeenCalled();
+    const anchorName = (tooltip as HTMLElement).style.getPropertyValue('position-anchor');
+    expect(anchorName).toMatch(/^--review-timeline-hint-/);
+    expect(button.style.getPropertyValue('anchor-name')).toBe(`--existing-anchor, ${anchorName}`);
     expect(tooltip.closest('dialog')).not.toBeNull();
     expect(button.getAttribute('aria-describedby')).toContain(tooltip.id);
     expect(button.hasAttribute('title')).toBe(false);
@@ -49,6 +55,7 @@ it('updates open hints, dismisses gestures and restores native descriptions', as
     expect(host.querySelector('[role="tooltip"]')).toBeNull();
     expect(button.getAttribute('title')).toBe('Native');
     expect(button.getAttribute('aria-describedby')).toBe('existing');
+    expect(button.style.getPropertyValue('anchor-name')).toBe('--existing-anchor');
     expect(button.closest('section')?.getAttribute('title')).toBe('Timeline');
     over();
     act(() => button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
@@ -78,6 +85,7 @@ it('updates open hints, dismisses gestures and restores native descriptions', as
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Native');
   } finally {
     act(() => root.unmount());
+    vi.restoreAllMocks();
     host.remove();
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -902,6 +910,91 @@ it('hides redundant toolbar hints and keeps hints for compact, clipped, and stat
     act(() => toolbarAlert.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
     act(() => vi.advanceTimersByTime(500));
     expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Catalog failed to load');
+  } finally {
+    vi.restoreAllMocks();
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps a clicked toolbar action dismissed across icon replacement until pointer exit', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (playing: boolean) =>
+    root.render(
+      <dialog open>
+        <section data-ui="gallery.videoReview.timeline">
+          <ReviewTimelineHints />
+          <div data-ui="gallery.videoReview.toolbar">
+            <button title={playing ? 'Pause' : 'Play'} aria-label={playing ? 'Pause' : 'Play'}>
+              <span key={String(playing)} aria-hidden="true" />
+            </button>
+          </div>
+        </section>
+      </dialog>
+    );
+  try {
+    act(() => render(false));
+    const button = host.querySelector('button')!;
+    const icon = button.firstElementChild!;
+    act(() => icon.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Play');
+    act(() => icon.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    act(() => window.dispatchEvent(new MouseEvent('pointerup')));
+    act(() => icon.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })));
+    await act(async () => render(true));
+    expect(button.firstElementChild).not.toBe(icon);
+    act(() =>
+      button.firstElementChild!.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+    );
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    expect(button.hasAttribute('title')).toBe(false);
+    expect(button.getAttribute('aria-label')).toBe('Pause');
+    act(() => button.dispatchEvent(new MouseEvent('pointerleave')));
+    expect(button.getAttribute('title')).toBe('Pause');
+    act(() => button.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Pause');
+    act(() => button.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(150));
+    act(() => button.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Pause');
+
+    // A keyboard user can leave and return to the action without moving the pointer.
+    const originalMatches = button.matches.bind(button);
+    let keyboardVisible = false;
+    vi.spyOn(button, 'matches').mockImplementation((selector) =>
+      selector === ':hover'
+        ? true
+        : selector === ':focus-visible'
+          ? keyboardVisible
+          : originalMatches(selector)
+    );
+    const outside = document.createElement('button');
+    host.querySelector('dialog')!.append(outside);
+    act(() => button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    act(() => button.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
+    act(() => window.dispatchEvent(new MouseEvent('pointerup')));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    act(() =>
+      button.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: outside }))
+    );
+    keyboardVisible = true;
+    act(() =>
+      button.dispatchEvent(new FocusEvent('focusin', { bubbles: true, relatedTarget: outside }))
+    );
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Pause');
   } finally {
     vi.restoreAllMocks();
     act(() => root.unmount());

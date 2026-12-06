@@ -8,7 +8,7 @@ import {
 import type {
   EffectRuntimeFrameInputs,
   EffectRuntimeFrameResult,
-  EffectRuntimeSceneResult,
+  EffectRuntimeCommandResult,
 } from './types';
 
 /** Only unconsumed, bounded raster inputs may travel back on a reference miss. */
@@ -53,21 +53,23 @@ export function returnEffectRuntimeRetryInputs(
   };
 }
 
-export function collectEffectRuntimeResultBitmaps(result: EffectRuntimeSceneResult): ImageBitmap[] {
+export function collectEffectRuntimeResultBitmaps(
+  result: EffectRuntimeCommandResult
+): ImageBitmap[] {
   if (result.kind === 'gpu-plan')
     return result.resources.flatMap((resource) =>
       resource.kind === 'paint' ? [] : [resource.bitmap]
     );
   return result.kind === 'frame'
     ? [result.bitmap]
-    : result.code === 'cacheMiss'
+    : result.kind === 'error' && result.code === 'cacheMiss'
       ? Object.values(result.retryInputs ?? {}).map(({ bitmap }) => bitmap)
       : [];
 }
 
 export function matchesEffectRuntimeRetryInputs(
   expected: EffectRuntimeFrameInputs,
-  result: EffectRuntimeSceneResult
+  result: EffectRuntimeCommandResult
 ): boolean {
   if (result.kind !== 'error' || result.code !== 'cacheMiss') return true;
   const inputs = result.retryInputs ?? {};

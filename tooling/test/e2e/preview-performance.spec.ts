@@ -117,6 +117,7 @@ import {
   performanceCommentOperations,
   performanceWatermark,
   performanceSourceStyles,
+  performanceSourceFilterStack,
   performanceWebcam,
   performanceCaptions,
   performanceEdits,
@@ -380,6 +381,7 @@ async function installRecipe(page: Page, recipe: Recipe) {
   const cursor = performanceCursorState(recipe);
   const textClips = performanceTextClips(recipe);
   const sourceStyles = performanceSourceStyles(recipe, fixture.duration, document.edits);
+  const sourceFilters = performanceSourceFilterStack(recipe);
   const watermark = performanceWatermark(recipe, before.watermark);
   const webcam = performanceWebcam(recipe, before.webcam);
   const crop = performanceScenario(recipe).crop
@@ -433,6 +435,7 @@ async function installRecipe(page: Page, recipe: Recipe) {
     ...(audio ? { audio } : {}),
     ...performanceCaptions(recipe),
     ...(sourceStyles.length ? { sourceStyles } : {}),
+    ...(sourceFilters ? { sourceFilters } : {}),
     canvas: { width: sourceProfile.width, height: sourceProfile.height, ...(crop ? { crop } : {}) },
     ...(feedback
       ? { keyAnimations: feedback.keyAnimations, clickAnimations: feedback.clickAnimations }
@@ -503,6 +506,7 @@ async function installRecipe(page: Page, recipe: Recipe) {
     reviewAdvancedContentBaseline(row.advanced)
   );
   if (sourceStyles.length) expect(admitted.advancedContent.sourceStyles).toEqual(sourceStyles);
+  if (sourceFilters) expect(admitted.advancedContent.sourceFilters).toEqual(sourceFilters);
   if (crop) expect(admitted.advancedContent.canvas?.crop).toEqual(crop);
   if (watermark) expect(admitted.advancedContent.watermark).toEqual(watermark);
   if (sound === 'staggered') {

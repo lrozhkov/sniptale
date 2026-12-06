@@ -76,6 +76,12 @@ export interface ReviewTransportAudioRequest {
   seekRevision: number;
 }
 
+/** The mounted preview may accept one independent visual start requirement. */
+export type ReviewTransportVisualStart = (
+  request: ReviewTransportAudioRequest,
+  signal: AbortSignal
+) => Promise<void> | undefined;
+
 /** Derived accepted temporal data; this does not own or mutate the project document. */
 export interface ReviewTransportTimeMapSnapshot {
   readonly mapRevision: number;
@@ -237,6 +243,8 @@ class ReviewTransportController {
   private sourceTime = 0;
   private openingNativeTime: number | undefined;
   private preparation: AbortController | null = null;
+  private visualStart: { prepare: ReviewTransportVisualStart; lifetime: AbortController } | null =
+    null;
   private recovery: Recovery | null = null;
   private automaticRecoveryUsed = false;
   private seekRevision = 0;
@@ -306,6 +314,19 @@ class ReviewTransportController {
   subscribeNativeVisualGated = (listener: () => void): (() => void) => {
     this.nativeVisualGatedListeners.add(listener);
     return () => this.nativeVisualGatedListeners.delete(listener);
+  };
+
+  /** Only the mounted visual owner can prepare its first output. Detachment releases its gate. */
+  registerVisualStart = (prepare: ReviewTransportVisualStart): (() => void) => {
+    if (this.disposed) return () => {};
+    this.visualStart?.lifetime.abort();
+    const owner = { prepare, lifetime: new AbortController() };
+    this.visualStart = owner;
+    return () => {
+      if (this.visualStart !== owner) return;
+      this.visualStart = null;
+      owner.lifetime.abort();
+    };
   };
 
   /** Synchronous owner-scoped decoded GPU surface lease publication and revocation. */
@@ -877,6 +898,8 @@ class ReviewTransportController {
     if (this.disposed) return;
     this.deactivate();
     this.disposed = true;
+    this.visualStart?.lifetime.abort();
+    this.visualStart = null;
     this.decodedSurface = null;
     this.positionListeners.clear();
     this.statusListeners.clear();
@@ -1447,6 +1470,34 @@ class ReviewTransportController {
     return true;
   }
 
+  private prepareVisualOutput(request: ReviewTransportAudioRequest, interest: AbortSignal) {
+    const owner = this.visualStart;
+    if (!owner || this.configuration.silent) return;
+    const signal = AbortSignal.any([interest, owner.lifetime.signal]);
+    if (signal.aborted) return;
+    let work: Promise<void> | undefined;
+    try {
+      work = owner.prepare(request, signal);
+    } catch {
+      return Promise.resolve(false);
+    }
+    if (!work) return;
+    return new Promise<boolean>((resolve) => {
+      const finish = (ready: boolean) => {
+        signal.removeEventListener('abort', cancel);
+        resolve(ready);
+      };
+      // A detached preview cannot hold transport; an interrupted intent is rejected below.
+      const cancel = () => finish(true);
+      signal.addEventListener('abort', cancel, { once: true });
+      void work.then(
+        () => finish(true),
+        () => finish(signal.aborted)
+      );
+      if (signal.aborted) cancel();
+    });
+  }
+
   private async startPlayback() {
     this.nativeSuspended = false;
     this.suspensionBlockedForPlay = false;
@@ -1463,15 +1514,14 @@ class ReviewTransportController {
     try {
       if (!this.prepareNativePlaybackPosition()) return;
       this.publishStatus();
+      const request = { position: this.readPosition(), seekRevision: this.seekRevision };
+      const visual = this.prepareVisualOutput(request, controller.signal);
       const preparation =
-        this.configuration.silent ||
-        this.dependencies.audio.prepare(controller.signal, {
-          position: this.readPosition(),
-          seekRevision: this.seekRevision,
-        });
+        this.configuration.silent || this.dependencies.audio.prepare(controller.signal, request);
       const ready = typeof preparation === 'boolean' ? preparation : await preparation;
       if (!this.current(revision, sourceId)) return;
       if (!ready) {
+        controller.abort();
         this.preparation = null;
         this.desiredPlaying = false;
         this.mode = 'paused';
@@ -1479,6 +1529,11 @@ class ReviewTransportController {
         return;
       }
       failureKind = 'play';
+      if (visual) {
+        const visualReady = await visual;
+        if (!this.current(revision, sourceId)) return;
+        if (!visualReady) throw new Error('Visual playback preparation failed.');
+      }
       if (!this.hold) await this.resumeNative();
       if (!this.current(revision, sourceId)) return;
       // Native play readiness can advance media, cross a cut or reach a hold.

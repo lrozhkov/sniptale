@@ -38,7 +38,9 @@ export interface SourceImageFilterProgram {
 export function sourceImageFilterTick(projectTime: number): number {
   if (!Number.isFinite(projectTime) || Math.abs(projectTime * 30) > Number.MAX_SAFE_INTEGER)
     throw new SourceImageFilterError();
-  return Math.floor(projectTime * 30) >>> 0;
+  // An exact frame time and its WebCodecs microsecond timestamp identify the same phase.
+  // Half a microsecond is the maximum rounding error of that representation.
+  return Math.floor(projectTime * 30 + 30 / 2e6) >>> 0;
 }
 /** Three scratch targets suffice: retain the current filter input and ping-pong the other two. */
 export function compileSourceImageFilters(

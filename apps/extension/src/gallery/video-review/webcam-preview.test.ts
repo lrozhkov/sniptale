@@ -525,8 +525,18 @@ it('prepares the first visible camera sample within the planned source lead', as
   f.settings.offsetSeconds = 0.75;
   await vi.waitFor(() => expect(f.events.loaded).toHaveBeenCalledWith(10));
 
-  f.source.prepareHiddenFrame(f.settings, 1, (time) => time, 1.2);
+  const offer = vi.fn<NonNullable<Parameters<typeof f.source.prepareHiddenFrame>[4]>>();
+  f.source.prepareHiddenFrame(f.settings, 1, (time) => time, 1.2, offer);
+  expect(f.acquire).not.toHaveBeenCalled();
+  const [firstUse, prepare] = offer.mock.calls[0]!;
+  expect(firstUse).toBe(2);
+  const cancelled = new AbortController();
+  cancelled.abort();
+  expect(prepare(cancelled.signal)).toBe(false);
+  expect(f.acquire).not.toHaveBeenCalled();
+  const running = prepare();
   expect(f.acquire).toHaveBeenCalledOnce();
+  await running;
   await vi.waitFor(() => expect(f.source.canOverlapCapture).toBe(true));
   expect(f.acquire.mock.calls[0]![0][0].time).toBeCloseTo(1.15, 2);
 });
@@ -597,6 +607,34 @@ it.each(['seeking', 'pause'] as const)(
     if (frame.status === 'ready') frame.frame.release();
   }
 );
+
+it('does not warm a retired hidden interest while a visible capture owns the decoder', async () => {
+  const f = canonicalCamera();
+  f.settings.hiddenRanges = [{ id: 'hidden', start: 0, end: 2 }];
+  const offer = vi.fn<NonNullable<Parameters<typeof f.source.prepareHiddenFrame>[4]>>();
+  const release = Promise.withResolvers<void>();
+  const read = f.acquire.getMockImplementation()!;
+  f.acquire.mockImplementationOnce(async (...args) => {
+    await release.promise;
+    return read(...args);
+  });
+  await vi.waitFor(() => expect(f.events.loaded).toHaveBeenCalledWith(10));
+  f.source.prepareHiddenFrame(f.settings, 1.5, (time) => time, 0.6, offer);
+  const capture = f.source.captureFrame(
+    { sourceTime: 3, settings: f.settings, playing: true },
+    f.resources,
+    new AbortController().signal
+  );
+  try {
+    await vi.waitFor(() => expect(f.acquire).toHaveBeenCalledOnce());
+    expect(offer.mock.calls[0]![1]()).toBe(false);
+    expect(f.acquire).toHaveBeenCalledOnce();
+  } finally {
+    release.resolve();
+    const result = await capture;
+    if (result.status === 'ready') result.frame.release();
+  }
+});
 
 it('predecodes again when playback returns to a hidden range after a visible camera frame', async () => {
   const f = canonicalCamera();
@@ -687,6 +725,60 @@ it('keeps canonical camera decoding sequential while the primary video is held',
   ]);
 });
 
+it.each([false, true])(
+  'preserves admitted camera captures with cancellation %s',
+  async (cancel) => {
+    const f = canonicalCamera();
+    const runAcquire = f.acquire.getMockImplementation()!;
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let holding = true;
+    let queued: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+    f.acquire.mockImplementation(async (...args) => {
+      if (!holding) return runAcquire(...args);
+      if (f.acquire.mock.calls.length === 1) {
+        entered.resolve();
+        await release.promise;
+        holding = false;
+        queued?.resolve();
+      } else {
+        queued?.reject(new canonicalProvider.PreviewSourceSupersededError());
+        const current = Promise.withResolvers<void>();
+        queued = current;
+        await current.promise;
+      }
+      return runAcquire(...args);
+    });
+    const capture = (time: number, signal = new AbortController().signal) =>
+      f.source.captureFrame(
+        { sourceTime: time, resultTime: time, settings: f.settings, playing: true },
+        f.resources,
+        signal
+      );
+    const first = capture(0.5);
+    await entered.promise;
+    const second = new AbortController();
+    const captures = [first, capture(0.6, second.signal), capture(0.7)];
+    const settled = Promise.allSettled(captures);
+    await Promise.resolve();
+    if (cancel) second.abort();
+    release.resolve();
+    const results = await settled;
+    for (const result of results)
+      if (result.status === 'fulfilled' && result.value.status === 'ready')
+        result.value.frame.release();
+    expect(
+      results.map((result) =>
+        result.status === 'fulfilled' ? result.value.status : result.reason.name
+      )
+    ).toEqual(['ready', cancel ? 'AbortError' : 'ready', 'ready']);
+    expect(f.acquire.mock.calls.map(([demands]) => demands[0].time)).toEqual(
+      cancel ? [0.5, 0.7] : [0.5, 0.6, 0.7]
+    );
+    expect(f.events.failed).not.toHaveBeenCalled();
+  }
+);
+
 it.each(['ready', 'outgoing failure', 'seek', 'unavailable', 'late', 'changed settings'] as const)(
   'hands off the camera cut while the staged input is %s',
   async (operation) => {
@@ -732,10 +824,7 @@ it.each(['ready', 'outgoing failure', 'seek', 'unavailable', 'late', 'changed se
       if (ahead.status !== 'ready') throw new Error('Expected the staged camera frame');
       expect(ahead.frame.representedMediaTime).toBe(2.5);
       ahead.frame.release();
-      const before = await capture(1.36, 1.36);
-      if (before.status !== 'ready') throw new Error('Expected the outgoing camera frame');
-      expect(before.frame.representedMediaTime).toBe(0.4);
-      before.frame.release();
+      const before = capture(1.36, 1.36);
       const incoming = await capture(3.25, 1.4);
       if (incoming.status !== 'ready') throw new Error('Expected the incoming camera frame');
       expect(incoming.frame.representedMediaTime).toBe(2.5);
@@ -755,6 +844,10 @@ it.each(['ready', 'outgoing failure', 'seek', 'unavailable', 'late', 'changed se
         expect(previous.frame.representedMediaTime).toBe(0.4);
         previous.frame.release();
       }
+      const previous = await before;
+      if (previous.status !== 'ready') throw new Error('Expected the outgoing camera frame');
+      expect(previous.frame.representedMediaTime).toBe(0.4);
+      previous.frame.release();
       expect(f.dispose).toHaveBeenCalledOnce();
     } else {
       if (operation === 'seek') stage.abort();
@@ -783,6 +876,49 @@ it.each(['ready', 'outgoing failure', 'seek', 'unavailable', 'late', 'changed se
     f.source.dispose();
   }
 );
+
+it('keeps the staged camera decoder through admitted reads when preparation ends', async () => {
+  const f = canonicalCamera();
+  const capture = (sourceTime: number, resultTime: number, liveResultTime = resultTime) =>
+    f.source.captureFrame(
+      { sourceTime, resultTime, liveResultTime, settings: f.settings, playing: true },
+      f.resources,
+      new AbortController().signal
+    );
+  const initial = await capture(0.5, 0.5);
+  if (initial.status !== 'ready') throw new Error('Expected the current camera frame');
+  initial.frame.release();
+  const lease = await f.acquire.mock.results[0]!.value;
+  const held = Promise.withResolvers<typeof lease>();
+  const staged = {
+    acquire: vi
+      .fn()
+      .mockResolvedValueOnce(lease)
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValue(lease),
+    retainSources: vi.fn(),
+    dispose: vi.fn(),
+  };
+  vi.mocked(canonicalProvider.createPreviewSourceProvider).mockReturnValueOnce(staged);
+  const preparation = new AbortController();
+  await f.source.prepareIncomingFrame(f.settings, 2, 1, preparation.signal);
+  const first = capture(2, 1, 0.95);
+  await vi.waitFor(() => expect(staged.acquire).toHaveBeenCalledTimes(2));
+  const second = capture(2.04, 1.04, 0.96);
+  const captures = Promise.all([first, second]);
+  await Promise.resolve();
+  preparation.abort();
+  const disposedDuringReads = staged.dispose.mock.calls.length;
+  held.resolve(lease);
+  for (const result of await captures) {
+    expect(result.status).toBe('ready');
+    if (result.status === 'ready') result.frame.release();
+  }
+  expect(disposedDuringReads).toBe(0);
+  expect(staged.acquire.mock.calls.map(([demands]) => demands[0].time)).toEqual([2, 2, 2.04]);
+  expect(staged.dispose).toHaveBeenCalledOnce();
+  expect(f.events.failed).not.toHaveBeenCalled();
+});
 
 it.each(['abort', 'dispose'] as const)(
   'releases late canonical camera after %s',

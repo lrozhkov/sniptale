@@ -8,6 +8,7 @@ import {
   EncodedVideoPacketSource,
   Input,
   Mp4OutputFormat,
+  WebMOutputFormat,
   Output,
 } from 'mediabunny';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
@@ -181,4 +182,72 @@ it.each([
 ])('bounds measured packet rate %s to %s', async (rate, expected) => {
   const file = await videoAtPacketRate(rate);
   expect((await inspectReviewMedia(file, new AbortController().signal)).frameRate).toBe(expected);
+});
+
+/** WebM stores these exact authored frame intervals as millisecond-quantized PTS. */
+async function quantizedWebm(rate: number, variableAfter = Infinity) {
+  const bytes = await readFile('tooling/test/e2e/fixtures/review-vp8-opus.webm');
+  const input = new Input({ source: new BlobSource(new Blob([bytes])), formats: ALL_FORMATS });
+  try {
+    const track = (await input.getPrimaryVideoTrack())!;
+    const decoderConfig = (await track.getDecoderConfig())!;
+    const target = new BufferTarget();
+    const output = new Output({ target, format: new WebMOutputFormat() });
+    const source = new EncodedVideoPacketSource(track.codec!);
+    output.addVideoTrack(source);
+    await output.start();
+    let frame = 0;
+    const repetitions = Number.isFinite(variableAfter) ? 3 : 1;
+    for (let repeat = 0; repeat < repetitions; repeat++) {
+      for await (const packet of new EncodedPacketSink(track).packets()) {
+        const time =
+          frame < variableAfter
+            ? frame / rate
+            : variableAfter / rate + ((frame - variableAfter) * 2) / rate;
+        const duration = frame++ < variableAfter ? 1 / rate : 2 / rate;
+        await source.add(packet.clone({ timestamp: time, duration }), { decoderConfig });
+      }
+    }
+    source.close();
+    await output.finalize();
+    return new Blob([target.buffer!]);
+  } finally {
+    input.dispose();
+  }
+}
+
+async function indexedTiming(file: Blob) {
+  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+  try {
+    const track = (await input.getPrimaryVideoTrack())!;
+    return {
+      average: (await track.computePacketStats(Infinity, { metadataOnly: true })).averagePacketRate,
+      metrics: await track.computeFrameRateMetrics({ targetPacketCount: Infinity }),
+    };
+  } finally {
+    input.dispose();
+  }
+}
+
+it.each([30, 60])(
+  'uses the verified constant %s FPS grid instead of the quantized packet average',
+  async (fps) => {
+    const file = await quantizedWebm(fps);
+    const { average, metrics } = await indexedTiming(file);
+    expect(metrics).toMatchObject({ underlyingFrameRate: fps, frameRateIsConstant: true });
+    expect(average).not.toBe(fps);
+    const index = await inspectReviewMedia(file, new AbortController().signal);
+    expect(index.frameRate).toBe(fps);
+    expect(resolveReviewOutputProfile(index, createQuickEditAdvancedState()).fps).toBe(fps);
+  }
+);
+
+it('keeps the measured packet average when the initially constant grid varies later in the recording', async () => {
+  const file = await quantizedWebm(60, 280);
+  const { average, metrics } = await indexedTiming(file);
+  expect(metrics.probedPacketCount).toBeGreaterThan(280);
+  expect(metrics.frameRateIsConstant).toBe(false);
+  expect(average).toBeLessThan(60);
+  const index = await inspectReviewMedia(file, new AbortController().signal);
+  expect(index.frameRate).toBe(average);
 });

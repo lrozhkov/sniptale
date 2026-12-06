@@ -419,7 +419,11 @@ class PresentationMain {
     const blend = reviewCutTransitionAt(mapped.localTime, this.transitions);
     if (this.transitionPlan !== (blend?.plan ?? null)) this.releaseTransition();
     if (blend && !this.transitionFrames) {
-      this.transitionFrames = createReviewTransitionFrames(this.transitionSink!, signal);
+      this.transitionFrames = createReviewTransitionFrames(
+        this.transitionSink!,
+        signal,
+        this.resolution
+      );
       this.transitionPlan = blend.plan;
     }
     let camera: Awaited<ReturnType<Camera['readFrame']>> = null;

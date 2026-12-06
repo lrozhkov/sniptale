@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
-import { createEffectRuntimeFailure } from '../../contracts/effect-runtime/identity';
+import {
+  createEffectRuntimeFailure,
+  getEffectRuntimeIdentity,
+} from '../../contracts/effect-runtime/identity';
 import { closeEffectRuntimeBitmaps } from '../../contracts/effect-runtime/bitmap-lifetime';
 import type {
   EffectRuntimeFrameFailure,
@@ -13,6 +16,8 @@ import * as sandboxRender from './effect-runtime-sandbox-render';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import {
+  EFFECT_RUNTIME_SANDBOX_CANCEL_MODEL,
+  EFFECT_RUNTIME_SANDBOX_MODEL_AWAITING_ADMISSION,
   EFFECT_RUNTIME_SANDBOX_READY_MESSAGE,
   type EffectRuntimeRenderMessage,
 } from '../../contracts/effect-runtime/types';
@@ -376,6 +381,402 @@ it('authenticates a preloaded transport without posting a frame until requested'
   expect(requests).toHaveLength(1);
   executor.dispose();
   for (const port of ports) port.close();
+});
+
+it('acknowledges model inputs on the same transport before rendering the real frame', async () => {
+  installSynchronousMessageChannel();
+  const executor = createEffectRuntimeSandboxExecutor({ compositionBackend: 'gpu-scene' });
+  const context = executor.modelPreparationContext;
+  const iframe = document.querySelector('iframe')!;
+  const requests: EffectRuntimeRenderMessage[] = [];
+  const ports: MessagePort[] = [];
+  installSandboxResponder(iframe, requests, ports, (request) => {
+    const identity = getEffectRuntimeIdentity(request);
+    const acknowledged = {
+      documentId: request.documentRef.id,
+      assetSelectionId: request.assetSelectionRef.id,
+    };
+    if (request.kind === 'verifyModelInputs')
+      return { ...identity, acknowledged, kind: 'model-inputs-verified' };
+    if (request.kind === 'prepareModel')
+      return {
+        ...identity,
+        acknowledged,
+        kind: 'model-ready',
+        modelCache: { revision: 0, sequence: 1 },
+      };
+    return {
+      ...identity,
+      acknowledged,
+      kind: 'frame',
+      modelCache: { revision: 1, sequence: 2 },
+      height: request.renderHeight,
+      width: request.renderWidth,
+      bitmap: new FakeImageBitmap(request.renderWidth, request.renderHeight),
+    };
+  });
+  iframe.dispatchEvent(new Event('load'));
+  try {
+    const command = createRequest();
+    const verified = executor.verifyModelInputs!(command);
+    expect(verified).toBeDefined();
+    await expect(verified).resolves.toMatchObject({ kind: 'model-inputs-verified' });
+    expect(executor.hasPreparedModel!(command)).toBe(false);
+    let prepared: ReturnType<NonNullable<typeof executor.prepareModel>>;
+    await vi.waitFor(() => {
+      prepared ??= executor.prepareModel!(command);
+      expect(prepared).toBeDefined();
+    });
+    await expect(prepared).resolves.toMatchObject({
+      kind: 'model-ready',
+      modelCache: { revision: 0, sequence: 1 },
+    });
+    expect(executor.hasPreparedModel!(command)).toBe(true);
+    const actual = {
+      ...command,
+      effectInstanceId: 'next-instance',
+      requestId: 'actual-frame',
+      renderWidth: 9,
+      renderHeight: 8,
+      time: 0.5,
+    };
+    const frame = await executor.renderFrame(actual);
+    expect(frame).toMatchObject({ kind: 'frame', requestId: 'actual-frame', width: 9, height: 8 });
+    if (frame.kind === 'frame') frame.bitmap.close();
+    expect(executor.hasPreparedModel!(command)).toBe(false);
+    expect(executor.hasPreparedModel!(actual)).toBe(true);
+    expect(requests.map(({ kind }) => kind)).toEqual([
+      'verifyModelInputs',
+      'prepareModel',
+      'renderFrame',
+    ]);
+    expect(requests[0]!.documentRef).toEqual({ id: command.documentRef.id, source: '{}' });
+    expect(requests[1]!.documentRef).toEqual({ id: command.documentRef.id });
+    expect(requests[1]!.assetSelectionRef).toEqual({ id: command.assetSelectionRef.id });
+    expect(requests[2]!.documentRef).toEqual({ id: command.documentRef.id });
+    expect(requests[2]!.assetSelectionRef).toEqual({ id: command.assetSelectionRef.id });
+    expect(requests[2]!.time).toBe(0.5);
+    expect(executor.modelPreparationContext).toBe(context);
+    expect(document.querySelector('iframe')).toBe(iframe);
+  } finally {
+    executor.dispose();
+    for (const port of ports) port.close();
+  }
+});
+
+it('does not post an advisory model after its interest ends during payload assembly', async () => {
+  installSynchronousMessageChannel();
+  const executor = createEffectRuntimeSandboxExecutor({ compositionBackend: 'gpu-scene' });
+  const iframe = document.querySelector('iframe')!;
+  const requests: EffectRuntimeRenderMessage[] = [];
+  const ports: MessagePort[] = [];
+  const interest = new AbortController();
+  const assembly = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  installSandboxResponder(iframe, requests, ports, (request, _index, reply) => {
+    const acknowledgement = {
+      documentId: request.documentRef.id,
+      assetSelectionId: request.assetSelectionRef.id,
+    };
+    reply?.postMessage({
+      ...getEffectRuntimeIdentity(request),
+      acknowledged: acknowledgement,
+      ...(request.kind === 'prepareModel'
+        ? { kind: 'model-ready' }
+        : {
+            kind: 'frame',
+            width: request.renderWidth,
+            height: request.renderHeight,
+            bitmap: new FakeImageBitmap(request.renderWidth, request.renderHeight),
+          }),
+    });
+  });
+  iframe.dispatchEvent(new Event('load'));
+  try {
+    const command = createRequest();
+    const model = {
+      ...command,
+      async materializeImmutablePayloads() {
+        assembly.resolve();
+        await release.promise;
+        return command.materializeImmutablePayloads();
+      },
+    };
+    let prepared: ReturnType<NonNullable<typeof executor.prepareModel>>;
+    await vi.waitFor(() => {
+      prepared ??= executor.prepareModel!(model, interest.signal);
+      expect(prepared).toBeDefined();
+    });
+    await assembly.promise;
+    interest.abort();
+    release.resolve();
+    await expect(prepared).resolves.toMatchObject({ kind: 'error', code: 'stale' });
+    expect(requests).toHaveLength(0);
+    const rendered = await executor.renderFrame({ ...command, requestId: 'foreground' });
+    if (rendered.kind === 'frame') rendered.bitmap.close();
+    expect(rendered).toMatchObject({ kind: 'frame', requestId: 'foreground' });
+  } finally {
+    release.resolve();
+    executor.dispose();
+    for (const port of ports) port.close();
+  }
+});
+
+it('uses the admitted model reply port to cancel held broker work', async () => {
+  installSynchronousMessageChannel();
+  const executor = createEffectRuntimeSandboxExecutor({ compositionBackend: 'gpu-scene' });
+  const iframe = document.querySelector('iframe')!;
+  const requests: EffectRuntimeRenderMessage[] = [];
+  const ports: MessagePort[] = [];
+  const atBroker = Promise.withResolvers<() => void>();
+  const canceled = vi.fn();
+  const interest = new AbortController();
+  installSandboxResponder(iframe, requests, ports, (request, _index, reply) => {
+    if (reply) {
+      reply.onmessage = ({ data }) => canceled(data);
+      reply.start();
+    }
+    atBroker.resolve(() => {
+      const receipt = canceled.mock.calls.length
+        ? createEffectRuntimeFailure(request, 'stale')
+        : {
+            ...getEffectRuntimeIdentity(request),
+            kind: 'model-ready',
+            acknowledged: {
+              documentId: request.documentRef.id,
+              assetSelectionId: request.assetSelectionRef.id,
+            },
+          };
+      reply?.postMessage(receipt);
+    });
+  });
+  iframe.dispatchEvent(new Event('load'));
+  try {
+    const command = createRequest();
+    let prepared: ReturnType<NonNullable<typeof executor.prepareModel>>;
+    await vi.waitFor(() => {
+      prepared ??= executor.prepareModel!(command, interest.signal);
+      expect(prepared).toBeDefined();
+    });
+    const finish = await atBroker.promise;
+    interest.abort();
+    finish();
+    await expect(prepared).resolves.toMatchObject({ kind: 'error', code: 'stale' });
+    expect(canceled).toHaveBeenCalledExactlyOnceWith('sniptale:effect-runtime:cancel-model');
+    expect(document.querySelector('iframe')).toBe(iframe);
+  } finally {
+    executor.dispose();
+    for (const port of ports) port.close();
+  }
+});
+
+it.each(['aborted', 'deadline'] as const)(
+  'refuses a model offer on an asynchronous port when preparation interest is %s',
+  async (reason) => {
+    const control = new MessageChannel();
+    const received = Promise.withResolvers<MessagePort>();
+    const interest = new AbortController();
+    let canAdmit = true;
+    const cancellations = reason === 'aborted' ? 2 : 1;
+    control.port2.onmessage = (event) => received.resolve(event.ports[0]!);
+    const request: EffectRuntimeRenderMessage = { ...createWireRequest(), kind: 'prepareModel' };
+    const active = new Set<PendingEffectRuntimeRequest>();
+    const pending = new PendingEffectRuntimeRequest({
+      active,
+      current: { controlPort: control.port1 },
+      request,
+      timeoutMs: 2000,
+      signal: interest.signal,
+      canAuthorizeModel: () => canAdmit,
+      clearSession: vi.fn(),
+    });
+    const result = pending.start();
+    const reply = await received.promise;
+    const messages: unknown[] = [];
+    try {
+      if (reason === 'aborted') interest.abort();
+      else canAdmit = false;
+      reply.postMessage(EFFECT_RUNTIME_SANDBOX_MODEL_AWAITING_ADMISSION);
+      reply.onmessage = ({ data }) => {
+        messages.push(data);
+        if (messages.length === cancellations)
+          reply.postMessage(createEffectRuntimeFailure(request, 'stale'));
+      };
+      await expect(result).resolves.toMatchObject({ kind: 'error', code: 'stale' });
+      expect(messages).toEqual(
+        Array.from({ length: cancellations }, () => EFFECT_RUNTIME_SANDBOX_CANCEL_MODEL)
+      );
+      expect(active.size).toBe(0);
+    } finally {
+      reply.close();
+      control.port1.close();
+      control.port2.close();
+      pending.finish(createEffectRuntimeFailure(request, 'crashed'));
+    }
+  }
+);
+
+it('preserves both active and both waiting frame entries with a model pending', async () => {
+  installSynchronousMessageChannel();
+  const executor = createEffectRuntimeSandboxExecutor({ compositionBackend: 'gpu-scene' });
+  const iframe = document.querySelector('iframe')!;
+  const requests: EffectRuntimeRenderMessage[] = [];
+  const ports: MessagePort[] = [];
+  const replies: (() => void)[] = [];
+  installSandboxResponder(iframe, requests, ports, (request, index, reply) => {
+    const identity = getEffectRuntimeIdentity(request);
+    const acknowledged = {
+      documentId: request.documentRef.id,
+      assetSelectionId: request.assetSelectionRef.id,
+    };
+    replies[index - 1] = () =>
+      reply?.postMessage({
+        ...identity,
+        acknowledged,
+        ...(request.kind === 'prepareModel'
+          ? { kind: 'model-ready' }
+          : {
+              kind: 'frame',
+              width: request.renderWidth,
+              height: request.renderHeight,
+              bitmap: new FakeImageBitmap(request.renderWidth, request.renderHeight),
+            }),
+      });
+  });
+  iframe.dispatchEvent(new Event('load'));
+  try {
+    let prepared: ReturnType<NonNullable<typeof executor.prepareModel>>;
+    const model = createRequest();
+    await vi.waitFor(() => {
+      prepared ??= executor.prepareModel!(model);
+      expect(replies).toHaveLength(1);
+    });
+    expect(executor.prepareModel!({ ...model, requestId: 'other-model' })).toBeUndefined();
+    const frames = Array.from({ length: 4 }, (_, n) =>
+      executor.renderFrame({ ...createRequest(), requestId: 'actual-frame-' + n })
+    );
+    await vi.waitFor(() => expect(replies).toHaveLength(3));
+    replies[1]!();
+    replies[2]!();
+    await vi.waitFor(() => expect(replies).toHaveLength(5));
+    replies[3]!();
+    replies[4]!();
+    for (const result of await Promise.all(frames)) {
+      expect(result.kind).toBe('frame');
+      if (result.kind === 'frame') result.bitmap.close();
+    }
+    replies[0]!();
+    await expect(prepared).resolves.toMatchObject({ kind: 'model-ready' });
+  } finally {
+    executor.dispose();
+    for (const port of ports) port.close();
+  }
+});
+
+it.each(['timeout', 'crashed'] as const)(
+  'preserves a real frame and its pixel context when advisory model work returns %s',
+  async (code) => {
+    installSynchronousMessageChannel();
+    const executor = createEffectRuntimeSandboxExecutor({ compositionBackend: 'gpu-scene' });
+    const iframe = document.querySelector('iframe')!;
+    const frameContext = executor.gpuFrameReuseContext;
+    const modelContext = executor.modelPreparationContext;
+    const requests: EffectRuntimeRenderMessage[] = [];
+    const ports: MessagePort[] = [];
+    const modelReply = Promise.withResolvers<() => void>();
+    const frameReply = Promise.withResolvers<() => void>();
+    installSandboxResponder(iframe, requests, ports, (request, _index, reply) => {
+      if (request.kind === 'prepareModel') {
+        modelReply.resolve(() => reply?.postMessage(createEffectRuntimeFailure(request, code)));
+        return;
+      }
+      frameReply.resolve(() =>
+        reply?.postMessage({
+          ...getEffectRuntimeIdentity(request),
+          acknowledged: {
+            documentId: request.documentRef.id,
+            assetSelectionId: request.assetSelectionRef.id,
+          },
+          kind: 'frame',
+          width: request.renderWidth,
+          height: request.renderHeight,
+          bitmap: new FakeImageBitmap(request.renderWidth, request.renderHeight),
+        })
+      );
+    });
+    iframe.dispatchEvent(new Event('load'));
+    try {
+      const command = createRequest();
+      let prepared: ReturnType<NonNullable<typeof executor.prepareModel>>;
+      await vi.waitFor(() => {
+        prepared ??= executor.prepareModel!(command);
+        expect(prepared).toBeDefined();
+      });
+      await modelReply.promise;
+      const required = executor.renderFrame({ ...command, requestId: 'foreground' });
+      const complete = await frameReply.promise;
+      (await modelReply.promise)();
+      await expect(prepared).resolves.toMatchObject({ kind: 'error', code });
+      complete();
+      const rendered = await required;
+      if (rendered.kind === 'frame') rendered.bitmap.close();
+      expect(rendered).toMatchObject({ kind: 'frame', requestId: 'foreground' });
+      expect(executor.gpuFrameReuseContext).toBe(frameContext);
+      expect(executor.modelPreparationContext).not.toBe(modelContext);
+      expect(document.querySelector('iframe')).toBe(iframe);
+    } finally {
+      executor.dispose();
+      for (const port of ports) port.close();
+    }
+  }
+);
+
+it('preserves confirmed frame and model contexts after an independent verification fails', async () => {
+  installSynchronousMessageChannel();
+  const executor = createEffectRuntimeSandboxExecutor({ compositionBackend: 'gpu-scene' });
+  const iframe = document.querySelector('iframe')!;
+  const requests: EffectRuntimeRenderMessage[] = [];
+  const ports: MessagePort[] = [];
+  installSandboxResponder(iframe, requests, ports, (request) => {
+    if (request.kind === 'verifyModelInputs') return createEffectRuntimeFailure(request, 'crashed');
+    return {
+      ...getEffectRuntimeIdentity(request),
+      acknowledged: {
+        documentId: request.documentRef.id,
+        assetSelectionId: request.assetSelectionRef.id,
+      },
+      kind: 'frame',
+      height: request.renderHeight,
+      width: request.renderWidth,
+      bitmap: new FakeImageBitmap(request.renderWidth, request.renderHeight),
+    };
+  });
+  iframe.dispatchEvent(new Event('load'));
+  try {
+    const command = createRequest();
+    const first = await executor.renderFrame(command);
+    expect(first.kind).toBe('frame');
+    if (first.kind === 'frame') first.bitmap.close();
+    const frameContext = executor.gpuFrameReuseContext;
+    const modelContext = executor.modelPreparationContext;
+    await expect(
+      executor.verifyModelInputs!({
+        ...command,
+        requestId: 'future-verification',
+        documentRef: { id: 'c'.repeat(64) },
+      })
+    ).resolves.toMatchObject({ code: 'crashed', kind: 'error' });
+    expect(executor.modelPreparationContext).toBe(modelContext);
+    expect(executor.gpuFrameReuseContext).toBe(frameContext);
+    const following = await executor.renderFrame({ ...command, requestId: 'following' });
+    expect(following.kind).toBe('frame');
+    if (following.kind === 'frame') following.bitmap.close();
+    expect(requests[2]!.documentRef).toEqual({ id: command.documentRef.id });
+    expect(requests[2]!.assetSelectionRef).toEqual({ id: command.assetSelectionRef.id });
+  } finally {
+    executor.dispose();
+    for (const port of ports) port.close();
+  }
 });
 
 it('keeps plan-only parent requests on the negotiated path and refuses bitmap requests', async () => {
@@ -869,5 +1270,56 @@ it('keeps both admitted requests alive across cold worker startup and serialized
     executor.dispose();
     for (const port of ports) port.close();
     vi.useRealTimers();
+  }
+});
+
+it('declines a resident cache miss without rematerializing inputs or retiring the session', async () => {
+  installSynchronousMessageChannel();
+  const manager = new EffectRuntimeSandboxSessionManager(document, {
+    loadTimeoutMs: 100,
+    requestTimeoutMs: 100,
+    compositionBackend: 'gpu-scene',
+  });
+  const command = createRequest();
+  const requests: EffectRuntimeRenderMessage[] = [];
+  const ports: MessagePort[] = [];
+  try {
+    expect(manager.prepareResidentGpuFrame?.(command, undefined, () => true)).toBeUndefined();
+    const initial = manager.prepareGpuFrame(command);
+    const iframe = document.querySelector('iframe');
+    if (!iframe?.contentWindow) throw new Error('Expected sandbox iframe');
+    installCacheRetryResponder(iframe, requests, ports);
+    iframe.dispatchEvent(new Event('load'));
+    const ready = await initial;
+    if (ready.kind === 'frame') ready.bitmap.close();
+    expect(ready.kind).toBe('frame');
+    const exact = { ...command, requestId: 'resident-advisory' };
+    const materialize = vi.fn(exact.materializeImmutablePayloads);
+    exact.materializeImmutablePayloads = materialize;
+    const withdrawn = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+    await expect(
+      manager.prepareResidentGpuFrame?.(exact, undefined, withdrawn)
+    ).resolves.toMatchObject({
+      kind: 'error',
+      code: 'stale',
+    });
+    expect(requests).toHaveLength(1);
+    expect(document.querySelector('iframe')).toBe(iframe);
+    const advisory = manager.prepareResidentGpuFrame?.(exact, undefined, () => true);
+    expect(advisory).toBeDefined();
+    await expect(advisory).resolves.toMatchObject({ kind: 'error', code: 'cacheMiss' });
+    expect(materialize).not.toHaveBeenCalled();
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.documentRef).toEqual({ id: command.documentRef.id });
+    expect(document.querySelector('iframe')).toBe(iframe);
+    expect(manager.prepareResidentGpuFrame?.(exact, undefined, () => true)).toBeUndefined();
+    const required = manager.prepareGpuFrame({ ...exact, requestId: 'required' });
+    await expect(required).resolves.toMatchObject({ kind: 'error', code: 'resourceLimit' });
+    expect(materialize).toHaveBeenCalledOnce();
+    expect(requests).toHaveLength(3);
+    expect(requests[2]!.documentRef.source).toBe('{}');
+  } finally {
+    manager.dispose();
+    for (const port of ports) port.close();
   }
 });

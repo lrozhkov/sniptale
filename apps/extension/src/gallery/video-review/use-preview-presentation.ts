@@ -111,7 +111,12 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
   if (lifetime.current?.key !== lifetimeKey) lifetime.current = createPresentationSlot(lifetimeKey);
   const owner = lifetime.current;
   const status = reported.key === lifetimeKey ? reported.status : inactiveMetadata;
-  const cut = useReviewCutTransitionProvider(active ? input.cut : undefined, true, owner.admit);
+  const cut = useReviewCutTransitionProvider(
+    active ? input.cut : undefined,
+    true,
+    owner.admit,
+    input.seekRevision
+  );
   const latest = useRef({ input, cut, placement });
   latest.current = { input, cut, placement };
   const onCommentPreview = useCallback((id: string, position: { x: number; y: number } | null) => {
@@ -182,7 +187,12 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
       );
     }
     owner.current?.update(current.description, current.generation, !!interacting, active);
-  }, [active, owner, key, interacting, reportPresentation]);
+  }, [active, owner, key, interacting, input.playing, input.preparingPlayback, reportPresentation]);
+  const registerVisualStart = input.registerVisualStart;
+  useLayoutEffect(() => {
+    if (!active || !owner.current || !registerVisualStart) return;
+    return registerVisualStart(owner.current.prepareVisualStart);
+  }, [active, owner, registerVisualStart]);
   useEffect(
     () =>
       input.annotationMovement?.subscribe((instance) => {

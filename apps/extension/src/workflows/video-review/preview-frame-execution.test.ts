@@ -69,3 +69,48 @@ it('rejects an already aborted acquisition and preserves serial capacity', async
   first();
   (await next)();
 });
+
+it('reserves the next shared slot for an admitted dependency without increasing capacity', async () => {
+  const owner = createReviewPreviewFrameExecution(2);
+  const signal = new AbortController().signal;
+  const first = await owner.acquire(false, signal);
+  const second = await owner.acquire(false, signal);
+  let foregroundStarted = false;
+  const foreground = owner.acquire(false, signal).then((release) => {
+    foregroundStarted = true;
+    return release;
+  });
+  const reserved = owner.reserveSharedPreparation(() => true, signal);
+  expect(reserved).toBeDefined();
+  expect(owner.reserveSharedPreparation(() => true, signal)).toBeUndefined();
+  first();
+  const prep = await reserved;
+  expect(prep).toBeTypeOf('function');
+  expect(foregroundStarted).toBe(false);
+  second();
+  const releaseForeground = await foreground;
+  expect(foregroundStarted).toBe(true);
+  releaseForeground();
+  prep!();
+});
+
+it.each(['reserve lost', 'cancelled'] as const)(
+  'returns the free slot to foreground when the dependency is %s',
+  async (reason) => {
+    const owner = createReviewPreviewFrameExecution(2);
+    const signal = new AbortController().signal;
+    const interest = new AbortController();
+    let permitted = true;
+    const first = await owner.acquire(false, signal);
+    const second = await owner.acquire(false, signal);
+    const foreground = owner.acquire(false, signal);
+    const reserved = owner.reserveSharedPreparation(() => permitted, interest.signal);
+    expect(reserved).toBeDefined();
+    if (reason === 'reserve lost') permitted = false;
+    else interest.abort();
+    first();
+    expect(await reserved).toBeUndefined();
+    (await foreground)();
+    second();
+  }
+);

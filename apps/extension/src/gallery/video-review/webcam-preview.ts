@@ -82,7 +82,11 @@ type PlaybackCapture = CaptureRequest & {
   playing: boolean;
   liveResultTime?: number | undefined;
 };
-type CameraDecoder = { provider: PreviewSourceProvider; reads: number };
+type CameraDecoder = {
+  provider: PreviewSourceProvider;
+  reads: number;
+  readTail?: Promise<void>;
+};
 type IncomingCamera = {
   decoder: CameraDecoder;
   settings: QuickEditWebcam;
@@ -150,8 +154,10 @@ function createWebcamSource(
   });
   let warmInterest: AbortController | undefined;
   let warmAttempted = false;
+  let warmRevision = 0;
   const abort = new AbortController();
   const cancelWarmFrame = () => {
+    warmRevision++;
     if (!warmInterest) return;
     warmInterest.abort();
     warmInterest = undefined;
@@ -159,9 +165,11 @@ function createWebcamSource(
   };
   const releaseIncoming = () => {
     const previous = incoming;
+    if (!previous) return;
     incoming = undefined;
-    previous?.detach();
-    previous?.decoder.provider.dispose();
+    previous.detach();
+    retiring = previous.decoder;
+    releaseRetired();
   };
   const releaseRetired = () => {
     if (!retiring || retiring.reads > 0) return;
@@ -292,7 +300,8 @@ function createWebcamSource(
     webcam: QuickEditWebcam,
     resultTime: number,
     sourceAt: (time: number) => number | undefined,
-    lead: number
+    lead: number,
+    offer?: (firstUse: number, prepare: (signal?: AbortSignal) => Promise<void> | false) => void
   ) {
     if (
       !canonical ||
@@ -331,42 +340,64 @@ function createWebcamSource(
     }
     // Sample behind the opening edge so actual playback can advance from the warmed decoder.
     const time = Math.max(0, opening.time - metadata.frameDuration);
-    warmAttempted = true;
-    const controller = new AbortController();
-    warmInterest = controller;
-    decoder ??= createDecoder();
-    void decoder.provider
-      .acquire(
-        [{ id: 'camera', url, time, rangeStart: 0, rangeEnd: metadata.duration }],
-        controller.signal
+    const sourceUrl = url;
+    const duration = metadata.duration;
+    const revision = warmRevision;
+    const prepare = (interest?: AbortSignal): Promise<void> | false => {
+      if (
+        unsupported ||
+        disposed ||
+        warmAttempted ||
+        warmRevision !== revision ||
+        url !== sourceUrl ||
+        metadata.duration !== duration ||
+        interest?.aborted
       )
-      .then(
-        (lease) => {
-          if (!lease) return;
-          try {
-            if (!controller.signal.aborted && lease.bindings.get('camera')?.source.toVideoFrame)
-              decodedCameraReady = true;
-          } finally {
-            lease.release();
-          }
-        },
-        () => undefined
-      )
-      .finally(() => {
-        if (warmInterest === controller) warmInterest = undefined;
-      });
+        return false;
+      warmAttempted = true;
+      const controller = new AbortController();
+      warmInterest = controller;
+      const signal = interest ? AbortSignal.any([interest, controller.signal]) : controller.signal;
+      decoder ??= createDecoder();
+      return decoder.provider
+        .acquire(
+          [{ id: 'camera', url: sourceUrl, time, rangeStart: 0, rangeEnd: duration }],
+          signal
+        )
+        .then(
+          (lease) => {
+            if (!lease) return;
+            try {
+              if (!signal.aborted && lease.bindings.get('camera')?.source.toVideoFrame)
+                decodedCameraReady = true;
+            } finally {
+              lease.release();
+            }
+          },
+          () => undefined
+        )
+        .finally(() => {
+          if (warmInterest !== controller) return;
+          warmInterest = undefined;
+          if (signal.aborted) warmAttempted = false;
+        });
+    };
+    if (offer) offer(after, prepare);
+    else void prepare();
   }
 
   function prepareIncomingFrame(
     webcam: QuickEditWebcam,
     sourceTime: number,
     resultTime: number,
-    signal: AbortSignal
-  ) {
-    if (!canonical || unsupported || disposed || incoming || retiring || !url || signal.aborted)
-      return;
-    const mapped = quickEditWebcamFrameAt(webcam, sourceTime, metadata.duration, resultTime);
-    if (!mapped) return;
+    signal: AbortSignal,
+    plannedSample?: ReviewPreviewCameraSample
+  ): Promise<void> | false | undefined {
+    if (!canonical || unsupported || disposed || !url || signal.aborted) return false;
+    if (incoming || retiring) return;
+    const mapped =
+      plannedSample ?? quickEditWebcamFrameAt(webcam, sourceTime, metadata.duration, resultTime);
+    if (!mapped) return false;
     const cancel = () => {
       if (incoming === candidate) releaseIncoming();
     };
@@ -379,7 +410,7 @@ function createWebcamSource(
     };
     incoming = candidate;
     signal.addEventListener('abort', cancel, { once: true });
-    void candidate.decoder.provider
+    return candidate.decoder.provider
       .acquire(
         [{ id: 'camera', url, time: mapped.time, rangeStart: 0, rangeEnd: metadata.duration }],
         signal
@@ -589,9 +620,15 @@ function createWebcamSource(
       if (!url) throw new Error('Camera source is unavailable.');
       cancelWarmFrame();
       const current = selectDecoder(request);
+      const previousRead = current.readTail;
+      const read = Promise.withResolvers<void>();
+      current.readTail = read.promise;
       current.reads++;
       let lease: import('../../workflows/video/preview-source').PreviewSourceLease | null;
       try {
+        // The provider replaces queued interest. Each admitted frame owns its camera read.
+        if (previousRead) await previousRead;
+        interest.throwIfAborted();
         lease = await current.provider.acquire(
           [{ id: 'camera', url, time: mapped.time, rangeStart: 0, rangeEnd: metadata.duration }],
           interest,
@@ -605,6 +642,8 @@ function createWebcamSource(
         if (!interest.aborted) fail();
         throw error;
       } finally {
+        read.resolve();
+        if (current.readTail === read.promise) delete current.readTail;
         current.reads--;
         releaseRetired();
       }

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { reviewTimeLabel } from './controls';
 import { formatReviewAriaKeyshortcuts } from './keyboard-context';
@@ -300,6 +300,7 @@ export function ReviewTimelineHints() {
   const anchor = useRef<HTMLSpanElement>(null);
   const tooltip = useRef<HTMLDivElement>(null);
   const id = useId();
+  const anchorName = `--review-timeline-hint-${id.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
   const dismiss = useRef<() => void>(() => {});
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [hint, setHint] = useState<{ text: string; target: HTMLElement; host: Element } | null>(
@@ -312,16 +313,20 @@ export function ReviewTimelineHints() {
     let active: HTMLElement | null = null;
     let activeSuppressed = false;
     let activeSuppressedToolbar = false;
+    let activePressedToolbar = false;
     let hadReviewHint = false;
     let nativeTitle: string | null = null;
     let gesturing = false;
     const ancestorTitles = new Map<Element, string>();
     const suppressedTitles = new Map<Element, { title: string; addedAriaLabel: boolean }>();
     let describedBy: string | null = null;
+    let restoreAnchor: (() => void) | undefined;
     const hide = () => {
       clearTimeout(timer);
       clearTimeout(leaveTimer.current);
       watchHint.disconnect();
+      restoreAnchor?.();
+      restoreAnchor = undefined;
       if (active && !activeSuppressed) {
         active.removeAttribute('data-review-native-hint');
         if (nativeTitle !== null && !active.hasAttribute('title'))
@@ -340,6 +345,7 @@ export function ReviewTimelineHints() {
       active = null;
       activeSuppressed = false;
       activeSuppressedToolbar = false;
+      activePressedToolbar = false;
       hadReviewHint = false;
       nativeTitle = null;
       describedBy = null;
@@ -384,7 +390,7 @@ export function ReviewTimelineHints() {
       if (!target) return;
       if (activeSuppressed) {
         if (!target.isConnected) return hide();
-        if (activeSuppressedToolbar && !suppressedTitles.has(target)) {
+        if ((activeSuppressedToolbar || activePressedToolbar) && !suppressedTitles.has(target)) {
           const addedTitle = target.getAttribute('title');
           if (addedTitle !== null) {
             const canAddAriaLabel =
@@ -477,6 +483,10 @@ export function ReviewTimelineHints() {
     dismiss.current = hide;
     const show = (event: Event) => {
       clearTimeout(leaveTimer.current);
+      if (activePressedToolbar && event.target instanceof Node && active?.contains(event.target)) {
+        if (event.type !== 'focusin' || gesturing || !active.matches(':focus-visible')) return;
+        hide();
+      }
       const isTouch = event instanceof PointerEvent && event.pointerType === 'touch';
       const target =
         event.target instanceof Element
@@ -541,6 +551,16 @@ export function ReviewTimelineHints() {
           return;
         }
         target.setAttribute('aria-describedby', [describedBy, id].filter(Boolean).join(' '));
+        const previous = target.style.getPropertyValue('anchor-name');
+        const priority = target.style.getPropertyPriority('anchor-name');
+        const names = previous && previous !== 'none' ? `${previous}, ${anchorName}` : anchorName;
+        target.style.setProperty('anchor-name', names, priority);
+        restoreAnchor = () => {
+          if (target.style.getPropertyValue('anchor-name') === names) {
+            if (previous) target.style.setProperty('anchor-name', previous, priority);
+            else target.style.removeProperty('anchor-name');
+          }
+        };
         setHint({
           text: formatReviewTimelineHintText(target, raw),
           target,
@@ -549,6 +569,7 @@ export function ReviewTimelineHints() {
       }, 500);
     };
     const leave = (event: Event) => {
+      if (activePressedToolbar && event.type === 'pointerout') return;
       const related =
         event instanceof PointerEvent || event instanceof FocusEvent ? event.relatedTarget : null;
       if (
@@ -559,6 +580,9 @@ export function ReviewTimelineHints() {
       if (event.type === 'focusout' && activeSuppressed && active?.matches(':hover')) return;
       if (tooltip.current) leaveTimer.current = setTimeout(hide, 150);
       else hide();
+    };
+    const leavePressedToolbar = (event: Event) => {
+      if (activePressedToolbar && event.target === active) hide();
     };
     const key = (event: Event) => {
       if (event instanceof KeyboardEvent && event.key === 'Escape') dismissTransient(event);
@@ -578,6 +602,12 @@ export function ReviewTimelineHints() {
         return;
       }
       hide();
+      if (target && getToolbarForButton(target)) {
+        // A replacement icon inside a clicked action is not a new hover.
+        suppressTarget(target, target, false);
+        activePressedToolbar = true;
+        watchHint.observe(target, { attributeFilter: ['title'] });
+      }
     };
     const endGesture = (event: Event) => {
       gesturing = false;
@@ -587,6 +617,7 @@ export function ReviewTimelineHints() {
     };
     surface.addEventListener('pointerover', show);
     surface.addEventListener('pointerout', leave);
+    surface.addEventListener('pointerleave', leavePressedToolbar, true);
     surface.addEventListener('focusin', show);
     surface.addEventListener('focusout', leave);
     surface.addEventListener('pointerdown', beginGesture, true);
@@ -604,6 +635,7 @@ export function ReviewTimelineHints() {
       hide();
       surface.removeEventListener('pointerover', show);
       surface.removeEventListener('pointerout', leave);
+      surface.removeEventListener('pointerleave', leavePressedToolbar, true);
       surface.removeEventListener('focusin', show);
       surface.removeEventListener('focusout', leave);
       surface.removeEventListener('pointerdown', beginGesture, true);
@@ -614,23 +646,7 @@ export function ReviewTimelineHints() {
       document.removeEventListener('scroll', scroll, true);
       window.removeEventListener('resize', dismissTransient);
     };
-  }, [id]);
-  useLayoutEffect(() => {
-    const node = tooltip.current;
-    if (!hint || !node) return;
-    const bounds = hint.target.getBoundingClientRect();
-    const size = node.getBoundingClientRect();
-    const left = Math.max(
-      8,
-      Math.min(bounds.left + bounds.width / 2 - size.width / 2, window.innerWidth - size.width - 8)
-    );
-    const top =
-      bounds.top >= size.height + 8
-        ? bounds.top - size.height - 8
-        : Math.min(bounds.bottom + 8, window.innerHeight - size.height - 8);
-    node.style.left = `${left}px`;
-    node.style.top = `${Math.max(8, top)}px`;
-  }, [hint]);
+  }, [id, anchorName]);
   return (
     <>
       <span ref={anchor} hidden />
@@ -641,6 +657,7 @@ export function ReviewTimelineHints() {
               id={id}
               role="tooltip"
               className="review-timeline-hint"
+              style={{ positionAnchor: anchorName }}
               onPointerEnter={() => clearTimeout(leaveTimer.current)}
               onPointerLeave={(event) => {
                 if (

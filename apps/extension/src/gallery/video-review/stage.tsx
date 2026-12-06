@@ -119,6 +119,10 @@ type ReviewStageProps = {
     | {
         preferences: QuickPreviewPreferences;
         playing: boolean;
+        preparingPlayback?: boolean;
+        registerVisualStart?: NonNullable<
+          Parameters<typeof useStagePresentation>[0]['preview']
+        >['registerVisualStart'];
         onPresentationActive?: (sourceIdentity: string, active: boolean) => void;
         onDecodedSurfaceOwnership?: NonNullable<
           Parameters<typeof useStagePresentation>[0]['preview']

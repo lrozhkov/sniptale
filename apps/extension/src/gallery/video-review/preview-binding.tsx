@@ -13,7 +13,7 @@ import type { CursorFocusPath } from '../../features/video/project/cursor-focus-
 import type { CursorFocusTimelineKey } from '../../features/video/project/cursor-focus-path/timeline';
 import type { ReviewAnnotation, ReviewSelection } from '../../features/video/review/types';
 import type { ReviewBeforeAction } from './note-transitions';
-import type { ReviewTransportPosition } from './transport';
+import type { ReviewTransportPosition, ReviewTransportVisualStart } from './transport';
 import type { QuickPreviewPreferences } from '../../features/video/preview/quick-preferences';
 import { translate } from '../../platform/i18n';
 import { ReviewButton } from './controls';
@@ -73,6 +73,7 @@ interface ReviewPreviewRequest {
   clock: ReviewPlaybackPresentationClock;
   readPosition(): ReviewTransportPosition;
   readTimeMap?: (() => import('./transport').ReviewTransportTimeMapSnapshot) | undefined;
+  registerVisualStart?: ((prepare: ReviewTransportVisualStart) => () => void) | undefined;
   onDecodedSurfaceOwnership?:
     | ((owner: object, state: DecodedGpuSurfaceOwnership | null) => void)
     | undefined;
@@ -341,7 +342,9 @@ function ReviewPreviewStage(
           ? {
               preferences: props.previewPreferences,
               playing: status.playing,
+              preparingPlayback: status.preparingPlayback && !status.playing,
               onDecodedSurfaceOwnership: request.onDecodedSurfaceOwnership,
+              registerVisualStart: request.registerVisualStart,
               nativeVisualGated: request.nativeVisualGated,
               onPresentedTime: props.onPresentedTime,
               interacting: props.focusInteracting,

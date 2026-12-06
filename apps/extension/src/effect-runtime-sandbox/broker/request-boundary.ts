@@ -72,7 +72,10 @@ export async function parseEffectRuntimeRenderRequest(
 
 function hasValidRenderRequestHeader(value: Record<string, unknown>): boolean {
   return (
-    (value['kind'] === 'renderFrame' || value['kind'] === 'prepareGpuFrame') &&
+    (value['kind'] === 'renderFrame' ||
+      value['kind'] === 'prepareGpuFrame' ||
+      value['kind'] === 'prepareModel' ||
+      value['kind'] === 'verifyModelInputs') &&
     value['protocolVersion'] === EFFECT_RUNTIME_PROTOCOL_VERSION
   );
 }

@@ -1008,15 +1008,23 @@ it.each([
   }
 );
 
-it('routes audio preparation to the FPS waiting reason without disabling cancellation', async () => {
+it('defers paused frames during audio preparation without disabling cancellation', async () => {
   state = { ...state, preparingPlayback: true };
   await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
   expect(stage().preview?.waitingReason).toContain('gallery.videoReview.audioPreparing');
+  expect(stage().preview?.preparingPlayback).toBe(true);
   expect(frame().disabled).toBe(false);
   expect(host.querySelector('[role="alert"]')).toBeNull();
   state = { ...state, preparingPlayback: false };
   await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
   expect(stage().preview?.waitingReason).toBeUndefined();
+  expect(stage().preview?.preparingPlayback).toBe(false);
+  state = { ...state, preparingPlayback: true };
+  await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
+  state = { ...state, preparingPlayback: false, playing: true };
+  await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
+  expect(stage().preview?.preparingPlayback).toBe(false);
+  expect(stage().preview?.playing).toBe(true);
 });
 
 function controlledPreviewClock(sourceTime: number, resultTime: number, playing: boolean) {

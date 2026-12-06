@@ -134,6 +134,25 @@ it('snapshots all seed and project tick bits without using the source timestamp 
   grain.parameters.seed = 0;
   expect(step.values.slice(1, 3)).toEqual([65535, 65535]);
 });
+
+it('uses the same grain phase for rational and microsecond-encoded frame times', () => {
+  const stack = { version: 1, filters: [createSourceImageFilter('grain', 'grain')] };
+  for (const fps of [30, 60]) {
+    for (let frame = 1; frame <= fps * 10; frame++) {
+      const time = frame / fps;
+      const encodedTime = Math.round(time * 1e6) / 1e6;
+      const exact = compileSourceImageFilters(stack, logical, time);
+      expect(compileSourceImageFilters(stack, logical, encodedTime), String(time)).toEqual(exact);
+      const tick = Math.floor((frame * 30) / fps);
+      expect(exact.steps[0]?.values.slice(3, 5)).toEqual([tick & 65535, tick >>> 16]);
+    }
+  }
+  const before = compileSourceImageFilters(stack, logical, 106 / 30 - 1e-6);
+  const after = compileSourceImageFilters(stack, logical, 106 / 30 + 1e-6);
+  expect(before.steps[0]?.values.slice(3, 5)).toEqual([105, 0]);
+  expect(after.steps[0]?.values.slice(3, 5)).toEqual([106, 0]);
+});
+
 it.each([NaN, Infinity, Number.MAX_VALUE])(
   'refuses nonrepresentable project time %s before rendering',
   (time) => {

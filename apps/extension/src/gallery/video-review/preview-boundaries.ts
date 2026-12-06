@@ -26,17 +26,12 @@ export function reviewIncomingSourceKind(
 }
 
 /** Use the existing result grid and limit predecoding to a complete, bounded speed interval. */
-export function reviewSpeedFrameTimes(
-  segment: ReviewTimeSegment,
-  origin: number,
-  fps: number,
-  limit: number
-) {
-  const first = Math.ceil((segment.resultStart - origin) * fps - 1e-8);
-  const end = Math.ceil((segment.resultEnd - origin) * fps - 1e-8);
+export function reviewSpeedFrameTimes(segment: ReviewTimeSegment, fps: number, limit: number) {
+  const first = reviewPlaybackFrameIndex(segment.resultStart, fps);
+  const end = reviewPlaybackFrameIndex(segment.resultEnd, fps);
   const count = end - first;
   if (count < 1 || count > limit) return [];
-  return Array.from({ length: count }, (_, index) => origin + (first + index) / fps).filter(
+  return Array.from({ length: count }, (_, index) => (first + index) / fps).filter(
     (time) => time >= segment.resultStart && time < segment.resultEnd
   );
 }
@@ -149,48 +144,59 @@ export function nextReviewCutDeadline(
   return next <= lastCandidate ? cut + next / fps : null;
 }
 
-/** Use the cut's exact phase for every frame whose result time belongs to the transition. */
+/** The output cadence is independent of the source or the transition that consumes a frame. */
+function reviewPlaybackFrameIndex(time: number, fps: number) {
+  const index = Math.ceil(time * fps - 0.000001);
+  // The rounded index may denote a sample just before an authored boundary.
+  return index / fps < time ? index + 1 : index;
+}
+
+export function reviewPlaybackFrameAtOrAfter(time: number, fps: number) {
+  return reviewPlaybackFrameIndex(time, fps) / fps;
+}
+
+/** First lattice sample of an interval can be needed at its authored start. */
+export function reviewPlaybackFirstUse(
+  segment: ReviewTimeSegment | undefined,
+  time: number,
+  fps: number
+) {
+  if (
+    segment &&
+    segment.resultStart > 0 &&
+    segment.resultStart < time &&
+    time < segment.resultEnd &&
+    reviewPlaybackFrameAtOrAfter(segment.resultStart, fps) === time
+  )
+    return segment.resultStart;
+}
+
+/** A prepared range covers the same output lattice as a live composition. */
 export function reviewTransitionFrameSpan(transition: ReviewCutTransitionPlan, fps: number) {
-  const first = Math.ceil(-transition.before * fps - 0.000001);
-  const end = Math.ceil(transition.after * fps - 0.000001);
-  return { start: transition.seam + first / fps, frames: end - first };
+  const first = reviewPlaybackFrameIndex(transition.seam - transition.before, fps);
+  const end = reviewPlaybackFrameIndex(transition.seam + transition.after, fps);
+  return { start: first / fps, frames: end - first };
 }
 
 export function nextReviewPlaybackDeadline(
   current: number,
-  origin: number,
   fps: number,
   lead: number,
   previous: number | null,
   transitions: readonly ReviewCutTransitionPlan[]
 ) {
-  const ordinary = nextReviewCutDeadline(current, origin, fps, lead, previous);
-  if (!transitions.length) return ordinary;
-  // Two grids at this rate can disagree by less than one frame at the lookahead limit.
-  const candidate =
-    ordinary ?? nextReviewCutDeadline(current, origin, fps, lead + 1 / fps, previous);
-  if (candidate === null) return ordinary;
+  let next = nextReviewCutDeadline(current, 0, fps, lead, previous);
   const earliest = previous === null ? current : Math.max(previous, current - 0.5 / fps);
   for (const transition of transitions) {
+    const start = transition.seam - transition.before;
     const end = transition.seam + transition.after;
-    if (
-      transition.seam === origin ||
-      candidate < transition.seam - transition.before ||
-      earliest >= end
-    )
-      continue;
-    const { start } = reviewTransitionFrameSpan(transition, fps);
-    // Keep an eligible ordinary tick at entry when the first aligned phase leaves a frame gap.
-    if (ordinary !== null && start - ordinary > 0.5 / fps) return ordinary;
-    const beforeFirst = start - 1 / fps;
-    const aligned = nextReviewCutDeadline(
-      current,
-      transition.seam,
-      fps,
-      lead,
-      Math.max(previous ?? beforeFirst, beforeFirst)
-    );
-    if (candidate < end || (aligned !== null && aligned < end)) return aligned;
+    if (earliest >= end || start > current + lead || end <= start) continue;
+    if (reviewTransitionFrameSpan(transition, fps).frames > 0) continue;
+    // A supported event shorter than one output tick may contain no lattice sample.
+    // Keep one meaningful internal phase, not a second grid for the rest of the effect.
+    const sample = (start + end) / 2;
+    if (sample > earliest && sample <= current + lead && (next === null || sample < next))
+      next = sample;
   }
-  return ordinary;
+  return next;
 }

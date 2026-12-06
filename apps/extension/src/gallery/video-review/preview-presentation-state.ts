@@ -12,7 +12,11 @@ import {
   type PreviewSceneKey,
 } from '../../workflows/video-review/preview-scene';
 import type { RefObject } from 'react';
-import type { ReviewTransportDecodedSurfaceOwnership, ReviewTransportPosition } from './transport';
+import type {
+  ReviewTransportDecodedSurfaceOwnership,
+  ReviewTransportPosition,
+  ReviewTransportVisualStart,
+} from './transport';
 import type { QuickPreviewPreferences } from '../../features/video/preview/quick-preferences';
 import { resolveQuickPreviewRasterSize } from '../../features/video/preview/raster';
 import type { createReviewPreviewRenderer } from '../../workflows/video-review/render-preview';
@@ -54,6 +58,9 @@ export interface PresentationInput {
   css: Size;
   preferences: QuickPreviewPreferences;
   playing: boolean;
+  /** Transport has accepted Play intent but has not started the result clock. */
+  preparingPlayback?: boolean;
+  registerVisualStart?: ((prepare: ReviewTransportVisualStart) => () => void) | undefined;
   interacting?: boolean;
   /** Committed baseline of the one annotation being edited by the active pointer gesture. */
   annotationGesture?: ReviewAnnotationEffect | undefined;
@@ -173,6 +180,7 @@ export function resolvePresentationDescription(
       position: comments[comment.id] ?? comment.position,
     })),
   };
+  const playingIntent = input.playing || (!!input.registerVisualStart && !!input.preparingPlayback);
   const position = input.readPosition?.();
   const context = [
     input.sourceIdentity,
@@ -189,12 +197,13 @@ export function resolvePresentationDescription(
       (edit) => edit.kind === 'transition' || (edit.kind === 'cut' && edit.transition)
     ),
     Boolean(input.assetsPending),
-    input.playing,
+    playingIntent,
+    !input.registerVisualStart && input.preparingPlayback,
     input.deferFrames,
     interacting,
-    !input.playing && input.cameraTransform,
-    !input.playing && input.pausedSourceTime,
-    !input.playing && input.pausedResultTime,
+    !playingIntent && input.cameraTransform,
+    !playingIntent && input.pausedSourceTime,
+    !playingIntent && input.pausedResultTime,
     placement,
     input.webcam?.editor.crop,
     input.webcam?.editor.placement,
@@ -207,14 +216,14 @@ export function resolvePresentationDescription(
       dpr: window.devicePixelRatio || 1,
       rasterPreset: input.preferences.rasterPreset,
       pausedQuality: input.preferences.pausedQuality,
-      paused: !input.playing && !interacting,
+      paused: !playingIntent && !interacting,
     });
     return {
       key,
       generation: (previous?.generation ?? 0) + 1,
       description: {
         interactionKey:
-          interacting && !input.playing
+          interacting && !playingIntent
             ? (annotationInteractionKey(scene, input.annotationGesture, context) ??
               focusAreaInteractionKey(scene, input.focusAreaGesture, context))
             : undefined,
@@ -222,7 +231,7 @@ export function resolvePresentationDescription(
         renderer: input.preferences.renderer,
         scene,
         dimensions: { canonical: input.canonical, backing },
-        cameraTransform: !input.playing ? input.cameraTransform : undefined,
+        cameraTransform: !playingIntent ? input.cameraTransform : undefined,
         sourceTime: input.pausedSourceTime,
         fps:
           input.preferences.frameRate === 'current'

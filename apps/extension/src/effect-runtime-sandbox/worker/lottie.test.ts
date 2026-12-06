@@ -173,6 +173,36 @@ const request = (overrides = {}) => ({
   ...overrides,
 });
 
+it('waits for the configured player without choosing a frame or capturing a bitmap', async () => {
+  const renderer = await createLottieFrameRenderer(template());
+  const constructed = Promise.withResolvers<void>();
+  state.pendingLoad = true;
+  state.constructed = constructed.resolve;
+  let ready = false;
+  const model = renderer.prepare(request()).then(() => {
+    ready = true;
+  });
+  try {
+    await constructed.promise;
+    expect(ready).toBe(false);
+    const player = state.players[0]!;
+    expect(player.setFrame).not.toHaveBeenCalled();
+    expect(capture).not.toHaveBeenCalled();
+    player.emit('load');
+    await model;
+    expect(player.setFrame).not.toHaveBeenCalled();
+    expect(capture).not.toHaveBeenCalled();
+    const frame = await renderer.render(request({ time: 0.5, width: 160, height: 90 }));
+    frame.close();
+    expect(state.players).toEqual([player]);
+    expect(player.setFrame).toHaveBeenCalledExactlyOnceWith(15);
+    expect(frame).toMatchObject({ width: 160, height: 90 });
+    expect(capture).toHaveBeenCalledOnce();
+  } finally {
+    renderer.dispose();
+  }
+});
+
 it('materializes standard named layer slots once per parameter change without mutating accepted sources', async () => {
   const source = template(),
     before = JSON.stringify(source),

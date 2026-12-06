@@ -106,9 +106,11 @@ it('returns inputRejected for a null document without terminating the reusable w
   const expected = await verifyRuntimeAnimationSource(source, digest);
 
   const rejected = verifier.verify('{invalid', 'b'.repeat(64));
+  const joined = verifier.verify('{invalid', 'b'.repeat(64));
   await vi.waitFor(() => expect(worker.postMessage).toHaveBeenCalledTimes(1));
   worker.emit({ digest: 'b'.repeat(64), document: null, job: 1, type: VERIFIER_RESPONSE_TYPE });
   await expect(rejected).resolves.toEqual({ code: 'inputRejected', ok: false });
+  await expect(joined).resolves.toEqual({ code: 'inputRejected', ok: false });
   expect(worker.terminate).not.toHaveBeenCalled();
 
   const accepted = verifier.verify(source, digest);
@@ -121,6 +123,33 @@ it('returns inputRejected for a null document without terminating the reusable w
   });
   await expect(accepted).resolves.toEqual({ document: expected, ok: true });
   expect(workerFactory).toHaveBeenCalledOnce();
+});
+
+it('shares an in-flight check only for the same digest and source', async () => {
+  const worker = new FakeVerifierWorker(false);
+  const verifier = createEffectRuntimeDocumentVerifier({ workerFactory: () => worker });
+  const document = createAnimationDocument(320, 180);
+  const source = JSON.stringify(document);
+  const digest = await sourceDigest(source);
+
+  const first = verifier.verify(source, digest);
+  const joined = verifier.verify(source, digest);
+  const modified = verifier.verify(source + ' ', digest);
+  worker.onmessage?.(workerReadyMessage());
+  await vi.waitFor(() => expect(worker.postMessage).toHaveBeenCalled());
+  expect(worker.postMessage).toHaveBeenCalledTimes(2);
+  expect(worker.postMessage).toHaveBeenNthCalledWith(
+    2,
+    { digest, job: 2, source: source + ' ', type: VERIFIER_REQUEST_TYPE },
+    []
+  );
+  worker.emit({ digest, document: null, job: 2, type: VERIFIER_RESPONSE_TYPE });
+  worker.emit({ digest, document, job: 1, type: VERIFIER_RESPONSE_TYPE });
+
+  await expect(modified).resolves.toEqual({ code: 'inputRejected', ok: false });
+  const result = await first;
+  expect(result).toEqual({ document, ok: true });
+  await expect(joined).resolves.toBe(result);
 });
 
 it('handles two simultaneous independent requests out of order and bounds queue depth', async () => {
@@ -137,7 +166,7 @@ it('handles two simultaneous independent requests out of order and bounds queue 
   const second = verifier.verify(secondSource, secondDigest);
   await vi.waitFor(() => expect(worker.postMessage).toHaveBeenCalledTimes(2));
 
-  await expect(verifier.verify(firstSource, firstDigest)).resolves.toEqual({
+  await expect(verifier.verify(firstSource + ' ', firstDigest)).resolves.toEqual({
     code: 'queueDepthExceeded',
     ok: false,
   });
@@ -219,6 +248,7 @@ it('latches startup constructor and handshake failures with first diagnostic and
     workerFactory: () => malformedWorker,
   });
   const pending = handshakeVerifier.verify(source, digest);
+  const joined = handshakeVerifier.verify(source, digest);
   malformedWorker.emit(workerReadyMessage().data, { ports: [channel.port1] });
 
   await expect(pending).resolves.toEqual({
@@ -226,6 +256,7 @@ it('latches startup constructor and handshake failures with first diagnostic and
     ok: false,
     startupFailureCode: 'malformed',
   });
+  await expect(joined).resolves.toEqual({ code: 'circuitOpen', ok: false });
   await expect(handshakeVerifier.verify(source, digest)).resolves.toEqual({
     code: 'circuitOpen',
     ok: false,
@@ -323,8 +354,10 @@ it('terminates the worker on postMessage throw, onerror, onmessageerror, and mal
   const dupWorker = new FakeVerifierWorker();
   const dupVerifier = createEffectRuntimeDocumentVerifier({ workerFactory: () => dupWorker });
   const doc = createAnimationDocument(10, 10);
+  const secondSource = JSON.stringify(createAnimationDocument(20, 20));
+  const secondDigest = await sourceDigest(secondSource);
   const first = dupVerifier.verify(source, digest);
-  const second = dupVerifier.verify(source, digest);
+  const second = dupVerifier.verify(secondSource, secondDigest);
   dupWorker.emit({
     digest,
     document: structuredClone(doc),
@@ -372,8 +405,12 @@ it('enforces bounded deadlines on timer expiry and monotonic clock overrun, and 
     workerFactory: () => timerWorker,
   });
   const timedOut = timerVerifier.verify(source, digest);
-  await vi.advanceTimersByTimeAsync(25);
+  await vi.advanceTimersByTimeAsync(10);
+  const timerFollower = timerVerifier.verify(source, digest);
+  await vi.advanceTimersByTimeAsync(15);
   await expect(timedOut).resolves.toEqual({ code: 'timeout', ok: false });
+  await expect(timerFollower).resolves.toEqual({ code: 'timeout', ok: false });
+  expect(timerWorker.postMessage).toHaveBeenCalledOnce();
   expect(timerWorker.terminate).toHaveBeenCalledOnce();
 
   const resetWorker = new FakeVerifierWorker();
@@ -384,8 +421,10 @@ it('enforces bounded deadlines on timer expiry and monotonic clock overrun, and 
     workerFactory: factory,
   });
   const stale = resetVerifier.verify(source, digest);
+  const joined = resetVerifier.verify(source, digest);
   resetVerifier.reset();
   await expect(stale).resolves.toEqual({ code: 'stale', ok: false });
+  await expect(joined).resolves.toEqual({ code: 'stale', ok: false });
   expect(resetWorker.terminate).toHaveBeenCalledOnce();
 
   const afterReset = resetVerifier.verify(source, digest);

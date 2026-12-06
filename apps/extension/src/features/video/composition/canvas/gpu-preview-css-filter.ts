@@ -132,19 +132,26 @@ fn filtered(x: u32, localLine: u32, line: u32) -> vec4f {
   textureStore(result, coordinate(x, line), color);
 }`;
 
-/** Owns bounded CSS-filter scratch; its caller must settle the GPU fence before endFrame/dispose. */
-export async function createGpuPreviewCssFilter(
-  device: GPUDevice,
-  reserve: (bytes: number) => Reservation
-) {
+/** Both compute programs are immutable device resources, shared by every slot. */
+export async function createGpuPreviewCssFilterProgram(device: GPUDevice) {
   const module = device.createShaderModule({ code: SHADER });
-  const [prefixPipeline, outputPipeline] = await Promise.all(
-    ['prefix', 'output'].map((entryPoint) =>
+  const [prefix, output] = await Promise.allSettled(
+    ['prefix', 'output'].map(async (entryPoint) =>
       device.createComputePipelineAsync({ layout: 'auto', compute: { module, entryPoint } })
     )
   );
-  if (!prefixPipeline || !outputPipeline)
-    throw new Error('GPU CSS filter pipeline is unavailable.');
+  if (prefix?.status === 'rejected') throw prefix.reason;
+  if (output?.status === 'rejected') throw output.reason;
+  if (!prefix?.value || !output?.value) throw new Error('GPU CSS filter pipeline is unavailable.');
+  return { prefixPipeline: prefix.value, outputPipeline: output.value };
+}
+
+/** Owns bounded CSS-filter scratch; its caller must settle the GPU fence before endFrame/dispose. */
+export function createGpuPreviewCssFilter(
+  device: GPUDevice,
+  reserve: (bytes: number) => Reservation,
+  { prefixPipeline, outputPipeline }: Awaited<ReturnType<typeof createGpuPreviewCssFilterProgram>>
+) {
   const entries = new Map<string, Entry>();
   const used = new Set<string>();
   const prepared = new Map<string, { source: GPUTexture; settings: string }>();

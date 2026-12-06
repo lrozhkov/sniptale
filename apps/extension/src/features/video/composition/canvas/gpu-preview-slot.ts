@@ -1,4 +1,5 @@
 import { createGpuPreviewGroupContents } from './gpu-preview-content';
+import { createGpuPreviewTiming, type GpuPreviewTimingSample } from './gpu-preview-timing';
 import type { createGpuPreviewSharedRasterStore } from './gpu-preview-shared-raster';
 import {
   createSourceImageFilterGpu,
@@ -11,13 +12,17 @@ import { rasterizeGpuPreviewPaint } from './gpu-preview-primitive';
 import { GpuPreviewDeviceError, GpuPreviewValidationError } from './gpu-preview-device-error';
 import type {
   GpuPreviewLayer,
+  GpuPreviewMaterial,
   GpuPreviewGroup,
   GpuPreviewPaintSource,
   GpuPreviewSpotlightDimRegion,
 } from './gpu-preview-types';
 import { createGpuPreviewDrawBounds } from './gpu-preview-bounds';
 import { createGpuPreviewFilter, type createGpuPreviewFilterProgram } from './gpu-preview-filter';
-import { createGpuPreviewCssFilter } from './gpu-preview-css-filter';
+import {
+  createGpuPreviewCssFilter,
+  type createGpuPreviewCssFilterProgram,
+} from './gpu-preview-css-filter';
 import {
   SPOTLIGHT_COVERAGE_STORAGE_USAGE,
   encodeSpotlightCoveragePass,
@@ -28,6 +33,7 @@ import {
   MAX_TEXTURE_BYTES,
   GPU_PREVIEW_UNIFORM_BYTES as UNIFORM_BYTES,
   isGroup,
+  isGpuMaterial,
   isPaintSource,
   isSpotlightDimSource,
   validSize,
@@ -37,7 +43,7 @@ import {
   validateGpuPreviewFrame,
   omitLeadingGroupCopies,
   isGpuPreviewGroupCopy,
-  isGpuPreviewRetainedBitmapCopy,
+  isGpuPreviewRetainedRasterCopy,
   needsNativeRgbSource,
   requiresGpuPreviewFilter,
   type Raster,
@@ -179,24 +185,29 @@ export async function createGpuPreviewSlot({
   sampler,
   reserve,
   sharedRasters,
+  readMaterial,
   check,
   drain,
   preparePipelines,
   prepareFilterProgram,
+  prepareCssFilterProgram,
   prepareSpotlightCoveragePipeline,
   glTransitions,
   imageFilterPrograms,
   fuseBloom,
   directTransitions,
+  measuresGpuWork,
 }: {
   glTransitions: ReturnType<typeof createGlTransitionGpu>;
   imageFilterPrograms: SourceImageFilterGpuPrograms;
   fuseBloom: boolean;
   directTransitions: boolean;
+  measuresGpuWork: boolean;
   device: GPUDevice;
   format: GPUTextureFormat;
   sampler: GPUSampler;
   sharedRasters: ReturnType<typeof createGpuPreviewSharedRasterStore>;
+  readMaterial(source: GpuPreviewMaterial): GPUTexture;
   reserve(bytes: number): Reservation;
   check(signal: AbortSignal): void;
   drain(): Promise<void>;
@@ -205,12 +216,14 @@ export async function createGpuPreviewSlot({
     signal: AbortSignal
   ): Promise<Map<string, GPURenderPipeline>>;
   prepareFilterProgram(): ReturnType<typeof createGpuPreviewFilterProgram>;
+  prepareCssFilterProgram(): ReturnType<typeof createGpuPreviewCssFilterProgram>;
   prepareSpotlightCoveragePipeline(): Promise<GPURenderPipeline | null>;
 }) {
   const surface = new OffscreenCanvas(1, 1);
   const context = surface.getContext('webgpu');
   if (!context || !('configure' in context))
     throw new GpuPreviewDeviceError('GPU preview surface is unavailable.');
+  const gpuTiming = measuresGpuWork ? createGpuPreviewTiming(device, reserve) : undefined;
   let outputReservation: Reservation | null = null;
   const uniforms: DrawUniform[] = [];
   const textureViews = new WeakMap<GPUTexture, GPUTextureView>();
@@ -282,6 +295,7 @@ export async function createGpuPreviewSlot({
     sharedInputs.clear();
   };
   const clean = () => {
+    gpuTiming?.dispose();
     for (const [key, entry] of textures) dropTexture(key, entry);
     for (const entry of targets.values()) {
       entry.texture.destroy();
@@ -337,6 +351,7 @@ export async function createGpuPreviewSlot({
   ): GPUTexture => {
     if (layer.source instanceof VideoFrame || isGroup(layer.source))
       throw new Error('GPU source is not a raster.');
+    if (isGpuMaterial(layer.source)) return readMaterial(layer.source);
     const key = layer.cache?.key ?? `transient:${path}`;
     const previous = textures.get(key);
     const sameSize =
@@ -598,6 +613,7 @@ export async function createGpuPreviewSlot({
     request: GpuPreviewRequest,
     pipelines: ReadonlyMap<string, GPURenderPipeline>,
     nativeFrames: ReadonlySet<VideoFrame>,
+    nativeRasters: ReadonlyMap<VideoFrame, Size>,
     staticFilterFrames: ReturnType<typeof validateGpuPreviewFrame>['staticFilterFrames'],
     packedLayers: ReturnType<typeof validateGpuPreviewFrame>['packedLayers'],
     transitionPlans: ReadonlyMap<
@@ -609,10 +625,12 @@ export async function createGpuPreviewSlot({
     >,
     imageFilterPlans: ReadonlyMap<GpuPreviewLayer, SourceImageFilterProgram>,
     spotlightCoveragePipeline: GPURenderPipeline | null,
-    outputTexture?: () => GPUTexture
+    outputTexture: (() => GPUTexture) | undefined,
+    timing: GpuPreviewTimingSample | undefined
   ) => {
     const drawBounds = createGpuPreviewDrawBounds();
     const encoder = device.createCommandEncoder();
+    timing?.start(encoder);
     const viewOf = (texture: GPUTexture) => {
       if (!request.retainDraws) return texture.createView();
       let view = textureViews.get(texture);
@@ -650,6 +668,11 @@ export async function createGpuPreviewSlot({
     const groupFilterPaths = new Map<GpuPreviewGroup, string>();
     const contentKey = groupContents();
     const preparedFrames = new Map<VideoFrame, GPUTexture>();
+    const nativeRaster = (frame: VideoFrame) => {
+      const size = nativeRasters.get(frame);
+      if (!size) throw new Error('GPU preview source raster is unavailable.');
+      return size;
+    };
     const frameFiltered = new Map<
       VideoFrame,
       Map<NonNullable<GpuPreviewLayer['imageFilters']>, GPUTexture>
@@ -680,23 +703,17 @@ export async function createGpuPreviewSlot({
       if (!outputTexture || !imageFilter) return undefined;
       const sourceTarget = targets.get(sourceTargetKey);
       const expectedFormat = sourceTarget ? sourceTarget.texture.format : format;
+      const size = nativeRaster(frame);
       const reuseKey = staticProgramReuseKey(
         layer,
-        frame.displayWidth,
-        frame.displayHeight,
+        size.width,
+        size.height,
         expectedFormat,
         program,
         preparedNative
       );
       return reuseKey
-        ? imageFilter.tryReuse(
-            path,
-            frame.displayWidth,
-            frame.displayHeight,
-            expectedFormat,
-            program,
-            reuseKey
-          )
+        ? imageFilter.tryReuse(path, size.width, size.height, expectedFormat, program, reuseKey)
         : undefined;
     };
     function textureForGroup(
@@ -734,7 +751,7 @@ export async function createGpuPreviewSlot({
         const layer = group.layers[index]!;
         if (directTransitions && isGpuPreviewGroupCopy(layer, group))
           return textureForGroup(layer.source, path + '/' + index, true);
-        if (directTransitions && isGpuPreviewRetainedBitmapCopy(layer, group))
+        if (directTransitions && isGpuPreviewRetainedRasterCopy(layer, group))
           return rasterFor(layer, path + '/' + index);
         const target = targetFor(path + (index === 0 ? '/gl-from' : '/gl-to'), group.output);
         renderLayers([layer], group.output, group.logical, path, target, index, true);
@@ -812,11 +829,7 @@ export async function createGpuPreviewSlot({
               return device.importExternalTexture({
                 source: layer.source,
               });
-            const size = {
-              width: layer.source.displayWidth,
-              height: layer.source.displayHeight,
-            };
-            validSize(size, device.limits.maxTextureDimension2D);
+            const size = nativeRaster(layer.source);
             source = targetFor(`${path}/decoded`, size);
             renderLayers(
               [
@@ -1008,8 +1021,7 @@ export async function createGpuPreviewSlot({
           reusedStaticFilters ??= new Map();
           reusedStaticFilters.set(usage!.layer, reused);
         } else {
-          const size = { width: source.displayWidth, height: source.displayHeight };
-          validSize(size, device.limits.maxTextureDimension2D);
+          const size = nativeRaster(source);
           const target = targetFor(path, size);
           renderLayers(
             [{ source, rect: { x: 0, y: 0, ...size }, inverse: [1, 0, 0, 0, 1, 0, 0, 0, 1] }],
@@ -1039,6 +1051,7 @@ export async function createGpuPreviewSlot({
       uniforms[i]!.binding = undefined;
       uniforms[i]!.values = undefined;
     }
+    timing?.finish(encoder);
     return encoder.finish();
   };
 
@@ -1069,6 +1082,7 @@ export async function createGpuPreviewSlot({
       device.pushErrorScope('validation');
       let scopeOpen = true;
       let completed = false;
+      let timing: GpuPreviewTimingSample | undefined;
       try {
         const pipelines = await preparePipelines(plan.pipelines, request.signal);
         const preparedTransitions = await Promise.allSettled(
@@ -1095,7 +1109,11 @@ export async function createGpuPreviewSlot({
           })
         );
         if (!cssFilter && plan.hasCssFilter)
-          cssFilter = await createGpuPreviewCssFilter(device, reserve).catch(adaptPipelineError);
+          cssFilter = createGpuPreviewCssFilter(
+            device,
+            reserve,
+            await prepareCssFilterProgram().catch(adaptPipelineError)
+          );
         if (plan.imageFilters.size) {
           if (!imageFilter)
             imageFilter = await createSourceImageFilterGpu(
@@ -1134,20 +1152,24 @@ export async function createGpuPreviewSlot({
             entry.texture.destroy();
             entry.reservation.release();
           }
+        if (request.onGpuWork) timing = gpuTiming?.begin(request.signal, request.onGpuWork);
         device.queue.submit([
           encodeFrame(
             request,
             pipelines,
             plan.nativeFrames,
+            plan.nativeRasters,
             plan.staticFilterFrames,
             plan.packedLayers,
             transitionPlans,
             plan.imageFilters,
             spotlightCoveragePipeline,
-            outputTexture
+            outputTexture,
+            timing
           ),
         ]);
         request.onSubmitted?.();
+        timing?.submitted();
         scopeOpen = false;
         // Both completions retain borrowed sources; a rejection must not release the other barrier.
         const [submitted, validation] = await Promise.allSettled([
@@ -1173,6 +1195,7 @@ export async function createGpuPreviewSlot({
         completed = true;
         return result;
       } finally {
+        if (!completed) timing?.cancel();
         // A failed encode can still contain texture uploads; drain before borrowed frames or resources leave scope.
         try {
           if (scopeOpen) await drain();

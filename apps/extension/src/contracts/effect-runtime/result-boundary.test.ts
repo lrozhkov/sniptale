@@ -2,7 +2,11 @@
 
 import { expect, it } from 'vitest';
 
-import { parseEffectRuntimeFrameResult } from './result-boundary';
+import {
+  parseEffectRuntimeFrameResult,
+  parseEffectRuntimeModelPreparationResult,
+  parseEffectRuntimeModelVerificationResult,
+} from './result-boundary';
 
 const identity = {
   effectInstanceId: 'effect-1',
@@ -10,6 +14,60 @@ const identity = {
   sequenceId: 1,
   snapshotId: 'snapshot-1',
 };
+
+it('accepts a model acknowledgement only on the model boundary and without output fields', () => {
+  const result = {
+    ...identity,
+    acknowledged: { documentId: 'a'.repeat(64), assetSelectionId: 'b'.repeat(64) },
+    kind: 'model-ready',
+  };
+  expect(parseEffectRuntimeModelPreparationResult(result)).toEqual(result);
+  expect(parseEffectRuntimeFrameResult(result)).toBeNull();
+  expect(parseEffectRuntimeModelPreparationResult({ ...result, bitmap: {} })).toBeNull();
+  expect(parseEffectRuntimeModelPreparationResult({ ...result, width: 10 })).toBeNull();
+  expect(
+    parseEffectRuntimeModelPreparationResult({
+      ...result,
+      acknowledged: { ...result.acknowledged, documentId: 'invalid' },
+    })
+  ).toBeNull();
+});
+
+it('keeps an immutable verification receipt distinct from physical model residency', () => {
+  const verified = {
+    ...identity,
+    kind: 'model-inputs-verified',
+    acknowledged: { documentId: 'a'.repeat(64), assetSelectionId: 'b'.repeat(64) },
+  };
+  expect(parseEffectRuntimeModelVerificationResult(verified)).toEqual(verified);
+  expect(parseEffectRuntimeModelPreparationResult(verified)).toBeNull();
+  expect(parseEffectRuntimeFrameResult(verified)).toBeNull();
+  expect(parseEffectRuntimeModelVerificationResult({ ...verified, bitmap: {} })).toBeNull();
+  expect(
+    parseEffectRuntimeModelVerificationResult({ ...verified, kind: 'model-ready' })
+  ).toBeNull();
+});
+
+it('accepts bounded worker cache revision and sequence only on physical success receipts', () => {
+  const ready = {
+    ...identity,
+    kind: 'model-ready',
+    acknowledged: { documentId: 'a'.repeat(64), assetSelectionId: 'b'.repeat(64) },
+    modelCache: { revision: 1, sequence: 5 },
+  };
+  expect(parseEffectRuntimeModelPreparationResult(ready)).toEqual(ready);
+  expect(
+    parseEffectRuntimeModelVerificationResult({ ...ready, kind: 'model-inputs-verified' })
+  ).toBeNull();
+  for (const modelCache of [
+    { revision: -1, sequence: 5 },
+    { revision: 1, sequence: 0 },
+    { revision: 1, sequence: Number.MAX_SAFE_INTEGER + 1 },
+    { revision: 1, sequence: 5, extra: true },
+  ]) {
+    expect(parseEffectRuntimeModelPreparationResult({ ...ready, modelCache })).toBeNull();
+  }
+});
 
 it('accepts an exact cache miss result and rejects extra boundary fields', () => {
   const result = {
@@ -58,6 +116,9 @@ it('requires exact immutable-ref acknowledgements on successful frames', () => {
   } as const;
 
   expect(parseEffectRuntimeFrameResult(result)).toEqual(result);
+  const physical = { ...result, modelCache: { revision: 1, sequence: 5 } };
+  expect(parseEffectRuntimeFrameResult(physical)).toEqual(physical);
+  expect(parseEffectRuntimeFrameResult({ ...physical, modelCache: undefined })).toBeNull();
   expect(parseEffectRuntimeFrameResult({ ...result, acknowledged: undefined })).toBeNull();
   expect(
     parseEffectRuntimeFrameResult({

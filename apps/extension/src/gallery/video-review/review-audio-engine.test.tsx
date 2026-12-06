@@ -12,7 +12,8 @@ const decoding = vi.hoisted(() => ({
       typeof import('../../workflows/video-review/audio-clip-source').decodeReviewAudioClipBuffer
     >(),
 }));
-vi.mock('../../workflows/video-review/audio-clip-source', () => ({
+vi.mock('../../workflows/video-review/audio-clip-source', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../workflows/video-review/audio-clip-source')>()),
   decodeReviewAudioClipBuffer: decoding.decode,
 }));
 beforeEach(() => {

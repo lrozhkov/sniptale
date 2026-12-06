@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { parseRuntimeAnimationDocument } from '../../contracts/effect-runtime/animation';
 import {
   EFFECT_RUNTIME_PROTOCOL_VERSION,
+  EFFECT_RUNTIME_WORKER_MODEL_REQUEST,
   EFFECT_RUNTIME_WORKER_REQUEST,
 } from '../../contracts/effect-runtime/types';
 import {
@@ -58,8 +59,12 @@ function dependencies() {
   const render = vi.fn(
     async ({ width, height }: { width: number; height: number }) => new Bitmap(width, height)
   );
-  const createRenderer = vi.fn(async () => ({ render, dispose }));
-  return { createRenderer, render, dispose };
+  const prepare = vi.fn(async ({ signal }: { signal: AbortSignal }) => ({
+    bounds: { x: 0, y: 0, width: 320, height: 180 },
+    signal,
+  }));
+  const createRenderer = vi.fn(async () => ({ prepare, render, dispose }));
+  return { createRenderer, prepare, render, dispose };
 }
 it.each([
   [160, 90],
@@ -107,6 +112,103 @@ it('reuses a retained player through acknowledged references and destroys it onc
   state.dispose();
   expect(deps.dispose).toHaveBeenCalledOnce();
   expect(state.snapshot().models).toEqual({ entries: 0, weight: 0 });
+});
+it('prepares the checked model without a raster and reuses it for the first exact frame', async () => {
+  const deps = dependencies();
+  const state = createEffectRuntimeWorkerExecutionState(deps);
+  const input = request();
+  try {
+    expect(await state.execute({ ...input, type: EFFECT_RUNTIME_WORKER_MODEL_REQUEST })).toEqual({
+      kind: 'model-ready',
+      modelCache: { revision: 0, sequence: 1 },
+      requestId: input.requestId,
+      sequenceId: input.sequenceId,
+      effectInstanceId: input.effectInstanceId,
+      snapshotId: input.snapshotId,
+      acknowledged: {
+        documentId: input.documentRef.id,
+        assetSelectionId: input.assetSelectionRef.id,
+      },
+    });
+    expect(deps.createRenderer).toHaveBeenCalledOnce();
+    expect(deps.prepare).toHaveBeenCalledExactlyOnceWith({
+      values: {},
+      signal: expect.any(AbortSignal),
+      sceneScale: undefined,
+    });
+    expect(deps.render).not.toHaveBeenCalled();
+    expect(state.snapshot().models.weight).toBeGreaterThanOrEqual(input.width * input.height * 4);
+
+    expect(
+      await state.execute({
+        ...input,
+        documentRef: { id: input.documentRef.id },
+        assetSelectionRef: { id: input.assetSelectionRef.id },
+        requestId: 'foreground',
+        sequenceId: 2,
+        time: 0.75,
+        progress: 0.375,
+        frameIndex: 45,
+        renderWidth: 480,
+        renderHeight: 270,
+      })
+    ).toMatchObject({ kind: 'frame', requestId: 'foreground', width: 480, height: 270 });
+    expect(deps.createRenderer).toHaveBeenCalledOnce();
+    expect(deps.render).toHaveBeenCalledWith(
+      expect.objectContaining({ time: 0.75, width: 480, height: 270 })
+    );
+  } finally {
+    state.dispose();
+  }
+});
+
+it('recreates a failed advisory instance from the document still held by another instance', async () => {
+  const deps = dependencies();
+  const state = createEffectRuntimeWorkerExecutionState(deps);
+  const first = request();
+  const second = {
+    ...first,
+    documentRef: { id: first.documentRef.id },
+    assetSelectionRef: { id: first.assetSelectionRef.id },
+    effectInstanceId: 'other-instance',
+    requestId: 'other-request',
+  };
+  try {
+    expect(await state.execute(first)).toMatchObject({ kind: 'frame' });
+    deps.createRenderer.mockRejectedValueOnce(new Error('Model startup failed'));
+    expect(
+      await state.execute({ ...second, type: EFFECT_RUNTIME_WORKER_MODEL_REQUEST })
+    ).toMatchObject({ kind: 'error', code: 'outputRejected' });
+    expect(await state.execute({ ...second, requestId: 'actual-frame' })).toMatchObject({
+      kind: 'frame',
+      effectInstanceId: second.effectInstanceId,
+      requestId: 'actual-frame',
+    });
+    expect(deps.createRenderer).toHaveBeenCalledTimes(3);
+  } finally {
+    state.dispose();
+  }
+});
+
+it('refuses physical inputs and inconsistent timing on model preparation', async () => {
+  const deps = dependencies();
+  const input = { ...request(), type: EFFECT_RUNTIME_WORKER_MODEL_REQUEST };
+  const bitmap = new Bitmap(320, 180);
+  expect(await executeEffectRuntimeWorkerRequest({ ...input, duration: 3 }, deps)).toMatchObject({
+    kind: 'error',
+    code: 'malformed',
+  });
+  expect(
+    await executeEffectRuntimeWorkerRequest(
+      { ...input, inputFrames: { source: { bitmap, width: 320, height: 180 } } },
+      deps
+    )
+  ).toMatchObject({
+    kind: 'error',
+    code: 'malformed',
+  });
+  expect(bitmap.close).toHaveBeenCalledOnce();
+  expect(deps.createRenderer).not.toHaveBeenCalled();
 });
 it.each(['document', 'assetSelection'] as const)(
   'returns the missing %s reference without creating a player',
@@ -280,7 +382,10 @@ it('applies the existing raster byte budget across instances of one document', a
         renderWidth: 3840,
         renderHeight: 2160,
       })
-    ).toMatchObject({ kind: 'frame' });
+    ).toMatchObject({
+      kind: 'frame',
+      modelCache: { revision: index === 4 ? 1 : 0, sequence: index + 1 },
+    });
   }
   expect(state.snapshot().models.entries).toBe(4);
   expect(state.snapshot().models.weight).toBeLessThanOrEqual(128 * 1024 * 1024);

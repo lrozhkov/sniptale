@@ -71,6 +71,36 @@ fn samplingCoverage(uv: vec2f, size: vec2f) -> f32 {
 `;
 const geometry = projection(samplingFields);
 
+// One pass samples the same 96 source strips as the Canvas background owner.
+// The last overlapping strip wins, with one destination raster pixel of overlap.
+const backgroundWaveShader =
+  projection(samplingFields.replace('lensRect: vec4f', 'waveOptions: vec4f')) +
+  `
+@group(0) @binding(2) var pixels: texture_2d<f32>;
+@fragment fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
+  let projected = sourcePoint(position.xy);
+  let point = projected.xy / projected.z;
+  let uv = (point - u.rect.xy) / u.rect.zw;
+  let alpha = coverage(point) * u.options.y;
+  if (projected.z <= 0 || alpha == 0 || any(uv < vec2f(0)) || any(uv > vec2f(1))) {
+    return vec4f(0);
+  }
+  let time = u.waveOptions.x;
+  let amount = u.waveOptions.y;
+  let zoom = 1 + .08 * amount;
+  let y = (uv.y - (1 - zoom) * .5) / zoom;
+  let strip = clamp(floor(y * 96), 0, 95);
+  let v = (strip + .5) / 96;
+  let phase = 6.28318530718;
+  let shift = sin(phase * (3 * v + .04 * sin(phase * (v * 1.5 + time / 10)) - time / 6))
+    * .012 * amount;
+  let x = (uv.x - (1 - zoom) * .5 - shift) / zoom;
+  let localY = (y * 96 - strip) / (1 + 96 / (zoom * u.waveOptions.z));
+  let sampleAt = vec2f(x, (strip + localY) / 96);
+  return textureSampleLevel(pixels, linearSampler, sampleAt, 0) * alpha;
+}
+`;
+
 // Native Canvas RGB treats SMPTE170M primaries as BT709; external textures retain the gamut.
 // Undo the D65 SMPTE-C-to-BT709 gamut transform, without changing the borrowed source metadata.
 const externalSampling = `
@@ -264,10 +294,14 @@ export function gpuPreviewShader(
   external: boolean,
   effects = true,
   masked = false,
-  operation: { clip: boolean; tint: boolean; border?: boolean } = { clip: false, tint: false }
+  operation: { clip: boolean; tint: boolean; border?: boolean; backgroundWave?: boolean } = {
+    clip: false,
+    tint: false,
+  }
 ): string {
   if (operation.border)
     return projection(borderUniformFields, gpuPreviewBorderVertex) + gpuPreviewBorderFragment;
+  if (operation.backgroundWave) return backgroundWaveShader;
   const base = baseGpuPreviewShader(external, effects, masked);
   if (!operation.clip && !operation.tint) return base;
   const fields = `${masked ? '' : '  alphaMaskRect: vec4f,\n'}  tint: vec4f,\n  operationOptions: vec4f,\n`;

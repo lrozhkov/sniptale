@@ -2,7 +2,6 @@ import type { AnimationTemplate } from '@sniptale/runtime-contracts/animation-te
 
 import {
   EFFECT_RUNTIME_PROTOCOL_VERSION,
-  EFFECT_RUNTIME_WORKER_REQUEST,
   type EffectRuntimeWorkerAsset,
   type EffectRuntimeWorkerRequest,
 } from '../../../contracts/effect-runtime/types';
@@ -50,7 +49,7 @@ function createResolvedWorkerRequest(params: {
     renderWidth: fields.renderDimensions.width,
     ...(fields.sceneScale ? { sceneScale: fields.sceneScale } : {}),
     time: fields.timing.time,
-    type: EFFECT_RUNTIME_WORKER_REQUEST,
+    type: envelope.type,
     width: fields.dimensions.width,
   };
 }

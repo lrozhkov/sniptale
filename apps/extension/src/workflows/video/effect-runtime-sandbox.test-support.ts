@@ -2,7 +2,9 @@ import { vi } from 'vitest';
 
 import {
   EFFECT_RUNTIME_PROTOCOL_VERSION,
+  EFFECT_RUNTIME_SANDBOX_MODEL_AWAITING_ADMISSION,
   EFFECT_RUNTIME_SANDBOX_READY_MESSAGE,
+  EFFECT_RUNTIME_SANDBOX_RUN_MODEL,
   type EffectRuntimeRenderCommand,
   type EffectRuntimeRenderMessage,
 } from '../../contracts/effect-runtime/types';
@@ -98,7 +100,10 @@ function isEffectRuntimeRenderMessage(value: unknown): value is EffectRuntimeRen
     'width',
   ];
   return (
-    (value['kind'] === 'renderFrame' || value['kind'] === 'prepareGpuFrame') &&
+    (value['kind'] === 'renderFrame' ||
+      value['kind'] === 'prepareGpuFrame' ||
+      value['kind'] === 'prepareModel' ||
+      value['kind'] === 'verifyModelInputs') &&
     value['protocolVersion'] === EFFECT_RUNTIME_PROTOCOL_VERSION &&
     typeof value['assetSelectionRef']['id'] === 'string' &&
     typeof value['documentRef']['id'] === 'string' &&
@@ -171,9 +176,23 @@ export function installSandboxResponder(
     control.onmessage = (event) => {
       const request = readRenderMessage(event.data);
       requests.push(request);
+      const requestNumber = requests.length;
       const responsePort = event.ports[0];
-      const response = respond(request, requests.length, responsePort);
-      if (response !== undefined) responsePort?.postMessage(response);
+      const reply = () => {
+        const response = respond(request, requestNumber, responsePort);
+        if (response !== undefined) responsePort?.postMessage(response);
+      };
+      if (request.kind === 'prepareModel' && responsePort) {
+        responsePort.onmessage = ({ data }) => {
+          if (data !== EFFECT_RUNTIME_SANDBOX_RUN_MODEL) return;
+          responsePort.onmessage = null;
+          reply();
+        };
+        responsePort.start();
+        responsePort.postMessage(EFFECT_RUNTIME_SANDBOX_MODEL_AWAITING_ADMISSION);
+      } else {
+        reply();
+      }
     };
     control.start();
     control.postMessage({ connectionNonce, type: EFFECT_RUNTIME_SANDBOX_READY_MESSAGE });
