@@ -1,6 +1,6 @@
 import { createOutputFilename } from '../../../workflows/file-naming';
 import { Check, Copy, Download, ArrowLeft, FolderInput, Save, X } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState, type RefObject } from 'react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { FloatingChromeDivider } from '@sniptale/ui/floating-chrome';
 import { translate } from '../../../platform/i18n';
@@ -18,6 +18,7 @@ import { EditorSaveToFolderDialog } from './save-to-folder-dialog';
 import { useEditorStore } from '../../state/useEditorStore';
 import { closeEditorPageDocument } from '../../workflows/close-page-document';
 import { EditorAnchoredConfirmPopover } from './anchored-feedback';
+import type { EditorDocumentMenuAction } from './recent-images';
 
 const QUICK_ACTION_BUTTON_CLASS_NAME = 'shrink-0';
 const COPY_FEEDBACK_BUTTON_CLASS_NAME = [
@@ -46,25 +47,161 @@ function useQuickActionState(
   return { canCopy, copyStatus, imageFormat: exportSettings.imageFormat, runActionFeedback };
 }
 
+export function useDocumentQuickActionsController(args: {
+  documentController: EditorFloatingDocumentController;
+  hasImage: boolean;
+  menuTriggerRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const { documentController, hasImage, menuTriggerRef } = args;
+  const actionState = useQuickActionState(documentController, hasImage);
+  const pageTitle = useEditorStore((state) => state.pageTitle);
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+  const [saveDialogAnchorSource, setSaveDialogAnchorSource] = useState<'inline' | 'menu'>('inline');
+  const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
+  const saveToFolderButtonRef = useRef<HTMLButtonElement>(null);
+  const [defaultFilename, setDefaultFilename] = useState('');
+  const preparingFilename = useRef(false);
+
+  const toggleSaveToFolderDialog = useCallback(
+    (source: 'inline' | 'menu') =>
+      runDocumentBarAction('prepare-save-name', async () => {
+        if (saveDialogOpen) {
+          setSaveDialogOpen(false);
+          return;
+        }
+        if (preparingFilename.current) return;
+        preparingFilename.current = true;
+        try {
+          setDefaultFilename(
+            await createOutputFilename({
+              category: 'images',
+              type: 'edited',
+              title: pageTitle,
+              extension: actionState.imageFormat,
+            })
+          );
+          setSaveDialogAnchorSource(source);
+          setSaveDialogOpen(true);
+        } finally {
+          preparingFilename.current = false;
+        }
+      }),
+    [actionState.imageFormat, pageTitle, saveDialogOpen]
+  );
+
+  const getMenuActions = useCallback(
+    (includeSaveActions: boolean): EditorDocumentMenuAction[] => {
+      const items: EditorDocumentMenuAction[] = [];
+      if (includeSaveActions) {
+        items.push(
+          {
+            id: 'save-image',
+            dataUi: 'editor.floating.document-bar.menu.save-button',
+            label: translate('editor.documentActions.download'),
+            icon: <Download size={16} strokeWidth={2} />,
+            disabled: !hasImage,
+            onSelect: () =>
+              runDocumentBarAction('save-image', () => documentController.onSaveImage()),
+          },
+          {
+            id: 'save-image-as',
+            dataUi: 'editor.floating.document-bar.menu.save-as-button',
+            label: translate('editor.documentActions.downloadAs'),
+            icon: <Save size={16} strokeWidth={2} />,
+            disabled: !hasImage,
+            onSelect: () =>
+              runDocumentBarAction('save-image-as', () => documentController.onSaveImageAs()),
+          }
+        );
+        if (actionState.canCopy) {
+          items.push({
+            id: 'copy-png',
+            dataUi: 'editor.floating.document-bar.menu.copy-button',
+            label: translate('editor.documentActions.copyPng'),
+            icon:
+              actionState.copyStatus === 'saved' ? (
+                <Check size={16} strokeWidth={2.2} />
+              ) : (
+                <Copy size={16} strokeWidth={2} />
+              ),
+            onSelect: () =>
+              void actionState
+                .runActionFeedback('copy-png', () =>
+                  runFeedbackDocumentBarAction('copy-png', () =>
+                    documentController.onCopyRenderedImage()
+                  )
+                )
+                .catch(() => undefined),
+          });
+        }
+        if (documentController.savePresets.length > 0) {
+          items.push({
+            id: 'save-to-folder',
+            dataUi: 'editor.floating.document-bar.menu.save-to-folder-button',
+            label: translate('editor.documentActions.saveToFolder'),
+            icon: <FolderInput size={16} strokeWidth={2} />,
+            disabled: !hasImage,
+            opensDialog: true,
+            onSelect: () => toggleSaveToFolderDialog('menu'),
+          });
+        }
+      }
+
+      items.push({
+        id: 'close-file',
+        dataUi: 'editor.floating.document-bar.close-file-button',
+        label: translate('editor.documentActions.closeFile'),
+        icon: <X size={16} strokeWidth={2} />,
+        danger: true,
+        disabled: !hasImage,
+        dividerBefore: items.length > 0,
+        opensDialog: true,
+        onSelect: () => setCloseConfirmOpen(true),
+      });
+
+      return items;
+    },
+    [actionState, documentController, hasImage, toggleSaveToFolderDialog]
+  );
+
+  return {
+    actionState,
+    closeConfirmOpen,
+    defaultFilename,
+    getMenuActions,
+    menuTriggerRef,
+    saveDialogAnchorSource,
+    saveDialogOpen,
+    saveToFolderButtonRef,
+    setCloseConfirmOpen,
+    setSaveDialogOpen,
+    toggleSaveToFolderDialog,
+  };
+}
+
 export function EditorFloatingDocumentQuickActions({
+  actions,
+  compactActions = false,
   documentController,
   hasImage,
   onBeforeSelectionAwareAction,
 }: Pick<
   EditorFloatingDocumentBarProps,
   'documentController' | 'hasImage' | 'onBeforeSelectionAwareAction'
->) {
+> & {
+  actions: ReturnType<typeof useDocumentQuickActionsController>;
+  compactActions?: boolean;
+}) {
   const controller = useEditorController();
   const embed = useEditorEmbedContext();
-  const actionState = useQuickActionState(documentController, hasImage);
-  const pageTitle = useEditorStore((state) => state.pageTitle);
-  const [saveDialogOpen, setSaveDialogOpen] = useState(false);
-  const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
-  const saveToFolderButtonRef = useRef<HTMLButtonElement>(null);
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const standalone = embed.mode !== 'scenario';
-  const [defaultFilename, setDefaultFilename] = useState('');
-  const preparingFilename = useRef(false);
+  const showInlineSaveActions = !standalone || !compactActions;
+  const hasInlineSaveToFolder =
+    standalone && showInlineSaveActions && documentController.savePresets.length > 0;
+  const liveSaveDialogAnchorEl =
+    hasInlineSaveToFolder && actions.saveDialogAnchorSource === 'inline'
+      ? (actions.saveToFolderButtonRef.current ?? actions.menuTriggerRef.current)
+      : (actions.menuTriggerRef.current ?? actions.saveToFolderButtonRef.current);
 
   return (
     <>
@@ -80,91 +217,53 @@ export function EditorFloatingDocumentQuickActions({
           className={`${QUICK_ACTION_BUTTON_CLASS_NAME} !bg-[var(--sniptale-color-border-strong)]`}
         />
       )}
-      <DocumentImageQuickActions
-        embedded={!standalone}
-        actionState={actionState}
-        documentController={documentController}
-        hasImage={hasImage}
-      />
-      {standalone && documentController.savePresets.length > 0 ? (
+      {showInlineSaveActions ? (
+        <DocumentImageQuickActions
+          embedded={!standalone}
+          actionState={actions.actionState}
+          documentController={documentController}
+          hasImage={hasImage}
+        />
+      ) : null}
+      {hasInlineSaveToFolder ? (
         <ContentToolbarButton
-          ref={saveToFolderButtonRef}
+          ref={actions.saveToFolderButtonRef}
           title={translate('editor.documentActions.saveToFolder')}
           disabled={!hasImage}
           tone="outline"
-          active={saveDialogOpen}
-          aria-expanded={saveDialogOpen}
+          active={actions.saveDialogOpen}
+          aria-expanded={actions.saveDialogOpen}
           aria-haspopup="dialog"
           className={QUICK_ACTION_BUTTON_CLASS_NAME}
-          onClick={() =>
-            runDocumentBarAction('prepare-save-name', async () => {
-              if (saveDialogOpen) {
-                setSaveDialogOpen(false);
-                return;
-              }
-              if (preparingFilename.current) return;
-              preparingFilename.current = true;
-              try {
-                setDefaultFilename(
-                  await createOutputFilename({
-                    category: 'images',
-                    type: 'edited',
-                    title: pageTitle,
-                    extension: actionState.imageFormat,
-                  })
-                );
-                setSaveDialogOpen(true);
-              } finally {
-                preparingFilename.current = false;
-              }
-            })
-          }
+          onClick={() => actions.toggleSaveToFolderDialog('inline')}
           dataUi="editor.floating.document-bar.save-to-folder-button"
         >
           <FolderInput size={18} strokeWidth={2} />
         </ContentToolbarButton>
       ) : null}
-      {standalone ? (
-        <>
-          <FloatingChromeDivider vertical className={QUICK_ACTION_BUTTON_CLASS_NAME} />
-          <ContentToolbarButton
-            tone="close"
-            ref={closeButtonRef}
-            title={translate('editor.documentActions.closeFile')}
-            disabled={!hasImage}
-            active={closeConfirmOpen}
-            aria-expanded={closeConfirmOpen}
-            aria-haspopup="dialog"
-            onClick={() => setCloseConfirmOpen((open) => !open)}
-            dataUi="editor.floating.document-bar.close-file-button"
-          >
-            <X size={18} strokeWidth={2} />
-          </ContentToolbarButton>
-        </>
-      ) : null}
-      {saveDialogOpen ? (
+      {actions.saveDialogOpen ? (
         <EditorSaveToFolderDialog
-          anchorEl={saveToFolderButtonRef.current}
+          anchorEl={liveSaveDialogAnchorEl}
           controller={documentController}
-          defaultFilename={defaultFilename}
-          onClose={() => setSaveDialogOpen(false)}
+          defaultFilename={actions.defaultFilename}
+          onClose={() => actions.setSaveDialogOpen(false)}
         />
       ) : null}
-      {closeConfirmOpen ? (
+      {actions.closeConfirmOpen ? (
         <EditorAnchoredConfirmPopover
-          anchorEl={closeButtonRef.current}
+          anchorEl={actions.menuTriggerRef.current}
           cancelText={translate('common.actions.cancel')}
           confirmText={translate('common.actions.close')}
           dataUi="editor.floating.document-bar.close-confirm"
           message={translate('editor.documentActions.confirmCloseDocument')}
-          onCancel={() => setCloseConfirmOpen(false)}
+          onCancel={() => actions.setCloseConfirmOpen(false)}
           onConfirm={() =>
             runDocumentBarAction('close-file', async () => {
               await closeEditorPageDocument({
                 controller,
                 closeSavePicker: () => documentController.setSavePresetPickerOpen(false),
               });
-              setCloseConfirmOpen(false);
+              actions.setCloseConfirmOpen(false);
             })
           }
           title={translate('editor.documentActions.closeFile')}

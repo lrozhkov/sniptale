@@ -2,6 +2,11 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import {
+  FLOATING_FOCUS_RESTORATION_ATTRIBUTE,
+  FLOATING_INPUT_MODALITY_ATTRIBUTE,
+} from '@sniptale/ui/floating-interactions/focus-owner';
+import { EditorFocusOwnerScope } from '../../shell/focus-owner';
 import { EditorDocumentTitleEditor } from './document-title';
 
 const mocks = vi.hoisted(() => ({ rename: vi.fn(), controller: {} }));
@@ -14,16 +19,18 @@ let root: Root;
 function render(id = 'image-1') {
   act(() =>
     root.render(
-      <EditorDocumentTitleEditor title="Original.png" aggregateId={id} hasImage>
-        {(start, ref) => (
-          <>
-            <button ref={ref} onClick={start}>
-              Original.png
-            </button>
-            <button>Save</button>
-          </>
-        )}
-      </EditorDocumentTitleEditor>
+      <EditorFocusOwnerScope>
+        <EditorDocumentTitleEditor title="Original.png" aggregateId={id} hasImage>
+          {(start, ref) => (
+            <>
+              <button ref={ref} onClick={start}>
+                Original.png
+              </button>
+              <button>Save</button>
+            </>
+          )}
+        </EditorDocumentTitleEditor>
+      </EditorFocusOwnerScope>
     )
   );
 }
@@ -54,6 +61,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  document.documentElement.removeAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE);
 });
 
 it('keeps rename separate from document closing without an extra Clear command', () => {
@@ -73,10 +81,28 @@ it('selects the title, hides actions, commits once and restores keyboard focus',
   expect(container.querySelector('input')).toBeNull();
   expect(document.activeElement).toBe(container.querySelector('button'));
   const restored = container.querySelector('button')!;
-  expect(restored.getAttribute('data-focus-restoration')).toBe('pointer');
-  restored.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
-  expect(restored.hasAttribute('data-focus-restoration')).toBe(false);
+  expect(document.documentElement.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE)).toBe('keyboard');
+  expect(restored.hasAttribute(FLOATING_FOCUS_RESTORATION_ATTRIBUTE)).toBe(false);
   expect(container.querySelector('button')?.parentElement?.className).not.toBe('hidden');
+});
+
+it('restores keyboard focus on Escape under keyboard modality and quiet focus under pointer modality', async () => {
+  // Pointer open -> Escape preserves quiet pointer restoration.
+  document.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+  expect(document.documentElement.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE)).toBe('pointer');
+  await key('Escape');
+  const restored = container.querySelector('button')!;
+  expect(document.activeElement).toBe(restored);
+  expect(restored.getAttribute(FLOATING_FOCUS_RESTORATION_ATTRIBUTE)).toBe('pointer');
+
+  // Keyboard navigation clears pointer suppression and re-opens rename under keyboard modality.
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+  expect(restored.hasAttribute(FLOATING_FOCUS_RESTORATION_ATTRIBUTE)).toBe(false);
+  expect(document.documentElement.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE)).toBe('keyboard');
+  act(() => restored.click());
+  await key('Escape');
+  expect(document.activeElement).toBe(restored);
+  expect(restored.hasAttribute(FLOATING_FOCUS_RESTORATION_ATTRIBUTE)).toBe(false);
 });
 
 it.each(['Escape', 'Enter'])(

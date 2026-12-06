@@ -11,6 +11,7 @@ import {
 import { FloatingFocusOwnerProvider } from '../../../composition/frame-annotation-controls/popover/hooks';
 import { CompactCommandField, type CompactCommand } from '../../inspector/compact';
 import { EditorFloatingViewControls } from './view-controls';
+import { EditorTopChromeLayoutProvider } from './top-chrome-layout';
 
 const mocks = vi.hoisted(() => ({
   gridCommands: vi.fn<() => CompactCommand[]>(() => [
@@ -72,14 +73,15 @@ let root: Root | null = null;
 
 function renderControls(
   hasImage = true,
-  overrides: Partial<ComponentProps<typeof EditorFloatingViewControls>> = {}
+  overrides: Partial<ComponentProps<typeof EditorFloatingViewControls>> = {},
+  managedByTopChrome = false
 ) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
 
   act(() => {
-    root?.render(
+    const controls = (
       <EditorFloatingViewControls
         {...({
           documentController: {
@@ -110,6 +112,15 @@ function renderControls(
         } as any)}
         {...overrides}
       />
+    );
+    root?.render(
+      managedByTopChrome ? (
+        <EditorTopChromeLayoutProvider edgeInsetRight={0} hasImage={hasImage}>
+          {controls}
+        </EditorTopChromeLayoutProvider>
+      ) : (
+        controls
+      )
     );
   });
 }
@@ -210,11 +221,45 @@ it('places the outside-shapes toggle before magnet with the same active treatmen
   );
   expect(enabled?.getAttribute('aria-pressed')).toBe('true');
   expect(enabled?.className).not.toContain('sniptale-glass-toolbar-button--active');
-  expect(enabled?.querySelector('svg')?.classList.toString()).toContain(
+  expect(enabled?.className).toContain('!bg-[var(--sniptale-color-surface-hover)]');
+  expect(enabled?.querySelector('svg')?.classList.toString()).not.toContain(
     'text-[var(--sniptale-color-accent)]'
   );
   click('editor.floating.view-controls.show-outside-canvas');
   expect(mocks.setShowOutsideCanvas).toHaveBeenLastCalledWith(false);
+});
+
+it('moves outside-shapes and magnet into workspace settings on narrow screens without duplication', () => {
+  const originalWidth = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 900 });
+  try {
+    renderControls();
+    expect(
+      container?.querySelector('[data-ui="editor.floating.view-controls.show-outside-canvas"]')
+    ).toBeNull();
+    expect(container?.querySelector('[data-ui="editor.floating.view-controls.magnet"]')).toBeNull();
+
+    click('editor.floating.view-controls.workspace');
+    const popover = container?.querySelector(
+      '[data-ui="editor.floating.view-controls.popover.workspace"]'
+    );
+    expect(popover).not.toBeNull();
+    const outsideSwitch = popover?.querySelector<HTMLButtonElement>(
+      '[data-ui="editor.workspace.show-outside-canvas"] button[role="switch"]'
+    );
+    expect(outsideSwitch).not.toBeNull();
+    act(() => outsideSwitch?.click());
+    expect(mocks.setShowOutsideCanvas).toHaveBeenCalledWith(true);
+
+    const magnetOn = popover?.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="editor.workspace.magnet"] button[role="radio"]'
+    )?.[1];
+    expect(magnetOn).not.toBeNull();
+    act(() => magnetOn?.click());
+    expect(mocks.updateWorkspace).toHaveBeenCalledWith({ magnetEnabled: true });
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+  }
 });
 
 it('uses the zoom percent button as fit-to-window at 100 percent', () => {
@@ -430,4 +475,207 @@ it('does not steal focus to trigger on outside pointerdown and supports toolbar 
 
   outside.remove();
   unbind();
+});
+
+function measuredRail(dataUi: string) {
+  const rail = document.createElement('div');
+  rail.dataset['ui'] = dataUi;
+  document.body.appendChild(rail);
+  return rail;
+}
+
+function findViewToolbar() {
+  const toolbar = container?.querySelector<HTMLElement>(
+    '[data-ui="editor.floating.view-controls"]'
+  );
+  if (!toolbar) throw new Error('Expected view toolbar');
+  return toolbar;
+}
+
+function hasInlineViewControls() {
+  return Boolean(container?.querySelector('[data-ui="editor.floating.view-controls.magnet"]'));
+}
+
+function createViewResizeObserver() {
+  const entries: Array<{
+    callback: ResizeObserverCallback;
+    observe: ReturnType<typeof vi.fn>;
+    disconnect: ReturnType<typeof vi.fn>;
+  }> = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    vi.fn(function Observer(this: unknown, callback: ResizeObserverCallback) {
+      const entry = { callback, observe: vi.fn(), disconnect: vi.fn() };
+      entries.push(entry);
+      Object.assign(this as object, entry);
+    })
+  );
+  return entries;
+}
+
+it('measures standalone toolbar space, accounts for top history, and resists layout oscillation', () => {
+  const originalWidth = window.innerWidth;
+  const tools = measuredRail('editor.floating.tool-rail');
+  const history = measuredRail('editor.floating.tool-rail.history');
+  let historyTop = 100;
+  let historyRight = 1350;
+  const observers = createViewResizeObserver();
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function (this: HTMLElement) {
+      if (this === tools) return new DOMRect(380, 12, 620, 44);
+      if (this === history) return new DOMRect(historyRight - 180, historyTop, 180, 44);
+      if (this.dataset['ui'] === 'editor.floating.view-controls') {
+        const width = this.querySelector('[data-ui="editor.floating.view-controls.magnet"]')
+          ? 320
+          : 236;
+        return new DOMRect(1588 - width, 12, width, 44);
+      }
+      return new DOMRect();
+    });
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1600 });
+  try {
+    renderControls();
+    const toolbar = findViewToolbar();
+    const owner = observers.find((entry) =>
+      entry.observe.mock.calls.some(([target]) => target === toolbar)
+    );
+    if (!owner) throw new Error('Expected toolbar observer');
+    expect(owner.observe).toHaveBeenCalledWith(tools);
+    const update = () => act(() => owner.callback([], {} as ResizeObserver));
+    expect(hasInlineViewControls()).toBe(true);
+    expect(toolbar.style.getPropertyValue('--editor-view-toolbar-width')).toBe('320px');
+
+    click('editor.floating.view-controls.workspace');
+    const panel = container?.querySelector(
+      '[data-ui="editor.floating.view-controls.popover.workspace"]'
+    );
+    expect(panel).not.toBeNull();
+
+    // A history rail on the same row occupies otherwise available space.
+    historyTop = 12;
+    update();
+    expect(hasInlineViewControls()).toBe(false);
+    expect(container?.querySelector('[data-ui="editor.workspace.magnet"]')).not.toBeNull();
+    expect(
+      container?.querySelector('[data-ui="editor.floating.view-controls.popover.workspace"]')
+    ).toBe(panel);
+    update();
+    expect(toolbar.style.getPropertyValue('--editor-view-toolbar-width')).toBe('236px');
+
+    // An expanded toolbar would fit by only a few pixels. Do not expand and oscillate.
+    historyRight = 1260;
+    update();
+    expect(hasInlineViewControls()).toBe(false);
+
+    historyTop = 100;
+    act(() => window.dispatchEvent(new Event('resize')));
+    expect(hasInlineViewControls()).toBe(true);
+    expect(container?.querySelector('[data-ui="editor.workspace.magnet"]')).toBeNull();
+    expect(
+      container?.querySelector('[data-ui="editor.floating.view-controls.popover.workspace"]')
+    ).toBe(panel);
+
+    act(() => root?.unmount());
+    root = null;
+    expect(owner.disconnect).toHaveBeenCalledOnce();
+  } finally {
+    bounds.mockRestore();
+    history.remove();
+    tools.remove();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+  }
+});
+
+it('uses the standalone viewport fallback without a tool rail or ResizeObserver', () => {
+  const originalWidth = window.innerWidth;
+  vi.stubGlobal('ResizeObserver', undefined);
+  const remove = vi.spyOn(window, 'removeEventListener');
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 900 });
+  try {
+    renderControls();
+    expect(hasInlineViewControls()).toBe(false);
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
+    act(() => window.dispatchEvent(new Event('resize')));
+    expect(hasInlineViewControls()).toBe(true);
+    expect(findViewToolbar().style.getPropertyValue('--editor-view-toolbar-width')).toBe(
+      'min(18rem,calc(100vw-1.5rem))'
+    );
+    act(() => root?.unmount());
+    root = null;
+    expect(remove).toHaveBeenCalledWith('resize', expect.any(Function));
+  } finally {
+    remove.mockRestore();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+  }
+});
+
+it('adopts provider width and responsive controls without creating a second toolbar observer', () => {
+  const originalWidth = window.innerWidth;
+  const tools = measuredRail('editor.floating.tool-rail');
+  const observers = createViewResizeObserver();
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    frames.push(callback);
+    return frames.length;
+  });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function (this: HTMLElement) {
+      if (this === tools) return new DOMRect(300, 12, 620, 44);
+      if (this.dataset['ui'] === 'editor.floating.view-controls') {
+        const width = this.querySelector('[data-ui="editor.floating.view-controls.magnet"]')
+          ? 320
+          : 236;
+        return new DOMRect(window.innerWidth - 12 - width, 12, width, 44);
+      }
+      return new DOMRect();
+    });
+  const resize = (width: number) => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+      for (const callback of frames.splice(0)) callback(0);
+    });
+  };
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1904 });
+  try {
+    renderControls(true, {}, true);
+    const toolbar = findViewToolbar();
+    const owners = observers.filter((entry) =>
+      entry.observe.mock.calls.some(([target]) => target === toolbar)
+    );
+    expect(owners).toHaveLength(1);
+    expect(owners[0]?.observe).toHaveBeenCalledWith(tools);
+    expect(hasInlineViewControls()).toBe(true);
+    expect(toolbar.style.getPropertyValue('--editor-view-toolbar-width')).toBe('320px');
+
+    click('editor.floating.view-controls.workspace');
+    const panel = container?.querySelector(
+      '[data-ui="editor.floating.view-controls.popover.workspace"]'
+    );
+    resize(900);
+    expect(hasInlineViewControls()).toBe(false);
+    expect(container?.querySelector('[data-ui="editor.workspace.magnet"]')).not.toBeNull();
+    resize(900);
+    expect(toolbar.style.getPropertyValue('--editor-view-toolbar-width')).toBe('236px');
+    expect(
+      container?.querySelector('[data-ui="editor.floating.view-controls.popover.workspace"]')
+    ).toBe(panel);
+
+    resize(1904);
+    expect(hasInlineViewControls()).toBe(true);
+    expect(container?.querySelector('[data-ui="editor.workspace.magnet"]')).toBeNull();
+    expect(
+      container?.querySelector('[data-ui="editor.floating.view-controls.popover.workspace"]')
+    ).toBe(panel);
+    act(() => root?.unmount());
+    root = null;
+    expect(owners[0]?.disconnect).toHaveBeenCalledOnce();
+  } finally {
+    bounds.mockRestore();
+    tools.remove();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+  }
 });

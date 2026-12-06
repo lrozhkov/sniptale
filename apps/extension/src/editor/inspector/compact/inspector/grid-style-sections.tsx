@@ -16,6 +16,8 @@ function buildGridSizeCommand(params: InspectorCommandParams): CompactCommand {
         value={`${params.workspace.gridSize}px`}
       >
         <NumericRow
+          appearance="plain"
+          rangePresentation="field"
           label={translate('editor.compact.gridSize')}
           value={params.workspace.gridSize}
           unit="px"
@@ -57,6 +59,8 @@ function buildGridColorCommand(params: InspectorCommandParams): CompactCommand {
           value={params.workspace.gridColor}
           recentColors={params.recentColors}
           palette={params.gridColorPalette}
+          paletteInPicker
+          floatingPlacement="anchor"
           onChange={(color) =>
             params.updateColor((next) => params.updateWorkspace({ gridColor: next }), color)
           }

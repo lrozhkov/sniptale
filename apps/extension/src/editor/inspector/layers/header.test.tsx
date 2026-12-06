@@ -38,6 +38,23 @@ it('renders layer insertion before navigation in the header', () => {
   expect(markup).toContain('editor.layers.auto-navigate');
   expect(markup).toContain('editor.toolbar.layerAutoNavigate');
   expect(markup).toContain('data-active="true"');
+  const rendered = document.createElement('div');
+  rendered.innerHTML = markup;
+  const navigation = rendered.querySelector('[data-ui="editor.layers.auto-navigate"]');
+  expect(navigation?.classList.contains('!bg-[var(--sniptale-color-surface-hover)]')).toBe(true);
+  expect(navigation?.classList.contains('!text-[color:var(--sniptale-color-text-primary)]')).toBe(
+    true
+  );
+  expect(
+    navigation?.classList.contains('hover:!text-[color:var(--sniptale-color-text-primary-strong)]')
+  ).toBe(true);
+  const navigationIcon = navigation?.querySelector('svg');
+  expect(
+    navigationIcon?.classList.contains('text-[color:var(--sniptale-color-text-primary)]')
+  ).toBe(true);
+  expect(navigationIcon?.getAttribute('class')).not.toContain(
+    'var(--sniptale-color-accent-emphasis)'
+  );
   expect(markup).toContain('mock.insert');
   expect(markup.indexOf('mock.insert')).toBeLessThan(markup.indexOf('editor.layers.auto-navigate'));
   expect(markup).not.toContain('editor.layers.show-outside-canvas');

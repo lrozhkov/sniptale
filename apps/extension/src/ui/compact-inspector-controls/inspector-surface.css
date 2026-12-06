@@ -394,7 +394,8 @@
       .sniptale-callout-settings-popover,
       .sniptale-step-badge-popover,
       .sniptale-annotation-secondary-sheet,
-      [data-ui='shared.highlighter-manual-inspector-surface']
+      [data-ui='shared.highlighter-manual-inspector-surface'],
+      [data-ui='editor.floating.view-controls.popover.workspace']
     )
     .sniptale-parameter-row.sniptale-boolean-parameter {
     grid-template-columns: minmax(0, 1fr) auto !important;

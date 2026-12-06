@@ -259,6 +259,37 @@ async function checkDrawingPlacement(page: Page, editor: boolean) {
   return bounds;
 }
 
+async function verifyPointerHeldSelectionContinuity(
+  page: Page,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  probeId: string
+) {
+  const actions = page.locator('[data-ui="drawing.selection.actions"]');
+  await expect(actions).toBeVisible();
+  await actions.evaluate((node, id) => {
+    (node as HTMLElement).dataset['continuityProbe'] = id;
+  }, probeId);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(to.x, to.y, { steps: 4 });
+    await expect(actions).toBeVisible();
+    await expect(actions).toHaveAttribute('data-continuity-probe', probeId);
+    await expect(actions.locator('[data-ui="drawing.selection.actions.delete"]')).toBeDisabled();
+    await expect(
+      actions.locator('[data-ui="content.toolbar.drawing-options.deselect"]')
+    ).toBeDisabled();
+  } finally {
+    await page.mouse.up();
+  }
+  await expect(actions).toHaveAttribute('data-continuity-probe', probeId);
+  await expect(actions.locator('[data-ui="drawing.selection.actions.delete"]')).toBeEnabled();
+  await expect(
+    actions.locator('[data-ui="content.toolbar.drawing-options.deselect"]')
+  ).toBeEnabled();
+}
+
 async function verifySelectionDisclosure(
   page: Page,
   editor: boolean,
@@ -378,8 +409,45 @@ for (const { name, size: viewport } of PRIMARY_BROWSER_VIEWPORTS) {
               .all())
               expect((await panel.boundingBox())!.height).toBeCloseTo(unselected.height, 0);
           }
-          if (mode === 'drawing' && edge === 'top')
+          if (mode === 'drawing' && edge === 'top') {
+            await verifyPointerHeldSelectionContinuity(
+              page,
+              { x: 600, y: 240 },
+              { x: 740, y: 290 },
+              'page-arrow'
+            );
             await verifySelectionDisclosure(page, false, { x: 510, y: 185 }, info);
+            await page.locator('[data-ui="content.toolbar.drawing.text"]').click();
+            await page.mouse.click(480, 280);
+            const textInput = page.locator('[data-ui="content.drawing.text-input"]');
+            await expect(textInput).toBeFocused();
+            await page.keyboard.type('First');
+            await page.keyboard.press('Enter');
+            const actions = page.locator('[data-ui="drawing.selection.actions"]');
+            await expect(actions).toBeVisible();
+            await actions.evaluate((node) => {
+              (node as HTMLElement).dataset['continuityProbe'] = 'page-text';
+            });
+            await page.mouse.click(640, 320);
+            await expect(textInput).toBeVisible();
+            await expect(textInput).toBeFocused();
+            await expect(actions).toHaveAttribute('data-continuity-probe', 'page-text');
+            await expect(
+              actions.locator('[data-ui="drawing.selection.actions.delete"]')
+            ).toBeDisabled();
+            await expect(
+              actions.locator('[data-ui="content.toolbar.drawing-options.deselect"]')
+            ).toBeDisabled();
+            await page.keyboard.type('Second');
+            await page.keyboard.press('Enter');
+            await expect(actions).toHaveAttribute('data-continuity-probe', 'page-text');
+            await expect(
+              actions.locator('[data-ui="drawing.selection.actions.delete"]')
+            ).toBeEnabled();
+            await expect(
+              actions.locator('[data-ui="content.toolbar.drawing-options.deselect"]')
+            ).toBeEnabled();
+          }
           await page.screenshot({
             path: info.outputPath(`${mode}-${edge}-pair.png`),
             fullPage: false,
@@ -407,6 +475,12 @@ for (const { name, size: viewport } of PRIMARY_BROWSER_VIEWPORTS) {
           (await editor.locator('[data-ui="editor.floating.selection-actions"]').boundingBox())!
             .height
         ).toBeCloseTo(unselected.height, 0);
+        await verifyPointerHeldSelectionContinuity(
+          editor,
+          { x: box.x + box.width * 0.25, y: box.y + box.height * 0.25 },
+          { x: box.x + box.width * 0.55, y: box.y + box.height * 0.35 },
+          'editor-arrow'
+        );
         await verifySelectionDisclosure(
           editor,
           true,

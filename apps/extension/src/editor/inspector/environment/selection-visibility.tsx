@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ProductGlassSwitch } from '@sniptale/ui/product-glass-controls';
+import { ToggleField } from '../../../ui/compact-inspector-controls';
 import { translate } from '../../../platform/i18n';
 import { patchEditorWorkspaceDefaults } from '../../persistence/workspace';
 import { useEditorStore } from '../../state/useEditorStore';
@@ -11,9 +11,8 @@ export function SelectionVisibilitySetting() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
 
-  const toggle = async () => {
+  const handleChange = async (next: boolean) => {
     if (pending) return;
-    const next = !enabled;
     setPending(true);
     setError(false);
     updateWorkspace({ hideSelectionWhileDragging: next });
@@ -29,28 +28,19 @@ export function SelectionVisibilitySetting() {
   };
 
   return (
-    <div data-ui="editor.workspace.selection-visibility" className="sniptale-parameter-stack">
-      <div
-        data-inspector-toggle
-        className="sniptale-parameter-row sniptale-boolean-parameter"
-        title={translate('editor.compact.hideSelectionWhileDraggingHint')}
-      >
-        <span className="min-w-0 text-[13px] font-medium leading-[18px] text-[var(--sniptale-color-text-secondary)]">
-          {translate('editor.compact.hideSelectionWhileDragging')}
-        </span>
-        <div className="sniptale-parameter-value">
-          <ProductGlassSwitch
-            title={translate('editor.compact.hideSelectionWhileDraggingHint')}
-            aria-label={translate('editor.compact.hideSelectionWhileDragging')}
-            aria-pressed={enabled}
-            on={enabled}
-            disabled={pending}
-            onClick={() => void toggle()}
-          />
-        </div>
-      </div>
+    <div
+      data-ui="editor.workspace.selection-visibility"
+      className="sniptale-parameter-stack"
+      title={translate('editor.compact.hideSelectionWhileDraggingHint')}
+    >
+      <ToggleField
+        label={translate('editor.compact.hideSelectionWhileDragging')}
+        value={enabled}
+        disabled={pending}
+        onChange={(next) => void handleChange(next)}
+      />
       {error && (
-        <p role="alert" className="text-xs text-[color:var(--sniptale-color-danger)]">
+        <p role="alert" className="px-2 text-xs text-[color:var(--sniptale-color-danger)]">
           {translate('editor.compact.selectionVisibilitySaveFailed')}
         </p>
       )}

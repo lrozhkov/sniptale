@@ -28,12 +28,17 @@ import type { FloatingToolbarGroup } from './canvas-toolbar-model';
 import { EditorRasterProperties, EditorRasterSelectionActions } from './raster-tools';
 import { EditorVectorProperties } from './vector-tools';
 import { ToolPropertiesButton } from './tool-properties-button';
+import { useEditorTopChromeLayout } from './top-chrome-layout';
 
 const TOOL_PROPERTIES_PAIR_CLASS_NAME = [
   'absolute z-40 flex w-max max-w-[calc(100vw-16px)] items-start gap-2 overflow-auto',
 ].join(' ');
 
 function useToolRailPlacement(enabled: boolean, activeTool: string, centered: boolean) {
+  const topChrome = useEditorTopChromeLayout();
+  const placementKey = topChrome
+    ? `${topChrome.toolRailPlacement}:${topChrome.toolRailLeftPx ?? ''}:${topChrome.toolRailTopPx ?? ''}`
+    : '';
   const panelRef = useRef<HTMLDivElement>(null);
   const [style, setStyle] = useState<CSSProperties>();
 
@@ -74,7 +79,7 @@ function useToolRailPlacement(enabled: boolean, activeTool: string, centered: bo
       observer?.disconnect();
       window.removeEventListener('resize', update);
     };
-  }, [enabled, activeTool, centered]);
+  }, [enabled, activeTool, centered, placementKey]);
 
   return { panelRef, style };
 }
@@ -153,13 +158,15 @@ interface EditorFloatingToolPropertiesRailProps {
 function ToolSelectionActions({
   layers,
   disclosure,
+  hasSelection,
 }: {
   layers: ReturnType<typeof useToolPropertiesSelection>['layers'];
   disclosure: ReturnType<typeof useDrawingSelectionDisclosure>;
+  hasSelection: boolean;
 }) {
   const controller = useEditorController();
-  const selectedLayerCount = layers.filter((layer) => layer.selected).length;
-  const canUngroup = canUngroupLayerSelection(layers);
+  const selectedLayerCount = hasSelection ? layers.filter((layer) => layer.selected).length : 0;
+  const canUngroup = hasSelection && canUngroupLayerSelection(layers);
   return (
     <FloatingChromeToolbar
       dataUi="editor.floating.selection-actions"
@@ -168,9 +175,10 @@ function ToolSelectionActions({
     >
       <DrawingSelectionActions
         disclosure={disclosure}
-        canReorder={canReorderLayerSelection(layers)}
-        canDuplicate={canDuplicateLayerSelection(layers)}
-        canDelete={canDeleteLayerSelection(layers)}
+        canReorder={hasSelection && canReorderLayerSelection(layers)}
+        canDuplicate={hasSelection && canDuplicateLayerSelection(layers)}
+        canDelete={hasSelection && canDeleteLayerSelection(layers)}
+        canDeselect={hasSelection}
         {...(selectedLayerCount > 1 || canUngroup
           ? {
               layerCombination: {
@@ -205,7 +213,6 @@ export function EditorFloatingToolPropertiesRail({
   hasImage,
   selection,
 }: EditorFloatingToolPropertiesRailProps) {
-  const selectionDisclosure = useDrawingSelectionDisclosure(selection.hasSelection);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   const groups = useToolPropertyGroups(documentController.compactCommandGroups);
   const {
@@ -220,6 +227,7 @@ export function EditorFloatingToolPropertiesRail({
     rasterActionsEnabled,
     vectorEnabled,
     enabled,
+    retainSelectionActions,
     showSelectionActions,
   } = useToolPropertiesSelection({
     activeTool,
@@ -229,6 +237,9 @@ export function EditorFloatingToolPropertiesRail({
     inspector: documentController.inspector,
     groups,
   });
+  const selectionDisclosure = useDrawingSelectionDisclosure(
+    selection.hasSelection || retainSelectionActions
+  );
   const placement = useToolRailPlacement(
     enabled,
     activeTool,
@@ -314,7 +325,11 @@ export function EditorFloatingToolPropertiesRail({
           </FloatingChromeToolbar>
         ) : null}
         {showSelectionActions ? (
-          <ToolSelectionActions layers={layers} disclosure={selectionDisclosure} />
+          <ToolSelectionActions
+            layers={layers}
+            disclosure={selectionDisclosure}
+            hasSelection={selection.hasSelection}
+          />
         ) : null}
       </div>
     </div>

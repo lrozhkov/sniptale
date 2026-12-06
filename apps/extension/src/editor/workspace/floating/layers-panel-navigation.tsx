@@ -11,7 +11,8 @@ import {
   Scaling,
   Wallpaper,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
+import { useToolbarKeyboardNavigation } from '@sniptale/ui/floating-interactions/toolbar-navigation';
 import { translate } from '../../../platform/i18n';
 import type { EditorInspector } from '../../state/types';
 import { EditorIconButton, cx } from '../../chrome/ui';
@@ -125,9 +126,17 @@ export function EditorFloatingLayersNavigation(props: {
   onCollapse?: () => void;
   onSelectMode: (mode: EditorLayersPanelMode) => void;
 }) {
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  useToolbarKeyboardNavigation({
+    containerRef: toolbarRef,
+    orientation: 'horizontal',
+  });
+
   return (
     <div
+      ref={toolbarRef}
       aria-label={translate('editor.toolbar.layersTitle')}
+      aria-orientation="horizontal"
       role="toolbar"
       className={cx(
         'pointer-events-auto flex shrink-0 items-center',

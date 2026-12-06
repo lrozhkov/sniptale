@@ -109,8 +109,12 @@ function PaintSelectorLayer(props: LayerProps) {
     framed || inspectorBoundary
       ? baseStyle
       : resolvePaintSelectorLayerStyle(baseStyle, props.rootRef.current, width);
+  const editorOwned = Boolean(
+    props.rootRef.current?.closest('.sniptale-image-workspace, .sniptale-image-dialog')
+  );
   return (
     <ColorSelectorFloatingLayer
+      className={editorOwned ? 'sniptale-image-picker-layer' : undefined}
       layerRef={props.layerRef}
       ownerId={props.ownerId}
       portalTheme={theme}

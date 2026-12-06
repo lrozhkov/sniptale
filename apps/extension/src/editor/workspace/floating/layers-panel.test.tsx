@@ -401,3 +401,41 @@ it('restores the session height after collapse, mode switch and temporary viewpo
   expect(height()).toBe('400px');
   expect(onHeightChangeMock).not.toHaveBeenCalled();
 });
+
+it('supports roving tabindex and Arrow/Home/End navigation across the layers toolbar', () => {
+  renderPanel({ inspector: 'tool' });
+  const layersBtn = container?.querySelector<HTMLButtonElement>(
+    '[data-ui="editor.floating.layers.mode.layers"]'
+  );
+  const historyBtn = container?.querySelector<HTMLButtonElement>(
+    '[data-ui="editor.floating.layers.mode.history"]'
+  );
+  const collapseBtn = container?.querySelector<HTMLButtonElement>(
+    '[data-ui="editor.floating.layers.collapse-button"]'
+  );
+  if (!layersBtn || !historyBtn || !collapseBtn) throw new Error('Expected layers toolbar buttons');
+
+  expect(layersBtn.tabIndex).toBe(0);
+  expect(historyBtn.tabIndex).toBe(-1);
+  expect(collapseBtn.tabIndex).toBe(-1);
+
+  layersBtn.focus();
+  act(() => {
+    layersBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  });
+  expect(document.activeElement).toBe(historyBtn);
+  expect(historyBtn.tabIndex).toBe(0);
+  expect(layersBtn.tabIndex).toBe(-1);
+
+  act(() => {
+    historyBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+  });
+  expect(document.activeElement).toBe(collapseBtn);
+  expect(collapseBtn.tabIndex).toBe(0);
+
+  act(() => {
+    collapseBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+  });
+  expect(document.activeElement).toBe(layersBtn);
+  expect(layersBtn.tabIndex).toBe(0);
+});

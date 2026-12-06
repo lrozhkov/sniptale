@@ -2932,6 +2932,7 @@
       "reloadLatest": "Reload latest",
       "saveCopy": "Save copy",
       "fileSection": "File",
+      "menu": "Menu",
       "moreActions": "More actions",
       "moreActionsDescription": "Presets, JSON session, and document reset",
       "showMoreActions": "Show more actions",

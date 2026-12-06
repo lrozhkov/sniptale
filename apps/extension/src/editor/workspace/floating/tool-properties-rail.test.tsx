@@ -74,6 +74,10 @@ vi.mock('./raster-tools', () => ({
 }));
 
 import { getDocumentFloatingEscapeStack } from '@sniptale/ui/floating-interactions/dismissal';
+import {
+  beginEditorDrawingSelectionContinuity,
+  clearEditorDrawingSelectionContinuity,
+} from '../../controller/draw-workflow/selection-actions-continuity';
 import { EditorFloatingToolPropertiesRail } from './tool-properties-rail';
 
 let container: HTMLDivElement;
@@ -556,4 +560,123 @@ it('closes nested Escape layers before the tool properties popover and supports 
     container.querySelector('[data-ui="editor.floating.tool-properties.popover.fill"]')
   ).toBeNull();
   expect(document.activeElement).toBe(fillTrigger);
+});
+
+it('retains expanded selection actions and disables layer commands during same-tool creation', () => {
+  const canvas = controller.canvas as never;
+  useEditorStore.setState({
+    layers: [
+      { id: 'shape-1', type: 'shape', selected: true, locked: false, immutable: false },
+    ] as never,
+  });
+  renderRail({
+    activeTool: 'shape',
+    selection: {
+      hasSelection: true,
+      selectedObjectCount: 1,
+      selectedObjectId: 'shape-1',
+      selectedObjectType: 'shape',
+      selectedObjectsAreDrawing: true,
+    },
+  });
+
+  const actionsRoot = container.querySelector('[data-ui="editor.floating.selection-actions"]');
+  const reveal = () =>
+    container.querySelector<HTMLButtonElement>('[data-ui="drawing.selection.actions.reveal"]');
+  expect(actionsRoot).not.toBeNull();
+  act(() => reveal()?.click());
+  expect(reveal()?.getAttribute('aria-expanded')).toBe('true');
+
+  // Begin same-tool creation: real selection becomes empty, layers unselected, continuity active
+  act(() => {
+    beginEditorDrawingSelectionContinuity(canvas, 'shape');
+    useEditorStore.setState({
+      layers: [
+        { id: 'shape-1', type: 'shape', selected: false, locked: false, immutable: false },
+      ] as never,
+    });
+  });
+  renderRail({
+    activeTool: 'shape',
+    selection: {
+      hasSelection: false,
+      selectedObjectCount: 0,
+      selectedObjectId: null,
+      selectedObjectType: null,
+      selectedObjectsAreDrawing: false,
+    },
+  });
+
+  // Same DOM node stays mounted, disclosure stays expanded, all layer commands disabled
+  expect(container.querySelector('[data-ui="editor.floating.selection-actions"]')).toBe(
+    actionsRoot
+  );
+  expect(reveal()?.getAttribute('aria-expanded')).toBe('true');
+  for (const suffix of ['front', 'forward', 'backward', 'back', 'duplicate', 'delete']) {
+    expect(
+      container.querySelector<HTMLButtonElement>(`[data-ui="drawing.selection.actions.${suffix}"]`)
+        ?.disabled
+    ).toBe(true);
+  }
+  expect(
+    container.querySelector<HTMLButtonElement>(
+      '[data-ui="content.toolbar.drawing-options.deselect"]'
+    )?.disabled
+  ).toBe(true);
+
+  // Runtime reconciliation and selection publication share one synchronous event.
+  // Batch the corresponding prop update too; do not render an artificial empty selection.
+  act(() => {
+    clearEditorDrawingSelectionContinuity(canvas);
+    useEditorStore.setState({
+      layers: [
+        { id: 'shape-2', type: 'shape', selected: true, locked: false, immutable: false },
+        { id: 'shape-1', type: 'shape', selected: false, locked: false, immutable: false },
+      ] as never,
+    });
+    renderRail({
+      activeTool: 'shape',
+      selection: {
+        hasSelection: true,
+        selectedObjectCount: 1,
+        selectedObjectId: 'shape-2',
+        selectedObjectType: 'shape',
+        selectedObjectsAreDrawing: true,
+      },
+    });
+  });
+  expect(container.querySelector('[data-ui="editor.floating.selection-actions"]')).toBe(
+    actionsRoot
+  );
+  expect(reveal()?.getAttribute('aria-expanded')).toBe('true');
+  expect(
+    container.querySelector<HTMLButtonElement>('[data-ui="drawing.selection.actions.delete"]')
+      ?.disabled
+  ).toBe(false);
+  expect(
+    container.querySelector<HTMLButtonElement>(
+      '[data-ui="content.toolbar.drawing-options.deselect"]'
+    )?.disabled
+  ).toBe(false);
+
+  // Failed/cancelled draft (or tool switch) drops actions and resets disclosure
+  act(() => {
+    beginEditorDrawingSelectionContinuity(canvas, 'shape');
+    useEditorStore.setState({ layers: [] });
+  });
+  renderRail({
+    activeTool: 'shape',
+    selection: { hasSelection: false, selectedObjectCount: 0 },
+  });
+  expect(container.querySelector('[data-ui="editor.floating.selection-actions"]')).toBe(
+    actionsRoot
+  );
+
+  // Switching tool drops continuity immediately
+  renderRail({
+    activeTool: 'arrow',
+    selection: { hasSelection: false, selectedObjectCount: 0 },
+  });
+  expect(container.querySelector('[data-ui="editor.floating.selection-actions"]')).toBeNull();
+  act(() => clearEditorDrawingSelectionContinuity(canvas));
 });

@@ -116,20 +116,33 @@ it.each([false, true])(
     expect(workspaceSurface?.className).toContain('pb-3');
     expect(workspaceSurface?.className).toContain('max-h-[calc(100dvh-6.5rem)]');
     expect(workspaceSurface?.className).toContain('max-[720px]:max-h-[calc(100dvh-10.5rem)]');
-    expect(container.querySelector('[aria-label="Enable snapping"]')).not.toBeNull();
-    act(() => container?.querySelector<HTMLButtonElement>('[aria-label="Show grid"]')?.click());
+    const getStateGroup = (label: string) => {
+      const row = Array.from(
+        container!.querySelectorAll<HTMLElement>(
+          '[data-ui="shared.ui.compact-inspector.state-choice"]'
+        )
+      ).find((node) => node.textContent?.includes(label));
+      expect(row).toBeDefined();
+      return row!.querySelectorAll<HTMLButtonElement>('button[role="radio"]');
+    };
+
+    const showGridButtons = getStateGroup('Show grid');
+    const snapButtons = getStateGroup('Enable snapping');
+    expect(showGridButtons).toHaveLength(2);
+    expect(snapButtons).toHaveLength(2);
+    act(() => showGridButtons[1]?.click());
     expect(updateWorkspace).toHaveBeenCalledExactlyOnceWith({ gridEnabled: true });
     render(true);
-    const snap = container.querySelector<HTMLButtonElement>('[aria-label="Enable snapping"]')!;
-    expect(snap.getAttribute('aria-pressed')).toBe(String(savedSnap));
-    act(() => snap.click());
+    const snapRadios = getStateGroup('Enable snapping');
+    expect(snapRadios[1]?.getAttribute('aria-checked')).toBe(String(savedSnap));
+    act(() => snapRadios[savedSnap ? 0 : 1]?.click());
     expect(updateWorkspace).toHaveBeenLastCalledWith({ gridSnapEnabled: !savedSnap });
     render(false);
-    expect(container.querySelector('[aria-label="Enable snapping"]')).not.toBeNull();
+    expect(getStateGroup('Enable snapping')).toHaveLength(2);
     render(true);
-    expect(
-      container.querySelector('[aria-label="Enable snapping"]')?.getAttribute('aria-pressed')
-    ).toBe(String(savedSnap));
+    expect(getStateGroup('Enable snapping')[1]?.getAttribute('aria-checked')).toBe(
+      String(savedSnap)
+    );
     expect(saveWorkspaceColorAsDefault).not.toHaveBeenCalled();
     expect(container.textContent).toContain('#f2f4f7');
   }

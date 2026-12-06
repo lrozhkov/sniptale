@@ -24,9 +24,9 @@ it('persists the visibility switch and restores it if storage rejects the change
   useEditorStore.getState().updateWorkspace({ hideSelectionWhileDragging: true });
   await act(async () => root.render(<SelectionVisibilitySetting />));
   const toggle = host.querySelector(
-    '[data-ui="editor.workspace.selection-visibility"] button'
+    '[data-ui="editor.workspace.selection-visibility"] button[role="switch"]'
   ) as HTMLButtonElement;
-  expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  expect(toggle.getAttribute('aria-checked')).toBe('true');
 
   patchDefaults.mockResolvedValueOnce({
     backgroundColor: '#ffffff',
@@ -34,11 +34,11 @@ it('persists the visibility switch and restores it if storage rejects the change
   });
   await act(async () => toggle.click());
   expect(patchDefaults).toHaveBeenCalledWith({ hideSelectionWhileDragging: false });
-  expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
 
   patchDefaults.mockRejectedValueOnce(new Error('storage unavailable'));
   await act(async () => toggle.click());
-  expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
 
   await act(async () => root.unmount());

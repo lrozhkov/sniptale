@@ -126,7 +126,15 @@ function EditorInspectorLayersHeaderActions(props: {
         active={props.autoNavigateSelectedLayer}
         data-ui="editor.layers.auto-navigate"
         onClick={props.onToggleAutoNavigateSelectedLayer}
-        className={HEADER_TOGGLE_BUTTON_CLASS_NAME}
+        className={cx(
+          HEADER_TOGGLE_BUTTON_CLASS_NAME,
+          props.autoNavigateSelectedLayer &&
+            [
+              '!border-transparent !bg-[var(--sniptale-color-surface-hover)]',
+              '!text-[color:var(--sniptale-color-text-primary)] hover:!border-transparent',
+              'hover:!text-[color:var(--sniptale-color-text-primary-strong)]',
+            ].join(' ')
+        )}
       >
         <SquareMousePointer
           size={16}

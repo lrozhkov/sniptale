@@ -40,6 +40,7 @@ import { EditorFloatingToolHistoryControls } from './history-controls';
 import { DocumentAutosaveStatus } from './document-autosave-status';
 import { useEditorController } from '../../application/controller-context';
 import { EditorRasterTools } from './raster-tools';
+import { useEditorTopChromeLayout } from './top-chrome-layout';
 
 const subscribeWithoutRuntime = () => () => undefined;
 const snapshotWithoutRuntime = () => null;
@@ -50,15 +51,30 @@ const TOOL_RAIL_STACK_CLASS_NAME = floatingChromeClassNames(
   'max-[1439px]:justify-center'
 );
 
+const TOOL_RAIL_SHIFTED_STACK_CLASS_NAME = floatingChromeClassNames(
+  'absolute top-3 z-40 flex items-start gap-3'
+);
+
+const TOOL_RAIL_SECOND_ROW_STACK_CLASS_NAME = floatingChromeClassNames(
+  'absolute left-3 right-3 z-40 flex items-start justify-center gap-3'
+);
+
 const TOOL_RAIL_CLASS_NAME = floatingChromeClassNames(
   'flex-row overflow-visible -translate-x-1/2 max-[1439px]:!translate-none'
 );
 
-function usePixelAlignedToolRail() {
+const TOOL_RAIL_ADAPTIVE_CLASS_NAME = floatingChromeClassNames('flex-row overflow-visible');
+
+const TOOL_RAIL_SECOND_ROW_SCROLL_CLASS_NAME = floatingChromeClassNames(
+  'flex-row max-w-full overflow-x-auto overflow-y-visible'
+);
+
+function usePixelAlignedToolRail(layoutKey: string) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const toolbar = ref.current;
     if (!toolbar) return;
+    toolbar.style.removeProperty('transform');
     let adjustment = 0;
     const update = () => {
       const baseLeft = toolbar.getBoundingClientRect().left - adjustment;
@@ -76,7 +92,7 @@ function usePixelAlignedToolRail() {
       window.removeEventListener('resize', update);
       toolbar.style.removeProperty('transform');
     };
-  }, []);
+  }, [layoutKey]);
   return ref;
 }
 
@@ -112,7 +128,33 @@ type EditorFloatingToolRailProps = EditorToolbarContentProps & {
 };
 
 export function EditorFloatingToolRail(props: EditorFloatingToolRailProps) {
-  const railRef = usePixelAlignedToolRail();
+  const topChrome = useEditorTopChromeLayout();
+  const placement = topChrome?.toolRailPlacement ?? 'centered';
+  const railRef = usePixelAlignedToolRail(
+    `${placement}:${topChrome?.toolRailLeftPx ?? ''}:${topChrome?.toolRailTopPx ?? ''}`
+  );
+  const stackClassName =
+    placement === 'shifted'
+      ? TOOL_RAIL_SHIFTED_STACK_CLASS_NAME
+      : placement === 'second-row'
+        ? TOOL_RAIL_SECOND_ROW_STACK_CLASS_NAME
+        : TOOL_RAIL_STACK_CLASS_NAME;
+  const stackStyle =
+    placement === 'shifted' &&
+    topChrome?.toolRailLeftPx !== null &&
+    topChrome?.toolRailLeftPx !== undefined
+      ? { left: `${topChrome.toolRailLeftPx}px` }
+      : placement === 'second-row' &&
+          topChrome?.toolRailTopPx !== null &&
+          topChrome?.toolRailTopPx !== undefined
+        ? { top: `${topChrome.toolRailTopPx}px` }
+        : undefined;
+  const railClassName =
+    placement === 'centered'
+      ? TOOL_RAIL_CLASS_NAME
+      : placement === 'second-row' && topChrome?.toolRailScrollX
+        ? TOOL_RAIL_SECOND_ROW_SCROLL_CLASS_NAME
+        : TOOL_RAIL_ADAPTIVE_CLASS_NAME;
   const controller = useEditorController();
   const rasterRuntime = controller.getRasterRuntime();
   const rasterSnapshot = useSyncExternalStore(
@@ -156,11 +198,16 @@ export function EditorFloatingToolRail(props: EditorFloatingToolRailProps) {
   });
 
   return (
-    <div data-ui="editor.floating.tool-rail.stack" className={TOOL_RAIL_STACK_CLASS_NAME}>
+    <div
+      data-ui="editor.floating.tool-rail.stack"
+      data-layout-placement={placement}
+      className={stackClassName}
+      style={stackStyle}
+    >
       <FloatingChromeToolbar
         ref={railRef}
         aria-label={translate('shared.ui.commandPaletteToolsSection')}
-        className={TOOL_RAIL_CLASS_NAME}
+        className={railClassName}
         dataUi="editor.floating.tool-rail"
         keyboardNavigation
       >

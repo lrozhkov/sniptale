@@ -7,6 +7,7 @@ import {
   type DrawingObject,
   type DrawingSimplifySource,
   type DrawingSessionSnapshot,
+  type DrawingTool,
 } from '../../features/drawing/public';
 import type { ContentDrawingController } from './controller';
 import { isTrustedKeyboardEvent } from '../platform/trusted-events';
@@ -25,6 +26,20 @@ import { updateDrawingMarqueeDraft, updateDrawingPointerDraft } from './pointer-
 import type { DrawingSnapFeedback } from '../../features/drawing/public';
 
 export const TEXT_DRAG_THRESHOLD = 4;
+
+function resolveDrawingObjectTool(object: DrawingObject | undefined): DrawingTool | null {
+  if (!object) return null;
+  if (object.kind === 'simplify') return object.settings.erase ? 'blur' : 'simplify';
+  if (
+    object.kind === 'rectangle' ||
+    object.kind === 'ellipse' ||
+    object.kind === 'triangle' ||
+    object.kind === 'parallelogram'
+  ) {
+    return 'shape';
+  }
+  return object.kind;
+}
 
 function useDrawingDraftInterruption(
   draftRef: RefObject<PointerDraft | null>,
@@ -352,22 +367,37 @@ export function useDrawingPointerRuntime(args: DrawingPointerRuntimeOptions) {
     activePointerRef.current = null;
     lastPointerEventRef.current = null;
     onCancelText();
+    controller.endCreationSelectionContinuity?.();
     changed();
   }, [changed, controller, onCancelText, simplifyDraft, clearHover]);
 
   const onPointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLCanvasElement>) => {
-      if (!active || event.button !== 0) return;
+    (event: ReactPointerEvent<HTMLCanvasElement>): boolean => {
+      if (!active || event.button !== 0) return false;
       controller.simplify?.cancelPreparation();
       const point = toDrawingScenePoint(event, root);
-      if (beginTouchViewport(event, touchPointsRef, touchCentroidRef, cancelDraft)) return;
+      if (beginTouchViewport(event, touchPointsRef, touchCentroidRef, cancelDraft)) return false;
+      const snapshot = controller.session.getSnapshot();
       const start = beginDrawingPointer({
         controlsEnabled: args.controlsEnabled ?? true,
         modifiers: { altKey: event.altKey, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey },
         point,
-        snapshot: controller.session.getSnapshot(),
+        snapshot,
         timestamp: event.timeStamp,
       });
+      const startedNewText = Boolean(start.text && start.text.id === null);
+      const isStartingCreation = start.draft?.kind === 'create' || startedNewText;
+      const selected =
+        snapshot.selectedObjectIds.length === 1
+          ? snapshot.document.objects.find((object) => object.id === snapshot.selectedObjectIds[0])
+          : undefined;
+      if (
+        isStartingCreation &&
+        snapshot.activeTool !== 'select' &&
+        resolveDrawingObjectTool(selected) === snapshot.activeTool
+      ) {
+        controller.beginCreationSelectionContinuity?.(snapshot.activeTool);
+      }
       draftRef.current = start.draft;
       simplifyDraft.begin(start.draft, event.nativeEvent, root);
       alignmentFeedbackRef.current = { guides: [], relations: [], acceptedByAxis: {} };
@@ -378,6 +408,7 @@ export function useDrawingPointerRuntime(args: DrawingPointerRuntimeOptions) {
       if (start.text) onText(start.text);
       event.currentTarget.setPointerCapture(event.pointerId);
       changed();
+      return startedNewText;
     },
     [
       active,
@@ -395,7 +426,13 @@ export function useDrawingPointerRuntime(args: DrawingPointerRuntimeOptions) {
   const finalizeDraft = useCallback(
     (event?: Event) => {
       const draft = draftRef.current;
+      const handsOffToSimplify = Boolean(
+        draft?.kind === 'create' && draft.object.kind === 'simplify' && controller.simplify
+      );
       commitPointerDraft(controller, draft, event, simplifyDraft.getSource());
+      if (draft?.kind === 'create' && !handsOffToSimplify) {
+        controller.endCreationSelectionContinuity?.();
+      }
       draftRef.current = null;
       simplifyDraft.clear();
       alignmentFeedbackRef.current = { guides: [], relations: [], acceptedByAxis: {} };

@@ -87,7 +87,7 @@ for (const locale of ['en', 'ru'] as const) {
       const prefix = `recent-${locale}-${theme}`;
       await seedImages(page, prefix);
       await page.goto(`${base}/editor/index.html?assetId=${prefix}-0`);
-      const trigger = page.locator('[data-ui="editor.recent-images.trigger"]');
+      const trigger = page.locator('[data-ui="editor.floating.document-bar.menu-button"]');
       const popup = page.locator('[data-ui="editor.recent-images.panel"]');
       await expect(trigger).toBeVisible();
       await expect(popup).toHaveCount(0);
@@ -103,12 +103,18 @@ for (const locale of ['en', 'ru'] as const) {
       expect(ids).toEqual(Array.from({ length: 12 }, (_, i) => `${prefix}-${i}`));
       await expect(popup.locator('img').first()).toBeVisible();
       await expect(popup.locator('[data-recent-close]')).toHaveCount(0);
-      await expect(popup).not.toContainText(
-        locale === 'ru' ? 'Недавние изображения' : 'Recent images'
-      );
+      await expect(popup.locator('[data-ui="editor.document-menu.actions"]')).toBeVisible();
+      await expect(
+        popup.locator('[data-ui="editor.floating.document-bar.close-file-button"]')
+      ).toBeVisible();
+      const heading = locale === 'ru' ? 'Недавние изображения' : 'Recent images';
+      await expect(popup.getByText(heading, { exact: true })).toBeVisible();
       await expect(popup.locator('[data-asset-id]').first()).toContainText('example.org');
-      await expect(popup).not.toContainText('640 × 360');
-      await expect(popup).not.toContainText('Recent image');
+      const recentRows = popup.locator('[data-ui="editor.recent-images.item"]');
+      for (const row of await recentRows.all()) {
+        await expect(row).not.toContainText('640 × 360');
+        await expect(row).not.toContainText('Recent image');
+      }
       await expect(popup.locator('[title^="Recent image"]')).toHaveCount(0);
       const preview = (await popup.locator('img').first().boundingBox())!;
       expect(preview.width).toBeGreaterThanOrEqual(111);
@@ -132,7 +138,7 @@ for (const locale of ['en', 'ru'] as const) {
       expect(bounds.y + bounds.height).toBeLessThanOrEqual(560);
       expect(await popup.evaluate((n) => n.scrollWidth - n.clientWidth)).toBeLessThanOrEqual(1);
       const documentBar = (await page
-        .locator('[data-ui="editor.floating.document-bar.close-file-button"]')
+        .locator('[data-ui="editor.floating.document-bar.surface"]')
         .boundingBox())!;
       const tools = (await page
         .locator('[data-ui="editor.floating.tool-rail.select"]')
@@ -323,7 +329,7 @@ for (const viewport of [
     const prefix = `fresh-capture-${viewport.width}`;
     await seedImages(page, prefix);
     await page.goto(`${base}/editor/index.html?assetId=${prefix}-0`);
-    const trigger = page.locator('[data-ui="editor.recent-images.trigger"]');
+    const trigger = page.locator('[data-ui="editor.floating.document-bar.menu-button"]');
     await expect(trigger).toBeVisible();
     const before = await page.evaluate(async (prefix) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {

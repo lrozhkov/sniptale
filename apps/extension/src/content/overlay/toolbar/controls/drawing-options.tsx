@@ -102,6 +102,7 @@ function DrawingOptionsPair(
       canReorder={props.selectedCount > 0 && props.totalCount > props.selectedCount}
       canDuplicate={props.selectedCount > 0}
       canDelete={props.selectedCount > 0}
+      canDeselect={props.selectedCount > 0}
       onMove={(direction) => props.controller.session.moveSelected(direction)}
       onDuplicate={() => {
         const snapshot = props.controller.session.getSnapshot();
@@ -571,12 +572,13 @@ function DrawingOptionsSurface(
   props: DrawingOptionsBodyProps & {
     controller: ContentDrawingController;
     layout: ReturnType<typeof useDrawingOptionsLayout>;
+    retainSelectionActions?: boolean;
     selected: boolean;
     snapshot: DrawingSessionSnapshot;
   }
 ) {
   const adopted = useContext(CommandPressScope);
-  if (props.selected) {
+  if (props.selected || props.retainSelectionActions) {
     return (
       <DrawingOptionsPair
         selectionDisclosure={props.selectionDisclosure}
@@ -584,7 +586,7 @@ function DrawingOptionsSurface(
         displayMode={props.displayMode}
         layout={props.layout}
         panelRef={props.panelRef}
-        selectedCount={1}
+        selectedCount={props.selected ? 1 : 0}
         totalCount={props.snapshot.document.objects.length}
         tool={props.tool}
       >
@@ -618,6 +620,7 @@ type ToolbarDrawingOptionsProps = {
   selectionDisclosure: DrawingSelectionDisclosure;
   controller: ContentDrawingController;
   displayMode: 'horizontal' | 'vertical';
+  retainSelectionActions?: boolean;
   snapshot: DrawingSessionSnapshot;
   tool: DrawingQuickOptionsTool;
   triggerRef: RefObject<HTMLButtonElement | null>;
@@ -646,6 +649,7 @@ function ToolbarSimplifyOptions(props: ToolbarDrawingOptionsProps) {
       displayMode={displayMode}
       layout={layout}
       panelRef={panelRef}
+      retainSelectionActions={Boolean(props.retainSelectionActions)}
       selected={selected !== null}
       snapshot={snapshot}
       tool="simplify"
@@ -746,6 +750,7 @@ export function ToolbarDrawingOptions(props: ToolbarDrawingOptionsProps) {
         displayMode={displayMode}
         layout={layout}
         panelRef={panelRef}
+        retainSelectionActions={Boolean(props.retainSelectionActions)}
         selected={selectedBlur !== null}
         snapshot={snapshot}
         tool="blur"
@@ -795,6 +800,7 @@ export function ToolbarDrawingOptions(props: ToolbarDrawingOptionsProps) {
       displayMode={displayMode}
       layout={layout}
       panelRef={panelRef}
+      retainSelectionActions={Boolean(props.retainSelectionActions)}
       selected={selected !== null}
       snapshot={snapshot}
       tool={tool}

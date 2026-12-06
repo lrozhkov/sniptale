@@ -68,7 +68,7 @@ export function EditorDocumentTitleEditor(props: {
   useEffect(() => {
     if (!editing && restoreFocus.current) {
       restoreFocus.current = false;
-      restoreFloatingFocus(trigger.current, focusOwner, { mode: 'pointer' });
+      restoreFloatingFocus(trigger.current, focusOwner);
     }
   }, [editing, focusOwner]);
 

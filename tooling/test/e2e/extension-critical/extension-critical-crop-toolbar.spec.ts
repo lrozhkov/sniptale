@@ -32,7 +32,11 @@ async function openCropWorkspace(
     await page.keyboard.press('Escape');
   }
   await page.locator('[data-ui="content.toolbar.timer-button"]').click();
-  await page.locator('[data-ui="content.toolbar.timer-menu"]').getByRole('button').first().click();
+  const timerMenu = page.locator('[data-ui="content.toolbar.timer-menu"]');
+  await timerMenu
+    .getByRole('menuitemradio', { name: /^(?:No delay|Без задержки)(?:\s|$)/u })
+    .click();
+  await expect(timerMenu).toBeHidden();
   const capture = page.locator('[data-ui="content.toolbar.capture-selection-button"]');
   const mainGeometry = await capture.evaluate((button) => ({
     height: button.getBoundingClientRect().height,
@@ -291,7 +295,11 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
     );
     try {
       await selectCrop(page, { x: 300, y: 100, width: 480, height: 200 });
-      await page.locator('[data-ui="content.crop.mode.drawing"]').click();
+      const cropToolbar = page.locator('.sniptale-selection-toolbar');
+      if ((await cropToolbar.getAttribute('data-crop-mode')) !== 'drawing') {
+        await page.locator('[data-ui="content.crop.mode.drawing"]').click();
+      }
+      await expect(cropToolbar).toHaveAttribute('data-crop-mode', 'drawing');
       const arrow = page.locator(
         '[data-ui="content.crop.drawing-slot"] [data-ui="content.toolbar.drawing.arrow"]'
       );
@@ -314,6 +322,31 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
       await expect(pair).toBeVisible();
       for (const surface of await pair.locator('.sniptale-drawing-options-popover').all())
         expect((await surface.boundingBox())!.height).toBeCloseTo(before, 0);
+      const actions = pair.locator('[data-ui="drawing.selection.actions"]');
+      await expect(actions).toBeVisible();
+      await actions.evaluate((node) => {
+        (node as HTMLElement).dataset['continuityProbe'] = 'crop-arrow';
+      });
+      await page.mouse.move(580, 150);
+      await page.mouse.down();
+      try {
+        await page.mouse.move(720, 220, { steps: 4 });
+        await expect(actions).toBeVisible();
+        await expect(actions).toHaveAttribute('data-continuity-probe', 'crop-arrow');
+        await expect(
+          actions.locator('[data-ui="drawing.selection.actions.delete"]')
+        ).toBeDisabled();
+        await expect(
+          actions.locator('[data-ui="content.toolbar.drawing-options.deselect"]')
+        ).toBeDisabled();
+      } finally {
+        await page.mouse.up();
+      }
+      await expect(actions).toHaveAttribute('data-continuity-probe', 'crop-arrow');
+      await expect(actions.locator('[data-ui="drawing.selection.actions.delete"]')).toBeEnabled();
+      await expect(
+        actions.locator('[data-ui="content.toolbar.drawing-options.deselect"]')
+      ).toBeEnabled();
       await page.screenshot({ path: info.outputPath('crop-selected-height.png'), fullPage: false });
     } finally {
       await popup.close();
@@ -1033,7 +1066,9 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       for (const compact of [true, false]) {
         const settings = page.locator('[data-ui="content.toolbar.settings-button"]');
         await settings.click();
-        const toggle = page.getByRole('button', { name: /Compact menu view|Компактный вид меню/u });
+        const toggle = page.getByRole('menuitemradio', {
+          name: /Compact menu view|Компактный вид меню/u,
+        });
         if (
           (await toggle.getAttribute('class'))?.includes('sniptale-popover-item-selected') !==
           compact
@@ -1074,7 +1109,9 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       for (const compact of [true, false]) {
         const settings = page.locator('[data-ui="content.toolbar.settings-button"]');
         await settings.click();
-        const toggle = page.getByRole('button', { name: /Compact menu view|Компактный вид меню/u });
+        const toggle = page.getByRole('menuitemradio', {
+          name: /Compact menu view|Компактный вид меню/u,
+        });
         if (
           (await toggle.getAttribute('class'))?.includes('sniptale-popover-item-selected') !==
           compact
@@ -1087,17 +1124,17 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           await show.click();
           expect(await show.evaluate((button) => button.matches(':focus-visible'))).toBe(false);
         }
-        const free = page.getByRole('button', {
+        const free = page.getByRole('menuitemradio', {
           name: /Free toolbar placement|Свободное размещение/u,
         });
         if (
           (await page
-            .getByRole('button', { name: /Horizontal view|Горизонтальный вид/u })
+            .getByRole('menuitemradio', { name: /Horizontal view|Горизонтальный вид/u })
             .count()) === 0
         )
           await free.click();
         for (const orientation of ['vertical', 'horizontal'] as const) {
-          const choice = page.getByRole('button', {
+          const choice = page.getByRole('menuitemradio', {
             name:
               orientation === 'vertical'
                 ? /Vertical view|Вертикальный вид/u
@@ -1106,7 +1143,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           await choice.click();
           await settings.click();
           await expect(choice.locator('.sniptale-popover-check')).toBeVisible();
-          const other = page.getByRole('button', {
+          const other = page.getByRole('menuitemradio', {
             name:
               orientation === 'vertical'
                 ? /Horizontal view|Горизонтальный вид/u

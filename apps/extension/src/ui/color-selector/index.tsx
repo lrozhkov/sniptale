@@ -1,4 +1,5 @@
-import { setColorAlpha } from '@sniptale/foundation/color';
+import { normalizeColor, setColorAlpha } from '@sniptale/foundation/color';
+import { RotateCcw } from 'lucide-react';
 import { useEffect, useId } from 'react';
 import { usePickerPreferences } from '../../composition/picker-preferences/use-picker-preferences';
 import { createPortal } from 'react-dom';
@@ -17,8 +18,15 @@ import { ColorSelectorTrigger } from './trigger';
 import { useInspectorLayout } from '../compact-inspector-controls/layout';
 import type { CompactColorSelectorProps } from '@sniptale/ui/color-selector/types';
 import { FLOATING_INTERACTION_OWNER_ID_ATTRIBUTE } from '@sniptale/ui/floating-interactions/ownership';
+import {
+  restoreFloatingFocus,
+  useFloatingFocusOwner,
+} from '../../composition/frame-annotation-controls/popover/hooks';
 
-export type { CompactColorSelectorProps } from '@sniptale/ui/color-selector/types';
+export type {
+  ColorSelectorFloatingPlacement,
+  CompactColorSelectorProps,
+} from '@sniptale/ui/color-selector/types';
 
 function PickerLayer(props: {
   state: ReturnType<typeof useColorSelectorState>;
@@ -27,8 +35,15 @@ function PickerLayer(props: {
 }) {
   const { state, options } = props;
   const framed = useInspectorLayout();
+  const focusOwner = useFloatingFocusOwner();
   const preferences = usePickerPreferences(options.density);
   const rootNode = state.rootRef.current;
+  const editorOwned = Boolean(
+    rootNode?.closest('.sniptale-image-workspace, .sniptale-image-dialog')
+  );
+  const layerClassName = [editorOwned && 'sniptale-image-picker-layer', options.layerClassName]
+    .filter(Boolean)
+    .join(' ');
   const portalTarget =
     typeof document === 'undefined' ? null : resolveThemeSafePortalTarget(rootNode);
   const portalTheme = useResolvedPortalTheme(rootNode);
@@ -47,13 +62,14 @@ function PickerLayer(props: {
       preferences.rememberColor(state.draftColor);
       state.handlePickerApply();
     } else state.handlePickerCancel();
-    state.rootRef.current
-      ?.querySelector<HTMLButtonElement>('[data-ui="shared.ui.color-selector.picker-trigger"]')
-      ?.focus({ preventScroll: true });
+    const trigger = state.rootRef.current?.querySelector<HTMLButtonElement>(
+      '[data-ui="shared.ui.color-selector.picker-trigger"]'
+    );
+    restoreFloatingFocus(trigger ?? null, focusOwner);
   };
   return createPortal(
     <ColorSelectorFloatingLayer
-      className={options.layerClassName}
+      className={layerClassName || undefined}
       layerRef={state.layerRef}
       ownerId={props.ownerId}
       portalTheme={portalTheme}
@@ -88,6 +104,26 @@ function PickerLayer(props: {
         }
         onCycleFormatMode={state.cycleFormatMode}
         onSelectTransparent={state.handleSelectTransparent}
+        utilities={
+          options.resetColor ? (
+            <button
+              type="button"
+              data-ui="shared.ui.color-selector.reset"
+              aria-label={options.resetLabel ?? options.title}
+              title={options.resetLabel ?? options.title}
+              disabled={normalizeColor(state.draftColor) === normalizeColor(options.resetColor)}
+              onClick={() => state.handleDraftColorChange(options.resetColor!)}
+              className={[
+                'flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[4px]',
+                'text-[var(--sniptale-color-text-secondary)] hover:bg-[var(--sniptale-color-surface-hover)]',
+                'focus-visible:outline-1 focus-visible:outline-[var(--sniptale-color-text-secondary)]',
+                'disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent',
+              ].join(' ')}
+            >
+              <RotateCcw size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          ) : undefined
+        }
       />
     </ColorSelectorFloatingLayer>,
     portalTarget

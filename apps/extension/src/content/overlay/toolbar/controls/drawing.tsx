@@ -9,7 +9,15 @@ import {
   Type,
   ArrowUpRight,
 } from 'lucide-react';
-import { Fragment, useId, useRef, useState, type ReactNode } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import type { ContentDrawingController } from '../../../drawing/controller';
 import { useDrawingSessionSnapshot } from '../../../drawing/controller';
@@ -92,6 +100,8 @@ export interface ToolbarDrawingControlsOwner {
   renderActions?(snapshot: DrawingSessionSnapshot): ReactNode;
 }
 
+const NOOP_CONTINUITY_SUBSCRIBE = () => () => undefined;
+
 function DrawingToolControl(props: {
   resolveMenuLayout?: DrawingMenuLayoutResolver;
   preferredMenuPlacement?: 'up' | 'down';
@@ -101,6 +111,8 @@ function DrawingToolControl(props: {
   label: DrawingToolDescriptor['label'];
   modifierHint: DrawingToolDescriptor['modifierHint'];
   pageAlignment?: boolean;
+  retainSelectionActions: boolean;
+  showSelectionActions: boolean;
   selectionDisclosure: DrawingSelectionDisclosure;
   optionsTool: ReturnType<typeof resolveDrawingQuickOptionsTool>;
   onActivateTool: () => void;
@@ -115,7 +127,7 @@ function DrawingToolControl(props: {
   const panelRef = useRef<HTMLDivElement>(null);
   const layout = useDrawingOptionsLayout({
     displayMode: props.displayMode,
-    hasSelection: props.snapshot.selectedObjectIds.length > 0,
+    hasSelection: props.showSelectionActions,
     panelRef,
     tool: props.optionsTool ?? 'pencil',
     triggerRef,
@@ -179,6 +191,7 @@ function DrawingToolControl(props: {
           selectionDisclosure={props.selectionDisclosure}
           controller={props.controller}
           displayMode={props.displayMode}
+          retainSelectionActions={props.retainSelectionActions}
           snapshot={props.snapshot}
           tool={props.optionsTool}
           triggerRef={triggerRef}
@@ -198,11 +211,32 @@ export function ToolbarDrawingControls(props: {
 }) {
   const { controller } = props;
   const snapshot = useDrawingSessionSnapshot(controller.session);
-  const selectionDisclosure = useDrawingSelectionDisclosure(snapshot.selectedObjectIds.length > 0);
+  const subscribeContinuity = useCallback(
+    (listener: () => void) =>
+      controller.subscribeSelectionActionsContinuity?.(listener) ?? NOOP_CONTINUITY_SUBSCRIBE(),
+    [controller]
+  );
+  const getRetainedTool = useCallback(
+    () => controller.getRetainedSelectionActionsTool?.() ?? null,
+    [controller]
+  );
+  const retainedSelectionActionsTool = useSyncExternalStore(
+    subscribeContinuity,
+    getRetainedTool,
+    getRetainedTool
+  );
   const [collapsedOptionsTool, setCollapsedOptionsTool] = useState<DrawingTool | null>(null);
   const [optionsSuppressed, setOptionsSuppressed] = useState(false);
   const optionsTool = resolveDrawingQuickOptionsTool(snapshot);
   const activeTool = props.owner ? props.owner.activeTool : snapshot.activeTool;
+  const hasRealSelection = snapshot.selectedObjectIds.length > 0;
+  const retainSelectionActions =
+    !hasRealSelection &&
+    retainedSelectionActionsTool !== null &&
+    retainedSelectionActionsTool === snapshot.activeTool &&
+    activeTool === snapshot.activeTool;
+  const showSelectionActions = hasRealSelection || retainSelectionActions;
+  const selectionDisclosure = useDrawingSelectionDisclosure(showSelectionActions);
   const optionsAnchorTool =
     activeTool === 'select' && snapshot.selectedObjectIds.length > 0
       ? 'select'
@@ -223,6 +257,8 @@ export function ToolbarDrawingControls(props: {
           const control = (
             <DrawingToolControl
               selectionDisclosure={selectionDisclosure}
+              retainSelectionActions={retainSelectionActions}
+              showSelectionActions={showSelectionActions}
               {...(props.owner?.resolveMenuLayout
                 ? { resolveMenuLayout: props.owner.resolveMenuLayout }
                 : {})}

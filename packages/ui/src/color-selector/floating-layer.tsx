@@ -25,13 +25,12 @@ import {
   readContentUiScaleCompensation,
   resolveContentUiViewport,
 } from '../floating-interactions/scale';
+import type { ColorSelectorFloatingPlacement } from './types';
 
 const COLOR_SELECTOR_LAYER_WIDTH = 224;
 const COLOR_SELECTOR_PICKER_LAYER_WIDTH = 304;
 const COLOR_SELECTOR_LAYER_GAP = 8;
 const COLOR_SELECTOR_VIEWPORT_PADDING = 8;
-
-type ColorSelectorFloatingPlacement = 'auto' | 'side' | 'anchor';
 
 function projectElementRect(anchor: HTMLElement, uiScale: number) {
   const clientRect = anchor.getBoundingClientRect();

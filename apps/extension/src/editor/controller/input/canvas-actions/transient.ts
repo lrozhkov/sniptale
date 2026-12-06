@@ -4,6 +4,7 @@ import { cancelPendingEditorSimplify } from '../../../drawing/simplify-runtime';
 import type { Canvas, Rect } from 'fabric';
 import type { DrawSession } from '../../core/types';
 import { cancelEditorDrawingArrowBend } from '../../../drawing/object/controls/arrow';
+import { clearEditorDrawingSelectionContinuity } from '../../draw-workflow/selection-actions-continuity';
 
 interface CancelEditorTransientInteractionOptions {
   canvas: Canvas | null;
@@ -61,6 +62,9 @@ export function cancelEditorTransientInteraction(
       nextDrawSession = null;
     }
     if (cropGuide) clearCropSelection();
+    clearEditorDrawingSelectionContinuity(canvas);
+    changed = true;
+  } else if (clearEditorDrawingSelectionContinuity(canvas)) {
     changed = true;
   } else if (
     !changed &&

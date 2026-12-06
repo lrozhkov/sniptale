@@ -16,14 +16,16 @@ const ACTION_FOCUS_RING_CLASS_NAME = [
 const BASE_ACTION_CLASS_NAME = [
   'inline-flex h-10 min-h-10 items-center justify-center gap-2 whitespace-nowrap border-none outline-none',
   'cursor-pointer',
-  'text-[12px] font-medium leading-none transition-all duration-150 focus-visible:outline-none',
+  'text-[12px] font-medium leading-none focus-visible:outline-none',
+  'transition-[background-color,border-color,color,opacity,transform,box-shadow] duration-150',
   ACTION_FOCUS_RING_CLASS_NAME,
   'disabled:cursor-not-allowed disabled:opacity-55 disabled:shadow-none',
   'disabled:hover:translate-y-0',
 ].join(' ');
 
 const BASE_ICON_ACTION_CLASS_NAME = [
-  'inline-flex shrink-0 items-center justify-center border-none outline-none transition-all duration-150',
+  'inline-flex shrink-0 items-center justify-center border-none outline-none',
+  'transition-[background-color,border-color,color,opacity,transform,box-shadow] duration-150',
   'cursor-pointer',
   ACTION_FOCUS_RING_CLASS_NAME,
   'focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50',
