@@ -378,9 +378,9 @@ for (const variant of [
           })
         ).toBeInViewport({ ratio: 1 });
         expect((await preview.boundingBox())!.height).toBeGreaterThanOrEqual(219);
-        await strip
-          .getByRole('button', { name: label('common.actions.close'), exact: true })
-          .click();
+        const back = inspector.locator('[data-ui="gallery.videoReview.inspectorBack"]');
+        await expect(back).toBeVisible();
+        await back.click();
         await expect(strip).toHaveCount(0);
         await button('videoEditor.app.panelFullHeight').click();
         await button('gallery.videoReview.comments').click();
@@ -876,3 +876,261 @@ nativeScrollbarTest(
     }
   }
 );
+
+for (const variant of [
+  { locale: 'ru' as const, theme: 'light' as const, viewport: { width: 1280, height: 560 } },
+  { locale: 'en' as const, theme: 'dark' as const, viewport: { width: 1920, height: 900 } },
+]) {
+  test(
+    `selected cut transition handles drag independently, sync inspector, undo, and settle paused preview ` +
+      `(${variant.locale}, ${variant.viewport.width}×${variant.viewport.height})`,
+    async ({ page }, info) => {
+      await page.setViewportSize(variant.viewport);
+      const host = await startHostServer();
+      const label = (key: Parameters<typeof translate>[0]) => translate(key, variant.locale);
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      const button = (key: Parameters<typeof translate>[0]) =>
+        dialog.getByRole('button', { name: label(key), exact: true });
+      try {
+        await applyHarnessBootstrap(page, {
+          preserveMediaLibrary: true,
+          storage: {
+            'sniptale-locale-preference': variant.locale,
+            'sniptale-theme-preference': variant.theme,
+          },
+        });
+        await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${variant.theme}`);
+        await page.locator('[data-ui="gallery.page.root"]').waitFor();
+        await seedReviewVideo(
+          page,
+          'review-vp8-opus.webm',
+          { width: 160, height: 90, duration: 12 },
+          false,
+          false,
+          undefined,
+          undefined,
+          { modeChoice: 'advanced' }
+        );
+        await page.reload();
+        await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+        await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+
+        const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+        const plane = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');
+        const ruler = plane.locator('[data-ui="gallery.videoReview.ruler"]');
+
+        await dialog
+          .locator('[data-review-header-track="source"] [data-review-track-select]')
+          .click();
+        const rulerBox = (await ruler.boundingBox())!;
+        const duration = Number(await plane.getAttribute('aria-valuemax'));
+        const rulerX = (time: number) => rulerBox.x + (rulerBox.width * time) / duration;
+        await page.mouse.move(rulerX(4), rulerBox.y + 12);
+        await page.mouse.down();
+        await page.mouse.move(rulerX(6), rulerBox.y + 12, { steps: 6 });
+        await page.mouse.up();
+        await button('gallery.videoReview.cutMode').first().click();
+        if (await button('gallery.videoReview.clearPlaybackRange').count())
+          await button('gallery.videoReview.clearPlaybackRange').click();
+
+        const cutBlock = dialog.locator(
+          '[data-ui="gallery.videoReview.sourceLane"] [data-ui="gallery.videoReview.editBlock"]'
+        );
+        await expect(cutBlock).toHaveCount(1);
+        const cutTransition = inspector.locator('[data-ui="gallery.videoReview.cutTransition"]');
+        await expect(cutTransition).toBeVisible();
+        await cutTransition
+          .getByRole('button', { name: label('gallery.videoReview.cutTransition'), exact: true })
+          .click();
+        const drawer = inspector.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+        await drawer
+          .getByRole('button', { name: label('gallery.videoReview.cutDissolve'), exact: true })
+          .dblclick();
+        await expect(drawer).toHaveCount(0);
+
+        const beforeHandle = dialog.locator(
+          '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="before"]'
+        );
+        const afterHandle = dialog.locator(
+          '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="after"]'
+        );
+        await expect(beforeHandle).toBeVisible();
+        await expect(afterHandle).toBeVisible();
+        const before0 = Number(await beforeHandle.getAttribute('aria-valuenow'));
+        const after0 = Number(await afterHandle.getAttribute('aria-valuenow'));
+        expect(before0).toBeCloseTo(0.25, 2);
+        expect(after0).toBeCloseTo(0.25, 2);
+
+        const dragHandle = async (handle: typeof beforeHandle, deltaX: number) => {
+          await handle.scrollIntoViewIfNeeded();
+          const box = (await handle.boundingBox())!;
+          const cx = box.x + box.width / 2;
+          const cy = box.y + box.height / 2;
+          await page.mouse.move(cx, cy);
+          await page.mouse.down();
+          await page.mouse.move(cx + deltaX, cy, { steps: 6 });
+          await page.mouse.up();
+        };
+
+        await dragHandle(beforeHandle, -48);
+        await expect
+          .poll(async () => Number(await beforeHandle.getAttribute('aria-valuenow')))
+          .toBeGreaterThan(before0 + 0.1);
+        const beforeDragged = Number(await beforeHandle.getAttribute('aria-valuenow'));
+        expect(Number(await afterHandle.getAttribute('aria-valuenow'))).toBeCloseTo(after0, 3);
+
+        await dragHandle(afterHandle, 48);
+        await expect
+          .poll(async () => Number(await afterHandle.getAttribute('aria-valuenow')))
+          .toBeGreaterThan(after0 + 0.1);
+        const afterDragged = Number(await afterHandle.getAttribute('aria-valuenow'));
+        expect(Number(await beforeHandle.getAttribute('aria-valuenow'))).toBeCloseTo(
+          beforeDragged,
+          3
+        );
+
+        const timingDetails = cutTransition.locator('details').filter({
+          hasText: label('gallery.videoReview.presentationJoinTiming'),
+        });
+        await timingDetails.scrollIntoViewIfNeeded();
+        if ((await timingDetails.getAttribute('open')) === null) {
+          await timingDetails.locator(':scope > summary').click();
+        }
+        const beforeInput = cutTransition.getByRole('textbox', {
+          name: label('gallery.videoReview.cutTransitionBefore'),
+          exact: true,
+        });
+        const afterInput = cutTransition.getByRole('textbox', {
+          name: label('gallery.videoReview.cutTransitionAfter'),
+          exact: true,
+        });
+        await beforeInput.scrollIntoViewIfNeeded();
+        expect(Number((await beforeInput.inputValue()).replace(',', '.'))).toBeCloseTo(
+          beforeDragged,
+          2
+        );
+        expect(Number((await afterInput.inputValue()).replace(',', '.'))).toBeCloseTo(
+          afterDragged,
+          2
+        );
+
+        await beforeInput.click();
+        await beforeInput.fill('0.6');
+        await beforeInput.press('Enter');
+        await expect
+          .poll(async () => Number(await beforeHandle.getAttribute('aria-valuenow')))
+          .toBeCloseTo(0.6, 2);
+        expect(Number(await afterHandle.getAttribute('aria-valuenow'))).toBeCloseTo(
+          afterDragged,
+          2
+        );
+
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+          );
+        });
+        await page.screenshot({
+          path: info.outputPath('cut-transition-handles.png'),
+          fullPage: false,
+        });
+
+        await button('gallery.videoReview.undo').click();
+        await expect
+          .poll(async () => Number(await beforeHandle.getAttribute('aria-valuenow')))
+          .toBeCloseTo(beforeDragged, 2);
+        expect(Number(await afterHandle.getAttribute('aria-valuenow'))).toBeCloseTo(
+          afterDragged,
+          2
+        );
+
+        await button('gallery.videoReview.undo').click();
+        await expect
+          .poll(async () => Number(await afterHandle.getAttribute('aria-valuenow')))
+          .toBeCloseTo(after0, 2);
+        expect(Number(await beforeHandle.getAttribute('aria-valuenow'))).toBeCloseTo(
+          beforeDragged,
+          2
+        );
+
+        await button('gallery.videoReview.undo').click();
+        await expect
+          .poll(async () => Number(await beforeHandle.getAttribute('aria-valuenow')))
+          .toBeCloseTo(before0, 2);
+        expect(Number(await afterHandle.getAttribute('aria-valuenow'))).toBeCloseTo(after0, 2);
+
+        const video = dialog.locator('video').first();
+        const main = dialog.locator('main');
+        const activeCanvas = main
+          .locator(
+            '[data-ui="gallery.videoReview.cutTransitionCanvas"], ' +
+              '[data-ui="gallery.videoReview.manualPreview"] canvas[data-preview-front="true"]'
+          )
+          .first();
+        const expectPausedPreviewSettled = async (seekTime: number) => {
+          const settledRuler = (await ruler.boundingBox())!;
+          await page.mouse.click(
+            settledRuler.x + (settledRuler.width * seekTime) / duration,
+            settledRuler.y + 12
+          );
+          await expect
+            .poll(() =>
+              video.evaluate(
+                (node) => node instanceof HTMLVideoElement && node.paused && !node.seeking
+              )
+            )
+            .toBe(true);
+          await expect(main).toHaveAttribute('aria-busy', 'false');
+          await expect(
+            main.locator('[data-ui="gallery.videoReview.previewLoadingOverlay"]')
+          ).toHaveCount(0);
+          await expect(main.locator('[role="status"]')).toHaveCount(0);
+          await expect(main.locator('[role="alert"]')).toHaveCount(0);
+          await expect(activeCanvas).toBeVisible();
+          await expect
+            .poll(() =>
+              activeCanvas.evaluate(
+                (node) => node instanceof HTMLCanvasElement && node.width > 0 && node.height > 0
+              )
+            )
+            .toBe(true);
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+            await new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+            );
+          });
+          await expect(main).toHaveAttribute('aria-busy', 'false');
+          await expect(
+            main.locator('[data-ui="gallery.videoReview.previewLoadingOverlay"]')
+          ).toHaveCount(0);
+          await expect(main.locator('[role="status"]')).toHaveCount(0);
+          await expect(main.locator('[role="alert"]')).toHaveCount(0);
+        };
+
+        await expectPausedPreviewSettled(3.9);
+        await page.screenshot({
+          path: info.outputPath('cut-transition-paused-preview.png'),
+          fullPage: false,
+        });
+
+        await expectPausedPreviewSettled(5.0);
+        await page.screenshot({
+          path: info.outputPath('cut-inside-paused-preview.png'),
+          fullPage: false,
+        });
+
+        await expectPausedPreviewSettled(7.0);
+        await expect
+          .poll(() =>
+            video.evaluate((node) => (node instanceof HTMLVideoElement ? node.currentTime : 0))
+          )
+          .toBeGreaterThan(6);
+      } finally {
+        host.server.closeAllConnections();
+        await new Promise<void>((resolve) => host.server.close(() => resolve()));
+      }
+    }
+  );
+}

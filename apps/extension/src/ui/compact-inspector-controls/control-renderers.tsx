@@ -140,9 +140,13 @@ function InspectorSegments<T extends string>(
         >
           {props.options.map((option) => {
             const showsLabel = !option.icon || Boolean(props.showOptionLabels);
+            const extraDescription =
+              option.description && option.description.trim() !== option.label.trim()
+                ? option.description
+                : undefined;
             const buttonTitle =
-              !useOverflow || !showsLabel || option.description
-                ? (option.description ?? option.label)
+              !useOverflow || !showsLabel || extraDescription
+                ? (extraDescription ?? option.label)
                 : undefined;
             return (
               <button
@@ -157,7 +161,7 @@ function InspectorSegments<T extends string>(
               >
                 {option.icon}
                 {showsLabel &&
-                  (useOverflow && !option.description ? (
+                  (useOverflow && !extraDescription ? (
                     <TextWithOverflowHint
                       className="sniptale-interface-label"
                       text={option.label}
@@ -188,9 +192,13 @@ function SegmentedOption<T extends string>(props: {
 }) {
   const useOverflow = useOverflowHintScope();
   const showsLabel = !props.option.icon || Boolean(props.showLabel);
+  const extraDescription =
+    props.option.description && props.option.description.trim() !== props.option.label.trim()
+      ? props.option.description
+      : undefined;
   const buttonTitle =
-    !useOverflow || !showsLabel || props.option.description
-      ? (props.option.description ?? props.option.label)
+    !useOverflow || !showsLabel || extraDescription
+      ? (extraDescription ?? props.option.label)
       : undefined;
   return (
     <ProductActionButton
@@ -210,7 +218,7 @@ function SegmentedOption<T extends string>(props: {
     >
       {props.option.icon}
       {showsLabel &&
-        (useOverflow && !props.option.description ? (
+        (useOverflow && !extraDescription ? (
           <TextWithOverflowHint
             className="sniptale-interface-label min-w-0 break-normal"
             text={props.option.label}

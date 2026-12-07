@@ -98,7 +98,17 @@ it('groups video bounds and sound, retains gain on mute, and accepts Native sour
   const bounds = host.querySelector('[data-preference="outro.trim"]');
   expect(bounds?.textContent).toContain('gallery.videoReview.presentationTrimStart');
   expect(bounds?.textContent).toContain('gallery.videoReview.presentationTrimEnd');
-  act(() => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+  const soundChoice = host.querySelector('[data-ui="shared.ui.compact-inspector.state-choice"]')!;
+  expect(
+    soundChoice
+      .querySelector<HTMLButtonElement>('[role="radio"][aria-label="shared.ui.stateChoice.on"]')
+      ?.getAttribute('aria-checked')
+  ).toBe('true');
+  act(() =>
+    soundChoice
+      .querySelector<HTMLButtonElement>('[role="radio"][aria-label="shared.ui.stateChoice.off"]')!
+      .click()
+  );
   expect(change).toHaveBeenCalledExactlyOnceWith({ ...value, audio: { muted: true, gain: 1.37 } });
   act(() =>
     root.render(
@@ -114,7 +124,7 @@ it('groups video bounds and sound, retains gain on mute, and accepts Native sour
       />
     )
   );
-  expect(host.querySelector('[role="switch"]')).toBeNull();
+  expect(host.querySelector('[data-ui="shared.ui.compact-inspector.state-choice"]')).toBeNull();
   expect(host.textContent).not.toContain('gallery.videoReview.presentationVolume');
 });
 

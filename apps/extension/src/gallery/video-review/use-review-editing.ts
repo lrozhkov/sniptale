@@ -1,6 +1,11 @@
 import { readReviewFreezeFrame } from '../../workflows/video-review/freeze-frame';
 import { useEffect, useRef, useState, type SetStateAction } from 'react';
-import type { ReviewAnchor, ReviewEdit, ReviewSelection } from '../../features/video/review/types';
+import type {
+  ReviewAnchor,
+  ReviewEdit,
+  ReviewSelection,
+  ReviewTransitionSettings,
+} from '../../features/video/review/types';
 import type { useReviewAdvanced } from './use-advanced';
 import { commitReviewEdit, useReviewEdits } from './use-edits';
 import type { useReviewExport } from './use-export';
@@ -114,9 +119,14 @@ export function useReviewEditingTools(args: {
               }
               return action();
             },
-            before?.kind === 'transition' &&
+            (before?.kind === 'transition' &&
               after?.kind === 'transition' &&
-              before.split !== after.split
+              before.split !== after.split) ||
+              (before?.kind === 'cut' &&
+                after?.kind === 'cut' &&
+                before.start === after.start &&
+                before.end === after.end &&
+                before.transition !== after.transition)
               ? true
               : undefined
           ),
@@ -224,6 +234,14 @@ export function useReviewEditingTools(args: {
           (captured) => cuts.commitRange(values[0], values[1], values[2], captured, values[4]),
           values[3]
         ).then((result) => result ?? false),
+      changeCutTransition: (
+        edit: ReviewEdit,
+        transition: ReviewTransitionSettings,
+        context?: ReviewCommandContext
+      ) =>
+        activate((captured) => cuts.changeCutTransition(edit, transition, captured), context).then(
+          (result) => result ?? false
+        ),
       addFreeze: () =>
         latest.current.advancedState.advanced.ui.mode !== 'advanced' ||
         request.current ||

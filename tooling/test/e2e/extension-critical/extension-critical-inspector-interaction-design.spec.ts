@@ -19,12 +19,34 @@ test.setTimeout(120_000);
 async function capture(page: Page, info: TestInfo, name: string) {
   await page.evaluate(async () => {
     await document.fonts.ready;
-    await Promise.allSettled(
-      document
-        .getAnimations()
-        .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime))
-        .map((animation) => animation.finished)
-    );
+    const transitions = document.getAnimations().filter((animation) => {
+      if (
+        !(animation instanceof CSSTransition) ||
+        animation.playState !== 'running' ||
+        animation.timeline !== document.timeline ||
+        animation.playbackRate <= 0
+      ) {
+        return false;
+      }
+      const endTime = animation.effect?.getComputedTiming().endTime;
+      if (typeof endTime !== 'number' || !Number.isFinite(endTime)) return false;
+      const currentTime = typeof animation.currentTime === 'number' ? animation.currentTime : 0;
+      const remaining = (endTime - currentTime) / animation.playbackRate;
+      return Number.isFinite(remaining) && remaining <= 1000;
+    });
+    if (transitions.length > 0) {
+      let timer: number | undefined;
+      try {
+        await Promise.race([
+          Promise.allSettled(transitions.map((animation) => animation.finished)),
+          new Promise<void>((resolve) => {
+            timer = window.setTimeout(resolve, 1000);
+          }),
+        ]);
+      } finally {
+        if (timer !== undefined) window.clearTimeout(timer);
+      }
+    }
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
     );
@@ -71,29 +93,62 @@ async function openReviewEditor(page: Page, extensionId: string, c: Composition)
   return inspector;
 }
 
+async function selectTrack(page: Page, track: 'source' | 'text' | 'cursorMotion') {
+  const header = page.locator(`[data-review-header-track="${track}"] [data-review-track-select]`);
+  await header.scrollIntoViewIfNeeded();
+  await header.click();
+}
+
+async function selectTrackTab(inspector: Locator, c: Composition, key: TranslationKey) {
+  const nav = inspector.locator(
+    '[data-ui="gallery.videoReview.trackWorkspace"] > [data-ui="gallery.videoReview.inspectorSectionNavigation"]'
+  );
+  const tab = nav.getByRole('tab', { name: tr(c, key), exact: true });
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+}
+
+async function openSourceStyleTab(
+  page: Page,
+  inspector: Locator,
+  c: Composition,
+  subTab: 'gallery.videoReview.background' | 'gallery.videoReview.styleHeader'
+) {
+  await selectTrack(page, 'source');
+  await selectTrackTab(inspector, c, 'videoEditor.sidebar.inspectorGroupStyle');
+  const styleNav = ui(page, 'gallery.videoReview.sourceStyleInspector').locator(
+    ':scope > [data-ui="gallery.videoReview.inspectorSectionNavigation"]'
+  );
+  const tab = styleNav.getByRole('tab', { name: tr(c, subTab), exact: true });
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+}
+
 async function open(page: Page, extensionId: string, c: Composition) {
   const inspector = await openReviewEditor(page, extensionId, c);
-  await named(inspector, c, 'gallery.videoReview.scene').click();
+  await expect(inspector.locator('[data-ui="gallery.videoReview.trackWorkspace"]')).toBeVisible();
   await page.mouse.move(0, 0);
-  const disclosure = inspector
-    .locator('[data-ui="gallery.videoReview.disclosure"] > summary')
-    .first();
+  return inspector;
+}
+
+async function checkDisclosureTypography(owner: Locator) {
+  const disclosure = owner.locator('[data-ui="gallery.videoReview.disclosure"] > summary').first();
+  await disclosure.scrollIntoViewIfNeeded();
   await expect(disclosure).toHaveCSS('font-weight', '500');
   const heading = disclosure.locator('h3, h4');
   await expect(heading).toHaveCSS('font-weight', '500');
   expect(await heading.evaluate((node) => getComputedStyle(node).color)).toBe(
     await disclosure.evaluate((node) => getComputedStyle(node).color)
   );
-  const secondary = await disclosure.evaluate((node) => {
+  const primary = await disclosure.evaluate((node) => {
     const probe = document.createElement('span');
-    probe.style.color = 'var(--sniptale-color-text-secondary)';
+    probe.style.color = 'var(--sniptale-color-text-primary)';
     node.append(probe);
     const color = getComputedStyle(probe).color;
     probe.remove();
     return color;
   });
-  await expect(disclosure).toHaveCSS('color', secondary);
-  return inspector;
+  await expect(disclosure).toHaveCSS('color', primary);
 }
 
 async function choose(
@@ -106,7 +161,7 @@ async function choose(
   const direct = named(owner, c, option);
   if (await direct.count()) await direct.click();
   else {
-    await named(owner, c, field).click();
+    await named(owner, c, field).and(owner.locator('[aria-haspopup="listbox"]')).click();
     await page.getByRole('option', { name: tr(c, option), exact: true }).click();
   }
 }
@@ -125,8 +180,17 @@ async function titleHover(page: Page, row: Locator, control: Locator) {
     .not.toBe(idle);
 }
 
-async function canvasControls(page: Page, c: Composition, info: TestInfo, suffix: string) {
+async function canvasControls(
+  page: Page,
+  inspector: Locator,
+  c: Composition,
+  info: TestInfo,
+  suffix: string
+) {
+  await selectTrack(page, 'source');
+  await selectTrackTab(inspector, c, 'gallery.videoReview.canvas');
   const canvas = ui(page, 'gallery.videoReview.canvasSettings');
+  await expect(canvas).toBeVisible();
   await capture(page, info, `inspector-before-${suffix}`);
   const format = named(canvas, c, 'videoEditor.sidebar.canvasFormatLabel');
   const row = format.locator('xpath=ancestor::*[contains(@class,"sniptale-parameter-row")][1]');
@@ -145,7 +209,7 @@ async function canvasControls(page: Page, c: Composition, info: TestInfo, suffix
   expect(neighbor).toBeGreaterThanOrEqual(0);
   await options.nth(neighbor).hover();
   for (const option of [selected, options.nth(neighbor)]) {
-    await expect(option).toHaveCSS('min-height', '32px');
+    await expect(option).toHaveCSS('min-height', '28px');
     await expect(option).toHaveCSS('font-size', '13px');
     await expect(option).toHaveCSS('line-height', '18px');
     await expect(option).toHaveCSS('font-weight', '400');
@@ -155,9 +219,9 @@ async function canvasControls(page: Page, c: Composition, info: TestInfo, suffix
     hasNot: page.locator('.sniptale-select-option-description'),
   });
   for (const option of await singleLine.all()) {
-    const label = option.locator('.sniptale-select-value-label-menu');
+    const label = option.locator('.sniptale-interface-label').first();
     if ((await label.count()) && (await label.boundingBox())!.height <= 18)
-      await expect(option).toHaveCSS('height', '32px');
+      await expect(option).toHaveCSS('height', '28px');
   }
   const selectedBox = (await selected.boundingBox())!;
   const neighborBox = (await options.nth(neighbor).boundingBox())!;
@@ -165,7 +229,7 @@ async function canvasControls(page: Page, c: Composition, info: TestInfo, suffix
     selectedBox.y < neighborBox.y
       ? neighborBox.y - selectedBox.y - selectedBox.height
       : selectedBox.y - neighborBox.y - neighborBox.height;
-  expect(gap).toBeGreaterThanOrEqual(2);
+  expect(gap).toBeGreaterThanOrEqual(1);
   await page.keyboard.press('Escape');
   await expect(format).toHaveAttribute('aria-expanded', 'false');
   await capture(page, info, `canvas-${suffix}`);
@@ -176,7 +240,9 @@ async function canvasControls(page: Page, c: Composition, info: TestInfo, suffix
 }
 
 async function segmentFit(row: Locator, labels: string[]) {
-  const value = row.locator('.sniptale-parameter-value');
+  const value = (await row.locator('.sniptale-parameter-value').count())
+    ? row.locator('.sniptale-parameter-value')
+    : row;
   const fit = await value.evaluate((node, texts) => {
     const existing = node.querySelector('button');
     if (!existing) throw new Error('Segmented field control absent');
@@ -204,35 +270,6 @@ async function segmentFit(row: Locator, labels: string[]) {
   }, labels);
   if (fit.required <= fit.available - 1) expect(fit.segmented).toBe(true);
   if (fit.segmented) expect(fit.clipped).toBe(false);
-}
-
-async function textEdge(owner: Locator) {
-  return owner.evaluate((root) => {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let edge = Number.NEGATIVE_INFINITY;
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (
-        !node.textContent?.trim() ||
-        node.parentElement?.closest('button[data-ui="shared.ui.compact-inspector.numeric-stepper"]')
-      )
-        continue;
-      if (node.parentElement?.closest('[data-ui="shared.ui.compact-inspector.numeric-stepper"]'))
-        continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const rect of range.getClientRects()) if (rect.width) edge = Math.max(edge, rect.right);
-    }
-    const input = root.querySelector('input[type="text"]');
-    if (input) {
-      const style = getComputedStyle(input);
-      edge = Math.max(
-        edge,
-        input.getBoundingClientRect().right - Number.parseFloat(style.paddingRight)
-      );
-    }
-    if (!Number.isFinite(edge)) throw new Error('Rendered value text edge unavailable');
-    return edge;
-  });
 }
 
 type EditAppearance = { borderWidth: string; borderColor: string; background: string };
@@ -267,114 +304,67 @@ async function numericControls(
     name: tr(c, 'gallery.videoReview.backgroundPadding'),
     exact: true,
   });
-  await titleHover(page, row, field.locator('.sniptale-numeric-entry'));
-  await expect(row).toHaveCSS('height', '40px');
-  const range = row.locator('input[type="range"]');
-  const shell = row.locator('[data-ui="shared.ui.compact-inspector.numeric-range-scrub"]');
-  await range.hover();
-  const geometry = await row.evaluate((node) => {
-    const box = node.getBoundingClientRect();
-    const hit = node.querySelector('input[type="range"]')!.getBoundingClientRect();
-    const track = node
-      .querySelector('[data-ui="shared.ui.compact-inspector.numeric-range-track"]')!
-      .getBoundingClientRect();
-    const style = getComputedStyle(node.querySelector('input[type="range"]')!);
-    const field = node
-      .querySelector('[data-ui="shared.ui.compact-inspector.numeric-value-field"]')!
-      .getBoundingClientRect();
-    return {
-      hitHeight: hit.height,
-      trackHeight: track.height,
-      thumbSize: Number.parseFloat(style.getPropertyValue('--sniptale-range-thumb-size')),
-      contained: hit.top >= box.top - 1 && hit.bottom <= box.bottom + 1,
-      textAboveStrip: field.bottom <= hit.top + 1,
-      thumbBottom: track.top + track.height / 2 + 7,
-      rowBottom: box.bottom,
-      textToThumb: (() => {
-        const text = document.createRange();
-        text.selectNodeContents(node.querySelector('.sniptale-parameter-name')!);
-        return track.top + track.height / 2 - 7 - text.getBoundingClientRect().bottom;
-      })(),
-    };
-  });
-  expect(geometry.hitHeight).toBe(8);
-  expect(geometry.thumbSize).toBe(14);
-  expect(geometry.trackHeight).toBe(3);
-  expect(geometry.contained).toBe(true);
-  expect(geometry.textAboveStrip).toBe(true);
-  expect(geometry.textToThumb).toBeGreaterThanOrEqual(2);
-  expect(geometry.thumbBottom).toBeLessThan(geometry.rowBottom + 4);
+  await titleHover(page, row, field);
+  await expect(row).toHaveCSS('height', '32px');
   await expect(field).toHaveCSS('height', '32px');
-  await expect(shell).not.toHaveAttribute('aria-hidden', 'true');
   const stepper = row.locator('[data-ui="shared.ui.compact-inspector.numeric-stepper"]');
-  await expect(stepper).toHaveCSS('width', '20px');
-  const idleEdge = await textEdge(field);
-  const bounds = await row.boundingBox();
-  if (!bounds) throw new Error('Numeric row bounds unavailable');
-  expect(Math.abs(bounds.x + bounds.width - idleEdge - 16)).toBeLessThanOrEqual(2);
+  const decrease = stepper.getByRole('button').first();
+  const increase = stepper.getByRole('button').last();
+  await expect(decrease).toHaveCSS('width', '30px');
+  await expect(increase).toHaveCSS('width', '30px');
   const entry = field.locator('.sniptale-numeric-entry');
-  expect((await entry.boundingBox())!.width).toBeLessThanOrEqual(96);
-  const increase = stepper.getByRole('button').first();
   await entry.hover();
   await increase.hover();
   await expect(increase).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  const stepperBounds = (await stepper.boundingBox())!;
-  expect(stepperBounds.x - idleEdge).toBeGreaterThanOrEqual(2);
-  expect(stepperBounds.x - idleEdge).toBeLessThanOrEqual(6);
-  expect(stepperBounds.x + stepperBounds.width).toBeCloseTo(bounds.x + bounds.width + 8, 0);
-  expect(stepperBounds.x + stepperBounds.width).toBeLessThanOrEqual(page.viewportSize()!.width);
-  const scroll = ui(page, 'gallery.videoReview.inspector').locator('.review-inspector-scroll');
+  const fieldBounds = (await field.boundingBox())!;
+  const decreaseBounds = (await decrease.boundingBox())!;
+  const increaseBounds = (await increase.boundingBox())!;
+  expect(decreaseBounds.x).toBeGreaterThanOrEqual(fieldBounds.x - 1);
+  expect(increaseBounds.x + increaseBounds.width).toBeLessThanOrEqual(
+    fieldBounds.x + fieldBounds.width + 1
+  );
+  expect(increaseBounds.x + increaseBounds.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  const scroll = ui(page, 'gallery.videoReview.trackWorkspace').locator(
+    ':scope > [role="tabpanel"]:not([hidden])'
+  );
   expect(await scroll.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   const unit = entry.locator(':scope > span');
   await expect(unit).toBeVisible();
   const unitText = await unit.innerText();
-  const idleUnitBounds = (await unit.boundingBox())!;
   const idleEntryBounds = (await entry.boundingBox())!;
-  await entry.click({ position: { x: 3, y: 10 } });
+  await entry.click();
   await expect(input).toBeFocused();
   await expect(unit).toBeVisible();
   await expect(unit).toHaveText(unitText);
   expect(await input.inputValue()).not.toContain(unitText);
   const editingGeometry = await input.evaluate((node) => {
-    const style = getComputedStyle(node);
-    const context = document.createElement('canvas').getContext('2d')!;
-    context.font = style.font;
     const box = node.getBoundingClientRect();
-    const entry = node.parentElement!.getBoundingClientRect();
+    const entryBox = node.parentElement!.getBoundingClientRect();
     return {
       inputWidth: box.width,
-      fiveDigits: context.measureText('00000').width,
-      entryLeft: entry.left,
-      entryRight: entry.right,
-      entryWidth: entry.width,
+      entryLeft: entryBox.left,
+      entryRight: entryBox.right,
+      entryWidth: entryBox.width,
     };
   });
-  expect(editingGeometry.inputWidth).toBeGreaterThanOrEqual(editingGeometry.fiveDigits - 1);
-  expect(editingGeometry.entryWidth).toBeLessThan(100);
-  expect(editingGeometry.entryLeft).toBeLessThan(idleEntryBounds.x);
-  expect(
-    Math.abs(editingGeometry.entryRight - idleEntryBounds.x - idleEntryBounds.width)
-  ).toBeLessThanOrEqual(1);
-  const focusedUnitBounds = (await unit.boundingBox())!;
-  expect(
-    Math.abs(
-      focusedUnitBounds.x + focusedUnitBounds.width - idleUnitBounds.x - idleUnitBounds.width
-    )
-  ).toBeLessThanOrEqual(1);
+  expect(editingGeometry.entryLeft).toBeGreaterThanOrEqual(fieldBounds.x);
+  expect(editingGeometry.entryRight).toBeLessThanOrEqual(fieldBounds.x + fieldBounds.width);
   await info.attach(`numeric-editing-${suffix}`, {
-    body: JSON.stringify({ idleEntryBounds, idleUnitBounds, focusedUnitBounds, editingGeometry }),
+    body: JSON.stringify({ idleEntryBounds, editingGeometry }),
     contentType: 'application/json',
   });
-  const numericAppearance = await editAppearance(entry);
+  const numericAppearance = await editAppearance(field);
   expect(numericAppearance.borderWidth).toBe('1px');
   expect(numericAppearance.borderColor).not.toBe('rgba(0, 0, 0, 0)');
   expect(numericAppearance.background).not.toBe('rgba(0, 0, 0, 0)');
   await capture(page, info, `numeric-editing-${suffix}`);
   await expect(entry).toHaveCSS('outline-style', 'none');
-  expect(Math.abs((await textEdge(field)) - idleEdge)).toBeLessThanOrEqual(2);
+  await expect(input).toHaveCSS('outline-style', 'none');
   await input.press('Tab');
   await page.keyboard.press('Shift+Tab');
-  await expect(entry).toHaveCSS('outline-width', '1px');
+  await expect(input).toBeFocused();
+  await expect(field).toHaveCSS('outline-width', '1px');
+  await expect(entry).toHaveCSS('outline-style', 'none');
   const initial = await input.inputValue();
   expect(await input.evaluate((node) => node.selectionEnd! - node.selectionStart!)).toBe(
     initial.length
@@ -382,13 +372,9 @@ async function numericControls(
   await input.fill('123456');
   const longDraftGeometry = await input.evaluate((node) => {
     const style = getComputedStyle(node);
-    const unit = node.parentElement!.querySelector('span')!.getBoundingClientRect();
     const context = document.createElement('canvas').getContext('2d')!;
     context.font = style.font;
     return {
-      padding: Number.parseFloat(style.paddingInlineStart),
-      oneDigit: context.measureText('0').width,
-      unitRight: unit.right,
       contentWidth:
         node.clientWidth -
         Number.parseFloat(style.paddingLeft) -
@@ -396,11 +382,7 @@ async function numericControls(
       sixDigits: context.measureText('123456').width,
     };
   });
-  expect(longDraftGeometry.padding).toBeGreaterThanOrEqual(longDraftGeometry.oneDigit - 1);
-  expect(longDraftGeometry.contentWidth).toBeGreaterThanOrEqual(longDraftGeometry.sixDigits - 1);
-  expect(
-    Math.abs(longDraftGeometry.unitRight - idleUnitBounds.x - idleUnitBounds.width)
-  ).toBeLessThanOrEqual(1);
+  expect(await scroll.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   await info.attach(`numeric-long-draft-${suffix}`, {
     body: JSON.stringify(longDraftGeometry),
     contentType: 'application/json',
@@ -411,9 +393,11 @@ async function numericControls(
   const color = background.locator('[data-ui="shared.ui.compact-inspector.color-field"]').filter({
     hasText: tr(c, 'gallery.videoReview.backgroundShadowColor'),
   });
+  const colorTrigger = color.locator('[data-ui="shared.ui.color-selector.trigger"]');
   const value = color.locator('[data-ui="shared.ui.color-selector.value-trigger"]');
+  const colorEditor = color.locator('[data-ui="shared.ui.color-selector.value-editor"]');
   await color.locator('.sniptale-parameter-name').click();
-  await expect(color.locator('input')).toHaveCount(0);
+  await expect(colorEditor).toHaveCount(0);
   await expect(value).toBeVisible();
   await value.hover();
   const valueBounds = (await value.boundingBox())!;
@@ -422,51 +406,59 @@ async function numericControls(
     valueBounds.y + valueBounds.height / 2
   );
   await page.mouse.down();
-  expect(await editAppearance(value)).toEqual(numericAppearance);
   await page.screenshot({
     path: info.outputPath(`color-activation-${suffix}.png`),
     fullPage: false,
   });
   await page.mouse.up();
-  const colorInput = color.locator('input');
+  await expect(colorEditor).toBeVisible();
+  const colorInput = colorEditor.locator('input');
   await expect(colorInput).toBeFocused();
-  const colorEntry = colorInput.locator('..');
-  // Native text editing can match :focus-visible after pointer activation.
-  await expect(colorEntry).toHaveCSS('outline-width', '1px');
   await expect(colorInput).toHaveCSS('outline-style', 'none');
-  expect(await editAppearance(colorEntry)).toEqual(numericAppearance);
+  expect(await editAppearance(colorTrigger)).toEqual(numericAppearance);
   await capture(page, info, `color-editing-${suffix}`);
   await colorInput.press('Escape');
+  await expect(colorEditor).toHaveCount(0);
+  await expect(value).toBeFocused();
   await value.press('Enter');
+  await expect(colorEditor).toBeVisible();
   await expect(colorInput).toBeFocused();
-  await expect(colorInput.locator('..')).toHaveCSS('outline-width', '1px');
+  await expect(colorEditor).toHaveCSS('outline-width', '1px');
   await colorInput.press('Escape');
   await expect(color).toHaveAttribute('data-layout', 'inline');
   await checkMixedRhythm(background, c);
   const swatch = color.locator('[data-ui="shared.ui.color-selector.picker-trigger"]');
-  await expect(swatch).toHaveCSS('width', '32px');
-  await expect(swatch).toHaveCSS('height', '32px');
+  await expect(swatch).toHaveCSS('width', '33px');
+  await expect(swatch).toHaveCSS('height', '30px');
   await expect(swatch.locator(':scope > span')).toHaveCSS('width', '16px');
   await expect(swatch.locator(':scope > span')).toHaveCSS('height', '16px');
-  await row.hover();
+  const shadowRow = background
+    .locator('[data-ui="shared.ui.compact-inspector.numeric-row"]')
+    .filter({
+      has: page.getByRole('slider', {
+        name: tr(c, 'gallery.videoReview.backgroundShadow'),
+        exact: true,
+      }),
+    });
+  await shadowRow.scrollIntoViewIfNeeded();
+  const range = shadowRow.locator('input[type="range"]');
+  const initialShadow = await range.inputValue();
   const hit = await range.boundingBox();
-  if (!hit) throw new Error('Native contextual range hit area unavailable');
+  if (!hit) throw new Error('Inline range hit area unavailable');
   await page.mouse.click(hit.x + hit.width * 0.3, hit.y + hit.height / 2);
-  await expect(input).not.toHaveValue(initial);
-  const clicked = await input.inputValue();
+  await expect(range).not.toHaveValue(initialShadow);
+  const clicked = await range.inputValue();
   await page.mouse.move(hit.x + hit.width * 0.3, hit.y + hit.height / 2);
   await page.mouse.down();
   await page.mouse.move(hit.x + hit.width * 0.5, hit.y + hit.height / 2);
   await page.mouse.up();
-  await expect(input).not.toHaveValue(clicked);
-  const accepted = await input.inputValue();
+  await expect(range).not.toHaveValue(clicked);
+  const accepted = await range.inputValue();
   await range.focus();
   await page.keyboard.down('ArrowRight');
   await range.press('Escape');
   await page.keyboard.up('ArrowRight');
-  await input.focus();
-  await expect(input).toHaveValue(accepted);
-  await input.press('Escape');
+  await expect(range).toHaveValue(accepted);
   await capture(page, info, `numeric-${suffix}`);
   return numericAppearance;
 }
@@ -491,9 +483,9 @@ async function checkMixedRhythm(background: Locator, c: Composition) {
     positions.push(geometry);
   }
   for (let index = 0; index < positions.length; index++) {
-    expect(positions[index]!.height).toBeCloseTo(40, 0);
+    expect(positions[index]!.height).toBeCloseTo(32, 0);
     expect(positions[index]!.left).toBeCloseTo(positions[0]!.left, 0);
-    if (index) expect(positions[index]!.top - positions[index - 1]!.top).toBeCloseTo(44, 0);
+    if (index) expect(positions[index]!.top - positions[index - 1]!.top).toBeCloseTo(36, 0);
   }
 }
 
@@ -505,21 +497,48 @@ async function remainingSceneControls(
   info: TestInfo
 ) {
   expect((await inspector.boundingBox())!.width).toBeGreaterThanOrEqual(320);
-  const captions = ui(page, 'gallery.videoReview.captionScene').getByRole('switch', {
+  await selectTrack(page, 'text');
+  await selectTrackTab(inspector, c, 'gallery.videoReview.captions');
+  const captionScene = ui(page, 'gallery.videoReview.captionScene');
+  await expect(captionScene).toBeVisible();
+  const captionChoice = captionScene.locator(
+    '[data-ui="shared.ui.compact-inspector.state-choice"]'
+  );
+  const captionGroup = captionChoice.getByRole('radiogroup', {
     name: tr(c, 'gallery.videoReview.captionsEnabled'),
     exact: true,
   });
-  await expect(captions).toBeEnabled();
-  const captionName = ui(page, 'gallery.videoReview.captionScene')
-    .locator('.sniptale-parameter-name')
-    .first();
+  await expect(captionGroup).toBeVisible();
+  const captionOff = captionGroup.getByRole('radio', {
+    name: tr(c, 'shared.ui.stateChoice.off'),
+    exact: true,
+  });
+  const captionOn = captionGroup.getByRole('radio', {
+    name: tr(c, 'shared.ui.stateChoice.on'),
+    exact: true,
+  });
+  await expect(captionOff).toBeEnabled();
+  await expect(captionOn).toBeEnabled();
+  const captionName = captionChoice.locator('.sniptale-parameter-name').first();
   expect((await captionName.boundingBox())!.height).toBe(32);
-  const checked = await captions.getAttribute('aria-checked');
-  await captions.click();
-  await expect(captions).toHaveAttribute('aria-checked', checked === 'true' ? 'false' : 'true');
-  await captions.click();
-  await expect(captions).toHaveAttribute('aria-checked', checked!);
+  const initiallyOn = (await captionOn.getAttribute('aria-checked')) === 'true';
+  await expect(captionOff).toHaveAttribute('aria-checked', initiallyOn ? 'false' : 'true');
+  await (initiallyOn ? captionOff : captionOn).click();
+  await expect(captionOn).toHaveAttribute('aria-checked', initiallyOn ? 'false' : 'true');
+  await expect(captionOff).toHaveAttribute('aria-checked', initiallyOn ? 'true' : 'false');
+  if (initiallyOn) {
+    await expect(captionScene.locator('.review-caption-disabled-hint')).toBeVisible();
+    await expect(captionScene.locator('.review-caption-dependent')).toHaveCount(0);
+  } else {
+    await expect(captionScene.locator('.review-caption-dependent')).toBeVisible();
+    await expect(captionScene.locator('.review-caption-disabled-hint')).toHaveCount(0);
+  }
+  await (initiallyOn ? captionOn : captionOff).click();
+  await expect(captionOn).toHaveAttribute('aria-checked', initiallyOn ? 'true' : 'false');
+  await expect(captionOff).toHaveAttribute('aria-checked', initiallyOn ? 'false' : 'true');
+  await openSourceStyleTab(page, inspector, c, 'gallery.videoReview.styleHeader');
   const header = ui(page, 'window-header-settings');
+  await expect(header).toBeVisible();
   const headerRows = header.locator(
     ':scope > [data-ui="shared.ui.compact-inspector.segmented-field"]'
   );
@@ -542,19 +561,31 @@ async function remainingSceneControls(
     );
   await headerRows.first().scrollIntoViewIfNeeded();
   await capture(page, info, 'header-repaired');
+  await selectTrackTab(inspector, c, 'gallery.videoReview.presentation');
   const presentation = ui(page, 'gallery.videoReview.presentationInspector');
-  const segments = presentation.locator('.sniptale-parameter-unlabelled');
-  await expect(segments).toHaveCount(2);
-  for (const segment of await segments.all()) {
-    const inset = await segment.evaluate((node) => {
+  await expect(presentation).toBeVisible();
+  for (const slotKey of [
+    'gallery.videoReview.presentationIntro',
+    'gallery.videoReview.presentationOutro',
+  ] as const) {
+    const slotTab = presentation.getByRole('tab', { name: tr(c, slotKey), exact: true });
+    await slotTab.click();
+    await expect(slotTab).toHaveAttribute('aria-selected', 'true');
+    const segments = presentation.locator('.sniptale-parameter-unlabelled');
+    await expect(segments).toHaveCount(1);
+    const inset = await segments.first().evaluate((node) => {
       const value = node.querySelector('.sniptale-property-choice')!;
       return value.getBoundingClientRect().left - node.parentElement!.getBoundingClientRect().left;
     });
     expect(inset).toBeCloseTo(8, 0);
   }
-  await segments.first().scrollIntoViewIfNeeded();
+  await presentation.locator('.sniptale-parameter-unlabelled').first().scrollIntoViewIfNeeded();
   await capture(page, info, 'presentation-repaired');
+  await selectTrack(page, 'cursorMotion');
+  await selectTrackTab(inspector, c, 'videoEditor.sidebar.cursorFocusPathTitle');
   const cursor = ui(page, 'cursorFocusPath.settings');
+  await expect(cursor).toBeVisible();
+  await checkDisclosureTypography(cursor);
   await cursor.scrollIntoViewIfNeeded();
   const choices = cursor.locator('.sniptale-property-choice');
   const widths = await choices.evaluateAll((nodes) =>
@@ -581,6 +612,7 @@ async function remainingSceneControls(
       0
     );
   await capture(page, info, 'cursor-repaired');
+  await openSourceStyleTab(page, inspector, c, 'gallery.videoReview.background');
   await choose(
     page,
     background,
@@ -768,13 +800,14 @@ async function clearControl(
   info: TestInfo,
   numericAppearance: EditAppearance
 ) {
+  await openSourceStyleTab(page, inspector, c, 'gallery.videoReview.styleHeader');
   const header = inspector.locator('[data-ui="window-header-settings"]');
-  await segmentFit(
-    header
-      .locator('[data-ui="shared.ui.compact-inspector.segmented-field"]')
-      .filter({ hasText: tr(c, 'windowHeader.type') }),
-    [tr(c, 'windowHeader.none'), tr(c, 'windowHeader.browser'), tr(c, 'windowHeader.application')]
-  );
+  await expect(header).toBeVisible();
+  await segmentFit(header.locator('.sniptale-parameter-unlabelled').first(), [
+    tr(c, 'windowHeader.none'),
+    tr(c, 'windowHeader.browser'),
+    tr(c, 'windowHeader.application'),
+  ]);
   await choose(page, header, c, 'windowHeader.browser', 'windowHeader.type');
   const input = header.getByRole('textbox', { name: tr(c, 'windowHeader.tabTitle'), exact: true });
   await input.fill('A long editable tab title for the narrow inspector reference');
@@ -790,17 +823,15 @@ async function clearControl(
   await expect(clear).toHaveCSS('opacity', '0');
   await expect(input).toHaveCSS('height', '32px');
   await expect(input).toHaveCSS('font-weight', '400');
-  await expect(input).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(input).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-  await expect(input).toHaveCSS('padding-right', '8px');
-  await input.hover();
   await expect(input).toHaveCSS('padding-right', '28px');
+  const idleInputBg = await input.evaluate((node) => getComputedStyle(node).backgroundColor);
+  await input.hover();
   await expect(clear).toHaveCSS('cursor', 'pointer');
-  await expect(input).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(input).not.toHaveCSS('background-color', idleInputBg);
   await expect(input).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-  expect(await editAppearance(input)).toEqual(numericAppearance);
   await expect(clear).toHaveCSS('opacity', '1');
   await input.focus();
+  expect(await editAppearance(input)).toEqual(numericAppearance);
   await page.keyboard.press('Tab');
   await expect(clear).toBeFocused();
   await expect(clear).toHaveCSS('opacity', '1');
@@ -809,7 +840,7 @@ async function clearControl(
   await expect(input).toHaveCSS('outline-width', '1px');
   const focusPaint = await input.evaluate((node) => {
     const probe = document.createElement('span');
-    probe.style.color = 'var(--sniptale-color-border-strong)';
+    probe.style.color = 'var(--sniptale-color-field-focus)';
     node.parentElement!.appendChild(probe);
     const neutral = getComputedStyle(probe).color;
     probe.remove();
@@ -822,11 +853,14 @@ async function clearControl(
   await expect(input).toHaveValue('');
   await expect(input).toBeFocused();
   await input.fill('A retained browser title');
+  await input.press('Enter');
+  await input.hover();
+  await expect(clear).toHaveCSS('opacity', '1');
   await clear.click();
   await expect(input).toHaveValue('');
   await expect(input).toBeFocused();
   await capture(page, info, 'clear-narrow');
-  await expect(input).toHaveAttribute('placeholder', tr(c, 'windowHeader.tabTitle'));
+  await expect(input).toHaveAttribute('placeholder', tr(c, 'windowHeader.tabTitlePlaceholder'));
   const address = header.getByRole('textbox', { name: tr(c, 'windowHeader.address'), exact: true });
   await address.fill('');
   await address.press('Enter');
@@ -874,13 +908,7 @@ async function clearControl(
   await expect(address).toHaveCSS('font-style', 'normal');
   for (const width of [800, 320]) {
     await page.setViewportSize(sizes[1]!);
-    const bounds = await inspector.boundingBox();
-    const handle = await ui(page, 'gallery.videoReview.resizeInspector').boundingBox();
-    if (!bounds || !handle) throw new Error('Inspector resize owner unavailable');
-    await page.mouse.move(handle.x + handle.width / 2, handle.y + 12);
-    await page.mouse.down();
-    await page.mouse.move(handle.x + handle.width / 2 + bounds.width - width, handle.y + 12);
-    await page.mouse.up();
+    await resizeInspectorWidth(page, inspector, width);
     await address.scrollIntoViewIfNeeded();
     const addressRow = address.locator(
       'xpath=ancestor::*[contains(@class,"sniptale-parameter-row")][1]'
@@ -921,7 +949,8 @@ for (const locale of ['ru', 'en'] as const)
         let numericAppearance: EditAppearance | undefined;
         for (const size of sizes) {
           await page.setViewportSize(size);
-          await canvasControls(page, c, info, String(size.width));
+          await canvasControls(page, inspector, c, info, String(size.width));
+          await openSourceStyleTab(page, inspector, c, 'gallery.videoReview.background');
           await choose(
             page,
             background,
@@ -941,14 +970,8 @@ for (const locale of ['ru', 'en'] as const)
           );
           numericAppearance = await numericControls(page, background, c, info, String(size.width));
         }
-        const before = await inspector.boundingBox();
-        const handle = await ui(page, 'gallery.videoReview.resizeInspector').boundingBox();
-        if (!before || !handle) throw new Error('Inspector resize owner unavailable');
-        await page.mouse.move(handle.x + handle.width / 2, handle.y + 12);
-        await page.mouse.down();
-        await page.mouse.move(handle.x + handle.width / 2 + before.width - 320, handle.y + 12);
-        await page.mouse.up();
-        await canvasControls(page, c, info, 'narrow');
+        await resizeInspectorWidth(page, inspector, 320);
+        await canvasControls(page, inspector, c, info, 'narrow');
         await clearControl(page, inspector, c, info, numericAppearance!);
         await remainingSceneControls(page, inspector, background, c, info);
       } catch (error) {

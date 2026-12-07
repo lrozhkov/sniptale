@@ -371,6 +371,7 @@ function ClickAnimation({
           />
         ) : (
           <ToggleField
+            presentation="segments"
             label={translate('gallery.videoReview.gestureFeedback')}
             value={common('effect') !== 'off'}
             onChange={(enabled) => props.onChange({ effect: enabled ? 'press' : 'off' })}

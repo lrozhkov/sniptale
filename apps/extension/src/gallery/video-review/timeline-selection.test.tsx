@@ -102,7 +102,7 @@ function renderLane(args: {
 
 type PointerInit = { altKey?: boolean };
 
-const cut = (start: number, end: number): ReviewEdit => ({
+const cut = (start: number, end: number): Extract<ReviewEdit, { kind: 'cut' }> => ({
   id: 'cut',
   kind: 'cut',
   start,
@@ -1086,4 +1086,634 @@ it('clamps large Style drags and trims around a peer inside a freeze', async () 
   expect(Number.parseFloat(outerBlock.style.width)).toBeCloseTo((7 / 12) * 100);
   await dispatch(outerBlock, 'pointerup', 900, { altKey: true });
   expect(onChangeSourceStyle).toHaveBeenLastCalledWith('outer', { start: 2, end: 9 }, 'end');
+});
+
+it('renders cut transition handles for selected cuts and supports independent pointer/keyboard drag', async () => {
+  const cutNoTransition = cut(4, 6);
+  const cutWithTransition: ReviewEdit = {
+    ...cut(4, 6),
+    transition: { type: 'dissolve', before: 0.5, after: 0.5 },
+  };
+  const onChangeCutTransition = vi.fn();
+  const onPreviewCutTransition = vi.fn();
+  const renderCut = (args: {
+    edits: ReviewEdit[];
+    selectedEditId?: string | undefined;
+    duration?: number;
+    sourceDisplay?: ReturnType<typeof createReviewDisplayMap>;
+    rangeEnabled?: boolean;
+  }) => {
+    const duration = args.duration ?? 10;
+    act(() => {
+      root.render(
+        <ReviewTimelineResizeGuide
+          hover={null}
+          viewport={{ current: null }}
+          gutter={0}
+          width={1000}
+          duration={duration}
+        >
+          <ReviewSourceLane
+            duration={duration}
+            time={0}
+            selection={{ kind: 'point', time: 0 }}
+            annotations={[]}
+            edits={args.edits}
+            selectedEditId={args.selectedEditId}
+            sourceDisplay={args.sourceDisplay}
+            {...(args.rangeEnabled !== undefined ? { rangeEnabled: args.rangeEnabled } : {})}
+            onEdit={vi.fn()}
+            onChangeEdit={vi.fn()}
+            onChangeCutTransition={onChangeCutTransition}
+            onPreviewCutTransition={onPreviewCutTransition}
+            onSeek={vi.fn()}
+            onSelect={vi.fn()}
+            onComment={vi.fn()}
+          />
+        </ReviewTimelineResizeGuide>
+      );
+    });
+    const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 48));
+    const handles = () => ({
+      before: lane.querySelector<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="before"]'
+      ),
+      after: lane.querySelector<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="after"]'
+      ),
+      beforeWing: lane.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.cutTransitionWing"][data-cut-transition-side="before"]'
+      ),
+      afterWing: lane.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.cutTransitionWing"][data-cut-transition-side="after"]'
+      ),
+    });
+    const attach = (node: HTMLElement | null) => {
+      if (!node) return;
+      Object.assign(node, {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture: vi.fn(),
+      });
+    };
+    const refs = handles();
+    attach(refs.before);
+    attach(refs.after);
+    return { lane, ...refs };
+  };
+  const dispatch = async (target: Element, type: string, x: number) =>
+    act(async () => {
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, button: 0 }));
+    });
+
+  // Hidden when cut has no transition or is not selected.
+  let view = renderCut({ edits: [cutNoTransition], selectedEditId: 'cut' });
+  expect(view.before).toBeNull();
+  expect(view.after).toBeNull();
+
+  view = renderCut({ edits: [cutWithTransition], selectedEditId: undefined });
+  expect(view.before).toBeNull();
+  expect(view.after).toBeNull();
+
+  // Visible on both sides when selected cut has a transition.
+  view = renderCut({ edits: [cutWithTransition], selectedEditId: 'cut' });
+  expect(view.before).not.toBeNull();
+  expect(view.after).not.toBeNull();
+  expect(view.before!.style.left).toBe('35%');
+  expect(view.after!.style.left).toBe('65%');
+  expect(view.beforeWing?.style.width).toBe('5%');
+  expect(view.afterWing?.style.width).toBe('5%');
+
+  // Drag before handle left: transient preview updates without committing, after stays unchanged.
+  await dispatch(view.before!, 'pointerdown', 350);
+  await dispatch(view.before!, 'pointermove', 250);
+  expect(view.before!.style.left).toBe('25%');
+  expect(view.after!.style.left).toBe('65%');
+  expect(host.querySelector('[data-resizing]')).not.toBeNull();
+  expect(onChangeCutTransition).not.toHaveBeenCalled();
+  expect(onPreviewCutTransition).toHaveBeenLastCalledWith({
+    editId: 'cut',
+    transition: { type: 'dissolve', before: expect.closeTo(1.5), after: 0.5 },
+  });
+  await dispatch(view.before!, 'pointerup', 250);
+  expect(host.querySelector('[data-resizing]')).toBeNull();
+  expect(onChangeCutTransition).toHaveBeenCalledTimes(1);
+  expect(onChangeCutTransition).toHaveBeenLastCalledWith(cutWithTransition, {
+    type: 'dissolve',
+    before: expect.closeTo(1.5),
+    after: 0.5,
+  });
+  expect(onPreviewCutTransition).toHaveBeenLastCalledWith(null);
+
+  // Drag after handle right: independent of before.
+  onChangeCutTransition.mockClear();
+  await dispatch(view.after!, 'pointerdown', 650);
+  await dispatch(view.after!, 'pointermove', 750);
+  expect(view.after!.style.left).toBe('75%');
+  expect(view.before!.style.left).toBe('35%');
+  await dispatch(view.after!, 'pointerup', 750);
+  expect(onChangeCutTransition).toHaveBeenCalledTimes(1);
+  expect(onChangeCutTransition).toHaveBeenLastCalledWith(cutWithTransition, {
+    type: 'dissolve',
+    before: 0.5,
+    after: expect.closeTo(1.5),
+  });
+
+  // One-sided model constraint: dragging sole non-zero side into cut clamps to REVIEW_TRANSITION_MIN_SIDE.
+  onChangeCutTransition.mockClear();
+  const oneSided: ReviewEdit = {
+    ...cut(4, 6),
+    transition: { type: 'dissolve', before: 0.5, after: 0 },
+  };
+  view = renderCut({ edits: [oneSided], selectedEditId: 'cut' });
+  await dispatch(view.before!, 'pointerdown', 350);
+  await dispatch(view.before!, 'pointermove', 450);
+  await dispatch(view.before!, 'pointerup', 450);
+  expect(onChangeCutTransition).toHaveBeenLastCalledWith(oneSided, {
+    type: 'dissolve',
+    before: expect.closeTo(0.01),
+    after: 0,
+  });
+
+  // Keyboard: ArrowLeft grows before, ArrowRight shrinks before; ArrowRight grows after, ArrowLeft shrinks after.
+  onChangeCutTransition.mockClear();
+  view = renderCut({ edits: [cutWithTransition], selectedEditId: 'cut' });
+  await act(async () =>
+    view.before!.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowLeft', shiftKey: true })
+    )
+  );
+  expect(onChangeCutTransition).toHaveBeenLastCalledWith(cutWithTransition, {
+    type: 'dissolve',
+    before: expect.closeTo(1.5),
+    after: 0.5,
+  });
+  await act(async () =>
+    view.after!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }))
+  );
+  expect(onChangeCutTransition).toHaveBeenLastCalledWith(cutWithTransition, {
+    type: 'dissolve',
+    before: 0.5,
+    after: expect.closeTo(0.5 + 1 / 30),
+  });
+
+  // Disabled rangeEnabled blocks pointer and keyboard changes.
+  onChangeCutTransition.mockClear();
+  view = renderCut({ edits: [cutWithTransition], selectedEditId: 'cut', rangeEnabled: false });
+  expect(view.before!.disabled).toBe(true);
+  expect(view.after!.disabled).toBe(true);
+  await dispatch(view.before!, 'pointerdown', 350);
+  await dispatch(view.before!, 'pointermove', 250);
+  await dispatch(view.before!, 'pointerup', 250);
+  await act(async () =>
+    view.before!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowLeft' }))
+  );
+  expect(onChangeCutTransition).not.toHaveBeenCalled();
+});
+
+it('cancels cut transition handle drags on Escape, pointercancel, and lostpointercapture', async () => {
+  const edit: ReviewEdit = {
+    ...cut(4, 6),
+    transition: { type: 'dissolve', before: 0.5, after: 0.5 },
+  };
+  const onChangeCutTransition = vi.fn();
+  const onPreviewCutTransition = vi.fn();
+  act(() => {
+    root.render(
+      <ReviewTimelineResizeGuide
+        hover={null}
+        viewport={{ current: null }}
+        gutter={0}
+        width={1000}
+        duration={10}
+      >
+        <ReviewSourceLane
+          duration={10}
+          time={0}
+          selection={{ kind: 'point', time: 0 }}
+          annotations={[]}
+          edits={[edit]}
+          selectedEditId="cut"
+          onEdit={vi.fn()}
+          onChangeEdit={vi.fn()}
+          onChangeCutTransition={onChangeCutTransition}
+          onPreviewCutTransition={onPreviewCutTransition}
+          onSeek={vi.fn()}
+          onSelect={vi.fn()}
+          onComment={vi.fn()}
+        />
+      </ReviewTimelineResizeGuide>
+    );
+  });
+  const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 48));
+  const before = lane.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="before"]'
+  )!;
+  Object.assign(before, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  const dispatch = async (type: string, x: number) =>
+    act(async () => {
+      before.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, button: 0 }));
+    });
+
+  // Escape cancels and releases capture.
+  await dispatch('pointerdown', 350);
+  await dispatch('pointermove', 200);
+  expect(before.style.left).toBe('20%');
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+  expect(before.style.left).toBe('35%');
+  expect(before.releasePointerCapture).toHaveBeenCalled();
+  expect(onPreviewCutTransition).toHaveBeenLastCalledWith(null);
+  await dispatch('pointerup', 200);
+  expect(onChangeCutTransition).not.toHaveBeenCalled();
+
+  // pointercancel reverts without commit.
+  await dispatch('pointerdown', 350);
+  await dispatch('pointermove', 250);
+  expect(before.style.left).toBe('25%');
+  await dispatch('pointercancel', 250);
+  await dispatch('pointerup', 250);
+  expect(before.style.left).toBe('35%');
+  expect(onChangeCutTransition).not.toHaveBeenCalled();
+
+  // lostpointercapture reverts without commit.
+  await dispatch('pointerdown', 350);
+  await dispatch('pointermove', 250);
+  expect(before.style.left).toBe('25%');
+  await dispatch('lostpointercapture', 250);
+  await dispatch('pointerup', 250);
+  expect(before.style.left).toBe('35%');
+  expect(onChangeCutTransition).not.toHaveBeenCalled();
+});
+
+it('projects cut transition handles accurately across speed and freeze segments', async () => {
+  const onChangeCutTransition = vi.fn();
+
+  // 2x speed on [2, 4] before cut [4, 6]: 0.5 result seconds = 1.0 display second (30%).
+  const speedBefore: ReviewEdit = {
+    id: 'speed-before',
+    kind: 'speed',
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+    rate: 2,
+    audio: 'speed',
+  };
+  const cutSpeed: ReviewEdit = {
+    ...cut(4, 6),
+    transition: { type: 'dissolve', before: 0.5, after: 0.5 },
+  };
+  const speedDisplay = createReviewDisplayMap(10, [speedBefore, cutSpeed]);
+  act(() => {
+    root.render(
+      <ReviewSourceLane
+        duration={10}
+        time={0}
+        selection={{ kind: 'point', time: 0 }}
+        annotations={[]}
+        edits={[speedBefore, cutSpeed]}
+        sourceDisplay={speedDisplay}
+        selectedEditId="cut"
+        onEdit={vi.fn()}
+        onChangeEdit={vi.fn()}
+        onChangeCutTransition={onChangeCutTransition}
+        onSeek={vi.fn()}
+        onSelect={vi.fn()}
+        onComment={vi.fn()}
+      />
+    );
+  });
+  let lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 60));
+  let before = lane.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="before"]'
+  )!;
+  expect(Number.parseFloat(before.style.left)).toBeCloseTo(30);
+  Object.assign(before, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  await act(async () => {
+    before.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 300, button: 0 }));
+    before.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 200, button: 0 }));
+    before.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 200, button: 0 }));
+  });
+  expect(onChangeCutTransition).toHaveBeenLastCalledWith(cutSpeed, {
+    type: 'dissolve',
+    before: expect.closeTo(1),
+    after: 0.5,
+  });
+
+  // Freeze of 2s at source 4 right before cut [4, 6] (display: keep 0..4, freeze 4..6, cut 6..8, keep 8..12).
+  onChangeCutTransition.mockClear();
+  const freezeBefore: ReviewEdit = {
+    id: 'freeze-before',
+    kind: 'freeze',
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.96,
+    frameDuration: 0.04,
+  };
+  const cutFreezeRaw: ReviewEdit = {
+    ...cut(4, 6),
+    transition: { type: 'dissolve', before: 1, after: 0.5 },
+  };
+  const freezeDisplay = createReviewDisplayMap(10, [freezeBefore, cutFreezeRaw]);
+  const mappedCut: ReviewEdit = { ...cutFreezeRaw, start: 6, end: 8 };
+  const mappedFreeze: ReviewEdit = { ...freezeBefore, start: 4, end: 6 };
+  act(() => {
+    root.render(
+      <ReviewSourceLane
+        duration={freezeDisplay.duration}
+        time={0}
+        selection={{ kind: 'point', time: 0 }}
+        annotations={[]}
+        edits={[mappedFreeze, mappedCut]}
+        sourceDisplay={freezeDisplay}
+        selectedEditId="cut"
+        onEdit={vi.fn()}
+        onChangeEdit={vi.fn()}
+        onChangeCutTransition={onChangeCutTransition}
+        onSeek={vi.fn()}
+        onSelect={vi.fn()}
+        onComment={vi.fn()}
+      />
+    );
+  });
+  lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 60));
+  before = lane.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="before"]'
+  )!;
+  expect(Number.parseFloat(before.style.left)).toBeCloseTo((5 / 12) * 100);
+  Object.assign(before, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  // Dragging past the start of the adjacent freeze clamps to the freeze duration (2s).
+  await act(async () => {
+    before.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 500, button: 0 }));
+    before.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 100, button: 0 }));
+    before.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 100, button: 0 }));
+  });
+  expect(onChangeCutTransition).toHaveBeenLastCalledWith(mappedCut, {
+    type: 'dissolve',
+    before: expect.closeTo(2),
+    after: 0.5,
+  });
+});
+
+it('fits adjacent cut transition wings to canonical effective windows on a shared retained island', () => {
+  const cutA: ReviewEdit = {
+    ...cut(2, 3),
+    id: 'cut-a',
+    transition: { type: 'dissolve', before: 0.4, after: 0.8 },
+  };
+  const cutB: ReviewEdit = {
+    ...cut(4, 5),
+    id: 'cut-b',
+    transition: { type: 'dissolve', before: 0.8, after: 0.4 },
+  };
+  const edits: ReviewEdit[] = [cutA, cutB];
+  const renderSelected = (selectedEditId: string) => {
+    act(() => {
+      root.render(
+        <ReviewTimelineResizeGuide
+          hover={null}
+          viewport={{ current: null }}
+          gutter={0}
+          width={1000}
+          duration={10}
+        >
+          <ReviewSourceLane
+            duration={10}
+            time={0}
+            selection={{ kind: 'point', time: 0 }}
+            annotations={[]}
+            edits={edits}
+            selectedEditId={selectedEditId}
+            onEdit={vi.fn()}
+            onChangeEdit={vi.fn()}
+            onChangeCutTransition={vi.fn()}
+            onSeek={vi.fn()}
+            onSelect={vi.fn()}
+            onComment={vi.fn()}
+          />
+        </ReviewTimelineResizeGuide>
+      );
+    });
+    const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+    return {
+      before: lane.querySelector<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="before"]'
+      ),
+      after: lane.querySelector<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="after"]'
+      ),
+      beforeWing: lane.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.cutTransitionWing"][data-cut-transition-side="before"]'
+      ),
+      afterWing: lane.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.cutTransitionWing"][data-cut-transition-side="after"]'
+      ),
+    };
+  };
+
+  // Canonical planReviewCutTransitions fits 0.8 + 0.8 on the 1s island [3, 4] to 0.5 each (meeting at 3.5 = 35%).
+  const first = renderSelected('cut-a');
+  expect(Number.parseFloat(first.before!.style.left)).toBeCloseTo(16);
+  expect(Number.parseFloat(first.after!.style.left)).toBeCloseTo(35);
+  expect(Number.parseFloat(first.afterWing!.style.width)).toBeCloseTo(5);
+
+  const second = renderSelected('cut-b');
+  expect(Number.parseFloat(second.before!.style.left)).toBeCloseTo(35);
+  expect(Number.parseFloat(second.beforeWing!.style.width)).toBeCloseTo(5);
+  expect(Number.parseFloat(second.after!.style.left)).toBeCloseTo(54);
+});
+
+it('clips and suppresses cut transition wings against overlapping standalone transitions', () => {
+  const selectedCut: ReviewEdit = {
+    ...cut(4, 6),
+    id: 'cut',
+    transition: { type: 'dissolve', before: 1.5, after: 1.5 },
+  };
+  const leftStandalone: ReviewEdit = {
+    id: 'join-left',
+    kind: 'transition',
+    start: 2.5,
+    split: 3,
+    end: 3.5,
+    requestedStart: 2.5,
+    requestedEnd: 3.5,
+    effect: { type: 'dissolve' },
+  };
+  const rightStandalone: ReviewEdit = {
+    id: 'join-right',
+    kind: 'transition',
+    start: 6.5,
+    split: 7,
+    end: 7.5,
+    requestedStart: 6.5,
+    requestedEnd: 7.5,
+    effect: { type: 'dissolve' },
+  };
+  const renderSelected = (edits: ReviewEdit[]) => {
+    act(() => {
+      root.render(
+        <ReviewTimelineResizeGuide
+          hover={null}
+          viewport={{ current: null }}
+          gutter={0}
+          width={1000}
+          duration={10}
+        >
+          <ReviewSourceLane
+            duration={10}
+            time={0}
+            selection={{ kind: 'point', time: 0 }}
+            annotations={[]}
+            edits={edits}
+            selectedEditId="cut"
+            onEdit={vi.fn()}
+            onChangeEdit={vi.fn()}
+            onChangeCutTransition={vi.fn()}
+            onSeek={vi.fn()}
+            onSelect={vi.fn()}
+            onComment={vi.fn()}
+          />
+        </ReviewTimelineResizeGuide>
+      );
+    });
+    const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+    return {
+      before: lane.querySelector<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="before"]'
+      ),
+      after: lane.querySelector<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="after"]'
+      ),
+      beforeWing: lane.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.cutTransitionWing"][data-cut-transition-side="before"]'
+      ),
+      afterWing: lane.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.cutTransitionWing"][data-cut-transition-side="after"]'
+      ),
+    };
+  };
+
+  // Adjacent standalone transitions [2.5, 3.5] and [6.5, 7.5] clip cut [4, 6] effective sides to 0.5s each.
+  const clipped = renderSelected([leftStandalone, selectedCut, rightStandalone]);
+  expect(Number.parseFloat(clipped.before!.style.left)).toBeCloseTo(35);
+  expect(Number.parseFloat(clipped.beforeWing!.style.width)).toBeCloseTo(5);
+  expect(Number.parseFloat(clipped.after!.style.left)).toBeCloseTo(65);
+  expect(Number.parseFloat(clipped.afterWing!.style.width)).toBeCloseTo(5);
+
+  // A standalone transition splicing the same cut seam suppresses both cut transition wings.
+  const spliceStandalone: ReviewEdit = {
+    id: 'join-splice',
+    kind: 'transition',
+    start: 3.5,
+    split: 5,
+    end: 6.5,
+    requestedStart: 3.5,
+    requestedEnd: 6.5,
+    effect: { type: 'dissolve' },
+  };
+  const suppressed = renderSelected([selectedCut, spliceStandalone]);
+  expect(suppressed.beforeWing).toBeNull();
+  expect(suppressed.afterWing).toBeNull();
+});
+
+it('drags and cancels clipped cut transition handles from effective positions without jumping', async () => {
+  const selectedCut: ReviewEdit = {
+    ...cut(4, 6),
+    id: 'cut',
+    transition: { type: 'dissolve', before: 1.5, after: 0.5 },
+  };
+  const leftStandalone: ReviewEdit = {
+    id: 'join-left',
+    kind: 'transition',
+    start: 2.5,
+    split: 3,
+    end: 3.5,
+    requestedStart: 2.5,
+    requestedEnd: 3.5,
+    effect: { type: 'dissolve' },
+  };
+  const onChangeCutTransition = vi.fn();
+  const onPreviewCutTransition = vi.fn();
+  act(() => {
+    root.render(
+      <ReviewTimelineResizeGuide
+        hover={null}
+        viewport={{ current: null }}
+        gutter={0}
+        width={1000}
+        duration={10}
+      >
+        <ReviewSourceLane
+          duration={10}
+          time={0}
+          selection={{ kind: 'point', time: 0 }}
+          annotations={[]}
+          edits={[leftStandalone, selectedCut]}
+          selectedEditId="cut"
+          onEdit={vi.fn()}
+          onChangeEdit={vi.fn()}
+          onChangeCutTransition={onChangeCutTransition}
+          onPreviewCutTransition={onPreviewCutTransition}
+          onSeek={vi.fn()}
+          onSelect={vi.fn()}
+          onComment={vi.fn()}
+        />
+      </ReviewTimelineResizeGuide>
+    );
+  });
+  const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 48));
+  const before = lane.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="before"]'
+  )!;
+  Object.assign(before, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  const dispatch = async (type: string, x: number) =>
+    act(async () => {
+      before.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, button: 0 }));
+    });
+
+  expect(Number.parseFloat(before.style.left)).toBeCloseTo(35);
+  await dispatch('pointerdown', 350);
+  await dispatch('pointermove', 375);
+  expect(Number.parseFloat(before.style.left)).toBeCloseTo(37.5);
+  expect(onPreviewCutTransition).toHaveBeenLastCalledWith({
+    editId: 'cut',
+    transition: { type: 'dissolve', before: expect.closeTo(0.25), after: 0.5 },
+  });
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+  expect(Number.parseFloat(before.style.left)).toBeCloseTo(35);
+  expect(onChangeCutTransition).not.toHaveBeenCalled();
+
+  await dispatch('pointerdown', 350);
+  await dispatch('pointermove', 375);
+  await dispatch('pointerup', 375);
+  expect(onChangeCutTransition).toHaveBeenCalledTimes(1);
+  expect(onChangeCutTransition).toHaveBeenLastCalledWith(selectedCut, {
+    type: 'dissolve',
+    before: expect.closeTo(0.25),
+    after: 0.5,
+  });
 });

@@ -167,8 +167,24 @@ export function useStagePresentation(
 ) {
   const [interaction, setInteraction] = useState<number | null>(null);
   const nextInteraction = useRef(0);
+  const pendingInteraction = useRef<{
+    pointerId: number | undefined;
+    x: number;
+    y: number;
+  } | null>(null);
+  const pointerMoveListener = useRef<((event: globalThis.PointerEvent) => void) | null>(null);
   useEffect(() => {
-    const finish = () => setInteraction(null);
+    const stopPending = () => {
+      pendingInteraction.current = null;
+      if (pointerMoveListener.current) {
+        globalThis.window.removeEventListener('pointermove', pointerMoveListener.current, true);
+        pointerMoveListener.current = null;
+      }
+    };
+    const finish = () => {
+      stopPending();
+      setInteraction(null);
+    };
     const cancel = (event: KeyboardEvent) => {
       if (event.key === 'Escape') finish();
     };
@@ -177,6 +193,7 @@ export function useStagePresentation(
     globalThis.window.addEventListener('blur', finish);
     globalThis.window.addEventListener('keydown', cancel);
     return () => {
+      stopPending();
       globalThis.window.removeEventListener('pointerup', finish);
       globalThis.window.removeEventListener('pointercancel', finish);
       globalThis.window.removeEventListener('blur', finish);
@@ -278,7 +295,32 @@ export function useStagePresentation(
         event.target.closest('[data-ui="gallery.videoReview.captionConflicts"]')
       )
         return;
-      if (event.button === 0) setInteraction(++nextInteraction.current);
+      if (event.button !== 0) return;
+      const pointerId = typeof event.pointerId === 'number' ? event.pointerId : undefined;
+      pendingInteraction.current = { pointerId, x: event.clientX, y: event.clientY };
+      if (!pointerMoveListener.current) {
+        const onPointerMove = (moveEvent: globalThis.PointerEvent) => {
+          const pending = pendingInteraction.current;
+          if (!pending) return;
+          const movePointerId =
+            typeof moveEvent.pointerId === 'number' ? moveEvent.pointerId : undefined;
+          if (
+            pending.pointerId !== undefined &&
+            movePointerId !== undefined &&
+            movePointerId !== pending.pointerId
+          )
+            return;
+          if (moveEvent.clientX === pending.x && moveEvent.clientY === pending.y) return;
+          pendingInteraction.current = null;
+          if (pointerMoveListener.current === onPointerMove) {
+            globalThis.window.removeEventListener('pointermove', onPointerMove, true);
+            pointerMoveListener.current = null;
+          }
+          setInteraction(++nextInteraction.current);
+        };
+        pointerMoveListener.current = onPointerMove;
+        globalThis.window.addEventListener('pointermove', onPointerMove, true);
+      }
     },
   };
 }

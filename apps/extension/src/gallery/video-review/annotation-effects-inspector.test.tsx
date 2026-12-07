@@ -917,11 +917,21 @@ it('starts with SDK text and omits identity, timing, and proportional-scale hint
   expect(host.textContent).not.toContain(translate('gallery.videoReview.annotationScaleHint'));
   expect(host.textContent).not.toContain(translate('gallery.videoReview.annotationName'));
   openSection('sdk:appearance');
-  const enabled = host.querySelector<HTMLButtonElement>(
-    `[aria-label="${translate('gallery.videoReview.annotationEnabled')}"]`
-  )!;
-  expect(enabled).not.toBeNull();
-  act(() => enabled.click());
+  const enabledGroup =
+    [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find((node) => {
+      const labelledBy = node.getAttribute('aria-labelledby');
+      const label = labelledBy
+        ? document.getElementById(labelledBy)?.textContent
+        : node.getAttribute('aria-label');
+      return label === translate('gallery.videoReview.annotationEnabled');
+    }) ?? null;
+  expect(enabledGroup).not.toBeNull();
+  const disable =
+    enabledGroup?.querySelector<HTMLButtonElement>(
+      `[role="radio"][aria-label="${translate('shared.ui.stateChoice.off')}"]`
+    ) ?? null;
+  expect(disable).not.toBeNull();
+  act(() => disable!.click());
   expect(value.editor.change).toHaveBeenCalledWith(value.instance.id, { enabled: false });
 });
 

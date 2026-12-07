@@ -23,8 +23,8 @@ export function SpatialMotionFields(props: {
   return (
     <div className="sniptale-parameter-stack" data-ui="focus.spatialMotion">
       <ToggleField
+        presentation="segments"
         label={translate('gallery.videoReview.spatialMotion')}
-        showStatus
         value={value.enabled}
         onChange={(enabled) => props.onChange({ ...value, enabled })}
       />

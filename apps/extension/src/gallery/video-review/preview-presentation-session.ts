@@ -1237,7 +1237,14 @@ class ManualPresentationSession {
   ) => {
     const position = this.latest().input.readPosition?.();
     if (position) this.requestPlans.set(request, { position: { ...position } });
-    if (position && (!position.source || position.resultTime === null))
+    const pausedCut =
+      !this.latest().input.playing &&
+      !this.priming &&
+      position?.media != null &&
+      position.media.sourceId === this.sourceIdentity &&
+      Number.isFinite(request.time) &&
+      Number.isFinite(request.scene.sourceTime);
+    if (position && (!position.source || position.resultTime === null) && !pausedCut)
       throw new PendingPresentation();
     if (this.contextLost) throw new Error('Preview context lost');
     if (this.latest().input.assetsPending) throw new PendingPresentation();

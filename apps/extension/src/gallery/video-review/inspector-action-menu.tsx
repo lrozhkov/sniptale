@@ -3,6 +3,10 @@ import { MoreHorizontal } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { ProductDropdownMenu } from '@sniptale/ui/product-menus/dropdown';
 import { isComposedEventWithinElement } from '@sniptale/ui/dom-events';
+import {
+  restoreFloatingFocus,
+  useFloatingFocusOwner,
+} from '../../composition/frame-annotation-controls/popover/hooks';
 import { translate } from '../../platform/i18n';
 
 /** Authored commands stay mounted while the header owns menu dismissal and focus. */
@@ -16,34 +20,48 @@ export function ReviewInspectorActionMenu({
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const focusOwner = useFloatingFocusOwner();
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const last = useRef(false);
-  const buttons = () => [
-    ...(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []),
-  ];
-  const close = (restore = true) => {
-    setOpen(false);
-    if (restore) trigger.current?.focus({ preventScroll: true });
-  };
   useEffect(() => setOpen(false), [scope]);
   useEffect(() => {
     if (!open) return;
+    const buttons = () => [
+      ...(menu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []),
+    ];
+    const close = (restore = true, mode?: 'pointer' | 'keyboard') => {
+      setOpen(false);
+      if (restore) {
+        restoreFloatingFocus(trigger.current, focusOwner, mode ? { mode } : undefined);
+      }
+    };
     const items = buttons();
-    (last.current ? items.at(-1) : items[0])?.focus({ preventScroll: true });
+    const initial = last.current ? items.at(-1) : items[0];
+    if (initial) restoreFloatingFocus(initial, focusOwner);
     const outside = (event: PointerEvent) => {
       if (!isComposedEventWithinElement(event, root.current)) close(false);
     };
+    const focusOutside = (event: FocusEvent) => {
+      if (event.target instanceof Node && root.current && !root.current.contains(event.target)) {
+        close(false);
+      }
+    };
     const panel = menu.current;
     const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' || event.key === 'Tab') {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          event.stopPropagation();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        close(true);
+      } else if (event.key === 'Tab') {
+        // Hide the menu before the browser computes the next Tab stop from the trigger.
+        if (panel) {
+          panel.hidden = true;
+          panel.style.display = 'none';
         }
-        close();
+        close(true, 'keyboard');
       } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
         event.preventDefault();
         event.stopPropagation();
@@ -59,18 +77,22 @@ export function ReviewInspectorActionMenu({
       }
     };
     const activate = (event: MouseEvent) => {
-      if (event.target instanceof Element && event.target.closest('button:not(:disabled)')) close();
+      if (event.target instanceof Element && event.target.closest('button:not(:disabled)')) {
+        close(true, event.detail === 0 ? 'keyboard' : 'pointer');
+      }
     };
     // Authored commands are React portals; native listeners follow their actual menu placement.
     document.addEventListener('keydown', key, true);
+    document.addEventListener('focusin', focusOutside, true);
     panel?.addEventListener('click', activate);
     document.addEventListener('pointerdown', outside, true);
     return () => {
       document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('focusin', focusOutside, true);
       document.removeEventListener('keydown', key, true);
       panel?.removeEventListener('click', activate);
     };
-  }, [open]);
+  }, [open, focusOwner]);
   return (
     <div ref={root} className="review-inspector-action-menu-root relative shrink-0">
       <ContentToolbarButton

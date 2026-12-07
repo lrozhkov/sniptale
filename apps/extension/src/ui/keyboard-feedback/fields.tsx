@@ -42,7 +42,7 @@ export function KeyboardFeedbackFields(props: KeyboardFeedbackFieldsProps) {
   return (
     <fieldset
       disabled={props.disabled}
-      className="sniptale-parameter-stack min-w-0 space-y-2"
+      className="sniptale-parameter-stack min-w-0"
       data-ui={`shared.ui.keyboard-feedback.${props.part}`}
     >
       {props.part === 'display' ? (

@@ -725,14 +725,32 @@ it.each(['toggle', 'duplicate', 'delete'] as const)(
       );
       act(() => appearance?.click());
     }
-    const button = host.querySelector<HTMLButtonElement>(
+    const button =
       action === 'toggle'
-        ? `[role="switch"][aria-label="${translate('gallery.videoReview.annotationEnabled')}"]`
-        : `[data-selection-action="${action}"]`
-    )!;
+        ? (() => {
+            const labelText = translate('gallery.videoReview.annotationEnabled');
+            const group = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find(
+              (node) => {
+                const labelledBy = node.getAttribute('aria-labelledby');
+                const label = labelledBy
+                  ? [...host.querySelectorAll<HTMLElement>('[id]')].find(
+                      (element) => element.id === labelledBy
+                    )?.textContent
+                  : node.getAttribute('aria-label');
+                return label === labelText;
+              }
+            );
+            return (
+              group?.querySelector<HTMLButtonElement>(
+                `[role="radio"][aria-label="${translate('shared.ui.stateChoice.off')}"]`
+              ) ?? null
+            );
+          })()
+        : host.querySelector<HTMLButtonElement>(`[data-selection-action="${action}"]`);
     expect(button).not.toBeNull();
-    expect(button.disabled).toBe(false);
-    act(() => button.click());
+    if (action === 'toggle') expect(button!.getAttribute('aria-checked')).toBe('false');
+    expect(button!.disabled).toBe(false);
+    act(() => button!.click());
     expect(editor.lane?.instances).toHaveLength(1);
 
     await act(async () => {
@@ -1506,3 +1524,172 @@ it('forwards owner capture receipts on admitted text mutations and equality no-o
   expect(secondOpId).toBeTruthy();
   expect(receipt?.readOutcome()).toEqual({ status: 'accepted', checkpoint: secondOpId });
 });
+
+it('keeps annotation timeline drag pointermove previews out of parent editor rerenders until commit', async () => {
+  const { renders } = setup();
+  const { ReviewAnnotationEffectsTrack } = await import('./annotation-effects-track');
+  const laneHost = document.createElement('div');
+  document.body.append(laneHost);
+  const laneRoot = createRoot(laneHost);
+  try {
+    act(() => {
+      laneRoot.render(
+        <ReviewAnnotationEffectsTrack
+          instances={editor.lane?.instances ?? []}
+          snapshots={[snapshot]}
+          duration={4}
+          time={0}
+          enabled={editor.lane?.enabled !== false}
+          busy={false}
+          selectedId="first"
+          snapTimes={[]}
+          onEnabled={editor.enabled}
+          onSelect={vi.fn()}
+          onBegin={editor.beginGesture}
+          onPreview={editor.previewGesture}
+          onCommit={() => {
+            void editor.commitGesture();
+          }}
+          onCancel={editor.cancelGesture}
+        />
+      );
+    });
+    const lane = laneHost.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.annotationEffectsLane"]'
+    )!;
+    const item = laneHost.querySelector<HTMLElement>('[data-annotation-effect-id="first"]')!;
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 36));
+    Object.assign(item, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    const pointer = (type: string, clientX: number) => {
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        clientX,
+        button: 0,
+        altKey: true,
+      });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      return event;
+    };
+
+    act(() => {
+      item.dispatchEvent(pointer('pointerdown', 100));
+    });
+    renders.mockClear();
+
+    // Baseline before fix: each pointermove calls onPreview -> editor.previewGesture({ start, end })
+    // which calls setGesture(next) in useReviewAnnotationEffects, triggering 1 parent editor render per move (6 total).
+    for (const x of [110, 120, 130, 140, 150, 160]) {
+      act(() => {
+        item.dispatchEvent(pointer('pointermove', x));
+      });
+    }
+    const moveRenders = renders.mock.calls.length;
+
+    await settle(() => {
+      item.dispatchEvent(pointer('pointerup', 160));
+    });
+    expect(editor.lane?.instances[0]?.start).toBeCloseTo(1.6);
+    expect(editor.lane?.instances[0]?.end).toBeCloseTo(3.6);
+    expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+    expect(moveRenders).toBe(0);
+  } finally {
+    await act(async () => laneRoot.unmount());
+    laneHost.remove();
+  }
+});
+
+it.each(['escape', 'pointercancel'] as const)(
+  'updates clip geometry live during annotation drag and cancels cleanly on %s without parent rerenders',
+  async (cancelKind) => {
+    const { renders } = setup();
+    const { ReviewAnnotationEffectsTrack } = await import('./annotation-effects-track');
+    const laneHost = document.createElement('div');
+    document.body.append(laneHost);
+    const laneRoot = createRoot(laneHost);
+    try {
+      act(() => {
+        laneRoot.render(
+          <ReviewAnnotationEffectsTrack
+            instances={editor.lane?.instances ?? []}
+            snapshots={[snapshot]}
+            duration={4}
+            time={0}
+            enabled={editor.lane?.enabled !== false}
+            busy={false}
+            selectedId="first"
+            snapTimes={[]}
+            onEnabled={editor.enabled}
+            onSelect={vi.fn()}
+            onBegin={editor.beginGesture}
+            onPreview={editor.previewGesture}
+            onCommit={() => {
+              void editor.commitGesture();
+            }}
+            onCancel={editor.cancelGesture}
+          />
+        );
+      });
+      const lane = laneHost.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.annotationEffectsLane"]'
+      )!;
+      const item = laneHost.querySelector<HTMLElement>('[data-annotation-effect-id="first"]')!;
+      vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 36));
+      const releasePointerCapture = vi.fn();
+      Object.assign(item, {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture,
+      });
+      const pointer = (type: string, clientX: number) => {
+        const event = new MouseEvent(type, {
+          bubbles: true,
+          clientX,
+          button: 0,
+          altKey: true,
+        });
+        Object.defineProperty(event, 'pointerId', { value: 1 });
+        return event;
+      };
+
+      expect(item.style.left).toBe('25%');
+      act(() => {
+        item.dispatchEvent(pointer('pointerdown', 100));
+      });
+      renders.mockClear();
+
+      for (const x of [120, 140, 160]) {
+        act(() => {
+          item.dispatchEvent(pointer('pointermove', x));
+        });
+      }
+      expect(item.style.left).toBe('40%');
+      expect(renders).not.toHaveBeenCalled();
+
+      act(() => {
+        if (cancelKind === 'escape') {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        } else {
+          item.dispatchEvent(pointer('pointercancel', 160));
+        }
+      });
+      expect(item.style.left).toBe('25%');
+      expect(editor.gestureId).toBeNull();
+      expect(editor.hasPending()).toBe(false);
+      expect(releasePointerCapture).toHaveBeenCalledWith(1);
+
+      await settle(() => {
+        item.dispatchEvent(pointer('pointerup', 160));
+      });
+      expect(editor.lane?.instances[0]?.start).toBe(1);
+      expect(editor.lane?.instances[0]?.end).toBe(3);
+      expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+    } finally {
+      await act(async () => laneRoot.unmount());
+      laneHost.remove();
+    }
+  }
+);

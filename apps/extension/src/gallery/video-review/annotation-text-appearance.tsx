@@ -102,7 +102,7 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
   return (
     <>
       <ToggleField
-        showStatus
+        presentation="segments"
         label={label('gallery.videoReview.annotationEnabled')}
         value={clip.enabled}
         disabled={disabled}
@@ -253,7 +253,7 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
         initiallyOpen={style.outline.enabled || style.shadow.enabled}
       >
         <ToggleField
-          showStatus
+          presentation="segments"
           label={label('gallery.videoReview.annotationTextOutline')}
           value={style.outline.enabled}
           disabled={disabled}
@@ -284,7 +284,7 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
           </div>
         )}
         <ToggleField
-          showStatus
+          presentation="segments"
           label={label('gallery.videoReview.annotationTextShadow')}
           value={style.shadow.enabled}
           disabled={disabled}

@@ -32,6 +32,26 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function stateChoiceOption(label: string, state: 'off' | 'on'): HTMLButtonElement {
+  const group = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find((node) => {
+    const labelledBy = node.getAttribute('aria-labelledby');
+    const name = labelledBy
+      ? labelledBy
+          .split(/\s+/)
+          .map((id) => node.ownerDocument.getElementById(id)?.textContent ?? '')
+          .join(' ')
+          .trim()
+      : (node.getAttribute('aria-label')?.trim() ?? '');
+    return name === label;
+  });
+  expect(group).toBeDefined();
+  const radio = group!.querySelector<HTMLButtonElement>(
+    `[role="radio"][aria-label="shared.ui.stateChoice.${state}"]`
+  );
+  expect(radio).not.toBeNull();
+  return radio!;
+}
+
 it('uses an immediate switch for a single gesture and patches only its display', () => {
   const change = vi.fn();
   act(() =>
@@ -45,9 +65,11 @@ it('uses an immediate switch for a single gesture and patches only its display',
       />
     )
   );
-  const display = host.querySelector<HTMLButtonElement>('[role="switch"]')!;
-  expect(display.getAttribute('aria-checked')).toBe('true');
-  act(() => display.click());
+  const on = stateChoiceOption('gallery.videoReview.gestureFeedback', 'on');
+  const off = stateChoiceOption('gallery.videoReview.gestureFeedback', 'off');
+  expect(on.getAttribute('aria-checked')).toBe('true');
+  expect(off.getAttribute('aria-checked')).toBe('false');
+  act(() => off.click());
   expect(change).toHaveBeenCalledExactlyOnceWith({ effect: 'off' });
   expect(host.textContent).not.toContain('gallery.videoReview.click_magnify');
 });
@@ -65,6 +87,7 @@ it('represents mixed batch display with an indeterminate checkbox', () => {
       />
     )
   );
+  expect(host.querySelector('[role="radiogroup"]')).toBeNull();
   expect(host.querySelector('[role="switch"]')).toBeNull();
   const display = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
   expect(display.indeterminate).toBe(true);
@@ -86,7 +109,7 @@ it('keeps disabled settings read-only through the controlled callback', () => {
       />
     )
   );
-  act(() => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+  act(() => stateChoiceOption('gallery.videoReview.gestureFeedback', 'off').click());
   const path = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
     (button) => button.textContent === 'gallery.videoReview.gesture_path'
   )!;

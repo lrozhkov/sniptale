@@ -907,3 +907,105 @@ it('protects saved music in Simple and preserves Advanced cut behavior', async (
     vi.unstubAllGlobals();
   }
 });
+
+it('commits valid cut transition duration changes once and rejects invalid or basic-mode writes', async () => {
+  const cutWithTransition: ReviewEdit = {
+    id: 'cut-1',
+    kind: 'cut',
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+    transition: { type: 'dissolve', before: 0.25, after: 0.5 },
+  };
+  const cutWithoutTransition: ReviewEdit = {
+    id: 'cut-2',
+    kind: 'cut',
+    start: 6,
+    end: 8,
+    requestedStart: 6,
+    requestedEnd: 8,
+  };
+  const probe = mount({
+    mode: 'advanced',
+    edits: [cutWithTransition, cutWithoutTransition],
+    selectedEditId: 'cut-1',
+  });
+
+  // Unchanged transition is a no-op without writing history.
+  expect(
+    await act(() =>
+      probe.get().changeCutTransition(cutWithTransition, {
+        type: 'dissolve',
+        before: 0.25,
+        after: 0.5,
+      })
+    )
+  ).toBe(true);
+  expect(probe.commit).not.toHaveBeenCalled();
+
+  // Valid independent update writes one edit operation preserving cut bounds.
+  expect(
+    await act(() =>
+      probe.get().changeCutTransition(cutWithTransition, {
+        type: 'dissolve',
+        before: 1.25,
+        after: 0.5,
+      })
+    )
+  ).toBe(true);
+  expect(probe.commit).toHaveBeenCalledExactlyOnceWith(
+    cutWithTransition,
+    {
+      ...cutWithTransition,
+      transition: { type: 'dissolve', before: 1.25, after: 0.5 },
+    },
+    undefined
+  );
+
+  // Invalid total (0 or > 60) or cut without transition is refused.
+  probe.commit.mockClear();
+  expect(
+    await act(() =>
+      probe.get().changeCutTransition(cutWithTransition, {
+        type: 'dissolve',
+        before: 0,
+        after: 0,
+      })
+    )
+  ).toBe(false);
+  expect(probe.onInvalid).toHaveBeenCalledTimes(1);
+  expect(
+    await act(() =>
+      probe.get().changeCutTransition(cutWithTransition, {
+        type: 'dissolve',
+        before: 35,
+        after: 30,
+      })
+    )
+  ).toBe(false);
+  expect(probe.onInvalid).toHaveBeenCalledTimes(2);
+  expect(
+    await act(() =>
+      probe.get().changeCutTransition(cutWithoutTransition, {
+        type: 'dissolve',
+        before: 0.5,
+        after: 0.5,
+      })
+    )
+  ).toBe(false);
+  expect(probe.commit).not.toHaveBeenCalled();
+
+  // Basic mode refuses cut transition writes.
+  probe.rerender({ mode: 'basic' });
+  expect(
+    await act(() =>
+      probe.get().changeCutTransition(cutWithTransition, {
+        type: 'dissolve',
+        before: 1,
+        after: 0.5,
+      })
+    )
+  ).toBe(false);
+  expect(probe.commit).not.toHaveBeenCalled();
+});

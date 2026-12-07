@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { reviewTrackTitleKeys } from './track-items';
 import type { QuickEditTrack } from '../../features/video/review/advanced/types';
+import { useOverflowTitle } from '../../ui/compact-inspector-controls/overflow-hint';
 import { translate } from '../../platform/i18n';
 
 /** Portal host inside ReviewTrackWorkspaceHeading for the active localized track section. */
@@ -43,6 +44,7 @@ export function ReviewTrackWorkspaceHeading({
   onSectionSlot?: ((node: HTMLSpanElement | null) => void) | undefined;
 }) {
   const title = translate(reviewTrackTitleKeys[track]);
+  const titleOverflow = useOverflowTitle<HTMLSpanElement>(title);
   const Icon = {
     source: Film,
     originalAudio: Volume2,
@@ -68,7 +70,11 @@ export function ReviewTrackWorkspaceHeading({
         className="shrink-0 text-[var(--sniptale-color-text-secondary)]"
         aria-hidden="true"
       />
-      <span className="review-track-heading-title truncate" title={title}>
+      <span
+        ref={titleOverflow.ref}
+        className="review-track-heading-title truncate"
+        title={titleOverflow.title}
+      >
         {title}
       </span>
       {onSectionSlot ? (
@@ -120,6 +126,9 @@ export function ReviewTrackWorkspace({
   const choose = (value: string) => {
     view.choose(track, value);
   };
+  const breadcrumbOverflow = useOverflowTitle<HTMLSpanElement>(activeChoice?.label, {
+    enabled: Boolean(headerSectionSlot && activeChoice && activeLabelClipped),
+  });
   const headerBreadcrumb =
     headerSectionSlot && activeChoice && activeLabelClipped
       ? createPortal(
@@ -128,8 +137,9 @@ export function ReviewTrackWorkspace({
               /
             </span>
             <span
+              ref={breadcrumbOverflow.ref}
               className="review-track-heading-section truncate"
-              title={activeChoice.label}
+              title={breadcrumbOverflow.title}
               data-ui="gallery.videoReview.trackHeadingSection"
             >
               {activeChoice.label}
@@ -173,7 +183,6 @@ export function ReviewTrackWorkspace({
           role="tabpanel"
           id={`${id}-${current.id}`}
           aria-labelledby={`${id}-${current.id}-tab`}
-          tabIndex={0}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3"
         >
           {current.content}

@@ -12,6 +12,65 @@ import {
 import { projectReviewAnnotationEffect } from './annotation-effects/timing';
 import type { ReviewTimeSegment } from './time-segment';
 
+const ANNOTATION_TIMING_EPSILON = 1e-7;
+
+interface PlannedAnnotationPlacement {
+  startTime: number;
+  hostDuration: number;
+  duration: number;
+  playbackRate: number;
+  sourceStart: number;
+  playbackWindow?: NonNullable<VideoProjectEffectClip['playbackWindow']>;
+}
+
+/** Matches Gallery intrinsic playback and end-frame hold while keeping Native source ranges valid. */
+function planIntrinsicAnnotationPlacement(args: {
+  startTime: number;
+  hostDuration: number;
+  offset: number;
+  rate: number;
+  documentDuration: number;
+}): PlannedAnnotationPlacement {
+  const { startTime, hostDuration, rate, documentDuration } = args;
+  const offset = Math.max(0, args.offset);
+  if (offset >= documentDuration) {
+    return {
+      startTime,
+      hostDuration,
+      duration: documentDuration,
+      playbackRate: 1,
+      sourceStart: 0,
+      playbackWindow: {
+        offset: documentDuration,
+        extent: documentDuration + hostDuration,
+        holdAt: documentDuration,
+      },
+    };
+  }
+  if (offset + hostDuration * rate > documentDuration + ANNOTATION_TIMING_EPSILON) {
+    const playDuration = (documentDuration - offset) / rate;
+    return {
+      startTime,
+      hostDuration,
+      duration: playDuration,
+      playbackRate: rate,
+      sourceStart: offset,
+      playbackWindow: {
+        offset: 0,
+        extent: hostDuration,
+        holdAt: playDuration,
+      },
+    };
+  }
+  return {
+    startTime,
+    hostDuration,
+    duration: hostDuration,
+    playbackRate: rate,
+    sourceStart: offset,
+  };
+}
+
 /** Materializes authored annotations as ordinary Native hosts without acquiring resources. */
 export function planReviewProjectAnnotations(args: {
   operationId: string;
@@ -54,21 +113,23 @@ export function planReviewProjectAnnotations(args: {
       0;
     const documentDuration = animationRuntimeDuration(document);
     const placements = annotation.visualAnchor
-      ? projection.slices.map((slice) => ({
-          startTime: slice.start,
-          duration: slice.end - slice.start,
-          playbackRate: (documentDuration * (slice.rate ?? 1)) / projection.duration,
-          sourceStart: (documentDuration * slice.offset) / projection.duration,
-        }))
+      ? projection.slices.map((slice) =>
+          planIntrinsicAnnotationPlacement({
+            startTime: slice.start,
+            hostDuration: slice.end - slice.start,
+            offset: slice.offset,
+            rate: slice.rate ?? 1,
+            documentDuration,
+          })
+        )
       : [
-          {
+          planIntrinsicAnnotationPlacement({
             startTime: defaultStart,
-            duration: dormant ? annotation.end - annotation.start : projection.duration,
-            playbackRate:
-              documentDuration /
-              (dormant ? annotation.end - annotation.start : projection.duration),
-            sourceStart: 0,
-          },
+            hostDuration: dormant ? annotation.end - annotation.start : projection.duration,
+            offset: 0,
+            rate: 1,
+            documentDuration,
+          }),
         ];
     if (!placements.length) continue;
     const plane = annotation.attachment === 'content' ? args.source : args.scene;
@@ -86,7 +147,8 @@ export function planReviewProjectAnnotations(args: {
       result.snapshots.push(structuredClone(snapshot));
     for (const [slice, placement] of placements.entries()) {
       const id = `${trackId}:${slice}`;
-      const { startTime, duration } = placement;
+      const { startTime, duration, playbackRate, sourceStart, hostDuration, playbackWindow } =
+        placement;
       result.instances.push({
         id,
         kind: 'standalone',
@@ -94,7 +156,10 @@ export function planReviewProjectAnnotations(args: {
         snapshotId: snapshot.id,
         controls: structuredClone(annotation.controls),
         enabled: annotation.enabled,
-        ...placement,
+        startTime,
+        duration,
+        playbackRate,
+        sourceStart,
         ...(annotation.anchors
           ? {
               sceneAnchors: Object.fromEntries(
@@ -134,7 +199,8 @@ export function planReviewProjectAnnotations(args: {
         groupId: null,
         linkMode: 'DETACHED',
         startTime,
-        duration,
+        duration: hostDuration,
+        ...(playbackWindow ? { playbackWindow } : {}),
         muted: true,
         volume: 1,
         volumeEnvelopeStart: 1,

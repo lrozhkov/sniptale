@@ -360,13 +360,14 @@ it('hover uses shared cut/speed clocks, restores on leave/blur/seek and never mu
     state.resultTime = 1;
     await act(async () => root.render(<Harness />));
     expect(hook.visible).toBe(false);
-    expect(args.signal.aborted).toBe(true);
+    expect(args.signal.aborted).toBe(false);
     await act(async () => {
       hook.hover(1);
       await settle();
     });
     await act(async () => root.render(<Harness blocked />));
     expect(hook.visible).toBe(false);
+    expect(args.signal.aborted).toBe(true);
     await act(async () => hook.setEnabled(false));
     expect(hook.visible).toBe(false);
   } finally {
@@ -548,4 +549,143 @@ it('keeps freeze hover through cached and late wrong-result receipts; clears on 
     vi.unstubAllGlobals();
     io.open.mockReset();
   }
+});
+
+it('retains the live seek renderer across paused seeks and subsequent hovers without teardown', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    clearRect: vi.fn(),
+    drawImage: vi.fn(),
+  } as unknown as CanvasRenderingContext2D);
+  const renderer = {
+    renderAdvisoryAtTime: vi.fn(async (_time: number) => frame()),
+    dispose: vi.fn(),
+  };
+  io.open.mockResolvedValue(renderer);
+  const { state, resource } = hookFixture();
+  const raster = { width: 64, height: 36 };
+  const root = createRoot(document.createElement('div'));
+  let hook!: ReturnType<typeof useReviewLiveSeek>;
+  function Harness() {
+    hook = useReviewLiveSeek(resource, state, DEFAULT_QUICK_PREVIEW_PREFERENCES, raster, false);
+    return <div ref={hook.host} />;
+  }
+  try {
+    await act(async () => root.render(<Harness />));
+    await act(async () => {
+      hook.hover(1);
+      await settle();
+    });
+    expect(hook.visible).toBe(true);
+    expect(io.open).toHaveBeenCalledTimes(1);
+    expect(renderer.dispose).not.toHaveBeenCalled();
+
+    // Baseline before fix: anchorTime (state.resultTime) is in the queue useEffect deps,
+    // so each seek tears down the live seek queue/renderer and reopens createReviewPresentationMain on the next hover.
+    for (const [seekTime, hoverTime] of [
+      [1, 5],
+      [2, 7],
+    ] as const) {
+      state.resultTime = seekTime;
+      await act(async () => root.render(<Harness />));
+      expect(hook.visible).toBe(false);
+      await act(async () => {
+        hook.hover(hoverTime);
+        await settle();
+      });
+      expect(hook.visible).toBe(true);
+    }
+
+    expect(io.open).toHaveBeenCalledTimes(1);
+    expect(renderer.dispose).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    getContext.mockRestore();
+    vi.unstubAllGlobals();
+    io.open.mockReset();
+  }
+  expect(renderer.dispose).toHaveBeenCalledTimes(1);
+});
+
+it('cancels stale hover work and releases its lease on paused seek while retaining the renderer', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    clearRect: vi.fn(),
+    drawImage: vi.fn(),
+  } as unknown as CanvasRenderingContext2D);
+  const staleJob = deferred<ReturnType<typeof frame>>();
+  const freshJob = deferred<ReturnType<typeof frame>>();
+  const signals: AbortSignal[] = [];
+  const renderer = {
+    renderAdvisoryAtTime: vi
+      .fn()
+      .mockImplementationOnce((_time: number, signal: AbortSignal) => {
+        signals.push(signal);
+        return staleJob.promise;
+      })
+      .mockImplementationOnce((_time: number, signal: AbortSignal) => {
+        signals.push(signal);
+        return freshJob.promise;
+      }),
+    dispose: vi.fn(),
+  };
+  io.open.mockResolvedValue(renderer);
+  const { state, resource } = hookFixture();
+  const raster = { width: 64, height: 36 };
+  const root = createRoot(document.createElement('div'));
+  let hook!: ReturnType<typeof useReviewLiveSeek>;
+  function Harness() {
+    hook = useReviewLiveSeek(resource, state, DEFAULT_QUICK_PREVIEW_PREFERENCES, raster, false);
+    return <div ref={hook.host} />;
+  }
+  try {
+    await act(async () => root.render(<Harness />));
+    await act(async () => {
+      hook.hover(1);
+      await settle();
+    });
+    expect(io.open).toHaveBeenCalledTimes(1);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]!.aborted).toBe(false);
+
+    // Seek while hover render is still in flight: abort stale work without disposing renderer.
+    state.resultTime = 2;
+    await act(async () => root.render(<Harness />));
+    expect(hook.visible).toBe(false);
+    expect(signals[0]!.aborted).toBe(true);
+    expect(renderer.dispose).not.toHaveBeenCalled();
+
+    // Late resolution of the stale render must not publish and must release its frame lease.
+    const staleFrame = frame();
+    await act(async () => {
+      staleJob.resolve(staleFrame);
+      await settle();
+    });
+    expect(hook.visible).toBe(false);
+    expect(staleFrame.release).toHaveBeenCalledOnce();
+    expect(hook.host.current?.children).toHaveLength(0);
+
+    // Subsequent hover reuses the retained renderer and publishes cleanly.
+    const freshFrame = frame();
+    await act(async () => {
+      hook.hover(5);
+      await settle();
+    });
+    expect(io.open).toHaveBeenCalledTimes(1);
+    expect(signals).toHaveLength(2);
+    expect(signals[1]!.aborted).toBe(false);
+    await act(async () => {
+      freshJob.resolve(freshFrame);
+      await settle();
+    });
+    expect(hook.visible).toBe(true);
+    expect(hook.host.current?.firstChild).toBe(freshFrame.canvas);
+    expect(freshFrame.release).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    getContext.mockRestore();
+    vi.unstubAllGlobals();
+    io.open.mockReset();
+  }
+  expect(renderer.dispose).toHaveBeenCalledTimes(1);
 });

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { expect, it, vi } from 'vitest';
-import { VideoReview } from './index';
+import { VideoReview, useReviewPreviewInputs } from './index';
 import {
   createEditorFixture,
   committedEditorFixtureProjection,
@@ -134,6 +134,10 @@ vi.mock('../../workflows/video-review/audio-import', () => ({
 vi.mock('../shared/download', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../shared/download')>()),
   downloadGalleryBlob: integration.download,
+}));
+vi.mock('../../features/video/project/cursor-motion/paint', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../features/video/project/cursor-motion/paint')>()),
+  appleCursorDataUrl: () => 'data:image/png;base64,cursor',
 }));
 
 async function dragRange(
@@ -2623,6 +2627,668 @@ it('ends abandoned uncaptured timeline pointer on outside release without stale 
     resolveSpeech?.(false);
     unregisterSpeech?.();
     integration.registerSpeechFlush = undefined;
+    await fixture.cleanup();
+  }
+});
+
+it('selects Focus and CursorMotion keyframes and boundaries on first click under capture retargeting', async () => {
+  const { createQuickEditAdvancedContent } =
+    await import('../../features/video/review/advanced/defaults');
+  const content = createQuickEditAdvancedContent();
+  content.zoom = {
+    enabled: true,
+    regions: [
+      {
+        id: 'zoom-1',
+        start: 1,
+        end: 3,
+        timeDomain: 'result',
+        transform: { scale: 1.5, centerX: 0.5, centerY: 0.5 },
+        enter: { type: 'ease-in-out', duration: 0.3 },
+        exit: { type: 'ease-in-out', duration: 0.3 },
+        keys: [
+          {
+            id: 'fk-start',
+            at: 0,
+            family: 'zoom',
+            transform: { scale: 1.4, centerX: 0.5, centerY: 0.5 },
+          },
+          {
+            id: 'fk-mid',
+            at: 0.5,
+            family: 'zoom',
+            transform: { scale: 1.8, centerX: 0.5, centerY: 0.5 },
+          },
+          {
+            id: 'fk-end',
+            at: 1,
+            family: 'zoom',
+            transform: { scale: 2.2, centerX: 0.5, centerY: 0.5 },
+          },
+        ],
+      },
+    ],
+  };
+  content.cursorMotions = [
+    {
+      id: 'cm-1',
+      start: 1,
+      end: 3,
+      timeDomain: 'result',
+      enabled: true,
+      shape: 'arrow',
+      size: 48,
+      color: '#000000',
+      outline: '#ffffff',
+      shadow: true,
+      easing: 'smooth',
+      points: [
+        { id: 'cp-start', at: 0, x: 0.2, y: 0.2 },
+        { id: 'cp-mid', at: 0.5, x: 0.5, y: 0.5 },
+        { id: 'cp-end', at: 1, x: 0.8, y: 0.8 },
+      ],
+    },
+  ];
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'keyframe-selection-op',
+        at: 1,
+        target: 'advancedContent',
+        before: createQuickEditAdvancedContent(),
+        after: content,
+      },
+    ],
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    const baseline = await settleAdvancedModeAndCaptureBaseline(fixture);
+    const video = fixture.host.querySelector<HTMLVideoElement>('video')!;
+    const plane = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.timePlane"]'
+    )!;
+    const zoomLane = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.zoomLane"]'
+    )!;
+    const cursorTrack = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.cursorMotionTrack"]'
+    )!;
+    const zoomBlock = fixture.host.querySelector<HTMLElement>(
+      '[data-review-removal-key="focus:zoom-1"]'
+    )!;
+    const cursorPill = fixture.host.querySelector<HTMLElement>(
+      '[data-review-removal-key="cursor-motion:cm-1"]'
+    )!;
+    expect(zoomBlock).not.toBeNull();
+    expect(cursorPill).not.toBeNull();
+
+    const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(-gutter, 0, gutter + 400, 160)
+    );
+    vi.spyOn(zoomLane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 36));
+    vi.spyOn(cursorTrack, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 36));
+
+    const attachCapture = (node: HTMLElement) => {
+      const captured = new Set<number>();
+      Object.assign(node, {
+        setPointerCapture: vi.fn((id: number) => captured.add(id)),
+        hasPointerCapture: vi.fn((id: number) => captured.has(id)),
+        releasePointerCapture: vi.fn((id: number) => captured.delete(id)),
+      });
+    };
+    attachCapture(plane);
+    attachCapture(zoomBlock);
+    attachCapture(cursorPill);
+
+    const pointerEvent = (type: string, clientX: number, pointerId: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX });
+      Object.defineProperty(event, 'pointerId', { value: pointerId });
+      return event;
+    };
+
+    const fkStart = zoomBlock.querySelector<HTMLButtonElement>('[data-focus-key="fk-start"]')!;
+    const fkMid = zoomBlock.querySelector<HTMLButtonElement>('[data-focus-key="fk-mid"]')!;
+    const fkEnd = zoomBlock.querySelector<HTMLButtonElement>('[data-focus-key="fk-end"]')!;
+    const cpStart = cursorPill.querySelector<HTMLButtonElement>('[data-motion-point="cp-start"]')!;
+    const cpMid = cursorPill.querySelector<HTMLButtonElement>('[data-motion-point="cp-mid"]')!;
+    const cpEnd = cursorPill.querySelector<HTMLButtonElement>('[data-motion-point="cp-end"]')!;
+
+    // 1. First click on Focus interior keyframe of an unselected pill with capture retargeting
+    // (pointerup + click on pill).
+    expect(zoomBlock.getAttribute('aria-pressed')).toBe('false');
+    await act(async () => {
+      fkMid.dispatchEvent(pointerEvent('pointerdown', 200, 1));
+      zoomBlock.dispatchEvent(pointerEvent('pointerup', 200, 1));
+      zoomBlock.dispatchEvent(pointerEvent('click', 200, 1));
+    });
+    expect(zoomBlock.getAttribute('aria-pressed')).toBe('true');
+    expect(fkMid.getAttribute('aria-pressed')).toBe('true');
+    expect(
+      fixture.host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')
+    ).not.toBeNull();
+    expect(video.currentTime).toBeCloseTo(2, 2);
+
+    // 2. Capture-retargeted click on Focus pill must not leave stale suppression for subsequent marker activation.
+    await act(async () => {
+      fkEnd.click();
+    });
+    expect(fkEnd.getAttribute('aria-pressed')).toBe('true');
+    expect(fkEnd.dataset['focusBoundarySelected']).toBe('true');
+    expect(video.currentTime).toBeCloseTo(3, 2);
+
+    // 3. First click on CursorMotion interior keyframe of an unselected pill with capture retargeting.
+    expect(cursorPill.getAttribute('aria-pressed')).toBe('false');
+    await act(async () => {
+      cpMid.dispatchEvent(pointerEvent('pointerdown', 200, 2));
+      cursorPill.dispatchEvent(pointerEvent('pointerup', 200, 2));
+      cursorPill.dispatchEvent(pointerEvent('click', 200, 2));
+    });
+    expect(cursorPill.getAttribute('aria-pressed')).toBe('true');
+    expect(cpMid.getAttribute('aria-pressed')).toBe('true');
+    expect(
+      fixture.host.querySelector('[data-ui="gallery.videoReview.cursorMotionPointEditor"]')
+    ).not.toBeNull();
+    expect(video.currentTime).toBeCloseTo(2, 2);
+
+    // 4. First click on Focus boundary keyframe of an unselected pill selects the boundary key directly.
+    expect(zoomBlock.getAttribute('aria-pressed')).toBe('false');
+    await act(async () => {
+      fkStart.dispatchEvent(pointerEvent('pointerdown', 100, 3));
+      fkStart.dispatchEvent(pointerEvent('pointerup', 100, 3));
+      fkStart.dispatchEvent(pointerEvent('click', 100, 3));
+    });
+    expect(zoomBlock.getAttribute('aria-pressed')).toBe('true');
+    expect(fkStart.getAttribute('aria-pressed')).toBe('true');
+    expect(fkStart.dataset['focusBoundarySelected']).toBe('true');
+    expect(
+      fixture.host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')
+    ).not.toBeNull();
+    expect(video.currentTime).toBeCloseTo(1, 2);
+
+    // 5. First click on CursorMotion boundary keyframes of an unselected pill selects the boundary point directly.
+    expect(cursorPill.getAttribute('aria-pressed')).toBe('false');
+    await act(async () => {
+      cpStart.dispatchEvent(pointerEvent('pointerdown', 100, 4));
+      cpStart.dispatchEvent(pointerEvent('pointerup', 100, 4));
+      cpStart.dispatchEvent(pointerEvent('click', 100, 4));
+    });
+    expect(cursorPill.getAttribute('aria-pressed')).toBe('true');
+    expect(cpStart.getAttribute('aria-pressed')).toBe('true');
+    expect(cpStart.dataset['focusBoundarySelected']).toBe('true');
+    expect(
+      fixture.host.querySelector('[data-ui="gallery.videoReview.cursorMotionPointEditor"]')
+    ).not.toBeNull();
+    expect(video.currentTime).toBeCloseTo(1, 2);
+
+    await act(async () => {
+      cpEnd.dispatchEvent(pointerEvent('pointerdown', 300, 5));
+      cpEnd.dispatchEvent(pointerEvent('pointerup', 300, 5));
+      cpEnd.dispatchEvent(pointerEvent('click', 300, 5));
+    });
+    expect(cpEnd.getAttribute('aria-pressed')).toBe('true');
+    expect(cpEnd.dataset['focusBoundarySelected']).toBe('true');
+    expect(video.currentTime).toBeCloseTo(3, 2);
+
+    await baseline.expectNoDurableWrites();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('drags cut transition handles with transient sync, Escape cancel, and one-entry undo/redo', async () => {
+  const cutEdit = {
+    id: 'cut-transition-edit',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+    transition: { type: 'dissolve' as const, before: 0.25, after: 0.25 },
+  };
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'add-cut-with-transition',
+        at: 1,
+        target: 'edit',
+        before: null,
+        after: cutEdit,
+      },
+    ],
+  });
+  integration.index.mockResolvedValue({
+    duration: 4,
+    boundaries: [0, 1, 2, 3, 4],
+    videoCodec: 'vp8',
+    audioCodec: null,
+    container: 'webm',
+    rotation: 0,
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.flush();
+
+    const lane = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.sourceLane"]'
+    )!;
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 48));
+
+    // Unselected cut does not render transition handles.
+    expect(
+      fixture.host.querySelector('[data-ui="gallery.videoReview.cutTransitionHandle"]')
+    ).toBeNull();
+
+    // Select the cut block via keyboard click to reveal both orange handles and inspector fields.
+    const cutButton = lane.querySelector<HTMLButtonElement>(
+      '[data-review-removal-key="edit:cut-transition-edit"] > button'
+    )!;
+    await act(async () => {
+      cutButton.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+    });
+    const beforeHandle = lane.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="before"]'
+    )!;
+    const afterHandle = lane.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="after"]'
+    )!;
+    expect(beforeHandle).not.toBeNull();
+    expect(afterHandle).not.toBeNull();
+
+    const attachCapture = (node: HTMLElement) => {
+      Object.assign(node, {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture: vi.fn(),
+      });
+    };
+    attachCapture(beforeHandle);
+    attachCapture(afterHandle);
+
+    const totalInput = () =>
+      fixture.host.querySelector<HTMLInputElement>(
+        '[data-ui="gallery.videoReview.cutTransition"] input[aria-label="gallery.videoReview.zoomTransitionDuration"]'
+      )!;
+    expect(Number.parseFloat(totalInput().value)).toBeCloseTo(0.5);
+
+    const historyBefore = fixture.snapshot.workspace.history.length;
+    const pointer = (type: string, clientX: number, pointerId: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX });
+      Object.defineProperty(event, 'pointerId', { value: pointerId });
+      return event;
+    };
+
+    // Drag before handle left from 0.75s (75px) to 0.25s (25px):
+    // transient total becomes 1.0s, and Escape reverts with 0 history entries.
+    await act(async () => {
+      beforeHandle.dispatchEvent(pointer('pointerdown', 75, 1));
+      beforeHandle.dispatchEvent(pointer('pointermove', 25, 1));
+    });
+    expect(Number(beforeHandle.getAttribute('aria-valuenow'))).toBeCloseTo(0.75);
+    expect(Number.parseFloat(totalInput().value)).toBeCloseTo(1.0);
+    expect(fixture.snapshot.workspace.history).toHaveLength(historyBefore);
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(Number(beforeHandle.getAttribute('aria-valuenow'))).toBeCloseTo(0.25);
+    expect(Number.parseFloat(totalInput().value)).toBeCloseTo(0.5);
+    expect(fixture.snapshot.workspace.history).toHaveLength(historyBefore);
+
+    // Drag before handle left and release -> 1 reversible history entry, inspector and handle stay synced.
+    await act(async () => {
+      beforeHandle.dispatchEvent(pointer('pointerdown', 75, 2));
+      beforeHandle.dispatchEvent(pointer('pointermove', 25, 2));
+      beforeHandle.dispatchEvent(pointer('pointerup', 25, 2));
+    });
+    expect(fixture.snapshot.workspace.history).toHaveLength(historyBefore + 1);
+    expect(fixture.snapshot.workspace.history.at(-1)).toMatchObject({
+      target: 'edit',
+      before: { id: 'cut-transition-edit', transition: { before: 0.25, after: 0.25 } },
+      after: {
+        id: 'cut-transition-edit',
+        transition: { before: expect.closeTo(0.75), after: 0.25 },
+      },
+    });
+    expect(Number.parseFloat(totalInput().value)).toBeCloseTo(1.0);
+
+    // Drag after handle right from 2.25s (225px) to 3.0s (300px) -> independent after update, 1 history entry.
+    await act(async () => {
+      afterHandle.dispatchEvent(pointer('pointerdown', 225, 3));
+      afterHandle.dispatchEvent(pointer('pointermove', 300, 3));
+      afterHandle.dispatchEvent(pointer('pointerup', 300, 3));
+    });
+    expect(fixture.snapshot.workspace.history).toHaveLength(historyBefore + 2);
+    expect(committedEditorFixtureProjection(fixture.snapshot).document.edits).toEqual([
+      expect.objectContaining({
+        id: 'cut-transition-edit',
+        transition: expect.objectContaining({
+          before: expect.closeTo(0.75),
+          after: expect.closeTo(1.0),
+        }),
+      }),
+    ]);
+    expect(Number.parseFloat(totalInput().value)).toBeCloseTo(1.75);
+
+    // Undo and redo synchronize document, timeline handles, and inspector.
+    await fixture.click('undo');
+    expect(Number(afterHandle.getAttribute('aria-valuenow'))).toBeCloseTo(0.25);
+    expect(Number(beforeHandle.getAttribute('aria-valuenow'))).toBeCloseTo(0.75);
+    expect(Number.parseFloat(totalInput().value)).toBeCloseTo(1.0);
+
+    await fixture.click('undo');
+    expect(Number(beforeHandle.getAttribute('aria-valuenow'))).toBeCloseTo(0.25);
+    expect(Number.parseFloat(totalInput().value)).toBeCloseTo(0.5);
+
+    await fixture.click('redo');
+    expect(Number(beforeHandle.getAttribute('aria-valuenow'))).toBeCloseTo(0.75);
+    expect(Number.parseFloat(totalInput().value)).toBeCloseTo(1.0);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('projects transient cut transition preview edits into preview stage inputs in advanced mode only', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const { createRoot } = await import('react-dom/client');
+  const { createQuickEditAdvancedState } =
+    await import('../../features/video/review/advanced/defaults');
+  const { createReviewTimeMap } = await import('../../features/video/review/timeline');
+  const cutEdit = {
+    id: 'cut-preview',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+    transition: { type: 'dissolve' as const, before: 0.25, after: 0.25 },
+  };
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const timeMap = createReviewTimeMap(4, [cutEdit]);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  let result!: ReturnType<typeof useReviewPreviewInputs>;
+  const resource = {
+    file: new File(['video'], 'clip.webm', { type: 'video/webm' }),
+    url: 'blob:preview-cut',
+    session: {
+      getSnapshot: () => ({
+        snapshot: { workspace: { revision: 1, effectSnapshots: [] } },
+        document: { edits: [cutEdit], annotations: [], canvasComments: [] },
+      }),
+    },
+  } as unknown as Parameters<typeof useReviewPreviewInputs>[0];
+  const makeState = (mode: 'basic' | 'advanced') =>
+    ({
+      busy: false,
+      playing: false,
+      voiceoverSilent: false,
+      time: 0.9,
+      playheadClock: { read: () => 0.9, subscribe: () => () => {} },
+      seekRevision: 0,
+      message: null,
+      setMessage: vi.fn(),
+      beforeAction: (fn: () => void) => fn(),
+      play: vi.fn(),
+      setActiveSelection: vi.fn(),
+      seek: vi.fn(),
+      keyCues: [],
+      clickCues: [],
+      source: { duration: 4, width: 1280, height: 720, mimeType: 'video/webm', size: 100 },
+      video: { current: null },
+      displayRegion: undefined,
+      onTime: () => 0.9,
+      setSelection: vi.fn(),
+      onMediaPlayback: vi.fn(),
+      onEnded: vi.fn(),
+      onMediaError: vi.fn(),
+      recovering: false,
+      readPosition: () => ({ source: { sourceTime: 0.9, mediaTime: 0.9 }, resultTime: 0.9 }),
+      text: { jump: vi.fn() },
+      features: {
+        cursorAppearance: undefined,
+        cursorMotions: undefined,
+        recordedCursor: false,
+        webcam: undefined,
+        canvas: undefined,
+        sourceFilters: undefined,
+        sourceStyles: undefined,
+        windowHeader: undefined,
+        zoomRegions: [],
+        background: advanced.background,
+        zoomApplied: false,
+        zoomTrackVisible: false,
+        overlaysVisible: true,
+        annotationEffects: undefined,
+      },
+      composer: { annotation: null, change: vi.fn() },
+      snapshot: { document: { edits: [cutEdit], canvasComments: [], annotations: [] } },
+      canvasComments: {
+        selectedId: null,
+        setGeometry: vi.fn(),
+        onSelect: vi.fn(),
+        onPatch: vi.fn(),
+      },
+      audio: { originalFeedback: null, dismissOriginalFeedback: vi.fn() },
+      webcam: {
+        failed: false,
+        pending: false,
+        retry: vi.fn(),
+        crop: vi.fn(),
+        place: vi.fn(),
+        placement: null,
+        resourceAttempt: 0,
+        selectVisible: vi.fn(),
+        selection: null,
+        time: 0.9,
+        sourceTime: 0.9,
+      },
+      timeline: { sceneOutputTime: 0.9, resultDuration: 3, timeMap },
+      editing: { exporter: { phase: 'idle' } },
+      advanced: { ...advanced, ui: { ...advanced.ui, mode } },
+      presentation: { settings: advanced.presentation },
+      watermark: {
+        settings: advanced.watermark,
+        pending: false,
+        preview: vi.fn(),
+        change: vi.fn(),
+        onResourceError: vi.fn(),
+        resourceRetryGeneration: 0,
+      },
+      exporter: { retryAssetAvailability: vi.fn(), index: null, renderSettings: {} },
+      backgroundImport: { pending: false },
+      zoom: {
+        selected: null,
+        previewRegion: (r: unknown) => r,
+        preview: vi.fn(),
+        previewChanges: vi.fn(),
+        change: vi.fn(),
+        setSelection: vi.fn(),
+      },
+    }) as unknown as Parameters<typeof useReviewPreviewInputs>[1];
+
+  function Probe(props: {
+    mode: 'basic' | 'advanced';
+    preview: Parameters<typeof useReviewPreviewInputs>[2];
+  }) {
+    result = useReviewPreviewInputs(resource, makeState(props.mode), props.preview);
+    return null;
+  }
+
+  try {
+    act(() =>
+      root.render(
+        <Probe
+          mode="advanced"
+          preview={{
+            editId: 'cut-preview',
+            transition: { type: 'dissolve', before: 0.8, after: 0.25 },
+          }}
+        />
+      )
+    );
+    expect(result.scene.edits).toEqual([
+      expect.objectContaining({
+        id: 'cut-preview',
+        transition: { type: 'dissolve', before: 0.8, after: 0.25 },
+      }),
+    ]);
+
+    act(() => root.render(<Probe mode="advanced" preview={null} />));
+    expect(result.scene.edits).toEqual([
+      expect.objectContaining({
+        id: 'cut-preview',
+        transition: { type: 'dissolve', before: 0.25, after: 0.25 },
+      }),
+    ]);
+
+    act(() =>
+      root.render(
+        <Probe
+          mode="basic"
+          preview={{
+            editId: 'cut-preview',
+            transition: { type: 'dissolve', before: 0.8, after: 0.25 },
+          }}
+        />
+      )
+    );
+    expect(result.scene.edits[0]).not.toHaveProperty('transition');
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(['annotationEffects', 'text'] as const)(
+  'toggles mounted %s lane visibility in both directions without rerendering unrelated lanes or the inspector',
+  async (track) => {
+    const fixture = createEditorFixture(integration);
+    try {
+      await act(async () =>
+        fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+      );
+      await fixture.click('advancedEditing');
+      await fixture.flush();
+      const settings = fixture.host.querySelector<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.trackSettings"]'
+      )!;
+      expect(settings).not.toBeNull();
+      await act(async () => settings.click());
+      const toggle = fixture.host.querySelector<HTMLButtonElement>(
+        `[data-review-header-track="${track}"] [role="switch"]`
+      )!;
+      expect(toggle).not.toBeNull();
+      expect(toggle.getAttribute('aria-checked')).toBe('true');
+
+      // Baseline before fix: toggling a lane switch rerenders ReviewEditor, ReviewInspectorBinding,
+      // and all mounted unrelated ReviewTrackRow lanes on each direction.
+      for (const expected of ['false', 'true'] as const) {
+        integration.laneRender.mockClear();
+        integration.inspectorRender.mockClear();
+        await act(async () => toggle.click());
+        expect(toggle.getAttribute('aria-checked')).toBe(expected);
+        const unrelatedLanes = integration.laneRender.mock.calls
+          .map(([rendered]) => rendered)
+          .filter((rendered) => rendered !== track);
+        expect(unrelatedLanes).toEqual([]);
+        expect(integration.inspectorRender).not.toHaveBeenCalled();
+      }
+    } finally {
+      await fixture.cleanup();
+    }
+  }
+);
+
+it('keeps timeline lane and inspector comment hover out of unrelated lane and editor rerenders', async () => {
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'note-hover',
+        at: 1,
+        target: 'annotation',
+        before: null,
+        after: {
+          id: 'hover-note',
+          text: 'Hover target note',
+          anchor: { kind: 'point', time: 1 },
+        },
+      },
+    ],
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.flush();
+
+    const plane = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.timePlane"]'
+    )!;
+    const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, gutter + 400, 160));
+    const sourceLane = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.sourceLane"]'
+    )!;
+    const ruler = fixture.host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.ruler"]')!;
+    const textTrack = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.textTrack"]'
+    )!;
+    expect(sourceLane).not.toBeNull();
+    expect(ruler).not.toBeNull();
+    expect(textTrack).not.toBeNull();
+
+    const pointerMove = (clientX: number, clientY = 20) => {
+      const event = new MouseEvent('pointermove', { bubbles: true, clientX, clientY });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      return event;
+    };
+
+    // Crossing lanes updates hover guide and plane cursor imperatively without rerendering
+    // ReviewTimelineSurface, ReviewEditor, ReviewInspectorBinding, or mounted lanes.
+    integration.editorRender.mockClear();
+    integration.inspectorRender.mockClear();
+    integration.laneRender.mockClear();
+    for (const [target, x, expectsRangeCursor] of [
+      [sourceLane, gutter + 80, false],
+      [ruler, gutter + 120, true],
+      [textTrack, gutter + 160, false],
+      [sourceLane, gutter + 200, false],
+    ] as const) {
+      await act(async () => target.dispatchEvent(pointerMove(x)));
+      expect(
+        fixture.host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.hoverTime"]')?.style
+          .left
+      ).toBe(`${x}px`);
+      expect(plane.style.cursor === 'default').toBe(!expectsRangeCursor);
+    }
+    expect(integration.laneRender).not.toHaveBeenCalled();
+    expect(integration.editorRender).not.toHaveBeenCalled();
+    expect(integration.inspectorRender).not.toHaveBeenCalled();
+
+    // Baseline before fix: hovering a saved comment in the inspector calls state.setHovered,
+    // rerendering ReviewEditor and all mounted ReviewTrackRow lanes.
+    await fixture.click('comments');
+    const noteRow = fixture.host.querySelector<HTMLLIElement>('.review-inspector-list li')!;
+    expect(noteRow).not.toBeNull();
+    integration.editorRender.mockClear();
+    integration.laneRender.mockClear();
+    await act(async () => {
+      noteRow.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    await act(async () => {
+      noteRow.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+    });
+    expect(integration.editorRender).not.toHaveBeenCalled();
+    expect(integration.laneRender).not.toHaveBeenCalled();
+  } finally {
     await fixture.cleanup();
   }
 });

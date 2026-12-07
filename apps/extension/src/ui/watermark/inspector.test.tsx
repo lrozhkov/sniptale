@@ -412,6 +412,10 @@ it('hides reset when watermark is off and exposes italic when text is selected',
   props.settings = { ...props.settings!, mode: 'text' };
   await render();
   expect(host.querySelector('[aria-label="gallery.videoReview.watermarkItalic"]')).not.toBeNull();
+  const reset = host.querySelector<HTMLButtonElement>(
+    '[aria-label="gallery.videoReview.watermarkReset"]'
+  )!;
+  expect(reset.getAttribute('title')).toBeNull();
 });
 
 it('uses nine SVG anchor controls with stable accessible names and pressed state', async () => {

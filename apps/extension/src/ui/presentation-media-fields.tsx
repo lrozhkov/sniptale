@@ -127,6 +127,7 @@ export function PresentationMediaFields(props: Props) {
           </Details>
           {props.hasAudio && (
             <ToggleField
+              presentation="segments"
               label={label('presentationSound')}
               value={!props.value.audio.muted}
               onChange={(enabled) =>

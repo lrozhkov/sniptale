@@ -18,7 +18,7 @@ import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions'
 import { ReviewTimelineLabel } from './timeline-label';
 import { reviewTimelineItemTone, reviewTimelineResizeHandleClassName } from './controls';
 import { ScanEye, RectangleHorizontal, Search, Box, ZoomIn } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link2, Focus, Eye, EyeOff } from 'lucide-react';
 import { translate, formatNumber, useAppLocale } from '../../platform/i18n';
 import type { ReviewAnchor, ReviewEdit } from '../../features/video/review/types';
@@ -235,8 +235,103 @@ function zoomTrimMinimum(
   return Math.max(0.001, Math.min(region.end - region.start, minimum));
 }
 
+type ZoomTrackCommands = Pick<
+  ZoomTrackProps,
+  | 'beforeAction'
+  | 'onToggleEnabled'
+  | 'toOutputTime'
+  | 'onSelect'
+  | 'onSelectKey'
+  | 'onMoveKey'
+  | 'onAddKeyAtResultTime'
+  | 'onLink'
+  | 'onSelectLink'
+  | 'onDragCommit'
+>;
+type ZoomTrackVisualProps = Omit<ZoomTrackProps, keyof ZoomTrackCommands>;
+
 /** Camera stays on row zero; overlapping overlays pack from their current source ranges. */
 export function ReviewZoomTrack(incoming: ZoomTrackProps) {
+  const {
+    beforeAction,
+    onToggleEnabled,
+    toOutputTime,
+    onSelect,
+    onSelectKey,
+    onMoveKey,
+    onAddKeyAtResultTime,
+    onLink,
+    onSelectLink,
+    onDragCommit,
+    ...visualProps
+  } = incoming;
+  const receivers = {
+    beforeAction,
+    onToggleEnabled,
+    toOutputTime,
+    onSelect,
+    onSelectKey,
+    onMoveKey,
+    onAddKeyAtResultTime,
+    onLink,
+    onSelectLink,
+    onDragCommit,
+  };
+  const committed = useRef(receivers);
+  useLayoutEffect(() => {
+    committed.current = receivers;
+  });
+  const hasBeforeAction = beforeAction !== undefined;
+  const hasOnToggleEnabled = onToggleEnabled !== undefined;
+  const hasOnSelectKey = onSelectKey !== undefined;
+  const hasOnMoveKey = onMoveKey !== undefined;
+  const hasOnAddKeyAtResultTime = onAddKeyAtResultTime !== undefined;
+  const hasOnLink = onLink !== undefined;
+  const hasOnSelectLink = onSelectLink !== undefined;
+  const commands = useMemo<ZoomTrackCommands>(
+    () => ({
+      ...(hasBeforeAction
+        ? { beforeAction: (...args) => committed.current.beforeAction?.(...args) }
+        : {}),
+      ...(hasOnToggleEnabled
+        ? { onToggleEnabled: (...args) => committed.current.onToggleEnabled?.(...args) }
+        : {}),
+      toOutputTime: (...args) => committed.current.toOutputTime(...args),
+      onSelect: (...args) => committed.current.onSelect(...args),
+      ...(hasOnSelectKey
+        ? { onSelectKey: (...args) => committed.current.onSelectKey?.(...args) }
+        : {}),
+      ...(hasOnMoveKey ? { onMoveKey: (...args) => committed.current.onMoveKey?.(...args) } : {}),
+      ...(hasOnAddKeyAtResultTime
+        ? {
+            onAddKeyAtResultTime: (...args) => committed.current.onAddKeyAtResultTime?.(...args),
+          }
+        : {}),
+      ...(hasOnLink ? { onLink: (...args) => committed.current.onLink?.(...args) } : {}),
+      ...(hasOnSelectLink
+        ? { onSelectLink: (...args) => committed.current.onSelectLink?.(...args) }
+        : {}),
+      onDragCommit: (...args) => committed.current.onDragCommit(...args),
+    }),
+    [
+      hasBeforeAction,
+      hasOnToggleEnabled,
+      hasOnSelectKey,
+      hasOnMoveKey,
+      hasOnAddKeyAtResultTime,
+      hasOnLink,
+      hasOnSelectLink,
+    ]
+  );
+  return <ReviewZoomTrackPresentation {...visualProps} commands={commands} />;
+}
+
+const ReviewZoomTrackPresentation = memo(function ReviewZoomTrackPresentation({
+  commands,
+  ...visualProps
+}: ZoomTrackVisualProps & { commands: ZoomTrackCommands }) {
+  useAppLocale();
+  const incoming: ZoomTrackProps = { ...visualProps, ...commands };
   const display = incoming.projection?.display;
   const regions = useMemo<readonly QuickEditZoomRegion[]>(
     () =>
@@ -467,7 +562,7 @@ export function ReviewZoomTrack(incoming: ZoomTrackProps) {
       </div>
     </ReviewTrackRow>
   );
-}
+});
 
 /**
  * One gap affordance between active consecutive regions: an unlinked gap connects on
@@ -694,7 +789,7 @@ function ReviewZoomRegionBlock(
     quickEditFocusType(authoredRegion) === 'zoom' && (authoredRegion.keys?.length ?? 0) > 0;
   const scaleLabel = `${formatNumber(region.transform.scale, { maximumFractionDigits: 1 }, locale)}×`;
   const tone = reviewTimelineItemTone(props.selected, 'focus');
-  const suppressMarkerClick = useRef(false);
+  const suppressMarkerClickId = useRef<string | null>(null);
   const prevSelected = useRef(props.selected);
   const doubleClickArmed = useRef(false);
   const lastDragMoved = useRef(false);
@@ -735,6 +830,7 @@ function ReviewZoomRegionBlock(
     const current = props.drag.current;
     if (!isOwnedDrag(current, event)) return;
     props.drag.current = null;
+    suppressMarkerClickId.current = null;
     if (current.node.hasPointerCapture(current.pointerId))
       current.node.releasePointerCapture(current.pointerId);
     current.admission.cancel();
@@ -746,7 +842,7 @@ function ReviewZoomRegionBlock(
     if (event.button !== 0 || props.drag.current) return;
     event.stopPropagation();
     lastDragMoved.current = false;
-    suppressMarkerClick.current = false;
+    suppressMarkerClickId.current = null;
     const target = event.target;
     const keyId =
       target instanceof Element
@@ -903,6 +999,9 @@ function ReviewZoomRegionBlock(
         const resultTime = displayMap ? displayMap.displayToResult(displayTime) : displayTime;
         props.onAddKeyAtResultTime(region.id, resultTime);
       }}
+      onClick={() => {
+        suppressMarkerClickId.current = null;
+      }}
       onPointerDown={begin}
       onPointerMove={(event) => {
         const current = props.drag.current;
@@ -948,7 +1047,7 @@ function ReviewZoomRegionBlock(
         if (event.currentTarget.hasPointerCapture(event.pointerId))
           event.currentTarget.releasePointerCapture(event.pointerId);
         if (current.kind === 'key') {
-          suppressMarkerClick.current = true;
+          suppressMarkerClickId.current = current.keyId;
           if (current.moved) {
             if (Math.abs(current.draftAt - current.initialAt) > 1e-9)
               current.admission.commit(() =>
@@ -1020,7 +1119,7 @@ function ReviewZoomRegionBlock(
         dataAttr="focus-key"
         markers={keyMarkers}
         verticalBand="top"
-        suppressClickRef={suppressMarkerClick}
+        suppressClickIdRef={suppressMarkerClickId}
         onSelect={(keyId) =>
           (props.beforeAction ?? ((action) => action()))(() =>
             props.onSelectKey?.(region.id, keyId)
@@ -1031,7 +1130,7 @@ function ReviewZoomRegionBlock(
         <span
           key={edge}
           data-zoom-edge={edge}
-          style={{ maxWidth: '50%' }}
+          style={{ maxWidth: '50%', ...(keyMarkers.length > 0 ? { top: 11 } : {}) }}
           className={`${reviewTimelineResizeHandleClassName}
               ${edge === 'start' ? 'left-0' : 'right-0'}`}
         ></span>

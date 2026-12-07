@@ -81,6 +81,7 @@ export function isEffectHostTimingValid(
     Number.isFinite(end) &&
     end >= 0 &&
     end <= instance.duration + EFFECT_INSTANCE_TIMING_EPSILON &&
-    (window.holdAt === undefined || window.holdAt < instance.duration)
+    (window.holdAt === undefined ||
+      window.holdAt <= instance.duration + EFFECT_INSTANCE_TIMING_EPSILON)
   );
 }

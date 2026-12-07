@@ -26,7 +26,19 @@ type PendingSave = { revision: number; value: QuickEditAdvancedState };
 export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
   const snapshot = useReviewSnapshot(session);
   const persisted = snapshot.snapshot.workspace.advanced;
-  const edits = snapshot.document.edits;
+  const rawEdits = snapshot.document.edits;
+  const previousEdits = useRef<{ session: Session; value: ReviewDocument['edits'] } | null>(null);
+  const edits = useMemo(() => {
+    const previous =
+      previousEdits.current?.session === session ? previousEdits.current.value : undefined;
+    const value =
+      previous &&
+      (Object.is(previous, rawEdits) || JSON.stringify(previous) === JSON.stringify(rawEdits))
+        ? previous
+        : rawEdits;
+    previousEdits.current = { session, value };
+    return value;
+  }, [session, rawEdits]);
   const duration = snapshot.snapshot.workspace.source.duration;
   const contentState = useReviewAdvancedContent(
     session,
@@ -116,15 +128,24 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
     }
   }, [contentState, controls, session]);
   const content = contentState.content;
+  const ui = optimistic?.value.ui ?? persisted.ui;
+  const focusTimeline = useMemo(() => buildReviewTimeMap(duration, edits), [duration, edits]);
+  const audioTimeline = useMemo(
+    () => (ui.mode === 'advanced' ? buildReviewAudioTimeMap(duration, edits) : undefined),
+    [ui.mode, duration, edits]
+  );
+  const hasWebcam = Boolean(content.webcam);
+  const cameraTimeline = useMemo(
+    () => (hasWebcam ? buildReviewCameraTimeMap(duration, edits) : undefined),
+    [hasWebcam, duration, edits]
+  );
   const previousAdvanced = useRef<{ session: Session; value: QuickEditAdvancedState } | null>(null);
   const advanced = useMemo<QuickEditAdvancedState>(() => {
-    const next = composeReviewAdvanced(
-      persisted,
-      content,
-      optimistic?.value.ui ?? persisted.ui,
-      edits,
-      duration
-    );
+    const next = composeReviewAdvanced(persisted, content, ui, edits, duration, {
+      focusTimeline,
+      audioTimeline,
+      cameraTimeline,
+    });
     const previous =
       previousAdvanced.current?.session === session ? previousAdvanced.current.value : undefined;
     if (previous) {
@@ -145,7 +166,17 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
     const value = previous ? retainReviewFields(previous, next) : next;
     previousAdvanced.current = { session, value };
     return value;
-  }, [persisted, optimistic, content, session, edits, duration]);
+  }, [
+    persisted,
+    ui,
+    content,
+    session,
+    edits,
+    duration,
+    focusTimeline,
+    audioTimeline,
+    cameraTimeline,
+  ]);
   const readCurrentContent = contentState.readCurrent;
   const readCurrent = useCallback(() => {
     const current = session.getSnapshot();
@@ -199,7 +230,12 @@ function composeReviewAdvanced(
   content: QuickEditAdvancedContent,
   ui: QuickEditAdvancedState['ui'],
   edits: ReviewDocument['edits'],
-  duration: number
+  duration: number,
+  timelines?: {
+    focusTimeline: QuickEditAdvancedState['focusTimeline'];
+    audioTimeline: QuickEditAdvancedState['audioTimeline'];
+    cameraTimeline: QuickEditAdvancedState['cameraTimeline'];
+  }
 ): QuickEditAdvancedState {
   const {
     sourceFilters: _baselineSourceFilters,
@@ -223,14 +259,20 @@ function composeReviewAdvanced(
     captions: _baselineCaptions,
     ...workspaceState
   } = persisted;
+  const focusTimeline = timelines?.focusTimeline ?? buildReviewTimeMap(duration, edits);
+  const cameraTimeline = content.webcam
+    ? (timelines?.cameraTimeline ?? buildReviewCameraTimeMap(duration, edits))
+    : undefined;
   const audioTimeline =
-    ui.mode === 'advanced' ? buildReviewAudioTimeMap(duration, edits) : undefined;
+    ui.mode === 'advanced'
+      ? (timelines?.audioTimeline ?? buildReviewAudioTimeMap(duration, edits))
+      : undefined;
   return {
     ...workspaceState,
     ui,
     ...content,
-    focusTimeline: buildReviewTimeMap(duration, edits),
-    ...(content.webcam ? { cameraTimeline: buildReviewCameraTimeMap(duration, edits) } : {}),
+    focusTimeline,
+    ...(cameraTimeline ? { cameraTimeline } : {}),
     ...(audioTimeline ? { audioTimeline } : {}),
   };
 }

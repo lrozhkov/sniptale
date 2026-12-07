@@ -110,6 +110,16 @@ function replaceClip(lane: ReviewAnnotationEffects, clip: Clip): ReviewAnnotatio
     : { ...lane, instances: lane.instances.map((item) => (item.id === clip.id ? clip : item)) };
 }
 
+function isTimingOnlyPatch(patch: GesturePatch) {
+  const keys = Object.keys(patch);
+  return (
+    keys.length > 0 &&
+    keys.every(
+      (key) => key === 'start' || key === 'end' || key === 'timeDomain' || key === 'visualAnchor'
+    )
+  );
+}
+
 /** Disposable gallery commands; content, queue and prepared resources remain owned by the session. */
 export function useReviewAnnotationEffects(
   args: {
@@ -583,8 +593,12 @@ export function useReviewAnnotationEffects(
       context
     );
   };
+  const activeGesture =
+    gesture && draft.current?.session === args.session ? draft.current : gesture;
   const previewCurrent =
-    gesture?.session === args.session ? findClip(args.lane, gesture.before.id) : undefined;
+    activeGesture?.session === args.session
+      ? findClip(args.lane, activeGesture.before.id)
+      : undefined;
   return {
     geometry,
     bodyMeasurements,
@@ -599,8 +613,8 @@ export function useReviewAnnotationEffects(
     failure,
     lane: args.lane,
     previewLane:
-      gesture && args.lane && previewCurrent && sameClip(previewCurrent, gesture.before)
-        ? replaceClip(args.lane, gesture.after)
+      activeGesture && args.lane && previewCurrent && sameClip(previewCurrent, activeGesture.before)
+        ? replaceClip(args.lane, activeGesture.after)
         : args.lane,
     add,
     addText,
@@ -714,6 +728,7 @@ export function useReviewAnnotationEffects(
       if (!value || value.session !== args.session) return;
       const next = { ...value, after: applyGesturePatch(value, patch) };
       draft.current = next;
+      if (value.kind === 'placement' && isTimingOnlyPatch(patch)) return;
       setGesture(next);
     },
     cancelGesture,

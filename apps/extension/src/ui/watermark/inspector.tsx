@@ -121,7 +121,6 @@ export function WatermarkInspector(props: WatermarkInspectorProps) {
           size="compact"
           className="flex w-full items-center justify-center gap-2"
           aria-label={translate('gallery.videoReview.watermarkReset')}
-          title={translate('gallery.videoReview.watermarkReset')}
           onClick={() => {
             props.onPreview(null);
             void props.onChange(

@@ -199,11 +199,11 @@
 }
 
 .review-webcam-shift-source:focus-visible {
-  outline: 1px solid var(--sniptale-color-accent);
+  outline: var(--review-inspector-focus-outline, 1px solid var(--sniptale-color-field-focus));
   outline-offset: -1px;
 }
 
 .review-webcam-crop-preview[data-in-pane] > button:focus-visible {
-  outline: 1px solid var(--sniptale-color-accent);
+  outline: var(--review-inspector-focus-outline, 1px solid var(--sniptale-color-field-focus));
   outline-offset: -1px;
 }

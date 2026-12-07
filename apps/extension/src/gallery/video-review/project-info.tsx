@@ -46,17 +46,15 @@ export function ReviewProjectInfo(props: {
   return (
     <section className="review-project-info" data-ui="gallery.videoReview.projectInfo">
       <div className="space-y-1">
-        <h3 className="text-xs text-[var(--sniptale-color-text-muted)]">
-          {translate('videoEditor.app.projectNameLabel')}
-        </h3>
+        <h3>{translate('videoEditor.app.projectNameLabel')}</h3>
         {props.onRename ? (
           <ReviewProjectTitle name={props.name} busy={props.busy} onRename={props.onRename} />
         ) : (
           <p className="break-words text-sm">{props.name}</p>
         )}
       </div>
-      <div className="space-y-2">
-        <h3 className="text-sm font-medium">{translate('gallery.preview.source')}</h3>
+      <div className="space-y-1">
+        <h3>{translate('gallery.preview.source')}</h3>
         <dl className="sniptale-parameter-stack text-[13px] leading-[18px]">
           <ProjectProperty
             label={translate('gallery.preview.filename')}
@@ -78,8 +76,8 @@ export function ReviewProjectInfo(props: {
         </dl>
       </div>
       {assetId ? (
-        <div className="space-y-2" data-ui="gallery.videoReview.projectCameraInfo">
-          <h3 className="text-sm font-medium">{translate('gallery.videoReview.webcam')}</h3>
+        <div className="space-y-1" data-ui="gallery.videoReview.projectCameraInfo">
+          <h3>{translate('gallery.videoReview.webcam')}</h3>
           {cameraSource ? (
             <dl className="sniptale-parameter-stack text-[13px] leading-[18px]">
               {cameraFilename ? (
@@ -121,8 +119,13 @@ function SourceProperties({ source }: { source: ReviewSource }) {
 function ProjectProperty({ label, value }: { label: string; value: string }) {
   return (
     <div className="grid min-h-7 grid-cols-[minmax(6.5rem,1fr)_minmax(0,2fr)] items-baseline gap-2">
-      <dt className="text-[var(--sniptale-color-text-muted)]">{label}</dt>
-      <dd className="min-w-0 break-words text-right tabular-nums [overflow-wrap:anywhere]">
+      <dt className="text-[var(--sniptale-color-text-secondary)]">{label}</dt>
+      <dd
+        className={[
+          'min-w-0 break-words text-right tabular-nums [overflow-wrap:anywhere]',
+          'text-[var(--sniptale-color-text-primary)]',
+        ].join(' ')}
+      >
         {value}
       </dd>
     </div>

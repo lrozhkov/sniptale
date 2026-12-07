@@ -469,7 +469,8 @@ export function planReviewProjectConversion(args: {
     ? SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION
     : compositionVersion;
   const minimumVersion =
-    timeline.videoClips.some((clip) => clip.playbackWindow) &&
+    (timeline.videoClips.some((clip) => clip.playbackWindow) ||
+      annotations.clips.some((clip) => clip.playbackWindow)) &&
     compositionVersionWithPlaybackClock < 43
       ? 43
       : compositionVersionWithPlaybackClock;

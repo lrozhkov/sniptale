@@ -187,11 +187,12 @@ it('renders six real definitions in order through the standalone driver and clos
     const snapshot = f.scene.snapshots.find((item) => item.id === request.snapshotId)!;
     const document = f.documents.get(snapshot.id)!;
     const duration = animationRuntimeDuration(document);
+    const expectedTime = Math.min(duration, 4);
     expect(request).toMatchObject({
       duration,
-      progress: 0.5,
-      time: duration / 2,
-      frameIndex: duration * 15,
+      progress: expectedTime / duration,
+      time: expectedTime,
+      frameIndex: expectedTime * 30,
       inputFrames: {},
     });
     expect((await request.materializeImmutablePayloads()).documentSource).toContain(
@@ -231,8 +232,8 @@ it('keeps the full main animation clock after cuts/speed and does not restart at
   const duration = animationRuntimeDuration(
     readReviewAnnotationEffectDocument(f.scene.snapshots[0]!.source)!
   );
-  expect(f.executor.renderFrame.mock.calls[0]![0].time).toBeCloseTo((duration * 7) / 9);
-  expect(f.executor.renderFrame.mock.calls[0]![0].progress).toBeCloseTo(7 / 9);
+  expect(f.executor.renderFrame.mock.calls[0]![0].time).toBeCloseTo(3.5);
+  expect(f.executor.renderFrame.mock.calls[0]![0].progress).toBeCloseTo(3.5 / duration);
   frame.release();
   renderer.dispose();
 });
@@ -475,7 +476,8 @@ it('keeps Gallery annotation phase and anchors in ordinary Native cut and rate i
       audio: 'speed',
     },
   ]);
-  for (const instance of f.scene.lane.instances) {
+  for (const rawInstance of f.scene.lane.instances) {
+    const instance = { ...rawInstance, start: 4, end: 9 };
     const snapshot = f.scene.snapshots.find((entry) => entry.id === instance.snapshotId)!;
     const document = readReviewAnnotationEffectDocument(snapshot.source)!;
     const projection = projectReviewAnnotationEffect(instance, segments);
@@ -483,7 +485,7 @@ it('keeps Gallery annotation phase and anchors in ordinary Native cut and rate i
     project.effectSnapshots = [{ ...snapshot, assets: [] }];
     project.effectInstances = [];
     project.clips = [];
-    const playbackRate = animationRuntimeDuration(document) / projection.duration;
+    const playbackRate = 1;
     for (const [index, slice] of projection.slices.entries()) {
       const id = `${instance.id}:${index}`;
       const duration = slice.end - slice.start;
@@ -2515,7 +2517,7 @@ it('waits for the resident model and raster headroom instead of creating a cold 
     visible.release();
     await vi.waitFor(() => expect(borrowed.dispose).toHaveBeenCalledOnce());
     expect(borrowed.prepareGpuFrame).toHaveBeenCalledOnce();
-    expect(borrowed.prepareGpuFrame.mock.calls[0]![0].time).toBeCloseTo(0.625);
+    expect(borrowed.prepareGpuFrame.mock.calls[0]![0].time).toBeCloseTo(1);
     const batch = renderer.borrowReadyCutGpu(time, density, 30);
     expect(batch?.entries).toHaveLength(1);
     batch?.release();
@@ -2766,6 +2768,71 @@ it('does not admit another frame while a canceled physical input is still settli
   } finally {
     pending.resolve();
     await Promise.all([first.release(), next.release()]);
+    renderer.dispose();
+  }
+});
+
+it('keeps Lottie frame timing and playback tempo invariant when stretching an annotation clip', async () => {
+  const f = await fixture(['title']);
+  const snapshot = f.scene.snapshots[0]!;
+  const document = f.documents.get(snapshot.id)!;
+  const documentDuration = animationRuntimeDuration(document);
+  const segments = buildReviewTimeMap(25, []);
+  const baseInstance = { ...f.scene.lane.instances[0]!, start: 2, end: 2 + documentDuration };
+  const stretchedInstance = { ...baseInstance, end: 2 + documentDuration * 3 };
+
+  const basePlan = planReviewAnnotationFrame({
+    snapshot,
+    document,
+    instance: baseInstance,
+    segments,
+    time: 3,
+    plane: f.scene.planes.content,
+    density: density.content,
+    fps: 30,
+  })!;
+  const stretchedPlan = planReviewAnnotationFrame({
+    snapshot,
+    document,
+    instance: stretchedInstance,
+    segments,
+    time: 3,
+    plane: f.scene.planes.content,
+    density: density.content,
+    fps: 30,
+  })!;
+  expect(stretchedPlan.plan.time).toBeCloseTo(basePlan.plan.time, 7);
+  expect(stretchedPlan.plan.progress).toBeCloseTo(basePlan.plan.progress, 7);
+  expect(stretchedPlan.plan.frameIndex).toBe(basePlan.plan.frameIndex);
+  expect(stretchedPlan.plan.time).toBeCloseTo(1, 7);
+  expect(stretchedPlan.plan.frameIndex).toBe(30);
+
+  f.scene.segments = segments;
+  f.scene.lane.instances = [stretchedInstance];
+  const renderer = await createReviewAnnotationRenderer(f.scene, f.deps);
+  try {
+    const first = await renderer.render(3, density, 30, f.deps.signal);
+    try {
+      const request = f.executor.renderFrame.mock.calls[0]![0];
+      expect(request.time).toBeCloseTo(1, 7);
+      expect(request.frameIndex).toBe(30);
+      expect(
+        parseRuntimeAnimationFrame(request as unknown as Record<string, unknown>, document)
+      ).not.toBeNull();
+    } finally {
+      first.release();
+    }
+
+    const extended = await renderer.render(2 + documentDuration + 2, density, 30, f.deps.signal);
+    try {
+      const request = f.executor.renderFrame.mock.calls[1]![0];
+      expect(
+        parseRuntimeAnimationFrame(request as unknown as Record<string, unknown>, document)
+      ).not.toBeNull();
+    } finally {
+      extended.release();
+    }
+  } finally {
     renderer.dispose();
   }
 });

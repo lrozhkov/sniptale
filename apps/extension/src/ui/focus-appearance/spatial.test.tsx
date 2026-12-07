@@ -46,10 +46,42 @@ function click(key: Parameters<typeof translate>[0]) {
   expect(button).toBeDefined();
   act(() => button!.click());
 }
+function stateChoiceOption(
+  key: Parameters<typeof translate>[0],
+  state: 'off' | 'on'
+): HTMLButtonElement {
+  const groupLabel = translate(key);
+  const group = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find((node) => {
+    const labelledBy = node.getAttribute('aria-labelledby');
+    const name = labelledBy
+      ? labelledBy
+          .split(/\s+/)
+          .map((id) => node.ownerDocument.getElementById(id)?.textContent ?? '')
+          .join(' ')
+          .trim()
+      : (node.getAttribute('aria-label')?.trim() ?? '');
+    return name === groupLabel;
+  });
+  expect(group).toBeDefined();
+  const optionLabel = translate(
+    state === 'on' ? 'shared.ui.stateChoice.on' : 'shared.ui.stateChoice.off'
+  );
+  const radio = [...group!.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+    (node) => node.getAttribute('aria-label') === optionLabel
+  );
+  expect(radio).toBeDefined();
+  return radio!;
+}
 it('enables default motion without changing its opening pose and preserves data when disabled', () => {
   render();
   expect(host.querySelector('input[type="range"]')).toBeNull();
-  act(() => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+  expect(
+    stateChoiceOption('gallery.videoReview.spatialMotion', 'off').getAttribute('aria-checked')
+  ).toBe('true');
+  expect(
+    stateChoiceOption('gallery.videoReview.spatialMotion', 'on').getAttribute('aria-checked')
+  ).toBe('false');
+  act(() => stateChoiceOption('gallery.videoReview.spatialMotion', 'on').click());
   const value = change.mock.lastCall![0];
   expect(value).toEqual({
     enabled: true,
@@ -57,8 +89,14 @@ it('enables default motion without changing its opening pose and preserves data 
     easing: 'ease-in-out',
   });
   render(value);
+  expect(
+    stateChoiceOption('gallery.videoReview.spatialMotion', 'on').getAttribute('aria-checked')
+  ).toBe('true');
+  expect(
+    stateChoiceOption('gallery.videoReview.spatialMotion', 'off').getAttribute('aria-checked')
+  ).toBe('false');
   expect(host.querySelectorAll('button[aria-label$=" increase"]')).toHaveLength(3);
-  act(() => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+  act(() => stateChoiceOption('gallery.videoReview.spatialMotion', 'off').click());
   expect(change.mock.lastCall![0]).toEqual({ ...value, enabled: false });
   expect(DEFAULT_CAMERA_PERSPECTIVE.enabled).toBe(false);
 });

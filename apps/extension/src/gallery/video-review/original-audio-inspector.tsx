@@ -45,13 +45,13 @@ export function ReviewOriginalAudioInspector(props: {
                   onChange={(value) => props.audio.patchOriginal(range.id, { volume: value / 100 })}
                 />
                 {range.origin === 'take' && (
-                  <p className="text-xs text-[var(--sniptale-color-text-muted)]">
+                  <p className="px-2 text-xs text-[var(--sniptale-color-text-muted)]">
                     {translate('gallery.videoReview.textVoiceMuteLinked')}
                   </p>
                 )}
 
                 {props.speedMuted ? (
-                  <p className="text-xs text-[var(--sniptale-color-text-muted)]">
+                  <p className="px-2 text-xs text-[var(--sniptale-color-text-muted)]">
                     {translate('gallery.videoReview.audioRangeSpeedHint')}
                   </p>
                 ) : null}

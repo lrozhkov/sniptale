@@ -27,6 +27,36 @@ function reveal<T extends Element = HTMLElement>(selector: string): T | null {
   }
   return null;
 }
+function stateChoiceName(group: Element): string {
+  const labelledBy = group.getAttribute('aria-labelledby');
+  if (labelledBy) {
+    return labelledBy
+      .split(/\s+/)
+      .map((id) => group.ownerDocument.getElementById(id)?.textContent ?? '')
+      .join(' ')
+      .trim();
+  }
+  return group.getAttribute('aria-label')?.trim() ?? '';
+}
+function revealStateChoice(label: string): HTMLElement | null {
+  const find = () =>
+    [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find(
+      (group) => stateChoiceName(group) === label
+    ) ?? null;
+  let found = find();
+  if (found) return found;
+  for (const tab of host.querySelectorAll<HTMLButtonElement>('[role="tab"]')) {
+    act(() => tab.click());
+    found = find();
+    if (found) return found;
+  }
+  return null;
+}
+function stateChoiceRadio(group: HTMLElement, state: 'off' | 'on'): HTMLButtonElement {
+  return group.querySelector<HTMLButtonElement>(
+    `[role="radio"][aria-label="shared.ui.stateChoice.${state}"]`
+  )!;
+}
 function renderEditor(node: ReactNode) {
   root.render(<InspectorLayout>{node}</InspectorLayout>);
 }
@@ -95,13 +125,15 @@ it('commits text after the debounce and switches the zoom behavior once', async 
     reveal<HTMLButtonElement>('[aria-label="gallery.videoReview.stayOnScreen"]')!.click()
   );
   expect(onSwitch).toHaveBeenCalledWith('viewport');
-  await act(async () =>
-    reveal<HTMLButtonElement>('[aria-label="gallery.videoReview.overlayVisible"]')!.click()
-  );
+  const visible = revealStateChoice('gallery.videoReview.overlayVisible')!;
+  expect(stateChoiceRadio(visible, 'on').getAttribute('aria-checked')).toBe('true');
+  expect(stateChoiceRadio(visible, 'off').getAttribute('aria-checked')).toBe('false');
+  await act(async () => stateChoiceRadio(visible, 'off').click());
   expect(onPatch).toHaveBeenCalledWith({ visible: false, text: 'Hello there' });
-  await act(async () =>
-    reveal<HTMLButtonElement>('[aria-label="gallery.videoReview.overlayRenderToVideo"]')!.click()
-  );
+  const renderToVideo = revealStateChoice('gallery.videoReview.overlayRenderToVideo')!;
+  expect(stateChoiceRadio(renderToVideo, 'on').getAttribute('aria-checked')).toBe('true');
+  expect(stateChoiceRadio(renderToVideo, 'off').getAttribute('aria-checked')).toBe('false');
+  await act(async () => stateChoiceRadio(renderToVideo, 'off').click());
   expect(onPatch).toHaveBeenCalledWith({ renderToVideo: false, text: 'Hello there' });
   await act(async () =>
     reveal<HTMLButtonElement>('[aria-label="gallery.videoReview.overlayDelete"]')!.click()
@@ -304,8 +336,10 @@ it('keeps linked annotation text read-only without copying it into appearance pa
   expect(area.readOnly).toBe(true);
   expect(area.value).toBe('');
   expect(area.placeholder).toBe('gallery.videoReview.overlayLinkedHint');
-  const visible = reveal<HTMLButtonElement>('[aria-label="gallery.videoReview.overlayVisible"]')!;
-  await act(async () => visible.click());
+  const visible = revealStateChoice('gallery.videoReview.overlayVisible')!;
+  expect(stateChoiceRadio(visible, 'on').getAttribute('aria-checked')).toBe('true');
+  expect(stateChoiceRadio(visible, 'off').getAttribute('aria-checked')).toBe('false');
+  await act(async () => stateChoiceRadio(visible, 'off').click());
   expect(onPatch).toHaveBeenCalledWith({ visible: false });
 });
 

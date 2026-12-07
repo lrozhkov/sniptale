@@ -1579,3 +1579,68 @@ it('uses manual preview for separable cursor overrides and native preview for in
   });
   expect(result.active).toBe(true);
 });
+
+it('settles a paused frame stopped inside a cut instead of keeping preview updating indefinitely', async () => {
+  showReadout = true;
+  let position: ReturnType<NonNullable<ReviewPreviewPresentationInput['readPosition']>> = {
+    epoch: 1,
+    mapRevision: 1,
+    resultTime: props.pausedResultTime,
+    source: {
+      kind: 'video',
+      sourceTime: props.pausedSourceTime,
+      mediaTime: props.pausedSourceTime,
+      segmentId: 'video:0',
+    },
+    media: { sourceId: props.sourceIdentity, time: props.pausedSourceTime },
+  };
+  props.readPosition = () => position;
+
+  await render();
+  await step(0);
+  expect(result.status.phase).toBe('ready');
+  expect(io.render).toHaveBeenCalledOnce();
+  expect(host.querySelector('[data-ui="gallery.videoReview.previewWaiting"]')).toBeNull();
+
+  position = {
+    epoch: 2,
+    mapRevision: 1,
+    resultTime: null,
+    source: null,
+    media: { sourceId: props.sourceIdentity, time: 3 },
+  };
+  props.video.current!.currentTime = 3;
+  props = {
+    ...props,
+    playing: false,
+    pausedSourceTime: 3,
+    pausedResultTime: 2,
+    seekRevision: 1,
+    sourceToResult: () => null,
+    readPosition: () => position,
+  };
+  await render();
+  await step(50);
+  act(() => {
+    props.video.current!.dispatchEvent(new Event('seeked'));
+    props.video.current!.dispatchEvent(new Event('timeupdate'));
+  });
+  await step(100);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1100);
+  });
+
+  expect(result.status.phase).toBe('ready');
+  expect(io.render).toHaveBeenCalledTimes(2);
+  expect(io.render.mock.lastCall![1]).toMatchObject({ sourceTime: 3, resultTime: 2 });
+  expect(host.querySelector('[data-ui="gallery.videoReview.previewWaiting"]')).toBeNull();
+  expect(ticks.size).toBe(0);
+
+  act(() => {
+    props.video.current!.dispatchEvent(new Event('timeupdate'));
+  });
+  await step(1250);
+  expect(result.status.phase).toBe('ready');
+  expect(io.render).toHaveBeenCalledTimes(2);
+  expect(ticks.size).toBe(0);
+});

@@ -247,7 +247,7 @@ function CursorPositionFields({ state }: { state: CursorEditorState }) {
         icon={SlidersHorizontal}
       >
         {(['incoming', 'outgoing'] as const).map((handle) => (
-          <div key={handle}>
+          <div key={handle} className="sniptale-parameter-stack">
             {(['x', 'y'] as const).map((axis) => (
               <div key={axis}>
                 {field(
@@ -396,6 +396,7 @@ export function ReviewCameraFollowSettings(props: {
   ) => (
     <ToggleField
       key={name}
+      presentation="segments"
       label={label(key)}
       value={settings[name]}
       disabled={props.disabled}

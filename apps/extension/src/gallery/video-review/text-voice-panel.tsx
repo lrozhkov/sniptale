@@ -3,6 +3,7 @@ import type { VoiceProviderSelection } from '@sniptale/runtime-contracts/voice-i
 import { useEffect, useRef, useState } from 'react';
 import { Check, LoaderCircle } from 'lucide-react';
 import { SegmentedRow, ToggleField } from '../../ui/compact-inspector-controls';
+import { TextWithOverflowHint } from '../../ui/compact-inspector-controls/overflow-hint';
 import { ReviewDetailDrawerChrome, ReviewDetailDrawerFooter } from './preset-drawer';
 import { ReviewTextVoiceRecording } from './text-voice-recording';
 import { ReviewTextVoiceGallery } from './text-voice-gallery';
@@ -388,8 +389,8 @@ function TextVoiceResults({
         return (
           <div key={preview.clipId} className="review-text-voice-take">
             <div className="review-text-voice-take-header">
-              <p className="review-text-voice-take-title" title={primaryTitle}>
-                {primaryTitle}
+              <p className="review-text-voice-take-title">
+                <TextWithOverflowHint className="block truncate" text={primaryTitle} />
               </p>
               <p className="review-text-voice-take-meta">
                 {takeSource} ·{' '}

@@ -298,7 +298,7 @@ function AnnotationParameters(
   }
   const enabled = (
     <ToggleField
-      showStatus
+      presentation="segments"
       value={instance.enabled}
       disabled={disabled}
       label={translate('gallery.videoReview.annotationEnabled')}

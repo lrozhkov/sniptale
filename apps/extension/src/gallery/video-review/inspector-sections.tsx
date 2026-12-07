@@ -27,6 +27,7 @@ import {
 } from './inspector-section-navigation';
 import { ReviewDetails } from './controls';
 import { InspectorDisclosureView } from '../../ui/compact-inspector-controls/disclosure';
+import { useOverflowTitle } from '../../ui/compact-inspector-controls/overflow-hint';
 import { translate } from '../../platform/i18n';
 
 const NestedInspectorSectionsContext = createContext(false);
@@ -250,6 +251,15 @@ export function ReviewInspectorSections({
   const remembered = rememberSection ? (context.remembered ?? local) : local;
   const remember = (rememberSection ? context.remember : undefined) ?? setLocal;
   const current = sections.find((section) => section.id === remembered) ?? sections[0];
+  const breadcrumbOverflow = useOverflowTitle<HTMLSpanElement>(current?.label, {
+    enabled: Boolean(
+      breadcrumbEligible &&
+      context.breadcrumbOwner === sectionOwner.current &&
+      context.headerSectionSlot &&
+      current &&
+      activeLabelClipped
+    ),
+  });
   const headerBreadcrumb =
     breadcrumbEligible &&
     context.breadcrumbOwner === sectionOwner.current &&
@@ -262,8 +272,9 @@ export function ReviewInspectorSections({
               /
             </span>
             <span
+              ref={breadcrumbOverflow.ref}
               className="review-track-heading-section truncate"
-              title={current.label}
+              title={breadcrumbOverflow.title}
               data-ui="gallery.videoReview.selectedHeadingSection"
             >
               {current.label}

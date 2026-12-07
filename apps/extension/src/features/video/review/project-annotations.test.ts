@@ -103,6 +103,39 @@ it('converts both annotation planes with Gallery phase through cuts speed and re
   expect(input).toEqual(before);
 });
 
+it('preserves intrinsic clock and end-frame hold for annotations longer than the document after reopen', async () => {
+  const input = await annotationsFixture();
+  input.document.edits = [input.document.edits[0]!];
+  for (const annotation of input.document.advancedContent.annotationEffects!.instances) {
+    annotation.start = 0;
+    annotation.end = 7.5;
+  }
+  const before = structuredClone(input);
+  const result = planReviewProjectConversion(input);
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(result.project)));
+  expect(isExportReadyVideoProject(project)).toBe(true);
+  const annotation = input.document.advancedContent.annotationEffects!.instances[0]!;
+  const document = readReviewAnnotationEffectDocument(input.annotationSnapshots[0]!.source)!;
+  const documentDuration = (document.animation.op - document.animation.ip) / document.animation.fr;
+  const projection = projectReviewAnnotationEffect(
+    annotation,
+    buildReviewTimeMap(input.source.duration, input.document.edits)
+  );
+  expect(projection.duration).toBeGreaterThan(documentDuration);
+  for (const time of [1.5, 4.5, 5.0, 5.75, 6.4]) {
+    const expected = sampleReviewAnnotationEffect(projection, documentDuration, time)!;
+    const plans = resolveEffectRuntimeFramePlans(project, time);
+    expect(plans).toHaveLength(2);
+    for (const plan of plans) {
+      expect(plan.time).toBeCloseTo(expected.time, 7);
+      expect(plan.progress).toBeCloseTo(expected.progress, 7);
+    }
+  }
+  expect(resolveEffectRuntimeFramePlans(project, 6.5)).toEqual([]);
+  expect(input).toEqual(before);
+});
+
 it('refuses unavailable snapshots and retains wholly cut authored intervals without mutating the source', async () => {
   const input = await annotationsFixture();
   expect(planReviewProjectConversion({ ...input, annotationSnapshots: [] }).status).toBe('blocked');
@@ -545,3 +578,57 @@ it.each([
     expect(input).toEqual(before);
   }
 );
+
+it('preserves intrinsic clock across anchored cuts, speed overrun, held tail, and reopen', async () => {
+  const input = await annotationsFixture();
+  input.document.edits = [
+    { id: 'cut', kind: 'cut', start: 2, end: 3, requestedStart: 2, requestedEnd: 3 },
+    {
+      id: 'speed',
+      kind: 'speed',
+      start: 4,
+      end: 6,
+      requestedStart: 4,
+      requestedEnd: 6,
+      rate: 2,
+      audio: 'speed',
+    },
+  ];
+  const visualAnchor = [
+    { start: 0, end: 2, offset: 0, rate: 1 },
+    { start: 3, end: 6, offset: 2.5, rate: 1 },
+    { start: 6, end: 8, offset: 5.5, rate: 1 },
+  ];
+  for (const annotation of input.document.advancedContent.annotationEffects!.instances) {
+    annotation.start = 0;
+    annotation.end = 7.5;
+    annotation.timeDomain = 'result';
+    annotation.visualAnchor = structuredClone(visualAnchor);
+  }
+  const before = structuredClone(input);
+  const result = planReviewProjectConversion(input);
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
+  const reopened = syncProjectDuration(
+    hydrateVideoProject(JSON.parse(JSON.stringify(result.project)))
+  );
+  expect(reopened.version).toBeGreaterThanOrEqual(43);
+  expect(isExportReadyVideoProject(reopened)).toBe(true);
+  const annotation = input.document.advancedContent.annotationEffects!.instances[0]!;
+  const document = readReviewAnnotationEffectDocument(input.annotationSnapshots[0]!.source)!;
+  const documentDuration = (document.animation.op - document.animation.ip) / document.animation.fr;
+  const projection = projectReviewAnnotationEffect(
+    annotation,
+    buildReviewTimeMap(input.source.duration, input.document.edits)
+  );
+  for (const time of [0.5, 2.5, 3.25, 3.75, 3.9, 4.5, 5.5]) {
+    const expected = sampleReviewAnnotationEffect(projection, documentDuration, time)!;
+    const plans = resolveEffectRuntimeFramePlans(reopened, time);
+    expect(plans).toHaveLength(2);
+    for (const plan of plans) {
+      expect(plan.time).toBeCloseTo(expected.time, 7);
+      expect(plan.progress).toBeCloseTo(expected.progress, 7);
+    }
+  }
+  expect(resolveEffectRuntimeFramePlans(reopened, 6)).toEqual([]);
+  expect(input).toEqual(before);
+});

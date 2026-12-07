@@ -387,3 +387,205 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+async function captureSettledScreenshot(page: Page, path: string) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    const transitions = document.getAnimations().filter((animation) => {
+      if (
+        !(animation instanceof CSSTransition) ||
+        animation.playState !== 'running' ||
+        animation.timeline !== document.timeline ||
+        animation.playbackRate <= 0
+      ) {
+        return false;
+      }
+      const endTime = animation.effect?.getComputedTiming().endTime;
+      if (typeof endTime !== 'number' || !Number.isFinite(endTime)) return false;
+      const currentTime = typeof animation.currentTime === 'number' ? animation.currentTime : 0;
+      const remaining = (endTime - currentTime) / animation.playbackRate;
+      return Number.isFinite(remaining) && remaining <= 1000;
+    });
+    if (transitions.length > 0) {
+      let timer: number | undefined;
+      try {
+        await Promise.race([
+          Promise.allSettled(transitions.map((animation) => animation.finished)),
+          new Promise<void>((resolve) => {
+            timer = window.setTimeout(resolve, 1000);
+          }),
+        ]);
+      } finally {
+        if (timer !== undefined) window.clearTimeout(timer);
+      }
+    }
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    );
+  });
+  await page.screenshot({ path, fullPage: false });
+}
+
+for (const variant of [
+  { locale: 'ru' as const, theme: 'light' as const, viewport: { width: 1280, height: 560 } },
+  { locale: 'en' as const, theme: 'dark' as const, viewport: { width: 1920, height: 900 } },
+]) {
+  test(
+    `inspector header icon vs Back, overflow-only titles, and focus modality ` +
+      `(${variant.locale}, ${variant.viewport.width}×${variant.viewport.height})`,
+    async ({ page }, info) => {
+      const host = await startHostServer();
+      const tr = (key: Parameters<typeof translate>[0]) => translate(key, variant.locale);
+      try {
+        await page.setViewportSize(variant.viewport);
+        await applyHarnessBootstrap(page, {
+          preserveMediaLibrary: true,
+          storage: {
+            'sniptale-locale-preference': variant.locale,
+            'sniptale-theme-preference': variant.theme,
+          },
+        });
+        await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${variant.theme}`);
+        await page.locator('[data-ui="gallery.page.root"]').waitFor();
+        await seedReviewVideo(
+          page,
+          'review-vp8-opus.webm',
+          { width: 160, height: 90, duration: 12 },
+          false,
+          false,
+          undefined,
+          undefined,
+          { modeChoice: 'advanced' }
+        );
+        await page.reload();
+        await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+        await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+
+        const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+        const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+        const back = inspector.locator('[data-ui="gallery.videoReview.inspectorBack"]');
+        const trackHeading = inspector.locator('[data-ui="gallery.videoReview.trackHeading"]');
+
+        await dialog
+          .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
+          .click();
+        await expect(trackHeading).toBeVisible();
+        await expect(trackHeading.locator(':scope > svg')).toHaveCount(1);
+        await expect(back).toHaveCount(0);
+
+        const trackTitle = trackHeading.locator('.review-track-heading-title');
+        expect(await trackTitle.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(
+          true
+        );
+        await expect(trackTitle).not.toHaveAttribute('title');
+
+        const longName =
+          variant.locale === 'ru'
+            ? 'Длинное пользовательское название текстового элемента для проверки границ'
+            : 'Long custom text annotation title for overflow-only title verification';
+        await dialog
+          .getByRole('button', { name: tr('gallery.videoReview.annotationTextAdd'), exact: true })
+          .click();
+        const textInspector = inspector.locator(
+          '[data-ui="gallery.videoReview.annotationTextInspector"]'
+        );
+        await expect(textInspector).toBeVisible();
+        const textInput = textInspector.locator('textarea').first();
+        await textInput.fill(longName);
+        await textInput.blur();
+        await expect(back).toBeVisible();
+        await back.click();
+
+        const rowTitle = inspector
+          .locator('[data-ui="gallery.videoReview.trackItems"] .review-history-target')
+          .first();
+        await expect(rowTitle).toBeVisible();
+        await expect(rowTitle).toHaveText(longName);
+        expect(await rowTitle.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+        await expect(rowTitle).toHaveAttribute('title', longName);
+        await captureSettledScreenshot(page, info.outputPath('lane-heading-icon-overflow.png'));
+
+        if (variant.viewport.width === 1920) {
+          const resize = dialog.getByRole('separator', {
+            name: tr('videoEditor.sidebar.resizeInspector'),
+          });
+          await resize.press('End');
+          await expect
+            .poll(() => rowTitle.evaluate((node) => node.scrollWidth <= node.clientWidth))
+            .toBe(true);
+          await expect(rowTitle).not.toHaveAttribute('title');
+          await resize.press('Home');
+          await expect
+            .poll(() => rowTitle.evaluate((node) => node.scrollWidth > node.clientWidth))
+            .toBe(true);
+          await expect(rowTitle).toHaveAttribute('title', longName);
+        }
+
+        const openRow = inspector
+          .locator('[data-ui="gallery.videoReview.trackItems"] .review-track-items-open')
+          .first();
+        await openRow.click();
+        await expect(back).toBeVisible();
+        await expect(trackHeading).toHaveCount(0);
+        await expect(inspector.locator('header h2 svg')).toHaveCount(0);
+        await expect(back).toHaveCSS('outline-style', 'none');
+        const selectedTitle = inspector.locator('header h2 .review-track-heading-title');
+        if (await selectedTitle.evaluate((node) => node.scrollWidth <= node.clientWidth)) {
+          await expect(selectedTitle).not.toHaveAttribute('title');
+        } else {
+          await expect(selectedTitle).toHaveAttribute('title', /.+/);
+        }
+        if (variant.viewport.height <= 560) {
+          const scroll = inspector.locator('.review-inspector-scroll');
+          await scroll.evaluate((node) => {
+            node.scrollTop = node.scrollHeight;
+          });
+          await expect(back).toBeInViewport({ ratio: 1 });
+        }
+        await captureSettledScreenshot(page, info.outputPath('selected-item-back-pointer.png'));
+
+        await back.click();
+        await expect(trackHeading).toBeVisible();
+        await expect(trackHeading.locator(':scope > svg')).toHaveCount(1);
+        await expect(back).toHaveCount(0);
+
+        await openRow.focus();
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Shift+Tab');
+        await expect(openRow).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(back).toBeVisible();
+        await expect(inspector.locator('header h2 svg')).toHaveCount(0);
+        await expect(back).toBeFocused();
+        await expect(back).toHaveCSS('outline-style', 'solid');
+        await expect(back).toHaveCSS('outline-width', '1px');
+        await captureSettledScreenshot(page, info.outputPath('selected-item-back-keyboard.png'));
+
+        await page.keyboard.press('Escape');
+        await expect(back).toHaveCount(0);
+        await expect(trackHeading).toBeVisible();
+        await expect(trackHeading.locator(':scope > svg')).toHaveCount(1);
+        await expect(openRow).toBeFocused();
+
+        if (variant.viewport.width === 1280) {
+          await page.setViewportSize({ width: 1200, height: 560 });
+          const workspaceScroll = dialog.locator('[data-ui="gallery.videoReview.workspaceScroll"]');
+          await expect
+            .poll(() => workspaceScroll.evaluate((node) => node.scrollWidth - node.clientWidth))
+            .toBeGreaterThan(0);
+          await workspaceScroll.evaluate((node) => {
+            node.scrollLeft = node.scrollWidth;
+          });
+          await expect(trackHeading).toBeInViewport({ ratio: 1 });
+          await expect
+            .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+            .toBe(1200);
+          await captureSettledScreenshot(page, info.outputPath('inspector-below-1280.png'));
+        }
+      } finally {
+        host.server.closeAllConnections();
+        await new Promise<void>((resolve) => host.server.close(() => resolve()));
+      }
+    }
+  );
+}

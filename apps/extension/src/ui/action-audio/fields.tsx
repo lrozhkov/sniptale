@@ -146,7 +146,6 @@ export function ActionAudioFields(props: {
         className="flex w-full items-center justify-center gap-2"
         dataUi="gallery.videoReview.actionAudioReset"
         aria-label={translate('gallery.videoReview.actionAudioReset')}
-        title={translate('gallery.videoReview.actionAudioReset')}
         onClick={() => props.onChange(props.targets, null)}
       >
         <RotateCcw size={14} aria-hidden="true" />
@@ -170,7 +169,12 @@ function ActionAudioBoolean(props: {
       onChange={props.onChange}
     />
   ) : (
-    <ToggleField label={props.label} value={props.value === true} onChange={props.onChange} />
+    <ToggleField
+      presentation="segments"
+      label={props.label}
+      value={props.value === true}
+      onChange={props.onChange}
+    />
   );
 }
 

@@ -19,6 +19,7 @@ import { simpleEditConflictMessageKey } from './use-edits';
 import { reviewTrackItems, removeReviewTrackItems, type ReviewTrackItem } from './track-items';
 import type { ReviewInspectorNavigation } from './inspector-navigation';
 import { ReviewSearchField } from './search-field';
+import { TextWithOverflowHint } from '../../ui/compact-inspector-controls/overflow-hint';
 import './action-history.css';
 import './track-items.css';
 
@@ -205,19 +206,16 @@ export function ReviewTrackItemsInspector(props: {
         const actionable = row.selection.kind !== 'none';
         const content = (
           <span className="review-track-items-body">
-            <span className="review-history-target block truncate" title={row.label}>
-              {row.label}
-            </span>
+            <TextWithOverflowHint
+              className="review-history-target block truncate"
+              text={row.label}
+            />
             <span className="review-track-items-meta">
               <span className="shrink-0 tabular-nums">
                 {reviewTimeLabel(row.start)}
                 {row.end > row.start ? ` – ${reviewTimeLabel(row.end)}` : ''}
               </span>
-              {row.detail ? (
-                <span className="truncate" title={row.detail}>
-                  {row.detail}
-                </span>
-              ) : null}
+              {row.detail ? <TextWithOverflowHint className="truncate" text={row.detail} /> : null}
               {row.inactive ? (
                 <span className="review-track-items-status shrink-0">
                   · {translate('gallery.videoReview.trackItemInactive')}

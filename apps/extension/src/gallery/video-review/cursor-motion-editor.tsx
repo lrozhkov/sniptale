@@ -867,12 +867,15 @@ function CursorMotionPill({
     },
     [activeDrag]
   );
+  const suppressPillClick = useRef(false);
+  const suppressMarkerClickId = useRef<string | null>(null);
   useReviewDragEscape(drag, () => {
     activeDrag.current = null;
+    suppressPillClick.current = false;
+    suppressMarkerClickId.current = null;
     setDraft(undefined);
     setPointDraft(null);
   });
-  const suppressClick = useRef(false);
   const display = projection.display;
   const segments = useMemo(() => display.parts.map((part) => part.segment), [display]);
   const displayClock = !!m.visualAnchor;
@@ -905,6 +908,8 @@ function CursorMotionPill({
     if (!isOwnedDrag(d, event)) return;
     drag.current = null;
     clearActiveDrag(d);
+    suppressPillClick.current = false;
+    suppressMarkerClickId.current = null;
     if (d.node.hasPointerCapture(d.pointerId)) d.node.releasePointerCapture(d.pointerId);
     setDraft(undefined);
     setPointDraft(null);
@@ -912,7 +917,8 @@ function CursorMotionPill({
   const down = (event: PointerEvent<HTMLDivElement>) => {
     if (busy || event.button !== 0 || drag.current || activeDrag.current) return;
     event.stopPropagation();
-    suppressClick.current = false;
+    suppressPillClick.current = false;
+    suppressMarkerClickId.current = null;
     lastDragMoved.current = false;
     const target = event.target instanceof Element ? event.target : null;
     const point = target?.closest<HTMLElement>('[data-motion-point]')?.dataset['motionPoint'];
@@ -1039,8 +1045,9 @@ function CursorMotionPill({
         editor.addPointAtResultTime(m.id, display.displayToResult(displayTime));
       }}
       onClick={() => {
-        if (!suppressClick.current) editor.choose(m.id);
-        suppressClick.current = false;
+        suppressMarkerClickId.current = null;
+        if (!suppressPillClick.current) editor.choose(m.id);
+        suppressPillClick.current = false;
       }}
       onKeyDown={(e) => {
         if (e.key === 'Enter') editor.choose(m.id);
@@ -1051,7 +1058,7 @@ function CursorMotionPill({
         if (!isOwnedDrag(d, e)) return;
         e.stopPropagation();
         if (Math.abs(e.clientX - d.x) > 3) {
-          suppressClick.current = true;
+          suppressPillClick.current = true;
           d.moved = true;
         }
         if (!d.moved) return;
@@ -1111,7 +1118,8 @@ function CursorMotionPill({
         if (e.currentTarget.hasPointerCapture(e.pointerId))
           e.currentTarget.releasePointerCapture(e.pointerId);
         if (d.point) {
-          suppressClick.current = true;
+          suppressPillClick.current = true;
+          suppressMarkerClickId.current = d.point;
           if (
             d.moved &&
             d.draftAt !== undefined &&
@@ -1138,6 +1146,7 @@ function CursorMotionPill({
         <span
           key={edge}
           data-motion-edge={edge}
+          style={pointMarkers.length > 0 ? { top: 11 } : undefined}
           className={`${reviewTimelineResizeHandleClassName} ${edge === 'start' ? 'left-0' : 'right-0'}`}
         />
       ))}
@@ -1147,8 +1156,9 @@ function CursorMotionPill({
         markers={pointMarkers}
         verticalBand="top"
         disabled={busy}
-        suppressClickRef={suppressClick}
+        suppressClickIdRef={suppressMarkerClickId}
         onSelect={(id) => {
+          suppressPillClick.current = false;
           if (!busy) editor.selectPoint(m.id, id);
         }}
       />

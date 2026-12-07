@@ -65,7 +65,7 @@ import { useReviewEditorWiring } from './use-review-wiring';
 import { useReviewEditingTools } from './use-review-editing';
 import { useReviewWebcamEditor } from './webcam-editor';
 import { computeQuickEditSceneSize } from '../../features/video/review/advanced/scene';
-import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { buildReviewTimeMap, type ReviewTimeSegment } from '../../features/video/review/timeline';
 
 export function useReviewEditorState(resource: LoadedReview, mappedOriginal = false) {
   const core = useReviewEditorCore(resource, mappedOriginal);
@@ -620,7 +620,40 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
 /** Owns the review session and local selection state. */
 function useReviewEditorBase(resource: LoadedReview) {
   const { session, source } = resource;
-  const snapshot = useReviewSnapshot(session);
+  const rawSnapshot = useReviewSnapshot(session);
+  const previousDocument = useRef<{
+    session: LoadedReview['session'];
+    value: typeof rawSnapshot.document;
+  } | null>(null);
+  const retainedDocument = useMemo(() => {
+    const next = rawSnapshot.document;
+    const previous =
+      previousDocument.current?.session === session ? previousDocument.current.value : undefined;
+    if (!previous) {
+      previousDocument.current = { session, value: next };
+      return next;
+    }
+    const edits = retainReviewJsonField(previous.edits, next.edits);
+    const annotations = retainReviewJsonField(previous.annotations, next.annotations);
+    const canvasComments = retainReviewJsonField(previous.canvasComments, next.canvasComments);
+    const advancedContent = retainReviewJsonField(previous.advancedContent, next.advancedContent);
+    const value =
+      edits === previous.edits &&
+      annotations === previous.annotations &&
+      canvasComments === previous.canvasComments &&
+      advancedContent === previous.advancedContent
+        ? previous
+        : { ...next, edits, annotations, canvasComments, advancedContent };
+    previousDocument.current = { session, value };
+    return value;
+  }, [session, rawSnapshot.document]);
+  const snapshot = useMemo(
+    () =>
+      retainedDocument === rawSnapshot.document
+        ? rawSnapshot
+        : { ...rawSnapshot, document: retainedDocument },
+    [rawSnapshot, retainedDocument]
+  );
   const composer = useReviewComposer(session);
   const exporter = useReviewExport(resource);
   const stopForEdit = useRef<() => void>(() => {});
@@ -750,7 +783,29 @@ function useReviewEditorBase(resource: LoadedReview) {
     publishSelection(value);
   }, []);
   const [selected, setSelected] = useState<ReviewAnnotation | null>(null);
-  const [hovered, setHovered] = useState<ReviewAnnotation | null>(null);
+  const hoveredStore = useMemo(() => {
+    let current: ReviewAnnotation | null = null;
+    const listeners = new Set<() => void>();
+    return {
+      read: () => current,
+      subscribe(listener: () => void) {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+      set(next: ReviewAnnotation | null) {
+        if (current === next) return;
+        current = next;
+        for (const listener of listeners) listener();
+      },
+    };
+  }, []);
+  const hoveredAnnotation = useMemo(
+    () => ({ read: hoveredStore.read, subscribe: hoveredStore.subscribe }),
+    [hoveredStore]
+  );
+  const setHovered = hoveredStore.set;
   const [voiceoverSilent, setVoiceoverSilent] = useState(false);
   const [pendingKeyPress, setPendingKeyPressState] = useState<ReviewPendingKeyPress | null>(null);
   const pendingKeyPressRef = useRef<ReviewPendingKeyPress | null>(null);
@@ -777,7 +832,8 @@ function useReviewEditorBase(resource: LoadedReview) {
   }, [selectActive, setPendingKeyPress]);
   useEffect(() => {
     setPendingKeyPress(null);
-  }, [session, resource.url, setPendingKeyPress]);
+    hoveredStore.set(null);
+  }, [session, resource.url, setPendingKeyPress, hoveredStore]);
   const {
     actionBusy,
     isBusy,
@@ -951,7 +1007,7 @@ function useReviewEditorBase(resource: LoadedReview) {
     setSelection,
     selected,
     setSelected,
-    hovered,
+    hoveredAnnotation,
     setHovered,
     voiceoverSilent,
     setVoiceoverSilent,
@@ -1026,7 +1082,7 @@ function useReviewEditorTimeline(
     playheadClock,
     seek,
     play,
-    timeline,
+    timeline: rawTimeline,
     playbackRange,
     setPlaybackRange,
     onEnded,
@@ -1075,6 +1131,24 @@ function useReviewEditorTimeline(
     silent: voiceoverSilent,
     mappedOriginal,
   });
+  const previousTimeMap = useRef<{
+    session: LoadedReview['session'];
+    value: typeof rawTimeline.timeMap;
+  } | null>(null);
+  const timeMap = useMemo(() => {
+    const previous =
+      previousTimeMap.current?.session === session ? previousTimeMap.current.value : undefined;
+    const value =
+      previous && sameReviewTimeSegments(previous.getSegments(), rawTimeline.timeMap.getSegments())
+        ? previous
+        : rawTimeline.timeMap;
+    previousTimeMap.current = { session, value };
+    return value;
+  }, [session, rawTimeline.timeMap]);
+  const timeline = useMemo(
+    () => (timeMap === rawTimeline.timeMap ? rawTimeline : { ...rawTimeline, timeMap }),
+    [rawTimeline, timeMap]
+  );
   base.commandRuntime.current = {
     readPosition,
     pauseAt,
@@ -1153,8 +1227,16 @@ function assembleReviewEditorState(
   core: ReturnType<typeof useReviewEditorCore>,
   wiring: ReturnType<typeof useReviewEditorWiring>
 ) {
-  const { snapshot, composer, advancedState, selected, hovered, setActiveSelection, time, cuts } =
-    core;
+  const {
+    snapshot,
+    composer,
+    advancedState,
+    selected,
+    hoveredAnnotation,
+    setActiveSelection,
+    time,
+    cuts,
+  } = core;
   const { audio, text, canvasComments, comments, telemetry, projected } = wiring;
   const heldAudio = reviewHeldAudioSelectionPlacement(core.activeSelection, core.advanced);
   const audible = reviewIndependentAudioSelectionRange(core.activeSelection, core.advanced);
@@ -1284,10 +1366,10 @@ function assembleReviewEditorState(
         comments.add(marker, context);
       });
     },
-    displayRegion: reviewRegion(
+    displayRegion: reviewAnnotationDisplayRegion(
       time,
       composer.annotation,
-      hovered,
+      hoveredAnnotation.read(),
       selected,
       snapshot.document.annotations
     ),
@@ -1389,8 +1471,50 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
   };
 }
 
+function retainReviewJsonField<T>(previous: T, next: T): T {
+  return Object.is(previous, next) || JSON.stringify(previous) === JSON.stringify(next)
+    ? previous
+    : next;
+}
+
+function sameReviewTimeSegments(
+  previous: readonly ReviewTimeSegment[],
+  next: readonly ReviewTimeSegment[]
+): boolean {
+  if (previous === next) return true;
+  if (previous.length !== next.length) return false;
+  for (let index = 0; index < previous.length; index += 1) {
+    const left = previous[index]!;
+    const right = next[index]!;
+    if (
+      left.sourceStart !== right.sourceStart ||
+      left.sourceEnd !== right.sourceEnd ||
+      left.resultStart !== right.resultStart ||
+      left.resultEnd !== right.resultEnd ||
+      left.kind !== right.kind ||
+      left.rate !== right.rate ||
+      left.freezeId !== right.freezeId ||
+      left.frameTime !== right.frameTime ||
+      left.frameDuration !== right.frameDuration
+    )
+      return false;
+    const leftCovered = left.coveredFreezes;
+    const rightCovered = right.coveredFreezes;
+    if (leftCovered === rightCovered) continue;
+    if (!leftCovered || !rightCovered || leftCovered.length !== rightCovered.length) return false;
+    for (let coveredIndex = 0; coveredIndex < leftCovered.length; coveredIndex += 1) {
+      if (
+        leftCovered[coveredIndex]!.id !== rightCovered[coveredIndex]!.id ||
+        leftCovered[coveredIndex]!.duration !== rightCovered[coveredIndex]!.duration
+      )
+        return false;
+    }
+  }
+  return true;
+}
+
 /** Draft and hover overlays take precedence; saved selections follow current history. */
-function reviewRegion(
+export function reviewAnnotationDisplayRegion(
   time: number,
   draft: ReviewAnnotation | null,
   hovered: ReviewAnnotation | null,

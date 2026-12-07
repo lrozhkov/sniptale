@@ -5,7 +5,14 @@ import type {
 } from './preview-presentation-state';
 import type { ReviewWatermarkEditingAvailability } from './watermark-overlay';
 import { useReviewZoomPreview, type useReviewZoomEditor } from './zoom-editor';
-import { startTransition, useLayoutEffect, useRef, type ReactNode } from 'react';
+import {
+  startTransition,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
+import { reviewAnnotationDisplayRegion } from './use-editor-state';
 import type { ReviewPlaybackPresentationClock } from './playback-presentation-clock';
 import type { createReviewTimeMap } from '../../features/video/review/timeline';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
@@ -91,6 +98,13 @@ interface ReviewPreviewOverlays {
   advanced: boolean;
   selection?: ReviewSelection | undefined;
   region: StageProps['region'];
+  hoveredAnnotation?:
+    | {
+        read(): ReviewAnnotation | null;
+        subscribe(listener: () => void): () => void;
+      }
+    | undefined;
+  selectedAnnotation?: ReviewAnnotation | null | undefined;
   annotation?: ReviewAnnotation | undefined;
   zoom: ZoomCommands;
   authoredZoom: QuickEditAdvancedState['zoom'];
@@ -292,10 +306,27 @@ function ReviewPreviewContent(props: SurfaceProps) {
   );
 }
 
+const readEmptyHoveredAnnotation = () => null;
+const subscribeEmptyHoveredAnnotation = () => () => {};
+
 function ReviewPreviewStage(
   props: SurfaceProps & { fullscreen: boolean; focusInteracting: boolean }
 ) {
   const { scene, request, overlays, status, commands, sample } = props;
+  const hoveredAnnotation = useSyncExternalStore(
+    overlays.hoveredAnnotation?.subscribe ?? subscribeEmptyHoveredAnnotation,
+    overlays.hoveredAnnotation?.read ?? readEmptyHoveredAnnotation
+  );
+  const stageTime = request.timeMap.timelineToSource(sample.resultTime) ?? sample.sourceTime;
+  const region = overlays.hoveredAnnotation
+    ? reviewAnnotationDisplayRegion(
+        stageTime,
+        overlays.annotation ?? null,
+        hoveredAnnotation,
+        overlays.selectedAnnotation ?? null,
+        scene.annotations
+      )
+    : overlays.region;
   const sceneAvailable = !status.playing && !status.exporting && !overlays.annotation;
   const sceneEditable = sceneAvailable && !status.busy;
   return (
@@ -409,7 +440,7 @@ function ReviewPreviewStage(
       windowHeader={scene.windowHeader}
       video={request.video}
       drawing={!!overlays.annotation && !status.playing && !status.busy}
-      region={overlays.region}
+      region={region}
       zoomRegions={scene.zoomRegions}
       background={scene.background}
       outputTime={sample.resultTime}
@@ -423,7 +454,7 @@ function ReviewPreviewStage(
       annotations={scene.annotations}
       canvasComments={overlays.canvasComments}
       overlaysVisible={scene.overlaysVisible}
-      time={request.timeMap.timelineToSource(sample.resultTime) ?? sample.sourceTime}
+      time={stageTime}
       busy={status.busy}
       onRegion={commands.onRegion}
       onReady={commands.onReady}

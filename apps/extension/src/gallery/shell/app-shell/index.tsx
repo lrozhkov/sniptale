@@ -1,4 +1,9 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createFloatingFocusOwner } from '@sniptale/ui/floating-interactions/focus-owner';
+import {
+  FloatingFocusOwnerProvider,
+  useFloatingFocusOwner,
+} from '../../../composition/frame-annotation-controls/popover/hooks';
 import { usePageLocaleMetadata } from '../../../platform/i18n';
 import { useCommandPaletteHotkey } from '../../../ui/command-palette/hotkey';
 import { GalleryCommandPalette } from '../command-palette';
@@ -9,6 +14,28 @@ import { useGalleryAppState } from '../../state';
 import { createRuntimeMessagingTransport } from '../../../platform/runtime-messaging';
 
 const galleryRuntimeMessaging = createRuntimeMessagingTransport();
+
+function GalleryFocusOwnerRoot({ children }: { children: ReactNode }) {
+  const focusOwner = useMemo(
+    () =>
+      createFloatingFocusOwner({
+        getModalityRoot: () => (typeof document === 'undefined' ? null : document.documentElement),
+      }),
+    []
+  );
+  useEffect(() => focusOwner.bind(), [focusOwner]);
+  return (
+    <FloatingFocusOwnerProvider focusOwner={focusOwner}>{children}</FloatingFocusOwnerProvider>
+  );
+}
+
+function GalleryFocusOwnerScope({ children }: { children: ReactNode }) {
+  const existingOwner = useFloatingFocusOwner();
+  if (existingOwner) {
+    return <>{children}</>;
+  }
+  return <GalleryFocusOwnerRoot>{children}</GalleryFocusOwnerRoot>;
+}
 
 export function GalleryApp() {
   usePageLocaleMetadata('gallery.app.documentTitle');
@@ -27,7 +54,7 @@ export function GalleryApp() {
   });
 
   return (
-    <>
+    <GalleryFocusOwnerScope>
       <GalleryAppBindings
         controller={controller}
         actions={actions}
@@ -42,6 +69,6 @@ export function GalleryApp() {
         onClose={() => setCommandPaletteOpen(false)}
         onRefresh={handleRefreshAll}
       />
-    </>
+    </GalleryFocusOwnerScope>
   );
 }

@@ -46,6 +46,7 @@ export function createReviewLiveSeekQueue(
 ) {
   const controller = new AbortController();
   let renderer: Renderer | null = null;
+  let opening: Promise<Renderer> | null = null;
   let pass = 0;
   let previous: number | null = null;
   let direction = 0;
@@ -76,13 +77,27 @@ export function createReviewLiveSeekQueue(
     sampleTime: (request) => request?.time ?? 0,
     async prepare() {
       if (!renderer) {
-        const opened = await open(controller.signal);
-        if (disposed) {
-          opened.dispose();
-          throw new ReviewObsoletePresentation();
+        if (!opening) {
+          const pending: Promise<Renderer> = open(controller.signal).then(
+            (opened) => {
+              if (opening === pending) opening = null;
+              if (disposed) {
+                opened.dispose();
+                throw new ReviewObsoletePresentation();
+              }
+              renderer = opened;
+              return opened;
+            },
+            (error) => {
+              if (opening === pending) opening = null;
+              throw error;
+            }
+          );
+          opening = pending;
         }
-        renderer = opened;
+        await opening;
       }
+      if (disposed || !renderer) throw new ReviewObsoletePresentation();
       return { value: renderer, release() {} };
     },
     capture(_renderer, time) {
@@ -294,10 +309,12 @@ export function useReviewLiveSeek(
     clickCues,
   ]);
   const anchorTime = enabled && !blocked ? state.resultTime : null;
+  const hoverAnchor = useRef<{ value: number | null } | null>(null);
+  const previousAnchor = useRef(anchorTime);
   useEffect(() => {
+    hoverAnchor.current = null;
     if (!handoff.current) dismiss();
     if (!enabled || blocked || !input) return;
-    const anchor = latest.current.time;
     const owner = createReviewLiveSeekQueue(
       async (signal) => {
         const history =
@@ -342,7 +359,8 @@ export function useReviewLiveSeek(
         }
       },
       (frame, time) => {
-        if (handoff.current || anchor !== latest.current.time) return;
+        const anchor = hoverAnchor.current;
+        if (handoff.current || !anchor || anchor.value !== latest.current.time) return;
         const node = host.current;
         if (!node) return;
         frame.canvas.className = 'absolute inset-0 h-full w-full';
@@ -353,9 +371,9 @@ export function useReviewLiveSeek(
         front.current = frame;
         previousFront?.release();
         const previous = shown.current;
-        shown.current = { input, anchor, time };
+        shown.current = { input, anchor: anchor.value, time };
         // Coordinates and completed pixels advance independently of editor React commits.
-        if (!previous || previous.input !== input || previous.anchor !== anchor)
+        if (!previous || previous.input !== input || previous.anchor !== anchor.value)
           setPresented(shown.current);
         return true;
       },
@@ -363,27 +381,27 @@ export function useReviewLiveSeek(
     );
     queue.current = owner;
     const leave = () => {
+      hoverAnchor.current = null;
       cancelHandoff();
       owner.request(null);
     };
     window.addEventListener('blur', leave);
     return () => {
+      hoverAnchor.current = null;
       window.removeEventListener('blur', leave);
       if (queue.current === owner) queue.current = null;
       owner.dispose();
     };
-  }, [
-    input,
-    enabled,
-    blocked,
-    anchorTime,
-    resource,
-    source,
-    advanced,
-    edits,
-    dismiss,
-    cancelHandoff,
-  ]);
+  }, [input, enabled, blocked, resource, source, advanced, edits, dismiss, cancelHandoff]);
+  useEffect(() => {
+    if (previousAnchor.current === anchorTime) return;
+    previousAnchor.current = anchorTime;
+    hoverAnchor.current = null;
+    if (!handoff.current) {
+      queue.current?.request(null);
+      dismiss();
+    }
+  }, [anchorTime, dismiss]);
   useLayoutEffect(() => {
     mainFrame.current = null;
     if (handoff.current && handoff.current.frame.input !== input) cancelHandoff();
@@ -395,6 +413,7 @@ export function useReviewLiveSeek(
   const hover = useCallback(
     (time: number | null, resultTime?: number) => {
       if (handoff.current && time !== null) return;
+      hoverAnchor.current = time === null ? null : { value: latest.current.time };
       const result = time === null ? null : (resultTime ?? map.sourceToTimeline(time));
       const end = map.getDuration();
       queue.current?.request(
@@ -406,6 +425,7 @@ export function useReviewLiveSeek(
     [map]
   );
   const clear = useCallback(() => {
+    hoverAnchor.current = null;
     cancelHandoff();
     queue.current?.request(null);
   }, [cancelHandoff]);
@@ -414,6 +434,7 @@ export function useReviewLiveSeek(
     const frame = shown.current;
     const current = latest.current;
     if (!frame || !current.enabled || current.blocked || frame.anchor !== current.time) return;
+    hoverAnchor.current = null;
     handoff.current = { frame, target: null, resource: current.resource };
     queue.current?.request(null);
     setPresented(frame);

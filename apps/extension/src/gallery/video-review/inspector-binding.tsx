@@ -431,7 +431,6 @@ export function ReviewInspectorBinding({
   const selectedMarkers = pendingMarker
     ? [...model.projected.markers, pendingMarker]
     : model.projected.markers;
-  const [historySelection, setHistorySelection] = useState<typeof state.model.activeSelection>();
   const active = useRef(true);
   const live = useRef({ session: state.session, resource });
   live.current = { session: state.session, resource };
@@ -483,11 +482,10 @@ export function ReviewInspectorBinding({
     />
   );
   const openHistorySelection = (
-    selection: ReviewInspectorModel['activeSelection'],
+    _selection: ReviewInspectorModel['activeSelection'],
     trigger?: HTMLElement,
     keyboard = false
   ) => {
-    setHistorySelection(selection);
     if (trigger && navigation.openFromList) navigation.openFromList(trigger, { keyboard });
     else navigation.setSection('selected');
   };
@@ -764,11 +762,6 @@ export function ReviewInspectorBinding({
                 {...timelineSelectionProps}
               >
                 <ReviewSelectionBinding
-                  onBackToHistory={
-                    state.model.activeSelection === historySelection
-                      ? () => navigation.setSection('history')
-                      : undefined
-                  }
                   selectedMarkers={selectedMarkers}
                   state={state}
                   resource={resource}
@@ -1180,7 +1173,6 @@ function ReviewScenePropertiesBinding({
 
 /** Wires selected-object controls to the existing state writers and preview clock. */
 function ReviewSelectionBinding({
-  onBackToHistory,
   selectedMarkers,
   state,
   resource,
@@ -1192,7 +1184,6 @@ function ReviewSelectionBinding({
   resource: LoadedReview;
   audio: ReviewInspectorAudio;
   canvasComments: ReturnType<typeof useCanvasComments>;
-  onBackToHistory?: (() => void) | undefined;
 }) {
   const position = state.media.readPosition();
   const video = {
@@ -1331,7 +1322,6 @@ function ReviewSelectionBinding({
       onClickAnimation={(ids, patch) =>
         changeRecordedClicks(recordedPresentation(state), ids, patch)
       }
-      {...(onBackToHistory ? { onOpenHistory: onBackToHistory } : {})}
       markers={selectedMarkers}
       onFocus={(region) => focusRecordedAction(state, region)}
       onPreviewFrame={(time) => {

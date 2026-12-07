@@ -220,25 +220,74 @@ export function reviewPlaneLane(
   return 'gap';
 }
 
+type PlanePreviewSnapshot = {
+  source: Extract<ReviewAnchor, { kind: 'range' }> | null;
+  track: Extract<ReviewAnchor, { kind: 'range' }> | null;
+};
+
+const EMPTY_PLANE_PREVIEW: PlanePreviewSnapshot = { source: null, track: null };
+
+function createPlanePreviewSource() {
+  let current: PlanePreviewSnapshot = EMPTY_PLANE_PREVIEW;
+  const listeners = new Set<() => void>();
+  return {
+    read: () => current,
+    readSource: () => current.source,
+    readTrack: () => current.track,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    publish(next: PlanePreviewSnapshot) {
+      if (current.source === next.source && current.track === next.track) return;
+      current = next.source === null && next.track === null ? EMPTY_PLANE_PREVIEW : next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+export type ReviewTimelinePlanePreviewSource = ReturnType<typeof createPlanePreviewSource>;
+
 /** Plane interaction state: seek, range dragging, and Escape restore; render stays separate. */
 export function useReviewTimelinePlaneDrag(props: PlaneDragProps) {
   const plane = useRef<HTMLDivElement>(null);
   const drag = useRef<PlaneDragState | null>(null);
-  const [sourcePreview, setSourcePreview] = useState<PlaneDragState['range']>(null);
+  const [previewSource] = useState(createPlanePreviewSource);
+  const publishPreview = useCallback(
+    (current: PlaneDragState | null) => {
+      if (!current?.range) {
+        previewSource.publish(EMPTY_PLANE_PREVIEW);
+        return;
+      }
+      if (current.lane === 'source') {
+        previewSource.publish({ source: current.range, track: null });
+      } else if (current.lane === 'text' || current.lane === 'track') {
+        previewSource.publish({ source: null, track: current.range });
+      } else {
+        previewSource.publish(EMPTY_PLANE_PREVIEW);
+      }
+    },
+    [previewSource]
+  );
   const commitRange = (current: PlaneDragState) => {
     if (!current.range) return;
     if (current.lane === 'focus') {
       props.onFocusRangePreview?.(null);
       props.onFocusRangeCommit?.(current.range);
-    } else if (current.lane === 'text' && current.capability === 'text')
-      props.onTextRangeCommit?.(current.range);
-    else if (current.lane === 'text' || current.lane === 'track')
-      props.onTrackRangeCommit?.(current.range);
-    else props.onRangeCommit?.(current.range);
+    } else {
+      props.onSelect(current.range);
+      if (current.lane === 'text' && current.capability === 'text')
+        props.onTextRangeCommit?.(current.range);
+      else if (current.lane === 'text' || current.lane === 'track')
+        props.onTrackRangeCommit?.(current.range);
+      else props.onRangeCommit?.(current.range);
+    }
   };
   const restore = (current: PlaneDragState) => {
     current.cancelled = true;
-    setSourcePreview(null);
+    publishPreview(null);
     if (current.lane === 'focus') props.onFocusRangePreview?.(null);
     if (!current.admitted) return;
     props.onSeek(current.time, false);
@@ -257,13 +306,18 @@ export function useReviewTimelinePlaneDrag(props: PlaneDragProps) {
     plane,
     drag,
     restore,
+    clearPreview: () => publishPreview(null),
     capability,
   });
   return {
     plane,
-    sourcePreview: drag.current?.lane === 'source' ? sourcePreview : null,
-    trackPreview:
-      drag.current?.lane === 'text' || drag.current?.lane === 'track' ? sourcePreview : null,
+    previewSource,
+    get sourcePreview() {
+      return previewSource.readSource();
+    },
+    get trackPreview() {
+      return previewSource.readTrack();
+    },
     activeLane: () => drag.current?.lane,
     onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => {
       if (event.button !== 0) return;
@@ -305,7 +359,7 @@ export function useReviewTimelinePlaneDrag(props: PlaneDragProps) {
         cancelled: false,
       };
       drag.current = current;
-      setSourcePreview(null);
+      publishPreview(null);
       event.currentTarget.setPointerCapture(event.pointerId);
       (props.beforeAction ?? ((action) => action()))(() => {
         if (!lifetime.canAdmit(current)) return;
@@ -314,10 +368,7 @@ export function useReviewTimelinePlaneDrag(props: PlaneDragProps) {
         props.onSeek(time);
         if (current.range) {
           if (lane === 'focus') props.onFocusRangePreview?.(current.range);
-          else {
-            if (!current.ended) setSourcePreview(current.range);
-            props.onSelect(current.range);
-          }
+          else if (!current.ended) publishPreview(current);
         } else if (
           lane !== 'source' ||
           props.selection.kind !== 'range' ||
@@ -345,17 +396,14 @@ export function useReviewTimelinePlaneDrag(props: PlaneDragProps) {
       };
       if (current.admitted) {
         if (current.lane === 'focus') props.onFocusRangePreview?.(current.range);
-        else {
-          setSourcePreview(current.range);
-          props.onSelect(current.range);
-        }
+        else publishPreview(current);
       }
     },
     onPointerUp: (event: React.PointerEvent<HTMLDivElement>) => {
       const current = drag.current;
       if (!current || event.pointerId !== current.pointerId) return;
       drag.current = null;
-      setSourcePreview(null);
+      publishPreview(null);
       current.ended = true;
       if (event.currentTarget.hasPointerCapture(event.pointerId))
         event.currentTarget.releasePointerCapture(event.pointerId);
@@ -378,11 +426,14 @@ function useReviewPlaneDragLifetime(props: {
   drag: MutableRefObject<PlaneDragState | null>;
   capability: PlaneCapability;
   restore(current: PlaneDragState): void;
+  clearPreview(): void;
 }) {
-  const { plane, drag, restore } = props;
+  const { plane, drag, restore, clearPreview } = props;
   const mounted = useRef(true);
   const capability = useRef(props.capability);
   capability.current = props.capability;
+  const clear = useRef(clearPreview);
+  clear.current = clearPreview;
   const canAdmit = useCallback(
     (current: PlaneDragState) =>
       mounted.current &&
@@ -413,6 +464,7 @@ function useReviewPlaneDragLifetime(props: {
     mounted.current = false;
     const current = drag.current;
     drag.current = null;
+    clear.current();
     if (current) {
       current.cancelled = true;
       release(current);

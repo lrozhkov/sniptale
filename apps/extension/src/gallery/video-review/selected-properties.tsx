@@ -706,6 +706,7 @@ function SelectedEdit(props: Pick<SelectedPropertiesProps, 'editing' | 'advanced
             }}
           />
           <ToggleField
+            presentation="segments"
             label={translate('gallery.videoReview.freezeShiftCamera')}
             value={selected.shiftCamera !== false}
             disabled={busy}
@@ -714,6 +715,7 @@ function SelectedEdit(props: Pick<SelectedPropertiesProps, 'editing' | 'advanced
             }
           />
           <ToggleField
+            presentation="segments"
             label={translate('gallery.videoReview.freezeShiftAudio')}
             value={selected.shiftAudio !== false}
             disabled={busy}
@@ -728,7 +730,7 @@ function SelectedEdit(props: Pick<SelectedPropertiesProps, 'editing' | 'advanced
               <ReviewButton
                 selectionAction="delete"
                 label={translate('gallery.videoReview.deleteSelected')}
-                className={reviewDeleteButtonClassName}
+                className={`${reviewDeleteButtonClassName} !w-full justify-start`}
                 disabled={busy}
                 onClick={() => void editing.commands.remove(selected.id)}
               >

@@ -48,7 +48,7 @@ export function ReviewCaptionSceneControls(props: {
   return (
     <div className="sniptale-parameter-stack" data-ui="gallery.videoReview.captionScene">
       <ToggleField
-        showStatus
+        presentation="segments"
         value={settings.enabled}
         disabled={props.disabled}
         label={translate('gallery.videoReview.captionsEnabled')}
@@ -84,7 +84,7 @@ export function ReviewFragmentCaptionControls(props: {
   const style = (
     <>
       <ToggleField
-        showStatus
+        presentation="segments"
         value={!fragment.style}
         disabled={props.disabled}
         label={translate('gallery.videoReview.captionInherit')}
@@ -106,7 +106,7 @@ export function ReviewFragmentCaptionControls(props: {
   return (
     <>
       <ToggleField
-        showStatus
+        presentation="segments"
         label={translate('gallery.videoReview.textFragmentShown')}
         value={fragment.showInVideo}
         disabled={props.disabled}

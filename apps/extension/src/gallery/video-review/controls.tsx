@@ -9,7 +9,11 @@ import type { InspectorDisclosureProps } from '../../ui/compact-inspector-contro
 import { ContentToolbarGroup } from '@sniptale/ui/content-toolbar';
 import { useInspectorDisclosure } from '../../composition/inspector-disclosures/state';
 import { translate, formatNumber, useAppLocale } from '../../platform/i18n';
-import { useContext, useLayoutEffect, useRef } from 'react';
+import { isValidElement, useContext, useLayoutEffect, useRef } from 'react';
+import {
+  useOverflowHintScope,
+  useOverflowTitle,
+} from '../../ui/compact-inspector-controls/overflow-hint';
 import { useCommandPress } from '@sniptale/ui/control-language/press';
 import {
   ReviewIntervalMap,
@@ -232,6 +236,16 @@ export function ReviewInterval({
 /** Inline parameter selectors use the same geometry and typography as numeric rows. */
 export const reviewSelectFieldClassName = 'w-full min-w-0';
 
+function hasVisibleButtonText(node: ReactNode): boolean {
+  if (typeof node === 'string') return node.trim().length > 0;
+  if (typeof node === 'number') return true;
+  if (Array.isArray(node)) return node.some(hasVisibleButtonText);
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return node.props.children !== undefined && hasVisibleButtonText(node.props.children);
+  }
+  return false;
+}
+
 /** Same control language as the gallery inspector, with a stable accessible label. */
 export function ReviewButton({
   selectionAction,
@@ -243,6 +257,7 @@ export function ReviewButton({
   toolbarPriority = 6,
   children,
   className = '',
+  title,
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   label: string;
@@ -258,6 +273,15 @@ export function ReviewButton({
   const press = useCommandPress(props);
   const actionSlots = useContext(ReviewSelectionCommandSlotsContext);
   const menuItem = useContext(ReviewCommandMenuContext);
+  const useOverflow = useOverflowHintScope();
+  const visibleText =
+    toolbarLabel === undefined && (children === undefined || hasVisibleButtonText(children));
+  const overflowTitle = useOverflowTitle<HTMLSpanElement>(label, {
+    enabled: useOverflow && visibleText && title === undefined,
+    matchDescendantsSelector: 'span',
+  });
+  const resolvedTitle =
+    title !== undefined ? title : useOverflow && visibleText ? overflowTitle.title : label;
   const tone = primary
     ? getControlPrimaryButtonClassName()
     : getControlSecondaryButtonClassName({ density: 'compact' });
@@ -271,7 +295,7 @@ export function ReviewButton({
   const button = (
     <button
       type="button"
-      title={label}
+      title={resolvedTitle}
       aria-label={label}
       role={menuItem ? 'menuitem' : undefined}
       data-review-toolbar-button={toolbarLabel === undefined ? undefined : ''}
@@ -287,9 +311,11 @@ export function ReviewButton({
       data-selection-action={selectionAction}
       className={`review-command ${tone}
       !h-8 !min-h-8 !rounded-[var(--sniptale-radius-sm)]
-      !px-2 outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-accent)] ${className}`}
+      !px-2 outline-none focus-visible:outline focus-visible:outline-1
+      focus-visible:outline-offset-[-1px]
+      focus-visible:outline-[var(--sniptale-color-field-focus)] ${className}`}
     >
-      <span className="review-command-content sniptale-command-content">
+      <span ref={overflowTitle.ref} className="review-command-content sniptale-command-content">
         {children ?? label}
         {toolbarLabel !== undefined ? (
           <span data-review-toolbar-label aria-hidden="true">

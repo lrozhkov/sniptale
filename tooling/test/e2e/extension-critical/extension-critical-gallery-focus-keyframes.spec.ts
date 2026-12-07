@@ -360,6 +360,43 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expect(focus).toHaveAttribute('aria-pressed', 'true');
       await expect(markers).toHaveCount(2);
       await expect.poll(() => interiorKeyPositions(page)).toEqual(initial);
+
+      const clickVisibleKeyframeFirstHit = async (marker: Locator) => {
+        const glyph = marker.locator('span').first();
+        await expect(glyph).toBeVisible();
+        const glyphBox = (await glyph.boundingBox())!;
+        const hit = {
+          x: glyphBox.x + glyphBox.width / 2,
+          y: glyphBox.y + glyphBox.height / 2,
+        };
+        expect(
+          await marker.evaluate(
+            (node, point) => node.contains(document.elementFromPoint(point.x, point.y)),
+            hit
+          )
+        ).toBe(true);
+        await page.mouse.click(hit.x, hit.y);
+        await expect(marker).toHaveAttribute('aria-pressed', 'true');
+        await expect(pointDrawer(inspector)).toBeVisible();
+      };
+
+      await expect(first).toHaveAttribute('aria-pressed', 'false');
+      await expect(pointDrawer(inspector)).toBeHidden();
+      await clickVisibleKeyframeFirstHit(first);
+      await clickVisibleKeyframeFirstHit(focus.locator('[data-focus-boundary-mark="start"]'));
+
+      await page.mouse.click(away.x, empty.y);
+      await expect(focus).toHaveAttribute('aria-pressed', 'false');
+      await page.mouse.move(empty.x, empty.y);
+      await expect(second).toHaveCSS('opacity', '1');
+      await clickVisibleKeyframeFirstHit(second);
+
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        );
+      });
       await page.screenshot({
         path: info.outputPath('focus-keyframe-markers.png'),
         fullPage: false,
@@ -423,6 +460,11 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expect.poll(points).toEqual(original);
       const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
       await backToPointList(inspector);
+      const pathTab = inspector.getByRole('tab', {
+        name: translate('gallery.videoReview.cursorMotionPathTitle', locale),
+        exact: true,
+      });
+      if (await pathTab.isVisible()) await pathTab.click();
       const rows = inspector.locator('[data-motion-point-row]');
       await expect(rows.first()).toContainText(
         translate('gallery.videoReview.focusKeyStart', locale)
@@ -1548,9 +1590,33 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       const keyBlur = drawer.locator(
         '[data-ui="gallery.videoReview.motionBlurSettings"][data-phase="key"]'
       );
-      await keyBlur
-        .getByLabel(translate('gallery.videoReview.motionBlur', locale), { exact: true })
-        .click();
+      const blurGroup = keyBlur.getByRole('radiogroup', {
+        name: translate('gallery.videoReview.motionBlur', locale),
+        exact: true,
+      });
+      if (await blurGroup.count()) {
+        const blurOff = blurGroup.getByRole('radio', {
+          name: translate('shared.ui.stateChoice.off', locale),
+          exact: true,
+        });
+        const blurOn = blurGroup.getByRole('radio', {
+          name: translate('shared.ui.stateChoice.on', locale),
+          exact: true,
+        });
+        await expect(blurOff).toHaveAttribute('aria-checked', 'true');
+        await expect(blurOn).toHaveAttribute('aria-checked', 'false');
+        await blurOn.click();
+        await expect(blurOn).toHaveAttribute('aria-checked', 'true');
+        await expect(blurOff).toHaveAttribute('aria-checked', 'false');
+      } else {
+        const blurSwitch = keyBlur.getByRole('switch', {
+          name: translate('gallery.videoReview.motionBlur', locale),
+          exact: true,
+        });
+        await expect(blurSwitch).toHaveAttribute('aria-checked', 'false');
+        await blurSwitch.click();
+        await expect(blurSwitch).toHaveAttribute('aria-checked', 'true');
+      }
       const strengthName = translate('gallery.videoReview.motionBlurStrength', locale);
       await keyBlur.getByRole('button', { name: strengthName, exact: true }).click();
       const strength = keyBlur.getByRole('spinbutton', { name: strengthName, exact: true });

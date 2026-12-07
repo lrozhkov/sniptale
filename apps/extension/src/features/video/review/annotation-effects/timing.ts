@@ -113,11 +113,12 @@ export function sampleReviewAnnotationEffect(
   const slice = activeReviewAnnotationSlice(projection, globalResultTime);
   if (!slice) return null;
   const rate = slice.rate ?? 1;
-  const progress = (slice.offset + (globalResultTime - slice.start) * rate) / projection.duration;
+  const elapsed = slice.offset + (globalResultTime - slice.start) * rate;
+  const time = Math.min(documentDuration, Math.max(0, elapsed));
   return {
-    time: progress * documentDuration,
-    progress,
-    playbackRate: (rate * documentDuration) / projection.duration,
+    time,
+    progress: time / documentDuration,
+    playbackRate: rate,
   };
 }
 

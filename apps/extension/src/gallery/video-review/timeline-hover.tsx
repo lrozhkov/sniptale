@@ -53,6 +53,7 @@ export type ReviewPlacementHints = Partial<
   Record<'source' | 'focus' | 'original', string | undefined>
 >;
 type HoverOptions = {
+  plane?: RefObject<HTMLDivElement | null> | undefined;
   onPreview?: ((time: number | null) => void) | undefined;
   placementHints?: ReviewPlacementHints | undefined;
   busy: boolean;
@@ -79,15 +80,73 @@ const cursorSvg = [
 ].join('');
 const rangeCursor = `url("data:image/svg+xml,${encodeURIComponent(cursorSvg)}") 4 16, cell`;
 
+function hoverPresentation(
+  lane: HoverLane | null,
+  busy: boolean,
+  placementHints: ReviewPlacementHints | undefined
+) {
+  const reason =
+    lane && (lane === 'source' || lane === 'focus' || lane === 'original')
+      ? placementHints?.[lane]
+      : undefined;
+  const cursor = reason
+    ? 'crosshair'
+    : !busy && lane && lane !== 'seek' && lane !== 'text' && lane !== 'track'
+      ? rangeCursor
+      : 'default';
+  return { reason, cursor };
+}
+
+function applyPlaneHoverPresentation(
+  node: HTMLDivElement | null,
+  presentation: ReturnType<typeof hoverPresentation>
+) {
+  if (!node) return;
+  if (node.style.cursor !== presentation.cursor) node.style.cursor = presentation.cursor;
+  if (presentation.reason) {
+    if (node.getAttribute('title') !== presentation.reason)
+      node.setAttribute('title', presentation.reason);
+  } else if (node.hasAttribute('title')) {
+    node.removeAttribute('title');
+  }
+}
+
 /** Hover is advisory; pointer gestures keep their own capture and commit owner. */
 export function useReviewTimelineHover(options: HoverOptions) {
   const [source] = useState(createHoverSource);
   const [lane, setLane] = useState<HoverLane | null>(null);
+  const presentationConfig = useRef({
+    plane: options.plane,
+    busy: options.busy,
+    placementHints: options.placementHints,
+  });
+  presentationConfig.current = {
+    plane: options.plane,
+    busy: options.busy,
+    placementHints: options.placementHints,
+  };
+  useLayoutEffect(() => {
+    const plane = options.plane?.current ?? null;
+    if (!plane) return;
+    applyPlaneHoverPresentation(
+      plane,
+      hoverPresentation(source.read()?.lane ?? null, options.busy, options.placementHints)
+    );
+  }, [source, options.plane, options.busy, options.placementHints]);
   const publish = useCallback(
     (next: Hover | null) => {
       const previousLane = source.read()?.lane ?? null;
       source.publish(next);
       const nextLane = next?.lane ?? null;
+      const config = presentationConfig.current;
+      if (config.plane) {
+        if (previousLane !== nextLane)
+          applyPlaneHoverPresentation(
+            config.plane.current,
+            hoverPresentation(nextLane, config.busy, config.placementHints)
+          );
+        return;
+      }
       if (previousLane !== nextLane) setLane(nextLane);
     },
     [source]
@@ -166,19 +225,12 @@ export function useReviewTimelineHover(options: HoverOptions) {
     });
     options.onPreview?.(event.buttons === 0 ? time : null);
   };
-  const blocked =
-    lane && (lane === 'source' || lane === 'focus' || lane === 'original')
-      ? options.placementHints?.[lane]
-      : undefined;
+  const presentation = hoverPresentation(lane, options.busy, options.placementHints);
   return {
-    reason: blocked,
+    reason: presentation.reason,
     move,
     clear,
-    cursor: blocked
-      ? 'crosshair'
-      : !options.busy && lane && lane !== 'seek' && lane !== 'text' && lane !== 'track'
-        ? rangeCursor
-        : 'default',
+    cursor: presentation.cursor,
     source,
   };
 }

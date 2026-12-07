@@ -21,8 +21,8 @@ export function PresentationFadeFields(props: {
     <div className="sniptale-parameter-stack" data-ui="shared.ui.presentation-fade-fields">
       {props.enabledLabel && (
         <ToggleField
+          presentation="segments"
           label={props.enabledLabel}
-          showStatus
           value={props.value.enabled}
           onChange={(enabled) => props.onChange({ enabled })}
         />
@@ -60,8 +60,8 @@ export function PresentationFadeFields(props: {
             onPreviewReset={() => props.onPreview(null)}
           />
           <ToggleField
+            presentation="segments"
             label={translate('gallery.videoReview.presentationAudioFade')}
-            showStatus
             value={props.value.audioFade ?? props.fallbackAudioFade}
             onChange={(audioFade) => props.onChange({ audioFade })}
           />

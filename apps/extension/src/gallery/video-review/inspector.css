@@ -1,5 +1,125 @@
 @layer theme, base, components, utilities;
 
+/* One scoped neutral keyboard focus contract for the video review inspector. */
+[data-sniptale-input-modality='pointer'],
+:host([data-sniptale-input-modality='pointer']) {
+  --review-inspector-root-focus-outline: none;
+}
+[data-sniptale-input-modality='keyboard'],
+:host([data-sniptale-input-modality='keyboard']) {
+  --review-inspector-root-focus-outline: 1px solid var(--sniptale-color-field-focus);
+}
+
+[data-ui='gallery.videoReview.inspector'] {
+  --sniptale-color-focus-ring: var(--sniptale-color-field-focus);
+  --review-inspector-focus-outline: var(
+    --review-inspector-root-focus-outline,
+    1px solid var(--sniptale-color-focus-ring)
+  );
+}
+
+[data-ui='gallery.videoReview.inspector']
+  :is(button, a[href], input, textarea, select, summary, [tabindex]):not(canvas):not(.sr-only):not(
+    [data-focus-restoration='pointer']
+  ):focus-visible {
+  outline: var(--review-inspector-focus-outline) !important;
+  outline-offset: -1px !important;
+  box-shadow: none !important;
+}
+
+/* Pointer-restored controls stay quiet even when the browser matches :focus-visible. */
+[data-ui='gallery.videoReview.inspector'] [data-focus-restoration='pointer']:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* Composite numeric, color, search, and hidden-input checkbox/switch controls paint one outer focus outline. */
+[data-ui='gallery.videoReview.inspector']
+  :is(
+    .sniptale-framed-stepper:has(> .sniptale-numeric-entry > input:focus-visible),
+    .sniptale-numeric-value:not(.sniptale-framed-stepper)
+      .sniptale-numeric-entry:has(> input:focus-visible),
+    [data-ui='shared.ui.color-selector.value-editor']:has(> input:focus-visible),
+    .sniptale-inspector-search:has(> input:focus-visible),
+    .sniptale-select-search:has(> input:focus-visible),
+    .sniptale-picker-number:has(> input:focus-visible),
+    .sniptale-catalog-search:has(> input:focus-visible),
+    input.peer.sr-only:focus-visible + span
+  ) {
+  outline: var(--review-inspector-focus-outline) !important;
+  outline-offset: -1px !important;
+  box-shadow: none !important;
+}
+
+[data-ui='gallery.videoReview.inspector'] .review-history-checkbox input:focus-visible + span {
+  outline: var(--review-inspector-focus-outline) !important;
+  outline-offset: 1px !important;
+  box-shadow: none !important;
+}
+
+[data-ui='gallery.videoReview.inspector']
+  .sniptale-framed-stepper
+  .sniptale-numeric-entry:focus-within {
+  outline: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+[data-ui='gallery.videoReview.inspector']
+  :is(
+    .sniptale-numeric-entry,
+    [data-ui='shared.ui.color-selector.value-editor'],
+    .sniptale-inspector-search,
+    .sniptale-select-search,
+    .sniptale-picker-number,
+    .sniptale-catalog-search,
+    .review-history-checkbox
+  )
+  > input:is(:focus, :focus-visible) {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* Color value triggers paint a focus frame only for keyboard focus, never on pointer click/active. */
+[data-ui='gallery.videoReview.inspector']
+  [data-ui='shared.ui.color-selector.value-trigger']:not(.inspector-hex-trigger):is(
+    :focus:not(:focus-visible),
+    :active
+  ) {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* Preserve neutral border feedback and native caret on text fields without accent rings. */
+[data-ui='gallery.videoReview.inspector']
+  :is(input, textarea):not([aria-invalid='true']):not(.sniptale-input-error):focus {
+  border-color: var(--sniptale-color-field-focus);
+  box-shadow: none !important;
+}
+
+@media (forced-colors: active) {
+  [data-ui='gallery.videoReview.inspector']
+    :is(button, a[href], input, textarea, select, summary, [tabindex]):not(canvas):not(
+      .sr-only
+    ):not([data-focus-restoration='pointer']):focus-visible,
+  [data-ui='gallery.videoReview.inspector']
+    :is(
+      .sniptale-framed-stepper:has(> .sniptale-numeric-entry > input:focus-visible),
+      .sniptale-numeric-value:not(.sniptale-framed-stepper)
+        .sniptale-numeric-entry:has(> input:focus-visible),
+      [data-ui='shared.ui.color-selector.value-editor']:has(> input:focus-visible),
+      .sniptale-inspector-search:has(> input:focus-visible),
+      .sniptale-select-search:has(> input:focus-visible),
+      .sniptale-picker-number:has(> input:focus-visible),
+      .sniptale-catalog-search:has(> input:focus-visible),
+      .review-history-checkbox input:focus-visible + span,
+      input.peer.sr-only:focus-visible + span
+    ) {
+    outline: 2px solid Highlight !important;
+    outline-offset: 1px !important;
+  }
+}
+
 [data-ui='gallery.videoReview.inspector'] :is(h3, h4) {
   display: flex;
   align-items: center;
@@ -72,8 +192,8 @@
   background: var(--sniptale-color-surface-hover);
 }
 .review-edit-history-row:focus-visible {
-  outline: 2px solid var(--sniptale-color-accent);
-  outline-offset: -2px;
+  outline: var(--review-inspector-focus-outline, 1px solid var(--sniptale-color-field-focus));
+  outline-offset: -1px;
 }
 .review-edit-history-marker {
   display: grid;
@@ -337,8 +457,8 @@
   color: var(--sniptale-color-text-primary-strong);
 }
 [data-ui='gallery.videoReview.disclosure'] > summary:focus-visible {
-  outline: 2px solid var(--sniptale-color-accent);
-  outline-offset: 2px;
+  outline: var(--review-inspector-focus-outline, 1px solid var(--sniptale-color-field-focus));
+  outline-offset: -1px;
 }
 [data-ui='gallery.videoReview.disclosure'][data-level='group'] > summary {
   min-height: 32px;
@@ -964,8 +1084,8 @@ button.review-text-template-option {
   background: var(--sniptale-color-surface-hover);
 }
 .review-text-template-option:focus-visible {
-  outline: 2px solid var(--sniptale-color-accent);
-  outline-offset: 1px;
+  outline: var(--review-inspector-focus-outline, 1px solid var(--sniptale-color-field-focus));
+  outline-offset: -1px;
 }
 .review-text-template-option:disabled {
   opacity: 0.55;

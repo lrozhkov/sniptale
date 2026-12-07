@@ -315,7 +315,7 @@ function RecordedInformation({ marker }: { marker: ReviewTelemetryMarker }) {
       {facts.map(({ label, value }) => (
         <div key={label} className="review-action-info-row">
           <dt>{label}</dt>
-          <dd title={value}>{value}</dd>
+          <dd>{value}</dd>
         </div>
       ))}
     </dl>

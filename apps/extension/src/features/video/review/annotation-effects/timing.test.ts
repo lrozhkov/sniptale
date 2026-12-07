@@ -23,9 +23,9 @@ describe('annotation clock over the complete result video', () => {
       { sourceStart: 7, sourceEnd: 10, start: 5, end: 8, offset: 3 },
     ]);
     expect(sampleReviewAnnotationEffect(projected, 4, 5)).toEqual({
-      time: 2,
-      progress: 0.5,
-      playbackRate: 2 / 3,
+      time: 3,
+      progress: 0.75,
+      playbackRate: 1,
     });
     expect(sampleReviewAnnotationEffect(projected, 4, 8)).toBeNull();
     expect(sampleReviewAnnotationEffect(projected, 4, 1.9)).toBeNull();
@@ -49,9 +49,9 @@ describe('annotation clock over the complete result video', () => {
       ])
     );
     expect(projected.duration).toBe(4.5);
-    expect(sampleReviewAnnotationEffect(projected, 4, 5)?.time).toBeCloseTo(8 / 3);
+    expect(sampleReviewAnnotationEffect(projected, 4, 5)?.time).toBeCloseTo(3);
     // A fragment starting here samples the original full projection, preserving its phase.
-    expect(sampleReviewAnnotationEffect(projected, 4, 5.5)?.time).toBeCloseTo(28 / 9);
+    expect(sampleReviewAnnotationEffect(projected, 4, 5.5)?.time).toBeCloseTo(3.5);
   });
 
   it('retains an authored anchor wholly covered by cuts and resumes after undo', () => {
@@ -71,7 +71,7 @@ describe('annotation clock over the complete result video', () => {
         4,
         3.5
       )?.progress
-    ).toBe(0.5);
+    ).toBe(0.125);
   });
 
   it('clips slices to both the authored interval and visible source bounds', () => {
@@ -84,6 +84,33 @@ describe('annotation clock over the complete result video', () => {
     ]);
     expect(sampleReviewAnnotationEffect(projection, 4, 6)).toBeNull();
     expect(() => sampleReviewAnnotationEffect(projection, Infinity, 2)).toThrow();
+  });
+
+  it('preserves intrinsic Lottie animation tempo when stretching an annotation clip duration', () => {
+    const segments = buildReviewTimeMap(25, []);
+    const documentDuration = 5;
+    const baseline = projectReviewAnnotationEffect({ start: 2, end: 7 }, segments);
+    const stretched = projectReviewAnnotationEffect({ start: 2, end: 12 }, segments);
+    const extended = projectReviewAnnotationEffect({ start: 2, end: 22 }, segments);
+
+    const baseHalf = sampleReviewAnnotationEffect(baseline, documentDuration, 2.5);
+    const stretchedHalf = sampleReviewAnnotationEffect(stretched, documentDuration, 2.5);
+    const extendedHalf = sampleReviewAnnotationEffect(extended, documentDuration, 2.5);
+    expect(baseHalf).toEqual({ time: 0.5, progress: 0.1, playbackRate: 1 });
+    expect(stretchedHalf).toEqual(baseHalf);
+    expect(extendedHalf).toEqual(baseHalf);
+
+    const stretchedLater = sampleReviewAnnotationEffect(stretched, documentDuration, 3.5);
+    expect(stretchedLater).toEqual({ time: 1.5, progress: 0.3, playbackRate: 1 });
+    expect(stretchedLater!.time - stretchedHalf!.time).toBeCloseTo(1, 9);
+
+    const pastDocument = sampleReviewAnnotationEffect(stretched, documentDuration, 9);
+    expect(pastDocument).not.toBeNull();
+    expect(pastDocument!.time).toBeGreaterThanOrEqual(0);
+    expect(pastDocument!.time).toBeLessThanOrEqual(documentDuration);
+    expect(pastDocument!.progress).toBeCloseTo(pastDocument!.time / documentDuration, 7);
+
+    expect(sampleReviewAnnotationEffect(stretched, documentDuration, 12)).toBeNull();
   });
 });
 

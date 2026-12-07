@@ -20,6 +20,10 @@ import { ArrowLeft, ChevronLeft, ChevronRight, Image, Plus } from 'lucide-react'
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { translate } from '../../platform/i18n';
 import { PreviewNumericIdleEscapeContext } from '../compact-inspector-controls/numeric-preview';
+import {
+  TextWithOverflowHint,
+  useOverflowHintScope,
+} from '../compact-inspector-controls/overflow-hint';
 import { ReviewPresetDrawerList, type ReviewPresetOption } from './list';
 import './preset-drawer.css';
 
@@ -434,17 +438,13 @@ export function ReviewInspectorDetailDrawer(props: {
           >
             {parentTitle ? (
               <>
-                <span className="review-detail-title-parent" data-popup-hint={fullTitle}>
-                  {parentTitle}
-                </span>{' '}
+                <span className="review-detail-title-parent">{parentTitle}</span>{' '}
                 <span className="review-detail-title-sep" aria-hidden="true">
                   ·
                 </span>{' '}
               </>
             ) : null}
-            <span className="review-detail-title-point" data-popup-hint={fullTitle}>
-              {props.title}
-            </span>
+            <span className="review-detail-title-point">{props.title}</span>
           </h2>
         </div>
         {showStepButtons ? (
@@ -676,6 +676,8 @@ export function PresetDrawerField<T extends ReviewPresetOption>(props: {
     props.onChange(option);
   };
   const accepted = props.options.find((option) => option.value === props.value);
+  const useOverflow = useOverflowHintScope();
+  const triggerValueLabel = accepted?.label ?? translate('gallery.videoReview.presetDrawerChoose');
   const triggerProps: TriggerProps = {
     ref: trigger,
     'data-local-space-activation': 'true',
@@ -707,12 +709,12 @@ export function PresetDrawerField<T extends ReviewPresetOption>(props: {
       }
       aria-label={props.label}
       aria-describedby={accepted && !props.action ? valueId : undefined}
-      title={accepted?.label}
+      title={useOverflow ? undefined : accepted?.label}
     >
       {props.action ? (
         <>
           <Plus size={15} aria-hidden />
-          <span>{props.label}</span>
+          {useOverflow ? <TextWithOverflowHint text={props.label} /> : <span>{props.label}</span>}
         </>
       ) : (
         <>
@@ -726,10 +728,23 @@ export function PresetDrawerField<T extends ReviewPresetOption>(props: {
             )}
           </span>
           <span className="review-preset-trigger-caption">
-            <span className="review-preset-trigger-label">{props.label}</span>
-            <span className="review-preset-trigger-value" id={valueId}>
-              {accepted?.label ?? translate('gallery.videoReview.presetDrawerChoose')}
-            </span>
+            {useOverflow ? (
+              <TextWithOverflowHint className="review-preset-trigger-label" text={props.label} />
+            ) : (
+              <span className="review-preset-trigger-label">{props.label}</span>
+            )}
+            {useOverflow ? (
+              <TextWithOverflowHint
+                className="review-preset-trigger-value"
+                id={valueId}
+                includeVertical
+                text={triggerValueLabel}
+              />
+            ) : (
+              <span className="review-preset-trigger-value" id={valueId}>
+                {triggerValueLabel}
+              </span>
+            )}
           </span>
         </>
       )}
