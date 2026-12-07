@@ -33,18 +33,22 @@ export function useToolbarModeTransition(params: {
     if (!toolbar || !params.ready) return;
     const last = previous.current;
     const sameMode = last?.mode === params.mode && last.orientation === params.orientation;
-    if (sameMode && animation.current) return;
+    if (sameMode) {
+      // Tool-state updates don't start a mode transition. Keep the settled size
+      // current without reading the viewport rectangle or touching animation state.
+      if (!animation.current) previous.current = { ...last, ...measureToolbar(toolbar) };
+      return;
+    }
     const origin = toolbar.getBoundingClientRect();
     const from = animation.current ? measureToolbar(toolbar) : last;
     animation.current?.cancel();
     animation.current = null;
     toolbar.removeAttribute('data-mode-transition');
-    const position = !sameMode && !params.recording ? params.commitLayout() : null;
+    const position = !params.recording ? params.commitLayout() : null;
     const target = measureToolbar(toolbar);
     previous.current = { ...target, mode: params.mode, orientation: params.orientation };
     if (
       !from ||
-      sameMode ||
       last?.orientation !== params.orientation ||
       params.recording ||
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||

@@ -196,6 +196,35 @@ it.each(['prompt', 'unknown', 'error'] as const)(
   }
 );
 
+it('renders restrained semantic status badges with icon and text for every permission state', async () => {
+  await renderContent('optional', [
+    createPermission('localFiles', 'granted'),
+    createPermission('nativeApp', 'prompt'),
+    createPermission('downloads', 'denied'),
+    createPermission('clipboard', 'error'),
+    createPermission('camera', 'unknown'),
+  ]);
+  const badges = Array.from(
+    container!.querySelectorAll<HTMLElement>('[data-ui="settings.permissions.status-badge"]')
+  );
+  expect(badges.map((badge) => badge.getAttribute('data-state'))).toEqual([
+    'granted',
+    'prompt',
+    'denied',
+    'error',
+    'unknown',
+  ]);
+  expect(badges[0]?.className).toContain('--sniptale-color-success');
+  expect(badges[1]?.className).toContain('--sniptale-color-warning');
+  expect(badges[2]?.className).toContain('--sniptale-color-danger');
+  expect(badges[3]?.className).toContain('--sniptale-color-danger');
+  expect(badges[4]?.className).toContain('--sniptale-color-text-secondary');
+  for (const badge of badges) {
+    expect(badge.querySelector('svg')).not.toBeNull();
+    expect(badge.textContent?.trim().length).toBeGreaterThan(0);
+  }
+});
+
 afterEach(() => {
   act(() => {
     root?.unmount();
@@ -242,11 +271,13 @@ it('renders all permission states and wires refresh/request handlers', async () 
         ?.parentElement?.textContent?.includes('settings.permissions.nativeAppName')
   );
 
+  expect(
+    container?.querySelector(
+      '[data-ui="settings.permissions.site-access-mode"] [data-property-segments]'
+    )
+  ).not.toBeNull();
   expect(askButton?.getAttribute('aria-pressed')).toBe('true');
   expect(allSitesButton?.getAttribute('aria-pressed')).toBe('false');
-  expect(askButton?.dataset['commandProperty']).toBe('true');
-  expect(askButton?.dataset['active']).toBe('true');
-  expect(allSitesButton?.dataset['active']).toBeUndefined();
 
   act(() => {
     allSitesButton?.click();
@@ -259,8 +290,22 @@ it('renders all permission states and wires refresh/request handlers', async () 
   expect(onRequestPermission).toHaveBeenCalledWith('origins');
   expect(onRequestPermission).toHaveBeenCalledWith('nativeApp');
   expect(onRevokePermission).toHaveBeenCalledWith('localFiles');
-  expect(onRevokePermission).toHaveBeenCalledWith('origins');
+  expect(onRevokePermission).not.toHaveBeenCalledWith('origins');
   expect(onRefresh).toHaveBeenCalledTimes(1);
+
+  const grantedHandlers = await renderContent('optional', [createPermission('origins', 'granted')]);
+  const grantedAskButton = Array.from(
+    container?.querySelectorAll<HTMLButtonElement>('button') ?? []
+  ).find((button) => button.textContent === 'settings.permissions.siteAccessAskMode');
+  const grantedAllSitesButton = Array.from(
+    container?.querySelectorAll<HTMLButtonElement>('button') ?? []
+  ).find((button) => button.textContent === 'settings.permissions.siteAccessAllSitesMode');
+  act(() => {
+    grantedAllSitesButton?.click();
+    grantedAskButton?.click();
+  });
+  expect(grantedHandlers.onRequestPermission).not.toHaveBeenCalled();
+  expect(grantedHandlers.onRevokePermission).toHaveBeenCalledExactlyOnceWith('origins');
 
   await renderContent('required');
   expect(container?.textContent).toContain('settings.permissions.requiredTabCaptureName');

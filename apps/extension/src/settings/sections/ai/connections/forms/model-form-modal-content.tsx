@@ -1,8 +1,10 @@
 import { useRef, useState } from 'react';
 import { InspectorDisclosureView } from '../../../../../ui/compact-inspector-controls/disclosure';
-import { SettingsSwitch } from '../../../../section-surface/panel-controls';
+import { SettingsEditorDialog, SettingsStateChoice } from '../../../../section-surface';
+import { SettingsDraftTextarea } from '../../../../section-surface/draft-textarea';
 import { InspectorFieldClear } from '../../../../../ui/compact-inspector-controls/text-field';
 import { ModelAudioFields } from './model-audio-fields';
+import './model-selector-portal.css';
 import type {
   AIModelOperation,
   AIModelAudioParameters,
@@ -19,16 +21,10 @@ import { AI_MODEL_OPERATIONS } from '../../../../../contracts/settings/ai-catalo
 import type { AIModel, AIProvider } from '../../../../../contracts/settings';
 import { formatDateTime, getCurrentLocale, translate } from '../../../../../platform/i18n';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import {
-  ProductField,
-  ProductInput,
-  ProductSelect,
-  ProductTextarea,
-} from '@sniptale/ui/product-form-controls';
-import { ProductModal, ProductModalBody, ProductModalHeader } from '@sniptale/ui/product-modal';
+import { ProductField, ProductInput, ProductSelect } from '@sniptale/ui/product-form-controls';
+import { ProductModalBody, ProductModalFooter } from '@sniptale/ui/product-modal';
 import { AiProvidersFormModalLayout } from './layout';
 import { AiProvidersFormModalBody } from './shared';
-import { settingsModalClassName } from '../../../../section-surface';
 
 type ModelFormModalContentProps = {
   errors: Record<string, string>;
@@ -64,26 +60,29 @@ type ModelFormModalContentProps = {
 
 function MissingProvidersState(props: Pick<ModelFormModalContentProps, 'onClose'>) {
   return (
-    <ProductModal
-      width="400px"
-      maxWidth="calc(100vw - 32px)"
-      dialogClassName={settingsModalClassName}
+    <SettingsEditorDialog
+      width="460px"
+      maxWidth="calc(100vw - 24px)"
+      footerPlacement="content"
+      closeOnBackdrop={false}
+      title={translate('settings.aiProviders.modelModalMissingProvidersTitle')}
       onClose={props.onClose}
     >
-      <ProductModalHeader
-        compact
-        title={translate('settings.aiProviders.modelModalMissingProvidersTitle')}
-        onClose={props.onClose}
-      />
-      <ProductModalBody compact className="space-y-4">
-        <p className="text-sm leading-5 text-[var(--sniptale-color-text-muted)]">
-          {translate('settings.aiProviders.modelModalMissingProvidersDescription')}
-        </p>
-        <ProductActionButton compact onClick={props.onClose} tone="secondary">
-          {translate('common.actions.close')}
-        </ProductActionButton>
-      </ProductModalBody>
-    </ProductModal>
+      {({ requestClose }) => (
+        <>
+          <ProductModalBody compact className="space-y-4">
+            <p className="text-sm leading-5 text-[var(--sniptale-color-text-muted)]">
+              {translate('settings.aiProviders.modelModalMissingProvidersDescription')}
+            </p>
+          </ProductModalBody>
+          <ProductModalFooter compact>
+            <ProductActionButton compact onClick={requestClose} tone="secondary">
+              {translate('common.actions.close')}
+            </ProductActionButton>
+          </ProductModalFooter>
+        </>
+      )}
+    </SettingsEditorDialog>
   );
 }
 
@@ -166,27 +165,14 @@ function ModelPromptField(props: ModelFormModalContentProps) {
       label={translate('settings.aiProviders.modelPromptLabel')}
       error={props.errors['systemPrompt']}
     >
-      <div className="sniptale-text-value">
-        <ProductTextarea
-          ref={props.textareaRef as React.Ref<HTMLTextAreaElement>}
-          value={props.formData.systemPrompt ?? ''}
-          onChange={props.onSystemPromptChange}
-          placeholder={translate('settings.aiProviders.modelPromptPlaceholder')}
-          rows={3}
-          style={{ resize: 'none', marginBottom: 0 }}
-          invalid={Boolean(props.errors['systemPrompt'])}
-        />
-        {props.formData.systemPrompt && (
-          <InspectorFieldClear
-            label={translate('settings.aiProviders.modelPromptLabel')}
-            target={props.textareaRef}
-          />
-        )}
-        <div
-          className="absolute bottom-0 left-0 right-0 h-2 cursor-ns-resize"
-          onMouseDown={props.onResizeStart}
-        />
-      </div>
+      <SettingsDraftTextarea
+        label={translate('settings.aiProviders.modelPromptLabel')}
+        value={props.formData.systemPrompt ?? ''}
+        onChange={props.onSystemPromptChange}
+        placeholder={translate('settings.aiProviders.modelPromptPlaceholder')}
+        rows={4}
+        invalid={Boolean(props.errors['systemPrompt'])}
+      />
     </ProductField>
   );
 }
@@ -290,26 +276,18 @@ function ModelLifecycleFields(props: ModelFormModalContentProps) {
         </p>
       ) : null}
       {retired && manuallyOwned ? (
-        <div className="flex items-center justify-between gap-2 text-[13px] leading-[18px]">
-          <span>{translate('settings.aiProviders.modelRetirementOverride')}</span>
-          <SettingsSwitch
-            checked={props.formData.retirementOverride === true}
-            aria-label={translate('settings.aiProviders.modelRetirementOverride')}
-            onClick={() =>
-              props.catalog.onRetirementOverrideChange(props.formData.retirementOverride !== true)
-            }
-          />
-        </div>
-      ) : null}
-      <div className="flex items-center justify-between gap-2 text-[13px] leading-[18px]">
-        <span>{translate('settings.aiProviders.modelEnabledLabel')}</span>
-        <SettingsSwitch
-          checked={canEnable && props.formData.enabled !== false}
-          disabled={!canEnable}
-          aria-label={translate('settings.aiProviders.modelEnabledLabel')}
-          onClick={() => props.catalog.onEnabledChange(props.formData.enabled === false)}
+        <SettingsStateChoice
+          label={translate('settings.aiProviders.modelRetirementOverride')}
+          value={props.formData.retirementOverride === true}
+          onChange={(next) => props.catalog.onRetirementOverrideChange(next)}
         />
-      </div>
+      ) : null}
+      <SettingsStateChoice
+        label={translate('settings.aiProviders.modelEnabledLabel')}
+        value={canEnable && props.formData.enabled !== false}
+        disabled={!canEnable}
+        onChange={(next) => props.catalog.onEnabledChange(next)}
+      />
     </>
   );
 }
@@ -398,13 +376,22 @@ function ModelFormModalBody(props: ModelFormModalContentProps) {
   );
 }
 
-export function ModelFormModalContent(props: ModelFormModalContentProps) {
-  if (props.providers.length === 0) {
-    return <MissingProvidersState onClose={props.onClose} />;
-  }
+function ModelFormModalEditor(props: ModelFormModalContentProps) {
+  const [initialSnapshot] = useState(() =>
+    JSON.stringify({
+      entryMode: props.catalog.mode,
+      formData: props.formData,
+    })
+  );
+  const hasUnsavedChanges =
+    JSON.stringify({
+      entryMode: props.catalog.mode,
+      formData: props.formData,
+    }) !== initialSnapshot;
 
   return (
     <AiProvidersFormModalLayout
+      hasUnsavedChanges={hasUnsavedChanges}
       isEditing={props.isEditing}
       isSaving={props.isSaving}
       mode="model"
@@ -414,4 +401,12 @@ export function ModelFormModalContent(props: ModelFormModalContentProps) {
       <ModelFormModalBody key={props.catalog.mode} {...props} />
     </AiProvidersFormModalLayout>
   );
+}
+
+export function ModelFormModalContent(props: ModelFormModalContentProps) {
+  if (props.providers.length === 0) {
+    return <MissingProvidersState onClose={props.onClose} />;
+  }
+
+  return <ModelFormModalEditor {...props} />;
 }

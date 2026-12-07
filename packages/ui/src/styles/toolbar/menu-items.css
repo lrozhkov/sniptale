@@ -26,6 +26,20 @@
   color: var(--sniptale-color-text-primary-strong);
 }
 
+.sniptale-popover-item:focus-visible:not([data-focus-restoration='pointer']) {
+  outline: 2px solid var(--sniptale-color-focus-ring);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--sniptale-color-surface-hover) 82%, transparent);
+  color: var(--sniptale-color-text-primary-strong);
+}
+
+[data-sniptale-input-modality='pointer'] .sniptale-popover-item:focus-visible,
+:host([data-sniptale-input-modality='pointer']) .sniptale-popover-item:focus-visible,
+.sniptale-popover-item[data-focus-restoration='pointer']:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 .sniptale-popover-item-selected {
   border-color: color-mix(
     in srgb,

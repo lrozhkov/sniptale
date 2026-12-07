@@ -1,11 +1,10 @@
 import type { FormEvent } from 'react';
-import { ProductModal, ProductModalHeader } from '@sniptale/ui/product-modal';
 import type { ViewportPreset } from '../../../../../contracts/settings';
 import type { ViewportPresetDraft } from '../helpers';
 import { resolveViewportPresetEditorTitle } from './helpers';
 import { useViewportPresetEditorState } from './state';
 import { ViewportPresetEditorContent, ViewportPresetEditorFooter } from './views';
-import { settingsModalClassName } from '../../../../section-surface';
+import { SettingsEditorDialog } from '../../../../section-surface';
 
 interface ViewportPresetEditorProps {
   isLoading?: boolean;
@@ -57,42 +56,40 @@ function renderViewportPresetEditorBody(args: {
   state: ReturnType<typeof useViewportPresetEditorState>;
 }) {
   return (
-    <ProductModal
+    <SettingsEditorDialog
       isOpen={args.isOpen}
       width="420px"
-      maxHeight="85vh"
-      scrollable
+      footerPlacement="content"
       onClose={args.onClose}
-      onKeyDown={args.state.handlers.handleKeyDown}
-      dialogClassName={settingsModalClassName}
+      closeDisabled={args.state.status.isDisabled}
+      hasUnsavedChanges={args.state.status.hasUnsavedChanges}
+      title={resolveViewportPresetEditorTitle(args.preset)}
     >
-      <ProductModalHeader
-        compact
-        title={resolveViewportPresetEditorTitle(args.preset)}
-        onClose={args.onClose}
-        disabled={args.state.status.isDisabled}
-      />
-      <ViewportPresetEditorContent
-        height={args.state.form.height}
-        isDisabled={args.state.status.isDisabled}
-        label={args.state.form.label}
-        onSubmit={args.state.handlers.handleSubmit}
-        setHeight={args.state.form.setHeight}
-        setLabel={args.state.form.setLabel}
-        setWidth={args.state.form.setWidth}
-        width={args.state.form.width}
-      />
-      <ViewportPresetEditorFooter
-        {...createViewportPresetEditorFooterProps({
-          isDisabled: args.state.status.isDisabled,
-          isSaving: args.state.status.isSaving,
-          label: args.state.form.label,
-          onClose: args.onClose,
-          onSubmit: args.state.handlers.handleSubmit,
-          ...(args.preset === undefined ? {} : { preset: args.preset }),
-        })}
-      />
-    </ProductModal>
+      {({ requestClose }) => (
+        <>
+          <ViewportPresetEditorContent
+            height={args.state.form.height}
+            isDisabled={args.state.status.isDisabled}
+            label={args.state.form.label}
+            onSubmit={args.state.handlers.handleSubmit}
+            setHeight={args.state.form.setHeight}
+            setLabel={args.state.form.setLabel}
+            setWidth={args.state.form.setWidth}
+            width={args.state.form.width}
+          />
+          <ViewportPresetEditorFooter
+            {...createViewportPresetEditorFooterProps({
+              isDisabled: args.state.status.isDisabled,
+              isSaving: args.state.status.isSaving,
+              label: args.state.form.label,
+              onClose: requestClose,
+              onSubmit: args.state.handlers.handleSubmit,
+              ...(args.preset === undefined ? {} : { preset: args.preset }),
+            })}
+          />
+        </>
+      )}
+    </SettingsEditorDialog>
   );
 }
 

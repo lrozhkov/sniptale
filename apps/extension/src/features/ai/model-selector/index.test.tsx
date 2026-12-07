@@ -367,6 +367,8 @@ it('opens, focuses, filters, selects a model, and clears the search query on clo
   await act(async () => {
     modelButton?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
   });
+  expect(onSelect).not.toHaveBeenCalled();
+  await act(async () => modelButton?.click());
 
   expect(onSelect).toHaveBeenCalledWith('model-2');
   expect(container?.querySelector('[data-testid="dropdown-menu"]')).toBeNull();
@@ -633,7 +635,7 @@ it('keeps search and selection active in a detached settings catalog and restore
   await act(async () => trigger.click());
   const menu = document.querySelector<HTMLElement>('[data-testid="dropdown-menu"]')!;
   expect(menu).not.toBeNull();
-  expect(trigger.getAttribute('aria-controls')).toBe(menu.id);
+  expect(trigger.getAttribute('aria-controls')).toBe(menu.querySelector('[role="listbox"]')?.id);
   expect(container?.contains(menu)).toBe(false);
   expect(menu.style.position).toBe('fixed');
   const search = menu.querySelector('input')!;
@@ -646,7 +648,153 @@ it('keeps search and selection active in a detached settings catalog and restore
     button.textContent?.includes('Llama 3.2')
   )!;
   await act(async () => option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+  expect(onSelect).not.toHaveBeenCalled();
+  await act(async () => option.click());
   expect(onSelect).toHaveBeenCalledWith('model-2');
   expect(document.querySelector('[data-testid="dropdown-menu"]')).toBeNull();
   expect(document.activeElement).toBe(trigger);
+});
+
+it.each([false, true])(
+  'navigates grouped search options by keyboard (portal=%s)',
+  async (portalMenu) => {
+    const onSelect = vi.fn();
+    await renderUi(
+      <AIModelSelector
+        models={MODELS}
+        providers={PROVIDERS}
+        selectedModelId="model-1"
+        onSelect={onSelect}
+        portalMenu={portalMenu}
+      />
+    );
+    const trigger = getButtons()[0]!;
+    const key = (element: HTMLElement, name: string, extra: KeyboardEventInit = {}) =>
+      element.dispatchEvent(
+        new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...extra })
+      );
+    await act(async () => key(trigger, 'ArrowDown'));
+    const search = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+    const activeLabel = () =>
+      document.getElementById(search.getAttribute('aria-activedescendant') ?? '')?.textContent;
+    expect(document.activeElement).toBe(search);
+    expect(activeLabel()).toBe('GPT 4.1');
+    await act(async () => key(search, 'End'));
+    expect(activeLabel()).toBe('Llama 3.2');
+    await act(async () => key(search, 'Home'));
+    expect(activeLabel()).toBe('GPT 4.1');
+    await act(async () => key(search, 'ArrowDown'));
+    expect(activeLabel()).toBe('Llama 3.2');
+    await act(async () => key(search, 'ArrowUp'));
+    expect(activeLabel()).toBe('GPT 4.1');
+    await act(async () => setInputValue(search, 'llama3.2'));
+    expect(activeLabel()).toBe('Llama 3.2');
+    await act(async () => key(search, 'Enter'));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('model-2');
+    expect(document.activeElement).toBe(trigger);
+  }
+);
+
+it('does not accept or dismiss during composition and leaves Tab to native navigation', async () => {
+  const onSelect = vi.fn();
+  await renderUi(
+    <AIModelSelector
+      models={MODELS}
+      providers={PROVIDERS}
+      selectedModelId="model-1"
+      onSelect={onSelect}
+    />
+  );
+  const trigger = getButtons()[0]!;
+  await act(async () => trigger.click());
+  const search = container!.querySelector<HTMLInputElement>('input')!;
+  const key = (name: string, shiftKey = false) =>
+    new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, shiftKey });
+  await act(async () =>
+    search.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+  );
+  await act(async () => {
+    search.dispatchEvent(key('Enter'));
+    search.dispatchEvent(key('Escape'));
+  });
+  expect(container!.querySelector('input')).toBe(search);
+  expect(onSelect).not.toHaveBeenCalled();
+  await act(async () =>
+    search.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+  );
+  const tab = key('Tab', true);
+  await act(async () => search.dispatchEvent(tab));
+  expect(tab.defaultPrevented).toBe(false);
+  expect(document.activeElement).toBe(trigger);
+  expect(container!.querySelector('input')).toBeNull();
+  expect(onSelect).not.toHaveBeenCalled();
+});
+
+it('admits only the original keyboard selection in a content-owned model picker', async () => {
+  const onSelect = vi.fn();
+  const accepted = new WeakSet<Event>();
+  const admit = (event: KeyboardEvent) => accepted.has(event);
+  const render = (onSelect: (modelId: string | null) => void) =>
+    renderUi(
+      <AIModelSelector
+        models={MODELS}
+        providers={PROVIDERS}
+        selectedModelId="model-1"
+        onSelect={onSelect}
+        isKeyboardSelectionTrusted={admit}
+      />
+    );
+  await render(onSelect);
+  const trigger = getButtons()[0]!;
+  await act(async () => trigger.click());
+  const search = container!.querySelector<HTMLInputElement>('input')!;
+  const enter = () =>
+    new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    });
+  const replay = enter();
+  await act(async () => search.dispatchEvent(replay));
+  expect(replay.defaultPrevented).toBe(false);
+  expect(onSelect).not.toHaveBeenCalled();
+  const elsewhere = enter();
+  accepted.add(elsewhere);
+  await act(async () => document.body.dispatchEvent(elsewhere));
+  expect(onSelect).not.toHaveBeenCalled();
+  await act(async () => setInputValue(search, 'Llama'));
+  const latestSelect = vi.fn();
+  await render(latestSelect);
+  expect(container!.querySelector('input')).toBe(search);
+  const original = enter();
+  accepted.add(original);
+  await act(async () => search.dispatchEvent(original));
+  expect(original.defaultPrevented).toBe(true);
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(latestSelect).toHaveBeenCalledExactlyOnceWith('model-2');
+  expect(document.activeElement).toBe(trigger);
+});
+
+it('offers a searchable model settings action even in an empty catalog', async () => {
+  const onClick = vi.fn();
+  await renderUi(
+    <AIModelSelector
+      models={[]}
+      providers={[]}
+      selectedModelId={null}
+      onSelect={() => undefined}
+      searchAction={{ label: 'Model settings', icon: <span aria-hidden="true">S</span>, onClick }}
+    />
+  );
+  const trigger = getButtons()[0]!;
+  expect(trigger.disabled).toBe(false);
+  expect(container?.querySelector('[aria-label="Model settings"]')).toBeNull();
+  await act(async () => trigger.click());
+  const action = container?.querySelector<HTMLButtonElement>('[aria-label="Model settings"]');
+  if (!action) throw new Error('Model settings action is missing');
+  expect(container?.querySelector('[role="listbox"]')?.contains(action)).toBe(false);
+  await act(async () => action.click());
+  expect(onClick).toHaveBeenCalledTimes(1);
+  expect(container?.querySelector('[aria-label="Model settings"]')).toBeNull();
 });

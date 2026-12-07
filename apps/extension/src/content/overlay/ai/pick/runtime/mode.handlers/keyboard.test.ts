@@ -105,4 +105,21 @@ describe('ai-pick keyboard handler', () => {
     expect(dispatchContentModeDisabledMock).not.toHaveBeenCalled();
     expect(event.preventDefault).not.toHaveBeenCalled();
   });
+
+  it('ignores Escape during IME composition', () => {
+    const state = createState();
+    const disable = vi.fn();
+    const event = {
+      isComposing: true,
+      key: 'Escape',
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+    } as unknown as KeyboardEvent;
+
+    createKeyDownHandler(state, disable)(event);
+
+    expect(disable).not.toHaveBeenCalled();
+    expect(dispatchContentModeDisabledMock).not.toHaveBeenCalled();
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  });
 });

@@ -84,4 +84,24 @@ describe('useSavePresetDialogs', () => {
     expect(getState().confirmDelete).toBeNull();
     expect(getState().isEditorOpen).toBe(false);
   });
+
+  it('tracks targetDefaultField for quick-add and ignores duplicate opens while already open', async () => {
+    await renderHarness();
+
+    act(() => {
+      getState().openEditorForDefaultField('defaultImagePresetId');
+      getState().openEditorForDefaultField('defaultVideoPresetId');
+    });
+
+    expect(getState().isEditorOpen).toBe(true);
+    expect(getState().editingPreset).toBeUndefined();
+    expect(getState().targetDefaultField).toBe('defaultImagePresetId');
+
+    act(() => {
+      getState().closeEditor();
+    });
+
+    expect(getState().isEditorOpen).toBe(false);
+    expect(getState().targetDefaultField).toBeUndefined();
+  });
 });

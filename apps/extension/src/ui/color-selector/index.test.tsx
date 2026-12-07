@@ -4,6 +4,12 @@ import React from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import {
+  createFloatingFocusOwner,
+  FLOATING_FOCUS_RESTORATION_ATTRIBUTE,
+  FLOATING_INPUT_MODALITY_ATTRIBUTE,
+} from '@sniptale/ui/floating-interactions/focus-owner';
+import { FloatingFocusOwnerProvider } from '../../composition/frame-annotation-controls/popover/hooks';
 import { CompactColorSelector } from './index';
 
 vi.mock('../../platform/i18n', async (importOriginal) => ({
@@ -438,4 +444,67 @@ it('keeps palette preview cancellation on the existing owner in swatch mode', as
   expect(document.querySelector('[data-ui="shared.ui.color-selector.picker"]')).toBeNull();
   expect(onPreviewReset).toHaveBeenCalledWith('#123456');
   expect(document.activeElement).toBe(picker);
+});
+
+it('scopes picker portals to the image editor and respects shared focus modality', async () => {
+  // Unrelated consumer outside .sniptale-image-workspace does not receive editor picker scope.
+  renderSelector();
+  await openPicker();
+  const nonEditorLayer = document.body.querySelector<HTMLElement>(
+    '[data-ui="shared.ui.color-selector.picker-layer"]'
+  );
+  expect(nonEditorLayer?.className).not.toContain('sniptale-image-picker-layer');
+  await clickButton('shared.ui.colorSelectorCancel');
+
+  // Editor-owned selector opts its body-portaled picker layer into the unified editor focus scope.
+  const focusOwner = createFloatingFocusOwner({
+    getModalityRoot: () => document.documentElement,
+  });
+  const unbind = focusOwner.bind();
+  try {
+    act(() => {
+      root?.render(
+        <FloatingFocusOwnerProvider focusOwner={focusOwner}>
+          <div className="sniptale-image-workspace">
+            <CompactColorSelector
+              title="Workspace background"
+              label="Workspace background"
+              value="#808080"
+              recentColors={RECENT_COLORS}
+              palette={PALETTE}
+              onChange={() => undefined}
+            />
+          </div>
+        </FloatingFocusOwnerProvider>
+      );
+    });
+
+    await openPicker();
+    const editorLayer = document.body.querySelector<HTMLElement>(
+      '[data-ui="shared.ui.color-selector.picker-layer"]'
+    );
+    expect(editorLayer?.className).toContain('sniptale-image-picker-layer');
+
+    const trigger = getButton('shared.ui.colorSelectorChooseColor')!;
+    // Pointer cancel keeps trigger focus quiet.
+    document.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    expect(document.documentElement.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE)).toBe(
+      'pointer'
+    );
+    await clickButton('shared.ui.colorSelectorCancel');
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.getAttribute(FLOATING_FOCUS_RESTORATION_ATTRIBUTE)).toBe('pointer');
+
+    // Keyboard apply restores trigger focus without pointer suppression.
+    await openPicker();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    expect(document.documentElement.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE)).toBe(
+      'keyboard'
+    );
+    await clickButton('shared.ui.colorSelectorApply');
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.hasAttribute(FLOATING_FOCUS_RESTORATION_ATTRIBUTE)).toBe(false);
+  } finally {
+    unbind();
+  }
 });

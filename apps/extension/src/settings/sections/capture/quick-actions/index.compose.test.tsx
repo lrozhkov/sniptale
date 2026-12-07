@@ -94,11 +94,12 @@ function updateEditorSelections(
   container: HTMLDivElement,
   state: ReturnType<typeof createSectionState>
 ) {
+  const modal = container.querySelector<HTMLElement>('[data-testid="product-modal"]')!;
   const navigate = (label: string) =>
-    act(() => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
-  setSelectValue(container.querySelector<HTMLSelectElement>('select')!, 'copy');
+    act(() => modal.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
+  setSelectValue(modal.querySelector<HTMLSelectElement>('select')!, 'copy');
   navigate('settings.quickActions.appearanceCapture');
-  const selects = Array.from(container.querySelectorAll<HTMLSelectElement>('select'));
+  const selects = Array.from(modal.querySelectorAll<HTMLSelectElement>('select'));
   setSelectValue(selects[0]!, 'selection');
   setSelectValue(selects[1]!, 'desktop-1440');
   setSelectValue(selects[2]!, '5');
@@ -122,10 +123,12 @@ function triggerQuickActionsButtons(container: HTMLDivElement) {
     [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent === 'settings.collection.actions.delete')
       ?.click();
-    container.querySelectorAll<HTMLButtonElement>('[data-testid="settings-switch"]')[2]?.click();
+    container.querySelectorAll<HTMLButtonElement>('[data-testid="settings-switch"]')[0]?.click();
     container
-      .querySelectorAll<HTMLInputElement>('input[type="checkbox"]')
-      .forEach((input) => input.click());
+      .querySelector<HTMLButtonElement>(
+        '[aria-label="settings.quickActions.exitAfterCaptureLabel"] button[aria-label="shared.ui.stateChoice.on"]'
+      )
+      ?.click();
     container
       .querySelector<HTMLButtonElement>('button[title="settings.hotkeyInput.clearTitle"]')
       ?.click();
@@ -192,6 +195,7 @@ describe('QuickActionsSection compose tree', () => {
 
     const container = getQuickActionsContainer()!;
     expect(container.querySelector('[role="status"]')).toBeNull();
+    expect(container.textContent).toContain('savePresets.section.afterCaptureTitle');
     expect(container.textContent).toContain('settings.collection.builtInBadge');
     expect(container.textContent).toContain('settings.quickActions.editTitle');
     expect(container.textContent).toContain('settings.quickActions.deleteActionTitle');
@@ -245,43 +249,114 @@ describe('QuickActionsSection compose tree', () => {
   });
 });
 
-it('keeps placement controls disabled until load and serializes writes with failure and explicit retry', async () => {
+it('gates placement controls on load, keeps siblings active, and retries serialized writes', async () => {
   const state = createSectionState();
   useQuickActionsControllerSpy.mockReturnValue(state);
   const updateSettings = vi.fn();
-  const store = { settings: { viewportPresets: [] }, hasLoaded: false, updateSettings };
+  const store = {
+    settings: { viewportPresets: [], pageLaunch: {} as Record<string, boolean> },
+    hasLoaded: false,
+    updateSettings,
+  };
   useSettingsStoreSpy.mockReturnValue(store);
   await renderQuickActionsSection();
   const container = getQuickActionsContainer();
   if (!container) throw new Error('Missing quick-actions section harness');
-  const controls = () =>
-    [...container.querySelectorAll<HTMLButtonElement>('[data-testid="settings-switch"]')].slice(
-      0,
-      2
+  const placementGroup = (label: string) => {
+    const group = container.querySelector<HTMLElement>(
+      `[role="radiogroup"][aria-label="${label}"]`
     );
-  expect(controls().every((control) => control.disabled)).toBe(true);
+    if (!group) throw new Error(`Missing placement group ${label}`);
+    return group;
+  };
+  const placementChoice = (label: string, checked: boolean) => {
+    const radio = placementGroup(label).querySelector<HTMLButtonElement>(
+      `button[role="radio"][aria-label="${
+        checked ? 'shared.ui.stateChoice.on' : 'shared.ui.stateChoice.off'
+      }"]`
+    );
+    if (!radio) throw new Error(`Missing placement option ${label}:${String(checked)}`);
+    return radio;
+  };
+  const placementRadios = () => [
+    ...placementGroup('settings.quickActions.placementPopup').querySelectorAll<HTMLButtonElement>(
+      'button[role="radio"]'
+    ),
+    ...placementGroup('settings.quickActions.placementCorner').querySelectorAll<HTMLButtonElement>(
+      'button[role="radio"]'
+    ),
+  ];
+  expect(placementRadios().every((control) => control.disabled)).toBe(true);
   store.hasLoaded = true;
   await renderQuickActionsSection();
-  expect(controls().map((control) => control.dataset['checked'])).toEqual(['true', 'false']);
-  let reject!: (error: Error) => void;
-  updateSettings.mockImplementationOnce(
-    () =>
-      new Promise<void>((_, fail) => {
-        reject = fail;
-      })
-  );
-  await act(async () => controls()[1]!.click());
-  expect(controls().every((control) => control.disabled)).toBe(true);
-  controls()[0]!.click();
-  expect(updateSettings).toHaveBeenCalledOnce();
-  await act(async () => reject(new Error('write refused')));
+  expect([
+    placementChoice('settings.quickActions.placementPopup', true).getAttribute('aria-checked'),
+    placementChoice('settings.quickActions.placementCorner', true).getAttribute('aria-checked'),
+  ]).toEqual(['true', 'false']);
+
+  // While corner is saving, neither corner nor sibling popup disables/flickers;
+  // toggling popup queues cleanly after the in-flight corner write.
+  let rejectCorner!: (error: Error) => void;
+  let resolvePopup!: () => void;
+  updateSettings
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((_, fail) => {
+          rejectCorner = fail;
+        })
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolvePopup = () => {
+            store.settings.pageLaunch = { ...store.settings.pageLaunch, quickActionsPopup: false };
+            resolve();
+          };
+        })
+    );
+
+  await act(async () => placementChoice('settings.quickActions.placementCorner', true).click());
+  expect(placementRadios().some((control) => control.disabled)).toBe(false);
+  expect(
+    placementChoice('settings.quickActions.placementCorner', true).getAttribute('aria-checked')
+  ).toBe('true');
+
+  // Toggle sibling control while first write is in flight: serialized, not dropped.
+  await act(async () => placementChoice('settings.quickActions.placementPopup', false).click());
+  expect(placementRadios().some((control) => control.disabled)).toBe(false);
+  expect(updateSettings).toHaveBeenCalledTimes(1);
+  expect(
+    placementChoice('settings.quickActions.placementPopup', false).getAttribute('aria-checked')
+  ).toBe('true');
+
+  // First write fails -> corner reverts & shows alert, while queued popup write starts and succeeds.
+  await act(async () => {
+    rejectCorner(new Error('write refused'));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
   expect(container.querySelector('[role="alert"]')).not.toBeNull();
-  expect(controls()[1]!.dataset['checked']).toBe('false');
-  updateSettings.mockResolvedValue(undefined);
-  await act(async () => controls()[1]!.click());
+  expect(
+    placementChoice('settings.quickActions.placementCorner', true).getAttribute('aria-checked')
+  ).toBe('false');
+  expect(updateSettings).toHaveBeenCalledTimes(2);
+  expect(updateSettings).toHaveBeenNthCalledWith(2, { pageLaunch: { quickActionsPopup: false } });
+
+  await act(async () => {
+    resolvePopup();
+    await Promise.resolve();
+  });
+  await renderQuickActionsSection();
+  expect(
+    placementChoice('settings.quickActions.placementPopup', false).getAttribute('aria-checked')
+  ).toBe('true');
+
+  // Explicit retry of corner succeeds and clears alert.
+  updateSettings.mockImplementation(async (patch: { pageLaunch?: Record<string, boolean> }) => {
+    store.settings.pageLaunch = { ...store.settings.pageLaunch, ...patch.pageLaunch };
+  });
+  await act(async () => placementChoice('settings.quickActions.placementCorner', true).click());
   expect(updateSettings).toHaveBeenLastCalledWith({ pageLaunch: { quickActionsCorner: true } });
   expect(container.querySelector('[role="alert"]')).toBeNull();
   expect(container.textContent).not.toContain('settings.quickActions.placementToolbar');
-  await act(async () => controls()[0]!.click());
-  expect(updateSettings).toHaveBeenLastCalledWith({ pageLaunch: { quickActionsPopup: false } });
 });

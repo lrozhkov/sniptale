@@ -26,6 +26,35 @@ Apply interface font and color roles to the existing compact controls. Preserve 
 
 Compare a complete expanded tree before and after a change. Check single-line and multiline rows, nested groups, checked and unchecked drawings, column controls and keyboard focus. Check filtering, partial selection, expansion and actual scroll owners separately from surrounding dialog commands.
 
+## Design Review checks
+
+Design Review helps a reviewer investigate the current page or a selected live element. It is not a conformance certification, accessibility score, or automatic repair system.
+
+### Methodology and engine
+
+[WCAG 2.2](https://www.w3.org/TR/WCAG22/) Level A and AA are the normative reference. [W3C evaluation guidance](https://www.w3.org/WAI/test-evaluate/) requires human evaluation in addition to automated tools.
+
+| Mode | What it establishes |
+| --- | --- |
+| Accessibility | Local axe-core violations, grouped by rule and ordered by impact. Rule criteria, affected-element counts, evidence, and remediation guidance remain separate from incomplete results that need human judgment. Selected-element checks are not whole-page assessments. |
+| Layout | Local geometric observations such as clipped text and horizontal overflow. Context-dependent observations are not WCAG violations. Do not double-count a rule already represented by the accessibility engine. |
+| Manual | Guided keyboard traversal and focus, semantic meaning of labels and alternatives, zoom/reflow and visual contrast, and media/frame boundaries. An untested item is not a pass. Manual outcomes are explicit reviewer observations, not a certification. |
+
+[axe-core](https://github.com/dequelabs/axe-core) is the packaged automatic engine. [Accessibility Insights FastPass](https://accessibilityinsights.io/docs/web/getstarted/fastpass/) informs the combination of automated and assisted/manual checks. [Lighthouse](https://github.com/GoogleChrome/lighthouse) informs impact prioritization, not aggregate scoring. [Pa11y](https://github.com/pa11y/pa11y) and [IBM Equal Access](https://github.com/IBMa/equal-access) are useful independent comparison tools; a second runtime engine would introduce overlapping rule results and unnecessary runtime cost.
+
+### Interaction and result integrity
+
+- Checking is explicitly initiated by a review action. New scope and recheck of the original scope are distinct commands. Recheck never quietly substitutes a different element.
+- The scope, viewport, engine version, coverage constraints, and accepted check result stay associated. A changed document or viewport marks the old result stale; a failed or cancelled run does not misrepresent earlier results as new.
+- Keep automatic violations and uncertain results separate. Report omitted or unavailable instances and frame/size constraints. A bounded occurrence list preserves rule counts and provides a representative example per rule where possible.
+- Group results by rule, with search and impact filtering. Show one selected occurrence and its factual evidence, recommendation, and contextual actions. A filter with no matching rows is not a clean audit.
+- Showing an element, opening visual properties, and adding feedback operate on the exact connected target from the accepted result. Unavailable targets remain readable without actionable controls. Semantic repairs remain explicit human decisions.
+- Use one scroll owner, compact neutral controls, a distinguished primary command, and visible keyboard focus. Do not use a global numeric accessibility score or duplicate text tooltips.
+
+### Local execution
+
+Run the pinned browser engine against the already available local document without network requests, page navigation, or remote code. Exclude owned UI, do not request new host permissions, and do not traverse unadmitted frame boundaries. Closed shadow content and unavailable frame documents are coverage gaps. Keep only bounded text evidence and live element references, not arbitrary raw HTML or form values. A result is diagnostic state; it does not mutate the page or commit history.
+
 ## Shared gesture contract
 
 Keep accepted state separate from a live preview. A valid release commits once. Cancel, Escape, lost capture, window blur, and supported operating-system interruption clear active feedback and preserve accepted data. Keep handles recognizable at supported zoom. Active dragging remains visible after the pointer leaves the original hit region. Do not apply command-button displacement to drag handles.

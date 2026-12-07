@@ -11,7 +11,6 @@ export function createAIModalDataPanelActions(props: {
   return {
     ...createAIModalDataPanelPanelActions({
       base: props.base,
-      derived: props.derived,
     }),
     ...createAIModalDataPanelTreeActions({
       base: props.base,

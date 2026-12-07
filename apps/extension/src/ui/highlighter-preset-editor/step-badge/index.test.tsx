@@ -30,12 +30,12 @@ it('edits the automatic numbering type without exposing a concrete badge value',
     )
   );
 
+  expect(document.querySelector<HTMLElement>('[role="dialog"]')?.style.width).toBe('720px');
   expect(document.body.textContent).toContain('123');
   expect(document.body.textContent).toContain('АБВ');
   expect(document.querySelector('input[aria-label="Значение"]')).toBeNull();
   expect(document.querySelector('[data-field-label="Значение"]')).toBeNull();
   const nameInput = document.querySelector<HTMLInputElement>('input[maxlength="64"]');
-  expect(nameInput?.parentElement?.querySelector('.sniptale-field-clear')).toBeNull();
   const tagAssignment = document.querySelector(
     '[data-ui="shared.annotation-template-tag-assignment"]'
   );
@@ -51,13 +51,21 @@ it('edits the automatic numbering type without exposing a concrete badge value',
   expect(document.body.textContent).toContain('Кириллица');
   expect(document.body.textContent).toContain('Latin');
 
-  await act(async () =>
-    document.querySelector<HTMLButtonElement>('button[aria-label="Позиция и смещение"]')?.click()
-  );
+  const inspector = document.querySelector('[data-ui="shared.step-badge-preset-editor.inspector"]');
+  expect(inspector).not.toBeNull();
+  expect(inspector?.getAttribute('data-hide-section-heading')).toBe('true');
   expect(
-    document.querySelector('[data-ui="shared.step-badge-preset-editor.inspector"]')
+    document.querySelector('[data-ui="shared.categorized-inspector.section-heading"]')
+  ).toBeNull();
+  expect(
+    document.querySelector('[data-ui="shared.highlighter-manual-inspector-surface"]')
   ).not.toBeNull();
+  expect(document.querySelector('.sniptale-glass-switch')).not.toBeNull();
+  expect(document.querySelectorAll('[role="tab"]')).toHaveLength(3);
   expect(document.querySelector('.grid-cols-2')).not.toBeNull();
+  expect(
+    document.querySelector('[data-ui="shared.step-badge-preset-editor.preview-frame"]')
+  ).not.toBeNull();
 
   await act(async () => root.unmount());
   host.remove();
@@ -148,9 +156,9 @@ it('clears the migrated preset name without committing or changing the preview',
       )
     );
     const input = document.querySelector<HTMLInputElement>('input[maxlength="64"]')!;
-    const preview = input
-      .closest('[class*="grid-cols-"]')
-      ?.querySelector(':scope > span[aria-hidden="true"]');
+    const preview = document.querySelector(
+      '[data-ui="shared.step-badge-preset-editor.preview-panel"]'
+    );
     expect(preview).not.toBeNull();
     const before = preview!.outerHTML;
     const clear = input.parentElement!.querySelector<HTMLButtonElement>('.sniptale-field-clear')!;

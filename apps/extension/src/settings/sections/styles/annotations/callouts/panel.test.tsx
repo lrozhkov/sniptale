@@ -102,8 +102,17 @@ describe('CalloutPresetsPanel', () => {
     const editButton = container.querySelector<HTMLButtonElement>(
       '[aria-label="settings.collection.actions.edit"]'
     );
-    const newSessionButton = container.querySelector<HTMLButtonElement>(
-      '[aria-label="highlighter.calloutPresets.newSession.enabledLabel"]'
+    const newSessionGroup = [
+      ...container.querySelectorAll<HTMLElement>('[role="radiogroup"]'),
+    ].find((group) => {
+      const labelledBy = group.getAttribute('aria-labelledby');
+      return (
+        (labelledBy ? container.querySelector(`#${CSS.escape(labelledBy)}`)?.textContent : null) ===
+        'highlighter.calloutPresets.newSession.enabledLabel'
+      );
+    });
+    const newSessionButton = newSessionGroup?.querySelector<HTMLButtonElement>(
+      '[role="radio"][aria-label="shared.ui.stateChoice.on"]'
     );
     await act(async () => {
       addButton?.click();

@@ -861,7 +861,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.locator('.sniptale-callout [contenteditable]').click();
     await expect(editable).toBeVisible();
     await editable.fill('');
-    await page.locator('[data-ui="editor.floating.document-bar.close-file-button"]').focus();
+    await page.locator('[data-ui="editor.floating.document-bar.save-button"]').focus();
     await expect(page.locator('.sniptale-callout')).toHaveCount(0);
   });
 }
@@ -974,6 +974,7 @@ for (const theme of ['light', 'dark'] as const) {
       () => window.__sniptaleEditorHarness?.getCanvasObjects().length ?? 0
     );
     expect(committedCount).toBeGreaterThanOrEqual(3);
+    await page.locator('[data-ui="editor.floating.document-bar.menu-button"]').click();
     await page.locator('[data-ui="editor.floating.document-bar.close-file-button"]').click();
     await page
       .locator(
@@ -995,6 +996,7 @@ for (const theme of ['light', 'dark'] as const) {
       )
       .toBe(committedCount);
     await expect(reopened.locator('[data-ui="editor.page.open-loading"]')).toHaveCount(0);
+    await reopened.locator('[data-ui="editor.floating.document-bar.menu-button"]').click();
     await reopened.locator('[data-ui="editor.floating.document-bar.close-file-button"]').click();
     await reopened
       .locator(

@@ -89,6 +89,7 @@ describe('useHighlighterSection', () => {
       handleSetDefaultPreset: vi.fn(),
       handleTogglePresetEnabled: vi.fn(),
       handleUpdateBlurSettings: vi.fn(),
+      handleUpdateDefaultEffectMode: vi.fn(),
       handleUpdateFocusSettings: vi.fn(),
     };
 
@@ -125,6 +126,7 @@ describe('useHighlighterSection', () => {
           isEditorOpen: false,
           handleSetDefaultPreset: settingsActions.handleSetDefaultPreset,
           handleTogglePresetEnabled: settingsActions.handleTogglePresetEnabled,
+          handleUpdateDefaultEffectMode: settingsActions.handleUpdateDefaultEffectMode,
         }),
         status: {
           isLoading: false,

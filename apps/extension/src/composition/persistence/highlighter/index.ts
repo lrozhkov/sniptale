@@ -1,6 +1,7 @@
 import type {
   BlurSettings,
   BorderPreset,
+  EffectMode,
   FocusSettings,
   HighlighterSettings,
 } from '../../../features/highlighter/contracts';
@@ -312,6 +313,16 @@ export async function saveDefaultBlurSettings(blurSettings: BlurSettings): Promi
   await updateHighlighterSettings((settings) => ({
     ...settings,
     defaultBlurSettings: blurSettings,
+  }));
+}
+
+/**
+ * Обновляет дефолтный режим эффекта выделения
+ */
+export async function saveDefaultEffectMode(effectMode: EffectMode): Promise<void> {
+  await updateHighlighterSettings((settings) => ({
+    ...settings,
+    defaultEffectMode: effectMode,
   }));
 }
 

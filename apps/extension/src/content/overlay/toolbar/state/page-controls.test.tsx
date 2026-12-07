@@ -19,6 +19,7 @@ vi.mock('../../../../composition/persistence/settings', async (original) => ({
 }));
 import { createDefaultSettings } from '../../../../composition/persistence/settings';
 import { getPageToolbarLayout } from './page-layout';
+import { createToolbarMenuFocusOwner } from './menu-focus';
 import { PageToolbarControlsContext, usePageToolbarControls } from './page-controls';
 import { PageControlVisibility, PageProtectedControls } from '../controls/control-visibility';
 import {
@@ -463,13 +464,36 @@ it('operates customization, temporary reveal, Done and failure retry through the
   await act(async () => button('customize-done')?.click());
   expect(controls.editing).toBe(false);
   const showHidden = button('settings.show-hidden-buttons')!;
-  act(() => showHidden.focus());
-  act(() =>
-    showHidden.dispatchEvent(
-      new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail: 1 })
-    )
-  );
-  expect(document.activeElement).not.toBe(showHidden);
+  const customize = button('settings.customize-buttons')!;
+  const unbindFocusOwner = createToolbarMenuFocusOwner().bind();
+  try {
+    act(() => customize.focus());
+    const pointerPress = new MouseEvent('mousedown', {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+    });
+    act(() => showHidden.dispatchEvent(pointerPress));
+    expect(pointerPress.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(customize);
+
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+      showHidden.focus();
+    });
+    expect(document.documentElement.getAttribute('data-sniptale-input-modality')).toBe('keyboard');
+    const focusedPress = new MouseEvent('mousedown', {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+    });
+    act(() => showHidden.dispatchEvent(focusedPress));
+    expect(focusedPress.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(showHidden);
+    expect(document.documentElement.getAttribute('data-sniptale-input-modality')).toBe('pointer');
+  } finally {
+    unbindFocusOwner();
+  }
   await act(async () => showHidden.click());
   expect(controls.revealed).toBe(true);
   expect(button('settings.show-hidden-buttons')?.getAttribute('aria-pressed')).toBe('true');

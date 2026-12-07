@@ -310,14 +310,14 @@ export async function configureVoicePreferences(
     '.sniptale-ai-model-selector-trigger'
   );
   await asr.click();
-  await expect(page.getByRole('button', { name: TEXT_MODEL_NAME, exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: ASR_MODEL_NAME, exact: true }).click();
+  await expect(page.getByRole('option', { name: TEXT_MODEL_NAME, exact: true })).toHaveCount(0);
+  await page.getByRole('option', { name: ASR_MODEL_NAME, exact: true }).click();
   await ui(page, 'settings.voice.correction').click();
   await ui(page, 'settings.voice.correction-model')
     .locator('.sniptale-ai-model-selector-trigger')
     .click();
-  await expect(page.getByRole('button', { name: ASR_MODEL_NAME, exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: TEXT_MODEL_NAME, exact: true }).click();
+  await expect(page.getByRole('option', { name: ASR_MODEL_NAME, exact: true })).toHaveCount(0);
+  await page.getByRole('option', { name: TEXT_MODEL_NAME, exact: true }).click();
   const prompt = ui(page, 'settings.voice.correction-prompt');
   await prompt.fill(CORRECTION_PROMPT);
   await ui(page, 'settings.voice.prompt-save').scrollIntoViewIfNeeded();

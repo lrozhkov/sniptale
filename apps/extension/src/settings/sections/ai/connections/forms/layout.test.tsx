@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
+import { act, isValidElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -28,16 +28,28 @@ vi.mock('@sniptale/ui/product-modal/actions', async (importOriginal) => ({
 
 vi.mock('@sniptale/ui/product-modal', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@sniptale/ui/product-modal')>()),
-  ProductModal: (props: React.HTMLAttributes<HTMLDivElement> & { children: React.ReactNode }) => {
+  ProductModal: (
+    props: React.HTMLAttributes<HTMLDivElement> & {
+      children: ReactNode;
+      labelledBy?: string;
+      role?: string;
+    }
+  ) => {
     modalPropsSpy(props);
     return (
-      <div data-testid="modal" tabIndex={0} onKeyDown={props.onKeyDown}>
+      <div
+        data-testid="modal"
+        role={props.role}
+        aria-labelledby={props.labelledBy}
+        tabIndex={0}
+        onKeyDown={props.onKeyDown}
+      >
         {props.children}
       </div>
     );
   },
-  ProductModalFooter: (props: { children: React.ReactNode }) => <div>{props.children}</div>,
-  ProductModalHeader: (props: { title: string; onClose: () => void }) => {
+  ProductModalFooter: (props: { children: ReactNode }) => <div>{props.children}</div>,
+  ProductModalHeader: (props: { title: ReactNode; onClose: () => void }) => {
     modalHeaderPropsSpy(props);
     return <div>{props.title}</div>;
   },
@@ -89,6 +101,26 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function expectAccessibleHeaderTitle(expectedTitle: string) {
+  expect(modalPropsSpy).toHaveBeenLastCalledWith(
+    expect.objectContaining({ labelledBy: expect.any(String) })
+  );
+  const labelledBy = modalPropsSpy.mock.lastCall?.[0]?.labelledBy as string | undefined;
+  expect(labelledBy).toBeTruthy();
+  expect(modalHeaderPropsSpy).toHaveBeenLastCalledWith(
+    expect.objectContaining({ title: expect.anything() })
+  );
+  const headerTitle = modalHeaderPropsSpy.mock.lastCall?.[0]?.title as unknown;
+  expect(isValidElement(headerTitle)).toBe(true);
+  if (isValidElement<{ id?: string; children?: ReactNode }>(headerTitle)) {
+    expect(headerTitle.props.id).toBe(labelledBy);
+    expect(headerTitle.props.children).toBe(expectedTitle);
+  }
+  const modal = container?.querySelector<HTMLElement>('[data-testid="modal"]');
+  expect(modal?.getAttribute('aria-labelledby')).toBe(labelledBy);
+  expect(document.getElementById(labelledBy ?? '')?.textContent).toBe(expectedTitle);
+}
+
 function verifyProviderCreateLayout() {
   const props = renderLayout();
 
@@ -97,11 +129,7 @@ function verifyProviderCreateLayout() {
   });
 
   expect(container?.querySelector('[data-testid="child"]')).toBeTruthy();
-  expect(modalHeaderPropsSpy).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      title: translate('settings.aiProviders.providerModalNewTitle'),
-    })
-  );
+  expectAccessibleHeaderTitle(translate('settings.aiProviders.providerModalNewTitle'));
   expect(props.onClose).toHaveBeenCalledTimes(1);
   expect(props.onSubmit).toHaveBeenCalledTimes(1);
   expect(container?.textContent).toContain(translate('common.actions.add'));
@@ -117,10 +145,12 @@ function verifyProviderCreateLayout() {
 }
 
 function verifyModelEditSavingLayout() {
-  const props = renderLayout({
+  const onClose = vi.fn();
+  renderLayout({
     isEditing: true,
     isSaving: true,
     mode: 'model',
+    onClose,
   });
 
   act(() => {
@@ -129,13 +159,24 @@ function verifyModelEditSavingLayout() {
       ?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
   });
 
-  expect(modalHeaderPropsSpy).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      title: translate('settings.aiProviders.modelModalEditTitle'),
-    })
-  );
-  expect(props.onClose).toHaveBeenCalledTimes(1);
+  expectAccessibleHeaderTitle(translate('settings.aiProviders.modelModalEditTitle'));
+  expect(onClose).not.toHaveBeenCalled();
   expect(container?.textContent).toContain(`${translate('common.states.saving')}...`);
+
+  renderLayout({
+    isEditing: true,
+    isSaving: false,
+    mode: 'model',
+    onClose,
+  });
+
+  act(() => {
+    container
+      ?.querySelector<HTMLElement>('[data-testid="modal"]')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+  });
+
+  expect(onClose).toHaveBeenCalledTimes(1);
 }
 
 function runAiProvidersFormModalLayoutSuite() {
@@ -143,7 +184,10 @@ function runAiProvidersFormModalLayoutSuite() {
     'renders provider-create copy and wires cancel and submit actions',
     verifyProviderCreateLayout
   );
-  it('renders model-edit saving copy and closes on Escape', verifyModelEditSavingLayout);
+  it(
+    'blocks Escape while model-edit is saving and allows it after saving',
+    verifyModelEditSavingLayout
+  );
 }
 
 describe('AiProvidersFormModalLayout', runAiProvidersFormModalLayoutSuite);

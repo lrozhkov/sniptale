@@ -1,10 +1,29 @@
 // @vitest-environment jsdom
 
 import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import {
+  container,
+  mocks,
+  storeState,
+  createController,
+  createProps,
+  renderDocumentBar,
+  rerenderDocumentBar,
+  createDeferred,
+  getButton,
+  unmountDocumentBar,
+  createCopyReceipt,
+} from './document-bar.test-support';
+import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import { translate } from '../../../platform/i18n';
 import { StaleImageWorkspaceError } from '../../../composition/persistence/image-aggregates';
-import type { EditorFloatingDocumentController } from './document-bar';
+import {
+  EditorFloatingDocumentBar,
+  ImageDocumentOperationsProvider,
+  type EditorFloatingDocumentController,
+} from './document-bar';
 
 it('keeps preview recovery out of the saved document status', async () => {
   storeState.value.saveState = 'saved';
@@ -22,19 +41,6 @@ it('still opens actual document write failures with recovery guidance', async ()
     translate('editor.documentActions.saveErrorDescription')
   );
 });
-import {
-  container,
-  mocks,
-  storeState,
-  createController,
-  createProps,
-  renderDocumentBar,
-  rerenderDocumentBar,
-  createDeferred,
-  getButton,
-  unmountDocumentBar,
-  createCopyReceipt,
-} from './document-bar.test-support';
 
 it('centers the document title without a storage badge and keeps the library icon unfilled', async () => {
   const controller = createController();
@@ -76,7 +82,9 @@ it('centers the document title without a storage badge and keeps the library ico
     getButton('editor.floating.document-bar.copy-button').getAttribute('data-copy-status')
   ).toBe('saved');
   expect(getButton('editor.floating.document-bar.save-to-folder-button')).not.toBeNull();
-  expect(getButton('editor.floating.document-bar.close-file-button')).not.toBeNull();
+  expect(
+    container?.querySelector('[data-ui="editor.floating.document-bar.close-file-button"]')
+  ).toBeNull();
 });
 
 it('keeps library state and promotion unavailable before a file is opened', async () => {
@@ -91,11 +99,15 @@ it('keeps library state and promotion unavailable before a file is opened', asyn
   expect(
     container?.querySelector('[data-ui="editor.floating.document-bar.promote-button"]')
   ).toBeNull();
+  expect(
+    container?.querySelector('[data-ui="editor.floating.document-bar.close-file-button"]')
+  ).toBeNull();
+  act(() => getButton('editor.floating.document-bar.menu-button').click());
   expect(getButton('editor.floating.document-bar.close-file-button').disabled).toBe(true);
   expect(mocks.getMediaLibraryEntry).not.toHaveBeenCalled();
 });
 
-it('keeps the standalone quick-action order and opens the shared save dialog', async () => {
+it('keeps the standalone quick-action order, keeps close only in menu, and opens the shared save dialog', async () => {
   storeState.value.pageTitle = 'capture.png';
   mocks.exportSettings.imageFormat = 'webp';
   const controller = createController();
@@ -106,14 +118,13 @@ it('keeps the standalone quick-action order and opens the shared save dialog', a
     container?.querySelectorAll('[data-ui="editor.floating.document-bar"] button') ?? []
   ).map((button) => button.getAttribute('data-ui'));
   expect(actionIds).toEqual([
-    'editor.recent-images.trigger',
+    'editor.floating.document-bar.menu-button',
     'editor.floating.document-bar.title',
     'editor.floating.document-bar.promote-button',
     'editor.floating.document-bar.save-button',
     'editor.floating.document-bar.save-as-button',
     'editor.floating.document-bar.copy-button',
     'editor.floating.document-bar.save-to-folder-button',
-    'editor.floating.document-bar.close-file-button',
   ]);
 
   await act(async () => getButton('editor.floating.document-bar.save-to-folder-button').click());
@@ -130,6 +141,10 @@ it('keeps the standalone quick-action order and opens the shared save dialog', a
   expect(
     getButton('editor.floating.document-bar.save-to-folder-button').getAttribute('aria-expanded')
   ).toBe('false');
+  act(() => getButton('editor.floating.document-bar.menu-button').click());
+  expect(
+    container?.querySelector('[data-ui="editor.floating.document-bar.menu.save-button"]')
+  ).toBeNull();
   act(() => getButton('editor.floating.document-bar.close-file-button').click());
   expect(
     document.querySelector('[data-ui="editor.floating.document-bar.close-confirm"]')
@@ -142,6 +157,50 @@ it('keeps the standalone quick-action order and opens the shared save dialog', a
   expect(mocks.autosaveDiscard).toHaveBeenCalledOnce();
 });
 
+it('moves save actions into labeled menu rows on narrow viewports without duplication', async () => {
+  const originalWidth = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 900 });
+  try {
+    const controller = createController();
+    renderDocumentBar(createProps({}, controller));
+    await act(async () => Promise.resolve());
+
+    expect(
+      container?.querySelector('[data-ui="editor.floating.document-bar.save-button"]')
+    ).toBeNull();
+    expect(
+      container?.querySelector('[data-ui="editor.floating.document-bar.save-as-button"]')
+    ).toBeNull();
+    expect(
+      container?.querySelector('[data-ui="editor.floating.document-bar.copy-button"]')
+    ).toBeNull();
+    expect(
+      container?.querySelector('[data-ui="editor.floating.document-bar.save-to-folder-button"]')
+    ).toBeNull();
+
+    act(() => getButton('editor.floating.document-bar.menu-button').click());
+    const saveItem = getButton('editor.floating.document-bar.menu.save-button');
+    expect(saveItem.textContent).toContain(translate('editor.documentActions.download'));
+    expect(getButton('editor.floating.document-bar.menu.save-as-button').textContent).toContain(
+      translate('editor.documentActions.downloadAs')
+    );
+    expect(getButton('editor.floating.document-bar.menu.copy-button').textContent).toContain(
+      translate('editor.documentActions.copyPng')
+    );
+    expect(
+      getButton('editor.floating.document-bar.menu.save-to-folder-button').textContent
+    ).toContain(translate('editor.documentActions.saveToFolder'));
+    expect(getButton('editor.floating.document-bar.close-file-button').textContent).toContain(
+      translate('editor.documentActions.closeFile')
+    );
+
+    await act(async () => saveItem.click());
+    expect(controller.onSaveImage).toHaveBeenCalledOnce();
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+  }
+});
+
 it('omits save-to-folder when no enabled preset is available', async () => {
   renderDocumentBar(createProps({}, createController({ savePresets: [] })));
   await act(async () => Promise.resolve());
@@ -149,6 +208,7 @@ it('omits save-to-folder when no enabled preset is available', async () => {
   expect(
     container?.querySelector('[data-ui="editor.floating.document-bar.save-to-folder-button"]')
   ).toBeNull();
+  act(() => getButton('editor.floating.document-bar.menu-button').click());
   expect(getButton('editor.floating.document-bar.close-file-button')).not.toBeNull();
 });
 
@@ -498,6 +558,7 @@ it('keeps document-required quick actions disabled for an empty editor', () => {
   expect(
     container?.querySelector('[data-ui="editor.floating.document-bar.copy-button"]')
   ).toBeNull();
+  act(() => getButton('editor.floating.document-bar.menu-button').click());
   expect(getButton('editor.floating.document-bar.close-file-button').disabled).toBe(true);
   expect(container?.textContent).toContain(translate('editor.page.title'));
 });
@@ -771,4 +832,144 @@ it('keeps a long caption before the cursor, preserves edit width and releases la
   expect(frames.size).toBe(0);
   expect(disconnect).toHaveBeenCalled();
   tools.remove();
+});
+
+it('keeps save dialog anchored and restores focus after a resize into compact mode', async () => {
+  const originalWidth = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+  const frames = new Map<number, FrameRequestCallback>();
+  let nextFrame = 0;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    frames.set(++nextFrame, callback);
+    return nextFrame;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
+  const flush = () => {
+    const pending = [...frames.values()];
+    frames.clear();
+    pending.forEach((callback) => callback(0));
+  };
+  try {
+    renderDocumentBar(createProps());
+    await act(async () => Promise.resolve());
+    const menuButton = getButton('editor.floating.document-bar.menu-button');
+    const saveToFolderButton = getButton('editor.floating.document-bar.save-to-folder-button');
+    menuButton.getBoundingClientRect = () => new DOMRect(16, 30, 36, 36);
+    saveToFolderButton.getBoundingClientRect = () => new DOMRect(280, 16, 36, 36);
+
+    await act(async () => saveToFolderButton.click());
+    const popover = document.querySelector<HTMLElement>(
+      '[data-ui="editor.floating.document-bar.save-to-folder-popover"]'
+    );
+    expect(popover).not.toBeNull();
+    const positioner = popover!.parentElement!;
+    expect(positioner.className).toBe('sniptale-content-popover-positioner');
+    expect(positioner.style.position).toBe('fixed');
+    expect(positioner.style.top).toBe('64px');
+
+    // Resize narrow while save dialog is open -> inline save-to-folder button unmounts
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 900 });
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+      flush();
+    });
+    expect(
+      container?.querySelector('[data-ui="editor.floating.document-bar.save-to-folder-button"]')
+    ).toBeNull();
+    expect(saveToFolderButton.isConnected).toBe(false);
+
+    // Dialog remains open and anchored to the live menu button (non-zero rect)
+    const livePopover = document.querySelector<HTMLElement>(
+      '[data-ui="editor.floating.document-bar.save-to-folder-popover"]'
+    );
+    expect(livePopover).not.toBeNull();
+    const livePositioner = livePopover!.parentElement!;
+    // Different anchor Y coordinates prove the dialog is no longer positioned
+    // from the detached inline control.
+    expect(livePositioner.style.top).toBe('78px');
+    expect(livePositioner.style.visibility).not.toBe('hidden');
+
+    // Escape closes dialog and restores focus to the live menu button
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(menuButton);
+  } finally {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth });
+  }
+});
+
+it('renders real ellipsis inside CommandPressScope and shows tooltip only on actual title overflow', async () => {
+  const resizeCallbacks: Array<() => void> = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resizeCallbacks.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const fullTitle = 'very-long-screenshot-filename-that-must-ellipsize-cleanly.png';
+  storeState.value.pageTitle = fullTitle;
+
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const localRoot = createRoot(host);
+  try {
+    const props = createProps();
+    act(() => {
+      localRoot.render(
+        <CommandPressScope value={true}>
+          <ImageDocumentOperationsProvider hasImage={props.hasImage}>
+            <EditorFloatingDocumentBar {...props} />
+          </ImageDocumentOperationsProvider>
+        </CommandPressScope>
+      );
+    });
+    await act(async () => Promise.resolve());
+
+    const button = host.querySelector<HTMLButtonElement>(
+      '[data-ui="editor.floating.document-bar.title"]'
+    )!;
+    const commandContent = button.querySelector<HTMLSpanElement>('.sniptale-command-content')!;
+    const textSpan = button.querySelector<HTMLSpanElement>(
+      '[data-ui="editor.floating.document-bar.title-text"]'
+    )!;
+
+    expect(button.getAttribute('aria-label')).toBe(fullTitle);
+    expect(button.className).toContain('min-w-0');
+    expect(button.className).toContain('max-w-full');
+    expect(commandContent).not.toBeNull();
+    expect(commandContent.className).not.toContain('truncate');
+    expect(textSpan.parentElement).toBe(commandContent);
+    expect(textSpan.className).toContain('block');
+    expect(textSpan.className).toContain('min-w-0');
+    expect(textSpan.className).toContain('truncate');
+
+    // No overflow initially in jsdom (scrollWidth === clientWidth === 0): no redundant title tooltip.
+    expect(button.hasAttribute('title')).toBe(false);
+
+    // Simulate actual horizontal overflow on the inner text span.
+    Object.defineProperty(textSpan, 'clientWidth', { configurable: true, value: 96 });
+    Object.defineProperty(textSpan, 'scrollWidth', { configurable: true, value: 260 });
+    act(() => {
+      resizeCallbacks.forEach((callback) => callback());
+    });
+    expect(button.getAttribute('title')).toBe(fullTitle);
+
+    // When space expands and overflow disappears, tooltip is removed while aria-label remains.
+    Object.defineProperty(textSpan, 'clientWidth', { configurable: true, value: 300 });
+    Object.defineProperty(textSpan, 'scrollWidth', { configurable: true, value: 260 });
+    act(() => {
+      resizeCallbacks.forEach((callback) => callback());
+    });
+    expect(button.hasAttribute('title')).toBe(false);
+    expect(button.getAttribute('aria-label')).toBe(fullTitle);
+  } finally {
+    act(() => localRoot.unmount());
+    host.remove();
+  }
 });

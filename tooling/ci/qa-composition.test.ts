@@ -487,7 +487,7 @@ it('keeps infrastructure exceptions fail-fast', async () => {
   expect(auditCollector).not.toHaveBeenCalled();
 });
 
-it('runs a fresh production build exactly once when explicitly requested', () => {
+it('runs the browser UI proof against the fresh release artifact', () => {
   const commandRunner = vi.fn(() => ({ status: 0, stdout: '', stderr: '' }));
   const { label, status } = collectFreshProductionBuildStep({ commandRunner });
 
@@ -495,9 +495,32 @@ it('runs a fresh production build exactly once when explicitly requested', () =>
     label: 'Production build',
     status: 'ok',
   });
-  expect(commandRunner).toHaveBeenCalledWith(['run', 'build:release']);
+  expect(commandRunner.mock.calls).toEqual([
+    [['run', 'build:release']],
+    [
+      ['run', 'qa:ui:release'],
+      { env: { SNIPTALE_EXTENSION_BUILD_DIR: 'dist', PLAYWRIGHT_HEADLESS: '1' } },
+    ],
+  ]);
 });
 
+it('does not open a stale release artifact after a failed build', () => {
+  const commandRunner = vi.fn(() => ({ status: 1 }));
+  expect(collectFreshProductionBuildStep({ commandRunner }).status).toBe('failed');
+  expect(commandRunner.mock.calls).toEqual([[['run', 'build:release']]]);
+});
+
+it('fails CI production proof when a release UI browser check fails', () => {
+  const commandRunner = vi
+    .fn()
+    .mockReturnValueOnce({ status: 0 })
+    .mockReturnValueOnce({ status: 1, stderr: 'filter catalog is outside the viewport' });
+  expect(collectFreshProductionBuildStep({ commandRunner })).toMatchObject({
+    status: 'failed',
+    summary: 'release UI browser proof failed',
+    stderr: 'filter catalog is outside the viewport',
+  });
+});
 it.each(['sync', 'async'])(
   'waits for owned proof collectors after a %s failure and preserves their diagnostics',
   async (kind) => {

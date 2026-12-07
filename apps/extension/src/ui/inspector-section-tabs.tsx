@@ -18,7 +18,7 @@ export const ReviewInspectorSectionNavigationVariantContext = createContext<
 >(undefined);
 export const ReviewTrackWorkspaceVisibleContext = createContext(true);
 
-type TrackTabLayout = 'icons' | 'labels' | 'labels-equal';
+type TrackTabLayout = 'icons' | 'labels' | 'labels-compact' | 'labels-equal';
 
 type TabMove = { animation: Animation; delta: number };
 type TabMotion = {
@@ -205,6 +205,25 @@ export function InspectorSectionTabs({
         ? totalNatural
         : naturalWidths.reduce((sum, width) => sum + Math.min(width, 68), 0);
       if (innerWidth < minRequired) {
+        if (requireFullTrackLabels) {
+          // 12px horizontal padding + 2px subpixel buffer = 14px chrome (icons hidden).
+          const compactLabelChrome = 14;
+          const compactLabelWidths = labels.map((text) => {
+            const textWidth = canvas ? canvas.measureText(text).width : text.length * 7;
+            return Math.ceil(textWidth) + compactLabelChrome;
+          });
+          const totalCompactLabels = compactLabelWidths.reduce((sum, width) => sum + width, 0);
+          if (totalCompactLabels <= innerWidth) {
+            slots.forEach((slot, index) =>
+              slot.style.setProperty('--review-tab-width', `${compactLabelWidths[index]}px`)
+            );
+            commitTrackFit(
+              'labels-compact',
+              labels.map(() => false)
+            );
+            return;
+          }
+        }
         slots.forEach((slot) => slot.style.removeProperty('--review-tab-width'));
         commitTrackFit(
           'icons',

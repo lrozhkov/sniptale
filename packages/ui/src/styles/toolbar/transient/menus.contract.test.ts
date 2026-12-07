@@ -79,8 +79,16 @@ describe('toolbar-transient-menus contract', () => {
     expect(toolbarTransientMenusStylesheet).toMatch(
       /\.sniptale-toolbar-root\s+\.sniptale-full-page-wrapper:has\(\s*\.sniptale-btn:focus-visible:not\(\[data-focus-restoration='pointer'\]\)\s*\)\s+\.sniptale-btn\s*\{[^}]*box-shadow:\s*none;/su
     );
-    expect(toolbarTransientMenusStylesheet).toMatch(
-      /\.sniptale-toolbar-root\s+\.sniptale-full-page-wrapper\s+\.sniptale-btn:focus-visible:not\(\[data-focus-restoration='pointer'\]\) \{[^}]*outline: 2px solid var\(--sniptale-color-text-primary\);/su
+    const fullPageFocusPattern = new RegExp(
+      '\\.sniptale-toolbar-root\\s+\\.sniptale-full-page-wrapper\\s+' +
+        "\\.sniptale-btn:focus-visible:not\\(\\[data-focus-restoration='pointer'\\]\\) " +
+        '\\{[^}]*outline: 2px solid var\\(--sniptale-color-focus-ring\\);',
+      'su'
+    );
+    expect(toolbarTransientMenusStylesheet).toMatch(fullPageFocusPattern);
+    expect(toolbarTransientMenusStylesheet).toContain("[data-sniptale-input-modality='pointer']");
+    expect(toolbarTransientMenusStylesheet).toContain(
+      ":host([data-sniptale-input-modality='pointer'])"
     );
     expect(toolbarTransientMenusStylesheet).not.toContain(
       '.sniptale-full-page-wrapper:focus-within'

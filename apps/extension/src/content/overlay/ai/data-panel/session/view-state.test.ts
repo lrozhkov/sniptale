@@ -4,10 +4,7 @@ import { buildAIModalDataPanelViewState } from './view-state';
 
 function createActions() {
   return {
-    copyFormattedJson: vi.fn(),
     handleDataResizeStart: vi.fn(),
-    handleJsonResizeStart: vi.fn(),
-    handleToggleSpoiler: vi.fn(),
     toggleColumnExclusion: vi.fn(),
     toggleExpandAll: vi.fn(),
     toggleExpanded: vi.fn(),
@@ -18,22 +15,15 @@ function createActions() {
 
 function createBaseState() {
   return {
-    copied: true,
     dataContainerRef: { current: null },
     excludedColumns: new Map([['table-1', ['Role']]]),
     isDataResizing: false,
-    isDataSpoilerOpen: true,
-    isJsonResizing: false,
-    jsonPreviewRef: { current: null },
-    setShowDataPreview: vi.fn(),
-    showDataPreview: true,
     treeState: new Map([['node-1', { expanded: true, id: 'node-1', selected: true }]]),
   };
 }
 
 function createDerivedState() {
   return {
-    formattedJSON: '{"name":"Alice"}',
     isAnyExpanded: true,
     isAnySelected: true,
     selectedData: '{"name":"Alice"}',
@@ -49,23 +39,13 @@ describe('buildAIModalDataPanelViewState', () => {
     const state = buildAIModalDataPanelViewState({ actions, base, derived });
 
     expect(state).toMatchObject({
-      copied: base.copied,
-      copyFormattedJson: actions.copyFormattedJson,
       dataContainerRef: base.dataContainerRef,
       excludedColumns: base.excludedColumns,
-      formattedJSON: derived.formattedJSON,
       handleDataResizeStart: actions.handleDataResizeStart,
-      handleJsonResizeStart: actions.handleJsonResizeStart,
-      handleToggleSpoiler: actions.handleToggleSpoiler,
       isAnyExpanded: derived.isAnyExpanded,
       isAnySelected: derived.isAnySelected,
       isDataResizing: base.isDataResizing,
-      isDataSpoilerOpen: base.isDataSpoilerOpen,
-      isJsonResizing: base.isJsonResizing,
-      jsonPreviewRef: base.jsonPreviewRef,
       selectedData: derived.selectedData,
-      setShowDataPreview: base.setShowDataPreview,
-      showDataPreview: base.showDataPreview,
       spoilerSummary: derived.spoilerSummary,
       toggleColumnExclusion: actions.toggleColumnExclusion,
       toggleExpandAll: actions.toggleExpandAll,

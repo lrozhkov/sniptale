@@ -2,6 +2,7 @@ import type { Canvas, FabricObject, Point, Rect } from 'fabric';
 import type { CropSelection, DrawSession } from '../../core/types';
 import { getActiveEditorCropRect } from '../../tools/crop';
 import { startEditorDrawSession } from '../../transient';
+import { attachEditorDrawingSelectionContinuityObject } from '../../draw-workflow/selection-actions-continuity';
 
 export function startEditorControllerDrawSession(options: {
   canvas: Canvas | null;
@@ -31,6 +32,7 @@ export function startEditorControllerDrawSession(options: {
   });
   prepareObject(object);
   canvas.add(object);
+  attachEditorDrawingSelectionContinuityObject(canvas, tool, object);
   canvas.requestRenderAll();
 
   return {

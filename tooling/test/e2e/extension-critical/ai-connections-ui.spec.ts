@@ -150,7 +150,7 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
           element.getAnimations({ subtree: true }).map((animation) => animation.finished)
         );
       });
-      const search = page.getByRole('textbox', { name: label('aiModal.modelSearchPlaceholder') });
+      const search = page.getByRole('combobox', { name: label('aiModal.modelSearchPlaceholder') });
       const menu = page.locator('.sniptale-dropdown-menu').filter({ has: search });
       await expect(search).toBeFocused();
       const menuBox = await menu.boundingBox();
@@ -162,7 +162,7 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
         menuBox!.y < dialogBox!.y || menuBox!.y + menuBox!.height > dialogBox!.y + dialogBox!.height
       ).toBe(true);
       await expect(
-        page.getByRole('button', { name: 'Catalog model 0', exact: true })
+        page.getByRole('option', { name: 'Catalog model 0', exact: true })
       ).toBeInViewport();
       await page.screenshot({
         path: info.outputPath('catalog-over-short-form.png'),
@@ -172,7 +172,7 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
         element.scrollTop = element.scrollHeight;
       });
       await expect(
-        page.getByRole('button', { name: 'Catalog model 13', exact: true })
+        page.getByRole('option', { name: 'Catalog model 13', exact: true })
       ).toBeInViewport();
       await search.fill('model 12');
       const filteredBox = await menu.boundingBox();
@@ -183,10 +183,10 @@ for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
           : filteredBox!.y - triggerBox!.y - triggerBox!.height;
       expect(gap).toBeGreaterThanOrEqual(3);
       expect(gap).toBeLessThanOrEqual(5);
-      await expect(page.getByRole('button', { name: 'Catalog model 0', exact: true })).toHaveCount(
+      await expect(page.getByRole('option', { name: 'Catalog model 0', exact: true })).toHaveCount(
         0
       );
-      await page.getByRole('button', { name: 'Catalog model 12', exact: true }).click();
+      await page.getByRole('option', { name: 'Catalog model 12', exact: true }).click();
       await expect(trigger).toContainText('Catalog model 12');
       await expect(trigger).toBeFocused();
       await trigger.click();

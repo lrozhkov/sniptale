@@ -13,7 +13,7 @@ import type { CanvasCommentExport } from '../../features/video/review/comments';
 import type { ReviewClickCue } from '../../features/video/review/click-animation';
 import type { ReviewKeyCue } from '../../features/video/review/key-animation';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
-import type { ReviewAnnotationScene } from './annotation-renderer';
+import type { ReviewAnnotationScene } from './annotation-scene';
 
 type Size = { width: number; height: number };
 

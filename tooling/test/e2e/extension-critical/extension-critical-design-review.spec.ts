@@ -123,7 +123,10 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     }
     await inspect.click();
     await chooseTarget('#measurement-target');
-    await panel.locator('[data-ui="content.design-review.css-section"] > summary').click();
+    await panel
+      .getByRole('navigation')
+      .getByRole('button', { name: /CSS declarations|Декларации CSS/u })
+      .click();
     await panel
       .getByRole('textbox', { name: /CSS declarations|Декларации CSS/u })
       .fill('color: rgb(20, 40, 60); width: 140px;');
@@ -254,6 +257,7 @@ test('Design Review measurements stay independent and stable through inspector i
   );
   const layer = page.locator('[data-ui="content.design-review.measurements"]');
   const popover = page.locator('[data-ui="content.design-review.popover"]');
+  const panel = page.locator('[data-ui="content.design-review.tool-panel"]');
   for (const [neighbors, layout] of [
     [false, false],
     [true, false],
@@ -278,10 +282,9 @@ test('Design Review measurements stay independent and stable through inspector i
       await expect(layer.locator('[data-scope="viewport"]')).toHaveCount(layout ? 4 : 0);
       await layer.evaluate((node) => node.setAttribute('data-projection-proof', 'retained'));
     } else await expect(layer).toHaveCount(0);
-    await popover
-      .getByRole('button', { name: /Edit element properties|Изменить свойства элемента/u })
-      .click();
-    const navigation = popover.getByRole('navigation');
+    await popover.locator('[data-ui="content.design-review.open-inspect"]').click();
+    await expect(panel).toBeVisible();
+    const navigation = panel.getByRole('navigation');
     for (const name of [
       /Borders and corners|Границы и скругление/u,
       /Fill and effects|Фон и эффекты/u,
@@ -290,8 +293,8 @@ test('Design Review measurements stay independent and stable through inspector i
       if (neighbors || layout)
         await expect(layer).toHaveAttribute('data-projection-proof', 'retained');
       else await expect(layer).toHaveCount(0);
-      if (await popover.locator('[data-ui="content.design-review.settings-border"]').count()) {
-        const borders = popover.locator('[data-ui="content.design-review.settings-border"]');
+      if (await panel.locator('[data-ui="content.design-review.settings-border"]').count()) {
+        const borders = panel.locator('[data-ui="content.design-review.settings-border"]');
         await borders.getByRole('textbox').first().fill('3');
         const radius = neighbors ? '9' : '8';
         await borders
@@ -304,17 +307,14 @@ test('Design Review measurements stay independent and stable through inspector i
           `${radius}px`
         );
       } else {
-        await popover
-          .locator('[data-ui="shared.ui.color-selector.picker-trigger"]')
-          .first()
-          .click();
+        await panel.locator('[data-ui="shared.ui.color-selector.picker-trigger"]').first().click();
         await page.getByRole('textbox', { name: 'HEX', exact: true }).fill('#123456');
         await page.getByRole('button', { name: /^(Apply|Применить)$/u }).click();
         await expect(page.locator('#measurement-target')).toHaveCSS(
           'background-color',
           'rgb(18, 52, 86)'
         );
-        await popover.getByRole('button', { name: /^(Shadow|Тень)$/u }).click();
+        await panel.getByRole('button', { name: /^(Shadow|Тень)$/u }).click();
         await page.getByRole('option', { name: /^(Enabled|Включена)$/u }).click();
         await expect(page.locator('#measurement-target')).not.toHaveCSS('box-shadow', 'none');
       }
@@ -322,6 +322,11 @@ test('Design Review measurements stay independent and stable through inspector i
         await expect(layer).toHaveAttribute('data-projection-proof', 'retained');
       else await expect(layer).toHaveCount(0);
     }
+    await panel
+      .locator('footer')
+      .getByRole('button', { name: /Comment|Комментировать/u })
+      .click();
+    await expect(popover).toBeVisible();
     const comment = popover.getByRole('textbox', {
       name: /Element comment|Комментарий к элементу/u,
     });
@@ -348,32 +353,32 @@ test('Design Review pointer choices do not inherit keyboard focus paint at HD', 
   const target = (await page.locator('#measurement-target').boundingBox())!;
   await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2);
   const popover = page.locator('[data-ui="content.design-review.popover"]');
-  await popover
-    .getByRole('button', { name: /Edit element properties|Изменить свойства элемента/u })
-    .click();
-  const comment = popover.getByRole('textbox', { name: /Element comment|Комментарий к элементу/u });
-  await comment.fill('Focus proof');
-  const center = popover.getByRole('button', { name: /^(Center|По центру)$/u });
+  const panel = page.locator('[data-ui="content.design-review.tool-panel"]');
+  await popover.locator('[data-ui="content.design-review.open-inspect"]').click();
+  await expect(panel).toBeVisible();
+  const center = panel.getByRole('button', { name: /^(Center|По центру)$/u });
   await center.click();
   await expect(center).toHaveAttribute('aria-pressed', 'true');
   await expect(center).toHaveCSS('outline-style', 'none');
   await expect(center).toHaveCSS('box-shadow', 'none');
-  const settings = popover.locator('[data-ui="content.design-review.settings"]');
+  const settings = panel.locator('[data-ui="content.design-review.settings"]');
   await center.press('Tab');
-  await expect(settings.locator('button:focus')).toHaveCSS('outline-width', '2px');
+  await expect(settings.locator('button:focus')).toHaveCSS('outline-width', '1px');
   await expect(settings.locator('button:focus')).toHaveCSS('outline-style', 'solid');
   await center.click();
   await expect(center).toHaveCSS('outline-style', 'none');
   await center.press('Enter');
-  await expect(center).toHaveCSS('outline-width', '2px');
-  for (const name of [
-    /^(Weight|Насыщенность)$/u,
-    /^(Style|Наклон)$/u,
-    /^(Left|Слева)$/u,
-    /^(Right|Справа)$/u,
-  ]) {
-    await comment.fill('Pointer interaction');
-    const button = settings.getByRole('button', { name });
+  await expect(center).toHaveCSS('outline-width', '1px');
+  const typographyMore = settings.locator('[data-ui="content.design-review.typography-more"]');
+  await typographyMore.locator('> summary').click();
+  for (const [scope, name] of [
+    [typographyMore, /^(Weight|Насыщенность)$/u],
+    [typographyMore, /^(Style|Наклон)$/u],
+    [settings, /^(Left|Слева)$/u],
+    [settings, /^(Right|Справа)$/u],
+  ] as const) {
+    await page.keyboard.press('Tab');
+    const button = scope.getByRole('button', { name });
     await button.click();
     await expect(button).toHaveCSS('outline-style', 'none');
     await expect(button).toHaveCSS('box-shadow', 'none');
@@ -389,13 +394,13 @@ test('Design Review pointer choices do not inherit keyboard focus paint at HD', 
   await expect(font).toHaveCSS('outline-width', '1px');
   await expect(font).toHaveCSS('outline-style', 'solid');
   await expect(font).toHaveCSS('outline-offset', '2px');
-  const properties = popover.getByRole('button', {
-    name: /Edit element properties|Изменить свойства элемента/u,
-  });
-  await properties.click();
-  await expect(settings).toHaveCount(0);
-  await expect(properties).toHaveAttribute('aria-expanded', 'false');
-  await properties.click();
+  await panel
+    .locator('footer')
+    .getByRole('button', { name: /Comment|Комментировать/u })
+    .click();
+  await expect(panel).toBeHidden();
+  await expect(popover).toBeVisible();
+  await popover.locator('[data-ui="content.design-review.open-inspect"]').click();
   await expect(settings).toBeVisible();
   await expect(settings.locator('[data-ui="content.design-review.close-settings"]')).toHaveCount(0);
   await center.click();
@@ -479,16 +484,14 @@ for (const theme of ['light', 'dark'] as const) {
       const target = (await page.locator('#measurement-target').boundingBox())!;
       await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2);
       const popover = page.locator('[data-ui="content.design-review.popover"]');
-      await popover
-        .getByRole('button', { name: /Edit element properties|Изменить свойства элемента/u })
-        .click();
-      await popover
+      const panel = page.locator('[data-ui="content.design-review.tool-panel"]');
+      await popover.locator('[data-ui="content.design-review.open-inspect"]').click();
+      await expect(panel).toBeVisible();
+      const layoutButton = panel
         .getByRole('navigation')
-        .getByRole('button', {
-          name: /Size and spacing|Размер и отступы/u,
-        })
-        .click();
-      await popover.getByRole('textbox', { name: /^(Width|Ширина)$/u }).fill('50%');
+        .getByRole('button', { name: /Size and spacing|Размер и отступы/u });
+      await layoutButton.click();
+      await panel.getByRole('textbox', { name: /^(Width|Ширина)$/u }).fill('50%');
       await expect
         .poll(() => page.locator('#measurement-target').evaluate((node) => node.style.width))
         .toBe('50%');
@@ -523,11 +526,9 @@ for (const theme of ['light', 'dark'] as const) {
       await expect
         .poll(() => page.locator('#measurement-target').evaluate((node) => node.style.width))
         .toBe('100px');
-      await expect(popover).toBeVisible();
-      await expect(
-        popover.getByRole('button', { name: /Edit element properties|Изменить свойства элемента/u })
-      ).toHaveAttribute('aria-expanded', 'true');
-      const restoredWidth = popover.getByRole('textbox', { name: /^(Width|Ширина)$/u });
+      await expect(panel).toBeVisible();
+      await expect(layoutButton).toHaveAttribute('aria-pressed', 'true');
+      const restoredWidth = panel.getByRole('textbox', { name: /^(Width|Ширина)$/u });
       await expect(restoredWidth).toHaveValue('100');
       await restoredWidth.fill('50%');
       await expect(reset).toBeEnabled();

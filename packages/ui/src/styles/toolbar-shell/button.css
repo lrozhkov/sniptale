@@ -283,10 +283,9 @@
 }
 
 .sniptale-btn:focus-visible:not([data-focus-restoration='pointer']) {
-  border-color: var(--sniptale-active-border);
-  box-shadow:
-    var(--sniptale-shadow-sm),
-    0 0 0 1px color-mix(in srgb, var(--sniptale-color-accent) 22%, transparent);
+  outline: 2px solid var(--sniptale-color-focus-ring);
+  outline-offset: -2px;
+  box-shadow: none;
 }
 
 /* Workspace chrome is neutral even when it reports a toggled layout state. */
@@ -308,7 +307,7 @@
   transform: none;
 }
 .sniptale-btn.sniptale-btn-utility:focus-visible:not([data-focus-restoration='pointer']) {
-  outline: 2px solid var(--sniptale-color-accent);
+  outline: 2px solid var(--sniptale-color-focus-ring);
   outline-offset: 2px;
   border-color: transparent;
   box-shadow: none;
@@ -357,7 +356,7 @@
   box-shadow: none;
 }
 .sniptale-btn.sniptale-btn-outline:focus-visible:not([data-focus-restoration='pointer']) {
-  outline: 2px solid var(--sniptale-color-accent);
+  outline: 2px solid var(--sniptale-color-focus-ring);
   outline-offset: 2px;
 }
 
@@ -375,8 +374,16 @@
 }
 .sniptale-dismiss-button:focus-visible:not([data-focus-restoration='pointer']),
 .sniptale-btn.sniptale-btn-close:focus-visible:not([data-focus-restoration='pointer']) {
-  outline: 2px solid var(--sniptale-color-accent);
+  outline: 2px solid var(--sniptale-color-focus-ring);
   outline-offset: 2px;
+}
+
+[data-sniptale-input-modality='pointer'] :is(.sniptale-btn, .sniptale-dismiss-button):focus-visible,
+:host([data-sniptale-input-modality='pointer'])
+  :is(.sniptale-btn, .sniptale-dismiss-button):focus-visible,
+:is(.sniptale-btn, .sniptale-dismiss-button)[data-focus-restoration='pointer']:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 .sniptale-content-toolbar-adopted .sniptale-btn[data-command-press] {

@@ -2,17 +2,23 @@ import { expect, it, vi } from 'vitest';
 
 import {
   createOptionKeyDownHandler,
+  createSearchKeyDownHandler,
   createTriggerKeyDownHandler,
   findAdjacentEnabledIndex,
   findBoundaryEnabledIndex,
   resolveOpenIndex,
 } from './navigation';
 
-function createKeyboardEvent(key: string) {
+function createKeyboardEvent<T extends HTMLElement = HTMLButtonElement>(
+  key: string,
+  extra: Partial<React.KeyboardEvent<T>> = {}
+) {
   return {
     key,
     preventDefault: vi.fn(),
-  } as unknown as React.KeyboardEvent<HTMLButtonElement>;
+    stopPropagation: vi.fn(),
+    ...extra,
+  } as unknown as React.KeyboardEvent<T>;
 }
 
 function createTriggerHandlers(options: Array<{ value: string; disabled?: boolean }>) {
@@ -125,4 +131,88 @@ it('routes option keyboard events to navigation and close handlers', () => {
   expect(moveToBoundary).toHaveBeenNthCalledWith(2, 'end');
   expect(closeMenu).toHaveBeenNthCalledWith(1, true);
   expect(closeMenu).toHaveBeenNthCalledWith(2, false);
+});
+
+it('routes search input keyboard events to navigation, selection, and close handlers', () => {
+  const closeMenu = vi.fn();
+  const moveToAdjacent = vi.fn();
+  const onSelect = vi.fn();
+  const options = [{ value: 'one' }, { value: 'two', disabled: true }, { value: 'three' }];
+  const handleSearchKeyDown = createSearchKeyDownHandler({
+    activeIndex: 2,
+    closeMenu,
+    moveToAdjacent,
+    onSelect,
+    options,
+  });
+
+  const downEvent = createKeyboardEvent<HTMLInputElement>('ArrowDown');
+  const upEvent = createKeyboardEvent<HTMLInputElement>('ArrowUp');
+  const enterEvent = createKeyboardEvent<HTMLInputElement>('Enter');
+  const escapeEvent = createKeyboardEvent<HTMLInputElement>('Escape');
+  const tabEvent = createKeyboardEvent<HTMLInputElement>('Tab');
+  const homeEvent = createKeyboardEvent<HTMLInputElement>('Home');
+
+  handleSearchKeyDown(downEvent);
+  handleSearchKeyDown(upEvent);
+  handleSearchKeyDown(enterEvent);
+  handleSearchKeyDown(escapeEvent);
+  handleSearchKeyDown(tabEvent);
+  handleSearchKeyDown(homeEvent);
+
+  expect(moveToAdjacent).toHaveBeenNthCalledWith(1, 1, 'start');
+  expect(moveToAdjacent).toHaveBeenNthCalledWith(2, -1, 'end');
+  expect(onSelect).toHaveBeenCalledWith(options[2]);
+  expect(escapeEvent.stopPropagation).toHaveBeenCalledOnce();
+  expect(closeMenu).toHaveBeenNthCalledWith(1, true);
+  expect(closeMenu).toHaveBeenNthCalledWith(2, 'sequential');
+  expect(tabEvent.preventDefault).not.toHaveBeenCalled();
+  expect(homeEvent.preventDefault).not.toHaveBeenCalled();
+});
+
+it('ignores Enter in search input when no enabled option is active', () => {
+  const onSelect = vi.fn();
+  const handleEmptyEnter = createSearchKeyDownHandler({
+    activeIndex: -1,
+    closeMenu: vi.fn(),
+    moveToAdjacent: vi.fn(),
+    onSelect,
+    options: [],
+  });
+  const handleDisabledEnter = createSearchKeyDownHandler({
+    activeIndex: 0,
+    closeMenu: vi.fn(),
+    moveToAdjacent: vi.fn(),
+    onSelect,
+    options: [{ value: 'disabled', disabled: true }],
+  });
+
+  handleEmptyEnter(createKeyboardEvent<HTMLInputElement>('Enter'));
+  handleDisabledEnter(createKeyboardEvent<HTMLInputElement>('Enter'));
+
+  expect(onSelect).not.toHaveBeenCalled();
+});
+
+it('leaves IME composition keys to the search input', () => {
+  const closeMenu = vi.fn();
+  const moveToAdjacent = vi.fn();
+  const onSelect = vi.fn();
+  const handle = createSearchKeyDownHandler({
+    activeIndex: 0,
+    closeMenu,
+    moveToAdjacent,
+    onSelect,
+    options: [{ value: 'one' }],
+  });
+  for (const key of ['Enter', 'Escape', 'ArrowDown', 'ArrowUp']) {
+    const event = createKeyboardEvent<HTMLInputElement>(key, {
+      nativeEvent: { isComposing: true } as KeyboardEvent,
+    });
+    handle(event);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  }
+  handle(createKeyboardEvent<HTMLInputElement>('Enter', { keyCode: 229 }));
+  expect(closeMenu).not.toHaveBeenCalled();
+  expect(moveToAdjacent).not.toHaveBeenCalled();
+  expect(onSelect).not.toHaveBeenCalled();
 });

@@ -201,9 +201,7 @@ beforeEach(async () => {
   cleanupKeyboardBridge = installEditableKeydownBridge(shadow);
   const app = initializeContentUiRoots(shadow).appContainer;
   target = document.createElement('p');
-  const strong = document.createElement('strong');
-  strong.textContent = 'Original';
-  target.append(strong, document.createTextNode(' words'));
+  target.textContent = 'Original words';
   document.body.append(target);
   root = createRoot(app);
   await act(async () => root.render(<Harness />));

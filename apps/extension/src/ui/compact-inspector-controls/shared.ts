@@ -5,6 +5,13 @@ export function cx(...values: Array<string | false | null | undefined>): string 
   return values.filter(Boolean).join(' ');
 }
 
+/** Blank space beside a native text input focuses it without inheriting a stale caret. */
+export function focusTextInputAtEnd(input: HTMLInputElement | null): void {
+  if (!input || input.disabled) return;
+  input.focus({ preventScroll: true });
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
 export type CompactInspectorUnit =
   | 'px'
   | '%'

@@ -82,6 +82,7 @@ it.each([60, 200, 500])('aligns the preview with the row at y=%i', (y) => {
   expect(preview.style.top).toBe(`${y}px`);
   expect(preview.style.left).toBe('312px');
   expect(preview.parentElement).toBe(document.body);
+  expect(preview.querySelector('.border-t')?.className).toContain('border-transparent');
 });
 it('flips left, clamps measured height and refreshes after scroll, resize and clipping', () => {
   anchorRect = new DOMRect(700, 610, 200, 40);
@@ -166,4 +167,23 @@ it('keeps captured pixels in a closed root that cannot be cloned or serialized',
   expect(image?.alt).toBe('Button');
   expect(image?.width).toBe(100);
   expect(image?.height).toBe(50);
+});
+
+it('positions on mount and panel movement without running a continuous requestAnimationFrame loop', async () => {
+  const raf = vi.spyOn(window, 'requestAnimationFrame');
+  const panel = document.createElement('aside');
+  panel.dataset['ui'] = 'content.design-review.feedback-panel';
+  panel.append(anchor.parentElement!);
+  document.body.append(panel);
+
+  const preview = mount();
+  expect(raf).not.toHaveBeenCalled();
+  expect(preview.style.top).toBe('200px');
+
+  anchorRect = new DOMRect(100, 260, 200, 50);
+  await act(async () => {
+    panel.style.top = '120px';
+  });
+  expect(preview.style.top).toBe('260px');
+  expect(raf).not.toHaveBeenCalled();
 });

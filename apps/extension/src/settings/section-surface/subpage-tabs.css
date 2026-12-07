@@ -1,0 +1,62 @@
+/* Keeps InspectorSectionTabs (variant="track") crisp, horizontally scrollable, and never icon-collapsed in Settings. */
+.sniptale-settings-subpage-tabs[data-ui='settings.subpage-tabs']
+  > [data-ui='settings.subpage-tabs.bar'] {
+  margin-bottom: 0;
+  border-bottom: 0;
+  padding-bottom: 0;
+  overflow: visible;
+  width: fit-content;
+  max-width: none;
+}
+
+.sniptale-settings-subpage-tabs[data-ui='settings.subpage-tabs']
+  .review-inspector-tabs[data-variant='track'] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px;
+  width: max-content;
+  max-width: none;
+  overflow: visible;
+}
+
+.sniptale-settings-subpage-tabs[data-ui='settings.subpage-tabs']
+  .review-inspector-tabs[data-variant='track']
+  .review-inspector-tab-motion {
+  flex: 0 0 auto;
+  width: auto;
+}
+
+.sniptale-settings-subpage-tabs[data-ui='settings.subpage-tabs']
+  .review-inspector-tabs[data-variant='track']
+  .review-inspector-tab-label {
+  display: block;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* Override inspector-section-tabs.css inside @layer utilities because layered !important beats unlayered !important. */
+@layer utilities {
+  .sniptale-settings-subpage-tabs[data-ui='settings.subpage-tabs']
+    .review-inspector-tabs[data-variant='track']
+    .review-inspector-tab.review-command.sniptale-settings-subpage-tab {
+    height: 30px !important;
+    min-height: 30px !important;
+    padding: 0 14px !important;
+    cursor: pointer;
+  }
+
+  .sniptale-settings-subpage-tabs[data-ui='settings.subpage-tabs']
+    .review-inspector-tabs[data-variant='track']
+    .review-inspector-tab.review-command.sniptale-settings-subpage-tab:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .sniptale-settings-subpage-tabs[data-ui='settings.subpage-tabs']
+    .review-inspector-tabs[data-variant='track']
+    .review-inspector-tab.review-command.sniptale-settings-subpage-tab:focus-visible {
+    outline: 1px solid var(--sniptale-color-border-strong) !important;
+    outline-offset: -1px !important;
+  }
+}

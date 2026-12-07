@@ -6,14 +6,17 @@ import type {
   BorderPresetEffects,
 } from '../../../features/highlighter/contracts';
 import type { LinkedAnnotationTemplateOptions } from '../fields/inspector';
+import type { PresetEditorDialogContainer } from '../dialog-container';
 import type { Paint } from '@sniptale/foundation/paint';
 
 type BorderPresetStyle = 'solid' | 'dashed' | 'dotted';
 
 export interface BorderPresetEditorProps {
+  dialogContainer?: PresetEditorDialogContainer;
   isSaving?: boolean;
   isOpen: boolean;
   onClose: () => void;
+  onReset?: (() => void | Promise<void>) | undefined;
   onSave: (preset: BorderPreset) => void;
   preset?: BorderPreset;
   linkedTemplateOptions?: LinkedAnnotationTemplateOptions;

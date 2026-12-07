@@ -231,7 +231,7 @@ test('image AI defaults follow explicit model choice and preserve provider-defau
     await inspector.locator('[data-ui="editor.ai.variant-count"]').click();
     await inspector.locator('.sniptale-ai-model-selector-trigger').click();
     await page
-      .getByRole('button', {
+      .getByRole('option', {
         name: 'Image model with a deliberately long descriptive name',
         exact: true,
       })

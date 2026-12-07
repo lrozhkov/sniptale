@@ -25,34 +25,51 @@ export function SavePresetsSection(props: {
     props.view === 'files' ||
     props.view === 'drafts'
       ? props.view
-      : 'settings';
+      : 'files';
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <SettingsSubpageTabs
         activeId={view}
         ariaLabel={translate('settings.navigation.saving')}
         items={[
-          { id: 'settings', label: translate('settings.navigation.views.settings') },
           { id: 'files', label: translate('settings.navigation.views.files') },
-          { id: 'drafts', label: translate('settings.navigation.views.drafts') },
-          { id: 'storage', label: translate('settings.navigation.views.storage') },
-          { id: 'connection', label: translate('settings.syncConnection.title') },
-          { id: 'queue', label: translate('settings.syncQueue.title') },
           {
             id: 'templates',
             label: translate('settings.navigation.views.folderTemplates'),
           },
+          { id: 'drafts', label: translate('settings.navigation.views.drafts') },
+          { id: 'storage', label: translate('settings.navigation.views.storage') },
+          { id: 'connection', label: translate('settings.syncConnection.title') },
+          { id: 'queue', label: translate('settings.syncQueue.title') },
         ]}
         onChange={props.onViewChange}
       />
-      {view !== 'storage' && view !== 'drafts' && view !== 'queue' && view !== 'connection' ? (
+      {view === 'templates' ? (
         <SavePresetsSectionContent
           {...contentProps}
           onMoveBefore={savePresetsSection.handleMoveBefore}
-          view={view}
+          view="templates"
           {...(editingPreset === undefined ? {} : { editingPreset })}
         />
+      ) : null}
+      {view === 'files' ? (
+        <div className="space-y-4">
+          <SavePresetsSectionContent
+            {...contentProps}
+            onMoveBefore={savePresetsSection.handleMoveBefore}
+            view="files"
+            {...(editingPreset === undefined ? {} : { editingPreset })}
+          />
+          <FilenameRulesSettings />
+        </div>
+      ) : null}
+      {view === 'drafts' ? <StorageDraftsSection view="drafts" /> : null}
+      {view === 'storage' ? (
+        <div className="space-y-4">
+          <StorageDraftsSection view="storage" />
+          <SyncCacheSection />
+        </div>
       ) : null}
       {view === 'connection' ? <SyncConnectionSection /> : null}
       {view === 'queue' ? (
@@ -63,10 +80,6 @@ export function SavePresetsSection(props: {
             : { onFilterChange: props.onQueueFilterChange })}
         />
       ) : null}
-      {view === 'files' ? <FilenameRulesSettings /> : null}
-      {view === 'storage' ? <StorageDraftsSection view="storage" /> : null}
-      {view === 'storage' ? <SyncCacheSection /> : null}
-      {view === 'drafts' ? <StorageDraftsSection view="drafts" /> : null}
     </div>
   );
 }

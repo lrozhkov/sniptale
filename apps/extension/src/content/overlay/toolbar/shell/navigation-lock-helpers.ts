@@ -6,14 +6,34 @@ import {
   subscribeToDesignReviewMode,
   type DesignReviewTool,
 } from '../../../selection/design-review';
+import { browserAnnotationSession } from '../../../parser/page-preparation/annotations';
+import { pagePreparationHistory } from '../../../parser/page-preparation/history';
 
 function getDesignReviewTool(): DesignReviewTool {
   return getDesignReviewModeState().tool;
 }
 
+function subscribeToDesignReviewFence(listener: () => void): () => void {
+  const unsubscribeHistory = pagePreparationHistory.subscribe(listener);
+  const unsubscribeAnnotation =
+    browserAnnotationSession.subscribeDesignReviewMutationFence(listener);
+  return () => {
+    unsubscribeHistory();
+    unsubscribeAnnotation();
+  };
+}
+
+function getDesignReviewFenced(): boolean {
+  return (
+    pagePreparationHistory.isTransactionFenced('design-review') ||
+    browserAnnotationSession.isDesignReviewMutationFenced()
+  );
+}
+
 export function resolveToolbarNavigationLockMode(params: {
   designReviewMode: boolean;
   designReviewTool?: DesignReviewTool;
+  designReviewHistoryFenced?: boolean;
   drawingMode: boolean;
   highlighterMode: boolean;
   quickEditMode: boolean;
@@ -30,6 +50,10 @@ export function resolveToolbarNavigationLockMode(params: {
   }
 
   if (params.designReviewMode) {
+    if (params.designReviewHistoryFenced) {
+      return null;
+    }
+
     return params.designReviewTool === 'navigate' ? null : false;
   }
 
@@ -79,9 +103,15 @@ export function useToolbarManagedNavigationEffect(params: {
     getDesignReviewTool,
     getDesignReviewTool
   );
+  const designReviewHistoryFenced = useSyncExternalStore(
+    subscribeToDesignReviewFence,
+    getDesignReviewFenced,
+    getDesignReviewFenced
+  );
   const nextLockMode = resolveToolbarNavigationLockMode({
     designReviewMode,
     designReviewTool,
+    designReviewHistoryFenced,
     drawingMode,
     highlighterMode,
     isCursorMode,

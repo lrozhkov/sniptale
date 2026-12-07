@@ -11,6 +11,7 @@ import {
   type SetStateAction,
 } from 'react';
 import type { AIModel } from '../../../contracts/settings';
+import type { ProductSelectProps } from '@sniptale/ui/product-form-controls';
 import {
   useAIModelSelectorDismissState,
   useAIModelSelectorSearchFocus,
@@ -30,6 +31,9 @@ export interface AIModelSelectorProps {
   /** Detach the settings catalog from its short, scrolling form body. */
   portalMenu?: boolean;
   isEventWithinElement?: EventWithinElementResolver;
+  /** Content-owned callers admit only the original user keyboard activation, not local replays. */
+  isKeyboardSelectionTrusted?: ((event: KeyboardEvent) => boolean) | undefined;
+  searchAction?: ProductSelectProps['searchAction'];
   models: AIModel[];
   onSelect: (modelId: string | null) => void;
   /** Notifies an explicit menu opening without changing the accepted model. */
@@ -40,11 +44,14 @@ export interface AIModelSelectorProps {
 
 function renderAIModelSelectorDropdown(props: {
   isOpen: boolean;
+  onClose: () => void;
+  isKeyboardSelectionTrusted?: ((event: KeyboardEvent) => boolean) | undefined;
   menuId: string;
   menuStyle: CSSProperties;
   portalMenu: boolean;
   anchorRef: RefObject<HTMLDivElement | null>;
   menuRef: RefObject<HTMLDivElement | null>;
+  searchAction: ProductSelectProps['searchAction'];
   searchInputRef: RefObject<HTMLInputElement | null>;
   searchQuery: string;
   selectedModelId: string | null;
@@ -60,6 +67,9 @@ function renderAIModelSelectorDropdown(props: {
       }
       filteredProviders={props.viewState.filteredProviders}
       onSelect={props.viewState.handleSelect}
+      onClose={props.onClose}
+      isKeyboardSelectionTrusted={props.isKeyboardSelectionTrusted}
+      searchAction={props.searchAction}
       searchInputRef={props.searchInputRef}
       searchQuery={props.searchQuery}
       selectedModelId={props.selectedModelId}
@@ -85,6 +95,7 @@ export function AIModelSelector(props: AIModelSelectorProps) {
 
   const viewState = resolveModelSelectorViewState({
     loading: props.loading ?? false,
+    hasSearchAction: Boolean(props.searchAction),
     models: props.models,
     onSelect: (modelId) => {
       props.onSelect(modelId);
@@ -96,11 +107,16 @@ export function AIModelSelector(props: AIModelSelectorProps) {
     setIsOpen,
     setSearchQuery,
   });
-  if (!viewState.canOpen && (isOpen || searchQuery !== '')) {
+  if ((!viewState.canOpen || props.disabled) && (isOpen || searchQuery !== '')) {
     setIsOpen(false);
     setSearchQuery('');
   }
-  const dropdownOpen = isOpen && viewState.canOpen;
+  const dropdownOpen = isOpen && viewState.canOpen && !props.disabled;
+  const closeWithFocus = () => {
+    setIsOpen(false);
+    setSearchQuery('');
+    dropdownRef.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true });
+  };
 
   useAIModelSelectorDismissState(
     createDismissStateArgs({
@@ -129,9 +145,7 @@ export function AIModelSelector(props: AIModelSelectorProps) {
         if (event.key !== 'Escape' || !dropdownOpen || event.defaultPrevented) return;
         event.preventDefault();
         event.stopPropagation();
-        setIsOpen(false);
-        setSearchQuery('');
-        dropdownRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
+        closeWithFocus();
       }}
     >
       <Trigger
@@ -141,9 +155,14 @@ export function AIModelSelector(props: AIModelSelectorProps) {
         isOpen={dropdownOpen}
         menuId={menuId}
         onToggle={() => {
-          if (!viewState.canOpen) return;
+          if (!viewState.canOpen || props.disabled) return;
           if (!dropdownOpen) props.onOpen?.();
-          setIsOpen((current) => !current);
+          if (dropdownOpen) closeWithFocus();
+          else setIsOpen(true);
+        }}
+        onOpenKey={() => {
+          props.onOpen?.();
+          setIsOpen(true);
         }}
         triggerLabel={viewState.triggerLabel}
       />
@@ -154,11 +173,14 @@ export function AIModelSelector(props: AIModelSelectorProps) {
       ) : null}
       {renderAIModelSelectorDropdown({
         isOpen: dropdownOpen,
+        onClose: closeWithFocus,
+        isKeyboardSelectionTrusted: props.isKeyboardSelectionTrusted,
         menuId,
         menuStyle,
         portalMenu: props.portalMenu ?? false,
         anchorRef: dropdownRef,
         menuRef,
+        searchAction: props.searchAction,
         searchInputRef,
         searchQuery,
         selectedModelId: props.selectedModelId,

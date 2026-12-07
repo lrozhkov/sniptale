@@ -380,23 +380,28 @@ describe('FrameSettingsPopover effect parameter composition', () => {
       );
       renderPopover({ effectMode });
       const popover = document.querySelector('.sniptale-frame-settings-popover')!;
-      const numericRows = [
-        ...popover.querySelectorAll('[data-ui="shared.ui.compact-inspector.numeric-row"]'),
-      ];
       const toggle = popover.querySelector('[role="switch"]')!;
       expect(toggle).not.toBeNull();
       const section = toggle.closest('.sniptale-content-popover-section');
       expect(section).not.toBeNull();
-      expect(numericRows.length).toBe(effectMode === 'blur' ? 1 : 2);
-      for (const row of numericRows)
-        expect(row.closest('.sniptale-content-popover-section')).toBe(section);
       expect(section?.firstElementChild?.classList).toContain('sniptale-parameter-stack');
       if (effectMode === 'blur') {
+        const numericRows = [
+          ...popover.querySelectorAll('[data-ui="shared.ui.compact-inspector.numeric-row"]'),
+        ];
+        expect(numericRows).toHaveLength(1);
+        expect(numericRows[0]?.closest('.sniptale-content-popover-section')).toBe(section);
         expect(
           popover
             .querySelector('[role="group"][aria-label="Blur type"]')
             ?.closest('.sniptale-content-popover-section')
         ).toBe(section);
+      } else {
+        const focusPair = popover.querySelector('[data-ui="frame-annotation.focus-metrics-pair"]');
+        expect(focusPair).not.toBeNull();
+        expect(focusPair?.closest('.sniptale-content-popover-section')).toBe(section);
+        const focusRanges = [...(focusPair?.querySelectorAll('input[type="range"]') ?? [])];
+        expect(focusRanges).toHaveLength(2);
       }
     }
   );
@@ -584,12 +589,12 @@ describe('FrameSettingsPopover preset selection', () => {
     act(() => vi.advanceTimersByTime(200));
 
     const presetRow = getPresetRow('Persisted preset');
-    clickTrusted(presetRow.querySelector<HTMLElement>('[data-frame-style-action="fork"]')!);
-    clickTrusted(
-      document.querySelector<HTMLButtonElement>(
-        `button[aria-label="${translate('highlighter.editor.fillSection')}"]`
-      )!
+    clickTrusted(presetRow.querySelector<HTMLElement>('.sniptale-glass-preset-item')!);
+    const customizeButton = document.querySelector<HTMLButtonElement>(
+      '[data-ui="content.template-fork.customize-footer"] [data-settings-action="customize-current"]'
     );
+    expect(customizeButton).not.toBeNull();
+    clickTrusted(customizeButton!);
     await act(async () => Promise.resolve());
 
     const surfaceTrigger = document.querySelector<HTMLButtonElement>(
@@ -598,7 +603,7 @@ describe('FrameSettingsPopover preset selection', () => {
     expect(surfaceTrigger).not.toBeNull();
     act(() => surfaceTrigger?.click());
     const paintTrigger = document.querySelector<HTMLButtonElement>(
-      `button[aria-label="${translate('content.callout.surfaceStyle.color')}"]`
+      '[data-ui="shared.ui.paint-selector.trigger"]'
     );
     expect(paintTrigger).not.toBeNull();
     act(() => paintTrigger?.click());
@@ -647,9 +652,7 @@ describe('FrameSettingsPopover preset selection', () => {
 
       act(() =>
         document
-          .querySelector<HTMLButtonElement>(
-            `button[aria-label="${translate('highlighter.editor.saveSection')}"]`
-          )
+          .querySelector<HTMLButtonElement>('[data-settings-action="toggle-save-panel"]')
           ?.click()
       );
 
@@ -708,7 +711,7 @@ describe('FrameSettingsPopover preset selection', () => {
 });
 
 describe('FrameSettingsPopover preset catalog actions', () => {
-  it('keeps a disabled style visible for undo during the current session and hides it after reopen', async () => {
+  it('omits inline row visibility controls and hides disabled presets on open', async () => {
     const firstPreset = createPersistedSettings().borderPresets[0]!;
     const secondPreset = { ...firstPreset, id: 'second-preset', name: 'Second preset', order: 1 };
     const enabledSettings = createPersistedSettings({
@@ -720,47 +723,22 @@ describe('FrameSettingsPopover preset catalog actions', () => {
     });
     storageMocks.loadHighlighterSettings
       .mockResolvedValueOnce(enabledSettings)
-      .mockResolvedValueOnce(disabledSettings)
-      .mockResolvedValueOnce(enabledSettings)
-      .mockResolvedValue(disabledSettings);
-    storageMocks.setBorderPresetEnabled.mockResolvedValue(true);
+      .mockResolvedValueOnce(disabledSettings);
 
     renderPopover();
     await flushAsyncEffects();
 
     const row = getPresetRow(firstPreset.name);
-    const visibilityButton = row.querySelector<HTMLElement>(
-      '[data-frame-style-action="toggle-visibility"]'
-    );
-    expect(visibilityButton).not.toBeNull();
-    clickTrusted(visibilityButton!);
-    await flushAsyncEffects();
-
-    expect(storageMocks.setBorderPresetEnabled).toHaveBeenCalledWith(firstPreset.id, false);
-    expect(getPresetRow(firstPreset.name).dataset['enabled']).toBe('false');
+    expect(row.querySelector('[data-frame-style-action="toggle-visibility"]')).toBeNull();
+    expect(row.querySelector('[data-frame-style-action="fork"]')).toBeNull();
     expect(document.body.textContent).toContain(firstPreset.name);
-
-    clickTrusted(
-      getPresetRow(firstPreset.name).querySelector<HTMLElement>(
-        '[data-frame-style-action="toggle-visibility"]'
-      )!
-    );
-    await flushAsyncEffects();
-    expect(storageMocks.setBorderPresetEnabled).toHaveBeenLastCalledWith(firstPreset.id, true);
-    expect(getPresetRow(firstPreset.name).dataset['enabled']).toBe('true');
-
-    clickTrusted(
-      getPresetRow(firstPreset.name).querySelector<HTMLElement>(
-        '[data-frame-style-action="toggle-visibility"]'
-      )!
-    );
-    await flushAsyncEffects();
-    expect(getPresetRow(firstPreset.name).dataset['enabled']).toBe('false');
+    expect(document.body.textContent).toContain(secondPreset.name);
 
     renderPopover({ isOpen: false });
     renderPopover({ isOpen: true });
     await flushAsyncEffects();
 
+    expect(storageMocks.setBorderPresetEnabled).not.toHaveBeenCalled();
     expect(document.body.textContent).not.toContain(firstPreset.name);
     expect(document.body.textContent).toContain(secondPreset.name);
   });
@@ -774,28 +752,31 @@ describe('FrameSettingsPopover preset catalog actions', () => {
     clickTrusted(
       getPresetRow('Persisted preset').querySelector<HTMLElement>('.sniptale-glass-preset-item')!
     );
-    const forkButton = getPresetRow('Persisted preset').querySelector<HTMLElement>(
-      '[data-frame-style-action="fork"]'
-    );
-    forkButton?.focus();
-    clickTrusted(forkButton!);
-    expect(document.querySelector('[data-ui="shared.border-style-inspector"]')).not.toBeNull();
-    expect(document.body.textContent).toContain(translate('content.templateFork.temporaryStatus'));
-    const temporaryStatus = document.querySelector(
-      '[data-ui="shared.categorized-inspector.section-status"]'
-    );
-    expect(temporaryStatus?.closest('nav')).not.toBeNull();
     expect(
-      document.querySelector('.sniptale-settings-popover-header')?.contains(temporaryStatus)
-    ).toBe(false);
+      getPresetRow('Persisted preset').querySelector('[data-frame-style-action="fork"]')
+    ).toBeNull();
+    const customizeButton = document.querySelector<HTMLButtonElement>(
+      '[data-ui="content.template-fork.customize-footer"] [data-settings-action="customize-current"]'
+    );
+    expect(customizeButton).not.toBeNull();
+    customizeButton?.focus();
+    clickTrusted(customizeButton!);
+    expect(document.querySelector('[data-ui="shared.border-style-inspector"]')).not.toBeNull();
+    expect(document.body.textContent).toContain(translate('content.templateFork.modifiedBadge'));
+    const statusBadge = document.querySelector('[data-ui="shared.settings-popover.status-badge"]');
+    expect(statusBadge).not.toBeNull();
+    expect(document.querySelector('.sniptale-settings-popover-header')?.contains(statusBadge)).toBe(
+      true
+    );
+    expect(document.querySelector('[data-ui="content.template-fork.footer"]')).not.toBeNull();
     expect(document.querySelector('.sniptale-modal')).toBeNull();
     expect(document.querySelector('[data-frame-style-action="add"]')).toBeNull();
 
-    clickTrusted(
-      document.querySelector<HTMLButtonElement>(
-        `button[aria-label="${translate('highlighter.editor.geometrySection')}"]`
-      )!
+    const paddingToggle = document.querySelector<HTMLButtonElement>(
+      '[data-ui="highlighter.editor.padding-spoiler"] button'
     );
+    expect(paddingToggle).not.toBeNull();
+    act(() => paddingToggle?.click());
     const paddingInput = document.querySelector<HTMLInputElement>(
       '[data-padding-side="top"] input'
     );

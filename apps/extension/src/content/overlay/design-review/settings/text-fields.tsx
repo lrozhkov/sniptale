@@ -1,7 +1,7 @@
-import { useRef } from 'react';
+import { useOverflowTitle } from '../../../../ui/compact-inspector-controls/overflow-hint';
 import { InspectorFieldClear } from '../../../../ui/compact-inspector-controls/text-field';
 import { CompactInput } from '../../../../ui/compact-inspector-controls';
-import { Field, PAGE_STYLE_CONTROL_CLASS_NAME } from './field-shell';
+import { Field } from './field-shell';
 
 function displayCssTextValue(value: string, emptyValues: readonly string[]): string {
   const normalized = value.trim().toLowerCase();
@@ -28,9 +28,9 @@ export function CssTextField(props: {
   placeholder?: string | undefined;
   value: string;
 }) {
-  const input = useRef<HTMLInputElement>(null);
   const emptyValues = props.emptyValues ?? ['none', 'normal'];
   const displayedValue = displayCssTextValue(props.value, emptyValues);
+  const { ref: input, title } = useOverflowTitle<HTMLInputElement>(displayedValue);
   const displayedDefault = displayCssTextValue(props.defaultValue ?? '', emptyValues);
 
   return (
@@ -40,11 +40,11 @@ export function CssTextField(props: {
       modified={props.modified}
       onReset={props.onReset}
     >
-      <div className="sniptale-text-value">
+      <div className="sniptale-text-value" data-framed="">
         <CompactInput
           ref={input}
           aria-label={props.label}
-          className={`${PAGE_STYLE_CONTROL_CLASS_NAME} !pr-8`}
+          title={title}
           disabled={props.disabled}
           placeholder={props.placeholder}
           value={displayedValue}

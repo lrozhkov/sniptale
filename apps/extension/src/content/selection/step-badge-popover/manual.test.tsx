@@ -20,7 +20,8 @@ import {
 } from '../../../features/highlighter/step-badge-presets/catalog';
 import { StepBadgeManualSettings } from '../../../composition/frame-annotation-controls/step-badge/manual';
 
-it('organizes manual numbering settings by category and cycles color sources beside the picker', async () => {
+it('organizes manual numbering settings by compact tabs and updates bound color sources', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -36,68 +37,55 @@ it('organizes manual numbering settings by category and cycles color sources bes
         onAlphabetChange={vi.fn()}
         onAnchorChange={vi.fn()}
         onAutoModeChange={vi.fn()}
-        onCreatePreset={vi.fn(async () => ({ outcome: 'applied' }))}
         onOffsetToggle={vi.fn()}
         onSettingsChange={onSettingsChange}
         onTypeChange={vi.fn()}
-        onUpdatePreset={vi.fn(async () => ({ outcome: 'applied' }))}
         onValueChange={vi.fn()}
-        presets={[]}
         settings={settings}
-        templateSettings={DEFAULT_STEP_BADGE_TEMPLATE}
       />
     );
   });
 
-  expect(host.querySelectorAll('nav button')).toHaveLength(6);
+  const tabs = [...host.querySelectorAll<HTMLButtonElement>('nav button[role="tab"]')];
+  expect(tabs.map((tab) => tab.getAttribute('aria-label'))).toEqual(['Нумерация', 'Вид', 'Стили']);
+  expect(host.querySelector('[data-ui="shared.step-badge-style-inspector"]')).not.toBeNull();
+  expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
+  expect(host.querySelector('input[aria-label="Значение"]')).toBeNull();
   expect(
-    host.querySelector('[data-ui="shared.highlighter-manual-inspector-surface"]')
+    host.querySelector('[data-ui="content.step-badge.position-controls"] button[title="top-left"]')
   ).not.toBeNull();
-  expect(host.querySelector('button[aria-label="Нумерация"]')?.getAttribute('aria-pressed')).toBe(
-    'true'
-  );
-  expect(host.querySelector('[data-field-label="Значение"]')).toBeNull();
 
-  await act(async () =>
-    host.querySelector<HTMLButtonElement>('button[aria-label="Цвета"]')?.click()
+  await act(async () => tabs[1]?.click());
+  const backgroundField = host.querySelector<HTMLElement>('[data-color-role="background"]');
+  expect(backgroundField).not.toBeNull();
+  const backgroundSourceSelect = backgroundField?.querySelector<HTMLButtonElement>(
+    '[data-ui="shared.highlighter-preset-editor.bound-color-source-select"] button'
   );
-  const backgroundSource = host.querySelector<HTMLButtonElement>(
-    '[data-step-badge-color-role="background"]'
+  expect(backgroundSourceSelect).not.toBeNull();
+  await act(async () => backgroundSourceSelect?.click());
+  const frameFillOption = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (option) => option.textContent?.includes('Заливка рамки')
   );
-  expect(backgroundSource).not.toBeNull();
-  expect(backgroundSource?.previousElementSibling?.tagName).toBe('FIELDSET');
-  await act(async () => backgroundSource?.click());
+  expect(frameFillOption).not.toBeUndefined();
+  await act(async () => frameFillOption?.click());
   expect(onSettingsChange).toHaveBeenCalledWith(
     expect.objectContaining({
       style: expect.objectContaining({ backgroundColorSource: 'frame-fill' }),
     })
   );
 
-  await act(async () =>
-    host.querySelector<HTMLButtonElement>('button[aria-label="Стили"]')?.click()
-  );
+  await act(async () => tabs[2]?.click());
   expect(
     host.querySelector('textarea[aria-label]') ?? host.querySelector('textarea')
   ).not.toBeNull();
 
-  await act(async () =>
-    host.querySelector<HTMLButtonElement>('button[aria-label="Сохранение"]')?.click()
-  );
-  expect(host.textContent).toContain('Сохранить как новый шаблон');
-  expect(host.textContent).toContain('Обновить выбранный шаблон');
-  const nameInput = host.querySelector<HTMLInputElement>('input[aria-label="Название шаблона"]');
-  expect(nameInput?.className).toContain('cursor-text');
-  expect(nameInput?.getAttribute('type')).toBe('text');
-  expect(nameInput?.style.cursor).toBe('text');
-  expect(nameInput?.placeholder).toBe('Название шаблона');
-  await act(async () => nameInput?.focus());
-  expect(nameInput?.placeholder).toBe('');
-
   await act(async () => root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
 });
 
 it('shows the concrete value on every surface only when automatic numbering is off', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -109,19 +97,15 @@ it('shows the concrete value on every surface only when automatic numbering is o
     onAlphabetChange: vi.fn(),
     onAnchorChange: vi.fn(),
     onAutoModeChange: vi.fn(),
-    onCreatePreset: vi.fn(async () => ({ outcome: 'applied' })),
     onOffsetToggle: vi.fn(),
     onSettingsChange: vi.fn(),
     onTypeChange: vi.fn(),
-    onUpdatePreset: vi.fn(async () => ({ outcome: 'applied' })),
     onValueChange: vi.fn(),
-    presets: [],
     settings,
-    templateSettings: DEFAULT_STEP_BADGE_TEMPLATE,
   };
 
   await act(async () => root.render(<StepBadgeManualSettings {...commonProps} />));
-  expect(host.querySelector('[data-field-label="Значение"]')).toBeNull();
+  expect(host.querySelector('input[aria-label="Значение"]')).toBeNull();
 
   await act(async () =>
     root.render(
@@ -132,9 +116,11 @@ it('shows the concrete value on every surface only when automatic numbering is o
       />
     )
   );
-  expect(host.querySelector('[data-field-label="Значение"]')).not.toBeNull();
-  expect(host.querySelector<HTMLInputElement>('input[aria-label="Значение"]')?.value).toBe('7');
+  const valueInput = host.querySelector<HTMLInputElement>('input[aria-label="Значение"]');
+  expect(valueInput).not.toBeNull();
+  expect(valueInput?.value).toBe('7');
 
   await act(async () => root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
 });

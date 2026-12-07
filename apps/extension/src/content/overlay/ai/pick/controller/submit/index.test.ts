@@ -48,7 +48,9 @@ vi.mock('./apply', () => ({
   applyAiResponseChanges: applyAiResponseChangesMock,
 }));
 
-import { submitAiPickPrompt } from '.';
+import { commitReviewedAiChanges, submitAiPickPrompt } from '.';
+import { createAiPendingReview } from './review';
+import { bindAiPendingReview, captureAiReviewSelection } from './review-targets';
 
 function createTree(): ParsedDOMTree {
   return {
@@ -65,6 +67,7 @@ function createContext(treeData: ParsedDOMTree | null = createTree()) {
     setIsAILoading: vi.fn(),
     setIsAIModalOpen: vi.fn(),
     setTreeData: vi.fn(),
+    stageReview: vi.fn(),
     treeData,
   };
 }
@@ -72,7 +75,7 @@ function createContext(treeData: ParsedDOMTree | null = createTree()) {
 beforeEach(() => {
   vi.clearAllMocks();
   formatDataForAIJSONMock.mockReturnValue('{"field":"value"}');
-  requestAiResponseMock.mockResolvedValue('{"changes":[]}');
+  requestAiResponseMock.mockResolvedValue({ changes: [], errors: [] });
   applyAiResponseChangesMock.mockResolvedValue(undefined);
 });
 
@@ -126,12 +129,13 @@ async function expectSuccessfulSubmission() {
     modelId: 'model-1',
     prompt: 'Summarize selected fields',
   });
-  expect(applyAiResponseChangesMock).toHaveBeenCalledWith(
-    '{"changes":[]}',
-    context.treeData,
-    context,
-    1
-  );
+  expect(applyAiResponseChangesMock).not.toHaveBeenCalled();
+  expect(context.stageReview).toHaveBeenCalledWith({
+    treeData: context.treeData,
+    changes: [],
+    view: { items: [], issueCount: 0 },
+    selection: new Map(),
+  });
   expect(context.setIsAILoading).toHaveBeenLastCalledWith(false);
 }
 
@@ -148,6 +152,7 @@ async function expectRequestFailureWithSelectedData() {
     prompt: 'Summarize selected fields',
   });
   expect(applyAiResponseChangesMock).not.toHaveBeenCalled();
+  expect(context.stageReview).not.toHaveBeenCalled();
   expect(showToastMock).toHaveBeenCalledWith(
     'content.toolbar.aiErrorPrefix. common.errors.externalServiceDetail',
     'error'
@@ -180,11 +185,85 @@ async function expectLateCancelledResponseToBeIgnored() {
   await submitPromise;
 
   expect(applyAiResponseChangesMock).not.toHaveBeenCalled();
+  expect(context.stageReview).not.toHaveBeenCalled();
   expect(showToastMock).not.toHaveBeenCalledWith(expect.stringContaining('aiErrorPrefix'), 'error');
   expect(context.setIsAILoading).toHaveBeenCalledTimes(1);
 }
 
 describe('submitAiPickPrompt', () => {
+  it('does not start a request whose admission was cancelled during lazy loading', async () => {
+    const context = createContext();
+    const id = context.requestGate.begin();
+    context.requestGate.cancel();
+    await submitAiPickPrompt(context, 'Update field', '{"selected":true}', 'model-1', id);
+    expect(requestAiResponseMock).not.toHaveBeenCalled();
+    expect(context.stageReview).not.toHaveBeenCalled();
+  });
+
+  it('applies only the confirmed review items, and skips stale requests', async () => {
+    const context = createContext();
+    const tree = context.treeData!;
+    const section = tree.structure[0]!;
+    for (const [id, value] of [
+      ['field-1', 'Old'],
+      ['field-2', 'Old summary'],
+    ]) {
+      const element = document.createElement('p');
+      element.setAttribute('data-sniptale-id', id!);
+      element.textContent = value!;
+      document.body.append(element);
+      section.children.push({
+        type: 'field',
+        id: id!,
+        label: id!,
+        value: value!,
+        valueType: 'string',
+        selector: 'p',
+      });
+    }
+    const selectedData = JSON.stringify({
+      i: 'edit',
+      f: [
+        { id: 'field-1', n: 'Title', c: 'Old', new: '' },
+        { id: 'field-2', n: 'Summary', c: 'Old summary', new: '' },
+      ],
+      t: [],
+    });
+    const first = {
+      type: 'field' as const,
+      fieldId: 'field-1',
+      fieldName: 'Title',
+      newValue: 'New',
+    };
+    const second = {
+      type: 'field' as const,
+      fieldId: 'field-2',
+      fieldName: 'Summary',
+      newValue: 'New summary',
+    };
+    const review = bindAiPendingReview(
+      createAiPendingReview(tree, selectedData, { changes: [first, second], errors: [] }),
+      captureAiReviewSelection(tree, selectedData)
+    );
+    const requestId = context.requestGate.begin();
+    await commitReviewedAiChanges(context, review, [1], requestId);
+    expect(applyAiResponseChangesMock).toHaveBeenCalledWith(
+      { changes: [second], errors: [] },
+      tree,
+      context,
+      requestId,
+      [expect.objectContaining({ change: second })]
+    );
+    applyAiResponseChangesMock.mockClear();
+    const cancelledId = context.requestGate.begin();
+    context.requestGate.cancel();
+    await commitReviewedAiChanges(context, review, [0], cancelledId);
+    expect(applyAiResponseChangesMock).not.toHaveBeenCalled();
+    document.body.replaceChildren();
+    const staleTreeId = context.requestGate.begin();
+    await commitReviewedAiChanges({ ...context, treeData: createTree() }, review, [0], staleTreeId);
+    expect(applyAiResponseChangesMock).not.toHaveBeenCalled();
+  });
   it('rejects blank prompts before loading starts', expectBlankPromptRejection);
 
   it('rejects missing tree data before sending the runtime message', expectMissingTreeRejection);
@@ -207,4 +286,27 @@ describe('submitAiPickPrompt', () => {
     'ignores a late response after the active request was cancelled',
     expectLateCancelledResponseToBeIgnored
   );
+});
+
+it.each([
+  ['boom', 'content.toolbar.aiErrorPrefix. common.errors.externalServiceDetail'],
+  ['context-window-exceeded', 'background.runtime.llmContextWindowExceeded'],
+  ['response-truncated', 'background.runtime.llmResponseTruncated'],
+])('reports %s once in the visible drawer instead of a duplicate toast', async (code, message) => {
+  const context = { ...createContext(), setFailure: vi.fn() };
+  requestAiResponseMock.mockRejectedValueOnce(new Error(code));
+  await submitAiPickPrompt(context, 'Summarize', '{"selected":true}', 'model-1');
+  expect(context.setFailure).toHaveBeenCalledExactlyOnceWith({ phase: 'request', message });
+  expect(showToastMock).not.toHaveBeenCalled();
+  expect(context.setIsAILoading).toHaveBeenLastCalledWith(false);
+});
+
+it('shows validation failure inline when the visible drawer owns feedback', async () => {
+  const context = { ...createContext(), setFailure: vi.fn() };
+  await submitAiPickPrompt(context, '   ');
+  expect(context.setFailure).toHaveBeenCalledExactlyOnceWith({
+    phase: 'request',
+    message: 'content.toolbar.aiPromptRequired',
+  });
+  expect(showToastMock).not.toHaveBeenCalled();
 });

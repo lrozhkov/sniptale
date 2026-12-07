@@ -27,6 +27,7 @@ import {
 import { useEditorStore } from '../../state/useEditorStore';
 import { EditorCanvas } from '../../document/canvas-surface/render-region';
 import { getEditorCanvasWorkspaceInsets } from '../../document/canvas-surface/editing-surface';
+import { replaceEditorDrawingSelectionContinuityObject } from '../draw-workflow/selection-actions-continuity';
 
 function collectFreehandSamples(canvas: Canvas, events: readonly TPointerEvent[]): DrawingSample[] {
   return events.flatMap((event) => {
@@ -60,6 +61,7 @@ function replaceDraft(
   bindings.prepareObject(next);
   canvas.remove(current);
   canvas.add(next);
+  replaceEditorDrawingSelectionContinuityObject(canvas, current, next);
   const session = bindings.getDrawSession();
   if (session) bindings.setDrawSession({ ...session, object: next, objectId: drawing.id });
   canvas.requestRenderAll();

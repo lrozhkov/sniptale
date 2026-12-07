@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { handleAiPickContentStart, handleDisableAiPickMode, handleEnableAiPickMode } from './mode';
+import {
+  handleAiPickContentStart,
+  handleDisableAiPickMode,
+  handleEnableAiPickMode,
+  handleResumeAiPickMode,
+} from './mode';
 import { createAiSubmitRequestGate } from './submit/gate';
 import type { AiPickControllerContext } from './types';
 
@@ -292,9 +297,97 @@ describe('ai-pick-controller-mode', () => {
   registerAiPickWarmupTests();
 });
 
-it('keeps an already open catalog stable when its toolbar command repeats', () => {
-  const context = createContext({ aiPickMode: true, treeData: createTree() });
+it('toggles ai-pick off on repeated toolbar command and restores previous quick-edit submode', () => {
+  const restoreQuickEditSubmode = vi.fn();
+  const context = createContext({
+    aiPickMode: true,
+    consumePreviousQuickEditSubmode: vi.fn(() => 'direct-text' as const),
+    restoreQuickEditSubmode,
+    treeData: createTree(),
+  });
   handleAiPickContentStart(context);
   expect(enableAiPickModeDeferredMock).not.toHaveBeenCalled();
-  expect(context.cancelActiveAiRequest).not.toHaveBeenCalled();
+  expect(context.invalidateAiPickEnableSession).toHaveBeenCalledTimes(1);
+  expect(context.cancelActiveAiRequest).toHaveBeenCalledTimes(1);
+  expect(context.setIsAILoading).toHaveBeenCalledWith(false);
+  expect(context.setIsAIModalOpen).toHaveBeenCalledWith(false);
+  expect(context.setTreeData).toHaveBeenCalledWith(null);
+  expect(context.setAiPickMode).toHaveBeenCalledWith(false);
+  expect(disableAiPickModeMock).toHaveBeenCalledTimes(1);
+  expect(restoreQuickEditSubmode).toHaveBeenCalledWith('direct-text');
+});
+
+it('restores previous quick-edit submode when enable fails and does not stick active', async () => {
+  const restoreQuickEditSubmode = vi.fn();
+  let storedSubmode: 'block-selection' | 'direct-text' | null = null;
+  const context = createContext({
+    quickEditDocumentMode: true,
+    quickEditMode: true,
+    restoreQuickEditSubmode,
+    setPreviousQuickEditSubmode: (submode) => {
+      storedSubmode = submode;
+    },
+    consumePreviousQuickEditSubmode: () => {
+      const value = storedSubmode;
+      storedSubmode = null;
+      return value;
+    },
+  });
+  enableAiPickModeDeferredMock.mockRejectedValueOnce(new Error('parse failed'));
+
+  handleAiPickContentStart(context);
+  await Promise.resolve();
+  await Promise.resolve();
+
+  expect(context.setAiPickMode).toHaveBeenLastCalledWith(false);
+  expect(restoreQuickEditSubmode).toHaveBeenCalledWith('direct-text');
+  expect(showToastMock).toHaveBeenCalledWith('content.toolbar.aiNoData', 'error');
+});
+
+it('ignores a stale async enable selection without disabling a newer runtime', async () => {
+  const tree = createTree();
+  const selection: {
+    resolve?: (treeData: typeof tree, selectedIds: Set<string>) => void;
+  } = {};
+  const context = createContext({
+    isCurrentAiPickEnableSession: vi.fn(() => false),
+  });
+  enableAiPickModeDeferredMock.mockImplementationOnce(async (onSelected) => {
+    selection.resolve = onSelected;
+  });
+
+  handleAiPickContentStart(context);
+  selection.resolve?.(tree, new Set(['field-1']));
+  await Promise.resolve();
+
+  expect(disableAiPickModeMock).not.toHaveBeenCalled();
+  expect(context.setIsAIModalOpen).not.toHaveBeenCalled();
+  expect(context.setTreeData).not.toHaveBeenCalled();
+});
+
+it('keeps explicit page-pick resume available when invoked directly while aiPickMode is active', async () => {
+  const context = createContext({ aiPickMode: true });
+  enableAiPickModeDeferredMock.mockResolvedValueOnce(undefined);
+
+  handleResumeAiPickMode(context);
+  await Promise.resolve();
+
+  expect(enableAiPickModeDeferredMock).toHaveBeenCalledWith(expect.any(Function), {
+    openTable: false,
+  });
+});
+
+it('clears stored previous quick-edit submode without restoring it on explicit disable', () => {
+  const consumePreviousQuickEditSubmode = vi.fn(() => 'block-selection' as const);
+  const restoreQuickEditSubmode = vi.fn();
+  const context = createContext({
+    aiPickMode: true,
+    consumePreviousQuickEditSubmode,
+    restoreQuickEditSubmode,
+  });
+
+  handleDisableAiPickMode(context);
+
+  expect(consumePreviousQuickEditSubmode).toHaveBeenCalledTimes(1);
+  expect(restoreQuickEditSubmode).not.toHaveBeenCalled();
 });

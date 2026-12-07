@@ -23,7 +23,7 @@ const SETTINGS_ITEM_IDLE_CLASS_NAME = 'text-[var(--sniptale-color-text-muted-str
 
 const SETTINGS_ITEM_IDLE_HOVER_CLASS_NAME = [
   'hover:border-[var(--sniptale-color-border-soft)]',
-  'hover:bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-hover)_78%,transparent)]',
+  'hover:bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-hover)_72%,transparent)]',
   'hover:text-[var(--sniptale-color-text-primary)]',
 ].join(' ');
 
@@ -58,9 +58,10 @@ function SettingsSidebarItem(props: {
       aria-current={isActive ? 'page' : undefined}
       onClick={() => props.onTabChange(props.item.id)}
       className={`
-        flex !h-auto min-h-8 !w-full cursor-pointer items-center !justify-start gap-2
+        sniptale-settings-sidebar-item
+        flex !h-auto min-h-[30px] !w-full cursor-pointer items-center !justify-start gap-2
         rounded-[4px] border border-transparent
-        !px-3 !py-1 !whitespace-normal transition-colors
+        !px-2.5 !py-1 !whitespace-normal transition-colors
         text-left relative
         ${
           isActive
@@ -69,10 +70,22 @@ function SettingsSidebarItem(props: {
         }
       `}
     >
-      <span className="flex-none text-[var(--sniptale-color-text-secondary)]">
-        <Icon size={16} />
+      <span
+        className={[
+          'flex-none',
+          isActive
+            ? 'text-[var(--sniptale-color-text-primary)]'
+            : 'text-[var(--sniptale-color-text-secondary)]',
+        ].join(' ')}
+      >
+        <Icon size={15} aria-hidden="true" />
       </span>
-      <span className="min-w-0 text-[13px] leading-[18px] font-medium">
+      <span
+        className={[
+          'sniptale-settings-sidebar-label min-w-0 text-[13px] leading-[18px]',
+          isActive ? 'font-medium' : 'font-normal',
+        ].join(' ')}
+      >
         {translate(props.item.label)}
       </span>
     </ContentToolbarButton>
@@ -89,7 +102,7 @@ export function SettingsSidebar({ activeTab, disabled, onTabChange }: SettingsSi
     const measure = () => {
       const target = selected.getBoundingClientRect();
       setMarkerTop(
-        target.top - node.getBoundingClientRect().top + node.scrollTop + (target.height - 20) / 2
+        target.top - node.getBoundingClientRect().top + node.scrollTop + (target.height - 18) / 2
       );
     };
     measure();
@@ -98,38 +111,56 @@ export function SettingsSidebar({ activeTab, disabled, onTabChange }: SettingsSi
     observer?.observe(selected);
     return () => observer?.disconnect();
   }, [activeTab]);
+  const sidebarTitle = translate('settings.navigation.sidebarEyebrow');
   return (
     <nav
+      aria-label={sidebarTitle}
       data-ui="settings.sidebar"
       className={[SETTINGS_NAV_CLASS_NAME, settingsPageSidebarClassName].join(' ')}
     >
       <div
         data-ui="settings.sidebar.header"
-        className="border-b border-solid border-[var(--sniptale-color-border-soft)] px-4 py-3"
+        className={`sniptale-settings-sidebar-header border-b border-solid
+          border-[var(--sniptale-color-border-soft)] px-3 py-2.5`}
       >
-        <p className="text-[14px] leading-5 font-semibold text-[var(--sniptale-color-text-dim)]">
-          {translate('settings.navigation.sidebarEyebrow')}
+        <p
+          className={`text-[12px] leading-4 font-semibold tracking-[0.01em]
+            text-[var(--sniptale-color-text-secondary)]`}
+        >
+          {sidebarTitle}
         </p>
       </div>
 
       <div
         ref={list}
         data-ui="settings.sidebar.nav-list"
-        className="relative min-h-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto p-2"
+        className={`sniptale-settings-sidebar-nav-list relative min-h-0 flex-1
+          space-y-2.5 overflow-x-hidden overflow-y-auto p-2`}
       >
         <span
           aria-hidden="true"
           data-ui="settings.sidebar.active-marker"
-          className="pointer-events-none absolute left-3 h-5 w-[2px] rounded-full
-            bg-[var(--sniptale-color-accent)] transition-[top] duration-150 motion-reduce:transition-none"
+          className={`sniptale-settings-sidebar-active-marker pointer-events-none absolute
+            left-2.5 h-[18px] w-[2px] rounded-full bg-[var(--sniptale-color-accent)]
+            transition-[top] duration-150 motion-reduce:transition-none`}
           style={{ top: markerTop ?? 0, visibility: markerTop === null ? 'hidden' : undefined }}
         />
-        {SETTINGS_NAV_GROUPS.map((group) => (
-          <section key={group.id} aria-labelledby={`settings-nav-group-${group.id}`}>
+        {SETTINGS_NAV_GROUPS.map((group, groupIndex) => (
+          <section
+            key={group.id}
+            aria-labelledby={`settings-nav-group-${group.id}`}
+            className={
+              groupIndex > 0
+                ? `border-t border-solid pt-2.5
+                  border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_72%,transparent)]`
+                : undefined
+            }
+          >
             <h2
               id={`settings-nav-group-${group.id}`}
               className={[
-                'mb-1 px-3 text-[14px] font-semibold leading-5',
+                'sniptale-settings-sidebar-group-title mb-1 px-2.5 text-[11px]',
+                'font-semibold leading-4 tracking-[0.02em]',
                 'text-[var(--sniptale-color-text-dim)]',
               ].join(' ')}
             >
@@ -152,9 +183,10 @@ export function SettingsSidebar({ activeTab, disabled, onTabChange }: SettingsSi
 
       <div
         data-ui="settings.sidebar.footer"
-        className="border-t border-solid border-[var(--sniptale-color-border-soft)] px-4 py-2.5"
+        className={`sniptale-settings-sidebar-footer border-t border-solid
+          border-[var(--sniptale-color-border-soft)] px-3 py-2`}
       >
-        <p className="text-[12px] leading-4 text-[var(--sniptale-color-text-dim)]">
+        <p className="text-[11px] leading-4 text-[var(--sniptale-color-text-dim)]">
           {getSettingsSidebarFooterLabel()}
         </p>
       </div>

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { getDocumentFloatingEscapeStack } from '@sniptale/ui/floating-interactions/dismissal';
 
 import { isEditorSpaceKey, resolveEditorKeyboardAction } from './keyboard';
 
@@ -222,6 +223,19 @@ function registerSelectionShortcutTest() {
     expect(
       resolveEditorKeyboardAction(createKeyboardOptions({ code: 'Escape', key: 'Escape' }))
     ).toBe('cancel-transient');
+    if (typeof document !== 'undefined') {
+      const pop = getDocumentFloatingEscapeStack(document).push({ onEscape: () => true });
+      try {
+        expect(
+          resolveEditorKeyboardAction(createKeyboardOptions({ code: 'Escape', key: 'Escape' }))
+        ).toBe('ignore');
+      } finally {
+        pop();
+      }
+      expect(
+        resolveEditorKeyboardAction(createKeyboardOptions({ code: 'Escape', key: 'Escape' }))
+      ).toBe('cancel-transient');
+    }
     expect(
       resolveEditorKeyboardAction(
         createKeyboardOptions({ code: 'Delete', hasSelection: true, key: 'Delete' })

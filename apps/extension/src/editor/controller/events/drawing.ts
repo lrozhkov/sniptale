@@ -29,6 +29,20 @@ import {
 } from './drawing-pointer-session';
 import { endEditorCanvasTransform } from '../input/canvas-actions';
 import { updateEditorDrawingArrowHover } from '../../drawing/object/controls/arrow';
+import { getSingleSelectionType, isUserObject } from '../../document/model';
+import {
+  beginEditorDrawingSelectionContinuity,
+  clearEditorDrawingSelectionContinuity,
+  isEditorDrawingSelectionContinuityTool,
+  type EditorDrawingSelectionContinuityTool,
+} from '../draw-workflow/selection-actions-continuity';
+
+function isPrimaryPointerEvent(event: TPointerEvent | undefined): boolean {
+  if (!event) return false;
+  if ('button' in event && event.button !== 0) return false;
+  if ('isPrimary' in event && event.isPrimary === false) return false;
+  return true;
+}
 
 function clearSelection(canvas: Canvas, bindings: EditorControllerEventBindings): void {
   if (canvas.getActiveObjects().length === 0) return;
@@ -111,7 +125,8 @@ function startBlur(
 function startDrawing(
   bindings: EditorControllerEventBindings,
   canvas: Canvas,
-  event: { e: TPointerEvent; target?: FabricObject; transform?: Pick<Transform, 'target'> | null }
+  event: { e: TPointerEvent; target?: FabricObject; transform?: Pick<Transform, 'target'> | null },
+  preEventContinuityTool: EditorDrawingSelectionContinuityTool | null = null
 ): boolean {
   const tool = bindings.getActiveTool();
   if (tool === 'select') return false;
@@ -126,9 +141,30 @@ function startDrawing(
     return false;
   }
   if (tool === 'frame-annotation') return false;
+  if (preEventContinuityTool !== null && preEventContinuityTool !== tool) {
+    clearEditorDrawingSelectionContinuity(canvas);
+  }
+  const activeSelectionType = getSingleSelectionType(
+    canvas.getActiveObjects().filter(isUserObject)
+  );
+  const startedContinuity =
+    isEditorDrawingSelectionContinuityTool(tool) &&
+    (preEventContinuityTool === tool || activeSelectionType === tool);
+  if (startedContinuity) {
+    beginEditorDrawingSelectionContinuity(canvas, tool);
+  }
   clearSelection(canvas, bindings);
+  const abortContinuity = () => {
+    if (startedContinuity && clearEditorDrawingSelectionContinuity(canvas)) {
+      bindings.syncRuntimeState();
+    }
+  };
   if (tool === 'text') {
     startText(bindings, point, pointerId);
+    if (!bindings.getDrawSession()) {
+      abortContinuity();
+      return false;
+    }
     return true;
   }
   if (tool === 'simplify') {
@@ -145,9 +181,14 @@ function startDrawing(
   }
   if (tool === 'blur') {
     startBlur(bindings, point, pointerId);
+    if (!bindings.getDrawSession()) {
+      abortContinuity();
+      return false;
+    }
     return true;
   }
   if (tool !== 'pencil' && tool !== 'marker' && tool !== 'shape' && tool !== 'arrow') {
+    abortContinuity();
     return false;
   }
   const drawing = createDrawingObject(
@@ -156,7 +197,10 @@ function startDrawing(
     event.e.timeStamp,
     useEditorStore.getState().toolSettings
   );
-  if (!drawing || drawing.kind === 'blur') return false;
+  if (!drawing || drawing.kind === 'blur') {
+    abortContinuity();
+    return false;
+  }
   addDrawingDraft(bindings, drawing, point, pointerId);
   if (drawing.kind === 'arrow') {
     const session = bindings.getDrawSession();
@@ -199,6 +243,14 @@ export function createEditorDrawingEventHandlers(
   } | null = null;
   let selectionModifierGesture: EditorSelectionModifierGesture | null = null;
   let lastHandledMoveEvent: TPointerEvent | null = null;
+  let pendingContinuityTool: EditorDrawingSelectionContinuityTool | null = null;
+  const clearPendingContinuity = (canvas: Canvas | null) => {
+    if (pendingContinuityTool === null) return;
+    pendingContinuityTool = null;
+    if (canvas && !bindings.getDrawSession() && clearEditorDrawingSelectionContinuity(canvas)) {
+      bindings.syncRuntimeState();
+    }
+  };
   const updateDraftOnce = (event: TPointerEvent) => {
     const session = bindings.getDrawSession();
     if (!session || !isEditorDrawingSessionPointer(session, event)) return false;
@@ -223,16 +275,35 @@ export function createEditorDrawingEventHandlers(
     handleMouseDownBefore: (event) => {
       const canvas = bindings.getCanvas();
       if (!canvas) return;
+      clearPendingContinuity(canvas);
       selectionModifierGesture = beginEditorSelectionModifierGesture({
         activeTool: bindings.getActiveTool(),
         canvas,
         event: event.e,
         ...(event.target ? { target: event.target } : {}),
       });
+      const tool = bindings.getActiveTool();
+      if (
+        bindings.getSource() &&
+        isPrimaryPointerEvent(event.e) &&
+        isEditorDrawingSelectionContinuityTool(tool) &&
+        !event.target?.__corner &&
+        !(event.target && isEditorDrawingSelection(event.target)) &&
+        !(tool === 'text' && isTextTarget(event.target))
+      ) {
+        const activeSelectionType = getSingleSelectionType(
+          canvas.getActiveObjects().filter(isUserObject)
+        );
+        if (activeSelectionType === tool) {
+          beginEditorDrawingSelectionContinuity(canvas, tool);
+          pendingContinuityTool = tool;
+        }
+      }
     },
     handlePointerDownBeforeFabric: (event) => {
       if (event.button !== 0 || event.isPrimary === false) return;
       const canvas = bindings.getCanvas();
+      clearPendingContinuity(canvas);
       lastHandledMoveEvent = null;
       textTargetCandidate = null;
       selectionModifierGesture = null;
@@ -242,28 +313,49 @@ export function createEditorDrawingEventHandlers(
     handleMouseDown: (event) => {
       lastHandledMoveEvent = null;
       const canvas = bindings.getCanvas();
+      const preEventContinuityTool = pendingContinuityTool;
+      pendingContinuityTool = null;
+      const abortPreEventContinuity = () => {
+        if (
+          preEventContinuityTool !== null &&
+          canvas &&
+          clearEditorDrawingSelectionContinuity(canvas)
+        ) {
+          bindings.syncRuntimeState();
+        }
+      };
       if (canvas) {
         selectionModifierGesture = finishEditorSelectionModifierMouseDown(
           canvas,
           selectionModifierGesture
         );
       }
-      if ('button' in event.e && event.e.button !== 0) return;
-      if (!canvas || !bindings.getSource()) return;
+      if ('button' in event.e && event.e.button !== 0) {
+        abortPreEventContinuity();
+        return;
+      }
+      if (!canvas || !bindings.getSource()) {
+        abortPreEventContinuity();
+        return;
+      }
       if (event.transform?.target.__corner) {
+        abortPreEventContinuity();
         textTargetCandidate = null;
         return;
       }
       if (bindings.getActiveTool() === 'text' && isTextTarget(event.target)) {
+        abortPreEventContinuity();
         const point = canvas.getScenePoint(event.e);
         canvas.setActiveObject(event.target, event.e);
         textTargetCandidate = { point, target: event.target };
         return;
       }
       textTargetCandidate = null;
-      if (startDrawing(bindings, canvas, event)) {
+      if (startDrawing(bindings, canvas, event, preEventContinuityTool)) {
         canvas.skipTargetFind = true;
         canvas.setCursor(canvas.defaultCursor);
+      } else {
+        abortPreEventContinuity();
       }
     },
     handleMouseMove: (event) => {
@@ -281,6 +373,7 @@ export function createEditorDrawingEventHandlers(
       updateDraftOnce(event.e);
     },
     handleMouseUp: (event) => {
+      clearPendingContinuity(bindings.getCanvas());
       const drawSession = bindings.getDrawSession();
       if (drawSession) {
         if (event && !isEditorDrawingSessionPointer(drawSession, event.e)) return;
@@ -321,6 +414,7 @@ export function createEditorDrawingEventHandlers(
     },
     handlePointerCancel: (event) => {
       if (event && 'isPrimary' in event && event.isPrimary === false) return;
+      clearPendingContinuity(bindings.getCanvas());
       textTargetCandidate = null;
       selectionModifierGesture = null;
       lastHandledMoveEvent = null;

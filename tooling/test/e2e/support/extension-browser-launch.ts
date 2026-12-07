@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
   chromium,
   type Browser,
@@ -23,6 +23,7 @@ type LaunchExtensionBrowserOptions = {
   /** Native popup sizing uses the headless display, independently of the CSS page viewport. */
   headlessScreen?: ViewportSize;
   extensionBuildDir?: string;
+  headless?: boolean;
   userDataDir?: string;
   fakeMediaDevices?: boolean;
   showScrollbars?: boolean;
@@ -46,7 +47,7 @@ async function dismissFirstRunPrompt(page: Page): Promise<void> {
 }
 
 function resolveExtensionPath(extensionBuildDir?: string): string {
-  return join(
+  return resolve(
     process.cwd(),
     extensionBuildDir ?? process.env.SNIPTALE_EXTENSION_BUILD_DIR ?? 'dist'
   );
@@ -137,7 +138,7 @@ export async function launchExtensionBrowser(
       ...(options.ignoreHTTPSErrors ? { ignoreHTTPSErrors: true } : {}),
       args: getChromiumLaunchArgs(options),
       channel: 'chromium',
-      headless: process.env.PLAYWRIGHT_HEADLESS !== '0',
+      headless: options.headless ?? process.env.PLAYWRIGHT_HEADLESS !== '0',
       ignoreDefaultArgs: [
         '--disable-extensions',
         ...(options.enableBackForwardCache ? ['--disable-back-forward-cache'] : []),

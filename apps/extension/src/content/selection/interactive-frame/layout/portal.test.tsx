@@ -77,6 +77,7 @@ describe('interactive-frame portal utils', () => {
   it('keeps number annotations above frames but below editors and floating UI', () => {
     expect(Z_INDEX_STEP_BADGE).toBeGreaterThan(Z_INDEX_FRAME_ACTIVE);
     expect(Z_INDEX_STEP_BADGE).toBeLessThan(Z_INDEX_CALLOUT_EDITING);
+    expect(Z_INDEX_CALLOUT_EDITING).toBeLessThan(Z_INDEX_FLOATING_UI);
     expect(Z_INDEX_STEP_BADGE).toBeLessThan(Z_INDEX_FLOATING_UI);
   });
 

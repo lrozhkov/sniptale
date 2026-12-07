@@ -13,7 +13,10 @@ const {
   disableQuickEditDocumentModeMock,
   disableQuickEditModeMock,
   enableAiPickModeDeferredMock,
+  enableQuickEditDocumentModeMock,
+  enableQuickEditModeMock,
   historyAppliedListenerState,
+  isQuickEditDocumentModeEnabledMock,
   markSelectedInTreeMock,
   preloadAiPickRuntimeMock,
   preloadAiPickSubmitMock,
@@ -27,10 +30,13 @@ const {
   disableQuickEditDocumentModeMock: vi.fn(),
   disableQuickEditModeMock: vi.fn(),
   enableAiPickModeDeferredMock: vi.fn(),
+  enableQuickEditDocumentModeMock: vi.fn(),
+  enableQuickEditModeMock: vi.fn(),
   historyAppliedListenerState: {
     cleanup: vi.fn(),
     listener: null as null | (() => void),
   },
+  isQuickEditDocumentModeEnabledMock: vi.fn(() => false),
   markSelectedInTreeMock: vi.fn(),
   preloadAiPickRuntimeMock: vi.fn(async () => undefined),
   preloadAiPickSubmitMock: vi.fn(async () => undefined),
@@ -53,6 +59,9 @@ vi.mock('../../../../selection/quick-edit', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../selection/quick-edit')>()),
   disableQuickEditDocumentMode: disableQuickEditDocumentModeMock,
   disableQuickEditMode: disableQuickEditModeMock,
+  enableQuickEditDocumentMode: enableQuickEditDocumentModeMock,
+  enableQuickEditMode: enableQuickEditModeMock,
+  isQuickEditDocumentModeEnabled: isQuickEditDocumentModeEnabledMock,
 }));
 
 vi.mock('@sniptale/ui/product-feedback/toast-service', async (importOriginal) => ({
@@ -108,22 +117,32 @@ function createTree() {
   };
 }
 
-function StatefulHarness() {
+function StatefulHarness(props: {
+  initialQuickEditDocumentMode?: boolean;
+  initialQuickEditMode?: boolean;
+}) {
   const [aiPickMode, setAiPickMode] = useState(false);
+  const [quickEditMode, setQuickEditMode] = useState(props.initialQuickEditMode ?? true);
+  const [quickEditDocumentMode, setQuickEditDocumentMode] = useState(
+    props.initialQuickEditDocumentMode ?? false
+  );
   const controller = useAiPickController({
     aiPickMode,
     preloadAIModal: preloadAIModalMock,
+    quickEditDocumentMode,
+    quickEditMode,
     setAiPickMode,
     setHighlighterMode: vi.fn(),
-    setQuickEditDocumentMode: vi.fn(),
-    setQuickEditMode: vi.fn(),
+    setQuickEditDocumentMode,
+    setQuickEditMode,
   });
 
   return (
     <>
       <button
         type="button"
-        data-ui="test.ai-pick-trigger"
+        data-ui="content.toolbar.page-editing-mode.ai"
+        aria-pressed={aiPickMode}
         onClick={() => controller.handleAiPickContentStart()}
       />
       <button
@@ -131,6 +150,14 @@ function StatefulHarness() {
         data-ui="test.ai-pick-close"
         onClick={() => controller.handleCloseAIModal()}
       />
+      <button
+        type="button"
+        data-ui="test.ai-pick-external-off"
+        onClick={() => setAiPickMode(false)}
+      />
+      <output data-ui="test.ai-pick-mode">{String(aiPickMode)}</output>
+      <output data-ui="test.quick-edit-mode">{String(quickEditMode)}</output>
+      <output data-ui="test.quick-edit-document-mode">{String(quickEditDocumentMode)}</output>
       <output data-ui="test.ai-pick-modal-open">{String(controller.isAIModalOpen)}</output>
       <output data-ui="test.ai-pick-has-tree">{String(Boolean(controller.treeData))}</output>
     </>
@@ -154,22 +181,30 @@ function readOutput(selector: string) {
   return document.querySelector(selector)?.textContent;
 }
 
-async function expectCloseToResumeAiPickRuntime() {
+async function expectCloseToExitAiModeAndRestoreQuickEdit(initialDirectText: boolean) {
   const tree = createTree();
   let latestSelectionHandler: ((treeData: typeof tree, selectedIds: Set<string>) => void) | null =
     null;
 
   markSelectedInTreeMock.mockReturnValue(tree);
+  isQuickEditDocumentModeEnabledMock.mockReturnValue(initialDirectText);
   enableAiPickModeDeferredMock.mockImplementation(async (onSelected) => {
     latestSelectionHandler = onSelected as typeof latestSelectionHandler;
   });
 
   await act(async () => {
-    root?.render(<StatefulHarness />);
+    root?.render(
+      <StatefulHarness
+        initialQuickEditMode={true}
+        initialQuickEditDocumentMode={initialDirectText}
+      />
+    );
   });
 
-  clickControl('[data-ui="test.ai-pick-trigger"]');
+  clickControl('[data-ui="content.toolbar.page-editing-mode.ai"]');
   expect(enableAiPickModeDeferredMock).toHaveBeenCalledTimes(1);
+  expect(readOutput('[data-ui="test.ai-pick-mode"]')).toBe('true');
+  expect(readOutput('[data-ui="test.quick-edit-mode"]')).toBe('false');
   expect(readOutput('[data-ui="test.ai-pick-modal-open"]')).toBe('false');
 
   await act(async () => {
@@ -185,17 +220,82 @@ async function expectCloseToResumeAiPickRuntime() {
     await Promise.resolve();
   });
 
-  expect(enableAiPickModeDeferredMock).toHaveBeenCalledTimes(2);
+  expect(enableAiPickModeDeferredMock).toHaveBeenCalledTimes(1);
+  expect(readOutput('[data-ui="test.ai-pick-mode"]')).toBe('false');
+  expect(readOutput('[data-ui="test.quick-edit-mode"]')).toBe('true');
+  expect(readOutput('[data-ui="test.quick-edit-document-mode"]')).toBe(String(initialDirectText));
   expect(readOutput('[data-ui="test.ai-pick-modal-open"]')).toBe('false');
   expect(readOutput('[data-ui="test.ai-pick-has-tree"]')).toBe('false');
+  expect(enableQuickEditModeMock).toHaveBeenCalledTimes(1);
+  expect(enableQuickEditDocumentModeMock).toHaveBeenCalledTimes(initialDirectText ? 1 : 0);
+  expect(document.activeElement).toBe(
+    document.querySelector('[data-ui="content.toolbar.page-editing-mode.ai"]')
+  );
 
   await act(async () => {
     latestSelectionHandler?.(tree, new Set(['field-1']));
     await Promise.resolve();
   });
 
+  expect(readOutput('[data-ui="test.ai-pick-modal-open"]')).toBe('false');
+  expect(readOutput('[data-ui="test.ai-pick-has-tree"]')).toBe('false');
+}
+
+async function expectRepeatedTriggerClickToToggleOffAndCancelPendingStartup() {
+  const tree = createTree();
+  let latestSelectionHandler: ((treeData: typeof tree, selectedIds: Set<string>) => void) | null =
+    null;
+
+  markSelectedInTreeMock.mockReturnValue(tree);
+  enableAiPickModeDeferredMock.mockImplementation(async (onSelected) => {
+    latestSelectionHandler = onSelected as typeof latestSelectionHandler;
+  });
+
+  await act(async () => {
+    root?.render(<StatefulHarness initialQuickEditMode={true} />);
+  });
+
+  clickControl('[data-ui="content.toolbar.page-editing-mode.ai"]');
+  expect(readOutput('[data-ui="test.ai-pick-mode"]')).toBe('true');
+
+  clickControl('[data-ui="content.toolbar.page-editing-mode.ai"]');
+  expect(readOutput('[data-ui="test.ai-pick-mode"]')).toBe('false');
+  expect(readOutput('[data-ui="test.quick-edit-mode"]')).toBe('true');
+  expect(enableAiPickModeDeferredMock).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    latestSelectionHandler?.(tree, new Set(['field-1']));
+    await Promise.resolve();
+  });
+
+  expect(readOutput('[data-ui="test.ai-pick-modal-open"]')).toBe('false');
+  expect(readOutput('[data-ui="test.ai-pick-has-tree"]')).toBe('false');
+}
+
+async function expectExternalAiPickDisableToCleanupWithoutRestoringQuickEdit() {
+  const tree = createTree();
+  markSelectedInTreeMock.mockReturnValue(tree);
+  enableAiPickModeDeferredMock.mockImplementation(async (onSelected) => {
+    onSelected(tree as never, new Set(['field-1']));
+  });
+
+  await act(async () => {
+    root?.render(<StatefulHarness initialQuickEditMode={true} />);
+  });
+
+  clickControl('[data-ui="content.toolbar.page-editing-mode.ai"]');
   expect(readOutput('[data-ui="test.ai-pick-modal-open"]')).toBe('true');
-  expect(readOutput('[data-ui="test.ai-pick-has-tree"]')).toBe('true');
+
+  await act(async () => {
+    clickControl('[data-ui="test.ai-pick-external-off"]');
+    await Promise.resolve();
+  });
+
+  expect(readOutput('[data-ui="test.ai-pick-mode"]')).toBe('false');
+  expect(readOutput('[data-ui="test.ai-pick-modal-open"]')).toBe('false');
+  expect(readOutput('[data-ui="test.ai-pick-has-tree"]')).toBe('false');
+  expect(readOutput('[data-ui="test.quick-edit-mode"]')).toBe('false');
+  expect(enableQuickEditModeMock).not.toHaveBeenCalled();
 }
 
 beforeEach(() => {
@@ -217,9 +317,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('useAiPickController close resume', () => {
+describe('useAiPickController close lifecycle', () => {
+  it('exits ai-pick cleanly on close without implicit page interception and restores block-selection', async () => {
+    await expectCloseToExitAiModeAndRestoreQuickEdit(false);
+  });
+
+  it('restores direct-text quick-edit submode when closing ai-pick opened from direct-text', async () => {
+    await expectCloseToExitAiModeAndRestoreQuickEdit(true);
+  });
+
   it(
-    're-enables ai-pick runtime after closing the modal and waits for the next selection',
-    expectCloseToResumeAiPickRuntime
+    'toggles ai-pick off on repeated toolbar click and ignores stale startup selection',
+    expectRepeatedTriggerClickToToggleOffAndCancelPendingStartup
+  );
+
+  it(
+    'cleans up open modal state when aiPickMode turns off externally without restoring quick-edit',
+    expectExternalAiPickDisableToCleanupWithoutRestoringQuickEdit
   );
 });

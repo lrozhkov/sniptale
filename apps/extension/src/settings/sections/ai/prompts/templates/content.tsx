@@ -1,9 +1,36 @@
 import { translate } from '../../../../../platform/i18n';
-import { PromptTemplateEditor } from '../../../../../features/prompt-templates/editor';
+import {
+  PromptTemplateEditor,
+  type PromptTemplateEditorContainerProps,
+} from '../../../../../features/prompt-templates/editor';
 import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
-import { settingsSectionClassName } from '../../../../section-surface';
+import { SettingsEditorDialog, settingsSectionClassName } from '../../../../section-surface';
 import { TemplatesList } from './content.sections.tsx';
 import type { TemplatesSectionContentProps } from './content.types.ts';
+
+function renderSettingsTemplateEditorDrawer(props: PromptTemplateEditorContainerProps) {
+  return (
+    <SettingsEditorDialog
+      width="480px"
+      maxWidth="calc(100vw - 24px)"
+      footerPlacement="content"
+      onClose={props.onClose}
+      closeDisabled={props.isLoading}
+      closeOnBackdrop={false}
+      hasUnsavedChanges={props.hasUnsavedChanges}
+      headerCloseDisabled={props.isLoading}
+      title={props.title}
+      closeTitle={props.closeTitle}
+    >
+      {({ requestClose }) => (
+        <>
+          {props.children}
+          {props.footer({ requestClose })}
+        </>
+      )}
+    </SettingsEditorDialog>
+  );
+}
 
 export function TemplatesSectionContent(props: TemplatesSectionContentProps) {
   return (
@@ -26,6 +53,7 @@ export function TemplatesSectionContent(props: TemplatesSectionContentProps) {
         onClose={props.closeTemplateEditor}
         onSave={props.handleSaveTemplate}
         isLoading={props.status.isLoading || props.status.isMutating}
+        renderContainer={renderSettingsTemplateEditorDrawer}
         submitError={props.status.submitError}
         {...(props.editingTemplate === undefined ? {} : { template: props.editingTemplate })}
       />
@@ -47,7 +75,6 @@ export function TemplatesSectionContent(props: TemplatesSectionContentProps) {
         onConfirm={props.confirmDelete}
         onCancel={props.closeDeleteDialog}
         isLoading={props.status.isLoading || props.status.isMutating}
-        backdropClassName="!z-[2147483648]"
       />
     </div>
   );

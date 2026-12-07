@@ -10,16 +10,16 @@ export function findElementByTarget(nodeId: string, targetRef?: TargetRef): HTML
     }
   }
 
+  const sniptaleResult = findElementBySniptaleId(nodeId);
+  if (sniptaleResult) {
+    return sniptaleResult.element;
+  }
+
   for (const selector of targetRef?.selectors ?? []) {
     const selectorResult = findHtmlElementBySelector(selector);
     if (selectorResult) {
       return selectorResult;
     }
-  }
-
-  const sniptaleResult = findElementBySniptaleId(nodeId);
-  if (sniptaleResult) {
-    return sniptaleResult.element;
   }
 
   const byId = document.getElementById(nodeId);

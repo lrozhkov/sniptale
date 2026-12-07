@@ -12,6 +12,8 @@ import { GradientPresetEditor } from './editor';
 import { DEFAULT_DRAWING_COLORS } from '../../../../../features/drawing/public';
 
 const resources: GradientTemplateResources = {
+  status: 'ready',
+  reload: vi.fn().mockResolvedValue(undefined),
   presets: [],
   actions: {
     onSave: vi.fn().mockResolvedValue(true),
@@ -70,6 +72,11 @@ function saveButton() {
 
 it('opens the real gradient panel directly with one dialog and one Save action', async () => {
   await mount();
+  const drawer = node.querySelector('.sniptale-settings-gradient-drawer');
+  expect(drawer).not.toBeNull();
+  const fieldset = drawer?.querySelector('fieldset');
+  expect(fieldset?.className).toContain('h-full');
+  expect(fieldset?.className).toContain('flex-1');
   expect(node.querySelector('[data-ui="shared.ui.paint-selector.popup"]')).not.toBeNull();
   expect(node.querySelectorAll('[role="dialog"]')).toHaveLength(1);
   expect(node.querySelector('[data-ui="shared.ui.paint-selector.trigger"]')).toBeNull();

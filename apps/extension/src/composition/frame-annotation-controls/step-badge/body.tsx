@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   AnnotationCreationPlacement,
   type AnnotationPlacementControl,
@@ -11,13 +12,17 @@ import type {
 } from '@sniptale/runtime-contracts/highlighter/step-badge';
 import { StepBadgePresetSection } from './preset-list';
 import { StepBadgeManualSettings } from './manual';
+import { StepBadgeSaveSection } from './save-section';
 import type { FloatingPopoverDrag } from '../popover/drag';
 import { SettingsPopoverHeader, type SettingsPopoverContext } from '../popover/header';
+import { useAnnotationPopoverHeight } from '../popover/use-popover-height';
+import { PresetListCustomizeFooter, TemplateForkFooterBar } from '../popover/fork-footer';
 import { selectOrClosePopoverPreset } from '../popover/preset-selection';
 import {
   createTemplateSourceHeaderControl,
   type TemplateSourceControl,
 } from '../popover/template-source';
+import { TemplateSourceRow } from '../popover/template-source-row';
 import { TemplateForkReturnGuard, useTemplateForkWorkflow } from '../popover/template-fork';
 import { ApplyToFutureFramesGuard, useApplyToFutureFrames } from '../popover/apply-future';
 
@@ -53,7 +58,7 @@ type StepBadgePopoverContentProps = {
   ) => Promise<{ outcome: string }>;
   onResetPreset: (preset: StepBadgePreset) => void;
   onShowPresets: () => void | Promise<void>;
-  onTogglePreset: (preset: StepBadgePreset) => void;
+  onTogglePreset?: (preset: StepBadgePreset) => void;
   pendingPresetIds: ReadonlySet<string>;
   presets: StepBadgePreset[];
   presetError: string | null;
@@ -79,6 +84,48 @@ export function StepBadgePopoverContent(props: StepBadgePopoverContentProps) {
     templates: props.presets,
   });
   const applyToFuture = useApplyToFutureFrames(props.onApplyToFuture);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (workflow.saveRequest > 0) setSaveOpen(true);
+  }, [workflow.saveRequest]);
+
+  useEffect(() => {
+    if (workflow.session.mode !== 'temporary') setSaveOpen(false);
+  }, [workflow.session.mode]);
+
+  const onUseForNewFrames =
+    workflow.session.mode === 'temporary' &&
+    props.headerContext === 'element' &&
+    props.onApplyToFuture
+      ? applyToFuture.request
+      : undefined;
+  const sourceControl = props.templateSourceControl
+    ? createTemplateSourceHeaderControl(props.templateSourceControl, {
+        forcedDescription: translate('content.stepBadge.templateSourceForcedHint'),
+        forcedLabel: translate('content.stepBadge.templateSourceForced'),
+        frameDescription: translate('content.stepBadge.templateSourceFrameHint'),
+        frameLabel: translate('content.stepBadge.templateSourceFrame'),
+      })
+    : null;
+  const activePreset = props.presets.find(
+    (preset) => preset.id === props.localStepBadgeSettings.sourcePresetId
+  );
+  const showGuards = applyToFuture.confirming || workflow.confirmingReturn;
+  const heightViewMode = showGuards
+    ? 'guard'
+    : workflow.session.mode === 'templates'
+      ? 'picker'
+      : saveOpen
+        ? 'save'
+        : 'manual';
+  const popoverHeight = useAnnotationPopoverHeight({
+    contentRef: scrollBodyRef,
+    context: props.headerContext,
+    tool: 'step-badge',
+    viewMode: heightViewMode,
+  });
 
   return (
     <>
@@ -89,6 +136,7 @@ export function StepBadgePopoverContent(props: StepBadgePopoverContentProps) {
                 label: translate('content.templateFork.backToTemplates'),
                 onClick: workflow.requestTemplates,
               },
+              statusBadge: translate('content.templateFork.modifiedBadge'),
             }
           : {})}
         closeLabel={translate('content.stepBadge.closeSettings')}
@@ -101,24 +149,37 @@ export function StepBadgePopoverContent(props: StepBadgePopoverContentProps) {
               },
             }
           : {})}
-        {...(props.templateSourceControl
-          ? {
-              sourceControl: createTemplateSourceHeaderControl(props.templateSourceControl, {
-                forcedDescription: translate('content.stepBadge.templateSourceForcedHint'),
-                forcedLabel: translate('content.stepBadge.templateSourceForced'),
-                frameDescription: translate('content.stepBadge.templateSourceFrameHint'),
-                frameLabel: translate('content.stepBadge.templateSourceFrame'),
-              }),
-            }
-          : {})}
         {...(props.headerDrag ? { drag: props.headerDrag } : {})}
+        heightAction={popoverHeight.heightAction}
         onClose={props.onClose}
         title={translate('content.stepBadge.settingsTitle')}
       />
       {props.creationPlacement ? (
         <AnnotationCreationPlacement {...props.creationPlacement} />
       ) : null}
-      {renderStepBadgePopoverBody(props, workflow, applyToFuture)}
+      {sourceControl && workflow.session.mode === 'templates' && !showGuards ? (
+        <TemplateSourceRow control={sourceControl} />
+      ) : null}
+      <div
+        className="sniptale-popover-scroll-body"
+        data-annotation-scroll-owner="true"
+        ref={scrollBodyRef}
+      >
+        {renderStepBadgePopoverBody(props, workflow, applyToFuture, saveOpen)}
+      </div>
+      {!showGuards && workflow.session.mode === 'templates' && activePreset ? (
+        <PresetListCustomizeFooter
+          disabled={props.pendingPresetIds.has(activePreset.id)}
+          onClick={() => workflow.fork(activePreset)}
+        />
+      ) : null}
+      {!showGuards && workflow.session.mode === 'temporary' ? (
+        <TemplateForkFooterBar
+          onToggleSave={() => setSaveOpen((current) => !current)}
+          {...(onUseForNewFrames ? { onUseForNewFrames } : {})}
+          saveOpen={saveOpen}
+        />
+      ) : null}
     </>
   );
 }
@@ -126,15 +187,9 @@ export function StepBadgePopoverContent(props: StepBadgePopoverContentProps) {
 function renderStepBadgePopoverBody(
   props: StepBadgePopoverContentProps,
   workflow: ReturnType<typeof useTemplateForkWorkflow<StepBadgePreset>>,
-  applyToFuture: ReturnType<typeof useApplyToFutureFrames>
+  applyToFuture: ReturnType<typeof useApplyToFutureFrames>,
+  saveOpen: boolean
 ) {
-  const onUseForNewFrames =
-    workflow.session.mode === 'temporary' &&
-    props.headerContext === 'element' &&
-    props.onApplyToFuture
-      ? applyToFuture.request
-      : undefined;
-
   if (applyToFuture.confirming)
     return (
       <ApplyToFutureFramesGuard onCancel={applyToFuture.cancel} onConfirm={applyToFuture.confirm} />
@@ -162,32 +217,33 @@ function renderStepBadgePopoverBody(
             preset,
           });
         }}
-        onFork={workflow.fork}
         {...(props.onFloatingInteractionChange
           ? { onFloatingInteractionChange: props.onFloatingInteractionChange }
           : {})}
         onReset={props.onResetPreset}
-        onToggle={props.onTogglePreset}
         pending={props.pendingPresetIds}
         presets={props.presets}
       />
     );
-  return (
-    <StepBadgeManualSettings
-      {...props}
-      {...(workflow.session.mode === 'temporary'
-        ? { saveSectionStatus: translate('content.templateFork.temporaryStatus') }
-        : {})}
-      onTemplateCreated={(templateId) => {
-        props.onTemplateCreated?.(templateId);
-        workflow.completeSave();
-      }}
-      {...(workflow.session.sourceTemplate
-        ? { createTagIds: workflow.session.sourceTemplate.tagIds }
-        : {})}
-      {...(workflow.saveRequest > 0 ? { saveSectionRequest: workflow.saveRequest } : {})}
-      {...(onUseForNewFrames ? { onUseForNewFrames } : {})}
-      settings={props.localStepBadgeSettings}
-    />
-  );
+  if (saveOpen)
+    return (
+      <StepBadgeSaveSection
+        embedded
+        {...(workflow.session.sourceTemplate
+          ? { createTagIds: workflow.session.sourceTemplate.tagIds }
+          : {})}
+        onCreate={props.onCreatePreset}
+        onCreated={(templateId) => {
+          props.onTemplateCreated?.(templateId);
+          workflow.completeSave();
+        }}
+        {...(props.onFloatingInteractionChange
+          ? { onFloatingInteractionChange: props.onFloatingInteractionChange }
+          : {})}
+        onUpdate={props.onUpdatePreset}
+        presets={props.presets}
+        settings={props.templateSettings}
+      />
+    );
+  return <StepBadgeManualSettings {...props} settings={props.localStepBadgeSettings} />;
 }

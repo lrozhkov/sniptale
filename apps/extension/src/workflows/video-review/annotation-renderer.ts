@@ -49,7 +49,6 @@ import {
 } from '../../features/video/review/annotation-effects/validation';
 import type {
   ReviewAnnotationEffect,
-  ReviewAnnotationEffects,
   ReviewAnnotationEffectSnapshot,
 } from '../../features/video/review/annotation-effects/types';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
@@ -62,16 +61,10 @@ import {
 import type { ReviewGpuAnnotationInputDemand } from './gpu-preview-annotations';
 import { createReviewPreviewFrameExecution } from '../video/preview-frame-execution';
 import { PreviewRenderResourceError } from './preview-render-resources';
+import type { ReviewAnnotationScene } from './annotation-scene';
 
 type Size = { width: number; height: number };
 type Plane = ReviewAnnotationEffect['attachment'];
-/** JSON-only scene capture shared by preview, normal/presentation export and probes. */
-export interface ReviewAnnotationScene {
-  lane: ReviewAnnotationEffects;
-  snapshots: readonly ReviewAnnotationEffectSnapshot[];
-  segments: readonly ReviewTimeSegment[];
-  planes: Record<Plane, Size>;
-}
 type Definition = Awaited<ReturnType<typeof verifyReviewAnnotationEffectSnapshot>>;
 type ReviewGpuAnnotationPlan = NonNullable<ReturnType<typeof planReviewAnnotationFrame>>;
 type ReviewGpuAnnotationBatch = {

@@ -57,6 +57,10 @@ describe('ProductToolbarMenu', () => {
     expect(markup).toContain('sniptale-toolbar-menu-item-meta');
     expect(markup).toContain('viewport-detail');
     expect(markup).toContain('sniptale-toolbar-menu-list');
+    expect(markup).toContain('role="menu"');
+    expect(markup).toContain('data-sniptale-activation-bridge="defer"');
+    expect(markup).toContain('role="menuitemradio"');
+    expect(markup).toContain('aria-checked="true"');
     expect(markup).toContain(
       'sniptale-popover-item sniptale-toolbar-menu-item sniptale-popover-item-selected'
     );

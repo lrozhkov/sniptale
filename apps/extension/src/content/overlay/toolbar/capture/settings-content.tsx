@@ -1,7 +1,7 @@
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
+import { preventPointerFocusOnMouseDown } from '@sniptale/ui/floating-interactions/toolbar-navigation';
 import React, { useContext, useLayoutEffect, useState } from 'react';
 import { Blend, Move, Columns2, PanelBottomClose, Pin, PinOff, Rows3, X } from 'lucide-react';
-import { isBridgedMouseEvent } from '../../../platform/trusted-events/synthetic-mouse';
 import { PopoverCheckIcon } from '../../icons/icons';
 import { translate } from '../../../../platform/i18n';
 import type { ContentToolbarDisplayMode } from '../../../../contracts/settings';
@@ -48,11 +48,8 @@ function ToolbarSettingsItem(props: {
   checked?: boolean;
 }) {
   const itemProps = {
-    onMouseDown: props.onSelect,
-    onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
-      if (event.detail === 0 && !isBridgedMouseEvent(event.nativeEvent)) props.onSelect(event);
-      else stopMenuEvent(event);
-    },
+    onMouseDown: preventPointerFocusOnMouseDown,
+    onClick: props.onSelect,
     ...(props.disabled === undefined ? {} : { disabled: props.disabled }),
     ...(props.selected === undefined ? {} : { selected: props.selected }),
   };

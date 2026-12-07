@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+  type RefObject,
+} from 'react';
 import { useDesignReviewPointerDrag } from '../pointer-drag';
 import { resolveContentUiViewport } from '@sniptale/ui/floating-interactions/scale';
 
@@ -19,8 +26,8 @@ function clampPopoverPosition(
   uiScale: number
 ): DesignReviewPopoverPosition {
   const rect = element?.getBoundingClientRect();
-  const width = rect ? rect.width / uiScale : 480;
-  const height = rect ? rect.height / uiScale : 280;
+  const width = rect ? rect.width / uiScale : 420;
+  const height = rect ? rect.height / uiScale : 220;
   const viewport = resolveContentUiViewport({
     clientHeight: window.innerHeight,
     clientWidth: window.innerWidth,
@@ -41,25 +48,43 @@ export function useDesignReviewPopoverDrag(args: {
   uiScale?: number;
 }) {
   const [manualPosition, setManualPosition] = useState<DesignReviewPopoverPosition | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const activePointerRef = useRef<number | null>(null);
   const previousResetKeyRef = useRef<Element | null>(args.resetKey);
   const position = manualPosition ?? args.basePosition;
-  const { cancelPointerDrag, onPointerDown, onPointerMove, onPointerUp } =
-    useDesignReviewPointerDrag({
-      move: (origin, deltaX, deltaY) => {
-        setManualPosition(
-          clampPopoverPosition(
-            args.popoverRef.current,
-            {
-              left: origin.left + deltaX,
-              top: origin.top + deltaY,
-            },
-            args.uiScale ?? 1
-          )
-        );
-      },
-      position,
-      ...(args.uiScale === undefined ? {} : { uiScale: args.uiScale }),
-    });
+  const pointerDrag = useDesignReviewPointerDrag({
+    move: (origin, deltaX, deltaY) => {
+      setManualPosition(
+        clampPopoverPosition(
+          args.popoverRef.current,
+          { left: origin.left + deltaX, top: origin.top + deltaY },
+          args.uiScale ?? 1
+        )
+      );
+    },
+    position,
+    ...(args.uiScale === undefined ? {} : { uiScale: args.uiScale }),
+  });
+  const cancelDrag = pointerDrag.cancelPointerDrag;
+  const cancelPointerDrag = useCallback(() => {
+    activePointerRef.current = null;
+    setDragging(false);
+    cancelDrag();
+  }, [cancelDrag]);
+  const onPointerDown = (event: PointerEvent<HTMLElement>) => {
+    pointerDrag.onPointerDown(event);
+    if (event.button === 0) {
+      activePointerRef.current = event.pointerId;
+      setDragging(true);
+    }
+  };
+  const onPointerUp = (event: PointerEvent<HTMLElement>) => {
+    pointerDrag.onPointerUp(event);
+    if (activePointerRef.current === event.pointerId) {
+      activePointerRef.current = null;
+      setDragging(false);
+    }
+  };
 
   useLayoutEffect(() => {
     if (!args.active || previousResetKeyRef.current !== args.resetKey) {
@@ -83,5 +108,12 @@ export function useDesignReviewPopoverDrag(args: {
     return () => window.removeEventListener('resize', clampCurrent);
   }, [args.active, args.geometryKey, args.popoverRef, args.uiScale]);
 
-  return { cancelPointerDrag, onPointerDown, onPointerMove, onPointerUp, position };
+  return {
+    cancelPointerDrag,
+    dragging,
+    onPointerDown,
+    onPointerMove: pointerDrag.onPointerMove,
+    onPointerUp,
+    position,
+  };
 }

@@ -1,8 +1,6 @@
 import type { AnnotationSessionDefaults } from '@sniptale/runtime-contracts/highlighter/border-preset';
-import { ProductSelect } from '@sniptale/ui/product-form-controls';
-import { SettingsControlRow } from '../../../section-surface';
-import { SettingsSwitch } from '../../../section-surface/panel-controls';
-import { settingsPendingControlClassName } from '../../../section-surface/classes';
+import { SegmentedRow } from '../../../../ui/compact-inspector-controls';
+import { SettingsControlRow, SettingsGroup, SettingsStateChoice } from '../../../section-surface';
 
 export function AnnotationNewSessionDefaults(props: {
   copy: {
@@ -22,32 +20,39 @@ export function AnnotationNewSessionDefaults(props: {
   onTemplateSourceChange: (source: AnnotationSessionDefaults['templateSource']) => void;
 }) {
   return (
-    <section className="mb-3 space-y-1 border-b border-[var(--sniptale-color-border-subtle)] pb-3">
-      <div className="mb-1">
-        <h2 className="text-[14px] leading-5 font-semibold">{props.copy.sectionTitle}</h2>
-      </div>
-      <SettingsControlRow label={props.copy.enabledLabel} valueClassName="flex justify-end">
-        <SettingsSwitch
-          aria-label={props.copy.enabledLabel}
-          checked={props.defaults.enabled}
+    <div aria-busy={props.pending || undefined}>
+      <SettingsGroup title={props.copy.sectionTitle} description={props.copy.sectionDescription}>
+        <SettingsStateChoice
+          label={props.copy.enabledLabel}
+          value={props.defaults.enabled}
           disabled={props.disabled}
-          className={props.pending ? settingsPendingControlClassName : undefined}
-          onClick={() => props.onEnabledChange(!props.defaults.enabled)}
+          {...(props.pending ? { className: '[&_button:disabled]:!opacity-100' } : {})}
+          onChange={props.onEnabledChange}
         />
-      </SettingsControlRow>
-      <SettingsControlRow label={props.copy.sourceLabel}>
-        <ProductSelect<AnnotationSessionDefaults['templateSource']>
-          aria-label={props.copy.sourceLabel}
-          disabled={props.disabled}
-          className={props.pending ? settingsPendingControlClassName : undefined}
-          onChange={props.onTemplateSourceChange}
-          options={[
-            { label: props.copy.frameTemplate, value: 'frame-default' },
-            { label: props.copy.primaryTemplate, value: 'forced' },
-          ]}
-          value={props.defaults.templateSource}
-        />
-      </SettingsControlRow>
-    </section>
+        <SettingsControlRow
+          label={props.copy.sourceLabel}
+          {...(props.pending ? { className: '[&_button:disabled]:!opacity-100' } : {})}
+        >
+          <SegmentedRow<AnnotationSessionDefaults['templateSource']>
+            ariaLabel={props.copy.sourceLabel}
+            columns={2}
+            onChange={props.onTemplateSourceChange}
+            options={[
+              {
+                disabled: props.disabled,
+                label: props.copy.frameTemplate,
+                value: 'frame-default',
+              },
+              {
+                disabled: props.disabled,
+                label: props.copy.primaryTemplate,
+                value: 'forced',
+              },
+            ]}
+            value={props.defaults.templateSource}
+          />
+        </SettingsControlRow>
+      </SettingsGroup>
+    </div>
   );
 }

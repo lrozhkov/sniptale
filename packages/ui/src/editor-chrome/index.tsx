@@ -12,7 +12,10 @@ const EDITOR_FIELD_BORDER_CLASS_NAME = 'border-[color:var(--sniptale-color-borde
 const EDITOR_ICON_BUTTON_BASE_CLASS_NAME = [
   'inline-flex shrink-0 items-center justify-center border outline-none',
   'cursor-pointer',
-  'transition-all duration-150 focus-visible:outline-none',
+  'transition-[background-color,border-color,color,opacity,transform,translate] duration-150',
+  'focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2',
+  'focus-visible:outline-[color:var(--sniptale-color-focus-ring)]',
+  'data-[focus-restoration=pointer]:focus-visible:outline-none',
   'disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0',
 ].join(' ');
 const EDITOR_ICON_BUTTON_IDLE_CLASS_NAME = [
@@ -126,7 +129,7 @@ export const EditorIconButton = React.forwardRef<
     onMouseDown?: React.MouseEventHandler<HTMLButtonElement>;
     children: React.ReactNode;
     active?: boolean;
-    variant?: 'tool' | 'utility';
+    variant?: 'tool' | 'utility' | 'property';
     danger?: boolean;
     disabled?: boolean;
     className?: string;
@@ -153,6 +156,7 @@ export const EditorIconButton = React.forwardRef<
   const press = useCommandPress({ enabled: scoped, disabled, onClick });
   const buttonClassName = getEditorIconButtonClassName({
     scoped,
+    property: variant === 'property',
     ...(active === undefined ? {} : { active }),
     ...(className === undefined ? {} : { className }),
     ...(danger === undefined ? {} : { danger }),
@@ -171,6 +175,7 @@ export const EditorIconButton = React.forwardRef<
       data-command-press={scoped ? '' : undefined}
       data-pressing={press.pressed ? 'true' : undefined}
       data-command-chrome={scoped && variant === 'utility' ? 'true' : undefined}
+      data-command-property={scoped && variant === 'property' ? 'true' : undefined}
       data-command-icon={scoped ? variant : undefined}
       disabled={disabled}
       data-active={active ? 'true' : 'false'}
@@ -184,6 +189,7 @@ export const EditorIconButton = React.forwardRef<
 
 function getEditorIconButtonClassName(props: {
   scoped?: boolean;
+  property?: boolean;
   active?: boolean;
   className?: string;
   danger?: boolean;
@@ -193,11 +199,20 @@ function getEditorIconButtonClassName(props: {
     EDITOR_ICON_BUTTON_BASE_CLASS_NAME,
     props.scoped ? 'h-8 w-8 rounded-[4px]' : 'h-9 w-9 rounded-[8px]',
     props.active ? '' : EDITOR_ICON_BUTTON_IDLE_CLASS_NAME,
-    props.active
-      ? EDITOR_ICON_BUTTON_ACTIVE_CLASS_NAME
-      : props.danger
-        ? EDITOR_ICON_BUTTON_DANGER_TONE_CLASS_NAME
-        : EDITOR_ICON_BUTTON_DEFAULT_TONE_CLASS_NAME,
+    props.property
+      ? [
+          'border-transparent hover:border-transparent hover:bg-[var(--sniptale-color-surface-hover)]',
+          'hover:text-[var(--sniptale-color-text-primary)]',
+          props.active &&
+            'bg-[var(--sniptale-color-surface-hover)] text-[var(--sniptale-color-text-primary)]',
+        ]
+          .filter(Boolean)
+          .join(' ')
+      : props.active
+        ? EDITOR_ICON_BUTTON_ACTIVE_CLASS_NAME
+        : props.danger
+          ? EDITOR_ICON_BUTTON_DANGER_TONE_CLASS_NAME
+          : EDITOR_ICON_BUTTON_DEFAULT_TONE_CLASS_NAME,
     props.disabled &&
       [
         'cursor-default opacity-55',

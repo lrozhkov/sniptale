@@ -45,6 +45,7 @@ export interface AiProvidersSectionState {
   models: AIModel[];
   catalogModels: AIModel[];
   isLoading: boolean;
+  loadError?: string | null;
   modelOptions: { value: string; label: string }[];
   modals: AiProvidersModalsState;
   reloadData: () => Promise<void>;

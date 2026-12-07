@@ -1,6 +1,9 @@
 import { useToolPropertiesSelection } from './tool-properties-selection';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useFloatingLayerDismissal } from '@sniptale/ui/floating-interactions/dismissal';
 import { resolveToolbarSurfacePlacement } from '@sniptale/ui/floating-interactions/placement';
+import { FLOATING_INTERACTION_ROOT_ATTRIBUTE } from '@sniptale/ui/floating-interactions/target';
+import { useFloatingFocusOwner } from '../../../composition/frame-annotation-controls/popover/hooks';
 import type { EditorTool } from '../../../features/editor/document/types';
 import { FloatingChromeToolbar } from '@sniptale/ui/floating-chrome';
 import { type CompactCommand } from '../../inspector/compact';
@@ -25,12 +28,17 @@ import type { FloatingToolbarGroup } from './canvas-toolbar-model';
 import { EditorRasterProperties, EditorRasterSelectionActions } from './raster-tools';
 import { EditorVectorProperties } from './vector-tools';
 import { ToolPropertiesButton } from './tool-properties-button';
+import { useEditorTopChromeLayout } from './top-chrome-layout';
 
 const TOOL_PROPERTIES_PAIR_CLASS_NAME = [
   'absolute z-40 flex w-max max-w-[calc(100vw-16px)] items-start gap-2 overflow-auto',
 ].join(' ');
 
 function useToolRailPlacement(enabled: boolean, activeTool: string, centered: boolean) {
+  const topChrome = useEditorTopChromeLayout();
+  const placementKey = topChrome
+    ? `${topChrome.toolRailPlacement}:${topChrome.toolRailLeftPx ?? ''}:${topChrome.toolRailTopPx ?? ''}`
+    : '';
   const panelRef = useRef<HTMLDivElement>(null);
   const [style, setStyle] = useState<CSSProperties>();
 
@@ -71,7 +79,7 @@ function useToolRailPlacement(enabled: boolean, activeTool: string, centered: bo
       observer?.disconnect();
       window.removeEventListener('resize', update);
     };
-  }, [enabled, activeTool, centered]);
+  }, [enabled, activeTool, centered, placementKey]);
 
   return { panelRef, style };
 }
@@ -84,38 +92,33 @@ function flattenCommands(commandGroups: CompactCommand[][]): CompactCommand[] {
     .filter((command) => !TOOL_PROPERTIES_EXCLUDED_ACTIONS.has(command.id));
 }
 
-function useDismissToolProperties(close: () => void) {
-  const rootRef = useRef<HTMLDivElement>(null);
+function useDismissToolProperties(
+  surfaceRef: React.RefObject<HTMLDivElement | null>,
+  activeGroupId: string | null,
+  close: () => void
+) {
+  const focusOwner = useFloatingFocusOwner();
+  const anchorEl = activeGroupId
+    ? (surfaceRef.current?.querySelector<HTMLButtonElement>(
+        `[data-ui="editor.floating.tool-properties.group.${activeGroupId}"]`
+      ) ?? null)
+    : null;
 
-  useEffect(() => {
-    const handlePointerDown = (event: PointerEvent) => {
+  useFloatingLayerDismissal({
+    anchorEl,
+    closeOnEscape: true,
+    closeOnOutside: true,
+    focusOwner,
+    isOpen: activeGroupId !== null,
+    onClose: close,
+    shouldIgnoreOutsideEvent: (event) => {
       const target = event.target;
       const node = target instanceof Node ? target : null;
       const element = target instanceof Element ? target : (node?.parentElement ?? null);
-
-      if (element?.closest('[data-floating-ui-root="true"]')) {
-        return;
-      }
-
-      if (!node || !rootRef.current?.contains(node)) {
-        close();
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        close();
-      }
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [close]);
-
-  return rootRef;
+      return Boolean(element?.closest(`[${FLOATING_INTERACTION_ROOT_ATTRIBUTE}="true"]`));
+    },
+    surfaceRef,
+  });
 }
 
 function useToolPropertyGroups(commandGroups: CompactCommand[][]) {
@@ -155,20 +158,27 @@ interface EditorFloatingToolPropertiesRailProps {
 function ToolSelectionActions({
   layers,
   disclosure,
+  hasSelection,
 }: {
   layers: ReturnType<typeof useToolPropertiesSelection>['layers'];
   disclosure: ReturnType<typeof useDrawingSelectionDisclosure>;
+  hasSelection: boolean;
 }) {
   const controller = useEditorController();
-  const selectedLayerCount = layers.filter((layer) => layer.selected).length;
-  const canUngroup = canUngroupLayerSelection(layers);
+  const selectedLayerCount = hasSelection ? layers.filter((layer) => layer.selected).length : 0;
+  const canUngroup = hasSelection && canUngroupLayerSelection(layers);
   return (
-    <FloatingChromeToolbar dataUi="editor.floating.selection-actions" className="shrink-0">
+    <FloatingChromeToolbar
+      dataUi="editor.floating.selection-actions"
+      className="shrink-0"
+      keyboardNavigation
+    >
       <DrawingSelectionActions
         disclosure={disclosure}
-        canReorder={canReorderLayerSelection(layers)}
-        canDuplicate={canDuplicateLayerSelection(layers)}
-        canDelete={canDeleteLayerSelection(layers)}
+        canReorder={hasSelection && canReorderLayerSelection(layers)}
+        canDuplicate={hasSelection && canDuplicateLayerSelection(layers)}
+        canDelete={hasSelection && canDeleteLayerSelection(layers)}
+        canDeselect={hasSelection}
         {...(selectedLayerCount > 1 || canUngroup
           ? {
               layerCombination: {
@@ -203,7 +213,6 @@ export function EditorFloatingToolPropertiesRail({
   hasImage,
   selection,
 }: EditorFloatingToolPropertiesRailProps) {
-  const selectionDisclosure = useDrawingSelectionDisclosure(selection.hasSelection);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   const groups = useToolPropertyGroups(documentController.compactCommandGroups);
   const {
@@ -218,6 +227,7 @@ export function EditorFloatingToolPropertiesRail({
     rasterActionsEnabled,
     vectorEnabled,
     enabled,
+    retainSelectionActions,
     showSelectionActions,
   } = useToolPropertiesSelection({
     activeTool,
@@ -227,12 +237,15 @@ export function EditorFloatingToolPropertiesRail({
     inspector: documentController.inspector,
     groups,
   });
+  const selectionDisclosure = useDrawingSelectionDisclosure(
+    selection.hasSelection || retainSelectionActions
+  );
   const placement = useToolRailPlacement(
     enabled,
     activeTool,
     rasterEnabled || rasterActionsEnabled || vectorEnabled
   );
-  const rootRef = useDismissToolProperties(() => setActiveGroupId(null));
+  useDismissToolProperties(placement.panelRef, activeGroupId, () => setActiveGroupId(null));
 
   useEffect(() => {
     if (!enabled) {
@@ -245,7 +258,7 @@ export function EditorFloatingToolPropertiesRail({
   }
 
   return (
-    <div ref={rootRef} className="contents">
+    <div className="contents">
       <div
         ref={placement.panelRef}
         className={[TOOL_PROPERTIES_PAIR_CLASS_NAME, vectorEnabled ? '!overflow-visible' : ''].join(
@@ -257,6 +270,7 @@ export function EditorFloatingToolPropertiesRail({
           <FloatingChromeToolbar
             dataUi="editor.floating.vector-tools"
             className="min-w-0 max-w-full"
+            keyboardNavigation
           >
             <EditorVectorProperties />
           </FloatingChromeToolbar>
@@ -265,6 +279,7 @@ export function EditorFloatingToolPropertiesRail({
           <FloatingChromeToolbar
             dataUi="editor.floating.raster-tools"
             className="min-w-0 max-w-full"
+            keyboardNavigation
           >
             <EditorRasterProperties runtime={rasterRuntime} />
           </FloatingChromeToolbar>
@@ -273,6 +288,7 @@ export function EditorFloatingToolPropertiesRail({
           <FloatingChromeToolbar
             dataUi="editor.floating.raster-selection-actions"
             className="shrink-0"
+            keyboardNavigation
           >
             <EditorRasterSelectionActions runtime={rasterRuntime} />
           </FloatingChromeToolbar>
@@ -282,6 +298,7 @@ export function EditorFloatingToolPropertiesRail({
           <FloatingChromeToolbar
             dataUi="editor.floating.tool-properties"
             className={`min-w-0 max-w-full overflow-x-auto ${drawingOptionsTool ? 'overflow-y-hidden' : ''}`}
+            keyboardNavigation
           >
             {drawingOptionsTool ? (
               <EditorDrawingOptions
@@ -308,7 +325,11 @@ export function EditorFloatingToolPropertiesRail({
           </FloatingChromeToolbar>
         ) : null}
         {showSelectionActions ? (
-          <ToolSelectionActions layers={layers} disclosure={selectionDisclosure} />
+          <ToolSelectionActions
+            layers={layers}
+            disclosure={selectionDisclosure}
+            hasSelection={selection.hasSelection}
+          />
         ) : null}
       </div>
     </div>

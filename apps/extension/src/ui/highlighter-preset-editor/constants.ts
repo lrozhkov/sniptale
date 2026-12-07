@@ -4,14 +4,9 @@ export const editorInputClassName =
   'px-2.5 py-1.5 ' +
   'text-xs leading-[18px] text-[var(--sniptale-color-text-primary)] ' +
   'shadow-[inset_0_1px_0_color-mix(in_srgb,white_8%,transparent)] ' +
-  'focus:border-[color:color-mix(in_srgb,var(--sniptale-color-accent)_28%,var(--sniptale-color-border-soft)_72%)] ' +
+  'focus:border-[var(--sniptale-color-focus-ring)] ' +
   'focus:outline-none focus:placeholder:text-transparent focus:ring-2 ' +
-  'focus:ring-[color:color-mix(in_srgb,var(--sniptale-color-accent)_12%,transparent)]';
-
-export const editorPreviewFrameClassName = [
-  'relative h-56 w-44 overflow-hidden rounded-lg p-4 transition-colors',
-  'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-canvas)_82%,var(--sniptale-color-surface-panel)_18%)]',
-].join(' ');
+  'focus:ring-[color:color-mix(in_srgb,var(--sniptale-color-focus-ring)_24%,transparent)]';
 
 export const editorActiveOptionClassName = [
   'border border-[color:color-mix(in_srgb,var(--sniptale-color-accent)_18%,var(--sniptale-color-border-soft)_82%)]',

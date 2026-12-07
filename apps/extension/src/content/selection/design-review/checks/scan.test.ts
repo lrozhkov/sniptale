@@ -216,3 +216,17 @@ it('does not replace a disconnected original root with a recreated element', () 
   expect(scanDesignReviewChecks(original, 'selected')).toBeNull();
   expect(scanDesignReviewChecks(replacement, 'selected')?.root).toBe(replacement);
 });
+
+it('counts every encountered rule even after the retained occurrence list reaches its display cap', () => {
+  const scope = root();
+  const fragment = document.createDocumentFragment();
+  for (let index = 0; index < 220; index += 1) fragment.append(element('button'));
+  for (let index = 0; index < 3; index += 1) fragment.append(element('img'));
+  scope.append(fragment);
+  const result = scanDesignReviewChecks(scope, 'selected')!;
+  expect(result.truncated).toBe(false);
+  expect(result.totalFindings).toBe(223);
+  expect(result.findings).toHaveLength(200);
+  expect(result.findingCounts).toEqual({ 'missing-name': 220, 'missing-alt': 3 });
+  expect(result.findings.every((finding) => finding.kind === 'missing-name')).toBe(true);
+});

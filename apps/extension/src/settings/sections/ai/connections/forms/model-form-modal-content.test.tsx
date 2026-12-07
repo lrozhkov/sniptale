@@ -44,10 +44,10 @@ vi.mock('@sniptale/ui/product-form-controls', async (importOriginal) => ({
       {props.children}
     </label>
   ),
-  ProductInput: ({
-    invalid: _invalid,
-    ...props
-  }: React.InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }) => <input {...props} />,
+  ProductInput: forwardRef<
+    HTMLInputElement,
+    React.InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }
+  >(({ invalid: _invalid, ...props }, ref) => <input ref={ref} {...props} />),
   ProductTextarea: forwardRef<
     HTMLTextAreaElement,
     React.TextareaHTMLAttributes<HTMLTextAreaElement> & { invalid?: boolean }
@@ -294,6 +294,46 @@ function verifyMissingProvidersState() {
   expect(props.onClose).toHaveBeenCalledTimes(1);
 }
 
+it('renders InspectorFieldClear for audio language/voice and tabular-nums with speed unit', () => {
+  const base = createProps();
+  renderContent({
+    formData: {
+      ...base.formData,
+      operation: 'transcription',
+      audio: {
+        transcription: {
+          language: 'ru',
+          responseFormat: 'verbose_json',
+          timestampGranularity: 'word',
+        },
+      },
+    },
+  });
+  const langClearLabel = translate('shared.ui.clearField').replace(
+    '{field}',
+    translate('settings.aiProviders.modelAudioLanguage')
+  );
+  expect(container?.querySelector(`button[aria-label="${langClearLabel}"]`)).not.toBeNull();
+
+  renderContent({
+    formData: {
+      ...base.formData,
+      operation: 'speech',
+      audio: { speech: { voiceId: 'alloy', responseFormat: 'mp3', speed: 1.25 } },
+    },
+  });
+  const voiceClearLabel = translate('shared.ui.clearField').replace(
+    '{field}',
+    translate('settings.aiProviders.modelAudioVoice')
+  );
+  expect(container?.querySelector(`button[aria-label="${voiceClearLabel}"]`)).not.toBeNull();
+  const speedInput = container?.querySelector<HTMLInputElement>(
+    `input[aria-label="${translate('settings.aiProviders.modelAudioSpeed')}"]`
+  );
+  expect(speedInput?.className).toContain('tabular-nums');
+  expect(speedInput?.parentElement?.textContent).toContain('×');
+});
+
 function dispatchModelFormInputs() {
   const [displayNameInput, modelCodeInput] = Array.from(
     container?.querySelectorAll<HTMLInputElement>('input') ?? []
@@ -321,9 +361,6 @@ function dispatchModelFormInputs() {
 }
 
 function dispatchModelFormActions() {
-  container
-    ?.querySelector<HTMLElement>('.cursor-ns-resize')
-    ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
   container?.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
     if (button.textContent === 'submit') {
       button.click();
@@ -351,7 +388,9 @@ function verifyModelFormInteractions() {
   expect(props.onDisplayNameChange).toHaveBeenCalled();
   expect(props.onModelCodeChange).toHaveBeenCalled();
   expect(props.onSystemPromptChange).toHaveBeenCalled();
-  expect(props.onResizeStart).toHaveBeenCalled();
+  expect(container?.querySelector('.settings-draft-textarea')).not.toBeNull();
+  expect(container?.querySelector<HTMLTextAreaElement>('textarea')?.rows).toBe(4);
+  expect(container?.querySelector('.cursor-ns-resize')).toBeNull();
   expect(props.onSubmit).toHaveBeenCalled();
   expect(container?.querySelectorAll('label')).toHaveLength(5);
 }
@@ -518,22 +557,33 @@ it.each(['catalog', 'manual'] as const)(
       onRetirementOverrideChange,
     };
     renderContent({ formData, catalog });
-    const enabled = container?.querySelector<HTMLButtonElement>(
-      `[role="switch"][aria-label="${translate('settings.aiProviders.modelEnabledLabel')}"]`
+    const findStateChoiceRadios = (labelText: string) => {
+      const labelNode = [...(container?.querySelectorAll('.sniptale-parameter-name') ?? [])].find(
+        (node) => node.textContent?.trim() === labelText
+      );
+      const row = labelNode?.closest('.sniptale-parameter-row');
+      return [...(row?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])];
+    };
+    const enabledRadios = findStateChoiceRadios(
+      translate('settings.aiProviders.modelEnabledLabel')
     );
-    expect(enabled?.disabled).toBe(true);
-    const permission = container?.querySelector<HTMLButtonElement>(
-      `[role="switch"][aria-label="${translate('settings.aiProviders.modelRetirementOverride')}"]`
+    expect(enabledRadios.length).toBe(2);
+    expect(enabledRadios.every((button) => button.disabled)).toBe(true);
+    const permissionRadios = findStateChoiceRadios(
+      translate('settings.aiProviders.modelRetirementOverride')
     );
     if (mode === 'catalog') {
-      expect(permission).toBeNull();
+      expect(permissionRadios).toHaveLength(0);
     } else {
-      expect(permission).not.toBeNull();
-      act(() => permission?.click());
+      expect(permissionRadios.length).toBe(2);
+      act(() => permissionRadios[1]?.click());
       expect(onRetirementOverrideChange).toHaveBeenCalledWith(true);
       renderContent({ formData: { ...formData, retirementOverride: true }, catalog });
-      expect(enabled?.disabled).toBe(false);
-      act(() => enabled?.click());
+      const unlockedEnabledRadios = findStateChoiceRadios(
+        translate('settings.aiProviders.modelEnabledLabel')
+      );
+      expect(unlockedEnabledRadios.every((button) => !button.disabled)).toBe(true);
+      act(() => unlockedEnabledRadios[1]?.click());
       expect(onEnabledChange).toHaveBeenCalledWith(true);
     }
   }

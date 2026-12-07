@@ -1,5 +1,8 @@
 import type { FieldNode, ParsedDOMTree, TableNode } from '@sniptale/runtime-contracts/dom-tree';
-import { formatDataForAIJSON } from '../../../../parser/dom-tree-parser/ai/editable-format';
+import {
+  projectEditableAiData,
+  type EditableAiDataProjection,
+} from '../../../../parser/dom-tree-parser/ai/editable-format';
 import type { TreeNodeState } from '../types';
 
 function mapSelectedChild(props: {
@@ -34,7 +37,7 @@ function mapSelectedChild(props: {
   return child;
 }
 
-export function buildSelectedDataPayload(
+export function buildSelectedDataProjection(
   excludedColumns: Map<string, string[]>,
   treeData: ParsedDOMTree,
   treeState: Map<string, TreeNodeState>
@@ -51,9 +54,25 @@ export function buildSelectedDataPayload(
     };
   });
 
-  return formatDataForAIJSON({
+  return projectEditableAiData({
     ...treeData,
     sections,
     structure: sections,
   });
+}
+
+export function serializeSelectedDataProjection(
+  projection: EditableAiDataProjection | null
+): string {
+  return projection ? JSON.stringify(projection) : '';
+}
+
+export function buildSelectedDataPayload(
+  excludedColumns: Map<string, string[]>,
+  treeData: ParsedDOMTree,
+  treeState: Map<string, TreeNodeState>
+): string {
+  return serializeSelectedDataProjection(
+    buildSelectedDataProjection(excludedColumns, treeData, treeState)
+  );
 }

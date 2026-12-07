@@ -2,7 +2,7 @@ import {
   SETTINGS_SECTION_IDS,
   type SettingsSectionId,
 } from '../../../platform/navigation/extension-pages/settings-route/codec';
-export { SETTINGS_NAV_GROUPS, SETTINGS_NAV_ITEMS } from './registry';
+export { getSettingsNavGroup, SETTINGS_NAV_GROUPS, SETTINGS_NAV_ITEMS } from './registry';
 
 export type SettingsTab = SettingsSectionId;
 

@@ -32,7 +32,7 @@ function applyUpdater<T>(mock: ReturnType<typeof vi.fn>, prev: T) {
 }
 
 describe('bulk tree selection actions', () => {
-  it('toggles all node selection and clears exclusions only when selecting all', () => {
+  it('toggles all node selection without resetting column exclusions', () => {
     const setTreeState = vi.fn();
     const setExcludedColumns = vi.fn();
 
@@ -54,7 +54,7 @@ describe('bulk tree selection actions', () => {
     );
 
     expect([...next.values()].every((node) => node.selected)).toBe(true);
-    expect(setExcludedColumns).toHaveBeenCalledWith(new Map());
+    expect(setExcludedColumns).not.toHaveBeenCalled();
   });
 
   it('returns early when tree data is missing', () => {

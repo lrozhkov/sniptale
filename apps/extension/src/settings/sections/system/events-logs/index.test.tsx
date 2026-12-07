@@ -68,7 +68,7 @@ it('loads on mount, filters messages and exports JSONL; unsubscribes on unmount'
   await open();
   expect(container.querySelectorAll('tbody tr')).toHaveLength(2);
   const input = container.querySelector('input')!;
-  expect(document.activeElement).toBe(input);
+  expect(document.activeElement).not.toBe(input);
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
       input,
@@ -204,4 +204,34 @@ it('shows reversible draft moves separately from permanent deletion counts', asy
   expect(container.querySelector('tbody')?.textContent).not.toContain(
     translate('settings.eventsLogs.counts.deleted')
   );
+});
+
+it('separates refresh next to filters from the grouped download actions', async () => {
+  await open();
+  const exportsGroup = container.querySelector('[data-ui="settings.events-log.actions"]');
+  const filtersGroup = container.querySelector('[data-ui="settings.events-log.filters"]');
+  const exportButtons = Array.from(exportsGroup?.querySelectorAll('button') ?? []).map(
+    (node) => node.textContent
+  );
+  expect(exportButtons).toEqual([
+    translate('settings.eventsLogs.export'),
+    translate('settings.eventsLogs.exportZip'),
+  ]);
+  const exportRecentButton = exportsGroup?.querySelector<HTMLButtonElement>(
+    '[data-ui="settings.events-log.export-recent"]'
+  );
+  const exportHistoryButton = exportsGroup?.querySelector<HTMLButtonElement>(
+    '[data-ui="settings.events-log.export-history"]'
+  );
+  expect(container.textContent).not.toContain(translate('settings.eventsLogs.retention'));
+  expect(exportRecentButton?.textContent).toBe(translate('settings.eventsLogs.export'));
+  expect(exportRecentButton?.title).toBe(translate('settings.eventsLogs.exportHint'));
+  expect(exportHistoryButton?.textContent).toBe(translate('settings.eventsLogs.exportZip'));
+  expect(exportHistoryButton?.title).toBe(translate('settings.eventsLogs.exportZipHint'));
+  expect(exportRecentButton?.title).not.toBe(exportHistoryButton?.title);
+  const refreshButton = filtersGroup?.querySelector<HTMLButtonElement>(
+    '[data-ui="settings.events-log.refresh"]'
+  );
+  expect(refreshButton?.textContent).toBe(translate('settings.eventsLogs.refresh'));
+  expect(exportsGroup?.contains(refreshButton!)).toBe(false);
 });

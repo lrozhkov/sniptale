@@ -8,6 +8,7 @@ import {
   prepareSettingsTranslations,
 } from '../../catalog-fixture.test-support';
 
+import { settingsEmptyStateClassName } from '../classes';
 import { SettingsCollection } from '.';
 import { SettingsCollectionRowIdentity } from './row-identity';
 import type { SettingsCollectionItem } from './types';
@@ -386,6 +387,39 @@ describe('SettingsCollection pending and drag controls', () => {
     act(() => dispatchPointer(handle, 'pointermove', { clientY: 10 }));
     act(() => dispatchPointer(handle, 'pointercancel', { clientY: 10 }));
     expect(container.textContent).toContain('Перемещение отменено');
+  });
+
+  it('avoids nested empty-state borders and skips rendering empty frame for null emptyState', () => {
+    act(() =>
+      root.render(
+        <SettingsCollection
+          ariaLabel="Single empty border"
+          items={[]}
+          emptyState={<div className={settingsEmptyStateClassName}>Already framed</div>}
+          onAction={vi.fn()}
+        />
+      )
+    );
+    const framedNodes = [...container.querySelectorAll('div')].filter((node) =>
+      node.className.includes(settingsEmptyStateClassName)
+    );
+    expect(framedNodes).toHaveLength(1);
+    expect(framedNodes[0]?.textContent).toBe('Already framed');
+
+    act(() =>
+      root.render(
+        <SettingsCollection
+          ariaLabel="Null empty state"
+          items={[]}
+          emptyState={null}
+          onAction={vi.fn()}
+        />
+      )
+    );
+    const framedAfterNull = [...container.querySelectorAll('div')].filter((node) =>
+      node.className.includes(settingsEmptyStateClassName)
+    );
+    expect(framedAfterNull).toHaveLength(0);
   });
 });
 

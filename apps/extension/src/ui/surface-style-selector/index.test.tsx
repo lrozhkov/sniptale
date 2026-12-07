@@ -451,14 +451,98 @@ it('selects a surface immediately without management or favorite actions', async
     document.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click()
   );
   expect(document.querySelector('[aria-label="Favorite"], [aria-label="В избранное"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Duplicate"], [aria-label="Дублировать"]')).toBeNull();
   expect(document.querySelector('[data-ui="surface-style.apply"]')).toBeNull();
-  await act(async () =>
-    [...document.querySelectorAll('button')]
-      .find((button) => button.textContent?.includes('Glass'))!
-      .click()
-  );
+  const glass = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) =>
+    button.textContent?.includes('Glass')
+  )!;
+  expect(glass.textContent).not.toContain('★');
+  expect(glass.className).toContain('font-normal');
+  expect(glass.className).toContain('min-h-7');
+  expect(glass.className).toContain('py-1');
+  expect(glass.querySelector('span:nth-of-type(2)')?.className).toContain('font-normal');
+  expect(glass.querySelector('span:nth-of-type(2)')?.className).not.toContain('font-medium');
+  await act(async () => glass.click());
   expect(onChange).toHaveBeenCalledWith(style('#ffffff80', 'backdrop-filter: blur(16px);'));
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  await act(async () => root.unmount());
+});
+
+it('keeps compact portaled selection clickable and supports keyboard navigation', async () => {
+  const host = document.querySelector<HTMLElement>('#root')!;
+  const onChange = vi.fn();
+  const onOpenChange = vi.fn();
+  const parentClick = vi.fn();
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <div onClick={parentClick}>
+        <InspectorLayout>
+          <SurfaceStyleSelector
+            actions={actions}
+            fieldLabel="Surface style"
+            presentation="selection"
+            presets={presets}
+            value={style('#fff')}
+            onChange={onChange}
+            onOpenChange={onOpenChange}
+          />
+        </InspectorLayout>
+      </div>
+    )
+  );
+  const trigger = host.querySelector<HTMLButtonElement>(
+    '[data-ui="shared.ui.surface-style-selector.trigger"]'
+  )!;
+  const owner = host.querySelector<HTMLElement>('[data-ui="shared.ui.surface-style-selector"]')!;
+  await act(async () => trigger.click());
+  parentClick.mockClear();
+  const popup = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(popup.style.pointerEvents).toBe('auto');
+  expect(popup.className).toContain('pointer-events-auto');
+  expect(popup.className).toContain('sniptale-inspector-surface');
+  expect(popup.getAttribute('data-sniptale-activation-bridge')).toBe('defer');
+  expect(popup.getAttribute('data-floating-ui-capture-transient')).toBe('true');
+  expect(popup.getAttribute('data-floating-ui-owned-by')).toBe(
+    owner.getAttribute('data-floating-ui-owner-id')
+  );
+
+  const optionButtons = [
+    ...popup.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'),
+  ].filter(
+    (button) => button.textContent?.includes('Plain') || button.textContent?.includes('Glass')
+  );
+  expect(optionButtons).toHaveLength(2);
+  const [plainButton, glassButton] = optionButtons;
+
+  await act(async () => {
+    glassButton!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true }));
+    glassButton!.click();
+  });
+  expect(onChange).toHaveBeenLastCalledWith(style('#ffffff80', 'backdrop-filter: blur(16px);'));
+  expect(onOpenChange).toHaveBeenLastCalledWith(true);
+  expect(document.querySelector('[role="dialog"]')).toBe(popup);
+  expect(parentClick).not.toHaveBeenCalled();
+
+  plainButton!.focus();
+  await act(async () => {
+    plainButton!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }));
+  });
+  expect(document.activeElement).toBe(glassButton);
+  await act(async () => {
+    glassButton!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Home' }));
+  });
+  expect(document.activeElement).toBe(plainButton);
+  await act(async () => {
+    plainButton!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'End' }));
+  });
+  expect(document.activeElement).toBe(glassButton);
+  await act(async () => {
+    glassButton!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowUp' }));
+  });
+  expect(document.activeElement).toBe(plainButton);
+
+  await act(async () => root.unmount());
 });
 
 vi.mock('../../platform/i18n/catalog-transport', () => ({

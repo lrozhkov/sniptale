@@ -198,10 +198,28 @@ it('closes locally without runtime messaging when the unlock request id is missi
   });
 
   expect(cancelUnlockRequestMock).not.toHaveBeenCalled();
+  expect(rendered.textContent).toContain(
+    translate('settings.aiProviders.secretProtectionMissingUnlockRequest')
+  );
+  expect(rendered.textContent).not.toContain('Missing unlock request');
   Object.defineProperty(globalThis, 'close', {
     configurable: true,
     value: originalClose,
   });
+});
+
+it('renders the modal footer as a sibling outside the modal body linked to the form', async () => {
+  const rendered = await renderUnlockPage();
+  const body = rendered.querySelector('.sniptale-modal-body-sm');
+  const footer = rendered.querySelector('.sniptale-modal-footer-sm');
+  const form = rendered.querySelector('form');
+  const submitButton = rendered.querySelector<HTMLButtonElement>('button[type="submit"]');
+
+  expect(body).not.toBeNull();
+  expect(footer).not.toBeNull();
+  expect(body?.contains(footer)).toBe(false);
+  expect(form?.id).toBeTruthy();
+  expect(submitButton?.getAttribute('form')).toBe(form?.id);
 });
 
 it('gives the shared request passphrase its visible accessible name', async () => {

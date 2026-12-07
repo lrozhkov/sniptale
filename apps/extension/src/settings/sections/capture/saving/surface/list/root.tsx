@@ -60,27 +60,26 @@ export function PresetsList(props: SavePresetsListProps) {
   };
   return (
     <>
-      <div className="mb-4 space-y-4">
-        <SettingsCollection
-          ariaLabel={translate('savePresets.section.folderPresetsLabel')}
-          state={props.isLoading ? 'loading' : 'ready'}
-          items={items}
-          emptyState={<PresetsListEmptyState />}
-          addAction={{
-            label: translate('savePresets.section.addButton'),
-            disabled: props.isLoading ?? false,
-            onInvoke: () => props.onEdit(),
-          }}
-          onAction={onAction}
-          onMove={(intent: SettingsCollectionMoveIntent) =>
-            props.onMoveBefore(intent.itemId, intent.beforeItemId)
-          }
-        />
-      </div>
+      <SettingsCollection
+        ariaLabel={translate('savePresets.section.folderPresetsLabel')}
+        state={props.isLoading ? 'loading' : 'ready'}
+        items={items}
+        emptyState={<PresetsListEmptyState />}
+        addAction={{
+          label: translate('savePresets.section.addButton'),
+          disabled: props.isLoading ?? false,
+          onInvoke: () => props.onEdit(),
+        }}
+        onAction={onAction}
+        onMove={(intent: SettingsCollectionMoveIntent) =>
+          props.onMoveBefore(intent.itemId, intent.beforeItemId)
+        }
+      />
       <PresetsListOverlays
         confirmDelete={props.confirmDelete}
         confirmDeletePreset={props.confirmDeletePreset}
         isEditorOpen={props.isEditorOpen}
+        isLoading={props.isLoading ?? false}
         onCloseDeleteDialog={props.onCloseDeleteDialog}
         onCloseEditor={props.onCloseEditor}
         onSavePreset={props.onSavePreset}

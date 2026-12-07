@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ParsedDOMTree, TargetRef } from '@sniptale/runtime-contracts/dom-tree';
-import { formatDataForAI, formatDataForAIJSON } from './editable-format';
+import { formatDataForAI, formatDataForAIJSON, projectEditableAiData } from './editable-format';
 
 function createProfileFields(): ParsedDOMTree['structure'][number]['children'] {
   return [
@@ -203,6 +203,13 @@ function expectEditableJsonPayload(formatted: {
 }
 
 function registerEditablePayloadFormattingTests() {
+  it('serializes exactly the canonical structured projection used by selection counts', () => {
+    const tree = createParsedTreeFixture();
+    const projection = projectEditableAiData(tree);
+    expectEditableJsonPayload(projection);
+    expect(formatDataForAIJSON(tree)).toBe(JSON.stringify(projection));
+  });
+
   it('formats selected editable fields and rows for AI json', () => {
     const formatted = JSON.parse(formatDataForAIJSON(createParsedTreeFixture())) as {
       i: string;

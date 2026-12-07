@@ -10,6 +10,7 @@ interface GlassSelectOverlayOptions {
   menuRef: RefObject<HTMLDivElement | null>;
   placement?: 'auto' | 'bottom';
   menuWidth?: number;
+  onEscapeDismiss?: () => void;
 }
 
 export function useGlassSelectOverlay({
@@ -20,12 +21,14 @@ export function useGlassSelectOverlay({
   menuRef,
   placement,
   menuWidth,
+  onEscapeDismiss,
 }: GlassSelectOverlayOptions) {
   useGlassSelectDismiss({
     isOpen,
     setIsOpen: (value) => setIsOpen(value),
     containerRef,
     menuRef,
+    ...(onEscapeDismiss === undefined ? {} : { onEscapeDismiss }),
   });
 
   const { menuPosition, portalStyle } = useGlassSelectLayout({

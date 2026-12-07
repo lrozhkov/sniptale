@@ -139,3 +139,68 @@ it('keeps the editor open when the mutation owner rejects the draft', async () =
   expect(state.isEditorOpen).toBe(true);
   expect(mocks.toastSuccess).not.toHaveBeenCalled();
 });
+
+it('tracks saving state across successful, rejected, and failed saves', async () => {
+  const savingTransitions: boolean[] = [];
+  const state = Object.assign(createState(), {
+    setIsSaving(value: boolean) {
+      savingTransitions.push(value);
+    },
+  });
+  let resolveAdd!: (outcome: 'applied' | 'rejected') => void;
+  const addPromise = new Promise<'applied' | 'rejected'>((resolve) => {
+    resolveAdd = resolve;
+  });
+  mocks.add.mockReturnValueOnce(addPromise);
+  mocks.load.mockImplementation(async () => state.settings);
+  const actions = createHighlighterCrudActions(state);
+
+  actions.handleAddPreset();
+  expect(state.editingPreset).toBeUndefined();
+  expect(state.isEditorOpen).toBe(true);
+
+  const pendingSave = actions.handleSavePreset(createUserPreset('user-1'));
+  expect(savingTransitions).toEqual([true]);
+
+  resolveAdd('applied');
+  await pendingSave;
+  expect(savingTransitions).toEqual([true, false]);
+  expect(state.isEditorOpen).toBe(false);
+
+  savingTransitions.length = 0;
+  state.isEditorOpen = true;
+  mocks.add.mockResolvedValueOnce('rejected');
+  await actions.handleSavePreset(createUserPreset('user-2'));
+  expect(savingTransitions).toEqual([true, false]);
+  expect(state.isEditorOpen).toBe(true);
+
+  savingTransitions.length = 0;
+  mocks.add.mockRejectedValueOnce(new Error('storage failed'));
+  await actions.handleSavePreset(createUserPreset('user-3'));
+  expect(savingTransitions).toEqual([true, false]);
+  expect(state.isEditorOpen).toBe(true);
+  expect(mocks.toastError).toHaveBeenCalledWith(
+    'common.states.errorhighlighter.section.saveErrorSuffix'
+  );
+
+  actions.handleCloseEditor();
+  expect(state.isEditorOpen).toBe(false);
+});
+
+it('surfaces delete and reset persistence failures via error toasts', async () => {
+  const state = createState();
+  const user = createUserPreset('user-1');
+  mocks.delete.mockRejectedValueOnce(new Error('delete failed'));
+  mocks.reset.mockRejectedValueOnce(new Error('reset failed'));
+  const actions = createHighlighterCrudActions(state);
+
+  await actions.handleDeletePreset(user);
+  expect(mocks.toastError).toHaveBeenCalledWith(
+    'common.states.errorhighlighter.section.deleteErrorSuffix'
+  );
+
+  await actions.handleResetPreset('system-default');
+  expect(mocks.toastError).toHaveBeenCalledWith(
+    'common.states.errorhighlighter.section.saveErrorSuffix'
+  );
+});

@@ -30,3 +30,21 @@ it('uses canonical parameter construction only in a migrated inspector', () => {
   expect(markup).not.toContain('grid-cols-[4rem_minmax(0,1fr)]');
   expect(markup).not.toContain('text-[11px]');
 });
+
+it('renders a trailing action outside the parameter value column in inspector layout', () => {
+  const markup = renderToStaticMarkup(
+    <InspectorLayout>
+      <HighlighterPresetPropertyField
+        label="Border color"
+        trailing={<button type="button" aria-label="Color source" />}
+      >
+        <input aria-label="Border color" />
+      </HighlighterPresetPropertyField>
+    </InspectorLayout>
+  );
+  expect(markup).toContain('shared.highlighter-preset-editor.property-field-row');
+  expect(markup).toContain('shared.highlighter-preset-editor.property-action');
+  expect(markup.indexOf('sniptale-parameter-value')).toBeLessThan(
+    markup.indexOf('shared.highlighter-preset-editor.property-action')
+  );
+});

@@ -8,6 +8,7 @@ export { addPagePreparationHistoryAppliedListener } from './store';
 export { getPagePreparationHistoryDomain } from './store-state';
 export {
   applyDomMutationBatch,
+  canReplayDomHistoryMarkupLosslessly,
   captureDomElementState,
   captureDomStateMap,
   createDomMutationBatch,

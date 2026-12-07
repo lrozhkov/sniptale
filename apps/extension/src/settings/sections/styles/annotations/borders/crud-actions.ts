@@ -17,6 +17,7 @@ import {
 type HighlighterCrudActionsState = HighlighterSettingsPersistenceState & {
   setEditingPreset: (value: BorderPreset | undefined) => void;
   setIsEditorOpen: (value: boolean) => void;
+  setIsSaving?: (value: boolean) => void;
 };
 const logger = createLogger({ namespace: 'SettingsHighlighter' });
 
@@ -41,6 +42,7 @@ async function saveHighlighterPreset(state: HighlighterCrudActionsState, preset:
   const created = !reconcileCurrentHighlighterSettings(state)?.borderPresets.some(
     (item) => item.id === preset.id
   );
+  state.setIsSaving?.(true);
   try {
     const result = await runQueuedHighlighterMutation(state, () =>
       created ? addBorderPresetWithOutcome(preset) : updateBorderPresetWithOutcome(preset)
@@ -52,6 +54,8 @@ async function saveHighlighterPreset(state: HighlighterCrudActionsState, preset:
     toast.error(
       `${translate('common.states.error')}${translate('highlighter.section.saveErrorSuffix')}`
     );
+  } finally {
+    state.setIsSaving?.(false);
   }
 }
 

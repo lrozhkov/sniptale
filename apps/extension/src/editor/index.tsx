@@ -4,6 +4,7 @@ import '../ui/compact-inspector-controls/inspector-surface.css';
 import './image-surface.css';
 import { renderPageShell } from '../ui/page-bootstrap';
 import { EditorPage } from './shell/page';
+import { EditorFocusOwnerScope } from './shell/focus-owner';
 import { EditorResourceAdmission } from '../composition/editor-resource-admission';
 import '@sniptale/ui/styles';
 import '@sniptale/ui/styles/ai-modal';
@@ -24,15 +25,17 @@ const initialAssetId = new URLSearchParams(window.location.search).get('assetId'
 renderPageShell({
   element: (
     <CommandPressScope value={true}>
-      <InspectorLayout>
-        <div className="sniptale-compact-workspace sniptale-image-workspace sniptale-image-page">
-          <EditorResourceAdmission
-            root={initialAssetId ? { rootKind: 'media', rootId: initialAssetId } : undefined}
-          >
-            <EditorPage />
-          </EditorResourceAdmission>
-        </div>
-      </InspectorLayout>
+      <EditorFocusOwnerScope>
+        <InspectorLayout>
+          <div className="sniptale-compact-workspace sniptale-image-workspace sniptale-image-page">
+            <EditorResourceAdmission
+              root={initialAssetId ? { rootKind: 'media', rootId: initialAssetId } : undefined}
+            >
+              <EditorPage />
+            </EditorResourceAdmission>
+          </div>
+        </InspectorLayout>
+      </EditorFocusOwnerScope>
     </CommandPressScope>
   ),
   namespace: 'EditorEntrypoint',

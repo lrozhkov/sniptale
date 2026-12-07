@@ -14,7 +14,7 @@ vi.mock('../../platform/i18n', async (importOriginal) => ({
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 
-function renderSelector() {
+function renderSelector(layerClassName?: string) {
   if (!container) {
     throw new Error('Test container is not initialized');
   }
@@ -23,6 +23,7 @@ function renderSelector() {
     root?.render(
       <>
         <CompactColorSelector
+          {...(layerClassName ? { layerClassName } : {})}
           title="Grid color"
           label="Grid color"
           value="#123456"
@@ -108,6 +109,12 @@ it('renders the picker in a portaled floating layer outside the field flow', asy
   expect(pickerWrapper?.dataset['floatingUiRoot']).toBe('true');
   expect(pickerWrapper?.className).toContain('fixed');
   expect(container?.querySelector('[data-ui="shared.ui.color-selector.picker"]')).toBeNull();
+});
+
+it('preserves an opt-in owner class on the portaled picker layer', async () => {
+  renderSelector('review-focus-owner');
+  await clickButton('shared.ui.colorSelectorChooseColor');
+  expect(getPickerPanel()?.parentElement?.classList).toContain('review-focus-owner');
 });
 
 it('cycles the visible field group through HEX, RGB, and HSL from the label-row overlay', async () => {

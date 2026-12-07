@@ -46,6 +46,7 @@ function createDialogState(): SavePresetsDialogsState {
     editingPreset: createPreset('edit'),
     isEditorOpen: true,
     openEditor: vi.fn(),
+    openEditorForDefaultField: vi.fn(),
     setConfirmDelete: vi.fn(),
     setEditingPreset: vi.fn(),
     setIsEditorOpen: vi.fn(),

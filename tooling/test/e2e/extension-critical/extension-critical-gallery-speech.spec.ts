@@ -211,7 +211,9 @@ for (const layout of [
         await expect(trigger).toHaveAttribute('aria-controls', /.+/u);
         const menuId = await trigger.getAttribute('aria-controls');
         if (!menuId) throw new Error('Model selector must expose aria-controls');
-        return dialog.locator(`.sniptale-dropdown-menu[id=${JSON.stringify(menuId)}]`);
+        return dialog
+          .locator('.sniptale-dropdown-menu')
+          .filter({ has: page.locator(`[role=listbox][id=${JSON.stringify(menuId)}]`) });
       };
       await trigger.scrollIntoViewIfNeeded();
       const menu = await openControlledMenu();
@@ -224,7 +226,7 @@ for (const layout of [
       expect(bounds.x + bounds.width).toBeLessThanOrEqual(layout.width + 1);
       expect(bounds.y + bounds.height).toBeLessThanOrEqual(layout.height + 1);
       await search.fill('Recognition 79');
-      const option = menu.getByRole('button', { name: /Recognition 79/u });
+      const option = menu.getByRole('option', { name: /Recognition 79/u });
       await expect(option).toBeVisible();
       await option.click();
       await expect(menu).toHaveCount(0);

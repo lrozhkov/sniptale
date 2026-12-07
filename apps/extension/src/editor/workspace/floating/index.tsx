@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { EditorVectorLibraryProvider } from '../../application/vector-elements/context';
 import { FloatingChromeRoot } from '@sniptale/ui/floating-chrome';
+import { EditorFocusOwnerScope } from '../../shell/focus-owner';
 import type { EditorTool } from '../../../features/editor/document/types';
 import { useEditorInspectorSidebarController } from '../../inspector/sidebar-controller';
 import { useEditorToolbarController } from '../toolbar/use-controller';
@@ -16,6 +17,7 @@ import { EditorFloatingViewControls } from './view-controls';
 import { getFloatingWorkspaceEdgeInsetStyle, useFloatingWorkspaceEdgeInsets } from './edge-insets';
 import { useFloatingLayersPreferenceState } from './preferences';
 import { installEditorToastHostAdapter } from './toast-host';
+import { EditorTopChromeLayoutProvider } from './top-chrome-layout';
 
 function useDismissedLeftDrawer(activeTool: EditorTool) {
   const [dismissedLeftDrawerTool, setDismissedLeftDrawerTool] = useState<EditorTool | null>(null);
@@ -252,45 +254,49 @@ export function EditorFloatingWorkspace({ hasImage }: { hasImage: boolean }) {
     useFloatingWorkspaceSurfaces(toolbarProps, documentController, hasImage);
 
   return (
-    <EditorVectorLibraryProvider>
-      <RasterToolPropertiesProvider>
-        <FloatingChromeRoot
-          dataUi="editor.floating-workspace"
-          onWheel={(event) => event.stopPropagation()}
-          style={getFloatingWorkspaceEdgeInsetStyle(edgeInsets)}
-        >
-          {hasImage ? (
-            <ImageDocumentOperationsProvider hasImage={hasImage}>
-              <EditorFloatingDocumentBar
-                {...toolbarProps}
-                documentController={documentController}
-              />
-              <EditorFloatingToolRail
-                {...railProps}
-                onOpenRasterAdjustments={(targetId) =>
-                  documentController.onOpenLayerEffects(targetId, 'adjustments', 'brightness')
-                }
-                leftDrawerOpen={surfaceRoute.leftDrawer !== null}
-              />
-              <EditorFloatingWorkspaceOverlays documentController={documentController} />
-              <EditorFloatingLoadedSurfaces
-                collapsedDrawingOptionsTool={collapsedDrawingOptionsTool}
-                documentController={documentController}
-                hasImage={hasImage}
-                layersCollapsed={layersCollapsed}
-                layersHeight={layersHeight}
-                layersPreferenceError={layersPreferenceError}
-                onCollapseLayers={() => setLayersCollapsed(true)}
-                onExpandLayers={() => setLayersCollapsed(false)}
-                onLayersHeightChange={setLayersHeight}
-                setDismissedLeftDrawerTool={setDismissedLeftDrawerTool}
-                surfaceRoute={surfaceRoute}
-                toolbarProps={toolbarProps}
-              />
-            </ImageDocumentOperationsProvider>
-          ) : null}
-        </FloatingChromeRoot>
-      </RasterToolPropertiesProvider>
-    </EditorVectorLibraryProvider>
+    <EditorFocusOwnerScope>
+      <EditorVectorLibraryProvider>
+        <RasterToolPropertiesProvider>
+          <FloatingChromeRoot
+            dataUi="editor.floating-workspace"
+            onWheel={(event) => event.stopPropagation()}
+            style={getFloatingWorkspaceEdgeInsetStyle(edgeInsets)}
+          >
+            {hasImage ? (
+              <EditorTopChromeLayoutProvider edgeInsetRight={edgeInsets.right} hasImage={hasImage}>
+                <ImageDocumentOperationsProvider hasImage={hasImage}>
+                  <EditorFloatingDocumentBar
+                    {...toolbarProps}
+                    documentController={documentController}
+                  />
+                  <EditorFloatingToolRail
+                    {...railProps}
+                    onOpenRasterAdjustments={(targetId) =>
+                      documentController.onOpenLayerEffects(targetId, 'adjustments', 'brightness')
+                    }
+                    leftDrawerOpen={surfaceRoute.leftDrawer !== null}
+                  />
+                  <EditorFloatingWorkspaceOverlays documentController={documentController} />
+                  <EditorFloatingLoadedSurfaces
+                    collapsedDrawingOptionsTool={collapsedDrawingOptionsTool}
+                    documentController={documentController}
+                    hasImage={hasImage}
+                    layersCollapsed={layersCollapsed}
+                    layersHeight={layersHeight}
+                    layersPreferenceError={layersPreferenceError}
+                    onCollapseLayers={() => setLayersCollapsed(true)}
+                    onExpandLayers={() => setLayersCollapsed(false)}
+                    onLayersHeightChange={setLayersHeight}
+                    setDismissedLeftDrawerTool={setDismissedLeftDrawerTool}
+                    surfaceRoute={surfaceRoute}
+                    toolbarProps={toolbarProps}
+                  />
+                </ImageDocumentOperationsProvider>
+              </EditorTopChromeLayoutProvider>
+            ) : null}
+          </FloatingChromeRoot>
+        </RasterToolPropertiesProvider>
+      </EditorVectorLibraryProvider>
+    </EditorFocusOwnerScope>
   );
 }

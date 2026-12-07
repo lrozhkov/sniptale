@@ -1,4 +1,5 @@
 import { hasPendingEditorFreehandCompletion } from '../draw-workflow/released';
+import { reconcileEditorDrawingSelectionContinuity } from '../draw-workflow/selection-actions-continuity';
 import { readEditorHistoryState } from '../history';
 import type { Canvas, FabricObject } from 'fabric';
 import type { EditorViewportState } from '../../../features/editor/document/types';
@@ -33,6 +34,7 @@ export function syncEditorRuntimeState(
   const store = useEditorStore.getState();
   const layers = collectLayers(canvas);
   const activeObjects = canvas?.getActiveObjects().filter(isUserObject) ?? [];
+  reconcileEditorDrawingSelectionContinuity(canvas, activeObjects.length > 0);
   const selectedObjectIds = activeObjects
     .map((object) => object.sniptaleId)
     .filter((id): id is string => Boolean(id));

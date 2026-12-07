@@ -279,7 +279,20 @@ export async function startSurfaceServer(options) {
       return;
     }
     if (options.mode === 'source') {
-      if (isPage(path)) request.url = launcherPath + url.search;
+      if (path === '/') {
+        const rootProfile =
+          url.searchParams.get('profile') ?? url.searchParams.get('surface') ?? options.profile;
+        if (rootProfile === 'settings') {
+          response.writeHead(302, {
+            location: SURFACE_PROFILES.settings.route + url.search,
+            'cache-control': 'no-store',
+          });
+          response.end();
+          return;
+        }
+      }
+      if (isPage(path) && path !== SURFACE_PROFILES.settings.route)
+        request.url = launcherPath + url.search;
       next();
       return;
     }

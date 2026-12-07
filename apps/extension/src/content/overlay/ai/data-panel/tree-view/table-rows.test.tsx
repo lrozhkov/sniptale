@@ -88,6 +88,28 @@ describe('TableSectionRows', () => {
     const label = labelId ? rendered?.container.ownerDocument.getElementById(labelId) : null;
     expect(label?.textContent).toContain('Name: Alice');
     expect(label?.textContent).not.toContain('Role: Owner');
-    expect(treeRenderProps.toggleSelected).toHaveBeenCalledWith('row-1');
+    expect(label?.getAttribute('title')).toBeNull();
+    expect(rendered?.container.querySelectorAll('.sniptale-ai-table-cell')).toHaveLength(1);
+    expect(treeRenderProps.toggleSelected).toHaveBeenCalledWith('row-1', false);
+  });
+
+  it('renders a dash fallback when all columns are excluded', async () => {
+    const treeRenderProps = createTreeRenderProps();
+
+    await renderNode(
+      <div>
+        <TableSectionRows
+          headers={['Name', 'Role']}
+          rows={rows}
+          tableExcludedColumns={['Name', 'Role']}
+          toggleSelected={treeRenderProps.toggleSelected}
+          treeRenderProps={treeRenderProps}
+        />
+      </div>
+    );
+
+    const content = rendered?.container.querySelector('.sniptale-ai-table-row-content');
+    expect(content?.textContent).toBe('—');
+    expect(content?.getAttribute('title')).toBeNull();
   });
 });

@@ -87,7 +87,7 @@ export function projectPreparationScenario(
   };
 }
 
-function projectPreparationToolbar(
+export function projectPreparationToolbar(
   args: PreparationLayoutProjectionArgs
 ): ContentAppLayoutToolbarProps {
   const { controllers, frameManager, modeState } = args;
@@ -113,6 +113,12 @@ function projectPreparationToolbar(
     pinToTab: modeState.pinToTab,
     pinToTabAvailable: modeState.pinToTabAvailable,
     setFutureFrameEffectMode: frameManager.setFutureFrameEffectMode,
+    ...(frameManager.futureFrameCallout === undefined
+      ? {}
+      : { futureFrameCalloutActions: frameManager.futureFrameCallout }),
+    ...(frameManager.futureFrameStepBadge === undefined
+      ? {}
+      : { futureFrameStepBadgeActions: frameManager.futureFrameStepBadge }),
     setCaptureAction: modeState.setCaptureAction,
     setCurrentViewport: modeState.setCurrentViewport,
     ...(args.ports.mutateViewport === undefined

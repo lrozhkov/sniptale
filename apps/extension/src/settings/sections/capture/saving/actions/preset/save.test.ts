@@ -129,3 +129,54 @@ it('rejects blank names before persisting settings', async () => {
   expect(dialogState.closeEditor).not.toHaveBeenCalled();
   expect(mocks.toastErrorMock).toHaveBeenCalledWith('savePresets.messages.nameRequired');
 });
+
+it('applies newly created preset to target default field atomically after successful save', async () => {
+  const sync = createSyncState([createPreset('a', 0)]);
+  sync.defaultVideoPresetId = 'a';
+  const dialogState: SavePresetsDialogState = {
+    closeDeleteDialog: vi.fn(),
+    closeEditor: vi.fn(),
+    confirmDelete: null,
+    targetDefaultField: 'defaultVideoPresetId',
+  };
+  const persistSettings = vi.fn(async () => undefined);
+  vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValue('22222222-2222-2222-2222-222222222222');
+
+  await createSavePresetAction(sync, dialogState, persistSettings)(
+    'Videos',
+    'Sniptale/Videos',
+    true
+  );
+
+  expect(persistSettings).toHaveBeenCalledWith({
+    presets: sync.presets,
+    defaultVideoPresetId: '22222222-2222-2222-2222-222222222222',
+  });
+  expect(sync.setDefaultVideoPresetId).toHaveBeenCalledWith('22222222-2222-2222-2222-222222222222');
+  expect(sync.setDefaultImagePresetId).not.toHaveBeenCalled();
+  expect(sync.setDefaultExportPresetId).not.toHaveBeenCalled();
+  expect(dialogState.closeEditor).toHaveBeenCalledTimes(1);
+});
+
+it('keeps existing default field unchanged and rolls back presets when save fails', async () => {
+  const initialPresets = [createPreset('a', 0)];
+  const sync = createSyncState(initialPresets);
+  sync.defaultExportPresetId = 'a';
+  const dialogState: SavePresetsDialogState = {
+    closeDeleteDialog: vi.fn(),
+    closeEditor: vi.fn(),
+    confirmDelete: null,
+    targetDefaultField: 'defaultExportPresetId',
+  };
+  const persistSettings = vi.fn(async () => {
+    throw new Error('storage write failed');
+  });
+
+  await expect(
+    createSavePresetAction(sync, dialogState, persistSettings)('Exports', 'Sniptale/Exports', true)
+  ).rejects.toThrow('storage write failed');
+
+  expect(sync.presets).toEqual(initialPresets);
+  expect(sync.setDefaultExportPresetId).not.toHaveBeenCalled();
+  expect(dialogState.closeEditor).not.toHaveBeenCalled();
+});

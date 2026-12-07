@@ -66,8 +66,7 @@ afterEach(() => {
 });
 
 describe('DataSelectionPreviewBody', () => {
-  it('renders tree sections and delegates resize start', async () => {
-    const handleDataResizeStart = vi.fn();
+  it('renders tree sections inside the scroll container without a manual resizer', async () => {
     const dataContainerRef = { current: null };
     const treeRenderProps = {
       excludedColumns: new Map(),
@@ -80,25 +79,46 @@ describe('DataSelectionPreviewBody', () => {
     await renderNode(
       <DataSelectionPreviewBody
         dataContainerRef={dataContainerRef}
-        handleDataResizeStart={handleDataResizeStart}
-        isDataResizing={true}
         treeData={treeData}
         treeRenderProps={treeRenderProps}
       />
     );
 
-    const resizer = container?.querySelector('.sniptale-resizer');
-
-    act(() => {
-      resizer?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    });
-
     expect(container?.querySelector('.sniptale-data-container')).toBeTruthy();
-    expect(resizer?.className).toContain('active');
+    expect(container?.querySelector('.sniptale-resizer')).toBeNull();
     expect(treeSectionMock).toHaveBeenCalledWith({
       section: treeData.structure[0],
       treeRenderProps,
     });
-    expect(handleDataResizeStart).toHaveBeenCalled();
+  });
+
+  it('shows an empty-filter state with a reset action when filters match no items', async () => {
+    const onResetFilters = vi.fn();
+    const emptyTree = { ...treeData, structure: [] } as unknown as ParsedDOMTree;
+    const treeRenderProps = {
+      excludedColumns: new Map(),
+      toggleColumnExclusion: vi.fn(),
+      toggleExpanded: vi.fn(),
+      toggleSelected: vi.fn(),
+      treeState: new Map(),
+    };
+
+    await renderNode(
+      <DataSelectionPreviewBody
+        dataContainerRef={{ current: null }}
+        hasActiveFilters
+        onResetFilters={onResetFilters}
+        treeData={emptyTree}
+        treeRenderProps={treeRenderProps}
+      />
+    );
+
+    expect(container?.querySelector('[data-ui="ai-modal.data-empty-filter"]')).not.toBeNull();
+    act(() => {
+      container
+        ?.querySelector<HTMLButtonElement>('[data-ui="ai-modal.reset-data-filters"]')
+        ?.click();
+    });
+    expect(onResetFilters).toHaveBeenCalledTimes(1);
   });
 });

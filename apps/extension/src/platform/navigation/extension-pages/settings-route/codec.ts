@@ -20,7 +20,7 @@ export const SETTINGS_SECTION_IDS = [
 export type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number];
 
 export const SETTINGS_SECTION_VIEWS = {
-  'video-effects': [],
+  'video-effects': ['animation', 'transition', 'audio'],
   'scenario-layouts': [],
   'interface-browser': ['interface', 'context-menu'],
   'quick-actions': [],
@@ -28,21 +28,13 @@ export const SETTINGS_SECTION_VIEWS = {
   'media-quality': ['image', 'video'],
   saving: ['settings', 'files', 'drafts', 'storage', 'templates', 'queue', 'connection'],
   annotations: ['borders', 'callouts', 'numbering', 'tags'],
-  'editor-resources': [
-    'tools',
-    'palettes',
-    'surfaces',
-    'gradients',
-    'audio',
-    'backgrounds',
-    'icons',
-  ],
+  'editor-resources': ['palettes', 'surfaces', 'gradients', 'backgrounds', 'icons'],
   'ai-connections': ['integrations', 'chrome-ai'],
   'ai-prompts': ['templates', 'scenario-templates', 'prompts'],
   'voice-input': [],
   'native-app': ['connection'],
   'access-data': ['permissions', 'required-permissions', 'privacy', 'secret-protection'],
-  'settings-transfer': [],
+  'settings-transfer': ['export', 'import'],
   'events-logs': [],
 } as const satisfies Record<SettingsSectionId, readonly string[]>;
 
@@ -69,9 +61,10 @@ export type SettingsRoute =
       queueFilter?: SettingsQueueFilter;
     }
   | { section: 'annotations'; view?: 'borders' | 'callouts' | 'numbering' | 'tags' }
+  | { section: 'video-effects'; view?: 'animation' | 'transition' | 'audio' }
   | {
       section: 'editor-resources';
-      view?: 'tools' | 'palettes' | 'surfaces' | 'gradients' | 'backgrounds' | 'audio' | 'icons';
+      view?: 'palettes' | 'surfaces' | 'gradients' | 'backgrounds' | 'icons';
     }
   | { section: 'ai-connections'; view?: 'integrations' | 'chrome-ai' }
   | { section: 'ai-prompts'; view?: 'templates' | 'scenario-templates' | 'prompts' }
@@ -79,7 +72,8 @@ export type SettingsRoute =
   | {
       section: 'access-data';
       view?: 'permissions' | 'required-permissions' | 'privacy' | 'secret-protection';
-    };
+    }
+  | { section: 'settings-transfer'; view?: 'export' | 'import' };
 
 type SettingsRouteResolution = {
   normalizedUrl: URL;
@@ -119,7 +113,7 @@ const LEGACY_ROUTES: Readonly<Record<LegacySettingsSection, SettingsRoute>> = {
   'storage-drafts': { section: 'saving', view: 'drafts' },
   drafts: { section: 'saving', view: 'drafts' },
   highlighter: { section: 'annotations', view: 'borders' },
-  editor: { section: 'editor-resources', view: 'tools' },
+  editor: { section: 'editor-resources', view: 'palettes' },
   image: { section: 'media-quality', view: 'image' },
   video: { section: 'media-quality', view: 'video' },
   quickactions: { section: 'quick-actions' },
@@ -220,6 +214,26 @@ export function resolveSettingsRoute(input: URL | string): SettingsRouteResoluti
 
   if (requestedSection === 'ai-connections' && requestedView === 'security') {
     const route = { section: 'access-data', view: 'secret-protection' } satisfies SettingsRoute;
+    return {
+      normalizedUrl: normalizeRouteUrl(url, route),
+      route,
+      shouldReplace: true,
+      source: 'legacy',
+    };
+  }
+
+  if (requestedSection === 'editor-resources' && requestedView === 'tools') {
+    const route = { section: 'editor-resources', view: 'palettes' } satisfies SettingsRoute;
+    return {
+      normalizedUrl: normalizeRouteUrl(url, route),
+      route,
+      shouldReplace: true,
+      source: 'legacy',
+    };
+  }
+
+  if (requestedSection === 'editor-resources' && requestedView === 'audio') {
+    const route = { section: 'video-effects', view: 'audio' } satisfies SettingsRoute;
     return {
       normalizedUrl: normalizeRouteUrl(url, route),
       route,

@@ -8,7 +8,7 @@ import {
   prepareSettingsTranslations,
 } from '../catalog-fixture.test-support';
 import { translate } from '../../platform/i18n';
-import { SecretProtectionView } from './view';
+import { SecretProtectionParticipantRow, SecretProtectionView } from './view';
 import { createMockSecretProtectionState } from './test-support';
 let root: Root | null = null;
 let container: HTMLDivElement;
@@ -31,12 +31,28 @@ it('keeps AI unenrolled when only WebDAV uses the locked common phrase', () => {
   };
   root = createRoot(container);
   act(() => root?.render(<SecretProtectionView state={state} />));
-  const switches = container.querySelectorAll('[role="switch"]');
-  expect(switches[0]?.getAttribute('aria-checked')).toBe('false');
-  expect(switches[1]?.getAttribute('aria-checked')).toBe('true');
-  act(() => switches[0]?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+  expect(container.querySelector('[role="switch"]')).toBeNull();
+  const actions = container.querySelectorAll<HTMLButtonElement>(
+    '[data-ui="settings.secret-protection.participant-action"]'
+  );
+  expect(actions).toHaveLength(2);
+  expect(actions[0]?.getAttribute('data-enrollment')).toBe('local');
+  expect(actions[0]?.getAttribute('data-secret-protection-tone')).toBe('primary');
+  expect(actions[0]?.className).toContain('sniptale-secret-protection-action');
+  expect(actions[0]?.textContent).toBe(translate('settings.secretProtection.enableTitle'));
+  expect(actions[1]?.getAttribute('data-enrollment')).toBe('enrolled');
+  expect(actions[1]?.getAttribute('data-secret-protection-tone')).toBe('secondary');
+  expect(actions[1]?.className).toContain('sniptale-secret-protection-action');
+  expect(actions[1]?.textContent).toBe(translate('settings.secretProtection.disableTitle'));
+  expect(container.textContent).not.toContain(
+    translate('settings.secretProtection.aiParticipantDescription')
+  );
+  expect(container.textContent).not.toContain(
+    translate('settings.secretProtection.webdavParticipantDescription')
+  );
+  act(() => actions[0]?.click());
   expect(state.handleOpenEnableDialog).toHaveBeenCalledWith('ai');
-  act(() => switches[1]?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+  act(() => actions[1]?.click());
   expect(state.handleOpenDisableDialog).toHaveBeenCalledWith('webdav');
 });
 it('names enrolled WebDAV credentials and AI keys in global reset consent', () => {
@@ -71,7 +87,7 @@ it.each([false, true])(
     expect(state.handleOpenResetDialog).toHaveBeenCalledOnce();
   }
 );
-it('omits shared lifecycle commands while disabled and blocks every switch while status is unknown or busy', () => {
+it('omits shared lifecycle commands while disabled and blocks every action while status is unknown or busy', () => {
   const state = createMockSecretProtectionState();
   let markup = renderToStaticMarkup(<SecretProtectionView state={state} />);
   expect(markup).not.toContain(translate('settings.secretProtection.resetAction'));
@@ -80,14 +96,20 @@ it('omits shared lifecycle commands while disabled and blocks every switch while
   root = createRoot(container);
   act(() => root?.render(<SecretProtectionView state={state} />));
   expect(Array.from(container.querySelectorAll('button')).every((b) => b.disabled)).toBe(true);
+  expect(
+    container.querySelector('[data-ui="settings.secret-protection.participant-status"]')
+      ?.textContent
+  ).toBe(translate('settings.secretProtection.loadingStatus'));
   state.status = { isEnabled: true, isUnlocked: true, mode: 'passphrase' };
   state.isLoading = false;
   act(() => root?.render(<SecretProtectionView state={state} />));
-  expect(
-    Array.from(container.querySelectorAll<HTMLButtonElement>('[role="switch"]')).every(
-      (b) => b.disabled
+  const participantActions = Array.from(
+    container.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="settings.secret-protection.participant-action"]'
     )
-  ).toBe(true);
+  );
+  expect(participantActions).toHaveLength(2);
+  expect(participantActions.every((b) => b.disabled)).toBe(true);
   state.status = {
     isEnabled: true,
     isUnlocked: true,
@@ -115,6 +137,57 @@ it('keeps the local-encryption and shared-phrase explanations attached to the cu
   expect(markup).toContain(translate('settings.secretProtection.passphraseMode'));
   expect(markup).toContain(translate('settings.secretProtection.sessionLocked'));
   expect(markup).not.toContain(translate('settings.secretProtection.transparentDescription'));
+});
+
+it('renders participant status in the control row with enrollment and settings actions below', () => {
+  const state = createMockSecretProtectionState();
+  state.error = 'status error';
+  const onOpenConfiguration = vi.fn();
+  root = createRoot(container);
+  act(() =>
+    root?.render(
+      <SecretProtectionParticipantRow
+        participant="webdav"
+        state={state}
+        onOpenConfiguration={onOpenConfiguration}
+      />
+    )
+  );
+  const valueCell = container.querySelector('[data-ui="settings.control-row.value"]');
+  expect(container.querySelector('[role="switch"]')).toBeNull();
+  expect(valueCell?.textContent).toContain(
+    translate('settings.secretProtection.participantDisabled')
+  );
+  const actionButton = container.querySelector<HTMLButtonElement>(
+    '[data-ui="settings.secret-protection.participant-action"]'
+  );
+  expect(actionButton?.textContent).toBe(translate('settings.secretProtection.enableTitle'));
+  expect(actionButton?.className).toContain('sniptale-secret-protection-action');
+  expect(actionButton?.getAttribute('data-secret-protection-tone')).toBe('primary');
+  expect(valueCell?.contains(actionButton!)).toBe(false);
+  expect(container.textContent).not.toContain(
+    translate('settings.secretProtection.webdavParticipantDescription')
+  );
+  act(() => actionButton?.click());
+  expect(state.handleOpenEnableDialog).toHaveBeenCalledWith('webdav');
+
+  const openButton = Array.from(container.querySelectorAll('button')).find(
+    (b) => b.textContent === translate('settings.secretProtection.openSettingsAction')
+  );
+  expect(openButton).toBeDefined();
+  expect(openButton?.className).toContain('sniptale-secret-protection-action');
+  expect(openButton?.getAttribute('data-secret-protection-tone')).toBe('secondary');
+  expect(valueCell?.contains(openButton!)).toBe(false);
+  act(() => openButton?.click());
+  expect(onOpenConfiguration).toHaveBeenCalledOnce();
+
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('status error');
+  const retryButton = Array.from(container.querySelectorAll('button')).find(
+    (b) => b.textContent === translate('settings.secretProtection.retryAction')
+  );
+  expect(retryButton?.className).toContain('sniptale-secret-protection-action');
+  act(() => retryButton?.click());
+  expect(state.reloadStatus).toHaveBeenCalledOnce();
 });
 
 vi.mock('../../platform/i18n/catalog-transport', () => ({

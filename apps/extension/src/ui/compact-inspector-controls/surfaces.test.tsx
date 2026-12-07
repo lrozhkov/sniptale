@@ -75,6 +75,32 @@ it('suppresses browser text assistance only when a search consumer requests it',
   expect(optedIn).toMatch(/spellcheck="false"/iu);
 });
 
+it('forwards combobox inputProps and custom clearLabel on SearchField', () => {
+  const markup = renderToStaticMarkup(
+    <SearchField
+      label="Find provider"
+      clearLabel="Clear provider search"
+      placeholder="Find provider"
+      value="open"
+      onChange={() => undefined}
+      inputProps={{
+        role: 'combobox',
+        'aria-autocomplete': 'list',
+        'aria-expanded': true,
+        'aria-controls': 'provider-listbox',
+        'aria-activedescendant': 'provider-option-0',
+      }}
+    />
+  );
+  expect(markup).toContain('role="combobox"');
+  expect(markup).toContain('aria-autocomplete="list"');
+  expect(markup).toContain('aria-expanded="true"');
+  expect(markup).toContain('aria-controls="provider-listbox"');
+  expect(markup).toContain('aria-activedescendant="provider-option-0"');
+  expect(markup).toContain('aria-label="Clear provider search"');
+  expect(markup).toContain('sniptale-field-clear');
+});
+
 function renderPanelShellMarkup() {
   const inspectorProps: InspectorPanelProps = { children: 'Panel shell', className: 'custom' };
   const sectionProps: PanelSectionProps = { children: 'Body', label: 'Line', value: '4px' };

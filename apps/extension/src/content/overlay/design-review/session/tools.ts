@@ -18,6 +18,9 @@ export function useDesignReviewTools(
   const cssDrafts = useDesignReviewCssDrafts(enabled);
   const selectedTarget = useRef(selection?.element ?? null);
   selectedTarget.current = selection?.element ?? null;
+  const updateValuesRef = useRef(updateValues);
+  updateValuesRef.current = updateValues;
+  const deferredTarget = useRef<PageStyleSelectionSnapshot['element'] | null>(null);
   const gestureCancel = useRef<(() => boolean) | null>(null);
   const cancelGesture = useCallback(() => gestureCancel.current?.() ?? false, []);
   const registerGestureCancel = useCallback((cancel: () => boolean) => {
@@ -26,15 +29,29 @@ export function useDesignReviewTools(
       if (gestureCancel.current === cancel) gestureCancel.current = null;
     };
   }, []);
+  const refreshSelection = useCallback((target: PageStyleSelectionSnapshot['element']) => {
+    if (selectedTarget.current !== target || !target.isConnected) return;
+    const next = readPageStyleSelectionSnapshot(target);
+    if (next) updateValuesRef.current(createPageStyleValuesFromPatch(next.patch));
+  }, []);
+  const finish = useCallback(() => {
+    const target = deferredTarget.current;
+    deferredTarget.current = null;
+    try {
+      flushPendingPageStyleHistory();
+    } finally {
+      if (target) refreshSelection(target);
+    }
+  }, [refreshSelection]);
   useEffect(() => {
     if (!enabled) cancelGesture();
   }, [enabled, cancelGesture]);
   useEffect(
     () => () => {
       cancelGesture();
-      flushPendingPageStyleHistory();
+      finish();
     },
-    [selection?.element, cancelGesture]
+    [selection?.element, cancelGesture, finish]
   );
   return {
     cssDrafts,
@@ -42,15 +59,17 @@ export function useDesignReviewTools(
     registerGestureCancel,
     apply: async (declarations: PageStyleDeclaration[], deferCommit = false) => {
       if (!enabled || !selection?.element.isConnected) throw new Error('Unavailable review target');
+      const deferredMove = Boolean(
+        deferCommit && declarations.length === 1 && declarations[0]?.property === 'translate'
+      );
+      if (deferredMove) deferredTarget.current = selection.element;
       await applyPageStylePatchWithHistory({
         element: selection.element,
         patch: { declarations },
         deferCommit,
       });
-      const next = readPageStyleSelectionSnapshot(selection.element);
-      if (next && selectedTarget.current === selection.element)
-        updateValues(createPageStyleValuesFromPatch(next.patch));
+      if (!deferredMove) refreshSelection(selection.element);
     },
-    finish: flushPendingPageStyleHistory,
+    finish,
   };
 }

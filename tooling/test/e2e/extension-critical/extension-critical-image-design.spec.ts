@@ -2,6 +2,7 @@ import type { Locator, Page, TestInfo } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { translate } from '../support/catalog-fixture';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
+import { expectImageEditorToolbarGeometry } from '../support/image-editor-toolbar-geometry';
 import { test, expect } from '../support/extension-fixture';
 import { createDefaultHighlighterSettings } from '../../../../apps/extension/src/features/highlighter/style/defaults';
 import { serializeHighlighterSettings } from '../../../../apps/extension/src/composition/persistence/highlighter/mutation-write';
@@ -210,6 +211,39 @@ async function chooseMode(page: Page, mode: string) {
   const target = ui(page, `editor.floating.layers.mode.${mode}`);
   await target.click();
   await expect(target).toHaveAttribute('aria-pressed', 'true');
+}
+
+for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`image raster filter catalog stays visible ${viewport.name}`, async ({
+    page,
+    extensionId,
+  }, info) => {
+    await page.setViewportSize(viewport.size);
+    await openImage(page, extensionId, 'en', 'light');
+    await chooseMode(page, 'layers');
+    const layers = ui(page, 'editor.layers.panel-frame');
+    await layers.getByRole('button', { name: 'Unlock layer', exact: true }).click();
+    await layers.getByRole('button', { name: 'Image design proof.png', exact: true }).hover();
+    await ui(page, 'editor.layers.image-settings').click();
+
+    const effects = ui(page, 'editor.floating.layer-effects-panel');
+    await effects.getByRole('button', { name: 'Filters', exact: true }).click();
+    const addFilter = effects.getByRole('button', { name: 'Add filter', exact: true });
+    await addFilter.click();
+    const catalog = ui(page, 'gallery.videoReview.presetDrawer');
+    const search = catalog.getByRole('searchbox');
+    await inViewport(search);
+    await search.fill('Sepia');
+    const option = catalog.getByRole('button', { name: 'Sepia', exact: true });
+    await inViewport(option);
+    await option.click();
+    const apply = catalog.locator('footer').getByRole('button', { name: 'Add', exact: true });
+    await inViewport(apply);
+    await screenshot(page, info, 'raster-filter-catalog');
+    await apply.click();
+    await expect(effects.locator('[data-layer-filter="sepia"]')).toBeVisible();
+    await expect(catalog).toHaveCount(0);
+  });
 }
 
 async function chooseProperty(page: Page, scope: Locator, name: string) {
@@ -475,6 +509,7 @@ async function inspectCommands(page: Page, locale: Locale, info: TestInfo) {
   await expect(width).not.toHaveClass(/sniptale-glass-toolbar-button--active/);
   await screenshot(page, info, 'pencil-properties');
   await ui(page, 'editor.floating.tool-rail.select').click();
+  await ui(page, 'editor.floating.document-bar.menu-button').click();
   await ui(page, 'editor.floating.document-bar.close-file-button').click();
   const confirm = ui(page, 'editor.floating.document-bar.close-confirm');
   await expect(confirm).toBeVisible();
@@ -549,16 +584,24 @@ test('image floating chrome preserves breakpoint reachability and desktop overfl
     ]) {
       await inViewport(ui(page, name));
     }
+    await expectImageEditorToolbarGeometry(page);
     await screenshot(page, info, `breakpoint-${width}`);
   }
-  await page.setViewportSize({ width: 1100, height: 560 });
-  const overflow = await page.locator('.sniptale-image-page').evaluate((owner) => {
-    owner.scrollLeft = owner.scrollWidth;
-    return { width: owner.scrollWidth, viewport: window.innerWidth, left: owner.scrollLeft };
-  });
-  expect(overflow.width).toBeGreaterThan(overflow.viewport);
-  expect(overflow.left).toBeGreaterThan(0);
-  await inViewport(ui(page, 'editor.floating.view-controls.stack'));
+  await page.setViewportSize({ width: 1024, height: 560 });
+  for (const name of [
+    'editor.floating.tool-rail',
+    'editor.floating.document-bar',
+    'editor.floating.view-controls.stack',
+  ]) {
+    await inViewport(ui(page, name));
+  }
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth))
+    .toBeLessThanOrEqual(0);
+  await expectImageEditorToolbarGeometry(page);
+  await ui(page, 'editor.floating.document-bar.menu-button').click();
+  await expect(ui(page, 'editor.floating.document-bar.menu.save-button')).toBeVisible();
+  await page.keyboard.press('Escape');
   await screenshot(page, info, 'below-desktop-minimum');
 });
 
@@ -653,24 +696,40 @@ for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize(viewport.size);
       await openImage(page, extensionId, 'ru', theme);
       await ui(page, 'editor.floating.view-controls.workspace').click();
+      const popover = ui(page, 'editor.floating.view-controls.popover.workspace');
+      await expect(popover).toBeVisible();
       const row = ui(page, 'editor.workspace.background-default-row');
-      const saveDefault = row.getByRole('button', {
-        name: translate('editor.compact.workspaceResetColor', 'ru'),
-        exact: true,
-      });
-      await expect(saveDefault).toHaveText('');
-      const field = ui(page, 'shared.ui.compact-inspector.color-field');
+      await expect(
+        row.getByRole('button', {
+          name: translate('editor.compact.workspaceResetColor', 'ru'),
+          exact: true,
+        })
+      ).toHaveCount(0);
+      const field = row.locator('[data-ui="shared.ui.compact-inspector.color-field"]');
       await expect(field).toHaveCSS('border-width', '0px');
       const value = row.locator('[data-ui="shared.ui.color-selector.value-trigger"]');
       const swatch = row.locator('[data-ui="shared.ui.color-selector.picker-trigger"]');
-      const boxes = await Promise.all(
-        [field, value, swatch, saveDefault].map((node) => node.boundingBox())
-      );
+      const boxes = await Promise.all([field, value, swatch].map((node) => node.boundingBox()));
       const center = (box: NonNullable<(typeof boxes)[number]>) => box.y + box.height / 2;
       for (const box of boxes)
         expect(Math.abs(center(box!) - center(boxes[0]!))).toBeLessThanOrEqual(1);
       expect(boxes[1]!.x + boxes[1]!.width).toBeLessThanOrEqual(boxes[2]!.x + 1);
-      expect(boxes[2]!.x + boxes[2]!.width).toBeLessThanOrEqual(boxes[3]!.x + 1);
+      const truncatedLabels = await popover.evaluate((panel) =>
+        [...panel.querySelectorAll<HTMLElement>('.sniptale-parameter-name > span:first-child')]
+          .filter((node) => node.scrollWidth > node.clientWidth + 1)
+          .map((node) => node.textContent)
+      );
+      expect(truncatedLabels).toEqual([]);
+      await swatch.click();
+      const pickerLayer = ui(page, 'shared.ui.color-selector.picker-layer');
+      await inViewport(pickerLayer);
+      await expect(pickerLayer.locator('[data-ui="shared.ui.color-selector.reset"]')).toBeVisible();
+      const pickerBox = (await pickerLayer.boundingBox())!;
+      const swatchBox = boxes[2]!;
+      expect(
+        Math.abs(pickerBox.x + pickerBox.width - (swatchBox.x + swatchBox.width))
+      ).toBeLessThanOrEqual(24);
+      await page.keyboard.press('Escape');
       await screenshot(page, info, 'workspace-background-row');
     });
 

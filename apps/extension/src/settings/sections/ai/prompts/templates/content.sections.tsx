@@ -11,12 +11,16 @@ import {
 
 function EmptyState() {
   return (
-    <div>
-      <MessageSquare size={32} className="mx-auto mb-3 text-[var(--sniptale-color-text-dim)]" />
-      <p className="mb-1 text-sm text-[var(--sniptale-color-text-muted)]">
+    <div className="space-y-1">
+      <MessageSquare
+        size={24}
+        aria-hidden="true"
+        className="mx-auto mb-2 text-[var(--sniptale-color-text-dim)]"
+      />
+      <p className="text-[13px] font-medium leading-[18px] text-[var(--sniptale-color-text-primary)]">
         {translate('templates.section.emptyTitle')}
       </p>
-      <p className="text-xs text-[var(--sniptale-color-text-dim)]">
+      <p className="text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
         {translate('templates.section.emptyDescription')}
       </p>
     </div>
@@ -67,6 +71,7 @@ export function TemplatesList(props: {
   return (
     <SettingsCollection
       ariaLabel={translate('templates.section.savedLabel')}
+      title={translate('templates.section.savedLabel')}
       items={items}
       state={props.isLoading ? 'loading' : 'ready'}
       emptyState={<EmptyState />}

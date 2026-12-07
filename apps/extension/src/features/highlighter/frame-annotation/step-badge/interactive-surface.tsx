@@ -22,6 +22,7 @@ export function FrameStepBadgeInteractiveSurface(props: {
   fillColor?: string;
   frameRect: StepBadgeFrameRect;
   frameId?: string;
+  isControlsPinned?: boolean;
   isSettingsOpen?: boolean;
   onClick?: () => void;
   onPositionChange?: (placement: StepBadgeManualPlacement) => void;
@@ -46,6 +47,7 @@ export function FrameStepBadgeInteractiveSurface(props: {
     ...(props.chromeScale === undefined ? {} : { chromeScale: props.chromeScale }),
     ...(props.coordinateSpace ? { coordinateSpace: props.coordinateSpace } : {}),
     frameRect: props.frameRect,
+    ...(props.isControlsPinned ? { isControlsPinned: true } : {}),
     isSettingsOpen: isEditingValue || props.isSettingsOpen,
     onPositionChange: props.onPositionChange,
     ...(props.onFramePositionChange ? { onFramePositionChange: props.onFramePositionChange } : {}),

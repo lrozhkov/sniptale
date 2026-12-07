@@ -142,7 +142,8 @@ function appendEditableSelectionMarkdown(
   });
 }
 
-export function formatDataForAIJSON(tree: ParsedDocument): string {
+/** Canonical editable payload projection shared by selection counts and serialization. */
+export function projectEditableAiData(tree: ParsedDocument) {
   const sections = getSelectedSections(tree);
   const fields = sections.flatMap(({ fields: selectedFields }) =>
     createEditableFieldPayload(selectedFields)
@@ -154,17 +155,19 @@ export function formatDataForAIJSON(tree: ParsedDocument): string {
     });
   });
 
-  return JSON.stringify(
-    {
-      i:
-        `Редактирование: ${tree.title}. Заполни поля "new" новыми значениями. ` +
-        'Если значение не нужно менять, оставь поле пустым.',
-      f: fields,
-      t: tables,
-    },
-    null,
-    0
-  );
+  return {
+    i:
+      `Редактирование: ${tree.title}. Заполни поля "new" новыми значениями. ` +
+      'Если значение не нужно менять, оставь поле пустым.',
+    f: fields,
+    t: tables,
+  };
+}
+
+export type EditableAiDataProjection = ReturnType<typeof projectEditableAiData>;
+
+export function formatDataForAIJSON(tree: ParsedDocument): string {
+  return JSON.stringify(projectEditableAiData(tree));
 }
 
 export function formatDataForAI(tree: ParsedDocument): string {

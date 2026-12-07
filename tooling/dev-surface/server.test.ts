@@ -96,6 +96,14 @@ it('selects profiles from explicit options and production routes without exposin
   ).json();
   expect(explicit.profile).toBe('settings');
   expect(explicit.id).toBeNull();
+  const contentPrep = await (
+    await fetch(
+      server.origin +
+        '/__dev_surface/config?page=' +
+        encodeURIComponent('/tooling/test/harness/content-preparation.html?mode=highlighter')
+    )
+  ).json();
+  expect(contentPrep.profile).toBe('content-preparation');
   expect((await fetch(server.origin + '/__dev_surface/config?profile=unknown')).status).toBe(400);
 });
 
@@ -176,6 +184,48 @@ it('admits opaque sandbox modules while keeping private fixture endpoints closed
 it('reports the required build command when the built launcher is absent', async () => {
   await rm(join(root, 'build/tooling/test/harness/dev-surface.html'));
   await expect(start()).rejects.toThrow('npm run qa:e2e:build');
+});
+
+it('keeps the settings HTML shell in source mode', async () => {
+  const settingsDir = join(root, 'apps/extension/src/settings');
+  const harnessDir = join(root, 'tooling/test/harness');
+  const configDir = join(root, 'tooling/dev-surface');
+  await Promise.all(
+    [settingsDir, harnessDir, configDir].map((directory) => mkdir(directory, { recursive: true }))
+  );
+  await Promise.all([
+    writeFile(
+      join(settingsDir, 'index.html'),
+      '<html><head><title>Settings shell</title></head></html>'
+    ),
+    writeFile(
+      join(harnessDir, 'dev-surface.html'),
+      '<html><head><title>Dev launcher</title></head></html>'
+    ),
+    writeFile(join(configDir, 'vite.config.ts'), 'export default { publicDir: false };'),
+  ]);
+  const { origin } = await start({ mode: 'source', profile: 'settings' });
+  const rootQuery = '?locale=ru&theme=dark&section=screen-sizes&view=compact';
+  const rootRedirect = await fetch(origin + '/' + rootQuery, { redirect: 'manual' });
+  const rootSettings = await fetch(origin + '/' + rootQuery);
+  const rootOther = await fetch(origin + '/?profile=library', { redirect: 'manual' });
+  const settings = await fetch(
+    origin + '/apps/extension/src/settings/index.html?section=screen-sizes'
+  );
+  const gallery = await fetch(origin + '/apps/extension/src/gallery/index.html');
+  expect(rootRedirect.status).toBe(302);
+  expect(rootRedirect.headers.get('location')).toBe(
+    '/apps/extension/src/settings/index.html' + rootQuery
+  );
+  expect(rootSettings.status).toBe(200);
+  expect(rootSettings.url).toBe(origin + '/apps/extension/src/settings/index.html' + rootQuery);
+  expect(await rootSettings.text()).toContain('<title>Settings shell</title>');
+  expect(rootOther.status).toBe(200);
+  expect(await rootOther.text()).toContain('<title>Dev launcher</title>');
+  expect(settings.status).toBe(200);
+  expect(await settings.text()).toContain('<title>Settings shell</title>');
+  expect(gallery.status).toBe(200);
+  expect(await gallery.text()).toContain('<title>Dev launcher</title>');
 });
 
 it('refuses foreign source access to ordinary archives and JSON before real Vite serves them', async () => {

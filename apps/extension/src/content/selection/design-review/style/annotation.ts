@@ -8,6 +8,7 @@ import { isCssDeclarationValueAllowed } from './validation';
 /** Publishes only deltas accepted by the same declaration policy used by apply and replay. */
 export function publishPageStyleAnnotation(args: {
   changes: CssDeclarationDelta[];
+  deferNotification?: boolean;
   evidence: BrowserAnnotationTargetEvidence;
   target: PageStyleMutationElement;
 }): void {
@@ -30,7 +31,7 @@ export function publishPageStyleAnnotation(args: {
     throw new Error('Cannot publish invalid page-style annotation evidence');
   }
 
-  browserAnnotationSession.recordPropertyChanges({
+  const input = {
     changes: args.changes.map((change) => ({
       after: { ...change.after },
       before: { ...change.before },
@@ -39,5 +40,10 @@ export function publishPageStyleAnnotation(args: {
     })),
     evidence: args.evidence,
     target: args.target,
-  });
+  };
+  if (args.deferNotification) {
+    browserAnnotationSession.recordPropertyChanges(input, { deferNotification: true });
+  } else {
+    browserAnnotationSession.recordPropertyChanges(input);
+  }
 }

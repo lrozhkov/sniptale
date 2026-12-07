@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { InspectorLayout } from '../../../../../ui/compact-inspector-controls/layout';
 import { buildAppearanceThemeOptions } from '../copy';
 import { ThemeChips } from './theme-chips';
 
@@ -28,7 +29,11 @@ async function renderWithState(state: ReturnType<typeof createState>) {
   }
 
   await act(async () => {
-    root?.render(<ThemeChips state={state as never} />);
+    root?.render(
+      <InspectorLayout>
+        <ThemeChips state={state as never} />
+      </InspectorLayout>
+    );
   });
 }
 
@@ -47,16 +52,24 @@ describe('ThemeChips', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders one compact icon selector without descriptions and forwards changes', async () => {
+  it('renders a compact text-only inspector segmented selector with tooltips and forwards changes', async () => {
     const state = createState();
 
     await renderWithState(state);
 
+    const group = container?.querySelector('[data-ui="shared.ui.compact-inspector.segmented-row"]');
+    expect(group).toBeTruthy();
+    expect(group?.hasAttribute('data-visible-icons')).toBe(false);
+    expect(group?.hasAttribute('data-icon-only')).toBe(false);
+    expect(container?.querySelectorAll('svg')).toHaveLength(0);
     expect(container?.textContent).toContain(state.themeOptions[0].label);
     expect(container?.textContent).toContain(state.themeOptions[1].label);
     expect(container?.textContent).toContain(state.themeOptions[2].label);
     expect(container?.textContent).not.toContain(state.themeOptions[0].description);
-    expect(container?.querySelectorAll('svg')).toHaveLength(3);
+    const buttons = [...(container?.querySelectorAll('button') ?? [])];
+    expect(buttons.map((button) => button.getAttribute('title'))).toEqual(
+      state.themeOptions.map((option) => option.description)
+    );
     expect(container?.querySelector('[aria-pressed="true"]')?.textContent).toContain(
       state.themeOptions[0].label
     );

@@ -25,7 +25,7 @@ export function usePageQuickActionsMenu(props: {
   displayMode?: 'horizontal' | 'vertical';
   compact?: boolean;
 }) {
-  const localMenus = useToolbarMenuState();
+  const localMenus = useToolbarMenuState({ enabled: !props.toolbarMenuState });
   const menus = props.toolbarMenuState ?? localMenus;
   const keyboardOpening = useRef(false);
   const [actions, setActions] = useState<QuickAction[]>([]);
@@ -73,10 +73,6 @@ export function usePageQuickActionsMenu(props: {
     triggerRef,
     open,
     onClose: close,
-    onEscapeClose: () => {
-      close();
-      triggerRef.current?.focus({ preventScroll: true });
-    },
   });
   const resolveLayout = () => {
     const dropdown = resolveToolbarDropdownState({
@@ -144,12 +140,16 @@ export function usePageQuickActionsMenu(props: {
         return;
       event.preventDefault();
       event.stopPropagation();
-      triggerRef.current?.focus({ preventScroll: true });
+      if (menus.focusOwner) {
+        menus.focusOwner.restoreFocus(triggerRef.current);
+      } else {
+        triggerRef.current?.focus({ preventScroll: true });
+      }
       void trigger(action, event);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [actions, open, busy, trigger]);
+  }, [actions, open, busy, menus.focusOwner, trigger]);
   const title = translate('content.pageLauncher.actions');
   return {
     title,

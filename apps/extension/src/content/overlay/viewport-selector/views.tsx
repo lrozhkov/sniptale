@@ -50,6 +50,8 @@ export function ViewportSelectorButton(props: {
       className="sniptale-viewport-btn"
       dataUi="content.toolbar.viewport-button"
       menuIndicator
+      aria-haspopup="menu"
+      aria-expanded={props.isOpen}
       title={translate('content.toolbar.viewportButton')}
       data-menu-open={props.isOpen ? 'true' : 'false'}
     >

@@ -54,13 +54,7 @@
   max-width: calc(100% - 104px);
 }
 
-.sniptale-ai-modal-template-select {
-  width: 146px;
-  max-width: calc(100% - 34px);
-}
-
 .sniptale-ai-modal-template-menu {
-  width: min(620px, calc(100vw - 24px)) !important;
   max-height: 286px;
   overflow-x: hidden;
 }
@@ -260,8 +254,9 @@
 
 /* The content modal keeps its own scroll and resize owners. */
 .sniptale-ai-modal-adopted {
+  --sniptale-font-sans: var(--sniptale-font-interface);
   background: rgb(from var(--sniptale-color-surface-panel) r g b / 1);
-  font: 500 13px/18px var(--sniptale-font-interface);
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
   color: var(--sniptale-color-text-primary);
 }
 
@@ -286,7 +281,7 @@
 
 .sniptale-ai-modal-adopted .sniptale-ai-modal-context-info {
   overflow-wrap: anywhere;
-  font: 400 12px/16px var(--sniptale-font-interface);
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
   color: var(--sniptale-color-text-secondary);
 }
 
@@ -301,7 +296,7 @@
   border-radius: 4px;
   background: var(--sniptale-color-surface-input);
   box-shadow: none;
-  font: 500 13px/18px var(--sniptale-font-interface);
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
   text-align: start;
   user-select: text;
 }
@@ -314,7 +309,12 @@
 .sniptale-ai-modal-adopted .sniptale-ai-modal-prompt-textarea::placeholder {
   color: var(--sniptale-color-text-secondary);
   font: inherit;
-  opacity: 1;
+  opacity: 0.85;
+}
+
+.sniptale-ai-modal-adopted .sniptale-ai-modal-prompt-textarea:focus::placeholder {
+  color: var(--sniptale-color-text-muted);
+  opacity: 0.9;
 }
 
 .sniptale-ai-modal-adopted .sniptale-ai-modal-template-picker {
@@ -323,11 +323,6 @@
   inset-inline-start: 8px;
   bottom: 8px;
   max-width: calc(100% - 88px);
-}
-
-.sniptale-ai-modal-adopted .sniptale-ai-modal-template-select {
-  width: 180px;
-  max-width: calc(100% - 36px);
 }
 
 .sniptale-ai-modal-adopted .sniptale-ai-modal-prompt-voice-control {
@@ -362,7 +357,7 @@
 .sniptale-ai-modal-adopted .sniptale-ai-modal-prompt-voice-error,
 .sniptale-ai-modal-adopted .sniptale-ai-modal-model-error {
   max-width: 100%;
-  font: 400 14px/20px var(--sniptale-font-interface);
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
   overflow-wrap: anywhere;
   user-select: text;
 }
@@ -388,28 +383,938 @@
 }
 
 .sniptale-ai-modal-adopted .sniptale-ai-modal-token-text {
-  font: 400 12px/16px var(--sniptale-font-interface);
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+  font-variant-numeric: tabular-nums;
 }
 
 .sniptale-ai-template-menu-adopted.sniptale-ai-modal-template-menu {
-  width: min(420px, calc(100vw - 24px)) !important;
-  font: 500 13px/18px var(--sniptale-font-interface);
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
+}
+
+/* Keep the searchable list's grid track constrained by the popup, not its longest label. */
+.sniptale-ai-template-menu-adopted .sniptale-select-options {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  overflow-x: hidden;
+}
+
+.sniptale-ai-template-menu-adopted .sniptale-select-option {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .sniptale-ai-template-menu-adopted .sniptale-select-value-label-menu {
-  font: 500 13px/18px var(--sniptale-font-interface);
-  white-space: normal;
-  overflow-wrap: anywhere;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .sniptale-ai-template-menu-adopted .sniptale-select-option-description {
+  min-width: 0;
+  max-width: 100%;
   color: var(--sniptale-color-text-secondary);
-  font: 400 12px/16px var(--sniptale-font-interface);
-  white-space: normal;
-  overflow-wrap: anywhere;
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .sniptale-ai-template-menu-adopted .sniptale-select-option:focus-visible {
-  outline: 2px solid var(--sniptale-color-border-accent-strong);
+  outline: var(--sniptale-focus-ring-outline, 2px solid var(--sniptale-color-focus-ring));
   outline-offset: -2px;
+}
+
+/* ========================================
+ * Non-Modal Right-Side AI Drawer
+ * ======================================== */
+
+.sniptale-ai-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2147483646;
+  container-type: size;
+  max-width: calc(
+    var(--sniptale-content-ui-viewport-width, 100vw) - var(--sniptale-ai-drawer-right, 0px)
+  );
+  max-height: calc(
+    var(--sniptale-content-ui-viewport-height, 100vh) - var(--sniptale-ai-drawer-top, 0px) -
+      var(--sniptale-ai-drawer-bottom, 0px)
+  );
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+  border: 0;
+  border-left: 1px solid var(--sniptale-color-border-soft);
+  border-radius: 6px 0 0 6px;
+  background: rgb(from var(--sniptale-color-surface-panel) r g b / 1);
+  color: var(--sniptale-color-text-primary);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--sniptale-color-overlay) 18%, transparent);
+  overflow: visible;
+  outline: none;
+}
+
+.sniptale-ai-drawer[data-resizing='true'] {
+  user-select: none;
+}
+
+.sniptale-ai-drawer-resize-handle {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: -5px;
+  z-index: 3;
+  width: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ew-resize;
+  touch-action: none;
+  border-radius: 4px;
+}
+
+.sniptale-ai-drawer-resize-grip {
+  width: 3px;
+  height: 36px;
+  border-radius: 999px;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.sniptale-ai-drawer-resize-handle:hover .sniptale-ai-drawer-resize-grip,
+.sniptale-ai-drawer-resize-handle:focus-visible .sniptale-ai-drawer-resize-grip,
+.sniptale-ai-drawer[data-resizing='true'] .sniptale-ai-drawer-resize-grip {
+  background: var(--sniptale-color-border-strong);
+}
+
+.sniptale-ai-drawer-resize-handle:focus-visible {
+  outline: 2px solid var(--sniptale-color-border-strong);
+  outline-offset: 0;
+}
+
+.sniptale-ai-drawer-inner {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 6px 0 0 6px;
+}
+
+.sniptale-ai-drawer-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 6px 10px 6px 12px;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+}
+
+.sniptale-ai-drawer-title {
+  font: var(--sniptale-font-weight-interface-heading) 13px / 18px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sniptale-ai-drawer .sniptale-ai-modal-header-content {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+
+.sniptale-ai-drawer .sniptale-ai-modal-context-info {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sniptale-ai-drawer-data-region {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sniptale-ai-drawer-empty {
+  padding: 12px;
+  border: 1px dashed var(--sniptale-color-border-soft);
+  border-radius: 4px;
+  background: var(--sniptale-color-surface-input);
+}
+
+.sniptale-ai-drawer-empty-title {
+  font: var(--sniptale-font-weight-interface-heading) 13px / 18px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-primary);
+}
+
+.sniptale-ai-drawer-empty-hint {
+  margin: 4px 0 0;
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-secondary);
+}
+
+.sniptale-ai-data-section {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 6px;
+}
+
+.sniptale-ai-drawer .sniptale-spoiler-header {
+  cursor: default;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-height: 0;
+}
+
+.sniptale-ai-drawer .sniptale-ai-data-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 2px 0;
+}
+
+.sniptale-ai-drawer .sniptale-ai-spoiler-header-tools {
+  width: 100%;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sniptale-ai-drawer .sniptale-ai-spoiler-header-tools > .sniptale-ai-data-search {
+  flex: 1 1 140px;
+  width: auto;
+  min-width: 0;
+}
+
+.sniptale-ai-drawer .sniptale-data-container {
+  margin-top: 0;
+  padding: 2px 0;
+}
+
+.sniptale-ai-drawer .sniptale-column-exclusion {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding: 4px 6px;
+  margin-bottom: 4px;
+  border: 1px solid var(--sniptale-color-border-subtle);
+  border-radius: 4px;
+  background: var(--sniptale-color-surface-input);
+}
+
+.sniptale-ai-drawer .sniptale-ai-column-toggle {
+  margin-right: 0;
+  padding: 3px 2px;
+}
+
+.sniptale-ai-drawer .sniptale-column-exclusion-label {
+  flex: 0 0 auto;
+  padding-top: 2px;
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-secondary);
+}
+
+.sniptale-ai-drawer .sniptale-column-exclusion-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sniptale-ai-drawer .sniptale-column-exclusion-item {
+  max-width: 100%;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px 1px 4px;
+  border: 1px solid var(--sniptale-color-border-soft);
+  border-radius: 4px;
+  background: var(--sniptale-color-surface-panel);
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.sniptale-ai-drawer .sniptale-column-exclusion-item:hover {
+  border-color: var(--sniptale-color-border-strong);
+}
+
+.sniptale-ai-drawer .sniptale-column-exclusion-item.excluded {
+  opacity: 0.58;
+  border-style: dashed;
+  color: var(--sniptale-color-text-secondary);
+}
+
+.sniptale-ai-drawer .sniptale-column-exclusion-item.excluded .sniptale-column-exclusion-text {
+  text-decoration: line-through;
+}
+
+.sniptale-ai-drawer .sniptale-tree-row {
+  padding: 4px 6px;
+  gap: 6px;
+}
+
+.sniptale-ai-drawer .sniptale-tree-row-table,
+.sniptale-ai-drawer .sniptale-tree-row-field {
+  min-height: 26px;
+  padding: 4px 6px;
+  margin-bottom: 1px;
+}
+
+.sniptale-ai-drawer .sniptale-ai-table-row-content {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: nowrap;
+  gap: 2px;
+  min-width: 0;
+  overflow: hidden;
+  font: var(--sniptale-font-weight-interface) 12px / 17px var(--sniptale-font-interface);
+}
+
+.sniptale-ai-drawer .sniptale-ai-table-cell {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.sniptale-ai-drawer .sniptale-ai-table-cell:first-child {
+  flex: 0 0 auto;
+  max-width: 45%;
+}
+
+.sniptale-ai-drawer .sniptale-ai-table-cell:first-child .sniptale-ai-table-row-value {
+  font-weight: var(--sniptale-font-weight-interface);
+  color: var(--sniptale-color-text-primary);
+}
+
+.sniptale-ai-drawer .sniptale-ai-table-row-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.sniptale-ai-drawer .sniptale-ai-table-row-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sniptale-color-text-secondary);
+}
+
+.sniptale-ai-drawer .sniptale-ai-table-row-separator {
+  flex: 0 0 auto;
+  margin: 0 3px;
+  color: var(--sniptale-color-text-muted);
+}
+
+.sniptale-ai-drawer .sniptale-ai-field-row {
+  font: var(--sniptale-font-weight-interface) 12px / 17px var(--sniptale-font-interface);
+}
+
+.sniptale-ai-drawer .sniptale-ai-modal-prompt-voice-error,
+.sniptale-ai-drawer .sniptale-ai-modal-model-error {
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+}
+
+.sniptale-ai-data-empty-filter {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px;
+  border: 1px dashed var(--sniptale-color-border-soft);
+  border-radius: 4px;
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-secondary);
+}
+
+.sniptale-ai-drawer-composer-region {
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  border-top: 1px solid var(--sniptale-color-border-soft);
+  background: var(--sniptale-color-surface-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sniptale-ai-drawer-composer-label {
+  display: block;
+  margin: 0 0 4px;
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-secondary);
+}
+
+.sniptale-ai-drawer-composer-box,
+.sniptale-ai-text-composer-box {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--sniptale-color-border-soft);
+  border-radius: 4px;
+  background: var(--sniptale-color-surface-input);
+  overflow: visible;
+}
+
+.sniptale-ai-drawer-composer-box[data-keyboard-focus='true'],
+.sniptale-ai-text-composer-box[data-keyboard-focus='true'] {
+  outline: var(--sniptale-focus-ring-outline, 1px solid var(--sniptale-color-focus-ring));
+  outline-offset: 1px;
+}
+
+.sniptale-ai-drawer .sniptale-ai-modal-prompt-textarea,
+.sniptale-ai-text-composer-box .sniptale-ai-text-composer-input {
+  min-height: 60px;
+  padding: 8px 10px 6px;
+  border: 0 !important;
+  outline: none !important;
+  border-radius: 4px 4px 0 0;
+  background: transparent !important;
+  box-shadow: none !important;
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
+}
+
+.sniptale-ai-drawer.sniptale-ai-modal-adopted .sniptale-ai-modal-prompt-textarea:focus,
+[data-ui='content.ai-text.popover']
+  .sniptale-ai-text-composer-box
+  .sniptale-ai-text-composer-input:focus {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.sniptale-ai-drawer-composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px 6px;
+  border-top: 1px solid transparent;
+  background: transparent;
+}
+
+.sniptale-ai-drawer-composer-bar .sniptale-ai-modal-template-picker {
+  position: static;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: none;
+}
+
+.sniptale-ai-drawer-composer-trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.sniptale-ai-drawer .sniptale-ai-modal-prompt-voice-control,
+.sniptale-ai-drawer .sniptale-ai-modal-prompt-submit-hint {
+  position: static;
+  inset: auto;
+}
+
+.sniptale-ai-drawer .sniptale-ai-modal-prompt-voice-control > button,
+.sniptale-ai-drawer .sniptale-ai-modal-prompt-submit-hint {
+  width: 28px;
+  height: 28px;
+}
+
+.sniptale-ai-drawer-loading-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--sniptale-color-border-soft);
+  border-radius: 4px;
+  background: var(--sniptale-color-surface-input);
+}
+
+.sniptale-ai-drawer-loading-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sniptale-ai-drawer-loading-spinner {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+}
+
+.sniptale-ai-drawer-loading-title {
+  font: var(--sniptale-font-weight-interface-heading) 12px / 16px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-primary);
+}
+
+.sniptale-ai-drawer-loading-elapsed {
+  margin-inline-start: auto;
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+  font-variant-numeric: tabular-nums;
+  color: var(--sniptale-color-text-secondary);
+}
+
+.sniptale-ai-drawer-loading-description {
+  margin: 0;
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-secondary);
+}
+
+.sniptale-ai-drawer-footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px 10px;
+  border-top: 1px solid transparent;
+  background: transparent;
+}
+
+.sniptale-ai-drawer-footer-model-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sniptale-ai-drawer-footer .sniptale-ai-modal-model-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sniptale-ai-drawer-footer .sniptale-ai-modal-footer-meta {
+  flex: 0 0 auto;
+}
+
+.sniptale-ai-drawer-footer .sniptale-ai-modal-footer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-inline-start: 0;
+}
+
+.sniptale-ai-drawer-data-region[hidden],
+.sniptale-ai-drawer-composer-region[hidden],
+.sniptale-ai-drawer-compose-footer[hidden] {
+  display: none;
+}
+
+.sniptale-ai-drawer-compose-footer {
+  flex: 0 0 auto;
+}
+
+.sniptale-ai-drawer-review-loading {
+  flex: 0 0 auto;
+  padding: 8px 12px 0;
+}
+
+.sniptale-ai-drawer-review {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  outline: none;
+}
+
+.sniptale-ai-drawer-review-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sniptale-ai-drawer-review-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sniptale-ai-drawer-review-title {
+  margin: 0;
+  font: var(--sniptale-font-weight-interface-heading) 13px / 18px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-primary);
+}
+
+.sniptale-ai-drawer-review-subtitle {
+  margin: 0;
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-secondary);
+}
+
+.sniptale-ai-drawer-review-issues {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--sniptale-color-warning) 35%, transparent);
+  border-radius: 4px;
+  background: var(--sniptale-color-warning-soft);
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-primary);
+}
+
+.sniptale-ai-drawer-review-issues-icon {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--sniptale-color-warning);
+}
+
+.sniptale-ai-drawer-review-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sniptale-ai-drawer-review-count {
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+  font-variant-numeric: tabular-nums;
+  color: var(--sniptale-color-text-secondary);
+}
+
+.sniptale-ai-drawer-review-bulk-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sniptale-ai-drawer-review-bulk-actions .sniptale-ctrl-btn {
+  min-height: 24px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+}
+
+.sniptale-ai-drawer-review-bulk-actions .sniptale-ctrl-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sniptale-ai-drawer-review-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border-block: 1px solid var(--sniptale-color-border-soft);
+}
+
+.sniptale-ai-drawer-review-item {
+  min-width: 0;
+  background: transparent;
+}
+
+.sniptale-ai-drawer-review-item + .sniptale-ai-drawer-review-item {
+  border-top: 1px solid var(--sniptale-color-border-soft);
+}
+
+.sniptale-ai-drawer-review-item:is(:hover, :focus-within) {
+  background: color-mix(in srgb, var(--sniptale-color-surface-hover) 45%, transparent);
+}
+
+.sniptale-ai-drawer-review-item-label-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 4px;
+  cursor: pointer;
+}
+
+.sniptale-ai-drawer-review-item-label-row > .sniptale-checkbox {
+  margin: 2px 0 0;
+  flex: 0 0 auto;
+  cursor: pointer;
+}
+
+.sniptale-ai-drawer-review-item-label-row > .sniptale-checkbox:disabled {
+  cursor: not-allowed;
+}
+
+.sniptale-ai-drawer-review-item-content {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.sniptale-ai-drawer-review-item-name {
+  font: var(--sniptale-font-weight-interface-emphasis) 12px / 16px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.sniptale-ai-drawer-review-diff {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: start;
+  gap: 6px;
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.sniptale-ai-drawer-review-before {
+  color: var(--sniptale-color-text-secondary);
+}
+
+.sniptale-ai-drawer-review-arrow {
+  color: var(--sniptale-color-text-muted);
+  flex: 0 0 auto;
+}
+
+.sniptale-ai-drawer-review-after {
+  color: var(--sniptale-color-text-primary);
+  font-weight: var(--sniptale-font-weight-interface-emphasis);
+}
+
+.sniptale-ai-drawer-review-value {
+  min-width: 0;
+}
+
+.sniptale-ai-drawer-review-diff[data-expanded='true'] .sniptale-ai-drawer-review-value {
+  white-space: pre-wrap;
+}
+
+.sniptale-ai-drawer-review-value[data-empty='true'] {
+  font-style: italic;
+  color: var(--sniptale-color-text-muted);
+  text-decoration: none;
+}
+
+@container (max-height: 460px) {
+  .sniptale-ai-drawer-data-region {
+    flex: 1 0 auto;
+    overflow-y: visible;
+  }
+
+  .sniptale-ai-drawer-review {
+    flex: 1 0 auto;
+    min-height: auto;
+  }
+
+  .sniptale-ai-drawer-review-body {
+    flex: 1 0 auto;
+    overflow-y: visible;
+  }
+
+  .sniptale-ai-drawer-composer-region {
+    padding: 6px 10px;
+  }
+
+  .sniptale-ai-drawer-footer {
+    gap: 6px;
+    padding: 6px 10px 8px;
+  }
+
+  .sniptale-ai-drawer .sniptale-ai-modal-prompt-textarea {
+    min-height: 48px;
+    max-height: min(120px, 24cqh);
+  }
+}
+
+/* Scoped action and prompt typography for both AI content surfaces (drawer + small text popover). */
+.sniptale-ai-drawer-footer .sniptale-ai-modal-footer-actions button,
+[data-ui='content.ai-text.popover'] [data-ui='content.ai-text.footer'] button,
+[data-ui='content.ai-text.popover'] [data-ui='content.ai-text.review-footer'] button {
+  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
+}
+
+@layer utilities {
+  /* Reserve the solid neutral action face for Generate/Apply, not Back, Cancel or Stop. */
+  .sniptale-ai-drawer-footer
+    .sniptale-ai-modal-footer-actions
+    button[data-command-tone='primary']:enabled,
+  [data-ui='content.ai-text.popover']
+    :is([data-ui='content.ai-text.footer'], [data-ui='content.ai-text.review-footer'])
+    button[data-command-tone='primary']:enabled {
+    --sniptale-ai-primary-face: var(--sniptale-color-text-primary);
+    border-color: var(--sniptale-ai-primary-face) !important;
+    background: var(--sniptale-ai-primary-face) !important;
+    color: var(--sniptale-color-surface-panel) !important;
+    font-weight: var(--sniptale-font-weight-interface-emphasis) !important;
+  }
+
+  .sniptale-ai-drawer-footer
+    .sniptale-ai-modal-footer-actions
+    button[data-command-tone='primary']:enabled:hover,
+  [data-ui='content.ai-text.popover']
+    :is([data-ui='content.ai-text.footer'], [data-ui='content.ai-text.review-footer'])
+    button[data-command-tone='primary']:enabled:hover {
+    --sniptale-ai-primary-face: color-mix(
+      in srgb,
+      var(--sniptale-color-text-primary) 85%,
+      var(--sniptale-color-surface-panel)
+    );
+  }
+}
+
+[data-ui='content.ai-text.popover'] .sniptale-textarea {
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
+}
+
+.sniptale-ai-drawer-review-diff[data-expanded='false'] .sniptale-ai-drawer-review-value {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sniptale-ai-drawer-review-expand {
+  margin: 0 4px 6px 30px;
+}
+
+.sniptale-ai-drawer-review-expand[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.sniptale-ai-drawer .sniptale-column-exclusion-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The model search is focused on open; retain its actionable placeholder. */
+.sniptale-ai-model-search-input:focus::placeholder {
+  color: var(--sniptale-color-text-muted) !important;
+  opacity: 0.8 !important;
+}
+
+/* The template button stays compact regardless of label length; menu width is independent. */
+.sniptale-ai-template-trigger-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.sniptale-ai-template-icon-select {
+  width: 28px;
+}
+
+.sniptale-ai-template-icon-trigger {
+  width: 28px !important;
+  min-width: 28px !important;
+  padding: 0 !important;
+  --sniptale-field-bg-idle: transparent;
+  --sniptale-field-border-idle: transparent;
+  --sniptale-field-bg-hover: transparent;
+  --sniptale-field-border-hover: transparent;
+  --sniptale-field-bg-active: transparent;
+  --sniptale-field-border-active: transparent;
+}
+
+/* Only the opened menu gives the icon a filled backing. */
+.sniptale-ai-template-icon-select .sniptale-ai-template-icon-trigger.sniptale-select-open {
+  background: var(--sniptale-color-surface-hover);
+  border-color: var(--sniptale-color-border-soft);
+}
+
+.sniptale-ai-template-icon-trigger
+  > :is(.sniptale-select-placeholder, .sniptale-select-value, .sniptale-select-chevron) {
+  display: none;
+}
+
+.sniptale-ai-template-trigger-icon {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  color: var(--sniptale-color-text-secondary);
+}
+
+.sniptale-ai-template-selected-dot {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--sniptale-color-accent);
+  pointer-events: none;
+}
+
+.sniptale-ai-drawer .sniptale-ai-drawer-composer-region {
+  border-top: 0;
+  border-bottom: 1px solid var(--sniptale-color-border-soft);
+}
+
+/* Data tree uses the drawer's data-region scroll. */
+.sniptale-ai-drawer .sniptale-data-container,
+.sniptale-ai-drawer .sniptale-spoiler-content.open {
+  height: auto;
+  max-height: none;
+  overflow: visible;
+  flex-shrink: 0;
+}
+
+.sniptale-ai-drawer .sniptale-ai-data-section {
+  flex: 0 0 auto;
+}
+
+/* The editable field border is still visible on mouse focus; keyboard-only outline follows the shared modality. */
+:is(.sniptale-ai-drawer, [data-ui='content.ai-text.popover'])
+  :is(
+    button,
+    input,
+    summary,
+    textarea:not(.sniptale-ai-text-composer-input, .sniptale-ai-modal-prompt-textarea)
+  ):focus-visible {
+  outline: var(--sniptale-focus-ring-outline, 2px solid var(--sniptale-color-focus-ring));
+  outline-offset: 2px;
+}
+
+:is(.sniptale-ai-drawer, [data-ui='content.ai-text.popover'])
+  [data-focus-restoration='pointer']:focus-visible {
+  outline: none;
+}
+
+[data-sniptale-input-modality='pointer']
+  :is(.sniptale-ai-drawer, [data-ui='content.ai-text.popover'])
+  button:focus-visible,
+:host([data-sniptale-input-modality='pointer'])
+  :is(.sniptale-ai-drawer, [data-ui='content.ai-text.popover'])
+  button:focus-visible {
+  box-shadow: none;
 }

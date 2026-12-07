@@ -98,4 +98,22 @@ describe('controlLanguage', () => {
   it('covers danger, pill, and active control branches without reintroducing filled idle states', () => {
     expectDangerPillAndActiveBranches();
   });
+
+  it('uses the shared neutral focus-ring token and suppresses pointer-restored focus shadows', () => {
+    const controls = [
+      getControlPrimaryButtonClassName(),
+      getControlSecondaryButtonClassName(),
+      getControlIconButtonClassName(),
+      getControlSegmentedOptionClassName({ active: false }),
+      getControlSegmentedOptionClassName({ active: true }),
+    ];
+
+    for (const className of controls) {
+      expect(className).toContain(
+        'focus-visible:shadow-[inset_0_0_0_1px_var(--sniptale-color-focus-ring)]'
+      );
+      expect(className).toContain('data-[focus-restoration=pointer]:focus-visible:shadow-none');
+      expect(className).not.toMatch(/focus-visible:shadow-\[\S*--sniptale-color-accent/u);
+    }
+  });
 });

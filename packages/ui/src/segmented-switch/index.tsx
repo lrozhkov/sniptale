@@ -193,6 +193,7 @@ function getNeutralSegmentedOptionClassName(active: boolean) {
     'hover:bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-hover)_45%,transparent)]',
     'focus-visible:outline-2 focus-visible:outline-offset-[-2px]',
     'focus-visible:outline-[var(--sniptale-color-text-secondary)]',
+    'data-[focus-restoration=pointer]:focus-visible:outline-none',
     'disabled:cursor-not-allowed disabled:opacity-55',
   ].join(' ');
 }
@@ -209,7 +210,7 @@ function getWrappedSegmentedOptionClassName(active: boolean) {
     'shadow-none outline-none',
     'shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--sniptale-color-accent)_24%,transparent)]',
     'transition-all duration-150 focus-visible:outline-none',
-    'focus-visible:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--sniptale-color-accent)_24%,transparent)]',
+    'focus-visible:not-data-[focus-restoration=pointer]:shadow-[inset_0_0_0_1px_var(--sniptale-color-focus-ring)]',
     'disabled:cursor-not-allowed disabled:opacity-55 disabled:shadow-none',
   ].join(' ');
 }
@@ -220,7 +221,8 @@ function getActiveSegmentedOptionClassName() {
     'rounded-[7px] border-none bg-transparent px-3 text-[12px] font-semibold leading-none',
     'text-[var(--sniptale-color-text-primary)] shadow-none outline-none',
     'transition-all duration-150 focus-visible:outline-none',
-    'focus-visible:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--sniptale-color-accent)_24%,transparent)]',
+    'focus-visible:shadow-[inset_0_0_0_1px_var(--sniptale-color-focus-ring)]',
+    'data-[focus-restoration=pointer]:focus-visible:shadow-none',
     'disabled:cursor-not-allowed disabled:opacity-55 disabled:shadow-none',
   ].join(' ');
 }

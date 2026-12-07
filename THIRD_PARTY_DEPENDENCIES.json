@@ -444,6 +444,20 @@
       "version": "7.0.143"
     },
     {
+      "archivePath": "LICENSES/dependencies/axe-core-4.14.1.txt",
+      "correspondingSourceUrl": "https://registry.npmjs.org/axe-core/-/axe-core-4.14.1.tgz",
+      "licenseExpression": "MPL-2.0",
+      "licenseSource": "node_modules/axe-core/LICENSE",
+      "licenseSourceKind": "installed-file",
+      "licenseStorageKind": "generated-copy",
+      "packageName": "axe-core",
+      "packagePath": "node_modules/axe-core",
+      "selectedLicense": "MPL-2.0",
+      "sha256": "af175b9d96ee93c21a036152e1b905b0b95304d4ae8c2c921c7609100ba8df7e",
+      "sourceUrl": "https://github.com/dequelabs/axe-core.git",
+      "version": "4.14.1"
+    },
+    {
       "archivePath": "LICENSES/dependencies/color-name-1.1.4.txt",
       "licenseExpression": "MIT",
       "licenseSource": "node_modules/color-name/LICENSE",

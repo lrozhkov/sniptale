@@ -1,4 +1,5 @@
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import { Download, RefreshCw } from 'lucide-react';
 import { createEventHistory } from '../../../../composition/persistence/diagnostics/event-history';
 import { createRuntimeLog } from '../../../../composition/persistence/diagnostics/runtime-log';
 import {
@@ -20,7 +21,23 @@ import {
 import { formatDateTime, translate, useAppLocale } from '../../../../platform/i18n';
 
 const buttonClass = getControlSecondaryButtonClassName({ density: 'compact' });
-const journalRowsClassName = 'min-h-0 flex-1 overflow-auto !p-0 select-text! [&_*]:select-text!';
+const journalRowsClassName = [
+  'min-h-0 flex-1 overflow-auto rounded-[4px] border border-[var(--sniptale-color-border-soft)]',
+  '!p-0 select-text! [&_*]:select-text!',
+].join(' ');
+const journalHeaderClassName = 'flex shrink-0 flex-wrap items-center justify-end gap-2';
+const journalFooterClassName = [
+  'flex shrink-0 flex-wrap items-center justify-between gap-2',
+  'border-t border-[var(--sniptale-color-border-soft)] pt-2',
+].join(' ');
+const journalTableHeadClassName = [
+  'sticky top-0 z-10 border-b border-[var(--sniptale-color-border-soft)]',
+  'bg-[rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_1)]',
+].join(' ');
+const journalFiltersClassName = [
+  'shrink-0 rounded-[4px] border border-[var(--sniptale-color-border-soft)] p-2.5',
+  'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-canvas)_35%,var(--sniptale-color-surface-panel)_65%)]',
+].join(' ');
 
 /** Mounted only while the user opens the journal; observes this small key without polling. */
 export function EventsLogsSection() {
@@ -38,64 +55,88 @@ export function EventsLogsSection() {
   return (
     <section
       aria-label={translate('settings.eventsLogs.title')}
-      className="flex min-h-[320px] h-full flex-col gap-3"
+      className="flex h-full min-h-[320px] flex-col gap-3"
     >
-      <div className="flex shrink-0 flex-wrap gap-2" data-ui="settings.events-log.actions">
-        <ProductActionButton
-          tone="secondary"
-          type="button"
-          className={buttonClass}
-          disabled={exporting}
-          onClick={() => {
-            void exportHistory();
-          }}
+      <div className={journalHeaderClassName}>
+        <div
+          className="flex shrink-0 flex-wrap items-center gap-2"
+          data-ui="settings.events-log.actions"
+          data-group="exports"
         >
-          {translate(exporting ? 'settings.eventsLogs.exporting' : 'settings.eventsLogs.exportZip')}
-        </ProductActionButton>
-        <ProductActionButton
-          tone="secondary"
-          type="button"
-          className={buttonClass}
-          onClick={refresh}
-        >
-          {translate('settings.eventsLogs.refresh')}
-        </ProductActionButton>
-        <ProductActionButton
-          tone="secondary"
-          type="button"
-          className={buttonClass}
-          disabled={status !== 'ready' || !filtered.length}
-          onClick={exportLog}
-        >
-          {translate('settings.eventsLogs.export')}
-        </ProductActionButton>
+          <ProductActionButton
+            tone="secondary"
+            type="button"
+            data-ui="settings.events-log.export-recent"
+            className={buttonClass}
+            title={translate('settings.eventsLogs.exportHint')}
+            disabled={status !== 'ready' || !filtered.length}
+            onClick={exportLog}
+          >
+            <Download size={14} aria-hidden="true" />
+            {translate('settings.eventsLogs.export')}
+          </ProductActionButton>
+          <ProductActionButton
+            tone="secondary"
+            type="button"
+            data-ui="settings.events-log.export-history"
+            className={buttonClass}
+            title={translate('settings.eventsLogs.exportZipHint')}
+            disabled={exporting}
+            onClick={() => {
+              void exportHistory();
+            }}
+          >
+            <Download size={14} aria-hidden="true" />
+            {translate(
+              exporting ? 'settings.eventsLogs.exporting' : 'settings.eventsLogs.exportZip'
+            )}
+          </ProductActionButton>
+        </div>
       </div>
       <JournalFilters
         filters={filters}
         onChange={setFilters}
+        onRefresh={refresh}
         sources={runtimeEntries.map((entry) => entry.source)}
       />
       <div data-ui="events.logs.rows" className={journalRowsClassName}>
         {status !== 'ready' ? (
-          <p className="p-4 text-sm" role={status === 'error' ? 'alert' : 'status'}>
+          <p
+            className={[
+              'p-4 text-[13px] leading-[18px]',
+              status === 'error'
+                ? 'text-[var(--sniptale-color-danger)]'
+                : 'text-[var(--sniptale-color-text-secondary)]',
+            ].join(' ')}
+            role={status === 'error' ? 'alert' : 'status'}
+          >
             {translate(
               status === 'error' ? 'settings.eventsLogs.unavailable' : 'settings.eventsLogs.loading'
             )}
           </p>
         ) : !filtered.length ? (
-          <p className="p-4 text-sm" role="status">
+          <p
+            className="p-4 text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]"
+            role="status"
+          >
             {translate('settings.eventsLogs.empty')}
           </p>
         ) : (
           <JournalTable entries={filtered} locale={locale} />
         )}
       </div>
-      <div className="flex shrink-0 items-center justify-between gap-2">
-        <span className="text-xs" role="status">
-          {exportFailed
-            ? translate('settings.eventsLogs.exportFailed')
-            : `${filtered.length} / ${entries.length}`}
+      <div className={journalFooterClassName}>
+        <span
+          className="text-xs leading-4 tabular-nums text-[var(--sniptale-color-text-secondary)]"
+          role="status"
+        >
+          {`${filtered.length} / ${entries.length}`}
         </span>
+        {exportFailed ? (
+          <span role="alert" className="text-xs leading-4 text-[var(--sniptale-color-danger)]">
+            {translate('settings.eventsLogs.exportFailed')}
+          </span>
+        ) : null}
       </div>
     </section>
   );
@@ -250,15 +291,19 @@ function JournalTable({
     >
       <colgroup>
         <col className="w-44" />
-        <col className="w-40" />
+        <col className="w-52" />
         <col className="w-26" />
         <col />
         <col className="w-28" />
       </colgroup>
-      <thead className="sticky top-0 z-10 bg-[rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_1)]">
+      <thead className={journalTableHeadClassName}>
         <tr>
           {(['time', 'operation', 'status', 'message', 'details'] as const).map((key) => (
-            <th scope="col" key={key} className="px-2 py-2 font-medium">
+            <th
+              scope="col"
+              key={key}
+              className="px-2 py-2 font-medium text-[var(--sniptale-color-text-secondary)]"
+            >
               {translate(`settings.eventsLogs.${key}`)}
             </th>
           ))}
@@ -268,10 +313,10 @@ function JournalTable({
         {entries.map((entry, index) => (
           <tr
             key={`${entry.time}:${index}`}
-            className="border-t border-[var(--sniptale-color-border-soft)] align-top"
+            className="border-t border-[var(--sniptale-color-border-soft)] align-top first:border-t-0"
           >
             <td
-              className="whitespace-nowrap px-2 py-1.5"
+              className="whitespace-nowrap px-2 py-1.5 tabular-nums"
               title={`${entry.time} — ${entry.lastTime}`}
             >
               <time dateTime={entry.lastTime}>
@@ -374,24 +419,20 @@ type JournalFilterValues = { query: string; operation: string; outcome: string; 
 function JournalFilters({
   filters,
   onChange,
+  onRefresh,
   sources,
 }: {
   filters: JournalFilterValues;
   onChange(value: JournalFilterValues): void;
+  onRefresh(): void;
   sources: string[];
 }) {
   const search = useRef<HTMLInputElement>(null);
   const labelsId = useId();
   const searchLabel = translate('settings.eventsLogs.search');
-  useEffect(() => {
-    search.current?.focus();
-  }, []);
   const all = { value: 'all', label: translate('settings.eventsLogs.all') };
   return (
-    <div className="shrink-0 space-y-2 px-2 py-2">
-      <p className="text-xs text-[var(--sniptale-color-text-secondary)]">
-        {translate('settings.eventsLogs.retention')}
-      </p>
+    <div className={journalFiltersClassName}>
       <div className="flex flex-wrap items-end gap-2" data-ui="settings.events-log.filters">
         <div className="grid min-w-48 flex-1 gap-1">
           <span className="sniptale-parameter-name">{searchLabel}</span>
@@ -469,6 +510,16 @@ function JournalFilters({
             ]}
           />
         </div>
+        <ProductActionButton
+          tone="secondary"
+          type="button"
+          data-ui="settings.events-log.refresh"
+          className={`${buttonClass} shrink-0`}
+          onClick={onRefresh}
+        >
+          <RefreshCw size={14} aria-hidden="true" />
+          {translate('settings.eventsLogs.refresh')}
+        </ProductActionButton>
       </div>
     </div>
   );

@@ -32,6 +32,10 @@
   padding-top: 8px;
   background: var(--sniptale-color-surface-panel);
 }
+.sniptale-workspace-inspector-tabs[data-hide-section-heading='true'] > nav {
+  padding-top: 0;
+  padding-bottom: 6px;
+}
 .sniptale-workspace-inspector-tabs .review-inspector-tab {
   display: inline-flex;
   align-items: center;

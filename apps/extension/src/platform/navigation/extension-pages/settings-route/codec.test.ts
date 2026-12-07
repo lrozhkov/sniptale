@@ -51,22 +51,15 @@ describe('settings route codec', () => {
     expect(SETTINGS_SECTION_VIEWS).toMatchObject({
       'interface-browser': ['interface', 'context-menu'],
       annotations: ['borders', 'callouts', 'numbering', 'tags'],
+      'video-effects': ['animation', 'transition', 'audio'],
       'media-quality': ['image', 'video'],
       saving: ['settings', 'files', 'drafts', 'storage', 'templates', 'queue', 'connection'],
-      'editor-resources': [
-        'tools',
-        'palettes',
-        'surfaces',
-        'gradients',
-        'audio',
-        'backgrounds',
-        'icons',
-      ],
+      'editor-resources': ['palettes', 'surfaces', 'gradients', 'backgrounds', 'icons'],
       'ai-connections': ['integrations', 'chrome-ai'],
       'ai-prompts': ['templates', 'scenario-templates', 'prompts'],
       'native-app': ['connection'],
       'access-data': ['permissions', 'required-permissions', 'privacy', 'secret-protection'],
-      'settings-transfer': [],
+      'settings-transfer': ['export', 'import'],
       'events-logs': [],
     });
   });
@@ -79,7 +72,7 @@ describe('settings route codec', () => {
     ['storage-drafts', 'saving', 'drafts'],
     ['drafts', 'saving', 'drafts'],
     ['highlighter', 'annotations', 'borders'],
-    ['editor', 'editor-resources', 'tools'],
+    ['editor', 'editor-resources', 'palettes'],
     ['image', 'media-quality', 'image'],
     ['video', 'media-quality', 'video'],
     ['quickactions', 'quick-actions', undefined],
@@ -298,5 +291,106 @@ it('opens icon catalog management through the canonical Settings route', () => {
   expect(resolveSettingsRoute(buildSettingsRouteUrl(BASE, route))).toMatchObject({
     route,
     shouldReplace: false,
+  });
+});
+
+it('normalizes legacy editor-resources?view=tools bookmarks to palettes', () => {
+  const result = resolveSettingsRoute(`${BASE}?keep=1&section=editor-resources&view=tools#anchor`);
+  expect(result.route).toEqual({ section: 'editor-resources', view: 'palettes' });
+  expect(result.shouldReplace).toBe(true);
+  expect(result.source).toBe('legacy');
+  expect(result.normalizedUrl.searchParams.get('section')).toBe('editor-resources');
+  expect(result.normalizedUrl.searchParams.get('view')).toBe('palettes');
+  expect(result.normalizedUrl.searchParams.get('keep')).toBe('1');
+  expect(result.normalizedUrl.hash).toBe('#anchor');
+
+  const direct = resolveSettingsRoute(`${BASE}?section=editor-resources&keep=1#anchor`);
+  expect(direct.route).toEqual({ section: 'editor-resources', view: 'palettes' });
+  expect(direct.shouldReplace).toBe(false);
+  expect(direct.source).toBe('canonical');
+});
+
+it('redirects legacy editor-resources?view=audio bookmarks to video-effects?view=audio', () => {
+  const result = resolveSettingsRoute(`${BASE}?keep=1&section=editor-resources&view=audio#anchor`);
+  expect(result.route).toEqual({ section: 'video-effects', view: 'audio' });
+  expect(result.shouldReplace).toBe(true);
+  expect(result.source).toBe('legacy');
+  expect(result.normalizedUrl.searchParams.get('section')).toBe('video-effects');
+  expect(result.normalizedUrl.searchParams.get('view')).toBe('audio');
+  expect(result.normalizedUrl.searchParams.get('keep')).toBe('1');
+  expect(result.normalizedUrl.hash).toBe('#anchor');
+});
+
+it('supports canonical deep links and default first views for video-effects and settings-transfer', () => {
+  const directEffects = resolveSettingsRoute(`${BASE}?section=video-effects&keep=1#anchor`);
+  expect(directEffects.route).toEqual({ section: 'video-effects', view: 'animation' });
+  expect(directEffects.shouldReplace).toBe(false);
+  expect(directEffects.source).toBe('canonical');
+
+  const transitionUrl = buildSettingsRouteUrl(`${BASE}?keep=1#anchor`, {
+    section: 'video-effects',
+    view: 'transition',
+  });
+  expect(transitionUrl.toString()).toBe(
+    `${BASE}?keep=1&section=video-effects&view=transition#anchor`
+  );
+  expect(resolveSettingsRoute(transitionUrl)).toMatchObject({
+    route: { section: 'video-effects', view: 'transition' },
+    shouldReplace: false,
+    source: 'canonical',
+  });
+  expect(
+    updateSettingsRouteView({ section: 'video-effects', view: 'animation' }, 'transition')
+  ).toEqual({
+    section: 'video-effects',
+    view: 'transition',
+  });
+  const audioUrl = buildSettingsRouteUrl(`${BASE}?keep=1#anchor`, {
+    section: 'video-effects',
+    view: 'audio',
+  });
+  expect(audioUrl.toString()).toBe(`${BASE}?keep=1&section=video-effects&view=audio#anchor`);
+  expect(resolveSettingsRoute(audioUrl)).toMatchObject({
+    route: { section: 'video-effects', view: 'audio' },
+    shouldReplace: false,
+    source: 'canonical',
+  });
+  expect(
+    updateSettingsRouteView({ section: 'video-effects', view: 'transition' }, 'audio')
+  ).toEqual({
+    section: 'video-effects',
+    view: 'audio',
+  });
+  expect(resolveSettingsRoute(`${BASE}?section=video-effects&view=missing`)).toMatchObject({
+    route: { section: 'video-effects', view: 'animation' },
+    shouldReplace: true,
+    source: 'invalid',
+  });
+
+  const directTransfer = resolveSettingsRoute(`${BASE}?section=settings-transfer&keep=1#anchor`);
+  expect(directTransfer.route).toEqual({ section: 'settings-transfer', view: 'export' });
+  expect(directTransfer.shouldReplace).toBe(false);
+  expect(directTransfer.source).toBe('canonical');
+
+  const importUrl = buildSettingsRouteUrl(`${BASE}?keep=1#anchor`, {
+    section: 'settings-transfer',
+    view: 'import',
+  });
+  expect(importUrl.toString()).toBe(`${BASE}?keep=1&section=settings-transfer&view=import#anchor`);
+  expect(resolveSettingsRoute(importUrl)).toMatchObject({
+    route: { section: 'settings-transfer', view: 'import' },
+    shouldReplace: false,
+    source: 'canonical',
+  });
+  expect(
+    updateSettingsRouteView({ section: 'settings-transfer', view: 'export' }, 'import')
+  ).toEqual({
+    section: 'settings-transfer',
+    view: 'import',
+  });
+  expect(resolveSettingsRoute(`${BASE}?section=settings-transfer&view=missing`)).toMatchObject({
+    route: { section: 'settings-transfer', view: 'export' },
+    shouldReplace: true,
+    source: 'invalid',
   });
 });

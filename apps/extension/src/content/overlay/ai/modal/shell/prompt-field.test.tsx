@@ -18,6 +18,7 @@ vi.mock('../../../../voice-input/button', () => ({
   ),
 }));
 
+import { translate } from '../../../../../platform/i18n';
 import { AIModalPromptField } from './prompt-field';
 
 let container: HTMLDivElement;
@@ -166,7 +167,154 @@ describe('AI Modal prompt voice control', () => {
       textarea.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
-    expect(textarea.style.height).toBe('136px');
+    expect(textarea.style.height).toBe('120px');
     expect(textarea.style.overflowY).toBe('auto');
+  });
+
+  it('resizes on drawer-only width changes without height feedback loops', async () => {
+    let resizeCallback: ResizeObserverCallback | null = null;
+    let observerInstance: ResizeObserver | null = null;
+    const observedElements = new Set<Element>();
+
+    function MockResizeObserver(callback: ResizeObserverCallback): ResizeObserver {
+      resizeCallback = callback;
+      const instance: ResizeObserver = {
+        observe(target: Element): void {
+          observedElements.add(target);
+        },
+        unobserve(target: Element): void {
+          observedElements.delete(target);
+        },
+        disconnect(): void {
+          observedElements.clear();
+        },
+      };
+      observerInstance = instance;
+      return instance;
+    }
+
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+
+    let drawerWidth = 760;
+    container.className = 'sniptale-ai-drawer';
+    Object.defineProperty(container, 'clientWidth', {
+      configurable: true,
+      get: () => drawerWidth,
+    });
+    Object.defineProperty(container, 'clientHeight', {
+      configurable: true,
+      value: 720,
+    });
+    vi.spyOn(container, 'getBoundingClientRect').mockImplementation(() => ({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: drawerWidth,
+      bottom: 720,
+      width: drawerWidth,
+      height: 720,
+      toJSON: () => ({}),
+    }));
+
+    const flushFrame = async () => {
+      await act(async () => {
+        await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
+      });
+    };
+
+    const emitResize = (entries: Array<{ target: Element; width: number; height: number }>) => {
+      if (!resizeCallback || !observerInstance) {
+        throw new Error('Expected ResizeObserver to be registered');
+      }
+      const mapped = entries.map(
+        ({ target, width, height }) =>
+          ({
+            target,
+            borderBoxSize: [{ inlineSize: width, blockSize: height }],
+            contentBoxSize: [{ inlineSize: width, blockSize: height }],
+            contentRect: {
+              x: 0,
+              y: 0,
+              top: 0,
+              left: 0,
+              right: width,
+              bottom: height,
+              width,
+              height,
+              toJSON: () => ({}),
+            },
+            devicePixelContentBoxSize: [],
+          }) as unknown as ResizeObserverEntry
+      );
+      resizeCallback(mapped, observerInstance);
+    };
+
+    renderField();
+    const textarea = container.querySelector<HTMLTextAreaElement>('#ai-prompt');
+    const composerBox = container.querySelector<HTMLElement>('.sniptale-ai-drawer-composer-box');
+    if (!textarea || !composerBox) {
+      throw new Error('Expected prompt textarea and composer box');
+    }
+
+    expect(observedElements.has(container)).toBe(true);
+    expect(observedElements.has(composerBox)).toBe(true);
+    expect(textarea.style.height).toBe('60px');
+    expect(textarea.style.overflowY).toBe('hidden');
+
+    let scrollHeightReads = 0;
+    Object.defineProperty(textarea, 'scrollHeight', {
+      configurable: true,
+      get: () => {
+        scrollHeightReads += 1;
+        if (drawerWidth <= 360) return 168;
+        if (drawerWidth <= 480) return 92;
+        return 42;
+      },
+    });
+
+    // Narrow drawer 760 -> 360 without window resize or prompt changes.
+    drawerWidth = 360;
+    emitResize([
+      { target: container, width: 360, height: 720 },
+      { target: composerBox, width: 336, height: 96 },
+    ]);
+    await flushFrame();
+
+    expect(textarea.style.height).toBe('120px');
+    expect(textarea.style.overflowY).toBe('auto');
+
+    // Height-only changes on the composer box must not trigger a ResizeObserver feedback loop.
+    const readsAfterNarrow = scrollHeightReads;
+    emitResize([{ target: composerBox, width: 336, height: 156 }]);
+    await flushFrame();
+    expect(scrollHeightReads).toBe(readsAfterNarrow);
+
+    // Intermediate width preserves 60-120px autosize without a scrollbar when content fits.
+    drawerWidth = 480;
+    emitResize([{ target: container, width: 480, height: 720 }]);
+    await flushFrame();
+    expect(textarea.style.height).toBe('92px');
+    expect(textarea.style.overflowY).toBe('hidden');
+
+    // Widening back to 760 shrinks back to 60px with overflow hidden.
+    drawerWidth = 760;
+    emitResize([{ target: container, width: 760, height: 720 }]);
+    await flushFrame();
+    expect(textarea.style.height).toBe('60px');
+    expect(textarea.style.overflowY).toBe('hidden');
+  });
+
+  it('keeps a screen-reader instruction label associated with the prompt textarea', () => {
+    renderField();
+    const label = container.querySelector<HTMLLabelElement>(
+      '[data-ui="content.ai-drawer.prompt-label"]'
+    );
+    const textarea = container.querySelector<HTMLTextAreaElement>('#ai-prompt');
+
+    expect(label).not.toBeNull();
+    expect(label?.classList.contains('sr-only')).toBe(true);
+    expect(label?.htmlFor).toBe(textarea?.id);
+    expect(label?.textContent).toBe(translate('aiModal.promptLabel'));
   });
 });

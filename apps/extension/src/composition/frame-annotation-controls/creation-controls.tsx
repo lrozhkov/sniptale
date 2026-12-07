@@ -1,7 +1,11 @@
 import type { StandaloneAnnotationCreationOptions } from '../../features/highlighter/contracts';
-import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { CalloutSettings } from '@sniptale/runtime-contracts/highlighter/callout';
 import type { StepBadgeSettings } from '@sniptale/runtime-contracts/highlighter/step-badge';
+import {
+  focusFirstActionableControl,
+  isKeyboardInputModalityActive,
+} from '@sniptale/ui/floating-interactions/toolbar-navigation';
 import {
   createDefaultFrameCallout,
   createDefaultFrameStepBadge,
@@ -11,6 +15,7 @@ import {
   FrameStyleCreationButton,
   type FrameAnnotationMenuDirectionResolver,
 } from './creation-buttons';
+import { useFloatingFocusOwner } from './popover/hooks';
 import { FrameAnnotationPopoverMeasurementContext } from './popover/position';
 import { FrameCreationPopovers } from './creation-popovers';
 import type {
@@ -71,6 +76,13 @@ export function FrameAnnotationCreationControls(props: FrameAnnotationCreationCo
   const calloutRef = useRef<HTMLButtonElement>(null);
   const stepBadgeRef = useRef<HTMLButtonElement>(null);
   const [, refreshMeasurements] = useReducer((value) => value + 1, 0);
+  useCreationPortalKeyboardFocus({
+    activeMenu,
+    calloutRef,
+    frameRef,
+    portalTarget: props.portalTarget,
+    stepBadgeRef,
+  });
 
   const update = (patch: Partial<FrameAnnotationCreationSettings>) => {
     props.onChange({ ...props.settings, ...patch });
@@ -246,4 +258,98 @@ function useStandaloneCreationSelection({
       },
     },
   };
+}
+
+function resolveCreationTrigger(
+  menu: FrameAnnotationCreationMenu | null,
+  refs: {
+    calloutRef: RefObject<HTMLButtonElement | null>;
+    frameRef: RefObject<HTMLButtonElement | null>;
+    stepBadgeRef: RefObject<HTMLButtonElement | null>;
+  }
+): HTMLButtonElement | null {
+  if (menu === 'frame') return refs.frameRef.current;
+  if (menu === 'callout') return refs.calloutRef.current;
+  if (menu === 'step-badge') return refs.stepBadgeRef.current;
+  return null;
+}
+
+function resolveOpenCreationPopover(
+  portalTarget: HTMLElement | DocumentFragment | ShadowRoot | undefined,
+  trigger: HTMLButtonElement | null
+): HTMLElement | null {
+  const triggerRoot = trigger?.getRootNode();
+  const fallbackScope: ParentNode =
+    typeof ShadowRoot !== 'undefined' && triggerRoot instanceof ShadowRoot
+      ? triggerRoot
+      : (trigger?.ownerDocument ?? document);
+  const scopes =
+    portalTarget && portalTarget !== fallbackScope
+      ? [portalTarget, fallbackScope]
+      : [fallbackScope];
+  for (const scope of scopes) {
+    const popovers = [...scope.querySelectorAll<HTMLElement>('.sniptale-main-toolbar-popover')];
+    for (let index = popovers.length - 1; index >= 0; index -= 1) {
+      const popover = popovers[index];
+      if (popover?.isConnected && !popover.hasAttribute('hidden')) return popover;
+    }
+  }
+  return null;
+}
+
+function useCreationPortalKeyboardFocus(args: {
+  activeMenu: FrameAnnotationCreationMenu | null;
+  calloutRef: RefObject<HTMLButtonElement | null>;
+  frameRef: RefObject<HTMLButtonElement | null>;
+  portalTarget?: HTMLElement | DocumentFragment | ShadowRoot | undefined;
+  stepBadgeRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const { activeMenu, calloutRef, frameRef, portalTarget, stepBadgeRef } = args;
+  const focusOwner = useFloatingFocusOwner();
+  const previousMenuRef = useRef<FrameAnnotationCreationMenu | null>(null);
+
+  useEffect(() => {
+    const previousMenu = previousMenuRef.current;
+    previousMenuRef.current = activeMenu;
+    if (!activeMenu || activeMenu === previousMenu) return;
+    const trigger = resolveCreationTrigger(activeMenu, { calloutRef, frameRef, stepBadgeRef });
+    const keyboard = focusOwner
+      ? focusOwner.isKeyboardNavigation()
+      : isKeyboardInputModalityActive(trigger);
+    if (!keyboard) return;
+
+    const focusPortal = () =>
+      Boolean(focusFirstActionableControl(resolveOpenCreationPopover(portalTarget, trigger)));
+    if (focusPortal()) return;
+    const view = trigger?.ownerDocument.defaultView ?? window;
+    if (typeof view.requestAnimationFrame !== 'function') return;
+    const frameId = view.requestAnimationFrame(() => {
+      focusPortal();
+    });
+    return () => view.cancelAnimationFrame(frameId);
+  }, [activeMenu, calloutRef, focusOwner, frameRef, portalTarget, stepBadgeRef]);
+
+  useEffect(() => {
+    if (!activeMenu) return;
+    const trigger = resolveCreationTrigger(activeMenu, { calloutRef, frameRef, stepBadgeRef });
+    if (!trigger) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.key !== 'Tab' ||
+        event.shiftKey ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey
+      ) {
+        return;
+      }
+      const popover = resolveOpenCreationPopover(portalTarget, trigger);
+      if (popover && focusFirstActionableControl(popover)) {
+        event.preventDefault();
+      }
+    };
+    trigger.addEventListener('keydown', onKeyDown);
+    return () => trigger.removeEventListener('keydown', onKeyDown);
+  }, [activeMenu, calloutRef, frameRef, portalTarget, stepBadgeRef]);
 }

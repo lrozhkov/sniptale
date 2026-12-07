@@ -1,4 +1,3 @@
-import { isSelectAllShortcut } from '../../../../features/keyboard-shortcuts/hotkeys';
 import { handleEditorWindowKeyDown, handleEditorWindowKeyUp } from '../../input';
 import { completeDrawSessionOnEnterFromBindings } from '../draw-session-completion';
 import type {
@@ -9,7 +8,7 @@ import type { RuntimeWindowKeyboardBindings } from './types';
 
 export function createRuntimeWindowKeyDownHandler(bindings: RuntimeWindowKeyboardBindings) {
   return (event: KeyboardEvent) => {
-    if (event.defaultPrevented && isSelectAllShortcut(event)) return;
+    if (event.defaultPrevented || event.isComposing) return;
     const hasDrawSession = Boolean(bindings.getDrawSession?.());
     const result = handleEditorWindowKeyDown({
       canvas: bindings.getCanvas(),

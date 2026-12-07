@@ -293,7 +293,7 @@ describe('ToolbarSettingsDropdown', () => {
     const pinButton = findButton('content.toolbar.pinToTab');
 
     act(() => {
-      pinButton?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      pinButton?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
 
     expect(onPinToTabChange).toHaveBeenCalledWith(true, { kind: 'trusted-content-event' });
@@ -312,7 +312,7 @@ describe('ToolbarSettingsDropdown', () => {
     const exitButton = findButton('content.toolbar.screenshotDisable');
 
     act(() => {
-      exitButton?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      exitButton?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
 
     expect(onDisableScreenshotMode).toHaveBeenCalledOnce();
@@ -356,7 +356,7 @@ it('shows manual orientation only in free placement and toggles with pointer and
   const toggle = [...container!.querySelectorAll('button')].find((button) =>
     button.textContent?.includes('content.toolbar.panelFreePlacement')
   )!;
-  act(() => toggle.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+  act(() => toggle.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
   expect(onFreePlacementChange).toHaveBeenLastCalledWith(true);
   renderSettingsDropdown({ freePlacement: true, onFreePlacementChange });
   expect(container?.textContent).toContain('content.toolbar.panelHorizontal');

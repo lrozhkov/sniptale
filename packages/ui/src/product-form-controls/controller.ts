@@ -12,8 +12,10 @@ import {
 
 import { useGlassSelectOverlay } from '../glass-select/overlay-state';
 import { useResolvedPortalTheme } from '../theme/safe-portal';
+import { filterProductSelectOptions } from './helpers';
 import {
   createOptionKeyDownHandler,
+  createSearchKeyDownHandler,
   createTriggerKeyDownHandler,
   findAdjacentEnabledIndex,
   findBoundaryEnabledIndex,
@@ -21,12 +23,19 @@ import {
   type ProductSelectControllerOption,
 } from './navigation';
 
-interface ProductSelectControllerArgs<T extends ProductSelectControllerOption> {
+interface ProductSelectSearchableOption extends ProductSelectControllerOption {
+  description?: string;
+  label: string;
+}
+
+interface ProductSelectControllerArgs<T extends ProductSelectSearchableOption> {
   disabled: boolean;
   menuPlacement?: 'auto' | 'bottom';
   menuWidth?: number;
   onChange: (value: string) => void;
+  restoreFocusOnSelect?: boolean;
   options: readonly T[];
+  searchable?: boolean;
   value: string;
 }
 
@@ -38,12 +47,12 @@ function useProductSelectOverlay(
   isOpen: boolean,
   setIsOpen: Dispatch<SetStateAction<boolean>>,
   placement: 'auto' | 'bottom',
-  menuWidth?: number
+  menuWidth: number | undefined,
+  onEscapeDismiss: () => void
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const portalTheme = useResolvedPortalTheme(containerRef.current);
   const { portalStyle } = useGlassSelectOverlay({
     portal: true,
@@ -53,6 +62,7 @@ function useProductSelectOverlay(
     menuRef,
     placement,
     ...(menuWidth === undefined ? {} : { menuWidth }),
+    onEscapeDismiss,
   });
 
   return {
@@ -61,7 +71,6 @@ function useProductSelectOverlay(
     optionRefs,
     portalStyle,
     portalTheme,
-    triggerRef,
   };
 }
 
@@ -88,19 +97,30 @@ function focusActiveOption(optionRefs: Array<HTMLButtonElement | null>, activeIn
   }
 }
 
+function focusSelectTrigger(trigger: HTMLButtonElement | null) {
+  if (trigger?.isConnected && !trigger.disabled) {
+    trigger.focus({ preventScroll: true });
+  }
+}
+
 function createCloseMenu(args: {
   setActiveIndex: (index: number) => void;
   setIsOpen: Dispatch<SetStateAction<boolean>>;
+  setSearchQuery: Dispatch<SetStateAction<string>>;
   triggerRef: MutableRefObject<HTMLButtonElement | null>;
 }) {
-  return (restoreFocus = false) => {
+  return (restoreFocus: boolean | 'sequential' = false) => {
     args.setIsOpen(false);
     args.setActiveIndex(-1);
+    args.setSearchQuery('');
 
     if (restoreFocus) {
-      queueMicrotask(() => {
-        args.triggerRef.current?.focus();
-      });
+      focusSelectTrigger(args.triggerRef.current);
+      if (restoreFocus === true) {
+        queueMicrotask(() => {
+          focusSelectTrigger(args.triggerRef.current);
+        });
+      }
     }
   };
 }
@@ -125,26 +145,59 @@ function createOpenMenu(args: {
 function createHandleSelect<T extends ProductSelectControllerOption>(args: {
   closeMenu: (restoreFocus?: boolean) => void;
   onChange: (value: string) => void;
+  restoreFocusOnSelect: boolean;
 }) {
   return (option: T) => {
     if (!option.disabled) {
       args.onChange(option.value);
-      args.closeMenu(true);
+      args.closeMenu(args.restoreFocusOnSelect);
     }
   };
+}
+
+function useSearchInputFocus(
+  searchable: boolean,
+  isOpen: boolean,
+  isPositioned: boolean,
+  searchInputRef: MutableRefObject<HTMLInputElement | null>
+) {
+  useEffect(() => {
+    if (searchable && isOpen && isPositioned) {
+      searchInputRef.current?.focus({ preventScroll: true });
+    }
+  }, [isOpen, isPositioned, searchInputRef, searchable]);
 }
 
 function useActiveOptionFocus(
   activeIndex: number,
   isOpen: boolean,
   isPositioned: boolean,
-  optionRefs: MutableRefObject<Array<HTMLButtonElement | null>>
+  optionRefs: MutableRefObject<Array<HTMLButtonElement | null>>,
+  searchable: boolean
 ) {
   useEffect(() => {
-    if (isOpen && isPositioned) {
-      focusActiveOption(optionRefs.current, activeIndex);
+    if (!isOpen || !isPositioned || activeIndex < 0) {
+      return;
     }
-  }, [activeIndex, isOpen, isPositioned, optionRefs]);
+
+    if (searchable) {
+      optionRefs.current[activeIndex]?.scrollIntoView?.({ block: 'nearest' });
+      return;
+    }
+
+    focusActiveOption(optionRefs.current, activeIndex);
+  }, [activeIndex, isOpen, isPositioned, optionRefs, searchable]);
+}
+
+function useResetSearchQueryOnClose(
+  isOpen: boolean,
+  setSearchQuery: Dispatch<SetStateAction<string>>
+) {
+  useEffect(() => {
+    if (!isOpen) {
+      setSearchQuery('');
+    }
+  }, [isOpen, setSearchQuery]);
 }
 
 function useProductSelectMovement(
@@ -187,29 +240,75 @@ function createTriggerRefSetter(triggerRef: MutableRefObject<HTMLButtonElement |
   };
 }
 
-function createControllerHandlers<T extends ProductSelectControllerOption>(args: {
-  closeMenu: (restoreFocus?: boolean) => void;
+function createSearchChangeHandler<T extends ProductSelectSearchableOption>(args: {
+  options: readonly T[];
+  setActiveValue: Dispatch<SetStateAction<string | null>>;
+  setSearchQuery: Dispatch<SetStateAction<string>>;
+  value: string;
+}) {
+  return (nextQuery: string) => {
+    args.setSearchQuery(nextQuery);
+    const nextVisibleOptions = filterProductSelectOptions(args.options, nextQuery);
+    const nextSelectedIndex = resolveSelectedIndex(nextVisibleOptions, args.value);
+    args.setActiveValue(
+      nextVisibleOptions[resolveOpenIndex(nextVisibleOptions, nextSelectedIndex)]?.value ?? null
+    );
+  };
+}
+
+function resolveValidActiveIndex(
+  options: readonly ProductSelectControllerOption[],
+  activeValue: string | null
+) {
+  if (activeValue === null) return -1;
+  return options.findIndex((option) => option.value === activeValue && !option.disabled);
+}
+
+function createControllerHandlers<T extends ProductSelectSearchableOption>(args: {
+  activeIndex: number;
+  closeMenu: (restoreFocus?: boolean | 'sequential') => void;
   isOpen: boolean;
   moveToAdjacent: (direction: 1 | -1, fallback: 'start' | 'end') => void;
   moveToBoundary: (direction: 'start' | 'end') => void;
+  restoreFocusOnSelect: boolean;
   onChange: (value: string) => void;
   openMenu: (nextIndex?: number) => void;
   options: readonly T[];
   selectedIndex: number;
   setActiveIndex: Dispatch<SetStateAction<number>>;
+  setActiveValue: Dispatch<SetStateAction<string | null>>;
+  setSearchQuery: Dispatch<SetStateAction<string>>;
   triggerRef: MutableRefObject<HTMLButtonElement | null>;
+  value: string;
+  visibleOptions: readonly T[];
 }) {
+  const handleSelect = createHandleSelect<T>({
+    closeMenu: args.closeMenu,
+    onChange: args.onChange,
+    restoreFocusOnSelect: args.restoreFocusOnSelect,
+  });
+
   return {
     handleOptionKeyDown: createOptionKeyDownHandler({
       closeMenu: args.closeMenu,
       moveToBoundary: args.moveToBoundary,
-      options: args.options,
+      options: args.visibleOptions,
       setActiveIndex: args.setActiveIndex,
     }),
-    handleSelect: createHandleSelect<T>({
-      closeMenu: args.closeMenu,
-      onChange: args.onChange,
+    handleSearchChange: createSearchChangeHandler({
+      options: args.options,
+      setActiveValue: args.setActiveValue,
+      setSearchQuery: args.setSearchQuery,
+      value: args.value,
     }),
+    handleSearchKeyDown: createSearchKeyDownHandler<T>({
+      activeIndex: args.activeIndex,
+      closeMenu: args.closeMenu,
+      moveToAdjacent: args.moveToAdjacent,
+      onSelect: handleSelect,
+      options: args.visibleOptions,
+    }),
+    handleSelect,
     handleToggle: createToggleHandler({
       closeMenu: args.closeMenu,
       isOpen: args.isOpen,
@@ -221,31 +320,51 @@ function createControllerHandlers<T extends ProductSelectControllerOption>(args:
       moveToAdjacent: args.moveToAdjacent,
       moveToBoundary: args.moveToBoundary,
       openMenu: args.openMenu,
-      options: args.options,
+      options: args.visibleOptions,
       selectedIndex: args.selectedIndex,
     }),
     setTriggerRef: createTriggerRefSetter(args.triggerRef),
   };
 }
 
-export function useProductSelectController<T extends ProductSelectControllerOption>(
+export function useProductSelectController<T extends ProductSelectSearchableOption>(
   args: ProductSelectControllerArgs<T>
 ) {
+  const searchable = Boolean(args.searchable);
   const [isOpen, setIsOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(-1);
+  const [activeValue, setActiveValue] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
   const menuId = useId();
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const visibleOptions = useMemo(
+    () => (searchable ? filterProductSelectOptions(args.options, searchQuery) : args.options),
+    [args.options, searchQuery, searchable]
+  );
+  const resolvedActiveIndex = resolveValidActiveIndex(visibleOptions, activeValue);
+  // Keep identity rather than an index, since an open menu's options may be reordered or removed.
+  const setActiveIndex: Dispatch<SetStateAction<number>> = (next) => {
+    setActiveValue((current) => {
+      const index =
+        typeof next === 'function' ? next(resolveValidActiveIndex(visibleOptions, current)) : next;
+      const option = visibleOptions[index];
+      return option && !option.disabled ? option.value : null;
+    });
+  };
+  const closeMenu = createCloseMenu({
+    setActiveIndex,
+    setIsOpen,
+    setSearchQuery,
+    triggerRef,
+  });
   const overlayState = useProductSelectOverlay(
     isOpen,
     setIsOpen,
     args.menuPlacement ?? 'auto',
-    args.menuWidth
+    args.menuWidth,
+    () => closeMenu(true)
   );
   const { selectedIndex, selectedOption } = useSelectedOption(args.options, args.value);
-  const closeMenu = createCloseMenu({
-    setActiveIndex,
-    setIsOpen,
-    triggerRef: overlayState.triggerRef,
-  });
   const openMenu = createOpenMenu({
     disabled: args.disabled,
     options: args.options,
@@ -253,26 +372,44 @@ export function useProductSelectController<T extends ProductSelectControllerOpti
     setActiveIndex,
     setIsOpen,
   });
-  const { moveToAdjacent, moveToBoundary } = useProductSelectMovement(args.options, setActiveIndex);
+  const { moveToAdjacent, moveToBoundary } = useProductSelectMovement(
+    visibleOptions,
+    setActiveIndex
+  );
   const isPortalReady = isPortalPositioned(overlayState.portalStyle);
 
-  useActiveOptionFocus(activeIndex, isOpen, isPortalReady, overlayState.optionRefs);
+  useResetSearchQueryOnClose(isOpen, setSearchQuery);
+  useSearchInputFocus(searchable, isOpen, isPortalReady, searchInputRef);
+  useActiveOptionFocus(
+    resolvedActiveIndex,
+    isOpen,
+    isPortalReady,
+    overlayState.optionRefs,
+    searchable
+  );
   const handlers = createControllerHandlers<T>({
+    activeIndex: resolvedActiveIndex,
     closeMenu,
     isOpen,
     moveToAdjacent,
     moveToBoundary,
     onChange: args.onChange,
+    restoreFocusOnSelect: args.restoreFocusOnSelect ?? true,
     openMenu,
     options: args.options,
     selectedIndex,
     setActiveIndex,
-    triggerRef: overlayState.triggerRef,
+    setActiveValue,
+    setSearchQuery,
+    triggerRef,
+    value: args.value,
+    visibleOptions,
   });
 
   return {
     controls: {
       ...handlers,
+      closeMenu,
       setActiveIndex,
     },
     overlay: {
@@ -281,12 +418,15 @@ export function useProductSelectController<T extends ProductSelectControllerOpti
       optionRefs: overlayState.optionRefs,
       portalStyle: overlayState.portalStyle,
       portalTheme: overlayState.portalTheme,
+      searchInputRef,
     },
     state: {
-      activeIndex,
+      activeIndex: resolvedActiveIndex,
       isOpen,
       menuId,
+      searchQuery,
       selectedOption,
+      visibleOptions,
     },
   };
 }

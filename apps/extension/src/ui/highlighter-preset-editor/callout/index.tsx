@@ -15,12 +15,19 @@ import { CalloutSettingsPositionGrid } from './position-grid';
 import { CalloutPresetPreview } from './thumbnail';
 import { useCalloutPresetEditorDraft } from './draft';
 import { usePresetEditorModalLifecycle } from '../modal-lifecycle';
-import { Eye } from 'lucide-react';
-import { editorPreviewFrameClassName } from '../constants';
 import { AnnotationTemplateTagAssignment } from '../../annotation-template-query';
 import { clonePaint } from '@sniptale/foundation/paint';
-import { useInspectorLayout } from '../../compact-inspector-controls/layout';
+import { OverflowHintScope } from '../../compact-inspector-controls/overflow-hint';
 import { InspectorFieldClear } from '../../compact-inspector-controls/text-field';
+import type { PresetEditorDialogContainer } from '../dialog-container';
+import {
+  PRESET_EDITOR_DIALOG_WIDTH,
+  PRESET_EDITOR_INSPECTOR_STYLE,
+  PREVIEW_FRAME_SWATCHES,
+  PresetEditorPreviewStage,
+  PreviewFrameColorSwatches,
+  type PreviewBackdrop,
+} from '../preview-stage';
 
 function getPresetPlacement(anchor: CalloutAnchor): CalloutPreset['placement'] {
   if (anchor === 'middle-left') return { anchor, side: 'left' };
@@ -66,6 +73,7 @@ function createInspectorSettings(
 }
 
 type CalloutPresetEditorProps = {
+  dialogContainer?: PresetEditorDialogContainer;
   isOpen: boolean;
   isNew?: boolean;
   isSaving: boolean;
@@ -88,33 +96,35 @@ function PresetEditorBody(props: {
   tagIds: string[];
 }) {
   const nameRef = useRef<HTMLInputElement>(null);
-  const inspector = useInspectorLayout();
-  const nameInput = (
-    <ProductInput
-      ref={nameRef}
-      aria-label={translate('highlighter.calloutPresets.editor.name')}
-      placeholder={translate('highlighter.calloutPresets.editor.name')}
-      maxLength={64}
-      onChange={(event) => props.setName(event.target.value)}
-      type="text"
-      value={props.name}
-    />
-  );
+  const [backdrop, setBackdrop] = useState<PreviewBackdrop>('light');
+  const [frameSwatch, setFrameSwatch] = useState(PREVIEW_FRAME_SWATCHES[0]!);
+  const frameColors = {
+    borderColor: frameSwatch.borderColor,
+    fillColor: frameSwatch.fillColor,
+  };
+
   return (
-    <ProductModalBody compact className="space-y-4">
-      <div>
-        <label
-          className={
-            inspector
-              ? 'mb-1 block text-[13px] leading-[18px] font-normal text-[var(--sniptale-color-text-secondary)]'
-              : 'mb-1.5 block text-xs text-[var(--sniptale-color-text-secondary)]'
-          }
-        >
-          {translate('highlighter.calloutPresets.editor.name')}
-        </label>
-        {inspector ? (
-          <div className="sniptale-text-value">
-            {nameInput}
+    <ProductModalBody compact className="space-y-3">
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-3">
+        <div className="min-w-0">
+          <label
+            className={[
+              'mb-1 block text-[13px] leading-[18px] font-normal',
+              'text-[var(--sniptale-color-text-secondary)]',
+            ].join(' ')}
+          >
+            {translate('highlighter.calloutPresets.editor.name')}
+          </label>
+          <div className="sniptale-text-value" data-framed="">
+            <ProductInput
+              ref={nameRef}
+              aria-label={translate('highlighter.calloutPresets.editor.name')}
+              placeholder={translate('highlighter.calloutPresets.editor.name')}
+              maxLength={64}
+              onChange={(event) => props.setName(event.target.value)}
+              type="text"
+              value={props.name}
+            />
             {props.name.length > 0 ? (
               <InspectorFieldClear
                 label={translate('highlighter.calloutPresets.editor.name')}
@@ -122,116 +132,166 @@ function PresetEditorBody(props: {
               />
             ) : null}
           </div>
-        ) : (
-          nameInput
-        )}
+        </div>
+        <div className="min-w-0">
+          <AnnotationTemplateTagAssignment onChange={props.setTagIds} value={props.tagIds} />
+        </div>
       </div>
-      <AnnotationTemplateTagAssignment onChange={props.setTagIds} value={props.tagIds} />
       <div
-        className="grid grid-cols-1 items-start gap-4 sm:grid-cols-[176px_minmax(0,1fr)]"
+        className="grid grid-cols-[240px_minmax(0,1fr)] items-start gap-4"
         data-ui="shared.callout-preset-editor.layout"
       >
-        <div className="flex-shrink-0" data-ui="shared.callout-preset-editor.preview-panel">
-          <div className="mb-2 flex items-center gap-1 text-xs text-[var(--sniptale-color-text-secondary)]">
-            <Eye aria-hidden="true" size={12} />
-            {translate('highlighter.editor.previewLabel')}
-          </div>
-          <div className={`${editorPreviewFrameClassName} flex items-center justify-center`}>
-            <CalloutPresetPreview editor placement={props.placement} style={props.style} />
-          </div>
-        </div>
-        <CalloutManualSettings
-          manageSurfaceStyles
-          settings={createInspectorSettings(props.content, props.placement, props.style)}
-          positionSection={
-            <div className="grid gap-2" data-ui="shared.callout-preset-editor.position">
-              <div className="text-[11px] font-semibold text-[var(--sniptale-color-text-secondary)]">
-                {translate('highlighter.calloutPresets.editor.defaultPosition')}
-              </div>
-              <CalloutSettingsPositionGrid
-                anchor={props.placement.anchor}
-                layout="square"
-                onChange={(anchor) =>
-                  props.setPlacement({
-                    ...getPresetPlacement(anchor),
-                    connectorAttachments: props.placement.connectorAttachments ?? {
-                      block: { mode: 'auto' },
-                      frame: { mode: 'auto' },
-                    },
-                  })
-                }
-              />
-            </div>
+        <PresetEditorPreviewStage
+          backdrop={backdrop}
+          controls={
+            <PreviewFrameColorSwatches onSelect={setFrameSwatch} selectedId={frameSwatch.id} />
           }
-          onChange={(patch) => {
-            if (patch.content?.titleText !== undefined) {
-              props.setContent({ titleText: patch.content.titleText });
+          dataUi="shared.callout-preset-editor.preview-panel"
+          onBackdropChange={setBackdrop}
+        >
+          <CalloutPresetPreview
+            editor
+            frameColors={frameColors}
+            placement={props.placement}
+            style={props.style}
+          />
+        </PresetEditorPreviewStage>
+        <div className="min-w-0" style={PRESET_EDITOR_INSPECTOR_STYLE}>
+          <CalloutManualSettings
+            frameColors={frameColors}
+            settings={createInspectorSettings(props.content, props.placement, props.style)}
+            positionSection={
+              <div className="grid gap-2" data-ui="shared.callout-preset-editor.position">
+                <div className="text-[12px] leading-4 font-medium text-[var(--sniptale-color-text-secondary)]">
+                  {translate('highlighter.calloutPresets.editor.defaultPosition')}
+                </div>
+                <CalloutSettingsPositionGrid
+                  anchor={props.placement.anchor}
+                  layout="square"
+                  onChange={(anchor) =>
+                    props.setPlacement({
+                      ...getPresetPlacement(anchor),
+                      connectorAttachments: props.placement.connectorAttachments ?? {
+                        block: { mode: 'auto' },
+                        frame: { mode: 'auto' },
+                      },
+                    })
+                  }
+                />
+              </div>
             }
-            props.setStyle(applyStylePatch(props.style, patch));
-          }}
-        />
+            onChange={(patch) => {
+              if (patch.content?.titleText !== undefined) {
+                props.setContent({ titleText: patch.content.titleText });
+              }
+              props.setStyle(applyStylePatch(props.style, patch));
+            }}
+          />
+        </div>
       </div>
     </ProductModalBody>
   );
 }
 
 export function CalloutPresetEditor(props: CalloutPresetEditorProps) {
+  const DialogContainer = props.dialogContainer;
   const locale = useAppLocale();
   const modalRootRef = useRef<HTMLDivElement>(null);
   const [tagIds, setTagIds] = useState<string[]>([]);
+  const [initialTagIds, setInitialTagIds] = useState<string[]>([]);
   const source = props.preset;
   const draft = useCalloutPresetEditorDraft({ isOpen: props.isOpen, locale, source });
   useEffect(() => {
-    if (props.isOpen) setTagIds(props.isNew ? [] : (source.tagIds ?? []));
+    if (props.isOpen) {
+      const nextTagIds = props.isNew ? [] : (source.tagIds ?? []);
+      setTagIds(nextTagIds);
+      setInitialTagIds(nextTagIds);
+    }
   }, [props.isNew, props.isOpen, source.id, source.tagIds]);
   usePresetEditorModalLifecycle({
-    isOpen: props.isOpen && Boolean(draft.style && draft.preset),
+    isOpen: !DialogContainer && props.isOpen && Boolean(draft.style && draft.preset),
     modalRootRef,
     onClose: props.onClose,
   });
   if (!props.isOpen || !draft.style || !draft.preset) return null;
   const preset = draft.preset;
+  const title = translate(
+    props.isNew
+      ? 'highlighter.calloutPresets.editor.newTitle'
+      : 'highlighter.calloutPresets.editor.editTitle'
+  );
+  const hasUnsavedChanges =
+    draft.hasUnsavedChanges || JSON.stringify(tagIds) !== JSON.stringify(initialTagIds);
+  const body = (
+    <OverflowHintScope>
+      <PresetEditorBody
+        content={preset.content}
+        name={draft.name}
+        placement={draft.placement}
+        setName={draft.setName}
+        setTagIds={setTagIds}
+        setContent={draft.setContent}
+        setPlacement={draft.setPlacement}
+        setStyle={draft.setStyle}
+        style={draft.style}
+        tagIds={tagIds}
+      />
+    </OverflowHintScope>
+  );
+  const resetProps =
+    source.origin === 'system' && source.customized === true && props.onReset
+      ? { onReset: props.onReset }
+      : {};
+  const save = () => void props.onSave({ ...preset, tagIds });
+
+  if (DialogContainer) {
+    return (
+      <DialogContainer
+        dialogClassName="sniptale-highlighter-preset-editor-dialog"
+        title={title}
+        onClose={props.onClose}
+        closeDisabled={props.isSaving}
+        hasUnsavedChanges={hasUnsavedChanges}
+        width={PRESET_EDITOR_DIALOG_WIDTH}
+      >
+        {({ requestClose }) => (
+          <>
+            {body}
+            <HighlighterPresetEditorFooter
+              cancelDisabled={props.isSaving}
+              resetLabel={translate('highlighter.calloutPresets.reset')}
+              isSaving={props.isSaving}
+              name={draft.name}
+              onClose={requestClose}
+              {...resetProps}
+              onSave={save}
+            />
+          </>
+        )}
+      </DialogContainer>
+    );
+  }
+
   return (
     <div ref={modalRootRef} style={{ display: 'contents' }}>
       <ProductModal
         dialogClassName="sniptale-highlighter-preset-editor-dialog"
         isOpen
-        width="660px"
+        width={PRESET_EDITOR_DIALOG_WIDTH}
         maxWidth="94vw"
         maxHeight="86vh"
         scrollable
         onClose={props.onClose}
       >
-        <ProductModalHeader
-          compact
-          title={translate(
-            props.isNew
-              ? 'highlighter.calloutPresets.editor.newTitle'
-              : 'highlighter.calloutPresets.editor.editTitle'
-          )}
-          onClose={props.onClose}
-        />
-        <PresetEditorBody
-          content={preset.content}
-          name={draft.name}
-          placement={draft.placement}
-          setName={draft.setName}
-          setTagIds={setTagIds}
-          setContent={draft.setContent}
-          setPlacement={draft.setPlacement}
-          setStyle={draft.setStyle}
-          style={draft.style}
-          tagIds={tagIds}
-        />
+        <ProductModalHeader compact title={title} onClose={props.onClose} />
+        {body}
         <HighlighterPresetEditorFooter
           resetLabel={translate('highlighter.calloutPresets.reset')}
           isSaving={props.isSaving}
           name={draft.name}
           onClose={props.onClose}
-          {...(source.origin === 'system' && source.customized === true && props.onReset
-            ? { onReset: props.onReset }
-            : {})}
-          onSave={() => void props.onSave({ ...preset, tagIds })}
+          {...resetProps}
+          onSave={save}
         />
       </ProductModal>
     </div>

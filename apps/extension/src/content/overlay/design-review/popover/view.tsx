@@ -1,10 +1,8 @@
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useFloatingSurfaceWheelContainment } from '@sniptale/ui/floating-interactions/wheel';
 import { translate } from '../../../../platform/i18n';
-import { DesignReviewSettings } from '../settings/view';
 import type { DesignReviewActions, DesignReviewViewState } from '../types';
 import { DesignReviewActionMenu } from './action-menu';
 import { PageStyleCommentField } from './comment';
@@ -17,68 +15,45 @@ import {
   resolveDesignReviewPopoverPosition,
   useDesignReviewPopoverMetrics,
 } from './position';
-import { useContentUiScale } from '../../../platform/dom-host';
+import { queryContentUiElement, useContentUiScale } from '../../../platform/dom-host';
+import { InlineFeedbackDeleteConfirmation, restoreFeedbackFocus } from '../delete-confirmation';
 
-function DeleteConfirmation(props: { onCancel: () => void; onConfirm: () => void }) {
-  return (
-    <div
-      className={[
-        'min-w-0 border-t border-solid p-3',
-        'border-[color:var(--sniptale-color-border-soft)]',
-        'bg-[var(--sniptale-color-surface-panel)]',
-      ].join(' ')}
-      data-ui="content.design-review.delete-confirmation"
-    >
-      <div className="text-[14px] leading-5 font-semibold">
-        {translate('content.designReview.deleteConfirmTitle')}
-      </div>
-      <p className="mt-1 text-xs leading-5 text-[var(--sniptale-color-text-secondary)]">
-        {translate('content.designReview.deleteConfirmBody')}
-      </p>
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <ProductActionButton
-          compact
-          tone="secondary"
-          type="button"
-          className={[
-            'h-9 rounded-[8px] border border-[color:var(--sniptale-color-border-soft)] text-xs font-semibold',
-            'hover:bg-[var(--sniptale-color-surface-input)] active:bg-[var(--sniptale-color-surface-hover)]',
-            'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-accent)]',
-          ].join(' ')}
-          onClick={props.onCancel}
-        >
-          {translate('content.designReview.cancel')}
-        </ProductActionButton>
-        <ProductActionButton
-          compact
-          tone="danger"
-          type="button"
-          className={[
-            'h-9 rounded-[8px] bg-[var(--sniptale-color-danger)] text-xs font-semibold text-white',
-            'hover:opacity-90 active:opacity-80',
-            'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-accent)]',
-          ].join(' ')}
-          onClick={props.onConfirm}
-        >
-          {translate('content.designReview.delete')}
-        </ProductActionButton>
-      </div>
-    </div>
+function useDesignReviewPopoverViewModel(props: {
+  deleteError?: boolean;
+  open: boolean;
+  state: DesignReviewViewState;
+}) {
+  const [deleteRequest, setDeleteRequest] = useState<{ element: Element; marker: number } | null>(
+    null
   );
-}
-
-function useDesignReviewPopoverViewModel(props: { open: boolean; state: DesignReviewViewState }) {
-  const [deleteRequested, setDeleteRequested] = useState(false);
   const popoverRef = useRef<HTMLElement | null>(null);
   const containedPopoverRef = useFloatingSurfaceWheelContainment(popoverRef);
-  const previousSelectionRef = useRef<Element | null>(null);
   const selectionElement = props.state.selection?.element ?? null;
-  const uiScale = useContentUiScale();
+  const marker = props.state.comment.marker;
   const active = Boolean(props.open && props.state.anchor && props.state.selection);
+  const deleteRequested = Boolean(
+    active &&
+    deleteRequest &&
+    selectionElement === deleteRequest.element &&
+    marker === deleteRequest.marker
+  );
+  const setDeleteRequested = (requested: boolean) => {
+    setDeleteRequest(
+      requested && selectionElement && marker !== null
+        ? { element: selectionElement, marker }
+        : null
+    );
+  };
+  const uiScale = useContentUiScale();
   const metrics = useDesignReviewPopoverMetrics({
     active,
     elementRef: popoverRef,
-    measurementKey: `${props.state.selection?.domPath ?? ''}:${props.state.settingsOpen}:${deleteRequested}`,
+    measurementKey: [
+      props.state.selection?.domPath ?? '',
+      props.state.comment.marker ?? '',
+      props.deleteError ? '1' : '0',
+      deleteRequested ? 'confirm' : '',
+    ].join(':'),
     uiScale,
   });
   const anchor = props.state.anchor
@@ -90,7 +65,7 @@ function useDesignReviewPopoverViewModel(props: { open: boolean; state: DesignRe
       y: DESIGN_REVIEW_POPOVER_VIEWPORT_GAP,
     },
     readDesignReviewPopoverTargetRect(selectionElement, uiScale),
-    props.state.settingsOpen,
+    false,
     metrics
   );
   const drag = useDesignReviewPopoverDrag({
@@ -103,19 +78,8 @@ function useDesignReviewPopoverViewModel(props: { open: boolean; state: DesignRe
   });
 
   useEffect(() => {
-    if (!props.open) {
-      setDeleteRequested(false);
-      return;
-    }
-    if (previousSelectionRef.current !== selectionElement) {
-      previousSelectionRef.current = selectionElement;
-      setDeleteRequested(false);
-    }
-  }, [props.open, selectionElement]);
-
-  useEffect(() => {
-    if (props.state.settingsOpen) setDeleteRequested(false);
-  }, [props.state.settingsOpen]);
+    if (!deleteRequested && deleteRequest) setDeleteRequest(null);
+  }, [deleteRequested, deleteRequest]);
 
   return {
     basePosition,
@@ -123,21 +87,39 @@ function useDesignReviewPopoverViewModel(props: { open: boolean; state: DesignRe
     deleteRequested,
     drag,
     setDeleteRequested,
+    popoverRef,
     uiScale,
   };
 }
 
 function ElementIdentity(props: {
+  marker: number | null;
   selection: NonNullable<DesignReviewViewState['selection']>;
   text: DesignReviewViewState['text'];
 }) {
   const elementText = props.selection.element.textContent?.trim() || props.text.preview;
   return (
     <>
+      {props.marker !== null ? (
+        <span
+          className={[
+            'inline-flex h-5 shrink-0 items-center rounded-[4px] border px-1.5',
+            'border-[color:var(--sniptale-color-border-soft)]',
+            'bg-[var(--sniptale-color-surface-input)]',
+            'text-[11px] font-medium leading-none tabular-nums',
+            'text-[var(--sniptale-color-text-primary)]',
+          ].join(' ')}
+          data-ui="content.design-review.marker-badge"
+          title={`${translate('content.designReview.markerNumberLabel')} #${props.marker}`}
+        >
+          #{props.marker}
+        </span>
+      ) : null}
       <span
         className={[
-          'shrink-0 rounded-[4px] text-xs text-[var(--sniptale-color-text-dim)] outline-none',
-          'focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-accent)]',
+          'shrink-0 rounded-[4px] bg-[var(--sniptale-color-surface-input)] px-1.5 py-0.5',
+          'font-mono text-[10px] font-medium leading-none text-[var(--sniptale-color-text-secondary)] outline-none',
+          'focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-border-strong)]',
         ].join(' ')}
         data-ui="content.design-review.element-tag"
         tabIndex={0}
@@ -164,131 +146,199 @@ function ElementIdentity(props: {
 
 export function DesignReviewPopover(props: {
   actions: DesignReviewActions;
+  deleteError?: boolean;
+  onOpenInspect?: () => void;
   open: boolean;
   state: DesignReviewViewState;
 }) {
   const view = useDesignReviewPopoverViewModel(props);
+  const deleteFocus = useRef<{ target: Element; root: Node } | null>(null);
+  const selectionElement = props.state.selection?.element ?? null;
+  const active = Boolean(props.open && props.state.anchor && selectionElement);
+  useLayoutEffect(() => {
+    const pending = deleteFocus.current;
+    if (!pending) return;
+    if (props.deleteError || (active && selectionElement !== pending.target)) {
+      deleteFocus.current = null;
+      return;
+    }
+    if (active) return;
+    deleteFocus.current = null;
+    const root = pending.root;
+    const focused =
+      root instanceof ShadowRoot || root instanceof Document ? root.activeElement : null;
+    if (focused && focused !== document.body && focused !== document.documentElement) return;
+    const pageFocus = document.activeElement;
+    if (
+      root instanceof ShadowRoot &&
+      pageFocus &&
+      pageFocus !== root.host &&
+      pageFocus !== document.body &&
+      pageFocus !== document.documentElement
+    )
+      return;
+    restoreFeedbackFocus(
+      queryContentUiElement<HTMLButtonElement>(
+        '[data-ui="content.toolbar.review-tool.comment"]:not(:disabled)'
+      ) ??
+        queryContentUiElement<HTMLButtonElement>(
+          '[data-ui="content.toolbar.mode-selector-button"]:not(:disabled)'
+        )
+    );
+  }, [active, props.deleteError, selectionElement]);
 
   if (!props.open || !props.state.anchor || !props.state.selection) {
     return null;
   }
 
+  const cancelDelete = () => {
+    view.setDeleteRequested(false);
+    restoreFeedbackFocus(
+      view.popoverRef.current?.querySelector<HTMLButtonElement>(
+        '[data-ui="content.design-review.feedback-actions"] button'
+      ) ?? null
+    );
+  };
+
+  const handleOpenInspect = () => {
+    view.setDeleteRequested(false);
+    if (props.onOpenInspect) {
+      props.onOpenInspect();
+    } else {
+      props.actions.setSettingsOpen(true);
+    }
+  };
+
   return (
-    <aside
-      ref={view.containedPopoverRef}
-      data-ui="content.design-review.popover"
-      className={[
-        'sniptale-design-review-chrome sniptale-compact-workspace',
-        'pointer-events-auto fixed z-[2147483646] cursor-default overflow-visible',
-        'rounded-[4px] border shadow-2xl',
-        'border-[color:var(--sniptale-color-border-soft)]',
-        'bg-[var(--sniptale-color-surface-panel)] text-[var(--sniptale-color-text-primary)]',
-      ].join(' ')}
-      style={{
-        backgroundColor: 'rgb(from var(--sniptale-color-surface-panel) r g b / 1)',
-        left: view.drag.position.left * view.uiScale,
-        top: view.drag.position.top * view.uiScale,
-        width: view.basePosition.width,
-        maxHeight: 'calc(var(--sniptale-content-ui-viewport-height) - 24px)',
-      }}
-      onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => event.stopPropagation()}
-    >
-      <ContentToolbarButton
-        tone="close"
-        type="button"
+    <>
+      <aside
+        ref={view.containedPopoverRef}
+        data-ui="content.design-review.popover"
         className={[
-          'sniptale-dismiss-button',
-          'pointer-events-auto absolute right-1 top-1 z-50 inline-flex !h-6 !min-h-6 !w-6 !min-w-6 !p-0',
-          'cursor-pointer items-center justify-center !rounded-[4px] [&_svg]:!size-3.5',
-          'focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sniptale-color-border-strong)]',
+          'sniptale-design-review-chrome sniptale-compact-workspace',
+          'pointer-events-auto fixed z-[2147483646] cursor-default overflow-visible',
+          'rounded-[8px] border',
+          'border-[color:var(--sniptale-color-border-soft)]',
+          'bg-[var(--sniptale-color-surface-panel)] text-[var(--sniptale-color-text-primary)]',
         ].join(' ')}
-        aria-label={translate('content.designReview.close')}
-        title={translate('content.designReview.close')}
-        onClick={props.actions.close}
+        style={{
+          backgroundColor: 'rgb(from var(--sniptale-color-surface-panel) r g b / 1)',
+          left: view.drag.position.left * view.uiScale,
+          top: view.drag.position.top * view.uiScale,
+          width: view.basePosition.width,
+          maxHeight: 'calc(var(--sniptale-content-ui-viewport-height) - 24px)',
+        }}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
       >
-        <X size={14} />
-      </ContentToolbarButton>
-      <div
-        className="grid grid-rows-[auto_minmax(0,1fr)] overflow-visible"
-        data-ui="content.design-review.popover-layout"
-        style={{ maxHeight: view.basePosition.maxHeight }}
-      >
-        <div className="relative z-20 p-3 pb-2 pt-8" data-ui="content.design-review.comment-layer">
-          <div
+        <div
+          className="grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] overflow-visible"
+          data-ui="content.design-review.popover-layout"
+          style={{ maxHeight: view.basePosition.maxHeight }}
+        >
+          <header
             className={[
-              'absolute inset-x-0 top-0 z-10 flex h-8 touch-none items-center gap-2 pl-3 pr-9',
-              'cursor-grab active:cursor-grabbing',
+              'flex h-9 shrink-0 items-center gap-1.5 rounded-t-[8px] border-b border-transparent',
+              'pl-3 pr-1.5',
             ].join(' ')}
-            data-ui="content.design-review.popover-drag-handle"
-            title={translate('content.designReview.movePopover')}
-            onPointerDown={view.drag.onPointerDown}
-            onPointerMove={view.drag.onPointerMove}
-            onPointerUp={view.drag.onPointerUp}
-            onPointerCancel={view.drag.onPointerUp}
           >
-            <ElementIdentity selection={props.state.selection} text={props.state.text} />
-          </div>
-          <PageStyleCommentField
-            actions={{
-              ...props.actions.comment,
-              close: props.actions.close,
-              voice: props.actions.voice,
-            }}
-            disabled={false}
-            footer={
-              <DesignReviewActionMenu
-                action={props.state.action}
-                onSelect={props.actions.selectAction}
-              />
-            }
-            state={props.state.comment}
-            voice={props.state.voice}
-          />
-        </div>
-        <div className="min-h-0 overflow-y-auto overscroll-contain">
-          <DesignReviewElementBar
-            deleteRequested={view.deleteRequested}
-            hasFeedback={props.state.comment.marker !== null}
-            onCopyElement={props.actions.copyElement}
-            onCopyPath={() => void props.actions.copyPath()}
-            onNavigateElement={props.actions.navigateElement}
-            onEditText={props.actions.text.edit}
-            onResetText={props.actions.text.reset}
-            text={props.state.text}
-            onDeleteRequest={() => {
-              props.actions.setSettingsOpen(false);
-              view.setDeleteRequested((requested) => !requested);
-            }}
-            onSettingsOpenChange={(open) => {
-              view.setDeleteRequested(false);
-              props.actions.setSettingsOpen(open);
-            }}
-            selection={props.state.selection}
-            navigation={props.state.treeNavigation}
-            settingsOpen={props.state.settingsOpen}
-          />
-          {view.deleteRequested && !props.state.settingsOpen ? (
-            <DeleteConfirmation
-              onCancel={() => view.setDeleteRequested(false)}
-              onConfirm={props.actions.delete}
-            />
-          ) : null}
-          {props.state.settingsOpen ? (
             <div
               className={[
-                'overflow-y-auto border-t border-solid',
-                'border-[color:var(--sniptale-color-border-soft)]',
+                'flex min-w-0 flex-1 touch-none items-center gap-1.5 self-stretch',
+                'cursor-grab active:cursor-grabbing',
               ].join(' ')}
-              style={{
-                maxHeight: 'min(calc(var(--sniptale-content-ui-viewport-height) * 0.52), 32rem)',
-              }}
+              data-ui="content.design-review.popover-drag-handle"
+              title={translate('content.designReview.movePopover')}
+              onPointerDown={view.drag.onPointerDown}
+              onPointerMove={view.drag.onPointerMove}
+              onPointerUp={view.drag.onPointerUp}
+              onPointerCancel={view.drag.onPointerUp}
             >
-              <DesignReviewSettings actions={props.actions} disabled={false} state={props.state} />
+              <ElementIdentity
+                marker={props.state.comment.marker}
+                selection={props.state.selection}
+                text={props.state.text}
+              />
             </div>
-          ) : null}
+            <ContentToolbarButton
+              tone="close"
+              type="button"
+              className={[
+                'sniptale-dismiss-button',
+                'inline-flex !h-6 !min-h-6 !w-6 !min-w-6 shrink-0 !p-0',
+                'cursor-pointer items-center justify-center !rounded-[5px] [&_svg]:!size-3.5',
+                'focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-border-strong)]',
+              ].join(' ')}
+              aria-label={translate('content.designReview.close')}
+              title={translate('content.designReview.close')}
+              onClick={props.actions.close}
+            >
+              <X size={14} />
+            </ContentToolbarButton>
+          </header>
+          <div
+            className="relative z-20 min-w-0 p-3 pb-2.5"
+            data-ui="content.design-review.comment-layer"
+          >
+            <PageStyleCommentField
+              actions={{
+                ...props.actions.comment,
+                close: props.actions.close,
+                voice: props.actions.voice,
+              }}
+              disabled={false}
+              footer={
+                <DesignReviewActionMenu
+                  action={props.state.action}
+                  onSelect={props.actions.selectAction}
+                />
+              }
+              state={props.state.comment}
+              voice={props.state.voice}
+            />
+          </div>
+          <div className="min-h-0 overflow-y-auto overscroll-contain">
+            {props.deleteError ? (
+              <p
+                className="px-3 pb-1 text-xs leading-4 text-[var(--sniptale-color-danger)]"
+                data-ui="content.design-review.delete-error"
+                role="alert"
+              >
+                {translate('content.designReview.sessionSaveFailed')}
+              </p>
+            ) : null}
+            <DesignReviewElementBar
+              deleteRequested={view.deleteRequested}
+              hasFeedback={props.state.comment.marker !== null}
+              onCopyElement={props.actions.copyElement}
+              onCopyPath={() => void props.actions.copyPath()}
+              onNavigateElement={props.actions.navigateElement}
+              onEditText={props.actions.text.edit}
+              onResetText={props.actions.text.reset}
+              text={props.state.text}
+              onDeleteRequest={() =>
+                view.deleteRequested ? cancelDelete() : view.setDeleteRequested(true)
+              }
+              onOpenInspect={handleOpenInspect}
+              selection={props.state.selection}
+              navigation={props.state.treeNavigation}
+            />
+            {view.deleteRequested && props.state.comment.marker !== null ? (
+              <InlineFeedbackDeleteConfirmation
+                marker={props.state.comment.marker}
+                onCancel={cancelDelete}
+                onConfirm={() => {
+                  const root = view.popoverRef.current?.getRootNode();
+                  if (root && selectionElement)
+                    deleteFocus.current = { target: selectionElement, root };
+                  cancelDelete();
+                  props.actions.delete();
+                }}
+              />
+            ) : null}
+          </div>
         </div>
-      </div>
-    </aside>
+      </aside>
+    </>
   );
 }

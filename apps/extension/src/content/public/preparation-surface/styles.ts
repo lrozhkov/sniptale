@@ -1,4 +1,6 @@
 import inspectorDisclosureStyles from '../../../ui/compact-inspector-controls/disclosure.css?inline';
+import inspectorSectionTabsStyles from '../../../ui/inspector-section-tabs.css?inline';
+import workspaceInspectorCategoriesStyles from '../../../ui/workspace-inspector-categories.css?inline';
 import inspectorSurfaceStyles from '../../../ui/compact-inspector-controls/inspector-surface.css?inline';
 import inspectorNumericStyles from '../../../ui/compact-inspector-controls/inspector-numeric-fields.css?inline';
 import inspectorSelectStyles from '../../../ui/compact-inspector-controls/inspector-select.css?inline';
@@ -14,6 +16,7 @@ import { runtimeInfo } from '@sniptale/platform/browser/runtime';
 import contentRuntimeEffectsStyles from './effects.css?inline';
 import contentAiPickerStyles from '../../overlay/ai/pick/runtime/styles.css?inline';
 import designReviewSettingsStyles from '../../overlay/design-review/settings/styles.css?inline';
+import designReviewCheckStyles from '../../overlay/design-review/checks/styles.css?inline';
 import frameSettingsPopoverStyles from '../../../composition/frame-annotation-controls/frame/styles.css?inline';
 import calloutSettingsPopoverStyles from '../../../composition/frame-annotation-controls/callout/styles.css?inline';
 import settingsPopoverStyles from '../../../composition/frame-annotation-controls/popover/styles.css?inline';
@@ -299,6 +302,8 @@ export function createContentEntrypointStyles(): string {
         inspectorSelectStyles,
         inspectorColorStyles,
         inspectorDisclosureStyles,
+        inspectorSectionTabsStyles,
+        workspaceInspectorCategoriesStyles,
         colorPickerStyles,
         paintTriggerStyles,
         baseStyles,
@@ -309,6 +314,7 @@ export function createContentEntrypointStyles(): string {
         contentRuntimeEffectsStyles,
         contentAiPickerStyles,
         designReviewSettingsStyles,
+        designReviewCheckStyles,
         frameSettingsPopoverStyles,
         calloutSettingsPopoverStyles,
         settingsPopoverStyles,

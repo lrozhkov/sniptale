@@ -29,6 +29,7 @@ afterEach(() => {
   root = null;
   container?.remove();
   container = null;
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -95,19 +96,25 @@ it('tracks Interface subpages across button navigation and browser history', () 
 it('keeps the mounted route for programmatic and browser navigation while blocked', () => {
   history.replaceState(null, '', '/settings.html?section=settings-transfer');
   act(() => root?.render(createElement(Harness)));
+  expect(latest?.route).toEqual({ section: 'settings-transfer', view: 'export' });
   navigationBlocked = true;
   act(() => root?.render(createElement(Harness)));
 
+  act(() => latest?.navigate({ section: 'settings-transfer', view: 'import' }));
+  expect(latest?.route).toEqual({ section: 'settings-transfer', view: 'export' });
+  expect(location.search).toContain('section=settings-transfer');
+
   act(() => latest?.navigate({ section: 'interface-browser' }));
-  expect(latest?.route).toEqual({ section: 'settings-transfer' });
+  expect(latest?.route).toEqual({ section: 'settings-transfer', view: 'export' });
   expect(location.search).toContain('section=settings-transfer');
 
   act(() => {
     history.replaceState(null, '', '/settings.html?section=access-data');
     dispatchEvent(new PopStateEvent('popstate'));
   });
-  expect(latest?.route).toEqual({ section: 'settings-transfer' });
+  expect(latest?.route).toEqual({ section: 'settings-transfer', view: 'export' });
   expect(location.search).toContain('section=settings-transfer');
+  expect(location.search).toContain('view=export');
 });
 
 it('restores queue filters through actual back and forward history navigation', async () => {
@@ -155,4 +162,105 @@ it('normalizes a stale nonqueue filter when browser navigation restores it', () 
   });
   expect(latest?.route).toEqual({ section: 'saving', view: 'connection' });
   expect(location.search).not.toContain('queueFilter');
+});
+
+it('restores video-effects and settings-transfer subpages across back/forward and obeys navigation lock', async () => {
+  history.replaceState(null, '', '/settings.html?section=video-effects&view=transition&keep=1');
+  act(() => root?.render(createElement(Harness)));
+  expect(latest?.route).toEqual({ section: 'video-effects', view: 'transition' });
+
+  act(() => latest?.navigate({ section: 'video-effects', view: 'animation' }));
+  expect(latest?.route).toEqual({ section: 'video-effects', view: 'animation' });
+  expect(location.search).toContain('section=video-effects');
+  expect(location.search).toContain('view=animation');
+
+  await act(async () => {
+    const popped = new Promise<void>((resolve) =>
+      addEventListener('popstate', () => resolve(), { once: true })
+    );
+    history.back();
+    await popped;
+  });
+  expect(latest?.route).toEqual({ section: 'video-effects', view: 'transition' });
+
+  await act(async () => {
+    const popped = new Promise<void>((resolve) =>
+      addEventListener('popstate', () => resolve(), { once: true })
+    );
+    history.forward();
+    await popped;
+  });
+  expect(latest?.route).toEqual({ section: 'video-effects', view: 'animation' });
+
+  act(() => latest?.navigate({ section: 'settings-transfer', view: 'import' }));
+  expect(latest?.route).toEqual({ section: 'settings-transfer', view: 'import' });
+  expect(location.search).toContain('section=settings-transfer');
+  expect(location.search).toContain('view=import');
+
+  navigationBlocked = true;
+  act(() => root?.render(createElement(Harness)));
+  act(() => latest?.navigate({ section: 'settings-transfer', view: 'export' }));
+  expect(latest?.route).toEqual({ section: 'settings-transfer', view: 'import' });
+
+  act(() => {
+    history.replaceState(null, '', '/settings.html?section=video-effects&view=transition');
+    dispatchEvent(new PopStateEvent('popstate'));
+  });
+  expect(latest?.route).toEqual({ section: 'settings-transfer', view: 'import' });
+  expect(location.search).toContain('section=settings-transfer');
+  expect(location.search).toContain('view=import');
+});
+
+it('normalizes legacy editor-resources?view=tools and editor URLs to palettes with replaceState', () => {
+  history.replaceState(
+    null,
+    '',
+    '/settings.html?section=editor-resources&view=tools&keep=1#anchor'
+  );
+  const replaceSpy = vi.spyOn(history, 'replaceState');
+  act(() => root?.render(createElement(Harness)));
+  expect(latest?.route).toEqual({ section: 'editor-resources', view: 'palettes' });
+  expect(replaceSpy).toHaveBeenCalledOnce();
+  expect(location.search).toContain('section=editor-resources');
+  expect(location.search).toContain('view=palettes');
+  expect(location.search).toContain('keep=1');
+  expect(location.hash).toBe('#anchor');
+
+  act(() => {
+    history.replaceState(null, '', '/settings.html?section=editor&keep=1#anchor');
+    dispatchEvent(new PopStateEvent('popstate'));
+  });
+  expect(latest?.route).toEqual({ section: 'editor-resources', view: 'palettes' });
+  expect(location.search).toContain('section=editor-resources');
+  expect(location.search).toContain('view=palettes');
+});
+
+it('redirects legacy editor-resources?view=audio URLs to video-effects?view=audio with replaceState', () => {
+  history.replaceState(
+    null,
+    '',
+    '/settings.html?section=editor-resources&view=audio&keep=1#anchor'
+  );
+  const replaceSpy = vi.spyOn(history, 'replaceState');
+  act(() => root?.render(createElement(Harness)));
+  expect(latest?.route).toEqual({ section: 'video-effects', view: 'audio' });
+  expect(replaceSpy).toHaveBeenCalledOnce();
+  expect(location.search).toContain('section=video-effects');
+  expect(location.search).toContain('view=audio');
+  expect(location.search).toContain('keep=1');
+  expect(location.hash).toBe('#anchor');
+
+  act(() => {
+    history.replaceState(
+      null,
+      '',
+      '/settings.html?section=editor-resources&view=audio&keep=2#next'
+    );
+    dispatchEvent(new PopStateEvent('popstate'));
+  });
+  expect(latest?.route).toEqual({ section: 'video-effects', view: 'audio' });
+  expect(location.search).toContain('section=video-effects');
+  expect(location.search).toContain('view=audio');
+  expect(location.search).toContain('keep=2');
+  expect(location.hash).toBe('#next');
 });

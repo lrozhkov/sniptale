@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ list: vi.fn(), open: vi.fn(), subscribe: vi.fn(() => vi.fn()) }));
@@ -17,6 +18,7 @@ vi.mock('../../state/useEditorStore', () => ({
     select({ sessionId: 'image-0' }),
 }));
 import { EditorRecentImagesButton } from './recent-images';
+import { translate } from '../../../platform/i18n';
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 const query = (ui: string) => host.querySelector<HTMLButtonElement>(`[data-ui="${ui}"]`)!;
@@ -41,12 +43,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 async function open() {
-  await act(async () => root.render(<EditorRecentImagesButton />));
+  await act(async () =>
+    root.render(
+      <CommandPressScope value={true}>
+        <EditorRecentImagesButton />
+      </CommandPressScope>
+    )
+  );
   expect(query('editor.recent-images.panel')).toBeNull();
-  await act(async () => query('editor.recent-images.trigger').click());
+  await act(async () => query('editor.floating.document-bar.menu-button').click());
 }
 it('opens a transient bounded list, marks current, and closes with Escape restoring focus', async () => {
   await open();
+  const button = query('editor.floating.document-bar.menu-button');
+  expect(button.dataset['commandChrome']).toBe('true');
+  expect(button.dataset['menuIndicator']).toBe('true');
+  expect(button.getAttribute('aria-expanded')).toBe('true');
+  expect(button.classList.contains('sniptale-glass-toolbar-button--active')).toBe(false);
   expect(host.querySelectorAll('[data-ui="editor.recent-images.item"]')).toHaveLength(12);
   expect(host.querySelector('[data-recent-close]')).toBeNull();
   expect(query('editor.recent-images.panel').textContent).not.toContain('Image 0');
@@ -63,7 +76,7 @@ it('opens a transient bounded list, marks current, and closes with Escape restor
   expect(mocks.open).not.toHaveBeenCalled();
   act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   expect(query('editor.recent-images.panel')).toBeNull();
-  expect(document.activeElement).toBe(query('editor.recent-images.trigger'));
+  expect(document.activeElement).toBe(query('editor.floating.document-bar.menu-button'));
 });
 it('admits one switch at a time and retains the popup and selection after failure for retry', async () => {
   await open();
@@ -92,7 +105,9 @@ it('outside dismissal keeps the destination focus', async () => {
   const other = document.createElement('button');
   document.body.append(other);
   other.focus();
-  act(() => other.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+  act(() => {
+    other.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
+  });
   expect(query('editor.recent-images.panel')).toBeNull();
   expect(document.activeElement).toBe(other);
   other.remove();
@@ -102,8 +117,94 @@ it('shows empty and retryable loading error states', async () => {
   await open();
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
   mocks.list.mockResolvedValue([]);
-  await act(async () =>
-    [...host.querySelectorAll('button')].find((b) => b.textContent === 'Retry')?.click()
-  );
+  const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button');
+  expect(retry?.textContent).toBe(translate('shared.editorStart.retry'));
+  expect(retry?.getAttribute('role')).toBe('menuitem');
+  await act(async () => retry?.click());
   expect(host.querySelectorAll('[data-ui="editor.recent-images.item"]')).toHaveLength(0);
+});
+
+it('navigates the menu by keyboard, returns focus on Tab, and respects dialog ownership', async () => {
+  const onOrdinary = vi.fn();
+  const onDialog = vi.fn();
+  await act(async () =>
+    root.render(
+      <EditorRecentImagesButton
+        menuActions={[
+          {
+            id: 'save',
+            dataUi: 'editor.menu.save',
+            label: 'Save',
+            icon: <span />,
+            onSelect: onOrdinary,
+          },
+          {
+            id: 'close',
+            dataUi: 'editor.menu.close',
+            label: 'Close',
+            icon: <span />,
+            opensDialog: true,
+            onSelect: onDialog,
+          },
+        ]}
+      />
+    )
+  );
+  const trigger = query('editor.floating.document-bar.menu-button');
+  await act(async () => trigger.click());
+
+  const menu = host.querySelector<HTMLElement>('[role="menu"]')!;
+  expect(menu).not.toBeNull();
+  const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]'));
+  expect(items.length).toBe(14); // 2 actions + 12 recent rows
+  expect(document.activeElement).toBe(items[0]);
+
+  act(() => {
+    items[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  });
+  expect(document.activeElement).toBe(items[1]);
+
+  act(() => {
+    items[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  });
+  expect(document.activeElement).toBe(items[2]);
+
+  act(() => {
+    items[2]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+  });
+  expect(document.activeElement).toBe(items[items.length - 1]);
+
+  act(() => {
+    items[items.length - 1]!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Home', bubbles: true })
+    );
+  });
+  expect(document.activeElement).toBe(items[0]);
+
+  // Tab closes menu and restores focus to trigger
+  act(() => {
+    items[0]!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    );
+  });
+  expect(query('editor.recent-images.panel')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+
+  // Ordinary action closes menu and restores focus to trigger
+  await act(async () => trigger.click());
+  act(() => query('editor.menu.save').click());
+  expect(onOrdinary).toHaveBeenCalledOnce();
+  expect(query('editor.recent-images.panel')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+
+  // Dialog-opening action closes menu without stealing focus back to trigger
+  await act(async () => trigger.click());
+  const externalDialogFocus = document.createElement('button');
+  document.body.append(externalDialogFocus);
+  onDialog.mockImplementationOnce(() => externalDialogFocus.focus());
+  act(() => query('editor.menu.close').click());
+  expect(onDialog).toHaveBeenCalledOnce();
+  expect(query('editor.recent-images.panel')).toBeNull();
+  expect(document.activeElement).toBe(externalDialogFocus);
+  externalDialogFocus.remove();
 });

@@ -17,39 +17,32 @@ export const AIModalDataPanel: React.FC<AIModalDataPanelProps> = ({
 
   return (
     <AIModalDataPanelContent
-      copied={state.copied}
-      copyFormattedJson={state.copyFormattedJson}
       dataContainerRef={state.dataContainerRef}
-      formattedJSON={state.formattedJSON}
       filterQuery={state.filterQuery}
+      filteredCount={state.filteredCount}
       filteredTreeData={state.filteredTreeData ?? treeData}
       getSummaryToneClass={state.getSummaryToneClass}
       handleDataResizeStart={state.handleDataResizeStart}
-      handleJsonResizeStart={state.handleJsonResizeStart}
-      handleToggleSpoiler={state.handleToggleSpoiler}
       isAnyExpanded={state.isAnyExpanded}
       isAnySelected={state.isAnySelected}
       isDataResizing={state.isDataResizing}
-      isDataSpoilerOpen={state.isDataSpoilerOpen}
-      isJsonResizing={state.isJsonResizing}
       isLoading={isLoading}
       isFilteredSelectionComplete={state.isFilteredSelectionComplete}
-      jsonPreviewRef={state.jsonPreviewRef}
-      setShowDataPreview={state.setShowDataPreview}
       setFilterQuery={state.setFilterQuery}
       setShowSelectedOnly={state.setShowSelectedOnly}
       showSelectedOnly={state.showSelectedOnly}
-      showDataPreview={state.showDataPreview}
       spoilerSummary={state.spoilerSummary}
       toggleExpandAll={state.toggleExpandAll}
       toggleSelectAll={state.toggleSelectAll}
       toggleSelectFiltered={state.toggleSelectFiltered}
       treeData={treeData}
       treeRenderProps={{
+        coverage: state.coverage,
+        disabled: isLoading,
         excludedColumns: state.excludedColumns,
         toggleColumnExclusion: state.toggleColumnExclusion,
         toggleExpanded: state.toggleExpanded,
-        toggleSelected: state.toggleSelected,
+        toggleSelected: state.toggleVisibleNode,
         treeState: state.treeState,
       }}
     />

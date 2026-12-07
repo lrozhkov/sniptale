@@ -4,11 +4,11 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 
 vi.mock('../../../ui/highlighter-preset-editor/callout/inspector', () => ({
-  CalloutManualSettings: (props: Record<string, any>) => (
-    <>
-      {props['saveSection'].leadingContent}
-      <button onClick={() => props['saveSection'].onCreate('Copy')}>save inherited tags</button>
-    </>
+  CalloutManualSettings: () => <div data-ui="mock-callout-manual" />,
+}));
+vi.mock('../../../ui/highlighter-preset-editor/callout/inspector-save', () => ({
+  CalloutSaveSettings: (props: Record<string, any>) => (
+    <button onClick={() => props['onCreate']('Copy')}>save inherited tags</button>
   ),
 }));
 vi.mock('../popover/template-fork', () => ({
@@ -61,6 +61,10 @@ it('inherits source template tags when saving a temporary callout as new', async
       />
     )
   );
+  const openSave = host.querySelector<HTMLButtonElement>(
+    '[data-settings-action="toggle-save-panel"]'
+  );
+  await act(async () => openSave?.click());
   const save = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((button) =>
     button.textContent?.includes('save inherited tags')
   );
@@ -70,7 +74,7 @@ it('inherits source template tags when saving a temporary callout as new', async
   host.remove();
 });
 
-it('places the apply-to-future action in temporary callout save settings', async () => {
+it('places the apply-to-future action in the temporary callout footer bar', async () => {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
@@ -99,7 +103,11 @@ it('places the apply-to-future action in temporary callout save settings', async
       />
     )
   );
-  expect(host.querySelector('[data-settings-action="apply-to-future"]')).not.toBeNull();
+  expect(
+    host.querySelector(
+      '[data-ui="content.template-fork.footer"] [data-settings-action="apply-to-future"]'
+    )
+  ).not.toBeNull();
   act(() => root.unmount());
   host.remove();
 });

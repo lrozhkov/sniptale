@@ -45,7 +45,7 @@ const permissionContentCases: {
   },
   {
     expected: {
-      badgeText: 'settings.permissions.statusUnknown',
+      badgeText: 'settings.permissions.statusNotGranted',
       description: 'settings.permissions.cameraDescription',
       name: 'settings.permissions.cameraName',
     },
@@ -61,15 +61,19 @@ const permissionContentCases: {
   },
   {
     expected: {
-      badgeText: 'settings.permissions.statusUnknown',
+      badgeText: 'settings.permissions.statusNotGranted',
       description: 'settings.permissions.clipboardDescription',
       name: 'settings.permissions.clipboardName',
     },
     permission: { chromePermission: 'clipboardWrite', id: 'clipboard', state: 'prompt' },
   },
   {
-    expected: { description: '', name: 'custom-id' },
-    permission: { id: 'custom-id' },
+    expected: {
+      badgeText: 'settings.permissions.statusUnknown',
+      description: '',
+      name: 'custom-id',
+    },
+    permission: { id: 'custom-id', state: 'unknown' },
   },
 ];
 

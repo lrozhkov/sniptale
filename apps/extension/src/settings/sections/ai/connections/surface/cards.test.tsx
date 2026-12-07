@@ -319,6 +319,13 @@ it('renders chrome-ai status copy for setup, enabled, and unsupported states', a
   });
   await renderUi(<AIProvidersChromeAiCard state={settingUpState} />);
 
+  expect(container?.querySelector('h2')?.textContent).toBe(
+    translate('settings.aiProviders.chromeAiTab')
+  );
+  expect(container?.textContent).toContain(translate('settings.aiProviders.chromeAiTitle'));
+  expect(container?.textContent).not.toContain(
+    translate('settings.aiProviders.chromeAiDescription')
+  );
   expect(container?.textContent).toContain(translate('settings.aiProviders.chromeAiPreparing'));
   expect(container?.textContent).toContain('42%');
 

@@ -205,7 +205,7 @@ for (const variant of variants) {
             await checkInspectorWidths(page, dialog, inspector);
           }
           await field.click();
-          const search = dialog.getByRole('textbox', {
+          const search = dialog.getByRole('combobox', {
             name: label('aiModal.modelSearchPlaceholder'),
             exact: true,
           });
@@ -230,7 +230,7 @@ for (const variant of variants) {
             );
             await field.click();
             await search.fill('Speech model');
-            const option = dialog.getByRole('button', { name: longName.trim(), exact: true });
+            const option = dialog.getByRole('option', { name: longName.trim(), exact: true });
             await option.focus();
             await option.press('Enter');
             const failedReplacement = inspector.getByRole('alert').filter({

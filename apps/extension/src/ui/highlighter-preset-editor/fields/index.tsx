@@ -1,13 +1,12 @@
 import { useRef, type ReactNode } from 'react';
-import { useInspectorLayout } from '../../compact-inspector-controls/layout';
 import { InspectorFieldClear } from '../../compact-inspector-controls/text-field';
 import { translate } from '../../../platform/i18n';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
 import type { EditorState } from './types';
 import { EditorPreview } from './sections/sample';
 import { BorderStyleInspector } from './inspector';
+import { PRESET_EDITOR_INSPECTOR_STYLE } from '../preview-stage';
 import type { BorderVisualStylePatch } from '../../../features/highlighter/contracts';
-import { HighlighterManualInspectorSurface } from '../manual-inspector-surface';
 import type { LinkedAnnotationTemplateOptions } from './inspector';
 
 function applyEditorPatch(state: EditorState, patch: BorderVisualStylePatch) {
@@ -35,32 +34,27 @@ export function BorderPresetEditorFields({
   tagAssignment?: ReactNode;
 }) {
   const nameRef = useRef<HTMLInputElement>(null);
-  const inspector = useInspectorLayout();
-  const nameInput = (
-    <ProductInput
-      ref={nameRef}
-      aria-label={translate('highlighter.editor.nameLabel')}
-      type="text"
-      value={state.name}
-      onChange={(event) => state.setName(event.target.value)}
-      placeholder={translate('highlighter.editor.namePlaceholder')}
-    />
-  );
   return (
-    <div className="space-y-4">
-      <div>
-        <label
-          className={
-            inspector
-              ? 'mb-1 block text-[13px] leading-[18px] font-normal text-[var(--sniptale-color-text-secondary)]'
-              : 'mb-1.5 block text-xs text-[var(--sniptale-color-text-secondary)]'
-          }
-        >
-          {translate('highlighter.editor.nameLabel')}
-        </label>
-        {inspector ? (
-          <div className="sniptale-text-value">
-            {nameInput}
+    <div className="space-y-3">
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-3">
+        <div className="min-w-0">
+          <label
+            className={[
+              'mb-1 block text-[13px] leading-[18px] font-normal',
+              'text-[var(--sniptale-color-text-secondary)]',
+            ].join(' ')}
+          >
+            {translate('highlighter.editor.nameLabel')}
+          </label>
+          <div className="sniptale-text-value" data-framed="">
+            <ProductInput
+              ref={nameRef}
+              aria-label={translate('highlighter.editor.nameLabel')}
+              type="text"
+              value={state.name}
+              onChange={(event) => state.setName(event.target.value)}
+              placeholder={translate('highlighter.editor.namePlaceholder')}
+            />
             {state.name.length > 0 ? (
               <InspectorFieldClear
                 label={translate('highlighter.editor.nameLabel')}
@@ -68,18 +62,20 @@ export function BorderPresetEditorFields({
               />
             ) : null}
           </div>
-        ) : (
-          nameInput
-        )}
+        </div>
+        {tagAssignment ? <div className="min-w-0">{tagAssignment}</div> : null}
       </div>
-      {tagAssignment}
-      <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-[176px_minmax(0,1fr)]">
+      <div
+        className="grid grid-cols-[240px_minmax(0,1fr)] items-start gap-3"
+        data-ui="shared.border-preset-editor.layout"
+      >
         <EditorPreview state={state} />
-        <HighlighterManualInspectorSurface>
+        <div className="min-w-0" style={PRESET_EDITOR_INSPECTOR_STYLE}>
           <BorderStyleInspector
             cssDraft={state.customCss}
             cssError={state.cssError}
             cssTextareaHeight={state.textareaHeight}
+            mode="preset-editor"
             onChange={(patch) => applyEditorPatch(state, patch)}
             onCssDraftChange={(customCss) => {
               state.setCustomCss(customCss);
@@ -89,7 +85,7 @@ export function BorderPresetEditorFields({
             style={state}
             {...(linkedTemplateOptions ? { linkedTemplateOptions } : {})}
           />
-        </HighlighterManualInspectorSurface>
+        </div>
       </div>
     </div>
   );

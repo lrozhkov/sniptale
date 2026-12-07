@@ -7,8 +7,15 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ToolbarModeButtons } from './modes';
 import { useToolbarMenuState } from '../state/menu';
+import { PageToolbarControlsContext, usePageToolbarControls } from '../state/page-controls';
+import type { PageToolbarControl } from '../../../../contracts/settings';
 import type { ToolbarModeButtonsProps } from './mode-types';
 import { createBridgedMouseEvent } from '../../../platform/trusted-events/synthetic-mouse';
+import { ReviewSessionContext } from '../../../application/design-review-session/use-session';
+import type {
+  ReviewSessionRuntime,
+  ReviewSessionState,
+} from '../../../application/design-review-session/runtime';
 
 const trustedKeyboard = vi.hoisted(() => vi.fn(() => true));
 vi.mock('../../../platform/trusted-events', async (importOriginal) => ({
@@ -21,25 +28,31 @@ vi.mock('../../../../platform/i18n', async (importOriginal) => ({
   translate: (key: string) => key,
 }));
 
-vi.mock('../../ai/text-rewrite/view', () => ({
-  TextRewriteControl: (props: {
-    visible: boolean;
-    active: boolean;
-    onActiveChange(active: boolean): void;
-  }) =>
-    props.visible ? (
-      <button
-        data-ui="content.toolbar.ai-text"
-        aria-pressed={props.active}
-        onClick={() => props.onActiveChange(!props.active)}
-      />
-    ) : null,
-}));
+vi.mock('../../ai/text-rewrite/view', async () => {
+  const { PageControlVisibility } = await import('./control-visibility');
+  return {
+    TextRewriteControl: (props: {
+      visible: boolean;
+      active: boolean;
+      onActiveChange(active: boolean): void;
+    }) =>
+      props.visible ? (
+        <PageControlVisibility control="editing-ai-text" label="AI text">
+          <button
+            data-ui="content.toolbar.ai-text"
+            aria-pressed={props.active}
+            onClick={() => props.onActiveChange(!props.active)}
+          />
+        </PageControlVisibility>
+      ) : null,
+  };
+});
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 
 function ModeButtonsHarness(params: {
+  hiddenControls?: readonly PageToolbarControl[];
   aiPickMode?: boolean;
   designReviewMode?: boolean;
   drawingMode?: boolean;
@@ -59,6 +72,7 @@ function ModeButtonsHarness(params: {
   isCursorMode?: boolean;
 }) {
   const toolbarMenuState = useToolbarMenuState();
+  const preferences = usePageToolbarControls(false, 'quick-edit');
   const props: ToolbarModeButtonsProps = {
     isCursorMode: params.isCursorMode ?? true,
     aiPickMode: params.aiPickMode ?? false,
@@ -89,13 +103,22 @@ function ModeButtonsHarness(params: {
       <button data-ui="test.other-menu" onClick={() => toolbarMenuState.setActiveMenuType('timer')}>
         Timer
       </button>
-      <ToolbarModeButtons {...props} />
+      <PageToolbarControlsContext.Provider
+        value={
+          params.hiddenControls
+            ? { ...preferences, isVisible: (control) => !params.hiddenControls?.includes(control) }
+            : null
+        }
+      >
+        <ToolbarModeButtons {...props} />
+      </PageToolbarControlsContext.Provider>
     </>
   );
 }
 
 function renderModeButtons(
   params: {
+    hiddenControls?: readonly PageToolbarControl[];
     aiPickMode?: boolean;
     designReviewMode?: boolean;
     drawingMode?: boolean;
@@ -160,7 +183,7 @@ it('activates Drawing through its distinct Working Mode option', () => {
   act(() => {
     document
       .querySelector<HTMLButtonElement>('[data-ui="content.toolbar.mode-option.drawing"]')
-      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   });
   expect(onToggleDrawing).toHaveBeenCalledTimes(1);
 });
@@ -177,12 +200,12 @@ it('shows the selected mode without a persistent focus-like active frame', () =>
   expect(trigger?.classList.contains('sniptale-glass-toolbar-button--active')).toBe(false);
 });
 
-it('activates Video Recording from the real mode-menu mousedown event', () => {
+it('activates Video Recording from the real bridged mode-menu click event', () => {
   const onToggleVideoRecording = vi.fn();
   renderModeButtons({ onToggleVideoRecording });
   act(() => queryModeSelectorButton()?.click());
   const activationEvent = createBridgedMouseEvent(
-    'mousedown',
+    'click',
     new MouseEvent('pointerdown', { button: 0, buttons: 1 })
   );
 
@@ -206,7 +229,7 @@ it('deactivates an active Video Recording surface before selecting another worki
 
   await act(async () => {
     queryQuickEditModeOption()?.dispatchEvent(
-      new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+      new MouseEvent('click', { bubbles: true, cancelable: true })
     );
     await Promise.resolve();
   });
@@ -224,7 +247,7 @@ it('restores Drawing when it is selected after deactivating Video Recording', as
   await act(async () => {
     document
       .querySelector<HTMLButtonElement>('[data-ui="content.toolbar.mode-option.drawing"]')
-      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     await Promise.resolve();
   });
 
@@ -283,7 +306,7 @@ it('opens the vertical mode menu away from the reserved sidebar work area', () =
   expect(menuSurface?.style.zIndex).toBe('2147483647');
 });
 
-it('selects a mode option from the menu mousedown action', () => {
+it('selects a mode option from keyboard and pointer click actions', () => {
   const onToggleQuickEdit = vi.fn();
   renderModeButtons({ onToggleQuickEdit });
 
@@ -292,7 +315,7 @@ it('selects a mode option from the menu mousedown action', () => {
   });
   act(() => {
     queryQuickEditModeOption()?.dispatchEvent(
-      new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+      new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 })
     );
   });
 
@@ -348,7 +371,7 @@ it('closes the menu without toggling off the already selected mode', () => {
   });
   act(() => {
     queryQuickEditModeOption()?.dispatchEvent(
-      new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+      new MouseEvent('click', { bubbles: true, cancelable: true })
     );
   });
 
@@ -367,7 +390,7 @@ it('offers Design Review as a standalone mode and no longer adds a Quick Edit in
     '[data-ui="content.toolbar.mode-option.design-review"]'
   );
   act(() => {
-    option?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    option?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   });
 
   expect(onToggleDesignReview).toHaveBeenCalledOnce();
@@ -401,6 +424,23 @@ it('keeps AI Editor out of Working Mode and groups it under Content Editing', ()
   act(() => queryModeSelectorButton()?.click());
 
   expect(document.querySelector('[data-ui="content.toolbar.mode-option.ai"]')).toBeNull();
+});
+
+it('uses the neutral panel-active property tone only for structured AI editing', () => {
+  renderModeButtons({ aiPickMode: true, quickEditMode: true });
+  const ai = document.querySelector('[data-ui="content.toolbar.page-editing-mode.ai"]');
+  expect(ai?.getAttribute('aria-pressed')).toBe('true');
+  expect(ai?.getAttribute('data-command-property')).toBe('true');
+  expect(ai?.getAttribute('data-content-tool')).toBeNull();
+  expect(ai?.className).not.toContain('sniptale-glass-toolbar-button--active');
+  for (const mode of ['block-selection', 'direct-text']) {
+    const button = document.querySelector(`[data-ui="content.toolbar.page-editing-mode.${mode}"]`);
+    expect(button?.getAttribute('data-content-tool')).toBe('true');
+    expect(button?.getAttribute('data-command-property')).toBeNull();
+  }
+  renderModeButtons({ quickEditMode: true });
+  expect(ai?.getAttribute('aria-pressed')).toBe('false');
+  expect(ai?.getAttribute('data-command-property')).toBe('true');
 });
 
 it('uses direct-edit and AI glyphs that describe their distinct actions', () => {
@@ -533,6 +573,36 @@ it('projects requested editing submodes before the previous runtime mode finishe
   expect([...group!.querySelectorAll('button')].every((button) => button.disabled)).toBe(true);
 });
 
+it('groups AI data and text after the marker and only shows their divider for visible AI controls', () => {
+  renderModeButtons({ quickEditMode: true, hiddenControls: [] });
+  const divider = () => document.querySelector('[data-ui="content.toolbar.editing-ai-divider"]');
+  const marker = document.querySelector('[data-ui="content.toolbar.text-marker"]');
+  const aiGroup = () => document.querySelector<HTMLElement>('.sniptale-page-editing-ai-group');
+  expect(divider()).not.toBeNull();
+  expect(marker?.compareDocumentPosition(divider()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(divider()?.nextElementSibling).toBe(aiGroup());
+  expect([...aiGroup()!.querySelectorAll('button')].map((button) => button.dataset['ui'])).toEqual([
+    'content.toolbar.ai-text',
+    'content.toolbar.page-editing-mode.ai',
+  ]);
+  renderModeButtons({ quickEditMode: true, hiddenControls: ['editing-ai'] });
+  expect(divider()).not.toBeNull();
+  expect(aiGroup()?.querySelector('[data-ui="content.toolbar.page-editing-mode.ai"]')).toBeNull();
+  expect(aiGroup()?.querySelector('[data-ui="content.toolbar.ai-text"]')).not.toBeNull();
+  renderModeButtons({ quickEditMode: true, hiddenControls: ['editing-ai-text'] });
+  expect(divider()).not.toBeNull();
+  expect(aiGroup()?.querySelector('[data-ui="content.toolbar.ai-text"]')).toBeNull();
+  expect(
+    aiGroup()?.querySelector('[data-ui="content.toolbar.page-editing-mode.ai"]')
+  ).not.toBeNull();
+  renderModeButtons({ quickEditMode: true, hiddenControls: ['editing-ai', 'editing-ai-text'] });
+  expect(divider()).toBeNull();
+  expect(aiGroup()?.querySelector('button')).toBeNull();
+  expect(aiGroup()?.style.display).toBe('none');
+  renderModeButtons({ quickEditMode: false, hiddenControls: [] });
+  expect(divider()).toBeNull();
+});
+
 it('keeps the marker and the single-text AI picker mutually exclusive within Content Editing', () => {
   const selectMode = vi.fn();
   renderModeButtons({ onSelectPageEditingMode: selectMode, quickEditMode: true });
@@ -550,6 +620,29 @@ it('keeps the marker and the single-text AI picker mutually exclusive within Con
   expect(textAI?.getAttribute('aria-pressed')).toBe('true');
   act(() => direct?.click());
   expect(textAI?.getAttribute('aria-pressed')).toBe('false');
+  expect(selectMode).toHaveBeenLastCalledWith('direct-text');
+});
+
+it('commits marker deactivation before activating direct document editing', () => {
+  const selectMode = vi.fn((mode: string) => {
+    if (mode === 'direct-text') {
+      expect(
+        document
+          .querySelector('[data-ui="content.toolbar.text-marker"]')
+          ?.getAttribute('aria-pressed')
+      ).toBe('false');
+    }
+  });
+  renderModeButtons({ onSelectPageEditingMode: selectMode, quickEditMode: true });
+  const marker = document.querySelector<HTMLButtonElement>(
+    '[data-ui="content.toolbar.text-marker"]'
+  );
+  const direct = document.querySelector<HTMLButtonElement>(
+    '[data-ui="content.toolbar.page-editing-mode.direct-text"]'
+  );
+  act(() => marker?.click());
+  expect(marker?.getAttribute('aria-pressed')).toBe('true');
+  act(() => direct?.click());
   expect(selectMode).toHaveBeenLastCalledWith('direct-text');
 });
 
@@ -762,6 +855,43 @@ it('respects recording customization disabled fieldsets and resumes after custom
   expect(onToggleDrawing).toHaveBeenCalledOnce();
 });
 
+it('activates single-text AI picker after transitioning asynchronously out of AI table mode', () => {
+  const selectMode = vi.fn();
+  renderModeButtons({
+    aiPickMode: true,
+    onSelectPageEditingMode: selectMode,
+    quickEditMode: false,
+  });
+  const textAI = document.querySelector<HTMLButtonElement>('[data-ui="content.toolbar.ai-text"]');
+  expect(textAI?.getAttribute('aria-pressed')).toBe('false');
+
+  act(() => textAI?.click());
+  expect(selectMode).toHaveBeenCalledWith('block-selection');
+  expect(textAI?.getAttribute('aria-pressed')).toBe('false');
+
+  renderModeButtons({
+    aiPickMode: false,
+    onSelectPageEditingMode: selectMode,
+    quickEditMode: true,
+  });
+  expect(
+    document
+      .querySelector<HTMLButtonElement>('[data-ui="content.toolbar.ai-text"]')
+      ?.getAttribute('aria-pressed')
+  ).toBe('true');
+
+  act(() => {
+    document
+      .querySelector<HTMLButtonElement>('[data-ui="content.toolbar.page-editing-mode.ai"]')
+      ?.click();
+  });
+  expect(
+    document
+      .querySelector<HTMLButtonElement>('[data-ui="content.toolbar.ai-text"]')
+      ?.getAttribute('aria-pressed')
+  ).toBe('false');
+});
+
 it('leaves digits untouched while the mode menu is closed, including after selection', () => {
   const onToggleDrawing = vi.fn();
   renderModeButtons({ onToggleDrawing });
@@ -772,5 +902,105 @@ it('leaves digits untouched while the mode menu is closed, including after selec
   expect(onToggleDrawing).toHaveBeenCalledOnce();
   expect(queryModeSelectorButton()?.getAttribute('aria-expanded')).toBe('false');
   expect(pressDigit('2').defaultPrevented).toBe(false);
+  expect(onToggleDrawing).toHaveBeenCalledOnce();
+});
+
+it('blocks switching into authoring modes during a pending Design Review clear and restores them on settle', () => {
+  const listeners = new Set<() => void>();
+  let snapshot: ReviewSessionState = {
+    revision: 1,
+    active: true,
+    records: [],
+    panelOpen: true,
+    position: { x: 0, y: 0 },
+    available: false,
+    error: false,
+    pending: true,
+    destructiveMutationPending: true,
+    canUndo: false,
+  };
+  const runtime = {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    getSnapshot: () => snapshot,
+    isDestructiveMutationPending: () => snapshot.destructiveMutationPending,
+  } as unknown as ReviewSessionRuntime;
+
+  const onEnableCursorMode = vi.fn();
+  const onToggleDrawing = vi.fn();
+  const onToggleHighlighter = vi.fn();
+  const onToggleQuickEdit = vi.fn();
+
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+
+  act(() => {
+    root?.render(
+      <ReviewSessionContext.Provider value={runtime}>
+        <CommandPressScope value={true}>
+          <ModeButtonsHarness
+            designReviewMode={true}
+            isCursorMode={false}
+            onEnableCursorMode={onEnableCursorMode}
+            onToggleDrawing={onToggleDrawing}
+            onToggleHighlighter={onToggleHighlighter}
+            onToggleQuickEdit={onToggleQuickEdit}
+          />
+        </CommandPressScope>
+      </ReviewSessionContext.Provider>
+    );
+  });
+
+  act(() => queryModeSelectorButton()?.click());
+
+  for (const mode of ['drawing', 'highlighter', 'quick-edit'] as const) {
+    const option = document.querySelector<HTMLButtonElement>(
+      `[data-ui="content.toolbar.mode-option.${mode}"]`
+    );
+    expect(option?.disabled).toBe(true);
+    act(() => {
+      option?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
+  }
+  expect(pressDigit('2').defaultPrevented).toBe(false);
+  expect(pressDigit('3').defaultPrevented).toBe(false);
+  expect(pressDigit('4').defaultPrevented).toBe(false);
+  expect(onToggleDrawing).not.toHaveBeenCalled();
+  expect(onToggleHighlighter).not.toHaveBeenCalled();
+  expect(onToggleQuickEdit).not.toHaveBeenCalled();
+
+  // Ordinary cursor mode remains selectable.
+  const cursorOption = document.querySelector<HTMLButtonElement>(
+    '[data-ui="content.toolbar.mode-option.cursor"]'
+  );
+  expect(cursorOption?.disabled).toBe(false);
+
+  // Unrelated session publications must not re-render the mode menu or remeasure
+  // its anchor while the destructive-mutation fence itself has not changed.
+  const selector = queryModeSelectorButton();
+  expect(selector).not.toBeNull();
+  const measure = vi.spyOn(selector!, 'getBoundingClientRect');
+  act(() => {
+    snapshot = { ...snapshot, revision: snapshot.revision + 1 };
+    listeners.forEach((listener) => listener());
+  });
+  expect(measure).not.toHaveBeenCalled();
+
+  // Settle clear -> authoring modes immediately re-enable.
+  act(() => {
+    snapshot = { ...snapshot, pending: false, destructiveMutationPending: false };
+    listeners.forEach((listener) => listener());
+  });
+
+  for (const mode of ['drawing', 'highlighter', 'quick-edit'] as const) {
+    const option = document.querySelector<HTMLButtonElement>(
+      `[data-ui="content.toolbar.mode-option.${mode}"]`
+    );
+    expect(option?.disabled).toBe(false);
+  }
+  expect(pressDigit('2').defaultPrevented).toBe(true);
   expect(onToggleDrawing).toHaveBeenCalledOnce();
 });

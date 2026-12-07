@@ -40,7 +40,9 @@ function parseProviderResponse(
     logger.warn('AI response failed', {
       modelId,
     });
-    throw new Error(response.error ?? translate('content.toolbar.unknownError'));
+    throw new Error(
+      response.requestFailureCode ?? response.error ?? translate('content.toolbar.unknownError')
+    );
   }
   if (!response.changes && !response.parseErrors) {
     throw new Error(translate('content.toolbar.aiEmptyResponse'));

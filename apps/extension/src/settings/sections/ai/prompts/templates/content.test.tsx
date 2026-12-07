@@ -219,6 +219,7 @@ function verifyTemplateRowActionsAndDialogs() {
   expect(promptTemplateEditorPropsSpy).toHaveBeenLastCalledWith(
     expect.objectContaining({
       isOpen: true,
+      renderContainer: expect.any(Function),
       template: expect.objectContaining({ id: systemTemplate.id }),
     })
   );
@@ -290,6 +291,59 @@ function runTemplatesSectionContentSuite() {
     'routes row actions, hover updates, editor props, and delete dialog events',
     verifyTemplateRowActionsAndDialogs
   );
+  it('wraps the template editor in a SettingsEditorDialog right-edge drawer with dirty guard', () => {
+    renderSection({ isEditorOpen: true });
+    const renderContainer = promptTemplateEditorPropsSpy.mock.lastCall?.[0]?.renderContainer as
+      | ((props: {
+          children: React.ReactNode;
+          closeTitle: string;
+          footer: (args: { requestClose: () => void }) => React.ReactNode;
+          hasUnsavedChanges: boolean;
+          isLoading: boolean;
+          onClose: () => void;
+          onKeyDown: () => void;
+          title: string;
+        }) => React.ReactNode)
+      | undefined;
+    expect(renderContainer).toBeTypeOf('function');
+
+    const onClose = vi.fn();
+    const drawerHost = document.createElement('div');
+    document.body.appendChild(drawerHost);
+    const drawerRoot = createRoot(drawerHost);
+    act(() => {
+      drawerRoot.render(
+        renderContainer!({
+          children: <div>editor-body</div>,
+          closeTitle: 'Close',
+          footer: ({ requestClose }) => (
+            <button type="button" onClick={requestClose}>
+              Cancel
+            </button>
+          ),
+          hasUnsavedChanges: true,
+          isLoading: false,
+          onClose,
+          onKeyDown: vi.fn(),
+          title: 'Edit template',
+        })
+      );
+    });
+
+    expect(drawerHost.querySelector('.sniptale-settings-editor-dialog')).not.toBeNull();
+    act(() => {
+      drawerHost.querySelector<HTMLButtonElement>('button')?.click();
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(
+      drawerHost.querySelector('[data-ui="settings.editor-dialog.discard-confirm"]')
+    ).not.toBeNull();
+
+    act(() => {
+      drawerRoot.unmount();
+    });
+    drawerHost.remove();
+  });
 }
 
 describe('TemplatesSectionContent', runTemplatesSectionContentSuite);

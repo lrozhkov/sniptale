@@ -5,12 +5,11 @@ import type { TreeRenderProps } from '../tree-view';
 export type DataSelectionPreviewProps = {
   dataContainerRef: React.RefObject<HTMLDivElement | null>;
   getSummaryToneClass: () => string;
-  handleDataResizeStart: (event: React.MouseEvent) => void;
-  handleToggleSpoiler: () => void;
+  handleDataResizeStart?: (event: React.MouseEvent) => void;
+  filteredCount?: number | undefined;
   isAnyExpanded: boolean;
   isAnySelected: boolean;
-  isDataResizing: boolean;
-  isDataSpoilerOpen: boolean;
+  isDataResizing?: boolean;
   isLoading: boolean;
   spoilerSummary: string;
   filterQuery: string;
@@ -21,16 +20,4 @@ export type DataSelectionPreviewProps = {
   toggleSelectAll: () => void;
   treeData: ParsedDOMTree;
   treeRenderProps: TreeRenderProps;
-};
-
-export type JsonPreviewProps = {
-  copied: boolean;
-  copyFormattedJson: () => void;
-  formattedJSON: string;
-  handleJsonResizeStart: (event: React.MouseEvent) => void;
-  isJsonResizing: boolean;
-  isLoading: boolean;
-  jsonPreviewRef: React.RefObject<HTMLPreElement | null>;
-  setShowDataPreview: React.Dispatch<React.SetStateAction<boolean>>;
-  showDataPreview: boolean;
 };

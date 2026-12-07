@@ -3,6 +3,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAiPickController } from '.';
+import type { AiPickSubmitContext } from './submit';
+import type { BoundAiPendingReview } from './submit/review-targets';
 import { clickControl, createTree, readOutput } from './test-support';
 
 const {
@@ -20,6 +22,7 @@ const {
   preloadAIModalMock,
   showToastMock,
   submitAiPickPromptMock,
+  commitReviewedAiChangesMock,
 } = vi.hoisted(() => ({
   addPagePreparationHistoryAppliedListenerMock: vi.fn(),
   clearAllSniptaleIdsMock: vi.fn(),
@@ -38,6 +41,7 @@ const {
   preloadAIModalMock: vi.fn(async () => undefined),
   showToastMock: vi.fn(),
   submitAiPickPromptMock: vi.fn(),
+  commitReviewedAiChangesMock: vi.fn(),
 }));
 
 vi.mock('../runtime/lazy', () => ({
@@ -87,6 +91,7 @@ vi.mock('../runtime/dom-apply/marking', async (importOriginal) => ({
 vi.mock('./submit/lazy', () => ({
   preloadAiPickSubmit: preloadAiPickSubmitMock,
   submitAiPickPromptDeferred: submitAiPickPromptMock,
+  commitReviewedAiChangesDeferred: commitReviewedAiChangesMock,
 }));
 
 vi.mock('../../../../parser/page-preparation/history', async (importOriginal) => ({
@@ -134,6 +139,15 @@ function Harness(props: {
           void controller.handleSubmitAIPrompt('Prompt', 'Selected data', 'model-1');
         }}
       />
+      <button
+        type="button"
+        data-ui="test.ai-pick-apply"
+        onClick={() => void controller.handleApplyAiReview?.([1])}
+      />
+      <output data-ui="test.ai-pick-review">
+        {String(controller.pendingReview?.items.length ?? 0)}
+      </output>
+      <output data-ui="test.ai-pick-failure">{controller.failure?.phase ?? ''}</output>
       <output data-ui="test.ai-pick-loading">{String(controller.isAILoading)}</output>
       <output data-ui="test.ai-pick-modal-open">{String(controller.isAIModalOpen)}</output>
       <output data-ui="test.ai-pick-has-tree">{String(Boolean(controller.treeData))}</output>
@@ -204,7 +218,8 @@ async function expectSubmissionDelegationAfterEnableFailure() {
     }),
     'Prompt',
     'Selected data',
-    'model-1'
+    'model-1',
+    expect.any(Number)
   );
 }
 
@@ -274,4 +289,57 @@ describe('useAiPickController lifecycle', () => {
     expect(historyAppliedListenerState.cleanup).toHaveBeenCalledTimes(1);
     root = createRoot(container as HTMLDivElement);
   });
+});
+
+it('preserves the same bound proposal during apply failure and cancellation, with one admitted apply', async () => {
+  openAiPickModal();
+  let staged: BoundAiPendingReview | undefined;
+  submitAiPickPromptMock.mockImplementationOnce(async (context: AiPickSubmitContext) => {
+    staged = {
+      treeData: context.treeData!,
+      changes: [],
+      selection: new Map(),
+      view: { issueCount: 0, items: [{ id: 1, label: 'Title', before: 'before', after: 'after' }] },
+    };
+    context.stageReview(staged);
+  });
+  await act(async () => clickControl('[data-ui="test.ai-pick-submit"]'));
+  expect(readOutput('[data-ui="test.ai-pick-review"]')).toBe('1');
+  let rejectApply: (error: Error) => void = () => {};
+  commitReviewedAiChangesMock.mockImplementationOnce(
+    () =>
+      new Promise<boolean>((_resolve, reject) => {
+        rejectApply = reject;
+      })
+  );
+  clickControl('[data-ui="test.ai-pick-apply"]');
+  clickControl('[data-ui="test.ai-pick-apply"]');
+  expect(commitReviewedAiChangesMock).toHaveBeenCalledTimes(1);
+  expect(commitReviewedAiChangesMock.mock.calls[0]?.[1]).toBe(staged);
+  expect(readOutput('[data-ui="test.ai-pick-review"]')).toBe('1');
+  expect(readOutput('[data-ui="test.ai-pick-loading"]')).toBe('true');
+  await act(async () => rejectApply(new Error('Apply failed')));
+  expect(readOutput('[data-ui="test.ai-pick-review"]')).toBe('1');
+  expect(readOutput('[data-ui="test.ai-pick-failure"]')).toBe('apply');
+  expect(readOutput('[data-ui="test.ai-pick-loading"]')).toBe('false');
+  commitReviewedAiChangesMock.mockResolvedValueOnce(true);
+  await act(async () => clickControl('[data-ui="test.ai-pick-apply"]'));
+  expect(commitReviewedAiChangesMock.mock.calls[1]?.[1]).toBe(staged);
+  expect(readOutput('[data-ui="test.ai-pick-review"]')).toBe('0');
+});
+
+it('reports request failure inline and admits retry with the same prompt', async () => {
+  openAiPickModal();
+  submitAiPickPromptMock.mockRejectedValueOnce(new Error('request failed'));
+  await act(async () => clickControl('[data-ui="test.ai-pick-submit"]'));
+  expect(readOutput('[data-ui="test.ai-pick-failure"]')).toBe('request');
+  expect(readOutput('[data-ui="test.ai-pick-modal-open"]')).toBe('true');
+  submitAiPickPromptMock.mockResolvedValueOnce(undefined);
+  await act(async () => clickControl('[data-ui="test.ai-pick-submit"]'));
+  expect(readOutput('[data-ui="test.ai-pick-failure"]')).toBe('');
+  expect(submitAiPickPromptMock.mock.calls[1]?.slice(1, 4)).toEqual([
+    'Prompt',
+    'Selected data',
+    'model-1',
+  ]);
 });

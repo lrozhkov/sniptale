@@ -4,28 +4,22 @@ import type {
   CalloutFontFamily,
   CalloutTextDirection,
 } from '@sniptale/runtime-contracts/highlighter/callout';
-import {
-  AlignCenter,
-  AlignJustify,
-  AlignLeft,
-  AlignRight,
-  PaintBucket,
-  Palette,
-  PanelTop,
-  Square,
-} from 'lucide-react';
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight } from 'lucide-react';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { ProductGlassBoldButton } from '@sniptale/ui/product-glass-controls';
 import { CompactPaintSelector } from '../../paint-selector';
 import { translate } from '../../../platform/i18n';
 import { SegmentedRow } from '../../compact-inspector-controls';
-import { useInspectorLayout } from '../../compact-inspector-controls/layout';
 import { InspectorFieldClear } from '../../compact-inspector-controls/text-field';
+import { BoundColorSourceField } from '../bound-color-source-field';
+import { CompactMetricPair } from '../compact-metric-pair';
+import { CompactInlineSpoiler } from '../compact-spoiler';
 import { CALLOUT_BACKGROUND_PRESETS, CALLOUT_TEXT_PRESETS } from './inspector-palettes';
 import { resolveCalloutColorBindings } from '../../../features/highlighter/callout-color-bindings';
 import {
   AdditionalSettings,
   ColorField,
+  CompactNumericControl,
   NumericProperty,
   PropertyField,
   SettingsStack,
@@ -37,18 +31,9 @@ function CalloutTextInput({
   ...props
 }: ComponentProps<typeof ProductInput> & { clearLabel: string }) {
   const input = useRef<HTMLInputElement>(null);
-  const inspector = useInspectorLayout();
-  const field = (
-    <ProductInput
-      {...props}
-      ref={input}
-      {...(inspector ? { 'aria-label': props['aria-label'] ?? clearLabel } : {})}
-    />
-  );
-  if (!inspector) return field;
   return (
-    <div className="sniptale-text-value">
-      {field}
+    <div className="sniptale-text-value" data-framed="">
+      <ProductInput {...props} ref={input} aria-label={props['aria-label'] ?? clearLabel} />
       {!props.disabled && !props.readOnly && String(props.value ?? '').length > 0 ? (
         <InspectorFieldClear label={clearLabel} target={input} />
       ) : null}
@@ -189,7 +174,11 @@ export function CalloutTextSettings(props: ManualContentProps) {
         value={typography.fontSize}
         onChange={(fontSize) => changeTypography({ fontSize })}
       />
-      <AdditionalSettings section="callout-text">
+      <AdditionalSettings
+        section="callout-text"
+        separated
+        summary={`${typography.lineHeight} · ${typography.letterSpacing} px`}
+      >
         <NumericProperty
           label={translate('content.callout.lineHeightLabel')}
           max={3}
@@ -236,22 +225,16 @@ export function CalloutTextSettings(props: ManualContentProps) {
   );
 }
 
-const BADGE_COLOR_SOURCES: CalloutBadgeColorSource[] = [
+const BADGE_COLOR_SOURCES: readonly CalloutBadgeColorSource[] = [
   'custom',
   'frame-border',
   'frame-fill',
   'accent',
 ];
 
-const BADGE_COLOR_SOURCE_ICONS = {
-  custom: Palette,
-  'frame-border': Square,
-  'frame-fill': PaintBucket,
-  accent: PanelTop,
-} as const;
-
 function BadgeColorField(props: {
   customColor: string;
+  dataRole: string;
   label: string;
   onColorChange: (color: string) => void;
   onNestedLayerChange?: ((open: boolean) => void) | undefined;
@@ -261,30 +244,23 @@ function BadgeColorField(props: {
   source: CalloutBadgeColorSource;
   sourceLabel: string;
 }) {
-  const sourceIndex = BADGE_COLOR_SOURCES.indexOf(props.source);
-  const nextSource =
-    BADGE_COLOR_SOURCES[(sourceIndex + 1) % BADGE_COLOR_SOURCES.length] ?? 'custom';
-  const SourceIcon = BADGE_COLOR_SOURCE_ICONS[props.source];
-  const sourceName = translate(`content.callout.badgeColorSource.${props.source}`);
-  const sourceTitle = `${props.sourceLabel} — ${sourceName}`;
+  const options = BADGE_COLOR_SOURCES.map((value) => ({
+    label: translate(`content.callout.badgeColorSource.${value}`),
+    value,
+  }));
   return (
-    <ColorField
-      {...(props.onNestedLayerChange ? { onOpenChange: props.onNestedLayerChange } : {})}
-      control={
-        <ProductGlassBoldButton
-          aria-label={sourceTitle}
-          data-badge-color-source={props.source}
-          title={sourceTitle}
-          onClick={() => props.onSourceChange(nextSource)}
-        >
-          <SourceIcon aria-hidden="true" size={14} strokeWidth={2} />
-        </ProductGlassBoldButton>
-      }
-      disabled={props.source !== 'custom'}
+    <BoundColorSourceField<CalloutBadgeColorSource>
+      customColor={props.customColor}
+      dataRole={props.dataRole}
       label={props.label}
-      onChange={props.onColorChange}
+      onColorChange={props.onColorChange}
+      {...(props.onNestedLayerChange ? { onOpenChange: props.onNestedLayerChange } : {})}
+      onSourceChange={props.onSourceChange}
+      options={options}
       palette={props.palette}
-      value={props.source === 'custom' ? props.customColor : props.resolvedColor}
+      resolvedColor={props.resolvedColor}
+      source={props.source}
+      sourceAriaLabel={props.sourceLabel}
     />
   );
 }
@@ -297,7 +273,7 @@ export function CalloutBadgeSettings(props: ManualContentProps) {
   ).badge;
   const changeBadge = (patch: Partial<typeof badge>) => props.onChange({ style: { badge: patch } });
   return (
-    <>
+    <SettingsStack>
       {badge.enabled ? (
         <>
           <PropertyField label={translate('content.callout.badgeTextLabel')}>
@@ -334,61 +310,33 @@ export function CalloutBadgeSettings(props: ManualContentProps) {
             value={badge.shape}
             onChange={(shape) => changeBadge({ shape })}
           />
-          <NumericProperty
-            label={translate('content.callout.badgeSizeLabel')}
-            max={64}
-            min={12}
-            value={badge.size}
-            onChange={(size) => changeBadge({ size })}
-          />
-          <BadgeColorField
-            onNestedLayerChange={props.onNestedLayerChange}
-            customColor={badge.backgroundColor}
-            label={translate('content.callout.badgeBackgroundColor')}
-            onColorChange={(backgroundColor) => changeBadge({ backgroundColor })}
-            onSourceChange={(backgroundColorSource) => changeBadge({ backgroundColorSource })}
-            palette={CALLOUT_BACKGROUND_PRESETS}
-            resolvedColor={resolvedBadge.backgroundColor}
-            source={badge.backgroundColorSource}
-            sourceLabel={translate('content.callout.badgeBackgroundSource')}
-          />
-          <BadgeColorField
-            onNestedLayerChange={props.onNestedLayerChange}
-            customColor={badge.textColor}
-            label={translate('content.callout.badgeTextColor')}
-            onColorChange={(textColor) => changeBadge({ textColor })}
-            onSourceChange={(textColorSource) => changeBadge({ textColorSource })}
-            palette={CALLOUT_TEXT_PRESETS}
-            resolvedColor={resolvedBadge.textColor}
-            source={badge.textColorSource}
-            sourceLabel={translate('content.callout.badgeTextSource')}
-          />
-          <NumericProperty
-            label={translate('content.callout.badgeBorderWidth')}
-            max={12}
-            min={0}
-            value={badge.borderWidth}
-            onChange={(borderWidth) => changeBadge({ borderWidth })}
-          />
-          {badge.borderWidth > 0 ? (
-            <BadgeColorField
-              onNestedLayerChange={props.onNestedLayerChange}
-              customColor={badge.borderColor}
-              label={translate('content.callout.badgeBorderColor')}
-              onColorChange={(borderColor) => changeBadge({ borderColor })}
-              onSourceChange={(borderColorSource) => changeBadge({ borderColorSource })}
-              palette={CALLOUT_TEXT_PRESETS}
-              resolvedColor={resolvedBadge.borderColor}
-              source={badge.borderColorSource}
-              sourceLabel={translate('content.callout.badgeBorderSource')}
-            />
-          ) : null}
-          <NumericProperty
-            label={translate('content.callout.badgeFontSize')}
-            max={32}
-            min={8}
-            value={badge.fontSize}
-            onChange={(fontSize) => changeBadge({ fontSize })}
+          <CompactMetricPair
+            ariaLabel={translate('content.callout.badgeSizeLabel')}
+            dataUi="shared.callout-inspector.badge-size-pair"
+            first={{
+              control: (
+                <CompactNumericControl
+                  ariaLabel={translate('content.callout.badgeSizeLabel')}
+                  max={64}
+                  min={12}
+                  value={badge.size}
+                  onChange={(size) => changeBadge({ size })}
+                />
+              ),
+              label: translate('content.callout.badgeSizeShort'),
+            }}
+            second={{
+              control: (
+                <CompactNumericControl
+                  ariaLabel={translate('content.callout.badgeFontSize')}
+                  max={32}
+                  min={8}
+                  value={badge.fontSize}
+                  onChange={(fontSize) => changeBadge({ fontSize })}
+                />
+              ),
+              label: translate('content.callout.badgeFontSizeShort'),
+            }}
           />
           <SegmentedRow
             label={translate('content.callout.badgeFontWeight')}
@@ -404,9 +352,65 @@ export function CalloutBadgeSettings(props: ManualContentProps) {
             value={badge.fontWeight}
             onChange={(fontWeight) => changeBadge({ fontWeight })}
           />
+          <BadgeColorField
+            onNestedLayerChange={props.onNestedLayerChange}
+            customColor={badge.backgroundColor}
+            dataRole="badge-background"
+            label={translate('content.callout.badgeBackgroundColor')}
+            onColorChange={(backgroundColor) => changeBadge({ backgroundColor })}
+            onSourceChange={(backgroundColorSource) => changeBadge({ backgroundColorSource })}
+            palette={CALLOUT_BACKGROUND_PRESETS}
+            resolvedColor={resolvedBadge.backgroundColor}
+            source={badge.backgroundColorSource}
+            sourceLabel={translate('content.callout.badgeBackgroundSource')}
+          />
+          <BadgeColorField
+            onNestedLayerChange={props.onNestedLayerChange}
+            customColor={badge.textColor}
+            dataRole="badge-text"
+            label={translate('content.callout.badgeTextColor')}
+            onColorChange={(textColor) => changeBadge({ textColor })}
+            onSourceChange={(textColorSource) => changeBadge({ textColorSource })}
+            palette={CALLOUT_TEXT_PRESETS}
+            resolvedColor={resolvedBadge.textColor}
+            source={badge.textColorSource}
+            sourceLabel={translate('content.callout.badgeTextSource')}
+          />
+          <CompactInlineSpoiler
+            dataUi="shared.callout-inspector.badge-border-spoiler"
+            label={translate('content.callout.badgeOutlineSection')}
+            separated
+            summary={
+              badge.borderWidth > 0
+                ? `${badge.borderWidth} px`
+                : translate('shared.ui.stateChoice.shortOff')
+            }
+          >
+            <NumericProperty
+              label={translate('content.callout.badgeBorderWidth')}
+              max={12}
+              min={0}
+              value={badge.borderWidth}
+              onChange={(borderWidth) => changeBadge({ borderWidth })}
+            />
+            {badge.borderWidth > 0 ? (
+              <BadgeColorField
+                onNestedLayerChange={props.onNestedLayerChange}
+                customColor={badge.borderColor}
+                dataRole="badge-border"
+                label={translate('content.callout.badgeBorderColor')}
+                onColorChange={(borderColor) => changeBadge({ borderColor })}
+                onSourceChange={(borderColorSource) => changeBadge({ borderColorSource })}
+                palette={CALLOUT_TEXT_PRESETS}
+                resolvedColor={resolvedBadge.borderColor}
+                source={badge.borderColorSource}
+                sourceLabel={translate('content.callout.badgeBorderSource')}
+              />
+            ) : null}
+          </CompactInlineSpoiler>
         </>
       ) : null}
-    </>
+    </SettingsStack>
   );
 }
 
@@ -469,7 +473,11 @@ export function CalloutTitleSettings(props: ManualContentProps) {
               onChange={(fillPaint) => changeTitle({ fillPaint })}
             />
           ) : null}
-          <AdditionalSettings section="callout-title">
+          <AdditionalSettings
+            section="callout-title"
+            separated
+            summary={`${title.lineHeight} · ${title.letterSpacing} px`}
+          >
             <NumericProperty
               label={translate('content.callout.lineHeightLabel')}
               max={3}

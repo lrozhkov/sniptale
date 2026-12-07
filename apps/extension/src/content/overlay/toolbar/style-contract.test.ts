@@ -313,16 +313,25 @@ it('disables the legacy quick-edit outline once the active frame owns the border
   expect(quickEditCursorSource).toContain('box-shadow: none !important;');
 });
 
-it('highlights both callout quick actions on hover and keyboard focus', () => {
+it('highlights callout quick actions on hover and uses the neutral focus token for keyboard focus', () => {
   expect(frameAnnotationInteractionStylesheet).toContain('.sniptale-callout-drag-handle:hover,');
-  expect(frameAnnotationInteractionStylesheet).toContain(
-    '.sniptale-callout-drag-handle:focus-visible,'
-  );
   expect(frameAnnotationInteractionStylesheet).toContain(
     '.sniptale-callout-settings-handle:hover,'
   );
   expect(frameAnnotationInteractionStylesheet).toContain(
     'border-color: var(--sniptale-color-accent) !important;'
+  );
+  expect(frameAnnotationInteractionStylesheet).not.toContain(
+    '.sniptale-callout-drag-handle:focus-visible,'
+  );
+  expect(frameAnnotationInteractionStylesheet).toContain(
+    '2px solid var(--sniptale-color-focus-ring)'
+  );
+  expect(frameAnnotationInteractionStylesheet).toContain(
+    "[data-sniptale-input-modality='pointer'],"
+  );
+  expect(frameAnnotationInteractionStylesheet).toContain(
+    ":host([data-sniptale-input-modality='pointer']) {"
   );
 });
 

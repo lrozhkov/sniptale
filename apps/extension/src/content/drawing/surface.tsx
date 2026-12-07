@@ -224,6 +224,7 @@ function createDrawingPointerHandlers(args: {
   selectionDragHiddenRef: React.MutableRefObject<boolean>;
   setSelectionDragHidden: (hidden: boolean) => void;
   snapshot: DrawingSessionSnapshot;
+  suppressNextMouseDownFocusRef: React.MutableRefObject<boolean>;
   textGestureRef: React.MutableRefObject<TextPointerGesture>;
   textEditor: DrawingTextEditorRuntime;
 }) {
@@ -234,6 +235,7 @@ function createDrawingPointerHandlers(args: {
     selectionDragHiddenRef,
     setSelectionDragHidden,
     snapshot,
+    suppressNextMouseDownFocusRef,
     textEditor,
     textGestureRef,
   } = args;
@@ -251,6 +253,7 @@ function createDrawingPointerHandlers(args: {
   return {
     onPointerDown: (event: React.PointerEvent<HTMLCanvasElement>) => {
       event.stopPropagation();
+      suppressNextMouseDownFocusRef.current = false;
       if (textEditor.draft) {
         textGestureRef.current = {
           dragged: true,
@@ -259,7 +262,10 @@ function createDrawingPointerHandlers(args: {
         textEditor.commit();
         return;
       }
-      pointer.onPointerDown(event);
+      const startedNewText = pointer.onPointerDown(event);
+      if (startedNewText) {
+        suppressNextMouseDownFocusRef.current = true;
+      }
       const draft = pointer.draftRef.current;
       setSelectionDragHidden(false);
       textGestureRef.current =
@@ -291,6 +297,7 @@ function createDrawingPointerHandlers(args: {
     },
     onPointerUp: (event: React.PointerEvent<HTMLCanvasElement>) => {
       event.stopPropagation();
+      suppressNextMouseDownFocusRef.current = false;
       pointer.finishPointer(event);
       setSelectionDragHidden(false);
       event.currentTarget.style.cursor = resolveDrawingCanvasHoverCursor({
@@ -303,6 +310,7 @@ function createDrawingPointerHandlers(args: {
     },
     onPointerCancel: (event: React.PointerEvent<HTMLCanvasElement>) => {
       event.stopPropagation();
+      suppressNextMouseDownFocusRef.current = false;
       textGestureRef.current = null;
       pointer.cancelPointer(event);
       setSelectionDragHidden(false);
@@ -361,6 +369,7 @@ function DrawingCanvasLayer(props: {
   textEditor: DrawingTextEditorRuntime;
 }) {
   const textGestureRef = useRef<TextPointerGesture>(null);
+  const suppressNextMouseDownFocusRef = useRef(false);
   const { selectionDragHidden, selectionDragHiddenRef, setSelectionDragHidden } =
     useSelectionDragVisibility(props.active, props.controller, props.canvasRef);
   const pointerHandlers = createDrawingPointerHandlers({
@@ -372,6 +381,7 @@ function DrawingCanvasLayer(props: {
     selectionDragHiddenRef,
     setSelectionDragHidden,
     snapshot: props.snapshot,
+    suppressNextMouseDownFocusRef,
     textGestureRef,
     textEditor: props.textEditor,
   });
@@ -392,7 +402,13 @@ function DrawingCanvasLayer(props: {
           zIndex: 0,
         }}
         {...pointerHandlers}
-        onMouseDown={stopDrawingHostEvent}
+        onMouseDown={(event) => {
+          event.stopPropagation();
+          if (suppressNextMouseDownFocusRef.current) {
+            suppressNextMouseDownFocusRef.current = false;
+            event.preventDefault();
+          }
+        }}
         onMouseUp={stopDrawingHostEvent}
         onPointerLeave={() => {
           props.pointer.hoverBendRef.current = null;

@@ -78,11 +78,11 @@ describe('browser annotation history integration', () => {
     const secondTarget = document.createElement('div');
     expect(
       session.setComment({ comment: 'Persistent', evidence: second, target: secondTarget })
-    ).toBe(2);
+    ).toBe(1);
     expect(session.captureSnapshot().domRecords).toEqual([
       expect.objectContaining({
         annotationId: 2,
-        markerNumber: 2,
+        markerNumber: 1,
         creationOrder: 2,
       }),
     ]);

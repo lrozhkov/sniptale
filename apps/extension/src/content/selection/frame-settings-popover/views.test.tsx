@@ -111,16 +111,20 @@ describe('FrameSettingsPopoverContent', () => {
     expect(markup).toContain('Default');
   });
 
-  it('exposes a one-click fork for every template and retains visibility actions', () => {
+  it('uses a single scroll owner, omits row copy/hide actions, and exposes customize footer', () => {
     const markup = renderContent('border');
 
     expect(markup).toContain('sniptale-frame-style-section');
-    expect(markup).toContain('sniptale-glass-preset-list--scroll');
-    expect(markup).toContain('sniptale-frame-style-preset-actions');
-    expect(markup).toContain(translate('content.templateFork.fork'));
-    expect(markup.match(/data-frame-style-action="fork"/g)).toHaveLength(2);
-    expect(markup).toContain('data-template-fork-source="preset-2"');
-    expect(markup).toContain(translate('content.overlayControls.hideFrameStyle'));
+    expect(markup).toContain('data-annotation-scroll-owner="true"');
+    expect(markup).toContain('sniptale-glass-preset-list--menu');
+    expect(markup).not.toContain('sniptale-glass-preset-list--scroll');
+    expect(markup).toContain('data-ui="content.template-fork.customize-footer"');
+    expect(markup).toContain('data-settings-action="customize-current"');
+    expect(markup).toContain(translate('content.templateFork.customizeCurrent'));
+    expect(markup).not.toContain('sniptale-frame-style-preset-actions');
+    expect(markup).not.toContain('data-frame-style-action="fork"');
+    expect(markup).not.toContain('data-frame-style-action="toggle-visibility"');
+    expect(markup).not.toContain(translate('content.overlayControls.hideFrameStyle'));
     expect(markup).not.toContain(translate('content.overlayControls.addFrameStyle'));
     expect(markup).not.toContain('sniptale-frame-style-add');
   });
@@ -130,7 +134,8 @@ describe('FrameSettingsPopoverContent', () => {
 
     expect(markup).toContain('data-ui="shared.border-style-inspector"');
     expect(markup).toContain('data-ui="shared.highlighter-manual-inspector-surface"');
-    expect(markup).not.toContain('sniptale-glass-preset-list--scroll');
+    expect(markup).not.toContain('sniptale-glass-preset-list--menu');
+    expect(markup).not.toContain('data-settings-action="customize-current"');
   });
 
   it.each(['blur', 'focus'] as const)(

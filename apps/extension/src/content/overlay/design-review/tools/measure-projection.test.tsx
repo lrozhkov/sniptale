@@ -173,24 +173,49 @@ it('shows preview geometry, containment and difference disclosures without editi
   b.style.width = '80px';
   const before = [a.outerHTML, b.outerHTML];
   update({ ...initial, preview: b, slot: 'b' });
+  const readTargetLabels = () =>
+    Array.from(
+      host.querySelectorAll(
+        '[data-ui="content.design-review.measure-geometry"] > div:first-child > div > span:first-child'
+      )
+    ).map((node) => node.textContent);
+  const readDifferenceCells = (group: string, property: string) => {
+    const table = host.querySelector(
+      `[data-ui="content.design-review.measure-diff-table.${group}"]`
+    );
+    expect(
+      Array.from(table?.querySelectorAll('thead th') ?? []).map((node) => node.textContent)
+    ).toEqual([translate('content.designReview.reportProperty'), 'A', 'B']);
+    const row = [...(table?.querySelectorAll('tbody tr') ?? [])].find(
+      (candidate) => candidate.querySelector('th')?.textContent === property
+    );
+    return Array.from(row?.querySelectorAll('td') ?? []).map((cell) => cell.textContent);
+  };
+  const geometryLabelsB = readTargetLabels();
+  expect(geometryLabelsB).toEqual(['A', `B · ${translate('content.designReview.measurePreview')}`]);
   expect(host.textContent).toContain(translate('content.designReview.measurePreview'));
-  expect(host.textContent).toContain('A · 16px');
-  expect(host.textContent).toContain('B · 20px');
+  expect(readDifferenceCells('text', translate('content.designReview.fontSize'))).toEqual([
+    '16px',
+    '20px',
+  ]);
+
+  const altA = target(80, 180);
+  update({ ...initial, preview: altA, slot: 'a' });
+  expect(readTargetLabels()).toEqual([
+    `A · ${translate('content.designReview.measurePreview')}`,
+    'B',
+  ]);
+  update({ ...initial, preview: b, slot: 'b' });
   const fill = host.querySelector<HTMLDetailsElement>(
     '[data-ui="content.design-review.measure-difference.fill"]'
   )!;
-  act(() => {
-    fill.open = true;
-    fill.dispatchEvent(new Event('toggle'));
-  });
+  const summary = fill.querySelector('summary');
+  if (!summary) throw new Error('Expected appearance disclosure');
+  act(() => summary.click());
   expect(fill.open).toBe(true);
-  expect(host.textContent).toContain('opacity');
-  expect(host.textContent).toContain('A · 0.5');
-  expect(host.textContent).toContain('B · 1');
-  act(() => {
-    fill.open = false;
-    fill.dispatchEvent(new Event('toggle'));
-  });
+  expect(host.querySelectorAll('details[open]')).toHaveLength(1);
+  expect(readDifferenceCells('fill', 'opacity')).toEqual(['0.5', '1']);
+  act(() => summary.click());
   expect(fill.open).toBe(false);
   const inside = target(110, 210);
   Object.defineProperty(inside, 'getBoundingClientRect', {
@@ -210,51 +235,295 @@ it('shows preview geometry, containment and difference disclosures without editi
   expect([a.outerHTML, b.outerHTML]).toEqual(before);
 });
 
-it('refreshes live measurements and stops scheduled sampling when inactive or unmounted', () => {
-  let nextFrame: FrameRequestCallback | undefined;
+function createRafHarness() {
+  let nextId = 1;
+  const pending = new Map<number, FrameRequestCallback>();
   const request = vi.fn((callback: FrameRequestCallback) => {
-    nextFrame = callback;
-    return 42;
+    const id = nextId++;
+    pending.set(id, callback);
+    return id;
   });
-  const cancel = vi.fn();
+  const cancel = vi.fn((id: number) => {
+    pending.delete(id);
+  });
   vi.stubGlobal('requestAnimationFrame', request);
   vi.stubGlobal('cancelAnimationFrame', cancel);
+  const flushNext = (time = 16) => {
+    const first = pending.entries().next().value as [number, FrameRequestCallback] | undefined;
+    if (!first) return false;
+    pending.delete(first[0]);
+    act(() => first[1](time));
+    return true;
+  };
+  return { request, cancel, pending, flushNext };
+}
+
+function LiveMeasureOutput({
+  active,
+  value,
+}: {
+  active: boolean;
+  value?: DesignReviewMeasureState;
+}) {
+  const model = useDesignReviewMeasureModel(value, active);
+  return (
+    <output>
+      {model.kind === 'ready'
+        ? `${model.rectA.x},${model.rectA.width}:${model.differences
+            .flatMap((group) => group.values)
+            .map((item) => item.b)
+            .join(',')}`
+        : model.kind}
+    </output>
+  );
+}
+
+it('refreshes live measurements on mutation/scroll, stays idle at rest, and cleans up on unmount', async () => {
+  const raf = createRafHarness();
+  let rectA = DOMRect.fromRect({ x: 100, y: 200, width: 100, height: 40 });
   const a = target(100, 200),
     b = target(216, 260);
+  Object.defineProperty(a, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => rectA,
+  });
   const state = { ...createDesignReviewMeasureState(), a, b, slot: null };
   const host = document.createElement('div');
   document.body.append(host);
   panelRoot = createRoot(host);
-  function Live({ active, value }: { active: boolean; value?: DesignReviewMeasureState }) {
-    const model = useDesignReviewMeasureModel(value, active);
-    return (
-      <output>
-        {model.kind === 'ready'
-          ? `${model.rectA.width}:${model.differences
-              .flatMap((group) => group.values)
-              .map((item) => item.b)
-              .join(',')}`
-          : model.kind}
-      </output>
-    );
-  }
-  act(() => panelRoot!.render(<Live active={false} />));
+
+  act(() => panelRoot!.render(<LiveMeasureOutput active={false} />));
   expect(host.textContent).toBe('incomplete');
-  expect(request).not.toHaveBeenCalled();
-  act(() => panelRoot!.render(<Live active value={state} />));
-  expect(host.textContent).toBe('100:');
-  act(() => nextFrame!(0));
-  expect(host.textContent).toBe('100:');
+  expect(raf.request).not.toHaveBeenCalled();
+
+  act(() => panelRoot!.render(<LiveMeasureOutput active value={state} />));
+  expect(host.textContent).toBe('100,100:');
+  // Idle at rest: 0 rAF scheduled.
+  expect(raf.request).not.toHaveBeenCalled();
+
   b.style.fontSize = '24px';
-  act(() => nextFrame!(0));
+  await act(async () => Promise.resolve());
+  expect(raf.request).toHaveBeenCalledTimes(1);
+  expect(raf.flushNext()).toBe(true);
   expect(host.textContent).toContain('24px');
+  // No recurring polling after settling.
+  expect(raf.pending.size).toBe(0);
+
+  rectA = DOMRect.fromRect({ x: 140, y: 200, width: 120, height: 40 });
+  act(() => {
+    window.dispatchEvent(new Event('scroll'));
+    window.dispatchEvent(new Event('resize'));
+  });
+  // Scroll + resize coalesce into one rAF.
+  expect(raf.request).toHaveBeenCalledTimes(2);
+  expect(raf.flushNext()).toBe(true);
+  expect(host.textContent).toContain('140,120:');
+  expect(raf.pending.size).toBe(0);
+
   b.remove();
-  act(() => nextFrame!(0));
+  await act(async () => Promise.resolve());
+  expect(raf.flushNext()).toBe(true);
   expect(host.textContent).toBe('unavailable');
-  act(() => panelRoot!.render(<Live active={false} value={state} />));
-  expect(cancel).toHaveBeenCalledWith(42);
-  act(() => panelRoot!.render(<Live active value={state} />));
+
+  act(() => window.dispatchEvent(new Event('scroll')));
+  const pendingInactiveId = Array.from(raf.pending.keys())[0]!;
+  act(() => panelRoot!.render(<LiveMeasureOutput active={false} value={state} />));
+  expect(raf.cancel).toHaveBeenCalledWith(pendingInactiveId);
+
+  act(() => panelRoot!.render(<LiveMeasureOutput active value={state} />));
+  act(() => window.dispatchEvent(new Event('scroll')));
+  const pendingUnmountId = Array.from(raf.pending.keys())[0]!;
   act(() => panelRoot!.unmount());
   panelRoot = undefined;
-  expect(cancel).toHaveBeenCalledTimes(2);
+  expect(raf.cancel).toHaveBeenCalledWith(pendingUnmountId);
+});
+
+it('tracks shadow scroll/mutation, non-target layout/font shifts, and outer iframe movement', async () => {
+  const raf = createRafHarness();
+  let layoutShiftCallback: ((list: { getEntries(): unknown[] }) => void) | null = null;
+  vi.stubGlobal(
+    'PerformanceObserver',
+    class {
+      constructor(cb: (list: { getEntries(): unknown[] }) => void) {
+        layoutShiftCallback = cb;
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const fontTarget = new EventTarget();
+  Object.defineProperty(document, 'fonts', { configurable: true, value: fontTarget });
+
+  const shadowHost = document.createElement('div');
+  document.body.append(shadowHost);
+  const shadow = shadowHost.attachShadow({ mode: 'open' });
+  const shadowScroller = document.createElement('div');
+  const a = document.createElement('div');
+  shadowScroller.append(a);
+  shadow.append(shadowScroller);
+  let rectA = DOMRect.fromRect({ x: 20, y: 40, width: 100, height: 40 });
+  Object.defineProperty(a, 'getBoundingClientRect', { configurable: true, value: () => rectA });
+  Object.defineProperty(a, 'getClientRects', { configurable: true, value: () => [rectA] });
+  const b = target(200, 40);
+
+  const unrelatedText = document.createTextNode('before');
+  const sibling = document.createElement('p');
+  sibling.append(unrelatedText);
+  const img = document.createElement('img');
+  document.body.append(sibling, img);
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  panelRoot = createRoot(host);
+  const state = { ...createDesignReviewMeasureState(), a, b, slot: null };
+  act(() => panelRoot!.render(<LiveMeasureOutput active value={state} />));
+  expect(raf.request).not.toHaveBeenCalled();
+
+  // Internal shadow scroll triggers re-sample.
+  rectA = DOMRect.fromRect({ x: 35, y: 40, width: 100, height: 40 });
+  act(() => shadowScroller.dispatchEvent(new Event('scroll')));
+  expect(raf.flushNext()).toBe(true);
+  expect(host.textContent).toContain('35,100:');
+
+  // Internal shadow mutation triggers re-sample.
+  rectA = DOMRect.fromRect({ x: 45, y: 40, width: 100, height: 40 });
+  const shadowNote = document.createElement('span');
+  shadow.append(shadowNote);
+  await act(async () => Promise.resolve());
+  expect(raf.flushNext()).toBe(true);
+  expect(host.textContent).toContain('45,100:');
+
+  // Non-target characterData mutation triggers re-sample.
+  rectA = DOMRect.fromRect({ x: 55, y: 40, width: 100, height: 40 });
+  unrelatedText.data = 'after longer text';
+  await act(async () => Promise.resolve());
+  expect(raf.flushNext()).toBe(true);
+  expect(host.textContent).toContain('55,100:');
+
+  // Image load (capture) triggers re-sample.
+  rectA = DOMRect.fromRect({ x: 65, y: 40, width: 100, height: 40 });
+  act(() => img.dispatchEvent(new Event('load')));
+  expect(raf.flushNext()).toBe(true);
+  expect(host.textContent).toContain('65,100:');
+
+  // Font loadingdone triggers re-sample.
+  rectA = DOMRect.fromRect({ x: 75, y: 40, width: 100, height: 40 });
+  act(() => fontTarget.dispatchEvent(new Event('loadingdone')));
+  expect(raf.flushNext()).toBe(true);
+  expect(host.textContent).toContain('75,100:');
+
+  // Layout shift observer triggers re-sample.
+  rectA = DOMRect.fromRect({ x: 85, y: 40, width: 100, height: 40 });
+  act(() => layoutShiftCallback?.({ getEntries: () => [{}] }));
+  expect(raf.flushNext()).toBe(true);
+  expect(host.textContent).toContain('85,100:');
+
+  // Accessible iframe target observes outer iframe document & cross-realm events.
+  const iframe = document.createElement('iframe');
+  let iframeRect = DOMRect.fromRect({ x: 10, y: 10, width: 300, height: 200 });
+  Object.defineProperty(iframe, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => iframeRect,
+  });
+  document.body.append(iframe);
+  const frameDoc = iframe.contentDocument!;
+  const frameTarget = frameDoc.createElement('div');
+  frameDoc.body.append(frameTarget);
+  const frameTargetRect = DOMRect.fromRect({ x: 5, y: 5, width: 60, height: 30 });
+  Object.defineProperty(frameTarget, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => frameTargetRect,
+  });
+  Object.defineProperty(frameTarget, 'getClientRects', {
+    configurable: true,
+    value: () => [frameTargetRect],
+  });
+
+  const iframeState = { ...createDesignReviewMeasureState(), a: frameTarget, b, slot: null };
+  act(() => panelRoot!.render(<LiveMeasureOutput active value={iframeState} />));
+  expect(host.textContent).toContain('15,60:');
+  expect(raf.pending.size).toBe(0);
+
+  // Outer iframe moves when top document scrolls.
+  iframeRect = DOMRect.fromRect({ x: 50, y: 10, width: 300, height: 200 });
+  act(() => window.dispatchEvent(new Event('scroll')));
+  expect(raf.flushNext()).toBe(true);
+  expect(host.textContent).toContain('55,60:');
+
+  // Cross-realm transitionstart inside iframe is recognized despite instanceof window.Node === false.
+  expect(frameTarget instanceof window.Node).toBe(false);
+  const frameTransitionStart = new Event('transitionstart', { bubbles: true });
+  Object.defineProperty(frameTransitionStart, 'propertyName', { value: 'transform' });
+  act(() => frameTarget.dispatchEvent(frameTransitionStart));
+  expect(raf.pending.size).toBe(1);
+});
+
+it('tracks concurrent target/ancestor animations independently and bounds already-active animations', () => {
+  const raf = createRafHarness();
+  const ancestor = document.createElement('section');
+  const sibling = document.createElement('div');
+  const a = document.createElement('div');
+  ancestor.append(a);
+  document.body.append(ancestor, sibling);
+  let rectA = DOMRect.fromRect({ x: 100, y: 200, width: 100, height: 40 });
+  Object.defineProperty(a, 'getBoundingClientRect', { configurable: true, value: () => rectA });
+  Object.defineProperty(a, 'getClientRects', { configurable: true, value: () => [rectA] });
+  const b = target(250, 200);
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  panelRoot = createRoot(host);
+  const state = { ...createDesignReviewMeasureState(), a, b, slot: null };
+  act(() => panelRoot!.render(<LiveMeasureOutput active value={state} />));
+  expect(raf.pending.size).toBe(0);
+
+  const startSlide = new Event('animationstart', { bubbles: true });
+  Object.defineProperty(startSlide, 'animationName', { value: 'slide' });
+  const startTransform = new Event('transitionstart', { bubbles: true });
+  Object.defineProperty(startTransform, 'propertyName', { value: 'transform' });
+
+  act(() => {
+    a.dispatchEvent(startSlide);
+    ancestor.dispatchEvent(startTransform);
+  });
+  expect(raf.pending.size).toBe(1);
+
+  // Unrelated animationend does not stop active tracking.
+  const unrelatedEnd = new Event('animationend', { bubbles: true });
+  Object.defineProperty(unrelatedEnd, 'animationName', { value: 'other' });
+  act(() => sibling.dispatchEvent(unrelatedEnd));
+
+  // Ending only 'slide' keeps tracking ancestor's 'transform' transition.
+  const endSlide = new Event('animationend', { bubbles: true });
+  Object.defineProperty(endSlide, 'animationName', { value: 'slide' });
+  act(() => a.dispatchEvent(endSlide));
+
+  rectA = DOMRect.fromRect({ x: 110, y: 200, width: 100, height: 40 });
+  expect(raf.flushNext()).toBe(true);
+  expect(host.textContent).toContain('110,100:');
+  // Ancestor transition is still active -> next frame scheduled.
+  expect(raf.pending.size).toBe(1);
+
+  // Ending ancestor transition settles after one final sample and stops polling.
+  const endTransform = new Event('transitionend', { bubbles: true });
+  Object.defineProperty(endTransform, 'propertyName', { value: 'transform' });
+  act(() => ancestor.dispatchEvent(endTransform));
+  rectA = DOMRect.fromRect({ x: 120, y: 200, width: 100, height: 40 });
+  expect(raf.flushNext()).toBe(true);
+  expect(host.textContent).toContain('120,100:');
+  expect(raf.pending.size).toBe(0);
+
+  // Already-active Web Animation on mount starts tracking and bounds itself when unchanged.
+  Object.defineProperty(a, 'getAnimations', {
+    configurable: true,
+    value: () => [{ playState: 'running' }],
+  });
+  act(() => panelRoot!.render(<LiveMeasureOutput active={false} value={state} />));
+  act(() => panelRoot!.render(<LiveMeasureOutput active value={state} />));
+  expect(raf.pending.size).toBe(1);
+  // Bounded after MAX_UNCHANGED_ANIMATION_FRAMES (3) unchanged frames -> stops without infinite polling.
+  expect(raf.flushNext()).toBe(true);
+  expect(raf.flushNext()).toBe(true);
+  expect(raf.flushNext()).toBe(true);
+  expect(raf.pending.size).toBe(0);
 });

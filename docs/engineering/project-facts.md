@@ -196,6 +196,7 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/gradient-preset-grid`
 - `apps/extension/src/ui/highlighter-preset-editor`
 - `apps/extension/src/ui/inspector-section-tabs.css`
+- `apps/extension/src/ui/inspector-section-tabs.test.tsx`
 - `apps/extension/src/ui/inspector-section-tabs.tsx`
 - `apps/extension/src/ui/keyboard`
 - `apps/extension/src/ui/keyboard-feedback`
@@ -234,6 +235,7 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/workspace-inspector-action.css`
 - `apps/extension/src/ui/workspace-inspector-action.tsx`
 - `apps/extension/src/ui/workspace-inspector-categories.css`
+- `apps/extension/src/ui/workspace-inspector-categories.test.tsx`
 - `apps/extension/src/ui/workspace-inspector-categories.tsx`
 - `apps/extension/src/ui/workspace-inspector-memory.tsx`
 - `apps/extension/src/ui/workspace-panel-dimensions.ts`

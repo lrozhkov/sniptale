@@ -1,15 +1,20 @@
 import type { AnnotationTemplateTag } from '@sniptale/runtime-contracts/highlighter/annotation-template-tags';
 import type { ReactNode } from 'react';
+import { useOverflowTitle } from '../compact-inspector-controls/overflow-hint';
 import { getAnnotationTemplateTagDisplayName } from './tag-display-name';
 
 export function AnnotationTemplateTagChips(props: {
   className?: string;
   tags: readonly AnnotationTemplateTag[];
 }) {
-  if (props.tags.length === 0) return null;
   const visible = props.tags.slice(0, 2);
   const hiddenCount = props.tags.length - visible.length;
   const fullLabel = props.tags.map((tag) => getAnnotationTemplateTagDisplayName(tag)).join(', ');
+  const overflow = useOverflowTitle<HTMLSpanElement>(fullLabel, {
+    enabled: props.tags.length > 0 && hiddenCount === 0,
+    matchDescendantsSelector: '[data-template-tag-chip]',
+  });
+  if (props.tags.length === 0) return null;
   return (
     <span
       aria-label={fullLabel}
@@ -18,7 +23,8 @@ export function AnnotationTemplateTagChips(props: {
         props.className ?? '',
       ].join(' ')}
       data-ui="shared.annotation-template-tags.chips"
-      title={fullLabel}
+      ref={overflow.ref}
+      title={hiddenCount > 0 ? fullLabel : overflow.title}
     >
       {visible.map((tag) => (
         <span
@@ -28,6 +34,7 @@ export function AnnotationTemplateTagChips(props: {
             'bg-[var(--sniptale-color-surface-muted)]',
             'text-[var(--sniptale-color-text-muted)]',
           ].join(' ')}
+          data-template-tag-chip=""
           key={tag.id}
         >
           {getAnnotationTemplateTagDisplayName(tag)}

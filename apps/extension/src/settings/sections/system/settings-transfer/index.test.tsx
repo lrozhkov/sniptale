@@ -96,6 +96,21 @@ it('loads the export catalog, supports selective choice, and downloads the packa
   expect(URL.createObjectURL).toHaveBeenCalled();
 });
 
+it('uses 4px compact secondary button styling with neutral focus for Choose file', async () => {
+  await renderSection();
+  await clickLabel('settings.settingsTransfer.importTab');
+  const chooseFile = Array.from(container.querySelectorAll('button')).find(
+    (button) => button.textContent === 'settings.settingsTransfer.chooseFile'
+  );
+  expect(chooseFile).toBeDefined();
+  expect(chooseFile?.className).toContain('!rounded-[4px]');
+  expect(chooseFile?.className).toContain('!h-8');
+  expect(chooseFile?.className).toContain('focus-visible:shadow-none');
+  expect(chooseFile?.className).toContain(
+    'focus-visible:ring-[var(--sniptale-color-border-strong)]'
+  );
+});
+
 it('previews an import, confirms exact restore, commits, and exposes the report actions', async () => {
   await renderSection();
   await clickLabel('settings.settingsTransfer.importTab');
@@ -320,6 +335,50 @@ it('blocks file and tab changes until a pending commit publishes its report', as
   expect(exportTab.disabled).toBe(true);
   await act(async () => exportTab.click());
   expect(container.textContent).toContain('settings.settingsTransfer.importTab');
+
+  await act(async () => commit.resolve({ operation: 'commit-import', report: reportFixture() }));
+  expect(container.textContent).toContain('settings.settingsTransfer.reportTitle');
+});
+
+it('syncs transfer tabs with route view and blocks route view changes while commit is locked', async () => {
+  const onViewChange = vi.fn();
+  await act(async () =>
+    root.render(
+      <InspectorLayout>
+        <SettingsNavigationLockProvider>
+          <SettingsTransferSection view="import" onViewChange={onViewChange} />
+        </SettingsNavigationLockProvider>
+      </InspectorLayout>
+    )
+  );
+  await act(async () => Promise.resolve());
+
+  expect(container.querySelector('input[type="file"]')).not.toBeNull();
+  expect(container.querySelector('[aria-current="page"]')?.textContent?.trim()).toBe(
+    'settings.settingsTransfer.importTab'
+  );
+
+  await clickLabel('settings.settingsTransfer.exportTab');
+  expect(onViewChange).toHaveBeenCalledExactlyOnceWith('export');
+
+  onViewChange.mockClear();
+  await selectFile();
+  const commit = deferred<{
+    operation: 'commit-import';
+    report: ReturnType<typeof reportFixture>;
+  }>();
+  mocks.send.mockImplementation((message: { operation: string }) => {
+    if (message.operation === 'commit-import') return commit.promise;
+    throw new Error(`Unexpected operation: ${message.operation}`);
+  });
+
+  await clickLabel('settings.settingsTransfer.apply');
+  const exportTab = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+    (button) => button.textContent?.trim() === 'settings.settingsTransfer.exportTab'
+  )!;
+  expect(exportTab.disabled).toBe(true);
+  await act(async () => exportTab.click());
+  expect(onViewChange).not.toHaveBeenCalled();
 
   await act(async () => commit.resolve({ operation: 'commit-import', report: reportFixture() }));
   expect(container.textContent).toContain('settings.settingsTransfer.reportTitle');

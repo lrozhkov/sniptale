@@ -68,14 +68,16 @@ async function selectSimplifyCrop(page: Page) {
   if (!(await page.locator('[data-ui="content.toolbar.timer-button"]').count())) {
     await page.locator('[data-ui="content.toolbar.settings-button"]').click();
     await page.locator('[data-ui="content.toolbar.settings.show-hidden-buttons"]').click();
-    const compact = page.getByRole('button', { name: /^Compact menu view/u });
-    if ((await compact.getAttribute('aria-pressed')) !== 'true') await compact.click();
+    const compact = page.getByRole('menuitemradio', {
+      name: /^(?:Compact menu view|Компактный вид меню)/u,
+    });
+    if ((await compact.getAttribute('aria-checked')) !== 'true') await compact.click();
     await page.keyboard.press('Escape');
   }
   await page.locator('[data-ui="content.toolbar.timer-button"]').click();
   await page
     .locator('[data-ui="content.toolbar.timer-menu"]')
-    .getByText('No delay', { exact: true })
+    .getByRole('menuitemradio', { name: /^(?:No delay|Без задержки)(?:\s|$)/u })
     .click();
   await page.locator('[data-ui="content.toolbar.capture-selection-button"]').click();
   await dragSimplify(page, { x: 400, y: 150 }, { x: 900, y: 390 });
@@ -459,8 +461,10 @@ export async function captureSimplifyToEditor(
     if (!(await page.locator('[data-ui="content.toolbar.capture-visible-button"]').count())) {
       await page.locator('[data-ui="content.toolbar.settings-button"]').click();
       await page.locator('[data-ui="content.toolbar.settings.show-hidden-buttons"]').click();
-      const compact = page.getByRole('button', { name: /^Compact menu view/u });
-      if ((await compact.getAttribute('aria-pressed')) !== 'true') await compact.click();
+      const compact = page.getByRole('menuitemradio', {
+        name: /^(?:Compact menu view|Компактный вид меню)/u,
+      });
+      if ((await compact.getAttribute('aria-checked')) !== 'true') await compact.click();
       await page.keyboard.press('Escape');
     }
     await page.locator('[data-ui="content.toolbar.capture-visible-settings-button"]').click();
@@ -649,37 +653,84 @@ export async function assertNativeNestedScrollSimplify(page: Page, info: TestInf
   });
 }
 
-export async function assertNativeRepeatedSimplifyToolbar(page: Page, info: TestInfo) {
-  await prepareNativeSimplifySource(page, 'drawing');
-  await drawNativeAutomaticSimplify(page, 'drawing', info);
+interface RepeatedSimplifyToolbarFrame {
+  capturing: boolean;
+  width: number;
+  height: number;
+  pair: boolean;
+  samePair: boolean;
+  sameActions: boolean;
+  pairVisible: boolean;
+  disabled: boolean;
+  pending: boolean;
+}
+
+export async function assertNativeRepeatedSimplifyToolbar(
+  page: Page,
+  info: TestInfo,
+  mode: 'drawing' | 'crop' = 'drawing'
+) {
+  await prepareNativeSimplifySource(
+    page,
+    mode,
+    mode === 'crop'
+      ? () =>
+          page.evaluate(() => {
+            const source = document.createElement('div');
+            source.style.cssText =
+              'position:fixed;left:805px;top:195px;width:90px;height:125px;' +
+              'background:white;color:#173b63;font:18px/25px sans-serif;z-index:1';
+            source.textContent = 'Second region';
+            document.body.append(source);
+          })
+      : undefined
+  );
+  await drawNativeAutomaticSimplify(page, mode, info);
   const pair = page.locator('[data-ui="content.toolbar.drawing-options.pair"]');
   await expect(pair).toBeVisible();
-  const trigger = page.locator('[data-ui="content.toolbar.drawing.simplify"]');
+  const actions = pair.locator('[data-ui="drawing.selection.actions"]');
+  const reveal = actions.locator('[data-ui="drawing.selection.actions.reveal"]');
+  const remove = actions.locator('[data-ui="drawing.selection.actions.delete"]');
+  const deselect = actions.locator('[data-ui="content.toolbar.drawing-options.deselect"]');
+  await reveal.click();
+  await expect(reveal).toHaveAttribute('aria-expanded', 'true');
+  const trigger = nativeDrawingScope(page, mode).locator(
+    '[data-ui="content.toolbar.drawing.simplify"]'
+  );
   await trigger.evaluate((button) => {
     const root = button.getRootNode();
     if (!(root instanceof ShadowRoot)) throw new Error('Content UI root unavailable');
-    const state = {
-      active: true,
-      frames: [] as {
-        capturing: boolean;
-        width: number;
-        height: number;
-        pair: boolean;
-        pending: boolean;
-      }[],
-    };
+    const pairSelector = '[data-ui="content.toolbar.drawing-options.pair"]';
+    const actionsSelector = '[data-ui="drawing.selection.actions"]';
+    const originalPair = root.querySelector(pairSelector);
+    const originalActions = originalPair?.querySelector(actionsSelector);
+    if (!originalPair || !originalActions) throw new Error('Selection toolbar unavailable');
+    const state = { active: true, frames: [] as RepeatedSimplifyToolbarFrame[] };
     (
       window as typeof window & { __repeatedSimplifyToolbar?: typeof state }
     ).__repeatedSimplifyToolbar = state;
     const record = () => {
       if (!state.active) return;
-      const toolbar = button.closest('.sniptale-toolbar');
+      const toolbar = button.closest('.sniptale-toolbar, .sniptale-selection-toolbar');
       const bounds = toolbar?.getBoundingClientRect();
+      const currentPair = root.querySelector(pairSelector);
+      const currentActions = currentPair?.querySelector(actionsSelector);
+      const commands = currentActions?.querySelectorAll<HTMLButtonElement>(
+        'button:not([data-ui="drawing.selection.actions.reveal"])'
+      );
       state.frames.push({
         capturing: root.host.classList.contains('sniptale-capture-ui-hidden'),
         width: bounds?.width ?? 0,
         height: bounds?.height ?? 0,
-        pair: Boolean(root.querySelector('[data-ui="content.toolbar.drawing-options.pair"]')),
+        pair: Boolean(currentPair),
+        samePair: currentPair === originalPair,
+        sameActions: currentActions === originalActions,
+        pairVisible: Boolean(
+          currentPair &&
+          currentPair.getBoundingClientRect().width > 0 &&
+          getComputedStyle(currentPair).visibility !== 'hidden'
+        ),
+        disabled: Boolean(commands?.length && [...commands].every((command) => command.disabled)),
         pending: Boolean(root.querySelector('[data-ui="content.drawing.simplify-pending"]')),
       });
       requestAnimationFrame(record);
@@ -688,31 +739,27 @@ export async function assertNativeRepeatedSimplifyToolbar(page: Page, info: Test
   });
   await page.mouse.move(820, 200);
   await page.mouse.down();
-  await page.mouse.move(1050, 320, { steps: 8 });
-  await expect(pair).toHaveCount(0);
-  await expect(trigger).toBeVisible();
-  const menus = page.locator('.sniptale-drawing-options-popover');
-  await expect(menus).toHaveCount(1);
-  await expect(menus).toBeVisible();
-  await page.screenshot({
-    path: info.outputPath('repeated-new-area-toolbar.png'),
-    fullPage: false,
-  });
-  await page.mouse.up();
+  try {
+    await page.mouse.move(mode === 'crop' ? 885 : 1050, 320, { steps: 8 });
+    await expect(pair).toHaveCount(1);
+    await expect(pair).toBeVisible();
+    await expect(trigger).toBeVisible();
+    await expect(pair.locator('.sniptale-drawing-options-popover')).toHaveCount(2);
+    await expect(reveal).toHaveAttribute('aria-expanded', 'true');
+    await expect(remove).toBeDisabled();
+    await expect(deselect).toBeDisabled();
+    await page.screenshot({
+      path: info.outputPath('repeated-new-area-toolbar.png'),
+      fullPage: false,
+    });
+  } finally {
+    await page.mouse.up();
+  }
   await waitForNativeSimplifyCount(page, 2);
   const frames = await page.evaluate(() => {
     const state = (
       window as typeof window & {
-        __repeatedSimplifyToolbar?: {
-          active: boolean;
-          frames: {
-            capturing: boolean;
-            width: number;
-            height: number;
-            pair: boolean;
-            pending: boolean;
-          }[];
-        };
+        __repeatedSimplifyToolbar?: { active: boolean; frames: RepeatedSimplifyToolbarFrame[] };
       }
     ).__repeatedSimplifyToolbar;
     if (!state) throw new Error('Toolbar samples unavailable');
@@ -720,10 +767,17 @@ export async function assertNativeRepeatedSimplifyToolbar(page: Page, info: Test
     return state.frames;
   });
   const concealed = frames.filter((frame) => frame.capturing);
-  expect(concealed.length).toBeGreaterThan(0);
+  if (mode === 'drawing') expect(concealed.length).toBeGreaterThan(0);
   expect(concealed.every((frame) => frame.width > 0 && frame.height > 0)).toBe(true);
-  expect(frames.filter((frame) => frame.pending).every((frame) => !frame.pair)).toBe(true);
+  expect(frames.every((frame) => frame.pair && frame.samePair && frame.sameActions)).toBe(true);
+  expect(frames.every((frame) => frame.capturing || frame.pairVisible)).toBe(true);
+  const pending = frames.filter((frame) => frame.pending);
+  expect(pending.length).toBeGreaterThan(0);
+  expect(pending.every((frame) => frame.disabled)).toBe(true);
   await expect(pair).toBeVisible();
+  await expect(reveal).toHaveAttribute('aria-expanded', 'true');
+  await expect(remove).toBeEnabled();
+  await expect(deselect).toBeEnabled();
   const panels = await pair.locator('.sniptale-drawing-options-popover').all();
   expect(panels).toHaveLength(2);
   const first = await panels[0]!.boundingBox(),
@@ -731,6 +785,10 @@ export async function assertNativeRepeatedSimplifyToolbar(page: Page, info: Test
   if (!first || !second) throw new Error('Selected toolbar panels unavailable');
   expect(Math.abs(second.x - first.x - first.width - 8)).toBeLessThanOrEqual(1);
   expect(Math.abs(second.y - first.y)).toBeLessThanOrEqual(1);
+  await info.attach('repeated-simplify-toolbar-frames.json', {
+    body: JSON.stringify(frames, null, 2),
+    contentType: 'application/json',
+  });
   await page.screenshot({
     path: info.outputPath('repeated-selected-toolbar.png'),
     fullPage: false,

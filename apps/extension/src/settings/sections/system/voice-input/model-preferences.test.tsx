@@ -82,7 +82,12 @@ it('uses the incumbent segmented backend control and correction switch', () => {
   expect(controller.preferences.setBackend).toHaveBeenCalledWith('model');
   controller.preferences.backend = 'model';
   act(() => root.render(<VoiceModelPreferences controller={controller} disabled={false} />));
-  act(() => container.querySelector<HTMLButtonElement>('[role=switch]')?.click());
+  const correctionOn = [
+    ...container.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="settings.voice.correction"] [role="radio"]'
+    ),
+  ][1];
+  act(() => correctionOn?.click());
   expect(controller.preferences.setCorrectionEnabled).toHaveBeenCalledWith(true);
 });
 it('shows configured model selectors and local correction prompt controls', () => {
@@ -92,6 +97,8 @@ it('shows configured model selectors and local correction prompt controls', () =
   act(() => root.render(<VoiceModelPreferences controller={controller} disabled={false} />));
   expect(container.querySelector('[data-ui="settings.voice.transcription-model"]')).not.toBeNull();
   expect(container.querySelector('[data-ui="settings.voice.correction-model"]')).not.toBeNull();
+  expect(container.textContent).not.toContain('settings.voiceInput.audioDisclosure');
+  expect(container.textContent).not.toContain('settings.voiceInput.textDisclosure');
   expect(container.querySelector('textarea')?.value).toBe('Keep my words');
   act(() =>
     container.querySelector<HTMLButtonElement>('[data-ui="settings.voice.prompt-save"]')?.click()

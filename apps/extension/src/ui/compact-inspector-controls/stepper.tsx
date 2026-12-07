@@ -12,6 +12,8 @@ export interface NumericStepperLabels {
 interface NumericStepperProps {
   disabled?: boolean | undefined;
   label: string;
+  disableDecrease?: boolean;
+  disableIncrease?: boolean;
   labels?: NumericStepperLabels | undefined;
   onStep: (direction: 1 | -1) => void;
   /** Accept the preview once after release or native keyboard activation. */
@@ -22,6 +24,8 @@ interface NumericStepperProps {
 
 export function NumericStepper({
   disabled,
+  disableDecrease,
+  disableIncrease,
   label,
   labels,
   onStep,
@@ -78,18 +82,25 @@ export function NumericStepper({
         const increase = direction === 1;
         const action = increase ? 'increase' : 'decrease';
         const Icon = increase ? Plus : Minus;
+        const actionDisabled = disabled || (increase ? disableIncrease : disableDecrease);
         return (
           <button
             key={direction}
             type="button"
             aria-label={labels?.[action] ?? `${label} ${action}`}
-            disabled={disabled}
+            disabled={actionDisabled}
             className={cx(
               'flex h-3.5 w-5 items-center justify-center rounded-[4px]',
               'bg-transparent text-[color:var(--sniptale-color-text-secondary)]',
               'hover:text-[color:var(--sniptale-color-text-primary)]'
             )}
-            {...getStepperButtonHandlers({ disabled, direction, start, onStep, onFinish })}
+            {...getStepperButtonHandlers({
+              disabled: actionDisabled,
+              direction,
+              start,
+              onStep,
+              onFinish,
+            })}
           >
             <Icon size={14} strokeWidth={1.4} aria-hidden="true" />
           </button>

@@ -1,218 +1,198 @@
-import {
-  InformationDisclosure,
-  InspectorDisclosureView,
-} from '../../../../ui/compact-inspector-controls/disclosure';
-import { InspectorFieldClear } from '../../../../ui/compact-inspector-controls/text-field';
-import { useEffect, useRef, useState } from 'react';
-import { ProductInput } from '@sniptale/ui/product-form-controls';
+import { useState } from 'react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import {
-  SettingsControlRow,
-  settingsCompactWorkbenchClassName,
-  settingsMetaLabelClassName,
-} from '../../../section-surface';
-import { useSettingsStore } from '../../../runtime/store/useSettingsStore';
-import { translate, useAppLocale } from '../../../../platform/i18n';
 import {
   DEFAULT_FILENAME_TEMPLATE,
   FILENAME_CATEGORIES,
-  FILENAME_TOKENS,
-  isValidFilenameTemplate,
-  resolveFilename,
   type FilenameRules,
 } from '../../../../features/file-naming/rules';
+import { translate, useAppLocale } from '../../../../platform/i18n';
+import { useSettingsStore } from '../../../runtime/store/useSettingsStore';
+import {
+  SettingsGroup,
+  settingsCompactWorkbenchClassName,
+  settingsNeutralBadgeClassName,
+} from '../../../section-surface';
+import {
+  FilenameRulesEditorDialog,
+  resolveCategoryRulePreview,
+  resolveDefaultRulePreview,
+  type FilenameRuleKey,
+} from './filename-rules-editor';
 
-const PREVIEW_CONTEXT = {
-  timestamp: Date.UTC(2026, 8, 26, 12, 30, 45, 123),
-  timezoneOffset: 0,
-  operationId: 'example',
-};
+const DEFAULT_SUMMARY_CARD_CLASS_NAME = [
+  'rounded-[4px] border border-solid border-[var(--sniptale-color-border-soft)]',
+  'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-canvas)_36%,var(--sniptale-color-surface-panel)_64%)]',
+  'px-3 py-2.5 space-y-1.5',
+].join(' ');
 
-/** Draft edits remain recoverable until the existing settings authority confirms a write. */
-function useFilenameRulesDraft() {
-  const { settings, updateSettings, isLoading } = useSettingsStore();
-  const [draft, setDraft] = useState<FilenameRules>(settings.filenameRules ?? { template: '' });
-  const [status, setStatus] = useState<'saved' | 'unsaved' | 'saving' | 'failed'>('saved');
-  const writing = useRef(false);
-  useEffect(() => {
-    if (status === 'saved') setDraft(settings.filenameRules ?? { template: '' });
-  }, [settings.filenameRules, status]);
-  const valid = Object.values(draft).every(isValidFilenameTemplate);
-  const disabled = isLoading || status === 'saving';
-  const change = (field: keyof FilenameRules, value: string) => {
-    setDraft((current) => ({ ...current, [field]: value }));
-    setStatus('unsaved');
-  };
-  const save = async () => {
-    if (!valid || disabled || writing.current) return;
-    writing.current = true;
-    setStatus('saving');
-    try {
-      await updateSettings({ filenameRules: draft });
-      setStatus('saved');
-    } catch {
-      setStatus('failed');
-    } finally {
-      writing.current = false;
-    }
-  };
-  return {
-    draft,
-    previewRules: status === 'saved' && settings.filenameRules === null ? null : draft,
-    status,
-    valid,
-    disabled,
-    change,
-    save,
-    reset: () => {
-      setDraft({ template: '' });
-      setStatus('unsaved');
-    },
-  };
-}
-
-/** Central naming controls, previews and category inheritance. */
+/** Read-only summary of active filename rules with right-edge drawer editing. */
 export function FilenameRulesSettings() {
   useAppLocale();
-  const { draft, previewRules, status, valid, disabled, change, save, reset } =
-    useFilenameRulesDraft();
-  const [overridesOpen, setOverridesOpen] = useState(false);
-  const [activeField, setActiveField] = useState<keyof FilenameRules>('template');
-  const inputs = useRef<Partial<Record<keyof FilenameRules, HTMLInputElement | null>>>({});
-  const field = (key: keyof FilenameRules) => {
-    const invalid = !isValidFilenameTemplate(draft[key] ?? '');
-    return (
-      <div key={key} className="space-y-1">
-        <SettingsControlRow label={translate(`settings.filenameRules.${key}`)}>
-          <div className="sniptale-text-value">
-            <ProductInput
-              aria-label={translate(`settings.filenameRules.${key}`)}
-              ref={(element) => {
-                inputs.current[key] = element;
-              }}
-              id={`filename-${key}`}
-              value={draft[key] ?? ''}
-              disabled={disabled}
-              maxLength={200}
-              placeholder={
-                key === 'template'
-                  ? DEFAULT_FILENAME_TEMPLATE
-                  : translate('settings.filenameRules.inherit')
-              }
-              aria-invalid={invalid}
-              aria-describedby={invalid ? `filename-${key}-error` : undefined}
-              onFocus={() => setActiveField(key)}
-              onChange={(event) => change(key, event.target.value)}
-              className="w-full"
-            />
-            {draft[key] && !disabled ? (
-              <InspectorFieldClear
-                label={translate(`settings.filenameRules.${key}`)}
-                target={{
-                  get current() {
-                    return inputs.current[key] ?? null;
-                  },
-                }}
-              />
-            ) : null}
-          </div>
-        </SettingsControlRow>
-        {invalid ? (
-          <p id={`filename-${key}-error`} role="alert" className="text-sm">
-            {translate('settings.filenameRules.invalid')}
-          </p>
-        ) : null}
-      </div>
-    );
-  };
-  const sectionClassName = [
-    settingsCompactWorkbenchClassName,
-    'space-y-3 border-t border-[var(--sniptale-color-border-subtle)] pt-5',
-  ].join(' ');
-  return (
-    <section className={sectionClassName} aria-labelledby="filename-heading">
-      <h2 id="filename-heading" className={settingsMetaLabelClassName}>
-        {translate('settings.filenameRules.heading')}
-      </h2>
+  const { settings, updateSettings, isLoading } = useSettingsStore();
+  const [editingField, setEditingField] = useState<FilenameRuleKey | null>(null);
 
-      {field('template')}
-      <div
-        className="flex flex-wrap gap-2"
-        role="group"
-        aria-label={translate('settings.filenameRules.tokens')}
-      >
-        {FILENAME_TOKENS.map((token) => (
+  const savedRules = settings.filenameRules;
+  const isCorrupted = savedRules === null;
+  const effectiveRules: FilenameRules = savedRules ?? { template: '' };
+  const defaultPreview = resolveDefaultRulePreview(savedRules);
+  const hasCustomDefault = Boolean(effectiveRules.template.trim());
+  const customOverrideCount = FILENAME_CATEGORIES.filter((category) =>
+    Boolean((effectiveRules[category] ?? '').trim())
+  ).length;
+
+  const handleSave = async (nextRules: FilenameRules) => {
+    await updateSettings({ filenameRules: nextRules });
+  };
+
+  return (
+    <>
+      <SettingsGroup
+        title={translate('settings.filenameRules.heading')}
+        description={
+          isCorrupted ? (
+            <span role="alert" className="text-[var(--sniptale-color-warning)]">
+              {translate('settings.filenameRules.corrupted')}
+            </span>
+          ) : undefined
+        }
+        actions={
           <ProductActionButton
-            key={token}
+            type="button"
             compact
             tone="secondary"
-            disabled={disabled}
-            onClick={() => {
-              const input = inputs.current[activeField];
-              const value = draft[activeField] ?? '';
-              const start = input?.selectionStart ?? value.length;
-              const end = input?.selectionEnd ?? start;
-              change(activeField, `${value.slice(0, start)}{${token}}${value.slice(end)}`);
-              input?.focus();
-            }}
+            disabled={isLoading}
+            onClick={() => setEditingField('template')}
           >
-            {translate(`settings.filenameRules.${token}`)}
+            {translate('settings.filenameRules.edit')}
           </ProductActionButton>
-        ))}
-      </div>
-      <InspectorDisclosureView
-        dataUi="settings.filename-overrides"
-        variant="structural"
-        label={translate('settings.filenameRules.overrides')}
-        open={overridesOpen}
-        onOpenChange={setOverridesOpen}
-        bodyClassName="space-y-3 px-2 pt-2"
+        }
+        className={settingsCompactWorkbenchClassName}
       >
-        {FILENAME_CATEGORIES.map(field)}
-      </InspectorDisclosureView>
-      <InformationDisclosure label={translate('settings.filenameRules.preview')}>
-        <p>{translate('settings.filenameRules.help')}</p>
-        <div
-          aria-label={translate('settings.filenameRules.preview')}
-          className="grid gap-x-5 gap-y-1 text-xs leading-5 sm:grid-cols-2"
-        >
-          {FILENAME_CATEGORIES.map((category, index) => {
-            const result = resolveFilename(
-              previewRules,
-              {
-                category,
-                type: category,
-                extension: ['png', 'mp4', 'html', 'zip', 'sniptale-settings.json'][index]!,
-                index: 1,
-              },
-              PREVIEW_CONTEXT
-            );
-            return (
-              <div key={category}>
-                <span>{translate(`settings.filenameRules.${category}`)}: </span>
-                <output className="break-all">{result.filename}</output>
-                {result.fallback ? <p>{translate('settings.filenameRules.fallback')}</p> : null}
-              </div>
-            );
-          })}
+        <div className="space-y-4 px-2" data-ui="settings.filename-rules.summary">
+          <div
+            data-ui="settings.filename-rules.default-summary"
+            className={DEFAULT_SUMMARY_CARD_CLASS_NAME}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-primary)]">
+                {translate('settings.filenameRules.template')}
+              </span>
+              <span className={`${settingsNeutralBadgeClassName} !px-1.5 !py-0 text-[11px]`}>
+                {hasCustomDefault
+                  ? translate('settings.filenameRules.custom')
+                  : translate('settings.filenameRules.standard')}
+              </span>
+            </div>
+            <p className="break-all font-mono text-[12px] leading-4 text-[var(--sniptale-color-text-secondary)]">
+              {hasCustomDefault ? effectiveRules.template : DEFAULT_FILENAME_TEMPLATE}
+            </p>
+            <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[12px] leading-4">
+              <span className="text-[var(--sniptale-color-text-secondary)]">
+                {translate('settings.filenameRules.result')}:
+              </span>
+              <output className="break-all font-mono select-text text-[var(--sniptale-color-text-primary)]">
+                {defaultPreview.filename}
+              </output>
+            </div>
+            {defaultPreview.fallback ? (
+              <p className="text-xs leading-4 text-[var(--sniptale-color-warning)]">
+                {translate('settings.filenameRules.fallback')}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[12px] leading-4 font-medium text-[var(--sniptale-color-text-secondary)]">
+                {customOverrideCount > 0
+                  ? `${translate('settings.filenameRules.overrides')} (${customOverrideCount})`
+                  : translate('settings.filenameRules.overrides')}
+              </h3>
+              {customOverrideCount < FILENAME_CATEGORIES.length ? (
+                <span className="text-[11px] leading-4 text-[var(--sniptale-color-text-dim)]">
+                  {translate('settings.filenameRules.inherited')}
+                </span>
+              ) : null}
+            </div>
+            <dl
+              className={[
+                'm-0 divide-y divide-[var(--sniptale-color-border-soft)]',
+                'border-t border-b border-[var(--sniptale-color-border-soft)]',
+              ].join(' ')}
+            >
+              {FILENAME_CATEGORIES.map((category) => {
+                const rawOverride = effectiveRules[category] ?? '';
+                const hasCustomOverride = Boolean(rawOverride.trim());
+                const preview = resolveCategoryRulePreview(savedRules, category);
+                return (
+                  <div
+                    key={category}
+                    data-ui="settings.filename-rules.category-row"
+                    data-custom={hasCustomOverride ? 'true' : 'false'}
+                    className="grid grid-cols-[minmax(130px,180px)_minmax(0,1fr)] items-baseline gap-x-4 gap-y-0.5 py-2"
+                  >
+                    <dt className="flex min-w-0 flex-wrap items-center gap-1.5 text-[13px] leading-[18px]">
+                      <span
+                        className={
+                          hasCustomOverride
+                            ? 'font-medium text-[var(--sniptale-color-text-primary)]'
+                            : 'text-[var(--sniptale-color-text-secondary)]'
+                        }
+                      >
+                        {translate(`settings.filenameRules.${category}`)}
+                      </span>
+                      {hasCustomOverride ? (
+                        <span
+                          className={`${settingsNeutralBadgeClassName} !px-1.5 !py-0 text-[11px]`}
+                        >
+                          {translate('settings.filenameRules.custom')}
+                        </span>
+                      ) : null}
+                    </dt>
+                    <dd className="m-0 min-w-0 space-y-0.5">
+                      {hasCustomOverride ? (
+                        <p
+                          className={[
+                            'break-all font-mono text-[11px] leading-4',
+                            'text-[var(--sniptale-color-text-secondary)]',
+                          ].join(' ')}
+                        >
+                          {rawOverride}
+                        </p>
+                      ) : null}
+                      <output
+                        className={[
+                          'block break-all font-mono text-[12px] leading-4 select-text',
+                          hasCustomOverride
+                            ? 'text-[var(--sniptale-color-text-primary)]'
+                            : 'text-[var(--sniptale-color-text-secondary)]',
+                        ].join(' ')}
+                      >
+                        {preview.filename}
+                      </output>
+                      {preview.fallback ? (
+                        <p className="text-xs leading-4 text-[var(--sniptale-color-warning)]">
+                          {translate('settings.filenameRules.fallback')}
+                        </p>
+                      ) : null}
+                    </dd>
+                  </div>
+                );
+              })}
+            </dl>
+          </div>
         </div>
-      </InformationDisclosure>
-      <div className="flex flex-wrap items-center gap-2">
-        <ProductActionButton
-          compact
-          tone="primary"
-          disabled={disabled || !valid || status === 'saved'}
-          onClick={() => void save()}
-        >
-          {translate('settings.filenameRules.save')}
-        </ProductActionButton>
-        <ProductActionButton compact tone="secondary" disabled={disabled} onClick={reset}>
-          {translate('settings.filenameRules.reset')}
-        </ProductActionButton>
-        <p role="status" className="text-sm">
-          {translate(`settings.filenameRules.${status}`)}
-        </p>
-      </div>
-    </section>
+      </SettingsGroup>
+
+      {editingField !== null ? (
+        <FilenameRulesEditorDialog
+          initialField={editingField}
+          isLoading={isLoading}
+          onClose={() => setEditingField(null)}
+          onSave={handleSave}
+          savedRules={savedRules}
+        />
+      ) : null}
+    </>
   );
 }

@@ -35,7 +35,8 @@ vi.mock('../../../section-surface', async (original) => ({
   SettingsCollection: (props: SettingsCollectionProps) => (
     <div>
       {props.items.map((item) => (
-        <div key={item.id} data-row={item.id}>
+        <div key={item.id} data-row={item.id} data-preview-variant={item.previewVariant}>
+          {item.preview}
           <span>
             {item.title}
             {item.footer}
@@ -66,6 +67,13 @@ const entry = { source: 'exact retained source' };
 beforeEach(() => {
   vi.resetAllMocks();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
   mocks.catalog.mockReturnValue({
     items: [
       {
@@ -113,6 +121,7 @@ afterEach(() => {
 });
 it('routes independent availability and deletion, retaining unsupported source management', async () => {
   await act(async () => root.render(<GlCatalogSettings />));
+  expect(host.textContent).not.toContain('videoEditor.effectsLibrary.catalogDescription');
   expect(host.querySelector('[data-row="builtin:Fade"] [data-delete]')).toBeNull();
   const future = host.querySelector('[data-row="gl.future"] [data-toggle]') as HTMLButtonElement;
   expect(future.disabled).toBe(true);
@@ -143,4 +152,22 @@ it('retains a failed deletion for retry without removing a different source', as
   await act(async () => mocks.confirm?.());
   expect(mocks.remove.mock.calls).toEqual([['gl.custom'], ['gl.custom']]);
   expect(mocks.confirm).toBeNull();
+});
+it('attaches shared packaged transition previews to ready rows and omits them for unsupported entries', async () => {
+  await act(async () => root.render(<GlCatalogSettings />));
+  const builtin = host.querySelector<HTMLElement>('[data-row="builtin:Fade"]')!;
+  const custom = host.querySelector<HTMLElement>('[data-row="gl.custom"]')!;
+  const unsupported = host.querySelector<HTMLElement>('[data-row="gl.future"]')!;
+  expect(builtin.dataset['previewVariant']).toBe('image');
+  expect(builtin.querySelector('[data-ui="settings.gl-transition-preview"]')).not.toBeNull();
+  expect(builtin.querySelector<HTMLImageElement>('.review-preset-poster')?.src).toContain(
+    '/gallery-preset-previews/posters/Fade.webp'
+  );
+  expect(custom.dataset['previewVariant']).toBe('image');
+  expect(custom.querySelector('[data-ui="settings.gl-transition-preview"]')).not.toBeNull();
+  expect(custom.querySelector<HTMLImageElement>('.review-preset-poster')?.src).toContain(
+    '/gallery-preset-previews/posters/Fade.webp'
+  );
+  expect(unsupported.dataset['previewVariant']).toBeUndefined();
+  expect(unsupported.querySelector('[data-ui="settings.gl-transition-preview"]')).toBeNull();
 });

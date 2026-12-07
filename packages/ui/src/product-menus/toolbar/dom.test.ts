@@ -20,8 +20,12 @@ describe('product toolbar menu DOM adapter', () => {
 
     expect(root.className).toContain('sniptale-toolbar-menu--compact');
     expect(root.className).toContain('sniptale-capture-menu');
+    expect(root.getAttribute('data-sniptale-activation-bridge')).toBe('defer');
+    expect(list.getAttribute('role')).toBe('menu');
     expect(root.querySelector('.sniptale-toolbar-menu-title')?.textContent).toBe('After capture');
     expect(item.className).toContain('sniptale-popover-item-selected');
+    expect(item.getAttribute('role')).toBe('menuitemradio');
+    expect(item.getAttribute('aria-checked')).toBe('true');
     expect(item.dataset['ui']).toBe('capture.copy');
     expect(item.querySelector('.sniptale-toolbar-menu-item-label')?.textContent).toBe('Copy');
     expect(item.querySelector('.sniptale-toolbar-menu-item-hint')?.textContent).toBe('Copy image');

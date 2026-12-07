@@ -7,8 +7,11 @@ export function InspectorDisclosureView(
   props: Omit<InspectorDisclosureProps, 'preferenceId' | 'initiallyOpen'> & {
     dataUi: string;
     summary?: string;
+    summaryLayout?: 'inline' | 'stacked';
     collapsedChevron?: 'down' | 'right';
     animated?: boolean;
+    /** Commit mutually exclusive groups together instead of waiting for a native toggle event. */
+    atomicToggle?: boolean;
     variant?: 'structural' | 'information';
     bodyClassName: string;
     open: boolean;
@@ -24,6 +27,7 @@ export function InspectorDisclosureView(
       className={props.variant ? 'sniptale-disclosure' : undefined}
       data-variant={props.variant ?? 'structural'}
       data-level={level}
+      data-summary-layout={props.summaryLayout}
       data-collapsed-chevron={props.collapsedChevron}
       data-animated={props.animated ? 'true' : undefined}
       open={props.open}
@@ -31,7 +35,16 @@ export function InspectorDisclosureView(
         if (event.currentTarget.open !== props.open) props.onOpenChange(event.currentTarget.open);
       }}
     >
-      <summary>
+      <summary
+        onClick={
+          props.atomicToggle
+            ? (event) => {
+                event.preventDefault();
+                props.onOpenChange(!props.open);
+              }
+            : undefined
+        }
+      >
         {Icon ? <Icon size={16} aria-hidden="true" /> : null}
         {props.variant === 'information' ? (
           <span>{props.label}</span>

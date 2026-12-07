@@ -19,7 +19,7 @@ export function ResourcePresetNameField(props: {
       ].join(' ')}
     >
       {label}
-      <div className="sniptale-text-value">
+      <div className="sniptale-text-value" data-framed="">
         <ProductInput
           ref={props.inputRef}
           aria-label={label}

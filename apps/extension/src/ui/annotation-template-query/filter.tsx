@@ -77,6 +77,7 @@ export function AnnotationTemplateQueryControls(props: {
             setOpen((value) => !value);
           }}
           ref={floating.triggerRef}
+          title={translate('highlighter.templateTags.filterLabel')}
           type="button"
         >
           <Funnel aria-hidden="true" size={14} />

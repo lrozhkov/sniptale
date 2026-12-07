@@ -17,21 +17,31 @@ const categoryTitleKeys = {
   page: 'settings.permissions.requiredCategoryPage',
 } as const;
 
-const requiredGrantCardClassName = [
-  'grid gap-2 border-b px-3 py-2 last:border-b-0 md:border-b-0 md:border-r',
-  'border-[var(--sniptale-color-border-soft)] md:[&:nth-child(2n)]:border-r-0',
-].join(' ');
-
 const requiredGrantIconClassName = [
   'flex h-7 w-7 flex-shrink-0 items-center justify-center',
   'text-[var(--sniptale-color-text-secondary)]',
 ].join(' ');
 
-function RequiredManifestGrantCard(props: { disclosure: RequiredManifestPermissionDisclosure }) {
+function RequiredManifestGrantCard(props: {
+  disclosure: RequiredManifestPermissionDisclosure;
+  index: number;
+  total: number;
+}) {
   const Icon = props.disclosure.icon;
+  const isLast = props.index === props.total - 1;
+  const isInLastRowMd = props.index >= props.total - (props.total % 2 === 0 ? 2 : 1);
+  const hasRightBorderMd = props.index % 2 === 0 && !isLast;
+  const cardClassName = [
+    'grid gap-2 px-3 py-2 border-[var(--sniptale-color-border-soft)]',
+    isLast ? '' : 'border-b',
+    isInLastRowMd ? 'md:border-b-0' : 'md:border-b',
+    hasRightBorderMd ? 'md:border-r' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
-    <div className={requiredGrantCardClassName}>
+    <div className={cardClassName}>
       <div className="flex items-start gap-3">
         <div className={requiredGrantIconClassName}>
           <Icon size={16} />
@@ -55,26 +65,34 @@ export function RequiredManifestPermissionDisclosureList() {
       className="grid gap-4"
       aria-label={translate('settings.permissions.requiredGrantsTitle')}
     >
-      <p className="text-sm text-[var(--sniptale-color-text-secondary)]">
+      <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
         {translate('settings.permissions.requiredGrantsDescription')}
       </p>
-      {categoryOrder.map((category) => (
-        <div key={category} className="grid gap-2">
-          <h2 className={categoryHeadingClassName}>{translate(categoryTitleKeys[category])}</h2>
-          <div
-            className={[
-              'grid overflow-hidden rounded-[8px] border md:grid-cols-2',
-              'border-[var(--sniptale-color-border-soft)]',
-            ].join(' ')}
-          >
-            {requiredManifestPermissionDisclosures
-              .filter((disclosure) => disclosure.category === category)
-              .map((disclosure) => (
-                <RequiredManifestGrantCard key={disclosure.id} disclosure={disclosure} />
+      {categoryOrder.map((category) => {
+        const disclosures = requiredManifestPermissionDisclosures.filter(
+          (disclosure) => disclosure.category === category
+        );
+        return (
+          <div key={category} className="grid gap-2">
+            <h2 className={categoryHeadingClassName}>{translate(categoryTitleKeys[category])}</h2>
+            <div
+              className={[
+                'grid overflow-hidden rounded-[4px] border md:grid-cols-2',
+                'border-[var(--sniptale-color-border-soft)]',
+              ].join(' ')}
+            >
+              {disclosures.map((disclosure, index) => (
+                <RequiredManifestGrantCard
+                  key={disclosure.id}
+                  disclosure={disclosure}
+                  index={index}
+                  total={disclosures.length}
+                />
               ))}
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </section>
   );
 }

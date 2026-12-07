@@ -10,6 +10,8 @@ import {
 
 const resources = vi.hoisted(() => ({
   value: {
+    status: 'ready' as 'loading' | 'ready' | 'error',
+    reload: vi.fn(),
     presets: [
       {
         customized: true,
@@ -213,6 +215,31 @@ it('renders managed markers and routes table actions through the catalog owner',
   act(() => node.querySelector<HTMLButtonElement>('[data-editor-save]')?.click());
   expect(resources.value.actions.onSave).toHaveBeenCalledWith('Saved', expect.any(Object));
   act(() => root.unmount());
+});
+
+it('renders empty and error states with retry from explicit catalog status', () => {
+  const originalPresets = resources.value.presets;
+  resources.value.presets = [];
+  resources.value.status = 'ready';
+  const node = document.createElement('div');
+  const root = createRoot(node);
+  try {
+    act(() => root.render(<GradientPresetsSettings />));
+    expect(node.querySelector('[data-testid="settings-card-loading"]')).toBeNull();
+    resources.value.status = 'error';
+    act(() => root.render(<GradientPresetsSettings />));
+    expect(node.querySelector('[role="alert"]')).not.toBeNull();
+    const retry = [...node.querySelectorAll<HTMLButtonElement>('button')].find((button) =>
+      button.textContent?.includes('Повторить')
+    );
+    expect(retry).toBeDefined();
+    act(() => retry?.click());
+    expect(resources.value.reload).toHaveBeenCalledOnce();
+  } finally {
+    resources.value.presets = originalPresets;
+    resources.value.status = 'ready';
+    act(() => root.unmount());
+  }
 });
 
 vi.mock('../../../../../platform/i18n/catalog-transport', () => ({

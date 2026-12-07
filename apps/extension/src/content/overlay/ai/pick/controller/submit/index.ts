@@ -2,23 +2,36 @@ import { translate } from '../../../../../../platform/i18n';
 import { createUserFacingErrorMessage } from '../../../../../../platform/i18n/user-facing-error';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import { showToast } from '@sniptale/ui/product-feedback/toast-service';
+import { isAITextRequestFailureCode } from '../../../../../../contracts/ai/text-request-failure';
 import { applyAiResponseChanges } from './apply';
 import { canSubmitAiPickPrompt } from './preconditions';
 import { requestAiResponse } from './request';
-import type { AiPickControllerContext } from '../types';
+import { createAiPendingReview, selectAiReviewedChanges } from './review';
+import {
+  bindAiPendingReview,
+  captureAiReviewSelection,
+  getBoundReviewedChanges,
+  type BoundAiPendingReview,
+} from './review-targets';
+import type { AiPickFailure, AiPickControllerContext } from '../types';
 
 const logger = createLogger({ namespace: 'ContentAiPickSubmit' });
 
-type AiPickSubmitContext = Pick<
+export type AiPickSubmitContext = Pick<
   AiPickControllerContext,
+  | 'completeAiPickApply'
   | 'isAILoading'
   | 'requestGate'
-  | 'resumeAiPickMode'
   | 'setIsAILoading'
   | 'setIsAIModalOpen'
   | 'setTreeData'
   | 'treeData'
->;
+> &
+  Partial<Pick<AiPickControllerContext, 'invalidateAiPickEnableSession' | 'setAiPickMode'>> & {
+    stageReview: (review: BoundAiPendingReview) => void;
+    /** Present while the drawer owns persistent, inline failure feedback. */
+    setFailure?: (failure: AiPickFailure) => void;
+  };
 
 function validateAiPickSubmission(
   context: AiPickSubmitContext,
@@ -76,7 +89,7 @@ function logAiPickSubmission(args: {
   });
 }
 
-async function requestAndApplyAiPickChanges(args: {
+async function requestAndStageAiPickChanges(args: {
   context: AiPickSubmitContext;
   modelId?: string | null;
   prompt: string;
@@ -96,24 +109,64 @@ async function requestAndApplyAiPickChanges(args: {
     ...(args.modelId === undefined ? {} : { modelId: args.modelId }),
     ...(args.selectedData === undefined ? {} : { selectedData: args.selectedData }),
   });
+  const selection = captureAiReviewSelection(args.treeData, jsonData);
   const parsedResponse = await requestAiResponse(cleanedRequest);
   if (!args.context.requestGate.isCurrent(args.requestId)) {
     return;
   }
 
-  await applyAiResponseChanges(parsedResponse, args.treeData, args.context, args.requestId);
+  args.context.stageReview(
+    bindAiPendingReview(createAiPendingReview(args.treeData, jsonData, parsedResponse), selection)
+  );
+}
+
+export async function commitReviewedAiChanges(
+  context: AiPickSubmitContext,
+  review: BoundAiPendingReview,
+  selectedItemIds: readonly number[],
+  requestId: number
+): Promise<boolean> {
+  try {
+    if (!context.requestGate.isCurrent(requestId) || context.treeData !== review.treeData)
+      return false;
+    const changes = selectAiReviewedChanges(review, selectedItemIds);
+    if (changes.length === 0) return false;
+    const resolved = getBoundReviewedChanges(review, selectedItemIds);
+    const applied = applyAiResponseChanges(
+      { changes, errors: [] },
+      review.treeData,
+      context,
+      requestId,
+      resolved
+    );
+    if (!applied)
+      context.setFailure?.({ phase: 'apply', message: translate('aiModal.reviewApplyFailed') });
+    return Boolean(applied);
+  } catch (error) {
+    if (context.requestGate.isCurrent(requestId)) {
+      const message = describeAiSubmissionError(error);
+      if (context.setFailure) {
+        context.setFailure({ phase: 'apply', message: translate('aiModal.reviewApplyFailed') });
+      } else showToast(message, 'error');
+    }
+    return false;
+  } finally {
+    if (context.requestGate.finish(requestId)) context.setIsAILoading(false);
+  }
 }
 
 export async function submitAiPickPrompt(
   context: AiPickSubmitContext,
   prompt: string,
   selectedData?: string,
-  modelId?: string | null
+  modelId?: string | null,
+  admittedRequestId?: number
 ) {
+  if (admittedRequestId !== undefined && !context.requestGate.isCurrent(admittedRequestId)) return;
   const validationMessage = validateAiPickSubmission(context, prompt, modelId);
   if (validationMessage !== null) {
     if (validationMessage) {
-      showToast(validationMessage, 'warning');
+      reportRequestFailure(context, validationMessage, 'warning');
     }
     return;
   }
@@ -121,14 +174,14 @@ export async function submitAiPickPrompt(
   const trimmedPrompt = prompt.trim();
   const { treeData } = context;
   if (!treeData) {
-    showToast(translate('content.toolbar.aiNoData'), 'error');
+    reportRequestFailure(context, translate('content.toolbar.aiNoData'), 'error');
     return;
   }
 
-  const requestId = context.requestGate.begin();
+  const requestId = admittedRequestId ?? context.requestGate.begin();
   context.setIsAILoading(true);
   try {
-    await requestAndApplyAiPickChanges({
+    await requestAndStageAiPickChanges({
       context,
       prompt: trimmedPrompt,
       requestId,
@@ -138,7 +191,7 @@ export async function submitAiPickPrompt(
     });
   } catch (error) {
     if (context.requestGate.isCurrent(requestId)) {
-      handleAiSubmissionError(error);
+      reportRequestFailure(context, describeAiSubmissionError(error), 'error');
     }
   } finally {
     if (context.requestGate.finish(requestId)) {
@@ -147,14 +200,29 @@ export async function submitAiPickPrompt(
   }
 }
 
-function handleAiSubmissionError(error: unknown) {
+function reportRequestFailure(
+  context: AiPickSubmitContext,
+  message: string,
+  tone: 'warning' | 'error'
+) {
+  if (context.setFailure) context.setFailure({ phase: 'request', message });
+  else showToast(message, tone);
+}
+
+function describeAiSubmissionError(error: unknown): string {
+  if (error instanceof Error && isAITextRequestFailureCode(error.message)) {
+    const message = translate(
+      error.message === 'context-window-exceeded'
+        ? 'background.runtime.llmContextWindowExceeded'
+        : 'background.runtime.llmResponseTruncated'
+    );
+    return message;
+  }
   logger.error('AI prompt submission failed', error);
-  showToast(
-    createUserFacingErrorMessage({
-      cause: error,
-      detail: 'externalService',
-      summaryKey: 'content.toolbar.aiErrorPrefix',
-    }),
-    'error'
-  );
+  const message = createUserFacingErrorMessage({
+    cause: error,
+    detail: 'externalService',
+    summaryKey: 'content.toolbar.aiErrorPrefix',
+  });
+  return message;
 }

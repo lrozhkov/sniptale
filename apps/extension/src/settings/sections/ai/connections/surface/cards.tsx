@@ -8,6 +8,11 @@ import { translate } from '../../../../../platform/i18n';
 import { SettingsCollection, type SettingsCollectionItem } from '../../../../section-surface';
 import type { AiProvidersSectionState } from '../controller/types';
 
+const providerFooterClassName = [
+  'space-y-1 border-t border-[var(--sniptale-color-border-subtle)] pt-1.5',
+  'text-[12px] leading-4 text-[var(--sniptale-color-text-secondary)]',
+].join(' ');
+
 export function AIProvidersProvidersCard(props: { state: AiProvidersSectionState }) {
   const { refreshing, errors, check, onAction } = useProviderCardActions(props.state);
   const items: readonly SettingsCollectionItem[] = props.state.providers.map((provider) => ({
@@ -49,13 +54,16 @@ export function AIProvidersProvidersCard(props: { state: AiProvidersSectionState
       </div>
     ),
     footer: (
-      <div className="space-y-1 text-[12px] leading-4 text-[var(--sniptale-color-text-secondary)]">
-        <p className="m-0" data-provider-status>
+      <div className={providerFooterClassName}>
+        <p
+          className="m-0 font-normal text-[var(--sniptale-color-text-secondary)]"
+          data-provider-status
+        >
           {providerStatus(provider)}
         </p>
         <ProviderCatalogDetails provider={provider} models={props.state.catalogModels} />
         {errors[provider.id] ? (
-          <p role="alert" className="m-0 text-[var(--sniptale-color-danger-text)]">
+          <p role="alert" className="m-0 text-[var(--sniptale-color-danger)]">
             {errors[provider.id]}
           </p>
         ) : null}
@@ -97,9 +105,13 @@ export function AIProvidersProvidersCard(props: { state: AiProvidersSectionState
       title={translate('settings.aiProviders.providersTitle')}
       items={items}
       emptyState={
-        <div>
-          <p>{translate('settings.aiProviders.providersEmptyTitle')}</p>
-          <p>{translate('settings.aiProviders.providersEmptyDescription')}</p>
+        <div className="space-y-1">
+          <p className="text-[13px] font-medium leading-[18px] text-[var(--sniptale-color-text-primary)]">
+            {translate('settings.aiProviders.providersEmptyTitle')}
+          </p>
+          <p className="text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
+            {translate('settings.aiProviders.providersEmptyDescription')}
+          </p>
         </div>
       }
       addAction={{

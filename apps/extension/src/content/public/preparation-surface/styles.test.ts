@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse, type Rule } from 'postcss';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FRAME_ANNOTATION_Z_INDEX } from '../../../features/highlighter/frame-annotation/interaction/z-index';
 
 const { runtimeInfoGetUrlMock } = vi.hoisted(() => ({
   runtimeInfoGetUrlMock: vi.fn((path: string) => `chrome-extension://sniptale/${path}`),
@@ -39,6 +40,26 @@ vi.mock('../../../ui/compact-inspector-controls/disclosure.css?inline', async ()
   };
 });
 
+vi.mock('../../../ui/inspector-section-tabs.css?inline', async () => {
+  const { readFileSync } = await import('node:fs');
+  return {
+    default: readFileSync(
+      new URL('../../../ui/inspector-section-tabs.css', import.meta.url),
+      'utf8'
+    ),
+  };
+});
+
+vi.mock('../../../ui/workspace-inspector-categories.css?inline', async () => {
+  const { readFileSync } = await import('node:fs');
+  return {
+    default: readFileSync(
+      new URL('../../../ui/workspace-inspector-categories.css', import.meta.url),
+      'utf8'
+    ),
+  };
+});
+
 vi.mock('../../../composition/frame-annotation-controls/popover/styles.css?inline', async () => {
   const { readFileSync } = await import('node:fs');
   return {
@@ -69,8 +90,10 @@ const SETTINGS_POPOVER_STYLES_PATH = fileURLToPath(
 );
 
 function styleDeclarations(styles: string, selector: string) {
+  const normalize = (value: string) => value.replace(/\s+/gu, ' ').trim();
+  const target = normalize(selector);
   const rule = parse(styles).nodes.find(
-    (node) => node.type === 'rule' && node.selectors.includes(selector)
+    (node) => node.type === 'rule' && node.selectors.some((item) => normalize(item) === target)
   );
   if (!rule || rule.type !== 'rule') throw new Error(`Missing style rule: ${selector}`);
   return Object.fromEntries(
@@ -122,15 +145,21 @@ describe('content entrypoint styles', () => {
     expect(effectsStyles).not.toContain('.sniptale-drawing-canvas:focus-visible');
     expect(frameSettingsStyles).toContain('.sniptale-frame-style-preset-row');
     expect(calloutSettingsStyles).toContain('.sniptale-callout-preset-row');
-    expect(calloutSettingsStyles).toContain('.sniptale-step-badge-popover {');
-    expect(calloutSettingsStyles).toContain('--sniptale-preset-list-max-height: min(296px');
+    expect(calloutSettingsStyles).toContain(
+      '.sniptale-content-appearance-surface.sniptale-step-badge-popover'
+    );
+    expect(calloutSettingsStyles).toContain('min-height: 34px;');
+    expect(calloutSettingsStyles).not.toContain('--sniptale-preset-list-max-height');
     expect(calloutSettingsStyles).toContain('.sniptale-callout-preset-list {\n  gap: 6px;');
     expect(calloutSettingsStyles).toContain('padding: 0;');
     expect(calloutSettingsStyles).toContain('scroll-padding-block: 4px;');
     expect(calloutSettingsStyles).toContain('flex: 0 0 auto;');
     expect(calloutSettingsStyles).not.toContain('data-callout-settings-mode-switch');
     for (const interaction of [':hover', ':focus-within']) {
-      const selector = `.sniptale-callout-preset-row${interaction} .sniptale-glass-preset-check`;
+      const selector = [
+        `.sniptale-callout-preset-row[data-has-actions='true']${interaction}`,
+        ' .sniptale-glass-preset-check',
+      ].join('');
       expect(styleDeclarations(settingsPopoverStyles, selector)).toMatchObject({ opacity: '0' });
       expect(styleDeclarations(styles, selector)).toMatchObject({ opacity: '0' });
     }
@@ -238,6 +267,22 @@ it('registers locally scoped property focus styles in the content bundle', () =>
   expect(styles).toContain(
     "[data-ui='content.design-review.settings'][data-focus-modality='keyboard']"
   );
+  expect(styles).toContain(":host([data-sniptale-input-modality='pointer'])");
+  expect(styles).toContain('--sniptale-review-root-focus-outline: none');
+  expect(styles).toContain('1px solid var(--sniptale-color-field-focus)');
+  expect(styles).toContain('outline: var(--sniptale-review-focus-outline) !important');
+  expect(styles).toContain(
+    '.sniptale-framed-stepper:has(> .sniptale-numeric-entry > input:focus-visible)'
+  );
+  expect(styles).toContain('.sniptale-framed-stepper .sniptale-numeric-entry:focus-within');
+  expect(styles).toContain("[data-ui='shared.ui.compact-inspector.numeric-stepper']");
+  expect(styles).toContain(".sniptale-design-review-comment-field[data-keyboard-focus='true']");
+  expect(styles).toContain(
+    '.sniptale-design-review-chrome .sniptale-design-review-comment-field > textarea:focus'
+  );
+  expect(styles).toContain('.sniptale-design-review-focus-layer');
+  expect(styles).toContain("[data-ui='content.toolbar.design-review-controls']");
+  expect(styles).toContain('@media (forced-colors: active)');
 });
 
 it.each(['ui', 'text'])('maps bundled Golos %s VF from supported source forms', (role) => {
@@ -310,6 +355,42 @@ it('includes the shared disclosure geometry in isolated content UI styles', () =
   expect(styles).toContain('.sniptale-disclosure > summary::-webkit-details-marker');
 });
 
+it('includes inspector section tabs and category styles in the shadow stylesheet', () => {
+  const styles = createContentEntrypointStyles();
+  expect(styles).toContain(".review-inspector-tabs[data-variant='track']");
+  expect(styles).toContain('.sniptale-workspace-inspector-tabs > nav');
+});
+
+it('keeps settings popover icon actions square, 420px parameter widths, and element scroll pinning', () => {
+  const styles = readFileSync(SETTINGS_POPOVER_STYLES_PATH, 'utf8');
+  const iconAction = styleDeclarations(
+    styles,
+    '.sniptale-settings-popover-header .sniptale-settings-popover-icon-action'
+  );
+  expect(iconAction).toMatchObject({
+    width: '28px',
+    'min-width': '28px',
+    height: '28px',
+    padding: '0',
+  });
+  expect(styles).not.toContain('.sniptale-settings-popover-back-action');
+  const manualSurface = styleDeclarations(
+    styles,
+    ".sniptale-content-appearance-surface [data-ui='shared.highlighter-manual-inspector-surface']"
+  );
+  expect(manualSurface).toMatchObject({
+    '--sniptale-parameter-label-width': '148px',
+    '--sniptale-parameter-value-width': '236px',
+  });
+  const scrollBodySelector = [
+    ':is(.sniptale-main-toolbar-popover, .sniptale-content-popover)',
+    '.sniptale-content-appearance-surface',
+    ' > .sniptale-content-popover-body:has(.sniptale-popover-scroll-body)',
+  ].join('');
+  const scrollBodyPin = styleDeclarations(styles, scrollBodySelector);
+  expect(scrollBodyPin).toMatchObject({ overflow: 'hidden' });
+});
+
 it('assembles content interaction gates before capture and drawing effects with exact declarations', () => {
   const effects = parse(readFileSync(EFFECTS_STYLES_PATH, 'utf8')).nodes.filter(
     (node) => node.type === 'rule'
@@ -351,4 +432,22 @@ it('does not lift backdrop effect layers above their connected frames while a me
   const contentRuntimeEffectsStylesheet = readFileSync(EFFECTS_STYLES_PATH, 'utf8');
   expect(contentRuntimeEffectsStylesheet).toMatch(/:not\(\s*\.sniptale-blur-overlay\s*\)/);
   expect(contentRuntimeEffectsStylesheet).toMatch(/:not\(\s*\.sniptale-focus-overlay\s*\)/);
+});
+
+it('keeps the main toolbar layer above annotation callouts and handles even with menus closed', () => {
+  const styles = createContentEntrypointStyles();
+  const toolbarHost = styleDeclarations(styles, '.sniptale-app:has(.sniptale-toolbar)');
+  const toolbarLayer = Number(toolbarHost['z-index']);
+  expect(toolbarLayer).toBeGreaterThan(FRAME_ANNOTATION_Z_INDEX.calloutViewing);
+  expect(toolbarLayer).toBeGreaterThan(FRAME_ANNOTATION_Z_INDEX.calloutViewing + 1);
+  expect(toolbarLayer).toBeGreaterThan(FRAME_ANNOTATION_Z_INDEX.calloutEditing);
+  expect(toolbarLayer).toBe(FRAME_ANNOTATION_Z_INDEX.floatingUi);
+});
+
+it('registers Check action styles in the content ShadowRoot bundle', () => {
+  const source = readFileSync(STYLES_SOURCE_PATH, 'utf8');
+  expect(source).toContain(
+    "import designReviewCheckStyles from '../../overlay/design-review/checks/styles.css?inline'"
+  );
+  expect(source).toContain('        designReviewCheckStyles,');
 });

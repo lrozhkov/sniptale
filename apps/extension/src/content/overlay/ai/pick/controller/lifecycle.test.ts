@@ -1,11 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { handleCloseAIModal, resetAiPickControllerAfterHistoryApply } from './lifecycle';
+import {
+  handleCloseAIModal,
+  handleCompleteAiPickApply,
+  resetAiPickControllerAfterHistoryApply,
+} from './lifecycle';
 import { createAiSubmitRequestGate } from './submit/gate';
 
-const { clearAllSniptaleIdsMock, handleResumeAiPickModeMock } = vi.hoisted(() => ({
+const {
+  clearAllSniptaleIdsMock,
+  disableAiPickModeMock,
+  exitAiPickModeAndRestorePreviousQuickEditMock,
+  restorePreviousQuickEditSubmodeMock,
+} = vi.hoisted(() => ({
   clearAllSniptaleIdsMock: vi.fn(),
-  handleResumeAiPickModeMock: vi.fn(),
+  disableAiPickModeMock: vi.fn(),
+  exitAiPickModeAndRestorePreviousQuickEditMock: vi.fn(),
+  restorePreviousQuickEditSubmodeMock: vi.fn(),
 }));
 
 vi.mock('../../../../platform/frame', async (importOriginal) => ({
@@ -13,19 +24,26 @@ vi.mock('../../../../platform/frame', async (importOriginal) => ({
   clearAllSniptaleIds: clearAllSniptaleIdsMock,
 }));
 
+vi.mock('../runtime/lazy', () => ({
+  disableAiPickModeIfLoaded: disableAiPickModeMock,
+}));
+
 vi.mock('./mode', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./mode')>()),
-  handleResumeAiPickMode: handleResumeAiPickModeMock,
+  exitAiPickModeAndRestorePreviousQuickEdit: exitAiPickModeAndRestorePreviousQuickEditMock,
+  restorePreviousQuickEditSubmode: restorePreviousQuickEditSubmodeMock,
 }));
 
 beforeEach(() => {
   vi.clearAllMocks();
 });
 
-function createResetContext() {
+function createResetContext(overrides: { aiPickMode?: boolean } = {}) {
   return {
+    aiPickMode: overrides.aiPickMode ?? false,
     cancelActiveAiRequest: vi.fn(),
     invalidateAiPickEnableSession: vi.fn(),
+    setAiPickMode: vi.fn(),
     setIsAILoading: vi.fn(),
     setIsAIModalOpen: vi.fn(),
     setTreeData: vi.fn(),
@@ -34,7 +52,7 @@ function createResetContext() {
 
 function createCloseContext() {
   return {
-    aiPickMode: false,
+    aiPickMode: true,
     beginAiPickEnableSession: vi.fn(() => 1),
     cancelActiveAiRequest: vi.fn(),
     invalidateAiPickEnableSession: vi.fn(),
@@ -54,28 +72,51 @@ function createCloseContext() {
 }
 
 describe('ai-pick-controller-lifecycle', () => {
-  it('resets loading and modal state after page-preparation history applies', () => {
-    const context = createResetContext();
+  it('resets loading and modal state after history applies without touching inactive aiPickMode', () => {
+    const context = createResetContext({ aiPickMode: false });
 
     resetAiPickControllerAfterHistoryApply(context);
 
     expect(context.invalidateAiPickEnableSession).toHaveBeenCalledTimes(1);
     expect(clearAllSniptaleIdsMock).toHaveBeenCalledTimes(1);
+    expect(context.cancelActiveAiRequest).toHaveBeenCalledTimes(1);
     expect(context.setIsAILoading).toHaveBeenCalledWith(false);
     expect(context.setIsAIModalOpen).toHaveBeenCalledWith(false);
     expect(context.setTreeData).toHaveBeenCalledWith(null);
+    expect(context.setAiPickMode).not.toHaveBeenCalled();
+    expect(disableAiPickModeMock).not.toHaveBeenCalled();
+    expect(restorePreviousQuickEditSubmodeMock).not.toHaveBeenCalled();
   });
 
-  it('closes the ai modal without touching loading state', () => {
+  it('also exits active aiPickMode and restores quick-edit when history applies during ai mode', () => {
+    const context = createResetContext({ aiPickMode: true });
+
+    resetAiPickControllerAfterHistoryApply(context);
+
+    expect(context.setAiPickMode).toHaveBeenCalledWith(false);
+    expect(disableAiPickModeMock).toHaveBeenCalledTimes(1);
+    expect(restorePreviousQuickEditSubmodeMock).toHaveBeenCalledWith(context);
+  });
+
+  it('closes the ai modal by exiting ai-pick, cancelling pending requests, and restoring focus', () => {
     const context = createCloseContext();
 
     handleCloseAIModal(context);
 
-    expect(context.invalidateAiPickEnableSession).toHaveBeenCalledTimes(1);
-    expect(clearAllSniptaleIdsMock).toHaveBeenCalledTimes(1);
-    expect(context.setIsAIModalOpen).toHaveBeenCalledWith(false);
-    expect(context.setTreeData).toHaveBeenCalledWith(null);
-    expect(context.setIsAILoading).not.toHaveBeenCalled();
-    expect(handleResumeAiPickModeMock).toHaveBeenCalledWith(context);
+    expect(exitAiPickModeAndRestorePreviousQuickEditMock).toHaveBeenCalledWith(context, {
+      cancelRequest: true,
+      restoreFocus: true,
+    });
+  });
+
+  it('completes ai-pick apply by exiting ai-pick and restoring focus without cancelling the finishing request', () => {
+    const context = createCloseContext();
+
+    handleCompleteAiPickApply(context);
+
+    expect(exitAiPickModeAndRestorePreviousQuickEditMock).toHaveBeenCalledWith(context, {
+      cancelRequest: false,
+      restoreFocus: true,
+    });
   });
 });

@@ -49,21 +49,17 @@ import {
   cleanupBodyHarness,
   dispatchBodyModalEscape,
   dispatchBodyTextareaSubmitShortcut,
-  readBodyJsonPreview,
   readTokenCounter,
   renderBodyHarness,
   selectFirstBodyModel,
-  toggleBodyJsonPreview,
   unsetBodyModel,
 } from './body.test-support';
 import { getBodyHarnessContainer } from './body.test-support.harness';
 
 function expectBodyDataPanelOpen() {
   expect(
-    getBodyHarnessContainer()
-      ?.querySelector('.sniptale-ai-spoiler-toggle')
-      ?.getAttribute('aria-expanded')
-  ).toBe('true');
+    getBodyHarnessContainer()?.querySelector('[data-ui="content.ai-drawer.data-heading"]')
+  ).not.toBeNull();
 }
 
 async function uncheckBodySelection(target: 'section' | 'row' | 'column') {
@@ -127,17 +123,10 @@ describe('AIModalContent token counter', () => {
     expect(readTokenCounter()).not.toBe(initialTokens);
   });
 
-  it('updates the visible JSON preview when a row checkbox changes', async () => {
+  it('does not expose the raw outgoing preview', async () => {
     await renderBodyHarness();
     expectBodyDataPanelOpen();
-    await toggleBodyJsonPreview();
-
-    expect(readBodyJsonPreview()).toContain('Alice Example');
-
-    await uncheckBodySelection('row');
-
-    expect(readBodyJsonPreview()).not.toContain('Alice Example');
-    expect(readBodyJsonPreview()).toContain('Bob Example');
+    expect(document.querySelector('.sniptale-json-preview')).toBeNull();
   });
 });
 
@@ -182,4 +171,32 @@ describe('AIModalContent keyboard shortcuts', () => {
       expect(onClose).toHaveBeenCalledTimes(1);
     }
   );
+});
+
+describe('AIModalContent loading recovery', () => {
+  it('routes Stop safely during loading and keeps data checkboxes and prompt editable after failure', async () => {
+    const onCancelLoading = vi.fn();
+
+    await renderBodyHarness({ isLoading: true, onCancelLoading });
+    const container = getBodyHarnessContainer();
+    const stopButton = container?.querySelector<HTMLButtonElement>(
+      '[data-ui="content.ai-drawer.stop"]'
+    );
+    expect(stopButton).not.toBeNull();
+    expect(stopButton?.disabled).toBe(false);
+    expect(container?.querySelector<HTMLTextAreaElement>('textarea')?.disabled).toBe(true);
+
+    await act(async () => {
+      stopButton?.click();
+    });
+    expect(onCancelLoading).toHaveBeenCalledTimes(1);
+
+    await renderBodyHarness({ isLoading: false, onCancelLoading });
+    expect(container?.querySelector('[data-ui="content.ai-drawer.stop"]')).toBeNull();
+    expect(container?.querySelector<HTMLTextAreaElement>('textarea')?.disabled).toBe(false);
+
+    const initialTokens = readTokenCounter();
+    await uncheckBodySelection('row');
+    expect(readTokenCounter()).not.toBe(initialTokens);
+  });
 });

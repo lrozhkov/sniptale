@@ -647,6 +647,19 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
+### `axe-core` 4.14.1
+
+- Installed path: `node_modules/axe-core`
+- Declared license expression: `MPL-2.0`
+- Selected license: `MPL-2.0`
+- License source class: `installed-file`
+- License source: `node_modules/axe-core/LICENSE`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/axe-core-4.14.1.txt`](LICENSES/dependencies/axe-core-4.14.1.txt)
+- License text SHA-256: `af175b9d96ee93c21a036152e1b905b0b95304d4ae8c2c921c7609100ba8df7e`
+- Repository/source: https://github.com/dequelabs/axe-core.git
+- MPL-2.0 corresponding source: https://registry.npmjs.org/axe-core/-/axe-core-4.14.1.tgz
+
 ### `color-name` 1.1.4
 
 - Installed path: `node_modules/color-name`

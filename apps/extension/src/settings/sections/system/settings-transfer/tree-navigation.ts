@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { SettingsTransferTreeNode } from '../../../../contracts/settings-transfer';
+
+type NavigableTreeNode = {
+  readonly id: string;
+  readonly parentId: string | null;
+  readonly children: readonly NavigableTreeNode[];
+};
 
 export function useSettingsTransferTreeNavigation(args: {
-  visibleNodes: readonly SettingsTransferTreeNode[];
+  visibleNodes: readonly NavigableTreeNode[];
   expandedIds: ReadonlySet<string>;
   onToggleExpanded: (id: string, expanded?: boolean) => void;
 }) {

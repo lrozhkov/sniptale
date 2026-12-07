@@ -3,6 +3,7 @@ import { cx } from './shared';
 import { forwardRef, useRef, type ReactNode } from 'react';
 import type { ProductTextareaProps } from '@sniptale/ui/product-form-controls';
 import { InspectorParameterRow, useInspectorLayout } from './layout';
+import { TextWithOverflowHint, useOverflowHintScope } from './overflow-hint';
 import { InspectorFieldClear } from './text-field';
 
 const TEXTAREA_FIELD_LABEL_CLASS_NAME = [
@@ -63,6 +64,7 @@ export const TextareaField = forwardRef<HTMLTextAreaElement, TextareaFieldProps>
         ) : null}
       </div>
     );
+    const useOverflow = useOverflowHintScope();
     if (inspector)
       return (
         <InspectorParameterRow
@@ -80,9 +82,16 @@ export const TextareaField = forwardRef<HTMLTextAreaElement, TextareaFieldProps>
         data-ui="shared.ui.compact-inspector.textarea-field"
         className={cx('flex w-full min-w-0 flex-col items-stretch gap-1.5', className)}
       >
-        <span className={cx('min-w-0', TEXTAREA_FIELD_LABEL_CLASS_NAME)} title={label}>
-          {label}
-        </span>
+        {useOverflow ? (
+          <TextWithOverflowHint
+            className={cx('min-w-0', TEXTAREA_FIELD_LABEL_CLASS_NAME)}
+            text={label}
+          />
+        ) : (
+          <span className={cx('min-w-0', TEXTAREA_FIELD_LABEL_CLASS_NAME)} title={label}>
+            {label}
+          </span>
+        )}
         {field}
       </label>
     );

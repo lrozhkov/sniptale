@@ -4,7 +4,12 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { DesignReviewActions, DesignReviewViewState } from '../types';
-import { LinkedSideFields, SIDE_ORDER, createSideProperty } from './side-fields';
+import {
+  LinkedSideFields,
+  SIDE_ORDER,
+  createBorderSideProperty,
+  createSideProperty,
+} from './side-fields';
 import { SideValueInput } from './side-value-input';
 
 const marginProperties = SIDE_ORDER.map((side) => createSideProperty('margin', side));
@@ -250,3 +255,52 @@ it.each(['text', 'length'] as const)(
     expect(onChange).not.toHaveBeenCalled();
   }
 );
+
+it('stacks color side controls on full-width rows in compact and expanded modes', () => {
+  const colorProperties = SIDE_ORDER.map((side) => createBorderSideProperty(side, 'color'));
+  const colorFieldKey = colorProperties.join('|');
+  const equalColors = Object.fromEntries(colorProperties.map((property) => [property, '#0f172a']));
+  const onChange = vi.fn();
+  const onChangeMany = vi.fn();
+  const onLinkedChange = vi.fn();
+
+  act(() => {
+    root.render(
+      <LinkedSideFields
+        disabled={false}
+        label="Цвет рамки"
+        properties={colorProperties}
+        state={createState(equalColors)}
+        onChange={onChange}
+        onChangeMany={onChangeMany}
+        onLinkedChange={onLinkedChange}
+      />
+    );
+  });
+
+  const field = container.querySelector('[data-ui="content.design-review.side-field"]');
+  const compact = container.querySelector('[data-ui="content.design-review.side-values-compact"]');
+  const linkAll = container.querySelector('[data-side-link="all"]');
+  expect(compact?.parentElement?.parentElement).toBe(field);
+  expect(linkAll?.parentElement?.contains(compact ?? null)).toBe(false);
+
+  act(() => {
+    root.render(
+      <LinkedSideFields
+        disabled={false}
+        label="Цвет рамки"
+        properties={colorProperties}
+        state={{ ...createState(equalColors), sideFieldLinks: { [colorFieldKey]: false } }}
+        onChange={onChange}
+        onChangeMany={onChangeMany}
+        onLinkedChange={onLinkedChange}
+      />
+    );
+  });
+
+  const axisRows = container.querySelectorAll('[data-side-axis] [data-side-value]');
+  expect(axisRows).toHaveLength(2);
+  for (const row of axisRows) {
+    expect(row.parentElement?.className).toContain('grid-cols-1');
+  }
+});

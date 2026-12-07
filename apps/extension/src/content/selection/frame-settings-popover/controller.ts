@@ -4,6 +4,9 @@ import type {
   FocusSettings,
 } from '../../../features/highlighter/contracts';
 import { useRef } from 'react';
+import { useFloatingEscapeLayer } from '@sniptale/ui/floating-interactions/dismissal';
+import { getOwnedFloatingInteractionLayers } from '@sniptale/ui/floating-interactions/ownership';
+import { getActiveContentFocusOwner } from '../../overlay/toolbar/state/menu-focus';
 import { useContentPortalTheme } from '../interactive-frame/layout/portal';
 import {
   useFrameSettingsPopoverDistanceClose,
@@ -11,7 +14,6 @@ import {
   useFrameSettingsPopoverOutsideClose,
 } from './sync';
 import { useFrameSettingsPopoverState } from './state';
-import { usePopoverEscapeClose } from '../../../composition/frame-annotation-controls/popover/hooks';
 import { usePopoverInteractionDismissal } from '../../../composition/frame-annotation-controls/popover/interaction-dismissal';
 
 export function useFrameSettingsPopoverController(args: {
@@ -57,10 +59,34 @@ export function useFrameSettingsPopoverController(args: {
     onClose: args.onClose,
     popoverRef,
   });
-  usePopoverEscapeClose({
-    anchorEl: args.anchorEl,
-    isOpen: dismissal.isDismissalEnabled,
-    onClose: args.onClose,
+  useFloatingEscapeLayer({
+    enabled: args.isOpen,
+    ownerDocument: popoverRef.current?.ownerDocument ?? args.anchorEl?.ownerDocument ?? null,
+    onEscape: () => {
+      if (!dismissal.isDismissalEnabled) return 'defer';
+      const popover = popoverRef.current;
+      if (
+        popover &&
+        getOwnedFloatingInteractionLayers(popover, popover.getRootNode() as ParentNode).length > 0
+      ) {
+        return 'defer';
+      }
+      const focusOwner = getActiveContentFocusOwner();
+      const snapshot = focusOwner?.snapshot() ?? null;
+      args.onClose();
+      if (focusOwner) {
+        if (snapshot && snapshot.trigger === args.anchorEl) {
+          focusOwner.restoreFocus(args.anchorEl, {
+            mode: snapshot.keyboard ? 'keyboard' : 'pointer',
+          });
+        } else {
+          focusOwner.restoreFocus(args.anchorEl);
+        }
+      } else if (args.anchorEl?.isConnected) {
+        args.anchorEl.focus({ preventScroll: true });
+      }
+      return true;
+    },
   });
 
   return {

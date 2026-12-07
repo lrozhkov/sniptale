@@ -362,7 +362,7 @@ describe('voice input Settings content', () => {
     expect(controller.actions.stop).toHaveBeenCalledOnce();
   });
 
-  it('renders real centered amplitude peaks and explicitly reports detected voice', () => {
+  it('renders real centered amplitude peaks and live status without a percentage readout', () => {
     render(
       createController({
         status: {
@@ -379,10 +379,31 @@ describe('voice input Settings content', () => {
     expect(meter?.getAttribute('aria-valuemin')).toBe('0');
     expect(meter?.getAttribute('aria-valuenow')).toBe('42');
     expect(meter?.querySelectorAll('[data-audio-peak]')).toHaveLength(16);
-    expect(container.textContent).toContain('42%');
+    expect(container.querySelector('output')).toBeNull();
+    expect(container.textContent).not.toContain('%');
     expect(meter?.getAttribute('aria-valuetext')).toBe('settings.voiceInput.signalDetected');
+    expect(container.querySelector('[data-ui="settings.voice.test-status"]')?.textContent).toBe(
+      'settings.voiceInput.signalDetected'
+    );
     expect(container.textContent).not.toContain('settings.voiceInput.signalPrivacy');
     expect(container.textContent).not.toContain('settings.voiceInput.signalLabel');
+  });
+
+  it('surfaces truthful test workbench statuses and cancel control during pending processing', () => {
+    const controller = createController({
+      status: {
+        microphoneAccess: 'granted',
+        snapshot: { phase: 'processing-asr', sessionId: 'session-2' },
+      },
+    });
+    render(controller);
+    expect(container.querySelector('[data-ui="settings.voice.test-status"]')?.textContent).toBe(
+      'settings.voiceInput.phaseProcessingAsr'
+    );
+    const cancel = container.querySelector<HTMLButtonElement>('[data-ui="settings.voice.cancel"]');
+    expect(cancel).not.toBeNull();
+    act(() => cancel?.click());
+    expect(controller.actions.cancel).toHaveBeenCalledOnce();
   });
 });
 
@@ -418,10 +439,25 @@ it('shows only the selector when voice input is off and retains model settings',
   expect(container.querySelector('[data-ui="test.voice-history"]')).toBeNull();
   expect(container.querySelector('[data-ui="settings.voice.transcription-model"]')).toBeNull();
 });
-it('keeps recognition language inside Chrome settings and model language inside the model', () => {
+it('keeps recognition language inside Chrome settings and opens model history in a drawer', () => {
   render(createController({ preferences: { backend: 'model' } }));
   expect(container.querySelector('[aria-label="settings.voiceInput.languageLabel"]')).toBeNull();
-  expect(container.querySelector('[data-ui="test.voice-history"]')).not.toBeNull();
+  expect(container.querySelector('[data-ui="test.voice-history"]')).toBeNull();
+  expect(container.textContent).not.toContain('settings.voiceInput.historyDescription');
+  const openHistory = container.querySelector<HTMLButtonElement>(
+    '[data-ui="settings.voice.history-open"]'
+  );
+  expect(openHistory).not.toBeNull();
+  openHistory?.focus();
+  act(() => {
+    openHistory?.click();
+  });
+  expect(container.querySelector('[role="dialog"] [data-ui="test.voice-history"]')).not.toBeNull();
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(container.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(openHistory);
 });
 
 it('stops the compact active microphone control on a real pointer press', () => {

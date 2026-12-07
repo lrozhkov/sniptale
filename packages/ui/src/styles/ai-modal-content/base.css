@@ -53,9 +53,9 @@
 }
 
 .sniptale-ai-modal-adopted .sniptale-ai-modal-loading-title {
-  font: 600 14px/20px var(--sniptale-font-interface);
+  font: var(--sniptale-font-weight-interface-heading) 13px / 18px var(--sniptale-font-interface);
 }
 
 .sniptale-ai-modal-adopted .sniptale-ai-modal-loading-description {
-  font: 400 14px/20px var(--sniptale-font-interface);
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
 }

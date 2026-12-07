@@ -70,6 +70,7 @@ export function createSavePresetsMutators(dialogState: SavePresetsDialogsState) 
     closeDeleteDialog: dialogState.closeDeleteDialog,
     closeEditor: dialogState.closeEditor,
     openEditor: dialogState.openEditor,
+    openEditorForDefaultField: dialogState.openEditorForDefaultField,
     setEditingPreset: dialogState.setEditingPreset,
   };
 }

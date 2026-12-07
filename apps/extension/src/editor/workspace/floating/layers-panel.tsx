@@ -10,6 +10,10 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { FloatingChromePanel, floatingChromeClassNames } from '@sniptale/ui/floating-chrome';
+import {
+  restoreFloatingFocus,
+  useFloatingFocusOwner,
+} from '../../../composition/frame-annotation-controls/popover/hooks';
 import { EditorInspectorLayersPanel } from '../../inspector/layers';
 import { EditorInspectorHistory } from '../../inspector/history';
 import { EditorInspectorContent } from '../../inspector/content';
@@ -198,18 +202,22 @@ function EditorFloatingExpandedLayersPanel(props: {
   scrollPositions: Map<EditorLayersPanelMode, number>;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const focusOwner = useFloatingFocusOwner();
   const previousInspector = useRef(props.documentController.inspector);
   useEffect(() => {
     if (
       previousInspector.current === 'layer-effects' &&
       props.documentController.inspector === 'tool'
     ) {
-      panelRef.current
-        ?.querySelector<HTMLElement>('[data-ui="editor.floating.layers.mode.layers"]')
-        ?.focus();
+      restoreFloatingFocus(
+        panelRef.current?.querySelector<HTMLElement>(
+          '[data-ui="editor.floating.layers.mode.layers"]'
+        ) ?? null,
+        focusOwner
+      );
     }
     previousInspector.current = props.documentController.inspector;
-  }, [props.documentController.inspector]);
+  }, [focusOwner, props.documentController.inspector]);
 
   return (
     <FloatingChromePanel

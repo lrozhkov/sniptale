@@ -10,13 +10,30 @@ import {
 import type { ReviewSessionRuntime } from './runtime';
 
 const mocks = vi.hoisted(() => {
+  const createSnapshot = () => ({
+    revision: 0,
+    active: true,
+    records: [] as Array<{
+      id: string;
+      unavailable: boolean;
+      record: { annotationId: number };
+    }>,
+    panelOpen: false,
+    position: { x: 24, y: 72 },
+    available: false,
+    error: false,
+    pending: false,
+    canUndo: false,
+  });
   const state = {
-    snapshot: { revision: 0, active: true },
+    snapshot: createSnapshot(),
     mode: { enabled: true, tool: 'comment' as 'comment' | 'navigate' },
     annotationListener: null as (() => void) | null,
+    reviewListener: null as (() => void) | null,
     modeListener: null as (() => void) | null,
     enable: null as ((enabled: boolean) => void) | null,
     host: null as HTMLElement | null,
+    liveTargets: new Map<number, Element>(),
   };
   const review = {
     open: vi.fn(async () => {}),
@@ -24,6 +41,13 @@ const mocks = vi.hoisted(() => {
     flush: vi.fn(async () => {}),
     changed: vi.fn(() => {
       state.snapshot.revision += 1;
+    }),
+    refreshTargets: vi.fn(),
+    subscribe: vi.fn((listener: () => void) => {
+      state.reviewListener = listener;
+      return () => {
+        if (state.reviewListener === listener) state.reviewListener = null;
+      };
     }),
     getSnapshot: vi.fn(() => state.snapshot),
     setMode: vi.fn(),
@@ -39,6 +63,7 @@ const mocks = vi.hoisted(() => {
     return { review, client };
   });
   return {
+    createSnapshot,
     state,
     review,
     client,
@@ -57,6 +82,7 @@ const mocks = vi.hoisted(() => {
 vi.mock('./dom', () => ({ createDocumentReviewSession: mocks.create }));
 vi.mock('../../parser/page-preparation/annotations', () => ({
   browserAnnotationSession: {
+    getLiveTarget: (id: number) => mocks.state.liveTargets.get(id) ?? null,
     subscribe: (listener: () => void) => {
       mocks.state.annotationListener = listener;
       return mocks.unsubscribeAnnotations;
@@ -111,12 +137,14 @@ function persistedPageShow(persisted: boolean) {
 }
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.state.snapshot = { revision: 0, active: true };
+  mocks.state.snapshot = mocks.createSnapshot();
   mocks.state.mode = { enabled: true, tool: 'comment' };
   mocks.state.annotationListener = null;
+  mocks.state.reviewListener = null;
   mocks.state.modeListener = null;
   mocks.state.host = null;
   mocks.state.enable = null;
+  mocks.state.liveTargets.clear();
   page = { href: 'https://example.test/a', protocol: 'https:' };
   navigation = new EventTarget();
   vi.stubGlobal('location', page);
@@ -319,4 +347,64 @@ it('exposes the supplied review runtime through context', async () => {
     )
   );
   expect(value).toBe(supplied);
+});
+
+it('bounds availability refresh under continual mutations instead of starving debounce forever', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  mocks.state.snapshot.records = [{ id: 'rec-1', unavailable: false, record: { annotationId: 1 } }];
+  await mount();
+
+  const node = document.createElement('div');
+  document.body.append(node);
+
+  // Trigger continual DOM mutations every 100ms (< 150ms debounce) for 600ms.
+  for (let step = 0; step < 6; step++) {
+    node.className = `tick-${step}`;
+    await Promise.resolve();
+    await act(async () => vi.advanceTimersByTime(100));
+  }
+
+  expect(mocks.review.refreshTargets).toHaveBeenCalled();
+});
+
+it('observes same-origin iframes, reloads, and open shadow roots until unmount', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const iframe = document.createElement('iframe');
+  document.body.append(iframe);
+  const shadowHost = document.createElement('section');
+  const shadow = shadowHost.attachShadow({ mode: 'open' });
+  const shadowButton = document.createElement('button');
+  shadow.append(shadowButton);
+  document.body.append(shadowHost);
+
+  mocks.state.liveTargets.set(1, shadowButton);
+  mocks.state.snapshot.records = [{ id: 'rec-1', unavailable: false, record: { annotationId: 1 } }];
+  await mount();
+
+  // 1. Mutation inside same-origin iframe triggers refreshTargets.
+  const frameChild = iframe.contentDocument!.createElement('span');
+  iframe.contentDocument!.body.append(frameChild);
+  await Promise.resolve();
+  await act(async () => vi.advanceTimersByTime(160));
+  expect(mocks.review.refreshTargets).toHaveBeenCalledTimes(1);
+
+  // 2. Iframe reload (load event) triggers refreshTargets.
+  iframe.dispatchEvent(new Event('load'));
+  await act(async () => vi.advanceTimersByTime(160));
+  expect(mocks.review.refreshTargets).toHaveBeenCalledTimes(2);
+
+  // 3. Mutation inside observed open ShadowRoot triggers refreshTargets.
+  shadowButton.className = 'updated';
+  await Promise.resolve();
+  await act(async () => vi.advanceTimersByTime(160));
+  expect(mocks.review.refreshTargets).toHaveBeenCalledTimes(3);
+
+  // 4. Unmount disconnects all observers and removes iframe load listeners.
+  await unmount();
+  iframe.dispatchEvent(new Event('load'));
+  frameChild.className = 'after-unmount';
+  shadowButton.className = 'after-unmount';
+  await Promise.resolve();
+  await act(async () => vi.advanceTimersByTime(600));
+  expect(mocks.review.refreshTargets).toHaveBeenCalledTimes(3);
 });

@@ -20,6 +20,12 @@ vi.mock('../../platform/trusted-events', async (importOriginal) => ({
 
 import { startDesignReviewPicker, type DesignReviewPickerRuntime } from './picker';
 import { showDesignReviewFrame } from './frame';
+import { browserAnnotationSession } from '../../parser/page-preparation/annotations';
+import {
+  pagePreparationHistory,
+  type PagePreparationHistoryBridge,
+} from '../../parser/page-preparation/history';
+import { DEFAULT_BORDER_PRESET } from '../../../features/highlighter/style/defaults';
 
 const inaccessibleIframeMocks = vi.hoisted(() => ({
   onSelect: null as ((iframe: HTMLIFrameElement) => void) | null,
@@ -295,13 +301,17 @@ it('keeps feedback and marker clicks inside the Design Review dismissal boundary
   marker.dataset['ui'] = 'content.annotation-marker';
   const markerButton = document.createElement('button');
   marker.append(markerButton);
-  contentRoot.append(feedbackPanel, marker);
+  const moveHud = document.createElement('div');
+  moveHud.dataset['ui'] = 'content.design-review.move-hud';
+  const moveInspect = document.createElement('button');
+  moveHud.append(moveInspect);
+  contentRoot.append(feedbackPanel, marker, moveHud);
   const selected = makeVisible(document.createElement('button'));
   document.body.append(selected);
   const onInspectorDismissRequested = vi.fn(() => true);
   const runtime = startPicker({ onInspectorDismissRequested });
 
-  for (const trigger of [feedbackItem, markerButton]) {
+  for (const trigger of [feedbackItem, markerButton, moveInspect]) {
     expect(runtime.selectElement(selected)).toBe(true);
     trigger.dispatchEvent(
       new MouseEvent('click', { bubbles: true, cancelable: true, composed: true })
@@ -384,6 +394,27 @@ it('programmatically selects the same visible label proxy as pointer navigation'
   expect(runtime.selectElement(input)).toBe(true);
   expect(queryContentUiElement('[data-ui="content.design-review.measurements"]')).not.toBeNull();
   expect(onSelection.mock.calls[0]?.[0].snapshot.element).toBe(label);
+});
+
+it('does not project official findings to a label or ancestor when the exact target is unavailable', () => {
+  const container = makeVisible(document.createElement('section'));
+  const input = makeVisible(document.createElement('input'));
+  input.id = 'unrendered-finding';
+  input.style.opacity = '0';
+  const label = makeVisible(document.createElement('label'));
+  label.htmlFor = input.id;
+  container.append(input, label);
+  document.body.append(container);
+  const onSelection = vi.fn();
+  const runtime = startPicker({ onSelection });
+  expect(runtime.selectElement(input, 'finding', true)).toBe(false);
+  expect(onSelection).not.toHaveBeenCalled();
+  expect(runtime.selectElement(input, 'finding')).toBe(true);
+  expect(onSelection.mock.calls[0]?.[0].snapshot.element).toBe(label);
+  expect(runtime.selectElement(label, 'finding', true)).toBe(true);
+  expect(onSelection.mock.calls.at(-1)?.[0].snapshot.element).toBe(label);
+  input.remove();
+  expect(runtime.selectElement(input, 'finding', true)).toBe(false);
 });
 
 it('opens the exact live DOM element near its trailing-edge marker', () => {
@@ -769,3 +800,277 @@ it.each(['mode', 'annotations-export'])(
     expect(onDisableRequested).toHaveBeenCalledOnce();
   }
 );
+
+it.each(['comment', 'inspect'] as const)(
+  'defers Escape to visible feedback search before dismissing active %s and closes one layer per Escape',
+  (activeLayer) => {
+    const host = document.createElement('div');
+    const root = host.attachShadow({ mode: 'open' });
+    initializeContentUiRoots(root);
+    const panel = document.createElement('aside');
+    panel.dataset['ui'] = 'content.design-review.feedback-panel';
+    const searchControls = document.createElement('div');
+    searchControls.dataset['ui'] = 'content.design-review.feedback-search-controls';
+    const searchInput = document.createElement('input');
+    searchControls.append(searchInput);
+    panel.append(searchControls);
+    root.append(panel);
+    const target = makeVisible(document.createElement('button'));
+    document.body.append(host, target);
+
+    let inspectorOpen = activeLayer === 'inspect';
+    const onDisableRequested = vi.fn();
+    let runtime: DesignReviewPickerRuntime;
+    const onInspectorDismissRequested = vi.fn(() => {
+      inspectorOpen = false;
+      runtime.dismissSelection();
+      return true;
+    });
+    runtime = startPicker({
+      hasInspector: () => inspectorOpen,
+      onDisableRequested,
+      onInspectorDismissRequested,
+    });
+    if (activeLayer === 'comment') {
+      expect(runtime.selectElement(target)).toBe(true);
+    }
+    searchInput.focus();
+
+    // 1st Escape: visible/focused feedback search owns Escape; active comment/inspect stays open.
+    const firstEscape = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      key: 'Escape',
+    });
+    searchInput.dispatchEvent(firstEscape);
+    expect(firstEscape.defaultPrevented).toBe(false);
+    expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+    expect(onDisableRequested).not.toHaveBeenCalled();
+
+    // Hidden search controls do not block Escape (simulating search closed / hidden ancestor).
+    searchControls.hidden = true;
+
+    // 2nd Escape: closes the active comment/inspect layer, not the feedback panel or mode.
+    const secondEscape = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      key: 'Escape',
+    });
+    document.dispatchEvent(secondEscape);
+    expect(secondEscape.defaultPrevented).toBe(true);
+    expect(onInspectorDismissRequested).toHaveBeenCalledOnce();
+    expect(onDisableRequested).not.toHaveBeenCalled();
+
+    // 3rd Escape: feedback panel still open, so picker defers to panel.
+    const thirdEscape = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      key: 'Escape',
+    });
+    document.dispatchEvent(thirdEscape);
+    expect(thirdEscape.defaultPrevented).toBe(false);
+    expect(onDisableRequested).not.toHaveBeenCalled();
+
+    // 4th Escape: after feedback panel closes, disables Design Review mode.
+    panel.remove();
+    const fourthEscape = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      key: 'Escape',
+    });
+    document.dispatchEvent(fourthEscape);
+    expect(fourthEscape.defaultPrevented).toBe(true);
+    expect(onDisableRequested).toHaveBeenCalledOnce();
+  }
+);
+
+it.each(['annotation-fence', 'history-fence'] as const)(
+  'suspends picking without blocking host page navigation while %s is active and resumes on release',
+  (fenceKind) => {
+    const contentHost = document.createElement('div');
+    document.body.append(contentHost);
+    initializeContentUiRoots(contentHost.attachShadow({ mode: 'open' }));
+    const link = makeVisible(document.createElement('a'));
+    link.href = '#section';
+    document.body.append(link);
+    const onSelection = vi.fn();
+    const onDisableRequested = vi.fn();
+    const onInspectorDismissRequested = vi.fn(() => true);
+    const runtime = startPicker({
+      onDisableRequested,
+      onInspectorDismissRequested,
+      onSelection,
+    });
+
+    const annotationFence =
+      fenceKind === 'annotation-fence'
+        ? browserAnnotationSession.acquireDesignReviewMutationFence()
+        : null;
+    const historyBridge: PagePreparationHistoryBridge | null =
+      fenceKind === 'history-fence'
+        ? {
+            applySnapshot: () => undefined,
+            captureSnapshot: () => ({
+              annotations: browserAnnotationSession.captureSnapshot(),
+              frameSession: {
+                frames: [],
+                globalEffectMode: 'border',
+                globalStepBadgeSettings: { autoMode: true },
+                sessionBorderPreset: DEFAULT_BORDER_PRESET,
+                sessionBlurSettings: { amount: 8, blurType: 'gaussian', showBorder: true },
+                sessionCalloutStyle: null,
+                sessionFocusSettings: { opacity: 0.5, showBorder: false },
+                sessionStepBadgeTemplate: null,
+                stepBadgeOrder: [],
+              },
+            }),
+          }
+        : null;
+    if (historyBridge) pagePreparationHistory.registerBridge(historyBridge);
+    const historyTxKey = 'design-review:picker-fence';
+    const historyTxStarted =
+      fenceKind === 'history-fence'
+        ? pagePreparationHistory.beginTransaction(historyTxKey, null, 'design-review', {
+            exclusive: true,
+          })
+        : false;
+    if (fenceKind === 'history-fence') {
+      expect(historyTxStarted).toBe(true);
+      expect(pagePreparationHistory.isTransactionFenced('design-review')).toBe(true);
+    }
+
+    try {
+      const hostClick = new MouseEvent('click', { bubbles: true, cancelable: true });
+      link.dispatchEvent(hostClick);
+      expect(hostClick.defaultPrevented).toBe(false);
+      expect(onSelection).not.toHaveBeenCalled();
+      expect(document.getElementById('sniptale-design-review-cursor-style')).toBeNull();
+      expect(runtime.selectElement(link)).toBe(false);
+
+      const escape = new KeyboardEvent('keydown', {
+        bubbles: true,
+        cancelable: true,
+        key: 'Escape',
+      });
+      document.dispatchEvent(escape);
+      expect(escape.defaultPrevented).toBe(false);
+      expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+      expect(onDisableRequested).not.toHaveBeenCalled();
+    } finally {
+      annotationFence?.release();
+      if (historyTxStarted) pagePreparationHistory.cancelTransaction(historyTxKey);
+      if (historyBridge) pagePreparationHistory.unregisterBridge(historyBridge);
+    }
+
+    // After fence release, picking and Escape resume immediately.
+    const resumedClick = new MouseEvent('click', { bubbles: true, cancelable: true });
+    link.dispatchEvent(resumedClick);
+    expect(resumedClick.defaultPrevented).toBe(true);
+    expect(onSelection).toHaveBeenCalledOnce();
+    expect(document.getElementById('sniptale-design-review-cursor-style')).not.toBeNull();
+  }
+);
+
+it('defers Escape only while the Move HUD z-index input is focused and dismisses on HUD focus', () => {
+  const host = document.createElement('div');
+  const root = host.attachShadow({ mode: 'open' });
+  initializeContentUiRoots(root);
+  const moveHud = document.createElement('div');
+  moveHud.dataset['ui'] = 'content.design-review.move-hud';
+  const zInput = document.createElement('input');
+  zInput.dataset['ui'] = 'content.design-review.move-z-index-value';
+  const hudButton = document.createElement('button');
+  hudButton.dataset['ui'] = 'content.design-review.move-z-index-increment';
+  moveHud.append(zInput, hudButton);
+  root.append(moveHud);
+  const target = makeVisible(document.createElement('button'));
+  document.body.append(host, target);
+
+  const onDisableRequested = vi.fn();
+  const onInspectorDismissRequested = vi.fn(() => true);
+  const runtime = startPicker({ onDisableRequested, onInspectorDismissRequested });
+  expect(runtime.selectElement(target)).toBe(true);
+
+  const localEscape = vi.fn((event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      zInput.blur();
+    }
+  });
+  zInput.addEventListener('keydown', localEscape);
+
+  // Focused Move HUD z-index input owns Escape so its local draft-cancel handler runs.
+  zInput.focus();
+  expect(root.activeElement).toBe(zInput);
+  const inputEscape = new KeyboardEvent('keydown', {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    key: 'Escape',
+  });
+  zInput.dispatchEvent(inputEscape);
+  expect(localEscape).toHaveBeenCalledOnce();
+  expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+  expect(onDisableRequested).not.toHaveBeenCalled();
+  expect(root.activeElement).not.toBe(zInput);
+
+  // Once focus moves to another Move HUD control, Escape is no longer deferred and dismisses.
+  hudButton.focus();
+  expect(root.activeElement).toBe(hudButton);
+  const hudEscape = new KeyboardEvent('keydown', {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    key: 'Escape',
+  });
+  hudButton.dispatchEvent(hudEscape);
+  expect(hudEscape.defaultPrevented).toBe(true);
+  expect(onInspectorDismissRequested).toHaveBeenCalledOnce();
+  expect(onDisableRequested).not.toHaveBeenCalled();
+});
+
+it('defers Escape to the active owned hex editor only while it is editable', () => {
+  const host = document.createElement('div');
+  const root = host.attachShadow({ mode: 'open' });
+  initializeContentUiRoots(root);
+  const inspector = document.createElement('aside');
+  inspector.dataset['ui'] = 'content.design-review.tool-panel';
+  const editor = document.createElement('div');
+  editor.dataset['ui'] = 'shared.ui.color-selector.value-editor';
+  const hexInput = document.createElement('input');
+  editor.append(hexInput);
+  inspector.append(editor);
+  root.append(inspector);
+  const target = makeVisible(document.createElement('button'));
+  document.body.append(host, target);
+  const onDisableRequested = vi.fn();
+  const onInspectorDismissRequested = vi.fn(() => true);
+  const runtime = startPicker({ onDisableRequested, onInspectorDismissRequested });
+  expect(runtime.selectElement(target)).toBe(true);
+  const localEscape = vi.fn((event: KeyboardEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    hexInput.readOnly = true;
+  });
+  hexInput.addEventListener('keydown', localEscape);
+  hexInput.focus();
+  expect(root.activeElement).toBe(hexInput);
+  const escape = () =>
+    new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      key: 'Escape',
+    });
+  hexInput.dispatchEvent(escape());
+  expect(localEscape).toHaveBeenCalledOnce();
+  expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+  expect(onDisableRequested).not.toHaveBeenCalled();
+
+  // A non-editable field must not suppress the workspace Escape action.
+  hexInput.dispatchEvent(escape());
+  expect(localEscape).toHaveBeenCalledOnce();
+  expect(onInspectorDismissRequested).toHaveBeenCalledOnce();
+  expect(onDisableRequested).not.toHaveBeenCalled();
+});

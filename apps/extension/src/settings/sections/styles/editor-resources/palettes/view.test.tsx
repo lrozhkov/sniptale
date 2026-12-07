@@ -72,9 +72,21 @@ it('renders each palette color once as a picker without a duplicate heading or v
   expect(node.textContent).not.toMatch(/#123456/i);
   expect(node.textContent).not.toMatch(/#1(?![0-9a-f])/i);
   expect(node.querySelector('h2')).toBeNull();
+  expect(node.querySelector('[data-settings-collection-layout="rows"]')).not.toBeNull();
+  expect(node.querySelector('[data-settings-collection-layout="tiles"]')).toBeNull();
   expect(node.textContent).toContain('settings.editor.drawingQuickColorsDescription');
   expect(node.textContent).not.toContain('gradient-presets');
   expect(node.querySelectorAll('[data-ui="shared.ui.color-selector"]')).toHaveLength(1);
+  expect(node.querySelector('[data-settings-collection-footer]')).toBeNull();
+  expect(
+    node.querySelector('[data-settings-collection-item] input[maxlength="80"]')
+  ).not.toBeNull();
+  const colorSelector = node.querySelector('[data-ui="shared.ui.color-selector"]');
+  expect(colorSelector?.className).not.toContain('w-6');
+  expect(colorSelector?.parentElement?.className).toContain('w-6');
+  expect(colorSelector?.parentElement?.className).toContain('shrink-0');
+  const nameInput = node.querySelector('[data-settings-collection-item] input[maxlength="80"]');
+  expect(nameInput?.closest('.flex-1.min-w-0, .min-w-0.flex-1')).not.toBeNull();
   act(() => root.unmount());
 });
 
@@ -161,6 +173,8 @@ it('does not describe drawing shortcuts for other palettes', () => {
   const root = createRoot(node);
   act(() => root.render(<PalettesSettings />));
   expect(node.textContent).not.toContain('settings.editor.drawingQuickColorsDescription');
+  expect(node.querySelector('[data-settings-collection-layout="rows"]')).not.toBeNull();
+  expect(node.querySelector('[data-settings-collection-layout="tiles"]')).toBeNull();
   act(() => root.unmount());
   state.value.key = 'drawing';
 });

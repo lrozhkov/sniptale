@@ -1,0 +1,273 @@
+@layer utilities {
+  [data-ui='content.design-review.checks'] {
+    --sniptale-check-header-height: 0px;
+  }
+  .sniptale-check-header {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    padding: 8px 0 8px;
+    background: rgb(from var(--sniptale-color-surface-panel) r g b / 1);
+    border-bottom: 1px solid var(--sniptale-color-border-soft);
+  }
+  [data-ui='content.design-review.checks'] [hidden] {
+    display: none !important;
+  }
+  .sniptale-check-rule-list,
+  .sniptale-check-occurrence-list {
+    min-width: 0;
+  }
+  .sniptale-check-rule-screen + .sniptale-check-rule-screen,
+  .sniptale-check-occurrence-list > li + li {
+    border-top: 1px solid var(--sniptale-color-border-subtle);
+  }
+  .sniptale-check-rule-row {
+    list-style: none;
+    display: flex;
+    height: 34px;
+    min-width: 0;
+    cursor: pointer;
+    align-items: center;
+    gap: 7px;
+    padding: 0 6px;
+    border-radius: 5px;
+    font-size: 12px;
+    line-height: 17px;
+    transition: background-color 110ms ease;
+  }
+  .sniptale-check-rule-row::-webkit-details-marker {
+    display: none;
+  }
+  .sniptale-check-rule-row:hover {
+    background: var(--sniptale-color-surface-hover);
+  }
+  .sniptale-check-rule-screen[open] > .sniptale-check-rule-row {
+    position: sticky;
+    top: var(--sniptale-check-header-height);
+    z-index: 2;
+    border-radius: 0;
+    padding-inline: 2px;
+    font-weight: 500;
+    background: rgb(from var(--sniptale-color-surface-panel) r g b / 1);
+    border-bottom: 1px solid var(--sniptale-color-border-soft);
+  }
+  .sniptale-check-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    min-width: 20px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--sniptale-color-surface-input);
+    color: var(--sniptale-color-text-secondary);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
+  }
+  .sniptale-check-impact {
+    flex-shrink: 0;
+    color: var(--sniptale-color-text-dim);
+    font-size: 10px;
+    font-weight: 500;
+  }
+  .sniptale-check-severity-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--sniptale-color-text-dim);
+  }
+  .sniptale-check-rule-screen[data-tone='critical'] .sniptale-check-severity-dot {
+    background: var(--sniptale-color-danger);
+  }
+  .sniptale-check-rule-screen[data-tone='serious'] .sniptale-check-severity-dot {
+    background: var(--sniptale-color-warning);
+  }
+  .sniptale-check-rule-screen[data-tone='moderate'] .sniptale-check-severity-dot {
+    background: var(--sniptale-color-info);
+  }
+  .sniptale-check-status-chip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+    min-height: 28px;
+    padding: 4px 8px;
+    border: 1px solid var(--sniptale-color-border-soft);
+    background: var(--sniptale-color-field);
+    border-radius: 5px;
+    text-align: left;
+    font-size: 11px;
+    line-height: 15px;
+    cursor: pointer;
+    transition:
+      background-color 110ms ease,
+      border-color 110ms ease;
+  }
+  .sniptale-check-status-chip[aria-pressed='true'],
+  .sniptale-check-status-chip:hover {
+    background: var(--sniptale-color-surface-hover);
+    border-color: var(--sniptale-color-border-strong);
+  }
+  .sniptale-check-status-chip[aria-pressed='true'] {
+    color: var(--sniptale-color-text-primary-strong);
+  }
+  .sniptale-check-occurrence-row,
+  .sniptale-check-occurrence-toolbar {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 4px;
+  }
+  .sniptale-check-occurrence-toolbar {
+    position: sticky;
+    top: calc(var(--sniptale-check-header-height) + 34px);
+    z-index: 1;
+    background: rgb(from var(--sniptale-color-surface-panel) r g b / 1);
+    padding: 4px 0;
+    border-bottom: 1px solid var(--sniptale-color-border-soft);
+  }
+  .sniptale-check-facts-card {
+    display: grid;
+    min-width: 0;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--sniptale-color-border-subtle);
+    background: color-mix(in srgb, var(--sniptale-color-surface-input) 55%, transparent);
+  }
+  .sniptale-check-meta-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    font-size: 11px;
+    line-height: 15px;
+    color: var(--sniptale-color-text-dim);
+  }
+  [data-ui='content.design-review.checks'] button[data-check-primary='true'] {
+    height: 28px !important;
+    min-height: 28px !important;
+    padding: 0 10px !important;
+    font: var(--sniptale-font-weight-interface-emphasis) 12px / 16px var(--sniptale-font-interface) !important;
+  }
+  /* Keep scan commands on one neutral face in every interaction state. The generic
+     action hover face otherwise wins against the idle check primary and washes out its text. */
+  [data-ui='content.design-review.checks'] button[data-check-primary='true']:enabled,
+  [data-ui='content.design-review.checks']
+    button[data-check-primary='true']:enabled:is(:hover, :focus-visible, :active) {
+    --sniptale-check-primary-face: var(--sniptale-color-text-primary);
+    border-width: 1px !important;
+    border-style: solid !important;
+    border-color: var(--sniptale-check-primary-face) !important;
+    background: var(--sniptale-check-primary-face) !important;
+    color: var(--sniptale-color-surface-panel) !important;
+  }
+  [data-ui='content.design-review.checks'] button[data-check-primary='true']:enabled:hover {
+    --sniptale-check-primary-face: color-mix(
+      in srgb,
+      var(--sniptale-color-text-primary) 85%,
+      var(--sniptale-color-surface-panel)
+    );
+  }
+  [data-ui='content.design-review.checks'] button[data-check-primary='true']:enabled:active {
+    --sniptale-check-primary-face: color-mix(
+      in srgb,
+      var(--sniptale-color-text-primary) 92%,
+      var(--sniptale-color-surface-panel)
+    );
+  }
+  [data-ui='content.design-review.checks']
+    button:is([data-check-primary='true'], [data-ui='content.design-review.check-recheck']) {
+    translate: none !important;
+    transform: none !important;
+    box-shadow: none !important;
+    transition-property: background-color, border-color, color !important;
+    transition-duration: 120ms !important;
+  }
+  [data-ui='content.design-review.checks'] button.sniptale-check-icon-button {
+    width: 28px !important;
+    min-width: 28px !important;
+    height: 28px !important;
+    min-height: 28px !important;
+    padding: 0 !important;
+    border: 1px solid var(--sniptale-color-field-border) !important;
+    background: var(--sniptale-color-field) !important;
+    border-radius: 5px !important;
+  }
+  [data-ui='content.design-review.checks'] button.sniptale-check-icon-button:enabled:hover,
+  [data-ui='content.design-review.checks']
+    button.sniptale-check-icon-button[data-filter-active='true'] {
+    background: var(--sniptale-color-surface-hover) !important;
+    border-color: var(--sniptale-color-border-strong) !important;
+  }
+  [data-ui='content.design-review.checks']
+    button.sniptale-check-icon-button[data-ui='content.design-review.check-recheck']:enabled:is(
+      :hover,
+      :focus-visible,
+      :active
+    ) {
+    color: var(--sniptale-color-text-primary) !important;
+  }
+  [data-ui='content.design-review.checks']
+    button.sniptale-check-icon-button[data-ui='content.design-review.check-recheck']:enabled:active {
+    background: var(--sniptale-color-field-hover) !important;
+    border-color: var(--sniptale-color-border-strong) !important;
+  }
+}
+
+@layer utilities {
+  [data-ui='content.design-review.check-tabs'] [role='tab'] {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+  [data-ui='content.design-review.check-tabs'] [role='tab'] > .review-command-content {
+    height: 100%;
+    align-items: center !important;
+  }
+  [data-ui='content.design-review.check-tabs'] .review-inspector-tab-label {
+    display: block;
+    align-self: center;
+    line-height: 16px !important;
+  }
+  .sniptale-check-supplement > summary {
+    display: flex;
+    min-height: 26px;
+    min-width: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 2px 3px;
+    list-style: none;
+    cursor: pointer;
+    color: var(--sniptale-color-text-secondary);
+    font-size: 11px;
+    line-height: 16px;
+    border-radius: 4px;
+  }
+  .sniptale-check-supplement > summary::-webkit-details-marker {
+    display: none;
+  }
+  .sniptale-check-supplement > summary:hover {
+    color: var(--sniptale-color-text-primary);
+    background: var(--sniptale-color-surface-hover);
+  }
+  .sniptale-check-supplement[open] > summary > svg {
+    transform: rotate(180deg);
+  }
+  .sniptale-check-supplement-body {
+    display: grid;
+    min-width: 0;
+    gap: 5px;
+    padding: 5px 3px 3px;
+    color: var(--sniptale-color-text-secondary);
+    font-size: 11px;
+    line-height: 16px;
+    overflow-wrap: anywhere;
+  }
+}

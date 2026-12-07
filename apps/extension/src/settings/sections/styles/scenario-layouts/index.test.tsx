@@ -72,7 +72,8 @@ it('creates exactly one editable step before opening the new layout', async () =
 it('shows catalog unavailability and retries without hiding it as an empty collection', async () => {
   io.list.mockRejectedValueOnce(new Error('Unavailable'));
   await mount();
-  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  expect(host.querySelector('h2')).toBeNull();
   await click('Retry loading');
   expect(host.textContent).toContain('Reusable');
 });

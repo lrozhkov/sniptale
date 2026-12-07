@@ -378,7 +378,7 @@ it('closes the toolbar frame menu on an outside page click', async () => {
   expect(onClose).toHaveBeenCalledOnce();
 });
 
-it('closes the toolbar frame menu when the pointer moves far from it', async () => {
+it('keeps the toolbar frame menu open when the pointer moves far from it', async () => {
   vi.useFakeTimers();
   const onClose = vi.fn();
   const settings = createDefaultHighlighterSettings();
@@ -419,7 +419,7 @@ it('closes the toolbar frame menu when the pointer moves far from it', async () 
     new MouseEvent('mousemove', { bubbles: true, clientX: 500, clientY: 500 })
   );
 
-  expect(onClose).toHaveBeenCalledOnce();
+  expect(onClose).not.toHaveBeenCalled();
 });
 
 it('clears nested Surface dismissal suppression when the parent closes and reopens', async () => {

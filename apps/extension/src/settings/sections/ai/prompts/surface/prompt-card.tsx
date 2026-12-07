@@ -1,10 +1,11 @@
-import { InspectorFieldClear } from '../../../../../ui/compact-inspector-controls/text-field';
+import { InformationDisclosure } from '../../../../../ui/compact-inspector-controls/disclosure';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { buildScenarioAiSystemPrompt } from '@sniptale/runtime-contracts/scenario-ai-operations';
 import { translate } from '../../../../../platform/i18n';
 import { ProductTextarea } from '@sniptale/ui/product-form-controls';
-import { getControlSecondaryButtonClassName } from '@sniptale/ui/control-language';
 import { RotateCcw } from 'lucide-react';
+import { SettingsGroup } from '../../../../section-surface';
+import { SettingsDraftTextarea } from '../../../../section-surface/draft-textarea';
 import { settingsModalFieldSurfaceClassName } from '../../../../section-surface/panel-controls';
 import type { AiProvidersPromptViewState } from '../state/types';
 
@@ -22,58 +23,37 @@ interface AiProvidersPromptCardProps {
 
 export function AIProvidersPromptCard(props: AiProvidersPromptCardProps) {
   return (
-    <>
-      <h2 className="text-sm font-semibold text-[var(--sniptale-color-text-primary)]">
-        {translate(props.titleKey)}
-      </h2>
-      <p className="mb-3 text-sm leading-6 text-[var(--sniptale-color-text-secondary)]">
-        {translate(props.descriptionKey)}
-      </p>
-      <div className={settingsModalFieldSurfaceClassName}>
-        <div className="sniptale-text-value">
-          <ProductTextarea
-            ref={(node) => {
-              props.prompt.textareaRef.current = node;
-            }}
-            aria-label={translate(props.titleKey)}
-            maxLength={
-              props.titleKey === 'settings.aiProviders.audioTranscriptionPromptTitle'
-                ? 10000
-                : 50000
-            }
-            value={props.prompt.value}
-            onChange={(event) => props.prompt.setValue(event.currentTarget.value)}
-            style={{ resize: 'none', marginBottom: 0 }}
-          />
-          {props.prompt.value && (
-            <InspectorFieldClear
-              label={translate(props.titleKey)}
-              target={props.prompt.textareaRef}
-            />
-          )}
-          <div
-            className="absolute bottom-0 left-0 right-0 h-2 cursor-ns-resize"
-            onMouseDown={props.prompt.handleResizeStart}
-          />
-        </div>
+    <SettingsGroup title={translate(props.titleKey)} description={translate(props.descriptionKey)}>
+      <div className={`${settingsModalFieldSurfaceClassName} px-2 pt-1`}>
+        <SettingsDraftTextarea
+          label={translate(props.titleKey)}
+          rows={6}
+          maxLength={
+            props.titleKey === 'settings.aiProviders.audioTranscriptionPromptTitle' ? 10000 : 50000
+          }
+          value={props.prompt.value}
+          onChange={(event) => props.prompt.setValue(event.currentTarget.value)}
+        />
         {props.titleKey === 'settings.aiProviders.scenarioEditorPromptTitle' && (
-          <details className="mt-3 text-sm text-[var(--sniptale-color-text-secondary)]">
-            <summary className="cursor-pointer">
-              {translate('settings.aiProviders.scenarioEditorFullPrompt')}
-            </summary>
-            <ProductTextarea
-              readOnly
-              aria-label={translate('settings.aiProviders.scenarioEditorFullPrompt')}
-              value={buildScenarioAiSystemPrompt(props.prompt.value)}
-              rows={12}
-              style={{ height: '20rem', resize: 'vertical' }}
-              className="mt-2 font-mono"
-            />
-          </details>
+          <div className="mt-2">
+            <InformationDisclosure
+              label={translate('settings.aiProviders.scenarioEditorFullPrompt')}
+            >
+              <ProductTextarea
+                readOnly
+                aria-label={translate('settings.aiProviders.scenarioEditorFullPrompt')}
+                value={buildScenarioAiSystemPrompt(props.prompt.value)}
+                rows={12}
+                style={{ height: '20rem', resize: 'vertical' }}
+                className="font-mono"
+              />
+            </InformationDisclosure>
+          </div>
         )}
-        <div className="mt-3 flex justify-end gap-2">
+        <div className="mt-2.5 flex flex-wrap items-center justify-end gap-2">
           {props.prompt.status.canReset ? (
             <ProductActionButton
+              compact
               tone="secondary"
               type="button"
               aria-label={translate('settings.aiProviders.globalPromptResetButton')}
@@ -82,29 +62,28 @@ export function AIProvidersPromptCard(props: AiProvidersPromptCardProps) {
               onClick={() => {
                 void props.prompt.handleReset();
               }}
-              className={getControlSecondaryButtonClassName({ density: 'compact' })}
             >
-              <RotateCcw aria-hidden="true" size={15} />
+              <RotateCcw aria-hidden="true" size={14} />
             </ProductActionButton>
           ) : null}
           <ProductActionButton
-            tone="secondary"
+            compact
+            tone="primary"
             type="button"
             disabled={props.prompt.status.isSaving || !props.prompt.status.isDirty}
             onClick={() => {
               void props.prompt.handleSave();
             }}
-            className={getControlSecondaryButtonClassName({ density: 'compact' })}
           >
             {translate('common.actions.save')}
           </ProductActionButton>
         </div>
         {props.prompt.status.saveError ? (
-          <p className="mt-2 text-sm text-[var(--sniptale-color-danger)]">
+          <p role="alert" className="mt-2 text-xs leading-4 text-[var(--sniptale-color-danger)]">
             {props.prompt.status.saveError}
           </p>
         ) : null}
       </div>
-    </>
+    </SettingsGroup>
   );
 }

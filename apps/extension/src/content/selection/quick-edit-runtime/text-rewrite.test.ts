@@ -59,9 +59,7 @@ beforeEach(() => {
     Object.assign([rect], { item: (index: number) => (index === 0 ? rect : null) })
   );
   target = document.createElement('p');
-  const strong = document.createElement('strong');
-  strong.textContent = 'Original';
-  target.append(strong, document.createTextNode(' words'));
+  target.textContent = 'Original words';
   document.body.append(target);
 });
 afterEach(() => {
@@ -82,6 +80,7 @@ function capture() {
   return result;
 }
 it('applies literal text with Undo/Redo and restores inline DOM, comments and markers', async () => {
+  target.innerHTML = '<strong>Original</strong> words';
   markers = createTextMarkerController({
     annotations: browserAnnotationSession,
     history: pagePreparationHistory,
@@ -112,6 +111,33 @@ it('applies literal text with Undo/Redo and restores inline DOM, comments and ma
   pagePreparationHistory.redo('page-editing');
   expect(target.textContent).toBe('<b>Literal response</b>');
 });
+it.each([
+  '<mark>Original</mark> words',
+  '<abbr title="Original">Org.</abbr> words',
+  '<time datetime="2024-01-01">Today</time>',
+  '<strong style="color: red">Original</strong> words',
+  '<span id="label">Original</span> words',
+  'Original<!-- meaningful comment --> words',
+])('refuses flattening markup that the canonical history replay would not preserve', (markup) => {
+  target.innerHTML = markup;
+  const before = target.innerHTML;
+  expect(createQuickEditTextReplacementTarget(target, { x: 0, y: 0 })).toBeNull();
+  expect(target.innerHTML).toBe(before);
+  expect(pagePreparationHistory.getState().canUndo).toBe(false);
+});
+
+it('restores exactly replayable inline formatting and attributes on Undo', () => {
+  target.innerHTML = '<strong class="emphasis" title="Note">Original</strong><br>words';
+  const before = target.innerHTML;
+  const captured = capture();
+  expect(captured.apply('Replacement')).toBe(true);
+  expect(target.textContent).toBe('Replacement');
+  pagePreparationHistory.undo('page-editing');
+  expect(target.innerHTML).toBe(before);
+  pagePreparationHistory.redo('page-editing');
+  expect(target.textContent).toBe('Replacement');
+});
+
 it('refuses changed text, changed inline markup and detached elements', () => {
   const text = capture();
   target.textContent = 'Page changed';
@@ -122,6 +148,7 @@ it('refuses changed text, changed inline markup and detached elements', () => {
   span.textContent = target.textContent;
   target.replaceChildren(span);
   expect(markup.apply('Late AI result')).toBe(false);
+  target.textContent = 'Plain again';
   const detached = capture();
   target.remove();
   expect(detached.apply('Late AI result')).toBe(false);
@@ -146,7 +173,7 @@ it('accepts an unchanged response without adding a history entry', () => {
   const captured = capture();
   expect(captured.apply(captured.text)).toBe(true);
   expect(pagePreparationHistory.getState().canUndo).toBe(false);
-  expect(target.querySelector('strong')).not.toBeNull();
+  expect(target.textContent).toBe('Original words');
 });
 it('admits a trusted text click before document handlers and releases its listeners', () => {
   const selected = vi.fn();
@@ -158,7 +185,7 @@ it('admits a trusted text click before document handlers and releases its listen
   expect(selected).not.toHaveBeenCalled();
   const click = new MouseEvent('click', { bubbles: true, cancelable: true });
   trusted.add(click);
-  target.querySelector('strong')!.dispatchEvent(click);
+  target.dispatchEvent(click);
   expect(selected).toHaveBeenCalledOnce();
   expect(selected.mock.calls[0]?.[0].element).toBe(target);
   expect(click.defaultPrevented).toBe(true);
@@ -207,4 +234,89 @@ it('refuses a source whose owning iframe was removed while the request was pendi
   expect(captured?.isCurrent()).toBe(false);
   expect(captured?.apply('Late frame response')).toBe(false);
   expect(paragraph.textContent).toBe('Frame source');
+});
+
+it('exits on trusted Escape from toolbar chrome with no open popover without stealing dialog or IME Escape', () => {
+  const finish = vi.fn();
+  const owner = document.createElement('div');
+  document.body.append(owner);
+  const shadow = owner.attachShadow({ mode: 'open' });
+  initializeContentUiRoots(shadow);
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  appendToContentOverlayRoot(trigger);
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  const dialogInput = document.createElement('textarea');
+  dialog.append(dialogInput);
+  appendToContentOverlayRoot(dialog);
+
+  picker = startQuickEditTextPicker({ onSelect: vi.fn(), onFinish: finish });
+
+  const composingEscape = new KeyboardEvent('keydown', {
+    key: 'Escape',
+    isComposing: true,
+    bubbles: true,
+    composed: true,
+    cancelable: true,
+  });
+  trusted.add(composingEscape);
+  trigger.dispatchEvent(composingEscape);
+  expect(finish).not.toHaveBeenCalled();
+
+  const dialogEscape = new KeyboardEvent('keydown', {
+    key: 'Escape',
+    bubbles: true,
+    composed: true,
+    cancelable: true,
+  });
+  trusted.add(dialogEscape);
+  dialogInput.dispatchEvent(dialogEscape);
+  expect(finish).not.toHaveBeenCalled();
+
+  const triggerEscape = new KeyboardEvent('keydown', {
+    key: 'Escape',
+    bubbles: true,
+    composed: true,
+    cancelable: true,
+  });
+  trusted.add(triggerEscape);
+  trigger.dispatchEvent(triggerEscape);
+  expect(finish).toHaveBeenCalledOnce();
+  expect(triggerEscape.defaultPrevented).toBe(true);
+});
+
+it('refuses complex interactive descendants without altering the DOM or history', () => {
+  target.innerHTML = '<a href="#example">Original</a> words';
+  const before = target.innerHTML;
+  expect(createQuickEditTextReplacementTarget(target, { x: 0, y: 0 })).toBeNull();
+  expect(target.innerHTML).toBe(before);
+  expect(pagePreparationHistory.getState().canUndo).toBe(false);
+});
+
+it('never projects another candidate while a disconnected target is still bound', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const shadow = host.attachShadow({ mode: 'open' });
+  initializeContentUiRoots(shadow);
+  const onSelect = vi.fn();
+  const next = document.createElement('p');
+  next.textContent = 'Other words';
+  document.body.append(next);
+  picker = startQuickEditTextPicker({ onSelect, onFinish: vi.fn() });
+  picker.setSelectedTarget(target);
+  const hover = shadow.querySelector<HTMLElement>('.sniptale-quick-edit-hover');
+  expect(hover?.style.display).toBe('block');
+  target.remove();
+  const move = new MouseEvent('mousemove', { bubbles: true, cancelable: true });
+  trusted.add(move);
+  next.dispatchEvent(move);
+  expect(hover?.style.display).toBe('none');
+  const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+  trusted.add(click);
+  next.dispatchEvent(click);
+  expect(onSelect).not.toHaveBeenCalled();
+  picker.setSelectedTarget(null);
+  next.dispatchEvent(move);
+  expect(hover?.style.display).toBe('block');
 });

@@ -1,4 +1,189 @@
 /* The image editor adopts ordinary controls without changing canvas coordinates. */
+/* One scoped neutral keyboard focus contract for the image editor and its owned portals. */
+[data-sniptale-input-modality='pointer'],
+:host([data-sniptale-input-modality='pointer']) {
+  --sniptale-editor-root-focus-outline: none;
+}
+[data-sniptale-input-modality='keyboard'],
+:host([data-sniptale-input-modality='keyboard']) {
+  --sniptale-editor-root-focus-outline: 1px solid var(--sniptale-color-field-focus);
+}
+
+:is(
+  .sniptale-image-workspace,
+  .sniptale-image-dialog,
+  .sniptale-modal,
+  .sniptale-content-popover,
+  .sniptale-popover-menu,
+  .sniptale-dropdown-menu,
+  .sniptale-parameter-menu,
+  .sniptale-select-menu,
+  .sniptale-image-picker-layer
+) {
+  --sniptale-color-focus-ring: var(--sniptale-color-field-focus);
+  --sniptale-editor-focus-outline: var(
+    --sniptale-editor-root-focus-outline,
+    1px solid var(--sniptale-color-focus-ring)
+  );
+}
+
+:is(
+    .sniptale-image-workspace,
+    .sniptale-image-dialog,
+    .sniptale-modal,
+    .sniptale-content-popover,
+    .sniptale-popover-menu,
+    .sniptale-dropdown-menu,
+    .sniptale-parameter-menu,
+    .sniptale-select-menu,
+    .sniptale-image-picker-layer
+  )
+  :is(button, a[href], input, textarea, select, summary, [tabindex]):not(canvas):not(.sr-only):not(
+    [data-focus-restoration='pointer']
+  ):focus-visible {
+  outline: var(--sniptale-editor-focus-outline) !important;
+  outline-offset: -1px !important;
+  box-shadow: none !important;
+}
+
+/* Pointer-restored controls stay quiet even when the browser matches :focus-visible. */
+:is(
+    .sniptale-image-workspace,
+    .sniptale-image-dialog,
+    .sniptale-modal,
+    .sniptale-content-popover,
+    .sniptale-popover-menu,
+    .sniptale-dropdown-menu,
+    .sniptale-parameter-menu,
+    .sniptale-select-menu,
+    .sniptale-image-picker-layer
+  )
+  [data-focus-restoration='pointer']:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* Composite numeric, color, search, and hidden-input switch controls paint one outer focus outline. */
+:is(
+    .sniptale-image-workspace,
+    .sniptale-image-dialog,
+    .sniptale-modal,
+    .sniptale-content-popover,
+    .sniptale-select-menu,
+    .sniptale-image-picker-layer
+  )
+  :is(
+    .sniptale-framed-stepper:has(> .sniptale-numeric-entry > input:focus-visible),
+    .sniptale-numeric-value:not(.sniptale-framed-stepper)
+      .sniptale-numeric-entry:has(> input:focus-visible),
+    [data-ui='shared.ui.color-selector.value-editor']:has(> input:focus-visible),
+    .sniptale-inspector-search:has(> input:focus-visible),
+    .sniptale-select-search:has(> input:focus-visible),
+    .sniptale-picker-number:has(> input:focus-visible),
+    .sniptale-catalog-search:has(> input:focus-visible),
+    input.peer.sr-only:focus-visible + span
+  ) {
+  outline: var(--sniptale-editor-focus-outline) !important;
+  outline-offset: -1px !important;
+  box-shadow: none !important;
+}
+
+:is(.sniptale-image-workspace, .sniptale-image-dialog, .sniptale-modal, .sniptale-content-popover)
+  .sniptale-framed-stepper
+  .sniptale-numeric-entry:focus-within {
+  outline: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+:is(
+    .sniptale-image-workspace,
+    .sniptale-image-dialog,
+    .sniptale-modal,
+    .sniptale-content-popover,
+    .sniptale-select-menu,
+    .sniptale-image-picker-layer
+  )
+  :is(
+    .sniptale-numeric-entry,
+    [data-ui='shared.ui.color-selector.value-editor'],
+    .sniptale-inspector-search,
+    .sniptale-select-search,
+    .sniptale-picker-number,
+    .sniptale-catalog-search
+  )
+  > input:is(:focus, :focus-visible) {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* Editor-owned picker portals use the unified focus outline rather than legacy pseudo-borders. */
+.sniptale-image-picker-layer .sniptale-picker-original:focus-visible:not(:hover)::after {
+  border-color: transparent;
+}
+
+/* Color value triggers paint a focus frame only for keyboard focus, never on pointer click/active. */
+:is(.sniptale-image-workspace, .sniptale-content-popover)
+  [data-ui='shared.ui.color-selector.value-trigger']:not(.inspector-hex-trigger):is(
+    :focus:not(:focus-visible),
+    :active
+  ) {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* Preserve neutral border feedback and native caret on text fields without accent rings. */
+:is(
+    .sniptale-image-workspace,
+    .sniptale-image-dialog,
+    .sniptale-modal,
+    .sniptale-content-popover,
+    .sniptale-image-picker-layer
+  )
+  :is(input, textarea):not([aria-invalid='true']):not(.sniptale-input-error):focus {
+  border-color: var(--sniptale-color-field-focus);
+  box-shadow: none !important;
+}
+
+@media (forced-colors: active) {
+  :is(
+      .sniptale-image-workspace,
+      .sniptale-image-dialog,
+      .sniptale-modal,
+      .sniptale-content-popover,
+      .sniptale-popover-menu,
+      .sniptale-dropdown-menu,
+      .sniptale-parameter-menu,
+      .sniptale-select-menu,
+      .sniptale-image-picker-layer
+    )
+    :is(button, a[href], input, textarea, select, summary, [tabindex]):not(canvas):not(
+      .sr-only
+    ):not([data-focus-restoration='pointer']):focus-visible,
+  :is(
+      .sniptale-image-workspace,
+      .sniptale-image-dialog,
+      .sniptale-modal,
+      .sniptale-content-popover,
+      .sniptale-select-menu,
+      .sniptale-image-picker-layer
+    )
+    :is(
+      .sniptale-framed-stepper:has(> .sniptale-numeric-entry > input:focus-visible),
+      .sniptale-numeric-value:not(.sniptale-framed-stepper)
+        .sniptale-numeric-entry:has(> input:focus-visible),
+      [data-ui='shared.ui.color-selector.value-editor']:has(> input:focus-visible),
+      .sniptale-inspector-search:has(> input:focus-visible),
+      .sniptale-select-search:has(> input:focus-visible),
+      .sniptale-picker-number:has(> input:focus-visible),
+      .sniptale-catalog-search:has(> input:focus-visible),
+      input.peer.sr-only:focus-visible + span
+    ) {
+    outline: 2px solid Highlight !important;
+    outline-offset: 1px !important;
+  }
+}
+
 .sniptale-image-workspace {
   --sniptale-radius-floating-chrome: 4px;
 }
@@ -22,7 +207,54 @@
   overflow: auto;
 }
 .sniptale-image-page [data-ui='editor.page.root'] {
-  min-width: 1280px;
+  min-width: 0;
+}
+.sniptale-image-workspace [data-ui='editor.floating.view-controls.popover.workspace'] {
+  background: rgb(from var(--sniptale-color-surface-panel) r g b / 1);
+  backdrop-filter: none;
+}
+/* Reserve a stable copy slot inside this opaque background value, never over its label or HEX. */
+.sniptale-image-workspace
+  [data-ui='editor.workspace.background-default-row']
+  .sniptale-framed-color-value:has(> .sniptale-inline-color-copy) {
+  grid-template-columns: minmax(0, 1fr) 24px;
+}
+.sniptale-image-workspace
+  [data-ui='editor.workspace.background-default-row']
+  .sniptale-inline-color-copy {
+  position: static;
+  grid-column: 2;
+  grid-row: 1;
+  align-self: center;
+  height: 28px;
+}
+.sniptale-image-workspace
+  [data-ui='editor.workspace.background-default-row']
+  .sniptale-framed-color-value:has(> .sniptale-inline-color-copy)
+  > .inspector-hex-editor {
+  grid-column: 1;
+  grid-row: 1;
+}
+.sniptale-image-workspace
+  [data-ui='editor.floating.view-controls.popover.workspace']
+  .sniptale-parameter-row[data-layout='inline']
+  > .sniptale-parameter-name {
+  padding-block: 4px;
+}
+.sniptale-image-workspace
+  [data-ui='editor.floating.view-controls.popover.workspace']
+  .sniptale-parameter-row[data-layout='inline']
+  > .sniptale-parameter-name
+  > span:first-child {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: break-word;
+}
+.sniptale-image-workspace
+  [data-ui='editor.floating.view-controls.popover.workspace']
+  .sniptale-parameter-row.sniptale-state-choice-parameter {
+  grid-template-columns: minmax(0, 1fr) minmax(7.5rem, 9.5rem);
 }
 .sniptale-image-inspector-toolbar {
   padding: 8px 6px;
@@ -41,7 +273,6 @@
 .sniptale-image-workspace button[data-command-icon='tool'][data-active='true']:hover {
   border-color: color-mix(in srgb, var(--sniptale-color-accent) 35%, transparent);
 }
-
 .sniptale-image-workspace
   [data-ui='editor.floating.tool-rail']
   .sniptale-annotation-effect-options {
@@ -83,13 +314,6 @@
   > button[aria-expanded='true'] {
   border-color: var(--sniptale-color-border-strong);
 }
-.sniptale-image-workspace.sniptale-compact-workspace
-  [data-ui='shared.ui.compact-inspector.select-field']
-  [data-ui='shared.ui.compact-select']
-  > button:focus-visible {
-  outline: 1px solid var(--sniptale-color-text-muted-strong);
-  outline-offset: -1px;
-}
 .sniptale-image-workspace
   [data-ui='shared.ui.compact-inspector.select-field']
   [data-ui='shared.ui.compact-select']
@@ -115,12 +339,6 @@
   visibility: visible;
   opacity: 1;
   pointer-events: auto;
-}
-[data-ui='editor.ai.prompt-field']
-  :is([data-ui='editor.ai.voice'], .sniptale-field-clear):focus-visible {
-  outline: 1px solid var(--sniptale-color-text-muted-strong);
-  outline-offset: -1px;
-  box-shadow: none;
 }
 textarea[data-ui='editor.ai.prompt'] {
   resize: vertical;

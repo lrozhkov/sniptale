@@ -1,0 +1,22 @@
+/* Keep neutral focus rings for the portaled AIModelSelector search field inside Settings. */
+body:has(.sniptale-settings-workspace.sniptale-compact-workspace)
+  .sniptale-dropdown-menu.sniptale-compact-workspace
+  .sniptale-input:not(.sniptale-input-error):not([aria-invalid='true']):focus {
+  border-color: var(--sniptale-color-border-strong) !important;
+  box-shadow: none !important;
+  outline: none;
+}
+
+/* Match Settings neutral SearchField focus ring inside portaled dropdown menus. */
+body:has(.sniptale-settings-workspace.sniptale-compact-workspace)
+  .sniptale-dropdown-menu.sniptale-compact-workspace
+  .sniptale-inspector-search {
+  border-radius: var(--sniptale-radius-sm, 4px);
+}
+
+body:has(.sniptale-settings-workspace.sniptale-compact-workspace)
+  .sniptale-dropdown-menu.sniptale-compact-workspace
+  .sniptale-inspector-search:focus-within {
+  border-color: var(--sniptale-color-border-strong);
+  box-shadow: none;
+}

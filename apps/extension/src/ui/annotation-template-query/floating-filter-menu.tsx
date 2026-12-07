@@ -8,6 +8,7 @@ import type {
 } from '@sniptale/runtime-contracts/highlighter/annotation-template-tags';
 import { resolveThemeSafePortalTarget } from '@sniptale/ui/theme/safe-portal';
 import { translate } from '../../platform/i18n';
+import { TextWithOverflowHint } from '../compact-inspector-controls/overflow-hint';
 import { getAnnotationTemplateTagDisplayName } from './tag-display-name';
 
 const MENU_WIDTH = 208;
@@ -120,8 +121,8 @@ function FilterMenuOption(props: {
     <button
       aria-checked={props.active}
       className={[
-        'flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 py-1.5',
-        'text-left text-xs transition-colors',
+        'flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-[4px] px-2 py-1',
+        'text-left text-[13px] leading-[18px] font-normal transition-colors',
         'focus-visible:outline-none focus-visible:ring-2',
         'focus-visible:ring-[var(--sniptale-color-focus-ring)]',
         props.active
@@ -137,7 +138,10 @@ function FilterMenuOption(props: {
       <span aria-hidden="true" className="w-4">
         {props.active ? <Check size={13} /> : null}
       </span>
-      <span className="truncate">{getAnnotationTemplateTagDisplayName(props.tag)}</span>
+      <TextWithOverflowHint
+        className="truncate"
+        text={getAnnotationTemplateTagDisplayName(props.tag)}
+      />
     </button>
   );
 }
@@ -190,7 +194,8 @@ function FilterMenuContent(
       {props.activeFilterTagIds.length > 0 ? (
         <button
           className={[
-            'mt-1 min-h-8 w-full cursor-pointer rounded-[4px] px-2 py-1.5 text-left text-xs transition-colors',
+            'mt-0.5 min-h-7 w-full cursor-pointer rounded-[4px] px-2 py-1',
+            'text-left text-[13px] leading-[18px] font-normal transition-colors',
             'text-[var(--sniptale-color-text-secondary)]',
             'hover:bg-[var(--sniptale-color-surface-hover)] hover:text-[var(--sniptale-color-text-primary)]',
             'focus-visible:outline-none focus-visible:ring-2',
@@ -215,7 +220,7 @@ export function FloatingFilterMenu(props: FloatingFilterMenuProps) {
     <div
       className={[
         'pointer-events-auto fixed z-[2147483647] overflow-y-auto overscroll-contain',
-        'cursor-default rounded-[4px] border p-1.5',
+        'cursor-default rounded-[4px] border p-1',
         'border-[var(--sniptale-color-border-soft)]',
         'bg-[var(--sniptale-color-surface-panel)] shadow-xl',
       ].join(' ')}

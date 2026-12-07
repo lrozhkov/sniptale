@@ -167,6 +167,15 @@ export function useHotkeyInputController({
 
   const handleKeyDown = useCallback(
     (event: HotkeyKeyboardEvent) => {
+      if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        if (focusState.isRecording) {
+          focusState.setIsRecording(false);
+        }
+        return;
+      }
+      if (event.key === 'Escape' && !focusState.isRecording) {
+        return;
+      }
       const shouldStopRecording = baseHandleKeyDown(event);
       if (shouldStopRecording) {
         focusState.setIsRecording(false);

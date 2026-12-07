@@ -1,6 +1,7 @@
 import { projectPresetCollectionFlags, dispatchPresetCollectionAction } from '../preset-collection';
 import { movePresetOrder } from '../preset-order';
 import { useState } from 'react';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { DEFAULT_DRAWING_COLORS } from '../../../../../features/drawing/public';
 import { serializePaintToCss } from '@sniptale/foundation/paint';
 import { translate } from '../../../../../platform/i18n';
@@ -8,6 +9,7 @@ import { useGradientPresetCatalog } from '../../../../../composition/gradient-pr
 import type { StoredGradientPreset } from '../../../../../composition/persistence/gradient-presets';
 import {
   SettingsCollection,
+  settingsSectionClassName,
   type SettingsCollectionAction,
   type SettingsCollectionItem,
   type SettingsCollectionMoveIntent,
@@ -21,6 +23,7 @@ export function GradientPresetsSettings() {
     id: preset.id,
     title: preset.name,
     meta: translate(`settings.editor.gradients.types.${preset.gradient.type}` as const),
+    previewVariant: 'image' as const,
     preview: (
       <span
         className="h-full w-full"
@@ -34,7 +37,7 @@ export function GradientPresetsSettings() {
   const onAction = (action: SettingsCollectionAction) =>
     dispatchPresetCollectionAction(resources.presets, action, setEditor, resources.actions);
   return (
-    <section>
+    <section className={settingsSectionClassName} data-ui="settings.editor-resources.gradients">
       <SettingsCollection
         addAction={{
           label: translate('settings.editor.gradients.add'),
@@ -48,7 +51,23 @@ export function GradientPresetsSettings() {
           if (!ids) return;
           return resources.actions.onReorder(ids);
         }}
-        state={resources.presets.length > 0 ? 'ready' : 'loading'}
+        emptyState={translate('settings.editor.gradients.empty')}
+        errorState={
+          <div className="flex flex-col items-center gap-2">
+            <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-danger)]">
+              {translate('highlighter.paintPicker.loadError')}
+            </p>
+            <ProductActionButton
+              compact
+              tone="secondary"
+              type="button"
+              onClick={() => void resources.reload()}
+            >
+              {translate('common.actions.retry')}
+            </ProductActionButton>
+          </div>
+        }
+        state={resources.status}
       />
       <GradientPresetEditor
         resources={resources}

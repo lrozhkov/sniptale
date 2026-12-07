@@ -2,6 +2,7 @@
 import { AnnotationCreationPlacement } from './creation-placement';
 
 import { act, createRef } from 'react';
+import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -426,4 +427,63 @@ it('offers element and free placement through the shared property segments', () 
     )
   );
   expect(host.querySelector('button')).toBeNull();
+});
+
+it('focuses first portal control on keyboard open, Tabs in, stays ring-free on pointer', () => {
+  const portalTarget = document.createElement('div');
+  document.body.append(portalTarget);
+  const renderControls = () => (
+    <FrameAnnotationCreationControls
+      allowInactiveFrameMenu
+      context="content"
+      portalTarget={portalTarget}
+      renderFramePopover={({ isOpen }) =>
+        isOpen
+          ? createPortal(
+              <div className="sniptale-main-toolbar-popover">
+                <button disabled>Disabled</button>
+                <button data-ui="test.creation-portal-first">First Control</button>
+              </div>,
+              portalTarget
+            )
+          : null
+      }
+      settings={createSettings()}
+      onChange={vi.fn()}
+    />
+  );
+
+  try {
+    act(() => root.render(renderControls()));
+    const trigger = host.querySelector<HTMLButtonElement>(
+      '[data-ui="content.toolbar.future-frame-style.menu"]'
+    )!;
+
+    // Pointer open does not steal focus into the portal; Tab from trigger enters the portal.
+    document.documentElement.setAttribute('data-sniptale-input-modality', 'pointer');
+    trigger.focus();
+    act(() => trigger.click());
+    const portalFirst = portalTarget.querySelector<HTMLButtonElement>(
+      '[data-ui="test.creation-portal-first"]'
+    )!;
+    expect(document.activeElement).toBe(trigger);
+
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    act(() => trigger.dispatchEvent(tab));
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(portalFirst);
+
+    // Close and re-open under keyboard modality: portal immediately focuses its first control.
+    act(() => trigger.click());
+    document.documentElement.setAttribute('data-sniptale-input-modality', 'keyboard');
+    trigger.focus();
+    act(() => trigger.click());
+    const reopenedFirst = portalTarget.querySelector<HTMLButtonElement>(
+      '[data-ui="test.creation-portal-first"]'
+    )!;
+    expect(document.activeElement).toBe(reopenedFirst);
+  } finally {
+    document.documentElement.removeAttribute('data-sniptale-input-modality');
+    portalTarget.remove();
+  }
 });

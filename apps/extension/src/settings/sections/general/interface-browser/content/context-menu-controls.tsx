@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react';
 import { ContextMenuEditor } from './context-menu-editor';
 import { translate } from '../../../../../platform/i18n';
-import { SettingsSwitch } from '../../../../section-surface/panel-controls';
+import { SettingsGroup, SettingsStateChoice } from '../../../../section-surface';
 import type { AppearanceSectionState } from './types';
 
-/** Global browser-menu switch and the single command-tree editor. */
+/** Global browser-menu setting and the single command-tree editor. */
 export function ContextMenuControls({
   state,
   visible = true,
@@ -15,12 +15,13 @@ export function ContextMenuControls({
   const [status, setStatus] = useState<'idle' | 'saving' | 'failed'>('idle');
   const busy = useRef(false);
   const enabledLabel = translate('settings.appearance.contextMenuEnabledLabel', state.locale);
-  const updateEnabled = async () => {
-    if (busy.current) return;
+  const settingsReady = state.contextMenuSettingsStatus === 'ready';
+  const updateEnabled = async (enabled: boolean) => {
+    if (busy.current || !settingsReady) return;
     busy.current = true;
     setStatus('saving');
     try {
-      await state.updateContextMenu({ enabled: !state.contextMenu.enabled });
+      await state.updateContextMenu({ enabled });
       setStatus('idle');
     } catch {
       setStatus('failed');
@@ -28,27 +29,29 @@ export function ContextMenuControls({
       busy.current = false;
     }
   };
+  const disabledHint = state.contextMenu.enabled
+    ? undefined
+    : translate('settings.appearance.contextMenuDisabledHint', state.locale);
   return (
-    <div className="min-w-0 space-y-4 pb-1 pt-2">
-      <div className="flex min-h-10 max-w-[45rem] items-center justify-between gap-4">
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-[var(--sniptale-color-text-primary)]">
-            {translate('settings.appearance.contextMenuTitle', state.locale)}
-          </h2>
-          <p className="mt-0.5 text-xs leading-5 text-[var(--sniptale-color-text-muted)]">
-            {translate('settings.appearance.contextMenuEnabledDescription', state.locale)}
-          </p>
+    <div
+      data-ui="settings.context-menu.workbench"
+      data-context-menu-enabled={String(state.contextMenu.enabled)}
+      className="min-w-0 space-y-4"
+    >
+      <SettingsGroup
+        className="sniptale-settings-form"
+        title={translate('settings.appearance.contextMenuTitle', state.locale)}
+      >
+        <div aria-busy={status === 'saving'} className="max-w-[720px]">
+          <SettingsStateChoice
+            label={enabledLabel}
+            value={state.contextMenu.enabled}
+            disabled={!visible || !settingsReady || status === 'saving'}
+            {...(disabledHint ? { hint: disabledHint } : {})}
+            onChange={(enabled) => void updateEnabled(enabled)}
+          />
         </div>
-        <SettingsSwitch
-          disabled={!visible}
-          aria-busy={status === 'saving'}
-          checked={state.contextMenu.enabled}
-          size="sm"
-          aria-label={enabledLabel}
-          title={enabledLabel}
-          onClick={() => void updateEnabled()}
-        />
-      </div>
+      </SettingsGroup>
       {status === 'failed' ? (
         <p role="alert" className="text-sm text-[var(--sniptale-color-danger)]">
           {translate('settings.appearance.contextMenuSaveFailed', state.locale)}

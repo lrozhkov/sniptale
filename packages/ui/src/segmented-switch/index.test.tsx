@@ -129,3 +129,26 @@ it.each([false, true])(
     expect(markup.match(/disabled=""/g)).toHaveLength(1);
   }
 );
+
+it.each([false, true])(
+  'keeps selected accent styling while using the neutral focus token on focus-visible (wrap=%s)',
+  (wrap) => {
+    const markup = renderToStaticMarkup(
+      <SegmentedSwitch
+        activeId="main"
+        ariaLabel="Inspector groups"
+        wrap={wrap}
+        options={[
+          { id: 'info', label: 'Info' },
+          { id: 'main', label: 'Main' },
+        ]}
+        onChange={vi.fn()}
+      />
+    );
+
+    expect(markup).toContain('--sniptale-color-accent');
+    expect(markup).toContain('var(--sniptale-color-focus-ring)');
+    expect(markup).not.toMatch(/focus-visible:[^"'\s]*--sniptale-color-accent/u);
+    expect(markup).toContain('data-[focus-restoration=pointer]');
+  }
+);

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -17,11 +17,41 @@ vi.mock('../../persistence/highlighter', async (importOriginal) => ({
   setBorderPresetEnabled: mocks.setEnabled,
   updateBorderPresetWithOutcome: mocks.update,
 }));
+vi.mock('../../surface-style-preset-resources/use-surface-style-preset-catalog', () => ({
+  useSurfaceStylePresetCatalog: () => ({
+    actions: {
+      onCreate: vi.fn(),
+      onDelete: vi.fn(),
+      onDuplicate: vi.fn(),
+      onRename: vi.fn(),
+      onReorder: vi.fn(),
+      onToggleFavorite: vi.fn(),
+      onUpdate: vi.fn(),
+    },
+    presets: [
+      {
+        id: 'pure-white',
+        name: 'Чистый белый',
+        origin: 'system',
+        enabled: true,
+        favorite: false,
+        customized: false,
+        isDefault: false,
+        order: 0,
+        style: {
+          fillPaint: { kind: 'solid', color: '#ffffff' },
+          surfaceCss: '',
+        },
+      },
+    ],
+  }),
+}));
 
 import { createDefaultHighlighterSettings } from '../../../features/highlighter/style/defaults';
 import { projectBorderPresetToAppliedSettings } from '@sniptale/runtime-contracts/highlighter/border-preset';
 import { useFrameCreationPopoverState } from './popover-state';
 import { FrameAnnotationCreationFramePopover } from './popover';
+import { InspectorLayout } from '../../../ui/compact-inspector-controls/layout';
 import type { FrameAnnotationStyleSettings } from '../contracts';
 import { translate } from '../../../platform/i18n';
 
@@ -185,6 +215,53 @@ it('wires the focus blur control into creation settings', async () => {
   anchor.remove();
 });
 
+it('renders focus dimming and blur in a compact 2-up metric pair inside inspector layout', async () => {
+  const anchor = document.createElement('button');
+  document.body.append(anchor);
+  settings = {
+    ...settings,
+    effectMode: 'focus',
+    focusSettings: { ...settings.focusSettings, blurAmount: 2, opacity: 0.5 },
+  };
+
+  await act(async () =>
+    root?.render(
+      <InspectorLayout>
+        <FrameAnnotationCreationFramePopover
+          anchorEl={anchor}
+          isOpen
+          onChange={onChange}
+          onClose={vi.fn()}
+          settings={settings}
+        />
+      </InspectorLayout>
+    )
+  );
+
+  const pair = document.querySelector('[data-ui="frame-annotation.focus-metrics-pair"]');
+  expect(pair).not.toBeNull();
+  const dimming = pair?.querySelector<HTMLInputElement>(
+    `input[type="range"][aria-label="${translate('content.overlayControls.focusDimmingLabelPrefix')}"]`
+  );
+  const blur = pair?.querySelector<HTMLInputElement>(
+    `input[type="range"][aria-label="${translate('content.overlayControls.focusBlurLabel')}"]`
+  );
+  expect(dimming?.value).toBe('50');
+  expect(blur?.value).toBe('2');
+
+  act(() => {
+    blur?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    blur?.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowUp', bubbles: true }));
+  });
+  expect(onChange).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      focusSettings: expect.objectContaining({ blurAmount: 3 }),
+    })
+  );
+
+  anchor.remove();
+});
+
 it('keeps rejected frame preset mutations atomic and clears pending state', async () => {
   mocks.add.mockResolvedValueOnce('rejected');
   mocks.update.mockResolvedValue('rejected');
@@ -213,4 +290,73 @@ it('hides presets disabled before opening while retaining in-session visibility'
   });
   await act(async () => latest?.catalog.togglePresetEnabled(enabled));
   expect(latest?.catalog.settings.borderPresets.map((preset) => preset.id)).toEqual([enabled.id]);
+});
+
+it('keeps frame popover open when selecting a surface style preset in compact inspector layout', async () => {
+  const anchor = document.createElement('button');
+  document.body.append(anchor);
+  const onClose = vi.fn();
+  let currentSettings = settings;
+
+  function StatefulPopover() {
+    const [value, setValue] = React.useState(currentSettings);
+    return (
+      <InspectorLayout>
+        <FrameAnnotationCreationFramePopover
+          anchorEl={anchor}
+          isOpen
+          onChange={(next) => {
+            currentSettings = next;
+            setValue(next);
+            onChange(next);
+          }}
+          onClose={onClose}
+          settings={value}
+        />
+      </InspectorLayout>
+    );
+  }
+
+  await act(async () => root?.render(<StatefulPopover />));
+  const customizeButton = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    (button) => button.textContent?.includes(translate('content.templateFork.customizeCurrent'))
+  );
+  expect(customizeButton).toBeDefined();
+  await act(async () => customizeButton?.click());
+
+  const surfaceTrigger = document.querySelector<HTMLButtonElement>(
+    '[data-ui="shared.ui.surface-style-selector.trigger"]'
+  );
+  expect(surfaceTrigger).not.toBeNull();
+  await act(async () => surfaceTrigger?.click());
+
+  const surfaceTab = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    (button) => button.textContent?.trim() === translate('content.callout.surfaceStyle.surface')
+  );
+  expect(surfaceTab).toBeDefined();
+  await act(async () => {
+    surfaceTab?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
+    surfaceTab?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true }));
+    surfaceTab?.click();
+  });
+  expect(onClose).not.toHaveBeenCalled();
+
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  expect(dialog).not.toBeNull();
+  const presetButton = [
+    ...dialog!.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'),
+  ].find(
+    (button) =>
+      button.textContent?.trim() !== translate('content.callout.surfaceStyle.color') &&
+      button.textContent?.trim() !== translate('content.callout.surfaceStyle.surface')
+  );
+  expect(presetButton).toBeDefined();
+  await act(async () => {
+    presetButton?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
+    presetButton?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true }));
+    presetButton?.click();
+  });
+
+  expect(onClose).not.toHaveBeenCalled();
+  anchor.remove();
 });

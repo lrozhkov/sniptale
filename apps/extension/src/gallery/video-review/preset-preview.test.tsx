@@ -10,9 +10,12 @@ import type { EffectRuntimeSandboxExecutor } from '../../contracts/effect-runtim
 import { useEffectCatalogPreviewQueue } from '../../ui/effect-catalog-preview';
 import { renderReviewAnnotationReferenceFrame } from '../../workflows/video-review/annotation-body-bounds';
 import {
+  ReviewMediaPresetPreview,
+  resolveGlTransitionPreviewSample,
+} from '../../ui/preset-drawer/media-preview';
+import {
   ReviewAnnotationAppearancePreview,
   ReviewAnnotationPresetPreview,
-  ReviewMediaPresetPreview,
   ReviewTextPresetPreview,
 } from './preset-preview';
 
@@ -253,4 +256,11 @@ it('samples entrance and exit times on the Gallery canvas and cancels unfinished
   expect(frames.size).toBe(1);
   act(() => root.render(<ReviewTextPresetPreview phase="exit" preset="none" playing />));
   expect(frames.size).toBe(0);
+});
+
+it('resolves packaged preview samples only for bundled GL transition names', () => {
+  expect(resolveGlTransitionPreviewSample('Fade')).toBe('Fade');
+  expect(resolveGlTransitionPreviewSample('CrossZoom')).toBe('CrossZoom');
+  expect(resolveGlTransitionPreviewSample('UnknownTransition')).toBeUndefined();
+  expect(resolveGlTransitionPreviewSample(undefined)).toBeUndefined();
 });

@@ -1,17 +1,27 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { createDefaultHighlighterSettings } from '../../features/highlighter/style/defaults';
+import { createSystemCalloutPresetCatalog } from '../../features/highlighter/callout-presets/catalog';
+import { createSystemStepBadgePresetCatalog } from '../../features/highlighter/step-badge-presets/catalog';
 import {
   createDefaultFrameCallout,
   createDefaultFrameStepBadge,
 } from '../../features/highlighter/frame-annotation/defaults';
 import {
+  applyEditorCalloutToFutureDefaults,
+  applyEditorFrameToFutureDefaults,
+  applyEditorStepBadgeToFutureDefaults,
   createFrameAnnotationFromDefaults,
   getFrameAnnotationCreationDefaults,
+  getFrameAnnotationTemplateSources,
+  initializeFrameAnnotationCreationDefaults,
+  resetFrameAnnotationCreationDefaultsForTesting,
   setFrameAnnotationCreationDefaults,
+  setFrameAnnotationTemplateSource,
 } from './creation-defaults';
 
 const original = getFrameAnnotationCreationDefaults();
 
-afterEach(() => setFrameAnnotationCreationDefaults(original));
+afterEach(() => resetFrameAnnotationCreationDefaultsForTesting());
 
 describe('frame annotation creation defaults', () => {
   it('projects the selected frame, callout, and step settings into one canonical snapshot', () => {
@@ -79,5 +89,105 @@ describe('frame annotation creation defaults', () => {
     expect(getFrameAnnotationCreationDefaults().borderSettings.color).toBe(
       original.borderSettings.color
     );
+  });
+
+  it('hydrates newSessionDefaults and resolves linkedTemplates when templateSource is frame-default', async () => {
+    const highlighter = createDefaultHighlighterSettings();
+    const callouts = createSystemCalloutPresetCatalog();
+    const stepBadges = createSystemStepBadgePresetCatalog();
+    const linkedCallout = callouts[1]!;
+    const linkedStepBadge = stepBadges[1]!;
+    highlighter.defaultEffectMode = 'focus';
+    highlighter.borderPresets[0] = {
+      ...highlighter.borderPresets[0]!,
+      effects: {
+        blur: { amount: 8, blurType: 'gaussian' },
+        focus: { opacity: 0.5, blurAmount: 0 },
+        capture: { hideFrame: false },
+        linkedTemplates: {
+          calloutPresetId: linkedCallout.id,
+          stepBadgePresetId: linkedStepBadge.id,
+        },
+      },
+    };
+
+    await initializeFrameAnnotationCreationDefaults(async () => highlighter, {
+      loadCalloutCatalog: async () => ({
+        catalogCustomized: false,
+        defaultPresetId: callouts[0]!.id,
+        newSessionDefaults: { enabled: true, templateSource: 'frame-default' },
+        presets: callouts,
+        systemCatalogRevision: 1,
+      }),
+      loadStepBadgeCatalog: async () => ({
+        catalogCustomized: false,
+        defaultPresetId: stepBadges[0]!.id,
+        newSessionDefaults: { enabled: true, templateSource: 'frame-default' },
+        presets: stepBadges,
+        systemCatalogRevision: 1,
+      }),
+    });
+
+    expect(getFrameAnnotationCreationDefaults().effectMode).toBe('focus');
+    expect(getFrameAnnotationTemplateSources()).toEqual({
+      callout: 'frame-default',
+      stepBadge: 'frame-default',
+    });
+
+    const linkedSnapshot = createFrameAnnotationFromDefaults({
+      id: 'linked-frame',
+      ordering: 1,
+      x: 10,
+      y: 20,
+    });
+    expect(linkedSnapshot.callout?.sourcePresetId).toBe(linkedCallout.id);
+    expect(linkedSnapshot.stepBadge?.sourcePresetId).toBe(linkedStepBadge.id);
+
+    setFrameAnnotationTemplateSource('callout', 'forced');
+    setFrameAnnotationTemplateSource('stepBadge', 'forced');
+    const forcedSnapshot = createFrameAnnotationFromDefaults({
+      id: 'forced-frame',
+      ordering: 2,
+      x: 10,
+      y: 20,
+    });
+    expect(forcedSnapshot.callout?.sourcePresetId).toBe(callouts[0]!.id);
+    expect(forcedSnapshot.stepBadge?.sourcePresetId).toBe(stepBadges[0]!.id);
+  });
+
+  it('applies element frame, callout, and step badge settings to future creation defaults', () => {
+    applyEditorFrameToFutureDefaults({
+      blurSettings: { amount: 14, blurType: 'distortion', showBorder: true },
+      borderSettings: { ...original.borderSettings, color: '#2563eb' },
+      effectMode: 'blur',
+      focusSettings: { opacity: 0.7, blurAmount: 4, showBorder: true },
+    });
+    const customCallout = {
+      ...createDefaultFrameCallout(),
+      content: { bodyHtml: 'Instance text', titleText: 'Note' },
+      placement: {
+        ...createDefaultFrameCallout().placement,
+        manualPlacement: { centerOffsetX: 40, centerOffsetY: 50 },
+      },
+    };
+    applyEditorCalloutToFutureDefaults(customCallout);
+    const customStepBadge = {
+      ...createDefaultFrameStepBadge(),
+      manualPlacement: { side: 'top' as const, position: 0.5, normalOffset: 12 },
+      value: '7',
+    };
+    applyEditorStepBadgeToFutureDefaults(customStepBadge);
+
+    const defaults = getFrameAnnotationCreationDefaults();
+    expect(defaults.effectMode).toBe('blur');
+    expect(defaults.borderSettings.color).toBe('#2563eb');
+    expect(defaults.callout?.content.titleText).toBe('Note');
+    expect(defaults.callout?.placement.manualPlacement).toBeUndefined();
+    expect(defaults.stepBadge?.value).toBe('7');
+    expect(defaults.stepBadge?.manualPlacement).toBeUndefined();
+    expect(getFrameAnnotationTemplateSources()).toEqual({
+      callout: 'forced',
+      stepBadge: 'forced',
+    });
   });
 });

@@ -57,21 +57,27 @@ function isSelected(
 /** Keeps selected leaves and the ancestors required to render their hierarchy. */
 export function filterAIModalTreeDataBySelection(
   treeData: ParsedDOMTree,
-  treeState: ReadonlyMap<string, { selected: boolean }>
+  treeState: ReadonlyMap<string, { selected: boolean }>,
+  effectiveOnly = false
 ): ParsedDOMTree {
   return {
     ...treeData,
     structure: treeData.structure.flatMap((section) => {
       const children = section.children.flatMap<FieldNode | TableNode>((child) => {
         if (child.type === 'field') {
-          return isSelected(treeState, child.id, child.selected ?? false) ? [child] : [];
+          return isSelected(treeState, child.id, effectiveOnly ? false : (child.selected ?? false))
+            ? [child]
+            : [];
         }
 
         const table = child as TableNode;
         const rows = table.rows.filter((row) =>
-          isSelected(treeState, row.id, row.selected ?? false)
+          isSelected(treeState, row.id, effectiveOnly ? false : (row.selected ?? false))
         );
-        if (rows.length === 0 && !isSelected(treeState, table.id, table.selected ?? false)) {
+        if (
+          rows.length === 0 &&
+          (effectiveOnly || !isSelected(treeState, table.id, table.selected ?? false))
+        ) {
           return [];
         }
         return [{ ...table, rows }];

@@ -9,15 +9,16 @@ const setPrompt = vi.fn();
 const focus = vi.fn();
 function Surface({ prompt = '', isOpen = true }: { prompt?: string; isOpen?: boolean }) {
   const bootedWhileOpenRef = useRef(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   useAIModalOpenBootstrapEffect({
     bootedWhileOpenRef,
     isOpen,
     lastPrompt: 'stored prompt',
     prompt,
     setPrompt,
-    textareaRef: { current: { focus } as unknown as HTMLTextAreaElement },
+    textareaRef,
   });
-  return null;
+  return <textarea ref={textareaRef} onFocus={focus} />;
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

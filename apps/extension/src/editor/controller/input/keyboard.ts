@@ -1,3 +1,4 @@
+import { getDocumentFloatingEscapeStack } from '@sniptale/ui/floating-interactions/dismissal';
 import type { EditorKeyboardAction, EditorKeyboardResolverOptions } from './keyboard-types';
 import { isSelectAllShortcut } from '../../../features/keyboard-shortcuts/hotkeys';
 import { resolveEditorKeyboardNudge } from './keyboard-nudge';
@@ -14,6 +15,14 @@ export function resolveEditorKeyboardAction(
   options: EditorKeyboardResolverOptions
 ): EditorKeyboardAction {
   if (!options.hasCanvas) {
+    return 'ignore';
+  }
+
+  if (
+    options.key === 'Escape' &&
+    typeof document !== 'undefined' &&
+    getDocumentFloatingEscapeStack(document).size() > 0
+  ) {
     return 'ignore';
   }
 

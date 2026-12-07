@@ -39,10 +39,16 @@
 .sniptale-disclosure-trigger:hover {
   color: var(--sniptale-color-text-primary);
 }
-.sniptale-disclosure > summary:focus-visible,
-.sniptale-disclosure-trigger:focus-visible {
-  outline: 2px solid var(--sniptale-color-accent);
+.sniptale-disclosure > summary:focus-visible:not([data-focus-restoration='pointer']),
+.sniptale-disclosure-trigger:focus-visible:not([data-focus-restoration='pointer']) {
+  outline: 2px solid var(--sniptale-color-focus-ring);
   outline-offset: 2px;
+}
+[data-sniptale-input-modality='pointer'] .sniptale-disclosure > summary:focus-visible,
+[data-sniptale-input-modality='pointer'] .sniptale-disclosure-trigger:focus-visible,
+:host([data-sniptale-input-modality='pointer']) .sniptale-disclosure > summary:focus-visible,
+:host([data-sniptale-input-modality='pointer']) .sniptale-disclosure-trigger:focus-visible {
+  outline: none;
 }
 .sniptale-disclosure[data-variant='information'] > summary {
   gap: 6px;
@@ -82,6 +88,47 @@
 }
 .sniptale-disclosure:has(.sniptale-disclosure-value) > summary {
   padding-block: 4px;
+}
+
+.sniptale-disclosure[data-summary-layout='inline'] > summary {
+  min-height: 30px;
+  gap: 6px;
+  padding: 2px 8px;
+  font: 500 12px / 16px var(--sniptale-font-interface, var(--sniptale-font-sans));
+}
+
+.sniptale-disclosure[data-summary-layout='inline'] > summary:hover {
+  background: var(--sniptale-color-surface-hover);
+}
+
+.sniptale-disclosure[data-summary-layout='inline'] > summary > :is(h3, h4) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: normal;
+}
+
+.sniptale-disclosure[data-summary-layout='inline'] .sniptale-disclosure-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sniptale-color-text-primary);
+  font-weight: 500;
+}
+
+.sniptale-disclosure[data-summary-layout='inline'] .sniptale-disclosure-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font: 400 12px / 16px var(--sniptale-font-interface, var(--sniptale-font-sans));
+  color: var(--sniptale-color-text-secondary);
 }
 
 .sniptale-disclosure[data-collapsed-chevron='right'] > summary > svg:last-child {

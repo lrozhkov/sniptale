@@ -140,6 +140,46 @@ export const EFFECT_V1_INTEGRATION_OWNER_MAPPINGS = [
 
   {
     exclusive: true,
+    owner: 'effect-v1-native-frame-plan',
+    productionFile: 'apps/extension/src/workflows/video/native-composition/frame-plan.ts',
+    reason: 'Scene inputs, source leases, effect admission and annotation plans have direct proof.',
+    testFiles: [
+      'apps/extension/src/workflows/video/native-composition/frame-plan.test.ts',
+      'apps/extension/src/workflows/video/native-composition/frame-plan.sources.test.ts',
+      'apps/extension/src/workflows/video/native-composition/effect-preparation.test.ts',
+    ],
+  },
+  {
+    exclusive: true,
+    owner: 'effect-v1-native-scene-contract',
+    productionFile: 'apps/extension/src/workflows/video/native-composition/types.ts',
+    reason: 'Native scene contracts are exercised by frame capture, source, effect and GPU owners.',
+    testFiles: [
+      'apps/extension/src/workflows/video/native-composition/frame-plan.test.ts',
+      'apps/extension/src/workflows/video/native-composition/frame-plan.sources.test.ts',
+      'apps/extension/src/workflows/video/native-composition/effect-preparation.test.ts',
+      'apps/extension/src/workflows/video/native-composition/canvas.test.tsx',
+      'apps/extension/src/workflows/video/native-composition/source-frames.test.ts',
+      'apps/extension/src/workflows/video/native-composition/image-resources.test.ts',
+      'apps/extension/src/workflows/video/native-composition/gpu-preview.test.ts',
+      'apps/extension/src/workflows/video/native-composition/render-visual.test.tsx',
+    ],
+  },
+  {
+    exclusive: true,
+    owner: 'effect-v1-review-annotation-scene',
+    productionFile: 'apps/extension/src/workflows/video-review/annotation-scene.ts',
+    reason:
+      'The annotation scene contract is exercised by planning, capture, Canvas and GPU preview.',
+    testFiles: [
+      'apps/extension/src/workflows/video-review/annotation-renderer.test.ts',
+      'apps/extension/src/workflows/video-review/preview-scene.test.ts',
+      'apps/extension/src/workflows/video-review/render-preview.test.ts',
+      'apps/extension/src/workflows/video-review/gpu-preview-annotations.test.ts',
+    ],
+  },
+  {
+    exclusive: true,
     allowCrossOwner: true,
     owner: 'effect-v1-native-composition',
     productionPrefix: 'apps/extension/src/workflows/video/native-composition/',

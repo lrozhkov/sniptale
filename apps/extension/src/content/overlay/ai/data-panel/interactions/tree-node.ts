@@ -24,7 +24,7 @@ export function createToggleSelectedHandler(props: {
   setTreeState: React.Dispatch<React.SetStateAction<Map<string, TreeNodeState>>>;
   treeData: ParsedDOMTree | null;
 }) {
-  return (nodeId: string) => {
+  return (nodeId: string, selected?: boolean) => {
     props.setTreeState((prev) => {
       const next = new Map(prev);
       const node = next.get(nodeId);
@@ -33,7 +33,7 @@ export function createToggleSelectedHandler(props: {
         return prev;
       }
 
-      const newValue = !node.selected;
+      const newValue = selected ?? !node.selected;
       next.set(nodeId, { ...node, selected: newValue });
       toggleSelectedNodes(next, props.treeData, nodeId, newValue);
 

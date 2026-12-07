@@ -69,6 +69,7 @@ function createPreset(overrides: Partial<BorderPreset> = {}): BorderPreset {
       : { systemPresetKey: overrides.systemPresetKey }),
     ...(overrides.customized === undefined ? {} : { customized: overrides.customized }),
     ...(overrides.enabled === undefined ? {} : { enabled: overrides.enabled }),
+    ...(overrides.effects === undefined ? {} : { effects: overrides.effects }),
     order: overrides.order ?? 0,
     tagIds: overrides.tagIds ?? [],
     width: overrides.width ?? 4,
@@ -115,6 +116,7 @@ function createPresets(): HighlighterPresetController {
     handleSavePreset: vi.fn<(preset: BorderPreset) => Promise<void>>(),
     handleSetDefaultPreset: vi.fn<(presetId: string) => Promise<void>>(),
     handleTogglePresetEnabled: vi.fn<(presetId: string) => Promise<void>>(),
+    handleUpdateDefaultEffectMode: vi.fn<() => Promise<void>>(),
   };
 }
 
@@ -254,5 +256,29 @@ describe('HighlighterPresetsPanel', () => {
 
     await act(async () => reset?.click());
     expect(presets.handleResetPreset).toHaveBeenCalledWith('system-default');
+  });
+
+  it('displays linked callout and numbering indicators in preset meta', async () => {
+    const linked = createPreset({
+      id: 'preset-linked',
+      effects: {
+        blur: { amount: 8, blurType: 'gaussian' },
+        focus: { opacity: 0.5, blurAmount: 0 },
+        capture: { hideFrame: false },
+        linkedTemplates: {
+          calloutPresetId: 'system-callout-card',
+          stepBadgePresetId: 'system-outline',
+        },
+      },
+    });
+    const settings = createSettings({
+      borderPresets: [linked],
+      defaultBorderPresetId: linked.id,
+    });
+    await renderPanel({ presets: createPresets(), settings });
+
+    expect(container?.textContent).toContain(
+      '· highlighter.editor.linkedCalloutTemplateLabel · highlighter.editor.linkedStepBadgeTemplateLabel'
+    );
   });
 });

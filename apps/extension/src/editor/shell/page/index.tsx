@@ -21,6 +21,7 @@ import { useEditorStore } from '../../state/useEditorStore';
 import { createEditorPageEmbedProviderValue, startScenarioEditorEmbed } from './embed';
 import { EditorPageLayout } from './layout';
 import { ImageEditorStart } from './start';
+import { EditorFocusOwnerScope } from '../focus-owner';
 import { useEditorDrawingPreferencesSynchronization } from '../../drawing/preferences';
 import { EditorOpenStatusContext, useEditorOpenStatusOwner } from '../../runtime/open-status';
 
@@ -170,36 +171,38 @@ export const EditorPage: React.FC<{ afterLayout?: React.ReactNode }> = ({ afterL
   useEditorPageServiceDisposal(services);
 
   return (
-    <EditorControllerProvider controller={services.controller}>
-      <EditorOpenStatusContext.Provider value={openStatus}>
-        <EditorEmbedProvider {...embedProps}>
-          <EditorPageLayout
-            startPage={
-              embedMode === 'scenario' ? null : (
-                <ImageEditorStart services={services} runOpen={openStatus.runOpen} />
-              )
-            }
-            afterLayout={afterLayout}
-            commandPaletteOpen={commandPaletteOpen}
-            hasImage={hasImage}
-            openStatus={openStatus.status}
-            onCloseCommandPalette={() => setCommandPaletteOpen(false)}
-            {...(recovery
-              ? {
-                  onRecoverOriginal: async () => {
-                    await recoverMissingEditorPageDocument(recovery);
-                    await openStatus.runOpen(() =>
-                      bootstrapEditorPageSession(
-                        { isCancelled: () => false, setPageTitle },
-                        services
-                      )
-                    );
-                  },
-                }
-              : {})}
-          />
-        </EditorEmbedProvider>
-      </EditorOpenStatusContext.Provider>
-    </EditorControllerProvider>
+    <EditorFocusOwnerScope>
+      <EditorControllerProvider controller={services.controller}>
+        <EditorOpenStatusContext.Provider value={openStatus}>
+          <EditorEmbedProvider {...embedProps}>
+            <EditorPageLayout
+              startPage={
+                embedMode === 'scenario' ? null : (
+                  <ImageEditorStart services={services} runOpen={openStatus.runOpen} />
+                )
+              }
+              afterLayout={afterLayout}
+              commandPaletteOpen={commandPaletteOpen}
+              hasImage={hasImage}
+              openStatus={openStatus.status}
+              onCloseCommandPalette={() => setCommandPaletteOpen(false)}
+              {...(recovery
+                ? {
+                    onRecoverOriginal: async () => {
+                      await recoverMissingEditorPageDocument(recovery);
+                      await openStatus.runOpen(() =>
+                        bootstrapEditorPageSession(
+                          { isCancelled: () => false, setPageTitle },
+                          services
+                        )
+                      );
+                    },
+                  }
+                : {})}
+            />
+          </EditorEmbedProvider>
+        </EditorOpenStatusContext.Provider>
+      </EditorControllerProvider>
+    </EditorFocusOwnerScope>
   );
 };

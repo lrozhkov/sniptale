@@ -1,5 +1,10 @@
-import { forwardRef, useContext } from 'react';
+import { forwardRef, useCallback, useContext, useRef } from 'react';
 import { CommandPressScope, useCommandPress } from '../control-language/press';
+import {
+  useToolbarKeyboardNavigation,
+  type ToolbarNavigationOrientation,
+  type UseToolbarKeyboardNavigationOptions,
+} from '../floating-interactions/toolbar-navigation';
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from 'react';
 
 function cx(...classNames: Array<string | false | null | undefined>): string {
@@ -32,18 +37,72 @@ export function ContentToolbarDelayIndicator({
   );
 }
 
+export type ContentToolbarKeyboardNavigationOptions = Omit<
+  UseToolbarKeyboardNavigationOptions,
+  'containerRef' | 'enabled'
+>;
+
 export interface ContentToolbarShellProps extends HTMLAttributes<HTMLDivElement> {
   children: ReactNode;
   dragging?: boolean;
   dataUi?: string;
+  keyboardNavigation?: boolean | ContentToolbarKeyboardNavigationOptions;
 }
 
 export const ContentToolbarShell = forwardRef<HTMLDivElement, ContentToolbarShellProps>(
-  function ContentToolbarShell({ children, className, dragging = false, dataUi, ...props }, ref) {
+  function ContentToolbarShell(
+    {
+      children,
+      className,
+      dragging = false,
+      dataUi,
+      keyboardNavigation = false,
+      role,
+      'aria-orientation': ariaOrientation,
+      ...props
+    },
+    ref
+  ) {
+    const shellRef = useRef<HTMLDivElement | null>(null);
+    const setNode = useCallback(
+      (node: HTMLDivElement | null) => {
+        shellRef.current = node;
+        if (typeof ref === 'function') {
+          ref(node);
+        } else if (ref) {
+          ref.current = node;
+        }
+      },
+      [ref]
+    );
+
+    const keyboardConfig = typeof keyboardNavigation === 'object' ? keyboardNavigation : null;
+    const keyboardEnabled = Boolean(keyboardNavigation);
+    const resolvedOrientation: ToolbarNavigationOrientation =
+      keyboardConfig?.orientation ?? (ariaOrientation === 'vertical' ? 'vertical' : 'horizontal');
+
+    useToolbarKeyboardNavigation({
+      containerRef: shellRef,
+      enabled: keyboardEnabled,
+      orientation: resolvedOrientation,
+      ...(keyboardConfig?.itemSelector === undefined
+        ? {}
+        : { itemSelector: keyboardConfig.itemSelector }),
+      ...(keyboardConfig?.loop === undefined ? {} : { loop: keyboardConfig.loop }),
+      ...(keyboardConfig?.openTriggerOnArrow === undefined
+        ? {}
+        : { openTriggerOnArrow: keyboardConfig.openTriggerOnArrow }),
+      ...(keyboardConfig?.onOpenTriggerMenu === undefined
+        ? {}
+        : { onOpenTriggerMenu: keyboardConfig.onOpenTriggerMenu }),
+    });
+
     return (
       <div
         {...props}
-        ref={ref}
+        ref={setNode}
+        role={role ?? (keyboardEnabled ? 'toolbar' : undefined)}
+        aria-orientation={ariaOrientation ?? (keyboardEnabled ? resolvedOrientation : undefined)}
         data-ui={dataUi ?? 'shared.ui.content-toolbar'}
         className={cx(
           'sniptale-glass-toolbar',

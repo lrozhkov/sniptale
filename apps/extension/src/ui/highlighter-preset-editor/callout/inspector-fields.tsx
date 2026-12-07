@@ -3,19 +3,19 @@ import type {
   CalloutSettings,
   CalloutSettingsPatch,
 } from '@sniptale/runtime-contracts/highlighter/callout';
-import { ProductGlassBoldButton } from '@sniptale/ui/product-glass-controls';
-import { ChevronDown, PaintBucket, Palette, Square } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { ReactNode, SyntheticEvent } from 'react';
+import type { ReactNode } from 'react';
 import {
   loadHighlighterAdditionalSettingsOpen,
   saveHighlighterAdditionalSettingsOpen,
   type HighlighterAdditionalSettingsSection,
 } from '../../../composition/persistence/highlighter/additional-settings';
 import { CompactColorSelector } from '../../color-selector';
-import { NumericRow, SegmentedRow } from '../../compact-inspector-controls';
-import { useInspectorLayout } from '../../compact-inspector-controls/layout';
+import { NumericRow, NumericValueField, SegmentedRow } from '../../compact-inspector-controls';
+import { InspectorDisclosureView } from '../../compact-inspector-controls/disclosure';
+import { BoundColorSourceField } from '../bound-color-source-field';
 import { HighlighterPresetPropertyField as PropertyField } from '../inspector-field';
+import { useSpoilerRevealOnOpen } from '../spoiler-scroll';
 import {
   resolveCalloutBoundColor,
   type CalloutFrameColors,
@@ -42,42 +42,34 @@ export function ColorField(props: {
   value: string;
 }) {
   return (
-    <PropertyField label={props.label}>
-      <div className="flex min-w-0 items-center gap-1.5">
-        <fieldset
-          className={
-            props.disabled
-              ? 'm-0 min-w-0 flex-1 border-0 p-0 opacity-55'
-              : 'm-0 min-w-0 flex-1 border-0 p-0'
-          }
-          disabled={props.disabled}
-        >
-          <CompactColorSelector
-            disabled={props.disabled === true}
-            label={props.label}
-            title={props.label}
-            value={props.value}
-            palette={props.palette}
-            onChange={props.onChange}
-            {...(props.onOpenChange ? { onOpenChange: props.onOpenChange } : {})}
-          />
-        </fieldset>
-        {props.control}
-      </div>
+    <PropertyField label={props.label} trailing={props.control}>
+      <fieldset
+        className={
+          props.disabled
+            ? 'm-0 min-w-0 w-full border-0 p-0 opacity-55'
+            : 'm-0 min-w-0 w-full border-0 p-0'
+        }
+        disabled={props.disabled}
+      >
+        <CompactColorSelector
+          disabled={props.disabled === true}
+          label={props.label}
+          title={props.label}
+          value={props.value}
+          palette={props.palette}
+          onChange={props.onChange}
+          {...(props.onOpenChange ? { onOpenChange: props.onOpenChange } : {})}
+        />
+      </fieldset>
     </PropertyField>
   );
 }
 
-const COLOR_SOURCES = ['custom', 'frame-border', 'frame-fill'] as const;
-
-const COLOR_SOURCE_ICONS = {
-  custom: Palette,
-  'frame-border': Square,
-  'frame-fill': PaintBucket,
-} as const;
+const COLOR_SOURCES: readonly CalloutColorSource[] = ['custom', 'frame-border', 'frame-fill'];
 
 export function BoundColorField(props: {
   customColor: string;
+  dataRole?: string;
   frameColors?: CalloutFrameColors | undefined;
   label: string;
   onColorChange: (value: string) => void;
@@ -87,44 +79,29 @@ export function BoundColorField(props: {
   source: CalloutColorSource;
 }) {
   const frameColors = props.frameColors ?? {};
-  const value = resolveCalloutBoundColor(props.source, props.customColor, frameColors);
-  const sourceIndex = COLOR_SOURCES.indexOf(props.source);
-  const nextSource = COLOR_SOURCES[(sourceIndex + 1) % COLOR_SOURCES.length] ?? 'custom';
-  const SourceIcon = COLOR_SOURCE_ICONS[props.source];
-  const sourceLabel = translate(`content.callout.colorSource.${props.source}`);
-  const sourceTitle = `${translate('content.callout.colorSourceLabel')} — ${sourceLabel}`;
+  const resolvedColor = resolveCalloutBoundColor(props.source, props.customColor, frameColors);
+  const options = COLOR_SOURCES.map((value) => ({
+    label: translate(
+      value === 'custom'
+        ? 'content.callout.shadowColorSource.custom'
+        : `content.callout.colorSource.${value}`
+    ),
+    value,
+  }));
   return (
-    <PropertyField label={props.label}>
-      <div className="flex min-w-0 items-center gap-1.5">
-        <fieldset
-          className={
-            props.source === 'custom'
-              ? 'm-0 min-w-0 flex-1 border-0 p-0'
-              : 'm-0 min-w-0 flex-1 border-0 p-0 opacity-55'
-          }
-          disabled={props.source !== 'custom'}
-        >
-          <CompactColorSelector
-            disabled={props.source !== 'custom'}
-            key={props.source}
-            label={props.label}
-            title={props.label}
-            value={value}
-            palette={props.palette}
-            onChange={props.onColorChange}
-            {...(props.onOpenChange ? { onOpenChange: props.onOpenChange } : {})}
-          />
-        </fieldset>
-        <ProductGlassBoldButton
-          aria-label={sourceTitle}
-          data-color-source={props.source}
-          title={sourceTitle}
-          onClick={() => props.onSourceChange(nextSource)}
-        >
-          <SourceIcon aria-hidden="true" size={14} strokeWidth={2} />
-        </ProductGlassBoldButton>
-      </div>
-    </PropertyField>
+    <BoundColorSourceField<CalloutColorSource>
+      customColor={props.customColor}
+      {...(props.dataRole ? { dataRole: props.dataRole } : {})}
+      label={props.label}
+      onColorChange={props.onColorChange}
+      {...(props.onOpenChange ? { onOpenChange: props.onOpenChange } : {})}
+      onSourceChange={props.onSourceChange}
+      options={options}
+      palette={props.palette}
+      resolvedColor={resolvedColor}
+      source={props.source}
+      sourceAriaLabel={`${props.label} — ${translate('content.callout.colorSourceLabel')}`}
+    />
   );
 }
 
@@ -159,24 +136,54 @@ export function NumericProperty(props: {
   );
 }
 
-export function SettingsStack(props: { children: ReactNode }) {
-  const inspector = useInspectorLayout();
+export function CompactNumericControl(props: {
+  ariaLabel: string;
+  min: number;
+  max?: number;
+  step?: number;
+  unit?: '' | '%' | 'deg' | 'px';
+  value: number;
+  onChange: (value: number) => void;
+}) {
   return (
-    <div className={inspector ? 'sniptale-parameter-stack' : 'grid gap-2'}>{props.children}</div>
+    <NumericValueField
+      label={props.ariaLabel}
+      min={props.min}
+      {...(props.max === undefined ? {} : { max: props.max })}
+      step={props.step ?? 1}
+      unit={props.unit ?? 'px'}
+      value={props.value}
+      onPreviewValue={props.onChange}
+      onCommitValue={props.onChange}
+    />
   );
+}
+
+export function SettingsStack(props: { children: ReactNode }) {
+  return <div className="sniptale-parameter-stack">{props.children}</div>;
 }
 
 const knownAdditionalSettingsState = new Map<HighlighterAdditionalSettingsSection, boolean>();
 
 export function AdditionalSettings(props: {
   children: ReactNode;
+  label?: string;
   section: HighlighterAdditionalSettingsSection;
+  separated?: boolean;
+  summary?: string;
 }) {
   const [isOpen, setIsOpen] = useState(
     () => knownAdditionalSettingsState.get(props.section) ?? false
   );
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const changedByUser = useRef(false);
-  const inspector = useInspectorLayout();
+
+  useSpoilerRevealOnOpen({
+    animated: false,
+    containerRef,
+    enabled: changedByUser.current,
+    open: isOpen,
+  });
 
   useEffect(() => {
     if (knownAdditionalSettingsState.has(props.section)) return;
@@ -191,8 +198,7 @@ export function AdditionalSettings(props: {
     };
   }, [props.section]);
 
-  const handleToggle = (event: SyntheticEvent<HTMLDetailsElement>) => {
-    const nextOpen = event.currentTarget.open;
+  const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen === isOpen) return;
     changedByUser.current = true;
     knownAdditionalSettingsState.set(props.section, nextOpen);
@@ -201,37 +207,32 @@ export function AdditionalSettings(props: {
   };
 
   return (
-    <details
+    <div
+      ref={containerRef}
       className={
-        inspector
-          ? 'group border-t border-solid border-[color:var(--sniptale-color-border-soft)] pt-1'
-          : 'group mt-1 border-t border-solid border-[color:var(--sniptale-color-border-soft)] pt-1.5'
+        props.separated
+          ? [
+              'sniptale-compact-spoiler mt-1.5 min-w-0',
+              'border-t border-solid border-[var(--sniptale-color-border-soft)] pt-1.5',
+            ].join(' ')
+          : 'sniptale-compact-spoiler min-w-0'
       }
-      onToggle={handleToggle}
-      open={isOpen}
     >
-      <summary
-        className={[
-          inspector
-            ? [
-                'flex min-h-8 w-full cursor-pointer list-none items-center justify-between gap-2',
-                'rounded-[4px] px-2 text-[13px] leading-[18px] font-medium',
-                "[&::-webkit-details-marker]:hidden [&::marker]:content-['']",
-              ].join(' ')
-            : 'cursor-pointer select-none text-[11px] font-semibold',
-          'text-[var(--sniptale-color-text-secondary)]',
-          'hover:text-[var(--sniptale-color-text-primary)]',
-        ].join(' ')}
+      <InspectorDisclosureView
+        bodyClassName="sniptale-parameter-stack"
+        collapsedChevron="down"
+        dataUi={`shared.callout-additional-settings.${props.section}`}
+        label={props.label ?? translate('content.callout.additionalSettings')}
+        level="group"
+        onOpenChange={handleOpenChange}
+        open={isOpen}
+        {...(props.summary ? { summary: props.summary } : {})}
+        summaryLayout="inline"
+        variant="structural"
       >
-        {translate('content.callout.additionalSettings')}
-        {inspector ? (
-          <ChevronDown size={16} aria-hidden="true" className="shrink-0 group-open:rotate-180" />
-        ) : null}
-      </summary>
-      <div className={inspector ? 'sniptale-parameter-stack mt-1' : 'mt-2 grid gap-2'}>
         {props.children}
-      </div>
-    </details>
+      </InspectorDisclosureView>
+    </div>
   );
 }
 

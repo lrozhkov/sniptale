@@ -9,6 +9,7 @@ export function createProductToolbarMenuDom(props: {
   variant?: 'default' | 'viewport' | 'capture';
 }): ProductToolbarMenuDom {
   const root = document.createElement('div');
+  root.setAttribute('data-sniptale-activation-bridge', 'defer');
   root.className = [
     'sniptale-popover-menu',
     'sniptale-toolbar-menu',
@@ -28,6 +29,7 @@ export function createProductToolbarMenuDom(props: {
 
   const list = document.createElement('div');
   list.className = 'sniptale-toolbar-menu-list';
+  list.setAttribute('role', 'menu');
   root.appendChild(list);
   return { root, list };
 }
@@ -58,6 +60,10 @@ export function createProductToolbarMenuItemDom(
 ): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
+  button.setAttribute('role', props.selected !== undefined ? 'menuitemradio' : 'menuitem');
+  if (props.selected !== undefined) {
+    button.setAttribute('aria-checked', String(Boolean(props.selected)));
+  }
   button.className = [
     'sniptale-popover-item',
     'sniptale-toolbar-menu-item',

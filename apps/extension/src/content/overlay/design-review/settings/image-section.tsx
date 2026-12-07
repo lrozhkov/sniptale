@@ -26,7 +26,7 @@ export function ImageSection({ actions, disabled, state }: ImageSectionProps) {
   }
 
   return (
-    <div className="grid gap-1" data-ui="content.design-review.settings-image">
+    <div className="sniptale-parameter-stack" data-ui="content.design-review.settings-image">
       <ImageFitFields actions={actions} disabled={disabled} state={state} />
     </div>
   );
@@ -34,7 +34,7 @@ export function ImageSection({ actions, disabled, state }: ImageSectionProps) {
 
 function ImageFitFields({ actions, disabled, state }: ImageSectionProps) {
   return (
-    <div className="grid grid-cols-1 gap-x-2 gap-y-1">
+    <div className="sniptale-parameter-stack">
       <SelectField
         disabled={disabled}
         label={translate('content.designReview.objectFit')}

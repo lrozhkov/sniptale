@@ -222,13 +222,27 @@ export interface NativeCompositionBackendLease {
   release(): void;
 }
 
+export type UpcomingNativeEffectFrame = {
+  onset: number;
+  time: number;
+  plan: EffectRuntimeFramePlan;
+  layer: VideoCompositionVisualLayer;
+  fullFrame: false;
+  logical: { width: number; height: number };
+  output: { width: number; height: number };
+};
+
+export type NativeAnnotationPreparation = UpcomingNativeEffectFrame & {
+  startupBatch: readonly UpcomingNativeEffectFrame[];
+};
+
 /** GPU output is optional: undefined delegates the complete frame to the existing renderer. */
 export interface NativeGpuPreviewRenderer {
   /** Execute pixels for an annotation sample declared by the composition graph. */
   prepareAnnotation?(
     input: PreviewSceneRenderInput,
     renderer: GpuPreviewRenderer,
-    candidate: import('./frame-plan').NativeAnnotationPreparation,
+    candidate: NativeAnnotationPreparation,
     signal: AbortSignal
   ): Promise<unknown> | undefined | false;
   /** Prepare immutable effect contents within this GPU session's lifetime. */

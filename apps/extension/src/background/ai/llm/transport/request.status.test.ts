@@ -199,6 +199,38 @@ it.each([
   }
 );
 
+it('recognizes a Qwen context-window refusal without exposing provider message text', async () => {
+  const { requestChatCompletion } = await import('./request');
+  fetchMock.mockResolvedValueOnce(
+    Response.json(
+      {
+        error: {
+          code: '400',
+          type: 'invalid_request_error',
+          message:
+            'Слишком длинный запрос — не помещается в контекстное окно модели. Private synthetic detail.',
+        },
+      },
+      { status: 400 }
+    )
+  );
+  await expect(
+    requestChatCompletion({
+      apiKey: 'fixture',
+      baseUrl: 'https://provider.test',
+      modelCode: 'model',
+      connectionType: 'neuraldeep',
+      systemPrompt: 'Prompt',
+      userPrompt: 'Synthetic input',
+    })
+  ).rejects.toMatchObject({
+    requestFailureCode: 'context-window-exceeded',
+    message: translate('background.runtime.llmContextWindowExceeded'),
+  });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(loggerErrorMock.mock.calls)).not.toContain('Private synthetic detail');
+});
+
 it.each([
   [403, 'permission-denied', 'settings.aiProviders.providerStatusDenied'],
   [402, 'quota-exceeded', 'settings.aiProviders.providerStatusQuota'],

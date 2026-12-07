@@ -1,4 +1,5 @@
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
+import { preventPointerFocusOnMouseDown } from '@sniptale/ui/floating-interactions/toolbar-navigation';
 import React from 'react';
 import {
   ProductToolbarMenu,
@@ -8,7 +9,6 @@ import {
 import { translate } from '../../../../platform/i18n';
 import {
   createToolbarMenuItemClickHandler,
-  preventToolbarMenuClick,
   resolveToolbarDropdownState,
   ToolbarMenuDropdown,
 } from '../menu/dropdown';
@@ -45,11 +45,11 @@ function TimerDropdownItems(props: {
         return (
           <ProductToolbarMenuItem
             key={option.value}
-            onMouseDown={createToolbarMenuItemClickHandler(() => {
+            onMouseDown={preventPointerFocusOnMouseDown}
+            onClick={createToolbarMenuItemClickHandler(() => {
               props.onTimerDelayChange(option.value);
               props.closeMenus(null);
             })}
-            onClick={preventToolbarMenuClick}
             selected={isSelected}
           >
             <ProductToolbarMenuItemCopy label={option.label} hint={option.hint} />

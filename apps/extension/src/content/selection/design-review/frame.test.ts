@@ -84,3 +84,16 @@ describe('design review frame', () => {
     expect(document.querySelector('.sniptale-design-review-frame')).not.toBe(firstFrame);
   });
 });
+
+it('hides only the selected outline and summary while the hover preview stays visible', () => {
+  const selected = createTarget();
+  const candidate = createTarget();
+  showDesignReviewFrame(selected, true, false, candidate, true);
+  const frame = document.querySelector<HTMLElement>('.sniptale-design-review-frame')!;
+  const preview = document.querySelector<HTMLElement>('.sniptale-design-review-candidate-frame')!;
+  expect(frame.style.display).toBe('none');
+  expect(preview.style.display).toBe('block');
+  showDesignReviewFrame(selected, true, false, candidate, false);
+  expect(frame.style.display).toBe('block');
+  expect(preview.style.display).toBe('block');
+});

@@ -1,6 +1,5 @@
 import { preparePreviewSourceFrames } from './source-frames';
 import { capturePreviewImageResources, arePreviewImageResourcesReady } from './image-resources';
-import type { EffectRuntimeFramePlan } from '../../../features/video/composition/effect-runtime/runtime/types';
 import type {
   VideoCompositionCameraState,
   VideoCompositionVisualLayer,
@@ -21,7 +20,12 @@ import {
   resolvePreviewEffectRuntimeRasterScale,
   resolvePreviewCompositionFrameSize,
 } from './canvas';
-import type { PreviewSceneRenderInput, PreviewScenePreparedFrame } from './types';
+import type {
+  PreviewSceneRenderInput,
+  PreviewScenePreparedFrame,
+  UpcomingNativeEffectFrame,
+} from './types';
+export type { NativeAnnotationPreparation, UpcomingNativeEffectFrame } from './types';
 
 type Passes = ReturnType<typeof resolveVideoCompositionRenderPasses>;
 
@@ -374,20 +378,6 @@ export function prepareNativePreviewSceneFrame(
     }
   })();
 }
-
-export type UpcomingNativeEffectFrame = {
-  onset: number;
-  time: number;
-  plan: EffectRuntimeFramePlan;
-  layer: VideoCompositionVisualLayer;
-  fullFrame: false;
-  logical: { width: number; height: number };
-  output: { width: number; height: number };
-};
-
-export type NativeAnnotationPreparation = UpcomingNativeEffectFrame & {
-  startupBatch: readonly UpcomingNativeEffectFrame[];
-};
 
 /** A warm sample uses the same scaled drawing plan already resolved by the output graph. */
 export function describeNativeAnnotationFrames(

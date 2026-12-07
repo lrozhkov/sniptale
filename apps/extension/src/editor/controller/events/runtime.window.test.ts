@@ -199,3 +199,53 @@ it('forwards keyup and blur ownership into the input seam', () => {
   expect(bindings.cancelTransientInteraction).toHaveBeenCalledOnce();
   expect(bindings.cancelTransientInteraction).toHaveBeenCalledWith('window-blur');
 });
+
+it('ignores defaultPrevented and IME-composing keydown events early while preserving keyup cleanup', () => {
+  const bindings = {
+    ...createBindings(),
+    finalizeSelectionNudge: vi.fn(),
+  };
+  const onKeyDown = createRuntimeWindowKeyDownHandler(bindings as never);
+  const onKeyUp = createRuntimeWindowKeyUpHandler(bindings as never);
+
+  const preventedEscape = new KeyboardEvent('keydown', {
+    cancelable: true,
+    code: 'Escape',
+    key: 'Escape',
+  });
+  preventedEscape.preventDefault();
+  onKeyDown(preventedEscape);
+
+  const preventedUndo = new KeyboardEvent('keydown', {
+    cancelable: true,
+    code: 'KeyZ',
+    ctrlKey: true,
+    key: 'z',
+  });
+  preventedUndo.preventDefault();
+  onKeyDown(preventedUndo);
+
+  const composingDelete = new KeyboardEvent('keydown', {
+    code: 'Backspace',
+    isComposing: true,
+    key: 'Backspace',
+  });
+  onKeyDown(composingDelete);
+
+  expect(mocks.handleEditorWindowKeyDown).not.toHaveBeenCalled();
+  expect(bindings.setIsSpacePressed).not.toHaveBeenCalled();
+
+  const preventedSpaceUp = new KeyboardEvent('keyup', {
+    cancelable: true,
+    code: 'Space',
+    key: ' ',
+  });
+  preventedSpaceUp.preventDefault();
+  onKeyUp(preventedSpaceUp);
+
+  expect(mocks.handleEditorWindowKeyUp).toHaveBeenCalledWith({
+    code: 'Space',
+    finalizeSelectionNudge: bindings.finalizeSelectionNudge,
+  });
+  expect(bindings.setIsSpacePressed).toHaveBeenCalledWith(false);
+});

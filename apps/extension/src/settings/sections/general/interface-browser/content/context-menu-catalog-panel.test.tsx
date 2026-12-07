@@ -73,6 +73,10 @@ it('lists only available unused names and inserts inside the selected section', 
   expect(container.textContent).toContain('Settings');
   expect(container.textContent).not.toContain('Gallery');
   expect(container.textContent).not.toContain('Tab video');
+  const heading = container.querySelector('h3');
+  expect(heading?.className).toContain('text-[14px]');
+  expect(heading?.className).toContain('leading-5');
+  expect(heading?.className).toContain('font-medium');
   const add = container.querySelector<HTMLButtonElement>(
     'button[aria-label="Add command: Settings"]'
   )!;

@@ -8,7 +8,6 @@ import { StatusRow } from '../../../../../ui/compact-inspector-controls';
 import {
   settingsMetaLabelClassName,
   settingsNeutralBadgeClassName,
-  settingsPanelClassName,
   settingsSuccessBadgeClassName,
 } from '../../../../section-surface';
 import { getNativeConnectionStateLabel } from './state-labels';
@@ -102,7 +101,10 @@ function NativeOperationError({ status }: { status: NativeAppRuntimeStatus | nul
       ? 'settings.nativeApp.operationErrorScreenshot'
       : 'settings.nativeApp.operationErrorGeneric';
   return (
-    <div className="space-y-1 text-[13px] leading-[18px] text-[var(--sniptale-color-danger)]">
+    <div
+      role="alert"
+      className="space-y-1 text-[13px] leading-[18px] text-[var(--sniptale-color-danger)]"
+    >
       <p className={settingsMetaLabelClassName}>
         {translate('settings.nativeApp.operationErrorTitle')}
       </p>
@@ -140,7 +142,7 @@ export function NativeStatusPanel(props: {
 }) {
   const { status } = props;
   return (
-    <div className={[settingsPanelClassName, 'space-y-3'].join(' ')}>
+    <div className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 space-y-2">
           <div className="flex items-center gap-2">
@@ -164,7 +166,10 @@ export function NativeStatusPanel(props: {
             </p>
           ) : null}
           {status?.error?.message ? (
-            <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-danger)]">
+            <p
+              role="alert"
+              className="text-[13px] leading-[18px] text-[var(--sniptale-color-danger)]"
+            >
               {normalizeNativeAppError(status.error.message, 'settings.nativeApp.actionError')}
             </p>
           ) : null}

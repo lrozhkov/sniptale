@@ -33,6 +33,7 @@ type InteractionArgs = {
   frameBorderWidth: number;
   frameRect: FrameRect;
   isEditing: boolean;
+  isHandlePinned?: boolean;
   isSettingsOpen?: boolean;
   onPositionChange: (
     placement: NonNullable<CalloutSettings['placement']['manualPlacement']>,
@@ -105,7 +106,8 @@ function useCalloutPlacementDraft(args: InteractionArgs) {
     frameRect: args.frameRect,
     dimensions: args.dimensions,
     isEditing: args.isEditing,
-    isHandlePinned: Boolean(args.isSettingsOpen) || widthResize.isResizing,
+    isHandlePinned:
+      Boolean(args.isSettingsOpen) || Boolean(args.isHandlePinned) || widthResize.isResizing,
     manualPlacement: args.settings.placement.manualPlacement,
     onPositionChange: (placement, behavior) => {
       const draggedSettings = createDraggedSettings(placement, behavior.translateConnectorGeometry);

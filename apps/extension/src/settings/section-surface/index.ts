@@ -6,7 +6,9 @@ export {
 export { SettingsSubpageTabs } from './subpage-tabs';
 export { SettingsNavigationLockProvider, useSettingsNavigationLock } from './navigation-lock';
 export { SettingsRangeField } from './range-field';
-export { SettingsControlRow } from './panel-controls';
+export { SettingsControlRow, SettingsGroup, SettingsStateChoice } from './panel-controls';
+export { SettingsEditorDialog } from './editor-dialog';
+export type { SettingsEditorDialogProps } from './editor-dialog';
 export { SettingsCollection } from './collection';
 export type {
   SettingsCollectionAction,
@@ -19,6 +21,7 @@ export {
   settingsAddButtonClassName,
   settingsCompactWorkbenchClassName,
   settingsDividerClassName,
+  settingsEditorDialogClassName,
   settingsEmptyStateClassName,
   settingsMetaLabelClassName,
   settingsModalClassName,
@@ -29,6 +32,7 @@ export {
   settingsPageSidebarClassName,
   settingsPanelClassName,
   settingsSectionClassName,
+  settingsSectionGroupClassName,
   settingsSuccessBadgeClassName,
   settingsToggleRowClassName,
 } from './classes';

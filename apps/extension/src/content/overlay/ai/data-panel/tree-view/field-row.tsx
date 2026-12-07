@@ -5,9 +5,10 @@ type FieldRowProps = {
   field: FieldNode;
   state: TreeNodeState;
   toggleSelected: (nodeId: string) => void;
+  disabled?: boolean | undefined;
 };
 
-export function FieldRow({ field, state, toggleSelected }: FieldRowProps) {
+export function FieldRow({ field, state, toggleSelected, disabled }: FieldRowProps) {
   return (
     <div
       className={[
@@ -21,6 +22,7 @@ export function FieldRow({ field, state, toggleSelected }: FieldRowProps) {
         type="checkbox"
         className="sniptale-checkbox"
         checked={state.selected}
+        disabled={disabled}
         aria-label={field.label}
         onChange={() => toggleSelected(field.id)}
         style={{ marginTop: '2px' }}

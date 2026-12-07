@@ -34,8 +34,8 @@ import {
   drawReviewAnnotationFrame,
   planReviewAnnotationFrame,
   reviewAnnotationPreparationBytes,
-  type ReviewAnnotationScene,
 } from './annotation-renderer';
+import type { ReviewAnnotationScene } from './annotation-scene';
 import { PreviewRenderResourceError } from './preview-render-resources';
 
 const density = { content: { width: 0.5, height: 0.5 }, viewport: { width: 0.5, height: 0.5 } };

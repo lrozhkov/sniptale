@@ -1,4 +1,6 @@
 import { CheckboxField } from '../../../../ui/compact-inspector-controls';
+import { CompactSegmentedSelector } from '../../../../ui/compact-inspector-controls/control-renderers';
+import { InspectorFieldClear } from '../../../../ui/compact-inspector-controls/text-field';
 import {
   useSettingsSecretProtection,
   SettingsSecretProtectionParticipantSummary,
@@ -12,7 +14,13 @@ import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { browserPermissions } from '@sniptale/platform/browser/permissions';
 import { createSyncProductClient } from '../../../../platform/runtime-messaging/sync-product-client';
 import { translate, useAppLocale } from '../../../../platform/i18n';
-import { SettingsControlRow, settingsCompactWorkbenchClassName } from '../../../section-surface';
+import {
+  SettingsControlRow,
+  SettingsGroup,
+  settingsCompactWorkbenchClassName,
+  settingsNeutralBadgeClassName,
+  settingsSuccessBadgeClassName,
+} from '../../../section-surface';
 import {
   createSyncConnectionController,
   type SyncConnectionViewState,
@@ -27,6 +35,47 @@ const connectionFields = [
 
 type FieldName = (typeof connectionFields)[number]['name'];
 type ConnectionFormValues = Record<FieldName, string> & { mode: 'create' | 'join' };
+
+function ConnectionFieldRow({
+  field,
+  fieldId,
+  labelText,
+  value,
+  disabled,
+  readOnly,
+  onChange,
+}: {
+  field: (typeof connectionFields)[number];
+  fieldId: string;
+  labelText: string;
+  value: string;
+  disabled: boolean;
+  readOnly: boolean;
+  onChange: (value: string) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  return (
+    <SettingsControlRow label={<label htmlFor={fieldId}>{labelText}</label>}>
+      <div className="sniptale-text-value" data-framed="">
+        <ProductInput
+          ref={inputRef}
+          id={fieldId}
+          type={field.type}
+          autoComplete={field.autoComplete}
+          required
+          readOnly={readOnly}
+          placeholder={field.name === 'url' ? 'https://example.com/dav/' : undefined}
+          value={value}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.value)}
+        />
+        {value && !disabled && !readOnly ? (
+          <InspectorFieldClear label={labelText} target={inputRef} />
+        ) : null}
+      </div>
+    </SettingsControlRow>
+  );
+}
 
 function ConnectionFields({
   form,
@@ -48,28 +97,18 @@ function ConnectionFields({
       const label =
         field.name === 'url' ? (form.mode === 'create' ? 'parentUrl' : 'rootUrl') : field.name;
       return (
-        <SettingsControlRow
+        <ConnectionFieldRow
           key={field.name}
-          label={
-            <label htmlFor={`${id}-${field.name}`}>
-              {translate(`settings.syncConnection.${label}`)}
-            </label>
+          field={field}
+          fieldId={`${id}-${field.name}`}
+          labelText={translate(`settings.syncConnection.${label}`)}
+          value={form[field.name]}
+          readOnly={credentialsOnly && field.name === 'username'}
+          disabled={
+            disabled || ((field.name === 'url' || field.name === 'account') && workspaceLocked)
           }
-        >
-          <ProductInput
-            id={`${id}-${field.name}`}
-            type={field.type}
-            autoComplete={field.autoComplete}
-            required
-            readOnly={credentialsOnly && field.name === 'username'}
-            placeholder={translate(`settings.syncConnection.${label}`)}
-            value={form[field.name]}
-            disabled={
-              disabled || ((field.name === 'url' || field.name === 'account') && workspaceLocked)
-            }
-            onChange={(event) => onChange(field.name, event.target.value)}
-          />
-        </SettingsControlRow>
+          onChange={(value) => onChange(field.name, value)}
+        />
       );
     });
 }
@@ -92,8 +131,8 @@ function ConnectedCredentialControls({
   }, [connection?.expected.incarnation, connection?.expected.revision]);
   if (!connection) return null;
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
+    <SettingsGroup>
+      <div className="flex flex-wrap gap-2 px-2">
         <ProductActionButton
           compact
           tone="secondary"
@@ -118,7 +157,7 @@ function ConnectedCredentialControls({
       </div>
       {editing ? (
         <form
-          className="space-y-4"
+          className="ml-2 space-y-3 border-l-2 border-[var(--sniptale-color-border-soft)] pl-3 pt-1"
           onSubmit={(event) => {
             event.preventDefault();
             void controller.updateAuthentication(
@@ -145,13 +184,13 @@ function ConnectedCredentialControls({
               if (name === 'password') setPassword(value);
             }}
           />
-          <p className="max-w-[560px] text-xs text-[var(--sniptale-color-text-secondary)]">
+          <p className="max-w-[560px] px-2 text-xs text-[var(--sniptale-color-text-secondary)]">
             {translate('settings.syncConnection.credentialAccountHint')}
           </p>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 px-2">
             <ProductActionButton
               compact
-              tone="secondary"
+              tone="primary"
               type="submit"
               disabled={disabled || !password}
             >
@@ -172,7 +211,7 @@ function ConnectedCredentialControls({
           </div>
         </form>
       ) : null}
-    </div>
+    </SettingsGroup>
   );
 }
 
@@ -256,72 +295,83 @@ function SyncConnectionForm({
           : form.mode === 'create'
             ? 'connect'
             : 'search';
+  const hasDraftInput = Boolean(form.url || form.account || form.username || form.password);
+  useEffect(() => {
+    if (!hasDraftInput) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasDraftInput]);
+  const handleModeChange = (value: 'join' | 'create') => {
+    if (value === form.mode && !status?.workspace) return;
+    if (value === 'create')
+      void controller.selectCreate().then((allowed) => {
+        if (allowed) {
+          controller.invalidateSetup();
+          endpointEdited.current = false;
+          setSelected(null);
+          setStorageConfirmed(false);
+          setForm((previous) => ({ ...previous, mode: value, url: '', password: '' }));
+        }
+      });
+    else {
+      controller.invalidateSetup();
+      endpointEdited.current = false;
+      setSelected(null);
+      setStorageConfirmed(false);
+      setForm((previous) => ({ ...previous, mode: value, url: '', password: '' }));
+    }
+  };
   return (
     <form
       onSubmit={(event) => {
         event.preventDefault();
         submit();
       }}
-      className="space-y-4"
+      className="space-y-3 pt-1"
       data-ui="settings.sync-setup"
     >
-      <div
-        className="flex flex-wrap gap-2"
-        role="group"
-        aria-label={translate('settings.syncConnection.title')}
-      >
-        {(['join', 'create'] as const).map((value) => (
-          <ProductActionButton
-            key={value}
-            compact
-            tone="secondary"
-            type="button"
-            aria-pressed={form.mode === value}
-            disabled={busy || disabled || (value === 'join' && Boolean(status?.workspace))}
-            onClick={() => {
-              if (value === form.mode && !status?.workspace) return;
-              if (value === 'create')
-                void controller.selectCreate().then((allowed) => {
-                  if (allowed) {
-                    controller.invalidateSetup();
-                    endpointEdited.current = false;
-                    setSelected(null);
-                    setStorageConfirmed(false);
-                    setForm((previous) => ({ ...previous, mode: value, url: '', password: '' }));
-                  }
-                });
-              else {
-                controller.invalidateSetup();
-                endpointEdited.current = false;
-                setSelected(null);
-                setStorageConfirmed(false);
-                setForm((previous) => ({ ...previous, mode: value, url: '', password: '' }));
-              }
-            }}
-          >
-            {translate(
-              value === 'create' ? 'settings.syncConnection.create' : 'settings.syncConnection.join'
-            )}
-          </ProductActionButton>
-        ))}
+      <div className="max-w-[440px] px-2">
+        <CompactSegmentedSelector<'join' | 'create'>
+          columns={2}
+          ariaLabel={translate('settings.syncConnection.title')}
+          value={form.mode}
+          options={[
+            {
+              value: 'join',
+              label: translate('settings.syncConnection.join'),
+              disabled: busy || disabled || Boolean(status?.workspace),
+            },
+            {
+              value: 'create',
+              label: translate('settings.syncConnection.create'),
+              disabled: busy || disabled,
+            },
+          ]}
+          onChange={handleModeChange}
+        />
       </div>
-      <ConnectionFields
-        form={
-          ready && status?.workspace
-            ? { ...form, url: status.workspace.rootUrl, account: status.workspace.accountId }
-            : form
-        }
-        disabled={disabled || (busy && ready)}
-        workspaceLocked={ready || allocation}
-        onChange={(name, value) => {
-          if (name === 'url' || name === 'account') endpointEdited.current = true;
-          controller.invalidateSetup();
-          setSelected(null);
-          setStorageConfirmed(false);
-          setForm((previous) => ({ ...previous, [name]: value }));
-        }}
-      />
-      <p className="max-w-[560px] text-xs text-[var(--sniptale-color-text-secondary)]">
+      <div className="space-y-1">
+        <ConnectionFields
+          form={
+            ready && status?.workspace
+              ? { ...form, url: status.workspace.rootUrl, account: status.workspace.accountId }
+              : form
+          }
+          disabled={disabled || (busy && ready)}
+          workspaceLocked={ready || allocation}
+          onChange={(name, value) => {
+            if (name === 'url' || name === 'account') endpointEdited.current = true;
+            controller.invalidateSetup();
+            setSelected(null);
+            setStorageConfirmed(false);
+            setForm((previous) => ({ ...previous, [name]: value }));
+          }}
+        />
+      </div>
+      <p className="max-w-[560px] px-2 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
         {translate(
           form.mode === 'create'
             ? 'settings.syncConnection.createHint'
@@ -329,8 +379,11 @@ function SyncConnectionForm({
         )}
       </p>
       {discovery ? (
-        <div className="space-y-3" data-ui="settings.sync-discovery">
-          <p role="status" className="text-sm">
+        <div
+          className="space-y-2.5 border-t border-[var(--sniptale-color-border-soft)] px-2 pt-3"
+          data-ui="settings.sync-discovery"
+        >
+          <p role="status" className="text-xs text-[var(--sniptale-color-text-secondary)]">
             {translate(
               !discovery.complete
                 ? 'settings.syncConnection.discoveryPartial'
@@ -341,7 +394,7 @@ function SyncConnectionForm({
           </p>
           {discovery.candidates.length > 0 ? (
             <fieldset className="space-y-2">
-              <legend className="mb-2 text-sm font-medium">
+              <legend className="mb-1.5 text-xs font-medium text-[var(--sniptale-color-text-primary)]">
                 {translate('settings.syncConnection.selectWorkspace')}
               </legend>
               {discovery.candidates.map((candidate, index) => (
@@ -367,14 +420,23 @@ function SyncConnectionForm({
           ) : null}
         </div>
       ) : status?.workspace?.source.kind === 'join' && !ready && !running ? (
-        <p className="text-sm">{translate('settings.syncConnection.repeatSearchHint')}</p>
+        <p className="px-2 text-xs text-[var(--sniptale-color-text-secondary)]">
+          {translate('settings.syncConnection.repeatSearchHint')}
+        </p>
       ) : null}
       {ready ? (
-        <div className="space-y-3" data-ui="settings.sync-storage-policy">
-          <h3 className="text-sm font-medium">
+        <div
+          className="space-y-2.5 border-t border-[var(--sniptale-color-border-soft)] px-2 pt-3"
+          data-ui="settings.sync-storage-policy"
+        >
+          <h3 className="text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-primary)]">
             {translate('settings.syncConnection.reviewTitle')}
           </h3>
-          <p role="status" className="text-sm" data-ui="settings.sync-local-presence">
+          <p
+            role="status"
+            className="text-xs text-[var(--sniptale-color-text-primary)]"
+            data-ui="settings.sync-local-presence"
+          >
             {translate(
               presenceKind === 'present'
                 ? 'settings.syncConnection.localDataPresent'
@@ -385,10 +447,10 @@ function SyncConnectionForm({
                     : 'settings.syncConnection.localDataLoading'
             )}
           </p>
-          <p className="max-w-[560px] text-xs text-[var(--sniptale-color-text-secondary)]">
+          <p className="max-w-[560px] text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
             {translate('settings.syncConnection.localDataDisposition')}
           </p>
-          <p className="max-w-[560px] text-xs text-[var(--sniptale-color-text-secondary)]">
+          <p className="max-w-[560px] text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
             {translate('settings.syncConnection.onDemandDescription')}
           </p>
           <CheckboxField
@@ -399,10 +461,10 @@ function SyncConnectionForm({
           />
         </div>
       ) : null}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2 px-2 pt-1">
         <ProductActionButton
           compact
-          tone="secondary"
+          tone="primary"
           type="submit"
           disabled={
             busy ||
@@ -441,7 +503,7 @@ function SyncConnectionForm({
         ) : null}
       </div>
       {status?.workspace ? (
-        <p className="max-w-[560px] text-xs text-[var(--sniptale-color-text-secondary)]">
+        <p className="max-w-[560px] px-2 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
           {translate('settings.syncConnection.abandonHint')}
         </p>
       ) : null}
@@ -476,7 +538,7 @@ function SyncCheckpointControls({
     }
   }, [state.busy, state.checkpointInterval]);
   return (
-    <div className="space-y-3">
+    <SettingsGroup>
       <SettingsControlRow
         label={translate('settings.syncConnection.checkpointInterval')}
         description={translate('settings.syncConnection.checkpointHint')}
@@ -497,7 +559,7 @@ function SyncCheckpointControls({
           }}
         />
       </SettingsControlRow>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 px-2 pt-1">
         <ProductActionButton
           compact
           tone="secondary"
@@ -522,7 +584,7 @@ function SyncCheckpointControls({
           </ProductActionButton>
         ) : null}
       </div>
-    </div>
+    </SettingsGroup>
   );
 }
 
@@ -637,27 +699,53 @@ export function SyncConnectionSection() {
   const connected = Boolean(status?.connection);
 
   const localOnlyFeedback = Boolean(message?.startsWith('localOnly'));
+  const isNeutralMessage =
+    message === 'refreshing' ||
+    message === 'refreshed' ||
+    message === 'connectionResumed' ||
+    message === 'credentialsSaved' ||
+    message === 'serverAccessGranted' ||
+    message === 'checkpointSaved' ||
+    message === 'checkpointQueued' ||
+    message === 'checkpointChecked' ||
+    message === 'localOnlyReady' ||
+    message === 'localOnlyCancelled';
+  const neutralBannerClassName = [
+    'max-w-[560px] rounded-[4px] border border-[var(--sniptale-color-border-soft)]',
+    'px-2.5 py-1.5 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]',
+  ].join(' ');
+  const dangerBannerClassName = [
+    'max-w-[560px] rounded-[4px] border px-2.5 py-1.5 text-xs leading-4',
+    'border-[color:color-mix(in_srgb,var(--sniptale-color-danger)_30%,transparent)]',
+    'bg-[color:color-mix(in_srgb,var(--sniptale-color-danger)_8%,transparent)]',
+    'text-[var(--sniptale-color-danger)]',
+  ].join(' ');
+  const pausedBannerClassName = [
+    'max-w-[560px] space-y-2 rounded-[4px] border p-3',
+    'border-[color:color-mix(in_srgb,var(--sniptale-color-warning)_30%,transparent)]',
+    'bg-[color:color-mix(in_srgb,var(--sniptale-color-warning)_8%,transparent)]',
+  ].join(' ');
   const feedback = message ? (
     <p
-      role={
-        message === 'refreshing' ||
-        message === 'refreshed' ||
-        message === 'connectionResumed' ||
-        message === 'credentialsSaved' ||
-        message === 'serverAccessGranted' ||
-        message === 'checkpointSaved' ||
-        message === 'checkpointQueued' ||
-        message === 'checkpointChecked' ||
-        message === 'localOnlyReady' ||
-        message === 'localOnlyCancelled'
-          ? 'status'
-          : 'alert'
-      }
-      className="text-sm"
+      role={isNeutralMessage ? 'status' : 'alert'}
+      className={isNeutralMessage ? neutralBannerClassName : dangerBannerClassName}
     >
       {translate(`settings.syncConnection.${message}`)}
     </p>
   ) : null;
+  const statusText = translate(
+    status === null
+      ? message
+        ? 'settings.syncConnection.statusUnavailable'
+        : 'settings.syncConnection.statusLoading'
+      : connected
+        ? 'settings.syncConnection.connected'
+        : 'settings.syncConnection.unconfigured'
+  );
+  const statusBadgeClassName =
+    connected && status?.connection?.phase === 'active'
+      ? settingsSuccessBadgeClassName
+      : settingsNeutralBadgeClassName;
 
   return (
     <section
@@ -666,91 +754,120 @@ export function SyncConnectionSection() {
       data-ui="settings.sync-connection"
       data-state={status === null ? (message ? 'unavailable' : 'loading') : 'ready'}
       aria-busy={busy || (status === null && !message)}
-      className={`${settingsCompactWorkbenchClassName} max-w-[960px] space-y-4`}
+      className={`${settingsCompactWorkbenchClassName} space-y-4`}
     >
-      <SettingsSecretProtectionParticipantSummary participant="webdav" />
-      <p className="text-sm text-[var(--sniptale-color-text-secondary)]">
-        {translate(
-          status === null
-            ? message
-              ? 'settings.syncConnection.statusUnavailable'
-              : 'settings.syncConnection.statusLoading'
-            : connected
-              ? 'settings.syncConnection.connected'
-              : 'settings.syncConnection.unconfigured'
-        )}
-      </p>
-      {status?.connection ? <p className="break-all text-xs">{status.connection.rootUrl}</p> : null}
-      {status?.workspace && !connected ? (
-        <p className="break-all text-xs">{status.workspace.rootUrl}</p>
-      ) : null}
-      {localOnlyFeedback ? feedback : null}
-      {status === null ? (
-        message ? (
-          <ProductActionButton
-            compact
-            tone="secondary"
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              retryFocus.current = true;
-              void controller.reloadStatus();
-            }}
-          >
-            {translate('settings.syncConnection.statusRetry')}
-          </ProductActionButton>
-        ) : null
-      ) : !connected ? (
-        <SyncConnectionForm
-          controller={controller}
-          state={state}
-          disabled={Boolean(catalogJob)}
-          busy={busy}
-          ready={ready}
-        />
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          <ProductActionButton
-            compact
-            tone="secondary"
-            type="button"
-            disabled={disabled || status?.connection?.phase !== 'active'}
-            onClick={() => void controller.refresh()}
-          >
-            {translate('settings.syncConnection.refresh')}
-          </ProductActionButton>
-          <ProductActionButton
-            compact
-            tone="secondary"
-            type="button"
-            disabled={disabled || status?.connection?.phase === 'updating-auth'}
-            onClick={() => void controller.prepareLocalOnly()}
-          >
-            {translate('settings.syncConnection.localOnly')}
-          </ProductActionButton>
+      <SettingsGroup>
+        <SettingsSecretProtectionParticipantSummary participant="webdav" />
+      </SettingsGroup>
+
+      <SettingsGroup
+        title={translate('settings.syncConnection.title')}
+        actions={
+          connected ? (
+            <span className={statusBadgeClassName}>
+              {translate(
+                status?.connection?.phase === 'paused'
+                  ? 'settings.syncConnection.paused'
+                  : 'settings.syncConnection.connected'
+              )}
+            </span>
+          ) : null
+        }
+      >
+        <div className="space-y-1.5 px-2">
+          <p className="text-sm text-[var(--sniptale-color-text-secondary)]">{statusText}</p>
+          {status?.connection ? (
+            <p className="break-all font-mono text-xs text-[var(--sniptale-color-text-primary)]">
+              {status.connection.rootUrl}
+            </p>
+          ) : null}
+          {status?.workspace && !connected ? (
+            <p className="break-all font-mono text-xs text-[var(--sniptale-color-text-primary)]">
+              {status.workspace.rootUrl}
+            </p>
+          ) : null}
+          {workspaceRunning ? (
+            <p role="status" className="text-xs text-[var(--sniptale-color-text-secondary)]">
+              {translate('settings.syncConnection.connecting')}
+            </p>
+          ) : ready && !connected ? (
+            <p role="status" className="text-xs text-[var(--sniptale-color-text-primary)]">
+              {translate('settings.syncConnection.ready')}
+            </p>
+          ) : null}
         </div>
-      )}
-      {connected ? (
-        <ConnectedCredentialControls state={state} controller={controller} disabled={disabled} />
-      ) : null}
-      {connected ? (
-        <SyncCheckpointControls state={state} controller={controller} disabled={disabled} />
-      ) : null}
-      {workspaceRunning ? (
-        <p role="status" className="text-sm">
-          {translate('settings.syncConnection.connecting')}
-        </p>
-      ) : ready && !connected ? (
-        <p role="status" className="text-sm">
-          {translate('settings.syncConnection.ready')}
-        </p>
-      ) : null}
+
+        {status === null && message ? (
+          <div className="px-2 pt-1">
+            <ProductActionButton
+              compact
+              tone="secondary"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                retryFocus.current = true;
+                void controller.reloadStatus();
+              }}
+            >
+              {translate('settings.syncConnection.statusRetry')}
+            </ProductActionButton>
+          </div>
+        ) : null}
+
+        {connected ? (
+          <div className="flex flex-wrap gap-2 px-2 pt-1">
+            <ProductActionButton
+              compact
+              tone="secondary"
+              type="button"
+              disabled={disabled || status?.connection?.phase !== 'active'}
+              onClick={() => void controller.refresh()}
+            >
+              {translate('settings.syncConnection.refresh')}
+            </ProductActionButton>
+            <ProductActionButton
+              compact
+              tone="secondary"
+              type="button"
+              disabled={disabled || status?.connection?.phase === 'updating-auth'}
+              onClick={() => void controller.prepareLocalOnly()}
+            >
+              {translate('settings.syncConnection.localOnly')}
+            </ProductActionButton>
+          </div>
+        ) : null}
+
+        {localOnlyFeedback ? <div className="px-2 pt-1">{feedback}</div> : null}
+
+        {workspaceFailure ? (
+          <div className="px-2 pt-1">
+            <p role="alert" className={dangerBannerClassName}>
+              {translate(`settings.syncConnection.${workspaceFailure}`)}
+            </p>
+          </div>
+        ) : null}
+
+        {!localOnlyFeedback && feedback ? <div className="px-2 pt-1">{feedback}</div> : null}
+
+        {status !== null && !connected ? (
+          <SyncConnectionForm
+            controller={controller}
+            state={state}
+            disabled={Boolean(catalogJob)}
+            busy={busy}
+            ready={ready}
+          />
+        ) : null}
+      </SettingsGroup>
+
       {status?.connection?.phase === 'paused' ? (
-        <div className="space-y-3">
-          <p role="status">{translate('settings.syncConnection.paused')}</p>
+        <div className={pausedBannerClassName}>
+          <p role="status" className="text-xs leading-4 text-[var(--sniptale-color-warning)]">
+            {translate('settings.syncConnection.paused')}
+          </p>
           <ProductActionButton
             compact
-            tone="secondary"
+            tone="primary"
             type="button"
             disabled={disabled}
             onClick={() => void controller.resumeConnection()}
@@ -759,12 +876,14 @@ export function SyncConnectionSection() {
           </ProductActionButton>
         </div>
       ) : null}
-      {workspaceFailure ? (
-        <p role="alert" className="text-sm">
-          {translate(`settings.syncConnection.${workspaceFailure}`)}
-        </p>
+
+      {connected ? (
+        <SyncCheckpointControls state={state} controller={controller} disabled={disabled} />
       ) : null}
-      {!localOnlyFeedback ? feedback : null}
+      {connected ? (
+        <ConnectedCredentialControls state={state} controller={controller} disabled={disabled} />
+      ) : null}
+
       {state.localOnly ? (
         <LocalOnlyConfirmation state={state.localOnly} controller={controller} />
       ) : null}

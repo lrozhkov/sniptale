@@ -217,16 +217,18 @@ it('keeps a neutral field surface while action buttons are pressed and focus cha
   )?.parentElement;
   if (!field) throw new Error('Expected comment field');
   expect(field.dataset['focusModality']).toBe('pointer');
-  expect(field.className).toContain('border-[color:var(--sniptale-color-border-strong)]');
+  expect(field.className).toContain('border-[color:var(--sniptale-color-field-border)]');
   expect(field.className).not.toContain('active:bg-');
-  expect(field.className).toContain('has-[textarea:focus]:ring-1');
+  expect(field.className).toContain('sniptale-design-review-comment-field');
+  expect(field.className).not.toContain('has-[textarea:focus]:ring-1');
   expect(field.className).not.toContain('focus-within:');
 
   act(() => {
     document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Tab' }));
   });
   expect(field.dataset['focusModality']).toBe('keyboard');
-  expect(field.className).toContain('has-[textarea:focus]:ring-1');
+  expect(field.className).toContain('sniptale-design-review-comment-field');
+  expect(field.className).not.toContain('has-[textarea:focus]:ring-1');
   expect(field.className).not.toContain('focus-within:ring-2');
 
   act(() => {
@@ -234,6 +236,21 @@ it('keeps a neutral field surface while action buttons are pressed and focus cha
   });
   expect(field.dataset['focusModality']).toBe('pointer');
   expect(field.className).not.toContain('focus-within:ring-2');
+});
+
+it('keeps pointer typing quiet, adds focus only on keyboard entry, and clears on a pointer press', async () => {
+  await renderField();
+  const input = host.querySelector('textarea')!;
+  const field = input.parentElement!;
+  expect(field.dataset['keyboardFocus']).toBeUndefined();
+  act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true })));
+  expect(field.dataset['keyboardFocus']).toBeUndefined();
+  act(() => input.blur());
+  act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })));
+  act(() => input.focus());
+  expect(field.dataset['keyboardFocus']).toBe('true');
+  act(() => input.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+  expect(field.dataset['keyboardFocus']).toBeUndefined();
 });
 
 it('grows from two lines with the draft and caps long comments inside the composer', async () => {
@@ -307,6 +324,70 @@ it('closes the active comment editor on Escape', async () => {
     );
   });
 
+  expect(actions.close).toHaveBeenCalledOnce();
+});
+
+it('cancels active voice input on Escape without closing the comment popover', async () => {
+  const actions = createActions();
+  await renderField(createState({ draft: 'Keep draft' }), actions, {
+    ...idleVoiceState,
+    active: true,
+    phase: 'listening',
+  });
+  const textarea = document.querySelector<HTMLTextAreaElement>('textarea');
+  if (!textarea) throw new Error('Expected Design Review comment field');
+
+  act(() => {
+    textarea.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })
+    );
+  });
+
+  expect(actions.voice.cancel).toHaveBeenCalledOnce();
+  expect(actions.close).not.toHaveBeenCalled();
+});
+
+it('ignores Escape during IME composition without closing or cancelling the draft', async () => {
+  const actions = createActions();
+  await renderField(createState({ draft: 'Composing draft' }), actions, idleVoiceState);
+  const textarea = document.querySelector<HTMLTextAreaElement>('textarea');
+  if (!textarea) throw new Error('Expected Design Review comment field');
+
+  act(() => {
+    textarea.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+  });
+
+  const composingEscape = new KeyboardEvent('keydown', {
+    bubbles: true,
+    cancelable: true,
+    isComposing: true,
+    key: 'Escape',
+  });
+  act(() => {
+    textarea.dispatchEvent(composingEscape);
+  });
+  expect(composingEscape.defaultPrevented).toBe(false);
+  expect(actions.close).not.toHaveBeenCalled();
+  expect(actions.voice.cancel).not.toHaveBeenCalled();
+
+  const legacyImeEscape = new KeyboardEvent('keydown', {
+    bubbles: true,
+    cancelable: true,
+    key: 'Escape',
+  });
+  Object.defineProperty(legacyImeEscape, 'keyCode', { value: 229 });
+  act(() => {
+    textarea.dispatchEvent(legacyImeEscape);
+  });
+  expect(legacyImeEscape.defaultPrevented).toBe(false);
+  expect(actions.close).not.toHaveBeenCalled();
+
+  act(() => {
+    textarea.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    textarea.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })
+    );
+  });
   expect(actions.close).toHaveBeenCalledOnce();
 });
 

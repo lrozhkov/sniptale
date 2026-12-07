@@ -1,5 +1,6 @@
 export interface AiSubmitRequestGate {
   begin(): number;
+  hasActive(): boolean;
   cancel(): void;
   finish(requestId: number): boolean;
   isCurrent(requestId: number): boolean;
@@ -10,6 +11,9 @@ export function createAiSubmitRequestGate(): AiSubmitRequestGate {
   let nextRequestId = 0;
 
   return {
+    hasActive() {
+      return activeRequestId !== null;
+    },
     begin() {
       nextRequestId += 1;
       activeRequestId = nextRequestId;

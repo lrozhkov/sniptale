@@ -314,6 +314,7 @@ function FrameStepBadgeOverlay(props: FrameProjectionOverlayProps) {
           stepBadge: { ...settings, value, auto: false, sourcePresetId: undefined },
         })
       }
+      isControlsPinned={props.selected && props.snapshot.annotationKind === 'step-badge'}
       isSettingsOpen={props.settingsMenu === 'step'}
       onSettingsClick={() => {
         if (anchorRef.current) props.onOpenSettings('step', anchorRef.current);

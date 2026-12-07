@@ -1,6 +1,11 @@
 import { useMemo } from 'react';
 
-import { buildBorderPresetPreviewStyle } from '../state/helpers';
+import {
+  buildBorderPresetPreviewStyle,
+  createBorderPresetDraftSnapshot,
+  getInitialBorderPresetDraftSnapshot,
+} from '../state/helpers';
+import { useAppLocale } from '../../../platform/i18n';
 import { useBorderPresetDraftState } from './draft-state';
 import { useBorderPresetInitialization } from './initialization';
 import { useBorderPresetResize } from './resize';
@@ -10,6 +15,7 @@ import { useBorderPresetUpdatePadding } from './update-padding';
 import type { BorderPresetEditorProps } from './types';
 
 export function useBorderPresetEditorState({ isOpen, onSave, preset }: BorderPresetEditorProps) {
+  const locale = useAppLocale();
   const { draft, setters } = useBorderPresetDraftState();
   useBorderPresetInitialization(
     preset === undefined ? { isOpen, setters } : { isOpen, preset, setters }
@@ -19,6 +25,12 @@ export function useBorderPresetEditorState({ isOpen, onSave, preset }: BorderPre
     () => getBorderPresetCssValidation(draft.customCss),
     [draft.customCss]
   );
+
+  const initialSnapshot = useMemo(
+    () => getInitialBorderPresetDraftSnapshot(preset, locale),
+    [locale, preset]
+  );
+  const currentSnapshot = createBorderPresetDraftSnapshot(draft);
 
   return {
     ...draft,
@@ -39,6 +51,7 @@ export function useBorderPresetEditorState({ isOpen, onSave, preset }: BorderPre
           }
     ),
     hasBlockedProps: cssValidation.hasBlockedProps,
+    hasUnsavedChanges: currentSnapshot !== initialSnapshot,
     previewStyle: buildBorderPresetPreviewStyle(draft),
     updatePadding: useBorderPresetUpdatePadding(draft.setPadding),
   };

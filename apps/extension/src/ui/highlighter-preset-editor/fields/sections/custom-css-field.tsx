@@ -1,21 +1,21 @@
 import { ProductTextarea } from '@sniptale/ui/product-form-controls';
 import { translate } from '../../../../platform/i18n';
+import { TextWithOverflowHint } from '../../../compact-inspector-controls/overflow-hint';
 import { editorResizeHandleClassName } from '../../constants';
 import type { EditorState } from '../types';
 
 export function EditorCustomCssField({ state }: { state: EditorState }) {
+  const customCssHint = translate('highlighter.editor.customCssHint');
   return (
     <div>
       <div className="mb-1.5 flex items-baseline gap-2">
         <label className="block text-xs text-[var(--sniptale-color-text-secondary)]">
           {translate('highlighter.editor.customCssLabel')}
         </label>
-        <span
-          title={translate('highlighter.editor.customCssHint')}
+        <TextWithOverflowHint
           className="truncate text-[11px] text-[var(--sniptale-color-text-dim)]"
-        >
-          {translate('highlighter.editor.customCssHint')}
-        </span>
+          text={customCssHint}
+        />
       </div>
       <div className="relative">
         <ProductTextarea

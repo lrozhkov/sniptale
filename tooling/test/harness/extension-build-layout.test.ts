@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import {
   createExtensionBuildLayout,
+  extensionHarnessInputs,
   extensionRollupInputs,
   isDeclaredExtensionBuildInput,
 } from '../../../apps/extension/build/layout';
@@ -36,7 +37,13 @@ it('maps physical app and harness sources to stable legacy output ids', () => {
   expect(releaseInputs.editor).toBe(path.join(appRoot, 'apps/extension/src/editor/index.html'));
   expect(releaseInputs.designSystem).toBeUndefined();
 
-  const e2eInputs = extensionRollupInputs(layout, 'test-e2e');
+  expect(extensionRollupInputs(layout, 'test-e2e')).toEqual(
+    extensionRollupInputs(layout, 'production')
+  );
+  expect(extensionRollupInputs(layout, 'security-e2e')).toEqual(
+    extensionRollupInputs(layout, 'production')
+  );
+  const e2eInputs = extensionHarnessInputs(layout, 'test-e2e');
   expect(e2eInputs.testHarnessPopup).toBe(path.join(appRoot, 'tooling/test/harness/popup.html'));
   expect(e2eInputs.testHarnessHighlighterGeometry).toBe(
     path.join(appRoot, 'tooling/test/harness/highlighter-geometry.html')
@@ -48,12 +55,12 @@ it('maps physical app and harness sources to stable legacy output ids', () => {
     path.resolve('tooling/test/harness/popup.html')
   );
   expect(e2eInputs.testHarnessSecurityControl).toBeUndefined();
-  const securityInputs = extensionRollupInputs(layout, 'security-e2e');
+  const securityInputs = extensionHarnessInputs(layout, 'security-e2e');
   expect(securityInputs.testHarnessSecurityControl).toBe(
     path.join(appRoot, 'tooling/test/harness/security-control.html')
   );
   expect(securityInputs.testHarnessPopup).toBeUndefined();
-  expect(releaseInputs.testHarnessSecurityControl).toBeUndefined();
+  expect(extensionHarnessInputs(layout, 'release')).toEqual({});
   expect(layout.manifestModuleInputs).toEqual([
     {
       sourceAbsolutePath: path.resolve('apps/extension/src/background/index.ts'),
@@ -63,19 +70,28 @@ it('maps physical app and harness sources to stable legacy output ids', () => {
 });
 
 it('includes sync capture proof only in the test build', () => {
-  const input = extensionRollupInputs(layout, 'test-e2e').testHarnessSyncCapture;
+  const input = extensionHarnessInputs(layout, 'test-e2e').testHarnessSyncCapture;
   expect(input).toBe(path.join(appRoot, 'tooling/test/harness/sync-capture.html'));
-  expect(extensionRollupInputs(layout, 'release').testHarnessSyncCapture).toBeUndefined();
-  expect(extensionRollupInputs(layout, 'security-e2e').testHarnessSyncCapture).toBeUndefined();
+  expect(extensionHarnessInputs(layout, 'release').testHarnessSyncCapture).toBeUndefined();
+  expect(extensionHarnessInputs(layout, 'security-e2e').testHarnessSyncCapture).toBeUndefined();
 });
 
 it('includes WebDAV proof in functional and optional-permission security builds only', () => {
   for (const mode of ['test-e2e', 'security-e2e']) {
-    expect(extensionRollupInputs(layout, mode).testHarnessWebdavTransfer).toBe(
+    expect(extensionHarnessInputs(layout, mode).testHarnessWebdavTransfer).toBe(
       path.join(appRoot, 'tooling/test/harness/webdav-transfer.html')
     );
   }
   for (const mode of ['release', 'development']) {
-    expect(extensionRollupInputs(layout, mode).testHarnessWebdavTransfer).toBeUndefined();
+    expect(extensionHarnessInputs(layout, mode).testHarnessWebdavTransfer).toBeUndefined();
   }
+});
+
+it('includes content preparation harness only in the test-e2e build', () => {
+  const input = extensionHarnessInputs(layout, 'test-e2e').testHarnessContentPreparation;
+  expect(input).toBe(path.join(appRoot, 'tooling/test/harness/content-preparation.html'));
+  expect(extensionHarnessInputs(layout, 'release').testHarnessContentPreparation).toBeUndefined();
+  expect(
+    extensionHarnessInputs(layout, 'security-e2e').testHarnessContentPreparation
+  ).toBeUndefined();
 });

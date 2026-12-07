@@ -53,7 +53,9 @@ function getUnlockSubmitError(error: unknown): string {
 
 function useAISecretUnlockForm(requestId: string | null) {
   const [passphrase, setPassphrase] = useState('');
-  const [error, setError] = useState<string | null>(requestId ? null : 'Missing unlock request');
+  const [error, setError] = useState<string | null>(
+    requestId ? null : translate('settings.aiProviders.secretProtectionMissingUnlockRequest')
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (event: FormEvent) => {
@@ -117,7 +119,9 @@ function AISecretUnlockPassphraseField(
 }
 
 function AISecretUnlockFooter(
-  props: Pick<AISecretUnlockModalProps, 'isSubmitting' | 'onCancel' | 'requestId'>
+  props: Pick<AISecretUnlockModalProps, 'isSubmitting' | 'onCancel' | 'requestId'> & {
+    formId: string;
+  }
 ) {
   return (
     <ProductModalFooter compact>
@@ -129,7 +133,12 @@ function AISecretUnlockFooter(
       >
         {translate('common.actions.cancel')}
       </ProductActionButton>
-      <ProductActionButton compact disabled={props.isSubmitting || !props.requestId} type="submit">
+      <ProductActionButton
+        compact
+        disabled={props.isSubmitting || !props.requestId}
+        form={props.formId}
+        type="submit"
+      >
         {translate('settings.aiProviders.secretProtectionUnlockAction')}
       </ProductActionButton>
     </ProductModalFooter>
@@ -138,12 +147,19 @@ function AISecretUnlockFooter(
 
 function AISecretUnlockModal(props: AISecretUnlockModalProps) {
   const titleId = useId();
+  const formId = useId();
   return (
     <ProductModal
       closeOnBackdrop={false}
       labelledBy={titleId}
       maxWidth="420px"
       width="calc(100vw - 32px)"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing && !props.isSubmitting) {
+          event.preventDefault();
+          props.onCancel();
+        }
+      }}
     >
       <ProductModalHeader
         compact
@@ -153,20 +169,23 @@ function AISecretUnlockModal(props: AISecretUnlockModalProps) {
           <span id={titleId}>{translate('settings.aiProviders.secretProtectionUnlockTitle')}</span>
         }
       />
-      <ProductModalBody compact asForm className="space-y-4" onSubmit={props.onSubmit}>
-        <AISecretUnlockPassphraseField
-          error={props.error}
-          isSubmitting={props.isSubmitting}
-          onPassphraseChange={props.onPassphraseChange}
-          passphrase={props.passphrase}
-          requestId={props.requestId}
-        />
-        <AISecretUnlockFooter
-          isSubmitting={props.isSubmitting}
-          onCancel={props.onCancel}
-          requestId={props.requestId}
-        />
+      <ProductModalBody compact>
+        <form id={formId} className="space-y-4" onSubmit={props.onSubmit}>
+          <AISecretUnlockPassphraseField
+            error={props.error}
+            isSubmitting={props.isSubmitting}
+            onPassphraseChange={props.onPassphraseChange}
+            passphrase={props.passphrase}
+            requestId={props.requestId}
+          />
+        </form>
       </ProductModalBody>
+      <AISecretUnlockFooter
+        formId={formId}
+        isSubmitting={props.isSubmitting}
+        onCancel={props.onCancel}
+        requestId={props.requestId}
+      />
     </ProductModal>
   );
 }

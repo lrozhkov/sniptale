@@ -11,7 +11,6 @@ vi.mock('./palettes/view', () => ({ PalettesSettings: () => <div>palettes-owner<
 vi.mock('./surface-styles/view', () => ({
   SurfaceStylePresetsSettings: () => <div>surfaces-owner</div>,
 }));
-vi.mock('./audio/view', () => ({ AudioPresetsSettings: () => <div>audio-owner</div> }));
 vi.mock('./gradients/view', () => ({
   GradientPresetsSettings: () => <div>gradients-owner</div>,
 }));
@@ -43,7 +42,7 @@ it.each([
   act(() => root.unmount());
 });
 
-it.each(['tools', 'unknown', undefined])(
+it.each(['tools', 'audio', 'unknown', undefined])(
   'resolves %s to palettes and forwards visible navigation',
   (view) => {
     const onViewChange = vi.fn();
@@ -60,6 +59,7 @@ it.each(['tools', 'unknown', undefined])(
     expect(node.textContent).toContain('palettes-owner');
     expect(node.textContent).not.toContain('tools-owner');
     expect(node.textContent).not.toContain('settings.navigation.views.tools');
+    expect(node.textContent).not.toContain('settings.navigation.views.audio');
     expect(node.querySelector('[aria-current="page"]')?.textContent).toBe(
       'settings.navigation.views.palettes'
     );
@@ -68,14 +68,3 @@ it.each(['tools', 'unknown', undefined])(
     act(() => root.unmount());
   }
 );
-
-it('opens the audio preset collection through its shared resource route', () => {
-  const host = document.createElement('div'),
-    root = createRoot(host);
-  act(() => root.render(<EditorResourcesContent view="audio" />));
-  expect(host.textContent).toContain('audio-owner');
-  expect(host.querySelector('[aria-current="page"]')?.textContent).toBe(
-    'settings.navigation.views.audio'
-  );
-  act(() => root.unmount());
-});

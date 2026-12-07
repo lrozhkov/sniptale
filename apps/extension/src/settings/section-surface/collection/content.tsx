@@ -1,3 +1,4 @@
+import { isValidElement } from 'react';
 import { translate } from '../../../platform/i18n';
 import { settingsEmptyStateClassName } from '../classes';
 import { useSettingsCollectionLayoutAnimation } from './layout-animation';
@@ -34,6 +35,20 @@ export function SettingsCollectionContent(props: {
     );
   }
   if (collection.items.length === 0) {
+    if (
+      collection.emptyState === null ||
+      collection.emptyState === undefined ||
+      collection.emptyState === false
+    ) {
+      return null;
+    }
+    if (
+      isValidElement<{ className?: string }>(collection.emptyState) &&
+      typeof collection.emptyState.props.className === 'string' &&
+      collection.emptyState.props.className.includes(settingsEmptyStateClassName)
+    ) {
+      return collection.emptyState;
+    }
     return <div className={settingsEmptyStateClassName}>{collection.emptyState}</div>;
   }
   return (

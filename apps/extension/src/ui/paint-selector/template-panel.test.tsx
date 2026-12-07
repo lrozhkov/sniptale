@@ -31,6 +31,8 @@ beforeEach(() => {
   root = createRoot(host);
   const system = createDefaultGradientPresetCatalog().presets[0]!;
   resources = {
+    status: 'ready',
+    reload: vi.fn().mockResolvedValue(undefined),
     presets: [
       { ...system, name: 'System', favorite: false, isDefault: false },
       {

@@ -186,7 +186,7 @@ it('retains failed current phrase for retry but clears it when a same-mode succe
   });
   expect(container.querySelector('input')?.value).toBe('');
 });
-it('does not enable either switch while protection status is unknown', async () => {
+it('does not enable either participant action while protection status is unknown', async () => {
   mocks.send.mockResolvedValue({
     success: true,
     secretProtectionStatus: {
@@ -196,11 +196,13 @@ it('does not enable either switch while protection status is unknown', async () 
     } satisfies SecretProtectionStatus,
   });
   await render();
-  expect(
-    Array.from(container.querySelectorAll<HTMLButtonElement>('[role="switch"]')).every(
-      (b) => b.disabled
+  const actions = Array.from(
+    container.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="settings.secret-protection.participant-action"]'
     )
-  ).toBe(true);
+  );
+  expect(actions).toHaveLength(2);
+  expect(actions.every((b) => b.disabled)).toBe(true);
 });
 it('retires pending form continuations synchronously when the Settings route commits', async () => {
   root = createRoot(container);

@@ -15,6 +15,7 @@ import {
   createZodRuntimeFallbackPlugin,
 } from '../../apps/extension/build/injected-build-support.ts';
 import { layoutPolicy } from '../../apps/extension/build/layout.ts';
+import { SURFACE_PROFILES } from './profiles.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const sandboxPage = '/apps/extension/src/effect-runtime-sandbox/index.html';
@@ -128,6 +129,24 @@ function isolatedSandbox(): Plugin {
   };
 }
 
+function isInlineCssHotUpdate(context: {
+  file: string;
+  modules: ReadonlyArray<{
+    id?: string | null;
+    url?: string;
+    importers?: ReadonlySet<{ file?: string | null }>;
+  }>;
+}): boolean {
+  if (!/\.(?:css|scss)$/u.test(context.file)) return false;
+  return context.modules.some((mod) => {
+    if (mod.id?.includes('?inline') || mod.url?.includes('?inline')) return true;
+    for (const importer of mod.importers ?? []) {
+      if (importer.file?.endsWith('preparation-surface/styles.ts')) return true;
+    }
+    return false;
+  });
+}
+
 /** Editor hooks and preparation are one runtime; reload a settled source batch together. */
 function settledSourceReload(): Plugin {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -142,7 +161,7 @@ function settledSourceReload(): Plugin {
         )
       )
         return;
-      if (/\.(?:css|scss)$/u.test(context.file)) return;
+      if (/\.(?:css|scss)$/u.test(context.file) && !isInlineCssHotUpdate(context)) return;
       if (timer) clearTimeout(timer);
       // Vite already invalidates the changed file and its importers before this hook.
       timer = setTimeout(() => {
@@ -178,6 +197,14 @@ export default defineConfig({
       transformIndexHtml: {
         order: 'pre',
         handler(html, context) {
+          if (context.filename === resolve(root, SURFACE_PROFILES.settings.route.slice(1)))
+            return html
+              .replace('<html ', '<html data-sniptale-dev-surface ')
+              .replace(
+                '<div id="root"></div>',
+                '<p id="dev-surface-status" role="status">Preparing development surface…</p>\n    <div id="root"></div>'
+              )
+              .replace('src="./index.tsx"', 'src="/tooling/test/harness/dev-surface.ts"');
           if (context.filename !== resolve(root, 'tooling/test/harness/dev-surface.html'))
             return html;
           return html.replace(

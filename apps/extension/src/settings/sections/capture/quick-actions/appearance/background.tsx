@@ -100,6 +100,8 @@ export function QuickActionBackgroundSettings(props: {
           <NumericRow
             appearance="plain"
             label={translate('settings.quickActions.appearancePadding')}
+            rangePresentation="field"
+            scrub={{ min: 0, max: 256, step: 1 }}
             value={background.padding}
             min={0}
             max={256}
@@ -110,6 +112,8 @@ export function QuickActionBackgroundSettings(props: {
           <NumericRow
             appearance="plain"
             label={translate('settings.quickActions.appearanceRadius')}
+            rangePresentation="field"
+            scrub={{ min: 0, max: 256, step: 1 }}
             value={background.radius}
             min={0}
             max={256}

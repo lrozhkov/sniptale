@@ -63,6 +63,9 @@ describe('settings page section registry', () => {
       await render(renderSettingsRouteHeader(item.id));
       expect(container?.querySelectorAll('h1')).toHaveLength(1);
       expect(container?.querySelector('h1')?.textContent).not.toBe('');
+      expect(
+        container?.querySelector('[data-ui="settings.section-header.group"]')?.textContent
+      ).not.toBe('');
       expect(container?.querySelector('header p')?.textContent).not.toBe('');
       act(() => root?.unmount());
       root = null;

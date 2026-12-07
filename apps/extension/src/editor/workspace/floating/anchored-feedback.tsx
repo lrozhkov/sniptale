@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { ContentPopoverAdapter } from '@sniptale/ui/content-popover-adapter';
+import { useFloatingLayerDismissal } from '@sniptale/ui/floating-interactions/dismissal';
+import { isEventWithinOwnedFloatingScope } from '@sniptale/ui/floating-interactions/ownership';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import {
+  restoreFloatingFocus,
+  useFloatingFocusOwner,
+} from '../../../composition/frame-annotation-controls/popover/hooks';
 import { useFloatingPositionRefresh } from './position-refresh';
 
 function useAnchoredPopoverPosition(anchorEl: HTMLElement | null, width: number): CSSProperties {
@@ -39,23 +45,36 @@ export function useAnchoredDialogLifecycle(args: {
   popoverRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const { anchorEl, initialFocusSelector, popoverRef } = args;
+  const focusOwner = useFloatingFocusOwner();
   const onCloseRef = useRef(args.onClose);
   onCloseRef.current = args.onClose;
-  useEffect(() => {
-    const ownerDocument = anchorEl?.ownerDocument ?? document;
-    popoverRef.current?.querySelector<HTMLElement>(initialFocusSelector)?.focus();
-    const close = () => onCloseRef.current();
-    const dismissOutside = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node)) return;
-      if (anchorEl?.contains(target) || popoverRef.current?.contains(target)) return;
-      close();
-    };
-    const dismissOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        close();
+  const closedByOutsideRef = useRef(false);
+
+  useFloatingLayerDismissal({
+    anchorEl,
+    closeOnEscape: true,
+    closeOnOutside: true,
+    focusOwner,
+    isOpen: true,
+    onClose: () => onCloseRef.current(),
+    restoreFocusOnEscape: true,
+    shouldIgnoreOutsideEvent: (event) => {
+      if (!isEventWithinOwnedFloatingScope(event, popoverRef.current, [anchorEl])) {
+        closedByOutsideRef.current = true;
       }
+      return false;
+    },
+    surfaceRef: popoverRef,
+  });
+
+  useEffect(() => {
+    closedByOutsideRef.current = false;
+    const ownerDocument = anchorEl?.ownerDocument ?? document;
+    const initialTarget = popoverRef.current?.querySelector<HTMLElement>(initialFocusSelector);
+    if (initialTarget) {
+      restoreFloatingFocus(initialTarget, focusOwner);
+    }
+    const trapTab = (event: KeyboardEvent) => {
       if (event.key !== 'Tab' || !popoverRef.current) return;
       const focusableSelector = [
         'button:not([disabled])',
@@ -78,14 +97,14 @@ export function useAnchoredDialogLifecycle(args: {
         first.focus();
       }
     };
-    ownerDocument.addEventListener('pointerdown', dismissOutside);
-    ownerDocument.addEventListener('keydown', dismissOnEscape);
+    ownerDocument.addEventListener('keydown', trapTab);
     return () => {
-      ownerDocument.removeEventListener('pointerdown', dismissOutside);
-      ownerDocument.removeEventListener('keydown', dismissOnEscape);
-      if (anchorEl?.isConnected) anchorEl.focus();
+      ownerDocument.removeEventListener('keydown', trapTab);
+      if (!closedByOutsideRef.current && anchorEl?.isConnected) {
+        restoreFloatingFocus(anchorEl, focusOwner);
+      }
     };
-  }, [anchorEl, initialFocusSelector, popoverRef]);
+  }, [anchorEl, focusOwner, initialFocusSelector, popoverRef]);
 }
 
 export function EditorAnchoredConfirmPopover(props: {
@@ -195,7 +214,8 @@ export function EditorAnchoredHistoryChoices(props: {
     'w-full cursor-pointer rounded-[4px] px-2 py-2 text-left',
     'hover:bg-[var(--sniptale-color-surface-hover)]',
     'focus-visible:outline focus-visible:outline-2',
-    'focus-visible:outline-[var(--sniptale-color-accent)]',
+    'focus-visible:outline-[var(--sniptale-color-focus-ring)]',
+    'data-[focus-restoration=pointer]:!outline-none',
     'disabled:cursor-not-allowed disabled:opacity-50',
   ].join(' ');
   return (

@@ -1,5 +1,6 @@
 import type React from 'react';
 import type { AIModalTemplateDraft } from '../shell/types';
+import { insertPromptText, normalizePromptText } from './native-prompt-edit';
 
 export function createTemplateSelectHandler(props: {
   selectTemplate: (template: AIModalTemplateDraft) => Promise<string>;
@@ -9,18 +10,24 @@ export function createTemplateSelectHandler(props: {
 }) {
   return async (template: AIModalTemplateDraft) => {
     props.stopVoiceInput();
-    const content = await props.selectTemplate(template);
+    const content = normalizePromptText(await props.selectTemplate(template));
     props.stopVoiceInput();
     const textarea = props.textareaRef.current;
 
-    if (textarea && document.activeElement === textarea) {
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      props.setPrompt((currentPrompt) => {
-        return currentPrompt.substring(0, start) + content + currentPrompt.substring(end);
-      });
-      textarea.selectionStart = textarea.selectionEnd = start + content.length;
-      textarea.blur();
+    const root = textarea?.getRootNode() as Document | ShadowRoot | undefined;
+    if (textarea) {
+      const before = textarea.value;
+      const active = root?.activeElement === textarea;
+      const start = active ? textarea.selectionStart : 0;
+      const end = active ? textarea.selectionEnd : 0;
+      const inserted = active || !before ? content : `${content}\n\n`;
+      if (insertPromptText(textarea, start, end, inserted)) {
+        props.setPrompt(textarea.value);
+        return;
+      }
+      // The native editor was unavailable/refused without changing its value.
+      // Base this fallback on the captured source, not a later state update.
+      props.setPrompt(before.slice(0, start) + inserted + before.slice(end));
       return;
     }
 

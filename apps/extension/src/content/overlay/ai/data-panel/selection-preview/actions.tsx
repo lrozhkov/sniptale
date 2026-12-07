@@ -2,6 +2,7 @@ import { translate } from '../../../../../platform/i18n';
 import { CheckboxIcon, CheckIcon, ExpandChevronIcon } from '../preview/icons';
 
 type DataSelectionPreviewActionsProps = {
+  filteredCount?: number | undefined;
   isAnyExpanded: boolean;
   isAnySelected: boolean;
   isLoading: boolean;
@@ -10,6 +11,7 @@ type DataSelectionPreviewActionsProps = {
 };
 
 export function DataSelectionPreviewActions({
+  filteredCount,
   isAnyExpanded,
   isAnySelected,
   isLoading,
@@ -46,21 +48,19 @@ export function DataSelectionPreviewActions({
       <button
         type="button"
         className={`sniptale-ctrl-btn${isAnySelected ? ' active' : ''}`}
+        data-ui="content.ai-drawer.select-visible"
         onClick={(event) => {
           event.stopPropagation();
           toggleSelectAll();
         }}
-        disabled={isLoading}
-        title={
-          isAnySelected
-            ? translate('aiModal.clearSelectionTitle')
-            : translate('aiModal.selectAllTitle')
-        }
+        disabled={isLoading || filteredCount === 0}
       >
         {isAnySelected ? <CheckIcon /> : <CheckboxIcon />}
-        {isAnySelected
-          ? translate('aiModal.clearSelectionButton')
-          : translate('aiModal.selectAllButton')}
+        {filteredCount === undefined
+          ? translate(isAnySelected ? 'aiModal.clearSelectionButton' : 'aiModal.selectAllButton')
+          : translate(
+              isAnySelected ? 'aiModal.clearVisibleCount' : 'aiModal.selectVisibleCount'
+            ).replace('{count}', String(filteredCount))}
       </button>
     </div>
   );

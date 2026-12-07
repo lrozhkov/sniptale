@@ -1,18 +1,79 @@
+html[data-sniptale-page='settings'] {
+  --sniptale-color-focus-ring: var(--sniptale-color-field-focus);
+}
 .sniptale-settings-viewport {
   --settings-preview-radius-sm: var(--sniptale-radius-sm);
   --settings-preview-radius-md: var(--sniptale-radius-md);
   --settings-preview-radius-lg: var(--sniptale-radius-lg);
   width: 100%;
   height: 100dvh;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   background: var(--sniptale-color-surface-canvas);
 }
 /* The background opens the unlock utility at its own 440 x 420 window size. */
 .sniptale-settings-viewport
   > .sniptale-settings-workspace:not([data-ui='settings.ai-unlock.root']) {
-  min-width: 1280px;
-  min-height: 560px;
+  min-width: 0;
+  min-height: 0;
   height: 100%;
+}
+@media (max-width: 960px) {
+  .sniptale-settings-workspace .sniptale-settings-layout {
+    grid-template-columns: 204px minmax(0, 1fr);
+    gap: 8px;
+    padding: 8px;
+  }
+  .sniptale-settings-workspace .sniptale-settings-page-header {
+    padding-inline: 1rem;
+    padding-top: 0.75rem;
+  }
+  .sniptale-settings-workspace .sniptale-settings-page-scroll {
+    padding: 0.75rem 1rem 1rem;
+    --settings-scroll-inset-x: 1rem;
+    --settings-scroll-inset-top: 0.75rem;
+  }
+}
+/* Remove scroll top padding when sticky subpage tabs sit directly below the header divider
+ * so the tab track keeps geometrically equal top/bottom gaps and preserves normal spacing
+ * between the tab bar's bottom border and the section content below it. */
+.sniptale-settings-workspace
+  .sniptale-settings-page-scroll:has([data-ui='settings.subpage-tabs'][data-sticky='true']) {
+  padding-top: 0;
+  --settings-scroll-inset-top: 0px;
+}
+@media (max-width: 720px) {
+  .sniptale-settings-workspace .sniptale-settings-layout {
+    grid-template-columns: 56px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 8px;
+    padding: 8px;
+  }
+  .sniptale-settings-workspace .sniptale-settings-sidebar-header,
+  .sniptale-settings-workspace .sniptale-settings-sidebar-footer,
+  .sniptale-settings-workspace .sniptale-settings-sidebar-group-title,
+  .sniptale-settings-workspace .sniptale-settings-sidebar-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .sniptale-settings-workspace .sniptale-settings-sidebar-nav-list {
+    padding: 6px;
+  }
+  .sniptale-settings-workspace .sniptale-settings-sidebar-item {
+    justify-content: center !important;
+    padding-inline: 0 !important;
+    gap: 0 !important;
+  }
+  .sniptale-settings-workspace .sniptale-settings-sidebar-active-marker {
+    left: 3px;
+  }
 }
 .sniptale-settings-workspace {
   font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
@@ -27,13 +88,87 @@
 }
 .sniptale-settings-workspace .settings-control-description {
   margin: 0;
-  padding: 2px 8px 4px;
+  padding: 2px 8px 6px;
   color: var(--sniptale-color-text-secondary);
   font: 400 12px / 16px var(--sniptale-font-interface);
+}
+.sniptale-settings-workspace [data-ui='settings.control-row'][data-indented='true'] {
+  position: relative;
+}
+.sniptale-settings-workspace
+  [data-ui='settings.control-row'][data-indented='true']
+  .sniptale-parameter-row
+  > .sniptale-parameter-name {
+  padding-inline-start: 12px;
+  position: relative;
+}
+.sniptale-settings-workspace
+  [data-ui='settings.control-row'][data-indented='true']
+  .sniptale-parameter-row
+  > .sniptale-parameter-name::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 2px;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--sniptale-color-border-soft);
+}
+.sniptale-settings-workspace
+  [data-ui='settings.control-row'][data-indented='true']
+  > .settings-control-description {
+  padding-inline-start: 20px;
 }
 .sniptale-settings-workspace .settings-control-value {
   width: 100%;
   min-width: 0;
+}
+.sniptale-settings-workspace :is([data-ui='settings.group'], .sniptale-settings-form) {
+  --sniptale-parameter-label-width: 224px;
+  --sniptale-parameter-label-share: 42%;
+  --sniptale-parameter-value-width: 360px;
+  --sniptale-parameter-gap: 16px;
+}
+.sniptale-settings-workspace
+  :is([data-ui='settings.group'], .sniptale-settings-form)
+  [data-ui='settings.control-row'] {
+  max-width: none;
+}
+.sniptale-settings-workspace
+  :is([data-ui='settings.group'], .sniptale-settings-form)
+  .sniptale-parameter-row[data-layout='inline'] {
+  grid-template-columns:
+    min(var(--sniptale-parameter-label-width), var(--sniptale-parameter-label-share))
+    minmax(
+      0,
+      min(
+        var(--sniptale-parameter-value-width),
+        calc(
+          100% - min(var(--sniptale-parameter-label-width), var(--sniptale-parameter-label-share)) -
+            var(--sniptale-parameter-gap)
+        )
+      )
+    );
+  gap: var(--sniptale-parameter-gap);
+  min-height: 36px;
+  padding-block: 2px;
+}
+.sniptale-settings-workspace
+  :is([data-ui='settings.group'], .sniptale-settings-form)
+  .sniptale-parameter-row[data-layout='inline']
+  > .sniptale-parameter-name
+  > span:first-child {
+  white-space: normal;
+}
+@media (max-width: 720px) {
+  .sniptale-settings-workspace
+    :is([data-ui='settings.group'], .sniptale-settings-form)
+    .sniptale-parameter-row[data-layout='inline'] {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding-block: 4px;
+  }
 }
 .sniptale-settings-workspace
   [data-layout='inline']
@@ -52,7 +187,71 @@
   .settings-control-value
   > [data-ui='shared.ui.compact-inspector.numeric-row'] {
   max-width: 220px;
-  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+.sniptale-settings-workspace
+  [data-ui='settings.control-row']
+  .settings-control-value
+  > [data-ui='shared.ui.compact-inspector.numeric-row'][data-appearance='plain']:not(
+    :has(> .sniptale-interface-label)
+  ) {
+  grid-template-columns: minmax(0, 1fr);
+  padding-inline: 0;
+}
+.sniptale-settings-workspace
+  [data-ui='settings.control-row']
+  .settings-control-value
+  > [data-ui='shared.ui.compact-inspector.numeric-row'][data-appearance='plain']:not(
+    :has(> .sniptale-interface-label)
+  )
+  > div:not([data-ui='shared.ui.compact-inspector.numeric-range-scrub']) {
+  grid-column: 1;
+  justify-self: start;
+}
+.sniptale-settings-workspace
+  [data-ui='settings.control-row']
+  .settings-control-value
+  > [data-ui='shared.ui.compact-inspector.numeric-row'][data-appearance='plain']:not(
+    :has(> .sniptale-interface-label)
+  )
+  .sniptale-numeric-value {
+  margin-inline-start: 0;
+}
+/* Align media-quality image controls on one consistent value axis across all groups. */
+.sniptale-settings-workspace [data-ui='settings.image.workbench'] [data-ui='settings.control-row'] {
+  max-width: none !important;
+}
+/* Context menu workbench: readable top state and comparable side-by-side tree & catalog. */
+.sniptale-settings-workspace [data-ui='settings.context-menu.workbench'] .context-menu-workspace {
+  background: var(--sniptale-color-surface-panel);
+}
+@media (min-width: 1024px) {
+  .sniptale-settings-workspace [data-ui='settings.context-menu.workbench'] .context-menu-workspace {
+    grid-template-columns: minmax(0, 1.35fr) minmax(18rem, 1fr);
+  }
+}
+.sniptale-settings-workspace
+  [data-ui='settings.context-menu.workbench']
+  :is(.context-menu-tree-panel, .context-menu-catalog) {
+  height: min(32rem, 58vh);
+  min-height: 16rem;
+}
+.sniptale-settings-workspace [data-ui='settings.context-menu.workbench'] .context-menu-catalog {
+  background: color-mix(
+    in srgb,
+    var(--sniptale-color-surface-canvas) 38%,
+    var(--sniptale-color-surface-panel) 62%
+  );
+}
+.sniptale-settings-workspace
+  [data-ui='settings.context-menu.workbench'][data-context-menu-enabled='false']
+  .context-menu-workspace {
+  opacity: 0.72;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sniptale-settings-workspace * {
+    scroll-behavior: auto;
+  }
 }
 .sniptale-settings-workspace .settings-range-field {
   display: grid;
@@ -129,14 +328,6 @@
 .sniptale-settings-workspace [role='option'] {
   font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
 }
-.sniptale-settings-workspace.sniptale-compact-workspace
-  :is(.sniptale-input, .sniptale-textarea):not(.sniptale-input-error):not(
-    [aria-invalid='true']
-  ):not(.sniptale-modal *):focus {
-  border-color: var(--sniptale-color-border-strong) !important;
-  box-shadow: none !important;
-  outline: none;
-}
 .sniptale-settings-workspace .sniptale-text-value > .sniptale-textarea {
   padding: 8px 32px 8px 8px;
 }
@@ -201,9 +392,6 @@
   [data-ui='shared.ui.color-selector.value-editor']:focus-within {
   border-color: var(--sniptale-color-border-strong);
 }
-.sniptale-settings-workspace .settings-profile-choice > .sniptale-parameter-row {
-  grid-template-columns: max-content minmax(0, 1fr);
-}
 .sniptale-settings-workspace
   .sniptale-modal
   :is(.sniptale-modal-header-sm, .sniptale-modal-footer-sm) {
@@ -221,4 +409,251 @@
   border: 0;
   background: transparent;
   box-shadow: none;
+}
+
+/* Editor drawers anchor to the central content panel's inner right edge (with viewport fallback). */
+@keyframes sniptale-settings-drawer-enter {
+  from {
+    translate: 24px 0;
+    opacity: 0.92;
+  }
+  to {
+    translate: 0 0;
+    opacity: 1;
+  }
+}
+@keyframes sniptale-settings-drawer-enter-anchored {
+  from {
+    translate: 24px 0;
+    clip-path: inset(0 24px 0 0);
+    opacity: 0.94;
+  }
+  to {
+    translate: 0 0;
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
+  }
+}
+@keyframes sniptale-settings-drawer-backdrop-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.sniptale-modal-backdrop.sniptale-settings-drawer-backdrop {
+  animation: sniptale-settings-drawer-backdrop-enter 140ms ease-out;
+}
+[data-drawer-anchor='content'] > .sniptale-modal-backdrop.sniptale-settings-drawer-backdrop {
+  background: transparent;
+  animation: none;
+}
+[data-drawer-anchor='content']
+  > .sniptale-modal-backdrop.sniptale-settings-drawer-backdrop::before {
+  content: '';
+  position: fixed;
+  top: var(--sniptale-settings-drawer-top);
+  left: var(--sniptale-settings-drawer-left);
+  width: var(--sniptale-settings-drawer-anchor-width);
+  height: var(--sniptale-settings-drawer-height);
+  border-radius: var(--sniptale-settings-drawer-anchor-radius, 3px);
+  background: color-mix(in srgb, var(--sniptale-color-overlay) 72%, transparent);
+  pointer-events: none;
+  animation: sniptale-settings-drawer-backdrop-enter 140ms ease-out;
+}
+.sniptale-modal.sniptale-settings-editor-dialog.sniptale-settings-drawer {
+  box-shadow: -8px 0 28px color-mix(in srgb, #000 18%, transparent);
+  animation: sniptale-settings-drawer-enter 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-drawer-anchor='content']
+  > .sniptale-modal.sniptale-settings-editor-dialog.sniptale-settings-drawer {
+  box-shadow: -8px 0 20px -10px color-mix(in srgb, #000 22%, transparent);
+  animation: sniptale-settings-drawer-enter-anchored 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+/* Override Tailwind !important utilities (e.g. !rounded-[8px] from settingsModalClassName) inside @layer utilities because layered !important beats unlayered !important. */
+@layer utilities {
+  .sniptale-modal.sniptale-settings-editor-dialog.sniptale-settings-drawer {
+    position: fixed !important;
+    top: var(--sniptale-settings-drawer-top, 0px) !important;
+    right: var(--sniptale-settings-drawer-right, 0px) !important;
+    bottom: var(--sniptale-settings-drawer-bottom, 0px) !important;
+    left: auto !important;
+    transform: none !important;
+    height: var(--sniptale-settings-drawer-height, 100dvh) !important;
+    max-height: var(--sniptale-settings-drawer-height, 100dvh) !important;
+    max-width: var(--sniptale-settings-drawer-max-width, calc(100vw - 24px)) !important;
+    border-radius: var(--sniptale-radius-sm, 4px)
+      var(--sniptale-settings-drawer-right-radius-top, 0px)
+      var(--sniptale-settings-drawer-right-radius-bottom, 0px) var(--sniptale-radius-sm, 4px) !important;
+    border-top: 0 !important;
+    border-right: 0 !important;
+    border-bottom: 0 !important;
+    border-left: 1px solid var(--sniptale-color-border-soft) !important;
+  }
+
+  /* Override shared orange !important focus outlines in Settings, including portaled menus and native top-layer dialogs. */
+  html[data-sniptale-page='settings']
+    button[data-command-press]:focus-visible:not([data-focus-restoration='pointer']):where(
+      :not([data-segment-face])
+    ) {
+    outline: 1px solid var(--sniptale-color-focus-ring) !important;
+    outline-offset: -1px !important;
+    box-shadow: none !important;
+  }
+
+  html[data-sniptale-page='settings']
+    .review-inspector-tabs:is([data-variant='track'], [data-variant='segmented'])
+    .review-inspector-tab.review-command:focus-visible {
+    outline: 1px solid var(--sniptale-color-focus-ring) !important;
+    outline-offset: -1px !important;
+    box-shadow: none !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sniptale-modal-backdrop.sniptale-settings-drawer-backdrop,
+  [data-drawer-anchor='content']
+    > .sniptale-modal-backdrop.sniptale-settings-drawer-backdrop::before,
+  .sniptale-modal.sniptale-settings-editor-dialog.sniptale-settings-drawer,
+  [data-drawer-anchor='content']
+    > .sniptale-modal.sniptale-settings-editor-dialog.sniptale-settings-drawer {
+    animation: none;
+  }
+}
+.sniptale-modal.sniptale-settings-editor-dialog .sniptale-modal-header-sm {
+  border-bottom: 1px solid var(--sniptale-color-border-soft);
+}
+.sniptale-modal.sniptale-settings-editor-dialog .sniptale-modal-footer-sm {
+  border-top: 1px solid var(--sniptale-color-border-soft);
+}
+/* Short forms place actions directly after body content while preserving body scroll on overflow. */
+[data-footer-placement='content']
+  > .sniptale-modal.sniptale-settings-editor-dialog.sniptale-settings-drawer
+  .sniptale-modal-body-sm {
+  flex: 0 1 auto;
+}
+[data-footer-placement='content']
+  > .sniptale-modal.sniptale-settings-editor-dialog.sniptale-settings-drawer
+  .sniptale-modal-footer-sm {
+  padding: 12px 16px;
+}
+.sniptale-modal.sniptale-settings-editor-dialog .sniptale-settings-editor-discard-overlay {
+  background: color-mix(in srgb, var(--sniptale-color-surface-canvas) 72%, transparent);
+  backdrop-filter: blur(2px);
+}
+/* Embed PaintSelectorPopup seamlessly inside the full-height settings gradient drawer. */
+.sniptale-modal.sniptale-settings-editor-dialog.sniptale-settings-gradient-drawer
+  [data-ui='shared.ui.paint-selector.popup'] {
+  flex: 1 1 auto;
+  height: 100%;
+  max-height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 12px 16px;
+}
+.sniptale-modal.sniptale-settings-editor-dialog.sniptale-settings-gradient-drawer
+  [data-ui='shared.ui.paint-selector.popup']
+  > div:not(:first-child):not([data-picker-footer]) {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto !important;
+}
+.sniptale-modal.sniptale-settings-editor-dialog.sniptale-settings-gradient-drawer
+  [data-ui='shared.ui.paint-selector.popup']
+  > [data-picker-footer='true'] {
+  margin-top: 8px;
+  border-top: 1px solid var(--sniptale-color-border-soft);
+}
+.sniptale-settings-workspace .settings-numeric-with-unit .opacity-readout::after,
+.sniptale-settings-workspace .settings-numeric-with-unit .field-unit::after {
+  content: var(--settings-numeric-unit);
+}
+.sniptale-settings-workspace .sniptale-inspector-search {
+  border-radius: var(--sniptale-radius-sm, 4px);
+}
+.sniptale-settings-workspace .sniptale-inspector-search:focus-within {
+  border-color: var(--sniptale-color-border-strong);
+  box-shadow: none;
+}
+.sniptale-settings-workspace.sniptale-compact-workspace
+  :is(.sniptale-input, .sniptale-textarea):not(.sniptale-input-error):not(
+    [aria-invalid='true']
+  ):focus {
+  border-color: var(--sniptale-color-border-strong) !important;
+  box-shadow: none !important;
+  outline: none;
+}
+
+/* Neutral visible focus indicators across Settings, portaled popups, and native top-layer dialogs. */
+html[data-sniptale-page='settings']
+  .sniptale-btn:focus-visible:not([data-focus-restoration='pointer']) {
+  outline: 1px solid var(--sniptale-color-focus-ring);
+  outline-offset: -1px;
+  border-color: var(--sniptale-color-border-strong);
+  box-shadow: none;
+}
+html[data-sniptale-page='settings']
+  :is(
+    .sniptale-btn.sniptale-btn-utility,
+    .sniptale-btn.sniptale-btn-outline,
+    .sniptale-dismiss-button,
+    .sniptale-btn.sniptale-btn-close
+  ):focus-visible:not([data-focus-restoration='pointer']) {
+  outline: 1px solid var(--sniptale-color-focus-ring);
+  outline-offset: -1px;
+  border-color: transparent;
+  box-shadow: none;
+}
+html[data-sniptale-page='settings'] .sniptale-product-toggle:focus-visible,
+html[data-sniptale-page='settings'] .sniptale-range:focus-visible {
+  outline: 1px solid var(--sniptale-color-focus-ring);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+html[data-sniptale-page='settings'] .sniptale-inspector-surface button:focus-visible {
+  outline: 1px solid var(--sniptale-color-focus-ring);
+  outline-offset: -1px;
+  box-shadow: none;
+}
+html[data-sniptale-page='settings']
+  .sniptale-inspector-surface
+  [data-ui='shared.ui.compact-select']
+  > button:not(.sniptale-inspector-select):is([aria-expanded='true'], :focus-visible):hover {
+  border-color: var(--sniptale-color-field-focus);
+}
+html[data-sniptale-page='settings'] [role='radiogroup'] button:focus-visible,
+html[data-sniptale-page='settings']
+  .sniptale-dropdown-menu
+  :is(button, [role='menuitem'], [role='option']):focus-visible {
+  outline: 1px solid var(--sniptale-color-focus-ring);
+  outline-offset: -1px;
+  box-shadow: none;
+}
+html[data-sniptale-page='settings']
+  .sniptale-text-value[data-framed]:has([data-ui='settings.filename-rules.template-input']:focus) {
+  border-color: var(--sniptale-color-field-focus);
+  outline: 1px solid var(--sniptale-color-focus-ring);
+  outline-offset: -1px;
+}
+html[data-sniptale-page='settings'] .sniptale-modal:focus-visible {
+  outline: none;
+}
+
+@media (forced-colors: active) {
+  html[data-sniptale-page='settings']
+    :is(
+      button,
+      a[href],
+      input,
+      select,
+      textarea,
+      summary,
+      [tabindex]:not([tabindex='-1']),
+      [contenteditable]:not([contenteditable='false'])
+    ):focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 1px !important;
+  }
 }

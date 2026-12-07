@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
     nextSpacePressed: true as boolean | undefined,
     preventDefault: true,
   })),
-  handleEditorWindowKeyUp: vi.fn(() => ({ nextSpacePressed: false })),
+  handleEditorWindowKeyUp: vi.fn(() => ({ nextSpacePressed: false as boolean | undefined })),
 }));
 
 vi.mock('../../input', async (importOriginal) => ({
@@ -96,34 +96,72 @@ it('adapts keydown results into window state and default prevention', () => {
   expect(preventDefault).toHaveBeenCalledOnce();
 });
 
-it('leaves select all with the handler that already consumed it', () => {
-  const handler = createRuntimeWindowKeyDownHandler(createBindings() as never);
-  const selectAll = new KeyboardEvent('keydown', {
-    code: 'KeyA',
-    key: 'ф',
-    ctrlKey: true,
-    cancelable: true,
-  });
-  selectAll.preventDefault();
-  handler(selectAll);
+it.each([
+  { code: 'KeyA', key: 'ф', ctrlKey: true },
+  { code: 'KeyZ', key: 'z', ctrlKey: true },
+  { code: 'Escape', key: 'Escape' },
+])('leaves consumed $code with its original keyboard owner', (init) => {
+  const bindings = createBindings();
+  const handler = createRuntimeWindowKeyDownHandler(bindings as never);
+  const consumed = new KeyboardEvent('keydown', { ...init, cancelable: true });
+  consumed.preventDefault();
+  handler(consumed);
   expect(mocks.handleEditorWindowKeyDown).not.toHaveBeenCalled();
+  expect(bindings.getCanvas).not.toHaveBeenCalled();
+  expect(bindings.setIsSpacePressed).not.toHaveBeenCalled();
 
-  const otherKey = new KeyboardEvent('keydown', { code: 'KeyZ', ctrlKey: true, cancelable: true });
-  otherKey.preventDefault();
-  handler(otherKey);
+  const unconsumed = new KeyboardEvent('keydown', { ...init, cancelable: true });
+  handler(unconsumed);
+  expect(mocks.handleEditorWindowKeyDown).toHaveBeenCalledOnce();
+  expect(mocks.handleEditorWindowKeyDown).toHaveBeenCalledWith(
+    expect.objectContaining({ code: init.code, key: init.key, isComposing: false })
+  );
+  expect(unconsumed.defaultPrevented).toBe(true);
+});
+
+it.each(['Enter', 'Escape'])('preserves IME ownership of %s until composition ends', (key) => {
+  const bindings = createBindings();
+  const handler = createRuntimeWindowKeyDownHandler(bindings as never);
+  const composing = new KeyboardEvent('keydown', {
+    code: key,
+    key,
+    cancelable: true,
+    isComposing: true,
+  });
+  handler(composing);
+  expect(mocks.handleEditorWindowKeyDown).not.toHaveBeenCalled();
+  expect(bindings.getCanvas).not.toHaveBeenCalled();
+  expect(bindings.setIsSpacePressed).not.toHaveBeenCalled();
+  expect(composing.defaultPrevented).toBe(false);
+
+  handler(new KeyboardEvent('keydown', { code: key, key, cancelable: true }));
   expect(mocks.handleEditorWindowKeyDown).toHaveBeenCalledOnce();
 });
 
-it('forwards IME composition state to text keyboard ownership', () => {
-  const bindings = createBindings();
-  const event = new KeyboardEvent('keydown', { code: 'Enter', key: 'Enter' });
-  Object.defineProperty(event, 'isComposing', { value: true });
+it('adapts ordinary key routing with no optional text or nudge commands', () => {
+  const bindings = {
+    ...createBindings(),
+    getDrawSession: undefined,
+    applyTextSelectionStyle: undefined,
+  };
+  const handler = createRuntimeWindowKeyDownHandler(bindings as never);
+  handler(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape' }));
+  const [[input]] = mocks.handleEditorWindowKeyDown.mock.calls as unknown as [
+    [Record<string, unknown>],
+  ];
+  expect(input['hasDrawSession']).toBe(false);
+  expect(input).not.toHaveProperty('applyTextSelectionStyle');
+  expect(input).not.toHaveProperty('nudgeSelection');
+});
 
-  Reflect.apply(createRuntimeWindowKeyDownHandler, null, [bindings])(event);
-
-  expect(mocks.handleEditorWindowKeyDown).toHaveBeenCalledWith(
-    expect.objectContaining({ isComposing: true })
+it('leaves space state unchanged on unrelated keyup without a nudge owner', () => {
+  const setIsSpacePressed = vi.fn();
+  mocks.handleEditorWindowKeyUp.mockReturnValueOnce({ nextSpacePressed: undefined });
+  createRuntimeWindowKeyUpHandler({ setIsSpacePressed })(
+    new KeyboardEvent('keyup', { code: 'KeyQ' })
   );
+  expect(mocks.handleEditorWindowKeyUp).toHaveBeenCalledWith({ code: 'KeyQ' });
+  expect(setIsSpacePressed).not.toHaveBeenCalled();
 });
 
 it('leaves window state and browser defaults unchanged for ignored keys', () => {

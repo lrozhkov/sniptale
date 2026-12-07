@@ -12,7 +12,8 @@ import {
   type MouseEvent,
   type RefObject,
 } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
+import { focusTextInputAtEnd } from '../compact-inspector-controls/shared';
 import './inspector-color-value.css';
 
 function parseColorValue(text: string, transparentLabel: string | undefined) {
@@ -33,6 +34,7 @@ export function HexValue({
   invalid,
   disabled,
   errorTarget,
+  nativePointerEditing,
   onCommit,
 }: {
   value: string;
@@ -41,6 +43,7 @@ export function HexValue({
   invalid: string;
   disabled: boolean;
   errorTarget: RefObject<HTMLDivElement | null>;
+  nativePointerEditing?: boolean | undefined;
   onCommit: (value: NonNullable<ReturnType<typeof parseColorValue>>) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -51,10 +54,20 @@ export function HexValue({
   const editing = draft !== null;
   const finished = useRef(false);
   const restore = useRef(false);
+  const pointerOpen = useRef(false);
+  const begin = (pointer: boolean) => {
+    if (disabled || editing) return;
+    pointerOpen.current = pointer;
+    finished.current = false;
+    setDraft(value);
+  };
   useLayoutEffect(() => {
     if (editing) {
-      input.current?.focus({ preventScroll: true });
-      input.current?.select();
+      if (!pointerOpen.current) {
+        input.current?.focus({ preventScroll: true });
+        input.current?.select();
+      }
+      pointerOpen.current = false;
     } else if (restore.current) {
       restore.current = false;
       trigger.current?.focus({ preventScroll: true });
@@ -82,6 +95,20 @@ export function HexValue({
     <>
       <div
         className="inspector-hex-editor"
+        data-native-pointer-editing={nativePointerEditing && !disabled ? 'true' : undefined}
+        onPointerDown={(event) => {
+          if (
+            !nativePointerEditing ||
+            disabled ||
+            event.button !== 0 ||
+            event.target === input.current ||
+            (event.target instanceof Element && event.target.closest('button'))
+          )
+            return;
+          event.preventDefault();
+          if (!editing) flushSync(() => begin(true));
+          focusTextInputAtEnd(input.current);
+        }}
         data-ui={editing ? 'shared.ui.color-selector.value-editor' : undefined}
       >
         <input
@@ -91,6 +118,20 @@ export function HexValue({
           aria-hidden={editing ? undefined : true}
           tabIndex={editing ? undefined : -1}
           readOnly={!editing}
+          disabled={nativePointerEditing && disabled}
+          onFocus={() => {
+            // The content pointer bridge focuses the input at window capture and stops the
+            // pointerdown before React can receive it. Promote here before its caret placement.
+            if (nativePointerEditing && !disabled && !editing) {
+              flushSync(() => begin(true));
+            }
+          }}
+          onPointerDown={(event) => {
+            if (nativePointerEditing && !disabled && !editing && event.button === 0) {
+              // Promote the existing input before native pointer caret placement/drag selection.
+              flushSync(() => begin(true));
+            }
+          }}
           aria-describedby={error ? errorId : undefined}
           aria-invalid={error || undefined}
           value={draft ?? value}
@@ -134,10 +175,7 @@ export function HexValue({
             type="button"
             aria-label={label}
             disabled={disabled}
-            onClick={() => {
-              finished.current = false;
-              setDraft(value);
-            }}
+            onClick={() => begin(false)}
           >
             <span className="sr-only">{value}</span>
           </button>

@@ -69,6 +69,7 @@ export function useDrawingTextEditor(controller: ContentDrawingController) {
   const draftRef = useRef<DrawingTextDraft | null>(null);
   const setDraft = useCallback(
     (next: DrawingTextDraft | null) => {
+      const previousDraft = draftRef.current;
       draftRef.current = next;
       setDraftState(next);
       const text = next?.value ?? '';
@@ -78,11 +79,22 @@ export function useDrawingTextEditor(controller: ContentDrawingController) {
       controller.setPendingTextChange?.(
         Boolean(text.trim() && (!previous || previous.kind !== 'text' || previous.text !== text))
       );
+      if (previousDraft !== null && previousDraft.id === null && next === null) {
+        controller.endCreationSelectionContinuity?.();
+      }
     },
     [controller]
   );
   const cancel = useCallback(() => setDraft(null), [setDraft]);
-  useEffect(() => () => controller.setPendingTextChange?.(false), [controller]);
+  useEffect(
+    () => () => {
+      controller.setPendingTextChange?.(false);
+      if (draftRef.current !== null && draftRef.current.id === null) {
+        controller.endCreationSelectionContinuity?.();
+      }
+    },
+    [controller]
+  );
   const commit = useCallback(() => {
     const current = draftRef.current;
     if (!current) return;

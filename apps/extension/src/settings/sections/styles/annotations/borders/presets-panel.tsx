@@ -40,14 +40,24 @@ export function HighlighterPresetsPanel({ presets, settings }: HighlighterPreset
           ? 'highlighter.editor.styleDashed'
           : 'highlighter.editor.styleDotted'
     );
+    const linkedTemplates = preset.effects?.linkedTemplates;
+    const linkedMeta = [
+      ...(linkedTemplates?.calloutPresetId
+        ? [translate('highlighter.editor.linkedCalloutTemplateLabel')]
+        : []),
+      ...(linkedTemplates?.stepBadgePresetId
+        ? [translate('highlighter.editor.linkedStepBadgeTemplateLabel')]
+        : []),
+    ];
+    const baseMeta = [
+      `${preset.width}${translate('highlighter.section.unitPxSuffix')}, ${styleLabel}, `,
+      `${preset.radius}${translate('highlighter.section.unitPxSuffix')} `,
+      translate('highlighter.section.radiusSuffix'),
+    ].join('');
     return {
       id: preset.id,
       title: getBorderPresetDisplayName(preset, locale),
-      meta: [
-        `${preset.width}${translate('highlighter.section.unitPxSuffix')}, ${styleLabel}, `,
-        `${preset.radius}${translate('highlighter.section.unitPxSuffix')} `,
-        translate('highlighter.section.radiusSuffix'),
-      ].join(''),
+      meta: linkedMeta.length > 0 ? `${baseMeta} · ${linkedMeta.join(' · ')}` : baseMeta,
       preview: <span className="h-full w-full" style={getHighlighterPresetPreviewStyle(preset)} />,
       supplement: (
         <AnnotationTemplateTagChips
@@ -90,14 +100,16 @@ export function HighlighterPresetsPanel({ presets, settings }: HighlighterPreset
       <SettingsCollection
         ariaLabel={translate('highlighter.section.presetsLabel')}
         toolbarControls={
-          <AnnotationTemplateQueryControls
-            activeFilterTagIds={tagState.state.activeFilterTagIds}
-            disabled={tagState.isLoading || tagState.error}
-            onActiveFilterTagIdsChange={tagState.setActiveFilterTagIds}
-            onQueryChange={setQuery}
-            query={query}
-            tags={tagState.state.tags}
-          />
+          <div className="w-full max-w-[320px]">
+            <AnnotationTemplateQueryControls
+              activeFilterTagIds={tagState.state.activeFilterTagIds}
+              disabled={tagState.isLoading || tagState.error}
+              onActiveFilterTagIdsChange={tagState.setActiveFilterTagIds}
+              onQueryChange={setQuery}
+              query={query}
+              tags={tagState.state.tags}
+            />
+          </div>
         }
         items={items}
         addAction={{

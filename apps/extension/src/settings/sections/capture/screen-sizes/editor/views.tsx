@@ -93,6 +93,7 @@ export function ViewportPresetEditorFooter(props: {
     <ProductModalFooter compact>
       <ProductActionButton
         type="button"
+        compact
         onClick={props.onClose}
         disabled={props.disabled}
         tone="secondary"
@@ -101,6 +102,7 @@ export function ViewportPresetEditorFooter(props: {
       </ProductActionButton>
       <ProductActionButton
         type="submit"
+        compact
         onClick={props.onSubmit}
         disabled={props.disabled || !isValidViewportPresetName(props.label)}
         tone="primary"
@@ -122,7 +124,7 @@ export function ViewportPresetEditorContent(props: {
   width: number;
 }) {
   return (
-    <ProductModalBody compact asForm onSubmit={props.onSubmit}>
+    <ProductModalBody compact asForm onSubmit={props.onSubmit} className="sniptale-settings-form">
       <div className="sniptale-parameter-stack">
         <ViewportPresetNameField
           disabled={props.isDisabled}

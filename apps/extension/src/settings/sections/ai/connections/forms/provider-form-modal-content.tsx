@@ -12,6 +12,7 @@ import type React from 'react';
 import { translate } from '../../../../../platform/i18n';
 import { ProductField, ProductInput, ProductSelect } from '@sniptale/ui/product-form-controls';
 import { AiProvidersFormModalLayout } from './layout';
+import { ProviderTypeSelector } from './provider-type-selector';
 import { AiProvidersFormModalBody } from './shared';
 
 export type ProviderFormModalContentProps = {
@@ -163,8 +164,8 @@ function ProviderFormModalBody(props: ProviderFormModalContentProps) {
         label={translate('settings.aiProviders.providerTypeLabel')}
         error={props.errors['connectionType']}
       >
-        <ProductSelect
-          aria-label={translate('settings.aiProviders.providerTypeLabel')}
+        <ProviderTypeSelector
+          ariaLabel={translate('settings.aiProviders.providerTypeLabel')}
           value={props.formData.connectionType}
           onChange={props.onConnectionTypeChange}
           disabled={props.isSaving}
@@ -202,15 +203,45 @@ function ProviderFormModalBody(props: ProviderFormModalContentProps) {
 }
 
 export function ProviderFormModalContent(props: ProviderFormModalContentProps) {
+  const [initialFormData] = useState(() => ({
+    baseUrl: props.formData.baseUrl,
+    connectionType: props.formData.connectionType,
+    management: props.formData.management ?? 'automatic',
+    name: props.formData.name,
+  }));
+  const [apiKeyEdited, setApiKeyEdited] = useState(false);
+
+  const handleApiKeyChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    setApiKeyEdited(event.currentTarget.value.length > 0);
+    props.onApiKeyChange(event);
+  };
+
+  const handleConnectionTypeChange = (value: AIProviderType) => {
+    setApiKeyEdited(false);
+    props.onConnectionTypeChange(value);
+  };
+
+  const hasUnsavedChanges =
+    apiKeyEdited ||
+    props.formData.name !== initialFormData.name ||
+    props.formData.baseUrl !== initialFormData.baseUrl ||
+    props.formData.connectionType !== initialFormData.connectionType ||
+    (props.formData.management ?? 'automatic') !== initialFormData.management;
+
   return (
     <AiProvidersFormModalLayout
+      hasUnsavedChanges={hasUnsavedChanges}
       isEditing={props.isEditing}
       isSaving={props.isSaving}
       mode="provider"
       onClose={props.onClose}
       onSubmit={props.onSubmit}
     >
-      <ProviderFormModalBody {...props} />
+      <ProviderFormModalBody
+        {...props}
+        onApiKeyChange={handleApiKeyChange}
+        onConnectionTypeChange={handleConnectionTypeChange}
+      />
     </AiProvidersFormModalLayout>
   );
 }

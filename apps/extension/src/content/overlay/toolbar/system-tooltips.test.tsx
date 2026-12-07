@@ -17,6 +17,7 @@ vi.mock('../../../platform/i18n/catalog-transport', () => ({
 beforeAll(() => prepareContentTranslations('ru'));
 import { ToolbarSettingsMenu } from './capture/settings';
 import type { ToolbarMenuState } from './state/menu';
+import { createToolbarMenuFocusOwner } from './state/menu-focus';
 
 vi.mock('@sniptale/platform/browser/runtime', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@sniptale/platform/browser/runtime')>()),
@@ -37,6 +38,7 @@ let container: HTMLDivElement | null = null;
 function createClosedToolbarMenuState(): ToolbarMenuState {
   return {
     activeMenuType: null,
+    focusOwner: createToolbarMenuFocusOwner(),
     showCaptureMenu: false,
     showTimerMenu: false,
     viewportMenuOpen: false,

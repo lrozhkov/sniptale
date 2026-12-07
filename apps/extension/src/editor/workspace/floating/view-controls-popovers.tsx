@@ -1,4 +1,4 @@
-import { ProductGlassSwitch } from '@sniptale/ui/product-glass-controls';
+import { ToggleField } from '../../../ui/compact-inspector-controls';
 import { buildGridCompactCommands } from '../../inspector/compact/inspector/workspace-sections';
 import type { InspectorCommandParams } from '../../inspector/compact/inspector/command-types';
 import { CompactWorkspaceColorPanel } from '../../inspector/workspace-color/compact-workspace-content';
@@ -17,11 +17,21 @@ function createFloatingWorkspaceCommandParams(props: {
 }
 
 export function CompactWorkspacePopoverContent({
+  compactViewControls = false,
   documentController,
   hasImage = true,
+  magnetEnabled = false,
+  showOutsideCanvas = false,
+  onToggleMagnet,
+  onToggleShowOutsideCanvas,
 }: {
+  compactViewControls?: boolean;
   documentController: FloatingWorkspacePopoverController;
   hasImage?: boolean;
+  magnetEnabled?: boolean;
+  showOutsideCanvas?: boolean;
+  onToggleMagnet?: () => void;
+  onToggleShowOutsideCanvas?: () => void;
 }) {
   const params = createFloatingWorkspaceCommandParams({ documentController, hasImage });
   const allCommands = buildGridCompactCommands(params);
@@ -35,9 +45,8 @@ export function CompactWorkspacePopoverContent({
 
   return (
     <div
-      data-picker-boundary
       className={[
-        'sniptale-inspector-surface editor-inspector-surface',
+        'sniptale-inspector-surface sniptale-inspector-fields editor-inspector-surface',
         'max-h-[calc(100dvh-6.5rem)] max-[720px]:max-h-[calc(100dvh-10.5rem)]',
         'min-w-0 max-w-full overflow-x-hidden overflow-y-auto overscroll-contain pb-3',
       ].join(' ')}
@@ -49,6 +58,18 @@ export function CompactWorkspacePopoverContent({
               {translate('windowHeader.appearance')}
             </h3>
             <CompactWorkspaceColorPanel params={params} />
+            {compactViewControls && onToggleShowOutsideCanvas ? (
+              <div data-ui="editor.workspace.show-outside-canvas">
+                <ToggleField
+                  presentation="segments"
+                  allowSwitchFallback={false}
+                  label={translate('editor.toolbar.showOutsideCanvas')}
+                  value={showOutsideCanvas}
+                  disabled={!hasImage}
+                  onChange={() => onToggleShowOutsideCanvas()}
+                />
+              </div>
+            ) : null}
           </section>
           <section className="sniptale-parameter-stack">
             <h3 className="m-0 px-2 text-[13px] font-medium leading-8">
@@ -65,24 +86,27 @@ export function CompactWorkspacePopoverContent({
                 {command.active === undefined ? (
                   renderFloatingToolbarCommandBody(command, { hideLabel: true })
                 ) : (
-                  <div
-                    data-inspector-toggle
-                    className="sniptale-parameter-row sniptale-boolean-parameter"
-                  >
-                    <span className="sniptale-parameter-name">{command.title}</span>
-                    <div className="sniptale-parameter-value">
-                      <ProductGlassSwitch
-                        aria-label={command.title}
-                        aria-pressed={command.active}
-                        on={command.active}
-                        disabled={command.disabled}
-                        onClick={() => void command.onClick?.()}
-                      />
-                    </div>
-                  </div>
+                  <ToggleField
+                    presentation="segments"
+                    label={command.title}
+                    value={command.active}
+                    disabled={command.disabled}
+                    onChange={() => void command.onClick?.()}
+                  />
                 )}
               </div>
             ))}
+            {compactViewControls && onToggleMagnet ? (
+              <div data-ui="editor.workspace.magnet">
+                <ToggleField
+                  presentation="segments"
+                  label={translate('editor.toolbar.magnetMode')}
+                  value={magnetEnabled}
+                  disabled={!hasImage}
+                  onChange={() => onToggleMagnet()}
+                />
+              </div>
+            ) : null}
           </section>
         </div>
       </section>

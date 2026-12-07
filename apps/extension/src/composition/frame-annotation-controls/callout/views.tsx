@@ -8,7 +8,7 @@ import {
   ProductGlassPresetList,
   ProductGlassPresetMeta,
 } from '@sniptale/ui/product-glass-controls';
-import { CopyPlus, Eye, EyeOff, RotateCcw } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 import { getCalloutPresetDisplayName } from '../../../features/highlighter/callout-presets/display-name';
 import { translate, useAppLocale } from '../../../platform/i18n';
 import { CalloutPresetPreview } from '../../../ui/highlighter-preset-editor/callout/thumbnail';
@@ -30,9 +30,9 @@ import {
 export function CalloutPresetSection(props: {
   activePresetId?: string;
   onApplyPreset: (preset: CalloutPreset) => void;
-  onForkPreset: (preset: CalloutPreset) => void;
+  onForkPreset?: (preset: CalloutPreset) => void;
   onResetPreset?: ((preset: CalloutPreset) => void) | undefined;
-  onTogglePreset: (preset: CalloutPreset) => void;
+  onTogglePreset?: (preset: CalloutPreset) => void;
   pendingPresetIds: ReadonlySet<string>;
   presets: CalloutPreset[];
   error: string | null;
@@ -42,7 +42,6 @@ export function CalloutPresetSection(props: {
   const locale = useAppLocale();
   const [query, setQuery] = useState('');
   const tagState = useAnnotationTemplateTagState();
-  const enabledPresetCount = props.presets.filter((preset) => preset.enabled !== false).length;
   const opening = useOpeningPresetSelection(props.presets, props.activePresetId);
   const orderedPresets = queryAnnotationTemplateValues({
     activeFilterTagIds: tagState.state.activeFilterTagIds,
@@ -68,15 +67,20 @@ export function CalloutPresetSection(props: {
         query={query}
         tags={tagState.state.tags}
       >
-        <ProductGlassPresetList className="sniptale-callout-preset-list" scrollable variant="menu">
+        <ProductGlassPresetList className="sniptale-callout-preset-list" variant="menu">
           {orderedPresets.map((preset) => {
             const pending = props.pendingPresetIds.has(preset.id);
             const disabled = preset.enabled === false;
             const displayName = getCalloutPresetDisplayName(preset, locale);
+            const hasResetAction =
+              preset.origin === 'system' &&
+              preset.customized === true &&
+              Boolean(props.onResetPreset);
             return (
               <div
                 className="sniptale-callout-preset-row"
                 data-disabled={disabled ? 'true' : undefined}
+                data-has-actions={hasResetAction ? 'true' : undefined}
                 key={preset.id}
               >
                 <ProductGlassPresetItem
@@ -99,23 +103,8 @@ export function CalloutPresetSection(props: {
                     />
                   </ProductGlassPresetMeta>
                 </ProductGlassPresetItem>
-                <span className="sniptale-callout-preset-actions">
-                  <ProductActionButton
-                    compact
-                    tone="secondary"
-                    aria-label={translate('content.templateFork.fork')}
-                    className="sniptale-callout-preset-action"
-                    data-template-fork-source={preset.id}
-                    disabled={pending}
-                    onClick={() => props.onForkPreset(preset)}
-                    title={translate('content.templateFork.fork')}
-                    type="button"
-                  >
-                    <CopyPlus size={15} />
-                  </ProductActionButton>
-                  {preset.origin === 'system' &&
-                  preset.customized === true &&
-                  props.onResetPreset ? (
+                {hasResetAction ? (
+                  <span className="sniptale-callout-preset-actions">
                     <ProductActionButton
                       compact
                       tone="secondary"
@@ -128,24 +117,8 @@ export function CalloutPresetSection(props: {
                     >
                       <RotateCcw size={15} />
                     </ProductActionButton>
-                  ) : null}
-                  <ProductActionButton
-                    compact
-                    tone="secondary"
-                    aria-label={translate(
-                      disabled ? 'content.callout.showPreset' : 'content.callout.hidePreset'
-                    )}
-                    className="sniptale-callout-preset-action"
-                    disabled={pending || (!disabled && enabledPresetCount <= 1)}
-                    onClick={() => props.onTogglePreset(preset)}
-                    title={translate(
-                      disabled ? 'content.callout.showPreset' : 'content.callout.hidePreset'
-                    )}
-                    type="button"
-                  >
-                    {disabled ? <Eye size={15} /> : <EyeOff size={15} />}
-                  </ProductActionButton>
-                </span>
+                  </span>
+                ) : null}
               </div>
             );
           })}
