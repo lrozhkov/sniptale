@@ -34,11 +34,11 @@ function Harness() {
   const state = useVideoEditorPreviewPreferences();
   return (
     <>
-      <output data-state>{`${state.preferences.mode}:${String(state.saveFailed)}`}</output>
+      <output data-state>{`${state.preferences.rasterPreset}:${String(state.saveFailed)}`}</output>
       <button
         type="button"
         data-update
-        onClick={() => state.updatePreferences({ mode: 'cache' })}
+        onClick={() => state.updatePreferences({ rasterPreset: '1080p' })}
       />
       <button type="button" data-retry onClick={state.retrySave} />
     </>
@@ -78,20 +78,20 @@ it('keeps the selected behavior and exposes a retry after a durable save failure
     container.querySelector<HTMLButtonElement>('[data-update]')?.click();
     await Promise.resolve();
   });
-  expect(container.querySelector('[data-state]')?.textContent).toBe('cache:true');
+  expect(container.querySelector('[data-state]')?.textContent).toBe('1080p:true');
   expect(mocks.toastError).toHaveBeenCalledOnce();
 
   await act(async () => {
     container.querySelector<HTMLButtonElement>('[data-retry]')?.click();
     await Promise.resolve();
   });
-  expect(container.querySelector('[data-state]')?.textContent).toBe('cache:false');
+  expect(container.querySelector('[data-state]')?.textContent).toBe('1080p:false');
   expect(mocks.save).toHaveBeenCalledTimes(2);
   expect(mocks.save).toHaveBeenLastCalledWith({
     showFrameRate: false,
     frameRate: 'project',
-    mode: 'cache',
-    rasterPreset: '720p',
+    mode: 'live',
+    rasterPreset: '1080p',
     zoom: 'fit',
   });
 });

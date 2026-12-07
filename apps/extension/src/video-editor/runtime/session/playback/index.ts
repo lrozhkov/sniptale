@@ -131,8 +131,7 @@ function usePlaybackSeek(
     latestStateRef,
     handlersRef,
     project,
-    playback.isPlaying &&
-      (phase === 'live' || phase === 'cached-frame-playback' || phase === 'cached-video-playback')
+    playback.isPlaying && phase === 'live'
   );
   usePlaybackShortcuts(
     latestStateRef,

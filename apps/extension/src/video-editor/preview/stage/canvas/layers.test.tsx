@@ -114,7 +114,6 @@ it('composites translucent scene pixels once against the opaque video display ma
       videoRefs={{ current: {} }}
       canvasRef={createRef<HTMLCanvasElement>()}
       assetUrls={{}}
-      cachedVideo={null}
       currentTime={0}
       isPlaying={false}
     />

@@ -1,27 +1,18 @@
 import { resolvePreparedPreviewRollout } from '../../../../workflows/video/preview-rollout';
-import { createNativeGlTrackCanvas } from '../../../../workflows/video/native-composition/gl-track-canvas';
 import type { GpuPreviewFramePresenter } from '../../../../features/video/composition/canvas/preview-presentation';
-import { createVideoPreviewCompositionJoinRenderer } from './joins';
-import { createVideoProjectWatermarkRenderer } from '../../../../features/video/composition/canvas/project-watermark';
-import { loadVideoEditorAssetBlob } from '../../../runtime/session/asset-urls';
-import { createReviewSpatialSession } from '../../../../workflows/video-review/spatial-render-session';
-import type { ReviewSpatialRenderer } from '../../../../features/video/composition/canvas/spatial-renderer';
+import { createNativePreviewCompositionSession } from './joins';
 import { usePreviewFrameRate } from '../frame-rate';
-import { useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react';
 
 import {
   createVideoEditorEffectRuntime,
   createVideoEditorEffectPreparationExecutor,
   type VideoEditorEffectRuntime,
 } from '../../../runtime/effect-runtime';
-import { renderPreviewScene, PreviewGpuSerialFallback } from './render-preview';
-import { prepareNativePreviewSceneFrame } from '../../../../workflows/video/native-composition/frame-plan';
+import { type renderPreviewScene, PreviewGpuSerialFallback } from './render-preview';
 import { createPreviewSceneRenderScheduler } from './render-scheduler';
 import type { PreviewSceneRenderJob } from './render-scheduler';
 import type { PreviewStageCanvasSceneParams } from './types';
-import { createVideoPreviewRenderRevision } from '../../cache/revision';
-import { createVideoPreviewExactFrameRenderer } from '../../cache/render';
-import { createVideoProjectCaptionRenderer } from '../../../../workflows/video-review/project-captions';
 import { createNativeGpuPreviewRenderer } from '../../../../workflows/video/native-composition/gpu-preview';
 import { resolveActivePreviewClips } from '../runtime/index';
 import { canRenderActivePreviewVideos } from './video-frame';
@@ -37,46 +28,25 @@ export function usePreviewStageCanvasRender(
   }
 ): void {
   const effectRuntimeRef = usePreviewEffectRuntimeRef();
-  const sourceTimelineFps = params.sourceRuntime?.timelineFps;
-  const renderRevision = useMemo(
-    () =>
-      params.previewMode === 'cache' && !params.previewCacheBypass
-        ? createVideoPreviewRenderRevision(
-            params.project,
-            params.previewRenderer,
-            sourceTimelineFps
-          )
-        : Promise.resolve('preview-cache-bypass'),
-    [
-      params.previewCacheBypass,
-      params.previewMode,
-      params.previewRenderer,
-      params.project,
-      sourceTimelineFps,
-    ]
-  );
   usePreviewEffectRuntimeRetry(effectRuntimeRef, params.effectRuntimeFeedback.retryVersion);
   const renderSchedulerRef = usePreviewRenderSchedulerRef(
     params.effectRuntimeFeedback.onFailure,
     params.effectRuntimeFeedback.onRecovery,
-    params.previewExactFrameCache,
     params.effectRuntimeFeedback.retryVersion,
     params.previewRenderer ?? 'gpu'
   );
 
-  usePreviewStageRenderEffect(params, effectRuntimeRef, renderRevision, renderSchedulerRef);
+  usePreviewStageRenderEffect(params, effectRuntimeRef, renderSchedulerRef);
 }
 
 function usePreviewStageRenderEffect(
   params: Parameters<typeof usePreviewStageCanvasRender>[0],
   effectRuntimeRef: MutableRefObject<VideoEditorEffectRuntime | null>,
-  renderRevision: Promise<string>,
   renderSchedulerRef: ReturnType<typeof usePreviewRenderSchedulerRef>
 ): void {
   const registerPlaybackRequest = params.registerPlaybackRequest;
-  const direct =
-    !!registerPlaybackRequest && params.isPlaying === true && params.previewMode !== 'cache';
-  const committed = useRef({ params, renderRevision });
+  const direct = !!registerPlaybackRequest && params.isPlaying === true;
+  const committed = useRef({ params });
   const lastRequest = useRef<{
     projectId: string;
     generation: number;
@@ -94,7 +64,7 @@ function usePreviewStageRenderEffect(
     []
   );
   useLayoutEffect(() => {
-    committed.current = { params, renderRevision };
+    committed.current = { params };
   });
 
   const enqueue = (
@@ -103,14 +73,9 @@ function usePreviewStageRenderEffect(
     transportTime?: number,
     transportEnd?: number
   ) => {
-    const { params: current, renderRevision: revision } = committed.current;
+    const { params: current } = committed.current;
     const canvas = current.canvasRef.current;
-    if (
-      !canvas ||
-      !current.videoFrameState.canRender ||
-      current.canRenderCursorFrame?.(time) === false
-    )
-      return;
+    if (!canvas || !current.videoFrameState.canRender) return;
     const framePresenter = current.framePresenterRef?.current;
     if (requireCurrentDependencies && !current.sourceRuntime?.selected) {
       const needed = resolveActivePreviewClips(current.project, time);
@@ -137,8 +102,7 @@ function usePreviewStageRenderEffect(
         sourceRuntime: current.sourceRuntime,
         isPlaying: current.isPlaying === true,
         previewRasterSize: current.previewRasterSize,
-        previewCacheBypass: current.previewCacheBypass,
-        previewMode: current.previewMode,
+        previewInteractionActive: current.previewInteractionActive,
         previewRenderer: current.previewRenderer ?? 'gpu',
         project: current.project,
         effectPreparationProject: current.effectPreparationProject,
@@ -146,7 +110,6 @@ function usePreviewStageRenderEffect(
         renderGeneration: current.renderGenerationRef?.current ?? current.renderGeneration ?? 0,
         runtimeVersion: current.effectRuntimeFeedback.retryVersion,
         layoutVersion: current.resizeVersion,
-        renderRevision: revision,
         stage: current.stageRef.current,
         videoRefs: current.videoRefs,
       })
@@ -199,7 +162,7 @@ function usePreviewStageRenderEffect(
       !!current.transformInteraction &&
       current.isPlaying !== true &&
       current.previewRenderer === 'gpu' &&
-      current.previewCacheBypass === true;
+      current.previewInteractionActive === true;
     // A committed gesture replacement can retain its predecessor; other requests cancel first.
     if (!transform) previous?.();
     cancelRender.current =
@@ -218,7 +181,6 @@ function usePreviewStageRenderEffect(
     direct,
     effectTime,
     params.canvasRef,
-    params.canRenderCursorFrame,
     params.framePresenterRef,
     params.onCameraPresented,
     params.readAudioOutputDelay,
@@ -232,9 +194,8 @@ function usePreviewStageRenderEffect(
     params.effectPreparationProject,
     params.transformInteraction,
     activeClipKey,
-    params.previewMode,
     params.previewRenderer,
-    params.previewCacheBypass,
+    params.previewInteractionActive,
     params.previewRasterSize,
     params.renderGeneration,
     params.resizeVersion,
@@ -243,7 +204,6 @@ function usePreviewStageRenderEffect(
     params.stageRef,
     params.videoFrameState,
     params.videoRefs,
-    renderRevision,
   ]);
 }
 
@@ -275,8 +235,7 @@ function createPreviewStageCanvasRenderJob(args: {
   isPlaying: boolean;
   sourceRuntime: PreviewStageCanvasSceneParams['sourceRuntime'];
   previewRasterSize: PreviewStageCanvasSceneParams['previewRasterSize'];
-  previewCacheBypass: PreviewStageCanvasSceneParams['previewCacheBypass'];
-  previewMode: PreviewStageCanvasSceneParams['previewMode'];
+  previewInteractionActive: PreviewStageCanvasSceneParams['previewInteractionActive'];
   previewRenderer: PreviewStageCanvasSceneParams['previewRenderer'];
   project: PreviewStageCanvasSceneParams['project'];
   effectPreparationProject?: PreviewStageCanvasSceneParams['effectPreparationProject'];
@@ -284,7 +243,6 @@ function createPreviewStageCanvasRenderJob(args: {
   renderGeneration: number;
   runtimeVersion: number;
   layoutVersion: number;
-  renderRevision: Promise<string>;
   stage: HTMLDivElement | null;
   videoRefs: PreviewStageCanvasSceneParams['videoRefs'];
 }): PreviewSceneRenderJob {
@@ -318,17 +276,15 @@ function createPreviewStageCanvasRenderJob(args: {
     isEffectRuntimeFrame: args.project.effectInstances?.some(({ enabled }) => enabled) === true,
     isPlaybackFrame: args.isPlaying === true,
     ...(args.previewRasterSize ? { previewRasterSize: args.previewRasterSize } : {}),
-    ...(args.previewCacheBypass === undefined
+    ...(args.previewInteractionActive === undefined
       ? {}
-      : { previewCacheBypass: args.previewCacheBypass }),
-    ...(args.previewMode ? { previewMode: args.previewMode } : {}),
+      : { previewInteractionActive: args.previewInteractionActive }),
     project: args.project,
     effectPreparationProject: args.effectPreparationProject,
     transformInteraction: args.transformInteraction,
     renderGeneration: args.renderGeneration,
     runtimeVersion: args.runtimeVersion,
     layoutVersion: args.layoutVersion,
-    renderRevision: args.renderRevision,
     signal: controller.signal,
     stage: args.stage,
     videoRefs: args.videoRefs,
@@ -338,7 +294,6 @@ function createPreviewStageCanvasRenderJob(args: {
 function usePreviewRenderSchedulerRef(
   onFailure: PreviewStageCanvasSceneParams['effectRuntimeFeedback']['onFailure'],
   onRecovery: PreviewStageCanvasSceneParams['effectRuntimeFeedback']['onRecovery'],
-  exactFrameCache: PreviewStageCanvasSceneParams['previewExactFrameCache'],
   retryVersion: number,
   renderer: VideoPreviewRenderer
 ): MutableRefObject<ReturnType<typeof createPreviewSceneRenderScheduler>> {
@@ -348,25 +303,13 @@ function usePreviewRenderSchedulerRef(
   const feedbackRef = useRef({ onFailure, onRecovery });
   feedbackRef.current = { onFailure, onRecovery };
   const schedulerRef = useRef<ReturnType<typeof createPreviewSceneRenderScheduler> | null>(null);
-  const captionsRef = useRef<ReturnType<typeof createVideoProjectCaptionRenderer> | null>(null);
-  const watermarkRef = useRef<ReturnType<typeof createVideoProjectWatermarkRenderer> | null>(null);
-  const joinsRef = useRef<ReturnType<typeof createVideoPreviewCompositionJoinRenderer> | null>(
+  const compositionRef = useRef<ReturnType<typeof createNativePreviewCompositionSession> | null>(
     null
   );
-  const stagingRef = useRef<HTMLCanvasElement | null>(null);
-  const spatialRef = useRef<ReviewSpatialRenderer | null>(null);
-  const transitionRef = useRef<ReturnType<typeof createNativeGlTrackCanvas> | null>(null);
   const gpuRef = useRef<ReturnType<typeof createNativeGpuPreviewRenderer> | null>(null);
-  const cacheRendererRef = useRef<ReturnType<typeof createVideoPreviewExactFrameRenderer> | null>(
-    null
-  );
   const retryRef = useRef({ version: retryVersion, renderer });
   const serialFallbackRef = useRef(false);
   if (!schedulerRef.current) {
-    const captionRenderer = createVideoProjectCaptionRenderer();
-    captionsRef.current = captionRenderer;
-    const watermarkRenderer = createVideoProjectWatermarkRenderer(loadVideoEditorAssetBlob);
-    watermarkRef.current = watermarkRenderer;
     const mountedGpu = (input: Parameters<typeof renderPreviewScene>[0]) => {
       if (input.previewRenderer !== 'legacy')
         gpuRef.current ??= createNativeGpuPreviewRenderer(undefined, {
@@ -391,18 +334,11 @@ function usePreviewRenderSchedulerRef(
           gpu ? { ...input, gpuPreview: gpu } : input,
           serialFallbackRef.current,
           gpu?.acceptsNativeFrames === true,
-          joinsRef
+          compositionRef
         );
       },
       onError: (error) => {
-        joinsRef.current?.clear();
-        cacheRendererRef.current?.clear();
-        watermarkRenderer.clear();
-        const spatial = spatialRef.current;
-        spatialRef.current = null;
-        spatial?.dispose();
-        transitionRef.current?.dispose();
-        transitionRef.current = null;
+        compositionRef.current?.clear();
         gpuRef.current?.dispose();
         gpuRef.current = null;
         feedbackRef.current.onFailure('visual', error);
@@ -417,7 +353,9 @@ function usePreviewRenderSchedulerRef(
               if (job.canvas.width !== width) job.canvas.width = width;
               if (job.canvas.height !== height) job.canvas.height = height;
             }
-            job.onCameraPresented?.(presentation.camera, presentation.time);
+            if (presentation.facts)
+              job.onCameraPresented?.(presentation.camera, presentation.time, presentation.facts);
+            else job.onCameraPresented?.(presentation.camera, presentation.time);
           };
           if (job.framePresenter) {
             job.framePresenter.publish(
@@ -427,83 +365,34 @@ function usePreviewRenderSchedulerRef(
             );
             transferred = presentation.output !== undefined;
           } else acceptGeometry();
+          if (presentation.historyFailures?.camera)
+            feedbackRef.current.onFailure(
+              'camera-history',
+              presentation.historyFailures.camera.error
+            );
+          else feedbackRef.current.onRecovery('camera-history');
+          if (presentation.historyFailures?.recording)
+            feedbackRef.current.onFailure(
+              'recording-history',
+              presentation.historyFailures.recording.error
+            );
+          else feedbackRef.current.onRecovery('recording-history');
           if (presentation.renderer) frameRateRef.current?.reportRenderer(presentation.renderer);
         }
         feedbackRef.current.onRecovery('visual');
-        if (job.isPlaybackFrame && job.previewMode !== 'cache') frameRateRef.current?.record();
+        if (job.isPlaybackFrame) frameRateRef.current?.record();
         return transferred;
       },
-      render: (job) => {
-        if (
-          !job.signal?.aborted &&
-          typeof job.effectRuntimeExecutor === 'function' &&
-          job.previewRenderer !== 'legacy' &&
-          job.project.effectInstances?.some(
-            (instance) =>
-              instance.enabled &&
-              instance.kind === 'standalone' &&
-              job.project.clips.some(
-                (clip) =>
-                  clip.type === 'EFFECT' &&
-                  clip.effectInstanceId === instance.id &&
-                  job.project.tracks.some(({ id, visible }) => id === clip.trackId && visible)
-              )
-          )
-        )
-          job.effectRuntimeExecutor();
-        const render = (input: Parameters<typeof renderPreviewScene>[0]) => {
-          joinsRef.current ??= createVideoPreviewCompositionJoinRenderer(
-            renderPreviewScene,
-            prepareNativeSceneSources
-          );
-          const gpu = mountedGpu(input);
-          return joinsRef.current.render({
-            ...input,
-            ...(gpu ? { gpuPreview: gpu } : {}),
-            gpuOnly:
-              input.previewRenderer !== 'legacy' &&
-              input.previewMode !== 'cache' &&
-              !serialFallbackRef.current &&
-              gpuRef.current?.acceptsNativeFrames === true,
-            captionRenderer,
-            watermarkRenderer,
-            transitionRenderer: () => {
-              input.signal?.throwIfAborted();
-              transitionRef.current ??= createNativeGlTrackCanvas(input.canvas.ownerDocument);
-              return transitionRef.current;
-            },
-            spatialRenderer: () => {
-              input.signal?.throwIfAborted();
-              if (spatialRef.current) return spatialRef.current;
-              const renderer: ReviewSpatialRenderer = createReviewSpatialSession(() => {
-                if (spatialRef.current !== renderer) return;
-                spatialRef.current = null;
-                renderer.dispose();
-                feedbackRef.current.onFailure('visual', new Error('Perspective context was lost.'));
-              });
-              spatialRef.current = renderer;
-              return renderer;
-            },
-            stagingCanvas: () => {
-              if (stagingRef.current?.ownerDocument === input.canvas.ownerDocument)
-                return stagingRef.current;
-              if (stagingRef.current) {
-                stagingRef.current.width = 0;
-                stagingRef.current.height = 0;
-              }
-              stagingRef.current = input.canvas.ownerDocument.createElement('canvas');
-              stagingRef.current.width = 0;
-              stagingRef.current.height = 0;
-              return stagingRef.current;
-            },
-          });
-        };
-        if (!exactFrameCache) return render(job);
-        cacheRendererRef.current ??= createVideoPreviewExactFrameRenderer();
-        return cacheRendererRef.current.render({
-          cache: exactFrameCache,
-          job,
-          render,
+      render: (input) => {
+        compositionRef.current ??= createNativePreviewCompositionSession();
+        const gpu = mountedGpu(input);
+        return compositionRef.current.render({
+          ...input,
+          ...(gpu ? { gpuPreview: gpu } : {}),
+          gpuOnly:
+            input.previewRenderer !== 'legacy' &&
+            !serialFallbackRef.current &&
+            gpuRef.current?.acceptsNativeFrames === true,
         });
       },
     });
@@ -512,14 +401,7 @@ function usePreviewRenderSchedulerRef(
     if (retryRef.current.version === retryVersion && retryRef.current.renderer === renderer) return;
     retryRef.current = { version: retryVersion, renderer };
     serialFallbackRef.current = false;
-    watermarkRef.current?.clear();
-    joinsRef.current?.clear();
-    cacheRendererRef.current?.clear();
-    const spatial = spatialRef.current;
-    spatialRef.current = null;
-    spatial?.dispose();
-    transitionRef.current?.dispose();
-    transitionRef.current = null;
+    compositionRef.current?.clear();
     gpuRef.current?.dispose();
     gpuRef.current = null;
   }, [retryVersion, renderer]);
@@ -527,24 +409,10 @@ function usePreviewRenderSchedulerRef(
     const scheduler = schedulerRef.current;
     return () => {
       scheduler?.dispose();
-      cacheRendererRef.current?.dispose();
-      cacheRendererRef.current = null;
-      joinsRef.current?.dispose();
-      joinsRef.current = null;
-      captionsRef.current?.clear();
-      watermarkRef.current?.clear();
-      const spatial = spatialRef.current;
-      spatialRef.current = null;
-      spatial?.dispose();
-      transitionRef.current?.dispose();
-      transitionRef.current = null;
+      compositionRef.current?.dispose();
+      compositionRef.current = null;
       gpuRef.current?.dispose();
       gpuRef.current = null;
-      if (stagingRef.current) {
-        stagingRef.current.width = 0;
-        stagingRef.current.height = 0;
-        stagingRef.current = null;
-      }
     };
   }, []);
   return schedulerRef as MutableRefObject<ReturnType<typeof createPreviewSceneRenderScheduler>>;
@@ -582,33 +450,12 @@ function prepareNativeSceneJob(
   input: Parameters<typeof renderPreviewScene>[0],
   serialFallback: boolean,
   nativeFrames: boolean,
-  joins: MutableRefObject<ReturnType<typeof createVideoPreviewCompositionJoinRenderer> | null>
+  composition: MutableRefObject<ReturnType<typeof createNativePreviewCompositionSession> | null>
 ) {
-  if (
-    !input.sourceRuntime?.selected &&
-    (serialFallback ||
-      input.previewRenderer === 'legacy' ||
-      input.previewMode === 'cache' ||
-      !nativeFrames)
-  )
-    return undefined;
-  joins.current ??= createVideoPreviewCompositionJoinRenderer(
-    renderPreviewScene,
-    prepareNativeSceneSources
-  );
-  return joins.current.prepare({
+  if (!input.sourceRuntime?.selected) return undefined;
+  composition.current ??= createNativePreviewCompositionSession();
+  return composition.current.prepare({
     ...input,
-    gpuOnly:
-      nativeFrames &&
-      !serialFallback &&
-      input.previewRenderer !== 'legacy' &&
-      input.previewMode !== 'cache',
-  });
-}
-
-/** Keep replaceable playback lookahead limited to source and geometry preparation. */
-function prepareNativeSceneSources(input: Parameters<typeof renderPreviewScene>[0]) {
-  return prepareNativePreviewSceneFrame(input, {
-    deferEffectRendering: Boolean(input.effectPreparation),
+    gpuOnly: nativeFrames && !serialFallback && input.previewRenderer !== 'legacy',
   });
 }

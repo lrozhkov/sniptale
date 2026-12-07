@@ -997,7 +997,6 @@ it.each([
   'provenance',
   'runtime',
   'renderer',
-  'cache',
   'paused',
 ] as const)('retires advisory context immediately for %s invalidation', async (kind) => {
   const render = vi.fn<Parameters<typeof createPreviewSceneRenderScheduler>[0]['render']>(
@@ -1035,13 +1034,12 @@ it.each([
       : {}),
     ...(kind === 'runtime' ? { runtimeVersion: 1 } : {}),
     ...(kind === 'renderer' ? { previewRenderer: 'legacy' } : {}),
-    ...(kind === 'cache' ? { previewMode: 'cache' } : {}),
     ...(kind === 'paused' ? { isPlaybackFrame: false } : {}),
   };
   scheduler.enqueue(next);
   expect(context.signal.aborted).toBe(true);
   await admit();
-  if (kind === 'renderer' || kind === 'cache' || kind === 'paused')
+  if (kind === 'renderer' || kind === 'paused')
     expect(render.mock.lastCall![0]).not.toHaveProperty('effectPreparation');
   scheduler.dispose();
 });
@@ -1068,7 +1066,6 @@ it('keeps advisory provenance while a hydrated view invalidates foreground rende
     ...first,
     project: { ...first.project },
     previewRasterSize: { ...first.previewRasterSize },
-    renderRevision: Promise.resolve('unchanged-content'),
     onCameraPresented: vi.fn(),
     currentTime: 12.15,
     controller: new AbortController(),
@@ -1163,7 +1160,7 @@ it('publishes intermediate gesture poses while retaining only the latest pending
     ...createJob(2.5),
     transformInteraction: { clipId: 'clip' },
     previewRenderer: 'gpu' as const,
-    previewCacheBypass: true,
+    previewInteractionActive: true,
   };
   const cleanup = scheduler.enqueue(first);
   await admit();
@@ -1192,7 +1189,7 @@ it.each(['time', 'generation', 'gesture', 'end', 'layout', 'renderer'] as const)
       ...createJob(2.5),
       transformInteraction: { clipId: 'clip' },
       previewRenderer: 'gpu' as const,
-      previewCacheBypass: true,
+      previewInteractionActive: true,
     };
     scheduler.enqueue(first);
     await admit();
@@ -1228,7 +1225,7 @@ it.each(['pose', 'content', 'source', 'camera', 'raster', 'dispose'] as const)(
       project: createProject([clip]),
       transformInteraction: { clipId: clip.id },
       previewRenderer: 'gpu' as const,
-      previewCacheBypass: true,
+      previewInteractionActive: true,
       previewRasterSize: { width: 1904, height: 1072 },
     };
     scheduler.enqueue(first);
@@ -1247,7 +1244,6 @@ it.each(['pose', 'content', 'source', 'camera', 'raster', 'dispose'] as const)(
         ],
       },
       previewRasterSize: { width: change === 'raster' ? 960 : 1904, height: 1072 },
-      renderRevision: Promise.resolve('new-pose'),
       ...(change === 'source' ? { assetUrls: { changed: 'blob:replacement' } } : {}),
     };
     if (change === 'camera')
@@ -1274,7 +1270,7 @@ it('cancels gesture cleanup when no committed replacement was admitted', async (
     ...createJob(2.5),
     transformInteraction: { clipId: 'clip' },
     previewRenderer: 'gpu' as const,
-    previewCacheBypass: true,
+    previewInteractionActive: true,
   };
   const cleanup = scheduler.enqueue(first);
   await admit();
@@ -1295,7 +1291,7 @@ it('withdraws a retained active cohort when its latest pending replacement is cl
     ...createJob(2.5),
     transformInteraction: { clipId: 'clip' },
     previewRenderer: 'gpu' as const,
-    previewCacheBypass: true,
+    previewInteractionActive: true,
   };
   scheduler.enqueue(first);
   await admit();

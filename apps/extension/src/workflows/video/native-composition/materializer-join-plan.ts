@@ -6,6 +6,7 @@ import type { VideoProjectCompositionJoinPlan } from '../../../features/video/pr
 import type { VideoProject } from '../../../features/video/project/types';
 import type { GlTransitionSelection } from '../../../features/video/project/transition/gl-catalog';
 import type { GpuPreviewRasterProgram } from '../../../features/video/composition/canvas/gpu-preview-types';
+import { hasCursorFollowingCameraAt } from '../../../features/video/composition/motion/camera-interval';
 import { projectMotionSourcePhases } from '../../../features/video/project/motion/source-binding';
 import {
   describeNativeAnnotationFrames,
@@ -17,6 +18,7 @@ import {
 import { acquireNativeSourceExposures, declareNativeSourceExposures } from './source-frames';
 import { collectPreviewImageResourceDemand } from './image-resources';
 import type { PreviewSceneRenderInput } from './types';
+import { preloadNativeEffectTransport } from './effect-preparation';
 
 type RangeFallback = 'first' | 'last';
 type SamplePose = { time: number; fixed: boolean; fallback?: RangeFallback | undefined };
@@ -145,7 +147,8 @@ function describeNativeOutput(
   root: MaterializedOutputNode,
   projectAt: (time: number) => VideoProject
 ) {
-  const exposures = resolveExposures(input, sourcePoses(root).leaves, projectAt);
+  const poses = sourcePoses(root);
+  const exposures = resolveExposures(input, poses.leaves, projectAt);
   const frames = exposures.flatMap(({ passes }) => [
     passes.overlayFrame,
     ...passes.visualPasses.map((pass) => pass.frame),
@@ -162,6 +165,12 @@ function describeNativeOutput(
     exposures,
     sources: declareNativeSourceExposures(input, exposures),
     programs,
+    get cameraFacts() {
+      return [...poses.times].some((time) => hasCursorFollowingCameraAt(projectAt(time), time));
+    },
+    get effectTransport() {
+      return frames.some(({ effectRuntimePlans }) => effectRuntimePlans.length > 0);
+    },
     frames,
     images: collectPreviewImageResourceDemand(frames),
     get annotations() {
@@ -188,6 +197,7 @@ function transitionPrograms(node: MaterializedOutputNode): GlTransitionSelection
 /** Declare upcoming source positions and programs to the mounted frame preparation queue. */
 export function createNativeCompositionPreparation() {
   type Context = NonNullable<PreviewSceneRenderInput['effectPreparation']>['context'];
+  let preparingAnnotation = false;
   let scope:
     | {
         context: Context;
@@ -202,6 +212,8 @@ export function createNativeCompositionPreparation() {
         programs: Set<string>;
         images: Set<string>;
         annotations: Set<string>;
+        cameraFacts: boolean;
+        effectTransport: boolean;
       }
     | undefined;
   const clear = () => {
@@ -210,7 +222,11 @@ export function createNativeCompositionPreparation() {
   };
   return {
     clear,
-    observe(input: PreviewSceneRenderInput, plans: readonly VideoProjectCompositionJoinPlan[]) {
+    observe(
+      input: PreviewSceneRenderInput,
+      plans: readonly VideoProjectCompositionJoinPlan[],
+      prepareCameraFacts?: (signal: AbortSignal) => Promise<unknown>
+    ) {
       const context = input.effectPreparation?.context;
       const runtime = input.sourceRuntime;
       if (!input.isPlaybackFrame || !context?.queue || context.signal.aborted) {
@@ -254,18 +270,16 @@ export function createNativeCompositionPreparation() {
           }
         }
         const currentRoot = resolveMaterializedOutputTree(plans, fps, input.currentTime);
-        const visibleAnnotations = describeNativeOutput(
-          input,
-          currentRoot,
-          () => input.project
-        ).annotations;
+        const current = describeNativeOutput(input, currentRoot, () => input.project);
         scope = {
           context,
           runtime,
           device: input.gpuPreview,
           programs: new Set(),
           images: new Set(),
-          annotations: new Set(visibleAnnotations.map(annotationIdentity)),
+          annotations: new Set(current.annotations.map(annotationIdentity)),
+          cameraFacts: !!prepareCameraFacts && current.cameraFacts,
+          effectTransport: current.effectTransport,
           next: 0,
           fps,
           lastTime: input.currentTime,
@@ -289,6 +303,29 @@ export function createNativeCompositionPreparation() {
         } catch {
           // A bookend can have no sample at this cadence. Its error belongs to the requested frame.
           continue;
+        }
+        if (prepareCameraFacts && !interest.cameraFacts && future.cameraFacts) {
+          interest.cameraFacts = true;
+          context.queue.offer({
+            key: prepareCameraFacts,
+            scope: interest,
+            firstUse,
+            signal: interest.signal,
+            tryStart: () => prepareCameraFacts(interest.signal),
+          });
+        }
+        if (input.effectRuntimeExecutor && !interest.effectTransport && future.effectTransport) {
+          interest.effectTransport = true;
+          context.queue.offer({
+            key: input.effectRuntimeExecutor,
+            scope: interest,
+            firstUse,
+            signal: interest.signal,
+            tryStart() {
+              preloadNativeEffectTransport(input);
+              return false;
+            },
+          });
         }
         const backend = input.gpuPreview?.acquireCompositionBackend;
         const prepareAnnotation = input.gpuPreview?.prepareAnnotation;
@@ -326,18 +363,23 @@ export function createNativeCompositionPreparation() {
               scope: interest,
               signal,
               firstUse,
-              rendersPixels: true,
+              // The isolated worker prepares plans and pipeline descriptors; it does not
+              // submit a presentation or reserve a physical GPU pixel producer.
               expire: () => deadline.abort(),
-              async tryStart(admit) {
-                if (admit?.() === false) return;
-                const lease = await backend(signal);
-                try {
-                  signal.throwIfAborted();
-                  if (lease && admit?.() !== false)
-                    await prepareAnnotation(input, lease.renderer, candidate, signal);
-                } finally {
-                  lease?.release();
-                }
+              tryStart() {
+                if (preparingAnnotation) return undefined;
+                preparingAnnotation = true;
+                return (async () => {
+                  const lease = await backend(signal);
+                  try {
+                    signal.throwIfAborted();
+                    if (lease) await prepareAnnotation(input, lease.renderer, candidate, signal);
+                  } finally {
+                    lease?.release();
+                  }
+                })().finally(() => {
+                  preparingAnnotation = false;
+                });
               },
             });
           }
@@ -431,6 +473,7 @@ export async function captureMaterializedSources(
   if (!acquired) return undefined;
   return {
     root,
+    projects: [...new Set(projects.values())],
     projectAt,
     canShareGpuDraw() {
       return exposures.every(

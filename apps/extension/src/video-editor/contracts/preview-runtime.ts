@@ -10,22 +10,10 @@ export {
   VideoEditorPreviewZoom,
 } from '../../features/video/preview/preferences';
 
-export type VideoEditorPreviewPhase =
-  | 'idle'
-  | 'starting'
-  | 'live'
-  | 'preparing-frame-cache'
-  | 'preparing-video-cache'
-  | 'cached-frame-playback'
-  | 'cached-video-playback'
-  | 'paused-preparation'
-  | 'recovering';
+export type VideoEditorPreviewPhase = 'idle' | 'starting' | 'live' | 'recovering';
 
 export type VideoEditorPreviewPrepareOutcome =
   | 'live-ready'
-  | 'frame-cache-ready'
-  | 'video-cache-ready'
-  | 'capacity-limited'
   | 'unavailable'
   | 'failed'
   | 'cancelled';

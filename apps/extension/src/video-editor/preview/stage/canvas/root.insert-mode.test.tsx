@@ -13,7 +13,6 @@ import { PreviewStageRootSurface } from './root';
 import { createPreviewStageCameraReceiptOwner } from '../runtime/presentation';
 import { createActionPointPlacementMode } from '../../../project/selection/placement';
 import { createPreviewEffectRuntimeFeedbackTestStub } from '../scene/test-support';
-import { createVideoPreviewExactFrameCache } from '../../cache/exact-frame-cache';
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -51,7 +50,6 @@ function createProps(
     audioBankClips: [],
     audioRefs: { current: {} },
     beginInteraction: vi.fn(),
-    cachedVideo: null,
     camera: createCamera(),
     canvasRef: { current: null },
     currentTime: 0,
@@ -69,9 +67,7 @@ function createProps(
     onUpdateClipTransform: vi.fn(),
     onUpdateMotionRegion: vi.fn(),
     placementMode: null,
-    previewCacheBypass: false,
-    previewExactFrameCache: createVideoPreviewExactFrameCache(1024),
-    previewMode: 'live',
+    previewInteractionActive: false,
     previewRasterSize: { height: 100, width: 200 },
     project,
     selectedActionOccurrence: null,

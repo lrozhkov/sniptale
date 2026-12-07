@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
-import React from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createVideoClip } from '../../../../features/video/project/timeline/project-meta.test.helpers';
 import { VideoMotionOverlayZoomMode } from '../../../../features/video/project/types';
@@ -75,24 +72,11 @@ vi.mock('../../../../features/video/composition/timeline/render', () => ({
   resolveVideoCompositionRenderPasses: resolveVideoCompositionRenderPassesMock,
 }));
 import { createEmptyVideoProject } from '../../../../features/video/project/factories/creation';
-import { usePreviewStageCanvasScene } from './index';
-import { createPreviewEffectRuntimeFeedbackTestStub } from './test-support';
+import { renderNativeCompositionScene } from '../../../../workflows/video/native-composition/render-scene';
 
-let container: HTMLDivElement | null = null;
-let root: Root | null = null;
 let originalCanvasClientHeightDescriptor: PropertyDescriptor | undefined;
 let originalCanvasClientWidthDescriptor: PropertyDescriptor | undefined;
 let originalCanvasGetContextDescriptor: PropertyDescriptor | undefined;
-
-class ResizeObserverMock {
-  disconnect() {
-    return undefined;
-  }
-
-  observe() {
-    return undefined;
-  }
-}
 
 function createRenderPass() {
   const camera = {
@@ -134,37 +118,17 @@ function createRenderPass() {
   };
 }
 
-function SceneHarness() {
-  const [video] = React.useState(() => {
-    const element = document.createElement('video');
-    Object.defineProperty(element, 'readyState', { value: 4 });
-    return element;
-  });
-  const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
-  const stageRef = React.useRef<HTMLDivElement | null>(null);
-
-  usePreviewStageCanvasScene({
-    activeClips: [],
-    canvasRef,
+async function renderLockedComposition() {
+  const video = document.createElement('video');
+  Object.defineProperty(video, 'readyState', { value: 4 });
+  await renderNativeCompositionScene({
+    canvas: document.createElement('canvas'),
+    stage: null,
     currentTime: 0,
-    effectRuntimeFeedback: createPreviewEffectRuntimeFeedbackTestStub(),
+    previewRenderer: 'legacy',
     imageBank: {},
     project: createEmptyVideoProject('Scene', 200, 100),
-    stageRef,
     videoRefs: { current: { 'video-1': video } },
-  });
-
-  return (
-    <div ref={stageRef}>
-      <canvas ref={canvasRef} />
-    </div>
-  );
-}
-
-async function renderSceneHarness() {
-  await act(async () => root?.render(<SceneHarness />));
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(20);
   });
 }
 
@@ -178,12 +142,6 @@ function restoreDescriptor(target: object, key: string, descriptor?: PropertyDes
 }
 
 beforeEach(() => {
-  vi.useFakeTimers();
-  container = document.createElement('div');
-  document.body.appendChild(container);
-  root = createRoot(container);
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('ResizeObserver', ResizeObserverMock);
   originalCanvasClientHeightDescriptor = Object.getOwnPropertyDescriptor(
     HTMLCanvasElement.prototype,
     'clientHeight'
@@ -225,12 +183,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  act(() => {
-    root?.unmount();
-  });
-  root = null;
-  container?.remove();
-  container = null;
   restoreDescriptor(
     HTMLCanvasElement.prototype,
     'clientHeight',
@@ -243,7 +195,6 @@ afterEach(() => {
   );
   restoreDescriptor(HTMLCanvasElement.prototype, 'getContext', originalCanvasGetContextDescriptor);
   vi.unstubAllGlobals();
-  vi.useRealTimers();
 });
 
 function createLockedVisualLayers() {
@@ -325,6 +276,6 @@ function expectLockedAnnotationDraws() {
 
 it('renders locked annotation overlays outside the camera scale path', async () => {
   setLockedAnnotationRenderPass();
-  await renderSceneHarness();
+  await renderLockedComposition();
   expectLockedAnnotationDraws();
 });

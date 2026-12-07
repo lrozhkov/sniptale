@@ -27,15 +27,12 @@ import type { VideoEditorObjectTrackActions } from '../../contracts/commands/obj
 import type { PreviewStageGuide } from './canvas/snap';
 import type { PreviewStageImportHandlers } from '../../contracts/insertion';
 import type {
-  VideoEditorPreviewMode,
   VideoPreviewRenderer,
   VideoEditorPreviewFrameRate,
   VideoEditorPreviewRasterPreset,
   VideoEditorPreviewZoom,
 } from '../../contracts/preview-runtime';
 import type { VideoEditorPreviewRasterSize } from './sizing/raster';
-import type { VideoPreviewExactFrameCache } from '../cache/exact-frame-cache';
-import type { PreparedCachedVideoPreview } from '../cache/types';
 import type { VideoEditorPreviewStatus } from '../../contracts/preview-runtime';
 /** One immutable Native request context borrows the mounted source provider. */
 export interface NativePreviewSourceRuntime extends NativePreviewSourceReader {
@@ -78,15 +75,17 @@ export interface PreviewEffectRuntimeFeedback {
 
 /** Camera-relative UI may observe the accepted front without driving its owner every frame. */
 export interface PreviewStageCameraAccess {
-  read(): { readonly camera: VideoCompositionCameraState; readonly time: number } | null;
+  read(): {
+    readonly camera: VideoCompositionCameraState;
+    readonly time: number;
+    readonly facts?: VideoProject | undefined;
+  } | null;
   subscribe(listener: () => void): () => void;
 }
 
 export interface PreviewStageCanvasProps {
   /** Mounted source authority; exact samples do not depend on hidden video readiness. */
   sourceRuntime?: NativePreviewSourceRuntime;
-  /** Admission uses the requested clock time, including requests between React commits. */
-  canRenderCursorFrame?: ((time: number) => boolean) | undefined;
   /** Borrows the mounted renderer's playback request until its cleanup runs. */
   readAudioOutputDelay?: (() => number | undefined) | undefined;
   registerPlaybackRequest?:
@@ -95,7 +94,9 @@ export interface PreviewStageCanvasProps {
       ) => () => void)
     | undefined;
   /** Published only for an accepted completed scene job. */
-  onCameraPresented?: ((camera: VideoCompositionCameraState, time: number) => void) | undefined;
+  onCameraPresented?:
+    | ((camera: VideoCompositionCameraState, time: number, facts?: VideoProject) => void)
+    | undefined;
   activeInsertKind: VideoPreviewCanvasInsertKind | null;
   activeClips: VideoProjectClip[];
   audioBankClips: PreviewStageAudioBankClip[];
@@ -106,7 +107,6 @@ export interface PreviewStageCanvasProps {
   cameraAccess?: PreviewStageCameraAccess | undefined;
   /** A pending paused frame keeps media loading but blocks camera-relative editing. */
   cameraInteractionEnabled?: boolean | undefined;
-  cachedVideo: PreparedCachedVideoPreview | null;
   currentTime: number;
   playbackTime?: VideoEditorPlaybackTimeSource | undefined;
   effectRuntimeFeedback: PreviewEffectRuntimeFeedback;
@@ -145,10 +145,8 @@ export interface PreviewStageCanvasProps {
   ) => void;
   placementMode: VideoEditorPlacementMode | null;
   previewRasterSize: VideoEditorPreviewRasterSize;
-  previewMode: VideoEditorPreviewMode;
   previewRenderer?: VideoPreviewRenderer | undefined;
-  previewCacheBypass: boolean;
-  previewExactFrameCache: VideoPreviewExactFrameCache;
+  previewInteractionActive: boolean;
   renderGenerationRef?: React.MutableRefObject<number>;
   project: VideoProject;
   effectPreparationProject?: VideoProject | undefined;
@@ -185,7 +183,6 @@ export interface PreviewStageSurfaceProps extends PreviewStageCanvasProps {
   onAddTextOverlay: () => string | null;
   onEnableCursorTrack: () => void;
   onImport: PreviewStageImportHandlers;
-  onPreviewModeChange: (mode: VideoEditorPreviewMode) => void;
   onPreviewRendererChange?: ((renderer: VideoPreviewRenderer) => void) | undefined;
   onPreviewPreferencesRetry: () => void;
   onPreviewFrameRateChange?: ((frameRate: VideoEditorPreviewFrameRate) => void) | undefined;
@@ -194,7 +191,6 @@ export interface PreviewStageSurfaceProps extends PreviewStageCanvasProps {
   onSeek: (time: number) => void;
   onSelectScene: () => void;
   onTogglePlay: () => void;
-  previewMode: VideoEditorPreviewMode;
   previewRenderer?: VideoPreviewRenderer | undefined;
   previewPreferencesSaveFailed: boolean;
   previewShowFrameRate?: boolean | undefined;

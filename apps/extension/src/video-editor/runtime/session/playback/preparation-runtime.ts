@@ -28,12 +28,6 @@ export interface PlaybackRequestState {
 
 type PhaseSetter = (phase: VideoEditorPreviewPhase) => void;
 
-function resolvePlayingPhase(outcome: VideoEditorPreviewPrepareOutcome): VideoEditorPreviewPhase {
-  if (outcome === 'frame-cache-ready') return 'cached-frame-playback';
-  if (outcome === 'video-cache-ready') return 'cached-video-playback';
-  return 'live';
-}
-
 function settleCurrentPlayback(refs: PlaybackRuntimeRefs, presentedTime?: number): number {
   const latest = refs.latestStateRef.current;
   const playback = refs.playbackRef.current;
@@ -133,7 +127,7 @@ function completeStart(params: {
   params.refs.handlersRef.current.setCurrentTime(params.time);
   params.refs.handlersRef.current.setPlaying(true);
   beginPlaybackSession(params.refs.playbackRef, params.time);
-  params.setPhase(resolvePlayingPhase(params.outcome));
+  params.setPhase('live');
 }
 
 export function requestPlaybackStart(
@@ -188,7 +182,7 @@ function completeSeek(params: {
     return;
   }
   beginPlaybackSession(params.refs.playbackRef, params.time);
-  params.setPhase(resolvePlayingPhase(params.outcome));
+  params.setPhase('live');
 }
 
 export function requestPlaybackSeek(

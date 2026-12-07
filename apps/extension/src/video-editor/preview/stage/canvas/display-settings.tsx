@@ -12,7 +12,6 @@ import {
 import { translate } from '../../../../platform/i18n';
 import type {
   VideoEditorPreviewFrameRate,
-  VideoEditorPreviewMode,
   VideoPreviewRenderer,
   VideoEditorPreviewRasterPreset,
   VideoEditorPreviewZoom,
@@ -23,8 +22,6 @@ interface PreviewDisplaySettingsProps {
   onFrameRateChange?: (frameRate: VideoEditorPreviewFrameRate) => void;
   renderer?: VideoPreviewRenderer;
   onRendererChange?: (renderer: VideoPreviewRenderer) => void;
-  mode: VideoEditorPreviewMode;
-  onModeChange: (mode: VideoEditorPreviewMode) => void;
   rasterPreset: VideoEditorPreviewRasterPreset;
   onRasterPresetChange: (preset: VideoEditorPreviewRasterPreset) => void;
   zoom: VideoEditorPreviewZoom;
@@ -57,11 +54,6 @@ export function PreviewDisplaySettings(props: PreviewDisplaySettingsProps) {
       : menuRef.current;
     target?.focus({ preventScroll: true });
   }, [open]);
-  const modeLabel = translate(
-    props.mode === 'live'
-      ? 'videoEditor.stage.previewModeLive'
-      : 'videoEditor.stage.previewModeCache'
-  );
   const zoomLabel =
     props.zoom === 'fit' ? translate('videoEditor.stage.previewZoomFit') : props.zoom;
   return (
@@ -83,7 +75,7 @@ export function PreviewDisplaySettings(props: PreviewDisplaySettingsProps) {
         }}
       >
         <span>
-          {modeLabel} · {props.rasterPreset} · {zoomLabel}
+          {props.rasterPreset} · {zoomLabel}
           {props.frameRate && props.frameRate !== 'project' ? ` · ${props.frameRate} fps` : ''}
         </span>
         <ChevronDown size={14} aria-hidden="true" className={open ? 'rotate-180' : ''} />
@@ -199,19 +191,6 @@ function PreviewDisplayChoices(props: PreviewDisplaySettingsProps) {
         </p>
       ) : null}
       <DisplayChoiceSection
-        label={translate('videoEditor.stage.previewMode')}
-        value={props.mode}
-        onChange={props.onModeChange}
-        options={[
-          { value: 'live', label: translate('videoEditor.stage.previewModeLive') },
-          {
-            value: 'cache',
-            label: translate('videoEditor.stage.previewModeCache'),
-            title: translate('videoEditor.stage.previewCacheRetentionDisclosure'),
-          },
-        ]}
-      />
-      <DisplayChoiceSection
         label={translate('videoEditor.stage.previewRaster')}
         value={props.rasterPreset}
         onChange={props.onRasterPresetChange}
@@ -248,7 +227,6 @@ function PreviewDisplayChoices(props: PreviewDisplaySettingsProps) {
         <input
           type="checkbox"
           checked={frameRate?.enabled ?? false}
-          disabled={props.mode !== 'live'}
           onChange={(event) => frameRate?.onChange(event.target.checked)}
           className="m-0 accent-[var(--sniptale-color-accent)]"
         />

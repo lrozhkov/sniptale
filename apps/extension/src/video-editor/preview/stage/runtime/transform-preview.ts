@@ -28,7 +28,7 @@ export function usePreviewStageTransientTransform(
   const [transient, setTransient] = useState<
     TransientTransform | TransientAnchors | TransientControls | null
   >(null);
-  const [cacheBypass, setCacheBypass] = useState(false);
+  const [interacting, setInteracting] = useState(false);
   const [frozenTime, setFrozenTime] = useState<number | null>(null);
   const previewProject = useMemo(() => {
     if (!transient) return project;
@@ -71,10 +71,10 @@ export function usePreviewStageTransientTransform(
   const transformClipId = transient && 'clipId' in transient ? transient.clipId : null;
   const transformInteraction = useMemo(
     () =>
-      cacheBypass && frozenTime !== null && transformClipId
+      interacting && frozenTime !== null && transformClipId
         ? { clipId: transformClipId, project }
         : undefined,
-    [project, cacheBypass, frozenTime, transformClipId]
+    [project, interacting, frozenTime, transformClipId]
   );
   const freezePresentedTime = useCallback((time?: number) => setFrozenTime(pause(time)), [pause]);
   const gestureHooks = useMemo<PreviewTransformGestureHooks>(
@@ -82,7 +82,7 @@ export function usePreviewStageTransientTransform(
       onActivate: (_clipId, presentedTime) => {
         freezePresentedTime(presentedTime);
       },
-      onCacheBypassChange: setCacheBypass,
+      onInteractionActiveChange: setInteracting,
       onPreviewTransform: (clipId, transform) =>
         setTransient(transform ? { clipId, transform } : null),
       onRestore: () => setTransient(null),
@@ -96,12 +96,12 @@ export function usePreviewStageTransientTransform(
   const onPreviewEffectAnchors = useCallback(
     (instanceId: string, anchors: Record<string, { x: number; y: number }> | null) => {
       if (anchors) {
-        setCacheBypass(true);
+        setInteracting(true);
         setTransient({ instanceId, anchors });
       } else {
         setTransient(null);
         setFrozenTime(null);
-        setCacheBypass(false);
+        setInteracting(false);
       }
     },
     []
@@ -110,12 +110,12 @@ export function usePreviewStageTransientTransform(
     (instanceId: string, controls: Record<string, number> | null) => {
       if (controls) {
         setFrozenTime(pause());
-        setCacheBypass(true);
+        setInteracting(true);
         setTransient({ instanceId, controls });
       } else {
         setTransient(null);
         setFrozenTime(null);
-        setCacheBypass(false);
+        setInteracting(false);
       }
     },
     [pause]
@@ -124,7 +124,7 @@ export function usePreviewStageTransientTransform(
     onBeginEffectAnchorDrag: freezePresentedTime,
     onPreviewEffectAnchors,
     onPreviewEffectControls,
-    cacheBypass,
+    interacting,
     currentTime: frozenTime ?? currentTime,
     gestureHooks,
     previewProject,

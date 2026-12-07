@@ -272,7 +272,7 @@ it('cancels the registered preview preparation when its project is cleared', asy
   expect(runtime.cancel).toHaveBeenCalledOnce();
 });
 
-it('keeps the ticker active after cached-frame playback preparation', async () => {
+it('keeps the ticker active after live playback preparation', async () => {
   const useVideoEditorPlayback = await importPlaybackHook();
   const project = createRerenderProject();
   let controller: ReturnType<typeof useVideoEditorPlayback> | null = null;
@@ -282,7 +282,7 @@ it('keeps the ticker active after cached-frame playback preparation', async () =
   });
   const runtime = {
     cancel: vi.fn(),
-    prepare: vi.fn().mockResolvedValue('frame-cache-ready' as const),
+    prepare: vi.fn().mockResolvedValue('live-ready' as const),
     present: vi.fn(),
     settle: vi.fn(),
     subscribe: vi.fn(),

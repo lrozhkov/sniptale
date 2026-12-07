@@ -21,7 +21,6 @@ import type { VideoEditorPlacementMode } from '../../../contracts/placement';
 import type { VideoEditorPlaybackRange } from '../../../interaction/playback/range';
 import type { PlaybackPreviewRuntime } from '../../../interaction/playback/types';
 import type {
-  VideoEditorPreviewMode,
   VideoPreviewRenderer,
   VideoEditorPreviewFrameRate,
   VideoEditorPreviewRasterPreset,
@@ -45,7 +44,6 @@ export interface PreviewStageProps {
   isPlaying: boolean;
   mutePreviewAudio?: boolean;
   playbackRange: VideoEditorPlaybackRange | null;
-  previewMode: VideoEditorPreviewMode;
   previewRenderer?: VideoPreviewRenderer | undefined;
   onPreviewRendererChange?: ((renderer: VideoPreviewRenderer) => void) | undefined;
   previewPreferencesSaveFailed: boolean;
@@ -90,7 +88,6 @@ export interface PreviewStageProps {
   registerPreviewRuntime: (runtime: PlaybackPreviewRuntime | null) => void;
   onSeek: (time: number) => void;
   onPausePlayback: (presentedTime?: number) => number;
-  onPreviewModeChange: (mode: VideoEditorPreviewMode) => void;
   onPreviewPreferencesRetry: () => void;
   onPreviewFrameRateChange?: ((frameRate: VideoEditorPreviewFrameRate) => void) | undefined;
   onPreviewRasterPresetChange: (rasterPreset: VideoEditorPreviewRasterPreset) => void;

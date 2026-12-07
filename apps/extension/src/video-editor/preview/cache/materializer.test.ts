@@ -874,7 +874,7 @@ it('passes prepared recording facts to the scene and clears their reader with th
     await import('../../../features/video/project/recording-events/project-facts');
   const clear = vi.fn();
   const project = createEmptyVideoProject('Events frame');
-  project.duration = 1;
+  project.duration = 5;
   const descriptor = {
     format: 'recording-events-v1' as const,
     formatVersion: 1 as const,
@@ -897,7 +897,7 @@ it('passes prepared recording facts to the scene and clears their reader with th
       signals: [],
     },
   ];
-  const prepared = attachRecordingEventGroups(project, { start: 0, end: 1 }, [
+  const groups = [
     {
       recordingId: 'source',
       sourceInstanceId: 'instance',
@@ -924,8 +924,10 @@ it('passes prepared recording facts to the scene and clears their reader with th
         },
       ],
     },
-  ]);
-  const prepare = vi.fn(async () => prepared);
+  ] as Parameters<typeof attachRecordingEventGroups>[2];
+  const prepare = vi.fn(async (source: VideoProject, range: { start: number; end: number }) =>
+    attachRecordingEventGroups(source, range, groups)
+  );
   vi.spyOn(eventsOwner, 'createRecordingEventsRenderer').mockReturnValue({ prepare, clear });
   const materializer = createVideoPreviewFrameMaterializer({
     ownerDocument: document,
@@ -934,12 +936,23 @@ it('passes prepared recording facts to the scene and clears their reader with th
     rasterSize: { height: 360, width: 640 },
   });
   await materializer.renderFrame(0.1, new AbortController().signal);
-  expect(prepare).toHaveBeenCalledWith(project, { start: 0.1, end: 0.1 }, expect.any(AbortSignal));
+  await materializer.renderFrame(0.2, new AbortController().signal);
+  expect(prepare).toHaveBeenCalledOnce();
+  expect(prepare).toHaveBeenCalledWith(project, { start: 0, end: 2 }, expect.any(AbortSignal));
   const sceneProject = renderPreviewScene.mock.calls.at(-1)?.[0].project;
   expect(
     sceneProject && recordingEventProjectActions(sceneProject).map((event) => event.id)
   ).toEqual(['captured']);
   expect(JSON.stringify(sceneProject)).toBe(JSON.stringify(project));
+  await materializer.renderFrame(2.5, new AbortController().signal);
+  expect(prepare).toHaveBeenCalledTimes(2);
+  await materializer.renderFrame(0.8, new AbortController().signal);
+  expect(prepare).toHaveBeenCalledTimes(2);
+  const edited = { ...project, backgroundColor: '#123456' };
+  expect(materializer.updateProject(edited)).toBe(true);
+  const next = await materializer.renderFrameWithPresentation(0.8, new AbortController().signal);
+  expect(prepare).toHaveBeenCalledTimes(3);
+  expect(next.presentation.facts?.backgroundColor).toBe('#123456');
   materializer.dispose();
   expect(clear).toHaveBeenCalledOnce();
 });
@@ -947,10 +960,9 @@ it('passes prepared recording facts to the scene and clears their reader with th
 it('fails an exact frame when recording history cannot be prepared', async () => {
   const eventsOwner = await import('../../../workflows/video-review/recording-events');
   const error = new Error('Recording history is unavailable');
+  const prepare = vi.fn(async (project: VideoProject) => project).mockRejectedValueOnce(error);
   vi.spyOn(eventsOwner, 'createRecordingEventsRenderer').mockReturnValue({
-    prepare: vi.fn(async () => {
-      throw error;
-    }),
+    prepare,
     clear: vi.fn(),
   });
   const project = createEmptyVideoProject('Unavailable history');
@@ -963,6 +975,9 @@ it('fails an exact frame when recording history cannot be prepared', async () =>
   });
   await expect(materializer.renderFrame(0.1, new AbortController().signal)).rejects.toBe(error);
   expect(renderPreviewScene).not.toHaveBeenCalled();
+  await materializer.renderFrame(0.1, new AbortController().signal);
+  expect(prepare).toHaveBeenCalledTimes(2);
+  expect(renderPreviewScene).toHaveBeenCalledOnce();
   materializer.dispose();
 });
 
@@ -980,7 +995,7 @@ it('returns the prepared camera beside pixels while the canvas-only API uses the
   try {
     const result = await owner.renderFrameWithPresentation(1, new AbortController().signal, camera);
     expect(result.canvas).toBe(owner.canvas);
-    expect(result.presentation).toEqual({ camera, time: 1 });
+    expect(result.presentation).toEqual({ camera, time: 1, facts: project });
     expect(result.presentation.camera).toBe(camera);
     await expect(owner.renderFrame(1, new AbortController().signal, camera)).resolves.toBe(
       owner.canvas
@@ -1038,7 +1053,11 @@ it('opts in only one final materialized UI frame and returns its exact camera/ou
       ui.acquire
     );
     expect(value.canvas).toBe(ui.canvas);
-    expect(value.presentation).toBe(presentation);
+    expect(value.presentation).toEqual({
+      ...presentation,
+      facts: renderPreviewScene.mock.lastCall![0].project,
+    });
+    expect(value.presentation.output).toBe(presentation.output);
     expect(owner.canvas).not.toBe(ui.canvas);
     expect(owner.canvas.getContext('2d')).not.toBeNull();
     expect(ui.release).not.toHaveBeenCalled();
@@ -1246,7 +1265,7 @@ it('prepares project-sized camera geometry before bounded events and cursor fram
   const signal = new AbortController().signal;
   await materializer.renderFrame(0.1, signal);
   await materializer.renderFrame(0.2, signal);
-  expect(order).toEqual(['camera', 'events', 'frame', 'camera', 'events', 'frame']);
+  expect(order).toEqual(['camera', 'events', 'frame']);
   expect(camera).toHaveBeenCalledWith(project, undefined, signal);
   expect(events.mock.calls[0]?.[0]).toBe(prepared);
   expect(preparedProjectCamera(renderPreviewScene.mock.calls.at(-1)![0].project)).toBe(bundle);
@@ -1293,6 +1312,207 @@ it.each(['abort', 'dispose'] as const)(
     expect(clear).toHaveBeenCalledOnce();
   }
 );
+
+it('keeps the live picture without changing the authored camera when archive facts are missing', async () => {
+  const cursorOwner = await import('../../../workflows/video-review/cursor-trajectory');
+  const coverage = await import('../../../features/video/project/cursor-trajectory/project-window');
+  const demand = await import('../../../features/video/composition/motion/camera-interval');
+  const { createVideoProjectMotionRegion } = await import('../../../features/video/project/motion');
+  const project = createEmptyVideoProject('Missing live archive');
+  project.duration = 2;
+  project.motionRegions = [
+    { ...createVideoProjectMotionRegion(project, 0), focusMode: 'CURSOR', duration: 2 },
+  ];
+  vi.spyOn(demand, 'hasCursorFollowingCameraAt').mockImplementation(
+    (source) => source.motionRegions?.some((region) => region.focusMode === 'CURSOR') === true
+  );
+  const covers = vi.spyOn(coverage, 'cursorTrajectoryProjectCoversTime').mockReturnValue(false);
+  const error = new Error('Camera cursor history coverage is unavailable.');
+  const camera = vi.fn(async () => {
+    throw error;
+  });
+  vi.spyOn(cursorOwner, 'createRecordingCursorTrajectoryRenderer').mockReturnValue({
+    prepareCamera: camera,
+    prepare: vi.fn(async (source: VideoProject) => source),
+    clear: vi.fn(),
+  });
+  const owner = createVideoPreviewFrameMaterializer({
+    ownerDocument: document,
+    project,
+    assetUrls: {},
+    allowLiveHistoryFallback: true,
+    rasterSize: { width: 480, height: 360 },
+  });
+  try {
+    const signal = new AbortController().signal;
+    const first = await owner.renderFrameWithPresentation(0.1, signal);
+    expect(first.presentation.historyFailures?.camera?.error).toBe(error);
+    expect(first.presentation.facts?.motionRegions?.[0]?.focusMode).toBe('MANUAL');
+    expect(project.motionRegions?.[0]?.focusMode).toBe('CURSOR');
+    expect(renderPreviewScene).toHaveBeenCalledOnce();
+    await owner.renderFrameWithPresentation(0.2, signal);
+    expect(camera).toHaveBeenCalledOnce();
+    covers.mockReturnValue(true);
+    await expect(owner.renderFrameWithPresentation(1.5, signal)).rejects.toBe(error);
+    expect(project.motionRegions?.[0]?.focusMode).toBe('CURSOR');
+    expect(renderPreviewScene).toHaveBeenCalledTimes(2);
+  } finally {
+    owner.dispose();
+  }
+});
+
+it('preserves live source and available cursor facts when event history fails, but not for strict export', async () => {
+  const eventsOwner = await import('../../../workflows/video-review/recording-events');
+  const cursorOwner = await import('../../../workflows/video-review/cursor-trajectory');
+  const project = createEmptyVideoProject('Missing event archive');
+  project.duration = 5;
+  const error = new Error('Recording events are unavailable.');
+  const loadEvents = vi.fn(async (source: VideoProject) => source).mockRejectedValueOnce(error);
+  vi.spyOn(eventsOwner, 'createRecordingEventsRenderer').mockReturnValue({
+    prepare: loadEvents,
+    clear: vi.fn(),
+  });
+  const loadCursor = vi.fn(async (source: VideoProject) => ({
+    ...source,
+    backgroundColor: '#123456',
+  }));
+  vi.spyOn(cursorOwner, 'createRecordingCursorTrajectoryRenderer').mockReturnValue({
+    prepareCamera: vi.fn(async (source: VideoProject) => source),
+    prepare: loadCursor,
+    clear: vi.fn(),
+  });
+  const options = {
+    ownerDocument: document,
+    project,
+    assetUrls: {},
+    rasterSize: { width: 480, height: 360 },
+  };
+  const owner = createVideoPreviewFrameMaterializer({ ...options, allowLiveHistoryFallback: true });
+  const signal = new AbortController().signal;
+  try {
+    const first = await owner.renderFrameWithPresentation(0.1, signal);
+    expect(first.presentation.historyFailures?.recording?.error).toBe(error);
+    expect(first.presentation.facts?.backgroundColor).toBe('#123456');
+    expect(loadCursor).toHaveBeenCalledWith(project, 0.1, undefined, signal);
+    const second = await owner.renderFrameWithPresentation(0.2, signal);
+    expect(second.presentation.historyFailures?.recording?.error).toBe(error);
+    expect(loadEvents).toHaveBeenCalledOnce();
+    const recovered = await owner.renderFrameWithPresentation(2.5, signal);
+    expect(recovered.presentation.historyFailures).toBeUndefined();
+    expect(loadEvents).toHaveBeenCalledTimes(2);
+    const revisit = await owner.renderFrameWithPresentation(0.1, signal);
+    expect(revisit.presentation.historyFailures?.recording?.error).toBe(error);
+    expect(loadEvents).toHaveBeenCalledTimes(2);
+  } finally {
+    owner.dispose();
+  }
+  loadEvents.mockRejectedValueOnce(error);
+  const strict = createVideoPreviewFrameMaterializer(options);
+  try {
+    await expect(strict.renderFrame(0.1, signal)).rejects.toBe(error);
+  } finally {
+    strict.dispose();
+  }
+});
+
+it('does not degrade a cancelled live event read into a successful frame', async () => {
+  const eventsOwner = await import('../../../workflows/video-review/recording-events');
+  const pending = Promise.withResolvers<VideoProject>();
+  const started = Promise.withResolvers<void>();
+  vi.spyOn(eventsOwner, 'createRecordingEventsRenderer').mockReturnValue({
+    prepare: vi.fn(() => {
+      started.resolve();
+      return pending.promise;
+    }),
+    clear: vi.fn(),
+  });
+  const owner = createVideoPreviewFrameMaterializer({
+    ownerDocument: document,
+    project: createEmptyVideoProject(),
+    assetUrls: {},
+    allowLiveHistoryFallback: true,
+    rasterSize: { width: 480, height: 360 },
+  });
+  const controller = new AbortController();
+  try {
+    const frame = owner.renderFrame(0, controller.signal);
+    await started.promise;
+    controller.abort();
+    pending.reject(new Error('Read failed after cancellation'));
+    await expect(frame).rejects.toMatchObject({ name: 'AbortError' });
+    expect(renderPreviewScene).not.toHaveBeenCalled();
+  } finally {
+    owner.dispose();
+  }
+});
+
+it('prepares future archive camera facts at their declared first use without blocking a ready frame', async () => {
+  const cursorOwner = await import('../../../workflows/video-review/cursor-trajectory');
+  const demand = await import('../../../features/video/composition/motion/camera-interval');
+  const { createReviewFramePreparationScheduler } =
+    await import('../../../workflows/video/preview-frame-preparation');
+  const { createVideoProjectMotionRegion } = await import('../../../features/video/project/motion');
+  vi.stubGlobal('VideoFrame', class {});
+  const project = createEmptyVideoProject('Archive camera deadline');
+  project.duration = 2;
+  project.motionRegions = [
+    { ...createVideoProjectMotionRegion(project, 1), startTime: 1, duration: 1 },
+  ];
+  vi.spyOn(demand, 'hasCursorFollowingCameraAt').mockImplementation((_project, time) => time >= 1);
+  const pending = Promise.withResolvers<VideoProject>();
+  const camera = vi.fn(() => pending.promise);
+  vi.spyOn(cursorOwner, 'createRecordingCursorTrajectoryRenderer').mockReturnValue({
+    prepareCamera: camera,
+    prepare: vi.fn(async (source: VideoProject) => source),
+    clear: vi.fn(),
+  });
+  const dispatches: (() => void)[] = [];
+  const queue = createReviewFramePreparationScheduler((dispatch) => dispatches.push(dispatch));
+  const lifetime = new AbortController();
+  const owner = createVideoPreviewFrameMaterializer({
+    ownerDocument: document,
+    project,
+    assetUrls: {},
+    previewRenderer: 'legacy',
+    rasterSize: { width: 480, height: 360 },
+  });
+  try {
+    queue.observe(0.4);
+    const input: PreviewSceneInput = {
+      currentTime: 0.4,
+      project,
+      canvas: owner.canvas,
+      stage: null,
+      imageBank: {},
+      videoRefs: { current: {} },
+      previewRenderer: 'legacy',
+      isPlaybackFrame: true,
+      signal: lifetime.signal,
+      sourceRuntime: {
+        selected: true,
+        acquire: vi.fn(async () => ({ bindings: new Map(), release: vi.fn() })),
+      },
+      effectPreparation: {
+        context: { project, signal: lifetime.signal, queue },
+        project,
+        time: 0.4,
+      },
+    };
+    const offered = vi.spyOn(queue, 'offer');
+    const frame = await owner.prepareFrame(input);
+    expect(offered).toHaveBeenCalledWith(expect.objectContaining({ firstUse: 1 }));
+    dispatches.shift()?.();
+    expect(camera).toHaveBeenCalledOnce();
+    const result = await frame!.draw(input, lifetime.signal);
+    expect(result.presentation.time).toBe(0.4);
+    frame?.release();
+    expect(camera).toHaveBeenCalledOnce();
+  } finally {
+    lifetime.abort();
+    pending.resolve(project);
+    owner.dispose();
+  }
+});
 
 it('does not wait for irrelevant camera preparation on an ordinary materialized frame', async () => {
   const cursorOwner = await import('../../../workflows/video-review/cursor-trajectory');

@@ -28,7 +28,13 @@ export type PreviewSceneRenderJob = Parameters<typeof renderPreviewScene>[0] & {
   transformInteraction?: { readonly clipId: string } | undefined;
   /** The mounted frontend receives the completed output; the producer receives only acquisition. */
   framePresenter?: GpuPreviewFramePresenter;
-  onCameraPresented?: ((camera: VideoCompositionCameraState, time: number) => void) | undefined;
+  onCameraPresented?:
+    | ((
+        camera: VideoCompositionCameraState,
+        time: number,
+        facts?: PreviewScenePresentation['facts']
+      ) => void)
+    | undefined;
   isEffectRuntimeFrame: boolean;
   isPlaybackFrame: boolean;
   renderGeneration: number;
@@ -132,10 +138,7 @@ export function createPreviewSceneRenderScheduler(
     renderInput(job, (images) => recordImages(job, images));
   const prepareEffectContext = (job: PreviewSceneRenderJob) => {
     const eligible =
-      !!job.effectPreparationProject &&
-      job.isPlaybackFrame &&
-      job.previewRenderer === 'gpu' &&
-      job.previewMode !== 'cache';
+      !!job.effectPreparationProject && job.isPlaybackFrame && job.previewRenderer === 'gpu';
     const output = eligible
       ? (job.previewRasterSize ?? resolvePreviewCompositionFrameSize(job))
       : null;
@@ -148,8 +151,7 @@ export function createPreviewSceneRenderScheduler(
       job.renderGeneration,
       job.runtimeVersion,
       job.previewRenderer,
-      job.previewMode,
-      job.previewCacheBypass,
+      job.previewInteractionActive,
     ]);
     const preparation = effectPreparation;
     if (
@@ -334,7 +336,7 @@ export function createPreviewSceneRenderScheduler(
       const renderJob = frame?.input ?? input(job);
       const presentation = await args.render({
         ...renderJob,
-        ...(job.previewRenderer === 'gpu' && job.previewMode !== 'cache'
+        ...(job.previewRenderer === 'gpu'
           ? {
               onImageResourcesPrepared: (images: PreviewSceneImageResources) =>
                 recordImages(job, images),
@@ -492,9 +494,7 @@ function renderInput(
   return {
     ...input,
     signal: job.controller.signal,
-    ...(job.previewRenderer === 'gpu' && job.previewMode !== 'cache' && onImages
-      ? { onImageResourcesPrepared: onImages }
-      : {}),
+    ...(job.previewRenderer === 'gpu' && onImages ? { onImageResourcesPrepared: onImages } : {}),
   };
 }
 
@@ -503,7 +503,7 @@ function isTransformInteractionJob(job: PreviewSceneRenderJob) {
     !!job.transformInteraction &&
     !job.isPlaybackFrame &&
     job.previewRenderer === 'gpu' &&
-    job.previewCacheBypass === true
+    job.previewInteractionActive === true
   );
 }
 
@@ -559,14 +559,12 @@ function sameRenderingContext(
     previous.runtimeVersion === next.runtimeVersion &&
     previous.layoutVersion === next.layoutVersion &&
     (interaction || previous.project === next.project) &&
-    (interaction || previous.renderRevision === next.renderRevision) &&
     previous.previewRenderer === next.previewRenderer &&
-    previous.previewMode === next.previewMode &&
     (previous.previewRasterSize === next.previewRasterSize ||
       (interaction &&
         previous.previewRasterSize?.width === next.previewRasterSize?.width &&
         previous.previewRasterSize?.height === next.previewRasterSize?.height)) &&
-    previous.previewCacheBypass === next.previewCacheBypass &&
+    previous.previewInteractionActive === next.previewInteractionActive &&
     previous.canvas === next.canvas &&
     previous.stage === next.stage &&
     previous.framePresenter === next.framePresenter &&

@@ -79,6 +79,7 @@ function createPreviewStageInsertPointerHandlers(args: {
     params.cameraAccess?.read() ?? {
       camera: params.camera,
       time: params.fallbackPointerParams.currentTime,
+      facts: undefined,
     };
   const begin = (event: React.PointerEvent<HTMLDivElement>) =>
     beginPreviewStageCanvasInsertPointer(event, {
@@ -104,9 +105,10 @@ function createPreviewStageInsertPointerHandlers(args: {
       handlePreviewStageRootPointerDown(event, {
         ...params.fallbackPointerParams,
         activeClips:
-          receipt.time === params.fallbackPointerParams.currentTime
+          receipt.time === params.fallbackPointerParams.currentTime && !receipt.facts
             ? params.fallbackPointerParams.activeClips
-            : resolveActivePreviewClips(params.project, receipt.time),
+            : resolveActivePreviewClips(receipt.facts ?? params.project, receipt.time),
+        project: receipt.facts ?? params.project,
         camera: receipt.camera,
         currentTime: receipt.time,
       });

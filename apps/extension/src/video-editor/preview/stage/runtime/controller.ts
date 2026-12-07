@@ -1,4 +1,3 @@
-import { useRecordingEventsProject } from './recording-events';
 import { resolveVideoEditorPreviewFrameRate } from '../../../../features/video/preview/preferences';
 import { resolveCameraCanvasTransform } from './camera-transform';
 import React, { useEffect, useMemo, useRef } from 'react';
@@ -17,9 +16,7 @@ import {
   usePreviewStagePresentationTime,
 } from './presentation';
 import { usePreviewStageTransientTransform } from './transform-preview';
-import { usePreviewSessionExactFrameCache } from './cache-session';
 import { resolveActivePreviewClips, useActivePreviewClips } from './index';
-import { useCursorTrajectoryProject } from './cursor-trajectory';
 import {
   createPreviewStageInteraction,
   getPreviewStageSelection,
@@ -43,8 +40,8 @@ function usePreviewStageInteractionCleanup(
 function usePresentedStageCamera(project: VideoProject, time: number, playing: boolean) {
   const owner = useMemo(createPreviewStageCameraReceiptOwner, []);
   const onCameraPresented = React.useCallback(
-    (camera: VideoCompositionCameraState, completedTime: number) => {
-      owner.publish({ project, camera, time: completedTime });
+    (camera: VideoCompositionCameraState, completedTime: number, facts?: VideoProject) => {
+      owner.publish({ project, camera, time: completedTime, facts });
     },
     [owner, project]
   );
@@ -139,7 +136,8 @@ function usePreviewStageSurfaceState(params: {
   ) => {
     const frame = readInteractionFrame();
     if (!frame) return;
-    const displayedClip = resolveActivePreviewClips(params.project, frame.time).find(
+    const displayed = frame.facts ?? params.project;
+    const displayedClip = resolveActivePreviewClips(displayed, frame.time).find(
       (item) => item.id === clip.id
     );
     if (!displayedClip) return;
@@ -159,15 +157,10 @@ function usePreviewStageSurfaceState(params: {
       onGuideChange: setGuides,
       onSelectClip: params.onSelectClip,
       onUpdateClipTransform: (clipId, transform) => {
-        const destination = resolveCameraCanvasTransform(
-          params.project,
-          clipId,
-          frame.time,
-          transform
-        );
+        const destination = resolveCameraCanvasTransform(displayed, clipId, frame.time, transform);
         if (destination) params.onUpdateClipTransform(clipId, destination, frame.time);
       },
-      project: params.project,
+      project: displayed,
       grid: params.grid,
       stage: stageRef.current,
     })(event, displayedClip, mode);
@@ -193,15 +186,14 @@ function usePreviewStageTimeline(params: PreviewStageProps) {
     currentTime: params.currentTime,
     isPlaying: params.isPlaying,
     projectId: params.project.id,
-    liveProject: params.isPlaying && params.previewMode !== 'cache' ? params.project : undefined,
+    liveProject: params.isPlaying ? params.project : undefined,
     fps: resolveVideoEditorPreviewFrameRate(params.project.fps, params.previewFrameRate),
   });
   const transient = usePreviewStageTransientTransform(params.project, {
     currentTime: presentation.currentTime,
     pause: params.onPausePlayback,
   });
-  const playbackTime =
-    params.isPlaying && params.previewMode !== 'cache' ? presentation.playbackTime : undefined;
+  const playbackTime = params.isPlaying ? presentation.playbackTime : undefined;
   return { presentation, transient, playbackTime };
 }
 
@@ -227,39 +219,27 @@ export function usePreviewStageRuntime(params: PreviewStageProps) {
   const project = usePreviewCompositionProject(params.project);
   const { presentation, transient, playbackTime } = usePreviewStageTimeline({ ...params, project });
   const effectRuntimeFeedback = usePreviewEffectRuntimeFeedback();
-  const cursorPreparation = useCursorTrajectoryProject(
-    transient.previewProject,
-    transient.currentTime,
-    undefined,
-    effectRuntimeFeedback,
-    playbackTime
-  );
-  const cursorProject = useRecordingEventsProject(
-    cursorPreparation.project,
-    transient.currentTime,
-    effectRuntimeFeedback,
-    undefined,
-    playbackTime
-  );
   const previewProject = useMemo(
     () => ({
-      ...cursorProject,
-      fps: resolveVideoEditorPreviewFrameRate(cursorProject.fps, params.previewFrameRate),
+      ...transient.previewProject,
+      fps: resolveVideoEditorPreviewFrameRate(
+        transient.previewProject.fps,
+        params.previewFrameRate
+      ),
     }),
-    [cursorProject, params.previewFrameRate]
+    [transient.previewProject, params.previewFrameRate]
   );
   const renderGenerationRef = useRef(0);
-  const previewExactFrameCache = usePreviewSessionExactFrameCache();
   const surface = usePreviewStageSurfaceState({
     currentTime: transient.currentTime,
     isPlaying: params.isPlaying,
-    interacting: transient.cacheBypass,
+    interacting: transient.interacting,
     gestureHooks: transient.gestureHooks,
     grid: params.grid,
     onSelectClip: params.onSelectClip,
     onUpdateClipTransform: params.onUpdateClipTransform,
     previewZoom: params.previewZoom,
-    project: cursorProject,
+    project: transient.previewProject,
     selectedClipId: params.selectedClipId,
     selectedEffectInstanceId: params.selectedEffectInstanceId,
   });
@@ -277,8 +257,6 @@ export function usePreviewStageRuntime(params: PreviewStageProps) {
     onPresentationTime: presentation.present,
     playbackTime,
     playbackRange: params.playbackRange,
-    previewExactFrameCache,
-    previewMode: params.previewMode,
     previewRenderer: params.previewRenderer ?? 'gpu',
     previewRasterSize,
     project: previewProject,
@@ -288,12 +266,11 @@ export function usePreviewStageRuntime(params: PreviewStageProps) {
     registerPreviewRuntime: params.registerPreviewRuntime,
   });
   return {
-    cache: { bypass: transient.cacheBypass, exactFrameCache: previewExactFrameCache },
+    interacting: transient.interacting,
     media,
     previewRasterSize,
     render: {
       onCameraPresented: surface.onCameraPresented,
-      canRenderCursorFrame: cursorPreparation.canRender,
       registerPlaybackRequest: presentation.registerPlaybackRequest,
       readAudioOutputDelay: params.mutePreviewAudio ? undefined : media.readOutputDelay,
       playbackTime,

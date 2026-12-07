@@ -10,7 +10,6 @@ import {
   createProject,
   createVideoClip,
 } from '../../../../features/video/project/timeline/project-meta.test.helpers';
-import { createVideoPreviewExactFrameCache } from '../../cache/exact-frame-cache';
 import { createPreviewEffectRuntimeFeedbackTestStub } from '../scene/test-support';
 import { usePreviewStageMediaRuntime } from './runtime';
 import { useNativePreviewSourceRuntime, type NativePreviewSourceRuntime } from './source-runtime';
@@ -23,11 +22,15 @@ import type {
 
 vi.mock('../runtime/playback/prepare', () => ({
   usePreviewStagePlaybackPreviewRuntime: () => ({
-    cachedVideo: null,
     previewStatus: { completedFrames: 0, mode: 'live', phase: 'idle', totalFrames: 0 },
   }),
 }));
-vi.mock('../runtime/effect-audio', () => ({ usePreviewEffectAudio: () => undefined }));
+vi.mock('../runtime/effect-audio', () => ({
+  usePreviewEffectAudio: () => ({
+    prepareSourceVoiceover: vi.fn(async () => undefined),
+    readOutputDelay: () => undefined,
+  }),
+}));
 
 let root: Root;
 let container: HTMLDivElement;
@@ -50,64 +53,50 @@ afterEach(async () => {
 });
 
 it.each([
-  ['gpu', true, 'live'],
-  ['gpu', false, 'live'],
-  ['legacy', true, 'live'],
-  ['legacy', false, 'live'],
-  ['gpu', false, 'cache'],
-  ['legacy', false, 'cache'],
-] as const)(
-  'preserves %s source routing with playing=%s and mode=%s',
-  async (renderer, playing, mode) => {
-    const clip = createVideoClip();
-    const project = createProject([clip]);
-    project.assets[0]!.metadata.hasAudio = false;
-    const video = document.createElement('video');
-    const seek = vi.fn();
-    const play = vi.fn(async () => undefined);
-    Object.defineProperties(video, {
-      currentTime: { configurable: true, get: () => 0, set: seek },
-      readyState: { configurable: true, value: 4 },
-      duration: { configurable: true, value: 8 },
-      paused: { configurable: true, value: true },
-      play: { configurable: true, value: play },
-      pause: { configurable: true, value: vi.fn() },
+  ['gpu', true],
+  ['gpu', false],
+  ['legacy', true],
+  ['legacy', false],
+] as const)('preserves %s source routing with playing=%s', async (renderer, playing) => {
+  const clip = createVideoClip();
+  const project = createProject([clip]);
+  project.assets[0]!.metadata.hasAudio = false;
+  const video = document.createElement('video');
+  const seek = vi.fn();
+  const play = vi.fn(async () => undefined);
+  Object.defineProperties(video, {
+    currentTime: { configurable: true, get: () => 0, set: seek },
+    readyState: { configurable: true, value: 4 },
+    duration: { configurable: true, value: 8 },
+    paused: { configurable: true, value: true },
+    play: { configurable: true, value: play },
+    pause: { configurable: true, value: vi.fn() },
+  });
+  let current: ReturnType<typeof usePreviewStageMediaRuntime> | undefined;
+  function Harness() {
+    current = usePreviewStageMediaRuntime({
+      activeClips: [clip],
+      assetUrls: { [clip.assetId]: 'blob:source-fixture' },
+      currentTime: 2,
+      effectRuntimeFeedback: createPreviewEffectRuntimeFeedbackTestStub(),
+      isPlaying: playing,
+      onPresentationTime: vi.fn(),
+      playbackRange: null,
+      previewRenderer: renderer,
+      previewRasterSize: { width: 1280, height: 720 },
+      project,
+      renderGenerationRef: { current: 0 },
+      registerPreviewRuntime: vi.fn(),
     });
-    const cache = createVideoPreviewExactFrameCache(1024 * 1024);
-    let current: ReturnType<typeof usePreviewStageMediaRuntime> | undefined;
-    function Harness() {
-      current = usePreviewStageMediaRuntime({
-        activeClips: [clip],
-        assetUrls: { [clip.assetId]: 'blob:source-fixture' },
-        currentTime: 2,
-        effectRuntimeFeedback: createPreviewEffectRuntimeFeedbackTestStub(),
-        isPlaying: playing,
-        onPresentationTime: vi.fn(),
-        playbackRange: null,
-        previewExactFrameCache: cache,
-        previewMode: mode,
-        previewRenderer: renderer,
-        previewRasterSize: { width: 1280, height: 720 },
-        project,
-        renderGenerationRef: { current: 0 },
-        registerPreviewRuntime: vi.fn(),
-      });
-      current.videoRefs.current[clip.id] = video;
-      return null;
-    }
-    await act(async () => root.render(<Harness />));
-    expect(play).not.toHaveBeenCalled();
-    if (mode === 'cache') {
-      expect(current?.sourceRuntime.selected).toBe(false);
-      expect(current?.videoBankClips).toEqual([clip]);
-      expect(seek).toHaveBeenCalledWith(2);
-    } else {
-      expect(seek).not.toHaveBeenCalled();
-      expect(current?.sourceRuntime.selected).toBe(true);
-      expect(current?.videoBankClips).toEqual([]);
-    }
+    current.videoRefs.current[clip.id] = video;
+    return null;
   }
-);
+  await act(async () => root.render(<Harness />));
+  expect(play).not.toHaveBeenCalled();
+  expect(seek).not.toHaveBeenCalled();
+  expect(current?.sourceRuntime.selected).toBe(true);
+  expect(current?.videoBankClips).toEqual([]);
+});
 
 function sourceLease(): PreviewSourceLease {
   return { bindings: new Map(), release: vi.fn() };
@@ -278,7 +267,6 @@ it('keeps the managed bank empty through pending HTML admission after upfront de
   acquire.mockResolvedValueOnce(null);
   const clip = createVideoClip();
   const params = sourceParams();
-  const cache = createVideoPreviewExactFrameCache(1024 * 1024);
   let current: ReturnType<typeof usePreviewStageMediaRuntime> | undefined;
   function Harness() {
     current = usePreviewStageMediaRuntime({
@@ -289,8 +277,6 @@ it('keeps the managed bank empty through pending HTML admission after upfront de
       isPlaying: false,
       onPresentationTime: vi.fn(),
       playbackRange: null,
-      previewExactFrameCache: cache,
-      previewMode: 'live',
       previewRenderer: 'gpu',
       previewRasterSize: { width: 1280, height: 720 },
       project: params.project,
@@ -1041,3 +1027,26 @@ it.each([undefined, 'first'] as const)(
     }
   }
 );
+
+it('uses the same mounted source owner through HTML when the native decoder is unavailable', async () => {
+  vi.stubGlobal('VideoDecoder', undefined);
+  vi.stubGlobal('VideoFrame', class {});
+  const decoded = mockProvider();
+  const lease = sourceLease();
+  const html = {
+    acquire: vi.fn(async () => lease),
+    retainSources: vi.fn(),
+    dispose: vi.fn(),
+  };
+  vi.spyOn(htmlSource, 'createPreviewHtmlSourceProvider').mockReturnValue(html);
+  const runtime = await mountedSourceRuntime(sourceParams());
+  expect(runtime.selected).toBe(true);
+  const result = await runtime.acquire(
+    [{ id: 'clip', url: 'blob:source-fixture', time: 2 }],
+    new AbortController().signal
+  );
+  expect(result).toBe(lease);
+  expect(decoded.factory).not.toHaveBeenCalled();
+  expect(html.acquire).toHaveBeenCalledOnce();
+  result?.release();
+});

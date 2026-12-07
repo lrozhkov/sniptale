@@ -128,7 +128,6 @@ function PreviewStageRootMediaLayer(props: { params: PreviewStageRootSurfaceProp
       audioBankClips={params.audioBankClips}
       audioRefs={params.audioRefs}
       assetUrls={params.assetUrls}
-      cachedVideo={params.cachedVideo}
       canvasRef={params.canvasRef}
       gpuHostRef={params.gpuHostRef}
       currentTime={params.currentTime}
@@ -146,18 +145,26 @@ const readNoCamera = () => null;
 function useAcceptedCameraFrame(
   access: PreviewStageCanvasProps['cameraAccess'],
   enabled: boolean,
-  visibleAt: (time: number, camera: PreviewStageCanvasProps['camera']) => boolean,
+  visibleAt: (
+    time: number,
+    camera: PreviewStageCanvasProps['camera'],
+    facts?: PreviewStageCanvasProps['project']
+  ) => boolean,
   camera: PreviewStageCanvasProps['camera'],
   time: number
 ) {
   const subscribe = enabled && access ? access.subscribe : noCameraSubscription;
   const read = () => {
     const receipt = access?.read();
-    return receipt && !visibleAt(receipt.time, receipt.camera) ? 'hidden' : (receipt ?? null);
+    return receipt && !visibleAt(receipt.time, receipt.camera, receipt.facts)
+      ? 'hidden'
+      : (receipt ?? null);
   };
   const snapshot = enabled && access ? read : readNoCamera;
   const accepted = React.useSyncExternalStore(subscribe, snapshot, snapshot);
-  return accepted === 'hidden' ? null : (accepted ?? { camera, time });
+  return accepted === 'hidden'
+    ? null
+    : (accepted ?? (!enabled ? access?.read() : null) ?? { camera, time, facts: undefined });
 }
 
 function PreviewStageRootOverlayLayer(props: {
@@ -171,10 +178,6 @@ function PreviewStageRootOverlayLayer(props: {
     port.selection.kind === 'cursor-segment' ? port.selection.sampleId : null
   );
   const { project, selectedClipId, selectedEffectInstanceId } = params;
-  const cursorPlacement = React.useMemo(
-    () => (cursorKeyId ? prepareCursorFocusKeyPlacement(project, cursorKeyId) : null),
-    [project, cursorKeyId]
-  );
   const selectedClip = React.useMemo(() => {
     if (!props.canvasInteractionActive || (!selectedClipId && !selectedEffectInstanceId))
       return null;
@@ -189,36 +192,66 @@ function PreviewStageRootOverlayLayer(props: {
       : null;
   }, [props.canvasInteractionActive, project, selectedClipId, selectedEffectInstanceId]);
   const region = params.selectedMotionRegion;
-  const actionPointAt = React.useMemo(
-    () =>
-      params.selectedActionOccurrence
-        ? prepareVideoActionOccurrencePoint(project, params.selectedActionOccurrence)
-        : null,
-    [project, params.selectedActionOccurrence]
-  );
-  const actionHandle = !region && actionPointAt;
-  const focusHandle = region?.border || region?.spotlight ? editableStageFocusRegion(params) : null;
-  const manualHandle =
-    region &&
-    !region.border &&
-    !region.spotlight &&
-    (selectedMotionFocusArea(region) || canRenderSelectedPoint(params));
+  // Selection geometry uses the facts of the accepted front, never a second archive read.
+  const describe = (facts = project) => {
+    const cursorPlacement = cursorKeyId ? prepareCursorFocusKeyPlacement(facts, cursorKeyId) : null;
+    const actionPoint = params.selectedActionOccurrence
+      ? prepareVideoActionOccurrencePoint(facts, params.selectedActionOccurrence)
+      : null;
+    const view = { ...params, project: facts };
+    const focusHandle = region?.border || region?.spotlight ? editableStageFocusRegion(view) : null;
+    const manualHandle =
+      region &&
+      !region.border &&
+      !region.spotlight &&
+      (selectedMotionFocusArea(region) || canRenderSelectedPoint(view));
+    return { cursorPlacement, actionPoint, focusHandle, manualHandle };
+  };
+  let description: ReturnType<typeof describe> | undefined;
+  let described: typeof project | undefined;
+  const forFacts = (facts = project) => {
+    if (!description || described !== facts) {
+      description = describe(facts);
+      described = facts;
+    }
+    return description;
+  };
+  const initial = forFacts();
+  const archivedCursor =
+    cursorKeyId &&
+    project.cursorTrack?.sourceObservations?.some(({ trajectory }) => trajectory?.totalBlocks);
+  const archivedAction =
+    !region &&
+    params.selectedActionOccurrence &&
+    project.actionFeedback?.some(({ events }) => events?.totalBlocks);
   const accepted = useAcceptedCameraFrame(
     params.cameraAccess,
     params.isPlaying &&
       params.mode === 'editor' &&
       params.cameraInteractionEnabled !== false &&
-      Boolean(cursorPlacement || actionHandle || focusHandle || manualHandle || selectedClip),
-    (time, camera) =>
-      !!cursorPlacement?.(time) ||
-      (!!actionHandle && !!actionHandle(time, camera)) ||
-      (!!focusHandle && !!region && !!resolveStageFocusTarget(project, region, time)) ||
-      (!!manualHandle &&
-        (region?.sourceBinding?.coordinateSpace !== 'source-window' ||
-          !!resolveMotionSourceWindow(project, region, time))) ||
-      (!!selectedClip &&
-        isActiveVisualPreviewClip(project, selectedClip, time) &&
-        !!mapPreviewEffectPoint(project, selectedClip, camera, time, selectedClip.transform)),
+      Boolean(
+        initial.cursorPlacement ||
+        archivedCursor ||
+        (!region && initial.actionPoint) ||
+        archivedAction ||
+        initial.focusHandle ||
+        initial.manualHandle ||
+        selectedClip
+      ),
+    (time, camera, facts = project) => {
+      const { cursorPlacement, actionPoint, focusHandle, manualHandle } = forFacts(facts);
+      return (
+        !!cursorPlacement?.(time) ||
+        (!region && !!actionPoint?.(time, camera)) ||
+        (!!focusHandle && !!region && !!resolveStageFocusTarget(facts, region, time)) ||
+        (!!manualHandle &&
+          (region?.sourceBinding?.coordinateSpace !== 'source-window' ||
+            !!resolveMotionSourceWindow(facts, region, time))) ||
+        (!!selectedClip &&
+          isActiveVisualPreviewClip(facts, selectedClip, time) &&
+          !!mapPreviewEffectPoint(facts, selectedClip, camera, time, selectedClip.transform))
+      );
+    },
     params.camera,
     params.currentTime
   );
@@ -231,7 +264,8 @@ function PreviewStageRootOverlayLayer(props: {
         ) : null}
       </>
     );
-  const { camera, time } = accepted;
+  const { camera, time, facts = project } = accepted;
+  const { actionPoint } = forFacts(facts);
   return (
     <>
       <PreviewStageGridOverlay project={params.project} {...gridProps} />
@@ -247,13 +281,13 @@ function PreviewStageRootOverlayLayer(props: {
         onPreviewMotion={params.onPreviewMotion}
         onUpsertObjectTrackCorrectionAnchor={params.onUpsertObjectTrackCorrectionAnchor}
         placementMode={params.placementMode}
-        project={params.project}
+        project={facts}
         onGuideChange={onGuideChange}
         selectionOverlay={
           props.canvasInteractionActive ? params.selectionOverlay?.(camera, time) : null
         }
         selectedActionOccurrence={params.selectedActionOccurrence}
-        selectedActionPoint={actionPointAt?.(time, camera) ?? null}
+        selectedActionPoint={actionPoint?.(time, camera) ?? null}
         targetOverlay={props.canvasInteractionActive ? params.targetOverlay?.(camera, time) : null}
         selectedMotionRegion={params.selectedMotionRegion}
         stageRef={params.stageRef}
@@ -313,7 +347,6 @@ export function PreviewStageRoot(params: PreviewStageRootProps) {
     canvasRef,
     framePresenterRef,
     onCameraPresented: params.onCameraPresented,
-    canRenderCursorFrame: params.canRenderCursorFrame,
     registerPlaybackRequest: params.registerPlaybackRequest,
     readAudioOutputDelay: params.readAudioOutputDelay,
     renderGenerationRef: params.renderGenerationRef,
@@ -323,10 +356,8 @@ export function PreviewStageRoot(params: PreviewStageRootProps) {
     prepareImages,
     ...(params.sourceRuntime ? { sourceRuntime: params.sourceRuntime } : {}),
     isPlaying: params.isPlaying,
-    previewCacheBypass: params.previewCacheBypass,
-    previewExactFrameCache: params.previewExactFrameCache,
+    previewInteractionActive: params.previewInteractionActive,
     previewRasterSize: params.previewRasterSize,
-    previewMode: params.previewMode,
     previewRenderer: params.previewRenderer ?? 'gpu',
     project: params.project,
     effectPreparationProject: params.effectPreparationProject,

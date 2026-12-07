@@ -26,6 +26,7 @@ interface SourceContext {
   assetUrls: Record<string, string>;
   key: string;
   selected: boolean;
+  nativeAvailable: boolean;
   mountGeneration: number;
 }
 
@@ -204,6 +205,7 @@ function createNativeSourceOwner() {
     if (
       backend &&
       (!context.selected ||
+        (backend.kind === 'decoded' && !context.nativeAvailable) ||
         backend.projectId !== context.project.id ||
         (backend.kind === 'html' && backend.key !== context.key))
     )
@@ -223,13 +225,20 @@ function createNativeSourceOwner() {
     if (!context.selected) return null;
     alignBackend(context);
     const urls = new Set(Object.values(context.assetUrls));
-    const currentBackend = (backend ??= {
-      kind: 'decoded',
-      projectId: context.project.id,
-      value: createPreviewSourceProvider({
-        preparedPlayback: resolvePreparedPreviewRollout().preparedScene,
-      }),
-    });
+    const currentBackend = (backend ??= context.nativeAvailable
+      ? {
+          kind: 'decoded',
+          projectId: context.project.id,
+          value: createPreviewSourceProvider({
+            preparedPlayback: resolvePreparedPreviewRollout().preparedScene,
+          }),
+        }
+      : {
+          kind: 'html',
+          projectId: context.project.id,
+          key: context.key,
+          value: createPreviewHtmlSourceProvider(),
+        });
     const check = (lease: PreparedPreviewSourceLease | null) => {
       if (!isCurrent(context) || signal.aborted) {
         lease?.release();
@@ -324,25 +333,27 @@ export function useNativePreviewSourceRuntime(params: {
   const ownerRef = useRef<ReturnType<typeof createNativeSourceOwner> | null>(null);
   ownerRef.current ??= createNativeSourceOwner();
   const owner = ownerRef.current;
+  const nativeAvailable = typeof VideoDecoder !== 'undefined' && typeof VideoFrame !== 'undefined';
   const sourceKey = useMemo(
     () =>
       JSON.stringify([
         params.project.id,
         params.retryVersion,
+        nativeAvailable,
         Object.entries(params.assetUrls).sort(),
       ]),
-    [params.project.id, params.assetUrls, params.retryVersion]
+    [params.project.id, params.assetUrls, params.retryVersion, nativeAvailable]
   );
-  const capable = typeof VideoDecoder !== 'undefined' && typeof VideoFrame !== 'undefined';
   const context = useMemo<SourceContext>(
     () => ({
       project: params.project,
       assetUrls: params.assetUrls,
       key: sourceKey,
-      selected: params.enabled && capable,
+      selected: params.enabled,
+      nativeAvailable,
       mountGeneration,
     }),
-    [params.project, params.assetUrls, params.enabled, capable, sourceKey, mountGeneration]
+    [params.project, params.assetUrls, params.enabled, nativeAvailable, sourceKey, mountGeneration]
   );
   const runtime = useMemo(() => owner.bind(context), [owner, context]);
   useEffect(() => {

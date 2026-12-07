@@ -579,3 +579,99 @@ it('declares an annotation from the same future output graph with its first pres
   }
   await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
 });
+
+it('prepares future effect transport and plans independently of GPU pixel admission', async () => {
+  const f = futureFixture();
+  const lifetime = new AbortController();
+  const dispatches: Array<() => void> = [];
+  const queue = createReviewFramePreparationScheduler(
+    (dispatch) => dispatches.push(dispatch),
+    undefined,
+    () => false
+  );
+  const preload = vi.fn();
+  const executor = vi.fn(() => ({ dispose: vi.fn(), renderFrame: vi.fn(), preload }));
+  const compile = vi.fn(async () => undefined);
+  const renderer = { allocatedBytes: 0, render: vi.fn(), dispose: vi.fn() };
+  const acquire = vi.fn(async () => ({ renderer, release: vi.fn() }));
+  const owner = createNativeCompositionPreparation();
+  queue.observe(f.input.currentTime);
+  try {
+    owner.observe(
+      {
+        ...f.input,
+        isPlaybackFrame: true,
+        effectRuntimeExecutor: executor,
+        gpuPreview: {
+          render: vi.fn(),
+          dispose: vi.fn(),
+          prepareAnnotation: compile,
+          acquireCompositionBackend: acquire,
+        },
+        effectPreparation: {
+          project: f.input.project,
+          time: f.input.currentTime,
+          context: { project: f.input.project, queue, signal: lifetime.signal },
+        },
+      },
+      []
+    );
+    dispatches.shift()?.();
+    expect(executor).toHaveBeenCalledOnce();
+    expect(preload).toHaveBeenCalledOnce();
+    expect(acquire).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(compile).toHaveBeenCalledOnce());
+  } finally {
+    lifetime.abort();
+    owner.clear();
+  }
+});
+
+it('retains a later effect-plan dependency until the same preparation owner is available', async () => {
+  const f = futureFixture();
+  const instance = f.input.project.effectInstances![0]!;
+  f.input.project.effectInstances!.push({ ...instance, id: 'later', startTime: 2.1 });
+  f.input.project.clips.push({
+    ...f.host,
+    id: 'later-host',
+    effectInstanceId: 'later',
+    startTime: 2.1,
+  });
+  const lifetime = new AbortController();
+  const queue = createReviewFramePreparationScheduler(undefined, undefined, () => false);
+  const pending = Promise.withResolvers<void>();
+  const compile = vi
+    .fn<NonNullable<NativeGpuPreviewRenderer['prepareAnnotation']>>()
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValue(undefined);
+  const renderer = { allocatedBytes: 0, render: vi.fn(), dispose: vi.fn() };
+  const owner = createNativeCompositionPreparation();
+  const input: PreviewSceneRenderInput = {
+    ...f.input,
+    isPlaybackFrame: true,
+    gpuPreview: {
+      render: vi.fn(),
+      dispose: vi.fn(),
+      prepareAnnotation: compile,
+      acquireCompositionBackend: vi.fn(async () => ({ renderer, release: vi.fn() })),
+    },
+    effectPreparation: {
+      project: f.input.project,
+      time: f.input.currentTime,
+      context: { project: f.input.project, queue, signal: lifetime.signal },
+    },
+  };
+  queue.observe(input.currentTime);
+  try {
+    owner.observe(input, []);
+    await vi.waitFor(() => expect(compile).toHaveBeenCalledOnce());
+    expect(compile.mock.calls[0]![2].plan.effectInstanceId).toBe('future');
+    pending.resolve();
+    await vi.waitFor(() => expect(compile).toHaveBeenCalledTimes(2));
+    expect(compile.mock.calls[1]![2].plan.effectInstanceId).toBe('later');
+  } finally {
+    lifetime.abort();
+    pending.resolve();
+    owner.clear();
+  }
+});

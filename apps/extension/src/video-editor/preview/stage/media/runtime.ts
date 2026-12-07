@@ -17,9 +17,7 @@ import { usePreviewStagePlaybackPreviewRuntime } from '../runtime/playback/prepa
 import { usePreviewStageVideoBankClips, usePreviewStageVideoSync } from '../runtime/index';
 import type { PlaybackPreviewRuntime } from '../../../interaction/playback/types';
 import type { PreviewEffectRuntimeFeedback } from '../types';
-import type { VideoEditorPreviewMode } from '../../../contracts/preview-runtime';
 import type { VideoEditorPreviewRasterSize } from '../sizing/raster';
-import type { VideoPreviewExactFrameCache } from '../../cache/exact-frame-cache';
 import type { VideoEditorPlaybackRange } from '../../../interaction/playback/range';
 
 interface PreviewStageMediaRuntimeParams {
@@ -32,8 +30,6 @@ interface PreviewStageMediaRuntimeParams {
   mutePreviewAudio?: boolean;
   onPresentationTime: (time: number, transportTime?: number, transportEnd?: number) => void;
   playbackRange: VideoEditorPlaybackRange | null;
-  previewExactFrameCache: VideoPreviewExactFrameCache;
-  previewMode: VideoEditorPreviewMode;
   previewRenderer?: VideoPreviewRenderer;
   previewRasterSize: VideoEditorPreviewRasterSize;
   project: VideoProject;
@@ -50,7 +46,7 @@ export function usePreviewStageMediaRuntime(params: PreviewStageMediaRuntimePara
   const sourceRuntime = useNativePreviewSourceRuntime({
     project: params.sourceProject ?? params.project,
     assetUrls: params.assetUrls,
-    enabled: params.previewMode !== 'cache',
+    enabled: true,
     retryVersion: params.effectRuntimeFeedback.retryVersion,
   });
   const bankedVideos = usePreviewStageVideoBankClips(
@@ -77,8 +73,6 @@ export function usePreviewStageMediaRuntime(params: PreviewStageMediaRuntimePara
     assetUrls: params.assetUrls,
     audioBankClips,
     audioRefs,
-    previewExactFrameCache: params.previewExactFrameCache,
-    previewMode: params.previewMode,
     previewRenderer: params.previewRenderer ?? 'gpu',
     playbackRange: params.playbackRange,
     onPresentationTime: params.onPresentationTime,

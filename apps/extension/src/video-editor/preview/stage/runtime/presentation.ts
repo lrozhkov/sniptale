@@ -99,6 +99,7 @@ interface PreviewStageCameraReceipt {
   readonly project: VideoProject;
   readonly camera: VideoCompositionCameraState;
   readonly time: number;
+  readonly facts?: VideoProject | undefined;
 }
 
 /** Camera geometry belongs to the accepted front frame, independently of React's render clock. */
@@ -111,6 +112,7 @@ export function createPreviewStageCameraReceiptOwner() {
       if (
         receipt?.project === next.project &&
         receipt.camera === next.camera &&
+        receipt.facts === next.facts &&
         receipt.time === next.time
       )
         return;

@@ -9,7 +9,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createEmptyVideoProject } from '../../../../features/video/project/factories/creation';
 import { createEffectHostClip } from '../../../../features/video/project/factories/overlay-clip';
 import { VideoMotionOverlayZoomMode } from '../../../../features/video/project/types';
-import { createVideoPreviewExactFrameCache } from '../../cache/exact-frame-cache';
 import { usePreviewStageTransientTransform } from '../runtime/transform-preview';
 import { PreviewStageCanvas } from './index';
 import { createPreviewStageSelectionOverlay } from './root';
@@ -111,7 +110,6 @@ function fixture(): PreviewStageCanvasProps {
     videoRefs: { current: {} },
     assetUrls: {},
     beginInteraction: vi.fn(),
-    cachedVideo: null,
     currentTime: 0,
     isPlaying: false,
     effectRuntimeFeedback: {
@@ -134,9 +132,7 @@ function fixture(): PreviewStageCanvasProps {
     onPreviewEffectAnchors: vi.fn(),
     placementMode: null,
     previewRasterSize: { width: 1920, height: 1080 },
-    previewMode: 'live',
-    previewCacheBypass: false,
-    previewExactFrameCache: createVideoPreviewExactFrameCache(),
+    previewInteractionActive: false,
     selectedActionOccurrence: null,
     selectedMotionRegion: null,
   };

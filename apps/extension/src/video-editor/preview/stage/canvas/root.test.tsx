@@ -12,7 +12,6 @@ import { act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { PreviewStageRootSurfaceProps } from './types';
 import { createPreviewEffectRuntimeFeedbackTestStub } from '../scene/test-support';
-import { createVideoPreviewExactFrameCache } from '../../cache/exact-frame-cache';
 import { usePreviewStageCanvasScene } from '../scene/index';
 vi.mock('../scene/index', () => ({ usePreviewStageCanvasScene: vi.fn() }));
 import { Children, isValidElement, type ReactNode } from 'react';
@@ -187,7 +186,6 @@ function rootProps(
     audioBankClips: [],
     audioRefs: { current: {} },
     beginInteraction: vi.fn(),
-    cachedVideo: null,
     camera: createCamera(),
     canvasRef: { current: null },
     currentTime: 0,
@@ -205,9 +203,7 @@ function rootProps(
     onUpdateClipTransform: vi.fn(),
     onUpdateMotionRegion: vi.fn(),
     placementMode: null,
-    previewCacheBypass: false,
-    previewExactFrameCache: createVideoPreviewExactFrameCache(1024),
-    previewMode: 'live',
+    previewInteractionActive: false,
     previewRasterSize: { height: 100, width: 200 },
     project,
     selectedActionOccurrence: null,

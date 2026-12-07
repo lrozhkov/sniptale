@@ -17,7 +17,7 @@ it('exposes pending preparation and cancels it on a second toggle without starti
   const setPlaying = vi.fn((value: boolean) => {
     playing = value;
   });
-  const deferred = Promise.withResolvers<'video-cache-ready'>();
+  const deferred = Promise.withResolvers<'live-ready'>();
   const runtime: PlaybackPreviewRuntime = {
     prepare: vi.fn(() => deferred.promise),
     cancel: vi.fn(),
@@ -74,7 +74,7 @@ it('exposes pending preparation and cancels it on a second toggle without starti
     expect(controls.current?.isPreparingPlayback).toBe(false);
     expect(runtime.cancel).toHaveBeenCalled();
     await act(async () => {
-      deferred.resolve('video-cache-ready');
+      deferred.resolve('live-ready');
       await deferred.promise;
     });
     expect(setPlaying).not.toHaveBeenCalledWith(true);

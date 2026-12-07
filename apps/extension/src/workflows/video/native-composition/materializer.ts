@@ -1,3 +1,4 @@
+import { createMaterializedRecordingFacts } from './materializer-history';
 import { createNativeGlTrackCanvas } from './gl-track-canvas';
 import { createGlTransitionCanvas } from '../../../features/video/composition/canvas/gl-transition';
 import { createPreviewSourceProvider, type PreviewSourceProvider } from '../preview-source';
@@ -20,7 +21,6 @@ import type {
   GpuPreviewOutput,
   GpuPreviewTargetFactory,
 } from '../../../features/video/composition/canvas/preview-presentation';
-import { hasCursorFollowingCameraAt } from '../../../features/video/composition/motion/camera-interval';
 import type { VideoPreviewRenderer } from '../../../features/video/preview/preferences';
 import type {
   PreparedNativeMaterialization,
@@ -36,9 +36,7 @@ import {
   presentationEnvelopeOpacity,
   resolveVideoProjectSceneEdgePlan,
 } from '../../../features/video/project/scene/edge-fades';
-import { createRecordingEventsRenderer } from '../../video-review/recording-events';
 import { createCompositionCutSampleSource } from '../../video-review/decoded-video-sample';
-import { createRecordingCursorTrajectoryRenderer } from '../../video-review/cursor-trajectory';
 import type { VideoCompositionFrameSource } from '../../../features/video/composition/draw/media-source';
 import { hasCameraMediaAt } from '../../../features/video/project/camera/animation';
 import { createCompositionJoinEndpoints } from '../../../features/video/composition/canvas/join-endpoints';
@@ -123,8 +121,7 @@ interface VideoPreviewMaterializerState {
   transitionRenderer: ReturnType<typeof createNativeGlTrackCanvas> | null;
   stagingCanvas: HTMLCanvasElement | null;
   captionRenderer: ReturnType<typeof createVideoProjectCaptionRenderer>;
-  cursorTrajectoryRenderer: ReturnType<typeof createRecordingCursorTrajectoryRenderer>;
-  recordingEventsRenderer: ReturnType<typeof createRecordingEventsRenderer>;
+  history: ReturnType<typeof createMaterializedRecordingFacts>;
   watermarkRenderer: ReturnType<typeof createVideoProjectWatermarkRenderer>;
   effectRuntime: EffectRuntimeSandboxExecutor | null;
   imageBank: Record<string, HTMLImageElement>;
@@ -318,6 +315,8 @@ export function createNativeCompositionMaterializer(options: {
     passes: ReturnType<typeof resolveVideoCompositionRenderPasses>,
     fallback?: 'first' | 'last'
   ) => Promise<import('./types').PreviewSceneSourceFrames>;
+  /** Live can preserve the source when archived camera facts are confirmed missing. */
+  allowLiveHistoryFallback?: boolean;
   requireGpu?: boolean;
   sampleFps?: number;
   previewRenderer?: VideoPreviewRenderer;
@@ -391,7 +390,8 @@ export function createNativeCompositionMaterializer(options: {
               params
             ),
         },
-        joinPlans
+        joinPlans,
+        (futureSignal) => state.history.prepareCamera(project, futureSignal)
       );
       const sources = await captureMaterializedSources(
         input,
@@ -403,16 +403,7 @@ export function createNativeCompositionMaterializer(options: {
             const projects = new Map<number, VideoProject>();
             for (const time of times) {
               assertCurrent();
-              projects.set(
-                time,
-                await prepareMaterializerRenderProject(
-                  project,
-                  state,
-                  time,
-                  signal,
-                  params.sceneOutput
-                )
-              );
+              projects.set(time, await state.history.prepare(project, time, signal));
             }
             assertCurrent();
             return projects;
@@ -854,7 +845,14 @@ function createMaterializedJoinPresentation(
         if (!output) throw new PreviewGpuSerialFallback();
         return {
           canvas: output.canvas,
-          presentation: { camera, time, renderer: { backend: 'gpu' }, output },
+          presentation: {
+            camera,
+            time,
+            facts: sources.projectAt(time),
+            ...recordingHistoryIssues(state, sources.projects),
+            renderer: { backend: 'gpu' },
+            output,
+          },
         };
       } finally {
         drawingGraphs--;
@@ -924,21 +922,14 @@ function createMaterializedJoinPresentation(
             onGpuSubmitted
           );
         }
+        const facts =
+          state.drawSources?.projectAt(time) ??
+          (await state.history.prepare(params.project, time, signal));
         const framePresentation: PreviewScenePresentation = {
-          camera:
-            cameraOverride ??
-            resolveVideoCompositionFrame(
-              state.drawSources?.projectAt(time) ??
-                (await prepareMaterializerRenderProject(
-                  params.project,
-                  state,
-                  time,
-                  signal,
-                  params.sceneOutput
-                )),
-              time
-            ).camera,
+          camera: cameraOverride ?? resolveVideoCompositionFrame(facts, time).camera,
           time,
+          facts,
+          ...recordingHistoryIssues(state, state.drawSources?.projects ?? [facts]),
         };
         const blend = evaluateCompositionJoin(
           time,
@@ -1142,8 +1133,10 @@ function createMaterializerMediaState(
     transitionRenderer: null,
     stagingCanvas: null,
     captionRenderer: createVideoProjectCaptionRenderer(),
-    cursorTrajectoryRenderer: createRecordingCursorTrajectoryRenderer(),
-    recordingEventsRenderer: createRecordingEventsRenderer(),
+    history: createMaterializedRecordingFacts({
+      output: params.sceneOutput,
+      allowLiveHistoryFallback: params.allowLiveHistoryFallback,
+    }),
     watermarkRenderer: createVideoProjectWatermarkRenderer(params.readAsset),
     effectRuntime: null,
     imageBank: {},
@@ -1182,35 +1175,22 @@ function disposeMaterializer(state: VideoPreviewMaterializerState, stage: HTMLDi
   state.gpuOutputs.dispose();
   if (state.ownsGpuPreview) state.gpuPreview?.dispose();
   state.captionRenderer.clear();
-  state.cursorTrajectoryRenderer.clear();
-  state.recordingEventsRenderer.clear();
+  state.history.dispose();
   state.watermarkRenderer.clear();
   state.effectRuntime = null;
   stage.remove();
 }
 
-async function prepareMaterializerRenderProject(
-  project: VideoProject,
+function recordingHistoryIssues(
   state: VideoPreviewMaterializerState,
-  time: number,
-  signal: AbortSignal,
-  output?: PreviewSceneRenderInput['sceneOutput']
+  projects: readonly VideoProject[]
 ) {
-  const cameraProject = hasCursorFollowingCameraAt(project, time)
-    ? await state.cursorTrajectoryRenderer.prepareCamera(project, output, signal)
-    : project;
-  signal.throwIfAborted();
-  if (state.disposed) throw new DOMException('Preview preparation was cancelled', 'AbortError');
-  const eventsProject = await state.recordingEventsRenderer.prepare(
-    cameraProject,
-    { start: time, end: time },
-    signal
-  );
-  signal.throwIfAborted();
-  const renderProject = await state.cursorTrajectoryRenderer.prepare(eventsProject, time);
-  signal.throwIfAborted();
-  if (state.disposed) throw new DOMException('Preview preparation was cancelled', 'AbortError');
-  return renderProject;
+  const issues = projects.map(state.history.issue);
+  const camera = issues.find((issue) => issue?.camera)?.camera;
+  const recording = issues.find((issue) => issue?.recording)?.recording;
+  return camera || recording
+    ? { historyFailures: { ...(camera ? { camera } : {}), ...(recording ? { recording } : {}) } }
+    : {};
 }
 
 async function renderMaterializedFrame(
@@ -1286,14 +1266,7 @@ async function renderMaterializedFrame(
     else state.videoRefs = {};
     assertActive();
     const renderProject =
-      sources?.projectAt(time) ??
-      (await prepareMaterializerRenderProject(
-        params.project,
-        state,
-        time,
-        signal,
-        params.sceneOutput
-      ));
+      sources?.projectAt(time) ?? (await state.history.prepare(params.project, time, signal));
     assertActive();
     let input: PreviewSceneRenderInput = {
       assetUrls: params.assetUrls,
@@ -1445,7 +1418,14 @@ async function renderMaterializedFrame(
     assertActive();
     if (!drawn) throw new Error('Preview frame is unavailable.');
     handedOff = true;
-    return { canvas: completedOutput?.canvas ?? canvas, presentation: drawn };
+    return {
+      canvas: completedOutput?.canvas ?? canvas,
+      presentation: {
+        ...drawn,
+        facts: renderProject,
+        ...recordingHistoryIssues(state, [renderProject]),
+      },
+    };
   } catch (error) {
     state.playbackSampler?.dispose();
     state.playbackSampler = null;

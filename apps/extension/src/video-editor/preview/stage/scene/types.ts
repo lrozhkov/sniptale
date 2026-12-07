@@ -7,11 +7,7 @@ import type {
 import type { VideoProject, VideoProjectClip } from '../../../../features/video/project/types';
 import type { VideoCompositionCameraState } from '../../../../features/video/composition/types';
 import type { GpuPreviewFramePresenter } from '../../../../features/video/composition/canvas/preview-presentation';
-import type {
-  VideoPreviewRenderer,
-  VideoEditorPreviewMode,
-} from '../../../../features/video/preview/preferences';
-import type { VideoPreviewExactFrameCache } from '../../cache/exact-frame-cache';
+import type { VideoPreviewRenderer } from '../../../../features/video/preview/preferences';
 import type {
   PreviewSceneRenderInput,
   VideoEditorPreviewRasterSize,
@@ -27,8 +23,6 @@ export type {
 } from '../../../../workflows/video/native-composition/types';
 export interface PreviewStageCanvasSceneParams {
   sourceRuntime?: NativePreviewSourceRuntime;
-  /** Admission uses the requested clock time, including requests between React commits. */
-  canRenderCursorFrame?: ((time: number) => boolean) | undefined;
   activeClips: VideoProjectClip[];
   assetUrls?: Record<string, string>;
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
@@ -42,15 +36,15 @@ export interface PreviewStageCanvasSceneParams {
         request: (time: number, transportTime?: number, transportEnd?: number) => void
       ) => () => void)
     | undefined;
-  onCameraPresented?: ((camera: VideoCompositionCameraState, time: number) => void) | undefined;
+  onCameraPresented?:
+    | ((camera: VideoCompositionCameraState, time: number, facts?: VideoProject) => void)
+    | undefined;
   effectRuntimeFeedback: PreviewEffectRuntimeFeedback;
   imageBank: Record<string, HTMLImageElement>;
   prepareImages?: PreviewSceneRenderInput['prepareImages'];
   isPlaying?: boolean;
-  previewCacheBypass?: boolean;
-  previewExactFrameCache?: VideoPreviewExactFrameCache;
+  previewInteractionActive?: boolean;
   previewRasterSize?: VideoEditorPreviewRasterSize;
-  previewMode?: VideoEditorPreviewMode;
   previewRenderer?: VideoPreviewRenderer;
   project: VideoProject;
   /** Stable authored snapshot, before runtime hydration. */

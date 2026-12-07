@@ -218,14 +218,13 @@ it('rejects a packet above the existing 128 MiB bound', async () => {
   f.owner.dispose();
 });
 
-it.each(['untrusted', 'expired', 'cache', 'legacy'] as const)(
+it.each(['untrusted', 'expired', 'legacy'] as const)(
   'does not start an executor for %s requests',
   (kind) => {
     const f = fixture();
     const owner = kind === 'untrusted' ? createNativeEffectPreparation() : f.owner;
     const input = { ...f.input };
     if (kind === 'expired') f.contextController.abort();
-    if (kind === 'cache') input.previewMode = 'cache';
     if (kind === 'legacy') input.previewRenderer = 'legacy';
     expect(owner.start(input, f.provider, f.candidate, f.contextController.signal)).toBe(false);
     expect(f.create).not.toHaveBeenCalled();

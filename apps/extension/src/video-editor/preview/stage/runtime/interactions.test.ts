@@ -100,7 +100,7 @@ it('clears interaction state without committing after preview cleanup runs', () 
   createStageRectSpy(stage);
 
   const gestureHooks = {
-    onCacheBypassChange: vi.fn(),
+    onInteractionActiveChange: vi.fn(),
     onRestore: vi.fn(),
     onSettle: vi.fn(),
   };
@@ -126,7 +126,7 @@ it('clears interaction state without committing after preview cleanup runs', () 
   expect(onUpdateClipTransform).not.toHaveBeenCalled();
   expect(interactionRef.current).toBeNull();
   expect(gestureHooks.onRestore).toHaveBeenCalledWith(clip.id);
-  expect(gestureHooks.onCacheBypassChange.mock.calls).toEqual([[true], [false]]);
+  expect(gestureHooks.onInteractionActiveChange.mock.calls).toEqual([[true], [false]]);
   expect(gestureHooks.onSettle).toHaveBeenCalledWith('cancel');
 });
 

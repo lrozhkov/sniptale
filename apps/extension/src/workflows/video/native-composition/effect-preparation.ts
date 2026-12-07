@@ -59,7 +59,8 @@ function prepareNativeEffectPipelines(
   }
 }
 
-function preloadNativeEffectTransport(
+/** Starts the mounted transport without reserving a GPU pixel slot. */
+export function preloadNativeEffectTransport(
   input: Pick<PreviewSceneRenderInput, 'effectRuntimeExecutor'>
 ): EffectRuntimeSandboxExecutor | undefined {
   try {
@@ -151,8 +152,7 @@ export function createNativeEffectPreparation(
       !createExecutor ||
       !gpu.preparePipelines ||
       signal.aborted ||
-      input.previewRenderer === 'legacy' ||
-      input.previewMode === 'cache'
+      input.previewRenderer === 'legacy'
     )
       return false;
     if (flight) return undefined;

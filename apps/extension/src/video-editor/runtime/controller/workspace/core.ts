@@ -177,9 +177,6 @@ function createWorkspacePreviewPreferences(workspace: Pick<VideoEditorWorkspaceS
     renderer: previewPreferences.preferences.renderer,
     onRendererChange: (renderer: typeof previewPreferences.preferences.renderer) =>
       previewPreferences.updatePreferences({ renderer }),
-    mode: previewPreferences.preferences.mode,
-    onModeChange: (mode: typeof previewPreferences.preferences.mode) =>
-      previewPreferences.updatePreferences({ mode }),
     onRasterPresetChange: (rasterPreset: typeof previewPreferences.preferences.rasterPreset) =>
       previewPreferences.updatePreferences({ rasterPreset }),
     onRetrySave: previewPreferences.retrySave,

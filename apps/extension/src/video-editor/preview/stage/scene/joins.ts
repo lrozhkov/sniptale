@@ -1,9 +1,4 @@
 import type { GpuPreviewOutput } from '../../../../features/video/composition/canvas/preview-presentation';
-import { isClipActiveAtTime } from '../../../../features/video/project/timeline/basics';
-import {
-  resolveVideoProjectCompositionJoinPlans,
-  resolveActiveVideoProjectCompositionJoinPlan,
-} from '../../../../features/video/project/scene/joins';
 import type { VideoProject } from '../../../../features/video/project/types/model';
 import {
   createVideoPreviewFrameMaterializer,
@@ -14,19 +9,11 @@ import {
   publishPreviewCompositionFrame,
 } from '../../../../workflows/video/native-composition/canvas';
 import type { renderPreviewScene } from './render-preview';
-import type { PreviewScenePreparedFrame } from './types';
 
 type Input = Parameters<typeof renderPreviewScene>[0];
-/** Reuses the existing renderer for composition joins and bounded content clocks. */
-export function createVideoPreviewCompositionJoinRenderer(
-  renderCurrent: typeof renderPreviewScene,
-  prepareCurrent?: (input: Input) => Promise<PreviewScenePreparedFrame | undefined> | undefined
-) {
+/** The mounted Native scene uses a single materializer for every output. */
+export function createNativePreviewCompositionSession() {
   let disposed = false;
-  let projection: {
-    project: VideoProject;
-    plans: ReturnType<typeof resolveVideoProjectCompositionJoinPlans>;
-  } | null = null;
   let sampler: {
     document: Document;
     key: string;
@@ -43,27 +30,7 @@ export function createVideoPreviewCompositionJoinRenderer(
     previous?.materializer.dispose();
   };
   const clear = () => {
-    projection = null;
     releaseSampler();
-  };
-  const usesMaterializedScene = (input: Input) => {
-    if (input.sourceRuntime?.selected) return true;
-    if (projection?.project !== input.project) {
-      projection = {
-        project: input.project,
-        plans: resolveVideoProjectCompositionJoinPlans(input.project),
-      };
-    }
-    return (
-      !!resolveActiveVideoProjectCompositionJoinPlan(projection.plans, input.currentTime) ||
-      (!input.sourceRuntime?.selected &&
-        input.project.clips.some(
-          (clip) =>
-            clip.type === 'VIDEO' &&
-            clip.playbackWindow &&
-            isClipActiveAtTime(clip, input.currentTime)
-        ))
-    );
   };
   const sessionFor = (input: Input) => {
     const rasterSize = resolvePreviewCompositionFrameSize(input);
@@ -104,6 +71,7 @@ export function createVideoPreviewCompositionJoinRenderer(
         sourceTimelineFps: runtime?.timelineFps,
         effectRuntimeExecutor: input.effectRuntimeExecutor,
         gpuPreview: input.gpuPreview,
+        allowLiveHistoryFallback: true,
         ...(input.sceneOutput ? { sceneOutput: input.sceneOutput } : {}),
         rasterSize,
       }),
@@ -119,8 +87,6 @@ export function createVideoPreviewCompositionJoinRenderer(
     prepare(input: Input) {
       input.signal?.throwIfAborted();
       if (disposed) throw new Error('Preview composition owner is disposed.');
-      const materialized = usesMaterializedScene(input);
-      if (!materialized) return prepareCurrent?.(input);
       if (!input.sourceRuntime?.selected) return undefined;
       const session = sessionFor(input);
       if (!session) return undefined;
@@ -145,16 +111,6 @@ export function createVideoPreviewCompositionJoinRenderer(
     async render(input: Input): ReturnType<typeof renderPreviewScene> {
       input.signal?.throwIfAborted();
       if (disposed) throw new Error('Preview composition owner is disposed.');
-      if (!usesMaterializedScene(input)) {
-        if (
-          sampler &&
-          (!sampler.runtime ||
-            sampler.runtime !== input.sourceRuntime ||
-            sampler.project !== input.project)
-        )
-          releaseSampler();
-        return renderCurrent(input);
-      }
       const current = sessionFor(input);
       if (!current) return false;
       const signal = frameSignal(input, current);

@@ -55,8 +55,6 @@ import type {
   VideoProjectImageClip,
 } from '../../../features/video/project/types/index';
 
-import type { VideoEditorPreviewMode } from '../../../features/video/preview/preferences';
-
 import type {
   PreviewRendererStatus,
   VideoPreviewRenderer,
@@ -201,9 +199,7 @@ export type PreviewSceneRenderInput = {
   effectRuntimeExecutor?: PreviewEffectRuntimeExecutorInput;
   isPlaybackFrame?: boolean;
   previewRasterSize?: VideoEditorPreviewRasterSize;
-  previewCacheBypass?: boolean;
-  previewMode?: VideoEditorPreviewMode;
-  renderRevision?: Promise<string>;
+  previewInteractionActive?: boolean;
   project: VideoProject;
   signal?: AbortSignal;
   stage: HTMLDivElement | null;
@@ -268,10 +264,19 @@ export type PreviewSceneViewport = PreviewSceneBounds & {
 };
 export type VideoEditorPreviewRasterSize = { width: number; height: number };
 export type PreviewStageVideoRefs = { current: Record<string, HTMLVideoElement | null> };
+export interface PreviewSceneHistoryFailures {
+  camera?: { error: unknown };
+  recording?: { error: unknown };
+}
+
 /** Image and geometry belong to the same completed composition. */
 export interface PreviewScenePresentation {
   camera: VideoCompositionCameraState;
   time: number;
+  /** Retained immutable scene facts used to draw this frame, never a saving project. */
+  facts?: VideoProject;
+  /** Live-only recovery reports archive failures with the accepted frame. */
+  historyFailures?: PreviewSceneHistoryFailures;
   renderer?: PreviewRendererStatus;
   output?: GpuPreviewOutput;
 }

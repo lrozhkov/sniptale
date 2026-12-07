@@ -3,7 +3,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, createElement, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { usePreviewStagePlaybackPreviewRuntime } from './prepare';
-import { createVideoPreviewExactFrameCache } from '../../../cache/exact-frame-cache';
 import type { PlaybackPreviewRuntime } from '../../../../interaction/playback/types';
 import {
   createAudioClip,
@@ -161,7 +160,6 @@ it('retries the mounted preparation after compatibility banking commits and wait
   const precise = runtime(prepare);
   const compatible = { ...precise, selected: false };
   let playback: PlaybackPreviewRuntime | null = null;
-  const cache = createVideoPreviewExactFrameCache(1024 * 1024);
   const refs = { current: { [clip.id]: video } };
   const generation = { current: 0 };
   function Harness() {
@@ -175,9 +173,7 @@ it('retries the mounted preparation after compatibility banking commits and wait
       audioRefs: { current: {} },
       videoBankClips: selected ? [] : [clip],
       videoRefs: refs,
-      previewMode: 'live',
       previewRenderer: 'gpu',
-      previewExactFrameCache: cache,
       previewRasterSize: { width: 1280, height: 720 },
       playbackRange: null,
       renderGenerationRef: generation,
@@ -241,7 +237,6 @@ it('cancels an in-progress precise source through the actual playback runtime', 
   const source = runtime(prepare);
   let playback: PlaybackPreviewRuntime | null = null;
   const project = createProject([createVideoClip()]);
-  const cache = createVideoPreviewExactFrameCache(1024 * 1024);
   function Harness() {
     usePreviewStagePlaybackPreviewRuntime({
       project,
@@ -251,9 +246,7 @@ it('cancels an in-progress precise source through the actual playback runtime', 
       audioRefs: { current: {} },
       videoBankClips: [],
       videoRefs: { current: {} },
-      previewMode: 'live',
       previewRenderer: 'gpu',
-      previewExactFrameCache: cache,
       previewRasterSize: { width: 1280, height: 720 },
       playbackRange: null,
       renderGenerationRef: { current: 0 },

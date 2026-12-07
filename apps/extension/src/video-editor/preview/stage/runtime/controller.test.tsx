@@ -12,7 +12,6 @@ import { createVideoProjectFromMultiSourceRecording } from '../../../../features
 import { createStageRectSpy, dispatchPointerMove } from './interactions.test-support';
 import { usePreviewStageRuntime } from './controller';
 import { usePreviewStageTransientTransform } from './transform-preview';
-import * as recordingEvents from './recording-events';
 import { usePreviewStagePresentationTime } from './presentation';
 import { usePreviewStageCanvasRender } from '../scene/render';
 import type { PreviewSceneRenderJob } from '../scene/render-scheduler';
@@ -38,7 +37,6 @@ function Harness(props: PreviewStageProps & { direct?: boolean }) {
   usePreviewStageCanvasRender({
     canvasRef,
     onCameraPresented: runtime.render.onCameraPresented,
-    canRenderCursorFrame: runtime.render.canRenderCursorFrame,
     ...(props.direct
       ? {
           registerPlaybackRequest: runtime.render.registerPlaybackRequest,
@@ -52,7 +50,6 @@ function Harness(props: PreviewStageProps & { direct?: boolean }) {
     effectRuntimeFeedback: runtime.render.effectRuntimeFeedback,
     imageBank: images,
     isPlaying: props.isPlaying,
-    previewMode: props.previewMode,
     previewRasterSize: runtime.previewRasterSize,
     project: runtime.render.project,
     effectPreparationProject: runtime.render.effectPreparationProject,
@@ -86,7 +83,6 @@ function props(): PreviewStageProps {
     isPlaying: false,
     grid: { enabled: false, color: '#ffffff', size: 10, magnetEnabled: false, snapEnabled: false },
     playbackRange: null,
-    previewMode: 'live',
     previewPreferencesSaveFailed: false,
     previewRasterPreset: '360p',
     previewZoom: 'fit',
@@ -113,7 +109,6 @@ function props(): PreviewStageProps {
     registerPreviewRuntime: noop,
     onSeek: noop,
     onPausePlayback: () => 1,
-    onPreviewModeChange: noop,
     onPreviewPreferencesRetry: noop,
     onPreviewRasterPresetChange: noop,
     onPreviewZoomChange: noop,
@@ -262,7 +257,7 @@ it('blocks a paused seek gesture until the same project and destination time are
   }
 });
 
-it('loads destination clips while a paused camera receipt is pending', async () => {
+it('requests destination clips from the shared source owner while a paused camera receipt is pending', async () => {
   const input = props();
   input.project = createProject([
     createVideoClip({ id: 'origin', startTime: 0, duration: 1, sourceDuration: 1 }),
@@ -275,7 +270,8 @@ it('loads destination clips while a paused camera receipt is pending', async () 
   await render({ ...input, currentTime: 2.5 });
   expect(latest.surface.cameraInteractionEnabled).toBe(false);
   expect(latest.surface.activeClips.map((clip) => clip.id)).toEqual(['destination']);
-  expect(latest.media.videoBankClips.map((clip) => clip.id)).toContain('destination');
+  expect(latest.media.sourceRuntime.selected).toBe(true);
+  expect(latest.media.videoBankClips).toEqual([]);
   expect(scheduler.enqueue.mock.lastCall![0].currentTime).toBe(2.5);
 });
 
@@ -287,7 +283,7 @@ it('keeps playback handoff and its active frozen gesture usable while rendering 
     .mockImplementation((options) => (event, clip, mode) => {
       begin(event, clip, mode);
       options.gestureHooks?.onActivate?.(clip.id);
-      options.gestureHooks?.onCacheBypassChange?.(true);
+      options.gestureHooks?.onInteractionActiveChange?.(true);
       options.gestureHooks?.onPreviewTransform?.(clip.id, { ...clip.transform, x: 30 });
     });
   const input = props();
@@ -307,16 +303,16 @@ it('keeps playback handoff and its active frozen gesture usable while rendering 
     expect(begin).toHaveBeenCalledOnce();
     expect(input.onPausePlayback).toHaveBeenCalledOnce();
     await render({ ...input, isPlaying: false, currentTime: 2 });
-    expect(latest.cache.bypass).toBe(true);
+    expect(latest.interacting).toBe(true);
     expect(latest.media.sourceRuntime).toBe(initialSourceRuntime);
     expect(latest.surface.cameraInteractionEnabled).toBe(true);
     const hooks = factory.mock.lastCall![0].gestureHooks!;
     act(() => {
       hooks.onRestore?.('video');
       hooks.onSettle?.('cancel');
-      hooks.onCacheBypassChange?.(false);
+      hooks.onInteractionActiveChange?.(false);
     });
-    expect(latest.cache.bypass).toBe(false);
+    expect(latest.interacting).toBe(false);
     expect(latest.surface.cameraInteractionEnabled).toBe(false);
     const completed = scheduler.enqueue.mock.lastCall![0];
     act(() => completed.onCameraPresented?.(latest.surface.camera, completed.currentTime));
@@ -384,7 +380,7 @@ it('routes the actual playback runtime directly to the existing scene scheduler'
   expect(scheduler.enqueue).toHaveBeenCalledOnce();
 });
 
-it('compiles camera inputs before event-window adaptation and preserves the bundle through FPS clones', async () => {
+it('uses accepted camera and archive facts without a second mounted visual reader', async () => {
   const cursorOwner = await import('../../../../workflows/video-review/cursor-trajectory');
   const eventsOwner = await import('../../../../workflows/video-review/recording-events');
   const { attachRecordingEventGroups } =
@@ -466,77 +462,62 @@ it('compiles camera inputs before event-window adaptation and preserves the bund
     orientations: [],
     conflicts: [],
   };
-  const camera = vi.fn(async (source: VideoProject) => attachPreparedProjectCamera(source, bundle));
-  const cursorSpy = vi
-    .spyOn(cursorOwner, 'createRecordingCursorTrajectoryRenderer')
-    .mockReturnValue({
-      prepareCamera: camera,
-      prepare: vi.fn(async (source: VideoProject) => source),
-      clear: vi.fn(),
-    });
-  const events = vi.fn(async (source: VideoProject, range: { start: number; end: number }) =>
-    attachRecordingEventGroups(source, range, [
-      {
-        recordingId: 'source',
-        sourceInstanceId: 'instance',
-        eventStreamId: descriptor.eventStreamId,
-        descriptor,
-        writerGeneration: 'generation',
-        actions: [],
-        signals: [],
-        cadence: new Map(),
-      },
-    ])
-  );
-  const eventsSpy = vi
-    .spyOn(eventsOwner, 'createRecordingEventsRenderer')
-    .mockReturnValue({ prepare: events, clear: vi.fn() });
+  const cursorSpy = vi.spyOn(cursorOwner, 'createRecordingCursorTrajectoryRenderer');
+  const eventsSpy = vi.spyOn(eventsOwner, 'createRecordingEventsRenderer');
   try {
     await render(input);
-    expect(camera).toHaveBeenCalledOnce();
-    expect(camera).toHaveBeenCalledWith(input.project, undefined, expect.any(AbortSignal));
-    expect(preparedProjectCamera(latest.render.project)).toBe(bundle);
-    expect(events.mock.calls.some(([source]) => preparedProjectCamera(source) === bundle)).toBe(
-      true
+    expect(cursorSpy).not.toHaveBeenCalled();
+    expect(eventsSpy).not.toHaveBeenCalled();
+    const authored = latest.render.project;
+    const facts = attachRecordingEventGroups(
+      attachPreparedProjectCamera(authored, bundle),
+      { start: 0, end: 3 },
+      [
+        {
+          recordingId: 'source',
+          sourceInstanceId: 'instance',
+          eventStreamId: descriptor.eventStreamId,
+          descriptor,
+          writerGeneration: 'generation',
+          actions: [],
+          signals: [],
+          cadence: new Map(),
+        },
+      ]
     );
+    act(() => latest.render.onCameraPresented(latest.surface.camera, input.currentTime, facts));
+    expect(latest.surface.cameraAccess.read()?.facts).toBe(facts);
+    expect(preparedProjectCamera(latest.surface.cameraAccess.read()!.facts!)).toBe(bundle);
+    expect(latest.render.project).toBe(authored);
     await render({ ...input, currentTime: 2.25 });
-    expect(camera).toHaveBeenCalledOnce();
-    expect(preparedProjectCamera(latest.render.project)).toBe(bundle);
+    expect(latest.render.project).toBe(authored);
+    expect(latest.surface.cameraInteractionEnabled).toBe(false);
+    act(() => latest.render.onCameraPresented(latest.surface.camera, 2.25, facts));
+    expect(latest.surface.cameraInteractionEnabled).toBe(true);
     expect(latest.render.project.fps).toBe(30);
+    expect(cursorSpy).not.toHaveBeenCalled();
+    expect(eventsSpy).not.toHaveBeenCalled();
   } finally {
     cursorSpy.mockRestore();
     eventsSpy.mockRestore();
   }
 });
 
-it('forwards stable authored provenance with the latest hydrated project and effective preview cadence', async () => {
+it('retains stable render and authored provenance when a new archive window is accepted', async () => {
   const base = props();
   const input = { ...base, project: { ...base.project, fps: 60 }, previewFrameRate: '30' as const };
-  let revision = 0;
-  let source: VideoProject | undefined;
-  let hydrated: VideoProject;
-  let capturedRevision = -1;
-  vi.spyOn(recordingEvents, 'useRecordingEventsProject').mockImplementation((project) => {
-    if (source !== project || capturedRevision !== revision) {
-      source = project;
-      capturedRevision = revision;
-      hydrated = { ...project };
-    }
-    return hydrated;
-  });
   await render(input);
   const authored = latest.render.effectPreparationProject;
   const first = latest.render.project;
   expect(authored).toBe(input.project);
   expect(scheduler.enqueue.mock.lastCall![0].effectPreparationProject).toBe(authored);
   expect(first.fps).toBe(30);
-  revision++;
-  await render({ ...input });
-  expect(latest.render.project).not.toBe(first);
-  expect(latest.render.project.fps).toBe(30);
+  const facts = { ...first };
+  act(() => latest.render.onCameraPresented(latest.surface.camera, input.currentTime, facts));
+  expect(latest.surface.cameraAccess.read()?.facts).toBe(facts);
+  expect(latest.render.project).toBe(first);
   expect(latest.render.effectPreparationProject).toBe(authored);
-  expect(scheduler.enqueue.mock.lastCall![0].project).toBe(latest.render.project);
-  expect(scheduler.enqueue.mock.lastCall![0].effectPreparationProject).toBe(authored);
+  expect(scheduler.enqueue.mock.lastCall![0].project).toBe(first);
   const edited = { ...input, project: { ...input.project, backgroundColor: '#123456' } };
   await render(edited);
   expect(latest.render.effectPreparationProject).toBe(edited.project);
@@ -554,7 +535,7 @@ it('owns one transform cohort until the gesture settles or the authored project 
   const clip = project.clips[0]!;
   await act(async () => {
     transient!.gestureHooks.onActivate?.(clip.id);
-    transient!.gestureHooks.onCacheBypassChange?.(true);
+    transient!.gestureHooks.onInteractionActiveChange?.(true);
     transient!.gestureHooks.onPreviewTransform?.(clip.id, { ...clip.transform, x: 10 });
   });
   const first = transient!.transformInteraction;
@@ -568,7 +549,7 @@ it('owns one transform cohort until the gesture settles or the authored project 
   await act(async () => root.render(<TransformHarness />));
   expect(transient!.transformInteraction).not.toBe(first);
   await act(async () => {
-    transient!.gestureHooks.onCacheBypassChange?.(false);
+    transient!.gestureHooks.onInteractionActiveChange?.(false);
     transient!.gestureHooks.onSettle?.('cancel');
   });
   expect(transient!.transformInteraction).toBeUndefined();

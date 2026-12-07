@@ -249,7 +249,6 @@ it.each([true, false])(
       header.onSelectScene();
       preview.transport.onSeek(20);
       preview.preferences.onZoomChange('fit');
-      preview.preferences.onModeChange(preview.preferences.mode);
       preview.preferences.onRasterPresetChange(preview.preferences.rasterPreset);
       preview.preferences.onFrameRateChange('15');
       preview.preferences.onShowFrameRateChange(true);

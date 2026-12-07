@@ -14,7 +14,7 @@ export function PreviewStageSurface(params: PreviewStageSurfaceProps) {
     <PreviewFrameRateProvider
       rendererPreference={params.previewRenderer ?? 'gpu'}
       enabled={params.previewShowFrameRate ?? false}
-      live={params.previewMode === 'live'}
+      live
       playing={params.isPlaying && !params.alternateView?.active}
       onChange={params.onPreviewShowFrameRateChange ?? (() => undefined)}
     >
@@ -31,7 +31,6 @@ export function PreviewStageSurface(params: PreviewStageSurfaceProps) {
           playbackRange={params.playbackRange}
           onCloseFullscreen={closeFullscreen}
           onOpenFullscreen={openFullscreen}
-          onPreviewModeChange={params.onPreviewModeChange}
           onPreviewRendererChange={params.onPreviewRendererChange}
           onPreviewPreferencesRetry={params.onPreviewPreferencesRetry}
           onPreviewRasterPresetChange={params.onPreviewRasterPresetChange}
@@ -39,7 +38,6 @@ export function PreviewStageSurface(params: PreviewStageSurfaceProps) {
           onSeek={params.onSeek}
           onSelectScene={params.onSelectScene}
           onTogglePlay={params.onTogglePlay}
-          previewMode={params.previewMode}
           previewRenderer={params.previewRenderer}
           previewPreferencesSaveFailed={params.previewPreferencesSaveFailed}
           previewFrameRate={params.previewFrameRate}
