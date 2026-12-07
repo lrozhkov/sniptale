@@ -1372,15 +1372,38 @@ it('prepares full original input for an attached effect whose video body is abse
   });
 });
 
-it.each(['ordinary', 'held-end'] as const)(
+it.each(['ordinary', 'audio-tail', 'held-end', 'retimed-held-end', 'placed-held-end'] as const)(
   'deduplicates shared visual/effect source demands for %s and releases the acquired frame once',
   async (intent) => {
     const f = fixture();
     vi.stubGlobal('VideoFrame', ManagedFrame);
-    const time = intent === 'held-end' ? 5 : 1;
+    const time = {
+      ordinary: 1,
+      'audio-tail': 1.55,
+      'held-end': 5,
+      'retimed-held-end': 69 / 30,
+      'placed-held-end': 68 / 20,
+    }[intent];
+    if (intent === 'audio-tail') {
+      f.clip.duration = f.clip.sourceDuration = f.project.duration = 2;
+      f.project.assets[0]!.metadata.hasAudio = true;
+    }
     if (intent === 'held-end') {
       f.clip.duration = f.project.duration = 6;
       f.clip.playbackWindow = { offset: 0, holdAt: 4 };
+    }
+    if (intent === 'retimed-held-end') {
+      f.clip.playbackRate = 0.8;
+      f.clip.sourceDuration = 1.84;
+      f.clip.playbackWindow = { offset: 0, holdAt: 1.84 * (1 / 0.8) };
+    }
+    if (intent === 'placed-held-end') {
+      f.clip.startTime = 2.2;
+      f.clip.playbackRate = 1.25;
+      f.clip.sourceDuration = 1.5;
+      f.clip.playbackWindow = { offset: 0, holdAt: 1.5 * (1 / 1.25) };
+      f.project.fps = f.settings.fps = 20;
+      f.project.duration = 6.2;
     }
     const frame = resolveVideoCompositionRenderPasses(f.project, time).overlayFrame;
     frame.effectInputLayers = [...frame.visualLayers];
@@ -1392,8 +1415,8 @@ it.each(['ordinary', 'held-end'] as const)(
           d.id,
           {
             target: d.time,
-            timestamp: 1,
-            nextTimestamp: 2,
+            timestamp: intent === 'audio-tail' ? 0.9 : 1,
+            nextTimestamp: intent === 'audio-tail' ? 1 : 2,
             url: 'physical',
             source: {
               sourceWidth: 640,
@@ -1408,7 +1431,10 @@ it.each(['ordinary', 'held-end'] as const)(
     }));
     const owner = createProjectExportSourceSampling({
       ...f,
-      settings: { ...f.settings, detailEnhancement: 'off' },
+      settings:
+        intent === 'retimed-held-end' || intent === 'placed-held-end' || intent === 'audio-tail'
+          ? f.settings
+          : { ...f.settings, detailEnhancement: 'off' },
       sourceUrl: () => 'physical',
       createSourceProvider: () => ({ acquire, retainSources: vi.fn(), dispose: vi.fn() }),
     });
@@ -1417,8 +1443,10 @@ it.each(['ordinary', 'held-end'] as const)(
       expect(acquire).toHaveBeenCalledWith(
         [
           expect.objectContaining({
-            time: intent === 'held-end' ? 4 : 1,
-            ...(intent === 'held-end' ? { endpoint: 'retained-end' } : {}),
+            time: intent === 'ordinary' || intent === 'audio-tail' ? time : f.clip.sourceDuration,
+            ...(intent === 'ordinary' || intent === 'audio-tail'
+              ? { holdEnd: true }
+              : { endpoint: 'retained-end' }),
           }),
         ],
         expect.any(AbortSignal)

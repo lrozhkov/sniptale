@@ -76,6 +76,7 @@ export async function buildPreviewCacheAttempt(params: {
       ownerDocument: document,
       playbackRange: latest.playbackRange,
       project: latest.project,
+      sourceTimelineFps: latest.sourceRuntime?.timelineFps,
       previewRenderer: latest.previewRenderer ?? 'gpu',
       rasterSize: latest.previewRasterSize,
       signal: linked.controller.signal,

@@ -676,3 +676,41 @@ it('includes an attached video owner absent from visual video and effect input l
   expect(close).toHaveBeenCalledOnce();
   source.dispose();
 });
+
+it.each([
+  [0, 24],
+  [1.1, 46],
+  [2.2, 68],
+])(
+  'uses the last retained export picture at the first tick of a retimed hold placed at %s',
+  async (startTime, frame) => {
+    const clip = createVideoClip({
+      id: 'retimed',
+      startTime,
+      sourceStart: 0,
+      duration: 3,
+      sourceDuration: 1.5,
+      playbackRate: 1.25,
+      playbackWindow: { offset: 0, holdAt: 1.5 * (1 / 1.25) },
+    });
+    cutDecode.getSample.mockImplementation(async () => cutFrame(1.5));
+    cutDecode.samples.mockImplementation(async function* () {
+      yield cutFrame(0);
+      yield cutFrame(1.4);
+      yield cutFrame(1.5);
+    });
+    const source = createCompositionCutSampleSource({
+      project: createProject([clip]),
+      sourceUrl: () => 'blob:retimed',
+    });
+    try {
+      const lease = await source.sample(frame / 20, new AbortController().signal, 'first');
+      expect([...lease.bindings.values()]).toContainEqual(
+        expect.objectContaining({ target: 1.5, timestamp: 1.4, endpoint: 'last' })
+      );
+      lease.release();
+    } finally {
+      source.dispose();
+    }
+  }
+);

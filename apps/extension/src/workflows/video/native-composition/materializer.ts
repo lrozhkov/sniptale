@@ -287,6 +287,8 @@ export function createNativeCompositionMaterializer(options: {
   assertCaptions?: PreviewSceneRenderInput['assertCaptions'];
   /** Required ordered frames retain their stream; random preview requests keep discontinuity. */
   sourceDiscontinuity?: boolean;
+  /** A mounted preview or derived cache can sample output at a different rate than its source placements. */
+  sourceTimelineFps?: number | undefined;
   /** The source owner retains enhanced demand passes until this frame completes. */
   prepareSources?: (
     input: PreviewSceneRenderInput,
@@ -447,6 +449,20 @@ function createMaterializedJoinPresentation(
         directSamples ? state.gpuOutputs.acquire : undefined
       );
     }
+    const fallback = time < cutPlan.seam ? 'last' : 'first';
+    if (params.prepareSources)
+      return renderMaterializedFrame(
+        params,
+        state,
+        canvas,
+        stage,
+        time,
+        signal,
+        cameraOverride,
+        'omit',
+        directSamples ? state.gpuOutputs.acquire : undefined,
+        { fallback }
+      );
     const conversion = state.gpuPreview?.acceptsNativeFrames ? 'native' : 'canvas';
     if (cutSamplerConversion !== conversion) {
       cutSampler?.dispose();
@@ -456,6 +472,7 @@ function createMaterializedJoinPresentation(
     cutSampler ??= createCompositionCutSampleSource({
       conversion,
       project: params.project,
+      sourceTimelineFps: params.sourceTimelineFps,
       sourceUrl: (clip) => params.assetUrls[clip.assetId],
     });
     const source = cutSampler;
@@ -470,7 +487,7 @@ function createMaterializedJoinPresentation(
         cameraOverride,
         'omit',
         directSamples ? state.gpuOutputs.acquire : undefined,
-        { source, fallback: time < cutPlan.seam ? 'last' : 'first' }
+        { source, fallback }
       );
     } catch (error) {
       if (cutSampler === source) cutSampler = undefined;
@@ -992,7 +1009,7 @@ async function renderMaterializedFrame(
   sceneEdges: 'apply' | 'omit' = 'apply',
   acquireGpuOutput?: GpuPreviewTargetFactory,
   endpointSource?: {
-    source: ReturnType<typeof createCompositionCutSampleSource>;
+    source?: ReturnType<typeof createCompositionCutSampleSource>;
     fallback: 'first' | 'last';
   }
 ): Promise<MaterializedPreviewFrame> {
@@ -1016,6 +1033,7 @@ async function renderMaterializedFrame(
     assertActive();
     if (
       sourceRoute.kind === 'compatibility' &&
+      !params.prepareSources &&
       params.project.clips.some(
         (clip) => clip.type === 'VIDEO' && clip.playbackWindow && isClipActiveAtTime(clip, time)
       )
@@ -1029,6 +1047,7 @@ async function renderMaterializedFrame(
       state.playbackSampler ??= createCompositionCutSampleSource({
         conversion,
         project: params.project,
+        sourceTimelineFps: params.sourceTimelineFps,
         sourceUrl: (clip) => params.assetUrls[clip.assetId],
       });
       sampled = await state.playbackSampler.sample(time, signal, 'last', params.project);
@@ -1101,10 +1120,10 @@ async function renderMaterializedFrame(
       stage,
       videoRefs: { current: state.videoRefs },
       ...(decodedVideoFrames ? { decodedVideoFrames } : {}),
-      ...(sourceRoute.kind === 'endpoint'
+      ...(sourceRoute.kind === 'endpoint' && sourceRoute.source
         ? {
             prepareSourceFrames: async (passes) => {
-              sampled = await sourceRoute.source.sample(
+              sampled = await sourceRoute.source!.sample(
                 time,
                 signal,
                 sourceRoute.fallback,
@@ -1159,6 +1178,7 @@ async function renderMaterializedFrame(
         ...input,
         sourceRuntime: {
           selected: true,
+          timelineFps: params.sourceTimelineFps,
           async acquire(demands, requestSignal, options) {
             const lease = await provider.acquire(demands, requestSignal, options);
             try {
@@ -1264,7 +1284,12 @@ async function prepareMaterializedVideos(
     if (state.disposed) throw new DOMException('Preview preparation was cancelled', 'AbortError');
     const video = refs[clip.id]!;
     video.pause();
-    await waitForDecodedVideoFrame(video, getVideoClipSourceTime(clip, time), project.fps, signal);
+    await waitForDecodedVideoFrame(
+      video,
+      getVideoClipSourceTime(clip, time, params.sourceTimelineFps ?? project.fps),
+      project.fps,
+      signal
+    );
   }
 }
 

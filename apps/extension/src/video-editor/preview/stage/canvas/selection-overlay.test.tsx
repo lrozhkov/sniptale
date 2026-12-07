@@ -5,7 +5,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import type React from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { VideoCompositionCameraState } from '../../../../features/video/composition/types';
-import { createAnnotationClip } from '../../../../features/video/project/factories/overlay-clip';
+import {
+  createProject,
+  createVideoClip,
+} from '../../../../features/video/project/timeline/project-meta.test.helpers';
+import {
+  createAnnotationClip,
+  createEffectHostClip,
+} from '../../../../features/video/project/factories/overlay-clip';
 import {
   createEmptyVideoProject,
   createVideoProjectTrack,
@@ -335,4 +342,49 @@ it('rotates the selection outline and resize cursors with the clip', () => {
   const firstHandle = outline?.querySelector('button') as HTMLButtonElement | null;
   expect(outline?.style.transform).toBe('rotate(90deg)');
   expect(firstHandle?.style.cursor).toBe('ne-resize');
+});
+
+it('hides paused resize controls on another source and restores them on backward seek', () => {
+  const first = createVideoClip({
+    duration: 1,
+    sourceDuration: 1,
+    id: 'first',
+    sourceInstanceId: 'first',
+  });
+  const second = { ...first, id: 'later', sourceInstanceId: 'later', startTime: 1 };
+  const project = createProject([first, second]);
+  const host = createEffectHostClip({
+    duration: 2,
+    startTime: 0,
+    trackId: first.trackId,
+    effectInstanceId: 'callout',
+    name: 'Callout',
+    projectWidth: project.width,
+    projectHeight: project.height,
+  });
+  host.attachment = { kind: 'source', assetId: first.assetId, sourceInstanceId: first.id };
+  project.clips.push(host);
+  const stage = createStage();
+  const display = (time: number, sourceClipId: string) =>
+    act(() => {
+      root!.render(
+        <PreviewStageSelectionOverlay
+          beginInteraction={vi.fn()}
+          camera={createCamera({ sourceClipId })}
+          selectedClip={host}
+          selectedClipLocked={false}
+          stageRef={{ current: stage }}
+          currentTime={time}
+          project={project}
+        />
+      );
+    });
+  const handles = () => container!.querySelectorAll('button[data-preview-selection-handle]');
+  display(0.5, first.id);
+  expect(handles()).toHaveLength(4);
+  display(1.2, second.id);
+  expect(handles()).toHaveLength(0);
+  expect(container!.querySelector('[data-preview-selection-state]')).toBeNull();
+  display(0.5, first.id);
+  expect(handles()).toHaveLength(4);
 });

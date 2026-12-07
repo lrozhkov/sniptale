@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { createVideoClip } from '../../features/video/project/timeline/project-meta.test.helpers';
+import { scaleClipPlaybackWindow } from '../../features/video/project/timeline/rate';
+import { createNativePreviewSourceDemand } from './native-composition/source-frames';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createPreviewHtmlSourceProvider } from './preview-html-source';
 import { EFFECT_RUNTIME_RESOURCE_LIMITS } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
@@ -526,3 +529,101 @@ it('consumes early presentation evidence when the first post-seek native snapsho
   provider.dispose();
   expect(frames[1]!.close).toHaveBeenCalledOnce();
 });
+
+it.each([
+  ['first', 0.3],
+  ['last', 0.9],
+] as const)(
+  'proves the %s retained packet in presentation order when the floor is excluded',
+  async (fallback, expected) => {
+    metadata.floor.mockImplementation(async (time) => ({
+      timestamp: [0.1, 0.3, 0.9].findLast((value) => value <= time) ?? -1,
+    }));
+    decoder(false, false, false, { timestamp: expected * 1e6 });
+    const provider = createPreviewHtmlSourceProvider();
+    const lease = await provider.acquire(
+      [
+        {
+          id: 'retained',
+          url: 'blob:test',
+          time: 0.2,
+          rangeStart: 0.15,
+          rangeEnd: 0.95,
+          rangeFallback: fallback,
+        },
+      ],
+      new AbortController().signal
+    );
+    expect(lease.bindings.get('retained')).toMatchObject({ timestamp: expected, target: 0.2 });
+    lease.release();
+    provider.dispose();
+  }
+);
+
+it.each([
+  { time: 0.299999, start: 0.15, end: 0.95, fallback: 'last', expected: 0.9 },
+  { time: 0.299999, start: 0, end: 0.95, fallback: 'first', expected: 0.1 },
+  { time: 0.3 - Number.EPSILON / 4, start: 0.15, end: 0.95, fallback: 'last', expected: 0.3 },
+  { time: 2, start: 0, end: 2.5, fallback: 'first', expected: 1.9 },
+  { time: 2.2, start: 0, end: 2.5, fallback: 'first', expected: 1.9 },
+] as const)(
+  'captures the export packet floor for a retained cut at $time ($fallback)',
+  async (row) => {
+    metadata.floor.mockImplementation(async (time) => ({
+      timestamp: [0, 0.1, 0.3, 0.9, 1.9].findLast((value) => value <= time) ?? -1,
+    }));
+    const video = decoder(false, false, false, { timestamp: row.expected * 1e6 });
+    const provider = createPreviewHtmlSourceProvider();
+    try {
+      const lease = await provider.acquire(
+        [
+          {
+            id: 'retained',
+            url: 'blob:test',
+            time: row.time,
+            rangeStart: row.start,
+            rangeEnd: row.end,
+            rangeFallback: row.fallback,
+          },
+        ],
+        new AbortController().signal
+      );
+      expect(lease.bindings.get('retained')).toMatchObject({
+        timestamp: row.expected,
+        target: row.time,
+      });
+      expect(video.currentTime).toBe(row.expected);
+      lease.release();
+    } finally {
+      provider.dispose();
+    }
+  }
+);
+
+it.each([undefined, 'first'] as const)(
+  'uses the last retained picture after retiming a 1.5-second hold to 1.25x (%s)',
+  async (fallback) => {
+    const clip = createVideoClip({
+      startTime: 0,
+      sourceStart: 0,
+      sourceDuration: 1.5,
+      duration: 3,
+      playbackRate: 1.25,
+      playbackWindow: scaleClipPlaybackWindow({ offset: 0, holdAt: 1.5 }, 1 / 1.25),
+    });
+    const request = createNativePreviewSourceDemand(clip, 2, 'terminal', 'blob:source', fallback);
+    metadata.floor.mockImplementation(async (time) => ({
+      timestamp: [0, 0.9, 1.4, 1.5, 1.9].findLast((value) => value <= time) ?? -1,
+    }));
+    const video = decoder(false, false, false, { timestamp: 1_400_000 });
+    const provider = createPreviewHtmlSourceProvider();
+    try {
+      const lease = await provider.acquire([request], new AbortController().signal);
+      expect(lease.bindings.get('terminal')).toMatchObject({ timestamp: 1.4, target: 1.5 });
+      expect(video.currentTime).toBe(1.4);
+      lease.release();
+    } finally {
+      provider.dispose();
+    }
+  }
+);

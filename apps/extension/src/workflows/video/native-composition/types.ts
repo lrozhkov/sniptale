@@ -3,14 +3,17 @@ import type { createNativeGlTrackCanvas } from './gl-track-canvas';
 import type { CameraOutputViewport } from '../../../features/video/project/export/output-dimensions';
 import type { PreviewSourceDemand, PreviewSourceAcquireOptions } from '../preview-source';
 import type { PreparedPreviewSourceLease } from '../preview-html-source';
-type NativePreviewSourceRuntime = {
+/** Source borrows carry the output clock independently of the local times of their inputs. */
+export interface NativePreviewSourceReader {
+  /** Cadence of the authored clip placements, independent of the output sampling rate. */
+  readonly timelineFps?: number | undefined;
   readonly selected: boolean;
   acquire(
     demands: readonly PreviewSourceDemand[],
     signal: AbortSignal,
-    options?: PreviewSourceAcquireOptions
+    options?: PreviewSourceAcquireOptions & { readonly outputTime?: number }
   ): Promise<PreparedPreviewSourceLease | null>;
-};
+}
 import type {
   GpuPreviewOutput,
   GpuPreviewTargetFactory,
@@ -178,7 +181,7 @@ export type PreviewSceneRenderInput = {
   videoRefs: PreviewStageVideoRefs;
   /** Borrowed immutable decoded frames for bounded cut sampling. */
   decodedVideoFrames?: ReadonlyMap<string, VideoCompositionFrameSource>;
-  sourceRuntime?: Pick<NativePreviewSourceRuntime, 'selected' | 'acquire'>;
+  sourceRuntime?: NativePreviewSourceReader;
 };
 
 /** A preparation owns its captured inputs until the sole render consumer completes. */

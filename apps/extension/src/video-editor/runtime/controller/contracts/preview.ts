@@ -69,7 +69,7 @@ export interface VideoEditorPreviewController {
   transport: {
     currentTime: number;
     isPlaying: boolean;
-    onPausePlayback: () => number;
+    onPausePlayback: (presentedTime?: number) => number;
     playbackRange: VideoEditorPlaybackRange | null;
     onSeek: VideoEditorRuntimeController['seekTo'];
     onTogglePlay: VideoEditorRuntimeController['togglePlayback'];

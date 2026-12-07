@@ -37,12 +37,23 @@ export function usePreviewStageCanvasRender(
   }
 ): void {
   const effectRuntimeRef = usePreviewEffectRuntimeRef();
+  const sourceTimelineFps = params.sourceRuntime?.timelineFps;
   const renderRevision = useMemo(
     () =>
       params.previewMode === 'cache' && !params.previewCacheBypass
-        ? createVideoPreviewRenderRevision(params.project, params.previewRenderer)
+        ? createVideoPreviewRenderRevision(
+            params.project,
+            params.previewRenderer,
+            sourceTimelineFps
+          )
         : Promise.resolve('preview-cache-bypass'),
-    [params.previewCacheBypass, params.previewMode, params.previewRenderer, params.project]
+    [
+      params.previewCacheBypass,
+      params.previewMode,
+      params.previewRenderer,
+      params.project,
+      sourceTimelineFps,
+    ]
   );
   usePreviewEffectRuntimeRetry(effectRuntimeRef, params.effectRuntimeFeedback.retryVersion);
   const renderSchedulerRef = usePreviewRenderSchedulerRef(

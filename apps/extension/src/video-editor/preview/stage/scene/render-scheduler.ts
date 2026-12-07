@@ -49,6 +49,7 @@ type JobResources = {
   interest: DemandInterest;
   images?: PreviewSceneImageResources;
   accepted: boolean;
+  sourceInputsRetained: boolean;
   drawing: boolean;
   submitted: boolean;
   prepareAhead: boolean;
@@ -84,6 +85,7 @@ export function createPreviewSceneRenderScheduler(
       existing = {
         interest: { withdrawn: false },
         accepted: false,
+        sourceInputsRetained: false,
         drawing: false,
         submitted: false,
         prepareAhead: false,
@@ -203,7 +205,10 @@ export function createPreviewSceneRenderScheduler(
       const last = active.at(-1)?.scene;
       if (!last) return true;
       const previous = resource(last);
-      if (!job.isPlaybackFrame || (!previous.submitted && !job.sourceRuntime?.selected))
+      if (
+        !job.isPlaybackFrame ||
+        (!previous.submitted && !(job.sourceRuntime?.selected && previous.sourceInputsRetained))
+      )
         return false;
       if (!previous.drawing) return false;
       resource(job).prepareAhead = true;
@@ -251,7 +256,11 @@ export function createPreviewSceneRenderScheduler(
     },
     async render(job, frame, _request, _signal, _retainCapture, onSubmitted) {
       job.controller.signal.throwIfAborted();
-      resource(job).drawing = true;
+      const current = resource(job);
+      current.drawing = true;
+      // A newer capture may replace a queued decoder request. Overlap only once this
+      // draw owns all source leases, or after it submits the completed output.
+      current.sourceInputsRetained = frame?.input.preparedFrame?.sourceFrames !== undefined;
       const renderJob = frame?.input ?? input(job);
       const presentation = await args.render({
         ...renderJob,

@@ -19,6 +19,10 @@ export type PreviewStageCanvasLayerProps = Pick<
   gpuHostRef?: React.RefObject<HTMLDivElement | null> | undefined;
 };
 
+type CameraOverlay =
+  | null
+  | ((camera: PreviewStageCanvasProps['camera'], time: number) => React.ReactNode);
+
 export type PreviewStageRootSurfaceProps = Pick<
   PreviewStageCanvasProps,
   | 'activeClips'
@@ -28,6 +32,7 @@ export type PreviewStageRootSurfaceProps = Pick<
   | 'assetUrls'
   | 'beginInteraction'
   | 'camera'
+  | 'cameraAccess'
   | 'cameraInteractionEnabled'
   | 'canRenderCursorFrame'
   | 'cachedVideo'
@@ -64,6 +69,7 @@ export type PreviewStageRootSurfaceProps = Pick<
   | 'renderGenerationRef'
   | 'selectedActionOccurrence'
   | 'selectedClipId'
+  | 'selectedEffectInstanceId'
   | 'selectedMotionRegion'
   | 'stageRef'
   | 'stageSizeStyle'
@@ -73,8 +79,8 @@ export type PreviewStageRootSurfaceProps = Pick<
 > & {
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
   gpuHostRef?: React.RefObject<HTMLDivElement | null> | undefined;
-  selectionOverlay: React.ReactNode;
-  targetOverlay: React.ReactNode;
+  selectionOverlay: CameraOverlay;
+  targetOverlay: CameraOverlay;
 };
 
 export type PreviewStageRootProps = Omit<PreviewStageRootSurfaceProps, 'canvasRef' | 'gpuHostRef'>;

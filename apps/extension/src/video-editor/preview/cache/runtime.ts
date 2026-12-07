@@ -81,6 +81,7 @@ function createFreshBuildContext(
       assetUrls: params.assetUrls,
       ownerDocument: params.ownerDocument,
       project: params.project,
+      sourceTimelineFps: params.sourceTimelineFps,
       rasterSize: params.rasterSize,
     }),
     params,
@@ -95,9 +96,11 @@ export async function buildVideoPreviewCache(
   const range = resolveVideoPreviewFrameRange(params.project, params.playbackRange);
   const renderRevision = await createVideoPreviewRenderRevision(
     params.project,
-    params.previewRenderer
+    params.previewRenderer,
+    params.sourceTimelineFps
   );
   const storageKey = await createVideoPreviewStorageKey({
+    sourceTimelineFps: params.sourceTimelineFps,
     previewRenderer: params.previewRenderer ?? 'gpu',
     project: params.project,
     range,

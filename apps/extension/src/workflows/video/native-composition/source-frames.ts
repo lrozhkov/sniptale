@@ -1,4 +1,4 @@
-import { getClipPlaybackOffset } from '../../../features/video/project/timeline/rate';
+import { resolveVideoClipSourceSample } from '../../../features/video/project/timeline/rate';
 import type { PreviewSourceDemand } from '../preview-source';
 import type {
   VideoCompositionFrame,
@@ -23,13 +23,60 @@ function videoLayers(layers: readonly VideoCompositionVisualLayer[]): VideoLayer
     )
     .filter((layer): layer is VideoLayer => layer.kind === 'video');
 }
+/** The clip's physical source intent is identical for actual composition and readiness. */
+export function createNativePreviewSourceDemand(
+  clip: VideoLayer['clip'],
+  time: number,
+  id: string,
+  url: string,
+  rangeFallback?: 'first' | 'last',
+  projectFps?: number
+): PreviewSourceDemand {
+  const {
+    time: sourceTime,
+    held,
+    rangeStart,
+    rangeEnd,
+  } = resolveVideoClipSourceSample(clip, time, projectFps);
+  return {
+    id,
+    url,
+    time: sourceTime,
+    rangeStart,
+    rangeEnd,
+    ...(rangeFallback
+      ? { rangeFallback: held ? 'last' : rangeFallback }
+      : held && sourceTime === rangeEnd
+        ? { endpoint: 'retained-end' }
+        : { holdEnd: true }),
+  };
+}
+
+export function sameNativePreviewSourceDemand(a: PreviewSourceDemand, b: PreviewSourceDemand) {
+  return (
+    a.url === b.url &&
+    a.time === b.time &&
+    a.rangeStart === b.rangeStart &&
+    a.rangeEnd === b.rangeEnd &&
+    Boolean(a.holdEnd) === Boolean(b.holdEnd) &&
+    Boolean(a.holdSourceEnd) === Boolean(b.holdSourceEnd) &&
+    a.endpoint === b.endpoint &&
+    a.rangeFallback === b.rangeFallback &&
+    a.sourceTimeGrid?.start === b.sourceTimeGrid?.start &&
+    a.sourceTimeGrid?.end === b.sourceTimeGrid?.end
+  );
+}
+
 /** Source time uses the actual exposure clip and physical pass time supplied by the resolver. */
 export async function preparePreviewSourceFrames(
   input: PreviewSceneRenderInput,
-  passes: Passes
+  passes: Passes,
+  rangeFallback?: 'first' | 'last',
+  outputTime = input.currentTime
 ): Promise<PreviewSceneSourceFrames | undefined> {
   const runtime = input.sourceRuntime;
   if (!runtime?.selected) return undefined;
+  const timelineFps = runtime.timelineFps ?? input.project.fps;
   const contexts = [
     { frame: passes.overlayFrame, time: input.currentTime },
     ...passes.visualPasses.map((pass) => ({ frame: pass.frame, time: pass.time })),
@@ -37,7 +84,11 @@ export async function preparePreviewSourceFrames(
   const keys = new Map<Pick<VideoCompositionFrame, 'visualLayers'>, Map<string, string>>();
   const demands: PreviewSourceDemand[] = [];
   const keyFor = (layer: VideoLayer, time: number) =>
-    JSON.stringify([layer.clipId, layer.clip.assetId, getVideoClipSourceTime(layer.clip, time)]);
+    JSON.stringify([
+      layer.clipId,
+      layer.clip.assetId,
+      getVideoClipSourceTime(layer.clip, time, timelineFps),
+    ]);
   for (const { frame, time } of contexts) {
     if (keys.has(frame)) continue;
     const frameKeys = new Map<string, string>();
@@ -49,25 +100,14 @@ export async function preparePreviewSourceFrames(
       if (!url) return undefined;
       const id = String(demands.length);
       frameKeys.set(key, id);
-      const offset = layer.clip.cameraTiming?.offsetSeconds ?? 0;
-      const sourceTime = getVideoClipSourceTime(layer.clip, time);
-      const rangeEnd = layer.clip.sourceStart + layer.clip.sourceDuration - offset;
-      const retainedEnd =
-        layer.clip.playbackWindow?.holdAt !== undefined &&
-        getClipPlaybackOffset(layer.clip, time) >= layer.clip.playbackWindow.holdAt &&
-        sourceTime === rangeEnd;
-      demands.push({
-        id,
-        url,
-        time: sourceTime,
-        rangeStart: layer.clip.sourceStart - offset,
-        rangeEnd,
-        ...(retainedEnd ? { endpoint: 'retained-end' as const } : { holdEnd: true }),
-      });
+      demands.push(
+        createNativePreviewSourceDemand(layer.clip, time, id, url, rangeFallback, timelineFps)
+      );
     }
   }
   const lease = await runtime.acquire(demands, input.signal ?? new AbortController().signal, {
     discontinuity: input.isPlaybackFrame !== true,
+    outputTime,
   });
   if (!lease) return undefined;
   const media = (

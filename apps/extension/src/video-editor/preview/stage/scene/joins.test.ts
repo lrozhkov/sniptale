@@ -402,3 +402,80 @@ it('retains Canvas publication when the materializer declines direct GPU output'
   expect(f.pixel(8, 0)).toEqual([0, 0, 255, 128]);
   expect(acquire).not.toHaveBeenCalled();
 });
+
+it('uses ordinary prepared frame ownership for an admitted windowed source', async () => {
+  const f = fixture();
+  f.input.project.compositionJoins = [];
+  f.input.project.clips.find(({ id }) => id === 'underlay')!.playbackWindow = {
+    offset: 0,
+    holdAt: 2,
+  };
+  const input = {
+    ...f.input,
+    currentTime: 2.2,
+    sourceRuntime: { selected: true, acquire: vi.fn(async () => null) },
+  };
+  const release = vi.fn();
+  const prepare = vi.fn(async (value: typeof f.input) => ({ input: value, release }));
+  const owner = createVideoPreviewCompositionJoinRenderer(f.raw, prepare);
+  owners.push(owner);
+  const prepared = await owner.prepare(input);
+  expect(prepare).toHaveBeenCalledWith(input);
+  await owner.render(prepared!.input);
+  expect(f.raw).toHaveBeenCalledWith(input);
+  expect(media.create).not.toHaveBeenCalled();
+  prepared?.release();
+  expect(release).toHaveBeenCalledOnce();
+});
+
+it('passes cut sample demands to the same mounted source owner and never keeps a stale source context', async () => {
+  const f = fixture();
+  const release = vi.fn();
+  const acquire = vi.fn(
+    async (
+      demands: readonly import('../../../../workflows/video/preview-source').PreviewSourceDemand[]
+    ) => ({
+      bindings: new Map(
+        demands.map((demand) => [
+          demand.id,
+          {
+            source: { sourceWidth: 16, sourceHeight: 8, draw: vi.fn() },
+            timestamp: demand.time,
+            nextTimestamp: demand.time + 0.1,
+            target: demand.time,
+            url: demand.url,
+          },
+        ])
+      ),
+      release,
+    })
+  );
+  const mount = { selected: true, acquire };
+  const input = { ...f.input, sourceRuntime: mount, isPlaybackFrame: true };
+  await f.owner.render(input);
+  const options = media.create.mock.lastCall![0] as Parameters<
+    typeof import('../../cache/materializer').createVideoPreviewFrameMaterializer
+  >[0];
+  expect(options.prepareSources).toBeTypeOf('function');
+  const { resolveVideoCompositionRenderPasses } =
+    await import('../../../../features/video/composition/timeline/render');
+  const sample = { ...input, currentTime: 0.9 };
+  const lease = await options.prepareSources!(
+    sample,
+    resolveVideoCompositionRenderPasses(sample.project, sample.currentTime),
+    'first'
+  );
+  expect(acquire).toHaveBeenCalledWith(
+    expect.arrayContaining([expect.objectContaining({ rangeFallback: 'first' })]),
+    expect.any(AbortSignal),
+    { discontinuity: false, outputTime: input.currentTime }
+  );
+  lease.release();
+  expect(release).toHaveBeenCalledOnce();
+  await f.owner.render({ ...input, currentTime: 1.1 });
+  expect(media.create).toHaveBeenCalledOnce();
+  const next = { selected: true, acquire: vi.fn(acquire) };
+  await f.owner.render({ ...input, sourceRuntime: next });
+  expect(media.create).toHaveBeenCalledTimes(2);
+  expect(f.dispose).toHaveBeenCalledOnce();
+});

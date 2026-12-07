@@ -110,6 +110,7 @@ export function PreviewStageOverlayLayer(
   > & {
     selectionOverlay: React.ReactNode;
     targetOverlay: React.ReactNode;
+    selectedActionPoint?: import('../point-overlay/types').StagePoint | null;
   }
 ) {
   if (params.mode === 'player') {
@@ -158,6 +159,9 @@ function PreviewStageInteractiveOverlays(params: Parameters<typeof PreviewStageO
         placementMode={params.placementMode}
         project={params.project}
         selectedActionOccurrence={params.selectedActionOccurrence}
+        {...(params.selectedActionPoint !== undefined
+          ? { selectedActionPoint: params.selectedActionPoint }
+          : {})}
         selectedMotionRegion={params.selectedMotionRegion}
         stageRef={params.stageRef}
         {...gridProps}

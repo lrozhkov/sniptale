@@ -3,20 +3,21 @@ import { readFileSync } from 'node:fs';
 import { isEffectProjectBranches } from '../../../../features/video/project/validation/effect-instances';
 import { createHash } from 'node:crypto';
 import { parseAnimationTemplateSource } from '@sniptale/runtime-contracts/animation-template';
-import { act, type ComponentProps } from 'react';
+import { act, useState, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createEmptyVideoProject } from '../../../../features/video/project/factories/creation';
 import { createEffectHostClip } from '../../../../features/video/project/factories/overlay-clip';
 import { VideoMotionOverlayZoomMode } from '../../../../features/video/project/types';
 import { createVideoPreviewExactFrameCache } from '../../cache/exact-frame-cache';
+import { usePreviewStageTransientTransform } from '../runtime/transform-preview';
 import { PreviewStageCanvas } from './index';
 import { createPreviewStageSelectionOverlay } from './root';
 import type { PreviewStageCanvasProps } from '../types';
 vi.mock('./root', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./root')>()),
   PreviewStageRoot: (props: ComponentProps<typeof import('./root').PreviewStageRoot>) => (
-    <div>{props.selectionOverlay}</div>
+    <div>{props.selectionOverlay?.(props.camera, props.currentTime)}</div>
   ),
 }));
 let root: Root | undefined;
@@ -203,6 +204,21 @@ it.each([
     expect(props.onUpdateEffectInstance).toHaveBeenCalledOnce();
   }
 );
+it.each([
+  ['ArrowRight', { x: 100, y: 1086.25 }, { x: 110, y: 1086.25 }],
+  ['ArrowUp', { x: -6.25, y: 4 }, { x: -6.25, y: 0 }],
+] as const)('constrains only the edited axis of a projected anchor on %s', (key, tip, expected) => {
+  const props = fixture();
+  props.project.effectInstances![0]!.sceneAnchors = { tip };
+  render(props);
+  const handle = container!.querySelector<HTMLButtonElement>('[data-effect-handle="tip"]')!;
+  act(() =>
+    handle.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: true, bubbles: true }))
+  );
+  expect(props.onUpdateEffectInstance).toHaveBeenCalledExactlyOnceWith('effect', {
+    sceneAnchors: { tip: expected },
+  });
+});
 it('cancels a handle gesture with Escape and hides editing handles in a player or locked track', () => {
   const props = fixture();
   render(props);
@@ -254,4 +270,85 @@ it('withholds camera-relative handles until a paused destination frame is accept
   expect(container!.querySelector('[data-effect-handle="tip"]')).toBeNull();
   act(() => root!.render(<PreviewStageCanvas {...props} cameraInteractionEnabled />));
   expect(container!.querySelector('[data-effect-handle="tip"]')).not.toBeNull();
+});
+
+it.each(['blur', 'lostpointercapture'])(
+  'releases the displayed time on %s before the first move and allows the next seek',
+  (reason) => {
+    const props = fixture();
+    const pause = vi.fn((time?: number) => time ?? 0);
+    function Editor({ time }: { time: number }) {
+      const transient = usePreviewStageTransientTransform(props.project, {
+        currentTime: time,
+        pause,
+      });
+      return (
+        <>
+          <output>{transient.currentTime}</output>
+          <PreviewStageCanvas {...props} {...transient} currentTime={transient.currentTime} />
+        </>
+      );
+    }
+    render(props);
+    act(() => root!.render(<Editor time={0.75} />));
+    const handle = container!.querySelector<HTMLButtonElement>('[data-effect-handle="tip"]')!;
+    handle.setPointerCapture = vi.fn();
+    handle.hasPointerCapture = () => false;
+    pointer(handle, 'pointerdown', 100, 80);
+    expect(pause).toHaveBeenCalledExactlyOnceWith(0.75);
+    if (reason === 'blur') act(() => window.dispatchEvent(new Event('blur')));
+    else pointer(handle, reason, 100, 80);
+    act(() => root!.render(<Editor time={1.5} />));
+    expect(container!.querySelector('output')!.textContent).toBe('1.5');
+    pointer(window, 'pointermove', 220, 140);
+    pointer(window, 'pointerup', 240, 160);
+    expect(props.onUpdateEffectInstance).not.toHaveBeenCalled();
+  }
+);
+
+it('pins a playing arrow handle to its visible frame through a clip end and commits once', () => {
+  const props = fixture();
+  const clip = props.selectedClip!;
+  clip.duration = 1;
+  const visible = 29 / 30;
+  const transport = 31 / 30;
+  const settle = vi.fn((time?: number) => time ?? transport);
+  function Editor() {
+    const [playing, setPlaying] = useState(true);
+    const transient = usePreviewStageTransientTransform(props.project, {
+      currentTime: transport,
+      pause(time) {
+        setPlaying(false);
+        return settle(time);
+      },
+    });
+    const time = playing ? visible : transient.currentTime;
+    return (
+      <PreviewStageCanvas
+        {...props}
+        {...transient}
+        currentTime={time}
+        isPlaying={playing}
+        project={transient.previewProject}
+        selectedClip={time < clip.duration ? clip : null}
+      />
+    );
+  }
+  render(props);
+  act(() => root!.render(<Editor />));
+  const handle = () => container!.querySelector<HTMLButtonElement>('[data-effect-handle="tip"]');
+  const button = handle()!;
+  button.setPointerCapture = vi.fn();
+  button.hasPointerCapture = () => false;
+  const frames: FrameRequestCallback[] = [];
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback));
+  pointer(button, 'pointerdown', 100, 80);
+  pointer(window, 'pointermove', 200, 120);
+  act(() => frames.shift()!(0));
+  expect(handle()).toBe(button);
+  pointer(window, 'pointerup', 240, 160);
+  expect(settle).toHaveBeenCalledExactlyOnceWith(visible);
+  expect(props.onUpdateEffectInstance).toHaveBeenCalledExactlyOnceWith('effect', {
+    sceneAnchors: { tip: { x: 240, y: 160 } },
+  });
 });

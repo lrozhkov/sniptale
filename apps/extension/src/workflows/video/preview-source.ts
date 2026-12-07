@@ -22,6 +22,8 @@ export interface PreviewSourceDemand {
   readonly holdEnd?: boolean;
   /** Explicit left-hand limit of the retained interval, including an interior cut endpoint. */
   readonly endpoint?: 'retained-end';
+  /** Admit the nominal PTS only inside the authored range, otherwise use its ordered endpoint. */
+  readonly rangeFallback?: 'first' | 'last';
   /** Whole-source preview holds only after its verified physical end, without an authored range. */
   readonly holdSourceEnd?: true;
 }
@@ -269,6 +271,13 @@ export function validatePreviewSourceDemands(demands: readonly PreviewSourceDema
           demand.sourceTimeGrid.start < 0 ||
           demand.time < demand.sourceTimeGrid.start ||
           demand.time >= demand.sourceTimeGrid.end)) ||
+      (demand.rangeFallback !== undefined &&
+        (demand.rangeStart === undefined ||
+          demand.rangeEnd === undefined ||
+          demand.holdEnd === true ||
+          demand.endpoint !== undefined ||
+          demand.sourceTimeGrid !== undefined ||
+          demand.holdSourceEnd === true)) ||
       (demand.holdSourceEnd === true &&
         (demand.holdEnd === true ||
           demand.endpoint !== undefined ||
@@ -283,7 +292,9 @@ export function validatePreviewSourceDemands(demands: readonly PreviewSourceDema
         (demand.rangeEnd === undefined || !Number.isFinite(demand.rangeEnd))) ||
       (demand.rangeEnd !== undefined &&
         (!Number.isFinite(demand.rangeEnd) ||
-          (demand.holdEnd === true || demand.endpoint === 'retained-end'
+          (demand.holdEnd === true ||
+          demand.endpoint === 'retained-end' ||
+          demand.rangeFallback !== undefined
             ? demand.time > demand.rangeEnd
             : demand.time >= demand.rangeEnd))) ||
       (demand.rangeStart !== undefined &&
@@ -342,6 +353,37 @@ function strictSourceLookup(endpoint: number, resolution?: number): number {
   if (!Number.isFinite(time) || time >= endpoint || (tick + 1) / resolution < endpoint)
     throw unavailable();
   return time;
+}
+
+/** Both source adapters admit only actual presentation timestamps inside these bounds. */
+export function resolvePreviewRetainedRange(
+  demand: PreviewSourceDemand,
+  physicalEnd: number,
+  resolution?: number
+) {
+  if (demand.rangeFallback === undefined) return undefined;
+  validatePreviewSourceDemands([demand]);
+  const start = demand.rangeStart!;
+  const end = Math.min(demand.rangeEnd!, physicalEnd);
+  if (!Number.isFinite(end) || end <= 0 || end <= start) throw unavailable();
+  const lastLookup = strictSourceLookup(end, resolution);
+  // The cut reader asks for the container floor, including its last picture in an audio tail.
+  // MediaBunny snaps floating-point noise around an integer tick before its packet-floor search.
+  const ticks = resolution === undefined ? 0 : demand.time * resolution;
+  const nearest = Math.round(ticks);
+  const nominalTime =
+    resolution !== undefined && nearest > 0 && Math.abs(ticks / nearest - 1) < 10 * Number.EPSILON
+      ? nearest / resolution
+      : demand.time;
+  const nominalLookup = nominalTime >= physicalEnd ? lastLookup : nominalTime;
+  return { start, end, lastLookup, nominalLookup };
+}
+
+export function isPreviewSourceTimestampRetained(
+  timestamp: number,
+  range: { start: number; end: number }
+) {
+  return Number.isFinite(timestamp) && timestamp >= range.start && timestamp < range.end;
 }
 
 /** Shared explicit source intent; adapters retain their independent membership evidence. */
@@ -596,7 +638,8 @@ class PreviewSourceOwner implements PreviewSourceProvider {
 
   private covering(
     state: SourceState,
-    target: number,
+    lookupTime: number,
+    minimumNext: number,
     retainedEnd?: number
   ): SampleEntry | undefined {
     if (retainedEnd !== undefined)
@@ -606,11 +649,10 @@ class PreviewSourceOwner implements PreviewSourceProvider {
           item.nextTimestamp !== null &&
           item.nextTimestamp >= retainedEnd
       );
-    const lookup = resolvePreviewSourceOrdinaryTime(target, state.stream!.end);
-    const entry = state.ring.findLast((item) => item.sample.timestamp <= lookup.lookupTime);
+    const entry = state.ring.findLast((item) => item.sample.timestamp <= lookupTime);
     return entry?.nextTimestamp !== null &&
       entry?.nextTimestamp !== undefined &&
-      target < entry.nextTimestamp + ROUNDING_SECONDS
+      minimumNext < entry.nextTimestamp
       ? entry
       : undefined;
   }
@@ -687,10 +729,17 @@ class PreviewSourceOwner implements PreviewSourceProvider {
     target: number,
     request: Acquisition,
     discontinuity: boolean,
-    retainedEnd?: number
-  ): Promise<SampleEntry> {
+    retainedEnd?: number,
+    exactFloor = false
+  ): Promise<SampleEntry | undefined> {
     if (!state.stream || target >= state.stream.end) throw unavailable();
-    const cached = this.covering(state, target, retainedEnd);
+    const ordinary = !exactFloor && retainedEnd === undefined;
+    const lookupTime = ordinary
+      ? resolvePreviewSourceOrdinaryTime(target, state.stream.end).lookupTime
+      : target;
+    const minimumNext = ordinary ? target - ROUNDING_SECONDS : target;
+    const covered = () => this.covering(state, lookupTime, minimumNext, retainedEnd);
+    const cached = covered();
     if (cached) {
       this.pruneConsumed(state, target, cached, request.retainedSamples);
       return cached;
@@ -699,9 +748,7 @@ class PreviewSourceOwner implements PreviewSourceProvider {
     if (
       !state.iterator ||
       discontinuity ||
-      (state.ring.length > 0 &&
-        target + (retainedEnd === undefined ? ROUNDING_SECONDS : 0) <
-          state.ring[0]!.sample.timestamp)
+      (state.ring.length > 0 && lookupTime < state.ring[0]!.sample.timestamp)
     ) {
       const reverse = decodedThrough !== undefined && target < decodedThrough;
       const previous = state.ring.at(-2)?.sample.timestamp;
@@ -732,18 +779,75 @@ class PreviewSourceOwner implements PreviewSourceProvider {
     }
     while (true) {
       this.check(request, state);
-      const entry = this.covering(state, target, retainedEnd);
+      const entry = covered();
       this.pruneConsumed(state, target, entry, request.retainedSamples);
       if (entry) return entry;
-      if (
-        state.eof ||
-        (state.ring.length > 0 &&
-          target + (retainedEnd === undefined ? ROUNDING_SECONDS : 0) <
-            state.ring[0]!.sample.timestamp)
-      )
-        throw unavailable();
+      if (state.eof || (state.ring.length > 0 && lookupTime < state.ring[0]!.sample.timestamp))
+        return undefined;
       await this.advance(state);
     }
+  }
+
+  /** A preceding sample proves the next PTS is the first admissible one, not an estimate. */
+  private async selectRangeFirst(
+    state: SourceState,
+    range: { start: number; end: number },
+    request: Acquisition
+  ): Promise<SampleEntry | undefined> {
+    const find = () =>
+      state.ring.find(
+        (entry, index) =>
+          isPreviewSourceTimestampRetained(entry.sample.timestamp, range) &&
+          (entry.sample.timestamp === range.start ||
+            (index > 0 &&
+              state.ring[index - 1]!.sample.timestamp < range.start &&
+              state.ring[index - 1]!.nextTimestamp === entry.sample.timestamp))
+      );
+    let first = find();
+    if (first) {
+      if (first.nextTimestamp === null && !state.eof) {
+        await this.advance(state);
+        first = find();
+      }
+      if (first && first.nextTimestamp !== null) return first;
+    }
+    await this.restart(state, range.start, request);
+    while (true) {
+      this.check(request, state);
+      first = state.ring.find((entry) => entry.sample.timestamp >= range.start);
+      if (first && !isPreviewSourceTimestampRetained(first.sample.timestamp, range))
+        return undefined;
+      if (first && first.nextTimestamp !== null) return first;
+      if (state.eof) return undefined;
+      this.pruneConsumed(state, range.start, first, request.retainedSamples);
+      await this.advance(state);
+    }
+  }
+
+  private async selectRetainedRange(
+    state: SourceState,
+    demand: PreviewSourceDemand,
+    range: NonNullable<ReturnType<typeof resolvePreviewRetainedRange>>,
+    request: Acquisition,
+    discontinuity: boolean
+  ) {
+    const nominal = await this.select(
+      state,
+      range.nominalLookup,
+      request,
+      discontinuity,
+      undefined,
+      true
+    );
+    if (nominal && isPreviewSourceTimestampRetained(nominal.sample.timestamp, range))
+      return nominal;
+    const entry =
+      demand.rangeFallback === 'first'
+        ? await this.selectRangeFirst(state, range, request)
+        : await this.select(state, range.lastLookup, request, false, range.end);
+    if (!entry || !isPreviewSourceTimestampRetained(entry.sample.timestamp, range))
+      throw unavailable();
+    return entry;
   }
 
   private borrow(entry: SampleEntry): { source: VideoCompositionFrameSource; release(): void } {
@@ -791,14 +895,26 @@ class PreviewSourceOwner implements PreviewSourceProvider {
         }
         const discontinuity = request.discontinuity && !visited.has(demand.url);
         visited.add(demand.url);
-        const { retainedEnd, terminalTime, strictEnd, sampleTime, decodeTime } =
-          resolvePreviewSourceRequest(
-            demand,
-            stream.end,
-            stream.leadingSampleTime,
-            stream.timeResolution
-          );
-        const entry = await this.select(state, decodeTime, request, discontinuity, strictEnd);
+        const range = resolvePreviewRetainedRange(demand, stream.end, stream.timeResolution);
+        const selection = range
+          ? undefined
+          : resolvePreviewSourceRequest(
+              demand,
+              stream.end,
+              stream.leadingSampleTime,
+              stream.timeResolution
+            );
+        const { retainedEnd, terminalTime, sampleTime } = selection ?? {};
+        const entry = range
+          ? await this.selectRetainedRange(state, demand, range, request, discontinuity)
+          : await this.select(
+              state,
+              selection!.decodeTime,
+              request,
+              discontinuity,
+              selection!.strictEnd
+            );
+        if (!entry) throw unavailable();
         request.retainedSamples?.add(entry);
         if (
           retainedEnd !== undefined &&

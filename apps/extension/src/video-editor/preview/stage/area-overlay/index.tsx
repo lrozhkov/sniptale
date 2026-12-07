@@ -24,6 +24,14 @@ import type { AreaOverlayParams } from './types';
 
 export { handleStageAreaPlacement } from './placement';
 
+export function selectedMotionFocusArea(region: AreaOverlayParams['selectedMotionRegion']) {
+  return region &&
+    isCameraMotionRegion(region) &&
+    region.focusMode === VideoMotionFocusMode.MANUAL_AREA
+    ? region.focusArea
+    : null;
+}
+
 export function PreviewStageMotionAreaOverlay(params: AreaOverlayParams) {
   const motionRegion = params.selectedMotionRegion;
   if (motionRegion?.border || motionRegion?.spotlight)
@@ -33,12 +41,7 @@ export function PreviewStageMotionAreaOverlay(params: AreaOverlayParams) {
     !resolveMotionSourceWindow(params.project, motionRegion, params.currentTime ?? 0)
   )
     return null;
-  const area =
-    motionRegion &&
-    isCameraMotionRegion(motionRegion) &&
-    motionRegion.focusMode === VideoMotionFocusMode.MANUAL_AREA
-      ? motionRegion.focusArea
-      : null;
+  const area = selectedMotionFocusArea(motionRegion);
   const displayedArea =
     area && motionRegion
       ? motionWindowAreaToComposition(params.project, motionRegion, area, params.currentTime ?? 0)

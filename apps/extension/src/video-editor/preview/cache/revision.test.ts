@@ -19,6 +19,7 @@ import {
   VideoProjectActionPreset,
   VideoTemporalEasing,
 } from '../../../features/video/project/types';
+import { createVideoPreviewStorageKey } from './runtime-support';
 import { createVideoPreviewRenderRevision, createVideoPreviewSegmentRevision } from './revision';
 
 it('ignores non-render project labels and timestamps but changes for visual state', async () => {
@@ -584,4 +585,23 @@ it('invalidates exact and persistent frame caches when transferred source cursor
   await expect(createVideoPreviewRenderRevision(changed)).resolves.not.toBe(before);
   await expect(createVideoPreviewSegmentRevision(changed, range)).resolves.not.toBe(segment);
   expect(project.sourceInteractionDocuments![0]!.cursorMotions[0]!.color).toBe('#eeeeee');
+});
+
+it('partitions memory and disk frames by authored cadence when output is capped', async () => {
+  const project = { ...createEmptyVideoProject('Cap'), fps: 24 };
+  for (const key of [
+    (sourceTimelineFps?: number) =>
+      createVideoPreviewRenderRevision(project, 'gpu', sourceTimelineFps),
+    (sourceTimelineFps?: number) =>
+      createVideoPreviewStorageKey({
+        project,
+        sourceTimelineFps,
+        rasterSize: { width: 320, height: 180 },
+        range: { startFrame: 0, endFrame: 48 },
+      }),
+  ]) {
+    const previous = await key();
+    expect(await key(24)).toBe(previous);
+    expect(new Set([previous, await key(30), await key(60)]).size).toBe(3);
+  }
 });

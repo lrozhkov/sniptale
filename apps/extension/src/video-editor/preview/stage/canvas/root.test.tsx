@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
-import { VideoMotionOverlayZoomMode } from '../../../../features/video/project/types';
+import { createQuickEditBorder } from '../../../../features/video/project/scene/focus-appearance';
+import { resolveVideoProjectActionOccurrences } from '../../../../features/video/project/action-occurrences';
+import { normalizeVideoProjectCursorSkin } from '../../../../features/video/project/cursor';
+import { createVideoProjectMotionRegion } from '../../../../features/video/project/motion';
+import {
+  VideoMotionFocusMode,
+  VideoMotionOverlayZoomMode,
+} from '../../../../features/video/project/types';
 import { expect, it, vi } from 'vitest';
-import { act } from 'react';
+import { act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { PreviewStageRootSurfaceProps } from './types';
 import { createPreviewEffectRuntimeFeedbackTestStub } from '../scene/test-support';
@@ -10,9 +17,20 @@ import { usePreviewStageCanvasScene } from '../scene/index';
 vi.mock('../scene/index', () => ({ usePreviewStageCanvasScene: vi.fn() }));
 import { Children, isValidElement, type ReactNode } from 'react';
 import { createEmptyVideoProject } from '../../../../features/video/project/factories/creation';
+import {
+  createProject,
+  createVideoClip,
+} from '../../../../features/video/project/timeline/project-meta.test.helpers';
+import {
+  createEffectHostClip,
+  createTextClip,
+} from '../../../../features/video/project/factories/overlay-clip';
+import { PreviewStageCanvas } from './index';
 import { createPreviewStageSelectionOverlay, PreviewStageRoot } from './root';
 import { PreviewEffectHandles } from './effect-handles';
 import { PreviewStageSelectionOverlay } from './selection-overlay';
+import { createPreviewStageCameraReceiptOwner } from '../runtime/presentation';
+import { useVideoEditorStore } from '../../../state/store';
 it('composes supported body selection and object handles only in editor mode', () => {
   const props: Parameters<typeof createPreviewStageSelectionOverlay>[0] = {
     mode: 'editor',
@@ -69,6 +87,92 @@ function createCamera(): PreviewStageRootSurfaceProps['camera'] {
     viewportY: 0,
   };
 }
+
+it.each([
+  [true, false],
+  [false, false],
+  [true, true],
+  [false, true],
+] as const)(
+  'uses the mapped recorded action point for playback receipts (point present %s, picking %s)',
+  async (hasPoint, picking) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const clip = createVideoClip({
+      duration: 1,
+      sourceDuration: 1,
+      sourceInstanceId: 'recorded-clicks',
+    });
+    const project = createProject([clip]);
+    project.actionEvents = [
+      {
+        id: 'click',
+        kind: 'CLICK',
+        label: '',
+        data: {},
+        anchor: {
+          kind: 'recording-source',
+          recordingId: 'rec-asset-video',
+          sourceInstanceId: 'recorded-clicks',
+          sourceEventId: 'source-click',
+          sourceTime: 0.3,
+        },
+        point: hasPoint ? { x: 0.5, y: 0.5 } : null,
+      },
+    ];
+    const occurrence = resolveVideoProjectActionOccurrences(project)[0]!;
+    expect(occurrence.clipId).toBe(clip.id);
+    const owner = createPreviewStageCameraReceiptOwner();
+    const props = rootProps({
+      project,
+      cameraAccess: owner,
+      selectedActionOccurrence: occurrence,
+      placementMode: picking
+        ? { kind: 'action-point', clipId: clip.id, eventId: occurrence.eventId }
+        : null,
+      activeInsertKind: null,
+      isPlaying: true,
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const commits = vi.fn();
+    const publish = (time: number) =>
+      act(() => owner.publish({ project, time, camera: { ...props.camera, viewportX: time } }));
+    const handle = () => container.querySelector('[data-preview-stage-point-handle]');
+    try {
+      await act(async () =>
+        root.render(
+          <Profiler id="action" onRender={commits}>
+            <PreviewStageRoot {...props} />
+          </Profiler>
+        )
+      );
+      vi.spyOn(props.stageRef.current!, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, 200, 100)
+      );
+      publish(0.5);
+      expect(Boolean(handle())).toBe(hasPoint);
+      commits.mockClear();
+      publish(0.6);
+      expect(commits).toHaveBeenCalledTimes(hasPoint ? 1 : 0);
+      const hint = container.textContent;
+      if (picking) expect(hint).toBeTruthy();
+      publish(1);
+      expect(handle()).toBeNull();
+      if (picking) expect(container.textContent).toBe(hint);
+      commits.mockClear();
+      for (const time of [1.05, 1.1, 1.2]) publish(time);
+      expect(commits).not.toHaveBeenCalled();
+      publish(0.7);
+      expect(Boolean(handle())).toBe(hasPoint);
+      expect(commits).toHaveBeenCalledTimes(hasPoint ? 1 : 0);
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  }
+);
 
 function rootProps(
   overrides: Partial<PreviewStageRootSurfaceProps> = {}
@@ -156,3 +260,458 @@ it('forwards authored provenance separately from the hydrated scene into the mou
     vi.unstubAllGlobals();
   }
 });
+
+it.each([
+  ['editor', 'idle'],
+  ['editor', 'clip'],
+  ['editor', 'missing-cursor'],
+  ['player', 'idle'],
+  ['player', 'clip'],
+] as const)(
+  'updates only visible camera overlays during %s playback (%s)',
+  async (mode, selection) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const before = useVideoEditorStore.getState().selection;
+    if (selection === 'missing-cursor')
+      useVideoEditorStore.setState({ selection: { kind: 'cursor-segment', sampleId: 'cursor' } });
+    const visible = mode === 'editor' && selection === 'clip';
+    const owner = createPreviewStageCameraReceiptOwner();
+    const subscribe = vi.fn(owner.subscribe);
+    const selectionOverlay = vi.fn(
+      (camera: PreviewStageRootSurfaceProps['camera'], time: number) =>
+        visible ? (
+          <span data-ui="test.camera">
+            {camera.viewportX}:{time}
+          </span>
+        ) : null
+    );
+    const props = rootProps({
+      activeInsertKind: null,
+      mode,
+      isPlaying: true,
+      selectedClipId: selection === 'clip' ? 'clip' : null,
+      cameraAccess: { read: owner.read, subscribe },
+      selectionOverlay,
+    });
+    if (selection === 'clip') {
+      const clip = createTextClip(props.project.tracks[0]!.id, 200, 100, 0);
+      props.project.clips = [{ ...clip, id: 'clip', duration: 10 }];
+    }
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<PreviewStageRoot {...props} />));
+      act(() => props.stageRef.current?.focus());
+      expect(subscribe).toHaveBeenCalledTimes(visible ? 1 : 0);
+      vi.mocked(usePreviewStageCanvasScene).mockClear();
+      selectionOverlay.mockClear();
+      for (let tick = 1; tick <= 8; tick++) {
+        act(() =>
+          owner.publish({
+            project: props.project,
+            camera: { ...props.camera, viewportX: tick },
+            time: tick,
+          })
+        );
+      }
+      expect(usePreviewStageCanvasScene).not.toHaveBeenCalled();
+      expect(selectionOverlay).toHaveBeenCalledTimes(visible ? 8 : 0);
+      expect(container.querySelector('[data-ui="test.camera"]')?.textContent).toBe(
+        visible ? '8:8' : undefined
+      );
+    } finally {
+      await act(async () => root.unmount());
+      useVideoEditorStore.setState({ selection: before });
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  }
+);
+
+it('projects a recorded cursor key only while its source is on screen and restores it on seek', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect(0, 0, 200, 100));
+  const before = useVideoEditorStore.getState().selection;
+  const clip = createVideoClip({ duration: 1, sourceDuration: 1, sourceInstanceId: 'first' });
+  const project = createProject([
+    clip,
+    { ...clip, id: 'later', sourceInstanceId: 'second', startTime: 1 },
+  ]);
+  project.cursorTrack = {
+    captureMode: 'separate',
+    skin: normalizeVideoProjectCursorSkin(undefined),
+    samples: [
+      {
+        id: 'recorded',
+        visible: true,
+        time: 0.3,
+        x: 100,
+        y: 80,
+        recordingPoint: { x: 0.5, y: 0.5 },
+        sourceAnchor: {
+          kind: 'recording-source',
+          recordingId: 'rec-asset-video',
+          sourceClipId: clip.id,
+          sourceTime: 0.3,
+        },
+      },
+    ],
+  };
+  useVideoEditorStore.setState({ selection: { kind: 'cursor-segment', sampleId: 'recorded' } });
+  const receipts = createPreviewStageCameraReceiptOwner();
+  const props = rootProps({
+    project,
+    cameraAccess: receipts,
+    activeInsertKind: null,
+    isPlaying: true,
+  });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const commits = vi.fn();
+  const publish = (time: number) =>
+    act(() => receipts.publish({ project, time, camera: props.camera }));
+  const key = () => container.querySelector('[data-cursor-focus-key="recorded"]');
+  try {
+    await act(async () =>
+      root.render(
+        <Profiler id="cursor" onRender={commits}>
+          <PreviewStageRoot {...props} />
+        </Profiler>
+      )
+    );
+    publish(0.3);
+    expect(key()).toBeTruthy();
+    publish(1);
+    expect(key()).toBeNull();
+    commits.mockClear();
+    for (const time of [1.1, 1.2, 1.3]) publish(time);
+    expect(commits).not.toHaveBeenCalled();
+    publish(0.3);
+    expect(key()).toBeTruthy();
+    expect(commits).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    useVideoEditorStore.setState({ selection: before });
+    bounds.mockRestore();
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('hides an expired clip selection once and restores its handles on re-entry', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const owner = createPreviewStageCameraReceiptOwner();
+  const props = rootProps({ activeInsertKind: null, isPlaying: true, cameraAccess: owner });
+  const clip = createTextClip(props.project.tracks[0]!.id, 200, 100, 1);
+  clip.duration = 1;
+  props.project.clips = [clip];
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const commits = vi.fn();
+  const publish = (time: number) =>
+    act(() =>
+      owner.publish({
+        project: props.project,
+        camera: { ...props.camera, viewportX: time * 10 },
+        time,
+      })
+    );
+  const selection = () => container.querySelector('[data-preview-selection-state="editable"]');
+  try {
+    await act(async () =>
+      root.render(
+        <Profiler id="canvas" onRender={commits}>
+          <PreviewStageCanvas
+            {...props}
+            selectedClipId={clip.id}
+            selectedClip={null}
+            selectedClipLocked={false}
+          />
+        </Profiler>
+      )
+    );
+    act(() => props.stageRef.current?.focus());
+    publish(1.25);
+    expect(selection()).not.toBeNull();
+    publish(2);
+    expect(selection()).toBeNull();
+    commits.mockClear();
+    for (const time of [2.03, 2.06, 2.1]) publish(time);
+    expect(commits).not.toHaveBeenCalled();
+    publish(1.5);
+    expect(selection()?.querySelectorAll('[data-preview-selection-handle]')).toHaveLength(4);
+    expect(commits).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('suspends a focused source-attached effect while only its host remains active', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const clip = createVideoClip({ duration: 1, sourceDuration: 1 });
+  const project = createProject([clip]);
+  const host = createEffectHostClip({
+    duration: 3,
+    startTime: 0,
+    trackId: clip.trackId,
+    effectInstanceId: 'callout',
+    name: 'Callout',
+    projectWidth: project.width,
+    projectHeight: project.height,
+  });
+  host.attachment = {
+    kind: 'source',
+    assetId: clip.assetId,
+    sourceInstanceId: clip.sourceInstanceId ?? clip.id,
+  };
+  project.clips.push(host);
+  project.duration = 3;
+  const owner = createPreviewStageCameraReceiptOwner();
+  const props = rootProps({
+    project,
+    cameraAccess: owner,
+    activeInsertKind: null,
+    isPlaying: true,
+  });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const commits = vi.fn();
+  const publish = (time: number) =>
+    act(() => owner.publish({ project, time, camera: { ...props.camera, viewportX: time } }));
+  const shown = () =>
+    [...container.querySelectorAll<HTMLElement>('[data-preview-selection-handle]')].filter(
+      (el) => el.style.display !== 'none'
+    );
+  try {
+    await act(async () =>
+      root.render(
+        <Profiler id="attached" onRender={commits}>
+          <PreviewStageCanvas
+            {...props}
+            selectedClipId={host.id}
+            selectedClip={host}
+            selectedClipLocked={false}
+          />
+        </Profiler>
+      )
+    );
+    vi.spyOn(props.stageRef.current!, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 200, 100)
+    );
+    act(() => props.stageRef.current!.focus());
+    publish(0.5);
+    expect(shown()).toHaveLength(4);
+    publish(1);
+    expect(shown()).toHaveLength(0);
+    commits.mockClear();
+    for (const time of [1.1, 1.2, 1.3, 1.4]) publish(time);
+    expect(commits).not.toHaveBeenCalled();
+    publish(0.5);
+    expect(shown()).toHaveLength(4);
+    expect(commits).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('updates camera-relative manual handles and stays idle for cursor- and action-following regions', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const owner = createPreviewStageCameraReceiptOwner();
+  const props = rootProps({ activeInsertKind: null, isPlaying: true, cameraAccess: owner });
+  const region = createVideoProjectMotionRegion(props.project, 0);
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const commits = vi.fn();
+  const select = async (focusMode: VideoMotionFocusMode) => {
+    const selectedMotionRegion = { ...region, focusMode };
+    await act(async () =>
+      root.render(
+        <Profiler id="motion overlay" onRender={commits}>
+          <PreviewStageRoot {...props} selectedMotionRegion={selectedMotionRegion} />
+        </Profiler>
+      )
+    );
+    commits.mockClear();
+  };
+  const publish = (time: number) =>
+    act(() =>
+      owner.publish({
+        project: props.project,
+        camera: { ...props.camera, viewportX: time * 10 },
+        time,
+      })
+    );
+  const handle = () => container.querySelector('[data-preview-stage-point-handle]');
+  try {
+    await select(VideoMotionFocusMode.CURSOR);
+    publish(0.5);
+    publish(0.6);
+    expect(handle()).toBeNull();
+    expect(commits).not.toHaveBeenCalled();
+    await select(VideoMotionFocusMode.MANUAL);
+    expect(handle()).not.toBeNull();
+    publish(0.7);
+    expect(commits).toHaveBeenCalledOnce();
+    await select(VideoMotionFocusMode.ACTION);
+    publish(0.8);
+    publish(0.9);
+    expect(handle()).toBeNull();
+    expect(commits).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([VideoMotionFocusMode.MANUAL, VideoMotionFocusMode.MANUAL_AREA])(
+  'suspends %s handles outside the selected source window and restores them on re-entry',
+  async (focusMode) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const owner = createPreviewStageCameraReceiptOwner();
+    const clip = createVideoClip({ duration: 1, sourceDuration: 1 });
+    const project = createProject([clip]);
+    const props = rootProps({
+      project,
+      activeInsertKind: null,
+      isPlaying: true,
+      cameraAccess: owner,
+    });
+    const region = {
+      ...createVideoProjectMotionRegion(project, 0),
+      focusMode,
+      focusArea: { x: 10, y: 10, width: 40, height: 30 },
+      sourceBinding: {
+        clipId: clip.id,
+        coordinateSpace: 'source-window' as const,
+        sourceStart: 0,
+        sourceEnd: 1,
+        animation: { start: 0, end: 1, duration: 1 },
+      },
+    };
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const commits = vi.fn();
+    const publish = (time: number) =>
+      act(() => owner.publish({ project, time, camera: { ...props.camera, viewportX: time } }));
+    const handle = () =>
+      container.querySelector(
+        focusMode === VideoMotionFocusMode.MANUAL
+          ? '[data-preview-stage-point-handle]'
+          : '[data-preview-stage-area-center]'
+      );
+    try {
+      await act(async () =>
+        root.render(
+          <Profiler id="source window" onRender={commits}>
+            <PreviewStageRoot {...props} selectedMotionRegion={region} />
+          </Profiler>
+        )
+      );
+      vi.spyOn(props.stageRef.current!, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, 200, 100)
+      );
+      publish(0.5);
+      expect(handle()).not.toBeNull();
+      publish(1);
+      expect(handle()).toBeNull();
+      commits.mockClear();
+      for (const time of [1.03, 1.06, 1.1]) publish(time);
+      expect(commits).not.toHaveBeenCalled();
+      publish(0.75);
+      expect(handle()).not.toBeNull();
+      expect(commits).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  }
+);
+
+it.each([
+  ['viewport', true, true, false],
+  ['window', false, false, false],
+  ['viewport', false, false, true],
+] as const)(
+  'uses the displayed %s focus target for receipts (source-window %s, visible in gap %s, locked %s)',
+  async (target, sourceWindow, visibleInGap, locked) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const clip = createVideoClip({ duration: 1, sourceDuration: 1 });
+    const project = createProject([clip]);
+    const region = {
+      ...createVideoProjectMotionRegion(project, 0),
+      duration: 3,
+      borderTarget: target,
+      border: createQuickEditBorder(),
+      sourceBinding: {
+        clipId: clip.id,
+        sourceStart: 0,
+        sourceEnd: 1,
+        animation: { start: 0, end: 1, duration: 1 },
+        ...(sourceWindow ? { coordinateSpace: 'source-window' as const } : {}),
+      },
+    };
+    project.motionRegions = [region];
+    project.utilityLanes = {
+      actions: { visible: true, locked: false },
+      camera: { visible: true, locked },
+    };
+    const owner = createPreviewStageCameraReceiptOwner();
+    const props = rootProps({
+      project,
+      selectedMotionRegion: region,
+      isPlaying: true,
+      activeInsertKind: null,
+      cameraAccess: owner,
+      onPreviewMotion: vi.fn(),
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const commits = vi.fn();
+    const handle = () => container.querySelector('[data-preview-stage-focus-area]');
+    const publish = (time: number) =>
+      act(() =>
+        owner.publish({ project, camera: { ...props.camera, viewportX: time * 10 }, time })
+      );
+    try {
+      await act(async () =>
+        root.render(
+          <Profiler id="focus" onRender={commits}>
+            <PreviewStageRoot {...props} />
+          </Profiler>
+        )
+      );
+      vi.spyOn(props.stageRef.current!, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(0, 0, 200, 100)
+      );
+      publish(0.5);
+      expect(Boolean(handle())).toBe(!locked);
+      publish(1.05);
+      expect(Boolean(handle())).toBe(visibleInGap);
+      commits.mockClear();
+      publish(1.1);
+      publish(1.15);
+      expect(commits).toHaveBeenCalledTimes(visibleInGap ? 2 : 0);
+      publish(0.8);
+      expect(Boolean(handle())).toBe(!locked);
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      vi.unstubAllGlobals();
+    }
+  }
+);

@@ -6,6 +6,10 @@ import {
   createProject,
   createVideoClip,
 } from '../../../../features/video/project/timeline/project-meta.test.helpers';
+import { createVideoEditorProjectTestStore } from '../../../project/state/test-store.test-support';
+import { useVideoEditorPlayback } from '../../../runtime/session/playback';
+import { createVideoProjectFromMultiSourceRecording } from '../../../../features/video/project/factories/multi-source-recording';
+import { createStageRectSpy, dispatchPointerMove } from './interactions.test-support';
 import { usePreviewStageRuntime } from './controller';
 import { usePreviewStageTransientTransform } from './transform-preview';
 import * as recordingEvents from './recording-events';
@@ -63,7 +67,9 @@ function Harness(props: PreviewStageProps & { direct?: boolean }) {
       <button
         data-test="begin-gesture"
         onPointerDown={(event) => {
-          const clip = runtime.surface.activeClips[0];
+          const clip = props.selectedClipId
+            ? runtime.surface.activeClips.find(({ id }) => id === props.selectedClipId)
+            : runtime.surface.activeClips[0];
           if (clip) runtime.surface.beginInteraction(event, clip, 'move');
         }}
       />
@@ -114,7 +120,7 @@ function props(): PreviewStageProps {
     onTogglePlay: noop,
   };
 }
-async function render(input: PreviewStageProps) {
+async function render(input: React.ComponentProps<typeof Harness>) {
   await act(async () => root.render(<Harness {...input} />));
 }
 beforeEach(() => {
@@ -587,4 +593,142 @@ it('cancels the previous ordinary request before admitting its replacement', asy
   } finally {
     scheduler.enqueue.mockImplementation(original);
   }
+});
+
+it('does not commit the mounted stage for every accepted playing camera receipt', async () => {
+  const onCommit = vi.fn();
+  const input = { ...props(), isPlaying: true, direct: true };
+  await act(async () =>
+    root.render(
+      <React.Profiler id="native-stage" onRender={onCommit}>
+        <Harness {...input} />
+      </React.Profiler>
+    )
+  );
+  const onCameraPresented = latest.render.onCameraPresented;
+  const camera = { ...latest.surface.camera, viewportX: 10 };
+  act(() => onCameraPresented(camera, 1));
+  expect(latest.surface.cameraInteractionEnabled).toBe(true);
+  onCommit.mockClear();
+  scheduler.enqueue.mockClear();
+  for (let tick = 1; tick <= 12; tick++) {
+    act(() => onCameraPresented({ ...camera, viewportX: 10 + tick }, 1 + tick / 30));
+  }
+  expect(onCommit).not.toHaveBeenCalled();
+  expect(scheduler.enqueue).not.toHaveBeenCalled();
+});
+
+it('starts a playing gesture with the latest accepted camera and time without a controller commit', async () => {
+  const surface = await import('./surface-state');
+  const begin = vi.fn();
+  const factory = vi.spyOn(surface, 'createPreviewStageInteraction').mockReturnValue(begin);
+  try {
+    await render({ ...props(), isPlaying: true, direct: true });
+    const onCameraPresented = latest.render.onCameraPresented;
+    const first = { ...latest.surface.camera, viewportX: 10 };
+    act(() => onCameraPresented(first, 1));
+    const newest = { ...first, viewportX: 40 };
+    act(() => onCameraPresented(newest, 2));
+    expect(latest.surface.cameraAccess.read()).toMatchObject({ camera: newest, time: 2 });
+    act(() =>
+      container
+        .querySelector('[data-test="begin-gesture"]')!
+        .dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    );
+    expect(begin).toHaveBeenCalledOnce();
+    expect(factory).toHaveBeenCalledWith(
+      expect.objectContaining({ camera: newest, currentTime: 2 })
+    );
+  } finally {
+    factory.mockRestore();
+  }
+});
+
+it('freezes the displayed webcam position across a playing drag, transient preview and project commit', async () => {
+  const media = { width: 640, height: 360, duration: 5, size: 1024, mimeType: 'video/webm' };
+  const project = createVideoProjectFromMultiSourceRecording({
+    name: 'Two camera positions',
+    videos: [{ ...media, recordingId: 'screen', filename: 'screen.webm' }],
+    webcamVideo: { ...media, recordingId: 'cam', filename: 'cam.webm' },
+  });
+  const camera = project.clips.find(
+    (clip) =>
+      clip.type === 'VIDEO' &&
+      project.tracks.some((track) => track.id === clip.trackId && track.role === 'CAMERA')
+  );
+  if (camera?.type !== 'VIDEO') throw new Error('Expected the authored webcam');
+  camera.transform = { ...camera.transform, x: 30, y: 30, width: 160, height: 90 };
+  const second = {
+    id: 'right',
+    sourceTime: 1,
+    fitMode: camera.fitMode,
+    transform: { ...camera.transform, x: 400 },
+    transition: { kind: 'instant' as const, duration: 0 },
+  };
+  camera.cameraPositions = [second];
+  const displayedTime = 29 / 30,
+    transportTime = 31 / 30;
+  const store = createVideoEditorProjectTestStore();
+  store.getState().setProject(project);
+  store.getState().setCurrentTime(transportTime);
+  const handlers = { ...store.getState(), setPlaying: vi.fn() };
+  const input = {
+    ...props(),
+    project: store.getState().project!,
+    selectedClipId: camera.id,
+    isPlaying: true,
+    currentTime: transportTime,
+    direct: true,
+  };
+  function Editor() {
+    const transport = useVideoEditorPlayback(
+      input.project,
+      {
+        currentTime: transportTime,
+        isPlaying: true,
+        playbackRange: null,
+        selection: store.getState().selection,
+        placementMode: null,
+        projectHistoryTransactionActive: false,
+        shortcutsEnabled: false,
+        selectedClipId: camera!.id,
+        selectedActionOccurrence: null,
+        selectedMotionRegion: null,
+      },
+      handlers
+    );
+    return (
+      <Harness
+        {...input}
+        onPausePlayback={transport.pausePlayback}
+        onUpdateClipTransform={store.getState().updateClipTransform}
+      />
+    );
+  }
+  await act(async () => root.render(<Editor />));
+  const stage = latest.surface.stageRef.current!;
+  createStageRectSpy(stage, project.width, project.height);
+  act(() => latest.render.onCameraPresented(latest.surface.camera, displayedTime));
+  act(() =>
+    container
+      .querySelector('[data-test="begin-gesture"]')!
+      .dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 40, clientY: 40 })
+      )
+  );
+  act(() => dispatchPointerMove(64, 40));
+  expect(store.getState().currentTime).toBe(displayedTime);
+  expect(latest.render.currentTime).toBe(displayedTime);
+  await act(async () => {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  });
+  expect(latest.render.project.clips.find((c) => c.id === camera.id)).toMatchObject({
+    transform: { x: 54 },
+    cameraPositions: [second],
+  });
+  act(() => store.getState().setCurrentTime(transportTime));
+  act(() => window.dispatchEvent(new MouseEvent('pointerup', { clientX: 64, clientY: 40 })));
+  const saved = store.getState().project!.clips.find((c) => c.id === camera.id);
+  expect(saved).toMatchObject({ transform: { x: 54 }, cameraPositions: [second] });
+  expect(store.getState().currentTime).toBe(transportTime);
 });

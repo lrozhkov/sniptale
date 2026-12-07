@@ -120,14 +120,87 @@ export function getMediaClipSourceTime(
   );
 }
 
-export function getVideoClipSourceTime(clip: VideoClipTiming, currentTime: number): number {
-  if (clip.playbackWindow?.holdAt === undefined) return getMediaClipSourceTime(clip, currentTime);
-  const offset = Math.min(getClipPlaybackOffset(clip, currentTime), clip.playbackWindow.holdAt);
-  return (
-    clip.sourceStart +
-    offset * normalizeClipPlaybackRate(clip.playbackRate ?? 1) -
-    (clip.cameraTiming?.offsetSeconds ?? 0)
+// Authored edges can be placed independently on project ticks or source microseconds.
+// Normalize only the roundoff of a derived edge. A predecessor used by a cut stays distinct.
+function placedSourceBoundary(time: number, precision: number, projectFps?: number): number {
+  if (projectFps) {
+    const frame = Math.round(time * projectFps) / projectFps;
+    if (Math.abs(frame - time) <= precision) return frame;
+  }
+  const mediaTime = Math.round(time * 1_000_000) / 1_000_000;
+  return Math.abs(mediaTime - time) <= precision ? mediaTime : time;
+}
+
+// A transferred trim stores its start and duration. Reconstruct their media-clock sum
+// without moving an exclusive edge past the sample whose PTS equals the authored end.
+function addSourceBoundarySeconds(start: number, duration: number): number {
+  const end = start + duration;
+  if (!start || !duration) return end;
+  const ticks = 1_000_000;
+  const startTicks = Math.round(start * ticks);
+  const durationTicks = Math.round(duration * ticks);
+  if (
+    Number.isSafeInteger(startTicks + durationTicks) &&
+    startTicks / ticks === start &&
+    durationTicks / ticks === duration
+  )
+    return (startTicks + durationTicks) / ticks;
+  const mediaEdge = Math.round(end * ticks) / ticks;
+  // A non-grid start can also come from subtracting it from this exact authored edge.
+  return mediaEdge - start === duration ? mediaEdge : end;
+}
+
+/** Resolve the authored hold and its source interval for preview and retained export samples. */
+export function resolveVideoClipSourceSample(
+  clip: VideoClipTiming,
+  currentTime: number,
+  projectFps?: number
+) {
+  const cameraOffset = clip.cameraTiming?.offsetSeconds ?? 0;
+  const rangeStart = addSourceBoundarySeconds(clip.sourceStart, -cameraOffset);
+  const rangeEnd = addSourceBoundarySeconds(
+    addSourceBoundarySeconds(clip.sourceStart, clip.sourceDuration),
+    -cameraOffset
   );
+  const rate = normalizeClipPlaybackRate(clip.playbackRate ?? 1);
+  const offset = getClipPlaybackOffset(clip, currentTime);
+  const holdAt = clip.playbackWindow?.holdAt;
+  // A rate edit rescales the stored hold. Recover an authored terminal edge from its source duration.
+  // The requested time stays exact so that the sample immediately before a cut keeps its side.
+  const terminalHold =
+    holdAt !== undefined &&
+    Math.abs(holdAt * rate - clip.sourceDuration) <=
+      4 * Number.EPSILON * Math.max(1, clip.sourceDuration);
+  const holdOffset = terminalHold ? clip.sourceDuration / rate : holdAt;
+  const windowStart = clip.playbackWindow?.offset ?? 0;
+  const placementPrecision =
+    4 * Number.EPSILON * Math.max(1, clip.startTime, holdOffset ?? 0, windowStart);
+  const held =
+    holdOffset !== undefined &&
+    (holdOffset <= windowStart ||
+      Math.min(
+        currentTime,
+        placedSourceBoundary(clip.startTime + clip.duration, placementPrecision, projectFps)
+      ) >=
+        placedSourceBoundary(
+          clip.startTime + (holdOffset - windowStart),
+          placementPrecision,
+          projectFps
+        ));
+  const time =
+    held && terminalHold
+      ? rangeEnd
+      : clip.sourceStart + (held ? holdOffset : offset) * rate - cameraOffset;
+  return { time, held, rangeStart, rangeEnd };
+}
+
+export function getVideoClipSourceTime(
+  clip: VideoClipTiming,
+  currentTime: number,
+  projectFps?: number
+): number {
+  if (clip.playbackWindow?.holdAt === undefined) return getMediaClipSourceTime(clip, currentTime);
+  return resolveVideoClipSourceSample(clip, currentTime, projectFps).time;
 }
 
 type CameraLayoutTimedClip = Pick<

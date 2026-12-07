@@ -28,7 +28,7 @@ interface PlaybackHookState {
 }
 
 export interface VideoEditorPlaybackController {
-  pausePlayback: () => number;
+  pausePlayback: (presentedTime?: number) => number;
   isPreparingPlayback?: boolean | undefined;
   registerPreviewRuntime: (runtime: PlaybackPreviewRuntime | null) => void;
   seekTo: (time: number) => void;

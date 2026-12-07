@@ -8,7 +8,7 @@ import {
 type PreviewTransformSettleReason = 'cancel' | 'commit';
 
 export interface PreviewTransformGestureHooks {
-  onActivate?: (clipId: string) => void;
+  onActivate?: (clipId: string, presentedTime?: number) => void;
   onBegin?: (clipId: string) => void;
   onCacheBypassChange?: (active: boolean) => void;
   onPreviewTransform?: (clipId: string, transform: VideoProjectTransform | null) => void;

@@ -9,7 +9,11 @@ import {
   type PreviewSourceDemand,
   type PreviewSourceProvider,
 } from '../../../../workflows/video/preview-source';
-import { getVideoClipSourceTime, isVideoClip } from '../../../../features/video/project/timeline';
+import { isVideoClip } from '../../../../features/video/project/timeline';
+import {
+  createNativePreviewSourceDemand,
+  sameNativePreviewSourceDemand,
+} from '../../../../workflows/video/native-composition/source-frames';
 import type { VideoProject } from '../../../../features/video/project/types';
 import { resolveActivePreviewClips } from '../runtime/index';
 import {
@@ -35,16 +39,9 @@ function nominalSourceDemands(context: SourceContext, time: number): PreviewSour
     if (!isVideoClip(clip)) continue;
     const url = context.assetUrls[clip.assetId];
     if (!url) return null;
-    const offset = clip.cameraTiming?.offsetSeconds ?? 0;
-    demands.push({
-      id: clip.id,
-      url,
-      time: getVideoClipSourceTime(clip, time),
-      rangeStart: clip.sourceStart - offset,
-      rangeEnd: clip.sourceStart + clip.sourceDuration - offset,
-      // Container audio can outlast video; retain its final sample inside the authored range.
-      holdEnd: true,
-    });
+    demands.push(
+      createNativePreviewSourceDemand(clip, time, clip.id, url, undefined, context.project.fps)
+    );
   }
   return demands;
 }
@@ -55,25 +52,27 @@ interface SceneSourceInterest {
   demands: readonly PreviewSourceDemand[];
   signal: AbortSignal;
   outcome: Promise<SourceReadiness>;
+  outputTime: number | undefined;
 }
 interface SourceReadinessInterest {
   context: SourceContext;
   demands: readonly PreviewSourceDemand[];
   signal: AbortSignal;
   handoff?: SceneSourceInterest;
+  outputTime: number;
 }
-function matchingSourceInterest(
+function relatedSourceInterest(
   scene: SceneSourceInterest | undefined,
   readiness: SourceReadinessInterest
-): scene is SceneSourceInterest {
-  return (
-    !!scene &&
-    scene.context === readiness.context &&
-    !scene.signal.aborted &&
+) {
+  if (!scene || scene.context !== readiness.context || scene.signal.aborted) return undefined;
+  if (
     readiness.demands.every((demand) =>
-      scene.demands.some((other) => other.url === demand.url && other.time === demand.time)
+      scene.demands.some((other) => sameNativePreviewSourceDemand(other, demand))
     )
-  );
+  )
+    return 'same-inputs';
+  return scene.outputTime === readiness.outputTime ? 'same-output' : undefined;
 }
 /** A readiness observer cancels only its own wait, never the Scene lease or request. */
 function awaitSourceReadiness(
@@ -111,7 +110,7 @@ function createNativeSourceReadiness(
       context: SourceContext,
       demands: readonly PreviewSourceDemand[],
       signal: AbortSignal,
-      options?: PreviewSourceAcquireOptions
+      options?: Parameters<NativePreviewSourceRuntime['acquire']>[2]
     ) {
       signal.throwIfAborted();
       if (!isCurrent(context)) throw staleSourceRequest();
@@ -121,8 +120,9 @@ function createNativeSourceReadiness(
         demands: demands.map((demand) => ({ ...demand })),
         signal,
         outcome: outcome.promise,
+        outputTime: options?.outputTime,
       };
-      if (readiness && !readiness.signal.aborted && matchingSourceInterest(interest, readiness))
+      if (readiness && !readiness.signal.aborted && relatedSourceInterest(interest, readiness))
         readiness.handoff = interest;
       scene = interest;
       const result = acquire(context, demands, signal, options);
@@ -139,19 +139,24 @@ function createNativeSourceReadiness(
     async prepare(
       context: SourceContext,
       demands: readonly PreviewSourceDemand[],
-      signal: AbortSignal
+      signal: AbortSignal,
+      outputTime: number
     ): Promise<'ready' | 'retry'> {
       signal.throwIfAborted();
       if (!demands.length) return 'ready';
-      const interest: SourceReadinessInterest = { context, demands, signal };
+      const interest: SourceReadinessInterest = { context, demands, signal, outputTime };
       readiness = interest;
       try {
-        if (matchingSourceInterest(scene, interest)) {
-          const result = await awaitSourceReadiness(scene.outcome, signal);
-          if (result.kind === 'failed') throw result.error;
-          if (result.kind === 'unsupported') return 'retry';
+        const currentScene = scene;
+        const relation = relatedSourceInterest(currentScene, interest);
+        if (currentScene && relation) {
+          const result = await awaitSourceReadiness(currentScene.outcome, signal);
           signal.throwIfAborted();
           if (!isCurrent(context)) throw staleSourceRequest();
+          // A different physical input of the same output must finish before priming can enqueue.
+          if (relation === 'same-output') return 'retry';
+          if (result.kind === 'failed') throw result.error;
+          if (result.kind === 'unsupported') return 'retry';
         } else {
           const lease = await acquire(context, demands, signal, { discontinuity: true });
           if (!lease) return 'retry';
@@ -159,12 +164,12 @@ function createNativeSourceReadiness(
         }
         return 'ready';
       } catch (error) {
-        // Only the core queue's known replacement, with a live matching Scene, permits retry.
+        // A live scene may replace a waiting prime. Only identical physical inputs prove readiness.
         if (
           error instanceof PreviewSourceSupersededError &&
           !signal.aborted &&
           isCurrent(context) &&
-          matchingSourceInterest(interest.handoff, interest)
+          relatedSourceInterest(interest.handoff, interest)
         )
           return 'retry';
         throw error;
@@ -238,6 +243,7 @@ function createNativeSourceOwner() {
       bound = current = context;
       return {
         selected: context.selected,
+        timelineFps: context.project.fps,
         acquire: (demands, signal, options) =>
           coordination.scene(context, demands, signal, options),
         async prepare(time, signal) {
@@ -246,7 +252,7 @@ function createNativeSourceOwner() {
           if (!context.selected) return 'ready';
           const demands = nominalSourceDemands(context, time);
           if (!demands) return 'retry';
-          return coordination.prepare(context, demands, signal);
+          return coordination.prepare(context, demands, signal, time);
         },
       };
     },

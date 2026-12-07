@@ -27,6 +27,8 @@ function projectVideoPreviewRenderState(project: VideoProject): unknown {
   const { createdAt: _createdAt, name: _name, updatedAt: _updatedAt, ...renderState } = project;
   return {
     ...renderState,
+    // Older derived frames can include the excluded picture at a retained source boundary.
+    sourceSamplingVersion: 2,
     assets: project.assets.map(({ createdAt, metadata, name: _assetName, ...asset }) => ({
       ...asset,
       createdAt,
@@ -246,18 +248,24 @@ function projectVideoPreviewSegmentRenderState(
 
 export function createVideoPreviewRenderIdentity(
   project: VideoProject,
-  renderer: VideoPreviewRenderer = 'gpu'
+  renderer: VideoPreviewRenderer = 'gpu',
+  sourceTimelineFps = project.fps
 ): string {
   return JSON.stringify(
-    canonicalize({ renderer, project: projectVideoPreviewRenderState(project) })
+    canonicalize({
+      renderer,
+      project: projectVideoPreviewRenderState(project),
+      sourceTimelineFps: sourceTimelineFps === project.fps ? undefined : sourceTimelineFps,
+    })
   );
 }
 
 export async function createVideoPreviewRenderRevision(
   project: VideoProject,
-  renderer: VideoPreviewRenderer = 'gpu'
+  renderer: VideoPreviewRenderer = 'gpu',
+  sourceTimelineFps = project.fps
 ): Promise<string> {
-  return createSha256Digest(createVideoPreviewRenderIdentity(project, renderer));
+  return createSha256Digest(createVideoPreviewRenderIdentity(project, renderer, sourceTimelineFps));
 }
 
 export async function createVideoPreviewSegmentRevision(

@@ -10,6 +10,8 @@ import {
 } from '../../../../features/video/project/types';
 import type { PreviewStageRootSurfaceProps } from './types';
 import { PreviewStageRootSurface } from './root';
+import { createPreviewStageCameraReceiptOwner } from '../runtime/presentation';
+import { createActionPointPlacementMode } from '../../../project/selection/placement';
 import { createPreviewEffectRuntimeFeedbackTestStub } from '../scene/test-support';
 import { createVideoPreviewExactFrameCache } from '../../cache/exact-frame-cache';
 
@@ -124,7 +126,7 @@ it('prioritizes active insert tools over existing preview overlays', () => {
   const beginInteraction = vi.fn();
   const props = createProps({
     beginInteraction,
-    selectionOverlay: (
+    selectionOverlay: () => (
       <button
         data-ui="video.preview.existing-overlay"
         onPointerDown={(event) => beginInteraction(event, {} as VideoProjectClip, 'move')}
@@ -219,8 +221,8 @@ it('cancels pending video insert sessions when Escape is pressed', () => {
 it('keeps the media canvas mounted but blocks editing until the paused camera is current', () => {
   const props = createProps({
     cameraInteractionEnabled: false,
-    selectionOverlay: <button data-ui="test.pending-selection" />,
-    targetOverlay: <button data-ui="test.pending-target" />,
+    selectionOverlay: () => <button data-ui="test.pending-selection" />,
+    targetOverlay: () => <button data-ui="test.pending-target" />,
   });
   const stage = renderRoot(props);
   act(() => stage.focus());
@@ -255,4 +257,42 @@ it('preserves an active insertion when its own editor snapshot changes', () => {
   });
   expect(props.onAddShapeOverlay).toHaveBeenCalledOnce();
   expect(props.onUpdateClipTransform).toHaveBeenCalledOnce();
+});
+
+it('places a point at the latest accepted camera geometry without rerendering the stage', () => {
+  const owner = createPreviewStageCameraReceiptOwner();
+  const latest = {
+    ...createCamera(),
+    scale: 2,
+    viewportX: 50,
+    viewportY: 25,
+    viewportWidth: 100,
+    viewportHeight: 50,
+  };
+  const place = (props: PreviewStageRootSurfaceProps) => {
+    props.project.actionEvents = [
+      {
+        id: 'action',
+        anchor: { kind: 'project', time: 0 },
+        kind: 'CLICK',
+        label: 'Click',
+        data: {},
+        point: null,
+      },
+    ];
+    const stage = renderRoot({
+      ...props,
+      activeInsertKind: null,
+      placementMode: createActionPointPlacementMode('action', null),
+    });
+    act(() => stage.dispatchEvent(pointerEvent('pointerdown', 40, 20)));
+    expect(props.onUpdateActionEventDetails).toHaveBeenCalledOnce();
+    return vi.mocked(props.onUpdateActionEventDetails).mock.lastCall;
+  };
+  const baseline = place(createProps());
+  const expected = place(createProps({ camera: latest }));
+  expect(expected).not.toEqual(baseline);
+  const props = createProps({ isPlaying: true, cameraAccess: owner });
+  owner.publish({ project: props.project, camera: latest, time: 1 });
+  expect(place(props)).toEqual(expected);
 });

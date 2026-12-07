@@ -1,4 +1,4 @@
-import { getClipPlaybackOffset } from '../../features/video/project/timeline/rate';
+import { resolveVideoClipSourceSample } from '../../features/video/project/timeline/rate';
 import { resolveVideoCompositionRenderPasses } from '../../features/video/composition/timeline/render';
 import { hasCameraMediaAt } from '../../features/video/project/camera/animation';
 import { getVideoClipSourceTime, isClipActiveAtTime } from '../../features/video/project/timeline';
@@ -136,6 +136,7 @@ function resolveNominalCutContext(project: VideoProject, time: number) {
 /** Owns decoder inputs for cut scenes. Scene leases own their returned drawable samples. */
 export function createCompositionCutSampleSource(params: {
   project: VideoProject;
+  sourceTimelineFps?: number | undefined;
   sourceUrl(clip: VideoProjectVideoClip): string | undefined;
   /** GPU sampling preserves the original external texture; Canvas callers retain plane packing. */
   conversion?: 'canvas' | 'native';
@@ -210,11 +211,12 @@ export function createCompositionCutSampleSource(params: {
               ? [layer.sourceAttachment.owner]
               : []
         );
+      const timelineFps = params.sourceTimelineFps ?? project.fps;
       const keyFor = (clip: VideoProjectVideoClip, passTime: number) =>
         JSON.stringify([
           clip.id,
           clip.assetId,
-          getVideoClipSourceTime(clip, passTime),
+          getVideoClipSourceTime(clip, passTime, timelineFps),
           clip.sourceStart,
           clip.sourceDuration,
           clip.cameraTiming?.offsetSeconds ?? 0,
@@ -259,18 +261,20 @@ export function createCompositionCutSampleSource(params: {
             if (!url) throw new Error('Cut source media is unavailable.');
             const sink = await open(url);
             check();
-            const offset = clip.cameraTiming?.offsetSeconds ?? 0;
-            const range = {
-              start: clip.sourceStart - offset,
-              end: clip.sourceStart + clip.sourceDuration - offset,
-            };
-            const target = getVideoClipSourceTime(clip, context.time);
-            const endpoint =
-              clip.playbackWindow?.holdAt !== undefined &&
-              getClipPlaybackOffset(clip, context.time) >= clip.playbackWindow.holdAt
-                ? 'last'
-                : fallback;
-            const sample = await readRetainedTransitionSample(sink, range, target, endpoint, check);
+            const {
+              time: target,
+              rangeStart,
+              rangeEnd,
+              held,
+            } = resolveVideoClipSourceSample(clip, context.time, timelineFps);
+            const endpoint = held ? 'last' : fallback;
+            const sample = await readRetainedTransitionSample(
+              sink,
+              { start: rangeStart, end: rangeEnd },
+              target,
+              endpoint,
+              check
+            );
             if (!sample) throw new Error('Cut source has no retained video frame.');
             owned.push(sample);
             check();

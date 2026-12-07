@@ -173,13 +173,18 @@ function usePreviewRuntimeConfigurationReset(
   authority: PreviewRuntimeAuthority,
   params: UsePreviewStagePlaybackPreviewRuntimeParams
 ): void {
+  const sourceTimelineFps = params.sourceRuntime?.timelineFps;
   const projectRenderIdentity = useMemo(
     // Live gestures need conservative invalidation without serializing recorded telemetry.
     () =>
       params.previewMode === VideoEditorPreviewMode.CACHE
-        ? createVideoPreviewRenderIdentity(params.project, params.previewRenderer)
+        ? createVideoPreviewRenderIdentity(
+            params.project,
+            params.previewRenderer,
+            sourceTimelineFps
+          )
         : params.project,
-    [params.project, params.previewMode, params.previewRenderer]
+    [params.project, params.previewMode, params.previewRenderer, sourceTimelineFps]
   );
   useLayoutEffect(() => {
     authority.completedCacheRef.current = null;

@@ -3,6 +3,10 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { createEmptyVideoProject } from '../../../features/video/project/factories/creation';
+import {
+  createProject as createPlacedProject,
+  createVideoClip,
+} from '../../../features/video/project/timeline/project-meta.test.helpers';
 import { createVideoPreviewExactFrameCache } from './exact-frame-cache';
 
 const mocks = vi.hoisted(() => ({
@@ -162,4 +166,48 @@ it('rebuilds restored segments when the current encoder reports another codec id
     codec: 'avc1.640033',
     segments: [rebuiltFirst, rebuiltSecond],
   });
+});
+
+it('replaces a complete segment from the former trim sampler and reuses the rebuilt picture', async () => {
+  const duration = 1.7 - 0.58;
+  const project = createPlacedProject([
+    createVideoClip({
+      sourceStart: 0.58,
+      sourceDuration: duration,
+      duration: 34 / 30,
+      playbackWindow: { offset: 0, holdAt: duration },
+    }),
+  ]);
+  project.duration = 34 / 30;
+  const segments = await vi.importActual<typeof import('./segments')>('./segments');
+  mocks.segmentPlan.mockImplementation(segments.createVideoPreviewCacheSegmentPlan);
+  const revision = await vi.importActual<typeof import('./revision')>('./revision');
+  const excludedPicture = new Blob(['excluded blue PTS 1.700'], { type: 'video/mp4' });
+  const retainedPicture = new Blob(['last green PTS 1.600'], { type: 'video/mp4' });
+  const range = { startFrame: 0, endFrame: 35 };
+  // Recorded on the previous sampler for this same project, frame range and cadence.
+  const legacyFingerprint =
+    'sha256:48121f46771d8db3ee7b5beaacead5417011e6b770784f97780838408be59fa8';
+  const codec = 'avc1.42E01E';
+  mocks.load.mockResolvedValue({
+    codec,
+    fps: project.fps,
+    height: 1440,
+    width: 2560,
+    projectId: project.id,
+    mimeType: 'video/mp4',
+    range,
+    segments: [{ ...range, index: 0, fingerprint: legacyFingerprint, blob: excludedPicture }],
+  });
+  mocks.encode.mockResolvedValue({ blob: retainedPicture, codec });
+
+  expect((await build(project)).cachedVideo?.segments[0]).toBe(retainedPicture);
+  expect(mocks.commit).toHaveBeenCalled();
+  await expect(revision.createVideoPreviewRenderRevision(project)).resolves.not.toBe(
+    'sha256:f14249ce67d922612c5ea15cd092334a8153e1e8cc4203555bf081f16fa0def9'
+  );
+  mocks.load.mockResolvedValue(mocks.commit.mock.lastCall![1]);
+  expect((await build(project)).cachedVideo?.segments[0]).toBe(retainedPicture);
+  expect(mocks.encode).toHaveBeenCalledOnce();
+  expect(mocks.begin).toHaveBeenCalledOnce();
 });

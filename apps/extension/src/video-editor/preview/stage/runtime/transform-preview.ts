@@ -22,7 +22,7 @@ interface TransientTransform {
 
 export function usePreviewStageTransientTransform(
   project: VideoProject,
-  playback: { currentTime: number; pause(): number }
+  playback: { currentTime: number; pause(presentedTime?: number): number }
 ) {
   const { currentTime, pause } = playback;
   const [transient, setTransient] = useState<
@@ -76,10 +76,11 @@ export function usePreviewStageTransientTransform(
         : undefined,
     [project, cacheBypass, frozenTime, transformClipId]
   );
+  const freezePresentedTime = useCallback((time?: number) => setFrozenTime(pause(time)), [pause]);
   const gestureHooks = useMemo<PreviewTransformGestureHooks>(
     () => ({
-      onActivate: () => {
-        setFrozenTime(pause());
+      onActivate: (_clipId, presentedTime) => {
+        freezePresentedTime(presentedTime);
       },
       onCacheBypassChange: setCacheBypass,
       onPreviewTransform: (clipId, transform) =>
@@ -90,12 +91,11 @@ export function usePreviewStageTransientTransform(
         setFrozenTime(null);
       },
     }),
-    [pause]
+    [freezePresentedTime]
   );
   const onPreviewEffectAnchors = useCallback(
     (instanceId: string, anchors: Record<string, { x: number; y: number }> | null) => {
       if (anchors) {
-        setFrozenTime(pause());
         setCacheBypass(true);
         setTransient({ instanceId, anchors });
       } else {
@@ -104,7 +104,7 @@ export function usePreviewStageTransientTransform(
         setCacheBypass(false);
       }
     },
-    [pause]
+    []
   );
   const onPreviewEffectControls = useCallback(
     (instanceId: string, controls: Record<string, number> | null) => {
@@ -121,6 +121,7 @@ export function usePreviewStageTransientTransform(
     [pause]
   );
   return {
+    onBeginEffectAnchorDrag: freezePresentedTime,
     onPreviewEffectAnchors,
     onPreviewEffectControls,
     cacheBypass,

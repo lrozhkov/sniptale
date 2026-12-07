@@ -1,5 +1,6 @@
 import type { GpuPreviewFramePresenter } from '../../../../features/video/composition/canvas/preview-presentation';
 import { PreviewEffectHandles } from './effect-handles';
+import { useVideoEditorClipSelectionPort } from '../../../runtime/controller/store';
 import React from 'react';
 import { usePreviewCanvasInteractionFocus } from './interaction-focus';
 import { CanvasInsertPreviewOverlay } from '@sniptale/ui/canvas-tools';
@@ -13,11 +14,20 @@ import {
   usePreviewStageInsertSession,
 } from './insert-session';
 import { PreviewStageGridOverlay, PreviewStageGuideOverlay } from './grid-overlay';
-import { getCompositionRectStageStyle } from './geometry';
+import { getCompositionRectStageStyle, mapPreviewEffectPoint } from './geometry';
 import type { PreviewStageCanvasProps } from '../types';
 import { PreviewStageCanvasLayer, PreviewStageOverlayLayer } from './layers';
 import type { PreviewStageRootProps, PreviewStageRootSurfaceProps } from './types';
 import { createPreviewPresentationSession } from '../../../../features/video/composition/canvas/preview-presentation';
+import { getPreviewStageSelection } from '../runtime/surface-state';
+import { isActiveVisualPreviewClip } from '../runtime/index';
+import { canRenderSelectedPoint } from '../point-overlay/helpers';
+import { PreviewStagePlacementHint } from '../point-overlay';
+import { selectedMotionFocusArea } from '../area-overlay';
+import { editableStageFocusRegion, resolveStageFocusTarget } from '../area-overlay/focus';
+import { resolveMotionSourceWindow } from '../../../../features/video/composition/motion/source-window';
+import { prepareVideoActionOccurrencePoint } from '../../../../features/video/composition/action-occurrence-geometry';
+import { prepareCursorFocusKeyPlacement } from '../../../../features/video/composition/timeline/frame/cursor';
 
 export function PreviewStageRootSurface(params: PreviewStageRootSurfaceProps) {
   const canvasInteractionActive = usePreviewCanvasInteractionFocus(params.stageRef);
@@ -72,6 +82,7 @@ function createPreviewStageInsertSessionParams(
   return {
     activeInsertKind: params.cameraInteractionEnabled === false ? null : params.activeInsertKind,
     camera: params.camera,
+    ...(params.cameraAccess ? { cameraAccess: params.cameraAccess } : {}),
     fallbackPointerParams: createPreviewStageInsertFallbackPointerParams(params),
     onAddShapeOverlay: params.onAddShapeOverlay,
     onAddTextOverlay: params.onAddTextOverlay,
@@ -129,6 +140,26 @@ function PreviewStageRootMediaLayer(props: { params: PreviewStageRootSurfaceProp
   );
 }
 
+const noCameraSubscription = () => () => undefined;
+const readNoCamera = () => null;
+
+function useAcceptedCameraFrame(
+  access: PreviewStageCanvasProps['cameraAccess'],
+  enabled: boolean,
+  visibleAt: (time: number, camera: PreviewStageCanvasProps['camera']) => boolean,
+  camera: PreviewStageCanvasProps['camera'],
+  time: number
+) {
+  const subscribe = enabled && access ? access.subscribe : noCameraSubscription;
+  const read = () => {
+    const receipt = access?.read();
+    return receipt && !visibleAt(receipt.time, receipt.camera) ? 'hidden' : (receipt ?? null);
+  };
+  const snapshot = enabled && access ? read : readNoCamera;
+  const accepted = React.useSyncExternalStore(subscribe, snapshot, snapshot);
+  return accepted === 'hidden' ? null : (accepted ?? { camera, time });
+}
+
 function PreviewStageRootOverlayLayer(props: {
   canvasInteractionActive: boolean;
   gridProps: Pick<PreviewStageRootSurfaceProps, 'grid'> | Record<string, never>;
@@ -136,14 +167,77 @@ function PreviewStageRootOverlayLayer(props: {
   params: PreviewStageRootSurfaceProps;
 }) {
   const { gridProps, onGuideChange, params } = props;
-  if (params.cameraInteractionEnabled === false)
-    return <PreviewStageGridOverlay project={params.project} {...gridProps} />;
+  const cursorKeyId = useVideoEditorClipSelectionPort((port) =>
+    port.selection.kind === 'cursor-segment' ? port.selection.sampleId : null
+  );
+  const { project, selectedClipId, selectedEffectInstanceId } = params;
+  const cursorPlacement = React.useMemo(
+    () => (cursorKeyId ? prepareCursorFocusKeyPlacement(project, cursorKeyId) : null),
+    [project, cursorKeyId]
+  );
+  const selectedClip = React.useMemo(() => {
+    if (!props.canvasInteractionActive || (!selectedClipId && !selectedEffectInstanceId))
+      return null;
+    const { selectedClip: clip } = getPreviewStageSelection({
+      project,
+      activeClips: project.clips,
+      selectedClipId,
+      selectedEffectInstanceId,
+    });
+    return clip && project.tracks.some((track) => track.id === clip.trackId && track.visible)
+      ? clip
+      : null;
+  }, [props.canvasInteractionActive, project, selectedClipId, selectedEffectInstanceId]);
+  const region = params.selectedMotionRegion;
+  const actionPointAt = React.useMemo(
+    () =>
+      params.selectedActionOccurrence
+        ? prepareVideoActionOccurrencePoint(project, params.selectedActionOccurrence)
+        : null,
+    [project, params.selectedActionOccurrence]
+  );
+  const actionHandle = !region && actionPointAt;
+  const focusHandle = region?.border || region?.spotlight ? editableStageFocusRegion(params) : null;
+  const manualHandle =
+    region &&
+    !region.border &&
+    !region.spotlight &&
+    (selectedMotionFocusArea(region) || canRenderSelectedPoint(params));
+  const accepted = useAcceptedCameraFrame(
+    params.cameraAccess,
+    params.isPlaying &&
+      params.mode === 'editor' &&
+      params.cameraInteractionEnabled !== false &&
+      Boolean(cursorPlacement || actionHandle || focusHandle || manualHandle || selectedClip),
+    (time, camera) =>
+      !!cursorPlacement?.(time) ||
+      (!!actionHandle && !!actionHandle(time, camera)) ||
+      (!!focusHandle && !!region && !!resolveStageFocusTarget(project, region, time)) ||
+      (!!manualHandle &&
+        (region?.sourceBinding?.coordinateSpace !== 'source-window' ||
+          !!resolveMotionSourceWindow(project, region, time))) ||
+      (!!selectedClip &&
+        isActiveVisualPreviewClip(project, selectedClip, time) &&
+        !!mapPreviewEffectPoint(project, selectedClip, camera, time, selectedClip.transform)),
+    params.camera,
+    params.currentTime
+  );
+  if (!accepted || params.cameraInteractionEnabled === false)
+    return (
+      <>
+        <PreviewStageGridOverlay project={params.project} {...gridProps} />
+        {params.mode === 'editor' && params.cameraInteractionEnabled !== false ? (
+          <PreviewStagePlacementHint placementMode={params.placementMode} />
+        ) : null}
+      </>
+    );
+  const { camera, time } = accepted;
   return (
     <>
       <PreviewStageGridOverlay project={params.project} {...gridProps} />
       <PreviewStageOverlayLayer
-        camera={params.camera}
-        currentTime={params.currentTime}
+        camera={camera}
+        currentTime={time}
         mode={params.mode}
         onClearPlacementMode={params.onClearPlacementMode}
         onUpdateAnnotationClipTemplate={params.onUpdateAnnotationClipTemplate}
@@ -155,9 +249,12 @@ function PreviewStageRootOverlayLayer(props: {
         placementMode={params.placementMode}
         project={params.project}
         onGuideChange={onGuideChange}
-        selectionOverlay={props.canvasInteractionActive ? params.selectionOverlay : null}
+        selectionOverlay={
+          props.canvasInteractionActive ? params.selectionOverlay?.(camera, time) : null
+        }
         selectedActionOccurrence={params.selectedActionOccurrence}
-        targetOverlay={props.canvasInteractionActive ? params.targetOverlay : null}
+        selectedActionPoint={actionPointAt?.(time, camera) ?? null}
+        targetOverlay={props.canvasInteractionActive ? params.targetOverlay?.(camera, time) : null}
         selectedMotionRegion={params.selectedMotionRegion}
         stageRef={params.stageRef}
         {...gridProps}
@@ -243,6 +340,7 @@ export function createPreviewStageSelectionOverlay(
   params: Pick<
     PreviewStageCanvasProps,
     | 'onUpdateEffectInstance'
+    | 'onBeginEffectAnchorDrag'
     | 'onPreviewEffectAnchors'
     | 'onPreviewEffectControls'
     | 'selectedEffectInstanceId'
@@ -288,7 +386,11 @@ export function createPreviewStageAnnotationTargetOverlay(
     | 'stageRef'
   >
 ): React.ReactNode {
-  if (params.mode === 'player') {
+  if (
+    params.mode === 'player' ||
+    params.selectedClipLocked ||
+    params.selectedClip?.type !== 'ANNOTATION'
+  ) {
     return null;
   }
 

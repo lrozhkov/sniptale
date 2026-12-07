@@ -1355,3 +1355,44 @@ it('forwards the admitted original project to its own GPU provider across derive
     createGpu.mockRestore();
   }
 });
+
+it('uses the admitted source owner for both cut sides without allocating the private cut sampler', async () => {
+  const f = compositionFixture();
+  f.owner.dispose();
+  f.project.compositionJoins![0]!.sampling = 'cut';
+  f.project.version = 40;
+  const framePlan = await import('../../../workflows/video/native-composition/frame-plan');
+  const sources = vi.fn<
+    NonNullable<Parameters<typeof createVideoPreviewFrameMaterializer>[0]['prepareSources']>
+  >(async () => ({
+    nominal: new Map(),
+    bindings: new Map(),
+    media: () => new Map(),
+    release: vi.fn(),
+  }));
+  const prepare = vi
+    .spyOn(framePlan, 'prepareNativePreviewSceneFrame')
+    .mockImplementation(async (input) => {
+      const frames = await input.prepareSourceFrames!(
+        framePlan.resolveNativeSceneRenderPasses(input)
+      );
+      return { input, release: frames!.release };
+    });
+  const owner = createVideoPreviewFrameMaterializer({
+    assetUrls: {},
+    ownerDocument: document,
+    project: f.project,
+    rasterSize: { width: 8, height: 4 },
+    prepareSources: sources,
+  });
+  try {
+    await owner.renderFrame(0.85, new AbortController().signal);
+    expect(sources.mock.calls.map((call) => call[2])).toEqual(['last', 'first']);
+    expect(cut.create).not.toHaveBeenCalled();
+    expect(cut.sample).not.toHaveBeenCalled();
+    expect(renderPreviewScene.mock.calls.map(([input]) => input.currentTime)).toEqual([0.85, 1]);
+  } finally {
+    owner.dispose();
+    prepare.mockRestore();
+  }
+});

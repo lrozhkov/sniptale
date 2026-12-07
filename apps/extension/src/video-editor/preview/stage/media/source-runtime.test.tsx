@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { preparePreviewSourceFrames } from '../../../../workflows/video/native-composition/source-frames';
+import { resolveVideoCompositionRenderPasses } from '../../../../features/video/composition/timeline/render';
+import { resolveVideoEditorPreviewFrameRate } from '../../../../features/video/preview/preferences';
 import { VideoSample } from 'mediabunny';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -474,6 +477,9 @@ function controlledReadinessProvider() {
   vi.spyOn(sourceProvider, 'createPreviewSourceProvider').mockReturnValue(provider);
   return { entered, unblock, acquire, releases };
 }
+function ordinaryDemand(time: number, id = 'render', rangeEnd = 8) {
+  return { id, url: 'blob:source-fixture', time, rangeStart: 0, rangeEnd, holdEnd: true };
+}
 it.each(['scene-first', 'prime-first'] as const)(
   'coordinates matching seek readiness with actual core (%s)',
   async (order) => {
@@ -499,8 +505,8 @@ it.each(['scene-first', 'prime-first'] as const)(
     await f.entered.promise;
     const target = 11.499937;
     const demands = [
-      { id: 'scene-nominal', url: 'blob:source-fixture', time: target },
-      { id: 'scene-exposure', url: 'blob:source-fixture', time: 11.51 },
+      ordinaryDemand(target, 'scene-nominal', 20),
+      ordinaryDemand(11.51, 'scene-exposure', 20),
     ];
     let scene: ReturnType<NativePreviewSourceRuntime['acquire']>;
     let prime: Promise<'ready' | 'retry'>;
@@ -562,10 +568,7 @@ it('aborts only a readiness observer while its matching Scene retains its lease'
   const runtime = await mountedSourceRuntime();
   const sceneSignal = new AbortController();
   const waiter = new AbortController();
-  const scene = runtime.acquire(
-    [{ id: 'render', url: 'blob:source-fixture', time: 2 }],
-    sceneSignal.signal
-  );
+  const scene = runtime.acquire([ordinaryDemand(2)], sceneSignal.signal);
   const ready = runtime.prepare(2, waiter.signal);
   waiter.abort();
   await expect(ready).rejects.toMatchObject({ name: 'AbortError' });
@@ -616,10 +619,7 @@ it.each([
   f.acquire.mockReturnValueOnce(primeGate.promise).mockReturnValueOnce(sceneGate.promise);
   const runtime = await mountedSourceRuntime();
   const prime = runtime.prepare(2, new AbortController().signal);
-  const scene = runtime.acquire(
-    [{ id: 'render', url: 'blob:source-fixture', time: 2 }],
-    new AbortController().signal
-  );
+  const scene = runtime.acquire([ordinaryDemand(2)], new AbortController().signal);
   primeGate.reject(failure);
   await expect(prime).rejects.toBe(failure);
   const lease = sourceLease();
@@ -635,7 +635,7 @@ it('propagates matching Scene decode failure without another request', async () 
   const runtime = await mountedSourceRuntime();
   const failure = new Error('Preview source frame is unavailable.');
   const scene = runtime
-    .acquire([{ id: 'render', url: 'blob:source-fixture', time: 2 }], new AbortController().signal)
+    .acquire([ordinaryDemand(2)], new AbortController().signal)
     .catch((error) => error);
   const ready = runtime.prepare(2, new AbortController().signal);
   gate.reject(failure);
@@ -650,7 +650,7 @@ it.each(['edit', 'unmount'] as const)('does not publish readiness after Scene %s
   const params = sourceParams();
   const runtime = await mountedSourceRuntime(params);
   const scene = runtime
-    .acquire([{ id: 'render', url: 'blob:source-fixture', time: 2 }], new AbortController().signal)
+    .acquire([ordinaryDemand(2)], new AbortController().signal)
     .catch((error) => error);
   const ready = runtime.prepare(2, new AbortController().signal);
   if (kind === 'unmount') await act(async () => root.render(null));
@@ -688,10 +688,7 @@ it('shares HTML admission with matching Scene readiness after canonical decline'
       />
     )
   );
-  const scene = runtime!.acquire(
-    [{ id: 'render', url: 'blob:source-fixture', time: 2 }],
-    new AbortController().signal
-  );
+  const scene = runtime!.acquire([ordinaryDemand(2)], new AbortController().signal);
   const ready = runtime!.prepare(2, new AbortController().signal);
   await act(async () => {
     gate.resolve(null);
@@ -731,7 +728,7 @@ it.each(['different-target', 'outer-abort'] as const)(
         (error) => error
       );
     const scene = runtime.acquire(
-      [{ id: 'render', url: 'blob:source-fixture', time: 11.499937 }],
+      [ordinaryDemand(11.499937, 'render', 20)],
       new AbortController().signal,
       { discontinuity: true }
     );
@@ -744,6 +741,172 @@ it.each(['different-target', 'outer-abort'] as const)(
     } finally {
       sceneLease?.release();
       seedLease?.release();
+    }
+  }
+);
+
+it('primes the same explicit retained endpoint as the held composition rather than a physical EOF hold', async () => {
+  const f = mockProvider();
+  const params = sourceParams();
+  params.project = createProject([
+    createVideoClip({ duration: 1.2, sourceDuration: 1, playbackWindow: { offset: 0, holdAt: 1 } }),
+  ]);
+  const runtime = await mountedSourceRuntime(params);
+  expect(await runtime.prepare(1.1, new AbortController().signal)).toBe('ready');
+  expect(f.acquire).toHaveBeenCalledWith(
+    [expect.objectContaining({ time: 1, rangeEnd: 1, endpoint: 'retained-end' })],
+    expect.any(AbortSignal),
+    { discontinuity: true }
+  );
+  expect(f.acquire.mock.calls[0]![0][0]).not.toHaveProperty('holdEnd');
+});
+
+it('does not join ordinary readiness to a retained-range sample with the same URL and target', async () => {
+  const f = mockProvider();
+  const pending = Promise.withResolvers<PreviewSourceLease>();
+  const sceneLease = sourceLease(),
+    primeLease = sourceLease();
+  f.acquire.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(primeLease);
+  const runtime = await mountedSourceRuntime();
+  const scene = runtime.acquire(
+    [
+      {
+        id: 'retained',
+        url: 'blob:source-fixture',
+        time: 2,
+        rangeStart: 0,
+        rangeEnd: 8,
+        rangeFallback: 'first',
+      },
+    ],
+    new AbortController().signal
+  );
+  const ready = runtime.prepare(2, new AbortController().signal);
+  try {
+    expect(f.acquire).toHaveBeenCalledTimes(2);
+    await expect(ready).resolves.toBe('ready');
+    expect(primeLease.release).toHaveBeenCalledOnce();
+  } finally {
+    pending.resolve(sceneLease);
+    await scene;
+    await ready;
+    expect(sceneLease.release).not.toHaveBeenCalled();
+    sceneLease.release();
+  }
+});
+
+it.each(['scene-first', 'prime-first'] as const)(
+  'keeps a current cut and its own seek alive behind a draining decoder (%s)',
+  async (order) => {
+    const f = controlledReadinessProvider();
+    const params = sourceParams();
+    params.project = createProject([createVideoClip({ duration: 20, sourceDuration: 20 })]);
+    const runtime = await mountedSourceRuntime(params);
+    const signal = () => new AbortController().signal;
+    const seed = runtime.acquire(
+      [{ id: 'seed', url: 'blob:source-fixture', time: 0.05 }],
+      signal()
+    );
+    await f.entered.promise;
+    const outputTime = 11.499937;
+    const options = { discontinuity: true, outputTime };
+    const cut = () =>
+      runtime.acquire(
+        [
+          {
+            id: 'incoming',
+            url: 'blob:source-fixture',
+            time: 11.51,
+            rangeStart: 11.49,
+            rangeEnd: 20,
+            rangeFallback: 'first',
+          },
+        ],
+        signal(),
+        options
+      );
+    const read = () => runtime.prepare(outputTime, signal());
+    let scene: ReturnType<typeof cut>;
+    let prime: ReturnType<typeof read>;
+    if (order === 'scene-first') {
+      scene = cut();
+      prime = read();
+    } else {
+      prime = read();
+      scene = cut();
+    }
+    const outcomes = Promise.allSettled([scene, prime]);
+    f.unblock.resolve();
+    const [cutResult, ready] = await outcomes;
+    (await seed)?.release();
+    try {
+      if (cutResult.status === 'rejected') throw cutResult.reason;
+      expect(cutResult.value?.bindings.get('incoming')?.timestamp).toBe(11.5);
+      expect(ready).toEqual({ status: 'fulfilled', value: 'retry' });
+      expect(await read()).toBe('ready');
+      const nominal = await f.acquire.mock.results.at(-1)?.value;
+      expect(nominal?.bindings.get('clip-video')?.timestamp).toBe(11.483333);
+      expect(f.releases.get('clip-video')).toHaveBeenCalledOnce();
+      expect(f.releases.get('incoming')).not.toHaveBeenCalled();
+    } finally {
+      if (cutResult.status === 'fulfilled') cutResult.value?.release();
+    }
+  }
+);
+
+it.each([undefined, 'first'] as const)(
+  'retains the authored source at frame 59 in 24 FPS preview with cut fallback %s',
+  async (fallback) => {
+    const params = sourceParams();
+    const clip = createVideoClip({
+      startTime: 14 / 30,
+      duration: 2,
+      sourceDuration: 1.5,
+      playbackWindow: { offset: 0, holdAt: 1.5 },
+    });
+    params.project = { ...createProject([clip]), fps: 30 };
+    const time = 59 / params.project.fps;
+    const provider = sourceProvider.createPreviewSourceProvider({
+      open: async () => ({
+        end: 2,
+        async *samples() {
+          for (const timestamp of [0, 1.4, 1.5])
+            yield new VideoSample(new Uint8Array(16), {
+              format: 'RGBA',
+              codedWidth: 2,
+              codedHeight: 2,
+              timestamp,
+              duration: 0.1,
+            });
+        },
+        dispose: vi.fn(),
+      }),
+    });
+    vi.spyOn(sourceProvider, 'createPreviewSourceProvider').mockReturnValue(provider);
+    const runtime = await mountedSourceRuntime(params);
+    expect(await runtime.prepare(time, new AbortController().signal)).toBe('ready');
+    const project = {
+      ...params.project,
+      fps: resolveVideoEditorPreviewFrameRate(params.project.fps, '24'),
+    };
+    const frames = await preparePreviewSourceFrames(
+      {
+        project,
+        currentTime: time,
+        canvas: document.createElement('canvas'),
+        stage: null,
+        imageBank: {},
+        videoRefs: { current: {} },
+        sourceRuntime: runtime,
+        assetUrls: params.assetUrls,
+      },
+      resolveVideoCompositionRenderPasses(project, time),
+      fallback
+    );
+    try {
+      expect([...frames!.bindings.values()].map(({ timestamp }) => timestamp)).toEqual([1.4]);
+    } finally {
+      frames?.release();
     }
   }
 );

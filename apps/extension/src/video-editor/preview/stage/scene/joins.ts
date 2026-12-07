@@ -15,6 +15,7 @@ import {
 } from '../../../../workflows/video/native-composition/canvas';
 import type { renderPreviewScene } from './render-preview';
 import type { PreviewScenePreparedFrame } from './types';
+import { preparePreviewSourceFrames } from '../../../../workflows/video/native-composition/source-frames';
 
 type Input = Parameters<typeof renderPreviewScene>[0];
 /** Reuses the existing renderer for composition joins and bounded content clocks. */
@@ -32,6 +33,7 @@ export function createVideoPreviewCompositionJoinRenderer(
     key: string;
     controller: AbortController;
     materializer: VideoPreviewFrameMaterializer;
+    source?: { runtime: NonNullable<Input['sourceRuntime']>; playing: boolean; outputTime: number };
   } | null = null;
   const releaseSampler = () => {
     const previous = sampler;
@@ -52,12 +54,13 @@ export function createVideoPreviewCompositionJoinRenderer(
     }
     return (
       !!resolveActiveVideoProjectCompositionJoinPlan(projection.plans, input.currentTime) ||
-      input.project.clips.some(
-        (clip) =>
-          clip.type === 'VIDEO' &&
-          clip.playbackWindow &&
-          isClipActiveAtTime(clip, input.currentTime)
-      )
+      (!input.sourceRuntime?.selected &&
+        input.project.clips.some(
+          (clip) =>
+            clip.type === 'VIDEO' &&
+            clip.playbackWindow &&
+            isClipActiveAtTime(clip, input.currentTime)
+        ))
     );
   };
   return {
@@ -87,16 +90,23 @@ export function createVideoPreviewCompositionJoinRenderer(
       const key = JSON.stringify({
         rasterSize,
         assetUrls,
+        sourceTimelineFps: input.sourceRuntime?.timelineFps,
         renderer: input.previewRenderer ?? 'gpu',
       });
+      const runtime = input.sourceRuntime?.selected ? input.sourceRuntime : undefined;
       if (
         !sampler ||
+        sampler.source?.runtime !== runtime ||
         sampler.document !== input.canvas.ownerDocument ||
         sampler.key !== key ||
         !sampler.materializer.updateProject(input.project)
       ) {
         releaseSampler();
+        const source = runtime
+          ? { runtime, playing: input.isPlaybackFrame === true, outputTime: input.currentTime }
+          : undefined;
         sampler = {
+          ...(source ? { source } : {}),
           document: input.canvas.ownerDocument,
           key,
           controller: new AbortController(),
@@ -105,11 +115,34 @@ export function createVideoPreviewCompositionJoinRenderer(
             assetUrls,
             ownerDocument: input.canvas.ownerDocument,
             project: input.project,
+            sourceTimelineFps: input.sourceRuntime?.timelineFps,
             rasterSize,
+            ...(source
+              ? {
+                  prepareSources: async (scene, passes, fallback) => {
+                    const frames = await preparePreviewSourceFrames(
+                      {
+                        ...scene,
+                        sourceRuntime: source.runtime,
+                        isPlaybackFrame: source.playing,
+                      },
+                      passes,
+                      fallback,
+                      source.outputTime
+                    );
+                    if (!frames) throw new Error('Preview source preparation is unavailable.');
+                    return frames;
+                  },
+                }
+              : {}),
           }),
         };
       }
       const current = sampler;
+      if (current.source) {
+        current.source.playing = input.isPlaybackFrame === true;
+        current.source.outputTime = input.currentTime;
+      }
       const signal = input.signal
         ? AbortSignal.any([input.signal, current.controller.signal])
         : current.controller.signal;

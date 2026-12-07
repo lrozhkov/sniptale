@@ -1,4 +1,5 @@
 import type { VideoEditorMotionPreview } from '../../../contracts/workspace';
+import type { VideoEditorProjectActions } from '../../../contracts/commands/project';
 import type { VideoProjectEffectInstancePatch } from '../../../contracts/commands/patches';
 import type { VideoProjectActionOccurrence } from '../../../../features/video/project/action-occurrences';
 import type { ReactNode } from 'react';
@@ -6,7 +7,6 @@ import type { VideoProjectAnnotationTemplatePatch } from '../../../../features/v
 import type {
   VideoProject,
   VideoProjectActionPreset,
-  VideoProjectClip,
   VideoProjectMotionRegion,
   VideoProjectShapeType,
   VideoTrackKind,
@@ -74,7 +74,7 @@ export interface PreviewStageProps {
   onUpdateEffectInstance?:
     | ((instanceId: string, patch: VideoProjectEffectInstancePatch) => void)
     | undefined;
-  onUpdateClipTransform: (clipId: string, patch: Partial<VideoProjectClip['transform']>) => void;
+  onUpdateClipTransform: VideoEditorProjectActions['updateClipTransform'];
   motionProject?: VideoProject | undefined;
   onPreviewMotion?: ((preview: VideoEditorMotionPreview | null) => void) | undefined;
   onUpdateMotionRegion: (motionRegionId: string, patch: VideoEditorMotionRegionPatch) => void;
@@ -89,7 +89,7 @@ export interface PreviewStageProps {
   onImport: PreviewStageImportHandlers;
   registerPreviewRuntime: (runtime: PlaybackPreviewRuntime | null) => void;
   onSeek: (time: number) => void;
-  onPausePlayback: () => number;
+  onPausePlayback: (presentedTime?: number) => number;
   onPreviewModeChange: (mode: VideoEditorPreviewMode) => void;
   onPreviewPreferencesRetry: () => void;
   onPreviewFrameRateChange?: ((frameRate: VideoEditorPreviewFrameRate) => void) | undefined;

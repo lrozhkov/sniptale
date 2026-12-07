@@ -2,6 +2,8 @@ import { ALL_FORMATS, EncodedPacketSink, Input, UrlSource, VideoSample } from 'm
 import {
   readPreviewSourceLeadingSampleTime,
   resolvePreviewSourceRequest,
+  resolvePreviewRetainedRange,
+  isPreviewSourceTimestampRetained,
   validatePreviewSourceDemands,
   type PreviewSourceBinding,
   type PreviewSourceDemand,
@@ -238,6 +240,41 @@ async function capturePresentedHtmlFrame(
   }
 }
 
+/** Packet lookup is a presentation-order floor. Do not treat decode-order next as the first PTS. */
+async function readHtmlRetainedPacket(
+  demand: PreviewSourceDemand,
+  range: NonNullable<ReturnType<typeof resolvePreviewRetainedRange>>,
+  index: Awaited<ReturnType<typeof openHtmlSource>['opening']>,
+  signal: AbortSignal
+) {
+  const at = (time: number) =>
+    awaitHtmlSource(index.sink.getPacket(time, { metadataOnly: true }), signal);
+  const admitted = (packet: Awaited<ReturnType<typeof at>>, lookup: number) =>
+    packet !== null &&
+    packet.timestamp <= lookup &&
+    isPreviewSourceTimestampRetained(packet.timestamp, range);
+  const nominal = await at(range.nominalLookup);
+  if (admitted(nominal, range.nominalLookup)) return nominal!;
+  const last = range.nominalLookup === range.lastLookup ? nominal : await at(range.lastLookup);
+  if (!admitted(last, range.lastLookup)) throw unavailable();
+  if (demand.rangeFallback === 'last') return last!;
+  // The first tick whose presentation floor belongs to the range is a proof of the first PTS.
+  let low = Math.floor(range.start * index.timeResolution);
+  let high = Math.round(range.lastLookup * index.timeResolution);
+  if (!Number.isSafeInteger(low) || !Number.isSafeInteger(high) || low > high) throw unavailable();
+  let first = last!;
+  while (low < high) {
+    const middle = low + Math.floor((high - low) / 2);
+    const candidate = await at(middle / index.timeResolution);
+    signal.throwIfAborted();
+    if (admitted(candidate, middle / index.timeResolution)) {
+      high = middle;
+      first = candidate!;
+    } else low = middle + 1;
+  }
+  return first;
+}
+
 /** One sampling transaction owns its raw frame and reservation until immutable admission. */
 async function captureHtmlSource(
   demand: PreviewSourceDemand,
@@ -252,27 +289,32 @@ async function captureHtmlSource(
   try {
     const index = await awaitHtmlSource(state.opening, interest);
     interest.throwIfAborted();
-    const selection = resolvePreviewSourceRequest(
-      demand,
-      index.end,
-      index.leadingSampleTime,
-      index.timeResolution
-    );
-    const packet = await awaitHtmlSource(
-      index.sink.getPacket(selection.lookupTime, { metadataOnly: true }),
-      interest
-    );
+    const range = resolvePreviewRetainedRange(demand, index.end, index.timeResolution);
+    const selection = range
+      ? undefined
+      : resolvePreviewSourceRequest(
+          demand,
+          index.end,
+          index.leadingSampleTime,
+          index.timeResolution
+        );
+    const packet = range
+      ? await readHtmlRetainedPacket(demand, range, index, interest)
+      : await awaitHtmlSource(
+          index.sink.getPacket(selection!.lookupTime, { metadataOnly: true }),
+          interest
+        );
     interest.throwIfAborted();
     if (
       !packet ||
       !Number.isFinite(packet.timestamp) ||
-      packet.timestamp > selection.lookupTime ||
       packet.timestamp >= index.end ||
-      (selection.strictEnd !== undefined && packet.timestamp >= selection.strictEnd) ||
-      (selection.strictEnd !== undefined &&
+      (!range && packet.timestamp > selection!.lookupTime) ||
+      (selection?.strictEnd !== undefined && packet.timestamp >= selection.strictEnd) ||
+      (selection?.strictEnd !== undefined &&
         demand.rangeStart !== undefined &&
         packet.timestamp < demand.rangeStart) ||
-      (selection.sampleTime !== undefined &&
+      (selection?.sampleTime !== undefined &&
         Math.abs(packet.timestamp - selection.sampleTime) > 0.000002) ||
       !Number.isSafeInteger(Math.round(packet.timestamp * 1_000_000))
     )
@@ -281,7 +323,7 @@ async function captureHtmlSource(
     interest.throwIfAborted();
     const video = state.video;
     const seekTime =
-      selection.strictEnd === undefined
+      selection && selection.strictEnd === undefined
         ? Math.max(selection.sampleTime ?? demand.time, packet.timestamp)
         : packet.timestamp;
     raw = await capturePresentedHtmlFrame(video, seekTime, packet.timestamp, demand.time, interest);
@@ -314,11 +356,11 @@ async function captureHtmlSource(
         timestamp: packet.timestamp,
         target: demand.time,
         url: demand.url,
-        ...(selection.sampleTime === undefined ? {} : { sampleTime: selection.sampleTime }),
-        ...(selection.terminalTime === undefined
+        ...(selection?.sampleTime === undefined ? {} : { sampleTime: selection.sampleTime }),
+        ...(selection?.terminalTime === undefined
           ? {}
           : { heldAtEnd: true, heldSourceEnd: index.end }),
-        ...(selection.retainedEnd === undefined ? {} : { heldAtRetainedEnd: true }),
+        ...(selection?.retainedEnd === undefined ? {} : { heldAtRetainedEnd: true }),
       }),
       release() {
         if (!released) {

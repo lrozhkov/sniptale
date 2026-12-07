@@ -2,10 +2,11 @@ import { resolveCursorFocusHandle } from '../../../../ui/cursor-focus-control-la
 import { getVideoProjectUtilityLanes } from '../../../../features/video/project/utility-lanes';
 import { projectCursorFocusTimelineKeys } from '../../../../features/video/project/cursor-focus-path/timeline';
 import {
-  resolveCursorSourcePointMapping,
+  type resolveCursorSourcePointMapping,
   mapCursorFocusControlPoint,
+  prepareCursorFocusKeyPlacement,
 } from '../../../../features/video/composition/timeline/frame/cursor';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   useVideoEditorClipSelectionPort,
   useVideoEditorPlaybackPort,
@@ -41,19 +42,18 @@ function useCursorOverlay(params: PointOverlayParams) {
   const updateProject = useVideoEditorTimelineEditingPort((port) => port.updateProject);
   const [draft, setDraft] = useState<CursorFocusPath | null>(null);
   const cancel = useRef<(() => void) | null>(null);
-  useEffect(() => () => cancel.current?.(), []);
-  const stage = params.stageRef.current;
-  const path =
-    draft ??
-    resolveProjectCursorFocusPath(
-      params.project,
-      selection.kind === 'cursor-segment' ? selection.sampleId : undefined
-    );
-  if (selection.kind !== 'cursor-segment' || !stage) return null;
-  const segment = path.segments.find((item) =>
-    item.keys.some((key) => key.id === selection.sampleId)
+  const keyId = selection.kind === 'cursor-segment' ? selection.sampleId : null;
+  const placementAt = useMemo(
+    () => (keyId ? prepareCursorFocusKeyPlacement(params.project, keyId) : null),
+    [params.project, keyId]
   );
-  const selected = segment?.keys.find((key) => key.id === selection.sampleId);
+  const placement = placementAt?.(params.currentTime);
+  useLayoutEffect(() => () => cancel.current?.(), [params.project.id, keyId, placement?.clipId]);
+  const stage = params.stageRef.current;
+  if (!keyId || !placement || !stage) return null;
+  const path = draft ?? resolveProjectCursorFocusPath(params.project, keyId);
+  const segment = path.segments.find((item) => item.keys.some((key) => key.id === keyId));
+  const selected = segment?.keys.find((key) => key.id === keyId);
   if (!segment || !selected) return null;
   const choose = (key: CursorFocusKey) => {
     const occurrence = projectCursorFocusTimelineKeys(params.project)
@@ -90,18 +90,7 @@ function useCursorOverlay(params: PointOverlayParams) {
       .find((item) => item.id === cursorFocusOverrideId(id));
     if (override) selectCursorSegment(override.id);
   };
-  const binding = segment.binding;
-  const clip =
-    binding.kind === 'recording-source'
-      ? params.project.clips.find(
-          (item) =>
-            item.type === 'VIDEO' &&
-            (item.sourceInstanceId ?? item.id) === binding.sourceInstanceId &&
-            params.currentTime >= item.startTime &&
-            params.currentTime < item.startTime + item.duration
-        )
-      : undefined;
-  const mapping = resolveCursorSourcePointMapping(params.project, clip?.id, params.currentTime);
+  const { mapping } = placement;
   const mapped = (point: CursorFocusPoint) => {
     const scenePoint = mapping
       ? mapCursorFocusControlPoint(mapping, point)

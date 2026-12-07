@@ -104,6 +104,17 @@ function syncPreviewVideoElement(params: {
   }
 }
 
+/** Visibility within a visible track follows the clip interval and physical camera coverage. */
+export function isActiveVisualPreviewClip(
+  project: VideoProject,
+  clip: VideoProjectClip,
+  time: number
+) {
+  return (
+    isVisualClip(clip) && isClipActiveAtTime(clip, time) && hasCameraMediaAt(project, clip, time)
+  );
+}
+
 export function resolveActivePreviewClips(project: VideoProject, currentTime: number) {
   const result: VideoProjectClip[] = [];
   const sortedTracks = getSortedTracks(project).toReversed();
@@ -115,11 +126,7 @@ export function resolveActivePreviewClips(project: VideoProject, currentTime: nu
 
     const clips = getTrackClips(project, track.id);
     for (const clip of clips) {
-      if (
-        isVisualClip(clip) &&
-        isClipActiveAtTime(clip, currentTime) &&
-        hasCameraMediaAt(project, clip, currentTime)
-      ) {
+      if (isActiveVisualPreviewClip(project, clip, currentTime)) {
         result.push(resolveCameraVisualClip(project, clip, currentTime));
       }
     }

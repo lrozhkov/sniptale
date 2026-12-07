@@ -349,10 +349,10 @@ it('retains sequential export source acquisition while random preview keeps expl
     try {
       await f.owner.renderFrame(1.26, new AbortController().signal);
       await f.owner.renderFrame(1.27, new AbortController().signal);
-      expect(vi.mocked(f.provider.acquire).mock.calls.map((call) => call[2])).toEqual([
-        { discontinuity },
-        { discontinuity },
-      ]);
+      const modes = vi
+        .mocked(f.provider.acquire)
+        .mock.calls.map(([, , options]) => options?.discontinuity);
+      expect(modes).toEqual([discontinuity, discontinuity]);
       expect(f.release).toHaveBeenCalledTimes(2);
     } finally {
       f.owner.dispose();

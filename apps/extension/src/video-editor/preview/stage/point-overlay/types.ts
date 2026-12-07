@@ -34,6 +34,8 @@ export type PointOverlayParams = Pick<
   | 'onUpsertObjectTrackCorrectionAnchor'
 > & {
   currentTime: PreviewStageCanvasProps['currentTime'];
+  /** Projected with the displayed frame by the mounted stage. */
+  selectedActionPoint?: StagePoint | null;
 };
 
 export interface PointDragParams

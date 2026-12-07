@@ -13,6 +13,34 @@ import {
 } from '../../../../features/video/project/timeline/project-meta.test.helpers';
 import { resolveVideoCompositionRenderPasses } from '../../../../features/video/composition/timeline/render';
 
+it('lets a drawing frame finish reading its inputs before the next capture can replace them', async () => {
+  const firstOutput = Promise.withResolvers<void>();
+  const release = vi.fn();
+  const onError = vi.fn();
+  const onSuccess = vi.fn();
+  const first = { ...createJob(1, true), sourceRuntime: { selected: true, acquire: vi.fn() } };
+  const prepare = vi.fn(
+    async (
+      input: Parameters<Parameters<typeof createPreviewSceneRenderScheduler>[0]['render']>[0]
+    ) => ({ input, release })
+  );
+  const render = vi.fn().mockReturnValueOnce(firstOutput.promise).mockResolvedValue(undefined);
+  const scheduler = createPreviewSceneRenderScheduler({ prepare, render, onError, onSuccess });
+  scheduler.enqueue(first);
+  await admit();
+  expect(render).toHaveBeenCalledOnce();
+  scheduler.enqueue({ ...first, currentTime: 2, controller: new AbortController() });
+  await admit();
+  expect(prepare.mock.calls.map(([job]) => job.currentTime)).toEqual([1]);
+  firstOutput.resolve();
+  await admit();
+  expect(prepare.mock.calls.map(([job]) => job.currentTime)).toEqual([1, 2]);
+  expect(onSuccess.mock.calls.map(([job]) => job.currentTime)).toEqual([1, 2]);
+  expect(onError).not.toHaveBeenCalled();
+  expect(release).toHaveBeenCalledTimes(2);
+  scheduler.dispose();
+});
+
 it('prepares one reserved frame before the active GPU render completes and releases it afterward', async () => {
   const firstCompletion = Promise.withResolvers<void>();
   const secondCompletion = Promise.withResolvers<void>();

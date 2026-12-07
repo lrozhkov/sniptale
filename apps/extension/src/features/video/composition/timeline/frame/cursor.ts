@@ -1,6 +1,10 @@
 import { resolveProjectSourceInteractionDocument } from '../../../project/source-interaction-documents';
 import { evaluateCursorMotion } from '../../../project/cursor-motion';
-import { resolveProjectSourceCursorObservation } from '../../../project/cursor-focus-path/projection';
+import {
+  projectCursorFocusKeyOccurrences,
+  resolveProjectCursorFocusPath,
+  resolveProjectSourceCursorObservation,
+} from '../../../project/cursor-focus-path/projection';
 import {
   hasCameraMediaAt,
   resolveCameraClip,
@@ -288,6 +292,30 @@ function resolveClickPressScale(
       currentTime < item.time + 0.25
   );
   return click ? 1 - 0.18 * Math.sin(((currentTime - click.time) / 0.25) * Math.PI) : 1;
+}
+
+/** Resolve the selected key's retained placements once, then project only the displayed occurrence. */
+export function prepareCursorFocusKeyPlacement(project: VideoProject, keyId: string) {
+  const segment = resolveProjectCursorFocusPath(project, keyId).segments.find((item) =>
+    item.keys.some((key) => key.id === keyId)
+  );
+  if (!segment) return null;
+  if (segment.binding.kind === 'project') return () => ({ clipId: null, mapping: null });
+  const placements = projectCursorFocusKeyOccurrences(project, segment).flatMap(({ key, clip }) => {
+    if (key.id !== keyId) return [];
+    const track = project.tracks.find((item) => item.id === clip.trackId);
+    return track?.visible ? [{ clip, camera: track.role === 'CAMERA' }] : [];
+  });
+  return (time: number) => {
+    for (const { clip, camera } of placements) {
+      if (time < clip.startTime || time >= clip.startTime + clip.duration) continue;
+      if (camera && isCameraHiddenAt(clip.cameraHiddenRanges ?? [], cameraSourceTime(clip, time)))
+        continue;
+      const mapping = resolveCursorSourcePointMapping(project, clip.id, time);
+      if (mapping) return { clipId: clip.id, mapping };
+    }
+    return null;
+  };
 }
 
 /** Shared source geometry for cursor focus, actual containment, and canvas authoring. */

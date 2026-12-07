@@ -4,18 +4,21 @@ import { resolveCameraCanvasTransform } from './camera-transform';
 import React, { useEffect, useMemo, useRef } from 'react';
 
 import type { VideoCompositionCameraState } from '../../../../features/video/composition/types';
-import type { VideoProject, VideoProjectClip } from '../../../../features/video/project/types';
+import type { VideoProject } from '../../../../features/video/project/types';
 import { usePreviewStageMediaRuntime } from '../media/runtime';
-import type { PreviewStageGridSettings } from '../types';
+import type { PreviewStageCameraAccess, PreviewStageGridSettings } from '../types';
 import type { PreviewStageGuide } from '../canvas/snap';
 import { resolveVideoEditorPreviewRasterSize } from '../sizing/raster';
 import type { PreviewStageProps } from './view-types';
 import type { InteractionState } from './interactions';
 import { usePreviewEffectRuntimeFeedback } from './feedback';
-import { usePreviewStagePresentationTime } from './presentation';
+import {
+  createPreviewStageCameraReceiptOwner,
+  usePreviewStagePresentationTime,
+} from './presentation';
 import { usePreviewStageTransientTransform } from './transform-preview';
 import { usePreviewSessionExactFrameCache } from './cache-session';
-import { useActivePreviewClips } from './index';
+import { resolveActivePreviewClips, useActivePreviewClips } from './index';
 import { useCursorTrajectoryProject } from './cursor-trajectory';
 import {
   createPreviewStageInteraction,
@@ -38,37 +41,67 @@ function usePreviewStageInteractionCleanup(
 }
 
 function usePresentedStageCamera(project: VideoProject, time: number, playing: boolean) {
-  const [presented, setPresented] = React.useState<{
-    project: VideoProject;
-    camera: VideoCompositionCameraState;
-    time: number;
-  } | null>(null);
+  const owner = useMemo(createPreviewStageCameraReceiptOwner, []);
   const onCameraPresented = React.useCallback(
     (camera: VideoCompositionCameraState, completedTime: number) => {
-      setPresented({ project, camera, time: completedTime });
+      owner.publish({ project, camera, time: completedTime });
     },
-    [project]
+    [owner, project]
   );
-  const camera: VideoCompositionCameraState =
-    presented?.project.id === project.id &&
-    presented.project.width === project.width &&
-    presented.project.height === project.height
-      ? presented.camera
-      : {
-          viewportX: 0,
-          viewportY: 0,
-          viewportWidth: project.width,
-          viewportHeight: project.height,
-          focusPoint: { x: project.width / 2, y: project.height / 2 },
-          scale: 1,
-          regionId: null,
-          motionBlurAmount: 0,
-        };
+  const select = React.useCallback(() => {
+    const receipt = owner.read();
+    if (!playing) return receipt;
+    // Only readiness changes affect the controller during Play, not each accepted pose.
+    return receipt?.project === project
+      ? 'current'
+      : receipt?.project.id === project.id
+        ? 'same'
+        : 'none';
+  }, [owner, project, playing]);
+  const selection = React.useSyncExternalStore(owner.subscribe, select, select);
+  const cameraAccess = useMemo<PreviewStageCameraAccess>(
+    () => ({
+      subscribe: owner.subscribe,
+      read: () => {
+        const receipt = owner.read();
+        return receipt?.project.id === project.id &&
+          receipt.project.width === project.width &&
+          receipt.project.height === project.height
+          ? receipt
+          : null;
+      },
+    }),
+    [owner, project]
+  );
+  const fallback: VideoCompositionCameraState = useMemo(
+    () => ({
+      viewportX: 0,
+      viewportY: 0,
+      viewportWidth: project.width,
+      viewportHeight: project.height,
+      focusPoint: { x: project.width / 2, y: project.height / 2 },
+      scale: 1,
+      regionId: null,
+      motionBlurAmount: 0,
+    }),
+    [project.width, project.height]
+  );
+  const current =
+    typeof selection === 'string'
+      ? selection === 'current'
+      : selection?.project === project && selection.time === time;
+  const sameProject =
+    typeof selection === 'string' ? selection !== 'none' : selection?.project.id === project.id;
   return {
-    camera,
+    camera: cameraAccess.read()?.camera ?? fallback,
+    cameraAccess,
     onCameraPresented,
-    current: presented?.project === project && (playing || presented.time === time),
-    sameProject: presented?.project.id === project.id,
+    current,
+    sameProject,
+    readInteractionFrame() {
+      const receipt = owner.read();
+      return receipt?.project === project && (playing || receipt.time === time) ? receipt : null;
+    },
   };
 }
 
@@ -79,7 +112,7 @@ function usePreviewStageSurfaceState(params: {
   gestureHooks: Parameters<typeof createPreviewStageInteraction>[0]['gestureHooks'];
   grid: PreviewStageGridSettings;
   onSelectClip: (clipId: string | null) => void;
-  onUpdateClipTransform: (clipId: string, patch: Partial<VideoProjectClip['transform']>) => void;
+  onUpdateClipTransform: PreviewStageProps['onUpdateClipTransform'];
   previewZoom: PreviewStageProps['previewZoom'];
   project: VideoProject;
   selectedClipId: string | null;
@@ -96,39 +129,54 @@ function usePreviewStageSurfaceState(params: {
     selectedClipId: params.selectedClipId,
     selectedEffectInstanceId: params.selectedEffectInstanceId,
   });
-  const { camera, onCameraPresented, current, sameProject } = usePresentedStageCamera(
-    params.project,
-    params.currentTime,
-    params.isPlaying
-  );
+  const { camera, cameraAccess, onCameraPresented, current, sameProject, readInteractionFrame } =
+    usePresentedStageCamera(params.project, params.currentTime, params.isPlaying);
   usePreviewStageInteractionCleanup(interactionCleanupRef, interactionRef);
-  const beginInteraction = createPreviewStageInteraction({
-    camera,
-    currentTime: params.currentTime,
-    ...(params.gestureHooks ? { gestureHooks: params.gestureHooks } : {}),
-    interactionCleanupRef,
-    interactionRef,
-    onGuideChange: setGuides,
-    onSelectClip: params.onSelectClip,
-    onUpdateClipTransform: (clipId, transform) => {
-      const destination = resolveCameraCanvasTransform(
-        params.project,
-        clipId,
-        params.currentTime,
-        transform
-      );
-      if (destination) params.onUpdateClipTransform(clipId, destination);
-    },
-    project: params.project,
-    grid: params.grid,
-    stage: stageRef.current,
-  });
+  const beginInteraction: ReturnType<typeof createPreviewStageInteraction> = (
+    event,
+    clip,
+    mode
+  ) => {
+    const frame = readInteractionFrame();
+    if (!frame) return;
+    const displayedClip = resolveActivePreviewClips(params.project, frame.time).find(
+      (item) => item.id === clip.id
+    );
+    if (!displayedClip) return;
+    createPreviewStageInteraction({
+      camera: frame.camera,
+      currentTime: frame.time,
+      ...(params.gestureHooks
+        ? {
+            gestureHooks: {
+              ...params.gestureHooks,
+              onActivate: (clipId) => params.gestureHooks?.onActivate?.(clipId, frame.time),
+            },
+          }
+        : {}),
+      interactionCleanupRef,
+      interactionRef,
+      onGuideChange: setGuides,
+      onSelectClip: params.onSelectClip,
+      onUpdateClipTransform: (clipId, transform) => {
+        const destination = resolveCameraCanvasTransform(
+          params.project,
+          clipId,
+          frame.time,
+          transform
+        );
+        if (destination) params.onUpdateClipTransform(clipId, destination, frame.time);
+      },
+      project: params.project,
+      grid: params.grid,
+      stage: stageRef.current,
+    })(event, displayedClip, mode);
+  };
   return {
     activeClips,
-    beginInteraction: (...args: Parameters<typeof beginInteraction>) => {
-      if (current) beginInteraction(...args);
-    },
+    beginInteraction,
     camera,
+    cameraAccess,
     cameraInteractionEnabled: current || (sameProject && params.interacting),
     onCameraPresented,
     guides,
@@ -240,6 +288,7 @@ export function usePreviewStageRuntime(params: PreviewStageProps) {
       onCameraPresented: surface.onCameraPresented,
       canRenderCursorFrame: cursorPreparation.canRender,
       registerPlaybackRequest: presentation.registerPlaybackRequest,
+      onBeginEffectAnchorDrag: transient.onBeginEffectAnchorDrag,
       onPreviewEffectAnchors: transient.onPreviewEffectAnchors,
       onPreviewEffectControls: transient.onPreviewEffectControls,
       currentTime: transient.currentTime,

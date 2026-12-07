@@ -12,7 +12,7 @@ import {
 
 interface PlaybackPreparationActions {
   cancelPlaybackPreparation: () => void;
-  pausePlayback: () => number;
+  pausePlayback: (presentedTime?: number) => number;
   seekTo: (time: number) => void;
   seekToPaused: (time: number) => void;
   setPlaybackPlaying: (playing: boolean) => void | Promise<boolean>;
@@ -30,11 +30,14 @@ function usePlaybackPreparationActions(params: {
     () => cancelActivePlaybackRequest(stable, requestRef, setPhase),
     [requestRef, setPhase, stable]
   );
-  const pausePlayback = useCallback(() => {
-    const time = cancelActivePlaybackRequest(stable, requestRef, setPhase);
-    stable.handlersRef.current.setPlaying(false);
-    return time;
-  }, [requestRef, setPhase, stable]);
+  const pausePlayback = useCallback(
+    (presentedTime?: number) => {
+      const time = cancelActivePlaybackRequest(stable, requestRef, setPhase, presentedTime);
+      stable.handlersRef.current.setPlaying(false);
+      return time;
+    },
+    [requestRef, setPhase, stable]
+  );
   const setPlaybackPlaying = useCallback(
     (playing: boolean) => {
       if (!playing) return void pausePlayback();

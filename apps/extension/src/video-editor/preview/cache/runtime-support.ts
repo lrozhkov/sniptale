@@ -36,6 +36,7 @@ export interface VideoPreviewCacheBuildParams {
   ownerDocument: Document;
   playbackRange: VideoEditorPlaybackRange | null;
   previewRenderer?: VideoPreviewRenderer;
+  sourceTimelineFps?: number | undefined;
   project: VideoProject;
   rasterSize: VideoEditorPreviewRasterSize;
   signal: AbortSignal;
@@ -68,6 +69,7 @@ export function resolveVideoPreviewFrameRange(
 }
 
 export async function createVideoPreviewStorageKey(params: {
+  sourceTimelineFps?: number | undefined;
   previewRenderer?: VideoPreviewRenderer;
   project: VideoProject;
   range: VideoPreviewCacheFrameRange;
@@ -77,6 +79,8 @@ export async function createVideoPreviewStorageKey(params: {
     JSON.stringify({
       renderer: params.previewRenderer ?? 'gpu',
       fps: params.project.fps,
+      sourceTimelineFps:
+        params.sourceTimelineFps === params.project.fps ? undefined : params.sourceTimelineFps,
       height: params.rasterSize.height,
       projectId: params.project.id,
       range: params.range,

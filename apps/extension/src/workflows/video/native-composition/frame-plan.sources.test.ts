@@ -186,7 +186,7 @@ it('marks a window held at its retained source end explicitly without changing t
   expect(f.sourceRuntime.acquire).toHaveBeenCalledWith(
     [expect.objectContaining({ time: 1, rangeEnd: 1, endpoint: 'retained-end' })],
     expect.any(AbortSignal),
-    { discontinuity: true }
+    { discontinuity: true, outputTime: 1.5 }
   );
   expect(f.sourceRuntime.acquire.mock.calls[0]![0][0]).not.toHaveProperty('holdEnd');
   expect(prepared?.input.preparedFrame?.compositionTime).toBe(1.5);
@@ -257,7 +257,7 @@ it.each(['gpu', 'legacy'] as const)(
         }),
       ],
       expect.any(AbortSignal),
-      { discontinuity: true }
+      { discontinuity: true, outputTime: f.projectTime }
     );
     expect(prepared?.input.preparedFrame?.sourcePresentation.get('source')?.timestampUs).toBe(
       39283333

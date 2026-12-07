@@ -1,8 +1,4 @@
-import type {
-  PreviewSourceAcquireOptions,
-  PreviewSourceDemand,
-} from '../../../workflows/video/preview-source';
-import type { PreparedPreviewSourceLease } from '../../../workflows/video/preview-html-source';
+import type { NativePreviewSourceReader } from '../../../workflows/video/native-composition/types';
 import type { VideoEditorMotionPreview } from '../../contracts/workspace';
 import type { VideoProjectEffectInstancePatch } from '../../contracts/commands/patches';
 import type { VideoProjectActionOccurrence } from '../../../features/video/project/action-occurrences';
@@ -41,13 +37,7 @@ import type { VideoPreviewExactFrameCache } from '../cache/exact-frame-cache';
 import type { PreparedCachedVideoPreview } from '../cache/types';
 import type { VideoEditorPreviewStatus } from '../../contracts/preview-runtime';
 /** One immutable Native request context borrows the mounted source provider. */
-export interface NativePreviewSourceRuntime {
-  readonly selected: boolean;
-  acquire(
-    demands: readonly PreviewSourceDemand[],
-    signal: AbortSignal,
-    options?: PreviewSourceAcquireOptions
-  ): Promise<PreparedPreviewSourceLease | null>;
+export interface NativePreviewSourceRuntime extends NativePreviewSourceReader {
   prepare(time: number, signal: AbortSignal): Promise<'ready' | 'retry'>;
 }
 
@@ -85,6 +75,12 @@ export interface PreviewEffectRuntimeFeedback {
   retryVersion: number;
 }
 
+/** Camera-relative UI may observe the accepted front without driving its owner every frame. */
+export interface PreviewStageCameraAccess {
+  read(): { readonly camera: VideoCompositionCameraState; readonly time: number } | null;
+  subscribe(listener: () => void): () => void;
+}
+
 export interface PreviewStageCanvasProps {
   /** Mounted source authority; exact samples do not depend on hidden video readiness. */
   sourceRuntime?: NativePreviewSourceRuntime;
@@ -101,6 +97,7 @@ export interface PreviewStageCanvasProps {
   assetUrls: Record<string, string>;
   beginInteraction: PreviewStageInteractionHandler;
   camera: VideoCompositionCameraState;
+  cameraAccess?: PreviewStageCameraAccess | undefined;
   /** A pending paused frame keeps media loading but blocks camera-relative editing. */
   cameraInteractionEnabled?: boolean | undefined;
   cachedVideo: PreparedCachedVideoPreview | null;
@@ -126,6 +123,8 @@ export interface PreviewStageCanvasProps {
   onPreviewEffectControls?:
     | ((instanceId: string, controls: Record<string, number> | null) => void)
     | undefined;
+  /** Freeze the presented edit time before transport can leave the selected effect. */
+  onBeginEffectAnchorDrag?: ((presentedTime: number) => void) | undefined;
   onPreviewEffectAnchors?:
     | ((instanceId: string, anchors: Record<string, { x: number; y: number }> | null) => void)
     | undefined;

@@ -8,10 +8,25 @@ import {
   resolveVideoCompositionCursor,
   resolveObservedCursorPosition,
   resolveCursorSourcePointMapping,
+  prepareCursorFocusKeyPlacement,
   mapCursorFocusControlPoint,
 } from './cursor';
 import { createVideoProjectFromRecording } from '../../../project/factories/creation';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
+
+it('keeps a project cursor key editable through an empty part of the project', () => {
+  const project = createEmptyVideoProject('Project cursor');
+  project.duration = 4;
+  project.cursorTrack = {
+    captureMode: 'separate',
+    skin: normalizeVideoProjectCursorSkin(undefined),
+    samples: [{ id: 'key', timeBasis: 'project', time: 0.1, x: 80, y: 40, visible: true }],
+  };
+  expect(prepareCursorFocusKeyPlacement(project, 'missing')).toBeNull();
+  const placement = prepareCursorFocusKeyPlacement(project, 'key');
+  expect(placement?.(0.1)).toEqual({ clipId: null, mapping: null });
+  expect(placement?.(3.9)).toEqual({ clipId: null, mapping: null });
+});
 
 it.each([VideoCursorCaptureMode.SEPARATE, VideoCursorCaptureMode.EMBEDDED_FALLBACK])(
   'switches cursor visibility at its key time in %s mode',
