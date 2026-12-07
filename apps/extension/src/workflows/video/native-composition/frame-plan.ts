@@ -197,10 +197,32 @@ export function prepareNativePreviewGpuComposition(
   });
 }
 
+/** The same isolation check governs a single scene and each leaf of a composed output. */
+export function nativeSceneGpuSupport(
+  input: PreviewSceneRenderInput,
+  frames: readonly Passes['overlayFrame'][]
+) {
+  const gpuIsolated =
+    input.previewRenderer !== 'legacy' && canPrepareEffectRuntimeGpuComposition(frames);
+  const hasPlans = frames.some((frame) => (frame.effectRuntimePlans ?? []).length > 0);
+  const executor =
+    hasPlans && gpuIsolated
+      ? typeof input.effectRuntimeExecutor === 'function'
+        ? input.effectRuntimeExecutor()
+        : input.effectRuntimeExecutor
+      : undefined;
+  return {
+    gpuIsolated,
+    hasPlans,
+    executor,
+    independent: gpuIsolated && (!hasPlans || Boolean(executor?.prepareGpuFrame)),
+  };
+}
+
 /** Prepare CPU-side scene work without acquiring an output or changing GPU materials. */
 export function prepareNativePreviewSceneFrame(
   input: PreviewSceneRenderInput,
-  options: { deferEffectRendering?: boolean } = {}
+  options: { deferEffectRendering?: boolean; passes?: Passes } = {}
 ): Promise<PreviewScenePreparedFrame | undefined> | undefined {
   if (
     (input.previewRenderer === 'legacy' &&
@@ -210,23 +232,16 @@ export function prepareNativePreviewSceneFrame(
   )
     return undefined;
   input.signal?.throwIfAborted();
-  const passes = input.preparedFrame?.passes ?? resolveNativeSceneRenderPasses(input);
+  const passes =
+    options.passes ?? input.preparedFrame?.passes ?? resolveNativeSceneRenderPasses(input);
   if (input.cameraOverride) {
     passes.overlayFrame.camera = input.cameraOverride;
     for (const pass of passes.visualPasses) pass.frame.camera = input.cameraOverride;
   }
   const frames = [passes.overlayFrame, ...passes.visualPasses.map((pass) => pass.frame)];
-  const gpuIsolated =
-    input.previewRenderer !== 'legacy' && canPrepareEffectRuntimeGpuComposition(frames);
+  const { gpuIsolated, hasPlans, executor, independent } = nativeSceneGpuSupport(input, frames);
   if (!gpuIsolated && !input.sourceRuntime?.selected && !input.prepareSourceFrames)
     return undefined;
-  const hasPlans = frames.some((frame) => (frame.effectRuntimePlans ?? []).length > 0);
-  const executor =
-    hasPlans && input.previewRenderer !== 'legacy'
-      ? typeof input.effectRuntimeExecutor === 'function'
-        ? input.effectRuntimeExecutor()
-        : input.effectRuntimeExecutor
-      : undefined;
   if (
     hasPlans &&
     !executor?.prepareGpuFrame &&
@@ -258,7 +273,7 @@ export function prepareNativePreviewSceneFrame(
         preparedFrame: {
           passes,
           sourceFrames,
-          gpuIsolated: gpuIsolated && (!hasPlans || Boolean(executor?.prepareGpuFrame)),
+          gpuIsolated: independent,
           rasterScale,
           compositionTime: input.currentTime,
           sourcePresentation: new Map(),
@@ -329,7 +344,7 @@ export function prepareNativePreviewSceneFrame(
             ...(sourceFrames
               ? {
                   sourceFrames,
-                  gpuIsolated: gpuIsolated && (!hasPlans || Boolean(executor?.prepareGpuFrame)),
+                  gpuIsolated: independent,
                 }
               : {}),
             imageResources,

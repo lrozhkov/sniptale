@@ -204,7 +204,7 @@ export function createNativeEffectPreparation(
         dimensions = nextDimensions;
       }
       if (flight && preparation.time >= flight.onset) cancel();
-      scheduler.observe(preparation.time);
+      if (!preparation.context.queue) scheduler.observe(preparation.time);
       try {
         const onset = resolveUpcomingNativeEffectOnset(project, preparation.time);
         if (!onset) return;
@@ -212,7 +212,7 @@ export function createNativeEffectPreparation(
         if (attempted.has(key)) return;
         attempted.add(key);
         const interest = scope;
-        scheduler.offer({
+        (preparation.context.queue ?? scheduler).offer({
           key: onset,
           scope: interest,
           signal: interest.signal,

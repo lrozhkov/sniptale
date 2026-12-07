@@ -47,6 +47,7 @@ function fixture() {
     exactFrameCapacity: 1,
     materializer: {
       canvas,
+      prepareFrame: vi.fn(),
       renderFrame: vi.fn(),
       renderFrameWithPresentation: render,
       dispose: vi.fn(),

@@ -20,7 +20,7 @@ export type GpuPreviewTargetFactory = (
 /** Visibility and matching geometry commit together in the mounted frontend. */
 export interface GpuPreviewFramePresenter {
   acquire: GpuPreviewTargetFactory;
-  publish(output: GpuPreviewOutput | null, acceptGeometry: () => void): void;
+  publish(output: GpuPreviewOutput | null, acceptGeometry: () => void, time?: number): void;
 }
 
 interface PresentationOptions {
@@ -200,7 +200,7 @@ class PreviewPresentationSession implements GpuPreviewFramePresenter {
     };
   };
 
-  publish = (output: GpuPreviewOutput | null, acceptGeometry: () => void): void => {
+  publish = (output: GpuPreviewOutput | null, acceptGeometry: () => void, time?: number): void => {
     const host = this.currentHost();
     if (
       output &&
@@ -226,7 +226,12 @@ class PreviewPresentationSession implements GpuPreviewFramePresenter {
     if (previous && previous !== output) previous.release();
     const canvas = output?.canvas ?? this.fallback;
     if (this.role === 'stage')
-      canvas?.dispatchEvent(new Event('sniptale-preview-frame', { bubbles: true }));
+      canvas?.dispatchEvent(
+        new CustomEvent('sniptale-preview-frame', {
+          bubbles: true,
+          ...(time === undefined ? {} : { detail: { time } }),
+        })
+      );
   };
 
   dispose = (): void => {

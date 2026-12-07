@@ -404,6 +404,45 @@ function presentedDecoder() {
 }
 const presentedDemand = { id: 'presented', url: 'blob:private', time: 1.3124 };
 
+it.each(['seeked', 'presentation'] as const)(
+  'recovers the exact packet floor when HTML rounds forward at %s',
+  async (when) => {
+    vi.useFakeTimers();
+    const f = presentedDecoder();
+    const provider = createPreviewHtmlSourceProvider();
+    const demand = { ...presentedDemand, time: 14 / 30 };
+    metadata.floor.mockResolvedValue({ timestamp: 0.433 });
+    const seeks: number[] = [];
+    f.state.beforeSeeked = () => {
+      seeks.push(f.video.currentTime);
+      f.state.timestamp =
+        f.video.currentTime === 0.433 ? 433_000 : when === 'seeked' ? 467_000 : 400_000;
+    };
+    const outcome = provider.acquire([demand], new AbortController().signal).then(
+      (lease) => ({ lease }),
+      (error: unknown) => ({ error })
+    );
+    try {
+      await f.captured;
+      if (when === 'presentation') f.present(467_000);
+      await vi.advanceTimersByTimeAsync(EFFECT_RUNTIME_RESOURCE_LIMITS.mediaDecodeTimeoutMs);
+      const result = await outcome;
+      expect(seeks).toEqual([demand.time, 0.433]);
+      if (!('lease' in result)) throw result.error;
+      expect(result.lease.bindings.get(demand.id)).toMatchObject({
+        timestamp: 0.433,
+        target: demand.time,
+        membership: 'packet-floor',
+      });
+      result.lease.release();
+      expect(frames.every((frame) => frame.close.mock.calls.length === 1)).toBe(true);
+      expect(f.callbacks.size).toBe(0);
+    } finally {
+      provider.dispose();
+    }
+  }
+);
+
 it('waits for actual native presentation after seeked reports ready with a stale initial frame', async () => {
   const f = presentedDecoder();
   const provider = createPreviewHtmlSourceProvider();
@@ -627,3 +666,38 @@ it.each([undefined, 'first'] as const)(
     }
   }
 );
+
+it('captures only the two physical UHD samples for both sides of six overlapping placements', async () => {
+  decoder();
+  metadata.bytes = (3840 * 2160 * 3) / 2;
+  const provider = createPreviewHtmlSourceProvider();
+  const demands = Array.from({ length: 6 }, (_, index) =>
+    [0.2, 0.7].map((time, side) => ({
+      id: index + ':' + side,
+      url: 'blob:uhd',
+      cursor: 'placement-' + index,
+      time,
+    }))
+  ).flat();
+  try {
+    const lease = await provider.acquire(demands, new AbortController().signal);
+    try {
+      expect([...lease.bindings.keys()]).toEqual(demands.map(({ id }) => id));
+      for (const { id, time } of demands) {
+        const input = lease.bindings.get(id)!;
+        expect(input.target).toBe(time);
+        expect(input.source).toBe(lease.bindings.get(time === 0.2 ? '0:0' : '0:1')!.source);
+      }
+      expect(lease.bindings.get('0:0')!.source).not.toBe(lease.bindings.get('0:1')!.source);
+      expect(frames).toHaveLength(2);
+      provider.dispose();
+      expect(frames.every((frame) => frame.close.mock.calls.length === 0)).toBe(true);
+    } finally {
+      lease.release();
+      lease.release();
+    }
+    expect(frames.every((frame) => frame.close.mock.calls.length === 1)).toBe(true);
+  } finally {
+    provider.dispose();
+  }
+});

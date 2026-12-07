@@ -4,11 +4,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   createImageClip,
   createProject,
+  createTrack,
   createVideoClip,
 } from '../../../../features/video/project/timeline/project-meta.test.helpers';
 import type { VideoPreviewFrameMaterializer } from '../../cache/materializer';
 import type { renderPreviewScene } from './render-preview';
 import { createVideoPreviewCompositionJoinRenderer } from './joins';
+import { createReviewFramePreparationScheduler } from '../../../../workflows/video/preview-frame-preparation';
+import { createGlTransitionSelection } from '../../../../features/video/project/transition/gl-catalog';
 
 const media = vi.hoisted(() => ({ create: vi.fn() }));
 vi.mock('../../cache/materializer', () => ({ createVideoPreviewFrameMaterializer: media.create }));
@@ -111,6 +114,220 @@ it('publishes a completed viewport without duplicate alpha or live seeks', async
   await f.owner.render({ ...f.input, currentTime: 2 });
   expect(f.raw).toHaveBeenCalledOnce();
   expect(f.dispose).toHaveBeenCalledOnce();
+});
+
+it('declares held media before its bookend while the ordinary scene publishes', async () => {
+  const f = fixture();
+  const held = Promise.withResolvers<void>();
+  const prepare = vi.fn(async () => undefined);
+  const owner = createVideoPreviewCompositionJoinRenderer(f.raw, prepare);
+  owners.push(owner);
+  const controller = new AbortController();
+  const prefetch = vi.fn<NonNullable<NonNullable<typeof f.input.sourceRuntime>['prefetch']>>(
+    () => held.promise
+  );
+  const queue = createReviewFramePreparationScheduler();
+  queue.observe(0.3);
+  const input = {
+    ...f.input,
+    currentTime: 0.3,
+    isPlaybackFrame: true,
+    effectPreparation: {
+      context: { project: f.input.project, signal: controller.signal, queue },
+      project: f.input.project,
+      time: 0.3,
+    },
+    sourceRuntime: { selected: true, acquire: vi.fn(), prefetch },
+  };
+  try {
+    await owner.prepare(input);
+    await owner.render(input);
+    expect(f.raw).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(prefetch).toHaveBeenCalledOnce());
+    const [demands, signal] = prefetch.mock.calls[0]!;
+    expect(demands.map((demand) => demand.time)).toEqual([1 - 1 / input.project.fps, 1]);
+    expect(demands.every((demand) => demand.url === f.live.src)).toBe(true);
+    expect(media.create).not.toHaveBeenCalled();
+    await owner.prepare({ ...input, currentTime: 0.4 });
+    expect(prefetch).toHaveBeenCalledOnce();
+    controller.abort();
+    expect(signal.aborted).toBe(true);
+  } finally {
+    held.resolve();
+  }
+});
+
+it('offers the next placement at the end of a hold through the same first-use queue without a transition', async () => {
+  const f = fixture();
+  const held = createVideoClip({
+    id: 'held',
+    startTime: 0,
+    duration: 1,
+    sourceDuration: 1,
+    playbackWindow: { offset: 0, holdAt: 0.6 },
+  });
+  const next = createVideoClip({
+    id: 'next',
+    startTime: 1,
+    duration: 1,
+    sourceDuration: 1,
+    sourceStart: 4,
+  });
+  const project = createProject([held, next]);
+  project.compositionJoins = [];
+  const controller = new AbortController();
+  const prefetch = vi.fn<NonNullable<NonNullable<typeof f.input.sourceRuntime>['prefetch']>>(
+    async () => {}
+  );
+  const queue = createReviewFramePreparationScheduler();
+  const offered = vi.spyOn(queue, 'offer');
+  queue.observe(0.5);
+  const input = {
+    ...f.input,
+    project,
+    currentTime: 0.5,
+    isPlaybackFrame: true,
+    effectPreparation: {
+      context: { project, signal: controller.signal, queue },
+      project,
+      time: 0.5,
+    },
+    sourceRuntime: { selected: true, acquire: vi.fn(), prefetch },
+  };
+  await f.owner.prepare(input);
+  await f.owner.render(input);
+  await vi.waitFor(() => expect(prefetch).toHaveBeenCalledOnce());
+  expect(offered).toHaveBeenCalledWith(expect.objectContaining({ firstUse: 1 }));
+  expect(prefetch.mock.calls[0]![2]).toBe(1);
+  expect(prefetch.mock.calls[0]![0]).toMatchObject([
+    { cursor: 'clip:next', time: 4, url: f.live.src },
+  ]);
+  expect(f.raw).toHaveBeenCalledOnce();
+  expect(media.create).not.toHaveBeenCalled();
+});
+
+it('keeps an ordinary frame available when a future bookend has no sample on the output grid', async () => {
+  const f = fixture();
+  const project = {
+    ...f.input.project,
+    duration: 1.45,
+    clips: f.input.project.clips.map((clip) =>
+      clip.id === 'intro' ? { ...clip, duration: 1.1 } : clip
+    ),
+  };
+  const queue = createReviewFramePreparationScheduler();
+  queue.observe(0);
+  const input = {
+    ...f.input,
+    project,
+    sampleFps: 1,
+    currentTime: 0,
+    isPlaybackFrame: true,
+    effectPreparation: {
+      context: { project, queue, signal: new AbortController().signal },
+      project,
+      time: 0,
+    },
+    sourceRuntime: { selected: true, acquire: vi.fn(), prefetch: vi.fn() },
+  };
+  await f.owner.prepare(input);
+  await f.owner.render(input);
+  expect(f.raw).toHaveBeenCalledOnce();
+  expect(input.sourceRuntime.prefetch).not.toHaveBeenCalled();
+  expect(media.create).not.toHaveBeenCalled();
+});
+
+it('preserves the first use of a placement when a second overlay starts in the same lookahead', async () => {
+  const f = fixture();
+  const project = createProject([
+    createVideoClip({ id: 'main' }),
+    createVideoClip({ id: 'first', trackId: 'below', startTime: 0.4, sourceStart: 2 }),
+    createVideoClip({ id: 'second', trackId: 'above', startTime: 0.8, sourceStart: 5 }),
+  ]);
+  project.tracks.push(createTrack('below', 2), createTrack('above', 3));
+  const controller = new AbortController();
+  const prefetch = vi.fn<NonNullable<NonNullable<typeof f.input.sourceRuntime>['prefetch']>>(
+    async () => {}
+  );
+  const queue = createReviewFramePreparationScheduler();
+  const input = {
+    ...f.input,
+    project,
+    currentTime: 0,
+    isPlaybackFrame: true,
+    effectPreparation: { context: { project, signal: controller.signal, queue }, project, time: 0 },
+    sourceRuntime: { selected: true, acquire: vi.fn(), prefetch },
+  };
+  queue.observe(0);
+  try {
+    await f.owner.prepare(input);
+    await vi.waitFor(() => expect(prefetch).toHaveBeenCalledTimes(2));
+    expect(
+      prefetch.mock.calls.map(([demands]) => demands.map(({ cursor, time }) => [cursor, time]))
+    ).toEqual([[['clip:first', 2]], [['clip:second', 5]]]);
+  } finally {
+    controller.abort();
+  }
+});
+
+it('prepares the declared transition program on the mounted device while its future media is blocked', async () => {
+  const f = fixture();
+  const selection = createGlTransitionSelection('BookFlip')!;
+  f.input.project.compositionJoins![0]!.transition = {
+    type: 'gl',
+    selection,
+    easing: 'LINEAR',
+    before: 0.2,
+    after: 0.2,
+  };
+  const controller = new AbortController();
+  const mediaGate = Promise.withResolvers<void>();
+  const programGate = Promise.withResolvers<void>();
+  const release = vi.fn();
+  const prefetch = vi.fn(() => mediaGate.promise);
+  const prepareGlTransition = vi.fn(() => programGate.promise);
+  const gpuPreview = {
+    render: vi.fn(),
+    dispose: vi.fn(),
+    acquireCompositionBackend: vi.fn(async () => ({
+      renderer: { prepareGlTransition, render: vi.fn(), allocatedBytes: 0, dispose: vi.fn() },
+      release,
+    })),
+  };
+  const queue = createReviewFramePreparationScheduler(undefined, undefined, () => true);
+  queue.observe(0.3);
+  const input = {
+    ...f.input,
+    currentTime: 0.3,
+    isPlaybackFrame: true,
+    gpuPreview,
+    effectPreparation: {
+      context: { project: f.input.project, signal: controller.signal, queue },
+      project: f.input.project,
+      time: 0.3,
+    },
+    sourceRuntime: { selected: true, acquire: vi.fn(), prefetch },
+  };
+  try {
+    await f.owner.prepare(input);
+    await f.owner.render(input);
+    await vi.waitFor(() => {
+      expect(prefetch).toHaveBeenCalledOnce();
+      expect(prepareGlTransition).toHaveBeenCalledExactlyOnceWith(
+        selection,
+        expect.any(AbortSignal)
+      );
+    });
+    expect(f.raw).toHaveBeenCalledOnce();
+    expect(release).not.toHaveBeenCalled();
+    controller.abort();
+    programGate.resolve();
+    await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
+  } finally {
+    controller.abort();
+    mediaGate.resolve();
+    programGate.resolve();
+  }
 });
 
 it('rebuilds only the private sampler when a borrowed source URL changes', async () => {
@@ -428,54 +645,87 @@ it('uses ordinary prepared frame ownership for an admitted windowed source', asy
   expect(release).toHaveBeenCalledOnce();
 });
 
-it('passes cut sample demands to the same mounted source owner and never keeps a stale source context', async () => {
+it('captures direct cut requests with the current source owner and output deadline', async () => {
   const f = fixture();
+  const frames = new Set<number>();
+  const draw = vi.fn(async (input: typeof f.input) => ({
+    canvas: f.frame,
+    presentation: {
+      time: input.currentTime,
+      camera: resolveVideoCompositionFrame(input.project, input.currentTime).camera,
+    },
+  }));
   const release = vi.fn();
-  const acquire = vi.fn(
-    async (
-      demands: readonly import('../../../../workflows/video/preview-source').PreviewSourceDemand[]
-    ) => ({
-      bindings: new Map(
-        demands.map((demand) => [
-          demand.id,
-          {
-            source: { sourceWidth: 16, sourceHeight: 8, draw: vi.fn() },
-            timestamp: demand.time,
-            nextTimestamp: demand.time + 0.1,
-            target: demand.time,
-            url: demand.url,
-          },
-        ])
-      ),
-      release,
-    })
-  );
-  const mount = { selected: true, acquire };
-  const input = { ...f.input, sourceRuntime: mount, isPlaybackFrame: true };
+  const prepareFrame = vi.fn(async (input: typeof f.input) => {
+    frames.add(input.currentTime);
+    return { draw, release };
+  });
+  media.create.mockImplementation(() => ({
+    prepareFrame,
+    updateProject: f.updateProject,
+    dispose: f.dispose,
+  }));
+  const runtime = { selected: true, acquire: vi.fn() };
+  const input = { ...f.input, sourceRuntime: runtime, isPlaybackFrame: true };
   await f.owner.render(input);
-  const options = media.create.mock.lastCall![0] as Parameters<
-    typeof import('../../cache/materializer').createVideoPreviewFrameMaterializer
-  >[0];
-  expect(options.prepareSources).toBeTypeOf('function');
-  const { resolveVideoCompositionRenderPasses } =
-    await import('../../../../features/video/composition/timeline/render');
-  const sample = { ...input, currentTime: 0.9 };
-  const lease = await options.prepareSources!(
-    sample,
-    resolveVideoCompositionRenderPasses(sample.project, sample.currentTime),
-    'first'
-  );
-  expect(acquire).toHaveBeenCalledWith(
-    expect.arrayContaining([expect.objectContaining({ rangeFallback: 'first' })]),
-    expect.any(AbortSignal),
-    { discontinuity: false, outputTime: input.currentTime }
-  );
-  lease.release();
-  expect(release).toHaveBeenCalledOnce();
   await f.owner.render({ ...input, currentTime: 1.1 });
   expect(media.create).toHaveBeenCalledOnce();
-  const next = { selected: true, acquire: vi.fn(acquire) };
-  await f.owner.render({ ...input, sourceRuntime: next });
+  expect([...frames]).toEqual([1, 1.1]);
+  expect(prepareFrame.mock.calls[0]![0]).toMatchObject({
+    sourceRuntime: runtime,
+    isPlaybackFrame: true,
+  });
+  const replacement = { selected: true, acquire: vi.fn() };
+  await f.owner.render({ ...input, sourceRuntime: replacement });
+  expect(prepareFrame.mock.lastCall![0].sourceRuntime).toBe(replacement);
   expect(media.create).toHaveBeenCalledTimes(2);
+  expect(draw).toHaveBeenCalledTimes(3);
+  expect(release).toHaveBeenCalledTimes(3);
+  expect(f.dispose).toHaveBeenCalledOnce();
+});
+
+it('passes the mounted annotation executor lazily to both sides of the cut', async () => {
+  const f = fixture();
+  const executor = { renderFrame: vi.fn(), dispose: vi.fn() };
+  const mounted = vi.fn(() => executor);
+  await f.owner.render({ ...f.input, effectRuntimeExecutor: mounted });
+  expect(media.create.mock.lastCall![0].effectRuntimeExecutor).toBe(mounted);
+  expect(mounted).not.toHaveBeenCalled();
+  f.owner.clear();
+  expect(executor.dispose).not.toHaveBeenCalled();
+});
+
+it('captures a cut on the mounted session and keeps that session across an ordinary frame', async () => {
+  const f = fixture();
+  const result = {
+    canvas: f.frame,
+    presentation: { camera: resolveVideoCompositionFrame(f.input.project, 1).camera, time: 1 },
+  };
+  const capture = { draw: vi.fn(async () => result), release: vi.fn() };
+  const prepareFrame = vi.fn(async () => capture);
+  media.create.mockImplementation(() => ({
+    prepareFrame,
+    updateProject: f.updateProject,
+    dispose: f.dispose,
+  }));
+  const context = { selected: true, acquire: vi.fn() };
+  const input = { ...f.input, sourceRuntime: context, isPlaybackFrame: true };
+  const prepared = await f.owner.prepare(input);
+  try {
+    expect(prepareFrame).toHaveBeenCalledOnce();
+    expect(capture.draw).not.toHaveBeenCalled();
+    await f.owner.render(prepared!.input);
+    expect(capture.draw).toHaveBeenCalledOnce();
+  } finally {
+    prepared?.release();
+  }
+  expect(capture.release).toHaveBeenCalledOnce();
+  await f.owner.render({ ...input, currentTime: 2 });
+  expect(f.raw).toHaveBeenCalledOnce();
+  expect(f.dispose).not.toHaveBeenCalled();
+  const next = await f.owner.prepare({ ...input, currentTime: 1.05 });
+  expect(media.create).toHaveBeenCalledOnce();
+  next?.release();
+  f.owner.dispose();
   expect(f.dispose).toHaveBeenCalledOnce();
 });

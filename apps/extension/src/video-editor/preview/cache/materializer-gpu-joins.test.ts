@@ -40,7 +40,8 @@ afterEach(() => {
 function fixture(
   type: 'dissolve' | 'fade-black' = 'dissolve',
   sampling?: 'cut',
-  rasterSize = { width: 8, height: 4 }
+  rasterSize = { width: 8, height: 4 },
+  useMounted = false
 ) {
   const project = createEmptyVideoProject('GPU joins');
   project.fps = 4;
@@ -103,6 +104,28 @@ function fixture(
       const camera =
         input.cameraOverride ??
         resolveVideoCompositionFrame(input.project, input.currentTime).camera;
+      if (input.consumeGpuFrame) {
+        const pixels = document.createElement('canvas');
+        pixels.dataset['time'] = String(input.currentTime);
+        const size = { width: 8, height: 4 };
+        await input.consumeGpuFrame(
+          nativeRenderer,
+          {
+            kind: 'group',
+            output: size,
+            logical: size,
+            layers: [
+              {
+                source: pixels,
+                rect: { x: 0, y: 0, ...size },
+                inverse: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+              },
+            ],
+          },
+          () => {}
+        );
+        return { camera, time: input.currentTime, renderer: { backend: 'gpu' } };
+      }
       if (!input.acquireGpuOutput)
         return { camera, time: input.currentTime, renderer: { backend: 'gpu' } };
       const target = input.acquireGpuOutput({ width: 8, height: 4 }, nativeRenderer);
@@ -131,7 +154,19 @@ function fixture(
     release,
   }));
   const draw = vi.spyOn(Object.getPrototypeOf(finalCanvas.getContext('2d')!), 'drawImage');
+  const returnBackend = vi.fn();
+  const mounted = {
+    acceptsNativeFrames: true,
+    render: vi.fn(),
+    dispose: vi.fn(),
+    acquireCompositionBackend: vi.fn(async () => ({
+      renderer: nativeRenderer,
+      release: returnBackend,
+      reportDeviceFailure: vi.fn(),
+    })),
+  };
   const owner = createVideoPreviewFrameMaterializer({
+    ...(useMounted ? { gpuPreview: mounted } : {}),
     assetUrls: {},
     ownerDocument: document,
     project,
@@ -140,6 +175,8 @@ function fixture(
   return {
     project,
     owner,
+    mounted,
+    returnBackend,
     sources,
     nestedSources,
     nativeRenderer,
@@ -386,82 +423,100 @@ it('adds the outer scene fade once as GPU artwork after the complete endpoint gr
   }
 });
 
-it('retains a nested cut as a private GPU endpoint with one final frontend acquisition', async () => {
-  const f = fixture();
-  const base = createImageClip({ trackId: f.project.tracks[0]!.id });
-  const project = {
-    ...f.project,
-    fps: 10,
-    duration: 3,
-    clips: [
-      { ...base, id: 'intro', startTime: 0, duration: 1 },
-      { ...base, id: 'left', startTime: 1, duration: 0.9 },
-      { ...base, id: 'right', startTime: 1.9, duration: 0.1 },
-      { ...base, id: 'outro', startTime: 2, duration: 1 },
-    ],
-    compositionJoins: [
-      {
-        id: 'intro',
-        clipId: 'intro',
-        edge: 'end' as const,
-        transition: { type: 'dissolve' as const, before: 0.2, after: 0.3 },
-      },
-      {
-        id: 'cut',
-        clipId: 'right',
-        edge: 'start' as const,
-        sampling: 'cut' as const,
-        transition: { type: 'dissolve' as const, before: 0.2, after: 0.1 },
-      },
-      {
-        id: 'outro',
-        clipId: 'outro',
-        edge: 'start' as const,
-        transition: { type: 'dissolve' as const, before: 0.3, after: 0.2 },
-      },
-    ],
-  };
-  // A different clip inventory requires a new materializer owner.
-  f.owner.dispose();
-  const owner = createVideoPreviewFrameMaterializer({
-    assetUrls: {},
-    ownerDocument: document,
-    project,
-    rasterSize: { width: 8, height: 4 },
-  });
-  try {
-    const frame = await owner.renderFrameWithPresentation(
-      2,
-      new AbortController().signal,
-      undefined,
-      f.acquire
-    );
-    expect(f.acquire).toHaveBeenCalledOnce();
-    expect(f.present).toHaveBeenCalledOnce();
-    expect(f.nestedSources).toHaveLength(1);
-    const inner = groupLayers(f.nestedSources[0]!.present.mock.calls[0]![0].layers);
-    expect(inner[0]!.opacity).toBe(1);
-    expect(inner[1]!.blend).toBe('over');
-    const outer = groupLayers(f.present.mock.calls[0]![0].layers);
-    expect(outer[0]!.source).toBe(f.nestedSources[0]!.canvas);
-    expect(outer[1]!.blend).toBe('add');
-    expect(f.nestedSources[0]!.releaseImage).not.toHaveBeenCalled();
-    expect(f.draw).not.toHaveBeenCalled();
-    frame.presentation.output?.release();
-    const outside = await owner.renderFrameWithPresentation(
-      0.1,
-      new AbortController().signal,
-      undefined,
-      f.acquire
-    );
-    outside.presentation.output?.release();
-    expect(f.nestedSources[0]!.dispose).toHaveBeenCalledOnce();
-  } finally {
-    owner.dispose();
+it.each([false, true])(
+  'composes a nested cut with one frontend acquisition on mounted device %s',
+  async (mounted) => {
+    const f = fixture();
+    const leases = mounted ? enableMaterials(f.nativeRenderer) : [];
+    const base = createImageClip({ trackId: f.project.tracks[0]!.id });
+    const project = {
+      ...f.project,
+      fps: 10,
+      duration: 3,
+      clips: [
+        { ...base, id: 'intro', startTime: 0, duration: 1 },
+        { ...base, id: 'left', startTime: 1, duration: 0.9 },
+        { ...base, id: 'right', startTime: 1.9, duration: 0.1 },
+        { ...base, id: 'outro', startTime: 2, duration: 1 },
+      ],
+      compositionJoins: [
+        {
+          id: 'intro',
+          clipId: 'intro',
+          edge: 'end' as const,
+          transition: { type: 'dissolve' as const, before: 0.2, after: 0.3 },
+        },
+        {
+          id: 'cut',
+          clipId: 'right',
+          edge: 'start' as const,
+          sampling: 'cut' as const,
+          transition: { type: 'dissolve' as const, before: 0.2, after: 0.1 },
+        },
+        {
+          id: 'outro',
+          clipId: 'outro',
+          edge: 'start' as const,
+          transition: { type: 'dissolve' as const, before: 0.3, after: 0.2 },
+        },
+      ],
+    };
+    // A different clip inventory requires a new materializer owner.
+    f.owner.dispose();
+    const owner = createVideoPreviewFrameMaterializer({
+      ...(mounted ? { gpuPreview: f.mounted } : {}),
+      assetUrls: {},
+      ownerDocument: document,
+      project,
+      rasterSize: { width: 8, height: 4 },
+    });
+    try {
+      const frame = await owner.renderFrameWithPresentation(
+        2,
+        new AbortController().signal,
+        undefined,
+        f.acquire
+      );
+      expect(f.acquire).toHaveBeenCalledOnce();
+      expect(f.present).toHaveBeenCalledOnce();
+      const outer = groupLayers(f.present.mock.calls[0]![0].layers);
+      expect(outer[1]!.blend).toBe('add');
+      if (mounted) {
+        expect(f.sources).toHaveLength(0);
+        expect(f.nestedSources).toHaveLength(0);
+        expect(leases).toHaveLength(3);
+        const inner = vi.mocked(f.nativeRenderer.renderMaterial!).mock.calls[1]![0].layers;
+        expect(inner[0]!.source).toBe(leases[0]!.source);
+        expect(inner[0]!.opacity).toBe(1);
+        expect(inner[1]!.blend).toBe('over');
+        expect(outer.map((layer) => layer.source)).toEqual([leases[1]!.source, leases[2]!.source]);
+      } else {
+        expect(f.nestedSources).toHaveLength(1);
+        const inner = groupLayers(f.nestedSources[0]!.present.mock.calls[0]![0].layers);
+        expect(inner[0]!.opacity).toBe(1);
+        expect(inner[1]!.blend).toBe('over');
+        expect(outer[0]!.source).toBe(f.nestedSources[0]!.canvas);
+        expect(f.nestedSources[0]!.releaseImage).not.toHaveBeenCalled();
+      }
+      expect(f.draw).not.toHaveBeenCalled();
+      frame.presentation.output?.release();
+      const outside = await owner.renderFrameWithPresentation(
+        0.1,
+        new AbortController().signal,
+        undefined,
+        f.acquire
+      );
+      outside.presentation.output?.release();
+      if (mounted)
+        expect(leases.every((lease) => lease.release.mock.calls.length === 1)).toBe(true);
+      else expect(f.nestedSources[0]!.dispose).toHaveBeenCalledOnce();
+    } finally {
+      owner.dispose();
+    }
+    if (!mounted) expect(f.nestedSources[0]!.releaseImage).toHaveBeenCalledOnce();
+    expect(f.sources.every((source) => source.releaseImage.mock.calls.length === 1)).toBe(true);
   }
-  expect(f.nestedSources[0]!.releaseImage).toHaveBeenCalledOnce();
-  expect(f.sources.every((source) => source.releaseImage.mock.calls.length === 1)).toBe(true);
-});
+);
 
 it('publishes GPU joins when the raster comes from export settings', async () => {
   vi.stubGlobal('VideoFrame', class {});
@@ -498,4 +553,276 @@ it('publishes GPU joins when the raster comes from export settings', async () =>
     f.owner.dispose();
   }
   expect(f.sources.every((source) => source.releaseImage.mock.calls.length === 1)).toBe(true);
+});
+
+it('borrows the mounted device for cut endpoints and retains it through final publication', async () => {
+  const f = fixture('dissolve', 'cut', { width: 8, height: 4 }, true);
+  enableMaterials(f.nativeRenderer);
+  const frame = await f.owner.renderFrameWithPresentation(
+    1,
+    new AbortController().signal,
+    undefined,
+    f.acquire
+  );
+  try {
+    expect(renderPreviewScene).toHaveBeenCalledTimes(2);
+    expect(
+      vi.mocked(renderPreviewScene).mock.calls.every(([input]) => input.gpuPreview === f.mounted)
+    ).toBe(true);
+    expect(f.acquire).toHaveBeenCalledWith({ width: 8, height: 4 }, f.nativeRenderer);
+    expect(f.mounted.acquireCompositionBackend).toHaveBeenCalledOnce();
+    expect(createGpuPreviewRenderer).not.toHaveBeenCalled();
+    f.owner.dispose();
+    expect(f.returnBackend).not.toHaveBeenCalled();
+  } finally {
+    frame.presentation.output?.release();
+    f.owner.dispose();
+  }
+  expect(f.returnBackend).toHaveBeenCalledOnce();
+  expect(f.nativeRenderer.dispose).not.toHaveBeenCalled();
+  expect(f.mounted.dispose).not.toHaveBeenCalled();
+});
+
+function enableMaterials(renderer: GpuPreviewRenderer) {
+  const leases: {
+    source: { kind: 'gpu-material'; width: number; height: number };
+    release: ReturnType<typeof vi.fn>;
+  }[] = [];
+  renderer.renderMaterial = vi.fn(async (request) => {
+    const lease = {
+      source: { kind: 'gpu-material' as const, ...request.output },
+      release: vi.fn(),
+    };
+    leases.push(lease);
+    return lease;
+  });
+  return leases;
+}
+
+it('submits the moving scene inside the final cut and reuses the stationary device texture', async () => {
+  const f = fixture('dissolve', 'cut', { width: 8, height: 4 }, true);
+  const leases = enableMaterials(f.nativeRenderer);
+  const signal = new AbortController().signal;
+  try {
+    for (const time of [0.85, 0.9]) {
+      const frame = await f.owner.renderFrameWithPresentation(time, signal, undefined, f.acquire);
+      frame.presentation.output?.release();
+    }
+    expect(leases).toHaveLength(1);
+    expect(f.sources).toHaveLength(0);
+    expect(f.present).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(renderPreviewScene).mock.calls.map(([input]) => input.currentTime)).toEqual([
+      1, 0.85, 0.9,
+    ]);
+    for (const [index, time] of [0.85, 0.9].entries()) {
+      const [moving, fixed] = groupLayers(f.present.mock.calls[index]![0].layers);
+      const pixels = groupLayers([moving!])[0]!.source;
+      expect(pixels instanceof HTMLCanvasElement && pixels.dataset['time']).toBe(String(time));
+      expect(fixed!.source).toBe(leases[0]!.source);
+      expect(fixed!.opacity).toBeCloseTo(time - 0.5);
+      expect(fixed!.blend).toBe('over');
+    }
+    const after = await f.owner.renderFrameWithPresentation(1.1, signal, undefined, f.acquire);
+    expect(leases).toHaveLength(2);
+    expect(leases[0]!.release).toHaveBeenCalledOnce();
+    expect(groupLayers(f.present.mock.calls[2]![0].layers)[0]!.source).toBe(leases[1]!.source);
+    after.presentation.output?.release();
+  } finally {
+    f.owner.dispose();
+  }
+  expect(leases.every((lease) => lease.release.mock.calls.length === 1)).toBe(true);
+});
+
+it('holds GPU graph inputs until the submitted target settles on teardown', async () => {
+  const f = fixture('dissolve', 'cut', { width: 8, height: 4 }, true);
+  const leases = enableMaterials(f.nativeRenderer);
+  const fence = Promise.withResolvers<void>();
+  f.present.mockReturnValueOnce(fence.promise);
+  const run = f.owner.renderFrameWithPresentation(
+    0.85,
+    new AbortController().signal,
+    undefined,
+    f.acquire
+  );
+  try {
+    await vi.waitFor(() => expect(f.present).toHaveBeenCalledOnce());
+    f.owner.dispose();
+    expect(leases).toHaveLength(1);
+    expect(leases[0]!.release).not.toHaveBeenCalled();
+    expect(f.release).not.toHaveBeenCalled();
+  } finally {
+    f.owner.dispose();
+    const settled = expect(run).rejects.toMatchObject({ name: 'AbortError' });
+    fence.resolve();
+    await settled;
+  }
+  expect(leases[0]!.release).toHaveBeenCalledOnce();
+  expect(f.release).toHaveBeenCalledOnce();
+});
+
+it('draws each distinct leaf once across all eighteen output times of a mounted cut', async () => {
+  const f = fixture('dissolve', 'cut', { width: 8, height: 4 }, true);
+  const materials = enableMaterials(f.nativeRenderer);
+  const signal = new AbortController().signal;
+  const times = Array.from({ length: 18 }, (_, tick) => (21 + tick) / 30);
+  try {
+    expect(
+      f.owner.updateProject({
+        ...f.project,
+        fps: 30,
+        compositionJoins: [
+          {
+            ...f.project.compositionJoins![0]!,
+            transition: { type: 'dissolve', before: 0.3, after: 0.3 },
+          },
+        ],
+      })
+    ).toBe(true);
+    for (const time of times) {
+      const frame = await f.owner.renderFrameWithPresentation(time, signal, undefined, f.acquire);
+      expect(frame.presentation.time).toBe(time);
+      frame.presentation.output?.release();
+    }
+    const poses = vi.mocked(renderPreviewScene).mock.calls.map(([input]) => input.currentTime);
+    expect(poses).toHaveLength(19);
+    expect(new Set(poses).size).toBe(19);
+    expect(materials).toHaveLength(2);
+    expect(groupLayers(f.present.mock.calls[9]![0].layers)[1]!.source).toBe(materials[0]!.source);
+    expect(f.present).toHaveBeenCalledTimes(18);
+  } finally {
+    f.owner.dispose();
+  }
+  for (const material of materials) expect(material.release).toHaveBeenCalledOnce();
+});
+
+it.each(['unavailable', 'device-failed'] as const)(
+  'reports the mounted GPU cause %s when a cut uses Canvas',
+  async (fallbackReason) => {
+    const f = fixture('dissolve', 'cut');
+    const acquireCompositionBackend = vi.fn(async () => null);
+    const owner = createVideoPreviewFrameMaterializer({
+      project: f.project,
+      ownerDocument: document,
+      rasterSize: { width: 8, height: 4 },
+      assetUrls: {},
+      gpuPreview: { ...f.mounted, acquireCompositionBackend, fallbackReason },
+    });
+    try {
+      const frame = await owner.renderFrameWithPresentation(0.9, new AbortController().signal);
+      expect(frame.presentation.renderer).toEqual({ backend: 'legacy', fallback: fallbackReason });
+      expect(acquireCompositionBackend).toHaveBeenCalledOnce();
+      expect(createGpuPreviewRenderer).not.toHaveBeenCalled();
+    } finally {
+      owner.dispose();
+      f.owner.dispose();
+    }
+  }
+);
+
+it('signals only the final cut submission while its physical fence still holds the output', async () => {
+  const f = fixture('dissolve', 'cut');
+  const fence = Promise.withResolvers<void>();
+  const inFinal = Promise.withResolvers<void>();
+  const submitted = vi.fn();
+  f.present.mockImplementation(async (request) => {
+    expect(submitted).not.toHaveBeenCalled();
+    request.onSubmitted?.();
+    inFinal.resolve();
+    await fence.promise;
+  });
+  const frame = f.owner.renderFrameWithPresentation(
+    1,
+    new AbortController().signal,
+    undefined,
+    f.acquire,
+    undefined,
+    submitted
+  );
+  try {
+    await inFinal.promise;
+    expect(f.sources).toHaveLength(2);
+    expect(submitted).toHaveBeenCalledOnce();
+    expect(f.release).not.toHaveBeenCalled();
+  } finally {
+    fence.resolve();
+    const result = await frame;
+    result.presentation.output?.release();
+    f.owner.dispose();
+  }
+  expect(f.release).toHaveBeenCalledOnce();
+});
+
+it('submits the next isolated cut with the same held texture while the first output is still pending', async () => {
+  vi.stubGlobal('VideoFrame', class {});
+  const f = fixture('dissolve', 'cut', { width: 8, height: 4 }, true);
+  const materials = enableMaterials(f.nativeRenderer);
+  const controller = new AbortController();
+  const gates = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
+  const submitted = gates.map(() => Promise.withResolvers<void>());
+  let index = 0;
+  f.present.mockImplementation(async (request) => {
+    const position = index++;
+    request.onSubmitted?.();
+    submitted[position]!.resolve();
+    await gates[position]!.promise;
+  });
+  const input: PreviewSceneRenderInput = {
+    project: f.project,
+    currentTime: 0.75,
+    isPlaybackFrame: true,
+    stage: document.createElement('div'),
+    canvas: f.finalCanvas,
+    imageBank: {},
+    videoRefs: { current: {} },
+    signal: controller.signal,
+    gpuOnly: true,
+    gpuPreview: f.mounted,
+    acquireGpuOutput: f.acquire,
+    sourceRuntime: {
+      selected: true,
+      acquire: async () => ({ bindings: new Map(), release: vi.fn() }),
+    },
+  };
+  const next = { ...input, currentTime: 0.875 };
+  const after = { ...input, currentTime: 1.125 };
+  const a = (await f.owner.prepareFrame(input))!;
+  const b = (await f.owner.prepareFrame(next))!;
+  const c = (await f.owner.prepareFrame(after))!;
+  const first = a.draw(input, controller.signal);
+  let second: ReturnType<typeof a.draw> | undefined;
+  let third: ReturnType<typeof a.draw> | undefined;
+  try {
+    await submitted[0]!.promise;
+    second = b.draw(next, controller.signal);
+    await Promise.race([submitted[1]!.promise, second.then(() => {})]);
+    expect(f.present).toHaveBeenCalledTimes(2);
+    expect(materials).toHaveLength(1);
+    const fixed = f.present.mock.calls.map(([request]) => groupLayers(request.layers)[1]!.source);
+    expect(fixed).toEqual([materials[0]!.source, materials[0]!.source]);
+    gates[1]!.resolve();
+    const later = await second;
+    expect(later.presentation.time).toBe(next.currentTime);
+    later.presentation.output?.release();
+    expect(materials[0]!.release).not.toHaveBeenCalled();
+    third = c.draw(after, controller.signal);
+    await Promise.race([submitted[2]!.promise, third.then(() => {})]);
+    expect(materials).toHaveLength(2);
+    expect(materials[0]!.release).not.toHaveBeenCalled();
+    gates[0]!.resolve();
+    await first;
+    expect(materials[0]!.release).toHaveBeenCalledOnce();
+    expect(materials[1]!.release).not.toHaveBeenCalled();
+  } finally {
+    for (const gate of gates) gate.resolve();
+    const earlier = await first;
+    earlier.presentation.output?.release();
+    await second?.catch(() => undefined);
+    const last = await third;
+    last?.presentation.output?.release();
+    a.release();
+    b.release();
+    c.release();
+    f.owner.dispose();
+  }
+  expect(materials[0]!.release).toHaveBeenCalledOnce();
 });

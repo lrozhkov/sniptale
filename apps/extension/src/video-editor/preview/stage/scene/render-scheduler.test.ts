@@ -1409,3 +1409,53 @@ it('withdraws a pending fresh-signal retry through its original caller handle', 
   expect(onSuccess).not.toHaveBeenCalled();
   scheduler.dispose();
 });
+
+it('publishes the finished cut while its next input is still being captured', async () => {
+  const firstDraw = Promise.withResolvers<void>();
+  const laterInput = Promise.withResolvers<void>();
+  const release = vi.fn();
+  const render = vi
+    .fn<Parameters<typeof createPreviewSceneRenderScheduler>[0]['render']>()
+    .mockReturnValueOnce(firstDraw.promise)
+    .mockResolvedValue(undefined);
+  const first = { ...createJob(1, true), sourceRuntime: { selected: true, acquire: vi.fn() } };
+  const next = {
+    ...first,
+    currentTime: 1 + 1 / first.project.fps,
+    controller: new AbortController(),
+  };
+  const prepare = vi.fn(async (input: Parameters<typeof render>[0]) => {
+    if (input.currentTime !== first.currentTime) await laterInput.promise;
+    return { input: { ...input, preparedMaterialization: { draw: vi.fn(), release } }, release };
+  });
+  const published = vi.fn();
+  const scheduler = createPreviewSceneRenderScheduler({
+    render,
+    prepare,
+    onSuccess: published,
+    onError: vi.fn(),
+  });
+  try {
+    scheduler.enqueue(first);
+    await admit();
+    expect(render).toHaveBeenCalledOnce();
+    scheduler.enqueue(next);
+    await settle();
+    expect(prepare).toHaveBeenCalledTimes(2);
+    firstDraw.resolve();
+    await admit();
+    expect(published).toHaveBeenCalledExactlyOnceWith(first, undefined);
+    expect(render).toHaveBeenCalledOnce();
+    laterInput.resolve();
+    await admit();
+    expect(published.mock.calls.map(([job]) => job.currentTime)).toEqual([
+      first.currentTime,
+      next.currentTime,
+    ]);
+    expect(release).toHaveBeenCalledTimes(2);
+  } finally {
+    laterInput.resolve();
+    firstDraw.resolve();
+    scheduler.dispose();
+  }
+});

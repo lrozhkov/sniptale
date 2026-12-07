@@ -246,6 +246,7 @@ it.each([2, 7.99])(
       [
         {
           id: 'clip-video',
+          cursor: 'clip:clip-video',
           url: 'blob:source-fixture',
           time: 1 + time,
           rangeStart: 1,
@@ -707,6 +708,136 @@ it('does not enqueue an empty nominal readiness request', async () => {
   expect(await runtime.prepare(2, new AbortController().signal)).toBe('ready');
   expect(f.acquire).not.toHaveBeenCalled();
 });
+
+it('rechecks native capability on retry and releases a late HTML result from the prior route', async () => {
+  const { acquire, factory } = mockProvider();
+  acquire.mockResolvedValueOnce(null);
+  const entered = Promise.withResolvers<void>();
+  const late = Promise.withResolvers<PreviewSourceLease>();
+  const html = {
+    acquire: vi.fn(() => {
+      entered.resolve();
+      return late.promise;
+    }),
+    retainSources: vi.fn(),
+    dispose: vi.fn(),
+  };
+  vi.spyOn(htmlSource, 'createPreviewHtmlSourceProvider').mockReturnValue(html);
+  const params = sourceParams();
+  const demand = [{ id: 'clip', url: 'blob:source-fixture', time: 2 }];
+  const signal = new AbortController().signal;
+  const original = await mountedSourceRuntime(params);
+  const first = original.acquire(demand, signal);
+  const refused = expect(first).rejects.toMatchObject({ name: 'AbortError' });
+  await entered.promise;
+  const retry = await mountedSourceRuntime({ ...params, retryVersion: 1 });
+  const current = await retry.acquire(demand, signal);
+  expect(current).not.toBeNull();
+  current?.release();
+  expect(factory).toHaveBeenCalledTimes(2);
+  expect(html.dispose).toHaveBeenCalledOnce();
+  const lease = sourceLease();
+  late.resolve(lease);
+  await refused;
+  expect(lease.release).toHaveBeenCalledOnce();
+  expect(html.acquire).toHaveBeenCalledOnce();
+});
+
+it.each(['continue', 'cancel'] as const)(
+  'releases both previous decoders on HTML takeover and honours a queued %s request',
+  async (action) => {
+    const entered = Promise.withResolvers<void>();
+    const decline = Promise.withResolvers<null>();
+    const ended: number[] = [];
+    const borrowed: VideoSample[] = [];
+    const open = vi.fn(async (url: string) => {
+      if (url === 'blob:unsupported') {
+        entered.resolve();
+        return decline.promise;
+      }
+      return {
+        end: 10,
+        async *samples(start: number) {
+          try {
+            for (let tick = Math.floor(start); tick < 10; tick++) {
+              const sample = new VideoSample(new Uint8Array(16), {
+                format: 'RGBA',
+                codedWidth: 2,
+                codedHeight: 2,
+                timestamp: tick,
+              });
+              const clone = sample.clone.bind(sample);
+              vi.spyOn(sample, 'clone').mockImplementation(() => {
+                const copy = clone();
+                vi.spyOn(copy, 'close');
+                borrowed.push(copy);
+                return copy;
+              });
+              yield sample;
+            }
+          } finally {
+            ended.push(start);
+          }
+        },
+        dispose() {},
+      };
+    });
+    const primary = sourceProvider.createPreviewSourceProvider({ open });
+    const factory = vi
+      .spyOn(sourceProvider, 'createPreviewSourceProvider')
+      .mockReturnValue(primary);
+    const html = vi.fn(async () => sourceLease());
+    vi.spyOn(htmlSource, 'createPreviewHtmlSourceProvider').mockReturnValue({
+      acquire: html,
+      retainSources: vi.fn(),
+      dispose: vi.fn(),
+    });
+    const params = sourceParams();
+    const runtime = await mountedSourceRuntime({
+      ...params,
+      assetUrls: { ...params.assetUrls, incoming: 'blob:unsupported' },
+    });
+    const signal = new AbortController().signal;
+    const a = { id: 'a', time: 0.1, url: 'blob:source-fixture', cursor: 'left' };
+    const b = { id: 'b', time: 0.1, url: 'blob:unsupported', cursor: 'next' };
+    const displayed = await runtime.acquire(
+      [a, { ...a, id: 'overlay', cursor: 'overlay', time: 4.1 }],
+      signal,
+      { outputTime: 0 }
+    );
+    try {
+      expect(displayed?.bindings.size).toBe(2);
+      const switching = runtime.acquire([b], signal, { outputTime: 1 });
+      await entered.promise;
+      const interest = new AbortController();
+      const queued = runtime
+        .acquire([{ ...b, time: 0.2 }], interest.signal, { outputTime: 1.1 })
+        .then(
+          (lease) => {
+            lease?.release();
+            return 'ready';
+          },
+          (error: unknown) => error
+        );
+      if (action === 'cancel') interest.abort();
+      decline.resolve(null);
+      (await switching)?.release();
+      if (action === 'continue') expect(await queued).toBe('ready');
+      else expect(await queued).toMatchObject({ name: 'AbortError' });
+      (await runtime.acquire([{ ...b, time: 0.3 }], signal, { outputTime: 1.2 }))?.release();
+      expect(html).toHaveBeenCalledTimes(action === 'continue' ? 3 : 2);
+      expect(ended.sort()).toEqual([0.1, 4.1]);
+      expect(factory).toHaveBeenCalledOnce();
+      expect(borrowed).toHaveLength(2);
+      for (const copy of borrowed) expect(copy.close).not.toHaveBeenCalled();
+    } finally {
+      decline.resolve(null);
+      displayed?.release();
+      primary.dispose();
+    }
+    for (const copy of borrowed) expect(copy.close).toHaveBeenCalledOnce();
+  }
+);
 
 it.each(['different-target', 'outer-abort'] as const)(
   'preserves actual core cancellation for %s',

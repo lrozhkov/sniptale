@@ -336,7 +336,8 @@ it.each([true, false])(
     );
     expect(framePresenter.publish).toHaveBeenCalledExactlyOnceWith(
       gpu ? output : null,
-      expect.any(Function)
+      expect.any(Function),
+      1.25
     );
     expect(onCameraPresented).toHaveBeenCalledExactlyOnceWith(camera, 1.25);
     expect(accepted).toBe(gpu);

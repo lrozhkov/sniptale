@@ -1,17 +1,28 @@
 import type { prepareEffectRuntimeGpuFramePlans } from '../../../features/video/composition/effect-runtime/runtime/gpu-driver';
+import type {
+  GpuPreviewGroup,
+  GpuPreviewRenderer,
+} from '../../../features/video/composition/canvas/gpu-preview';
 import type { createNativeGlTrackCanvas } from './gl-track-canvas';
 import type { CameraOutputViewport } from '../../../features/video/project/export/output-dimensions';
 import type { PreviewSourceDemand, PreviewSourceAcquireOptions } from '../preview-source';
 import type { PreparedPreviewSourceLease } from '../preview-html-source';
+import type { ReviewFramePreparation } from '../preview-frame-preparation';
 /** Source borrows carry the output clock independently of the local times of their inputs. */
 export interface NativePreviewSourceReader {
   /** Cadence of the authored clip placements, independent of the output sampling rate. */
   readonly timelineFps?: number | undefined;
   readonly selected: boolean;
+  /** Prepare named future positions independently of foreground acquisition. */
+  prefetch?(
+    demands: readonly PreviewSourceDemand[],
+    signal: AbortSignal,
+    firstUse?: number
+  ): Promise<void>;
   acquire(
     demands: readonly PreviewSourceDemand[],
     signal: AbortSignal,
-    options?: PreviewSourceAcquireOptions & { readonly outputTime?: number }
+    options?: PreviewSourceAcquireOptions
   ): Promise<PreparedPreviewSourceLease | null>;
 }
 import type {
@@ -120,9 +131,21 @@ interface NativeEffectPreparationContext {
   /** Authored identity; runtime hydration does not replace this snapshot. */
   readonly project: VideoProject;
   readonly signal: AbortSignal;
+  /** One mounted transport orders all advisory inputs by their first visible use. */
+  readonly queue?: { offer(demand: ReviewFramePreparation): void };
 }
 
+/** Captured cut inputs are immutable until the scheduler releases the frame. */
+export interface PreparedNativeMaterialization {
+  readonly gpuIsolated?: boolean;
+  draw(
+    input: PreviewSceneRenderInput,
+    signal: AbortSignal
+  ): Promise<{ canvas: HTMLCanvasElement; presentation: PreviewScenePresentation }>;
+  release(): void;
+}
 export type PreviewSceneRenderInput = {
+  preparedMaterialization?: PreparedNativeMaterialization;
   /** Explicit output geometry; absence retains the mounted preview viewport. */
   sceneOutput?: CameraOutputViewport & { includeSubtitles: boolean };
   /** The execution owner enforces its admission policy before publication. */
@@ -149,6 +172,12 @@ export type PreviewSceneRenderInput = {
   /** An admitted GPU job must drain before the scheduler can retry Canvas fallback. */
   gpuOnly?: boolean;
   acquireGpuOutput?: GpuPreviewTargetFactory;
+  /** A composing parent consumes the scene on this device while its source and effect leases are live. */
+  consumeGpuFrame?: (
+    renderer: GpuPreviewRenderer,
+    frame: GpuPreviewGroup,
+    submitted: () => void
+  ) => Promise<void>;
   /** UI publication sends the frame event after pixels and geometry commit. */
   deferFrameEvent?: boolean;
   /** Held composition samples exclude outer fades; their caller applies presentation once. */
@@ -190,12 +219,21 @@ export interface PreviewScenePreparedFrame {
   release(): void;
 }
 
+export interface NativeCompositionBackendLease {
+  readonly renderer: GpuPreviewRenderer;
+  /** A typed failure of a borrowed device invalidates the mounted backend too. */
+  reportDeviceFailure?(): void;
+  release(): void;
+}
+
 /** GPU output is optional: undefined delegates the complete frame to the existing renderer. */
 export interface NativeGpuPreviewRenderer {
   /** Prepare immutable effect contents within this GPU session's lifetime. */
   readonly prepareEffectFrames?: typeof prepareEffectRuntimeGpuFramePlans | undefined;
   readonly fallbackReason?: PreviewRendererStatus['fallback'];
   readonly acceptsNativeFrames?: boolean;
+  /** Share the device without consuming a scene draw slot. The final surface retains this lease. */
+  acquireCompositionBackend?(signal: AbortSignal): Promise<NativeCompositionBackendLease | null>;
   render(
     input: PreviewSceneRenderInput,
     passes: ReturnType<typeof resolveVideoCompositionRenderPasses>,

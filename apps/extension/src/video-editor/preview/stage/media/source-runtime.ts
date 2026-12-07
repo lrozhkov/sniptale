@@ -180,23 +180,37 @@ function createNativeSourceReadiness(
   };
 }
 
+type NativeSourceBackend =
+  | { kind: 'decoded'; projectId: string; value: PreviewSourceProvider }
+  | {
+      kind: 'html';
+      projectId: string;
+      key: string;
+      value: ReturnType<typeof createPreviewHtmlSourceProvider>;
+    };
+
 function createNativeSourceOwner() {
   let active = true;
   let mountedBefore = false;
   let current: SourceContext | undefined;
   let bound: SourceContext | undefined;
-  let unsupportedKey: string | undefined;
-  let provider: { projectId: string; value: PreviewSourceProvider } | undefined;
-  let html:
-    | { projectId: string; value: ReturnType<typeof createPreviewHtmlSourceProvider> }
-    | undefined;
+  let backend: NativeSourceBackend | undefined;
   const retire = () => {
-    const previous = provider;
-    provider = undefined;
+    const previous = backend;
+    backend = undefined;
     previous?.value.dispose();
-    html?.value.dispose();
-    html = undefined;
   };
+  const alignBackend = (context: SourceContext) => {
+    if (
+      backend &&
+      (!context.selected ||
+        backend.projectId !== context.project.id ||
+        (backend.kind === 'html' && backend.key !== context.key))
+    )
+      retire();
+  };
+  const htmlFor = (context: SourceContext) =>
+    backend?.kind === 'html' && backend.key === context.key ? backend.value : undefined;
   const isCurrent = (context: SourceContext) => active && current === context;
   const acquire = async (
     context: SourceContext,
@@ -207,35 +221,50 @@ function createNativeSourceOwner() {
     signal.throwIfAborted();
     if (!isCurrent(context)) throw staleSourceRequest();
     if (!context.selected) return null;
-    if (provider && provider.projectId !== context.project.id) retire();
-    provider ??= {
+    alignBackend(context);
+    const urls = new Set(Object.values(context.assetUrls));
+    const currentBackend = (backend ??= {
+      kind: 'decoded',
       projectId: context.project.id,
       value: createPreviewSourceProvider({
         preparedPlayback: resolvePreparedPreviewRollout().preparedScene,
       }),
+    });
+    const check = (lease: PreparedPreviewSourceLease | null) => {
+      if (!isCurrent(context) || signal.aborted) {
+        lease?.release();
+        signal.throwIfAborted();
+        throw staleSourceRequest();
+      }
+      return lease;
     };
-    provider.value.retainSources(new Set(Object.values(context.assetUrls)));
-    let lease: PreparedPreviewSourceLease | null =
-      unsupportedKey === context.key
-        ? null
-        : await provider.value.acquire(demands, signal, options);
-    if (!isCurrent(context) || signal.aborted) {
-      lease?.release();
-      signal.throwIfAborted();
-      throw staleSourceRequest();
+    currentBackend.value.retainSources(urls);
+    if (currentBackend.kind === 'html')
+      return check(await currentBackend.value.acquire(demands, signal));
+
+    let lease: PreparedPreviewSourceLease | null = null;
+    try {
+      lease = await currentBackend.value.acquire(demands, signal, options);
+    } catch (error) {
+      // Disposing the declined backend also wakes its queued reads. Their callers still own
+      // their own cancellation and supersession, independently of this route change.
+      if (
+        !htmlFor(context) ||
+        !(error instanceof DOMException && error.name === 'AbortError') ||
+        error instanceof PreviewSourceSupersededError
+      )
+        throw error;
     }
-    if (!lease) {
-      unsupportedKey = context.key;
-      html ??= { projectId: context.project.id, value: createPreviewHtmlSourceProvider() };
-      html.value.retainSources(new Set(Object.values(context.assetUrls)));
-      lease = await html.value.acquire(demands, signal);
+    check(lease);
+    if (lease) return lease;
+    let html = htmlFor(context);
+    if (!html) {
+      html = createPreviewHtmlSourceProvider();
+      backend = { kind: 'html', key: context.key, projectId: context.project.id, value: html };
+      currentBackend.value.dispose();
     }
-    if (!isCurrent(context) || signal.aborted) {
-      lease?.release();
-      signal.throwIfAborted();
-      throw staleSourceRequest();
-    }
-    return lease;
+    html.retainSources(urls);
+    return check(await html.acquire(demands, signal));
   };
   const coordination = createNativeSourceReadiness(isCurrent, acquire);
   return {
@@ -246,6 +275,15 @@ function createNativeSourceOwner() {
         timelineFps: context.project.fps,
         acquire: (demands, signal, options) =>
           coordination.scene(context, demands, signal, options),
+        async prefetch(demands, signal, firstUse) {
+          if (
+            isCurrent(context) &&
+            context.selected &&
+            backend?.kind === 'decoded' &&
+            backend.projectId === context.project.id
+          )
+            await backend.value.prefetch?.(demands, signal, firstUse);
+        },
         async prepare(time, signal) {
           signal.throwIfAborted();
           if (!isCurrent(context)) return 'retry';
@@ -264,12 +302,8 @@ function createNativeSourceOwner() {
     },
     suspend(context: SourceContext) {
       if (!isCurrent(context)) return;
-      if (!context.selected || provider?.projectId !== context.project.id) retire();
-      else {
-        const urls = new Set(Object.values(context.assetUrls));
-        provider.value.retainSources(urls);
-        html?.value.retainSources(urls);
-      }
+      alignBackend(context);
+      backend?.value.retainSources(new Set(Object.values(context.assetUrls)));
     },
     dispose() {
       active = false;

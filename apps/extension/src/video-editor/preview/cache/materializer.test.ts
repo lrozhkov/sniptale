@@ -1396,3 +1396,33 @@ it('uses the admitted source owner for both cut sides without allocating the pri
     prepare.mockRestore();
   }
 });
+
+it('borrows the mounted annotation executor for actual scene draws and leaves disposal with the stage', async () => {
+  const project = createEmptyVideoProject('Mounted scene', 320, 180);
+  project.duration = 2;
+  const executor = { renderFrame: vi.fn(), dispose: vi.fn() };
+  const mounted = vi.fn(() => executor);
+  const owner = createVideoPreviewFrameMaterializer({
+    project,
+    ownerDocument: document,
+    assetUrls: {},
+    rasterSize: { width: 320, height: 180 },
+    effectRuntimeExecutor: mounted,
+  });
+  const signal = new AbortController().signal;
+  try {
+    for (const time of [0.2, 0.3]) {
+      await owner.renderFrame(time, signal);
+      const get = renderPreviewScene.mock.lastCall![0].effectRuntimeExecutor;
+      if (typeof get !== 'function') throw new Error('Expected the lazy scene executor');
+      expect(get()).toBe(executor);
+    }
+    const last = renderPreviewScene.mock.lastCall![0].effectRuntimeExecutor;
+    if (typeof last !== 'function') throw new Error('Expected the lazy scene executor');
+    owner.dispose();
+    expect(() => last()).toThrow(expect.objectContaining({ name: 'AbortError' }));
+    expect(executor.dispose).not.toHaveBeenCalled();
+  } finally {
+    owner.dispose();
+  }
+});

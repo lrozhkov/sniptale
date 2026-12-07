@@ -200,6 +200,37 @@ it('omits the final raster when the scene owner proves its producers have no out
   expect(f.captured[0]!.close).toHaveBeenCalledOnce();
 });
 
+it('retains a borrowed scene graph until its parent completes without publishing a private canvas', async () => {
+  const f = fixture();
+  const fence = Promise.withResolvers<void>();
+  const consume = vi.fn<NonNullable<typeof f.input.consumeGpuFrame>>(() => fence.promise);
+  const published = vi.fn();
+  f.input.canvas.addEventListener('sniptale-preview-frame', published);
+  const staging = vi.fn(() => document.createElement('canvas'));
+  const run = f.owner.render(
+    { ...f.input, consumeGpuFrame: consume, stagingCanvas: staging },
+    f.passes,
+    f.finish,
+    () => false,
+    undefined,
+    false
+  );
+  try {
+    await vi.waitFor(() => expect(consume).toHaveBeenCalledOnce());
+    const [device, group] = consume.mock.calls[0]!;
+    expect(device.render).toBe(f.render);
+    expect(group.layers.map((layer) => layer.source)).toContain(f.captured[0]);
+    expect(f.captured[0]!.close).not.toHaveBeenCalled();
+    expect(staging).not.toHaveBeenCalled();
+    expect(f.render).not.toHaveBeenCalled();
+    expect(published).not.toHaveBeenCalled();
+  } finally {
+    fence.resolve();
+    expect(await run).toBe(true);
+  }
+  expect(f.captured[0]!.close).toHaveBeenCalledOnce();
+});
+
 it.each(['abort', 'seek'] as const)(
   'does not publish a completed obsolete GPU frame after %s',
   async (reason) => {
@@ -1308,6 +1339,39 @@ it('isolates mutable materials for two submitted GPU frames and retains both unt
   expect(f.dispose).toHaveBeenCalledOnce();
 });
 
+it('allows the next isolated output only after the parent submits a borrowed scene', async () => {
+  const f = preparedOutputFixture();
+  const entered = Promise.withResolvers<() => void>();
+  const complete = Promise.withResolvers<void>();
+  const borrowed = { ...f.input };
+  delete borrowed.acquireGpuOutput;
+  borrowed.consumeGpuFrame = async (_renderer, _group, submitted) => {
+    entered.resolve(submitted);
+    await complete.promise;
+  };
+  const first = f.owner.render(borrowed, f.passes, f.finish, () => false);
+  const submitted = await entered.promise;
+  try {
+    await expect(f.owner.render(f.input, f.passes, f.finish, () => false)).rejects.toThrow(
+      'overlap'
+    );
+    submitted();
+    const second = f.owner.render(f.input, f.passes, f.finish, () => false);
+    await vi.waitFor(() => expect(f.pending).toHaveLength(1));
+    expect(f.captured[0]!.close).not.toHaveBeenCalled();
+    f.pending[0]!.done.resolve();
+    const output = await second;
+    if (!output || typeof output !== 'object') throw new Error('Missing second output');
+    output.release();
+    expect(f.captured[0]!.close).not.toHaveBeenCalled();
+  } finally {
+    complete.resolve();
+    await first;
+    f.owner.dispose();
+  }
+  expect(f.captured[0]!.close).toHaveBeenCalledOnce();
+});
+
 it('refuses another CPU encoding before the pending frame actually submits', async () => {
   const f = preparedOutputFixture();
   const first = f.owner.render(f.input, f.passes, f.finish, () => false);
@@ -1363,4 +1427,57 @@ it('omits disabled Native background and zero-shadow decoration without dropping
   expect(layers.some((layer) => layer.cache?.key === 'native-background')).toBe(false);
   expect(layers.some((layer) => layer.cache?.key === 'native-decoration')).toBe(false);
   expect(layers.some((layer) => layer.source instanceof VideoFrame)).toBe(true);
+});
+
+it('lends the mounted GPU to a cut and retains it until the final surface is released', async () => {
+  const f = fixture(2, 8);
+  const signal = new AbortController().signal;
+  const lease = await f.owner.acquireCompositionBackend!(signal);
+  expect(lease?.renderer).toBe(await f.create.mock.results[0]!.value);
+  expect(await f.owner.render(f.input, f.passes, f.finish, () => false)).toBe(true);
+  expect(f.create).toHaveBeenCalledOnce();
+  f.owner.dispose();
+  expect(f.dispose).not.toHaveBeenCalled();
+  lease!.release();
+  lease!.release();
+  expect(f.dispose).toHaveBeenCalledOnce();
+});
+
+it('reclaims a device that finishes opening after its first cut was cancelled and the stage closed', async () => {
+  const f = fixture();
+  const gate = Promise.withResolvers<Awaited<ReturnType<typeof f.create>>>();
+  f.create.mockReturnValueOnce(gate.promise);
+  const cancel = new AbortController();
+  const opening = f.owner.acquireCompositionBackend!(cancel.signal);
+  cancel.abort();
+  f.owner.dispose();
+  gate.resolve({ render: f.render, dispose: f.dispose, allocatedBytes: 0 });
+  await expect(opening).rejects.toMatchObject({ name: 'AbortError' });
+  expect(f.dispose).toHaveBeenCalledOnce();
+});
+
+it('withdraws a cut before the shared device finishes opening and serves its next consumer', async () => {
+  const f = fixture();
+  const gate = Promise.withResolvers<Awaited<ReturnType<typeof f.create>>>();
+  f.create.mockReturnValueOnce(gate.promise);
+  const controller = new AbortController();
+  const opening = f.owner.acquireCompositionBackend!(controller.signal);
+  const settled = vi.fn();
+  const withdrawn = opening.catch((error: unknown) => settled(error));
+  controller.abort();
+  const next = f.owner.acquireCompositionBackend!(new AbortController().signal);
+  try {
+    await vi.waitFor(() =>
+      expect(settled).toHaveBeenCalledWith(expect.objectContaining({ name: 'AbortError' }))
+    );
+  } finally {
+    gate.resolve({ render: f.render, dispose: f.dispose, allocatedBytes: 0 });
+    await withdrawn;
+    const lease = await next;
+    expect(lease).toBeTruthy();
+    lease?.release();
+    f.owner.dispose();
+  }
+  expect(f.create).toHaveBeenCalledOnce();
+  expect(f.dispose).toHaveBeenCalledOnce();
 });

@@ -423,3 +423,52 @@ it('releases the late first retained sample after clear without starting the sec
   expect(retained.releases[1]).not.toHaveBeenCalled();
   f.owner.dispose();
 });
+
+it('retains the unchanged side while either endpoint advances within the same cut', async () => {
+  const f = fixture();
+  for (const [outgoingTime, incomingTime] of [
+    [1, 2],
+    [1.1, 2],
+    [1.2, 2],
+    [1.2, 2.1],
+    [1.2, 2.2],
+  ] as const) {
+    await f.owner.draw(f.target.context, { ...f.request, outgoingTime, incomingTime }, f.signal);
+    expect(f.active.size).toBe(2);
+  }
+  expect(f.sample.mock.calls.map(([time]) => time)).toEqual([1, 2, 1.1, 1.2, 2.1, 2.2]);
+  f.owner.clear();
+  expect(f.active.size).toBe(0);
+  expect(f.leases.every(({ release }) => vi.mocked(release).mock.calls.length === 1)).toBe(true);
+});
+
+it.each(['outgoing', 'incoming'] as const)(
+  'releases the reused %s side after cancellation during its counterpart and retries',
+  async (side) => {
+    const f = fixture();
+    await f.owner.draw(f.target.context, f.request, f.signal);
+    const started = Promise.withResolvers<void>();
+    const complete = Promise.withResolvers<void>();
+    const sample = f.sample.getMockImplementation()!;
+    f.sample.mockImplementationOnce(async (time) => {
+      started.resolve();
+      await complete.promise;
+      return sample(time);
+    });
+    const request =
+      side === 'outgoing' ? { ...f.request, incomingTime: 3 } : { ...f.request, outgoingTime: 3 };
+    const consuming = vi.fn(async () => {});
+    const pending = f.owner.withEndpoints(request, f.signal, consuming);
+    await started.promise;
+    expect(f.active.size).toBe(1);
+    f.owner.clear();
+    complete.resolve();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(consuming).not.toHaveBeenCalled();
+    expect(f.active.size).toBe(0);
+    await f.owner.withEndpoints(request, f.signal, consuming);
+    expect(consuming).toHaveBeenCalledOnce();
+    f.owner.dispose();
+    expect(f.leases.every(({ release }) => vi.mocked(release).mock.calls.length === 1)).toBe(true);
+  }
+);

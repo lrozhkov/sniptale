@@ -287,9 +287,16 @@ export function createProjectExportSourceSampling(args: {
       if (!url) throw new Error('Original export source is unavailable.');
       const id = String(demands.length);
       ids.set(layer.clipId, id);
-      demands.push(
-        createNativePreviewSourceDemand(clip, input.time, id, url, undefined, input.project.fps)
+      // Enhanced sampling owns individual exposures, not the complete output lifetime.
+      const { cursor: _cursor, ...demand } = createNativePreviewSourceDemand(
+        clip,
+        input.time,
+        id,
+        url,
+        undefined,
+        input.project.fps
       );
+      demands.push(demand);
     }
     if (!demands.length) return { media: input.media, release() {} };
     provider ??= (args.createSourceProvider ?? createPreviewSourceProvider)();

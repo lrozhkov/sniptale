@@ -26,6 +26,7 @@ function createContext(
     exactFrameCapacity: 2,
     materializer: {
       canvas,
+      prepareFrame: vi.fn(),
       dispose: vi.fn(),
       updateProject: () => false,
       renderFrame,

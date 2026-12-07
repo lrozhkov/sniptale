@@ -687,3 +687,27 @@ it('retains a genuinely off-clock exclusive edge and corrects a camera-offset tr
   }
   f.provider.dispose();
 });
+
+it('reuses the exclusive last picture on the container grid when the nominal cut rounds up', async () => {
+  const f = fixture([0, 2.8, 2.9, 3, 3.1], 4);
+  Object.assign(f.stream, { timeResolution: 1000 });
+  const args = {
+    id: 'terminal',
+    url: 'blob:source',
+    cursor: 'clip:left',
+    time: 2.9999999999999996,
+    rangeStart: 0,
+    rangeEnd: 3,
+    rangeFallback: 'last' as const,
+  };
+  try {
+    for (let i = 0; i < 5; i++) {
+      const lease = await f.provider.acquire([args], signal());
+      expect(binding(lease)).toMatchObject({ timestamp: 2.9, nextTimestamp: 3 });
+      lease?.release();
+    }
+    expect(f.starts).toHaveLength(1);
+  } finally {
+    f.provider.dispose();
+  }
+});

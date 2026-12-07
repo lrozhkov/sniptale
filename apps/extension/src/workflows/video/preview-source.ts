@@ -13,6 +13,8 @@ import {
 export interface PreviewSourceDemand {
   readonly id: string;
   readonly url: string;
+  /** Stable read position for an independently advancing placement of this physical asset. */
+  readonly cursor?: string;
   readonly time: number;
   readonly rangeStart?: number;
   readonly rangeEnd?: number;
@@ -67,6 +69,8 @@ export interface PreviewSourceStream {
 /** Explicit paused or seek intent; ordinary live frames keep their sequential decoder. */
 export interface PreviewSourceAcquireOptions {
   readonly discontinuity?: boolean;
+  /** Marks the complete set of physical inputs for this output time in seconds. */
+  readonly outputTime?: number;
   /** Opts in to an opaque retained-sample identity token for held-frame consumers. */
   readonly sampleIdentity?: boolean;
   /** Retain the selected samples in the decoder cache for a following monotonic playback pass. */
@@ -75,6 +79,12 @@ export interface PreviewSourceAcquireOptions {
 
 /** Source storage outlives individual requests and retires only removed physical URLs. */
 export interface PreviewSourceProvider {
+  /** Fill independent upcoming read positions without queuing an ordinary frame behind them. */
+  prefetch?(
+    demands: readonly PreviewSourceDemand[],
+    signal: AbortSignal,
+    firstUse?: number
+  ): Promise<void>;
   acquire(
     demands: readonly PreviewSourceDemand[],
     signal: AbortSignal,
@@ -94,17 +104,27 @@ type SampleEntry = {
   retained: boolean;
   stream: SourceState;
 };
-type SourceState = {
+type SourceAsset = {
+  url: string;
+  positions: Map<string | undefined, SourceState>;
   controller: AbortController;
   opening: Promise<PreviewSourceStream | null>;
   stream?: PreviewSourceStream;
+  retired: boolean;
+};
+type SourceState = {
+  asset: SourceAsset;
+  cursor: string | undefined;
   iterator?: AsyncIterableIterator<VideoSample>;
   ring: SampleEntry[];
   eof: boolean;
   retired: boolean;
+  preparing?: { demand: PreviewSourceDemand; ready: Promise<void> };
+  interest?: { firstUse: number | undefined; detach(): void };
 };
 type Acquisition = {
   demands: readonly PreviewSourceDemand[];
+  outputTime: number | undefined;
   discontinuity: boolean;
   sampleIdentity: boolean;
   retainedSamples?: Set<SampleEntry>;
@@ -114,6 +134,7 @@ type Acquisition = {
   resolve: (lease: PreviewSourceLease | null) => void;
   reject: (error: unknown) => void;
 };
+type SourceRead = Pick<Acquisition, 'signal' | 'sampleIdentity' | 'retainedSamples'>;
 
 /** Identifies replacement of queued interest, separately from caller cancellation. */
 export class PreviewSourceSupersededError extends DOMException {
@@ -252,6 +273,44 @@ async function openPreviewSource(
   }
 }
 
+/** Compare exact physical sampling intent independently of consumer and read-position identities. */
+export function samePreviewSourceSample(a: PreviewSourceDemand, b: PreviewSourceDemand) {
+  return (
+    a.url === b.url &&
+    a.time === b.time &&
+    a.rangeStart === b.rangeStart &&
+    a.rangeEnd === b.rangeEnd &&
+    Boolean(a.holdEnd) === Boolean(b.holdEnd) &&
+    Boolean(a.holdSourceEnd) === Boolean(b.holdSourceEnd) &&
+    a.endpoint === b.endpoint &&
+    a.rangeFallback === b.rangeFallback &&
+    a.sourceTimeGrid?.start === b.sourceTimeGrid?.start &&
+    a.sourceTimeGrid?.end === b.sourceTimeGrid?.end
+  );
+}
+
+/** Group equal sampling intents in URL/time order. Every logical id still receives a binding. */
+export function planPreviewSourceSamples(demands: readonly PreviewSourceDemand[]) {
+  const sorted = [...demands].sort(sourceTimeOrder);
+  const readers = new Map<PreviewSourceDemand, string[]>();
+  const peers: PreviewSourceDemand[] = [];
+  for (const demand of sorted) {
+    if (peers[0]?.url !== demand.url || peers[0]?.time !== demand.time) peers.length = 0;
+    const shared = peers.find((peer) => samePreviewSourceSample(peer, demand));
+    if (shared) {
+      readers.get(shared)!.push(demand.id);
+    } else {
+      peers.push(demand);
+      readers.set(demand, [demand.id]);
+    }
+  }
+  return { sorted, readers };
+}
+
+function sourceTimeOrder(a: PreviewSourceDemand, b: PreviewSourceDemand) {
+  return a.url.localeCompare(b.url) || a.time - b.time;
+}
+
 /** Rejects conflicting or invalid source intent before decoder acquisition. */
 export function validatePreviewSourceDemands(demands: readonly PreviewSourceDemand[]): void {
   const ids = new Set<string>();
@@ -259,6 +318,7 @@ export function validatePreviewSourceDemands(demands: readonly PreviewSourceDema
     if (
       !demand.id ||
       !demand.url ||
+      (demand.cursor !== undefined && (typeof demand.cursor !== 'string' || !demand.cursor)) ||
       ids.has(demand.id) ||
       !Number.isFinite(demand.time) ||
       demand.time < 0 ||
@@ -437,8 +497,10 @@ export function resolvePreviewSourceRequest(
 }
 
 class PreviewSourceOwner implements PreviewSourceProvider {
-  private readonly sources = new Map<string, SourceState>();
+  private readonly sources = new Map<string, SourceAsset>();
+  private readonly placements = new Set<SourceState>();
   private readonly entries = new Set<SampleEntry>();
+  private readonly reading = new Set<SourceState>();
   private bytes = 0;
   private disposed = false;
   private active: Acquisition | null = null;
@@ -449,6 +511,58 @@ class PreviewSourceOwner implements PreviewSourceProvider {
     private readonly open: OpenSource,
     private readonly lookbehind = 0
   ) {}
+
+  async prefetch(
+    demands: readonly PreviewSourceDemand[],
+    signal: AbortSignal,
+    firstUse?: number
+  ): Promise<void> {
+    validatePreviewSourceDemands(demands);
+    const independent = demands.filter((demand) => demand.cursor !== undefined);
+    for (const demand of planPreviewSourceSamples(independent).readers.keys()) {
+      signal.throwIfAborted();
+      if (this.disposed) return;
+      const inUse = (other: PreviewSourceDemand) =>
+        other.url === demand.url && other.cursor === demand.cursor;
+      if (this.active?.demands.some(inUse) || this.pending?.demands.some(inUse)) continue;
+      const existing = this.sources.get(demand.url)?.positions.get(demand.cursor);
+      if (
+        existing?.preparing ||
+        (!existing &&
+          this.placements.size >= EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterEntries)
+      )
+        continue;
+      const state = this.source(demand);
+      this.forgetInterest(state);
+      const done = Promise.withResolvers<void>();
+      state.preparing = { demand, ready: done.promise };
+      const cancel = () => this.discard(state, true);
+      state.interest = {
+        firstUse,
+        detach() {
+          signal.removeEventListener('abort', cancel);
+          done.resolve();
+        },
+      };
+      signal.addEventListener('abort', cancel, { once: true });
+      try {
+        const warmed = await this.readDemand(
+          state,
+          demand,
+          { signal, sampleIdentity: false },
+          true
+        );
+        if (warmed) warmed.release();
+        else cancel();
+      } catch (error) {
+        cancel();
+        throw error;
+      } finally {
+        delete state.preparing;
+        done.resolve();
+      }
+    }
+  }
 
   async acquire(
     demands: readonly PreviewSourceDemand[],
@@ -464,6 +578,7 @@ class PreviewSourceOwner implements PreviewSourceProvider {
           ...demand,
           ...(demand.sourceTimeGrid ? { sourceTimeGrid: { ...demand.sourceTimeGrid } } : {}),
         })),
+        outputTime: options.outputTime,
         discontinuity: options.discontinuity === true,
         sampleIdentity: options.sampleIdentity === true,
         ...(options.retainSelectedSamples ? { retainedSamples: new Set<SampleEntry>() } : {}),
@@ -488,11 +603,10 @@ class PreviewSourceOwner implements PreviewSourceProvider {
 
   private pruneSources(): void {
     if (!this.retainedURLs) return;
-    for (const [url, state] of this.sources) {
+    for (const [url, asset] of this.sources) {
       if (this.retainedURLs.has(url) || this.active?.demands.some((demand) => demand.url === url))
         continue;
-      this.sources.delete(url);
-      this.retire(state);
+      this.retireAsset(asset);
     }
   }
 
@@ -502,7 +616,7 @@ class PreviewSourceOwner implements PreviewSourceProvider {
     if (this.active) this.reject(this.active, aborted());
     if (this.pending) this.reject(this.pending, aborted());
     this.pending = null;
-    for (const state of this.sources.values()) this.retire(state);
+    for (const asset of this.sources.values()) this.retireAsset(asset);
     this.sources.clear();
   }
 
@@ -536,54 +650,154 @@ class PreviewSourceOwner implements PreviewSourceProvider {
       });
   }
 
-  private check(request: Acquisition, state?: SourceState): void {
+  private check(request: SourceRead, state?: SourceState): void {
     request.signal.throwIfAborted();
     if (this.disposed || state?.retired) throw aborted();
   }
 
-  private source(url: string): SourceState {
-    const previous = this.sources.get(url);
-    if (previous) return previous;
+  private asset(url: string): SourceAsset {
+    const existing = this.sources.get(url);
+    if (existing) return existing;
     const controller = new AbortController();
-    const state: SourceState = {
+    const asset: SourceAsset = {
+      url,
       controller,
-      ring: [],
-      eof: false,
+      positions: new Map(),
       retired: false,
       opening: Promise.resolve(null),
     };
-    state.opening = this.open(url, controller.signal)
+    asset.opening = this.open(url, controller.signal)
       .then((stream) => {
-        if (state.retired) {
+        if (asset.retired) {
           stream?.dispose();
           throw aborted();
         }
         if (stream) {
-          state.stream = stream;
+          asset.stream = stream;
           if (!Number.isFinite(stream.end) || stream.end <= 0) throw unavailable();
         }
         return stream;
       })
       .catch((error: unknown) => {
-        this.discard(state);
+        this.retireAsset(asset);
         throw error;
       });
-    this.sources.set(url, state);
-    return state;
+    this.sources.set(url, asset);
+    return asset;
   }
 
-  private discard(state: SourceState): void {
-    for (const [url, candidate] of this.sources) if (candidate === state) this.sources.delete(url);
-    this.retire(state);
+  private source(demand: PreviewSourceDemand, replace?: SourceState): SourceState {
+    const previous = this.sources.get(demand.url)?.positions.get(demand.cursor);
+    if (previous && previous !== replace) {
+      if (previous.cursor !== undefined) {
+        this.placements.delete(previous);
+        this.placements.add(previous);
+      }
+      return previous;
+    }
+    if (
+      !replace &&
+      demand.cursor !== undefined &&
+      this.placements.size >= EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterEntries &&
+      !this.reclaimIdlePosition()
+    )
+      throw new EffectRuntimeResourceError();
+    const asset = this.asset(demand.url);
+    const position: SourceState = {
+      asset,
+      cursor: demand.cursor,
+      ring: [],
+      eof: false,
+      retired: false,
+    };
+    asset.positions.set(demand.cursor, position);
+    if (position.cursor !== undefined) this.placements.add(position);
+    if (replace) this.discard(replace);
+    return position;
   }
 
-  private retire(state: SourceState): void {
+  private async requiredPosition(demand: PreviewSourceDemand, signal: AbortSignal) {
+    const state = this.source(demand);
+    const warm = state.preparing;
+    if (!warm) {
+      this.forgetInterest(state);
+      return state;
+    }
+    // A seek can start its own iterator immediately. Only the exact upcoming input is a dependency.
+    if (!samePreviewSourceSample(warm.demand, demand)) return this.source(demand, state);
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        signal.removeEventListener('abort', done);
+        resolve();
+      };
+      if (signal.aborted) return done();
+      signal.addEventListener('abort', done, { once: true });
+      void warm.ready.then(done);
+    });
+    signal.throwIfAborted();
+    if (this.disposed) throw aborted();
+    const required = this.source(demand);
+    this.forgetInterest(required);
+    return required;
+  }
+
+  private forgetInterest(state: SourceState): void {
+    state.interest?.detach();
+    delete state.interest;
+  }
+
+  private discard(state: SourceState, keepRetainedAsset = false): void {
     if (state.retired) return;
     state.retired = true;
-    state.controller.abort();
-    state.stream?.dispose();
+    this.forgetInterest(state);
+    const asset = state.asset;
+    if (asset.positions.get(state.cursor) === state) asset.positions.delete(state.cursor);
+    this.placements.delete(state);
     if (state.iterator) void state.iterator.return?.().catch(() => undefined);
     for (const entry of [...state.ring]) this.remove(entry);
+    if (!asset.positions.size && !(keepRetainedAsset && this.retainedURLs?.has(asset.url)))
+      this.retireAsset(asset);
+  }
+
+  private retireAsset(asset: SourceAsset): void {
+    if (asset.retired) return;
+    asset.retired = true;
+    this.sources.delete(asset.url);
+    asset.controller.abort();
+    asset.stream?.dispose();
+    for (const position of asset.positions.values()) this.discard(position);
+  }
+
+  private requiresPosition(request: Acquisition | null, position: SourceState): boolean {
+    return Boolean(
+      request &&
+      !request.settled &&
+      request.demands.some(
+        (demand) => demand.url === position.asset.url && demand.cursor === position.cursor
+      )
+    );
+  }
+
+  private retireDeparted(outputTime: number, used: ReadonlySet<SourceState>): void {
+    for (const position of this.placements) {
+      if (used.has(position) || this.requiresPosition(this.pending, position)) continue;
+      const future = position.interest;
+      if (future && (future.firstUse === undefined || future.firstUse > outputTime)) continue;
+      this.discard(position, true);
+    }
+  }
+
+  private reclaimIdlePosition(): boolean {
+    for (const position of this.placements) {
+      if (
+        this.requiresPosition(this.active, position) ||
+        this.requiresPosition(this.pending, position)
+      )
+        continue;
+      this.discard(position, true);
+      return true;
+    }
+    return false;
   }
 
   private remove(entry: SampleEntry): void {
@@ -599,7 +813,7 @@ class PreviewSourceOwner implements PreviewSourceProvider {
       this.bytes -= entry.bytes;
   }
 
-  private reserve(bytes: number): void {
+  private reserve(bytes: number, position: SourceState): void {
     const limits = EFFECT_RUNTIME_RESOURCE_LIMITS;
     if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > limits.maxDecodedRasterBytes)
       throw new EffectRuntimeResourceError();
@@ -607,11 +821,16 @@ class PreviewSourceOwner implements PreviewSourceProvider {
       this.bytes + bytes > limits.maxDecodedRasterBytes ||
       this.entries.size >= limits.maxDecodedRasterEntries
     ) {
+      if (position.preparing) throw new EffectRuntimeResourceError();
       const unused = [...this.entries].find(
-        (entry) => entry.retained && entry.borrowers === 0 && entry !== entry.stream.ring.at(-1)
+        (entry) =>
+          entry.retained &&
+          entry.borrowers === 0 &&
+          entry !== entry.stream.ring.at(-1) &&
+          (entry.stream === position || !this.reading.has(entry.stream))
       );
-      if (!unused) throw new EffectRuntimeResourceError();
-      this.remove(unused);
+      if (unused) this.remove(unused);
+      else if (!this.reclaimIdlePosition()) throw new EffectRuntimeResourceError();
     }
   }
 
@@ -657,7 +876,7 @@ class PreviewSourceOwner implements PreviewSourceProvider {
       : undefined;
   }
 
-  private async restart(state: SourceState, target: number, request: Acquisition): Promise<void> {
+  private async restart(state: SourceState, target: number, request: SourceRead): Promise<void> {
     const iterator = state.iterator;
     delete state.iterator;
     // Decoder retirement can need surfaces that these originals still retain.
@@ -669,13 +888,13 @@ class PreviewSourceOwner implements PreviewSourceProvider {
       throw error;
     }
     this.check(request, state);
-    if (!state.stream) throw aborted();
+    if (!state.asset.stream) throw aborted();
     state.eof = false;
-    state.iterator = state.stream.samples(target, state.stream.end);
+    state.iterator = state.asset.stream.samples(target, state.asset.stream.end);
   }
 
   private async advance(state: SourceState): Promise<void> {
-    if (!state.iterator || !state.stream) throw unavailable();
+    if (!state.iterator || !state.asset.stream) throw unavailable();
     let result: IteratorResult<VideoSample>;
     try {
       result = await state.iterator.next();
@@ -690,20 +909,21 @@ class PreviewSourceOwner implements PreviewSourceProvider {
     const last = state.ring.at(-1);
     if (result.done) {
       state.eof = true;
-      if (last && state.stream.end > last.sample.timestamp) last.nextTimestamp = state.stream.end;
+      if (last && state.asset.stream.end > last.sample.timestamp)
+        last.nextTimestamp = state.asset.stream.end;
       return;
     }
     const sample = result.value;
     try {
       if (
         !Number.isFinite(sample.timestamp) ||
-        sample.timestamp >= state.stream.end ||
+        sample.timestamp >= state.asset.stream.end ||
         (last && sample.timestamp < last.sample.timestamp)
       )
         throw unavailable();
       const bytes = sample.allocationSize();
       if (last?.sample.timestamp === sample.timestamp) this.remove(last);
-      this.reserve(bytes);
+      this.reserve(bytes, state);
       const previous = state.ring.at(-1);
       if (previous) previous.nextTimestamp = sample.timestamp;
       const entry: SampleEntry = {
@@ -727,15 +947,15 @@ class PreviewSourceOwner implements PreviewSourceProvider {
   private async select(
     state: SourceState,
     target: number,
-    request: Acquisition,
+    request: SourceRead,
     discontinuity: boolean,
     retainedEnd?: number,
     exactFloor = false
   ): Promise<SampleEntry | undefined> {
-    if (!state.stream || target >= state.stream.end) throw unavailable();
+    if (!state.asset.stream || target >= state.asset.stream.end) throw unavailable();
     const ordinary = !exactFloor && retainedEnd === undefined;
     const lookupTime = ordinary
-      ? resolvePreviewSourceOrdinaryTime(target, state.stream.end).lookupTime
+      ? resolvePreviewSourceOrdinaryTime(target, state.asset.stream.end).lookupTime
       : target;
     const minimumNext = ordinary ? target - ROUNDING_SECONDS : target;
     const covered = () => this.covering(state, lookupTime, minimumNext, retainedEnd);
@@ -764,11 +984,11 @@ class PreviewSourceOwner implements PreviewSourceProvider {
       retainedEnd === undefined &&
       !request.retainedSamples &&
       !state.eof &&
-      state.stream.keyframeAtOrBefore &&
+      state.asset.stream.keyframeAtOrBefore &&
       decodedThrough !== undefined &&
       target - decodedThrough >= MIN_FORWARD_KEYFRAME_SKIP_SECONDS
     ) {
-      const keyframe = await state.stream.keyframeAtOrBefore(target).catch(() => null);
+      const keyframe = await state.asset.stream.keyframeAtOrBefore(target).catch(() => null);
       this.check(request, state);
       if (
         keyframe !== null &&
@@ -792,7 +1012,7 @@ class PreviewSourceOwner implements PreviewSourceProvider {
   private async selectRangeFirst(
     state: SourceState,
     range: { start: number; end: number },
-    request: Acquisition
+    request: SourceRead
   ): Promise<SampleEntry | undefined> {
     const find = () =>
       state.ring.find(
@@ -828,19 +1048,23 @@ class PreviewSourceOwner implements PreviewSourceProvider {
     state: SourceState,
     demand: PreviewSourceDemand,
     range: NonNullable<ReturnType<typeof resolvePreviewRetainedRange>>,
-    request: Acquisition,
+    request: SourceRead,
     discontinuity: boolean
   ) {
+    // A container tick can round up to the exclusive edit boundary. Looking beyond it would
+    // evict the last admissible frame every time a stationary exposure is requested.
+    const capped = demand.rangeFallback === 'last' && range.nominalLookup >= range.end;
     const nominal = await this.select(
       state,
-      range.nominalLookup,
+      capped ? range.lastLookup : range.nominalLookup,
       request,
       discontinuity,
-      undefined,
+      capped ? range.end : undefined,
       true
     );
     if (nominal && isPreviewSourceTimestampRetained(nominal.sample.timestamp, range))
       return nominal;
+    if (capped) throw unavailable();
     const entry =
       demand.rangeFallback === 'first'
         ? await this.selectRangeFirst(state, range, request)
@@ -873,6 +1097,85 @@ class PreviewSourceOwner implements PreviewSourceProvider {
     };
   }
 
+  private async readDemand(
+    state: SourceState,
+    demand: PreviewSourceDemand,
+    request: SourceRead,
+    discontinuity: boolean
+  ): Promise<{ binding: PreviewSourceBinding; release(): void } | null> {
+    this.reading.add(state);
+    try {
+      const stream = await state.asset.opening;
+      this.check(request, state);
+      if (!stream) return null;
+      const range = resolvePreviewRetainedRange(demand, stream.end, stream.timeResolution);
+      const selection = range
+        ? undefined
+        : resolvePreviewSourceRequest(
+            demand,
+            stream.end,
+            stream.leadingSampleTime,
+            stream.timeResolution
+          );
+      const { retainedEnd, terminalTime, sampleTime } = selection ?? {};
+      const entry = range
+        ? await this.selectRetainedRange(state, demand, range, request, discontinuity)
+        : await this.select(
+            state,
+            selection!.decodeTime,
+            request,
+            discontinuity,
+            selection!.strictEnd
+          );
+      if (!entry) throw unavailable();
+      request.retainedSamples?.add(entry);
+      if (
+        retainedEnd !== undefined &&
+        (entry.sample.timestamp >= retainedEnd ||
+          entry.nextTimestamp === null ||
+          entry.nextTimestamp < retainedEnd ||
+          (demand.rangeStart !== undefined && entry.sample.timestamp < demand.rangeStart))
+      )
+        throw unavailable();
+      if (
+        terminalTime !== undefined &&
+        (entry.nextTimestamp !== stream.end ||
+          (demand.rangeStart !== undefined && entry.sample.timestamp < demand.rangeStart) ||
+          (demand.rangeEnd !== undefined && entry.sample.timestamp >= demand.rangeEnd))
+      )
+        throw unavailable();
+      if (
+        sampleTime !== undefined &&
+        Math.abs(entry.sample.timestamp - sampleTime) > ROUNDING_SECONDS
+      )
+        throw unavailable();
+      this.check(request, state);
+      const borrower = this.borrow(entry);
+
+      let sampleIdentity: object | undefined;
+      if (request.sampleIdentity) {
+        entry.identity ??= Object.freeze({});
+        sampleIdentity = entry.identity;
+      }
+      return {
+        release: borrower.release,
+        binding: Object.freeze({
+          source: borrower.source,
+          timestamp: entry.sample.timestamp,
+          nextTimestamp: entry.nextTimestamp!,
+          target: demand.time,
+          ...(sampleTime === undefined ? {} : { sampleTime }),
+          ...(terminalTime === undefined ? {} : { heldAtEnd: true as const }),
+          ...(retainedEnd === undefined ? {} : { heldAtRetainedEnd: true as const }),
+          ...(sampleIdentity ? { sampleIdentity } : {}),
+          url: demand.url,
+        }),
+      };
+    } finally {
+      this.reading.delete(state);
+    }
+  }
+
   private async execute(request: Acquisition): Promise<PreviewSourceLease | null> {
     const bindings = new Map<string, PreviewSourceBinding>();
     const borrowers: { release(): void }[] = [];
@@ -881,85 +1184,75 @@ class PreviewSourceOwner implements PreviewSourceProvider {
     };
     try {
       this.check(request);
-      const demands = [...request.demands].sort(
-        (a, b) => a.url.localeCompare(b.url) || a.time - b.time
-      );
-      const visited = new Set<string>();
-      for (const demand of demands) {
-        const state = this.source(demand.url);
-        const stream = await state.opening;
-        this.check(request, state);
-        if (!stream) {
-          release();
-          return null;
+      const { sorted, readers } = planPreviewSourceSamples(request.demands);
+      const used = new Set<SourceState>();
+      // Each position owns its iterator. Unnamed requests keep their sequential read order.
+      const positions = new Map<string, PreviewSourceDemand[]>();
+      for (const demand of readers.keys()) {
+        const key = demand.cursor === undefined ? '' : JSON.stringify([demand.url, demand.cursor]);
+        let group = positions.get(key);
+        if (!group) {
+          group = [];
+          positions.set(key, group);
         }
-        const discontinuity = request.discontinuity && !visited.has(demand.url);
-        visited.add(demand.url);
-        const range = resolvePreviewRetainedRange(demand, stream.end, stream.timeResolution);
-        const selection = range
-          ? undefined
-          : resolvePreviewSourceRequest(
-              demand,
-              stream.end,
-              stream.leadingSampleTime,
-              stream.timeResolution
-            );
-        const { retainedEnd, terminalTime, sampleTime } = selection ?? {};
-        const entry = range
-          ? await this.selectRetainedRange(state, demand, range, request, discontinuity)
-          : await this.select(
-              state,
-              selection!.decodeTime,
-              request,
-              discontinuity,
-              selection!.strictEnd
-            );
-        if (!entry) throw unavailable();
-        request.retainedSamples?.add(entry);
-        if (
-          retainedEnd !== undefined &&
-          (entry.sample.timestamp >= retainedEnd ||
-            entry.nextTimestamp === null ||
-            entry.nextTimestamp < retainedEnd ||
-            (demand.rangeStart !== undefined && entry.sample.timestamp < demand.rangeStart))
-        )
-          throw unavailable();
-        if (
-          terminalTime !== undefined &&
-          (entry.nextTimestamp !== stream.end ||
-            (demand.rangeStart !== undefined && entry.sample.timestamp < demand.rangeStart) ||
-            (demand.rangeEnd !== undefined && entry.sample.timestamp >= demand.rangeEnd))
-        )
-          throw unavailable();
-        if (
-          sampleTime !== undefined &&
-          Math.abs(entry.sample.timestamp - sampleTime) > ROUNDING_SECONDS
-        )
-          throw unavailable();
-        this.check(request, state);
-        const borrower = this.borrow(entry);
-        borrowers.push(borrower);
-        let sampleIdentity: object | undefined;
-        if (request.sampleIdentity) {
-          entry.identity ??= Object.freeze({});
-          sampleIdentity = entry.identity;
-        }
-        bindings.set(
-          demand.id,
-          Object.freeze({
-            source: borrower.source,
-            timestamp: entry.sample.timestamp,
-            nextTimestamp: entry.nextTimestamp!,
-            target: demand.time,
-            ...(sampleTime === undefined ? {} : { sampleTime }),
-            ...(terminalTime === undefined ? {} : { heldAtEnd: true as const }),
-            ...(retainedEnd === undefined ? {} : { heldAtRetainedEnd: true as const }),
-            ...(sampleIdentity ? { sampleIdentity } : {}),
-            url: demand.url,
-          })
-        );
+        group.push(demand);
       }
-      return Object.freeze({ bindings, release });
+      const readPosition = async (group: readonly PreviewSourceDemand[]) => {
+        for (const demand of group) {
+          const state = await this.requiredPosition(demand, request.signal);
+          const entry = await this.readDemand(
+            state,
+            demand,
+            request,
+            request.discontinuity && !used.has(state)
+          );
+          if (!entry) return false;
+          used.add(state);
+          borrowers.push(entry);
+          for (const id of readers.get(demand)!) bindings.set(id, entry.binding);
+        }
+        return true;
+      };
+      const unstarted = positions.values();
+      let available = true;
+      const read = async () => {
+        for (const group of unstarted) {
+          if (!available) return;
+          try {
+            if (!(await readPosition(group))) {
+              available = false;
+              return;
+            }
+          } catch (error) {
+            available = false;
+            throw error;
+          }
+        }
+      };
+      // Two independent readers can overlap demux/decode. All original and borrowed frames
+      // still count against one budget until every reader in this acquisition has drained.
+      if (positions.size <= 1) await read();
+      else {
+        const settled = await Promise.allSettled([read(), read()]);
+        for (const reader of settled) if (reader.status === 'rejected') throw reader.reason;
+      }
+      this.check(request);
+      if (!available) {
+        // The fallback draws this output, but its complete input list still ends departed reads.
+        // Preserve heads named by the request for a later supported output.
+        if (request.outputTime !== undefined) {
+          for (const demand of request.demands) {
+            const state = this.sources.get(demand.url)?.positions.get(demand.cursor);
+            if (state) used.add(state);
+          }
+          this.retireDeparted(request.outputTime, used);
+        }
+        release();
+        return null;
+      }
+      if (request.outputTime !== undefined) this.retireDeparted(request.outputTime, used);
+      const ordered = new Map(sorted.map(({ id }) => [id, bindings.get(id)!]));
+      return Object.freeze({ bindings: ordered, release });
     } catch (error) {
       release();
       if (

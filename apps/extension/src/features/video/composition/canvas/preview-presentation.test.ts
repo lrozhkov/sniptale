@@ -511,3 +511,27 @@ it('publishes GPU over a DOM fallback without marking the DOM as a canvas and re
   expect(fallback.style.opacity).toBe('0.7');
   expect(fallback.style.pointerEvents).toBe('auto');
 });
+
+it('reports the accepted output time on the visible canvas only after its geometry is committed', () => {
+  const f = fixture();
+  f.session.mount();
+  const observed: { time: number; canvas: EventTarget | null; accepted: number }[] = [];
+  let accepted = -1;
+  f.host.addEventListener('sniptale-preview-frame', (event) => {
+    observed.push({
+      time: (event as CustomEvent<{ time: number }>).detail.time,
+      canvas: event.target,
+      accepted,
+    });
+  });
+  const destination = f.session.acquire({ width: 8, height: 4 }, f.renderer);
+  f.session.publish(
+    destination,
+    () => {
+      accepted = 0.4;
+    },
+    0.4
+  );
+  expect(observed).toEqual([{ time: 0.4, canvas: destination.canvas, accepted: 0.4 }]);
+  f.session.dispose();
+});

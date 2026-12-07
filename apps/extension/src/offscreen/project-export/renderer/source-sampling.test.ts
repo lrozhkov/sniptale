@@ -1151,6 +1151,7 @@ it.each(['canonical', 'declined'] as const)(
         [expect.objectContaining({ url: 'blob:physical', time: 2.21 })],
         expect.any(AbortSignal)
       );
+      expect(acquire.mock.calls[0]?.[0][0]).not.toHaveProperty('cursor');
       expect(pass.media.get(layer.clipId)).toBeDefined();
       expect(createSamples).not.toHaveBeenCalled();
       pass.release();

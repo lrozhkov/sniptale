@@ -4,6 +4,7 @@ import {
   ReviewObsoletePresentation,
 } from '../../../../workflows/video/preview-presentation';
 import { isPreviewFrameGpuIsolated } from '../../../../workflows/video/native-composition/source-frames';
+import { createReviewFramePreparationScheduler } from '../../../../workflows/video/preview-frame-preparation';
 import { arePreviewImageResourcesCurrent } from '../../../../workflows/video/native-composition/image-resources';
 import type { GpuPreviewFramePresenter } from '../../../../features/video/composition/canvas/preview-presentation';
 import type {
@@ -78,6 +79,7 @@ export function createPreviewSceneRenderScheduler(
   let disposed = false;
   let latestJob: PreviewSceneRenderJob | undefined;
   let effectPreparation: EffectPreparation | null = null;
+  const preparationQueue = createReviewFramePreparationScheduler(undefined, undefined, () => true);
   const resources = new WeakMap<PreviewSceneRenderJob, JobResources>();
   const resource = (job: PreviewSceneRenderJob) => {
     let existing = resources.get(job);
@@ -135,11 +137,16 @@ export function createPreviewSceneRenderScheduler(
       effectPreparation = null;
     }
     if (eligible && output) {
+      preparationQueue.observe(job.currentTime);
       if (!effectPreparation) {
         const controller = new AbortController();
         effectPreparation = {
           controller,
-          context: { project: job.effectPreparationProject!, signal: controller.signal },
+          context: {
+            project: job.effectPreparationProject!,
+            signal: controller.signal,
+            queue: preparationQueue,
+          },
           dimensions,
           ownerDocument: job.canvas.ownerDocument,
         };
@@ -260,7 +267,9 @@ export function createPreviewSceneRenderScheduler(
       current.drawing = true;
       // A newer capture may replace a queued decoder request. Overlap only once this
       // draw owns all source leases, or after it submits the completed output.
-      current.sourceInputsRetained = frame?.input.preparedFrame?.sourceFrames !== undefined;
+      current.sourceInputsRetained = Boolean(
+        frame?.input.preparedFrame?.sourceFrames || frame?.input.preparedMaterialization
+      );
       const renderJob = frame?.input ?? input(job);
       const presentation = await args.render({
         ...renderJob,

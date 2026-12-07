@@ -1,5 +1,6 @@
 import { ALL_FORMATS, EncodedPacketSink, Input, UrlSource, VideoSample } from 'mediabunny';
 import {
+  planPreviewSourceSamples,
   readPreviewSourceLeadingSampleTime,
   resolvePreviewSourceRequest,
   resolvePreviewRetainedRange,
@@ -200,27 +201,39 @@ async function capturePresentedHtmlFrame(
       targetSeconds,
     };
     candidate.close();
-    return null;
+    return mismatch;
+  };
+  const seek = async (time: number) => {
+    if (video.currentTime === time && !video.seeking) return;
+    const settled = waitForVideo(video, 'seeked', interest);
+    video.currentTime = time;
+    await settled;
   };
   video.addEventListener('error', failed);
   try {
     signal.throwIfAborted();
     // A paused frame can present before seeked is dispatched. Keep that callback armed through seek.
     arm();
-    if (video.currentTime !== seekTime || video.seeking) {
-      const settled = waitForVideo(video, 'seeked', interest);
-      video.currentTime = seekTime;
-      await settled;
-    }
-    const immediate = capture();
-    if (immediate) return immediate;
-    if (!callbacks) throw unavailable(mismatch);
-    timer = setTimeout(
-      () => deadline.abort(unavailable(mismatch)),
-      EFFECT_RUNTIME_RESOURCE_LIMITS.mediaDecodeTimeoutMs
-    );
+    await seek(seekTime);
+    let canSeekToPacket = packetTimeSeconds >= 0 && packetTimeSeconds < seekTime;
     while (true) {
       if (mediaFailure) throw mediaFailure;
+      const snapshot = capture();
+      if (!('reason' in snapshot)) return snapshot;
+      timer ??= setTimeout(
+        () => deadline.abort(unavailable(mismatch)),
+        EFFECT_RUNTIME_RESOURCE_LIMITS.mediaDecodeTimeoutMs
+      );
+      // HTML can round a fractional seek to the next packet. A paused element will keep
+      // showing that packet until explicitly sought to the selected presentation timestamp.
+      if (canSeekToPacket && snapshot.actualMicroseconds > expectedMicroseconds) {
+        canSeekToPacket = false;
+        presented = false;
+        arm();
+        await seek(packetTimeSeconds);
+        continue;
+      }
+      if (!callbacks) throw unavailable(mismatch);
       if (!presented) {
         const waiter = Promise.withResolvers<void>();
         pending = waiter;
@@ -228,8 +241,6 @@ async function capturePresentedHtmlFrame(
         await awaitHtmlSource(waiter.promise, interest);
       }
       presented = false;
-      const frame = capture();
-      if (frame) return frame;
     }
   } finally {
     retired = true;
@@ -427,9 +438,11 @@ export function createPreviewHtmlSourceProvider() {
       for (const close of releases.splice(0)) close();
     };
     try {
+      const { readers } = planPreviewSourceSamples(demands);
       for (const demand of demands) {
+        const ids = readers.get(demand);
+        if (!ids) continue;
         signal.throwIfAborted();
-        if (bindings.has(demand.id)) throw unavailable();
         let state = sources.get(demand.url);
         if (!state) {
           state = openHtmlSource(demand.url);
@@ -438,14 +451,17 @@ export function createPreviewHtmlSourceProvider() {
         try {
           const captured = await captureHtmlSource(demand, state, signal, reserve);
           releases.push(captured.release);
-          bindings.set(demand.id, captured.binding);
+          for (const id of ids) bindings.set(id, captured.binding);
         } catch (error) {
           if (sources.get(demand.url) === state) sources.delete(demand.url);
           state.dispose();
           throw error;
         }
       }
-      return Object.freeze({ bindings, release });
+      return Object.freeze({
+        bindings: new Map(demands.map(({ id }) => [id, bindings.get(id)!])),
+        release,
+      });
     } catch (error) {
       release();
       throw error;

@@ -331,6 +331,15 @@ function usePreviewRenderSchedulerRef(
     captionsRef.current = captionRenderer;
     const watermarkRenderer = createVideoProjectWatermarkRenderer(loadVideoEditorAssetBlob);
     watermarkRef.current = watermarkRenderer;
+    const mountedGpu = (input: Parameters<typeof renderPreviewScene>[0]) => {
+      if (input.previewRenderer !== 'legacy')
+        gpuRef.current ??= createNativeGpuPreviewRenderer(undefined, {
+          maximumInFlight: 2,
+          preparedScene: resolvePreparedPreviewRollout().preparedScene,
+          createPreparationExecutor: createVideoEditorEffectPreparationExecutor,
+        });
+      return input.previewRenderer === 'legacy' ? null : gpuRef.current;
+    };
     schedulerRef.current = createPreviewSceneRenderScheduler({
       maximumInFlight: 2,
       retrySerial(error) {
@@ -338,13 +347,15 @@ function usePreviewRenderSchedulerRef(
         serialFallbackRef.current = true;
         return true;
       },
-      prepare: (input) =>
-        prepareNativeSceneJob(
-          input,
+      prepare(input) {
+        const gpu = input.sourceRuntime?.selected ? mountedGpu(input) : gpuRef.current;
+        return prepareNativeSceneJob(
+          gpu ? { ...input, gpuPreview: gpu } : input,
           serialFallbackRef.current,
-          gpuRef.current?.acceptsNativeFrames === true,
+          gpu?.acceptsNativeFrames === true,
           joinsRef
-        ),
+        );
+      },
       onError: (error) => {
         joinsRef.current?.clear();
         cacheRendererRef.current?.clear();
@@ -371,7 +382,11 @@ function usePreviewRenderSchedulerRef(
             job.onCameraPresented?.(presentation.camera, presentation.time);
           };
           if (job.framePresenter) {
-            job.framePresenter.publish(presentation.output ?? null, acceptGeometry);
+            job.framePresenter.publish(
+              presentation.output ?? null,
+              acceptGeometry,
+              presentation.time
+            );
             transferred = presentation.output !== undefined;
           } else acceptGeometry();
           if (presentation.renderer) frameRateRef.current?.reportRenderer(presentation.renderer);
@@ -403,15 +418,10 @@ function usePreviewRenderSchedulerRef(
             renderPreviewScene,
             prepareNativeSceneSources
           );
-          if (input.previewRenderer !== 'legacy')
-            gpuRef.current ??= createNativeGpuPreviewRenderer(undefined, {
-              maximumInFlight: 2,
-              preparedScene: resolvePreparedPreviewRollout().preparedScene,
-              createPreparationExecutor: createVideoEditorEffectPreparationExecutor,
-            });
+          const gpu = mountedGpu(input);
           return joinsRef.current.render({
             ...input,
-            ...(gpuRef.current ? { gpuPreview: gpuRef.current } : {}),
+            ...(gpu ? { gpuPreview: gpu } : {}),
             gpuOnly:
               input.previewRenderer !== 'legacy' &&
               input.previewMode !== 'cache' &&
@@ -548,7 +558,14 @@ function prepareNativeSceneJob(
     renderPreviewScene,
     prepareNativeSceneSources
   );
-  return joins.current.prepare(input);
+  return joins.current.prepare({
+    ...input,
+    gpuOnly:
+      nativeFrames &&
+      !serialFallback &&
+      input.previewRenderer !== 'legacy' &&
+      input.previewMode !== 'cache',
+  });
 }
 
 /** Keep replaceable playback lookahead limited to source and geometry preparation. */

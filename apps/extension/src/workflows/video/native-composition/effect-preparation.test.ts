@@ -176,6 +176,24 @@ function fixture(requestTurn?: (dispatch: () => void) => void) {
     candidate,
   };
 }
+it('offers the annotation onset to the mounted transport while its preparation is queued', () => {
+  const localTurn = vi.fn();
+  const f = fixture(localTurn);
+  const queue = { offer: vi.fn() };
+  const preparation = f.input.effectPreparation!;
+  try {
+    f.owner.update(
+      { ...f.input, effectPreparation: { ...preparation, context: { ...f.context, queue } } },
+      f.provider
+    );
+    expect(queue.offer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ firstUse: 2 }));
+    expect(localTurn).not.toHaveBeenCalled();
+    expect(f.create).not.toHaveBeenCalled();
+  } finally {
+    f.owner.dispose();
+  }
+});
+
 it('prepares on the actual provider once and releases packet pixels before compilation settles', async () => {
   const f = fixture();
   const compile = Promise.withResolvers<void>();
