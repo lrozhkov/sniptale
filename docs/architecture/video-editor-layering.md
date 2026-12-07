@@ -24,9 +24,9 @@ Keep project history in memory with a maximum of 100 actions. Reset it after acc
 
 ## Recording telemetry
 
-Controlled-tab and native capture produce `RecordingTelemetryEntry` values and commit them through `saveRecordingTelemetrySafely`. The `recording_telemetry` IndexedDB store is the only durable authority. Parse entries before writes, after reads, and during backup restore.
+Controlled-tab and native capture produce `RecordingTelemetryEntry` values and commit them through `saveRecordingTelemetrySafely`. The `recording_telemetry` store owns compact telemetry and source descriptors. The [cursor trajectory and event stores](persistence-contracts.md#cursor-trajectory-blocks) own the archived source facts. Parse entries before writes, after reads, and during backup restore.
 
-Load telemetry for the distinct recording origins in project materials and `project.baseRecordingId`. Keep the loaded collection disposable.  `recording_telemetry` remains the sole durable captured-sidecar authority. Reject mismatched, foreign, or late results when the project or its source set changes. One unavailable source must not discard other available sources.
+Load telemetry for the distinct recording origins in project materials and `project.baseRecordingId`. Keep the loaded collection disposable. Do not expand all archived facts into the authored project. Reject mismatched, foreign, or late results when the project or its source set changes. One unavailable source must not discard other available sources.
 
 Refresh on matching media-hub sidecar updates, not on timeline playback or timing edits. Normalize project coordinates in `video-editor/project/operations/telemetry.ts`. Project history projection enumerates concrete source clip instances and namespaces marker identity by source and instance.
 
@@ -71,6 +71,44 @@ Text edits change the current document. An accepted take retains its captured te
 The Gallery timeline maps source intervals through cuts and speed changes. Native project operations retain separate clips, tracks, logical lanes, source instances, and overlap policies. `features/video/project/source-voiceover-playback.ts` supplies the Native source-take playback plan. Preview and offline audio consume that same plan.
 
 Effect catalog entries supply verified documents and resources when the user applies an effect. The accepted project retains snapshots and resource references. Catalog replacement must not rewrite accepted project instances. Theme and style classify effects. Media tags remain library metadata. Grouping and linking remain montage relationships.
+
+### Live preview
+
+Gallery and Native use the same preparation, execution and publication contracts. They retain different scene projections and transport adapters. The shared scheduler does not interpret authored effects.
+
+| Responsibility | Owner |
+| --- | --- |
+| Source sample identity, decode reuse and leases | `workflows/video/preview-source.ts` |
+| Future resource admission by first use | `workflows/video/preview-frame-preparation.ts` |
+| Bounded execution and GPU submission leases | `workflows/video/preview-frame-execution.ts` |
+| Ready output selection, clock and publication | `workflows/video/preview-presentation.ts` |
+| Gallery scene and dependency projection | `workflows/video-review/preview-frame-inputs.ts`, `prepared-gpu-scene.ts`, `gpu-preview.ts` |
+| Gallery playback and hover adapters | `gallery/video-review/preview-presentation-session.ts`, `use-live-seek.ts` |
+| Native scene and output tree | `workflows/video/native-composition/frame-plan.ts`, `materializer-join-plan.ts`, `materializer.ts` |
+| Native mounted transport and composition session | `video-editor/preview/stage/scene/render-scheduler.ts`, `joins.ts` |
+| Native visual archive facts | `workflows/video/native-composition/materializer-history.ts` |
+
+The composer specifies frame inputs at exact output times. It announces resource identity, lifetime, first use and preparation readiness through the common admission contract. Keep effect semantics, source mapping, layer order and shader choice in the composer. Do not add scheduler rules for individual effects, presets or projects.
+
+Separate preparation, source acquisition, drawing and ready output publication. A blocked future dependency must not prevent publication of a ready current frame. Admit advisory pixel producers only within the existing execution budget. Transport and isolated plan preparation do not require a pixel producer slot. Cancellation releases the resource leases when their owners finish. A stale revision cannot publish over the current scene.
+
+An ordinary Native frame, a held frame and a join use one mounted materializer. A join describes a tree of complete scene samples with independent source positions. Retain an unchanged side only while its resource identity remains valid. Keep one session's device, effect transport and source provider across scene boundaries. Select WebCodecs or the precise HTML source adapter inside that session. Select rendering backends without adding another mounted executor.
+
+Gallery enables prepared scenes and ready images by default. Its hover adapter uses the shared presentation contract without driving the playback clock. Coalesce obsolete pointer demands and retain valid intermediate images during movement. Resolve the exact position on settlement. Keep the click handoff consistent with the accepted playback frame. Diagnostic overrides do not establish a second production architecture.
+
+Source filters affect the selected source layer, not unrelated decoration, camera or text layers. The scene owns the order of source filters, camera transforms, decoration and overlays. Keep fixed materials and GPU programs for their valid resource lifetime. Change only the time-dependent inputs on ordinary output ticks.
+
+Preview raster and export resolution are separate. Gallery can limit the working pixels of scalable live passes while it preserves the selected output raster. Detailed paused rendering and final export do not acquire a reduced-quality playback result as their source. Native uses the selected raster and the project rate or an explicit rate cap.
+
+The mounted clock advances without a React update of the complete editor on each frame. Move the playhead independently of unrelated inspector and lane state. Publish the image, its exact time and its render geometry together. Current accepted render facts support display and hit testing. Editing and saving continue to use the authored project.
+
+Read recording history within the disposable visual owner. Reuse valid cursor and event windows for the current source and project version. Reuse prepared camera facts until their inputs change. Do not rehydrate the complete recording for each output tick. Inspector readers for distinct tasks do not acquire stage authority.
+
+If Native Live cannot read the recording events, retain the valid picture and available cursor. Keep that failure scoped to its event window. A manual camera fallback requires confirmed missing cursor coverage at the requested time. Report each archive failure with the accepted frame and preserve the independent audio failure. Retry clears the affected preparation owner. Strict export refuses unavailable required facts. Neither fallback mutates authored or captured data.
+
+Native has no manual Cache playback mode. A stored Cache preference reads as Live without rewriting storage. New preferences accept Live only. Keep timeline thumbnails, effect posters, original media and export in their existing owners. Detached derived preview ranges remain subject to existing cleanup and erasure.
+
+Use the [preview proof protocol](../tooling/preview-performance.md#acceptance-for-preview-changes) for changes to these contracts.
 
 ### Transfer and publication
 

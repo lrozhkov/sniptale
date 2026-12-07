@@ -699,9 +699,9 @@ A preset transition configures future insertions. Editing a preset never changes
 
 Dissolve samples two complete compositions around the boundary. Samples include all tracks, camera settings, effects, captions and watermark. Samples exclude recursive joins and outer fades. The renderer applies outer fades once after the mix. Color transitions cover the current complete frame. Joins never change montage duration or crossfade audio.
 
-Native preview uses the project frame rate. Export and size estimation use the selected output frame rate. Fractional rates remain fractional. The Native cadence normalizes rates below one to one. Gallery retains its rational microsecond clock. An unavailable dissolve endpoint fails the affected render request without partial publication. Other timestamps remain available.
+Native preview uses the project frame rate or the selected lower cap. Export and size estimation use the selected output frame rate. Fractional rates remain fractional. The Native cadence normalizes rates below one to one. Gallery retains its rational microsecond clock. An unavailable dissolve endpoint fails the affected render request without partial publication. Other timestamps remain available.
 
-The shared canvas owner retains at most two immutable endpoint copies. Native adapters use independent paused media with borrowed source URLs. The existing job or preview scheduler owns cancellation and disposal. Cleanup releases samplers before it revokes borrowed URLs. No new source reader, writer, store or physical database migration exists.
+The [live preview owners](video-editor-layering.md#live-preview) retain immutable endpoint samples and independent source positions. Source adapters borrow media URLs. The job or preview session owns cancellation and disposal. Cleanup releases samplers before it revokes borrowed URLs. Composition joins add no durable writer, store or physical database migration.
 
 Caption admission checks each held sample at its exact time, including samples outside the selected export range.
 
@@ -752,7 +752,7 @@ Gallery conversion retains every observation, including observations inside cuts
 
 Recording observations can extend beyond the encoded media duration. Source groups retain these observations with their original times within the existing finite 0–86400 second limit. Projection limits timeline samples and source anchors to the owning clip. It can use a later observation to interpolate the final visible position. This corrects schema 33 admission without changing its stored fields or the original recording.
 
-The existing immutable project revision owns derived focus caches. Preview cache signatures include complete retained source observations. A source fact outside the visible clip can affect its inferred trajectory. This field adds no storage writer, resource store, or deletion authority. Existing guarded publication and source retention contracts remain authoritative.
+The existing immutable project revision owns derived focus caches. Camera preparation signatures include retained source observations and archived source descriptors. A source fact outside the visible clip can affect its inferred trajectory. This field adds no storage writer, resource store, or deletion authority. Existing guarded publication and source retention contracts remain authoritative.
 
 ## Gallery transfer preservation
 
