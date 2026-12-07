@@ -243,3 +243,25 @@ it('uses a neutral keyboard focus outline without outline transitions on active 
     'data-[focus-restoration=pointer]:focus-visible:outline-none'
   );
 });
+
+it('adopts neutral property state without changing utility or tool tones', () => {
+  render(
+    <CommandPressScope value={true}>
+      <EditorIconButton title="Navigate" variant="property" active aria-pressed="true">
+        <span>Property</span>
+      </EditorIconButton>
+      <EditorIconButton title="Reset" variant="utility" active>
+        <span>Utility</span>
+      </EditorIconButton>
+    </CommandPressScope>
+  );
+  const property = container?.querySelector('button[title="Navigate"]');
+  const utility = container?.querySelector('button[title="Reset"]');
+  expect(property?.getAttribute('data-command-property')).toBe('true');
+  expect(property?.getAttribute('data-active')).toBe('true');
+  expect(property?.hasAttribute('data-command-chrome')).toBe(false);
+  expect(property?.className).toContain('bg-[var(--sniptale-color-surface-hover)]');
+  expect(property?.className).not.toContain('var(--sniptale-color-accent)');
+  expect(utility?.getAttribute('data-command-chrome')).toBe('true');
+  expect(utility?.hasAttribute('data-command-property')).toBe(false);
+});

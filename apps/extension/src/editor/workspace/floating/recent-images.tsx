@@ -346,6 +346,8 @@ export function EditorRecentImagesButton(
         ref={trigger}
         title={translate('editor.documentActions.menu')}
         dataUi="editor.floating.document-bar.menu-button"
+        tone="utility"
+        menuIndicator
         active={open}
         aria-haspopup="menu"
         aria-expanded={open}

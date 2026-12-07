@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ list: vi.fn(), open: vi.fn(), subscribe: vi.fn(() => vi.fn()) }));
@@ -42,12 +43,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 async function open() {
-  await act(async () => root.render(<EditorRecentImagesButton />));
+  await act(async () =>
+    root.render(
+      <CommandPressScope value={true}>
+        <EditorRecentImagesButton />
+      </CommandPressScope>
+    )
+  );
   expect(query('editor.recent-images.panel')).toBeNull();
   await act(async () => query('editor.floating.document-bar.menu-button').click());
 }
 it('opens a transient bounded list, marks current, and closes with Escape restoring focus', async () => {
   await open();
+  const button = query('editor.floating.document-bar.menu-button');
+  expect(button.dataset['commandChrome']).toBe('true');
+  expect(button.dataset['menuIndicator']).toBe('true');
+  expect(button.getAttribute('aria-expanded')).toBe('true');
+  expect(button.classList.contains('sniptale-glass-toolbar-button--active')).toBe(false);
   expect(host.querySelectorAll('[data-ui="editor.recent-images.item"]')).toHaveLength(12);
   expect(host.querySelector('[data-recent-close]')).toBeNull();
   expect(query('editor.recent-images.panel').textContent).not.toContain('Image 0');

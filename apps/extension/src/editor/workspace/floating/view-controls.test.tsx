@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { act } from 'react';
+import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import type { ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -74,14 +75,15 @@ let root: Root | null = null;
 function renderControls(
   hasImage = true,
   overrides: Partial<ComponentProps<typeof EditorFloatingViewControls>> = {},
-  managedByTopChrome = false
+  managedByTopChrome = false,
+  scoped = false
 ) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
 
   act(() => {
-    const controls = (
+    const rawControls = (
       <EditorFloatingViewControls
         {...({
           documentController: {
@@ -112,6 +114,11 @@ function renderControls(
         } as any)}
         {...overrides}
       />
+    );
+    const controls = scoped ? (
+      <CommandPressScope value={true}>{rawControls}</CommandPressScope>
+    ) : (
+      rawControls
     );
     root?.render(
       managedByTopChrome ? (
@@ -197,7 +204,7 @@ it('routes direct view toolbar actions through existing controller and store han
 });
 
 it('places the outside-shapes toggle before magnet with the same active treatment', () => {
-  renderControls();
+  renderControls(true, {}, false, true);
   const outside = container?.querySelector<HTMLButtonElement>(
     '[data-ui="editor.floating.view-controls.show-outside-canvas"]'
   );
@@ -207,6 +214,10 @@ it('places the outside-shapes toggle before magnet with the same active treatmen
   expect(outside?.getAttribute('aria-pressed')).toBe('false');
   expect(outside?.className).not.toContain('sniptale-glass-toolbar-button--active');
   expect(outside?.nextElementSibling).toBe(magnet);
+  for (const button of [outside, magnet]) {
+    expect(button?.dataset['commandProperty']).toBe('true');
+    expect(button?.hasAttribute('data-command-chrome')).toBe(false);
+  }
   expect(outside?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
   click('editor.floating.view-controls.show-outside-canvas');
   expect(mocks.setShowOutsideCanvas).toHaveBeenCalledWith(true);
@@ -215,13 +226,21 @@ it('places the outside-shapes toggle before magnet with the same active treatmen
   root = null;
   container?.remove();
   mocks.store.showOutsideCanvas = true;
-  renderControls();
+  mocks.store.magnetEnabled = true;
+  renderControls(true, {}, false, true);
   const enabled = container?.querySelector<HTMLButtonElement>(
     '[data-ui="editor.floating.view-controls.show-outside-canvas"]'
   );
   expect(enabled?.getAttribute('aria-pressed')).toBe('true');
   expect(enabled?.className).not.toContain('sniptale-glass-toolbar-button--active');
-  expect(enabled?.className).toContain('!bg-[var(--sniptale-color-surface-hover)]');
+  expect(enabled?.dataset['commandProperty']).toBe('true');
+  expect(enabled?.dataset['active']).toBe('true');
+  const activeMagnet = container?.querySelector<HTMLButtonElement>(
+    '[data-ui="editor.floating.view-controls.magnet"]'
+  );
+  expect(activeMagnet?.dataset['commandProperty']).toBe('true');
+  expect(activeMagnet?.dataset['active']).toBe('true');
+  expect(activeMagnet?.hasAttribute('data-command-chrome')).toBe(false);
   expect(enabled?.querySelector('svg')?.classList.toString()).not.toContain(
     'text-[var(--sniptale-color-accent)]'
   );
@@ -244,11 +263,12 @@ it('moves outside-shapes and magnet into workspace settings on narrow screens wi
       '[data-ui="editor.floating.view-controls.popover.workspace"]'
     );
     expect(popover).not.toBeNull();
-    const outsideSwitch = popover?.querySelector<HTMLButtonElement>(
-      '[data-ui="editor.workspace.show-outside-canvas"] button[role="switch"]'
+    const outsideChoices = popover?.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="editor.workspace.show-outside-canvas"] button[role="radio"]'
     );
-    expect(outsideSwitch).not.toBeNull();
-    act(() => outsideSwitch?.click());
+    expect(outsideChoices).toHaveLength(2);
+    expect(outsideChoices?.[0]?.getAttribute('aria-checked')).toBe('true');
+    act(() => outsideChoices?.[1]?.click());
     expect(mocks.setShowOutsideCanvas).toHaveBeenCalledWith(true);
 
     const magnetOn = popover?.querySelectorAll<HTMLButtonElement>(

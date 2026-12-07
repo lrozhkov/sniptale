@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
@@ -24,14 +25,16 @@ vi.mock('./row', () => ({
 it('renders layer insertion before navigation in the header', () => {
   const onToggleAutoNavigateSelectedLayer = vi.fn();
   const markup = renderToStaticMarkup(
-    <EditorInspectorLayersHeader
-      autoNavigateSelectedLayer
-      expanded
-      layerCount={3}
-      onCollapsePanel={vi.fn()}
-      onToggle={vi.fn()}
-      onToggleAutoNavigateSelectedLayer={onToggleAutoNavigateSelectedLayer}
-    />
+    <CommandPressScope value={true}>
+      <EditorInspectorLayersHeader
+        autoNavigateSelectedLayer
+        expanded
+        layerCount={3}
+        onCollapsePanel={vi.fn()}
+        onToggle={vi.fn()}
+        onToggleAutoNavigateSelectedLayer={onToggleAutoNavigateSelectedLayer}
+      />
+    </CommandPressScope>
   );
 
   expect(markup).toContain('editor.layers.action-rail');
@@ -41,20 +44,13 @@ it('renders layer insertion before navigation in the header', () => {
   const rendered = document.createElement('div');
   rendered.innerHTML = markup;
   const navigation = rendered.querySelector('[data-ui="editor.layers.auto-navigate"]');
-  expect(navigation?.classList.contains('!bg-[var(--sniptale-color-surface-hover)]')).toBe(true);
-  expect(navigation?.classList.contains('!text-[color:var(--sniptale-color-text-primary)]')).toBe(
-    true
-  );
-  expect(
-    navigation?.classList.contains('hover:!text-[color:var(--sniptale-color-text-primary-strong)]')
-  ).toBe(true);
+  expect(navigation?.getAttribute('aria-pressed')).toBe('true');
+  expect(navigation?.getAttribute('data-command-property')).toBe('true');
+  expect(navigation?.hasAttribute('data-command-chrome')).toBe(false);
+  expect(navigation?.classList.contains('bg-[var(--sniptale-color-surface-hover)]')).toBe(true);
+  expect(navigation?.className).not.toContain('var(--sniptale-color-accent)');
   const navigationIcon = navigation?.querySelector('svg');
-  expect(
-    navigationIcon?.classList.contains('text-[color:var(--sniptale-color-text-primary)]')
-  ).toBe(true);
-  expect(navigationIcon?.getAttribute('class')).not.toContain(
-    'var(--sniptale-color-accent-emphasis)'
-  );
+  expect(navigationIcon?.classList.contains('text-current')).toBe(true);
   expect(markup).toContain('mock.insert');
   expect(markup.indexOf('mock.insert')).toBeLessThan(markup.indexOf('editor.layers.auto-navigate'));
   expect(markup).not.toContain('editor.layers.show-outside-canvas');

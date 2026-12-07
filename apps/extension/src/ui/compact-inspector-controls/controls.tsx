@@ -23,6 +23,7 @@ type ToggleFieldProps = {
 export function ToggleField(
   props: ToggleFieldProps & {
     presentation?: 'segments' | 'switch';
+    allowSwitchFallback?: boolean | undefined;
     choiceLabels?: StateChoiceLabels | undefined;
     hideLabel?: boolean | undefined;
     description?: string | undefined;
@@ -72,7 +73,7 @@ export function ToggleField(
               translate('shared.ui.stateChoice.shortOn'),
             ]
       }
-      compact={props.choiceLabels ? undefined : compactState}
+      compact={props.choiceLabels || props.allowSwitchFallback === false ? undefined : compactState}
     />
   );
 }

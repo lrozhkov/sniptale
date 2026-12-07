@@ -34,6 +34,8 @@ export function SelectionVisibilitySetting() {
       title={translate('editor.compact.hideSelectionWhileDraggingHint')}
     >
       <ToggleField
+        presentation="segments"
+        allowSwitchFallback={false}
         label={translate('editor.compact.hideSelectionWhileDragging')}
         value={enabled}
         disabled={pending}

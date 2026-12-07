@@ -163,8 +163,6 @@ export function ViewSettingsControls(props: {
   onToggleShowOutsideCanvas: () => void;
 }) {
   const compact = props.compactViewControls === true;
-  const activeToggleClassName =
-    '!bg-[var(--sniptale-color-surface-hover)] !text-[var(--sniptale-color-text-primary)]';
 
   return (
     <ContentToolbarGroup className="gap-1.5" dataUi="editor.floating.view-controls.settings-group">
@@ -172,7 +170,7 @@ export function ViewSettingsControls(props: {
       {!compact ? (
         <>
           <ContentToolbarButton
-            tone="utility"
+            tone="property"
             title={getDocumentRequiredTitle(
               translate('editor.toolbar.showOutsideCanvas'),
               props.hasImage
@@ -180,19 +178,17 @@ export function ViewSettingsControls(props: {
             active={props.showOutsideCanvas}
             aria-pressed={props.showOutsideCanvas}
             disabled={!props.hasImage}
-            className={props.showOutsideCanvas ? activeToggleClassName : undefined}
             onClick={props.onToggleShowOutsideCanvas}
             dataUi="editor.floating.view-controls.show-outside-canvas"
           >
             <OutsideCanvasIcon />
           </ContentToolbarButton>
           <ContentToolbarButton
-            tone="utility"
+            tone="property"
             title={getDocumentRequiredTitle(translate('editor.toolbar.magnetMode'), props.hasImage)}
             active={props.magnetEnabled}
             aria-pressed={props.magnetEnabled}
             disabled={!props.hasImage}
-            className={props.magnetEnabled ? activeToggleClassName : undefined}
             onClick={props.onToggleMagnet}
             dataUi="editor.floating.view-controls.magnet"
           >

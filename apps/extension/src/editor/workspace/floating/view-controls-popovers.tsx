@@ -61,6 +61,8 @@ export function CompactWorkspacePopoverContent({
             {compactViewControls && onToggleShowOutsideCanvas ? (
               <div data-ui="editor.workspace.show-outside-canvas">
                 <ToggleField
+                  presentation="segments"
+                  allowSwitchFallback={false}
                   label={translate('editor.toolbar.showOutsideCanvas')}
                   value={showOutsideCanvas}
                   disabled={!hasImage}

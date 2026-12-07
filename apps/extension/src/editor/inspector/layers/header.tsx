@@ -16,7 +16,6 @@ import { LayerRow } from './row';
 import { useLayerPointerReorder } from './pointer-reorder';
 import { useEditorController } from '../../application/controller-context';
 import { LayerInsertImageControl } from './file-input';
-import { ACTIVE_LAYER_NAVIGATION_ICON_CLASS_NAME } from './header.constants';
 import {
   EMPTY_STATE_CLASS_NAME,
   PANEL_ICON_CLASS_NAME,
@@ -119,31 +118,16 @@ function EditorInspectorLayersHeaderActions(props: {
         <LayerInsertImageControl withLabel />
       )}
       <EditorIconButton
-        variant="utility"
+        variant="property"
         title={translate('editor.toolbar.layerAutoNavigate')}
         aria-label={translate('editor.toolbar.layerAutoNavigate')}
         aria-pressed={props.autoNavigateSelectedLayer}
         active={props.autoNavigateSelectedLayer}
         data-ui="editor.layers.auto-navigate"
         onClick={props.onToggleAutoNavigateSelectedLayer}
-        className={cx(
-          HEADER_TOGGLE_BUTTON_CLASS_NAME,
-          props.autoNavigateSelectedLayer &&
-            [
-              '!border-transparent !bg-[var(--sniptale-color-surface-hover)]',
-              '!text-[color:var(--sniptale-color-text-primary)] hover:!border-transparent',
-              'hover:!text-[color:var(--sniptale-color-text-primary-strong)]',
-            ].join(' ')
-        )}
+        className={HEADER_TOGGLE_BUTTON_CLASS_NAME}
       >
-        <SquareMousePointer
-          size={16}
-          className={
-            props.autoNavigateSelectedLayer
-              ? ACTIVE_LAYER_NAVIGATION_ICON_CLASS_NAME
-              : 'text-current'
-          }
-        />
+        <SquareMousePointer size={16} className="text-current" />
       </EditorIconButton>
       {props.streamlined ? null : (
         <>
