@@ -291,6 +291,7 @@ export function PreviewStageRoot(params: PreviewStageRootProps) {
     const presenter = createPreviewPresentationSession({
       fallback: () => canvasRef.current,
       host: () => gpuHostRef.current,
+      maximumPendingFrames: 4,
     });
     framePresenterRef.current = presenter;
     presenter.mount();
@@ -302,7 +303,8 @@ export function PreviewStageRoot(params: PreviewStageRootProps) {
   const { images: imageBank, prepareImages } = usePreviewStageImageBank(
     params.project,
     params.activeClips,
-    params.assetUrls
+    params.assetUrls,
+    !params.sourceRuntime?.selected
   );
 
   usePreviewStageCanvasScene({
@@ -313,6 +315,7 @@ export function PreviewStageRoot(params: PreviewStageRootProps) {
     onCameraPresented: params.onCameraPresented,
     canRenderCursorFrame: params.canRenderCursorFrame,
     registerPlaybackRequest: params.registerPlaybackRequest,
+    readAudioOutputDelay: params.readAudioOutputDelay,
     renderGenerationRef: params.renderGenerationRef,
     currentTime: params.currentTime,
     effectRuntimeFeedback: params.effectRuntimeFeedback,

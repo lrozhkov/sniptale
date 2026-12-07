@@ -120,7 +120,8 @@ function createPlaybackPreviewRuntime(authority: PreviewRuntimeAuthority): Playb
       });
     },
     prepare: (request) => prepareRuntimeRequest(authority, request),
-    present: (time) => authority.latestStateRef.current.onPresentationTime(time),
+    present: (time, transportTime, transportEnd) =>
+      authority.latestStateRef.current.onPresentationTime(time, transportTime, transportEnd),
     settle: (time) => authority.latestStateRef.current.onPresentationTime(time),
     subscribe(listener) {
       authority.listenersRef.current.add(listener);

@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
+import { createVideoProjectMotionRegion } from '../../../features/video/project/motion';
+import { DEFAULT_CAMERA_DEPTH } from '../../../features/video/project/motion/spatial';
+import { createReviewFramePreparationScheduler } from '../../../workflows/video/preview-frame-preparation';
 import { createEmptyVideoProject } from '../../../features/video/project/factories/creation';
-import { createImageClip } from '../../../features/video/project/timeline/project-meta.test.helpers';
+import {
+  createProject,
+  createImageClip,
+} from '../../../features/video/project/timeline/project-meta.test.helpers';
 import { resolveVideoCompositionFrame } from '../../../features/video/composition/timeline/frame';
 import type {
   GpuPreviewLayer,
@@ -825,4 +831,204 @@ it('submits the next isolated cut with the same held texture while the first out
     f.owner.dispose();
   }
   expect(materials[0]!.release).toHaveBeenCalledOnce();
+});
+
+it('draws a single scene directly after a submitted cut without cancelling its pending output', async () => {
+  vi.stubGlobal('VideoFrame', class {});
+  const f = fixture('dissolve', 'cut', { width: 8, height: 4 }, true);
+  const materials = enableMaterials(f.nativeRenderer);
+  const signal = new AbortController().signal;
+  const submitted = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  f.present.mockImplementationOnce(async () => {
+    submitted.resolve();
+    await gate.promise;
+  });
+  const input: PreviewSceneRenderInput = {
+    project: f.project,
+    currentTime: 1.25,
+    isPlaybackFrame: true,
+    canvas: f.finalCanvas,
+    stage: document.createElement('div'),
+    imageBank: {},
+    videoRefs: { current: {} },
+    signal,
+    gpuOnly: true,
+    gpuPreview: f.mounted,
+    acquireGpuOutput: f.acquire,
+    sourceRuntime: { selected: true, acquire: async () => ({ bindings: new Map(), release() {} }) },
+  };
+  const next = { ...input, currentTime: 1.5 };
+  const a = (await f.owner.prepareFrame(input))!;
+  const b = (await f.owner.prepareFrame(next))!;
+  const first = a.draw(input, signal);
+  try {
+    await Promise.race([submitted.promise, first.then(() => {})]);
+    expect(f.present).toHaveBeenCalledOnce();
+    expect(b.gpuIsolated).toBe(true);
+    const second = await b.draw(next, signal);
+    try {
+      expect(second.presentation.time).toBe(1.5);
+      expect(f.present).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(renderPreviewScene).mock.lastCall![0].consumeGpuFrame).toBeUndefined();
+      expect(vi.mocked(renderPreviewScene).mock.lastCall![0].acquireGpuOutput).toBe(f.acquire);
+      expect(materials[0]!.release).not.toHaveBeenCalled();
+    } finally {
+      second.presentation.output?.release();
+    }
+    gate.resolve();
+    const completed = await first;
+    expect(completed.presentation.time).toBe(1.25);
+    expect(materials[0]!.release).toHaveBeenCalledOnce();
+  } finally {
+    gate.resolve();
+    const completed = await first;
+    completed.presentation.output?.release();
+    a.release();
+    b.release();
+    f.owner.dispose();
+  }
+});
+
+it('lets the common materializer declare the spatial program before drawing the ordinary output', async () => {
+  vi.stubGlobal('VideoFrame', class {});
+  const f = fixture('dissolve', 'cut', { width: 8, height: 4 }, true);
+  const project = {
+    ...f.project,
+    compositionJoins: [],
+    motionRegions: [
+      {
+        ...createVideoProjectMotionRegion(f.project, 1),
+        duration: 1,
+        zoomInDuration: 0,
+        zoomOutDuration: 0,
+        depthOfField: { ...DEFAULT_CAMERA_DEPTH, enabled: true },
+      },
+    ],
+  };
+  expect(f.owner.updateProject(project)).toBe(true);
+  const controller = new AbortController();
+  const compile = Promise.withResolvers<void>();
+  f.nativeRenderer.prepareRasterProgram = vi.fn(() => compile.promise);
+  const queue = createReviewFramePreparationScheduler();
+  queue.observe(0.25);
+  const input: PreviewSceneRenderInput = {
+    project,
+    currentTime: 0.25,
+    isPlaybackFrame: true,
+    canvas: f.finalCanvas,
+    stage: document.createElement('div'),
+    imageBank: {},
+    videoRefs: { current: {} },
+    gpuOnly: true,
+    gpuPreview: f.mounted,
+    acquireGpuOutput: f.acquire,
+    signal: controller.signal,
+    sourceRuntime: { selected: true, acquire: async () => ({ bindings: new Map(), release() {} }) },
+    effectPreparation: {
+      project,
+      time: 0.25,
+      context: { project, queue, signal: controller.signal },
+    },
+  };
+  const frame = await f.owner.prepareFrame(input);
+  try {
+    expect(frame).toBeDefined();
+    await vi.waitFor(() =>
+      expect(f.nativeRenderer.prepareRasterProgram).toHaveBeenCalledWith(
+        'raster-effects',
+        expect.any(AbortSignal)
+      )
+    );
+    const current = await frame!.draw(input, controller.signal);
+    current.presentation.output?.release();
+    expect(current.presentation.time).toBe(0.25);
+  } finally {
+    frame?.release();
+    controller.abort();
+    compile.resolve();
+    f.owner.dispose();
+  }
+});
+
+it('declares a future image once and keeps the current frame independent of its load', async () => {
+  vi.stubGlobal('VideoFrame', class {});
+  const f = fixture('dissolve', 'cut', { width: 8, height: 4 }, true);
+  const clip = createImageClip({ id: 'future', startTime: 1, duration: 1 });
+  const project = createProject([clip]);
+  project.width = 8;
+  project.height = 4;
+  project.duration = 2;
+  const created: HTMLImageElement[] = [];
+  let loaded = false;
+  const create = document.createElement.bind(document);
+  vi.spyOn(document, 'createElement').mockImplementation((tag, options) => {
+    const element = create(tag, options);
+    if (tag === 'img') {
+      const image = element as HTMLImageElement;
+      Object.defineProperties(image, {
+        complete: { get: () => loaded },
+        naturalWidth: { value: 8 },
+        naturalHeight: { value: 4 },
+      });
+      created.push(image);
+    }
+    return element;
+  });
+  const owner = createVideoPreviewFrameMaterializer({
+    project,
+    ownerDocument: document,
+    assetUrls: { [clip.assetId]: 'blob:future' },
+    rasterSize: { width: 8, height: 4 },
+    gpuPreview: f.mounted,
+  });
+  const controller = new AbortController();
+  const queue = createReviewFramePreparationScheduler();
+  queue.observe(0.25);
+  const input: PreviewSceneRenderInput = {
+    project,
+    currentTime: 0.25,
+    isPlaybackFrame: true,
+    canvas: f.finalCanvas,
+    stage: document.createElement('div'),
+    imageBank: {},
+    videoRefs: { current: {} },
+    assetUrls: { [clip.assetId]: 'blob:future' },
+    gpuOnly: true,
+    gpuPreview: f.mounted,
+    acquireGpuOutput: f.acquire,
+    signal: controller.signal,
+    sourceRuntime: { selected: true, acquire: async () => ({ bindings: new Map(), release() {} }) },
+    effectPreparation: {
+      project,
+      time: 0.25,
+      context: { project, queue, signal: controller.signal },
+    },
+  };
+  try {
+    expect(created).toHaveLength(0);
+    const current = (await owner.prepareFrame(input))!;
+    await vi.waitFor(() => expect(created).toHaveLength(1));
+    const result = await current.draw(input, controller.signal);
+    expect(result.presentation.time).toBe(0.25);
+    result.presentation.output?.release();
+    current.release();
+    loaded = true;
+    created[0]!.dispatchEvent(new Event('load'));
+    const next = { ...input, currentTime: 1 };
+    queue.observe(1);
+    const future = (await owner.prepareFrame(next))!;
+    const output = await future.draw(next, controller.signal);
+    expect(output.presentation.time).toBe(1);
+    expect(vi.mocked(renderPreviewScene).mock.lastCall![0].imageBank[clip.assetId]).toBe(
+      created[0]
+    );
+    expect(created).toHaveLength(1);
+    output.presentation.output?.release();
+    future.release();
+  } finally {
+    controller.abort();
+    owner.dispose();
+    f.owner.dispose();
+  }
 });

@@ -40,6 +40,7 @@ export type PreviewStageRootSurfaceProps = Pick<
   | 'effectRuntimeFeedback'
   | 'onCameraPresented'
   | 'registerPlaybackRequest'
+  | 'readAudioOutputDelay'
   | 'grid'
   | 'guides'
   | 'mode'

@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest';
 import {
   createReviewPreviewPresentation,
   createReviewDisplayCadence,
+  resolveBufferedSurfaceCapacity,
   createReviewPresentationPaintClock,
   ReviewObsoletePresentation,
   type ReviewPresentationState,
@@ -2369,4 +2370,54 @@ it('publishes requested samples while later capture waits, without inventing sam
   expect(f.dependencies.capture).toHaveBeenCalledTimes(2);
   expect(f.ticks.size).toBe(0);
   scheduler.dispose();
+});
+
+it('publishes a completed request-driven buffered output while the next exact scene is blocked', async () => {
+  const f = fixture(true, 3);
+  const stalled = Promise.withResolvers<typeof f.captured>();
+  let next = 0;
+  let audio = 0;
+  const points = [1 / 30, 2 / 30];
+  Object.assign(f.dependencies, {
+    requestDriven: true,
+    publicationReady: () => true,
+    canBufferPlayback: () => next < points.length,
+    bufferedDisplayClock: () => ({ epoch: 1, mapRevision: 1, time: audio, fps: 30 }),
+    createBufferedSample: () => {
+      const time = points[next++];
+      return time === undefined ? undefined : { scene: String(time), time };
+    },
+  });
+  const ready = f.lease('ready');
+  f.dependencies.capture.mockImplementation((_prepared, time) =>
+    time === points[1] ? stalled.promise : f.captured
+  );
+  f.dependencies.render.mockImplementation((_prepared, _captured, request) =>
+    (request as { time: number }).time === points[0] ? ready : f.completed
+  );
+  f.scheduler.update({ ...f.state, pausedTime: 0 });
+  try {
+    for (let turn = 0; turn < 12; turn++) await flush();
+    await f.step(0);
+    for (let turn = 0; turn < 12; turn++) await flush();
+    expect(next).toBe(2);
+    expect(f.dependencies.publish.mock.calls.map(([value]) => value)).toEqual(['completed']);
+    audio = 1.5 / 30;
+    await f.step(50);
+    expect(f.dependencies.publish.mock.calls.map(([value]) => value)).toEqual([
+      'completed',
+      'ready',
+    ]);
+    expect(ready.release).toHaveBeenCalledOnce();
+  } finally {
+    stalled.resolve(f.captured);
+    f.scheduler.dispose();
+  }
+});
+
+it('bounds pending surfaces including the visible front at the actual raster', () => {
+  expect(resolveBufferedSurfaceCapacity({ width: 1280, height: 720 }, 4)).toBe(4);
+  expect(resolveBufferedSurfaceCapacity({ width: 1920, height: 1080 }, 7)).toBe(7);
+  expect(resolveBufferedSurfaceCapacity({ width: 3840, height: 2160 }, 4)).toBe(1);
+  expect(resolveBufferedSurfaceCapacity({ width: 0, height: 720 }, 4)).toBe(0);
 });

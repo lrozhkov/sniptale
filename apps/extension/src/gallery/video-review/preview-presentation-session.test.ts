@@ -82,6 +82,8 @@ vi.mock('../../workflows/video/preview-presentation', () => ({
     invalidate: vi.fn(),
     update: vi.fn(),
     readyFrameCount: vi.fn(() => 12),
+    wake: vi.fn(),
+    withdraw: vi.fn(),
   })),
 }));
 
@@ -460,6 +462,8 @@ it('cancels annotation preparation on seek and resumes the source clock only aft
     invalidate,
     update: vi.fn(),
     readyFrameCount: vi.fn(() => 12),
+    wake: vi.fn(),
+    withdraw: vi.fn(),
   });
   const video = document.createElement('video');
   const input = {
@@ -854,6 +858,8 @@ it('requires exact pose equality for recorded camera updates during GPU playback
       dispose: vi.fn(),
       invalidate: vi.fn(),
       readyFrameCount: vi.fn(() => 12),
+      wake: vi.fn(),
+      withdraw: vi.fn(),
       update: vi.fn((next: { scene: unknown }) => {
         const scene = next.scene as Description;
         const adopted = lastScene

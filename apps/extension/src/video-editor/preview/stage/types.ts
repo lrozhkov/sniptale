@@ -1,3 +1,4 @@
+import type { VideoEditorPlaybackTimeSource } from '../../contracts/controller-store';
 import type { NativePreviewSourceReader } from '../../../workflows/video/native-composition/types';
 import type { VideoEditorMotionPreview } from '../../contracts/workspace';
 import type { VideoProjectEffectInstancePatch } from '../../contracts/commands/patches';
@@ -87,7 +88,12 @@ export interface PreviewStageCanvasProps {
   /** Admission uses the requested clock time, including requests between React commits. */
   canRenderCursorFrame?: ((time: number) => boolean) | undefined;
   /** Borrows the mounted renderer's playback request until its cleanup runs. */
-  registerPlaybackRequest?: ((request: (time: number) => void) => () => void) | undefined;
+  readAudioOutputDelay?: (() => number | undefined) | undefined;
+  registerPlaybackRequest?:
+    | ((
+        request: (time: number, transportTime?: number, transportEnd?: number) => void
+      ) => () => void)
+    | undefined;
   /** Published only for an accepted completed scene job. */
   onCameraPresented?: ((camera: VideoCompositionCameraState, time: number) => void) | undefined;
   activeInsertKind: VideoPreviewCanvasInsertKind | null;
@@ -102,6 +108,7 @@ export interface PreviewStageCanvasProps {
   cameraInteractionEnabled?: boolean | undefined;
   cachedVideo: PreparedCachedVideoPreview | null;
   currentTime: number;
+  playbackTime?: VideoEditorPlaybackTimeSource | undefined;
   effectRuntimeFeedback: PreviewEffectRuntimeFeedback;
   guides?: PreviewStageGuide[];
   grid?: PreviewStageGridSettings;
@@ -211,9 +218,11 @@ export interface PreviewStageAnnotationTargetOverlayProps {
 }
 
 export interface PreviewStageVideoSyncParams {
+  project?: VideoProject;
   assetUrls: Record<string, string>;
   activeClips: VideoProjectClip[];
   currentTime: number;
+  playbackTime?: VideoEditorPlaybackTimeSource | undefined;
   isPlaying: boolean;
   syncedClips: VideoProjectClip[];
   videoRefs: PreviewStageVideoRefs;
@@ -222,6 +231,7 @@ export interface PreviewStageVideoSyncParams {
 export interface PreviewStageAudioSyncParams {
   audioRefs: PreviewStageAudioRefs;
   currentTime: number;
+  playbackTime?: VideoEditorPlaybackTimeSource | undefined;
   isPlaying: boolean;
   mutePreviewAudio?: boolean;
   project: VideoProject;

@@ -4,7 +4,7 @@ import { createAudioEffectInstance } from '../../features/video/audio/effects/ca
 import type { QuickEditAudioPlanEntry } from '../../features/video/review/advanced/audio-plan';
 import type { createAudioProcessingWorklet } from '../../features/video/audio/effects/worklet-node';
 import { ReviewAudioTrackMissingError, type ReviewAudioClipSource } from './audio-clip-source';
-import { createReviewAudioEngine } from './audio-playback-engine';
+import { createReviewAudioEngine, readAudioContextOutputDelay } from './audio-playback-engine';
 
 const diagnostics = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock('@sniptale/platform/observability/logger', async (original) => {
@@ -109,10 +109,12 @@ it('pairs output timestamp projection with its owned graph clock without changin
   const sample = engine.readActiveClock?.();
   expect(sample).toMatchObject({ graphTime: 2, outputTime: 1.95 });
   expect(engine.now()).toBe(2);
+  expect(readAudioContextOutputDelay(context as unknown as AudioContext)).toBeCloseTo(0.05);
   expect(context.original.connect).toHaveBeenCalledWith(context.gains[0]);
   expect(context.gains[0]?.connect).toHaveBeenCalledWith(context.destination);
   timestamp.mockReturnValue({ contextTime: 0, performanceTime: 0 });
   expect(engine.readActiveClock?.()).toMatchObject({ graphTime: 2, outputTime: null });
+  expect(readAudioContextOutputDelay(context as unknown as AudioContext)).toBeUndefined();
   timestamp.mockReturnValue({});
   expect(engine.readActiveClock?.()).toMatchObject({ graphTime: 2, outputTime: null });
   Object.defineProperty(context, 'getOutputTimestamp', { value: undefined });

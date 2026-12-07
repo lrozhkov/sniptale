@@ -22,11 +22,15 @@ import { resolveVideoCompositionRenderPasses } from '../../../features/video/com
 import {
   captureNativePreviewSources,
   prepareNativePreviewSceneFrame,
-  resolveUpcomingNativeEffect,
-  resolveUpcomingNativeEffectOnset,
+  type NativeAnnotationPreparation,
 } from './frame-plan';
 import type { PreviewSceneRenderInput, NativeGpuPreviewRenderer } from './types';
 import { renderNativeCompositionScene as renderPreviewScene } from './render-scene';
+import { createNativeCompositionPreparation } from './materializer-join-plan';
+import {
+  createReviewFramePreparationScheduler,
+  type ReviewFramePreparation,
+} from '../preview-frame-preparation';
 import { resolvePreviewEffectRuntimeRasterScale } from './canvas';
 
 afterEach(() => {
@@ -218,10 +222,48 @@ function futureFixture() {
   return { ...f, host };
 }
 
+function declaredAnnotations(input: PreviewSceneRenderInput): NativeAnnotationPreparation | null {
+  const owner = createNativeCompositionPreparation();
+  const abort = new AbortController();
+  const offers: ReviewFramePreparation[] = [];
+  try {
+    owner.observe(
+      {
+        ...input,
+        isPlaybackFrame: true,
+        gpuPreview: {
+          render: vi.fn(),
+          dispose: vi.fn(),
+          prepareAnnotation: vi.fn(),
+          acquireCompositionBackend: vi.fn(),
+        },
+        effectPreparation: {
+          project: input.project,
+          time: input.currentTime,
+          context: {
+            project: input.project,
+            signal: abort.signal,
+            queue: { offer: (demand) => offers.push(demand) },
+          },
+        },
+      },
+      []
+    );
+    return (
+      (offers.find(({ key }) => 'startupBatch' in key)?.key as
+        | NativeAnnotationPreparation
+        | undefined) ?? null
+    );
+  } finally {
+    abort.abort();
+    owner.clear();
+  }
+}
+
 it('selects the actual scaled future standalone plan without capturing or seeking media', () => {
   const f = futureFixture(),
     before = f.video.currentTime;
-  const candidate = resolveUpcomingNativeEffect(f.input);
+  const candidate = declaredAnnotations(f.input);
   expect(candidate).not.toBeNull();
   if (!candidate) throw new Error('Expected future effect');
   expect(candidate.onset).toBe(2);
@@ -254,19 +296,10 @@ it.each(['hidden', 'disabled', 'unreferenced', 'outside'] as const)(
     if (reason === 'unreferenced')
       f.input.project.clips = f.input.project.clips.filter((clip) => clip.id !== f.host.id);
     if (reason === 'outside') f.input.currentTime = 0.5;
-    expect(resolveUpcomingNativeEffect(f.input)).toBeNull();
+    expect(declaredAnnotations(f.input)).toBeNull();
     expect(f.frames).toEqual([]);
   }
 );
-
-it('selects a cheap onset without resolving future composition or touching media', () => {
-  const f = futureFixture();
-  const spy = vi.spyOn(f.input.canvas, 'getContext');
-  const next = resolveUpcomingNativeEffectOnset(f.input.project, f.input.currentTime);
-  expect(next).toMatchObject({ clipId: f.host.id, effectInstanceId: 'future', onset: 2 });
-  expect(spy).not.toHaveBeenCalled();
-  expect(f.frames).toEqual([]);
-});
 
 it('releases captured sources without reserving a frame while its header is pending', async () => {
   const f = fixture();
@@ -352,7 +385,7 @@ it('describes at most four simultaneous startup annotations with one future comp
     project.effectInstances!.push({ ...template, id, startTime, enabled: index !== 7 });
   }
   const before = f.video.currentTime;
-  const candidate = resolveUpcomingNativeEffect(f.input);
+  const candidate = declaredAnnotations(f.input);
   expect(candidate?.startupBatch).toHaveLength(4);
   const ids = candidate!.startupBatch.map((entry) => entry.plan.effectInstanceId);
   expect(ids[0]).toBe('future');
@@ -493,3 +526,56 @@ it.each(['complete', 'abort', 'eager-resize'] as const)(
     for (const bitmap of bitmaps) expect(bitmap.close).toHaveBeenCalledOnce();
   }
 );
+
+it('declares an annotation from the same future output graph with its first presentation deadline', async () => {
+  const f = futureFixture();
+  const controller = new AbortController();
+  const queue = createReviewFramePreparationScheduler(undefined, undefined, () => true);
+  const pending = Promise.withResolvers<void>();
+  const compile = vi.fn<NonNullable<NativeGpuPreviewRenderer['prepareAnnotation']>>(
+    () => pending.promise
+  );
+  const release = vi.fn();
+  const renderer = { allocatedBytes: 0, render: vi.fn(), dispose: vi.fn() };
+  const input: PreviewSceneRenderInput = {
+    ...f.input,
+    isPlaybackFrame: true,
+    gpuPreview: {
+      render: vi.fn(),
+      dispose: vi.fn(),
+      prepareAnnotation: compile,
+      acquireCompositionBackend: vi.fn(async () => ({ renderer, release })),
+    },
+    effectPreparation: {
+      project: f.input.project,
+      time: f.input.currentTime,
+      context: { project: f.input.project, queue, signal: controller.signal },
+    },
+  };
+  const owner = createNativeCompositionPreparation();
+  queue.observe(input.currentTime);
+  try {
+    owner.observe(input, []);
+    await vi.waitFor(() => expect(compile).toHaveBeenCalledOnce());
+    const [_, gpu, candidate, signal] = compile.mock.calls[0]!;
+    expect(gpu).toBe(renderer);
+    expect(candidate.onset).toBe(2);
+    expect(candidate.time).toBeGreaterThan(2);
+    const expected = resolveVideoCompositionRenderPasses(
+      input.project,
+      candidate.time
+    ).overlayFrame.effectRuntimePlans.find((plan) => plan.effectInstanceId === 'future')!;
+    expect(candidate.plan).toEqual(
+      scaleEffectRuntimeFramePlan(expected, resolvePreviewEffectRuntimeRasterScale(input))
+    );
+    expect(signal.aborted).toBe(false);
+    queue.observe(2);
+    expect(signal.aborted).toBe(true);
+    expect(release).not.toHaveBeenCalled();
+  } finally {
+    controller.abort();
+    owner.clear();
+    pending.resolve();
+  }
+  await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
+});

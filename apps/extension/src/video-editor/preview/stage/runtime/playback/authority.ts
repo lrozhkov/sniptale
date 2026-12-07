@@ -22,7 +22,7 @@ export interface UsePreviewStagePlaybackPreviewRuntimeParams extends PreviewStag
   previewExactFrameCache: VideoPreviewExactFrameCache;
   previewMode: VideoEditorPreviewMode;
   previewRenderer?: VideoPreviewRenderer;
-  onPresentationTime: (time: number) => void;
+  onPresentationTime: (time: number, transportTime?: number, transportEnd?: number) => void;
   playbackRange: VideoEditorPlaybackRange | null;
   previewRasterSize: VideoEditorPreviewRasterSize;
   project: VideoProject;

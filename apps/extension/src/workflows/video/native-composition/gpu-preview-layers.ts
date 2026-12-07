@@ -1,3 +1,4 @@
+import { nativeCameraUsesDepth } from './frame-plan';
 import type { SceneSpotlightMaterialSource } from '../../../features/video/composition/draw/spotlight-material';
 import type { GlTrackNode } from '../../../features/video/project/transition/gl-track-plan';
 import { resolveGpuPreviewGroupRasters } from '../../../features/video/composition/canvas/gpu-preview-plan';
@@ -354,11 +355,7 @@ export async function buildNativeGpuPreviewLayers(args: {
     const inverse = invertQuickEditProjection(projection);
     if (!inverse) throw new Error('Preview projection is unavailable.');
     const spatial = camera.spatial;
-    const depth =
-      !sharp &&
-      spatial?.focus.some(
-        ({ settings, weight }) => settings.enabled && settings.strength > 0 && weight > 0
-      );
+    const depth = !sharp && nativeCameraUsesDepth(camera);
     // Over is pointwise under the same homography; masks/erase/add retain their isolated target.
     if (!depth && layers.every((layer) => layer.blend === undefined || layer.blend === 'over')) {
       return layers.map((layer) => ({

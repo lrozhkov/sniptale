@@ -8,6 +8,8 @@ export interface ReviewFramePreparation {
   /** Undefined waits for an input or executor. False retires a demand that needs no work. */
   /** Pixel executors may recheck this admission when an existing slot becomes free. */
   tryStart(admit?: () => boolean): Promise<unknown> | undefined | false;
+  /** Advisory work may stop when the required output reaches its first use. */
+  expire?(): void;
   release?(): void;
 }
 
@@ -15,6 +17,7 @@ type Entry = {
   readonly demand: ReviewFramePreparation;
   firstUse: number;
   started: boolean;
+  expired: boolean;
   cancel(): void;
 };
 
@@ -43,8 +46,21 @@ export function createReviewFramePreparationScheduler(
     demand.release?.();
   };
 
+  const expire = (time: number) => {
+    for (const entry of entries) {
+      if (entry.firstUse > time) continue;
+      if (!entry.started) finish(entry);
+      else if (!entry.expired && entry.demand.expire) {
+        entry.expired = true;
+        // The physical preparation owns its slot until its promise settles.
+        entry.demand.expire();
+      }
+    }
+  };
+
   const dispatch = () => {
     scheduled = false;
+    expire(currentTime());
     const queued = [...entries.values()]
       .filter((entry) => !entry.started)
       .sort((a, b) => a.firstUse - b.firstUse);
@@ -122,6 +138,7 @@ export function createReviewFramePreparationScheduler(
       demand,
       firstUse: demand.firstUse,
       started: false,
+      expired: false,
       cancel() {
         if (!entry.started) finish(entry);
       },
@@ -137,9 +154,7 @@ export function createReviewFramePreparationScheduler(
     },
     observe(time: number) {
       observedTime = time;
-      for (const entry of entries.values()) {
-        if (!entry.started && entry.firstUse <= time) finish(entry);
-      }
+      expire(time);
       requestDispatch();
     },
     offer(demand: ReviewFramePreparation) {

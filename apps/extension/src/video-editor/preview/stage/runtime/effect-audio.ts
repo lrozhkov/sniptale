@@ -1,3 +1,5 @@
+import type { VideoEditorPlaybackTimeSource } from '../../../contracts/controller-store';
+import { observePreviewPlaybackTime } from '../media/sync';
 import { createRecordingProjectActionAudioSource } from '../../../../workflows/video-review/recording-action-audio';
 import type { VideoEditorPreviewPrepareRequest } from '../../../contracts/preview-runtime';
 import { planProjectSourceVoiceoverPlayback } from '../../../../features/video/project/source-voiceover-playback';
@@ -23,16 +25,17 @@ const logger = createLogger({ namespace: 'VideoEditorPreviewEffectAudio' });
 export function usePreviewEffectAudio(args: {
   processedAudio?: {
     prepare(request: VideoEditorPreviewPrepareRequest): Promise<void>;
-    sync(): Promise<void>;
+    sync(time?: number): Promise<void>;
+    readOutputDelay?(): number | undefined;
   };
   assetUrls: Record<string, string>;
   currentTime: number;
+  playbackTime?: VideoEditorPlaybackTimeSource | undefined;
   feedback: PreviewEffectRuntimeFeedback;
   isPlaying: boolean;
   project: VideoProject;
   recordingProject?: VideoProject;
 }) {
-  const outputGain = getVideoProjectSceneEdgeAudioGain(args.project, args.currentTime);
   const plans = useMemo(() => resolveEffectRuntimeAudioPlans(args.project), [args.project]);
   const stateRef = useRef(createPreviewEffectAudioState());
   const actionStateRef = useRef(createProjectActionAudioRuntime());
@@ -70,40 +73,45 @@ export function usePreviewEffectAudio(args: {
       actionStateRef.current.reset();
       voiceStateRef.current.reset();
     }
-    let active = true;
-    void Promise.all([
-      ...(args.processedAudio ? [args.processedAudio.sync()] : []),
-      voiceStateRef.current.sync({
-        entries: voiceEntries,
-        assetUrls: args.assetUrls,
-        currentTime: args.currentTime,
-        isPlaying: args.isPlaying,
-        outputGain,
-      }),
-      syncPreviewEffectAudio({
-        currentTime: args.currentTime,
-        isPlaying: args.isPlaying,
-        outputGain,
-        plans,
-        state: stateRef.current,
-      }),
-      actionStateRef.current.sync({
-        plan: actionPlan,
-        ...(recordingSource ? { recordingSource } : {}),
-        currentTime: args.currentTime,
-        isPlaying: args.isPlaying,
-        outputGain,
-      }),
-    ]).then(
-      () => {
-        if (active) onRecovery('audio');
-      },
-      (error) => {
-        if (active) onFailure('audio', error);
-      }
-    );
+    let generation = 0;
+    const unsubscribe = observePreviewPlaybackTime(args.playbackTime, args.currentTime, (time) => {
+      const sample = ++generation;
+      const outputGain = getVideoProjectSceneEdgeAudioGain(args.project, time);
+      void Promise.all([
+        ...(args.processedAudio ? [args.processedAudio.sync(time)] : []),
+        voiceStateRef.current.sync({
+          entries: voiceEntries,
+          assetUrls: args.assetUrls,
+          currentTime: time,
+          isPlaying: args.isPlaying,
+          outputGain,
+        }),
+        syncPreviewEffectAudio({
+          currentTime: time,
+          isPlaying: args.isPlaying,
+          outputGain,
+          plans,
+          state: stateRef.current,
+        }),
+        actionStateRef.current.sync({
+          plan: actionPlan,
+          ...(recordingSource ? { recordingSource } : {}),
+          currentTime: time,
+          isPlaying: args.isPlaying,
+          outputGain,
+        }),
+      ]).then(
+        () => {
+          if (sample === generation) onRecovery('audio');
+        },
+        (error) => {
+          if (sample === generation) onFailure('audio', error);
+        }
+      );
+    });
     return () => {
-      active = false;
+      generation++;
+      unsubscribe?.();
     };
   }, [
     args.assetUrls,
@@ -117,7 +125,8 @@ export function usePreviewEffectAudio(args: {
     actionPlan,
     recordingSource,
     retryVersion,
-    outputGain,
+    args.playbackTime,
+    args.project,
   ]);
 
   const prepareSourceVoiceover = useCallback(
@@ -167,5 +176,16 @@ export function usePreviewEffectAudio(args: {
       );
     };
   }, []);
-  return prepareSourceVoiceover;
+  const readOutputDelay = useCallback(
+    () =>
+      args.processedAudio?.readOutputDelay?.() ??
+      voiceStateRef.current.readOutputDelay?.() ??
+      actionStateRef.current.readOutputDelay?.() ??
+      stateRef.current.audioGraph?.readOutputDelay?.(),
+    [args.processedAudio]
+  );
+  return useMemo(
+    () => ({ prepareSourceVoiceover, readOutputDelay }),
+    [prepareSourceVoiceover, readOutputDelay]
+  );
 }

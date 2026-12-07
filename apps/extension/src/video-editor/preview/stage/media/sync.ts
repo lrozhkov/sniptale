@@ -1,3 +1,5 @@
+import type { VideoEditorPlaybackTimeSource } from '../../../contracts/controller-store';
+
 const PREVIEW_PLAYING_SYNC_BASE_THRESHOLD = 0.2;
 const PREVIEW_PLAYING_SYNC_MIN_THRESHOLD = 0.35;
 const PREVIEW_PLAYING_SYNC_RATE_FACTOR = 0.15;
@@ -83,4 +85,23 @@ export function shouldRefreshPreviewMediaTime(params: {
     Math.abs(params.mediaCurrentTime - params.nextTime) >
     resolvePreviewPlayingSyncThreshold(params.playbackRate)
   );
+}
+
+/** Mount adjacent media before a cut and retain them through its trailing edge. */
+export const PREVIEW_MEDIA_WARMUP_SECONDS = 0.5;
+
+/** A mounted media consumer observes the transport directly, including its initial position. */
+export function observePreviewPlaybackTime(
+  clock: VideoEditorPlaybackTimeSource | undefined,
+  fallbackTime: number,
+  synchronize: (time: number) => void
+): (() => void) | undefined {
+  if (!clock) {
+    synchronize(fallbackTime);
+    return undefined;
+  }
+  const update = () => synchronize(clock.getSnapshot());
+  const unsubscribe = clock.subscribe(update);
+  update();
+  return unsubscribe;
 }

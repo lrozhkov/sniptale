@@ -58,6 +58,25 @@ type ReviewPresentationTickPhase = 'after-paint' | 'prepared-playing-frame';
 type DisplayClock = { epoch: number; mapRevision: number; time: number; fps: number };
 const PRESENTATION_CLOCK_TOLERANCE_MS = 0.1;
 
+/** Bound queued offscreen surfaces and their visible front to one common raster budget. */
+export function resolveBufferedSurfaceCapacity(
+  backing: { width: number; height: number },
+  maximumPending: number
+): number {
+  const pixels = backing.width * backing.height;
+  if (
+    !Number.isSafeInteger(pixels) ||
+    backing.width <= 0 ||
+    backing.height <= 0 ||
+    !Number.isSafeInteger(maximumPending) ||
+    maximumPending < 1
+  )
+    return 0;
+  const bytesPerSurface = pixels * 8;
+  const budget = 128 * 1024 * 1024;
+  return Math.max(0, Math.min(maximumPending, Math.floor(budget / bytesPerSurface) - 1));
+}
+
 /** Predict the physical display time and its admissible late edge. Audio transport stays at the output device. */
 export function createReviewDisplayCadence() {
   let anchor:
@@ -162,6 +181,8 @@ interface Dependencies<Scene, Prepared, Captured, Completed> {
   maximumInFlight?(scene: Scene): 1 | 2 | 3 | 4;
   /** Ready outputs retain storage without occupying a capture or render slot. */
   maximumQueuedFrames?(): number | undefined;
+  /** An external transport can declare the exact next immutable output before preparation. */
+  createBufferedSample?(scene: Scene): { scene: Scene; time: number } | undefined;
   /** Opt in only when preparation and capture retain one immutable gesture frame packet. */
   canCoalesceInteraction?(previous: Scene, next: Scene): boolean;
   /** Independent unclocked samples in one immutable generation may publish in request order. */
@@ -376,7 +397,14 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
       if (!entry.ready) working++;
     }
     // Two GPU draws can borrow sources while the decoder prepares the next one.
-    if (working < 3) void present(state, true, capacity, true);
+    if (working < 3) {
+      const sample = dependencies.createBufferedSample?.(state.scene);
+      if (dependencies.createBufferedSample && !sample) return;
+      const description = sample
+        ? { ...state, scene: sample.scene, pausedTime: sample.time }
+        : state;
+      void present(description, true, capacity, true);
+    }
   };
   const showBuffered = (rawRefresh: number) => {
     const clock = dependencies.bufferedDisplayClock?.();
@@ -550,7 +578,9 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
   };
   const schedule = () => {
     if (disposed || failed || !state?.visible) return;
-    if (dependencies.requestDriven && !pending && !publication) return;
+    const buffered =
+      bufferAvailability() !== undefined || [...active.values()].some((entry) => entry.buffered);
+    if (dependencies.requestDriven && !pending && !publication && !buffered) return;
     if (state.priming && active.size > 0) return;
     if (
       dependencies.requestDriven &&
@@ -558,7 +588,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
       (state.playing || dependencies.allowImmediateCapture?.(pending.scene))
     ) {
       admitPending();
-      if (!pending && !publication) {
+      if (!pending && !publication && !buffered) {
         cancelTick();
         return;
       }
@@ -735,7 +765,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         dependencies.requestDriven &&
         [...active.values()].some((other) => other.drawing && other.epoch !== version);
       const shared =
-        buffered ||
+        (buffered && !dependencies.requestDriven) ||
         (!staleDraw && dependencies.canShareDraw?.(prepared.value, captured.value, request));
       const releaseDraw =
         buffered || dependencies.canShareDraw
@@ -1037,7 +1067,14 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
           if (entry.request.scene === scene) controller.abort();
         }
       }
-      if (dependencies.requestDriven && !pending && !publication) cancelTick();
+      if (
+        dependencies.requestDriven &&
+        !pending &&
+        !publication &&
+        bufferAvailability() === undefined &&
+        ![...active.values()].some((entry) => entry.buffered)
+      )
+        cancelTick();
     },
     dispose() {
       if (disposed) return;

@@ -24,6 +24,7 @@ export function PreviewStageSurface(params: PreviewStageSurfaceProps) {
           headerContent={params.headerContent}
           headerActions={params.headerActions}
           currentTime={params.currentTime}
+          playbackTime={params.playbackTime}
           duration={params.project.duration}
           isFullscreen={isFullscreen}
           isPlaying={params.isPlaying}

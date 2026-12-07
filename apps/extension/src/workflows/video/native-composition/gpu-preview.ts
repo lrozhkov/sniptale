@@ -21,7 +21,7 @@ import {
   type GpuPreviewLayer,
 } from '../../../features/video/composition/canvas/gpu-preview';
 
-import { captureNativePreviewSources } from './frame-plan';
+import { captureNativePreviewSources, nativeCameraUsesDepth } from './frame-plan';
 
 import { buildNativeGpuPreviewLayers } from './gpu-preview-layers';
 import {
@@ -84,10 +84,7 @@ function admittedLayer(input: Input, passes: Passes, depth = false): VideoLayer 
     (frame.camera.sourceClipId && frame.camera.sourceClipId !== layer.clipId)
   )
     return null;
-  const activeDepth =
-    frame.camera.spatial?.focus.some(
-      ({ settings, weight }) => settings.enabled && settings.strength > 0 && weight > 0
-    ) === true;
+  const activeDepth = nativeCameraUsesDepth(frame.camera);
   if (depth ? !activeDepth || layer.rotation !== 0 : activeDepth) return null;
   const orientation = input.decodedVideoFrames?.get(layer.clipId)?.orientation;
   if (orientation && (orientation.rotation !== 0 || orientation.flip)) return null;
@@ -218,6 +215,7 @@ export function createNativeGpuPreviewRenderer(
     settleRetirement();
   };
   return {
+    prepareAnnotation: effectPreparation.start,
     async acquireCompositionBackend(signal) {
       signal.throwIfAborted();
       lifetime.signal.throwIfAborted();
@@ -578,7 +576,6 @@ export function createNativeGpuPreviewRenderer(
           );
           consuming = false;
           if (input.signal?.aborted || disposed || isInvalidated()) return false;
-          effectPreparation.update(input, provider);
           return true;
         }
         if (input.acquireGpuOutput) {
@@ -588,7 +585,6 @@ export function createNativeGpuPreviewRenderer(
           if (input.signal?.aborted || disposed || isInvalidated()) return false;
           publicationHolds++;
           acquiredOutput = undefined;
-          effectPreparation.update(input, provider);
           let released = false;
           return {
             canvas: target.canvas,
@@ -621,7 +617,6 @@ export function createNativeGpuPreviewRenderer(
           prepared.context.drawImage(bitmap, 0, 0, staging.width, staging.height);
           if (input.signal?.aborted || disposed || isInvalidated()) return false;
           publishCompletedPreviewFrame(input.canvas, staging, !input.deferFrameEvent);
-          effectPreparation.update(input, provider);
           return true;
         } finally {
           prepared.context.restore();

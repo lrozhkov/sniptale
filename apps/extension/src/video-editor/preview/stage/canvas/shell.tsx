@@ -1,3 +1,4 @@
+import type { VideoEditorPlaybackTimeSource } from '../../../contracts/controller-store';
 import React from 'react';
 import type { PreviewStageAlternateView } from '../types';
 import { Expand, Minimize2 } from 'lucide-react';
@@ -30,6 +31,7 @@ export interface PreviewStageShellLayoutProps {
   headerActions?: React.ReactNode;
   children: React.ReactNode;
   currentTime: number;
+  playbackTime?: VideoEditorPlaybackTimeSource | undefined;
   duration: number;
   isFullscreen: boolean;
   isPlaying: boolean;
@@ -210,6 +212,7 @@ type StageShellMainPaneProps = Pick<
   | 'headerActions'
   | 'alternateView'
   | 'currentTime'
+  | 'playbackTime'
   | 'duration'
   | 'isFullscreen'
   | 'isPlaying'
@@ -325,6 +328,7 @@ function StageShellFullscreenTransport(props: PreviewStageShellLayoutProps) {
         props.previewStatus?.phase === 'preparing-video-cache'
       }
       currentTime={props.currentTime}
+      playbackTime={props.playbackTime}
       duration={props.duration}
       isPlaying={props.isPlaying}
       playbackRange={props.playbackRange}

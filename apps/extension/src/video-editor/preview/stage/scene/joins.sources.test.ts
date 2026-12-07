@@ -30,6 +30,10 @@ it('keeps retained windows on their existing materialized endpoint owner during 
   const dispose = vi.fn();
   materializer.create.mockReturnValue({
     canvas: sampled,
+    prepareFrame: vi.fn(async (input: PreviewSceneRenderInput) => ({
+      draw: () => sample(input.currentTime),
+      release: vi.fn(),
+    })),
     renderFrameWithPresentation: sample,
     renderFrame: vi.fn(),
     updateProject: vi.fn(() => true),
@@ -50,9 +54,9 @@ it('keeps retained windows on their existing materialized endpoint owner during 
     sourceRuntime: { selected: true, acquire },
   };
   const admission = await owner.prepare(input);
-  expect(admission?.input).toBe(input);
+  expect(admission?.input.preparedMaterialization).toBeDefined();
   expect(admission?.input.preparedFrame).toBeUndefined();
-  await owner.render(input);
+  await owner.render(admission!.input);
   expect(prepare).not.toHaveBeenCalled();
   expect(acquire).not.toHaveBeenCalled();
   expect(raw).not.toHaveBeenCalled();

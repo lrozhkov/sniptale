@@ -266,6 +266,42 @@ function connectClipSource(
 }
 
 /** Creates one disposable browser graph; the caller owns its session and borrowed element. */
+/** Estimate the device presentation clock without moving the audio graph clock. */
+export function readAudioContextOutputTime(
+  context: AudioContext,
+  graphTime = context.currentTime
+): number | null {
+  let outputTime: number | null = null;
+  try {
+    const { contextTime, performanceTime } = context.getOutputTimestamp();
+    const now = performance.now();
+    if (
+      typeof contextTime === 'number' &&
+      Number.isFinite(contextTime) &&
+      contextTime > 0 &&
+      typeof performanceTime === 'number' &&
+      Number.isFinite(performanceTime) &&
+      performanceTime > 0 &&
+      performanceTime <= now
+    ) {
+      const estimate = contextTime + (now - performanceTime) / 1000;
+      if (Number.isFinite(estimate) && estimate >= 0 && estimate <= graphTime)
+        outputTime = estimate;
+    }
+  } catch {
+    // Output estimation is optional; the graph remains available for scheduling.
+  }
+  return outputTime;
+}
+
+export function readAudioContextOutputDelay(context: AudioContext | null): number | undefined {
+  if (!context || context.state !== 'running' || typeof context.getOutputTimestamp !== 'function')
+    return undefined;
+  const graphTime = context.currentTime;
+  const output = readAudioContextOutputTime(context, graphTime);
+  return output === null ? undefined : graphTime - output;
+}
+
 export function createReviewAudioEngine(
   element: HTMLMediaElement | null,
   dependencies: {
@@ -287,26 +323,7 @@ export function createReviewAudioEngine(
       originalProcessing && originalDryGate !== null && originalDryGate.gain.value === 0;
     if (typeof context.getOutputTimestamp !== 'function')
       return { identity: clockIdentity, graphTime, nativeDryMuted };
-    let outputTime: number | null = null;
-    try {
-      const { contextTime, performanceTime } = context.getOutputTimestamp();
-      const now = performance.now();
-      if (
-        typeof contextTime === 'number' &&
-        Number.isFinite(contextTime) &&
-        contextTime > 0 &&
-        typeof performanceTime === 'number' &&
-        Number.isFinite(performanceTime) &&
-        performanceTime > 0 &&
-        performanceTime <= now
-      ) {
-        const estimate = contextTime + (now - performanceTime) / 1000;
-        if (Number.isFinite(estimate) && estimate >= 0 && estimate <= graphTime)
-          outputTime = estimate;
-      }
-    } catch {
-      // Output estimation is optional; the graph remains available for scheduling.
-    }
+    const outputTime = readAudioContextOutputTime(context, graphTime);
     return { identity: clockIdentity, graphTime, outputTime, nativeDryMuted };
   };
   let originalGain: GainNode | null = null;

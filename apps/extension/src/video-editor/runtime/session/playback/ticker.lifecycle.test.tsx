@@ -86,7 +86,7 @@ it('holds its initial frame for stale RAF time and keeps the anchor through insp
     act(() => root.render(<Harness />));
     const anchor = playbackRef.current;
     act(() => callback(984));
-    expect(present).toHaveBeenLastCalledWith(4);
+    expect(present).toHaveBeenLastCalledWith(4, 4, 20);
     expect(handlersRef.current.setCurrentTime).toHaveBeenLastCalledWith(4);
     for (let i = 1; i <= 8; i++) {
       clock.mockReturnValue(1000 + i * 100);
@@ -237,7 +237,10 @@ it('advances the shared clock and reaches EOF while RAF delivery is withheld', (
     expect([...f.timers.values()][0]?.delay).toBe(200);
     f.timer(200);
     f.timer(600);
-    expect(vi.mocked(f.runtime.current.present).mock.calls).toEqual([[0.2], [0.6]]);
+    expect(vi.mocked(f.runtime.current.present).mock.calls).toEqual([
+      [0.2, 0.2, 1],
+      [0.6, 0.6, 1],
+    ]);
     expect(f.handlers.current.setCurrentTime).toHaveBeenLastCalledWith(0.6);
     f.timer(1000);
     expect(f.runtime.current.settle).toHaveBeenCalledWith(0);
@@ -254,7 +257,7 @@ it('does not regress or duplicate presentation when a stale RAF arrives after a 
   try {
     f.timer(600);
     f.frame(200, 600);
-    expect(vi.mocked(f.runtime.current.present).mock.calls).toEqual([[0.6]]);
+    expect(vi.mocked(f.runtime.current.present).mock.calls).toEqual([[0.6, 0.6, 1]]);
     expect(f.handlers.current.setCurrentTime).toHaveBeenCalledTimes(1);
   } finally {
     f.dispose();
@@ -299,6 +302,26 @@ it('retains 60fps visual RAF requests while the timer and UI use the existing pu
     expect(f.runtime.current.present).toHaveBeenCalledTimes(3);
     expect(f.handlers.current.setCurrentTime).toHaveBeenCalledTimes(2);
     expect([...f.timers.values()][0]?.delay).toBeCloseTo(1000 / 30);
+  } finally {
+    f.dispose();
+  }
+});
+
+it('publishes the active range end with each continuous playback request', () => {
+  const f = controlledWakes(10, { start: 0.2, end: 0.8, loop: false });
+  try {
+    f.frame(300);
+    expect(f.runtime.current.present).toHaveBeenLastCalledWith(0.5, 0.5, 0.8);
+  } finally {
+    f.dispose();
+  }
+});
+
+it('restarts buffered range playback with a new position and the same range end', () => {
+  const f = controlledWakes(10, { start: 0.2, end: 0.8, loop: true });
+  try {
+    f.frame(650);
+    expect(f.runtime.current.present).toHaveBeenLastCalledWith(0.2, 0.2, 0.8);
   } finally {
     f.dispose();
   }

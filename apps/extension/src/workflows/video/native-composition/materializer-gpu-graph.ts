@@ -82,6 +82,10 @@ export function createMaterializedGpuGraph(
       version++;
       for (const entry of retained) retire(entry);
     },
+    retireUnused() {
+      latest++;
+      for (const entry of retained) retire(entry);
+    },
     async draw(
       root: MaterializedOutputNode,
       renderer: GpuPreviewRenderer,

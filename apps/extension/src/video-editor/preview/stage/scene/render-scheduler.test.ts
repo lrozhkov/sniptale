@@ -1459,3 +1459,135 @@ it('publishes the finished cut while its next input is still being captured', as
     scheduler.dispose();
   }
 });
+
+it.each([true, false])(
+  'keeps completed Native samples publishable while a later exact capture waits, with independent=%s',
+  async (independent) => {
+    const framePresenter = { acquire: vi.fn(), publish: vi.fn(), maximumPendingFrames: 4 };
+    const project = { ...createProject([]), fps: 30, duration: 1 };
+    const first: PreviewSceneRenderJob = {
+      ...createJob(0, true),
+      project,
+      transportTime: 0,
+      transportEnd: 0.1,
+      previewRasterSize: { width: 1280, height: 720 },
+      previewRenderer: 'gpu',
+      sourceRuntime: { selected: true, acquire: vi.fn() },
+      framePresenter,
+      acquireGpuOutput: framePresenter.acquire,
+    };
+    const stalled = Promise.withResolvers<void>();
+    const preparedTimes: number[] = [];
+    const publishedTimes: number[] = [];
+    const error = vi.fn();
+    const scheduler = createPreviewSceneRenderScheduler({
+      maximumInFlight: 2,
+      canBuffer: () => true,
+      async prepare(input) {
+        preparedTimes.push(input.currentTime);
+        if (input.currentTime === 2 / 30) await stalled.promise;
+        return {
+          input: {
+            ...input,
+            preparedFrame: {
+              passes: resolveVideoCompositionRenderPasses(input.project, input.currentTime),
+              rasterScale: 1,
+              compositionTime: input.currentTime,
+              sourcePresentation: new Map(),
+            },
+            ...(independent
+              ? {}
+              : {
+                  preparedMaterialization: { gpuIsolated: false, draw: vi.fn(), release: vi.fn() },
+                }),
+          },
+          release: vi.fn(),
+        };
+      },
+      async render(input) {
+        input.onGpuSubmitted?.();
+        return { ...gpuPresentation(), time: input.currentTime };
+      },
+      onSuccess(job) {
+        publishedTimes.push(job.currentTime);
+        return false;
+      },
+      onError: error,
+    });
+    try {
+      scheduler.enqueue(first);
+      await vi.advanceTimersByTimeAsync(16);
+      expect(preparedTimes).toContain(1 / 30);
+      await vi.advanceTimersByTimeAsync(34);
+      expect(preparedTimes).toContain(2 / 30);
+      expect(publishedTimes).toContain(1 / 30);
+      expect(publishedTimes).not.toContain(2 / 30);
+      stalled.resolve();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(preparedTimes.every((time) => time < 0.1)).toBe(true);
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      stalled.resolve();
+      scheduler.dispose();
+    }
+  }
+);
+
+it('prepares future Native pixels while the measured audio output clock controls their visibility', async () => {
+  const framePresenter = { acquire: vi.fn(), publish: vi.fn(), maximumPendingFrames: 4 };
+  const project = { ...createProject([]), fps: 30, duration: 1 };
+  const readAudioOutputDelay = vi.fn(() => 0.15);
+  const first: PreviewSceneRenderJob = {
+    ...createJob(0, true),
+    project,
+    transportTime: 0,
+    transportEnd: 1,
+    previewRasterSize: { width: 1280, height: 720 },
+    previewRenderer: 'gpu',
+    sourceRuntime: { selected: true, acquire: vi.fn() },
+    framePresenter,
+    acquireGpuOutput: framePresenter.acquire,
+    readAudioOutputDelay,
+  };
+  const captured: number[] = [];
+  const published: number[] = [];
+  const scheduler = createPreviewSceneRenderScheduler({
+    maximumInFlight: 2,
+    canBuffer: () => true,
+    async prepare(input) {
+      captured.push(input.currentTime);
+      return {
+        input: {
+          ...input,
+          preparedFrame: {
+            passes: resolveVideoCompositionRenderPasses(input.project, input.currentTime),
+            rasterScale: 1,
+            compositionTime: input.currentTime,
+            sourcePresentation: new Map(),
+          },
+        },
+        release: vi.fn(),
+      };
+    },
+    async render(input) {
+      input.onGpuSubmitted?.();
+      return { ...gpuPresentation(), time: input.currentTime };
+    },
+    onSuccess(job) {
+      published.push(job.currentTime);
+      return false;
+    },
+    onError: vi.fn(),
+  });
+  try {
+    scheduler.enqueue(first);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(captured).toContain(2 / 30);
+    expect(published).not.toContain(2 / 30);
+    expect(readAudioOutputDelay).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(published.some((time) => time >= 2 / 30)).toBe(true);
+  } finally {
+    scheduler.dispose();
+  }
+});

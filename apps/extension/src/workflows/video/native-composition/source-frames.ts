@@ -143,11 +143,11 @@ export function declareNativeSourceExposures(
 export async function acquireNativeSourceExposures(
   input: PreviewSceneRenderInput,
   exposures: readonly NativeSourceExposure[],
-  outputTime: number
+  outputTime: number,
+  declaration = declareNativeSourceExposures(input, exposures)
 ) {
   const runtime = input.sourceRuntime;
   if (!runtime?.selected) return undefined;
-  const declaration = declareNativeSourceExposures(input, exposures);
   if (!declaration) return undefined;
   const { demands, keysForExposure, keyFor } = declaration;
   const lease = await runtime.acquire(demands, input.signal ?? new AbortController().signal, {

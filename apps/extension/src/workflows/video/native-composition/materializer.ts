@@ -4,6 +4,7 @@ import { createPreviewSourceProvider, type PreviewSourceProvider } from '../prev
 import { prepareNativePreviewSceneFrame } from './frame-plan';
 import {
   captureMaterializedSources,
+  createNativeCompositionPreparation,
   materializedJoinEndpoints,
   materializedSampleSource,
   resolveMaterializedOutputTree,
@@ -333,11 +334,10 @@ export function createNativeCompositionMaterializer(options: {
   let isolatedDraws = 0;
   let joinPlans = resolveVideoProjectCompositionJoinPlans(params.project);
   let hydrating = Promise.resolve();
+  const preparation = createNativeCompositionPreparation();
   const { canvas, stage } = createMaterializerSurface(params.ownerDocument, params.rasterSize);
   const state = createMaterializerMediaState(params);
-  let presentation = joinPlans.length
-    ? createMaterializedJoinPresentation(params, state, canvas, stage, joinPlans)
-    : null;
+  const presentation = createMaterializedJoinPresentation(params, state, canvas, stage, joinPlans);
 
   const renderFrameWithPresentation = async (
     time: number,
@@ -353,27 +353,13 @@ export function createNativeCompositionMaterializer(options: {
     state.drawSources = sources;
     busy = true;
     try {
-      return await (presentation
-        ? presentation.renderFrameWithPresentation(
-            time,
-            signal,
-            cameraOverride,
-            acquireGpuOutput,
-            onGpuSubmitted
-          )
-        : renderMaterializedFrame(
-            params,
-            state,
-            canvas,
-            stage,
-            time,
-            signal,
-            cameraOverride,
-            undefined,
-            acquireGpuOutput,
-            undefined,
-            onGpuSubmitted
-          ));
+      return await presentation.renderFrameWithPresentation(
+        time,
+        signal,
+        cameraOverride,
+        acquireGpuOutput,
+        onGpuSubmitted
+      );
     } finally {
       state.drawSources = undefined;
       busy = false;
@@ -392,6 +378,21 @@ export function createNativeCompositionMaterializer(options: {
           throw new DOMException('Preview composition changed', 'AbortError');
       };
       assertCurrent();
+      preparation.observe(
+        {
+          ...input,
+          imageBank: state.imageBank,
+          prepareImages: (frames, futureSignal) =>
+            prepareMaterializedImages(
+              state.imageBank,
+              frames,
+              futureSignal ?? signal,
+              project,
+              params
+            ),
+        },
+        joinPlans
+      );
       const sources = await captureMaterializedSources(
         input,
         joinPlans,
@@ -435,9 +436,7 @@ export function createNativeCompositionMaterializer(options: {
         input.gpuOnly &&
         input.isPlaybackFrame &&
         input.acquireGpuOutput &&
-        presentation &&
         params.gpuPreview?.acquireCompositionBackend &&
-        sources.root.kind === 'join' &&
         sources.canShareGpuDraw()
       );
       return {
@@ -448,8 +447,7 @@ export function createNativeCompositionMaterializer(options: {
           if (released || job.project !== project || job.currentTime !== input.currentTime)
             throw new DOMException('Preview composition changed', 'AbortError');
           if (gpuIsolated) {
-            if (!job.gpuOnly || !job.acquireGpuOutput || !presentation)
-              throw new PreviewGpuSerialFallback();
+            if (!job.gpuOnly || !job.acquireGpuOutput) throw new PreviewGpuSerialFallback();
             isolatedDraws++;
             try {
               return await presentation.drawIsolated(
@@ -486,17 +484,12 @@ export function createNativeCompositionMaterializer(options: {
       params = { ...params, project };
       const plans = resolveVideoProjectCompositionJoinPlans(project);
       joinPlans = plans;
-      if (presentation && plans.length) presentation.updateProject(project, plans);
-      else {
-        presentation?.dispose();
-        presentation = plans.length
-          ? createMaterializedJoinPresentation(params, state, canvas, stage, plans)
-          : null;
-      }
+      presentation.updateProject(project, plans);
       return true;
     },
     dispose: () => {
-      presentation?.dispose();
+      preparation.clear();
+      presentation.dispose();
       disposeMaterializer(state, stage);
     },
     async renderFrame(time, signal, cameraOverride) {
@@ -839,6 +832,24 @@ function createMaterializedJoinPresentation(
       setCompositionCamera(job.cameraOverride);
       drawingGraphs++;
       try {
+        if (sources.root.kind === 'scene') {
+          graph.retireUnused();
+          return await renderMaterializedFrame(
+            params,
+            state,
+            canvas,
+            stage,
+            time,
+            signal,
+            job.cameraOverride,
+            'apply',
+            acquire,
+            undefined,
+            job.onGpuSubmitted,
+            undefined,
+            frame
+          );
+        }
         const output = await renderGraph(sources.root, signal, acquire, job.onGpuSubmitted, frame);
         if (!output) throw new PreviewGpuSerialFallback();
         return {
@@ -1139,18 +1150,6 @@ function createMaterializerMediaState(
     videoRefs: {},
     videoSlots: [],
   };
-  for (const asset of params.project.assets) {
-    const src = params.assetUrls[asset.id];
-    if (!src || asset.type !== 'IMAGE') continue;
-    const image = params.ownerDocument.createElement('img');
-    image.src = src;
-    state.imageBank[asset.id] = image;
-  }
-  for (const { key, src } of projectWindowHeaderImages(params.project)) {
-    const image = params.ownerDocument.createElement('img');
-    image.src = src;
-    state.imageBank[key] = image;
-  }
   return state;
 }
 
@@ -1300,7 +1299,9 @@ async function renderMaterializedFrame(
       assetUrls: params.assetUrls,
       ...(params.sceneOutput ? { sceneOutput: params.sceneOutput } : {}),
       ...(params.assertCaptions ? { assertCaptions: params.assertCaptions } : {}),
-      ...(params.sourceDiscontinuity === false && !endpointSource ? { isPlaybackFrame: true } : {}),
+      ...(frame?.job.isPlaybackFrame || (params.sourceDiscontinuity === false && !endpointSource)
+        ? { isPlaybackFrame: true }
+        : {}),
       ...(acquireGpuOutput ? { acquireGpuOutput, deferFrameEvent: true } : {}),
       ...(consumeGpuFrame ? { consumeGpuFrame, deferFrameEvent: true } : {}),
       ...(onGpuSubmitted ? { onGpuSubmitted } : {}),
@@ -1346,7 +1347,7 @@ async function renderMaterializedFrame(
       },
       imageBank: state.imageBank,
       prepareImages: (frames) =>
-        prepareMaterializedImages(state.imageBank, frames, signal, renderProject),
+        prepareMaterializedImages(state.imageBank, frames, signal, renderProject, params),
       previewRasterSize: params.rasterSize,
       project: renderProject,
       ...(effectPreparation ? { effectPreparation } : {}),
@@ -1535,15 +1536,32 @@ async function prepareMaterializedImages(
   imageBank: Record<string, HTMLImageElement>,
   frames: readonly VideoCompositionFrame[],
   signal: AbortSignal,
-  project: VideoProject
+  project: VideoProject,
+  params: Pick<
+    Parameters<typeof createNativeCompositionMaterializer>[0],
+    'assetUrls' | 'ownerDocument'
+  >
 ): Promise<void> {
   const demand = collectPreviewImageResourceDemand(frames);
   const keys = new Set([...demand.assets, ...demand.headers.keys()]);
   const background = getProjectSceneBackgroundImageAssetId(project);
   if (background) keys.add(background);
+  const headerSources = new Map(
+    projectWindowHeaderImages(project, [...demand.headers.values()]).map(({ key, src }) => [
+      key,
+      src,
+    ])
+  );
   await Promise.all(
     [...keys].map((key) => {
-      const image = imageBank[key];
+      let image = imageBank[key];
+      if (!image) {
+        const source = headerSources.get(key) ?? params.assetUrls[key];
+        if (!source) return undefined;
+        image = params.ownerDocument.createElement('img');
+        image.src = source;
+        imageBank[key] = image;
+      }
       return image ? waitForImage(image, signal) : undefined;
     })
   );

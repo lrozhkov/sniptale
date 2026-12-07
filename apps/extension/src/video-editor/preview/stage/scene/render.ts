@@ -77,7 +77,13 @@ function usePreviewStageRenderEffect(
   const direct =
     !!registerPlaybackRequest && params.isPlaying === true && params.previewMode !== 'cache';
   const committed = useRef({ params, renderRevision });
-  const lastRequest = useRef<{ projectId: string; generation: number; time: number } | null>(null);
+  const lastRequest = useRef<{
+    projectId: string;
+    generation: number;
+    time: number;
+    transportTime?: number | undefined;
+    transportEnd?: number | undefined;
+  } | null>(null);
   const cancelDirect = useRef<(() => void) | null>(null);
   const cancelRender = useRef<(() => void) | null>(null);
   useLayoutEffect(
@@ -91,7 +97,12 @@ function usePreviewStageRenderEffect(
     committed.current = { params, renderRevision };
   });
 
-  const enqueue = (time: number, requireCurrentDependencies: boolean) => {
+  const enqueue = (
+    time: number,
+    requireCurrentDependencies: boolean,
+    transportTime?: number,
+    transportEnd?: number
+  ) => {
     const { params: current, renderRevision: revision } = committed.current;
     const canvas = current.canvasRef.current;
     if (
@@ -101,13 +112,12 @@ function usePreviewStageRenderEffect(
     )
       return;
     const framePresenter = current.framePresenterRef?.current;
-    if (requireCurrentDependencies) {
+    if (requireCurrentDependencies && !current.sourceRuntime?.selected) {
       const needed = resolveActivePreviewClips(current.project, time);
       if (
         needed.length !== current.activeClips.length ||
         needed.some((clip, index) => clip.id !== current.activeClips[index]?.id) ||
-        (!current.sourceRuntime?.selected &&
-          !canRenderActivePreviewVideos(needed, current.videoRefs))
+        !canRenderActivePreviewVideos(needed, current.videoRefs)
       )
         return;
     }
@@ -117,6 +127,9 @@ function usePreviewStageRenderEffect(
         onCameraPresented: current.onCameraPresented,
         ...(framePresenter ? { framePresenter } : {}),
         currentTime: time,
+        transportTime,
+        transportEnd,
+        readAudioOutputDelay: current.readAudioOutputDelay,
         ...(current.assetUrls ? { assetUrls: current.assetUrls } : {}),
         effectRuntimeRef,
         imageBank: current.imageBank,
@@ -146,15 +159,18 @@ function usePreviewStageRenderEffect(
   useLayoutEffect(() => {
     if (!direct || !registerPlaybackRequest) return;
     let active = true;
-    const release = registerPlaybackRequest((time) => {
+    const release = registerPlaybackRequest((time, transportTime, transportEnd) => {
       if (!active) return;
       const current = committed.current.params;
       lastRequest.current = {
         projectId: current.project.id,
         generation: current.renderGenerationRef?.current ?? current.renderGeneration ?? 0,
         time,
+        transportTime,
+        transportEnd,
       };
-      cancelDirect.current = enqueueRef.current(time, true) ?? cancelDirect.current;
+      cancelDirect.current =
+        enqueueRef.current(time, true, transportTime, transportEnd) ?? cancelDirect.current;
     });
     return () => {
       active = false;
@@ -166,7 +182,10 @@ function usePreviewStageRenderEffect(
   }, [direct, registerPlaybackRequest]);
 
   const effectTime = direct ? null : params.currentTime;
-  const activeClipKey = params.activeClips.map((clip) => clip.id).join('|');
+  const activeClipKey =
+    direct && params.sourceRuntime?.selected
+      ? ''
+      : params.activeClips.map((clip) => clip.id).join('|');
   useLayoutEffect(() => {
     const current = committed.current.params;
     const generation = current.renderGenerationRef?.current ?? current.renderGeneration ?? 0;
@@ -183,7 +202,17 @@ function usePreviewStageRenderEffect(
       current.previewCacheBypass === true;
     // A committed gesture replacement can retain its predecessor; other requests cancel first.
     if (!transform) previous?.();
-    cancelRender.current = enqueueRef.current(time, direct) ?? null;
+    cancelRender.current =
+      enqueueRef.current(
+        time,
+        direct,
+        direct && last?.projectId === current.project.id && last.generation === generation
+          ? last.transportTime
+          : undefined,
+        direct && last?.projectId === current.project.id && last.generation === generation
+          ? last.transportEnd
+          : undefined
+      ) ?? null;
     if (transform) previous?.();
   }, [
     direct,
@@ -192,6 +221,7 @@ function usePreviewStageRenderEffect(
     params.canRenderCursorFrame,
     params.framePresenterRef,
     params.onCameraPresented,
+    params.readAudioOutputDelay,
     params.assetUrls,
     effectRuntimeRef,
     params.imageBank,
@@ -233,6 +263,9 @@ function usePreviewEffectRuntimeRetry(
 function createPreviewStageCanvasRenderJob(args: {
   canvas: HTMLCanvasElement;
   currentTime: number;
+  transportTime?: number | undefined;
+  transportEnd?: number | undefined;
+  readAudioOutputDelay?: (() => number | undefined) | undefined;
   onCameraPresented: PreviewStageCanvasSceneParams['onCameraPresented'];
   framePresenter?: GpuPreviewFramePresenter;
   assetUrls?: Record<string, string>;
@@ -268,6 +301,9 @@ function createPreviewStageCanvasRenderJob(args: {
       : {}),
     controller,
     currentTime: args.currentTime,
+    ...(args.transportTime === undefined ? {} : { transportTime: args.transportTime }),
+    ...(args.transportEnd === undefined ? {} : { transportEnd: args.transportEnd }),
+    ...(args.readAudioOutputDelay ? { readAudioOutputDelay: args.readAudioOutputDelay } : {}),
     previewRenderer: args.previewRenderer ?? 'gpu',
     ...(args.assetUrls ? { assetUrls: args.assetUrls } : {}),
     effectRuntimeExecutor: () =>
@@ -335,6 +371,7 @@ function usePreviewRenderSchedulerRef(
       if (input.previewRenderer !== 'legacy')
         gpuRef.current ??= createNativeGpuPreviewRenderer(undefined, {
           maximumInFlight: 2,
+          maximumPresentationSurfaces: 5,
           preparedScene: resolvePreparedPreviewRollout().preparedScene,
           createPreparationExecutor: createVideoEditorEffectPreparationExecutor,
         });
@@ -342,6 +379,7 @@ function usePreviewRenderSchedulerRef(
     };
     schedulerRef.current = createPreviewSceneRenderScheduler({
       maximumInFlight: 2,
+      canBuffer: () => !serialFallbackRef.current && gpuRef.current?.acceptsNativeFrames === true,
       retrySerial(error) {
         if (!(error instanceof PreviewGpuSerialFallback)) return false;
         serialFallbackRef.current = true;

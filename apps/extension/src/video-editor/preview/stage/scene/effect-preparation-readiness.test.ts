@@ -19,6 +19,8 @@ import {
   createVideoClip,
 } from '../../../../features/video/project/timeline/project-meta.test.helpers';
 import { createNativeEffectPreparation } from '../../../../workflows/video/native-composition/effect-preparation';
+import { createNativeCompositionPreparation } from '../../../../workflows/video/native-composition/materializer-join-plan';
+import { createReviewFramePreparationScheduler } from '../../../../workflows/video/preview-frame-preparation';
 import type { PreviewSceneRenderInput } from './types';
 import { createVideoEditorEffectRuntime } from '../../../runtime/effect-runtime';
 import {
@@ -120,12 +122,29 @@ it('recovers timed-out retained Native transport at upcoming preparation before 
     render: vi.fn(),
     preparePipelines: vi.fn(),
   };
+  const preparation = createNativeCompositionPreparation();
+  const queue = createReviewFramePreparationScheduler(undefined, undefined, () => true);
   const ports: MessagePort[] = [];
   try {
     await vi.advanceTimersByTimeAsync(EFFECT_RUNTIME_RESOURCE_LIMITS.sandboxLoadTimeoutMs);
     expect(initial!.isConnected).toBe(false);
-    const input = futureInput(runtime.executor);
-    advisory.update(input, provider);
+    const base = futureInput(runtime.executor);
+    const input: PreviewSceneRenderInput = {
+      ...base,
+      isPlaybackFrame: true,
+      gpuPreview: {
+        render: vi.fn(),
+        dispose: vi.fn(),
+        prepareAnnotation: advisory.start,
+        acquireCompositionBackend: async () => ({ renderer: provider, release() {} }),
+      },
+      effectPreparation: {
+        ...base.effectPreparation!,
+        context: { ...base.effectPreparation!.context, queue },
+      },
+    };
+    queue.observe(input.currentTime);
+    preparation.observe(input, []);
     await vi.advanceTimersByTimeAsync(0);
     const replacement = document.querySelector('iframe');
     expect(replacement).not.toBeNull();
@@ -196,7 +215,7 @@ it('recovers timed-out retained Native transport at upcoming preparation before 
     expect(requests).toEqual([{ requestId: expect.any(String), effectInstanceId: 'future' }]);
     expect(requests[0]?.requestId).not.toBe(command.requestId);
     expect(isolated.prepareGpuFrame).not.toHaveBeenCalled();
-    advisory.update(input, provider);
+    preparation.observe(input, []);
     expect(document.querySelector('iframe')).toBe(replacement);
     advisory.dispose();
     expect(document.querySelector('iframe')).toBe(replacement);
@@ -212,6 +231,7 @@ it('recovers timed-out retained Native transport at upcoming preparation before 
     runtime.dispose();
     expect(document.querySelector('iframe')).toBeNull();
   } finally {
+    preparation.clear();
     advisory.dispose();
     runtime.dispose();
     for (const port of ports) port.close();

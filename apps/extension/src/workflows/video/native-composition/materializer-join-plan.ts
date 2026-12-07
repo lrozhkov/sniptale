@@ -5,8 +5,17 @@ import {
 import type { VideoProjectCompositionJoinPlan } from '../../../features/video/project/scene/joins-types';
 import type { VideoProject } from '../../../features/video/project/types';
 import type { GlTransitionSelection } from '../../../features/video/project/transition/gl-catalog';
-import { nativeSceneGpuSupport, resolveNativeSceneRenderPasses } from './frame-plan';
+import type { GpuPreviewRasterProgram } from '../../../features/video/composition/canvas/gpu-preview-types';
+import { projectMotionSourcePhases } from '../../../features/video/project/motion/source-binding';
+import {
+  describeNativeAnnotationFrames,
+  nativeCameraUsesDepth,
+  nativeSceneGpuSupport,
+  resolveNativeSceneRenderPasses,
+  type UpcomingNativeEffectFrame,
+} from './frame-plan';
 import { acquireNativeSourceExposures, declareNativeSourceExposures } from './source-frames';
+import { collectPreviewImageResourceDemand } from './image-resources';
 import type { PreviewSceneRenderInput } from './types';
 
 type RangeFallback = 'first' | 'last';
@@ -108,19 +117,13 @@ function resolveExposures(
 
 function independentSourceDemands(
   input: PreviewSceneRenderInput,
-  futureTree: MaterializedOutputNode,
+  future: ReturnType<typeof describeNativeOutput>,
   occupiedTrees: readonly MaterializedOutputNode[]
 ) {
-  const at = (root: MaterializedOutputNode) =>
-    declareNativeSourceExposures(
-      input,
-      resolveExposures(input, sourcePoses(root).leaves, () => input.project)
-    );
-  const future = at(futureTree);
-  if (!future) return [];
-  let independent = future.demands;
+  if (!future.sources) return [];
+  let independent = future.sources.demands;
   for (const tree of occupiedTrees) {
-    const active = at(tree);
+    const active = describeNativeOutput(input, tree, () => input.project).sources;
     if (!active) return [];
     independent = independent.filter(
       (demand) =>
@@ -130,6 +133,47 @@ function independentSourceDemands(
     );
   }
   return independent;
+}
+
+type NativeOutputProgram =
+  | { kind: 'transition'; selection: GlTransitionSelection }
+  | { kind: 'raster'; variant: GpuPreviewRasterProgram };
+
+/** Current and future outputs resolve the same physical inputs and shader requirements. */
+function describeNativeOutput(
+  input: PreviewSceneRenderInput,
+  root: MaterializedOutputNode,
+  projectAt: (time: number) => VideoProject
+) {
+  const exposures = resolveExposures(input, sourcePoses(root).leaves, projectAt);
+  const frames = exposures.flatMap(({ passes }) => [
+    passes.overlayFrame,
+    ...passes.visualPasses.map((pass) => pass.frame),
+  ]);
+  const programs: NativeOutputProgram[] = transitionPrograms(root).map((selection) => ({
+    kind: 'transition',
+    selection,
+  }));
+  for (const frame of frames) {
+    if (nativeCameraUsesDepth(frame.camera))
+      programs.push({ kind: 'raster', variant: 'raster-effects' });
+  }
+  return {
+    exposures,
+    sources: declareNativeSourceExposures(input, exposures),
+    programs,
+    frames,
+    images: collectPreviewImageResourceDemand(frames),
+    get annotations() {
+      return exposures.flatMap(({ time, passes }) =>
+        describeNativeAnnotationFrames(input, passes.overlayFrame, time, root.time)
+      );
+    },
+  };
+}
+
+function annotationIdentity(frame: UpcomingNativeEffectFrame): string {
+  return JSON.stringify([frame.layer.clipId, frame.plan.effectInstanceId]);
 }
 
 function transitionPrograms(node: MaterializedOutputNode): GlTransitionSelection[] {
@@ -142,7 +186,7 @@ function transitionPrograms(node: MaterializedOutputNode): GlTransitionSelection
 }
 
 /** Declare upcoming source positions and programs to the mounted frame preparation queue. */
-export function createMaterializedJoinPreparation() {
+export function createNativeCompositionPreparation() {
   type Context = NonNullable<PreviewSceneRenderInput['effectPreparation']>['context'];
   let scope:
     | {
@@ -156,6 +200,8 @@ export function createMaterializedJoinPreparation() {
         next: number;
         lastTime: number;
         programs: Set<string>;
+        images: Set<string>;
+        annotations: Set<string>;
       }
     | undefined;
   const clear = () => {
@@ -182,9 +228,7 @@ export function createMaterializedJoinPreparation() {
       ) {
         clear();
         const controller = new AbortController();
-        const times = input.project.clips
-          .filter((clip) => clip.type === 'VIDEO')
-          .map((clip) => clip.startTime);
+        const times = input.project.clips.map((clip) => clip.startTime);
         times.push(
           ...plans.flatMap((plan) =>
             plan.boundary.sampling === 'cut'
@@ -196,11 +240,32 @@ export function createMaterializedJoinPreparation() {
           const nearest = Math.round(time * fps);
           return (nearest / fps >= time ? nearest : nearest + 1) / fps;
         });
+        for (const clip of input.project.clips) {
+          const tick = Math.ceil(clip.startTime * fps - 1e-8);
+          ticks.push((tick + 1) / fps);
+        }
+        // Phase entry may start at zero weight. Inspect the actual first and next output
+        // sample of each projected interval edge, including the beginning of explicit links.
+        for (const region of projectMotionSourcePhases(input.project).motionRegions ?? []) {
+          if (region.sourceBinding?.dormant || region.duration <= 0) continue;
+          for (const edge of [region.startTime, region.startTime + region.duration]) {
+            const tick = Math.ceil(edge * fps - 1e-8);
+            ticks.push(tick / fps, (tick + 1) / fps);
+          }
+        }
+        const currentRoot = resolveMaterializedOutputTree(plans, fps, input.currentTime);
+        const visibleAnnotations = describeNativeOutput(
+          input,
+          currentRoot,
+          () => input.project
+        ).annotations;
         scope = {
           context,
           runtime,
           device: input.gpuPreview,
           programs: new Set(),
+          images: new Set(),
+          annotations: new Set(visibleAnnotations.map(annotationIdentity)),
           next: 0,
           fps,
           lastTime: input.currentTime,
@@ -217,18 +282,87 @@ export function createMaterializedJoinPreparation() {
         if (firstUse > input.currentTime + 1) break;
         interest.next++;
         if (firstUse <= input.currentTime) continue;
-        let futureTree: MaterializedOutputNode;
+        let future: ReturnType<typeof describeNativeOutput>;
         try {
-          futureTree = resolveMaterializedOutputTree(plans, fps, firstUse);
+          const tree = resolveMaterializedOutputTree(plans, fps, firstUse);
+          future = describeNativeOutput(input, tree, () => input.project);
         } catch {
           // A bookend can have no sample at this cadence. Its error belongs to the requested frame.
           continue;
         }
         const backend = input.gpuPreview?.acquireCompositionBackend;
+        const prepareAnnotation = input.gpuPreview?.prepareAnnotation;
+        if (backend && prepareAnnotation) {
+          const upcoming = future.annotations.filter(
+            (entry) => !interest.annotations.has(annotationIdentity(entry))
+          );
+          const first = upcoming[0];
+          if (first) {
+            let samples = upcoming;
+            // A zero-phase sample can omit artwork which is visible on the following frame.
+            if (
+              upcoming.some((entry) => entry.plan.progress === 0) &&
+              firstUse + 1 / fps < input.project.duration
+            ) {
+              const followingRoot = resolveMaterializedOutputTree(plans, fps, firstUse + 1 / fps);
+              const following = describeNativeOutput(
+                input,
+                followingRoot,
+                () => input.project
+              ).annotations;
+              samples = upcoming.map((entry) => {
+                const next = following.find(
+                  (candidate) => annotationIdentity(candidate) === annotationIdentity(entry)
+                );
+                return next && next.plan.progress > 0 ? { ...next, onset: firstUse } : entry;
+              });
+            }
+            for (const entry of upcoming) interest.annotations.add(annotationIdentity(entry));
+            const candidate = { ...samples[0]!, startupBatch: samples.slice(0, 4) };
+            const deadline = new AbortController();
+            const signal = AbortSignal.any([interest.signal, deadline.signal]);
+            context.queue.offer({
+              key: candidate,
+              scope: interest,
+              signal,
+              firstUse,
+              rendersPixels: true,
+              expire: () => deadline.abort(),
+              async tryStart(admit) {
+                if (admit?.() === false) return;
+                const lease = await backend(signal);
+                try {
+                  signal.throwIfAborted();
+                  if (lease && admit?.() !== false)
+                    await prepareAnnotation(input, lease.renderer, candidate, signal);
+                } finally {
+                  lease?.release();
+                }
+              },
+            });
+          }
+        }
+        const futureImages = [...future.images.assets, ...future.images.headers.keys()].filter(
+          (key) => !input.imageBank[key]?.complete && !interest.images.has(key)
+        );
+        if (futureImages.length && input.prepareImages) {
+          for (const key of futureImages) interest.images.add(key);
+          context.queue.offer({
+            key: future.images,
+            scope: interest,
+            signal: interest.signal,
+            firstUse,
+            tryStart: () => input.prepareImages!(future.frames, interest.signal),
+          });
+        }
         if (backend) {
-          for (const program of transitionPrograms(futureTree)) {
-            if (interest.programs.has(program.name)) continue;
-            interest.programs.add(program.name);
+          for (const program of future.programs) {
+            const key =
+              program.kind === 'transition'
+                ? 'gl:' + program.selection.name
+                : 'raster:' + program.variant;
+            if (interest.programs.has(key)) continue;
+            interest.programs.add(key);
             context.queue.offer({
               key: program,
               scope: interest,
@@ -238,7 +372,10 @@ export function createMaterializedJoinPreparation() {
                 const lease = await backend(interest.signal);
                 try {
                   interest.signal.throwIfAborted();
-                  await lease?.renderer.prepareGlTransition?.(program, interest.signal);
+                  if (program.kind === 'transition')
+                    await lease?.renderer.prepareGlTransition?.(program.selection, interest.signal);
+                  else
+                    await lease?.renderer.prepareRasterProgram?.(program.variant, interest.signal);
                 } finally {
                   lease?.release();
                 }
@@ -262,7 +399,7 @@ export function createMaterializedJoinPreparation() {
             ]);
             const demands = independentSourceDemands(
               input,
-              futureTree,
+              future,
               [...occupied].map((time) => resolveMaterializedOutputTree(plans, fps, time))
             );
             return demands.length ? runtime.prefetch!(demands, interest.signal, firstUse) : false;
@@ -288,8 +425,9 @@ export async function captureMaterializedSources(
     if (!project) throw new Error('Unprepared composition time.');
     return project;
   };
-  const exposures = resolveExposures(input, poses.leaves, projectAt);
-  const acquired = await acquireNativeSourceExposures(input, exposures, input.currentTime);
+  const { exposures, sources } = describeNativeOutput(input, root, projectAt);
+  if (!sources) return undefined;
+  const acquired = await acquireNativeSourceExposures(input, exposures, input.currentTime, sources);
   if (!acquired) return undefined;
   return {
     root,

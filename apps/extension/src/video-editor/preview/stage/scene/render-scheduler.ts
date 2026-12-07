@@ -1,6 +1,7 @@
 import {
   createReviewPreviewPresentation,
   createReviewPresentationPaintClock,
+  resolveBufferedSurfaceCapacity,
   ReviewObsoletePresentation,
 } from '../../../../workflows/video/preview-presentation';
 import { isPreviewFrameGpuIsolated } from '../../../../workflows/video/native-composition/source-frames';
@@ -13,11 +14,15 @@ import type {
   PreviewSceneImageResources,
 } from './types';
 import { resolvePreviewCompositionFrameSize } from '../../../../workflows/video/native-composition/canvas';
-import type { renderPreviewScene } from './render-preview';
+import { PreviewGpuSerialFallback, type renderPreviewScene } from './render-preview';
 import type { VideoCompositionCameraState } from '../../../../features/video/composition/types';
 
 export type PreviewSceneRenderJob = Parameters<typeof renderPreviewScene>[0] & {
   controller: AbortController;
+  /** Continuous transport position sampled with this playback request. */
+  transportTime?: number | undefined;
+  transportEnd?: number | undefined;
+  readAudioOutputDelay?: (() => number | undefined) | undefined;
   effectPreparationProject?: Parameters<typeof renderPreviewScene>[0]['project'] | undefined;
   /** Same frozen-time gesture permits ordered intermediate poses; hard context changes still abort. */
   transformInteraction?: { readonly clipId: string } | undefined;
@@ -58,6 +63,7 @@ type JobResources = {
 
 interface PreviewSceneRenderSchedulerOptions {
   maximumInFlight?: 1 | 2;
+  canBuffer?(): boolean;
   /** Recognized GPU failure defers fallback until all admitted jobs drain. */
   retrySerial?: (error: unknown) => boolean;
   /** Undefined retains serial admission. A promise owns at most one reserved playback frame. */
@@ -78,6 +84,27 @@ export function createPreviewSceneRenderScheduler(
 ): PreviewSceneRenderScheduler {
   let disposed = false;
   let latestJob: PreviewSceneRenderJob | undefined;
+  let bufferEpoch = 0;
+  let buffer:
+    | { epoch: number; time: number; at: number; lastSample: number; end: number; capacity: number }
+    | undefined;
+  const liveTime = () =>
+    buffer && Math.min(buffer.end, buffer.time + Math.max(0, performance.now() - buffer.at) / 1000);
+  const bufferCapacity = (job: PreviewSceneRenderJob) => {
+    const raster = job.previewRasterSize ?? resolvePreviewCompositionFrameSize(job);
+    return raster
+      ? resolveBufferedSurfaceCapacity(raster, job.framePresenter?.maximumPendingFrames ?? 0)
+      : 0;
+  };
+  const canBuffer = (job: PreviewSceneRenderJob) =>
+    Boolean(
+      job.isPlaybackFrame &&
+      job.transportTime !== undefined &&
+      job.sourceRuntime?.selected &&
+      bufferCapacity(job) >= 2 &&
+      job.previewRenderer === 'gpu' &&
+      args.canBuffer?.()
+    );
   let effectPreparation: EffectPreparation | null = null;
   const preparationQueue = createReviewFramePreparationScheduler(undefined, undefined, () => true);
   const resources = new WeakMap<PreviewSceneRenderJob, JobResources>();
@@ -174,6 +201,40 @@ export function createPreviewSceneRenderScheduler(
     allowImmediateCapture: (job) => job.sourceRuntime?.selected === true,
     allowPreparedPlayingFrames: true,
     maximumInFlight: () => (args.maximumInFlight === 2 ? 3 : 2),
+    maximumQueuedFrames: () => buffer?.capacity,
+    canBufferPlayback: () => (buffer && latestJob && canBuffer(latestJob) ? true : undefined),
+    bufferedDisplayClock: () => {
+      const time = liveTime();
+      return buffer && latestJob && time !== undefined
+        ? {
+            epoch: buffer.epoch,
+            mapRevision: latestJob.renderGeneration,
+            time: Math.max(0, time - (latestJob.readAudioOutputDelay?.() ?? 0)),
+            fps: latestJob.project.fps,
+          }
+        : undefined;
+    },
+    createBufferedSample: () => {
+      const time = liveTime();
+      const latest = latestJob;
+      const session = buffer;
+      if (!latest || !session || time === undefined || !canBuffer(latest)) return undefined;
+      const fps = latest.project.fps;
+      const next = Math.max(Math.round(session.lastSample * fps) + 1, Math.floor(time * fps)) / fps;
+      if (next >= session.end || next > time + session.capacity / fps) return undefined;
+      session.lastSample = next;
+      const controller = new AbortController();
+      const job = {
+        ...latest,
+        currentTime: next,
+        controller,
+        signal: controller.signal,
+        ...(latest.effectPreparation
+          ? { effectPreparation: { ...latest.effectPreparation, time: next } }
+          : {}),
+      };
+      return { scene: job, time: next };
+    },
     now: () => performance.now(),
     sampleTime: (request) => request!.scene.currentTime,
     publicationReady: () => true,
@@ -287,6 +348,8 @@ export function createPreviewSceneRenderScheduler(
           scheduler.wake();
         },
       });
+      if (buffer && canBuffer(job) && presentation && !presentation.output)
+        throw new PreviewGpuSerialFallback();
       const result: Completed = { presentation, transferred: false };
       return {
         value: result,
@@ -324,10 +387,40 @@ export function createPreviewSceneRenderScheduler(
 
   const submit = (job: PreviewSceneRenderJob) => {
     prepareEffectContext(job);
+    const previous = latestJob;
     latestJob = job;
+    if (canBuffer(job)) {
+      if (
+        buffer &&
+        previous &&
+        job.transportTime! >= buffer.time &&
+        buffer.end === Math.min(job.transportEnd ?? job.project.duration, job.project.duration) &&
+        sameRenderingContext(previous, job)
+      ) {
+        if (job.transportTime! > buffer.time) {
+          buffer.time = job.transportTime!;
+          buffer.at = performance.now();
+        }
+        scheduler.wake();
+        return;
+      }
+      buffer = {
+        epoch: ++bufferEpoch,
+        time: job.transportTime!,
+        at: performance.now(),
+        lastSample: job.currentTime,
+        capacity: bufferCapacity(job),
+        end: Math.min(job.transportEnd ?? job.project.duration, job.project.duration),
+      };
+    } else buffer = undefined;
     scheduler.update({
       scene: job,
-      generation: JSON.stringify([job.renderGeneration, job.runtimeVersion, job.layoutVersion]),
+      generation: JSON.stringify([
+        job.renderGeneration,
+        job.runtimeVersion,
+        job.layoutVersion,
+        buffer?.epoch,
+      ]),
       visible: true,
       playing: job.isPlaybackFrame,
       interacting: isTransformInteractionJob(job),
@@ -391,6 +484,9 @@ function renderInput(
     runtimeVersion: _runtime,
     layoutVersion: _layout,
     effectPreparationProject: _provenance,
+    transportTime: _transportTime,
+    transportEnd: _transportEnd,
+    readAudioOutputDelay: _audioClock,
     ...input
   } = job;
   return {
@@ -474,6 +570,7 @@ function sameRenderingContext(
     previous.canvas === next.canvas &&
     previous.stage === next.stage &&
     previous.framePresenter === next.framePresenter &&
+    previous.readAudioOutputDelay === next.readAudioOutputDelay &&
     previous.acquireGpuOutput === next.acquireGpuOutput &&
     (interaction || previous.onCameraPresented === next.onCameraPresented) &&
     previous.videoRefs === next.videoRefs &&

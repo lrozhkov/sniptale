@@ -15,7 +15,6 @@ import {
 } from '../../../../workflows/video/native-composition/canvas';
 import type { renderPreviewScene } from './render-preview';
 import type { PreviewScenePreparedFrame } from './types';
-import { createMaterializedJoinPreparation } from '../../../../workflows/video/native-composition/materializer-join-plan';
 
 type Input = Parameters<typeof renderPreviewScene>[0];
 /** Reuses the existing renderer for composition joins and bounded content clocks. */
@@ -24,7 +23,6 @@ export function createVideoPreviewCompositionJoinRenderer(
   prepareCurrent?: (input: Input) => Promise<PreviewScenePreparedFrame | undefined> | undefined
 ) {
   let disposed = false;
-  const joinPreparation = createMaterializedJoinPreparation();
   let projection: {
     project: VideoProject;
     plans: ReturnType<typeof resolveVideoProjectCompositionJoinPlans>;
@@ -45,11 +43,11 @@ export function createVideoPreviewCompositionJoinRenderer(
     previous?.materializer.dispose();
   };
   const clear = () => {
-    joinPreparation.clear();
     projection = null;
     releaseSampler();
   };
   const usesMaterializedScene = (input: Input) => {
+    if (input.sourceRuntime?.selected) return true;
     if (projection?.project !== input.project) {
       projection = {
         project: input.project,
@@ -122,7 +120,6 @@ export function createVideoPreviewCompositionJoinRenderer(
       input.signal?.throwIfAborted();
       if (disposed) throw new Error('Preview composition owner is disposed.');
       const materialized = usesMaterializedScene(input);
-      joinPreparation.observe(input, projection!.plans);
       if (!materialized) return prepareCurrent?.(input);
       if (!input.sourceRuntime?.selected) return undefined;
       const session = sessionFor(input);

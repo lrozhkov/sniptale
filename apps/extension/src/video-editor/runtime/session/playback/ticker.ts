@@ -1,7 +1,6 @@
 import { useEffect } from 'react';
 import type { MutableRefObject } from 'react';
 import type { VideoProject } from '../../../../features/video/project/types/index';
-import type { VideoEditorPlaybackRange } from '../../../interaction/playback/range';
 import { restartPlaybackRange, startPlaybackSession } from './session';
 import type {
   PlaybackHandlers,
@@ -14,13 +13,6 @@ import {
   resolvePlaybackPublishIntervalMs,
   shouldPublishPlaybackTime,
 } from './cadence';
-
-function isPlaybackRangeRestart(
-  nextTime: number,
-  playbackRange: PlaybackLatestState['playbackRange']
-): playbackRange is VideoEditorPlaybackRange {
-  return playbackRange !== null && nextTime >= playbackRange.end;
-}
 
 interface PlaybackTickerParams {
   handlersRef: MutableRefObject<PlaybackHandlers>;
@@ -44,16 +36,17 @@ function runPlaybackTick(
   const latest = params.latestStateRef.current;
   if (!playback || !latest.project) return false;
   const nextTime = resolvePlaybackTickTime(params.playbackRef, now);
-  if (isPlaybackRangeRestart(nextTime, latest.playbackRange)) {
-    if (latest.playbackRange.loop === false) {
-      params.previewRuntimeRef.current?.present(latest.playbackRange.end);
+  const range = latest.playbackRange;
+  if (range && nextTime >= range.end) {
+    if (range.loop === false) {
+      params.previewRuntimeRef.current?.present(range.end);
       params.handlersRef.current.setPlaying(false);
-      params.handlersRef.current.setCurrentTime(latest.playbackRange.end);
+      params.handlersRef.current.setCurrentTime(range.end);
       return false;
     }
-    restartPlaybackRange(params.playbackRef, params.handlersRef, latest.playbackRange);
-    params.previewRuntimeRef.current?.present(latest.playbackRange.start);
-    state.lastPresentedTime = latest.playbackRange.start;
+    restartPlaybackRange(params.playbackRef, params.handlersRef, range);
+    params.previewRuntimeRef.current?.present(range.start, range.start, range.end);
+    state.lastPresentedTime = range.start;
     return true;
   }
   if (nextTime >= latest.project.duration) {
@@ -64,7 +57,11 @@ function runPlaybackTick(
   }
   const frameTime = resolvePlaybackFrameTime(nextTime, latest.project.duration, latest.project.fps);
   if (frameTime !== state.lastPresentedTime) {
-    params.previewRuntimeRef.current?.present(frameTime);
+    params.previewRuntimeRef.current?.present(
+      frameTime,
+      nextTime,
+      range?.end ?? latest.project.duration
+    );
     state.lastPresentedTime = frameTime;
   }
   if (shouldPublishPlaybackTime(now, state.lastPublishedAt, latest.project.fps)) {

@@ -27,6 +27,7 @@ import { placeMaterialWithTelemetry } from '../../runtime/commands/material-plac
 import {
   getCurrentVideoEditorProjectSnapshot,
   getCurrentVideoEditorCurrentTime,
+  subscribeVideoEditorPlaybackTime,
 } from '../../runtime/controller/store';
 import {
   VideoEditorWorkspaceHeader,
@@ -48,7 +49,6 @@ import {
 } from '../../runtime/controller/composition/hooks';
 import {
   useVideoEditorEffectEditingPort,
-  useVideoEditorPlaybackPort,
   useVideoEditorProjectLifecyclePort,
   useVideoEditorTimelineEditingPort,
 } from '../../runtime/controller/store';
@@ -365,11 +365,22 @@ function WorkspaceLibraryPanel(
   );
 }
 
-/** Keep high-frequency time updates inside the montage stage instead of its materials owner. */
+const noTimeSubscription = () => () => {};
+const readPlayingTime = () => null;
+
+/** Live frames receive the transport directly. Paused navigation uses the editor time store. */
 function WorkspacePreviewStage(
   props: Omit<React.ComponentProps<typeof PreviewStage>, 'currentTime'>
 ) {
-  const currentTime = useVideoEditorPlaybackPort((port) => port.currentTime);
+  const live = props.isPlaying && props.previewMode !== 'cache';
+  const readTime = live ? readPlayingTime : getCurrentVideoEditorCurrentTime;
+  const pausedTime = React.useSyncExternalStore<number | null>(
+    live ? noTimeSubscription : subscribeVideoEditorPlaybackTime,
+    readTime,
+    readTime
+  );
+  const playStart = React.useMemo(getCurrentVideoEditorCurrentTime, [live, props.project.id]);
+  const currentTime = pausedTime ?? playStart;
   return <PreviewStage {...props} currentTime={currentTime} />;
 }
 

@@ -155,6 +155,8 @@ function sourceSession(
     invalidate: vi.fn(),
     update: vi.fn(),
     readyFrameCount: vi.fn(() => 12),
+    wake: vi.fn(),
+    withdraw: vi.fn(),
   });
   const binding = {
     source: { sourceWidth: 2, sourceHeight: 2, draw: vi.fn() },

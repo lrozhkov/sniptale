@@ -123,8 +123,9 @@ it.each(['sync', 'async'] as const)(
 it('forwards the selected source handle through mounted direct requests without HTML readiness', async () => {
   vi.useRealTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const clip = createVideoClip();
-  const project = createProject([clip]);
+  const clip = createVideoClip({ id: 'outgoing', duration: 2 });
+  const next = createVideoClip({ id: 'incoming', startTime: 2, duration: 2 });
+  const project = createProject([clip, next]);
   const runtime = job().sourceRuntime!;
   const enqueue = vi.fn((_job: unknown) => () => undefined);
   vi.spyOn(schedulerOwner, 'createPreviewSceneRenderScheduler').mockReturnValue({
@@ -171,6 +172,10 @@ it('forwards the selected source handle through mounted direct requests without 
     act(() => request?.(1.05));
     expect(enqueue).toHaveBeenCalledOnce();
     expect(enqueue.mock.calls[0]?.[0]).toMatchObject({ currentTime: 1.05, sourceRuntime: runtime });
+    // The transport can cross the cut before React commits the incoming controls.
+    act(() => request?.(2));
+    expect(enqueue).toHaveBeenCalledTimes(2);
+    expect(enqueue.mock.calls[1]?.[0]).toMatchObject({ currentTime: 2, sourceRuntime: runtime });
   } finally {
     act(() => root.unmount());
     container.remove();

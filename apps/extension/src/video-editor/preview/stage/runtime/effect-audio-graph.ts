@@ -1,3 +1,4 @@
+import { readAudioContextOutputDelay } from '../../../../workflows/video-review/audio-playback-engine';
 import { renderTempoBuffer } from '../../../../features/video/audio/tempo-buffer';
 import type { EffectRuntimeAudioPlan } from '../../../../features/video/composition/effect-runtime/audio/plan';
 import { decodeEffectAudio } from '../../../../features/video/composition/effect-runtime/media/decode';
@@ -18,6 +19,7 @@ export interface PreviewEffectAudioNode {
 
 export interface PreviewEffectAudioGraph {
   readonly currentTime: number;
+  readOutputDelay?(): number | undefined;
   close(): Promise<void>;
   decode(blob: Blob, mimeType: string, rate?: number): Promise<PreviewEffectAudioBuffer>;
   resume(): Promise<void>;
@@ -81,6 +83,10 @@ class BrowserEffectAudioGraph implements PreviewEffectAudioGraph {
 
   get currentTime(): number {
     return this.context.currentTime;
+  }
+
+  readOutputDelay() {
+    return readAudioContextOutputDelay(this.context);
   }
 
   async close(): Promise<void> {

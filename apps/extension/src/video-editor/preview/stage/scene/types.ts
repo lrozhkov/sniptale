@@ -36,7 +36,12 @@ export interface PreviewStageCanvasSceneParams {
   framePresenterRef?: React.RefObject<GpuPreviewFramePresenter | null>;
   currentTime: number;
   /** Borrows the mounted renderer's playback request until its cleanup runs. */
-  registerPlaybackRequest?: ((request: (time: number) => void) => () => void) | undefined;
+  readAudioOutputDelay?: (() => number | undefined) | undefined;
+  registerPlaybackRequest?:
+    | ((
+        request: (time: number, transportTime?: number, transportEnd?: number) => void
+      ) => () => void)
+    | undefined;
   onCameraPresented?: ((camera: VideoCompositionCameraState, time: number) => void) | undefined;
   effectRuntimeFeedback: PreviewEffectRuntimeFeedback;
   imageBank: Record<string, HTMLImageElement>;

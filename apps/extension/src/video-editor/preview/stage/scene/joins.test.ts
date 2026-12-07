@@ -10,7 +10,11 @@ import {
 import type { VideoPreviewFrameMaterializer } from '../../cache/materializer';
 import type { renderPreviewScene } from './render-preview';
 import { createVideoPreviewCompositionJoinRenderer } from './joins';
+import { createNativeCompositionPreparation } from '../../../../workflows/video/native-composition/materializer-join-plan';
+import { resolveVideoProjectCompositionJoinPlans } from '../../../../features/video/project/scene/joins';
 import { createReviewFramePreparationScheduler } from '../../../../workflows/video/preview-frame-preparation';
+import { createVideoProjectMotionRegion } from '../../../../features/video/project/motion';
+import { DEFAULT_CAMERA_DEPTH } from '../../../../features/video/project/motion/spatial';
 import { createGlTransitionSelection } from '../../../../features/video/project/transition/gl-catalog';
 
 const media = vi.hoisted(() => ({ create: vi.fn() }));
@@ -51,13 +55,27 @@ function fixture() {
   context.fillStyle = '#ff000080';
   context.fillRect(0, 0, 16, 8);
   const renderFrame = vi.fn<VideoPreviewFrameMaterializer['renderFrame']>(async () => frame);
-  const dispose = vi.fn();
+  const preparation = createNativeCompositionPreparation();
+  const dispose = vi.fn(() => preparation.clear());
   const updateProject = vi.fn(() => true);
   media.create.mockReturnValue({
     canvas: frame,
     renderFrame,
     dispose,
     updateProject,
+    prepareFrame: vi.fn(async (input: Parameters<typeof renderPreviewScene>[0]) => {
+      preparation.observe(input, resolveVideoProjectCompositionJoinPlans(input.project));
+      return {
+        draw: async (job: Parameters<typeof renderPreviewScene>[0]) => ({
+          canvas: await renderFrame(job.currentTime, job.signal!, job.cameraOverride),
+          presentation: {
+            camera: resolveVideoCompositionFrame(input.project, job.currentTime).camera,
+            time: job.currentTime,
+          },
+        }),
+        release: vi.fn(),
+      };
+    }),
     renderFrameWithPresentation: vi.fn(
       async (
         time: number,
@@ -142,12 +160,13 @@ it('declares held media before its bookend while the ordinary scene publishes', 
   try {
     await owner.prepare(input);
     await owner.render(input);
-    expect(f.raw).toHaveBeenCalledOnce();
+    expect(f.raw).not.toHaveBeenCalled();
+    expect(f.renderFrame).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(prefetch).toHaveBeenCalledOnce());
     const [demands, signal] = prefetch.mock.calls[0]!;
     expect(demands.map((demand) => demand.time)).toEqual([1 - 1 / input.project.fps, 1]);
     expect(demands.every((demand) => demand.url === f.live.src)).toBe(true);
-    expect(media.create).not.toHaveBeenCalled();
+    expect(media.create).toHaveBeenCalledOnce();
     await owner.prepare({ ...input, currentTime: 0.4 });
     expect(prefetch).toHaveBeenCalledOnce();
     controller.abort();
@@ -202,8 +221,9 @@ it('offers the next placement at the end of a hold through the same first-use qu
   expect(prefetch.mock.calls[0]![0]).toMatchObject([
     { cursor: 'clip:next', time: 4, url: f.live.src },
   ]);
-  expect(f.raw).toHaveBeenCalledOnce();
-  expect(media.create).not.toHaveBeenCalled();
+  expect(f.raw).not.toHaveBeenCalled();
+  expect(f.renderFrame).toHaveBeenCalledOnce();
+  expect(media.create).toHaveBeenCalledOnce();
 });
 
 it('keeps an ordinary frame available when a future bookend has no sample on the output grid', async () => {
@@ -232,9 +252,10 @@ it('keeps an ordinary frame available when a future bookend has no sample on the
   };
   await f.owner.prepare(input);
   await f.owner.render(input);
-  expect(f.raw).toHaveBeenCalledOnce();
+  expect(f.raw).not.toHaveBeenCalled();
+  expect(f.renderFrame).toHaveBeenCalledOnce();
   expect(input.sourceRuntime.prefetch).not.toHaveBeenCalled();
-  expect(media.create).not.toHaveBeenCalled();
+  expect(media.create).toHaveBeenCalledOnce();
 });
 
 it('preserves the first use of a placement when a second overlay starts in the same lookahead', async () => {
@@ -318,7 +339,8 @@ it('prepares the declared transition program on the mounted device while its fut
         expect.any(AbortSignal)
       );
     });
-    expect(f.raw).toHaveBeenCalledOnce();
+    expect(f.raw).not.toHaveBeenCalled();
+    expect(f.renderFrame).toHaveBeenCalledOnce();
     expect(release).not.toHaveBeenCalled();
     controller.abort();
     programGate.resolve();
@@ -632,17 +654,16 @@ it('uses ordinary prepared frame ownership for an admitted windowed source', asy
     currentTime: 2.2,
     sourceRuntime: { selected: true, acquire: vi.fn(async () => null) },
   };
-  const release = vi.fn();
-  const prepare = vi.fn(async (value: typeof f.input) => ({ input: value, release }));
+  const prepare = vi.fn();
   const owner = createVideoPreviewCompositionJoinRenderer(f.raw, prepare);
   owners.push(owner);
   const prepared = await owner.prepare(input);
-  expect(prepare).toHaveBeenCalledWith(input);
+  expect(prepare).not.toHaveBeenCalled();
   await owner.render(prepared!.input);
-  expect(f.raw).toHaveBeenCalledWith(input);
-  expect(media.create).not.toHaveBeenCalled();
+  expect(f.raw).not.toHaveBeenCalled();
+  expect(media.create).toHaveBeenCalledOnce();
+  expect(f.renderFrame).toHaveBeenCalledWith(2.2, expect.any(AbortSignal), undefined);
   prepared?.release();
-  expect(release).toHaveBeenCalledOnce();
 });
 
 it('captures direct cut requests with the current source owner and output deadline', async () => {
@@ -721,11 +742,115 @@ it('captures a cut on the mounted session and keeps that session across an ordin
   }
   expect(capture.release).toHaveBeenCalledOnce();
   await f.owner.render({ ...input, currentTime: 2 });
-  expect(f.raw).toHaveBeenCalledOnce();
+  expect(f.raw).not.toHaveBeenCalled();
+  expect(prepareFrame).toHaveBeenCalledTimes(2);
   expect(f.dispose).not.toHaveBeenCalled();
   const next = await f.owner.prepare({ ...input, currentTime: 1.05 });
   expect(media.create).toHaveBeenCalledOnce();
   next?.release();
   f.owner.dispose();
   expect(f.dispose).toHaveBeenCalledOnce();
+});
+
+it('prepares and draws ordinary, transition and succeeding frames on one composition owner', async () => {
+  const f = fixture();
+  const capture = vi.fn(async (_input: typeof f.input) => ({
+    draw: vi.fn(async (job: typeof f.input) => ({
+      canvas: f.frame,
+      presentation: {
+        camera: resolveVideoCompositionFrame(job.project, job.currentTime).camera,
+        time: job.currentTime,
+      },
+    })),
+    release: vi.fn(),
+  }));
+  media.create.mockImplementation(() => ({
+    prepareFrame: capture,
+    updateProject: f.updateProject,
+    dispose: f.dispose,
+  }));
+  const runtime = { selected: true, acquire: vi.fn() };
+  const ordinary = vi.fn(async (input: typeof f.input) => ({ input, release: vi.fn() }));
+  const owner = createVideoPreviewCompositionJoinRenderer(f.raw, ordinary);
+  owners.push(owner);
+  for (const time of [0.5, 0.8, 1, 1.15, 1.25, 2]) {
+    const frame = { ...f.input, currentTime: time, sourceRuntime: runtime, isPlaybackFrame: true };
+    const prepared = await owner.prepare(frame);
+    try {
+      const result = await owner.render(prepared!.input);
+      expect(result).toMatchObject({ time });
+    } finally {
+      prepared?.release();
+    }
+  }
+  expect(capture.mock.calls.map(([input]) => input.currentTime)).toEqual([
+    0.5, 0.8, 1, 1.15, 1.25, 2,
+  ]);
+  expect(media.create).toHaveBeenCalledOnce();
+  expect(ordinary).not.toHaveBeenCalled();
+  expect(f.raw).not.toHaveBeenCalled();
+  expect(f.dispose).not.toHaveBeenCalled();
+  owner.dispose();
+  expect(f.dispose).toHaveBeenCalledOnce();
+});
+
+it('offers the actual first spatial program through the same composition dependency queue', async () => {
+  const f = fixture();
+  f.input.project.compositionJoins = [];
+  f.input.project.motionRegions = [
+    {
+      ...createVideoProjectMotionRegion(f.input.project, 1),
+      duration: 1,
+      zoomInDuration: 0,
+      zoomOutDuration: 0,
+      depthOfField: { ...DEFAULT_CAMERA_DEPTH, enabled: true },
+    },
+  ];
+  const controller = new AbortController();
+  const pending = Promise.withResolvers<void>();
+  const compile = vi.fn(() => pending.promise);
+  const release = vi.fn();
+  const queue = createReviewFramePreparationScheduler();
+  const offered = vi.spyOn(queue, 'offer');
+  queue.observe(0.4);
+  const runtime = { selected: true, acquire: vi.fn() };
+  const input = {
+    ...f.input,
+    currentTime: 0.4,
+    isPlaybackFrame: true,
+    sourceRuntime: runtime,
+    gpuPreview: {
+      render: vi.fn(),
+      dispose: vi.fn(),
+      acquireCompositionBackend: vi.fn(async () => ({
+        renderer: {
+          allocatedBytes: 0,
+          render: vi.fn(),
+          dispose: vi.fn(),
+          prepareRasterProgram: compile,
+        },
+        release,
+      })),
+    },
+    effectPreparation: {
+      context: { project: f.input.project, signal: controller.signal, queue },
+      project: f.input.project,
+      time: 0.4,
+    },
+  };
+  try {
+    const frame = await f.owner.prepare(input);
+    await f.owner.render(frame!.input);
+    frame?.release();
+    expect(f.renderFrame).toHaveBeenCalledOnce();
+    expect(offered).toHaveBeenCalledWith(expect.objectContaining({ firstUse: 1 }));
+    await vi.waitFor(() =>
+      expect(compile).toHaveBeenCalledWith('raster-effects', expect.any(AbortSignal))
+    );
+    expect(release).not.toHaveBeenCalled();
+  } finally {
+    controller.abort();
+    pending.resolve();
+  }
+  await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
 });

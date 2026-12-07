@@ -1,3 +1,4 @@
+import { resolveBufferedSurfaceCapacity } from '../../workflows/video/preview-presentation';
 import { reviewGpuPreviewConcurrency } from '../../workflows/video-review/gpu-preview';
 import { reviewGpuPreviewAllocation } from '../../workflows/video-review/gpu-preview-geometry';
 import {
@@ -45,7 +46,8 @@ export function reviewPreviewReadyFrameCapacity(
       (count) => (count + 4) * pixels * 4 <= budget
     );
   }
-  return ([7, 6, 5] as const).find((count) => (count + 1) * pixels * 8 <= budget);
+  const capacity = resolveBufferedSurfaceCapacity(backing, 7);
+  return ([7, 6, 5] as const).find((count) => count <= capacity);
 }
 
 /** The ledger owns all overlapping source, camera, transition and front-buffer reservations. */

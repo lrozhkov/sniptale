@@ -371,3 +371,39 @@ it('rechecks the same pixel admission at a later executor slot grant', () => {
   expect(stillAdmissible?.()).toBe(false);
   pending.resolve();
 });
+
+it('cancels an expired advisory owner without lending its physical slot before settlement', async () => {
+  const f = fixture(undefined, () => true);
+  const pending = Promise.withResolvers<void>();
+  const first = {
+    ...f.demand(
+      2,
+      vi.fn(() => pending.promise)
+    ),
+    rendersPixels: true as const,
+    expire: vi.fn(),
+  };
+  const next = {
+    ...f.demand(
+      3,
+      vi.fn(() => Promise.resolve())
+    ),
+    rendersPixels: true as const,
+  };
+  f.scheduler.observe(1);
+  f.scheduler.offer(first);
+  f.scheduler.offer(next);
+  f.step();
+  expect(first.tryStart).toHaveBeenCalledOnce();
+  f.scheduler.observe(2);
+  f.scheduler.observe(2.1);
+  f.step();
+  expect(first.expire).toHaveBeenCalledOnce();
+  expect(first.release).not.toHaveBeenCalled();
+  expect(next.tryStart).not.toHaveBeenCalled();
+  pending.resolve();
+  await pending.promise;
+  f.step();
+  expect(first.release).toHaveBeenCalledOnce();
+  expect(next.tryStart).toHaveBeenCalledOnce();
+});

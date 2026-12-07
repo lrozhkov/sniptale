@@ -11,6 +11,7 @@ import { VideoEditorWorkspaceCanvas } from './canvas';
 
 const preview: VideoEditorPreviewController = createPreviewController();
 const upperRender = vi.fn();
+const stageRender = vi.fn();
 const materialsRender = vi.fn();
 const layout = {
   workspaceSplitRef: createRef<HTMLDivElement>(),
@@ -39,9 +40,10 @@ vi.mock('./materials', () => ({
   },
 }));
 vi.mock('../../preview/stage', () => ({
-  PreviewStage: ({ currentTime }: { currentTime: number }) => (
-    <output data-testid="stage-time">{currentTime}</output>
-  ),
+  PreviewStage: ({ currentTime }: { currentTime: number }) => {
+    stageRender(currentTime);
+    return <output data-testid="stage-time">{currentTime}</output>;
+  },
 }));
 
 afterEach(() => {
@@ -117,6 +119,43 @@ it('updates the stage across forward and backward seeks without rerendering its 
       expect(materialsRender).toHaveBeenCalledTimes(materialRenders);
     }
   } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('keeps the mounted Live stage and its materials off the playback clock and restores paused seeking', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const state = useVideoEditorStore.getState();
+  state.setProject(
+    createVideoProjectFromRecording({
+      recordingId: 'live-clock',
+      filename: 'clock.webm',
+      width: 160,
+      height: 90,
+      duration: 10,
+      mimeType: 'video/webm',
+      size: 1,
+    })
+  );
+  state.setCurrentTime(1);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  try {
+    Object.assign(preview.transport, { isPlaying: true });
+    await act(async () => root.render(<VideoEditorWorkspaceCanvas {...workspaceProps()} />));
+    const stage = stageRender.mock.calls.length;
+    const upper = upperRender.mock.calls.length;
+    const materials = materialsRender.mock.calls.length;
+    for (const time of [1.1, 1.2, 1.3, 1.4]) act(() => state.setCurrentTime(time));
+    expect(stageRender).toHaveBeenCalledTimes(stage);
+    expect(upperRender).toHaveBeenCalledTimes(upper);
+    expect(materialsRender).toHaveBeenCalledTimes(materials);
+    Object.assign(preview.transport, { isPlaying: false });
+    await act(async () => root.render(<VideoEditorWorkspaceCanvas {...workspaceProps()} />));
+    act(() => state.setCurrentTime(0.5));
+    expect(container.querySelector('[data-testid="stage-time"]')?.textContent).toBe('0.5');
+  } finally {
+    Object.assign(preview.transport, { isPlaying: false });
     act(() => root.unmount());
   }
 });

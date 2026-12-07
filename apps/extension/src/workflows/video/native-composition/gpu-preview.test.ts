@@ -1384,12 +1384,12 @@ it('refuses another CPU encoding before the pending frame actually submits', asy
   if (output && typeof output === 'object') output.release();
 });
 
-it('updates advisory preparation only after successful rendering on its actual provider', async () => {
-  const update = vi.fn(),
+it('draws a frame without independently admitting future annotation work', async () => {
+  const start = vi.fn(),
     dispose = vi.fn();
   const createPreparation = vi
     .spyOn(effectPreparation, 'createNativeEffectPreparation')
-    .mockReturnValue({ update, dispose });
+    .mockReturnValue({ start, dispose });
   const f = fixture();
   const context = { project: f.input.project, signal: new AbortController().signal };
   const input = {
@@ -1400,17 +1400,11 @@ it('updates advisory preparation only after successful rendering on its actual p
   f.render.mockReturnValueOnce(fence.promise);
   const pending = f.owner.render(input, f.passes, f.finish, () => false);
   await vi.waitFor(() => expect(f.render).toHaveBeenCalledOnce());
-  expect(update).not.toHaveBeenCalled();
+  expect(start).not.toHaveBeenCalled();
   fence.resolve(f.bitmap);
   await expect(pending).resolves.toBe(true);
-  expect(update).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({
-      project: input.project,
-      canvas: input.canvas,
-      effectPreparation: input.effectPreparation,
-    }),
-    await f.create.mock.results[0]!.value
-  );
+  expect(start).not.toHaveBeenCalled();
+  expect(f.owner.prepareAnnotation).toBe(start);
   f.owner.dispose();
   expect(dispose).toHaveBeenCalledOnce();
   createPreparation.mockRestore();

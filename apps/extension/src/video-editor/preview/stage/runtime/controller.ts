@@ -193,13 +193,16 @@ function usePreviewStageTimeline(params: PreviewStageProps) {
     currentTime: params.currentTime,
     isPlaying: params.isPlaying,
     projectId: params.project.id,
+    liveProject: params.isPlaying && params.previewMode !== 'cache' ? params.project : undefined,
     fps: resolveVideoEditorPreviewFrameRate(params.project.fps, params.previewFrameRate),
   });
   const transient = usePreviewStageTransientTransform(params.project, {
     currentTime: presentation.currentTime,
     pause: params.onPausePlayback,
   });
-  return { presentation, transient };
+  const playbackTime =
+    params.isPlaying && params.previewMode !== 'cache' ? presentation.playbackTime : undefined;
+  return { presentation, transient, playbackTime };
 }
 
 function usePreviewCompositionProject(project: VideoProject): VideoProject {
@@ -222,18 +225,21 @@ function usePreviewCompositionProject(project: VideoProject): VideoProject {
 
 export function usePreviewStageRuntime(params: PreviewStageProps) {
   const project = usePreviewCompositionProject(params.project);
-  const { presentation, transient } = usePreviewStageTimeline({ ...params, project });
+  const { presentation, transient, playbackTime } = usePreviewStageTimeline({ ...params, project });
   const effectRuntimeFeedback = usePreviewEffectRuntimeFeedback();
   const cursorPreparation = useCursorTrajectoryProject(
     transient.previewProject,
     transient.currentTime,
     undefined,
-    effectRuntimeFeedback
+    effectRuntimeFeedback,
+    playbackTime
   );
   const cursorProject = useRecordingEventsProject(
     cursorPreparation.project,
     transient.currentTime,
-    effectRuntimeFeedback
+    effectRuntimeFeedback,
+    undefined,
+    playbackTime
   );
   const previewProject = useMemo(
     () => ({
@@ -269,6 +275,7 @@ export function usePreviewStageRuntime(params: PreviewStageProps) {
     isPlaying: params.isPlaying,
     mutePreviewAudio: params.mutePreviewAudio ?? false,
     onPresentationTime: presentation.present,
+    playbackTime,
     playbackRange: params.playbackRange,
     previewExactFrameCache,
     previewMode: params.previewMode,
@@ -288,6 +295,8 @@ export function usePreviewStageRuntime(params: PreviewStageProps) {
       onCameraPresented: surface.onCameraPresented,
       canRenderCursorFrame: cursorPreparation.canRender,
       registerPlaybackRequest: presentation.registerPlaybackRequest,
+      readAudioOutputDelay: params.mutePreviewAudio ? undefined : media.readOutputDelay,
+      playbackTime,
       onBeginEffectAnchorDrag: transient.onBeginEffectAnchorDrag,
       onPreviewEffectAnchors: transient.onPreviewEffectAnchors,
       onPreviewEffectControls: transient.onPreviewEffectControls,

@@ -1,3 +1,4 @@
+import type { VideoEditorPlaybackTimeSource } from '../../../contracts/controller-store';
 import { useViewportPanGesture } from '@sniptale/ui/viewport-pan';
 import { LoaderCircle, Pause, Play, X } from 'lucide-react';
 import {
@@ -6,6 +7,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type RefObject,
   type PointerEvent,
 } from 'react';
@@ -82,6 +84,7 @@ export function usePreviewStageFullscreen(frameRef: RefObject<HTMLElement | null
 
 interface PreviewStageFullscreenTransportProps {
   currentTime: number;
+  playbackTime?: VideoEditorPlaybackTimeSource | undefined;
   duration: number;
   isPlaying: boolean;
   isPreparing?: boolean | undefined;
@@ -93,7 +96,15 @@ interface PreviewStageFullscreenTransportProps {
   onZoomChange?: ((zoom: VideoEditorPreviewZoom) => void) | undefined;
 }
 
+const noTimeSubscription = () => () => {};
+
 export function PreviewStageFullscreenTransport(props: PreviewStageFullscreenTransportProps) {
+  const readTime = props.playbackTime?.getSnapshot ?? (() => props.currentTime);
+  const currentTime = useSyncExternalStore(
+    props.playbackTime?.subscribe ?? noTimeSubscription,
+    readTime,
+    readTime
+  );
   const range = props.playbackRange ?? { start: 0, end: props.duration };
   const playLabel = translate(
     props.isPlaying || props.isPreparing
@@ -126,7 +137,7 @@ export function PreviewStageFullscreenTransport(props: PreviewStageFullscreenTra
         max={range.end}
         disabled={range.end <= range.start}
         step={0.01}
-        value={Math.min(range.end, Math.max(range.start, props.currentTime))}
+        value={Math.min(range.end, Math.max(range.start, currentTime))}
         aria-label={translate('videoEditor.stage.fullscreenSeek')}
         onChange={(event) => props.onSeek(Number(event.currentTarget.value))}
         data-ui="video-editor.preview.fullscreen-seek"
@@ -144,7 +155,7 @@ export function PreviewStageFullscreenTransport(props: PreviewStageFullscreenTra
             : undefined
         }
       >
-        {formatPreciseTime(props.currentTime)} / {formatPreciseTime(props.duration)}
+        {formatPreciseTime(currentTime)} / {formatPreciseTime(props.duration)}
       </span>
       <div
         role="group"
