@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { withIndexedRowProjections } from './indexed-row-projections';
-import { ROW_REFERENCE_FIELD } from './row-index-contract';
+import { ROW_REFERENCE_FIELD, UNKNOWN_HISTORY_REFERENCES } from './row-index-contract';
 
 function databaseFixture() {
   const rows = new Map<string, unknown>();
@@ -523,4 +523,56 @@ it('refuses direct mutations on image_workspace_summaries through shortcuts, tra
   expect(f.source.add).not.toHaveBeenCalled();
   expect(f.source.delete).not.toHaveBeenCalled();
   expect(f.source.clear).not.toHaveBeenCalled();
+});
+
+it('keeps untrusted direct workspace writes conservative with unknown history references', async () => {
+  const tables = new Map<string, Map<string, unknown>>([
+    ['video_workspaces', new Map()],
+    ['video_workspace_history', new Map()],
+  ]);
+  const db = withIndexedRowProjections({
+    transaction: () => ({
+      done: Promise.resolve(),
+      abort: () => undefined,
+      objectStore: (name: string) => ({
+        get: async (key: IDBValidKey) => structuredClone(tables.get(name)!.get(String(key))),
+        index: () => ({
+          getAll: async (id: IDBValidKey) =>
+            structuredClone(
+              [...tables.get(name)!.values()].filter((r) => isRecord(r) && r['aggregateId'] === id)
+            ),
+        }),
+        put: async (value: unknown) => {
+          if (!isRecord(value) || typeof value['aggregateId'] !== 'string')
+            throw new Error('Bad row');
+          const key =
+            name === 'video_workspace_history'
+              ? JSON.stringify([value['aggregateId'], value['ordinal']])
+              : value['aggregateId'];
+          tables.get(name)!.set(key, structuredClone(value));
+          return key;
+        },
+        openCursor: async () => null,
+      }),
+    }),
+    put: async (_name: string, _value: unknown) => '',
+    get: async (name: string, key: string): Promise<unknown> =>
+      structuredClone(tables.get(name)!.get(key)),
+  });
+  await db.put('video_workspace_history', { aggregateId: 'review', ordinal: 0, advanced: {} });
+  expect(tables.get('video_workspace_history')!.get('["review",0]')).toHaveProperty(
+    ROW_REFERENCE_FIELD,
+    [UNKNOWN_HISTORY_REFERENCES]
+  );
+  await db.put('video_workspaces', {
+    aggregateId: 'review',
+    formatVersion: 5,
+    historyStart: 0,
+    historyLength: 1,
+    [ROW_REFERENCE_FIELD]: ['media:forged'],
+  });
+  expect(tables.get('video_workspaces')!.get('review')).toHaveProperty(ROW_REFERENCE_FIELD, [
+    UNKNOWN_HISTORY_REFERENCES,
+  ]);
+  expect(await db.get('video_workspaces', 'review')).not.toHaveProperty(ROW_REFERENCE_FIELD);
 });

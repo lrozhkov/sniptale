@@ -16,6 +16,7 @@ import {
 import { enqueuePrivateSourceRetirement } from '../assets/private-source-retention';
 import {
   readWorkspaceStorage,
+  readWorkspaceStorageWithInspection,
   readWorkspaceEffectSnapshots,
   replaceWorkspaceStorage,
   writeWorkspaceStorage,
@@ -106,11 +107,14 @@ import type {
   VideoWorkspaceProjectCreationAcknowledgement,
 } from './contracts';
 import {
+  alignWorkspaceHistoryOperations,
   inspectVideoWorkspace,
   type VideoWorkspaceDiagnostic,
+  parseAdmittedVideoWorkspace,
   parseVideoWorkspace,
   parseVideoWorkspaceDraft,
   prepareCanonicalVideoWorkspaceAppend,
+  prepareCanonicalWarmVideoWorkspaceSave,
 } from './parser';
 import { readVideoReviewIdentity } from './identity';
 
@@ -195,14 +199,24 @@ type AdmittedWorkspaceSnapshot = {
 async function readSnapshot(
   tx: Transaction,
   aggregateId: string,
-  operationLifetime: ReviewOperationLifetime = 'retained'
+  operationLifetime: ReviewOperationLifetime = 'retained',
+  alignWith?: VideoWorkspace
 ): Promise<AdmittedWorkspaceSnapshot | null> {
-  const storage = await readWorkspaceStorage(tx, aggregateId);
+  const { storage, inspected } = await readWorkspaceStorageWithInspection(
+    tx,
+    aggregateId,
+    operationLifetime,
+    alignWith
+  );
   const raw = storage.logical;
   const rawDraft: unknown = await tx.objectStore(VIDEO_WORKSPACE_DRAFTS_STORE).get(aggregateId);
   if (raw === undefined && rawDraft === undefined) return null;
-  const { workspace, document, failure } = inspectVideoWorkspace(raw, operationLifetime);
+  const { workspace, document, failure } =
+    inspected ?? inspectVideoWorkspace(raw, operationLifetime);
   if (!workspace || !document) throw new VideoWorkspaceError('invalid', failure ?? undefined);
+  if (!inspected && operationLifetime === 'transient' && alignWith) {
+    alignWorkspaceHistoryOperations(workspace, alignWith);
+  }
   if (workspace.aggregateId !== aggregateId)
     throw new VideoWorkspaceError('invalid', { check: 'workspace-identity', reason: 'invalid' });
   const draft =
@@ -275,9 +289,10 @@ async function mutate<T extends object>(
   options: {
     firstSourceMediaId?: string | undefined;
     previousOperationLifetime?: ReviewOperationLifetime;
+    previousAlignWith?: VideoWorkspace | undefined;
   } = {}
 ): Promise<T & { readonly checkpointReceipt?: SyncCheckpointReceipt }> {
-  const { firstSourceMediaId, previousOperationLifetime } = options;
+  const { firstSourceMediaId, previousOperationLifetime, previousAlignWith } = options;
   const execute = async (
     prepared: ReviewReadySources,
     lifecyclePermit?: DurableAssetLifecyclePermit
@@ -286,7 +301,12 @@ async function mutate<T extends object>(
     const committed = await runWithIndexedDbMutation(async (db) => {
       const tx = beginWriteTransaction(db);
       try {
-        const current = await readSnapshot(tx, aggregateId, previousOperationLifetime);
+        const current = await readSnapshot(
+          tx,
+          aggregateId,
+          previousOperationLifetime,
+          previousAlignWith
+        );
         const sourceMediaId =
           current?.snapshot.workspace.sourceMediaId ?? firstSourceMediaId ?? aggregateId;
         const media = parseMediaLibraryEntry(
@@ -635,6 +655,82 @@ function requireSnapshot(
   return admitted;
 }
 
+function encodeWorkspaceHistory(
+  history: readonly ReviewOperation[],
+  duration: number,
+  unchanged?: ReadonlyMap<string, ReviewOperation>
+): ReviewOperation[] {
+  return history.map((operation) => {
+    if (operation.target !== 'advancedContent') return operation;
+    const existing = unchanged?.get(operation.id);
+    if (existing && sameReviewWorkspaceValue(existing, operation)) return operation;
+    const compact = createReviewAdvancedContentOperation(operation);
+    // Preserve immutable admission unless the encoded operation actually changes.
+    if (compact?.target !== 'sourceAudio') return operation;
+    const parsed = parseReviewOperation(compact, duration);
+    if (!parsed) throw new VideoWorkspaceError('invalid');
+    return parsed;
+  });
+}
+
+async function writeWarmFormat5Snapshot(
+  tx: WriteTransaction,
+  previous: VideoWorkspace,
+  captured: VideoWorkspace,
+  storage: WorkspaceStorageRead,
+  physicalDelete: PhysicalDeleteAssetOperation,
+  prepared: ReviewReadySources
+): Promise<VideoWorkspace> {
+  const media = parseMediaLibraryEntry(
+    await tx.objectStore(MEDIA_LIBRARY_STORE).get(captured.sourceMediaId ?? captured.aggregateId)
+  );
+  if (!media) throw new VideoWorkspaceError('missing-media');
+  const nextRevision = previous.revision + 1;
+  const updatedAt = Math.max(Date.now(), previous.updatedAt, captured.updatedAt);
+  const fallback = () =>
+    putWorkspace(
+      tx,
+      previous,
+      { ...captured, revision: previous.revision, createdAt: previous.createdAt },
+      storage,
+      'replace',
+      physicalDelete,
+      prepared
+    );
+  if (
+    !Number.isSafeInteger(nextRevision) ||
+    nextRevision < 1 ||
+    !Number.isFinite(updatedAt) ||
+    updatedAt < previous.createdAt
+  ) {
+    return fallback();
+  }
+  const project = materializeVideoWorkspaceProject(previous, media.filename).project;
+  const finalizeCanonical = prepareCanonicalWarmVideoWorkspaceSave({
+    previous,
+    captured,
+    updatedAt,
+    project,
+  });
+  if (!finalizeCanonical) return fallback();
+  const allocatedRevision = await allocateVideoReviewRevision(
+    tx,
+    captured.aggregateId,
+    nextRevision
+  );
+  const canonical = finalizeCanonical(allocatedRevision);
+  if (!canonical) throw new VideoWorkspaceError('invalid');
+  return writeRetainedWorkspace(
+    tx,
+    previous,
+    canonical,
+    storage,
+    'replace',
+    physicalDelete,
+    prepared
+  );
+}
+
 async function putWorkspace(
   tx: WriteTransaction,
   previous: VideoWorkspace,
@@ -655,17 +751,10 @@ async function putWorkspace(
   });
   if (!admitted) throw new VideoWorkspaceError('invalid');
   // Re-encode only after full before-state and redo admission; each accepted step keeps its identity.
+  const encodedHistory = encodeWorkspaceHistory(admitted.history, admitted.source.duration);
   const encoded = {
     ...admitted,
-    history: admitted.history.map((operation) => {
-      if (operation.target !== 'advancedContent') return operation;
-      const compact = createReviewAdvancedContentOperation(operation);
-      // Preserve immutable admission unless the encoded operation actually changes.
-      if (compact?.target !== 'sourceAudio') return operation;
-      const parsed = parseReviewOperation(compact, admitted.source.duration);
-      if (!parsed) throw new VideoWorkspaceError('invalid');
-      return parsed;
-    }),
+    history: encodedHistory,
   };
   return writePreparedWorkspace(tx, previous, encoded, storage, mode, physicalDelete, prepared);
 }
@@ -689,6 +778,18 @@ async function writePreparedWorkspace(
     formatVersion: encoded.formatVersion === 2 || encoded.formatVersion === 4 ? 4 : 3,
     project: materializeVideoWorkspaceProject(previous, media.filename).project,
   };
+  return writeRetainedWorkspace(tx, previous, retained, storage, mode, physicalDelete, prepared);
+}
+
+async function writeRetainedWorkspace(
+  tx: WriteTransaction,
+  previous: VideoWorkspace,
+  retained: VideoWorkspace,
+  storage: WorkspaceStorageRead,
+  mode: 'append' | 'cursor' | 'replace',
+  physicalDelete: PhysicalDeleteAssetOperation,
+  prepared: ReviewReadySources
+): Promise<VideoWorkspace> {
   const compacted = compactVideoWorkspaceHistory(retained);
   const next = compacted.workspace;
   if (
@@ -1068,7 +1169,7 @@ export async function saveVideoWorkspaceSnapshot(args: {
   draft: unknown;
   original?: VideoWorkspaceOpening['original'];
 }): Promise<VideoWorkspaceSnapshot> {
-  const captured = parseVideoWorkspace(args.workspace);
+  const captured = parseAdmittedVideoWorkspace(args.workspace);
   if (!captured) throw new VideoWorkspaceError('invalid');
   return mutate(
     args.aggregateId,
@@ -1130,19 +1231,36 @@ export async function saveVideoWorkspaceSnapshot(args: {
           : parseVideoWorkspaceDraft(args.draft, workspace.source.duration);
       if (args.draft !== null && (!parsedDraft || parsedDraft.aggregateId !== args.aggregateId))
         throw new VideoWorkspaceError('invalid');
-      const next = await putWorkspace(
-        tx,
-        current.workspace,
-        {
-          ...workspace,
-          revision: current.workspace.revision,
-          createdAt: current.workspace.createdAt,
-        },
-        storage,
-        'replace',
-        physicalDelete,
-        prepared
-      );
+      const isWarmFormat5 =
+        !original &&
+        isRecord(storage.head) &&
+        storage.head['formatVersion'] === 5 &&
+        current.workspace.formatVersion === 4 &&
+        current.workspace.baseline !== undefined &&
+        workspace.formatVersion === 4 &&
+        workspace.baseline !== undefined;
+      const next = isWarmFormat5
+        ? await writeWarmFormat5Snapshot(
+            tx,
+            current.workspace,
+            workspace,
+            storage,
+            physicalDelete,
+            prepared
+          )
+        : await putWorkspace(
+            tx,
+            current.workspace,
+            {
+              ...workspace,
+              revision: current.workspace.revision,
+              createdAt: current.workspace.createdAt,
+            },
+            storage,
+            'replace',
+            physicalDelete,
+            prepared
+          );
       const draft = parsedDraft
         ? { ...parsedDraft, revision: (current.draft?.revision ?? 0) + 1, updatedAt: Date.now() }
         : null;
@@ -1163,6 +1281,7 @@ export async function saveVideoWorkspaceSnapshot(args: {
       firstSourceMediaId: args.original?.mediaId,
       // The acknowledged history comes from the separately admitted capture.
       previousOperationLifetime: 'transient',
+      previousAlignWith: captured,
     }
   );
 }

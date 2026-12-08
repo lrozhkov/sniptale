@@ -204,6 +204,11 @@ function wrapRead<T extends object>(reader: T, context: ReaderContext): T {
 
 function transactionQueue(raw: Transaction) {
   let pending: Promise<unknown> | undefined;
+  let aborted = false;
+  const markAborted = () => {
+    aborted = true;
+  };
+  const isAborted = () => aborted;
   const afterPending = <T>(run: () => Promise<T>): Promise<T> =>
     pending ? pending.then(run) : run();
   const serialized = <T>(run: () => Promise<T>): Promise<T> => {
@@ -215,6 +220,8 @@ function transactionQueue(raw: Transaction) {
         if (pending === next) pending = undefined;
       },
       () => {
+        if (aborted) return;
+        aborted = true;
         try {
           raw.abort();
         } catch {
@@ -224,17 +231,18 @@ function transactionQueue(raw: Transaction) {
     );
     return next;
   };
-  return { afterPending, serialized };
+  return { afterPending, serialized, markAborted, isAborted };
 }
 
 function wrapTransaction(
   raw: Transaction,
   singleStore: string | undefined,
+  mode: IDBTransactionMode,
   database: () => object
 ): Transaction {
   const stores = new Map<string, ReturnType<Transaction['objectStore']>>();
   const workspace = createWorkspaceIndexMutation(raw);
-  const { afterPending, serialized } = transactionQueue(raw);
+  const { afterPending, serialized, markAborted, isAborted } = transactionQueue(raw);
   function store(name: string): ReturnType<Transaction['objectStore']> {
     const known = stores.get(name);
     if (known) return known;
@@ -341,9 +349,15 @@ function wrapTransaction(
       if (key === 'db') return database();
       if (key === 'objectStore') return store;
       if (key === 'store') return singleStore ? store(singleStore) : undefined;
+      if (key === 'abort')
+        return () => {
+          markAborted();
+          return target.abort();
+        };
       return boundMember(target, key);
     },
   });
+  workspace.bindTransaction(transactionResult, { mode, afterPending, serialized, isAborted });
   return transactionResult;
 }
 
@@ -364,7 +378,7 @@ async function writeShortcut(
       ? [IMAGE_WORKSPACES_STORE, IMAGE_WORKSPACE_SUMMARIES_STORE]
       : [name];
   const native = db.transaction(selected, 'readwrite');
-  const current = wrapTransaction(native, name, database);
+  const current = wrapTransaction(native, name, 'readwrite', database);
   const source = current.objectStore(name);
   const call = (method: string, args: unknown[]) => {
     const member = boundMember(source, method);
@@ -427,6 +441,7 @@ export function withIndexedRowProjections<T extends ProjectionDatabase>(db: T): 
           return wrapTransaction(
             target.transaction(selected, mode, options),
             originalSingle,
+            mode,
             () => admitted
           );
         };

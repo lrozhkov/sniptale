@@ -3,12 +3,27 @@ import {
   UNKNOWN_HISTORY_REFERENCES,
   ROW_REFERENCE_FIELD,
   rowReferenceKey,
+  stripRowIndexMetadata,
   stripRowReferenceMetadata,
   withRowReferenceMetadata,
 } from '../infrastructure/indexed-db/row-index-contract';
 import { collectReviewAssetReferences } from './asset-refs';
-import { inspectVideoWorkspace } from './parser';
-import { materializeWorkspaceStorage } from './storage-format';
+import type { ReviewOperation } from '../../../features/video/review/types';
+import type { ReviewOperationLifetime } from '../../../features/video/review/validation';
+import type { VideoWorkspace } from './contracts';
+import { sameReviewWorkspaceValue } from './history-retention';
+import {
+  alignWorkspaceHistoryOperations,
+  getAdmittedVideoWorkspaceSnapshot,
+  inspectVideoWorkspace,
+} from './parser';
+import {
+  materializeWorkspaceStorage,
+  workspaceStorageBaselineRow,
+  workspaceStorageHead,
+  type VideoWorkspaceHead,
+  type VideoWorkspaceHistoryRow,
+} from './storage-format';
 
 export const WORKSPACE_HEAD_STORE = 'video_workspaces';
 export const WORKSPACE_HISTORY_STORE = 'video_workspace_history';
@@ -31,14 +46,161 @@ export interface WorkspaceIndexTransaction {
   };
 }
 
-/** Scoped history admission uses the caller's native transaction, never an imported summary. */
-export function projectWorkspaceReferenceKeys(head: unknown, rows: readonly unknown[]): string[] {
-  const logical = materializeWorkspaceStorage(
-    stripRowReferenceMetadata(head),
-    rows.map(stripRowReferenceMetadata)
-  );
-  const { workspace } = inspectVideoWorkspace(logical, 'transient');
-  if (!workspace) return [UNKNOWN_HISTORY_REFERENCES];
+export interface WorkspaceStorageDelta {
+  readonly aggregateId: string;
+  readonly deleteOrdinals: readonly number[];
+  readonly putRows: readonly VideoWorkspaceHistoryRow[];
+  readonly head: VideoWorkspaceHead;
+  readonly admittedWorkspace?: VideoWorkspace | undefined;
+}
+
+interface WorkspaceIndexTransactionBinding {
+  readonly mode: IDBTransactionMode;
+  readonly afterPending: <T>(run: () => Promise<T>) => Promise<T>;
+  readonly serialized: <T>(run: () => Promise<T>) => Promise<T>;
+  readonly isAborted: () => boolean;
+}
+
+interface AdmittedWorkspaceRead {
+  readonly txToken: symbol;
+  readonly aggregateId: string;
+  readonly version: string;
+  readonly ordinals: ReadonlySet<number>;
+  readonly rowsByOrdinal: ReadonlyMap<number, Record<string, unknown>>;
+  readonly verifiedOperationsByOrdinal: ReadonlyMap<number, ReviewOperation> | null;
+  readonly sourceDuration: number | null;
+  readonly hasFullRawRows: boolean;
+}
+
+export interface AdmittedWorkspaceSnapshotRead {
+  readonly storage: { head: unknown; rows: unknown[]; logical: unknown };
+  readonly inspected: ReturnType<typeof inspectVideoWorkspace> | null;
+}
+
+interface WorkspaceIndexAdmission {
+  read(aggregateId: string): Promise<{ head: unknown; rows: unknown[]; logical: unknown }>;
+  readAndInspect(
+    aggregateId: string,
+    operationLifetime: ReviewOperationLifetime,
+    alignWith?: unknown
+  ): Promise<AdmittedWorkspaceSnapshotRead>;
+  commitDelta(storage: object, delta: WorkspaceStorageDelta): Promise<boolean>;
+}
+
+const txAdmissions = new WeakMap<object, WorkspaceIndexAdmission>();
+const admittedReads = new WeakMap<object, AdmittedWorkspaceRead>();
+
+function deepFreeze(value: unknown, seen = new Set<object>()): void {
+  if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value) || seen.has(value))
+    return;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) deepFreeze(item, seen);
+  } else {
+    for (const key of Object.keys(value)) {
+      deepFreeze((value as Record<string, unknown>)[key], seen);
+    }
+  }
+  Object.freeze(value);
+}
+
+function createAdmittedWorkspaceRead(
+  txToken: symbol,
+  aggregateId: string,
+  version: string,
+  rawHead: unknown,
+  rawRows: readonly unknown[],
+  strippedRows: readonly unknown[]
+): AdmittedWorkspaceRead | null {
+  if (!isRecord(rawHead) || rawHead['aggregateId'] !== aggregateId) return null;
+  const headKeys = rawHead[ROW_REFERENCE_FIELD];
+  if (!Array.isArray(headKeys) || headKeys.includes(UNKNOWN_HISTORY_REFERENCES)) return null;
+  if (rawRows.length !== strippedRows.length) return null;
+  const ordinals = new Set<number>();
+  const rowsByOrdinal = new Map<number, Record<string, unknown>>();
+  for (let index = 0; index < rawRows.length; index++) {
+    const row = rawRows[index];
+    const stripped = strippedRows[index];
+    if (
+      !isRecord(row) ||
+      !isRecord(stripped) ||
+      row['aggregateId'] !== aggregateId ||
+      typeof row['ordinal'] !== 'number' ||
+      !Number.isSafeInteger(row['ordinal']) ||
+      row['ordinal'] < 0 ||
+      ordinals.has(row['ordinal'])
+    )
+      return null;
+    const rowKeys = row[ROW_REFERENCE_FIELD];
+    if (!Array.isArray(rowKeys) || rowKeys.length > 0) return null;
+    ordinals.add(row['ordinal']);
+    rowsByOrdinal.set(row['ordinal'], stripped);
+  }
+  if (!rowsByOrdinal.has(0)) return null;
+  return Object.freeze({
+    txToken,
+    aggregateId,
+    version,
+    ordinals,
+    rowsByOrdinal,
+    verifiedOperationsByOrdinal: null,
+    sourceDuration: null,
+    hasFullRawRows: true,
+  });
+}
+
+function createAlignedAdmittedWorkspaceRead(
+  txToken: symbol,
+  aggregateId: string,
+  version: string,
+  rawHead: unknown,
+  rawRows: readonly unknown[],
+  strippedRows: readonly unknown[],
+  verifiedOperationsByOrdinal: ReadonlyMap<number, ReviewOperation>,
+  sourceDuration: number
+): AdmittedWorkspaceRead | null {
+  if (verifiedOperationsByOrdinal.has(0)) return null;
+  if (!isRecord(rawHead) || rawHead['aggregateId'] !== aggregateId) return null;
+  const headKeys = rawHead[ROW_REFERENCE_FIELD];
+  if (!Array.isArray(headKeys) || headKeys.includes(UNKNOWN_HISTORY_REFERENCES)) return null;
+  if (rawRows.length !== strippedRows.length) return null;
+  const ordinals = new Set<number>();
+  const rowsByOrdinal = new Map<number, Record<string, unknown>>();
+  for (let index = 0; index < rawRows.length; index++) {
+    const row = rawRows[index];
+    const stripped = strippedRows[index];
+    if (
+      !isRecord(row) ||
+      !isRecord(stripped) ||
+      row['aggregateId'] !== aggregateId ||
+      typeof row['ordinal'] !== 'number' ||
+      !Number.isSafeInteger(row['ordinal']) ||
+      row['ordinal'] < 0 ||
+      ordinals.has(row['ordinal'])
+    )
+      return null;
+    const rowKeys = row[ROW_REFERENCE_FIELD];
+    if (!Array.isArray(rowKeys) || rowKeys.length > 0) return null;
+    const ordinal = row['ordinal'];
+    ordinals.add(ordinal);
+    if (!verifiedOperationsByOrdinal.has(ordinal)) {
+      rowsByOrdinal.set(ordinal, stripped);
+    }
+  }
+  if (!ordinals.has(0) || !rowsByOrdinal.has(0)) return null;
+  return Object.freeze({
+    txToken,
+    aggregateId,
+    version,
+    ordinals,
+    rowsByOrdinal,
+    verifiedOperationsByOrdinal,
+    sourceDuration,
+    hasFullRawRows: false,
+  });
+}
+
+function deriveWorkspaceReferenceKeys(workspace: VideoWorkspace): string[] {
   const keys = new Set([
     rowReferenceKey('media', workspace.aggregateId),
     rowReferenceKey('media', workspace.sourceMediaId ?? workspace.aggregateId),
@@ -50,10 +212,145 @@ export function projectWorkspaceReferenceKeys(head: unknown, rows: readonly unkn
   return [...keys];
 }
 
+function stripHeadSummaryFields(head: unknown): Record<string, unknown> | null {
+  const cleaned = stripRowReferenceMetadata(head);
+  if (!isRecord(cleaned)) return null;
+  const { usageReferenceKeys: _ignored, ...rest } = cleaned;
+  return rest;
+}
+
+function physicalDeltaMatchesAdmittedWorkspace(
+  head: VideoWorkspaceHead,
+  fact: AdmittedWorkspaceRead,
+  nextOrdinals: ReadonlySet<number>,
+  putRowsByOrdinal: ReadonlyMap<number, VideoWorkspaceHistoryRow>,
+  workspace: VideoWorkspace
+): boolean {
+  if (!isRecord(head) || head['aggregateId'] !== workspace.aggregateId) return false;
+  const complete = workspace.formatVersion === 2 || workspace.formatVersion === 4;
+  let historyStart = 0;
+  if (complete) {
+    const start = head['historyStart'];
+    if (
+      typeof start !== 'number' ||
+      !Number.isSafeInteger(start) ||
+      start < 0 ||
+      !Number.isSafeInteger(start + workspace.history.length)
+    )
+      return false;
+    historyStart = start;
+  } else if ('historyStart' in head) {
+    return false;
+  }
+  const actualHead = stripHeadSummaryFields(head);
+  const expectedHead = stripHeadSummaryFields(workspaceStorageHead(workspace, [], historyStart));
+  if (!actualHead || !expectedHead || !sameReviewWorkspaceValue(actualHead, expectedHead))
+    return false;
+  if (nextOrdinals.size !== workspace.history.length + 1) return false;
+  const baselineRow = putRowsByOrdinal.get(0) ?? fact.rowsByOrdinal.get(0);
+  if (
+    !baselineRow ||
+    !sameReviewWorkspaceValue(
+      stripRowReferenceMetadata(baselineRow),
+      workspaceStorageBaselineRow(workspace)
+    )
+  )
+    return false;
+  for (let index = 0; index < workspace.history.length; index++) {
+    const ordinal = historyStart + index + 1;
+    if (!nextOrdinals.has(ordinal)) return false;
+    const putRow = putRowsByOrdinal.get(ordinal);
+    if (putRow !== undefined) {
+      if (
+        !sameReviewWorkspaceValue(stripRowReferenceMetadata(putRow), {
+          aggregateId: workspace.aggregateId,
+          ordinal,
+          operation: workspace.history[index],
+        })
+      )
+        return false;
+      continue;
+    }
+    const verifiedOperation = fact.verifiedOperationsByOrdinal?.get(ordinal);
+    if (verifiedOperation !== undefined) {
+      if (
+        fact.sourceDuration !== workspace.source.duration ||
+        !Object.is(verifiedOperation, workspace.history[index])
+      )
+        return false;
+      continue;
+    }
+    const retainedRow = fact.rowsByOrdinal.get(ordinal);
+    if (
+      !retainedRow ||
+      !sameReviewWorkspaceValue(stripRowReferenceMetadata(retainedRow), {
+        aggregateId: workspace.aggregateId,
+        ordinal,
+        operation: workspace.history[index],
+      })
+    )
+      return false;
+  }
+  return true;
+}
+
+/** Reads workspace storage through the confined transaction-scoped admission if present. */
+export function readAdmittedWorkspaceStorage(
+  tx: object,
+  aggregateId: string
+): Promise<{ head: unknown; rows: unknown[]; logical: unknown }> | null {
+  const admission = txAdmissions.get(tx);
+  return admission ? admission.read(aggregateId) : null;
+}
+
+/** Reads and inspects workspace storage inside the confined transaction-scoped admission. */
+export function readAdmittedWorkspaceSnapshot(
+  tx: object,
+  aggregateId: string,
+  operationLifetime: ReviewOperationLifetime,
+  alignWith?: unknown
+): Promise<AdmittedWorkspaceSnapshotRead> | null {
+  const admission = txAdmissions.get(tx);
+  return admission ? admission.readAndInspect(aggregateId, operationLifetime, alignWith) : null;
+}
+
+/** Commits a canonical delta directly when exact in-transaction read facts remain valid. */
+export function commitAdmittedWorkspaceDelta(
+  tx: object,
+  storage: object,
+  delta: WorkspaceStorageDelta
+): Promise<boolean> | null {
+  const admission = txAdmissions.get(tx);
+  return admission ? admission.commitDelta(storage, delta) : null;
+}
+
+/** Scoped history admission uses the caller's native transaction, never an imported summary. */
+export function projectWorkspaceReferenceKeys(head: unknown, rows: readonly unknown[]): string[] {
+  const logical = materializeWorkspaceStorage(
+    stripRowReferenceMetadata(head),
+    rows.map(stripRowReferenceMetadata)
+  );
+  const { workspace } = inspectVideoWorkspace(logical, 'transient');
+  if (!workspace) return [UNKNOWN_HISTORY_REFERENCES];
+  return deriveWorkspaceReferenceKeys(workspace);
+}
+
 /** Head admission clears changed history and previously unadmitted rows from earlier transactions. */
 export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
+  const txToken = Symbol('workspace-index-tx');
   const pending = new Map<string, Set<number>>();
   const invalidated = new Set<string>();
+  const aggregateVersions = new Map<string, number>();
+  let globalVersion = 0;
+  const versionFor = (aggregateId: string) =>
+    `${globalVersion}:${aggregateVersions.get(aggregateId) ?? 0}`;
+  const bumpAggregate = (aggregateId: string | undefined) => {
+    if (typeof aggregateId === 'string') {
+      aggregateVersions.set(aggregateId, (aggregateVersions.get(aggregateId) ?? 0) + 1);
+    } else {
+      globalVersion++;
+    }
+  };
   const history = () => tx.objectStore(WORKSPACE_HISTORY_STORE);
   const heads = () => tx.objectStore(WORKSPACE_HEAD_STORE);
   const write = (
@@ -94,12 +391,204 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
     invalidated.add(aggregateId);
   };
   return {
+    bindTransaction(wrappedTx: object, binding: WorkspaceIndexTransactionBinding): void {
+      txAdmissions.set(wrappedTx, {
+        read: (aggregateId: string) =>
+          binding.afterPending(async () => {
+            if (binding.isAborted()) throw new Error('Workspace index transaction is aborted.');
+            const version = versionFor(aggregateId);
+            const [rawHead, rawRows] = await Promise.all([
+              heads().get(aggregateId),
+              history().index('aggregateId').getAll(aggregateId),
+            ]);
+            const head = stripRowIndexMetadata(rawHead);
+            const rows = rawRows.map(stripRowIndexMetadata);
+            let fact: AdmittedWorkspaceRead | null = null;
+            if (
+              binding.mode === 'readwrite' &&
+              version === versionFor(aggregateId) &&
+              !pending.has(aggregateId) &&
+              !invalidated.has(aggregateId)
+            ) {
+              fact = createAdmittedWorkspaceRead(
+                txToken,
+                aggregateId,
+                version,
+                rawHead,
+                rawRows,
+                rows
+              );
+            }
+            const result = { head, rows, logical: materializeWorkspaceStorage(head, rows) };
+            if (fact) {
+              deepFreeze(head);
+              deepFreeze(rows);
+              admittedReads.set(result, fact);
+            }
+            return result;
+          }),
+        readAndInspect: (
+          aggregateId: string,
+          operationLifetime: ReviewOperationLifetime,
+          alignWith?: unknown
+        ) =>
+          binding.afterPending(async () => {
+            if (binding.isAborted()) throw new Error('Workspace index transaction is aborted.');
+            const version = versionFor(aggregateId);
+            const [rawHead, rawRows] = await Promise.all([
+              heads().get(aggregateId),
+              history().index('aggregateId').getAll(aggregateId),
+            ]);
+            const head = stripRowIndexMetadata(rawHead);
+            const rows = rawRows.map(stripRowIndexMetadata);
+            const logical = materializeWorkspaceStorage(head, rows);
+            const inspected =
+              logical === undefined ? null : inspectVideoWorkspace(logical, operationLifetime);
+            let fact: AdmittedWorkspaceRead | null = null;
+            if (
+              binding.mode === 'readwrite' &&
+              version === versionFor(aggregateId) &&
+              !pending.has(aggregateId) &&
+              !invalidated.has(aggregateId)
+            ) {
+              const historyStart =
+                isRecord(head) &&
+                head['formatVersion'] === 5 &&
+                typeof head['historyStart'] === 'number' &&
+                Number.isSafeInteger(head['historyStart']) &&
+                head['historyStart'] >= 0
+                  ? head['historyStart']
+                  : null;
+              const aligned =
+                operationLifetime === 'transient' &&
+                historyStart !== null &&
+                inspected?.workspace &&
+                isRecord(head) &&
+                head['historyLength'] === inspected.workspace.history.length
+                  ? alignWorkspaceHistoryOperations(inspected.workspace, alignWith)
+                  : null;
+              if (aligned && historyStart !== null && inspected?.workspace) {
+                const verifiedOperationsByOrdinal = new Map<number, ReviewOperation>();
+                for (const [index, operation] of aligned) {
+                  verifiedOperationsByOrdinal.set(historyStart + index + 1, operation);
+                }
+                fact = createAlignedAdmittedWorkspaceRead(
+                  txToken,
+                  aggregateId,
+                  version,
+                  rawHead,
+                  rawRows,
+                  rows,
+                  verifiedOperationsByOrdinal,
+                  inspected.workspace.source.duration
+                );
+              } else {
+                fact = createAdmittedWorkspaceRead(
+                  txToken,
+                  aggregateId,
+                  version,
+                  rawHead,
+                  rawRows,
+                  rows
+                );
+              }
+            }
+            const storage = { head, rows, logical };
+            if (fact) {
+              deepFreeze(head);
+              if (fact.hasFullRawRows) {
+                deepFreeze(rows);
+              } else {
+                for (const row of fact.rowsByOrdinal.values()) deepFreeze(row);
+              }
+              admittedReads.set(storage, fact);
+            }
+            return { storage, inspected };
+          }),
+        commitDelta: (storage: object, delta: WorkspaceStorageDelta) =>
+          binding.serialized(async () => {
+            if (binding.isAborted()) throw new Error('Workspace index transaction is aborted.');
+            if (binding.mode !== 'readwrite') return false;
+            const fact = admittedReads.get(storage);
+            if (
+              !fact ||
+              fact.txToken !== txToken ||
+              fact.aggregateId !== delta.aggregateId ||
+              fact.version !== versionFor(delta.aggregateId) ||
+              pending.has(delta.aggregateId) ||
+              invalidated.has(delta.aggregateId) ||
+              !isRecord(delta.head) ||
+              delta.head['aggregateId'] !== delta.aggregateId
+            )
+              return false;
+            const nextOrdinals = new Set<number>(fact.ordinals);
+            const deletedOrdinals = new Set<number>();
+            for (const ordinal of delta.deleteOrdinals) {
+              if (!Number.isSafeInteger(ordinal) || ordinal <= 0) return false;
+              deletedOrdinals.add(ordinal);
+              nextOrdinals.delete(ordinal);
+            }
+            const putRowsByOrdinal = new Map<number, VideoWorkspaceHistoryRow>();
+            for (const row of delta.putRows) {
+              if (
+                !isRecord(row) ||
+                row['aggregateId'] !== delta.aggregateId ||
+                typeof row['ordinal'] !== 'number' ||
+                !Number.isSafeInteger(row['ordinal']) ||
+                row['ordinal'] < 0 ||
+                putRowsByOrdinal.has(row['ordinal'])
+              )
+                return false;
+              putRowsByOrdinal.set(row['ordinal'], row);
+              nextOrdinals.add(row['ordinal']);
+            }
+            const admittedNext = getAdmittedVideoWorkspaceSnapshot(delta.admittedWorkspace);
+            const fastPathMatched =
+              admittedNext !== null &&
+              physicalDeltaMatchesAdmittedWorkspace(
+                delta.head,
+                fact,
+                nextOrdinals,
+                putRowsByOrdinal,
+                admittedNext
+              );
+            let keys: string[];
+            if (fastPathMatched && admittedNext) {
+              keys = deriveWorkspaceReferenceKeys(admittedNext);
+            } else if (fact.hasFullRawRows) {
+              const nextRows: unknown[] = [];
+              for (const ordinal of nextOrdinals) {
+                const row = putRowsByOrdinal.get(ordinal) ?? fact.rowsByOrdinal.get(ordinal);
+                if (!row) return false;
+                nextRows.push(row);
+              }
+              keys = projectWorkspaceReferenceKeys(delta.head, nextRows);
+            } else {
+              return false;
+            }
+            if (keys.includes(UNKNOWN_HISTORY_REFERENCES)) return false;
+            bumpAggregate(delta.aggregateId);
+            for (const ordinal of deletedOrdinals) {
+              if (!putRowsByOrdinal.has(ordinal) && fact.ordinals.has(ordinal))
+                await remove(WORKSPACE_HISTORY_STORE, [delta.aggregateId, ordinal]);
+            }
+            for (const row of delta.putRows) {
+              await write(WORKSPACE_HISTORY_STORE, withRowReferenceMetadata(row, []), 'put');
+            }
+            await write(WORKSPACE_HEAD_STORE, withRowReferenceMetadata(delta.head, keys), 'put');
+            return true;
+          }),
+      });
+    },
     async put(
       store: string,
       raw: unknown,
       method: 'put' | 'add',
       key?: IDBValidKey
     ): Promise<IDBValidKey> {
+      const id =
+        isRecord(raw) && typeof raw['aggregateId'] === 'string' ? raw['aggregateId'] : undefined;
+      bumpAggregate(id);
       if (store === WORKSPACE_HISTORY_STORE) {
         remember(raw);
         return write(
@@ -109,7 +598,6 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
           key
         );
       }
-      const id = isRecord(raw) ? raw['aggregateId'] : undefined;
       const rows: unknown[] =
         typeof id === 'string' ? await history().index('aggregateId').getAll(id) : [];
       const keys = projectWorkspaceReferenceKeys(raw, rows);
@@ -143,11 +631,13 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
       if (store === WORKSPACE_HISTORY_STORE) {
         if (!Array.isArray(key) || typeof key[0] !== 'string')
           throw new Error('Workspace history deletion requires its aggregate identity.');
+        bumpAggregate(key[0]);
         await invalidateHead(key[0]);
         await remove(WORKSPACE_HISTORY_STORE, key);
       } else {
         if (typeof key !== 'string')
           throw new Error('Workspace deletion requires its aggregate identity.');
+        bumpAggregate(key);
         const rows: unknown[] = await history().index('aggregateId').getAll(key);
         for (const row of rows)
           await write(
@@ -159,6 +649,7 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
     },
     async clear(store: string): Promise<void> {
       // Full erasure is an explicit global operation, not candidate deletion admission.
+      bumpAggregate(undefined);
       const other = store === WORKSPACE_HISTORY_STORE ? heads() : history();
       let cursor = await other.openCursor();
       while (cursor) {

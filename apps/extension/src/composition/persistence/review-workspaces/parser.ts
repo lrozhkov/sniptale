@@ -35,7 +35,55 @@ import type {
   ReviewSource,
 } from '../../../features/video/review/types';
 import type { QuickEditAdvancedState } from '../../../features/video/review/advanced/types';
-import type { VideoWorkspace, VideoWorkspaceDraft } from './contracts';
+import type { VideoWorkspace, VideoWorkspaceDraft, VideoWorkspaceProject } from './contracts';
+import { sameReviewWorkspaceValue } from './history-retention';
+
+const admittedWorkspaces = new WeakMap<object, VideoWorkspace>();
+
+function deepFreeze<T>(value: T, seen = new Set<object>()): T {
+  if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value) || seen.has(value))
+    return value;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) deepFreeze(item, seen);
+  } else {
+    for (const key of Object.keys(value)) {
+      deepFreeze((value as Record<string, unknown>)[key], seen);
+    }
+  }
+  return Object.freeze(value);
+}
+
+function createAdmittedWorkspaceSnapshot(workspace: VideoWorkspace): VideoWorkspace {
+  const snapshot: VideoWorkspace = {
+    aggregateId: workspace.aggregateId,
+    ...(workspace.generation !== undefined ? { generation: workspace.generation } : {}),
+    ...(workspace.sourceMediaId !== undefined ? { sourceMediaId: workspace.sourceMediaId } : {}),
+    formatVersion: workspace.formatVersion,
+    ...(workspace.project !== undefined
+      ? { project: deepFreeze(structuredClone(workspace.project)) }
+      : {}),
+    ...(workspace.baseline !== undefined
+      ? { baseline: deepFreeze(structuredClone(workspace.baseline)) }
+      : {}),
+    source: deepFreeze(structuredClone(workspace.source)),
+    sourceAssetId: workspace.sourceAssetId,
+    ...(workspace.effectSnapshots !== undefined
+      ? { effectSnapshots: deepFreeze(structuredClone(workspace.effectSnapshots)) }
+      : {}),
+    revision: workspace.revision,
+    // Retained operations are already detached and deeply frozen by parseReviewOperation.
+    history: Object.freeze([...workspace.history]) as ReviewOperation[],
+    cursor: workspace.cursor,
+    advanced: deepFreeze(structuredClone(workspace.advanced)),
+    createdAt: workspace.createdAt,
+    updatedAt: workspace.updatedAt,
+    ...(workspace.typing !== undefined
+      ? { typing: deepFreeze(structuredClone(workspace.typing)) }
+      : {}),
+  };
+  return Object.freeze(snapshot);
+}
 
 function hasIndependentFreezeSettings(edit: ReviewEdit | null): boolean {
   return (
@@ -222,7 +270,8 @@ function validEffectSnapshotClosure(
 function parseWorkspace(
   value: unknown,
   report: Report,
-  operationLifetime: ReviewOperationLifetime
+  operationLifetime: ReviewOperationLifetime,
+  retainAdmittedSnapshot = false
 ): { workspace: VideoWorkspace; document: ReviewDocument } | null {
   if (
     !isRecord(value) ||
@@ -397,6 +446,9 @@ function parseWorkspace(
     if (!typing) return null;
     workspace.typing = typing;
   }
+  if (retainAdmittedSnapshot && operationLifetime === 'retained') {
+    admittedWorkspaces.set(workspace, createAdmittedWorkspaceSnapshot(workspace));
+  }
   return { workspace, document: parsed.document };
 }
 
@@ -435,6 +487,11 @@ export function inspectVideoWorkspace(
 /** Compatibility parser for callers that only need strict admission. */
 export function parseVideoWorkspace(value: unknown): VideoWorkspace | null {
   return inspectVideoWorkspace(value).workspace;
+}
+
+/** Full parser admission that retains a private immutable snapshot for warm save reuse. */
+export function parseAdmittedVideoWorkspace(value: unknown): VideoWorkspace | null {
+  return parseWorkspace(value, () => {}, 'retained', true)?.workspace ?? null;
 }
 
 /** Parses field recovery without promoting its text into committed annotation content. */
@@ -521,4 +578,121 @@ export function prepareCanonicalVideoWorkspaceAppend(
     candidate.history[candidate.history.length - 1] =
       createReviewAdvancedContentOperation(operation) ?? operation;
   return candidate;
+}
+
+/** Returns the immutable parser-admitted snapshot if this workspace was admitted by this parser. */
+export function getAdmittedVideoWorkspaceSnapshot(workspace: unknown): VideoWorkspace | null {
+  if (!isRecord(workspace)) return null;
+  return admittedWorkspaces.get(workspace) ?? null;
+}
+
+/** Aligns freshly parsed transient operations with an immutable parser-admitted workspace. */
+export function alignWorkspaceHistoryOperations(
+  workspace: VideoWorkspace,
+  reference: unknown
+): ReadonlyMap<number, ReviewOperation> | null {
+  const admitted = getAdmittedVideoWorkspaceSnapshot(reference);
+  if (
+    !admitted ||
+    admitted.formatVersion !== 4 ||
+    admitted.baseline === undefined ||
+    workspace.formatVersion !== 4 ||
+    workspace.baseline === undefined ||
+    workspace.source.duration !== admitted.source.duration
+  )
+    return null;
+  const admittedById = new Map(admitted.history.map((operation) => [operation.id, operation]));
+  const alignedByIndex = new Map<number, ReviewOperation>();
+  for (let index = 0; index < workspace.history.length; index++) {
+    const operation = workspace.history[index];
+    if (!operation) continue;
+    const candidate = admittedById.get(operation.id);
+    if (candidate && sameReviewWorkspaceValue(operation, candidate)) {
+      workspace.history[index] = candidate;
+      alignedByIndex.set(index, candidate);
+    }
+  }
+  return alignedByIndex;
+}
+
+/** Prepares an immutable canonical warm format4 save from fresh parser-admitted values. */
+export function prepareCanonicalWarmVideoWorkspaceSave(args: {
+  previous: VideoWorkspace;
+  captured: VideoWorkspace;
+  updatedAt: number;
+  project: VideoWorkspaceProject;
+}): ((allocatedRevision: number) => VideoWorkspace | null) | null {
+  const base = admittedWorkspaces.get(args.captured);
+  if (
+    !base ||
+    base.formatVersion !== 4 ||
+    base.baseline === undefined ||
+    args.previous.aggregateId !== base.aggregateId ||
+    args.previous.generation !== base.generation ||
+    args.previous.sourceAssetId !== base.sourceAssetId ||
+    args.previous.sourceMediaId !== base.sourceMediaId ||
+    !sameReviewWorkspaceValue(args.previous.source, base.source) ||
+    args.previous.formatVersion !== 4 ||
+    args.previous.baseline === undefined ||
+    !timestamp(args.previous.createdAt) ||
+    !timestamp(args.updatedAt) ||
+    args.updatedAt < args.previous.createdAt
+  )
+    return null;
+  const project = parseWorkspaceProject(args.project);
+  if (!project) return null;
+  const unchanged = new Map(args.previous.history.map((operation) => [operation.id, operation]));
+  const encodedHistory: ReviewOperation[] = [];
+  for (const operation of base.history) {
+    if (operation.target !== 'advancedContent') {
+      encodedHistory.push(operation);
+      continue;
+    }
+    const existing = unchanged.get(operation.id);
+    if (existing && sameReviewWorkspaceValue(existing, operation)) {
+      encodedHistory.push(operation);
+      continue;
+    }
+    const compact = createReviewAdvancedContentOperation(operation);
+    if (compact?.target !== 'sourceAudio') {
+      encodedHistory.push(operation);
+      continue;
+    }
+    const parsed = parseReviewOperation(compact, base.source.duration);
+    if (!parsed) return null;
+    encodedHistory.push(parsed);
+  }
+  const frozenProject = deepFreeze(project);
+  const frozenHistory = Object.freeze([...encodedHistory]) as ReviewOperation[];
+  const pruned = pruneReviewAnnotationEffectSnapshots({
+    ...base,
+    project: frozenProject,
+    createdAt: args.previous.createdAt,
+    updatedAt: args.updatedAt,
+    history: encodedHistory,
+  });
+  const frozenSnapshots =
+    pruned.effectSnapshots === undefined
+      ? undefined
+      : (Object.freeze([...pruned.effectSnapshots]) as ReviewAnnotationEffectSnapshot[]);
+  const { effectSnapshots: _previousSnapshots, ...baseWithoutSnapshots } = base;
+  return (allocatedRevision: number): VideoWorkspace | null => {
+    if (!revision(allocatedRevision)) return null;
+    const nextSnapshot: VideoWorkspace = Object.freeze({
+      ...baseWithoutSnapshots,
+      project: frozenProject,
+      ...(frozenSnapshots === undefined ? {} : { effectSnapshots: frozenSnapshots }),
+      revision: allocatedRevision,
+      createdAt: args.previous.createdAt,
+      updatedAt: args.updatedAt,
+      history: frozenHistory,
+    });
+    const next: VideoWorkspace = {
+      ...nextSnapshot,
+      history: [...encodedHistory],
+      ...(frozenSnapshots === undefined ? {} : { effectSnapshots: [...frozenSnapshots] }),
+    };
+    admittedWorkspaces.set(next, nextSnapshot);
+    return next;
+  };
 }

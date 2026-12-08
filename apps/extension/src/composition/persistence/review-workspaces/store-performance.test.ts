@@ -19,17 +19,30 @@ import {
 import type { VideoWorkspace } from './contracts';
 import { workspaceStorageHead, workspaceStorageRows } from './storage-format';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import { withIndexedRowProjections } from '../infrastructure/indexed-db/indexed-row-projections';
+import { ROW_REFERENCE_FIELD } from '../infrastructure/indexed-db/row-index-contract';
+import { projectWorkspaceReferenceKeys } from './index-projection';
 
 const observed = vi.hoisted(() => ({
   database: vi.fn(),
   parse: vi.fn(),
+  parseAdmitted: vi.fn(),
   inspect: vi.fn(),
   replay: vi.fn(),
   encode: vi.fn(),
+  sameValue: vi.fn(),
   reads: 0,
   writes: 0,
   failWrite: false,
 }));
+vi.mock('./history-retention', async (load) => {
+  const actual = await load<typeof import('./history-retention')>();
+  observed.sameValue.mockImplementation(actual.sameReviewWorkspaceValue);
+  return {
+    ...actual,
+    sameReviewWorkspaceValue: observed.sameValue,
+  };
+});
 vi.mock('../../../features/video/review/document', async (load) => {
   const actual = await load<typeof import('../../../features/video/review/document')>();
   observed.replay.mockImplementation(actual.replayReviewHistory);
@@ -43,10 +56,12 @@ vi.mock('../../../features/video/review/document', async (load) => {
 vi.mock('./parser', async (load) => {
   const actual = await load<typeof import('./parser')>();
   observed.parse.mockImplementation(actual.parseVideoWorkspace);
+  observed.parseAdmitted.mockImplementation(actual.parseAdmittedVideoWorkspace);
   observed.inspect.mockImplementation(actual.inspectVideoWorkspace);
   return {
     ...actual,
     parseVideoWorkspace: observed.parse,
+    parseAdmittedVideoWorkspace: observed.parseAdmitted,
     inspectVideoWorkspace: observed.inspect,
   };
 });
@@ -84,9 +99,11 @@ let rows: Map<string, Map<string, unknown>>;
 
 beforeEach(() => {
   observed.parse.mockClear();
+  observed.parseAdmitted.mockClear();
   observed.inspect.mockClear();
   observed.replay.mockClear();
   observed.encode.mockClear();
+  observed.sameValue.mockClear();
   observed.reads = observed.writes = 0;
   observed.failWrite = false;
   const fixture = createReviewWorkspaceStoreFixture(() => false);
@@ -618,6 +635,585 @@ it('refuses corrupt stored redo during a valid buffered save without writing', a
   expect(observed.inspect).toHaveBeenCalledTimes(1);
   expect(observed.writes).toBe(0);
   expect(rows).toEqual(before);
+});
+
+it(
+  'saves warm format5 buffer through indexed row projections with one history read, ' +
+    'one put per changed row, and rollback-safe retry',
+  async () => {
+    const fixture = createReviewWorkspaceStoreFixture(() => false);
+    rows = fixture.rows;
+    let [historyReads, failHeadPut] = [0, false];
+    const historyPuts: number[] = [];
+    observed.database.mockResolvedValue(
+      withIndexedRowProjections({
+        transaction: (stores: string[], mode: IDBTransactionMode) => {
+          const tx = fixture.database.transaction(stores, mode);
+          return {
+            abort: () => tx.abort(),
+            get done() {
+              return tx.done;
+            },
+            objectStore: (name: string) => {
+              const store = tx.objectStore(name);
+              return {
+                ...store,
+                index: (indexName: string) => {
+                  const idx = store.index(indexName);
+                  return {
+                    ...idx,
+                    getAll: (key: IDBValidKey) => {
+                      if (name === 'video_workspace_history' && indexName === 'aggregateId')
+                        historyReads++;
+                      return idx.getAll(key);
+                    },
+                  };
+                },
+                put: async (value: unknown): Promise<IDBValidKey> => {
+                  if (
+                    name === 'video_workspace_history' &&
+                    isRecord(value) &&
+                    typeof value['ordinal'] === 'number'
+                  )
+                    historyPuts.push(value['ordinal']);
+                  if (name === 'video_workspaces' && failHeadPut)
+                    throw new DOMException('No space', 'QuotaExceededError');
+                  await store.put(value);
+                  return '';
+                },
+                add: async (value: unknown): Promise<IDBValidKey> => {
+                  await store.add(value);
+                  return '';
+                },
+                delete: async (key: IDBValidKey | IDBKeyRange): Promise<void> => {
+                  if (typeof key === 'string' || typeof key === 'number' || Array.isArray(key))
+                    await store.delete(key);
+                },
+                openCursor: async () => null,
+              };
+            },
+          };
+        },
+      })
+    );
+    const base = workspace(0);
+    const webcam = (name: string) => ({
+      ...createQuickEditWebcam(`project-asset:${name}`, source, source),
+      enabled: false,
+    });
+    base.advanced.webcam = webcam('baseline');
+    const before = reviewAdvancedContentBaseline(base.advanced);
+    const after0 = { ...before, audio: { ...before.audio, original: { volume: 1, muted: true } } };
+    const seed: VideoWorkspace = {
+      ...base,
+      formatVersion: 2,
+      baseline: replayReviewHistory([], 0, base.source, before),
+      cursor: 1,
+      history: [
+        { id: 'op-0', at: 1, target: 'advancedContent', before, after: after0 },
+        {
+          id: 'op-1',
+          at: 2,
+          target: 'advancedContent',
+          before: after0,
+          after: { ...after0, webcam: webcam('redo') },
+        },
+      ],
+    };
+    replaceLegacyWorkspaceFixture(rows, id, seed);
+    const warm = await saveVideoWorkspaceSnapshot({
+      ...identity(seed),
+      expectedDraftRevision: null,
+      workspace: seed,
+      draft: null,
+    });
+    expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 5 });
+    const added: ReviewOperation = {
+      id: 'op-2',
+      at: 3,
+      target: 'annotation',
+      before: null,
+      after: { id: 'note-1', text: 'Warm', anchor: { kind: 'point', time: 1 } },
+    };
+    const request = {
+      ...identity(warm.workspace),
+      expectedDraftRevision: null,
+      workspace: { ...warm.workspace, cursor: 2, history: [...warm.workspace.history, added] },
+      draft: {
+        aggregateId: id,
+        revision: 1,
+        before: null,
+        updatedAt: 10,
+        annotation: { id: 'draft-1', text: 'Draft', anchor: { kind: 'point', time: 2 } },
+      },
+    };
+    const beforeSave = structuredClone(rows);
+    failHeadPut = true;
+    await expect(saveVideoWorkspaceSnapshot(request)).rejects.toMatchObject({
+      name: 'QuotaExceededError',
+    });
+    expect(rows).toEqual(beforeSave);
+    failHeadPut = false;
+    historyReads = 0;
+    historyPuts.length = 0;
+    observed.inspect.mockClear();
+    const saved = await saveVideoWorkspaceSnapshot(request);
+    const [saveHistoryReads, saveHistoryPuts, saveInspectCalls] = [
+      historyReads,
+      [...historyPuts],
+      observed.inspect.mock.calls.length,
+    ];
+    const storedHead = rows.get('video_workspaces')!.get(id);
+    const storedHistory = [...rows.get('video_workspace_history')!.values()];
+    expect(storedHead).toMatchObject({
+      formatVersion: 5,
+      [ROW_REFERENCE_FIELD]: projectWorkspaceReferenceKeys(storedHead, storedHistory),
+    });
+    expect(
+      storedHistory.every(
+        (row) =>
+          isRecord(row) &&
+          Array.isArray(row[ROW_REFERENCE_FIELD]) &&
+          !row[ROW_REFERENCE_FIELD].length
+      )
+    ).toBe(true);
+    expect([saved.workspace.revision, saved.workspace.cursor, saved.draft?.revision]).toEqual([
+      warm.workspace.revision + 1,
+      2,
+      1,
+    ]);
+    expect(saved.workspace.history.map(({ id }) => id)).toEqual(['op-0', 'op-1', 'op-2']);
+    expect(await readVideoWorkspace(id)).toEqual(saved);
+    await expect(saveVideoWorkspaceSnapshot(request)).rejects.toMatchObject({ code: 'conflict' });
+    await expect(
+      saveVideoWorkspaceSnapshot({
+        ...request,
+        expectedRevision: saved.workspace.revision,
+        expectedDraftRevision: null,
+      })
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect(saveHistoryReads).toBe(1);
+    expect(saveHistoryPuts).toEqual([3]);
+    expect(saveInspectCalls).toBe(1);
+  }
+);
+
+it('avoids redundant snapshot parse and unchanged history re-encode on warm format5 save', async () => {
+  const base = workspace(4, 20);
+  const webcam = (name: string) => ({
+    ...createQuickEditWebcam(`project-asset:${name}`, source, source),
+    enabled: false,
+  });
+  base.advanced.webcam = webcam('baseline');
+  let before = reviewAdvancedContentBaseline(base.advanced);
+  const oldHistory: ReviewOperation[] = base.history.map((operation, index) => {
+    if (operation.target !== 'advancedContent') throw new Error('Invalid compound fixture.');
+    const beforeWebcam = before.webcam;
+    if (!beforeWebcam) throw new Error('Invalid webcam fixture.');
+    const after =
+      index === 3
+        ? { ...before, webcam: webcam('redo') }
+        : {
+            ...operation.after,
+            webcam: beforeWebcam,
+            text: {
+              ...operation.after.text!,
+              fragments: operation.after.text!.fragments.map((fragment, fragmentIndex) => ({
+                ...fragment,
+                text: `${fragment.text} ${index}-${fragmentIndex}`,
+              })),
+            },
+          };
+    const next = { ...operation, id: `op-${index}`, before, after };
+    before = after;
+    return next;
+  });
+  const seed: VideoWorkspace = {
+    ...base,
+    formatVersion: 2,
+    baseline: replayReviewHistory([], 0, base.source, reviewAdvancedContentBaseline(base.advanced)),
+    cursor: 3,
+    history: oldHistory,
+  };
+  replaceLegacyWorkspaceFixture(rows, id, seed);
+  const warm = await saveVideoWorkspaceSnapshot({
+    ...identity(seed),
+    expectedDraftRevision: null,
+    workspace: seed,
+    draft: null,
+  });
+  expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 5 });
+  const last = warm.workspace.history[3];
+  if (!last || last.target !== 'advancedContent') throw new Error('Missing warm compound op.');
+  const opAudio: ReviewOperation = {
+    id: 'op-audio',
+    at: 10,
+    target: 'advancedContent',
+    before: last.after,
+    after: {
+      ...last.after,
+      audio: {
+        ...last.after.audio,
+        original: { ...last.after.audio.original, muted: !last.after.audio.original.muted },
+      },
+    },
+  };
+  const candidate: VideoWorkspace = structuredClone({
+    ...warm.workspace,
+    cursor: 3,
+    history: [...warm.workspace.history, opAudio],
+  });
+  const request = {
+    ...identity(warm.workspace),
+    expectedDraftRevision: null,
+    workspace: candidate,
+    draft: {
+      aggregateId: id,
+      revision: 1,
+      before: null,
+      updatedAt: 20,
+      annotation: { id: 'draft-1', text: 'Draft', anchor: { kind: 'point', time: 1 } },
+    },
+  };
+  const beforeSave = structuredClone(rows);
+  observed.failWrite = true;
+  await expect(saveVideoWorkspaceSnapshot(request)).rejects.toMatchObject({
+    name: 'QuotaExceededError',
+  });
+  expect(rows).toEqual(beforeSave);
+  observed.failWrite = false;
+  observed.parse.mockClear();
+  observed.parseAdmitted.mockClear();
+  observed.inspect.mockClear();
+  observed.encode.mockClear();
+  observed.replay.mockClear();
+  const saved = await saveVideoWorkspaceSnapshot(request);
+  const [parseCalls, admittedParseCalls, inspectCalls, inspectLifetime, replayCalls, encodedIds] = [
+    observed.parse.mock.calls.length,
+    observed.parseAdmitted.mock.calls.length,
+    observed.inspect.mock.calls.length,
+    observed.inspect.mock.calls[0]?.[1],
+    observed.replay.mock.calls.length,
+    observed.encode.mock.calls.map(([operation]) => operation.id),
+  ];
+  expect([saved.workspace.revision, saved.workspace.cursor, saved.draft?.revision]).toEqual([
+    warm.workspace.revision + 1,
+    3,
+    1,
+  ]);
+  expect(saved.workspace.history.map(({ id }) => id)).toEqual([
+    'op-0',
+    'op-1',
+    'op-2',
+    'op-3',
+    'op-audio',
+  ]);
+  expect(saved.workspace.history.map(({ target }) => target)).toEqual([
+    'advancedContent',
+    'advancedContent',
+    'advancedContent',
+    'advancedContent',
+    'sourceAudio',
+  ]);
+  assertSameRetainedProjections(candidate, saved.workspace);
+  for (const [index, operation] of saved.workspace.history.entries()) {
+    expect(operation).not.toBe(candidate.history[index]);
+    expect(Object.isFrozen(candidate.history[index])).toBe(false);
+    expect(Object.isFrozen(operation)).toBe(true);
+    if (operation.target === 'advancedContent' || operation.target === 'sourceAudio') {
+      expect(Object.isFrozen(operation.before)).toBe(true);
+      expect(Object.isFrozen(operation.after)).toBe(true);
+    }
+  }
+  expect(await readVideoWorkspace(id)).toEqual(saved);
+  await expect(saveVideoWorkspaceSnapshot(request)).rejects.toMatchObject({ code: 'conflict' });
+  await expect(
+    saveVideoWorkspaceSnapshot({
+      ...request,
+      expectedRevision: saved.workspace.revision,
+      expectedDraftRevision: null,
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  const redoRow = rows.get('video_workspace_history')!.get(JSON.stringify([id, 5]));
+  if (!isRecord(redoRow)) throw new Error('Missing stored redo row.');
+  redoRow['operation'] = { id: 'bad-redo', target: 'unsupported' };
+  const [corruptBefore, writesBeforeCorrupt] = [structuredClone(rows), observed.writes];
+  await expect(
+    saveVideoWorkspaceSnapshot({
+      ...identity(saved.workspace),
+      expectedDraftRevision: saved.draft!.revision,
+      workspace: saved.workspace,
+      draft: saved.draft,
+    })
+  ).rejects.toMatchObject({ code: 'invalid' });
+  expect(observed.writes).toBe(writesBeforeCorrupt);
+  expect(rows).toEqual(corruptBefore);
+  expect([inspectCalls, inspectLifetime]).toEqual([1, 'transient']);
+  expect([parseCalls, admittedParseCalls]).toEqual([0, 1]);
+  expect(replayCalls).toBe(2);
+  expect(encodedIds).toEqual(['op-audio']);
+});
+
+it('falls back cleanly when warm format5 save triggers history compaction', async () => {
+  const fixture = createReviewWorkspaceStoreFixture(() => false);
+  rows = fixture.rows;
+  observed.database.mockResolvedValue(
+    withIndexedRowProjections({
+      transaction: (stores: string[], mode: IDBTransactionMode) => {
+        const tx = fixture.database.transaction(stores, mode);
+        return {
+          abort: () => tx.abort(),
+          get done() {
+            return tx.done;
+          },
+          objectStore: (name: string) => {
+            const store = tx.objectStore(name);
+            return {
+              ...store,
+              put: async (value: unknown): Promise<IDBValidKey> => {
+                await store.put(value);
+                return '';
+              },
+              add: async (value: unknown): Promise<IDBValidKey> => {
+                await store.add(value);
+                return '';
+              },
+              delete: async (key: IDBValidKey | IDBKeyRange): Promise<void> => {
+                if (typeof key === 'string' || typeof key === 'number' || Array.isArray(key))
+                  await store.delete(key);
+              },
+              openCursor: async () => null,
+            };
+          },
+        };
+      },
+    })
+  );
+  const base = workspace(0);
+  const ops: ReviewOperation[] = Array.from({ length: 50 }, (_, index) => ({
+    id: `op-${index}`,
+    at: index + 1,
+    target: 'annotation',
+    before: null,
+    after: { id: `n-${index}`, text: `Note ${index}`, anchor: { kind: 'point', time: 1 } },
+  }));
+  const seed: VideoWorkspace = {
+    ...base,
+    formatVersion: 2,
+    baseline: replayReviewHistory([], 0, base.source, reviewAdvancedContentBaseline(base.advanced)),
+    cursor: ops.length,
+    history: ops,
+  };
+  replaceLegacyWorkspaceFixture(rows, id, seed);
+  const warm = await saveVideoWorkspaceSnapshot({
+    ...identity(seed),
+    expectedDraftRevision: null,
+    workspace: seed,
+    draft: null,
+  });
+  const overflowOp: ReviewOperation = {
+    id: 'op-50',
+    at: 51,
+    target: 'annotation',
+    before: null,
+    after: { id: 'n-50', text: 'Note 50', anchor: { kind: 'point', time: 2 } },
+  };
+  const candidate: VideoWorkspace = {
+    ...warm.workspace,
+    cursor: warm.workspace.history.length + 1,
+    history: [...warm.workspace.history, overflowOp],
+  };
+  const saved = await saveVideoWorkspaceSnapshot({
+    ...identity(warm.workspace),
+    expectedDraftRevision: null,
+    workspace: candidate,
+    draft: null,
+  });
+  const storedHead = rows.get('video_workspaces')!.get(id);
+  const storedHistory = [...rows.get('video_workspace_history')!.values()];
+  expect(storedHead).toMatchObject({
+    formatVersion: 5,
+    historyStart: 1,
+    historyLength: 50,
+    [ROW_REFERENCE_FIELD]: projectWorkspaceReferenceKeys(storedHead, storedHistory),
+  });
+  expect(
+    storedHistory.every(
+      (row) =>
+        isRecord(row) && Array.isArray(row[ROW_REFERENCE_FIELD]) && !row[ROW_REFERENCE_FIELD].length
+    )
+  ).toBe(true);
+  expect(saved.workspace.history).toHaveLength(50);
+  expect(saved.workspace.history[0]?.id).toBe('op-1');
+  expect(saved.workspace.history.at(-1)?.id).toBe('op-50');
+  assertSameRetainedProjections(candidate, saved.workspace);
+  expect(await readVideoWorkspace(id)).toEqual(saved);
+});
+
+it('compares unchanged operations structurally once across warm format5 save and indexed delta', async () => {
+  const fixture = createReviewWorkspaceStoreFixture(() => false);
+  rows = fixture.rows;
+  let historyReads = 0;
+  const historyPuts: number[] = [];
+  observed.database.mockResolvedValue(
+    withIndexedRowProjections({
+      transaction: (stores: string[], mode: IDBTransactionMode) => {
+        const tx = fixture.database.transaction(stores, mode);
+        return {
+          abort: () => tx.abort(),
+          get done() {
+            return tx.done;
+          },
+          objectStore: (name: string) => {
+            const store = tx.objectStore(name);
+            return {
+              ...store,
+              index: (indexName: string) => {
+                const idx = store.index(indexName);
+                return {
+                  ...idx,
+                  getAll: (key: IDBValidKey) => {
+                    if (name === 'video_workspace_history' && indexName === 'aggregateId')
+                      historyReads++;
+                    return idx.getAll(key);
+                  },
+                };
+              },
+              put: async (value: unknown): Promise<IDBValidKey> => {
+                if (
+                  name === 'video_workspace_history' &&
+                  isRecord(value) &&
+                  typeof value['ordinal'] === 'number'
+                )
+                  historyPuts.push(value['ordinal']);
+                await store.put(value);
+                return '';
+              },
+              add: async (value: unknown): Promise<IDBValidKey> => {
+                await store.add(value);
+                return '';
+              },
+              delete: async (key: IDBValidKey | IDBKeyRange): Promise<void> => {
+                if (typeof key === 'string' || typeof key === 'number' || Array.isArray(key))
+                  await store.delete(key);
+              },
+              openCursor: async () => null,
+            };
+          },
+        };
+      },
+    })
+  );
+  const base = workspace(4, 20);
+  const webcam = (name: string) => ({
+    ...createQuickEditWebcam(`project-asset:${name}`, source, source),
+    enabled: false,
+  });
+  base.advanced.webcam = webcam('baseline');
+  let before = reviewAdvancedContentBaseline(base.advanced);
+  const oldHistory: ReviewOperation[] = base.history.map((operation, index) => {
+    if (operation.target !== 'advancedContent') throw new Error('Invalid compound fixture.');
+    const beforeWebcam = before.webcam;
+    if (!beforeWebcam) throw new Error('Invalid webcam fixture.');
+    const after =
+      index === 3
+        ? { ...before, webcam: webcam('redo') }
+        : {
+            ...operation.after,
+            webcam: beforeWebcam,
+            text: {
+              ...operation.after.text!,
+              fragments: operation.after.text!.fragments.map((fragment, fragmentIndex) => ({
+                ...fragment,
+                text: `${fragment.text} ${index}-${fragmentIndex}`,
+              })),
+            },
+          };
+    const next = { ...operation, id: `op-${index}`, before, after };
+    before = after;
+    return next;
+  });
+  const seed: VideoWorkspace = {
+    ...base,
+    formatVersion: 2,
+    baseline: replayReviewHistory([], 0, base.source, reviewAdvancedContentBaseline(base.advanced)),
+    cursor: 3,
+    history: oldHistory,
+  };
+  replaceLegacyWorkspaceFixture(rows, id, seed);
+  const warm = await saveVideoWorkspaceSnapshot({
+    ...identity(seed),
+    expectedDraftRevision: null,
+    workspace: seed,
+    draft: null,
+  });
+  const last = warm.workspace.history[3];
+  if (!last || last.target !== 'advancedContent') throw new Error('Missing warm compound op.');
+  const opAudio: ReviewOperation = {
+    id: 'op-audio',
+    at: 10,
+    target: 'advancedContent',
+    before: last.after,
+    after: {
+      ...last.after,
+      audio: {
+        ...last.after.audio,
+        original: { ...last.after.audio.original, muted: !last.after.audio.original.muted },
+      },
+    },
+  };
+  const candidate: VideoWorkspace = {
+    ...warm.workspace,
+    cursor: 3,
+    history: [...warm.workspace.history, opAudio],
+  };
+  historyReads = 0;
+  historyPuts.length = 0;
+  observed.sameValue.mockClear();
+  observed.inspect.mockClear();
+  observed.encode.mockClear();
+  const saved = await saveVideoWorkspaceSnapshot({
+    ...identity(warm.workspace),
+    expectedDraftRevision: null,
+    workspace: candidate,
+    draft: null,
+  });
+  const nonIdenticalOperationIds = observed.sameValue.mock.calls
+    .filter(
+      ([left, right]) =>
+        !Object.is(left, right) &&
+        isRecord(left) &&
+        isRecord(right) &&
+        typeof left['id'] === 'string' &&
+        typeof left['target'] === 'string'
+    )
+    .map(([left]) => (left as Record<string, unknown>)['id']);
+  expect(nonIdenticalOperationIds).toEqual(['op-0', 'op-1', 'op-2', 'op-3']);
+  for (let index = 0; index < 4; index++) {
+    expect(saved.workspace.history[index]).toBe(warm.workspace.history[index]);
+  }
+  expect(historyReads).toBe(1);
+  expect(historyPuts).toEqual([5]);
+  expect(observed.inspect).toHaveBeenCalledTimes(1);
+  expect(observed.inspect.mock.calls[0]?.[1]).toBe('transient');
+  expect(observed.encode.mock.calls.map(([operation]) => operation.id)).toEqual(['op-audio']);
+  const storedHead = rows.get('video_workspaces')!.get(id);
+  const storedHistory = [...rows.get('video_workspace_history')!.values()];
+  expect(storedHead).toMatchObject({
+    formatVersion: 5,
+    [ROW_REFERENCE_FIELD]: projectWorkspaceReferenceKeys(storedHead, storedHistory),
+  });
+  expect(storedHead).toHaveProperty(ROW_REFERENCE_FIELD, [
+    `media:${id}`,
+    'project-asset:baseline',
+    'project-asset:redo',
+  ]);
+  expect(
+    storedHistory.every(
+      (row) =>
+        isRecord(row) && Array.isArray(row[ROW_REFERENCE_FIELD]) && !row[ROW_REFERENCE_FIELD].length
+    )
+  ).toBe(true);
 });
 
 // Exercise rollover and refusal with a small budget; actual defaults have browser capacity proof.

@@ -821,14 +821,18 @@ it('selects local acceptance, publication recovery and native purge proof for th
   );
 });
 
-it('selects immutable native snapshot acknowledgement proof for the review writer', async () => {
+it('selects snapshot acknowledgement, retry and late ACK proof for the review writer', async () => {
   const module = await importOwnerMap();
   expect(
     module.resolveMappedCoverageOwnerTests(
       'apps/extension/src/composition/persistence/review-workspaces/store.ts'
     )
-  ).toContain(
-    'apps/extension/src/composition/persistence/review-workspaces/store-history-retention.test.ts'
+  ).toEqual(
+    expect.arrayContaining([
+      'apps/extension/src/composition/persistence/review-workspaces/store-history-retention.test.ts',
+      'apps/extension/src/workflows/video-review/session-buffer-autosave.test.ts',
+      'apps/extension/src/workflows/video-review/session.autosave.test.ts',
+    ])
   );
 });
 
