@@ -14,6 +14,7 @@ import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import { parseRecordingEntry } from '../recordings/index.guards';
 import { parseProjectAssetEntry, parseProjectExportEntry } from '../projects/read-guards';
 import { parseWorkspaceProject } from './project-metadata';
+import { parseWorkspaceUiState } from './storage-format';
 import type { VideoWorkspaceProject } from './contracts';
 import { USAGE_REFERENCE_INDEX, usageReferenceKey } from '../media-library/usage-index-keys';
 
@@ -37,10 +38,14 @@ function summaryHistoryCount(raw: Record<string, unknown>): number | null {
   if (!('historyLength' in raw)) {
     return !('historyStart' in raw) && Array.isArray(raw['history']) ? raw['history'].length : null;
   }
-  if (['history', 'advanced', 'effectSnapshots', 'baseline', 'ui'].some((key) => key in raw))
+  if (
+    ['history', 'advanced', 'effectSnapshots', 'baseline', 'document'].some((key) => key in raw) ||
+    (raw['formatVersion'] === 6 ? !parseWorkspaceUiState(raw['ui']) : 'ui' in raw)
+  )
     return null;
   const count = raw['historyLength'];
-  const complete = raw['formatVersion'] === 3 || raw['formatVersion'] === 5;
+  const complete =
+    raw['formatVersion'] === 3 || raw['formatVersion'] === 5 || raw['formatVersion'] === 6;
   const start = complete ? raw['historyStart'] : 0;
   return typeof count === 'number' &&
     Number.isSafeInteger(count) &&
@@ -59,7 +64,7 @@ function isSummaryEnvelope(
 ): boolean {
   const version = raw['formatVersion'];
   const physical = 'historyLength' in raw;
-  const versions = physical ? [2, 3, 4, 5] : [1, 2, 3, 4];
+  const versions = physical ? [2, 3, 4, 5, 6] : [1, 2, 3, 4];
   if (typeof version !== 'number' || !versions.includes(version)) return false;
   const requiresProject = physical ? version >= 4 : version >= 3;
   if (requiresProject ? !project : 'project' in raw) return false;

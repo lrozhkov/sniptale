@@ -360,7 +360,7 @@ it('admits derived image workspace summary store without rewriting version 93 ro
     expect(
       PERSISTENCE_DOMAIN_REGISTRY.find((domain) => domain.domainId === 'mediaLibrary')
     ).toMatchObject({
-      schemaVersion: 69,
+      schemaVersion: 70,
       stores: expect.arrayContaining([
         { storeName: 'image_workspace_summaries', dataClass: 'derived-rebuildable' },
       ]),
@@ -1588,5 +1588,36 @@ it('admits Gallery interaction anchors while retaining version 80 rows, stores a
     stores: ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'],
     domainVersions: [{ domainId: 'mediaLibrary', from: 54, to: 55 }],
     toDatabaseVersion: 81,
+  });
+});
+
+it('admits physical format 6 via contract-only 97->98 without changing v97 rows, stores, or files', () => {
+  const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 97
+  )!;
+  const target = SUPPORTED_BETA_DATABASE_FIXTURES.find((fixture) => fixture.databaseVersion === 98);
+  expect(target).toBeDefined();
+  expect(target).toMatchObject({
+    records: source.records,
+    opfsObjects: source.opfsObjects,
+    stores: source.stores,
+    indexes: source.indexes,
+    domainVersions: { ...source.domainVersions, mediaLibrary: 70 },
+  });
+  expect(
+    parseStoredSchemaContracts(
+      Object.entries(source.domainVersions).map(([domainId, schemaVersion]) => ({
+        domainId,
+        schemaVersion,
+      }))
+    )
+  ).toBeNull();
+  expect(buildDatabaseMigrationPlan(98, 97)).toBeNull();
+  expect(DATABASE_MIGRATIONS.find((step) => step.fromDatabaseVersion === 97)).toMatchObject({
+    backupCoverage: 'none',
+    risk: 'additive',
+    stores: ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'],
+    domainVersions: [{ domainId: 'mediaLibrary', from: 69, to: 70 }],
+    toDatabaseVersion: 98,
   });
 });

@@ -62,6 +62,8 @@ import { betaV93Fixture } from './fixtures/beta-v93';
 import { betaV94Fixture } from './fixtures/beta-v94';
 import { betaV95Fixture } from './fixtures/beta-v95';
 import { betaV96Fixture } from './fixtures/beta-v96';
+import { betaV97Fixture } from './fixtures/beta-v97';
+import { betaV98Fixture } from './fixtures/beta-v98';
 import {
   CURRENT_SCHEMA_CONTRACTS,
   DATABASE_MIGRATIONS,
@@ -76,9 +78,10 @@ import {
   createVideoProjectEntryWithMediaClip,
 } from '../../projects/index.test-support';
 
-const CURRENT_MEDIA_LIBRARY_VERSION = 69;
+const CURRENT_MEDIA_LIBRARY_VERSION = 70;
 const FREEZE_AUDIO_PLACEMENT_ADMISSION_BYTES = 64 * 1024;
 const FREEZE_LANE_SETTINGS_ADMISSION_BYTES = 64 * 1024;
+const REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES = 64 * 1024;
 const SOURCE_INDEX_BYTES_WITH_ONE_MEDIA_ROW = 66 * 1024;
 const DRAFT_INDEX_BYTES_WITH_ONE_MEDIA_ROW = 66 * 1024;
 const TRASH_INDEX_BYTES_WITH_TWO_SEEDED_ROWS = 68 * 1024;
@@ -100,7 +103,7 @@ const SEEDED_STORES = [
 type SeededStoreName = (typeof SEEDED_STORES)[number];
 
 function createSeededRecords(
-  advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48
+  advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48 | 49
 ): Readonly<Record<SeededStoreName, readonly Record<string, unknown>[]>> {
   return {
     [STORE_NAME]: [
@@ -255,9 +258,10 @@ async function seedDatabaseVersion(
     | 93
     | 94
     | 95
-    | 96,
+    | 96
+    | 97,
   domainVersions: Readonly<Record<string, number>>,
-  advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48
+  advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48 | 49
 ): Promise<void> {
   const db = await openDB(DB_NAME, version, {
     upgrade(database, oldVersion, newVersion, transaction) {
@@ -354,13 +358,14 @@ interface AdmissionFenceCase {
     | 92
     | 93
     | 95
-    | 96;
+    | 96
+    | 97;
   sourceDomainVersions: Readonly<Record<string, number>>;
   sourceMediaLibraryVersion: number;
   abortedTargetVersion: number;
   abortedMediaLibraryVersion: number;
   requiredBytesToCurrent: number;
-  advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48;
+  advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48 | 49;
 }
 
 async function runAdmissionFenceLifecycle(config: AdmissionFenceCase): Promise<void> {
@@ -388,7 +393,8 @@ async function runAdmissionFenceLifecycle(config: AdmissionFenceCase): Promise<v
       (config.sourceVersion < 93 ? TRASH_INDEX_BYTES_WITH_TWO_SEEDED_ROWS : 0) +
       (config.sourceVersion < 90 ? 582 * 1024 : 0) +
       (config.sourceVersion < 96 ? FREEZE_AUDIO_PLACEMENT_ADMISSION_BYTES : 0) +
-      FREEZE_LANE_SETTINGS_ADMISSION_BYTES,
+      (config.sourceVersion < 97 ? FREEZE_LANE_SETTINGS_ADMISSION_BYTES : 0) +
+      REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES,
     status: 'insufficient-space',
     targetDatabaseVersion: DB_VERSION,
   });
@@ -485,7 +491,8 @@ async function expectOlderReaderRefusesDatabase(
     | 92
     | 93
     | 95
-    | 96,
+    | 96
+    | 97,
   actualVersion: number,
   expectedMediaLibraryVersion: number,
   beforeSerialized: string
@@ -2236,7 +2243,10 @@ describe('Image catalogue summary store DB 93 to 94 admission', () => {
       preserved.close();
     }
     estimateMock.mockResolvedValueOnce({
-      quota: 512 * 1024 + FREEZE_LANE_SETTINGS_ADMISSION_BYTES,
+      quota:
+        512 * 1024 +
+        FREEZE_LANE_SETTINGS_ADMISSION_BYTES +
+        REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES,
       usage: 0,
     });
     const upgraded = await core.initDB();
@@ -2384,7 +2394,8 @@ describe('Image catalogue summary store DB 93 to 94 admission', () => {
         2 * 2048 +
         PROJECT_ORIGINAL_BYTES_WITH_SEEDED_ROW +
         FREEZE_AUDIO_PLACEMENT_ADMISSION_BYTES +
-        FREEZE_LANE_SETTINGS_ADMISSION_BYTES,
+        FREEZE_LANE_SETTINGS_ADMISSION_BYTES +
+        REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES,
       status: 'insufficient-space',
       targetDatabaseVersion: DB_VERSION,
     });
@@ -2615,6 +2626,26 @@ it('retains DB96 through refused Freeze lane settings admission, abort, and retr
   const upgraded = await readDatabaseSnapshot();
   await expectOlderReaderRefusesDatabase(
     96,
+    DB_VERSION,
+    CURRENT_MEDIA_LIBRARY_VERSION,
+    upgraded.serialized
+  );
+});
+
+it('retains DB97 through refused format 6 admission, abort, and retry and fences DB97 readers', async () => {
+  expectContractOnlyFixtureMetadata(betaV97Fixture, betaV98Fixture, 69, 70);
+  await runAdmissionFenceLifecycle({
+    sourceVersion: 97,
+    sourceDomainVersions: betaV97Fixture.domainVersions,
+    sourceMediaLibraryVersion: 69,
+    abortedTargetVersion: 98,
+    abortedMediaLibraryVersion: 70,
+    requiredBytesToCurrent: 0,
+    advancedSchemaVersion: 49,
+  });
+  const upgraded = await readDatabaseSnapshot();
+  await expectOlderReaderRefusesDatabase(
+    97,
     DB_VERSION,
     CURRENT_MEDIA_LIBRARY_VERSION,
     upgraded.serialized

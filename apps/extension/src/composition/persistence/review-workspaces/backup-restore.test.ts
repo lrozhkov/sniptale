@@ -1093,3 +1093,184 @@ it('retains, remaps, and strips asset references inside timelineDeleteBatch incl
   );
   expect(strippedRedone.edits).toEqual([]);
 });
+
+it('exports physical format 6 with ordinal -1 and draft as logical format 4 portable backup', async () => {
+  const baseAdvanced = createQuickEditAdvancedState();
+  const advanced = {
+    ...baseAdvanced,
+    ui: {
+      ...baseAdvanced.ui,
+      mode: 'advanced' as const,
+      liveSeekEnabled: false,
+      tracks: { actions: true, zoom: true, audio: true },
+    },
+    recoveryV1: JSON.stringify({ note: 'portable-ui' }),
+  };
+  const input: VideoWorkspace = {
+    ...workspace,
+    generation: 'local-f6-gen',
+    sourceMediaId: 'media:original',
+    formatVersion: 4,
+    project: {
+      name: 'Format 6 portable',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2, trashedAt: 3 },
+    },
+    baseline: {
+      annotations: [{ id: 'base', text: 'Base note', anchor: { kind: 'point', time: 0.5 } }],
+      edits: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(advanced),
+    },
+    advanced,
+    cursor: 1,
+    history: [
+      {
+        id: 'op-applied',
+        at: 1,
+        target: 'annotation',
+        before: null,
+        after: { id: 'applied', text: 'Applied note', anchor: { kind: 'point', time: 1 } },
+      },
+      {
+        id: 'op-redo',
+        at: 2,
+        target: 'annotation',
+        before: null,
+        after: { id: 'redo', text: 'Redo note', anchor: { kind: 'point', time: 1.5 } },
+      },
+    ],
+  };
+  const head = workspaceStorageHead(input, ['indexed:v1'], 0);
+  const rows = workspaceStorageRows(input, 0);
+  expect(head.formatVersion).toBe(6);
+
+  const exported = await readVideoReviewForBackup({
+    aggregateId: input.aggregateId,
+    sourceAssetId: input.sourceAssetId,
+    db: snapshotDatabase(head, draft, rows),
+  });
+  expect(exported?.workspace.formatVersion).toBe(4);
+  expect(exported?.workspace).not.toHaveProperty('sourceAssetId');
+  expect(exported?.workspace).not.toHaveProperty('generation');
+  expect(exported?.workspace).not.toHaveProperty('sourceMediaId');
+  expect(exported?.workspace).not.toHaveProperty('historyLength');
+  expect(exported?.workspace).not.toHaveProperty('historyStart');
+  expect(exported?.workspace).not.toHaveProperty('document');
+  expect(exported?.workspace.project).toEqual(input.project);
+  expect(exported?.workspace.baseline).toEqual(input.baseline);
+  expect(exported?.workspace.advanced.ui).toEqual(advanced.ui);
+  expect(exported?.workspace.cursor).toBe(1);
+  expect(exported?.workspace.history).toEqual(input.history);
+  expect(exported?.draft).toEqual(draft);
+
+  const encoded = encodePortableReviewAssetRefs(exported!);
+  const parsed = parsePortableVideoReview(JSON.parse(JSON.stringify(encoded)), input.aggregateId);
+  const restored = prepareVideoReviewRestore({
+    review: parsed,
+    sourceAggregateId: input.aggregateId,
+    targetAggregateId: 'recording:restored-f6',
+    sourceAssetId: 'restored-local-f6',
+  });
+  expect(restored.workspace.formatVersion).toBe(4);
+  expect(restored.workspace.project).toEqual(input.project);
+  expect(restored.workspace.baseline).toEqual(input.baseline);
+  expect(restored.workspace.advanced.ui).toEqual(advanced.ui);
+  expect(restored.workspace.history).toEqual(input.history);
+  expect(restored.workspace.cursor).toBe(1);
+  expect(restored.draft).toEqual({ ...draft, aggregateId: 'recording:restored-f6' });
+
+  const workspaces = { put: vi.fn() };
+  const drafts = { put: vi.fn(), delete: vi.fn() };
+  await putVideoReviewRestore({ review: restored, workspaces, drafts });
+  expect(workspaces.put).toHaveBeenCalledWith(
+    expect.objectContaining({
+      aggregateId: 'recording:restored-f6',
+      formatVersion: 4,
+      project: input.project,
+    })
+  );
+  expect(drafts.put).toHaveBeenCalledWith(restored.draft);
+
+  // Corrupted physical format 6 missing ordinal -1 must refuse backup instead of dropping review.
+  await expect(
+    readVideoReviewForBackup({
+      aggregateId: input.aggregateId,
+      sourceAssetId: input.sourceAssetId,
+      db: snapshotDatabase(
+        head,
+        draft,
+        rows.filter((row) => row.ordinal !== -1)
+      ),
+    })
+  ).rejects.toThrow('source');
+});
+
+it('imports format 4 portable review into physical format 6 without storageFormatVersion leakage', async () => {
+  const { createReviewWorkspaceStoreFixture } = await import('./store.test-support');
+  const { createVideoWorkspaceStore } = await import('./storage');
+  const { WORKSPACE_CURRENT_DOCUMENT_ORDINAL } = await import('./storage-format');
+  const advanced = createQuickEditAdvancedState();
+  const input: VideoWorkspace = {
+    ...workspace,
+    formatVersion: 4,
+    project: {
+      name: 'Imported Format 6',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+    },
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(advanced),
+    },
+    advanced,
+    cursor: 0,
+    history: [
+      {
+        id: 'redo-step',
+        at: 2,
+        target: 'annotation',
+        before: null,
+        after: { id: 'note-1', text: 'Retained redo', anchor: { kind: 'point', time: 1 } },
+      },
+    ],
+  };
+  const exported = await readVideoReviewForBackup({
+    aggregateId: input.aggregateId,
+    sourceAssetId: input.sourceAssetId,
+    db: snapshotDatabase(workspaceStorageHead(input, []), draft, workspaceStorageRows(input)),
+  });
+  expect(exported).not.toHaveProperty('storageFormatVersion');
+  expect(exported?.workspace).not.toHaveProperty('storageFormatVersion');
+  expect(JSON.stringify(exported)).not.toContain('storageFormatVersion');
+
+  const parsed = parsePortableVideoReview(
+    JSON.parse(JSON.stringify(encodePortableReviewAssetRefs(exported!))),
+    input.aggregateId
+  );
+  const restored = prepareVideoReviewRestore({
+    review: parsed,
+    sourceAggregateId: input.aggregateId,
+    targetAggregateId: 'recording:imported-f6',
+    sourceAssetId: 'imported-local',
+  });
+  const fixture = createReviewWorkspaceStoreFixture(() => false);
+  const tx = fixture.database.transaction(
+    ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'],
+    'readwrite'
+  );
+  await putVideoReviewRestore({
+    review: restored,
+    workspaces: createVideoWorkspaceStore(tx),
+    drafts: tx.objectStore('video_workspace_drafts'),
+  });
+  await tx.done;
+  const storedHead = fixture.rows.get('video_workspaces')!.get('recording:imported-f6');
+  expect(storedHead).toMatchObject({ formatVersion: 6, historyStart: 0, historyLength: 1 });
+  expect(storedHead).not.toHaveProperty('storageFormatVersion');
+  expect(
+    fixture.rows
+      .get('video_workspace_history')!
+      .has(JSON.stringify(['recording:imported-f6', WORKSPACE_CURRENT_DOCUMENT_ORDINAL]))
+  ).toBe(true);
+});

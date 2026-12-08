@@ -1,10 +1,18 @@
-import { reviewAdvancedContentBaseline } from '../../../features/video/review/document';
+import { readFileSync } from 'node:fs';
+import {
+  replayReviewHistory,
+  reviewAdvancedContentBaseline,
+} from '../../../features/video/review/document';
+import { readReviewAnnotationEffectDocument } from '../../../features/video/review/annotation-effects/validation';
+import type { ReviewAnnotationEffectSnapshot } from '../../../features/video/review/annotation-effects/types';
 import { expect, it } from 'vitest';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
 import type { VideoWorkspace } from './contracts';
 import { parseVideoWorkspace } from './parser';
 import {
+  WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
   materializeWorkspaceStorage,
+  workspaceStorageCurrentDocumentRow,
   workspaceStorageHead,
   workspaceStorageRows,
 } from './storage-format';
@@ -115,14 +123,14 @@ it.each([3, 4] as const)(
       },
     };
     const head = workspaceStorageHead(input, ['indexed:v1']);
-    expect(head.formatVersion).toBe(formatVersion + 1);
+    expect(head.formatVersion).toBe(formatVersion === 4 ? 6 : 4);
     expect(head.project).toEqual(input.project);
     const rows = workspaceStorageRows(input);
     const before = structuredClone({ head, rows });
     expect(parseVideoWorkspace(materializeWorkspaceStorage(head, rows))).toEqual(input);
     expect({ head, rows }).toEqual(before);
     expect(
-      parseVideoWorkspace(materializeWorkspaceStorage({ ...head, formatVersion: 6 }, rows))
+      parseVideoWorkspace(materializeWorkspaceStorage({ ...head, formatVersion: 7 }, rows))
     ).toBeNull();
     expect(
       parseVideoWorkspace(materializeWorkspaceStorage({ ...head, project: undefined }, rows))
@@ -157,3 +165,301 @@ it.each([2, 4] as const)(
     expect(mixed).toEqual(before);
   }
 );
+
+function format6Snapshot(): ReviewAnnotationEffectSnapshot {
+  const source = readFileSync(
+    'apps/extension/src/features/video/project/effect-bundle/fixtures/retained/' +
+      'callout.sniptale-animation.json',
+    'utf8'
+  );
+  const doc = readReviewAnnotationEffectDocument(source);
+  if (!doc) throw new Error('Missing callout effect fixture');
+  const sha256 = 'a'.repeat(64);
+  return {
+    id: `effect:${sha256}`,
+    schemaVersion: 'sniptale.animation.v1',
+    kind: 'standalone',
+    documentId: doc.id,
+    sha256,
+    source,
+    retainedByteLength: new TextEncoder().encode(source).byteLength,
+    assets: [],
+  };
+}
+
+function format6Workspace(): VideoWorkspace {
+  const baseAdvanced = createQuickEditAdvancedState();
+  const advanced = {
+    ...baseAdvanced,
+    ui: {
+      ...baseAdvanced.ui,
+      mode: 'advanced' as const,
+      liveSeekEnabled: false,
+      tracks: { actions: true, zoom: true, audio: true },
+    },
+    recoveryV1: JSON.stringify({ note: 'retained-ui-recovery' }),
+  };
+  return {
+    ...workspace,
+    aggregateId: 'review-f6',
+    generation: 'gen-f6',
+    sourceMediaId: 'media:original',
+    formatVersion: 4,
+    project: {
+      name: 'Format 6 project',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2, trashedAt: 3 },
+    },
+    baseline: {
+      annotations: [{ id: 'base-note', text: 'Base', anchor: { kind: 'point', time: 1 } }],
+      edits: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(advanced),
+    },
+    effectSnapshots: [format6Snapshot()],
+    advanced,
+    cursor: 1,
+    history: [
+      {
+        id: 'op-applied',
+        at: 1,
+        target: 'annotation',
+        before: null,
+        after: { id: 'applied', text: 'Applied', anchor: { kind: 'point', time: 2 } },
+      },
+      {
+        id: 'op-redo',
+        at: 2,
+        target: 'annotation',
+        before: null,
+        after: { id: 'redo', text: 'Redo', anchor: { kind: 'point', time: 3 } },
+      },
+    ],
+  };
+}
+
+it('roundtrips logical format 4 through physical format 6 with ordinal -1 current document', () => {
+  const input = format6Workspace();
+  const head = workspaceStorageHead(input, ['indexed:v1'], 5);
+  expect(head.formatVersion).toBe(6);
+  expect(head.historyStart).toBe(5);
+  expect(head.historyLength).toBe(2);
+  expect(head.cursor).toBe(1);
+  expect(head.project).toEqual(input.project);
+  expect(head).not.toHaveProperty('history');
+  expect(head).not.toHaveProperty('advanced');
+  expect(head).not.toHaveProperty('baseline');
+  expect(head).not.toHaveProperty('effectSnapshots');
+  expect(head.ui).toEqual(input.advanced.ui);
+  expect(head).not.toHaveProperty('document');
+
+  const rows = workspaceStorageRows(input, 5);
+  expect(rows).toHaveLength(4);
+  expect(rows.find((row) => row.ordinal === 0)).not.toHaveProperty('ui');
+  const currentRow = workspaceStorageCurrentDocumentRow(input);
+  const expectedDoc = replayReviewHistory(
+    input.history,
+    input.cursor,
+    input.source,
+    input.baseline!
+  );
+  expect(currentRow).toEqual({
+    aggregateId: input.aggregateId,
+    ordinal: WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+    document: expectedDoc,
+  });
+  expect(WORKSPACE_CURRENT_DOCUMENT_ORDINAL).toBe(-1);
+  expect(rows).toContainEqual(currentRow);
+
+  const before = structuredClone({ head, rows });
+  const assembled = materializeWorkspaceStorage(head, [...rows].reverse());
+  expect(parseVideoWorkspace(assembled)).toEqual(input);
+  expect({ head, rows }).toEqual(before);
+});
+
+it.each([
+  {
+    name: 'missing ordinal -1',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head,
+      rows: rows.filter((row) => (row as { ordinal?: number }).ordinal !== -1),
+    }),
+  },
+  {
+    name: 'duplicate ordinal -1',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head,
+      rows: [...rows, rows.find((row) => (row as { ordinal?: number }).ordinal === -1)],
+    }),
+  },
+  {
+    name: 'invalid negative ordinal -2',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head,
+      rows: rows.map((row) =>
+        (row as { ordinal?: number }).ordinal === -1 ? { ...(row as object), ordinal: -2 } : row
+      ),
+    }),
+  },
+  {
+    name: 'wrong aggregateId on ordinal -1',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head,
+      rows: rows.map((row) =>
+        (row as { ordinal?: number }).ordinal === -1
+          ? { ...(row as object), aggregateId: 'other' }
+          : row
+      ),
+    }),
+  },
+  {
+    name: 'ordinal -1 carrying operation field',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head,
+      rows: rows.map((row) =>
+        (row as { ordinal?: number }).ordinal === -1
+          ? { ...(row as object), operation: workspace.history[0] }
+          : row
+      ),
+    }),
+  },
+  {
+    name: 'stale ordinal -1 document at redo cursor',
+    mutate: (head: Record<string, unknown>, rows: unknown[], input: VideoWorkspace) => ({
+      head,
+      rows: rows.map((row) =>
+        (row as { ordinal?: number }).ordinal === -1
+          ? {
+              aggregateId: input.aggregateId,
+              ordinal: -1,
+              document: replayReviewHistory(input.history, 2, input.source, input.baseline!),
+            }
+          : row
+      ),
+    }),
+  },
+  {
+    name: 'format 6 head missing project',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head: { ...head, project: undefined },
+      rows,
+    }),
+  },
+  {
+    name: 'format 6 head with inline document',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head: { ...head, document: {} },
+      rows,
+    }),
+  },
+  {
+    name: 'future physical format 7',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head: { ...head, formatVersion: 7 },
+      rows,
+    }),
+  },
+  {
+    name: 'legacy format 5 paired with unexpected ordinal -1',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head: { ...head, formatVersion: 5 },
+      rows,
+    }),
+  },
+  {
+    name: 'tampered format 6 historyBytes accounting',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head: { ...head, historyBytes: 1 },
+      rows,
+    }),
+  },
+  {
+    name: 'tampered format 6 referenceCounts accounting',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head: { ...head, referenceCounts: { 'project-asset:ghost': 1 } },
+      rows,
+    }),
+  },
+  {
+    name: 'format 6 head missing ui',
+    mutate: ({ ui: _ui, ...head }: Record<string, unknown>, rows: unknown[]) => ({ head, rows }),
+  },
+  {
+    name: 'format 6 head with invalid ui',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head: { ...head, ui: { mode: 'broken' } },
+      rows,
+    }),
+  },
+  {
+    name: 'format 6 ordinal 0 carrying duplicate ui',
+    mutate: (head: Record<string, unknown>, rows: unknown[], input: VideoWorkspace) => ({
+      head,
+      rows: rows.map((row) =>
+        (row as { ordinal?: number }).ordinal === 0
+          ? { ...(row as object), ui: input.advanced.ui }
+          : row
+      ),
+    }),
+  },
+  {
+    name: 'tampered format 6 historyOperationIds',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head: { ...head, historyOperationIds: ['op-redo', 'op-applied'] },
+      rows,
+    }),
+  },
+  {
+    name: 'tampered format 6 effectSchemas',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head: { ...head, effectSchemas: [] },
+      rows,
+    }),
+  },
+  {
+    name: 'tampered format 6 baselineSchemaVersion',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head: { ...head, baselineSchemaVersion: 42 },
+      rows,
+    }),
+  },
+  {
+    name: 'tampered format 6 currentDocumentDigest',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head: { ...head, currentDocumentDigest: '0'.repeat(64) },
+      rows,
+    }),
+  },
+  {
+    name: 'invalid format 6 typing operationId constraint',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head: {
+        ...head,
+        typing: {
+          actionId: '11111111-1111-4111-8111-111111111111',
+          writeId: '22222222-2222-4222-8222-222222222222',
+          target: { kind: 'text', fragmentId: 'frag-1', field: 'text' },
+          operationId: null,
+        },
+      },
+      rows,
+    }),
+  },
+])('refuses malformed format 6 $name without mutating evidence', ({ mutate }) => {
+  const input = format6Workspace();
+  const baseHead = workspaceStorageHead(input, [], 0) as unknown as Record<string, unknown>;
+  const baseRows = workspaceStorageRows(input, 0);
+  const { head, rows } = mutate(baseHead, baseRows, input);
+  const before = structuredClone({ head, rows });
+  expect(parseVideoWorkspace(materializeWorkspaceStorage(head, rows))).toBeNull();
+  expect({ head, rows }).toEqual(before);
+});
+
+it('retains cold read compatibility for legacy physical format 5 rows without ordinal -1', () => {
+  const input = format6Workspace();
+  const { ui: legacyUi, ...f6Head } = workspaceStorageHead(input, ['indexed:v1'], 0);
+  const legacyHead = { ...f6Head, formatVersion: 5 };
+  const legacyRows = workspaceStorageRows(input, 0)
+    .filter((row) => row.ordinal !== -1)
+    .map((row) => (row.ordinal === 0 ? { ...row, ui: legacyUi } : row));
+  expect(parseVideoWorkspace(materializeWorkspaceStorage(legacyHead, legacyRows))).toEqual(input);
+});

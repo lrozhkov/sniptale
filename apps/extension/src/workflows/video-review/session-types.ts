@@ -60,6 +60,7 @@ export type ReviewSessionPersistence = Pick<
       | 'saveVideoWorkspaceTyping'
       | 'commitVideoWorkspaceWithProjection'
       | 'saveVideoWorkspaceSnapshotWithProjection'
+      | 'publishVideoWorkspaceDelta'
     >
   >;
 

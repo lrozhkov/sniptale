@@ -111,6 +111,47 @@ function usesIndependentFreezeSettings(operation: ReviewOperation): boolean {
   }
 }
 
+/** Exact legacy behavior-flag schema thresholds shared by full and Format 6 narrow admission. */
+export function reviewOperationSupportsBaselineSchema(
+  operation: ReviewOperation,
+  baselineSchemaVersion: unknown
+): boolean {
+  if (
+    operation.target !== 'edit' &&
+    operation.target !== 'editBatch' &&
+    operation.target !== 'timelineDeleteBatch'
+  )
+    return true;
+  if (
+    operation.preserveAnnotationTextAnchors === true &&
+    !supportsAdvancedSchema(baselineSchemaVersion, 43)
+  )
+    return false;
+  if (operation.preserveAudioAnchors === true && !supportsAdvancedSchema(baselineSchemaVersion, 44))
+    return false;
+  if (
+    operation.preserveInteractionAnchors === true &&
+    !supportsAdvancedSchema(baselineSchemaVersion, 45)
+  )
+    return false;
+  if (
+    operation.preserveWebcamAnchors === true &&
+    !supportsAdvancedSchema(baselineSchemaVersion, 46)
+  )
+    return false;
+  if (
+    operation.preserveHeldAudioAnchors === true &&
+    !supportsAdvancedSchema(baselineSchemaVersion, 48)
+  )
+    return false;
+  if (
+    usesIndependentFreezeSettings(operation) &&
+    !supportsAdvancedSchema(baselineSchemaVersion, 49)
+  )
+    return false;
+  return true;
+}
+
 /** Safe parser location and invariant codes; no retained document values. */
 export type VideoWorkspaceDiagnostic = {
   check:
@@ -533,8 +574,10 @@ function parseWorkspace(
     workspace.typing = typing;
   }
   if (retainAdmittedSnapshot && operationLifetime === 'retained') {
-    admittedWorkspaces.set(workspace, createAdmittedWorkspaceSnapshot(workspace));
+    const snapshot = createAdmittedWorkspaceSnapshot(workspace);
+    admittedWorkspaces.set(workspace, snapshot);
     admittedDocuments.set(workspace, parsed.document);
+    admittedDocuments.set(snapshot, parsed.document);
   }
   return { workspace, document: parsed.document };
 }
@@ -684,6 +727,12 @@ export function takeAdmittedVideoWorkspaceDocument(workspace: unknown): ReviewDo
   return document;
 }
 
+/** Returns the parser-admitted document for an admitted workspace or internal snapshot. */
+export function getAdmittedVideoWorkspaceDocument(workspace: unknown): ReviewDocument | null {
+  if (!isRecord(workspace)) return null;
+  return admittedDocuments.get(workspace) ?? null;
+}
+
 /** Aligns freshly parsed transient operations with an immutable parser-admitted workspace. */
 export function alignWorkspaceHistoryOperations(
   workspace: VideoWorkspace,
@@ -773,6 +822,7 @@ export function prepareCanonicalWarmVideoWorkspaceSave(args: {
     pruned.effectSnapshots === undefined
       ? undefined
       : (Object.freeze([...pruned.effectSnapshots]) as ReviewAnnotationEffectSnapshot[]);
+  const baseDocument = admittedDocuments.get(base) ?? null;
   const { effectSnapshots: _previousSnapshots, ...baseWithoutSnapshots } = base;
   return (allocatedRevision: number): VideoWorkspace | null => {
     if (!revision(allocatedRevision)) return null;
@@ -791,6 +841,10 @@ export function prepareCanonicalWarmVideoWorkspaceSave(args: {
       ...(frozenSnapshots === undefined ? {} : { effectSnapshots: [...frozenSnapshots] }),
     };
     admittedWorkspaces.set(next, nextSnapshot);
+    if (baseDocument) {
+      admittedDocuments.set(nextSnapshot, baseDocument);
+      admittedDocuments.set(next, baseDocument);
+    }
     return next;
   };
 }

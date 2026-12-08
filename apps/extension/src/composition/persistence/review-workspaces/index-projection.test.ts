@@ -12,6 +12,9 @@ import {
   parseVideoWorkspace,
 } from './parser';
 import {
+  WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+  workspaceStorageBaselineRow,
+  workspaceStorageCurrentDocumentRow,
   workspaceStorageHead,
   workspaceStorageOperationRow,
   workspaceStorageRows,
@@ -19,6 +22,7 @@ import {
 import {
   commitAdmittedWorkspaceDelta,
   createWorkspaceIndexMutation,
+  projectWorkspaceHistoryRowReferenceKeys,
   projectWorkspaceReferenceKeys,
   readAdmittedWorkspaceSnapshot,
   readAdmittedWorkspaceStorage,
@@ -471,10 +475,24 @@ it('binds aligned format5 reads without deep-freezing unchanged raw rows and ref
     createdAt: 1,
     updatedAt: 2,
   };
-  for (const row of workspaceStorageRows(initial)) {
+  const legacyRows = workspaceStorageRows(initial)
+    .filter((row) => row.ordinal !== WORKSPACE_CURRENT_DOCUMENT_ORDINAL)
+    .map((row) => (row.ordinal === 0 ? { ...row, ui: initial.advanced.ui } : row));
+  for (const row of legacyRows) {
     await fixture.mutation.put('video_workspace_history', row, 'put');
   }
-  await fixture.mutation.put('video_workspaces', workspaceStorageHead(initial, []), 'put');
+  const {
+    ui: _ui,
+    historyBytes: _historyBytes,
+    historyOperationIds: _historyOperationIds,
+    effectSchemas: _effectSchemas,
+    baselineSchemaVersion: _baselineSchemaVersion,
+    currentDocumentDigest: _currentDocumentDigest,
+    referenceCounts: _referenceCounts,
+    lastDelta: _lastDelta,
+    ...legacyHeadBase
+  } = workspaceStorageHead(initial, []);
+  await fixture.mutation.put('video_workspaces', { ...legacyHeadBase, formatVersion: 5 }, 'put');
 
   const capturedNext = parseAdmittedVideoWorkspace({
     ...initial,
@@ -519,7 +537,11 @@ it('binds aligned format5 reads without deep-freezing unchanged raw rows and ref
     await commitAdmittedWorkspaceDelta(tx1, read1.storage, {
       aggregateId: 'review-f5',
       deleteOrdinals: [],
-      putRows: [workspaceStorageOperationRow(capturedNext, 1, 0)],
+      putRows: [
+        workspaceStorageCurrentDocumentRow(capturedNext),
+        workspaceStorageBaselineRow(capturedNext),
+        workspaceStorageOperationRow(capturedNext, 1, 0),
+      ],
       head: nextHead,
       admittedWorkspace: capturedNext,
     })
@@ -529,6 +551,8 @@ it('binds aligned format5 reads without deep-freezing unchanged raw rows and ref
     'media:review-f5',
     'project-asset:kept',
   ]);
+  // Restore in-memory fixture row1 (real IDB clones on read) before exercising aligned read2.
+  webcamRow['assetId'] = 'project-asset:kept';
 
   // Mismatched or unbranded admitted workspace on an aligned read must fall back conservatively.
   const tx2 = bind(createWorkspaceIndexMutation(fixture.tx));
@@ -734,4 +758,249 @@ it('falls back to full parsing for malformed Date, Map, sparse array, extra key,
   expect(unbrandedResult.failure).toBeNull();
   expect(unbrandedResult.workspace?.history[0]).not.toBe(unbranded?.history[0]);
   expect(unbrandedResult.workspace?.history[1]).not.toBe(unbranded?.history[1]);
+});
+
+function format6RetentionWorkspace(): VideoWorkspace {
+  const baseContent = reviewAdvancedContentBaseline(workspace.advanced);
+  const baseCam = {
+    ...createQuickEditWebcam('project-asset:base-cam', workspace.source, workspace.source),
+    enabled: false,
+  };
+  const currentCam = {
+    ...createQuickEditWebcam('project-asset:current-cam', workspace.source, workspace.source),
+    enabled: false,
+  };
+  const withBaseCam = { ...baseContent, webcam: baseCam };
+  const withCurrentCam = { ...baseContent, webcam: currentCam };
+  const withRedoMusic = {
+    ...withCurrentCam,
+    audio: {
+      ...withCurrentCam.audio,
+      music: [
+        {
+          id: 'redo-clip',
+          assetId: 'project-asset:redo-music',
+          timelineStart: 0,
+          sourceOffset: 0,
+          duration: 1,
+          volume: 1,
+          muted: false,
+          fadeIn: 0,
+          fadeOut: 0,
+        },
+      ],
+    },
+  };
+  const op1: ReviewOperation = {
+    id: 'op-apply-cam',
+    at: 1,
+    target: 'advancedContent',
+    before: withBaseCam,
+    after: withCurrentCam,
+  };
+  const op2: ReviewOperation = {
+    id: 'op-redo-music',
+    at: 2,
+    target: 'advancedContent',
+    before: withCurrentCam,
+    after: withRedoMusic,
+  };
+  return {
+    ...workspace,
+    aggregateId: 'review-f6-refs',
+    sourceMediaId: 'original',
+    formatVersion: 4,
+    project: {
+      name: 'Format 6 Refs',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+    },
+    baseline: { annotations: [], edits: [], canvasComments: [], advancedContent: withBaseCam },
+    advanced: { ...workspace.advanced, webcam: baseCam },
+    history: [op1, op2],
+    cursor: 1,
+    revision: 1,
+    createdAt: 1,
+    updatedAt: 2,
+  };
+}
+
+it('projects per-row retention refs for format 6 ordinal -1, baseline, applied, and redo rows', async () => {
+  const ws = format6RetentionWorkspace();
+  const f6Head = workspaceStorageHead(ws, ['forged-summary'], 0);
+  const f6Rows = workspaceStorageRows(ws, 0);
+  expect(f6Head.formatVersion).toBe(6);
+
+  const rowCurrent = f6Rows.find((row) => row.ordinal === WORKSPACE_CURRENT_DOCUMENT_ORDINAL)!;
+  const rowBaseline = f6Rows.find((row) => row.ordinal === 0)!;
+  const rowApplied = f6Rows.find((row) => row.ordinal === 1)!;
+  const rowRedo = f6Rows.find((row) => row.ordinal === 2)!;
+  expect(projectWorkspaceHistoryRowReferenceKeys(rowCurrent)).toEqual([
+    'project-asset:current-cam',
+  ]);
+  expect(projectWorkspaceHistoryRowReferenceKeys(rowBaseline)).toEqual(['project-asset:base-cam']);
+  expect(projectWorkspaceHistoryRowReferenceKeys(rowApplied)).toEqual(
+    expect.arrayContaining(['project-asset:base-cam', 'project-asset:current-cam'])
+  );
+  expect(projectWorkspaceHistoryRowReferenceKeys(rowRedo)).toEqual(
+    expect.arrayContaining(['project-asset:current-cam', 'project-asset:redo-music'])
+  );
+  expect(
+    projectWorkspaceHistoryRowReferenceKeys({ aggregateId: ws.aggregateId, ordinal: -2 })
+  ).toEqual([UNKNOWN_HISTORY_REFERENCES]);
+
+  const fixture = workspaceFixture();
+  for (const row of f6Rows) {
+    await fixture.mutation.put('video_workspace_history', row, 'put');
+  }
+  for (const row of fixture.rows('video_workspace_history').values()) {
+    expect(row).toHaveProperty(ROW_REFERENCE_FIELD, [UNKNOWN_HISTORY_REFERENCES]);
+  }
+  await fixture.mutation.put('video_workspaces', f6Head, 'put');
+
+  expect(fixture.rows('video_workspaces').get(ws.aggregateId)).toHaveProperty(
+    ROW_REFERENCE_FIELD,
+    expect.arrayContaining([
+      'media:review-f6-refs',
+      'media:original',
+      'project-asset:base-cam',
+      'project-asset:current-cam',
+      'project-asset:redo-music',
+    ])
+  );
+  expect(fixture.rows('video_workspace_history').get(fixtureRowKey(rowCurrent))).toHaveProperty(
+    ROW_REFERENCE_FIELD,
+    ['project-asset:current-cam']
+  );
+  expect(fixture.rows('video_workspace_history').get(fixtureRowKey(rowBaseline))).toHaveProperty(
+    ROW_REFERENCE_FIELD,
+    ['project-asset:base-cam']
+  );
+  expect(fixture.rows('video_workspace_history').get(fixtureRowKey(rowRedo))).toHaveProperty(
+    ROW_REFERENCE_FIELD,
+    expect.arrayContaining(['project-asset:current-cam', 'project-asset:redo-music'])
+  );
+
+  // Deleting ordinal -1 invalidates the head before removing ordinal -1.
+  await fixture.mutation.delete('video_workspace_history', [
+    ws.aggregateId,
+    WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+  ]);
+  expect(fixture.rows('video_workspaces').get(ws.aggregateId)).toHaveProperty(ROW_REFERENCE_FIELD, [
+    UNKNOWN_HISTORY_REFERENCES,
+  ]);
+
+  // Re-admitting restores per-row keys; deleting head marks all rows including redo unknown.
+  await fixture.mutation.put('video_workspace_history', rowCurrent, 'put');
+  await fixture.mutation.put('video_workspaces', f6Head, 'put');
+  await fixture.mutation.delete('video_workspaces', ws.aggregateId);
+  for (const row of fixture.rows('video_workspace_history').values()) {
+    expect(row).toHaveProperty(ROW_REFERENCE_FIELD, [UNKNOWN_HISTORY_REFERENCES]);
+  }
+});
+
+it('admits format 6 delta updates including ordinal -1 and refuses deleting ordinal -1', async () => {
+  const ws = format6RetentionWorkspace();
+  const fixture = workspaceFixture();
+  for (const row of workspaceStorageRows(ws, 0)) {
+    await fixture.mutation.put('video_workspace_history', row, 'put');
+  }
+  await fixture.mutation.put('video_workspaces', workspaceStorageHead(ws, [], 0), 'put');
+
+  const mutation = createWorkspaceIndexMutation(fixture.tx);
+  const tx = {};
+  mutation.bindTransaction(tx, {
+    mode: 'readwrite',
+    afterPending: (run) => run(),
+    serialized: (run) => run(),
+    isAborted: () => false,
+  });
+  const s = await readAdmittedWorkspaceStorage(tx, ws.aggregateId)!;
+  const nextAtRedo = parseAdmittedVideoWorkspace({ ...ws, revision: 2, cursor: 2 });
+  if (!nextAtRedo) throw new Error('Expected admitted next format 6 workspace');
+  const nextHead = {
+    ...workspaceStorageHead(nextAtRedo, ['forged-summary'], 0),
+    [ROW_REFERENCE_FIELD]: ['media:forged'],
+  };
+  const nextCurrent = workspaceStorageCurrentDocumentRow(nextAtRedo);
+
+  // Deleting ordinal -1 through a delta must be refused without writes.
+  fixture.put.mockClear();
+  expect(
+    await commitAdmittedWorkspaceDelta(tx, s, {
+      aggregateId: ws.aggregateId,
+      deleteOrdinals: [WORKSPACE_CURRENT_DOCUMENT_ORDINAL],
+      putRows: [],
+      head: nextHead,
+      admittedWorkspace: nextAtRedo,
+    })
+  ).toBe(false);
+  expect(fixture.put).not.toHaveBeenCalled();
+
+  // Valid cursor delta updates ordinal -1 per-row refs and head without re-reading history.
+  fixture.readHistory.mockClear();
+  expect(
+    await commitAdmittedWorkspaceDelta(tx, s, {
+      aggregateId: ws.aggregateId,
+      deleteOrdinals: [],
+      putRows: [nextCurrent],
+      head: nextHead,
+      admittedWorkspace: nextAtRedo,
+    })
+  ).toBe(true);
+  expect(fixture.readHistory).not.toHaveBeenCalled();
+  expect(fixture.rows('video_workspace_history').get(fixtureRowKey(nextCurrent))).toHaveProperty(
+    ROW_REFERENCE_FIELD,
+    expect.arrayContaining(['project-asset:current-cam', 'project-asset:redo-music'])
+  );
+});
+
+it('invalidates new format 6 head metadata and lastDelta receipt on generic raw writes', async () => {
+  const ws = format6RetentionWorkspace();
+  const fixture = workspaceFixture();
+  const f6Rows = workspaceStorageRows(ws, 0);
+  for (const row of f6Rows) {
+    await fixture.mutation.put('video_workspace_history', row, 'put');
+  }
+  const f6Head = {
+    ...workspaceStorageHead(ws, [], 0),
+    lastDelta: {
+      requestToken: 'tok-raw-invalidate',
+      requestDigest: 'f'.repeat(64),
+      ack: {
+        aggregateId: ws.aggregateId,
+        revision: ws.revision,
+        draftRevision: null,
+        cursor: ws.cursor,
+        historyLength: ws.history.length,
+        historyStart: 0,
+        updatedAt: ws.updatedAt,
+        requestToken: 'tok-raw-invalidate',
+      },
+    },
+  };
+  await fixture.mutation.put('video_workspaces', f6Head, 'put');
+  const admittedHead = fixture.rows('video_workspaces').get(ws.aggregateId) as Record<
+    string,
+    unknown
+  >;
+  expect(admittedHead['historyOperationIds']).toEqual(['op-apply-cam', 'op-redo-music']);
+  expect(admittedHead['baselineSchemaVersion']).toBe(ws.baseline?.advancedContent.schemaVersion);
+  expect(admittedHead['currentDocumentDigest']).toMatch(/^[0-9a-f]{64}$/);
+  expect(admittedHead['effectSchemas']).toEqual([]);
+  expect(admittedHead['lastDelta']).toBeDefined();
+
+  // Generic raw history write must invalidate all Format 6 derived metadata and receipt.
+  await fixture.mutation.put('video_workspace_history', f6Rows[0], 'put');
+  const invalidatedHead = fixture.rows('video_workspaces').get(ws.aggregateId) as Record<
+    string,
+    unknown
+  >;
+  expect(invalidatedHead[ROW_REFERENCE_FIELD]).toEqual([UNKNOWN_HISTORY_REFERENCES]);
+  expect(invalidatedHead).not.toHaveProperty('historyOperationIds');
+  expect(invalidatedHead).not.toHaveProperty('effectSchemas');
+  expect(invalidatedHead).not.toHaveProperty('baselineSchemaVersion');
+  expect(invalidatedHead).not.toHaveProperty('currentDocumentDigest');
+  expect(invalidatedHead).not.toHaveProperty('historyBytes');
+  expect(invalidatedHead).not.toHaveProperty('referenceCounts');
+  expect(invalidatedHead).not.toHaveProperty('lastDelta');
 });

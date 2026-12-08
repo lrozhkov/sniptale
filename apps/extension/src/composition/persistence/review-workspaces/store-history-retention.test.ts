@@ -144,7 +144,12 @@ it('keeps retained row identities and ordinals when an ordinary paused-buffer Sa
   for (const [key, row] of previous)
     if (isRecord(row) && typeof row['ordinal'] === 'number' && row['ordinal'] > 1)
       expect(written.get(key)).toStrictEqual(row);
-  expect(historyWrites.filter((row) => isRecord(row) && row['ordinal'] !== 0)).toHaveLength(1);
+  expect(
+    historyWrites.filter(
+      (row) => isRecord(row) && typeof row['ordinal'] === 'number' && row['ordinal'] > 0
+    )
+  ).toHaveLength(1);
+  expect(historyWrites.filter((row) => isRecord(row) && row['ordinal'] === -1)).toHaveLength(1);
   expect([...written.values()].some((row) => isRecord(row) && row['ordinal'] === 51)).toBe(true);
   expect(await readVideoWorkspace(updated.workspace.aggregateId)).toEqual(updated);
 });

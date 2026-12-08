@@ -88,7 +88,8 @@ function targetKeys(media: MediaDependencyTarget, childIds: Iterable<string> = [
 function hasDisjointPhysicalPrimary(head: Record<string, unknown>, mediaId: string): boolean {
   const version = head['formatVersion'];
   // Only these physical formats preserve source identity even when materialization fails.
-  if (version !== 2 && version !== 3 && version !== 4 && version !== 5) return false;
+  if (version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6)
+    return false;
   const aggregateId = head['aggregateId'];
   if (typeof aggregateId !== 'string' || !aggregateId) return false;
   const sourceId = head['sourceMediaId'] === undefined ? aggregateId : head['sourceMediaId'];

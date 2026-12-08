@@ -1,6 +1,9 @@
 import { initDB } from '../infrastructure/indexed-db/core';
 import { parseSyncCaptureRecord } from '../sync-capture/guards';
-import { captureRootCheckpointInTransaction } from '../sync-capture/capture';
+import {
+  captureRootCheckpointInTransaction,
+  deferEnrolledVideoReviewCheckpointInTransaction,
+} from '../sync-capture/capture';
 import { updateMediaLibraryEntry } from '../media-library/index.library';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
@@ -9,7 +12,11 @@ import {
   fixtureWorkspaceValue,
   replaceLegacyWorkspaceFixture,
 } from './store.test-support';
-import { createMediaLibraryEntry, createProjectAssetEntry } from '../projects/index.test-support';
+import {
+  createMediaLibraryEntry,
+  createProjectAssetEntry,
+  createProjectExportEntry,
+} from '../projects/index.test-support';
 import { parseVideoWorkspace } from './parser';
 import {
   openVideoWorkspace,
@@ -18,6 +25,7 @@ import {
   createVideoWorkspaceProject,
   saveVideoWorkspaceDraft,
   moveVideoWorkspaceHistory,
+  publishVideoWorkspaceDelta,
 } from './store';
 import { deleteVideoWorkspaceProject, renameVideoWorkspaceProject } from './project-commands';
 import { moveStoredItemsToTrash, restoreStoredItemsFromTrash } from '../library-lifecycle/trash';
@@ -394,10 +402,12 @@ it('defers legacy materialization and rolls back initial opening pending failure
   expect(fixture.rows).toEqual(before);
   failStore = undefined;
   const opened = await openVideoWorkspace(id, source);
-  const { project: _project, ...legacy } = opened.workspace;
+  const { project: _project, baseline: _baseline, ...legacy } = opened.workspace;
   replaceLegacyWorkspaceFixture(fixture.rows, id, { ...legacy, formatVersion: 1 });
   const materialized = await openVideoWorkspace(id, source);
   expect(materialized.workspace.project).toBeDefined();
+  expect(materialized.workspace.formatVersion).toBe(4);
+  expect(materialized.storageFormatVersion).toBe(6);
   expect(materialized.workspace.revision).toBeGreaterThan(opened.workspace.revision);
   expect(captures(id)).toHaveLength(0);
   expect(pendingRecords()).toHaveLength(1);
@@ -490,4 +500,298 @@ it('captures original Library metadata without changing its independent review o
       }),
     ])
   );
+});
+
+it('coalesces delta into pending checkpoint, rolls back on capture error, and dedupes ACK replay', async () => {
+  const opened = await openVideoWorkspace(id, source, 'review-original');
+  expect(opened.workspace.formatVersion).toBe(4);
+  expect(opened.storageFormatVersion).toBe(6);
+  const firstPending = pending();
+  const appendRequest = {
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    expectedDraftRevision: null,
+    expectedGeneration: opened.workspace.generation,
+    requestToken: 'sync-delta-append-1',
+    delta: {
+      kind: 'append' as const,
+      operation: {
+        id: 'delta-note-1',
+        at: 2,
+        target: 'annotation' as const,
+        before: null,
+        after: { ...annotation, text: 'Delta saved' },
+      },
+    },
+  };
+
+  failStore = 'sync_capture';
+  const beforeFailure = structuredClone(fixture.rows);
+  await expect(publishVideoWorkspaceDelta(appendRequest)).rejects.toThrow();
+  expect(fixture.rows).toEqual(beforeFailure);
+
+  failStore = undefined;
+  const ack = await publishVideoWorkspaceDelta(appendRequest);
+  expect(ack.checkpointReceipt?.revision).toBe(pending().revision);
+  expect(pending().revision).not.toBe(firstPending.revision);
+  expect(pending().dueAt).toBe(firstPending.dueAt);
+  expect(captures(id)).toHaveLength(0);
+  expect(pendingRecords()).toHaveLength(1);
+
+  const pendingBeforeReplay = structuredClone(pending());
+  const replayedAck = await publishVideoWorkspaceDelta(appendRequest);
+  expect(replayedAck).toEqual(ack);
+  expect(pending()).toEqual(pendingBeforeReplay);
+
+  await checkpoint();
+  expect(captures(id)).toHaveLength(1);
+  expect(captures(id)[0]).toMatchObject({
+    change: {
+      kind: 'video-review',
+      rows: {
+        review: {
+          workspace: {
+            revision: ack.revision,
+            history: [{ id: 'delta-note-1', after: { text: 'Delta saved' } }],
+          },
+        },
+      },
+    },
+  });
+  expect(pendingRecords()).toHaveLength(0);
+});
+
+it('guards fast-defer checkpoint to active enrolled or pending roots only and preserves exact receipt', async () => {
+  const db = await initDB();
+  const tx1 = db.transaction(['sync_capture'], 'readwrite');
+  const unenrolledDeferred = await deferEnrolledVideoReviewCheckpointInTransaction(
+    tx1 as never,
+    id
+  );
+  await tx1.done;
+  expect(unenrolledDeferred).toBe(false);
+  expect(pendingRecords()).toHaveLength(0);
+
+  const opened = await openVideoWorkspace(id, source);
+  await checkpoint();
+  expect(captures(id)).toHaveLength(1);
+  expect(pendingRecords()).toHaveLength(0);
+
+  const enrolledAck = await publishVideoWorkspaceDelta({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    expectedDraftRevision: null,
+    expectedGeneration: opened.workspace.generation,
+    requestToken: 'sync-enrolled-fast-defer-1',
+    delta: {
+      kind: 'append',
+      operation: {
+        id: 'enrolled-note-1',
+        at: 3,
+        target: 'annotation',
+        before: null,
+        after: { ...annotation, text: 'Enrolled fast defer' },
+      },
+    },
+  });
+  expect(enrolledAck.checkpointReceipt?.revision).toBe(pending().revision);
+  expect(captures(id)).toHaveLength(1);
+  const storedHead = table('video_workspaces').get(id) as Record<string, unknown>;
+  expect((storedHead['lastDelta'] as { ack: unknown }).ack).toEqual(enrolledAck);
+
+  // Deleted/tombstoned video-review root-state must never be fast-deferred even with pending row.
+  const rootStateEntry = [...table('sync_capture').entries()].find(
+    ([, row]) =>
+      isRecord(row) &&
+      row['kind'] === 'root-state' &&
+      row['rootKind'] === 'video-review' &&
+      row['rootId'] === id
+  );
+  if (!rootStateEntry) throw new Error('Expected enrolled video-review root-state');
+  const { nativeDigest: _digest, ...tombstoneBase } = rootStateEntry[1] as Record<string, unknown>;
+  table('sync_capture').set(rootStateEntry[0], { ...tombstoneBase, deleted: true });
+  const pendingBeforeTombstone = structuredClone(pending());
+  const tx2 = db.transaction(['sync_capture'], 'readwrite');
+  const deletedDeferred = await deferEnrolledVideoReviewCheckpointInTransaction(tx2 as never, id);
+  await tx2.done;
+  expect(deletedDeferred).toBe(false);
+  expect(pending()).toEqual(pendingBeforeTombstone);
+});
+
+it('fast-defers delta checkpoints for verified recording and project-export sources', async () => {
+  // 1) Recording-backed review source with verified library ownership fast-defers delta.
+  const recMediaId = 'recording:sync-rec-1';
+  table('recordings').set('sync-rec-1', {
+    id: 'sync-rec-1',
+    assetId: 'sync-rec-asset',
+    filename: 'sync-rec.webm',
+    mimeType: source.mimeType,
+    size: source.size,
+    createdAt: 1,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+  });
+  table('asset_refs').set('sync-rec-asset', {
+    assetId: 'sync-rec-asset',
+    createdAt: 1,
+    mimeType: source.mimeType,
+    size: source.size,
+    sha256: null,
+    location: { kind: 'opfs', objectKey: 'objects/sync-rec-asset' },
+  });
+  table('asset_owners').set(JSON.stringify(['recording', 'sync-rec-1', 'body']), {
+    assetId: 'sync-rec-asset',
+    ownerKind: 'recording',
+    ownerId: 'sync-rec-1',
+    role: 'body',
+  });
+  table('media_library').set(
+    recMediaId,
+    createMediaLibraryEntry({
+      id: recMediaId,
+      kind: 'recording',
+      filename: 'sync-rec.webm',
+      originalFilename: 'sync-rec.webm',
+      mimeType: source.mimeType,
+      size: source.size,
+      source: { kind: 'recording', recordingId: 'sync-rec-1' },
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+    })
+  );
+
+  const openedRec = await openVideoWorkspace(recMediaId, source, 'sync-rec-asset');
+  const recAck = await publishVideoWorkspaceDelta({
+    aggregateId: recMediaId,
+    expectedRevision: openedRec.workspace.revision,
+    expectedSourceAssetId: 'sync-rec-asset',
+    expectedDraftRevision: null,
+    expectedGeneration: openedRec.workspace.generation,
+    requestToken: 'sync-rec-delta-1',
+    delta: {
+      kind: 'append',
+      operation: {
+        id: 'rec-note-1',
+        at: 2,
+        target: 'annotation',
+        before: null,
+        after: { ...annotation, text: 'Recording delta' },
+      },
+    },
+  });
+  expect(recAck.checkpointReceipt?.revision).toBe(pending(recMediaId).revision);
+  expect(captures(recMediaId)).toHaveLength(0);
+
+  // 2) Project-export-backed review source with verified library ownership fast-defers delta.
+  const expMediaId = 'export:sync-exp-1';
+  const expEntry = createProjectExportEntry({
+    id: 'sync-exp-1',
+    assetId: 'sync-exp-asset',
+    projectId: 'proj-sync-1',
+    filename: 'sync-exp.webm',
+    createdAt: 1,
+    size: source.size,
+    duration: source.duration,
+    width: source.width,
+    height: source.height,
+    fps: 30,
+    mimeType: source.mimeType,
+  });
+  table('project_exports').set(expEntry.id, expEntry);
+  table('asset_refs').set(expEntry.assetId, {
+    assetId: expEntry.assetId,
+    createdAt: 1,
+    mimeType: source.mimeType,
+    size: source.size,
+    sha256: null,
+    location: { kind: 'opfs', objectKey: `objects/${expEntry.assetId}` },
+  });
+  table('asset_owners').set(JSON.stringify(['project-export', expEntry.id, 'body']), {
+    assetId: expEntry.assetId,
+    ownerKind: 'project-export',
+    ownerId: expEntry.id,
+    role: 'body',
+  });
+  table('media_library').set(
+    expMediaId,
+    createMediaLibraryEntry({
+      id: expMediaId,
+      kind: 'export',
+      filename: expEntry.filename,
+      originalFilename: expEntry.filename,
+      mimeType: source.mimeType,
+      size: source.size,
+      source: { kind: 'project-export', exportId: expEntry.id, projectId: expEntry.projectId },
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+    })
+  );
+
+  const openedExp = await openVideoWorkspace(expMediaId, source, 'sync-exp-asset');
+  const expAck = await publishVideoWorkspaceDelta({
+    aggregateId: expMediaId,
+    expectedRevision: openedExp.workspace.revision,
+    expectedSourceAssetId: 'sync-exp-asset',
+    expectedDraftRevision: null,
+    expectedGeneration: openedExp.workspace.generation,
+    requestToken: 'sync-exp-delta-1',
+    delta: {
+      kind: 'append',
+      operation: {
+        id: 'exp-note-1',
+        at: 2,
+        target: 'annotation',
+        before: null,
+        after: { ...annotation, text: 'Export delta' },
+      },
+    },
+  });
+  expect(expAck.checkpointReceipt?.revision).toBe(pending(expMediaId).revision);
+  expect(captures(expMediaId)).toHaveLength(0);
+});
+
+it('captures post-commit sync receipt for un-enrolled delta and full-fallback delta', async () => {
+  // Open workspace while sync is disabled so no root-state or pending checkpoint exists yet.
+  const savedProfile = structuredClone(table('sync_capture').get('profile'));
+  table('sync_capture').delete('profile');
+  const opened = await openVideoWorkspace(id, source, 'review-original');
+  expect(pendingRecords()).toHaveLength(0);
+
+  // Re-enable sync: un-enrolled delta cannot fast-defer and runs post-commit capture instead.
+  table('sync_capture').set('profile', savedProfile);
+  const unenrolledAck = await publishVideoWorkspaceDelta({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    expectedDraftRevision: null,
+    expectedGeneration: opened.workspace.generation,
+    requestToken: 'sync-unenrolled-delta-1',
+    delta: {
+      kind: 'append',
+      operation: {
+        id: 'unenrolled-note-1',
+        at: 2,
+        target: 'annotation',
+        before: null,
+        after: { ...annotation, text: 'Unenrolled delta' },
+      },
+    },
+  });
+  expect(unenrolledAck.checkpointReceipt?.revision).toBe(pending(id).revision);
+  const headAfterUnenrolled = table('video_workspaces').get(id) as Record<string, unknown>;
+  expect((headAfterUnenrolled['lastDelta'] as { ack: unknown }).ack).toEqual(unenrolledAck);
+
+  // Full-fallback cursor jump updates lastDelta.ack with its post-capture checkpointReceipt.
+  const fallbackAck = await publishVideoWorkspaceDelta({
+    aggregateId: id,
+    expectedRevision: unenrolledAck.revision,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    expectedDraftRevision: null,
+    expectedGeneration: opened.workspace.generation,
+    requestToken: 'sync-fallback-cursor-1',
+    delta: { kind: 'cursor', direction: 'start' },
+  });
+  expect(fallbackAck.cursor).toBe(0);
+  expect(fallbackAck.checkpointReceipt?.revision).toBe(pending(id).revision);
+  const headAfterFallback = table('video_workspaces').get(id) as Record<string, unknown>;
+  expect((headAfterFallback['lastDelta'] as { ack: unknown }).ack).toEqual(fallbackAck);
 });

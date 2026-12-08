@@ -1,6 +1,10 @@
 import '../infrastructure/indexed-db/fake-indexed-db.test-support';
 import { openDB } from 'idb';
-import { workspaceStorageHead, workspaceStorageRows } from './storage-format';
+import {
+  WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+  workspaceStorageHead,
+  workspaceStorageRows,
+} from './storage-format';
 import { expect, it } from 'vitest';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
 import { createQuickEditWebcam } from '../../../features/video/review/advanced/webcam';
@@ -12,7 +16,10 @@ import {
   readWorkspaceStorage,
   writeWorkspaceStorage,
 } from './storage';
-import { reviewAdvancedContentBaseline } from '../../../features/video/review/document';
+import {
+  replayReviewHistory,
+  reviewAdvancedContentBaseline,
+} from '../../../features/video/review/document';
 import type { ReviewOperation } from '../../../features/video/review/types';
 import { parseVideoWorkspace } from './parser';
 import type { VideoWorkspace } from './contracts';
@@ -378,7 +385,7 @@ it('falls back conservatively on earlier unknown rows or interfering generic ops
   const head = f.rows.get('video_workspaces')!.get('review');
   const historyRows = [...f.rows.get('video_workspace_history')!.values()];
   expect(head).toMatchObject({
-    formatVersion: 5,
+    formatVersion: 6,
     [ROW_REFERENCE_FIELD]: projectWorkspaceReferenceKeys(head, historyRows),
   });
   expect(
@@ -432,10 +439,12 @@ it('keeps parallel delta writers isolated and rolls back failed delta writes for
   ]);
   await Promise.all([txA.done, txB.done]);
   expect(f.stats().historyReads).toBe(2);
-  expect(f.stats().historyPuts).toHaveLength(2);
+  expect(f.stats().historyPuts).toHaveLength(4);
   expect(f.stats().historyPuts).toEqual(
     expect.arrayContaining([
+      { id: 'review-a', ordinal: WORKSPACE_CURRENT_DOCUMENT_ORDINAL },
       { id: 'review-a', ordinal: 2 },
+      { id: 'review-b', ordinal: WORKSPACE_CURRENT_DOCUMENT_ORDINAL },
       { id: 'review-b', ordinal: 2 },
     ])
   );
@@ -493,7 +502,10 @@ it('keeps parallel delta writers isolated and rolls back failed delta writes for
   });
   await retryTx.done;
   expect(f2.stats().historyReads).toBe(1);
-  expect(f2.stats().historyPuts).toEqual([{ id: 'review-a', ordinal: 3 }]);
+  expect(f2.stats().historyPuts).toEqual([
+    { id: 'review-a', ordinal: WORKSPACE_CURRENT_DOCUMENT_ORDINAL },
+    { id: 'review-a', ordinal: 3 },
+  ]);
   const reader = f2.database.transaction(stores, 'readonly');
   expect(parseVideoWorkspace((await readWorkspaceStorage(reader, 'review-a')).logical)).toEqual(
     nextA3
@@ -548,15 +560,18 @@ it('isolates immutable read facts from nested row mutation and unbranded writers
   const head1 = f.rows.get('video_workspaces')!.get('review');
   const history1 = [...f.rows.get('video_workspace_history')!.values()];
   expect(f.stats().historyReads).toBe(1);
-  expect(f.stats().historyPuts).toEqual([{ id: 'review', ordinal: 2 }]);
+  expect(f.stats().historyPuts).toEqual([
+    { id: 'review', ordinal: WORKSPACE_CURRENT_DOCUMENT_ORDINAL },
+    { id: 'review', ordinal: 2 },
+  ]);
   expect(f.rows.get('video_workspace_history')!.get(JSON.stringify(['review', 1]))).toMatchObject({
     aggregateId: 'review',
     ordinal: 1,
     operation: op1,
-    [ROW_REFERENCE_FIELD]: [],
+    [ROW_REFERENCE_FIELD]: ['project-asset:kept'],
   });
   expect(head1).toMatchObject({
-    formatVersion: 5,
+    formatVersion: 6,
     [ROW_REFERENCE_FIELD]: projectWorkspaceReferenceKeys(head1, history1),
   });
   expect(head1).toHaveProperty(ROW_REFERENCE_FIELD, ['media:review', 'project-asset:kept']);
@@ -579,7 +594,7 @@ it('isolates immutable read facts from nested row mutation and unbranded writers
   const head2 = f.rows.get('video_workspaces')!.get('review');
   const history2 = [...f.rows.get('video_workspace_history')!.values()];
   expect(head2).toMatchObject({
-    formatVersion: 5,
+    formatVersion: 6,
     [ROW_REFERENCE_FIELD]: projectWorkspaceReferenceKeys(head2, history2),
   });
   expect(head2).toHaveProperty(ROW_REFERENCE_FIELD, ['media:review', 'project-asset:kept']);
@@ -596,8 +611,212 @@ it('isolates immutable read facts from nested row mutation and unbranded writers
   const head3 = f.rows.get('video_workspaces')!.get('review');
   const history3 = [...f.rows.get('video_workspace_history')!.values()];
   expect(head3).toMatchObject({
-    formatVersion: 5,
+    formatVersion: 6,
     [ROW_REFERENCE_FIELD]: projectWorkspaceReferenceKeys(head3, history3),
   });
   expect(head3).toHaveProperty(ROW_REFERENCE_FIELD, ['media:review', 'project-asset:kept']);
 });
+
+it('persists physical format 6 with ordinal -1 across cursor, branch, rollover, and delete', async () => {
+  const fixture = createReviewWorkspaceStoreFixture(() => false);
+  const op1 = annotationOp('f6-1', 1);
+  const op2 = annotationOp('f6-2', 2);
+  const op3 = annotationOp('f6-3', 3);
+  const initial = format4Workspace('review-f6', [op1, op2]);
+  const seed = fixture.database.transaction(stores, 'readwrite');
+  await createVideoWorkspaceStore(seed).put(initial);
+  await seed.done;
+
+  const historyMap = () => fixture.rows.get('video_workspace_history')!;
+  const currentKey = JSON.stringify(['review-f6', WORKSPACE_CURRENT_DOCUMENT_ORDINAL]);
+  expect(fixture.rows.get('video_workspaces')!.get('review-f6')).toMatchObject({
+    formatVersion: 6,
+    historyStart: 0,
+    historyLength: 2,
+    cursor: 2,
+  });
+  expect(historyMap().get(currentKey)).toEqual({
+    aggregateId: 'review-f6',
+    ordinal: WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+    document: replayReviewHistory(initial.history, 2, initial.source, initial.baseline!),
+  });
+
+  // Cursor move updates ordinal -1 to cursor 1 while keeping redo row ordinal 2 intact.
+  const atCursor1: VideoWorkspace = { ...initial, revision: 2, cursor: 1 };
+  const txCursor = fixture.database.transaction(stores, 'readwrite');
+  await writeWorkspaceStorage(txCursor, {
+    storage: await readWorkspaceStorage(txCursor, 'review-f6'),
+    previous: initial,
+    workspace: atCursor1,
+    usageReferenceKeys: [],
+    mode: 'cursor',
+  });
+  await txCursor.done;
+  expect(historyMap().get(currentKey)).toEqual({
+    aggregateId: 'review-f6',
+    ordinal: WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+    document: replayReviewHistory(atCursor1.history, 1, atCursor1.source, atCursor1.baseline!),
+  });
+  expect(historyMap().has(JSON.stringify(['review-f6', 2]))).toBe(true);
+
+  // Branch append updates ordinal -1 and replaces redo tail.
+  const branched: VideoWorkspace = { ...atCursor1, revision: 3, cursor: 2, history: [op1, op3] };
+  const txBranch = fixture.database.transaction(stores, 'readwrite');
+  await writeWorkspaceStorage(txBranch, {
+    storage: await readWorkspaceStorage(txBranch, 'review-f6'),
+    previous: atCursor1,
+    workspace: branched,
+    usageReferenceKeys: [],
+    mode: 'append',
+  });
+  await txBranch.done;
+  expect(historyMap().get(currentKey)).toEqual({
+    aggregateId: 'review-f6',
+    ordinal: WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+    document: replayReviewHistory(branched.history, 2, branched.source, branched.baseline!),
+  });
+
+  // Rollover updates baseline ordinal 0, removes ordinal 1, and preserves current ordinal -1.
+  const rolled: VideoWorkspace = {
+    ...branched,
+    revision: 4,
+    cursor: 1,
+    history: [op3],
+    baseline: {
+      ...branched.baseline!,
+      annotations: op1.target === 'annotation' && op1.after ? [op1.after] : [],
+    },
+  };
+  const txRoll = fixture.database.transaction(stores, 'readwrite');
+  await writeWorkspaceStorage(txRoll, {
+    storage: await readWorkspaceStorage(txRoll, 'review-f6'),
+    previous: branched,
+    workspace: rolled,
+    usageReferenceKeys: [],
+    mode: 'replace',
+    retentionStart: 1,
+  });
+  await txRoll.done;
+  const reader = fixture.database.transaction(stores, 'readonly');
+  expect(parseVideoWorkspace((await readWorkspaceStorage(reader, 'review-f6')).logical)).toEqual(
+    rolled
+  );
+  await reader.done;
+  expect(historyMap().has(JSON.stringify(['review-f6', 1]))).toBe(false);
+  expect(historyMap().get(currentKey)).toEqual({
+    aggregateId: 'review-f6',
+    ordinal: WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+    document: replayReviewHistory(rolled.history, 1, rolled.source, rolled.baseline!),
+  });
+
+  // Delete removes ordinal -1 and all owned rows while preserving foreign evidence.
+  historyMap().set(JSON.stringify(['other', -1]), { aggregateId: 'other', ordinal: -1 });
+  const delTx = fixture.database.transaction(stores, 'readwrite');
+  await createVideoWorkspaceStore(delTx).delete('review-f6');
+  await delTx.done;
+  expect(fixture.rows.get('video_workspaces')!.has('review-f6')).toBe(false);
+  expect(historyMap().has(currentKey)).toBe(false);
+  expect([...historyMap().values()]).toEqual([{ aggregateId: 'other', ordinal: -1 }]);
+});
+
+it('cold-reads legacy format 5 without writes and refuses format 6 missing ordinal -1', async () => {
+  const fixture = createReviewWorkspaceStoreFixture(() => false);
+  const op1 = annotationOp('legacy-1', 1);
+  const logical = format4Workspace('review-legacy-f5', [op1]);
+  const { ui: legacyUi, ...f6Head } = workspaceStorageHead(logical, [], 0);
+  const legacyHead = { ...f6Head, formatVersion: 5 };
+  const legacyRows = workspaceStorageRows(logical, 0)
+    .filter((row) => row.ordinal !== -1)
+    .map((row) => (row.ordinal === 0 ? { ...row, ui: legacyUi } : row));
+  fixture.rows.get('video_workspaces')!.set(logical.aggregateId, legacyHead);
+  for (const row of legacyRows) {
+    fixture.rows
+      .get('video_workspace_history')!
+      .set(JSON.stringify([row.aggregateId, row.ordinal]), row);
+  }
+  const before = structuredClone(fixture.rows);
+  const reader = fixture.database.transaction(stores, 'readonly');
+  expect(
+    parseVideoWorkspace((await readWorkspaceStorage(reader, logical.aggregateId)).logical)
+  ).toEqual(logical);
+  await reader.done;
+  expect(fixture.rows).toEqual(before);
+
+  // Format 6 head missing ordinal -1 must fail admission and refuse replacement.
+  fixture.rows.get('video_workspaces')!.set(logical.aggregateId, {
+    ...workspaceStorageHead(logical, [], 0),
+  });
+  const corruptBefore = structuredClone(fixture.rows);
+  const writeTx = fixture.database.transaction(stores, 'readwrite');
+  const participant = createVideoWorkspaceStore(writeTx);
+  expect(parseVideoWorkspace(await participant.get(logical.aggregateId))).toBeNull();
+  await expect(participant.put(logical)).rejects.toThrow('Invalid existing workspace');
+  writeTx.abort();
+  await writeTx.done.catch(() => undefined);
+  expect(fixture.rows).toEqual(corruptBefore);
+});
+
+it.each(['append', 'cursor'] as const)(
+  'promotes physical 4 logical 3 workspace to physical 6 on %s write',
+  async (mode) => {
+    const fixture = createReviewWorkspaceStoreFixture(() => false);
+    const op1 = annotationOp('p4-1', 1);
+    const op2 = annotationOp('p4-2', 2);
+    const previous: VideoWorkspace = {
+      ...workspace,
+      aggregateId: 'review-p4',
+      formatVersion: 3,
+      project: {
+        name: 'Legacy format 3',
+        lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+      },
+      history: [op1],
+      cursor: 1,
+    };
+    const seed = fixture.database.transaction(stores, 'readwrite');
+    await createVideoWorkspaceStore(seed).put(previous);
+    await seed.done;
+    expect(fixture.rows.get('video_workspaces')!.get('review-p4')).toMatchObject({
+      formatVersion: 4,
+    });
+
+    const next: VideoWorkspace = {
+      ...previous,
+      formatVersion: 4,
+      revision: 2,
+      baseline: {
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        advancedContent: reviewAdvancedContentBaseline(previous.advanced),
+      },
+      history: mode === 'append' ? [op1, op2] : [op1],
+      cursor: mode === 'append' ? 2 : 0,
+    };
+    const tx = fixture.database.transaction(stores, 'readwrite');
+    const storage = await readWorkspaceStorage(tx, 'review-p4');
+    const writtenFormat = await writeWorkspaceStorage(tx, {
+      storage,
+      previous,
+      workspace: next,
+      usageReferenceKeys: [],
+      mode,
+    });
+    await tx.done;
+
+    expect(writtenFormat).toBe(6);
+    expect(fixture.rows.get('video_workspaces')!.get('review-p4')).toMatchObject({
+      formatVersion: 6,
+    });
+    expect(
+      fixture.rows
+        .get('video_workspace_history')!
+        .has(JSON.stringify(['review-p4', WORKSPACE_CURRENT_DOCUMENT_ORDINAL]))
+    ).toBe(true);
+    const reader = fixture.database.transaction(stores, 'readonly');
+    expect(parseVideoWorkspace((await readWorkspaceStorage(reader, 'review-p4')).logical)).toEqual(
+      next
+    );
+    await reader.done;
+  }
+);

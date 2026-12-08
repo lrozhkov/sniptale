@@ -398,8 +398,10 @@ it('rejects a stale tab after restore even when imported history has the same nu
     ...betaV1Fixture.records.recordings[0],
     assetId: 'restored-local',
   });
+  const { baseline: _baseline, ...legacyOpened } = opened.workspace;
   replaceLegacyWorkspaceFixture(rows, id, {
-    ...opened.workspace,
+    ...legacyOpened,
+    formatVersion: 3,
     sourceAssetId: 'restored-local',
     advanced: {
       ...opened.workspace.advanced,
@@ -658,8 +660,10 @@ it('recovers legacy header history read-only, then commits and reopens normalize
   const opened = await openVideoWorkspace(id, source);
   const content = reviewAdvancedContentBaseline(opened.workspace.advanced);
   const legacyHeader = { kind: 'browser', title: 'Old browser', url: 'https://example.test' };
+  const { baseline: _baseline, ...legacyBase } = opened.workspace;
   const legacy = {
-    ...opened.workspace,
+    ...legacyBase,
+    formatVersion: 3,
     advanced: { ...opened.workspace.advanced, windowHeader: legacyHeader },
     cursor: 1,
     history: [
@@ -708,8 +712,10 @@ it('authors new presentation defaults once and never installs them on legacy reo
   });
   expect(await openVideoWorkspace(id, source)).toEqual(opened);
   const { presentation: _presentation, ...legacyAdvanced } = opened.workspace.advanced;
+  const { baseline: _baseline, ...legacyWorkspace } = opened.workspace;
   replaceLegacyWorkspaceFixture(rows, id, {
-    ...opened.workspace,
+    ...legacyWorkspace,
+    formatVersion: 3,
     advanced: { ...legacyAdvanced, schemaVersion: 5 },
   });
   expect((await openVideoWorkspace(id, source)).workspace.advanced.presentation).toBeUndefined();
@@ -879,7 +885,7 @@ it.each([1, 2] as const)(
   'keeps read-only legacy format %s and materializes one permanent project on explicit reopen',
   async (formatVersion) => {
     const opened = await openVideoWorkspace(id, source);
-    const { project: _project, ...legacy } = opened.workspace;
+    const { project: _project, baseline: _baseline, ...legacy } = opened.workspace;
     replaceLegacyWorkspaceFixture(rows, id, {
       ...legacy,
       formatVersion,
@@ -899,12 +905,13 @@ it.each([1, 2] as const)(
     expect(rows).toEqual(before);
     const reopened = await openVideoWorkspace(id, source);
     expect(reopened.workspace).toMatchObject({
-      formatVersion: formatVersion === 2 ? 4 : 3,
+      formatVersion: 4,
       revision: legacy.revision + 1,
       history: legacy.history,
       sourceAssetId: legacy.sourceAssetId,
       project: { name: 'beta-v1.webm', lifecycle: { storageClass: 'library' } },
     });
+    expect(reopened.storageFormatVersion).toBe(6);
     expect(await openVideoWorkspace(id, source)).toEqual(reopened);
   }
 );
@@ -929,7 +936,7 @@ it('materializes legacy metadata and consumes recovery in one workspace revision
     annotation,
     before: null,
   });
-  const { project: _project, ...legacy } = opened.workspace;
+  const { project: _project, baseline: _baseline, ...legacy } = opened.workspace;
   replaceLegacyWorkspaceFixture(rows, id, { ...legacy, formatVersion: 1 });
   const result = await saveVideoWorkspaceDraft({
     aggregateId: id,
@@ -942,9 +949,10 @@ it('materializes legacy metadata and consumes recovery in one workspace revision
   expect(result.draft).toBeNull();
   expect(result.workspace).toMatchObject({
     revision: 2,
-    formatVersion: 3,
+    formatVersion: 4,
     project: { lifecycle: { storageClass: 'library' } },
   });
+  expect(result.storageFormatVersion).toBe(6);
 });
 
 it('preserves authoritative project name and Trash when a buffered content snapshot contains different metadata', async () => {
@@ -982,10 +990,10 @@ it.each(['legacy', 'metadata', 'rollback'] as const)(
     rows = fixture.rows;
     harness.database.mockResolvedValue(fixture.database);
     const opened = await openVideoWorkspace(id, source);
-    const { project, ...legacy } = opened.workspace;
+    const { project, baseline: _baseline, ...legacy } = opened.workspace;
     const workspace = {
       ...legacy,
-      ...(mode === 'metadata' ? { project } : { formatVersion: 1 }),
+      ...(mode === 'metadata' ? { formatVersion: 3, project } : { formatVersion: 1 }),
       advanced: {
         ...legacy.advanced,
         audio: {
@@ -1736,8 +1744,10 @@ it('reopens v41 workspace and history with mixed anchored and overlapping unanch
     ...before,
     cursorMotions: [mixed[0], mixed[1], { ...mixed[2], shape: 'pointer' as const }],
   };
+  const { baseline: _baseline, ...legacyOpened } = opened.workspace;
   replaceLegacyWorkspaceFixture(rows, id, {
-    ...opened.workspace,
+    ...legacyOpened,
+    formatVersion: 3,
     advanced: v41Advanced,
     cursor: 0,
     history: [{ id: 'v41-mixed-op', at: 2, target: 'advancedContent', before, after }],
@@ -3603,6 +3613,214 @@ it('commits and rolls over mixed deletion with atomic undo/redo and stale writer
   ).rejects.toMatchObject({ code: 'conflict' });
   expect((await readVideoWorkspace(id))?.workspace.history).toEqual([]);
 });
+
+it(
+  'promotes new open, sibling creation, and first full save from logical 1/3 to format 4/physical 6 ' +
+    'with transient marker',
+  async () => {
+    const { WORKSPACE_CURRENT_DOCUMENT_ORDINAL, workspaceStorageHead, workspaceStorageRows } =
+      await import('./storage-format');
+    const opened = await openVideoWorkspace(id, source);
+    expect(opened.workspace.formatVersion).toBe(4);
+    expect(opened.workspace.baseline).toBeDefined();
+    expect(opened.storageFormatVersion).toBe(6);
+    expect(Object.keys(opened).sort()).toEqual(['draft', 'workspace']);
+    expect(JSON.stringify(opened)).not.toContain('storageFormatVersion');
+    expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 6 });
+    expect(
+      rows
+        .get('video_workspace_history')!
+        .has(JSON.stringify([id, WORKSPACE_CURRENT_DOCUMENT_ORDINAL]))
+    ).toBe(true);
+
+    const siblingId = 'recording:quick-project:new-f6';
+    const sibling = await createVideoWorkspaceProject({
+      aggregateId: id,
+      expectedRevision: opened.workspace.revision,
+      expectedSourceAssetId: opened.workspace.sourceAssetId,
+      expectedGeneration: opened.workspace.generation,
+      newProjectId: siblingId,
+    });
+    expect(sibling.workspace.formatVersion).toBe(4);
+    expect(sibling.workspace.baseline).toBeDefined();
+    expect(sibling.storageFormatVersion).toBe(6);
+    expect(rows.get('video_workspaces')!.get(siblingId)).toMatchObject({ formatVersion: 6 });
+
+    const deferredId = 'recording:quick-project:deferred-f6';
+    const opening = await readVideoWorkspaceOpening({
+      aggregateId: deferredId,
+      sourceMediaId: id,
+      source,
+      expectedSourceAssetId: opened.workspace.sourceAssetId,
+    });
+    expect(opening.snapshot.workspace.formatVersion).toBe(4);
+    expect(opening.snapshot.workspace.baseline).toBeDefined();
+    expect(opening.snapshot.storageFormatVersion).toBeUndefined();
+    const firstSaved = await saveVideoWorkspaceSnapshot({
+      aggregateId: deferredId,
+      expectedRevision: 1,
+      expectedDraftRevision: null,
+      expectedSourceAssetId: opened.workspace.sourceAssetId,
+      original: opening.original,
+      workspace: {
+        ...opening.snapshot.workspace,
+        history: [operation],
+        cursor: 1,
+      },
+      draft: null,
+    });
+    expect(firstSaved.workspace.formatVersion).toBe(4);
+    expect(firstSaved.storageFormatVersion).toBe(6);
+    expect(rows.get('video_workspaces')!.get(deferredId)).toMatchObject({ formatVersion: 6 });
+
+    // Project-bearing logical 3 / physical 4 with redo tail, draft, and resource promotes cleanly.
+    const cam = createQuickEditWebcam('project-asset:cam-keep', source, source);
+    rows.get('project_assets')!.set('cam-keep', {
+      id: 'cam-keep',
+      assetId: 'cam-bytes',
+      mimeType: 'video/webm',
+      size: 4,
+      createdAt: 1,
+    });
+    const baseAdvanced = { ...opened.workspace.advanced, webcam: { ...cam, enabled: false } };
+    const { baseline: _drop, ...logical3Base } = opened.workspace;
+    const op2: ReviewOperation = {
+      id: 'op2-redo',
+      at: 2,
+      target: 'annotation',
+      before: null,
+      after: { id: 'b', text: 'Redo', anchor: { kind: 'point', time: 4 } },
+    };
+    const logical3 = {
+      ...logical3Base,
+      formatVersion: 3 as const,
+      revision: 10,
+      advanced: baseAdvanced,
+      history: [operation, op2],
+      cursor: 1,
+    };
+    replaceLegacyWorkspaceFixture(rows, id, workspaceStorageHead(logical3, []));
+    for (const row of workspaceStorageRows(logical3)) {
+      rows.get('video_workspace_history')!.set(JSON.stringify([id, row.ordinal]), row);
+    }
+    const read4 = await readVideoWorkspace(id);
+    expect(read4?.workspace.formatVersion).toBe(3);
+    expect(read4?.storageFormatVersion).toBe(4);
+    const drafted = await saveVideoWorkspaceDraft({
+      aggregateId: id,
+      expectedRevision: 10,
+      expectedSourceAssetId: logical3.sourceAssetId,
+      expectedDraftRevision: null,
+      annotation: { ...annotation, id: 'draft-keep', text: 'Keep draft' },
+      before: null,
+    });
+    expect(drafted.storageFormatVersion).toBe(4);
+    const promoted = await saveVideoWorkspaceSnapshot({
+      aggregateId: id,
+      expectedRevision: drafted.workspace.revision,
+      expectedDraftRevision: drafted.draft!.revision,
+      expectedSourceAssetId: logical3.sourceAssetId,
+      workspace: drafted.workspace,
+      draft: drafted.draft,
+    });
+    expect(promoted.workspace.formatVersion).toBe(4);
+    expect(promoted.workspace.baseline).toEqual({
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(baseAdvanced),
+    });
+    expect(promoted.workspace.history).toEqual([operation, op2]);
+    expect(promoted.workspace.cursor).toBe(1);
+    expect(promoted.draft?.annotation.text).toBe('Keep draft');
+    expect(promoted.storageFormatVersion).toBe(6);
+    expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 6 });
+    expect((await readVideoWorkspace(id))?.storageFormatVersion).toBe(6);
+  }
+);
+
+it(
+  'reports legacy physical 5 read marker without writes, upgrades on first full save, ' +
+    'and refuses corruption',
+  async () => {
+    const { WORKSPACE_CURRENT_DOCUMENT_ORDINAL, workspaceStorageHead, workspaceStorageRows } =
+      await import('./storage-format');
+    const opened = await openVideoWorkspace(id, source);
+    const seeded = await commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: opened.workspace.revision,
+      expectedSourceAssetId: opened.workspace.sourceAssetId,
+      operation,
+    });
+    const {
+      ui: _ui,
+      historyBytes: _historyBytes,
+      historyOperationIds: _historyOperationIds,
+      effectSchemas: _effectSchemas,
+      baselineSchemaVersion: _baselineSchemaVersion,
+      currentDocumentDigest: _currentDocumentDigest,
+      referenceCounts: _referenceCounts,
+      lastDelta: _lastDelta,
+      ...legacyHeadBase
+    } = workspaceStorageHead(seeded.workspace, [], 0);
+    const legacyHead = { ...legacyHeadBase, formatVersion: 5 };
+    const legacyRows = workspaceStorageRows(seeded.workspace, 0)
+      .filter((row) => row.ordinal !== WORKSPACE_CURRENT_DOCUMENT_ORDINAL)
+      .map((row) => (row.ordinal === 0 ? { ...row, ui: seeded.workspace.advanced.ui } : row));
+    replaceLegacyWorkspaceFixture(rows, id, legacyHead);
+    for (const row of legacyRows) {
+      rows.get('video_workspace_history')!.set(JSON.stringify([id, row.ordinal]), row);
+    }
+
+    const beforeRead = structuredClone(rows);
+    const read5 = await readVideoWorkspace(id);
+    expect(read5?.workspace).toEqual(seeded.workspace);
+    expect(read5?.storageFormatVersion).toBe(5);
+    expect(Object.keys(read5 ?? {}).sort()).toEqual(['draft', 'workspace']);
+    const opening5 = await readVideoWorkspaceOpening({
+      aggregateId: id,
+      source,
+      expectedSourceAssetId: seeded.workspace.sourceAssetId,
+    });
+    expect(opening5.snapshot.storageFormatVersion).toBe(5);
+    expect(rows).toEqual(beforeRead);
+
+    const upgraded = await saveVideoWorkspaceSnapshot({
+      aggregateId: id,
+      expectedRevision: seeded.workspace.revision,
+      expectedDraftRevision: null,
+      expectedSourceAssetId: seeded.workspace.sourceAssetId,
+      workspace: read5!.workspace,
+      draft: null,
+    });
+    expect(upgraded.workspace.formatVersion).toBe(4);
+    expect(upgraded.storageFormatVersion).toBe(6);
+    expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 6 });
+    expect(
+      rows
+        .get('video_workspace_history')!
+        .has(JSON.stringify([id, WORKSPACE_CURRENT_DOCUMENT_ORDINAL]))
+    ).toBe(true);
+
+    // Corrupt physical 6 missing ordinal -1 must refuse read and save without swallowing.
+    rows
+      .get('video_workspace_history')!
+      .delete(JSON.stringify([id, WORKSPACE_CURRENT_DOCUMENT_ORDINAL]));
+    const corruptBefore = structuredClone(rows);
+    await expect(readVideoWorkspace(id)).rejects.toMatchObject({ code: 'invalid' });
+    await expect(
+      saveVideoWorkspaceSnapshot({
+        aggregateId: id,
+        expectedRevision: upgraded.workspace.revision,
+        expectedDraftRevision: null,
+        expectedSourceAssetId: upgraded.workspace.sourceAssetId,
+        workspace: upgraded.workspace,
+        draft: null,
+      })
+    ).rejects.toMatchObject({ code: 'invalid' });
+    expect(rows).toEqual(corruptBefore);
+  }
+);
 
 // Exercise rollover and refusal with a small budget; actual defaults have browser capacity proof.
 vi.mock('../../../features/editor-history/policy', async (load) => ({

@@ -148,7 +148,7 @@ it('finds auxiliary review audio and its own primary workspace without duplicate
   rows['video_workspaces'] = physical.map((value) =>
     workspaceStorageHead(value, withReviewWorkspaceUsage(value).usageReferenceKeys)
   );
-  rows['video_workspace_history'] = physical.flatMap(workspaceStorageRows);
+  rows['video_workspace_history'] = physical.flatMap((value) => workspaceStorageRows(value));
   expect(await readIndexedProjectUsage(media.id)).toEqual([
     { id: media.id, kind: 'review', name: media.filename, primary: true },
     { id: 'other', kind: 'review', name: media.filename, primary: false },

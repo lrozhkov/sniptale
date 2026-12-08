@@ -299,18 +299,18 @@ export async function captureVideoReviewInTransaction(
     options.publicationId
   );
   if (replay) return replay;
-  const rows = await freezeVideoReviewInTransaction(tx, aggregateId);
-  const state = await readVideoReviewState(tx, profile, aggregateId);
-  if (state?.deleted !== true && state?.nativeDigest === digestCapturedVideoReviewRows(rows))
-    return null;
-  if (
+  const deferrable =
     (options.checkpoint === 'defer' ||
       (options.checkpoint !== 'freeze' &&
         options.checkpoint !== 'lifecycle' &&
         profile.checkpointIntervalMs !== undefined)) &&
     options.origin !== 'local-restore' &&
-    !options.publicationId
-  ) {
+    !options.publicationId;
+  const rows = await freezeVideoReviewInTransaction(tx, aggregateId);
+  const state = await readVideoReviewState(tx, profile, aggregateId);
+  if (state?.deleted !== true && state?.nativeDigest === digestCapturedVideoReviewRows(rows))
+    return null;
+  if (deferrable) {
     await deferCheckpointInTransaction(tx, { rootKind: 'video-review', rootId: aggregateId });
     return null;
   }
@@ -327,6 +327,35 @@ export async function captureVideoReviewInTransaction(
     { kind: 'video-review', rows, mediaDependencies },
     options
   );
+}
+
+/**
+ * Fast-defers a video-review checkpoint without a full graph freeze only when the review root
+ * is actively enrolled (non-deleted) or has an active pending checkpoint.
+ */
+export async function deferEnrolledVideoReviewCheckpointInTransaction(
+  tx: CaptureTransaction,
+  aggregateId: string
+): Promise<boolean> {
+  const profile = await readEnabledCaptureProfile(tx);
+  if (!profile || profile.checkpointIntervalMs === undefined) return false;
+  const state = await readVideoReviewState(tx, profile, aggregateId);
+  if (state?.deleted === true) return false;
+  const enrolled = state !== null && state.nativeRevision !== undefined;
+  const pending = enrolled
+    ? null
+    : await readCheckpointInTransaction(
+        tx,
+        {
+          spaceId: profile.spaceId,
+          profileCreatedAt: profile.createdAt,
+          connectionGeneration: profile.connectionGeneration,
+        },
+        { rootKind: 'video-review', rootId: aggregateId }
+      );
+  if (!enrolled && !pending) return false;
+  await deferCheckpointInTransaction(tx, { rootKind: 'video-review', rootId: aggregateId });
+  return true;
 }
 
 async function readVideoReviewState(

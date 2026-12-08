@@ -184,7 +184,7 @@ function isReviewMediaIdentity(value: unknown): value is string {
 function hasDisjointReviewPrimary(raw: unknown, mediaId: string): boolean {
   if (!isRecord(raw) || 'historyEvidence' in raw) return false;
   const version = raw['formatVersion'];
-  const supportedVersions = 'historyLength' in raw ? [2, 3, 4, 5] : [1, 2, 3, 4];
+  const supportedVersions = 'historyLength' in raw ? [2, 3, 4, 5, 6] : [1, 2, 3, 4];
   if (typeof version !== 'number' || !supportedVersions.includes(version)) return false;
   const aggregate = raw['aggregateId'];
   const source = raw['sourceMediaId'] === undefined ? aggregate : raw['sourceMediaId'];

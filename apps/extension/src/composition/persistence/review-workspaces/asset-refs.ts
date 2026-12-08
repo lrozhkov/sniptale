@@ -478,6 +478,79 @@ function collectContentReferences(
   }
 }
 
+function addBinding(slot: string, value: unknown, into: Set<string>): void {
+  if (
+    isRecord(value) &&
+    typeof value['assetId'] === 'string' &&
+    value['assetId'].startsWith(ASSET_PREFIX)
+  )
+    into.add(`${slot}:${value['assetId']}`);
+}
+
+function addImageBindings(prefix: string, background: unknown, into: Set<string>): void {
+  if (!isRecord(background)) return;
+  if (background['type'] === 'image') addBinding(`${prefix}:image`, background, into);
+  addBinding(`${prefix}:remembered`, background['rememberedImage'], into);
+}
+
+/** Narrow slot-scoped resource binding identities; ignores non-resource parameter edits. */
+export function collectContentResourceBindingIds(
+  content: Pick<
+    QuickEditAdvancedContent,
+    'audio' | 'background' | 'sourceStyles' | 'webcam' | 'watermark' | 'presentation'
+  >
+): ReadonlySet<string> {
+  const bindings = new Set<string>();
+  addImageBindings('bg', content.background, bindings);
+  for (const style of content.sourceStyles ?? []) {
+    addImageBindings(`style:${style.id}:bg`, style.background, bindings);
+  }
+  addBinding('webcam', content.webcam, bindings);
+  addBinding('watermark', content.watermark?.image, bindings);
+  if (isRecord(content.presentation)) {
+    for (const slot of ['intro', 'outro'] as const) {
+      const entry = content.presentation[slot];
+      if (!isRecord(entry)) continue;
+      for (const kind of ['image', 'video'] as const) {
+        addBinding(`presentation:${slot}:${kind}`, entry[kind], bindings);
+      }
+    }
+  }
+  for (const replacement of content.audio.originalSpeech?.transcript.replacements ?? []) {
+    if (replacement.assetId.startsWith(ASSET_PREFIX))
+      bindings.add(`speech:original:${replacement.id}:${replacement.assetId}`);
+  }
+  for (const lane of LANES) {
+    for (const clip of content.audio[lane]) {
+      if (clip.assetId.startsWith(ASSET_PREFIX))
+        bindings.add(`audio:${lane}:${clip.id}:${clip.assetId}`);
+      for (const replacement of clip.transcript?.replacements ?? []) {
+        if (replacement.assetId.startsWith(ASSET_PREFIX))
+          bindings.add(`speech:${lane}:${clip.id}:${replacement.id}:${replacement.assetId}`);
+      }
+    }
+  }
+  return bindings;
+}
+
+/** True when `after` binds any resource slot identity absent from `before`. */
+export function hasAddedContentResourceBinding(
+  before: Pick<
+    QuickEditAdvancedContent,
+    'audio' | 'background' | 'sourceStyles' | 'webcam' | 'watermark' | 'presentation'
+  >,
+  after: Pick<
+    QuickEditAdvancedContent,
+    'audio' | 'background' | 'sourceStyles' | 'webcam' | 'watermark' | 'presentation'
+  >
+): boolean {
+  const previous = collectContentResourceBindingIds(before);
+  for (const binding of collectContentResourceBindingIds(after)) {
+    if (!previous.has(binding)) return true;
+  }
+  return false;
+}
+
 function collectAssetReference(webcam: unknown, into: Set<string>): void {
   if (
     isRecord(webcam) &&

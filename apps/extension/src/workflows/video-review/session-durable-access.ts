@@ -14,6 +14,7 @@ import {
   saveVideoWorkspaceAdvanced,
   saveVideoWorkspaceDraft,
   saveVideoWorkspaceTyping,
+  publishVideoWorkspaceDelta,
 } from '../../composition/persistence/review-workspaces/store';
 
 import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
@@ -65,7 +66,20 @@ export const reviewSessionPersistence = {
   saveVideoWorkspaceAdvanced,
   saveVideoWorkspaceDraft,
   saveVideoWorkspaceTyping,
+  publishVideoWorkspaceDelta,
 };
+
+/** Uses delta publication only when explicitly provided or when the default full saver is intact. */
+export function resolveReviewDeltaPublisher(
+  deps: ReviewSessionPersistence
+): typeof publishVideoWorkspaceDelta | undefined {
+  const publish = deps.publishVideoWorkspaceDelta;
+  return publish &&
+    (publish !== publishVideoWorkspaceDelta ||
+      deps.saveVideoWorkspaceSnapshot === saveVideoWorkspaceSnapshot)
+    ? publish
+    : undefined;
+}
 
 /** Uses only the supplied adapter; a legacy injected adapter retains strict post-commit replay. */
 export function commitReviewWorkspace(

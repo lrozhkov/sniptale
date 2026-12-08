@@ -2,7 +2,10 @@ import type { SyncCheckpointReceipt } from '../../composition/persistence/sync-c
 import { parseSyncCheckpointReceipt } from '../../composition/persistence/sync-capture/guards';
 import { VideoWorkspaceError } from '../../composition/persistence/review-workspaces/store';
 import { withReviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
-import type { QuickEditTrack } from '../../features/video/review/advanced/types';
+import type {
+  QuickEditAdvancedState,
+  QuickEditTrack,
+} from '../../features/video/review/advanced/types';
 import { reviewSessionPersistence } from './session-durable-access';
 import { createReviewAutosaveCaptures } from './session-autosave-captures';
 import type {
@@ -29,6 +32,7 @@ import {
   reviewDurableWorkspaceAccess,
   reviewSnapshotSaveRequest,
   saveExplicitReviewBuffer,
+  resolveReviewDeltaPublisher,
 } from './session-durable-access';
 import { createAutosaveCoordinator, type AutosavePolicy } from '@sniptale/platform/data/autosave';
 import { EDITOR_AUTOSAVE_POLICY } from '../../features/autosave/policy';
@@ -60,12 +64,22 @@ import {
   type ReviewSpeechPublicationReceipt,
 } from './speech-publication-state';
 
-import { parseVideoWorkspaceTypingChange } from '../../composition/persistence/review-workspaces/typing';
+import {
+  parseVideoWorkspaceTypingChange,
+  type VideoWorkspaceTypingChange,
+} from '../../composition/persistence/review-workspaces/typing';
 import { sameReviewWorkspaceValue } from '../../composition/persistence/review-workspaces/history-retention';
 import type {
+  PublishVideoWorkspaceDeltaRequest,
+  VideoWorkspace,
+  VideoWorkspaceAtomicDeltaStep,
+  VideoWorkspaceDeltaAck,
+  VideoWorkspaceDeltaOperation,
+  VideoWorkspaceDraft,
   VideoWorkspaceSnapshot,
   VideoWorkspaceOpening,
   VideoWorkspaceProjectCreationAcknowledgement,
+  VideoWorkspaceStorageFormatVersion,
 } from '../../composition/persistence/review-workspaces/contracts';
 import type {
   ReviewAnnotation,
@@ -80,11 +94,30 @@ import {
 } from '../../features/video/review/document';
 import { getAdmittedReviewOperation } from '../../features/video/review/validation';
 
+type PendingDeltaLogEntry =
+  | { version: number; kind: 'append'; operation: ReviewOperation; consumeDraft: boolean }
+  | { version: number; kind: 'ui'; ui: QuickEditAdvancedState['ui'] }
+  | { version: number; kind: 'typing'; change: VideoWorkspaceTypingChange }
+  | { version: number; kind: 'cursor'; direction: ReviewHistoryMove; mutated: boolean }
+  | {
+      version: number;
+      kind: 'draft';
+      annotation: ReviewAnnotation | null;
+      before: ReviewAnnotation | null;
+    };
+
+type BufferDeltaAttempt = {
+  request: PublishVideoWorkspaceDeltaRequest;
+  expectedResultDraftRevision: number | null;
+  expectRevisionAdvance: boolean;
+};
+
 type BufferCapture = { version: number; snapshot: VideoWorkspaceSnapshot };
 type BufferAttempt = {
   capture: BufferCapture;
   basis: VideoWorkspaceSnapshot;
   tentative?: true;
+  delta?: BufferDeltaAttempt;
 };
 
 function sameBufferPublication(saved: VideoWorkspaceSnapshot, captured: VideoWorkspaceSnapshot) {
@@ -140,6 +173,9 @@ class VideoReviewSession {
   private state: ReviewSessionState;
   private bufferVersion = 0;
   private pendingBuffer: BufferAttempt | undefined;
+  private storageFormatVersion: VideoWorkspaceStorageFormatVersion | undefined;
+  private pendingDeltaLog: PendingDeltaLogEntry[] = [];
+  private fullSnapshotOnlyVersion = 0;
   private readonly publication: ReturnType<typeof createAutosaveCoordinator<'buffer', number>>;
   private durable: VideoWorkspaceSnapshot;
   private checkpointExit:
@@ -188,6 +224,9 @@ class VideoReviewSession {
     private readonly deps: ReviewSessionPersistence,
     private original: VideoWorkspaceOpening['original']
   ) {
+    this.storageFormatVersion = this.original
+      ? undefined
+      : this.readStorageFormatVersion(this.initial);
     this.initial = this.consumeCheckpointAcknowledgement(this.initial);
     const snapshot = structuredClone(this.initial);
     const { history, source } = this.initial.workspace;
@@ -288,9 +327,26 @@ class VideoReviewSession {
     };
   }
 
-  private stripCheckpointReceipt(snapshot: VideoWorkspaceSnapshot): VideoWorkspaceSnapshot {
-    if (!Object.hasOwn(snapshot, 'checkpointReceipt')) return snapshot;
-    const { checkpointReceipt: _receipt, ...canonical } = snapshot;
+  private readStorageFormatVersion(
+    snapshot: VideoWorkspaceSnapshot | null | undefined
+  ): VideoWorkspaceStorageFormatVersion | undefined {
+    const version = snapshot?.storageFormatVersion;
+    return version === 2 || version === 3 || version === 4 || version === 5 || version === 6
+      ? version
+      : undefined;
+  }
+
+  private stripTransientMetadata(snapshot: VideoWorkspaceSnapshot): VideoWorkspaceSnapshot {
+    if (
+      !Object.hasOwn(snapshot, 'checkpointReceipt') &&
+      !Object.hasOwn(snapshot, 'storageFormatVersion')
+    )
+      return snapshot;
+    const {
+      checkpointReceipt: _receipt,
+      storageFormatVersion: _storageFormatVersion,
+      ...canonical
+    } = snapshot;
     return canonical;
   }
 
@@ -298,7 +354,7 @@ class VideoReviewSession {
     acknowledged: VideoWorkspaceSnapshot,
     rawReceipt: unknown = acknowledged.checkpointReceipt
   ): VideoWorkspaceSnapshot {
-    const snapshot = this.stripCheckpointReceipt(acknowledged);
+    const snapshot = this.stripTransientMetadata(acknowledged);
     const receipt = parseSyncCheckpointReceipt(rawReceipt);
     this.checkpointExit = undefined;
     if (
@@ -535,6 +591,327 @@ class VideoReviewSession {
     return references;
   }
 
+  private clearPendingDeltaLog() {
+    this.pendingDeltaLog = [];
+    this.fullSnapshotOnlyVersion = 0;
+  }
+
+  private markFullSnapshotOnly(version = this.bufferVersion) {
+    this.fullSnapshotOnlyVersion = Math.max(this.fullSnapshotOnlyVersion, version);
+    this.pendingDeltaLog = [];
+  }
+
+  private trimPendingDeltaLog(acknowledgedVersion: number) {
+    if (this.fullSnapshotOnlyVersion <= acknowledgedVersion) this.fullSnapshotOnlyVersion = 0;
+    if (this.pendingDeltaLog.length)
+      this.pendingDeltaLog = this.pendingDeltaLog.filter(
+        (entry) => entry.version > acknowledgedVersion
+      );
+  }
+
+  private recordLocalChange(
+    version: number,
+    prev: VideoWorkspaceSnapshot,
+    next: VideoWorkspaceSnapshot,
+    local: LocalReviewChange
+  ) {
+    if (local.kind === 'reset') {
+      this.markFullSnapshotOnly(version);
+      return;
+    }
+    if (local.kind === 'commit') {
+      if (local.effectSnapshots?.length) {
+        this.markFullSnapshotOnly(version);
+        return;
+      }
+      const operation =
+        next.workspace.cursor > 0
+          ? next.workspace.history[next.workspace.cursor - 1]!
+          : local.operation;
+      this.pendingDeltaLog.push({
+        version,
+        kind: 'append',
+        operation,
+        consumeDraft: local.consumeDraft,
+      });
+      return;
+    }
+    if (local.kind === 'advanced') {
+      if (
+        !sameReviewWorkspaceValue(
+          prev.workspace.advanced.recoveryV1,
+          next.workspace.advanced.recoveryV1
+        )
+      ) {
+        this.markFullSnapshotOnly(version);
+        return;
+      }
+      this.pendingDeltaLog.push({ version, kind: 'ui', ui: next.workspace.advanced.ui });
+      return;
+    }
+    if (local.kind === 'typing') {
+      this.pendingDeltaLog.push({ version, kind: 'typing', change: local.change });
+      return;
+    }
+    if (local.kind === 'draft') {
+      this.pendingDeltaLog.push({
+        version,
+        kind: 'draft',
+        annotation: next.draft?.annotation ?? null,
+        before: next.draft?.before ?? null,
+      });
+      return;
+    }
+    const mutated =
+      next.workspace.cursor !== prev.workspace.cursor || prev.workspace.typing !== undefined;
+    this.pendingDeltaLog.push({ version, kind: 'cursor', direction: local.direction, mutated });
+  }
+
+  private buildBufferDeltaAttempt(
+    basis: VideoWorkspaceSnapshot,
+    captureVersion: number
+  ): BufferDeltaAttempt | undefined {
+    if (
+      this.storageFormatVersion !== 6 ||
+      this.original ||
+      this.fullSnapshotOnlyVersion > 0 ||
+      !resolveReviewDeltaPublisher(this.deps)
+    )
+      return undefined;
+    const entries = this.pendingDeltaLog.filter((entry) => entry.version <= captureVersion);
+    if (!entries.length) return undefined;
+    let simulatedDraftRevision: number | null = basis.draft?.revision ?? null;
+    let expectRevisionAdvance = false;
+    const steps: VideoWorkspaceAtomicDeltaStep[] = [];
+    for (const entry of entries) {
+      if (entry.kind === 'append') {
+        if (entry.consumeDraft) {
+          if (simulatedDraftRevision === null) return undefined;
+          steps.push({
+            kind: 'append',
+            operation: entry.operation,
+            consumeDraftRevision: simulatedDraftRevision,
+          });
+          simulatedDraftRevision = null;
+        } else {
+          steps.push({ kind: 'append', operation: entry.operation });
+        }
+        expectRevisionAdvance = true;
+      } else if (entry.kind === 'draft') {
+        if (entry.annotation !== null || simulatedDraftRevision !== null)
+          expectRevisionAdvance = true;
+        steps.push({ kind: 'draft', annotation: entry.annotation, before: entry.before });
+        simulatedDraftRevision =
+          entry.annotation === null ? null : (simulatedDraftRevision ?? 0) + 1;
+      } else if (entry.kind === 'ui') {
+        steps.push({ kind: 'ui', ui: entry.ui });
+        expectRevisionAdvance = true;
+      } else if (entry.kind === 'typing') {
+        steps.push({ kind: 'typing', change: entry.change });
+        expectRevisionAdvance = true;
+      } else {
+        steps.push({ kind: 'cursor', direction: entry.direction });
+        if (entry.mutated) expectRevisionAdvance = true;
+      }
+    }
+    const delta: VideoWorkspaceDeltaOperation =
+      steps.length === 1 ? steps[0]! : { kind: 'batch', steps };
+    return {
+      request: {
+        aggregateId: basis.workspace.aggregateId,
+        expectedRevision: basis.workspace.revision,
+        expectedSourceAssetId: basis.workspace.sourceAssetId,
+        expectedDraftRevision: basis.draft?.revision ?? null,
+        expectedGeneration: basis.workspace.generation,
+        requestToken: crypto.randomUUID(),
+        delta,
+      },
+      expectedResultDraftRevision: simulatedDraftRevision,
+      expectRevisionAdvance,
+    };
+  }
+
+  private replayDeltaLogEntries(
+    base: VideoWorkspaceSnapshot,
+    entries: readonly PendingDeltaLogEntry[]
+  ): VideoWorkspaceSnapshot {
+    let current = base;
+    for (const entry of entries) {
+      if (entry.kind === 'append') {
+        current = applyLocalReviewChange(current, {
+          kind: 'commit',
+          operation: entry.operation,
+          consumeDraft: entry.consumeDraft,
+        });
+      } else if (entry.kind === 'ui') {
+        current = applyLocalReviewChange(current, {
+          kind: 'advanced',
+          advanced: { ...current.workspace.advanced, ui: entry.ui },
+        });
+      } else if (entry.kind === 'typing') {
+        current = applyLocalReviewChange(current, { kind: 'typing', change: entry.change });
+      } else if (entry.kind === 'draft') {
+        current = applyLocalReviewChange(current, {
+          kind: 'draft',
+          annotation: entry.annotation,
+          before: entry.before,
+        });
+      } else {
+        current = applyLocalReviewChange(current, { kind: 'history', direction: entry.direction });
+      }
+    }
+    return current;
+  }
+
+  private async reconcileCompactedDeltaAck(attempt: BufferAttempt, ack: VideoWorkspaceDeltaAck) {
+    const read = await this.deps.readVideoWorkspace(attempt.basis.workspace.aggregateId);
+    if (
+      !read ||
+      read.workspace.aggregateId !== attempt.basis.workspace.aggregateId ||
+      read.workspace.sourceAssetId !== attempt.basis.workspace.sourceAssetId ||
+      read.workspace.generation !== attempt.basis.workspace.generation ||
+      read.workspace.createdAt !== attempt.basis.workspace.createdAt ||
+      !sameReviewWorkspaceValue(read.workspace.source, attempt.basis.workspace.source) ||
+      read.workspace.revision < ack.revision ||
+      (read.workspace.revision === ack.revision &&
+        (read.workspace.cursor !== ack.cursor ||
+          read.workspace.history.length !== ack.historyLength ||
+          (read.draft?.revision ?? null) !== ack.draftRevision ||
+          !sameReviewWorkspaceValue(read.workspace.typing, ack.typing)))
+    )
+      throw new VideoWorkspaceError('conflict');
+    this.storageFormatVersion = this.readStorageFormatVersion(read);
+    const canonical = this.consumeCheckpointAcknowledgement(
+      read,
+      ack.checkpointReceipt ?? read.checkpointReceipt
+    );
+    this.noteAcknowledgedWrite(canonical, attempt.basis.workspace.revision);
+    this.durable = canonical;
+    if (this.pendingBuffer === attempt) this.pendingBuffer = undefined;
+    const hadFullOnlyAfter = this.fullSnapshotOnlyVersion > attempt.capture.version;
+    this.trimPendingDeltaLog(attempt.capture.version);
+    if (this.disposed) return;
+    const current = this.bufferVersion === attempt.capture.version;
+    if (current) {
+      this.state = {
+        ...this.state,
+        snapshot: canonical,
+        document: projectReviewWorkspace(canonical),
+        dirty: false,
+        error: this.state.error === 'storage' ? null : this.state.error,
+      };
+      return;
+    }
+    if (!hadFullOnlyAfter && this.pendingDeltaLog.length > 0) {
+      const replayed = this.replayDeltaLogEntries(canonical, this.pendingDeltaLog);
+      this.state = {
+        ...this.state,
+        snapshot: replayed,
+        document: projectReviewWorkspace(replayed),
+        dirty: true,
+        error: this.state.error === 'storage' ? null : this.state.error,
+      };
+      return;
+    }
+    this.markFullSnapshotOnly(this.bufferVersion);
+    this.state = {
+      ...this.state,
+      snapshot: {
+        ...this.state.snapshot,
+        workspace: {
+          ...this.state.snapshot.workspace,
+          revision: canonical.workspace.revision,
+          updatedAt: canonical.workspace.updatedAt,
+        },
+      },
+      dirty: true,
+      error: this.state.error === 'storage' ? null : this.state.error,
+    };
+  }
+
+  private async acknowledgeDeltaBuffer(attempt: BufferAttempt, ack: VideoWorkspaceDeltaAck) {
+    const delta = attempt.delta!;
+    const validRevision = delta.expectRevisionAdvance
+      ? Number.isSafeInteger(ack.revision) && ack.revision > attempt.basis.workspace.revision
+      : Number.isSafeInteger(ack.revision) && ack.revision >= attempt.basis.workspace.revision;
+    if (
+      ack.requestToken !== delta.request.requestToken ||
+      ack.aggregateId !== attempt.basis.workspace.aggregateId ||
+      !validRevision ||
+      !Number.isFinite(ack.updatedAt) ||
+      ack.updatedAt < attempt.basis.workspace.updatedAt ||
+      !Number.isSafeInteger(ack.historyStart) ||
+      ack.historyStart < 0 ||
+      !Number.isSafeInteger(ack.historyLength) ||
+      ack.historyLength < 0 ||
+      !Number.isSafeInteger(ack.cursor) ||
+      ack.cursor < 0 ||
+      ack.cursor > ack.historyLength ||
+      ack.draftRevision !== delta.expectedResultDraftRevision ||
+      (ack.draftRevision !== null &&
+        (!Number.isSafeInteger(ack.draftRevision) || ack.draftRevision < 1))
+    )
+      throw new VideoWorkspaceError('conflict');
+
+    const captured = attempt.capture.snapshot;
+    const historyMatched =
+      ack.cursor === captured.workspace.cursor &&
+      ack.historyLength === captured.workspace.history.length &&
+      sameReviewWorkspaceValue(ack.typing, captured.workspace.typing);
+    if (!historyMatched) {
+      await this.reconcileCompactedDeltaAck(attempt, ack);
+      return;
+    }
+
+    const ackedDraft: VideoWorkspaceDraft | null =
+      captured.draft && ack.draftRevision !== null
+        ? { ...captured.draft, revision: ack.draftRevision, updatedAt: ack.updatedAt }
+        : null;
+    const { typing: _capturedTyping, ...baseWorkspace } = captured.workspace;
+    const ackedWorkspace: VideoWorkspace = {
+      ...baseWorkspace,
+      revision: ack.revision,
+      cursor: ack.cursor,
+      updatedAt: ack.updatedAt,
+      ...(ack.typing !== undefined ? { typing: ack.typing } : {}),
+    };
+    const ackedSnapshot: VideoWorkspaceSnapshot = {
+      workspace: ackedWorkspace,
+      draft: ackedDraft,
+    };
+    this.consumeCheckpointAcknowledgement(ackedSnapshot, ack.checkpointReceipt);
+    this.noteAcknowledgedWrite(ackedSnapshot, attempt.basis.workspace.revision);
+    this.durable = ackedSnapshot;
+    if (this.pendingBuffer === attempt) this.pendingBuffer = undefined;
+    this.trimPendingDeltaLog(attempt.capture.version);
+    if (this.disposed) return;
+    const current = this.bufferVersion === attempt.capture.version;
+    if (current) {
+      this.state = {
+        ...this.state,
+        snapshot: ackedSnapshot,
+        dirty: false,
+        error: this.state.error === 'storage' ? null : this.state.error,
+      };
+      return;
+    }
+    const nextDraft =
+      this.state.snapshot.draft === captured.draft ? ackedDraft : this.state.snapshot.draft;
+    this.state = {
+      ...this.state,
+      snapshot: {
+        workspace: {
+          ...this.state.snapshot.workspace,
+          revision: ack.revision,
+          updatedAt: ack.updatedAt,
+        },
+        draft: nextDraft,
+      },
+      dirty: true,
+      error: this.state.error === 'storage' ? null : this.state.error,
+    };
+  }
+
   private acknowledgeBuffer(attempt: BufferAttempt, committed: ReviewCommittedMutation) {
     const returned = 'snapshot' in committed ? committed.snapshot : committed;
     const rawReceipt =
@@ -550,6 +927,7 @@ class VideoReviewSession {
       returned.workspace.revision <= attempt.basis.workspace.revision
     )
       throw new VideoWorkspaceError('conflict');
+    this.storageFormatVersion = this.readStorageFormatVersion(returned);
     const snapshot = this.consumeCheckpointAcknowledgement(returned, rawReceipt);
     this.noteAcknowledgedWrite(snapshot, attempt.basis.workspace.revision);
     this.durable = snapshot;
@@ -558,6 +936,7 @@ class VideoReviewSession {
       this.deps.onFirstSave?.(snapshot);
     }
     if (this.pendingBuffer === attempt) this.pendingBuffer = undefined;
+    this.trimPendingDeltaLog(attempt.capture.version);
     if (this.disposed) return;
     const current = this.bufferVersion === attempt.capture.version;
     this.state = {
@@ -597,6 +976,13 @@ class VideoReviewSession {
   }
 
   private async settleBufferAttempt(attempt: BufferAttempt, retry: boolean) {
+    if (attempt.delta) {
+      const publishDelta = resolveReviewDeltaPublisher(this.deps);
+      if (!publishDelta) throw new VideoWorkspaceError('conflict');
+      const ack = await publishDelta(attempt.delta.request);
+      await this.acknowledgeDeltaBuffer(attempt, ack);
+      return;
+    }
     if (retry) {
       const read = await this.deps.readVideoWorkspace(attempt.basis.workspace.aggregateId);
       if (attempt.tentative && this.pendingBuffer !== attempt) return;
@@ -628,20 +1014,43 @@ class VideoReviewSession {
 
   private async publishBuffer(explicit: boolean) {
     if (!this.state.dirty && !this.pendingBuffer) return this.state.snapshot;
+    if (import.meta.env.MODE === 'test-e2e') {
+      globalThis.performance?.mark?.('sniptale:video-review:publishBuffer:start');
+    }
     this.state = { ...this.state, saving: true };
     this.emit();
+    if (import.meta.env.MODE === 'test-e2e') {
+      globalThis.performance?.mark?.('sniptale:video-review:publishBuffer:afterSavingEmit');
+    }
     try {
       await this.acquireCheckpointAdmission();
+      if (import.meta.env.MODE === 'test-e2e') {
+        globalThis.performance?.mark?.(
+          'sniptale:video-review:publishBuffer:afterCheckpointAdmission'
+        );
+      }
       this.checkpointWrote = true;
       const previous = this.pendingBuffer;
       if (previous) await this.settleBufferAttempt(previous, true);
       if (this.state.dirty && (explicit || (this.state.autosaveEnabled && !this.disposed))) {
         const capture = { version: this.bufferVersion, snapshot: this.state.snapshot };
-        const attempt = { capture, basis: this.durable };
+        const delta = this.buildBufferDeltaAttempt(this.durable, capture.version);
+        if (import.meta.env.MODE === 'test-e2e') {
+          globalThis.performance?.mark?.('sniptale:video-review:publishBuffer:afterBuildDelta');
+        }
+        const attempt: BufferAttempt = {
+          capture,
+          basis: this.durable,
+          ...(delta ? { delta } : {}),
+        };
         this.pendingBuffer = attempt;
         await this.settleBufferAttempt(attempt, false);
       }
-      await this.annotationResources.reconcile(this.retainedBufferReferences(), !this.state.dirty);
+      if (this.annotationResources.hasPending())
+        await this.annotationResources.reconcile(
+          this.retainedBufferReferences(),
+          !this.state.dirty
+        );
       if (!this.state.dirty && !this.captures.hasPending()) this.autosave.cancel('window');
       return this.state.snapshot;
     } catch (error) {
@@ -656,6 +1065,9 @@ class VideoReviewSession {
       this.state = { ...this.state, saving: false };
       this.emit();
       this.releaseCheckpointIfIdle();
+      if (import.meta.env.MODE === 'test-e2e') {
+        globalThis.performance?.mark?.('sniptale:video-review:publishBuffer:end');
+      }
     }
   }
 
@@ -719,19 +1131,23 @@ class VideoReviewSession {
         await this.reconcileTentativeBuffer();
         if (this.state.error && this.state.error !== 'storage')
           throw new VideoWorkspaceError(this.state.error);
-        const next = applyLocalReviewChange(this.state.snapshot, local);
-        if (next === this.state.snapshot) return next;
+        const previous = this.state.snapshot;
+        const next = applyLocalReviewChange(previous, local);
+        if (next === previous) return next;
         const snapshot = this.acceptLocalSnapshot(next, schedulePublication);
-        await this.annotationResources.reconcile(this.retainedBufferReferences(), false);
+        this.recordLocalChange(this.bufferVersion, previous, snapshot, local);
+        if (this.annotationResources.hasPending())
+          await this.annotationResources.reconcile(this.retainedBufferReferences(), false);
         return snapshot;
       }
       this.checkpointWrote = true;
       const committed = await action();
       const returned = 'snapshot' in committed ? committed.snapshot : committed;
-      const snapshot = this.stripCheckpointReceipt(returned);
+      const snapshot = this.stripTransientMetadata(returned);
       if (this.state.dirty && (snapshot === this.state.snapshot || !this.state.autosaveEnabled))
         return snapshot;
       this.durable = snapshot;
+      this.clearPendingDeltaLog();
       this.failedSpeechSave = undefined;
       this.state = {
         ...this.state,
@@ -746,10 +1162,11 @@ class VideoReviewSession {
         error: null,
       };
       try {
-        await this.annotationResources.reconcile(
-          collectReviewAssetReferences(snapshot.workspace),
-          true
-        );
+        if (this.annotationResources.hasPending())
+          await this.annotationResources.reconcile(
+            collectReviewAssetReferences(snapshot.workspace),
+            true
+          );
       } catch (error) {
         this.state = { ...this.state, dirty: true };
         throw error;
@@ -854,7 +1271,7 @@ class VideoReviewSession {
   ): Promise<VideoWorkspaceSnapshot | null> {
     this.checkpointExit = undefined;
     const read = await this.deps.readVideoWorkspace(this.initial.workspace.aggregateId);
-    const canonical = read ? this.stripCheckpointReceipt(read) : null;
+    const canonical = read ? this.stripTransientMetadata(read) : null;
     const first = this.firstBufferFor(operation);
     if (first) {
       if (!read) {
@@ -879,8 +1296,11 @@ class VideoReviewSession {
     const snapshot = this.state.dirty
       ? rebaseReviewPublicationBuffer(this.durable, this.state.snapshot, canonical, fields)
       : canonical;
+    this.storageFormatVersion = this.readStorageFormatVersion(read);
     this.noteCheckpointCommitted(canonical);
     this.durable = canonical;
+    if (this.state.dirty) this.markFullSnapshotOnly(this.bufferVersion);
+    else this.clearPendingDeltaLog();
     this.failedSpeechSave = undefined;
     this.state = {
       ...this.state,
@@ -932,13 +1352,13 @@ class VideoReviewSession {
         owned.baseRevision = this.state.snapshot.workspace.revision;
         this.failedDurableAttempt = { id: operation.id, baseRevision: owned.baseRevision };
         if (this.original) return this.publishFirstDurableOperation(operation);
-        const snapshot = this.consumeCheckpointAcknowledgement(
-          await this.deps.commitVideoWorkspace({
-            ...reviewWriteIdentity(this.state.snapshot),
-            expectedGeneration: this.state.snapshot.workspace.generation,
-            operation,
-          })
-        );
+        const raw = await this.deps.commitVideoWorkspace({
+          ...reviewWriteIdentity(this.state.snapshot),
+          expectedGeneration: this.state.snapshot.workspace.generation,
+          operation,
+        });
+        this.storageFormatVersion = this.readStorageFormatVersion(raw);
+        const snapshot = this.consumeCheckpointAcknowledgement(raw);
         this.noteCheckpointCommitted(snapshot);
         this.failedDurableAttempt = undefined;
         return snapshot;
@@ -1085,8 +1505,14 @@ class VideoReviewSession {
         before: this.state.document.advancedContent,
         after: content,
       });
-      if (operation)
+      let canonicalOp: ReviewOperation | undefined;
+      if (operation) {
         next = applyLocalReviewChange(next, { kind: 'commit', operation, consumeDraft: false });
+        canonicalOp =
+          next.workspace.cursor > 0
+            ? next.workspace.history[next.workspace.cursor - 1]!
+            : operation;
+      }
       next = {
         ...next,
         workspace: {
@@ -1095,7 +1521,20 @@ class VideoReviewSession {
         },
       };
 
-      return this.acceptLocalSnapshot(next);
+      const accepted = this.acceptLocalSnapshot(next);
+      if (canonicalOp)
+        this.pendingDeltaLog.push({
+          version: this.bufferVersion,
+          kind: 'append',
+          operation: canonicalOp,
+          consumeDraft: false,
+        });
+      this.pendingDeltaLog.push({
+        version: this.bufferVersion,
+        kind: 'ui',
+        ui: accepted.workspace.advanced.ui,
+      });
+      return accepted;
     });
   }
 
@@ -1194,6 +1633,7 @@ class VideoReviewSession {
         new Set(captured.snapshot.assets.map((asset) => asset.assetId))
       );
       this.bufferVersion++;
+      this.markFullSnapshotOnly(this.bufferVersion);
       this.state = {
         ...this.state,
         snapshot,
@@ -1201,10 +1641,11 @@ class VideoReviewSession {
         dirty: true,
       };
       if (this.state.autosaveEnabled) return this.persistBuffer();
-      await this.annotationResources.reconcile(
-        collectReviewAssetReferences(snapshot.workspace),
-        false
-      );
+      if (this.annotationResources.hasPending())
+        await this.annotationResources.reconcile(
+          collectReviewAssetReferences(snapshot.workspace),
+          false
+        );
       return snapshot;
     });
   }
@@ -1318,13 +1759,13 @@ class VideoReviewSession {
       const baseRevision = this.state.snapshot.workspace.revision;
       this.failedDurableAttempt = { id: captured.id, baseRevision };
       if (this.original) return this.publishFirstDurableOperation(captured);
-      const snapshot = this.consumeCheckpointAcknowledgement(
-        await this.deps.commitVideoWorkspace({
-          ...reviewWriteIdentity(this.state.snapshot),
-          expectedGeneration: this.state.snapshot.workspace.generation,
-          operation: captured,
-        })
-      );
+      const raw = await this.deps.commitVideoWorkspace({
+        ...reviewWriteIdentity(this.state.snapshot),
+        expectedGeneration: this.state.snapshot.workspace.generation,
+        operation: captured,
+      });
+      this.storageFormatVersion = this.readStorageFormatVersion(raw);
+      const snapshot = this.consumeCheckpointAcknowledgement(raw);
       this.noteCheckpointCommitted(snapshot);
       this.failedDurableAttempt = undefined;
       return snapshot;
@@ -1335,10 +1776,13 @@ class VideoReviewSession {
   private reset() {
     return this.enqueue(async () => {
       await this.reconcileTentativeBuffer();
-      if (!this.state.autosaveEnabled || (this.original && !this.pendingBuffer))
-        return this.acceptLocalSnapshot(
+      if (!this.state.autosaveEnabled || (this.original && !this.pendingBuffer)) {
+        const accepted = this.acceptLocalSnapshot(
           applyLocalReviewChange(this.state.snapshot, { kind: 'reset' })
         );
+        this.markFullSnapshotOnly(this.bufferVersion);
+        return accepted;
+      }
       if (this.pendingBuffer) await this.settleBufferAttempt(this.pendingBuffer, true);
       const next = applyLocalReviewChange(this.state.snapshot, { kind: 'reset' });
       const committed = await saveReviewWorkspaceSnapshot(
@@ -1350,9 +1794,11 @@ class VideoReviewSession {
         'snapshot' in committed
           ? (committed.checkpointReceipt ?? returned.checkpointReceipt)
           : returned.checkpointReceipt;
+      this.storageFormatVersion = this.readStorageFormatVersion(returned);
       const snapshot = this.consumeCheckpointAcknowledgement(returned, rawReceipt);
       this.noteAcknowledgedWrite(snapshot, this.durable.workspace.revision);
       this.bufferVersion++;
+      this.clearPendingDeltaLog();
       this.publication.cancel('buffer');
       if (!this.captures.hasPending()) this.autosave.cancel('window');
       return 'snapshot' in committed ? { snapshot, document: committed.document } : snapshot;
@@ -1465,22 +1911,25 @@ class VideoReviewSession {
       if (this.original && current.project) {
         const trimmed = name.trim();
         if (!trimmed || trimmed.length > 256) throw new VideoWorkspaceError('invalid');
-        return this.acceptLocalSnapshot({
+        const accepted = this.acceptLocalSnapshot({
           ...this.state.snapshot,
           workspace: { ...current, project: { ...current.project, name: trimmed } },
         });
+        this.markFullSnapshotOnly(this.bufferVersion);
+        return accepted;
       }
       try {
         if (retry) {
           this.checkpointExit = undefined;
           const read = await this.deps.readVideoWorkspace(current.aggregateId);
-          const accepted = read ? this.stripCheckpointReceipt(read) : null;
+          const accepted = read ? this.stripTransientMetadata(read) : null;
           if (
             accepted?.workspace.project?.name === name.trim() &&
             accepted.workspace.sourceAssetId === current.sourceAssetId &&
             accepted.workspace.createdAt === current.createdAt &&
             accepted.workspace.revision === current.revision + 1
           ) {
+            this.storageFormatVersion = this.readStorageFormatVersion(read);
             this.noteCheckpointCommitted(accepted);
             this.failedProjectCommand = undefined;
             return accepted;
@@ -1492,8 +1941,9 @@ class VideoReviewSession {
         )(current.aggregateId, current.revision, name);
         this.checkpointExit = undefined;
         const read = await this.deps.readVideoWorkspace(current.aggregateId);
-        const saved = read ? this.stripCheckpointReceipt(read) : null;
+        const saved = read ? this.stripTransientMetadata(read) : null;
         if (!saved) throw new VideoWorkspaceError('conflict');
+        this.storageFormatVersion = this.readStorageFormatVersion(read);
         this.noteCheckpointCommitted(saved);
         this.failedProjectCommand = undefined;
         return saved;
@@ -1523,7 +1973,8 @@ class VideoReviewSession {
         if (!this.pendingBuffer) throw new VideoWorkspaceError('conflict');
         this.acknowledgeRetainedBuffer(this.pendingBuffer, read);
       }
-      const snapshot = this.stripCheckpointReceipt(read);
+      const snapshot = this.stripTransientMetadata(read);
+      this.storageFormatVersion = this.readStorageFormatVersion(read);
       this.autosave.cancel('window');
       this.immediateKeys.clear();
       this.failedAutosaveKeys.clear();
@@ -1532,6 +1983,7 @@ class VideoReviewSession {
       this.state = { ...this.state, dirty: false };
       this.bufferVersion++;
       this.pendingBuffer = undefined;
+      this.clearPendingDeltaLog();
       this.publication.resume();
       this.failedDurableAttempt = undefined;
       this.failedTranscript = undefined;
