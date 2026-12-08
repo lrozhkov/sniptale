@@ -39,6 +39,7 @@ import type { VideoWorkspace, VideoWorkspaceDraft, VideoWorkspaceProject } from 
 import { sameReviewWorkspaceValue } from './history-retention';
 
 const admittedWorkspaces = new WeakMap<object, VideoWorkspace>();
+const admittedDocuments = new WeakMap<object, ReviewDocument>();
 
 function deepFreeze<T>(value: T, seen = new Set<object>()): T {
   if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value) || seen.has(value))
@@ -147,17 +148,81 @@ const timestamp = (value: unknown): value is number =>
 const aggregateId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 256;
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype
+  );
+}
+
+/** Exact raw-to-admitted equality for pre-parse reuse; any prototype/sparsity/key mismatch falls back. */
+function matchesAdmittedOperationValue(raw: unknown, admitted: unknown): boolean {
+  if (Object.is(raw, admitted)) return true;
+  if (
+    typeof raw !== 'object' ||
+    raw === null ||
+    typeof admitted !== 'object' ||
+    admitted === null
+  ) {
+    return false;
+  }
+  if (Array.isArray(raw)) {
+    if (
+      !Array.isArray(admitted) ||
+      Object.getPrototypeOf(raw) !== Array.prototype ||
+      Object.getPrototypeOf(admitted) !== Array.prototype ||
+      raw.length !== admitted.length
+    ) {
+      return false;
+    }
+    for (let index = 0; index < raw.length; index++) {
+      if (
+        !Object.hasOwn(raw, index) ||
+        !Object.hasOwn(admitted, index) ||
+        !matchesAdmittedOperationValue(raw[index], admitted[index])
+      ) {
+        return false;
+      }
+    }
+    return Object.keys(raw).length === raw.length;
+  }
+  if (!isPlainObject(raw) || !isPlainObject(admitted)) {
+    return false;
+  }
+  const rawKeys = Object.keys(raw);
+  const admittedKeys = Object.keys(admitted);
+  if (rawKeys.length !== admittedKeys.length) return false;
+  for (let index = 0; index < rawKeys.length; index++) {
+    const key = rawKeys[index]!;
+    if (!Object.hasOwn(admitted, key) || !matchesAdmittedOperationValue(raw[key], admitted[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function parseWorkspaceHistory(
   raw: unknown[],
   source: ReviewSource,
   report: Report,
-  operationLifetime: ReviewOperationLifetime
+  operationLifetime: ReviewOperationLifetime,
+  alignedHistory?: readonly ReviewOperation[]
 ): { history: ReviewOperation[]; discardedHeaderChanges: Set<number> } | null {
   const history: ReviewOperation[] = [];
   const ids = new Set<string>();
   const discardedHeaderChanges = new Set<number>();
+  const alignedById =
+    alignedHistory && alignedHistory.length > 0
+      ? new Map(alignedHistory.map((operation) => [operation.id, operation]))
+      : null;
   for (const [index, value] of raw.entries()) {
-    const operation = parseReviewOperation(value, source.duration, operationLifetime);
+    const candidate =
+      alignedById && isPlainObject(value) && typeof value['id'] === 'string'
+        ? alignedById.get(value['id'])
+        : undefined;
+    const matched = candidate !== undefined && matchesAdmittedOperationValue(value, candidate);
+    const operation = matched
+      ? candidate
+      : parseReviewOperation(value, source.duration, operationLifetime);
     if (!operation || ids.has(operation.id)) {
       report({
         check: 'history-operation',
@@ -167,7 +232,8 @@ function parseWorkspaceHistory(
       return null;
     }
     ids.add(operation.id);
-    if (isDiscardedHeaderChange(value, operation)) discardedHeaderChanges.add(index);
+    if (!matched && operation !== value && isDiscardedHeaderChange(value, operation))
+      discardedHeaderChanges.add(index);
     history.push(operation);
   }
   return { history, discardedHeaderChanges };
@@ -271,7 +337,8 @@ function parseWorkspace(
   value: unknown,
   report: Report,
   operationLifetime: ReviewOperationLifetime,
-  retainAdmittedSnapshot = false
+  retainAdmittedSnapshot = false,
+  alignWith?: unknown
 ): { workspace: VideoWorkspace; document: ReviewDocument } | null {
   if (
     !isRecord(value) ||
@@ -312,7 +379,26 @@ function parseWorkspace(
     ? parseReviewDocumentBaseline(value['baseline'], source.duration)
     : undefined;
   if (completeBaseline === null || (!complete && 'baseline' in value)) return null;
-  const admitted = parseWorkspaceHistory(value['history'], source, report, operationLifetime);
+  const alignedReference =
+    operationLifetime === 'transient' &&
+    value['formatVersion'] === 4 &&
+    completeBaseline !== undefined
+      ? getAdmittedVideoWorkspaceSnapshot(alignWith)
+      : null;
+  const alignedHistory =
+    alignedReference &&
+    alignedReference.formatVersion === 4 &&
+    alignedReference.baseline !== undefined &&
+    alignedReference.source.duration === source.duration
+      ? alignedReference.history
+      : undefined;
+  const admitted = parseWorkspaceHistory(
+    value['history'],
+    source,
+    report,
+    operationLifetime,
+    alignedHistory
+  );
   if (!admitted) return null;
   const isEditOperation = (
     operation: ReviewOperation
@@ -448,6 +534,7 @@ function parseWorkspace(
   }
   if (retainAdmittedSnapshot && operationLifetime === 'retained') {
     admittedWorkspaces.set(workspace, createAdmittedWorkspaceSnapshot(workspace));
+    admittedDocuments.set(workspace, parsed.document);
   }
   return { workspace, document: parsed.document };
 }
@@ -455,7 +542,8 @@ function parseWorkspace(
 /** Admits complete history and its selected document without storage writes; rejected values retain only a bounded diagnostic. */
 export function inspectVideoWorkspace(
   value: unknown,
-  operationLifetime: ReviewOperationLifetime = 'retained'
+  operationLifetime: ReviewOperationLifetime = 'retained',
+  alignWith?: unknown
 ) {
   let failure: VideoWorkspaceDiagnostic = { check: 'workspace-envelope', reason: 'invalid' };
   const admitted = parseWorkspace(
@@ -463,7 +551,9 @@ export function inspectVideoWorkspace(
     (detail) => {
       failure = detail;
     },
-    operationLifetime
+    operationLifetime,
+    false,
+    alignWith
   );
   if (admitted) return { ...admitted, failure: null };
   const count = (value: unknown) =>
@@ -584,6 +674,14 @@ export function prepareCanonicalVideoWorkspaceAppend(
 export function getAdmittedVideoWorkspaceSnapshot(workspace: unknown): VideoWorkspace | null {
   if (!isRecord(workspace)) return null;
   return admittedWorkspaces.get(workspace) ?? null;
+}
+
+/** Consumes the admitted document built by `parseAdmittedVideoWorkspace` without re-replaying. */
+export function takeAdmittedVideoWorkspaceDocument(workspace: unknown): ReviewDocument | null {
+  if (!isRecord(workspace)) return null;
+  const document = admittedDocuments.get(workspace) ?? null;
+  if (document) admittedDocuments.delete(workspace);
+  return document;
 }
 
 /** Aligns freshly parsed transient operations with an immutable parser-admitted workspace. */

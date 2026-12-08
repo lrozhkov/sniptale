@@ -45,6 +45,7 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
     snapshot.document.advancedContent,
     beforeEdit
   );
+  const { hasPending: hasPendingContent } = contentState;
   const [backgroundGesture, setBackgroundGesture] = useState<{
     session: Session;
     base: QuickEditAdvancedState['background'];
@@ -62,6 +63,20 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
   }, [persisted, optimistic]);
   const flush = useCallback(async (): Promise<void> => {
     while (pending.current) await session.flushAutosave(['advanced']);
+  }, [session]);
+  const drainStaged = useCallback(async (): Promise<void> => {
+    while (pending.current || hasPendingContent()) {
+      await session.drainAutosave(['advanced', 'content']);
+    }
+  }, [session, hasPendingContent]);
+  const flushLifecycle = useCallback(async (): Promise<void> => {
+    while (pending.current || session.getSnapshot().dirty) {
+      const before = pending.current;
+      const beforeSnapshot = session.getSnapshot().snapshot;
+      await session.flush();
+      const after = session.getSnapshot();
+      if (pending.current === before && (!after.dirty || after.snapshot === beforeSnapshot)) break;
+    }
   }, [session]);
   const stage = useCallback(
     (update: (current: QuickEditAdvancedState) => QuickEditAdvancedState) => {
@@ -104,8 +119,7 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
   const controls = useTrackControlRequests({
     prepare: async () => {
       contentState.endTyping();
-      await contentState.flush();
-      await flush();
+      await drainStaged();
     },
     execute: async (...request) => {
       await session.setTrackControl(...request);
@@ -113,7 +127,7 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
     },
     mounted,
   });
-  useRecoveryLifecycle(flush, mounted);
+  useRecoveryLifecycle(flushLifecycle, mounted);
   const reset = useCallback(() => {
     generation.current += 1;
     controls.reset();
@@ -215,6 +229,11 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
     ...reviewAdvancedUiCommands(stage, () => currentRef.current, contentState.commands),
     setTrackVisibility: (track: Exclude<QuickEditTrack, 'source'> | 'audio', enabled: boolean) =>
       controls.change(track, { enabled }),
+    drainLocal: async () => {
+      await controls.drain();
+      contentState.endTyping();
+      await drainStaged();
+    },
     flush: async () => {
       await controls.drain();
       contentState.endTyping();

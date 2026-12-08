@@ -102,7 +102,9 @@ export function useReviewEditingTools(args: {
         run: (action) =>
           args.run(
             async () => {
-              await args.advancedState.flush();
+              await (args.advancedState.drainLocal
+                ? args.advancedState.drainLocal()
+                : args.advancedState.flush());
               if (context && !args.commands.isCurrent(context, 'temporal')) return;
               const current = args.session.getSnapshot();
               const conflict = resolveQuickEditSimpleEditConflict({
@@ -170,7 +172,9 @@ export function useReviewEditingTools(args: {
     request.current = controller;
     setFreezing(true);
     try {
-      await args.advancedState.flush();
+      await (args.advancedState.drainLocal
+        ? args.advancedState.drainLocal()
+        : args.advancedState.flush());
       controller.signal.throwIfAborted();
       if (!args.commands.isCurrent(context, 'temporal')) return;
       const frame = await readReviewFreezeFrame(

@@ -7,6 +7,7 @@ import { workspace } from './backup-restore.test-support';
 import type { VideoWorkspace } from './contracts';
 import {
   getAdmittedVideoWorkspaceSnapshot,
+  inspectVideoWorkspace,
   parseAdmittedVideoWorkspace,
   parseVideoWorkspace,
 } from './parser';
@@ -555,4 +556,182 @@ it('binds aligned format5 reads without deep-freezing unchanged raw rows and ref
     })
   ).toBe(false);
   expect(fixture.put).not.toHaveBeenCalled();
+});
+
+it('falls back to full parsing for malformed Date, Map, sparse array, extra key, or mismatched alignWith', () => {
+  const before = reviewAdvancedContentBaseline(workspace.advanced);
+  const opBatch: ReviewOperation = {
+    id: 'op-batch',
+    at: 1,
+    target: 'editBatch',
+    operations: [
+      {
+        before: {
+          id: 'cut-1',
+          kind: 'cut',
+          start: 0,
+          end: 0.5,
+          requestedStart: 0,
+          requestedEnd: 0.5,
+        },
+        after: null,
+      },
+      {
+        before: {
+          id: 'cut-2',
+          kind: 'cut',
+          start: 1,
+          end: 1.5,
+          requestedStart: 1,
+          requestedEnd: 1.5,
+        },
+        after: null,
+      },
+    ],
+  };
+  const opContent: ReviewOperation = {
+    id: 'op-content',
+    at: 2,
+    target: 'advancedContent',
+    before,
+    after: {
+      ...before,
+      text: {
+        version: 1,
+        fragments: [
+          {
+            id: 'frag-0',
+            start: 0,
+            end: 1,
+            text: 'Exact fragment',
+            originalText: '',
+            revision: 0,
+            timingRevision: 0,
+            timeDomain: 'result',
+            alignment: 'manual',
+            showInVideo: false,
+          },
+        ],
+      },
+    },
+  };
+  const initial: VideoWorkspace = {
+    ...workspace,
+    aggregateId: 'review-strict-align',
+    formatVersion: 4,
+    project: {
+      name: 'Strict Align Project',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+    },
+    baseline: {
+      annotations: [],
+      edits: [
+        { id: 'cut-1', kind: 'cut', start: 0, end: 0.5, requestedStart: 0, requestedEnd: 0.5 },
+        { id: 'cut-2', kind: 'cut', start: 1, end: 1.5, requestedStart: 1, requestedEnd: 1.5 },
+      ],
+      canvasComments: [],
+      advancedContent: before,
+    },
+    history: [opBatch, opContent],
+    cursor: 2,
+    revision: 1,
+    createdAt: 1,
+    updatedAt: 2,
+  };
+  const admitted = parseAdmittedVideoWorkspace(initial);
+  if (!admitted) throw new Error('Expected admitted workspace');
+
+  // Exact structural match reuses immutable parser-issued operation references.
+  const exact = inspectVideoWorkspace(structuredClone(initial), 'transient', admitted);
+  expect(exact.failure).toBeNull();
+  expect(exact.workspace?.history[0]).toBe(admitted.history[0]);
+  expect(exact.workspace?.history[1]).toBe(admitted.history[1]);
+
+  const cloneRaw = () => structuredClone(initial) as unknown as Record<string, unknown>;
+
+  // Malformed Date in place of a plain object must match unaligned rejection.
+  const withDate = cloneRaw();
+  const dateOp = (withDate['history'] as Record<string, unknown>[])[1]!;
+  (dateOp['after'] as Record<string, unknown>)['audio'] = new Date();
+  const dateAligned = inspectVideoWorkspace(withDate, 'transient', admitted);
+  expect(dateAligned).toEqual(inspectVideoWorkspace(withDate, 'transient'));
+  expect(dateAligned.failure).toMatchObject({
+    check: 'history-operation',
+    reason: 'invalid',
+    operationIndex: 1,
+  });
+
+  // Malformed Map in place of a plain object must match unaligned rejection.
+  const withMap = cloneRaw();
+  const mapOp = (withMap['history'] as Record<string, unknown>[])[1]!;
+  (mapOp['after'] as Record<string, unknown>)['audio'] = new Map();
+  const mapAligned = inspectVideoWorkspace(withMap, 'transient', admitted);
+  expect(mapAligned).toEqual(inspectVideoWorkspace(withMap, 'transient'));
+  expect(mapAligned.failure).toMatchObject({
+    check: 'history-operation',
+    reason: 'invalid',
+    operationIndex: 1,
+  });
+
+  // Sparse array with matching length must not match a dense admitted array.
+  const withSparse = cloneRaw();
+  const sparseOp = (withSparse['history'] as Record<string, unknown>[])[1]!;
+  const sparseFragments: unknown[] = [];
+  sparseFragments.length = 1;
+  ((sparseOp['after'] as Record<string, unknown>)['text'] as Record<string, unknown>)['fragments'] =
+    sparseFragments;
+  const sparseAligned = inspectVideoWorkspace(withSparse, 'transient', admitted);
+  expect(sparseAligned).toEqual(inspectVideoWorkspace(withSparse, 'transient'));
+  expect(sparseAligned.failure).toMatchObject({
+    check: 'history-operation',
+    reason: 'invalid',
+    operationIndex: 1,
+  });
+
+  // Extra key on a strict editBatch step must match unaligned rejection.
+  const withStrictExtraKey = cloneRaw();
+  const batchOp = (withStrictExtraKey['history'] as Record<string, unknown>[])[0]!;
+  const batchSteps = batchOp['operations'] as Record<string, unknown>[];
+  batchSteps[0] = { ...batchSteps[0], extra: 1 };
+  const strictExtraAligned = inspectVideoWorkspace(withStrictExtraKey, 'transient', admitted);
+  expect(strictExtraAligned).toEqual(inspectVideoWorkspace(withStrictExtraKey, 'transient'));
+  expect(strictExtraAligned.failure).toMatchObject({
+    check: 'history-operation',
+    reason: 'invalid',
+    operationIndex: 0,
+  });
+
+  // Extra top-level key or extra array property falls back to transient parse rather than reusing.
+  const withTopExtra = cloneRaw();
+  const topExtraHistory = withTopExtra['history'] as Record<string, unknown>[];
+  topExtraHistory[1] = { ...topExtraHistory[1], extra: 'ignored' };
+  const topExtraAligned = inspectVideoWorkspace(withTopExtra, 'transient', admitted);
+  expect(topExtraAligned.failure).toBeNull();
+  expect(topExtraAligned.workspace?.history[0]).toBe(admitted.history[0]);
+  expect(topExtraAligned.workspace?.history[1]).not.toBe(admitted.history[1]);
+  expect('extra' in (topExtraAligned.workspace?.history[1] ?? {})).toBe(false);
+
+  const withArrayExtra = cloneRaw();
+  const arrayExtraOp = (withArrayExtra['history'] as Record<string, unknown>[])[1]!;
+  const arrayExtraFragments = (
+    (arrayExtraOp['after'] as Record<string, unknown>)['text'] as Record<string, unknown>
+  )['fragments'] as unknown[] & { extra?: number };
+  arrayExtraFragments.extra = 1;
+  const arrayExtraAligned = inspectVideoWorkspace(withArrayExtra, 'transient', admitted);
+  expect(arrayExtraAligned.failure).toBeNull();
+  expect(arrayExtraAligned.workspace?.history[1]).not.toBe(admitted.history[1]);
+
+  // Mismatched source duration or unbranded alignWith must not reuse references.
+  const differentDuration = structuredClone(initial);
+  differentDuration.source.duration = 4;
+  const durationResult = inspectVideoWorkspace(differentDuration, 'transient', admitted);
+  expect(durationResult.failure).toBeNull();
+  expect(durationResult.workspace?.history[0]).not.toBe(admitted.history[0]);
+  expect(durationResult.workspace?.history[1]).not.toBe(admitted.history[1]);
+
+  const unbranded = parseVideoWorkspace(initial);
+  const unbrandedResult = inspectVideoWorkspace(structuredClone(initial), 'transient', unbranded);
+  expect(unbrandedResult.failure).toBeNull();
+  expect(unbrandedResult.workspace?.history[0]).not.toBe(unbranded?.history[0]);
+  expect(unbrandedResult.workspace?.history[1]).not.toBe(unbranded?.history[1]);
 });

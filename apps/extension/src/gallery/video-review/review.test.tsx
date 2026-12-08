@@ -10,6 +10,7 @@ import * as audioPlayback from '../../workflows/video-review/audio-playback-engi
 import { parseReviewOperation } from '../../features/video/review/validation';
 import type { ReviewAnchor } from '../../features/video/review/types';
 import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
+import type { saveVideoWorkspaceSnapshotWithProjection } from '../../composition/persistence/review-workspaces/store';
 vi.mock('../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../platform/i18n')>()),
   translate: (key: string) => key,
@@ -54,6 +55,9 @@ vi.mock('../../composition/persistence/review-workspaces/store', async (importOr
   saveVideoWorkspaceDraft: integration.draft,
   saveVideoWorkspaceAdvanced: integration.advanced,
   saveVideoWorkspaceSnapshot: integration.snapshot,
+  saveVideoWorkspaceSnapshotWithProjection: async (
+    args: Parameters<typeof saveVideoWorkspaceSnapshotWithProjection>[0]
+  ) => committedEditorFixtureProjection(await integration.snapshot(args)),
   commitVideoWorkspace: integration.commit,
   commitVideoWorkspaceWithProjection: async (
     args: Parameters<

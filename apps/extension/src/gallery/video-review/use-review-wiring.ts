@@ -270,7 +270,9 @@ export function useReviewEditorWiring(args: {
     onEditConflict: args.onEditConflict,
     prepareEditRemoval: async () => {
       const context = args.commands.capture();
-      await args.advancedState.flush();
+      await (args.advancedState.drainLocal
+        ? args.advancedState.drainLocal()
+        : args.advancedState.flush());
       if (context && !args.commands.isCurrent(context, 'temporal')) return null;
       const snapshot = args.session.getSnapshot();
       return {
@@ -284,6 +286,12 @@ export function useReviewEditorWiring(args: {
   const history = createReviewHistoryActions({
     session: args.session,
     run: args.run,
+    drainStaged: async () => {
+      await (args.advancedState.drainLocal
+        ? args.advancedState.drainLocal()
+        : args.advancedState.flush());
+      await canvasComments.flushTexts();
+    },
     flushStaged: async () => {
       await args.advancedState.flush();
       await canvasComments.flushTexts();

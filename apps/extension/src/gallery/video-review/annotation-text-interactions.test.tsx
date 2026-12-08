@@ -17,6 +17,7 @@ import {
 } from '../../features/video/review/advanced/defaults';
 import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
 import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
+import { EDITOR_AUTOSAVE_POLICY } from '../../features/autosave/policy';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { useReviewAdvanced } from './use-advanced';
 import { useReviewAnnotationEffects } from './annotation-effects-editor';
@@ -247,8 +248,19 @@ function button(name: string) {
   const node = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
     (button) => button.getAttribute('aria-label') === name || button.title === name
   );
-  if (!node) throw new Error(`Missing button ${name}`);
-  return node;
+  if (node) return node;
+  const group = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find((element) => {
+    if (element.getAttribute('aria-label') === name) return true;
+    const labelledBy = element.getAttribute('aria-labelledby');
+    return Boolean(
+      labelledBy && host.ownerDocument.getElementById(labelledBy)?.textContent?.trim() === name
+    );
+  });
+  const radio = group?.querySelector<HTMLButtonElement>(
+    'button[role="radio"][aria-checked="false"]'
+  );
+  if (radio) return radio;
+  throw new Error(`Missing button ${name}`);
 }
 
 async function chooseTemplate(name: string) {
@@ -1289,14 +1301,14 @@ it(
     expect(host.querySelector('.review-inspector-notice[role="alert"]')).not.toBeNull();
     expect(host.querySelector('.review-inspector-notice[role="status"]')).not.toBeNull();
 
-    // showStatus renders status parameter rows for Show annotation, Outline, and Shadow.
+    // Segmented state-choice toggles render parameter rows for Show annotation, Outline, and Shadow.
     for (const keyName of [
       'gallery.videoReview.annotationEnabled',
       'gallery.videoReview.annotationTextOutline',
       'gallery.videoReview.annotationTextShadow',
     ] as const) {
       const toggle = button(labels(keyName));
-      expect(toggle.closest('.sniptale-status-parameter')).not.toBeNull();
+      expect(toggle.closest('.sniptale-state-choice-parameter')).not.toBeNull();
     }
 
     // Dependent fields under Background, Outline, Shadow and motion phases use .review-annotation-dependent.
@@ -2416,6 +2428,7 @@ function createRealTextOwnerHarness(
   initialClips: (typeof title)[],
   options?: {
     initialText?: ReturnType<typeof createQuickEditAdvancedContent>['text'];
+    autosaveEnabled?: boolean;
   }
 ) {
   let storage: Record<string, unknown> = {};
@@ -2531,7 +2544,7 @@ function createRealTextOwnerHarness(
     commitVideoWorkspace: read,
     saveVideoWorkspaceSnapshot: save,
   });
-  session.setAutosaveEnabled(false);
+  session.setAutosaveEnabled(options?.autosaveEnabled ?? false);
 
   let holdQueue = false;
   let flushGate: PromiseWithResolvers<void> | null = null;
@@ -2574,6 +2587,17 @@ function createRealTextOwnerHarness(
         }
         await advanced.flush();
       },
+      drainLocal: async () => {
+        while (holdQueue) {
+          flushGate ??= Promise.withResolvers<void>();
+          await flushGate.promise;
+        }
+        if (failNextFlush) {
+          failNextFlush = false;
+          throw new Error('Controlled field flush failure');
+        }
+        await advanced.drainLocal();
+      },
       allowed: () => allowed,
       pause: vi.fn(),
       select: vi.fn(),
@@ -2599,7 +2623,16 @@ function createRealTextOwnerHarness(
 
   return {
     session,
+    save,
     setLaneSpy,
+    setTrackVisibility: async (
+      track: Parameters<ReturnType<typeof useReviewAdvanced>['setTrackVisibility']>[0],
+      enabled: boolean
+    ) => {
+      await act(async () => {
+        await advancedApi.setTrackVisibility(track, enabled);
+      });
+    },
     mount: async () => {
       await act(async () => {
         root.render(<Harness />);
@@ -4416,3 +4449,160 @@ it(
     }
   }
 );
+
+it('coalesces real annotation stepper bursts and heterogeneous track edits until idle with distinct undo', async () => {
+  vi.useFakeTimers();
+  const clip = {
+    ...title,
+    id: 'clip-burst-coalesce',
+    transform: { ...title.transform, x: 0.15, y: 0.2 },
+  };
+  const harness = createRealTextOwnerHarness([clip], { autosaveEnabled: true });
+  try {
+    await harness.mount();
+    const stepper = (
+      key: 'gallery.videoReview.annotationX' | 'gallery.videoReview.annotationY',
+      action: 'increase' | 'decrease'
+    ) => {
+      const control = host.querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels(key)} ${action}"]`
+      );
+      if (!control) throw new Error(`Missing stepper button: ${labels(key)} ${action}`);
+      return control;
+    };
+    const clickStepper = async (
+      key: 'gallery.videoReview.annotationX' | 'gallery.videoReview.annotationY',
+      action: 'increase' | 'decrease'
+    ) => {
+      await act(async () => {
+        stepper(key, action).click();
+        await Promise.resolve();
+      });
+    };
+    const currentClip = () =>
+      harness.session.getSnapshot().document.advancedContent.annotationEffects?.textClips?.[0];
+
+    await clickStepper('gallery.videoReview.annotationX', 'increase');
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    await clickStepper('gallery.videoReview.annotationX', 'increase');
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    await clickStepper('gallery.videoReview.annotationX', 'increase');
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    await clickStepper('gallery.videoReview.annotationX', 'decrease');
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    await clickStepper('gallery.videoReview.annotationY', 'increase');
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    await harness.setTrackVisibility('annotationEffects', false);
+
+    expect(harness.save).toHaveBeenCalledTimes(0);
+    expect(harness.session.getSnapshot().dirty).toBe(true);
+    expect(harness.session.getSnapshot().snapshot.workspace.history).toHaveLength(6);
+    expect(currentClip()?.transform.x).toBeCloseTo(0.17, 5);
+    expect(currentClip()?.transform.y).toBeCloseTo(0.21, 5);
+    expect(harness.session.getSnapshot().document.advancedContent.annotationEffects?.enabled).toBe(
+      false
+    );
+
+    await act(async () => vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay - 1));
+    expect(harness.save).toHaveBeenCalledTimes(0);
+
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(harness.save).toHaveBeenCalledTimes(1);
+    expect(harness.session.getSnapshot()).toMatchObject({ dirty: false, error: null });
+    const published = parseVideoWorkspace(harness.save.mock.lastCall?.[0].workspace);
+    expect(published?.history).toHaveLength(6);
+    expect(published?.cursor).toBe(6);
+    expect(published?.advanced.ui.tracks.annotationEffects).toBe(false);
+
+    harness.session.setAutosaveEnabled(false);
+    await harness.undo();
+    expect(harness.session.getSnapshot().document.advancedContent.annotationEffects?.enabled).toBe(
+      true
+    );
+    expect(currentClip()?.transform.x).toBeCloseTo(0.17, 5);
+    expect(currentClip()?.transform.y).toBeCloseTo(0.21, 5);
+
+    await harness.undo();
+    expect(currentClip()?.transform.y).toBeCloseTo(0.2, 5);
+    expect(currentClip()?.transform.x).toBeCloseTo(0.17, 5);
+
+    await harness.undo();
+    expect(currentClip()?.transform.x).toBeCloseTo(0.18, 5);
+
+    await harness.undo();
+    expect(currentClip()?.transform.x).toBeCloseTo(0.17, 5);
+
+    await harness.undo();
+    expect(currentClip()?.transform.x).toBeCloseTo(0.16, 5);
+
+    await harness.undo();
+    expect(currentClip()?.transform.x).toBeCloseTo(0.15, 5);
+    expect(harness.save).toHaveBeenCalledTimes(1);
+  } finally {
+    await harness.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it('coalesces mounted text duplicate and remove bursts until idle with separate undo', async () => {
+  vi.useFakeTimers();
+  const clip = {
+    ...title,
+    id: 'clip-duplicate-remove-burst',
+    text: 'Burst copy title',
+  };
+  const harness = createRealTextOwnerHarness([clip], { autosaveEnabled: true });
+  try {
+    await harness.mount();
+    const textClips = () =>
+      harness.session.getSnapshot().document.advancedContent.annotationEffects?.textClips ?? [];
+    const clickAction = async (labelKey: Parameters<typeof translate>[0]) => {
+      await act(async () => {
+        button(labels(labelKey)).click();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    };
+
+    await clickAction('gallery.videoReview.annotationDuplicate');
+    const firstCopyId = textClips()[1]?.id;
+    if (!firstCopyId) throw new Error('First duplicated text clip is missing');
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+
+    await clickAction('gallery.videoReview.annotationDuplicate');
+    const secondCopyId = textClips()[2]?.id;
+    if (!secondCopyId) throw new Error('Second duplicated text clip is missing');
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+
+    await harness.selectClip(secondCopyId);
+    await clickAction('gallery.videoReview.deleteSelected');
+
+    expect(harness.save).toHaveBeenCalledTimes(0);
+    expect(harness.session.getSnapshot().dirty).toBe(true);
+    expect(harness.session.getSnapshot().snapshot.workspace.history).toHaveLength(3);
+    expect(textClips().map((item) => item.id)).toEqual([clip.id, firstCopyId]);
+
+    await act(async () => vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay - 1));
+    expect(harness.save).toHaveBeenCalledTimes(0);
+
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(harness.save).toHaveBeenCalledTimes(1);
+    expect(harness.session.getSnapshot()).toMatchObject({ dirty: false, error: null });
+    const published = parseVideoWorkspace(harness.save.mock.lastCall?.[0].workspace);
+    expect(published?.history).toHaveLength(3);
+    expect(published?.cursor).toBe(3);
+
+    harness.session.setAutosaveEnabled(false);
+    await harness.undo();
+    expect(textClips().map((item) => item.id)).toEqual([clip.id, firstCopyId, secondCopyId]);
+
+    await harness.undo();
+    expect(textClips().map((item) => item.id)).toEqual([clip.id, firstCopyId]);
+
+    await harness.undo();
+    expect(textClips().map((item) => item.id)).toEqual([clip.id]);
+    expect(harness.save).toHaveBeenCalledTimes(1);
+  } finally {
+    await harness.dispose();
+    vi.useRealTimers();
+  }
+});

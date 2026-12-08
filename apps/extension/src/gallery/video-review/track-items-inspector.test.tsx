@@ -39,6 +39,7 @@ function ReviewTrackItemsInspector(
         canStart: state.canStart,
         run: state.run,
         flushAnnotations: state.annotationEffects.flush,
+        drainAdvanced: state.drainAdvanced,
         flushAdvanced: state.flushAdvanced,
       }}
     />
@@ -503,6 +504,70 @@ it('preserves selection on commit failure or refusal and succeeds on retry', asy
     expect(documentState.edits).toEqual([]);
     render();
     expect(host.querySelectorAll('[data-selected]')).toHaveLength(0);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('uses drainAdvanced for track item removal without durable flush', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.zoom.regions = [createQuickEditZoomRegion({ id: 'z1', at: 1, duration: 0.5 })];
+  const documentState = {
+    advancedContent: advanced,
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+  };
+  const drainAdvanced = vi.fn(async () => undefined);
+  const flushAdvanced = vi.fn(async () => undefined);
+  const commit = vi.fn(async (operation) => {
+    if (operation.target === 'advancedContent') documentState.advancedContent = operation.after;
+  });
+  const props = {
+    track: 'zoom',
+    state: {
+      advanced,
+      activeSelection: { kind: 'none' },
+      snapshot: { document: documentState, snapshot: { workspace: {} } },
+      video: { current: { pause: vi.fn() } },
+      seek: vi.fn(),
+      setActiveSelection: vi.fn(),
+      beforeAction: (action: () => void) => action(),
+      canStart: () => true,
+      editing: { exporter: { phase: 'idle' } },
+      annotationEffects: { pending: false, flush: vi.fn(async () => undefined) },
+      drainAdvanced,
+      flushAdvanced,
+      run: async (action: () => Promise<void>) => action(),
+      session: { getSnapshot: () => ({ document: documentState }), commit },
+    },
+    resource: {
+      source: { duration: 30, width: 1280, height: 720, mimeType: 'video/mp4', size: 1 },
+      filename: 'demo.mp4',
+    },
+    audio: { assets: new Map() },
+    navigation: { shown: 'track', setSection: vi.fn() },
+  } as unknown as Parameters<typeof ReviewTrackItemsInspector>[0];
+  try {
+    act(() => root.render(<ReviewTrackItemsInspector {...props} />));
+    act(() => host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1]!.click());
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.trackItemsDeleteSelected"]'
+        )!
+        .click()
+    );
+    expect(drainAdvanced).toHaveBeenCalledOnce();
+    expect(flushAdvanced).not.toHaveBeenCalled();
+    expect(documentState.advancedContent.zoom.regions).toEqual([]);
   } finally {
     act(() => root.unmount());
     host.remove();

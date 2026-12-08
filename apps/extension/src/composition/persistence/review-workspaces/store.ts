@@ -86,6 +86,8 @@ import {
   applyReviewOperation,
   CANONICAL_REVIEW_EDIT_FLAGS,
   createReviewAdvancedContentOperation,
+  replayReviewHistory,
+  reviewDocumentBaseline,
 } from '../../../features/video/review/document';
 import {
   parseReviewOperation,
@@ -107,7 +109,6 @@ import type {
   VideoWorkspaceProjectCreationAcknowledgement,
 } from './contracts';
 import {
-  alignWorkspaceHistoryOperations,
   inspectVideoWorkspace,
   type VideoWorkspaceDiagnostic,
   parseAdmittedVideoWorkspace,
@@ -115,6 +116,7 @@ import {
   parseVideoWorkspaceDraft,
   prepareCanonicalVideoWorkspaceAppend,
   prepareCanonicalWarmVideoWorkspaceSave,
+  takeAdmittedVideoWorkspaceDocument,
 } from './parser';
 import { readVideoReviewIdentity } from './identity';
 
@@ -212,11 +214,8 @@ async function readSnapshot(
   const rawDraft: unknown = await tx.objectStore(VIDEO_WORKSPACE_DRAFTS_STORE).get(aggregateId);
   if (raw === undefined && rawDraft === undefined) return null;
   const { workspace, document, failure } =
-    inspected ?? inspectVideoWorkspace(raw, operationLifetime);
+    inspected ?? inspectVideoWorkspace(raw, operationLifetime, alignWith);
   if (!workspace || !document) throw new VideoWorkspaceError('invalid', failure ?? undefined);
-  if (!inspected && operationLifetime === 'transient' && alignWith) {
-    alignWorkspaceHistoryOperations(workspace, alignWith);
-  }
   if (workspace.aggregateId !== aggregateId)
     throw new VideoWorkspaceError('invalid', { check: 'workspace-identity', reason: 'invalid' });
   const draft =
@@ -751,7 +750,15 @@ async function putWorkspace(
   });
   if (!admitted) throw new VideoWorkspaceError('invalid');
   // Re-encode only after full before-state and redo admission; each accepted step keeps its identity.
-  const encodedHistory = encodeWorkspaceHistory(admitted.history, admitted.source.duration);
+  const unchanged =
+    previous.formatVersion === 3 || previous.formatVersion === 4
+      ? new Map(previous.history.map((operation) => [operation.id, operation]))
+      : undefined;
+  const encodedHistory = encodeWorkspaceHistory(
+    admitted.history,
+    admitted.source.duration,
+    unchanged
+  );
   const encoded = {
     ...admitted,
     history: encodedHistory,
@@ -1159,8 +1166,7 @@ export async function saveVideoWorkspaceDraft(args: {
   });
 }
 
-/** Atomically saves a paused editor buffer, rejecting both document and draft-only competitors. */
-export async function saveVideoWorkspaceSnapshot(args: {
+type SaveVideoWorkspaceSnapshotArgs = {
   aggregateId: string;
   expectedRevision: number;
   expectedDraftRevision: number | null;
@@ -1168,9 +1174,30 @@ export async function saveVideoWorkspaceSnapshot(args: {
   workspace: unknown;
   draft: unknown;
   original?: VideoWorkspaceOpening['original'];
-}): Promise<VideoWorkspaceSnapshot> {
+};
+
+/** Atomically saves a paused editor buffer, rejecting both document and draft-only competitors. */
+export async function saveVideoWorkspaceSnapshot(
+  args: SaveVideoWorkspaceSnapshotArgs
+): Promise<VideoWorkspaceSnapshot> {
+  const saved = await saveVideoWorkspaceSnapshotWithProjection(args);
+  return {
+    ...saved.snapshot,
+    ...(saved.checkpointReceipt ? { checkpointReceipt: saved.checkpointReceipt } : {}),
+  };
+}
+
+/** Returns the document admitted by this committed buffered save, never a cached read. */
+export async function saveVideoWorkspaceSnapshotWithProjection(
+  args: SaveVideoWorkspaceSnapshotArgs
+): Promise<{
+  readonly checkpointReceipt?: SyncCheckpointReceipt;
+  snapshot: VideoWorkspaceSnapshot;
+  document: ReviewDocument;
+}> {
   const captured = parseAdmittedVideoWorkspace(args.workspace);
   if (!captured) throw new VideoWorkspaceError('invalid');
+  const capturedDocument = takeAdmittedVideoWorkspaceDocument(captured);
   return mutate(
     args.aggregateId,
     async (tx, prepared, physicalDelete, media, admitted) => {
@@ -1272,7 +1299,18 @@ export async function saveVideoWorkspaceSnapshot(args: {
         if (!promoted) throw new VideoWorkspaceError('missing-media');
         await catalog.put({ ...promoted, savedIndependently: false });
       }
-      return { workspace: next, draft };
+      return {
+        snapshot: { workspace: next, draft },
+        document:
+          capturedDocument && next.formatVersion === workspace.formatVersion
+            ? capturedDocument
+            : replayReviewHistory(
+                next.history,
+                next.cursor,
+                next.source,
+                reviewDocumentBaseline(next)
+              ),
+      };
     },
     true,
     captured.effectSnapshots,

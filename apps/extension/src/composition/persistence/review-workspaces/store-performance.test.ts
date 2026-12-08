@@ -28,6 +28,8 @@ const observed = vi.hoisted(() => ({
   parse: vi.fn(),
   parseAdmitted: vi.fn(),
   inspect: vi.fn(),
+  parseOperation: vi.fn(),
+  loadAdvancedContent: vi.fn(),
   replay: vi.fn(),
   encode: vi.fn(),
   sameValue: vi.fn(),
@@ -35,6 +37,22 @@ const observed = vi.hoisted(() => ({
   writes: 0,
   failWrite: false,
 }));
+vi.mock('../../../features/video/review/validation', async (load) => {
+  const actual = await load<typeof import('../../../features/video/review/validation')>();
+  observed.parseOperation.mockImplementation(actual.parseReviewOperation);
+  return {
+    ...actual,
+    parseReviewOperation: observed.parseOperation,
+  };
+});
+vi.mock('../../../features/video/review/advanced/validation', async (load) => {
+  const actual = await load<typeof import('../../../features/video/review/advanced/validation')>();
+  observed.loadAdvancedContent.mockImplementation(actual.loadQuickEditAdvancedContentState);
+  return {
+    ...actual,
+    loadQuickEditAdvancedContentState: observed.loadAdvancedContent,
+  };
+});
 vi.mock('./history-retention', async (load) => {
   const actual = await load<typeof import('./history-retention')>();
   observed.sameValue.mockImplementation(actual.sameReviewWorkspaceValue);
@@ -90,6 +108,7 @@ import {
   saveVideoWorkspaceAdvanced,
   saveVideoWorkspaceDraft,
   saveVideoWorkspaceSnapshot,
+  saveVideoWorkspaceSnapshotWithProjection,
 } from './store';
 
 const id = 'recording:beta-v1-recording';
@@ -101,6 +120,8 @@ beforeEach(() => {
   observed.parse.mockClear();
   observed.parseAdmitted.mockClear();
   observed.inspect.mockClear();
+  observed.parseOperation.mockClear();
+  observed.loadAdvancedContent.mockClear();
   observed.replay.mockClear();
   observed.encode.mockClear();
   observed.sameValue.mockClear();
@@ -1171,6 +1192,8 @@ it('compares unchanged operations structurally once across warm format5 save and
   historyPuts.length = 0;
   observed.sameValue.mockClear();
   observed.inspect.mockClear();
+  observed.parseOperation.mockClear();
+  observed.loadAdvancedContent.mockClear();
   observed.encode.mockClear();
   const saved = await saveVideoWorkspaceSnapshot({
     ...identity(warm.workspace),
@@ -1188,7 +1211,13 @@ it('compares unchanged operations structurally once across warm format5 save and
         typeof left['target'] === 'string'
     )
     .map(([left]) => (left as Record<string, unknown>)['id']);
-  expect(nonIdenticalOperationIds).toEqual(['op-0', 'op-1', 'op-2', 'op-3']);
+  expect(nonIdenticalOperationIds).toEqual([]);
+  const transientOperationIds = observed.parseOperation.mock.calls
+    .filter(([, , lifetime]) => lifetime === 'transient')
+    .map(([raw]) => (isRecord(raw) ? raw['id'] : null));
+  expect(transientOperationIds).toEqual([]);
+  // Baseline for captured + new op-audio before/after + fresh in-tx baseline; 0 for op-0..op-3.
+  expect(observed.loadAdvancedContent).toHaveBeenCalledTimes(4);
   for (let index = 0; index < 4; index++) {
     expect(saved.workspace.history[index]).toBe(warm.workspace.history[index]);
   }
@@ -1214,6 +1243,174 @@ it('compares unchanged operations structurally once across warm format5 save and
         isRecord(row) && Array.isArray(row[ROW_REFERENCE_FIELD]) && !row[ROW_REFERENCE_FIELD].length
     )
   ).toBe(true);
+});
+
+it('returns exact projection on format upgrade, warm format5 compaction, and corrupt redo refusal', async () => {
+  const format5Base = workspace(0);
+  const overflowOps: ReviewOperation[] = Array.from({ length: 50 }, (_, index) => ({
+    id: `f5-op-${index}`,
+    at: index + 1,
+    target: 'annotation',
+    before: null,
+    after: { id: `f5-note-${index}`, text: `Note ${index}`, anchor: { kind: 'point', time: 1 } },
+  }));
+  const format5Seed: VideoWorkspace = {
+    ...format5Base,
+    formatVersion: 2,
+    baseline: replayReviewHistory(
+      [],
+      0,
+      format5Base.source,
+      reviewAdvancedContentBaseline(format5Base.advanced)
+    ),
+    cursor: 49,
+    history: overflowOps,
+  };
+  replaceLegacyWorkspaceFixture(rows, id, format5Seed);
+  observed.parse.mockClear();
+  observed.parseAdmitted.mockClear();
+  observed.inspect.mockClear();
+  const warm = await saveVideoWorkspaceSnapshotWithProjection({
+    ...identity(format5Seed),
+    expectedDraftRevision: null,
+    workspace: format5Seed,
+    draft: null,
+  });
+  expect(Object.keys(warm).sort()).toEqual(['document', 'snapshot']);
+  expect(Object.keys(warm.snapshot).sort()).toEqual(['draft', 'workspace']);
+  expect([
+    observed.parse.mock.calls.length,
+    observed.parseAdmitted.mock.calls.length,
+    observed.inspect.mock.calls.length,
+    observed.inspect.mock.calls[0]?.[1],
+  ]).toEqual([1, 1, 1, 'transient']);
+  expect(warm.snapshot.workspace.formatVersion).toBe(4);
+  expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 5 });
+  expect(warm.document).toEqual(
+    replayReviewHistory(
+      warm.snapshot.workspace.history,
+      warm.snapshot.workspace.cursor,
+      warm.snapshot.workspace.source,
+      reviewDocumentBaseline(warm.snapshot.workspace)
+    )
+  );
+  const overflowOp: ReviewOperation = {
+    id: 'f5-op-50',
+    at: 51,
+    target: 'annotation',
+    before: null,
+    after: { id: 'f5-note-50', text: 'Note 50', anchor: { kind: 'point', time: 2 } },
+  };
+  observed.parse.mockClear();
+  observed.parseAdmitted.mockClear();
+  observed.inspect.mockClear();
+  const compacted = await saveVideoWorkspaceSnapshotWithProjection({
+    ...identity(warm.snapshot.workspace),
+    expectedDraftRevision: null,
+    workspace: {
+      ...warm.snapshot.workspace,
+      cursor: 50,
+      history: [...warm.snapshot.workspace.history, overflowOp],
+    },
+    draft: null,
+  });
+  expect(Object.keys(compacted).sort()).toEqual(['document', 'snapshot']);
+  expect(Object.keys(compacted.snapshot).sort()).toEqual(['draft', 'workspace']);
+  expect([
+    observed.parse.mock.calls.length,
+    observed.parseAdmitted.mock.calls.length,
+    observed.inspect.mock.calls.length,
+    observed.inspect.mock.calls[0]?.[1],
+  ]).toEqual([0, 1, 1, 'transient']);
+  expect(compacted.snapshot.workspace.history).toHaveLength(50);
+  expect(compacted.snapshot.workspace.cursor).toBe(49);
+  expect(compacted.document).toEqual(
+    replayReviewHistory(
+      compacted.snapshot.workspace.history,
+      compacted.snapshot.workspace.cursor,
+      compacted.snapshot.workspace.source,
+      reviewDocumentBaseline(compacted.snapshot.workspace)
+    )
+  );
+  expect(await readVideoWorkspace(id)).toEqual(compacted.snapshot);
+
+  const redoRow = rows.get('video_workspace_history')!.get(JSON.stringify([id, 51]));
+  if (!isRecord(redoRow)) throw new Error('Missing stored redo row.');
+  redoRow['operation'] = { id: 'bad-redo', target: 'unsupported' };
+  const [corruptBefore, writesBeforeCorrupt] = [structuredClone(rows), observed.writes];
+  await expect(
+    saveVideoWorkspaceSnapshotWithProjection({
+      ...identity(compacted.snapshot.workspace),
+      expectedDraftRevision: null,
+      workspace: compacted.snapshot.workspace,
+      draft: null,
+    })
+  ).rejects.toMatchObject({ code: 'invalid' });
+  expect(observed.writes).toBe(writesBeforeCorrupt);
+  expect(rows).toEqual(corruptBefore);
+});
+
+it('falls back to parseReviewOperation only for unmatched redo-branch operations on warm format5 save', async () => {
+  const base = workspace(3, 10);
+  let before = reviewAdvancedContentBaseline(base.advanced);
+  const compoundHistory: ReviewOperation[] = base.history.map((operation, index) => {
+    if (operation.target !== 'advancedContent') throw new Error('Invalid compound fixture.');
+    const after = {
+      ...operation.after,
+      text: {
+        ...operation.after.text!,
+        fragments: operation.after.text!.fragments.map((fragment, fragmentIndex) => ({
+          ...fragment,
+          text: `${fragment.text} branch-${index}-${fragmentIndex}`,
+        })),
+      },
+    };
+    const next = { ...operation, id: `branch-op-${index}`, before, after };
+    before = after;
+    return next;
+  });
+  const seed: VideoWorkspace = {
+    ...base,
+    formatVersion: 2,
+    baseline: replayReviewHistory([], 0, base.source, reviewAdvancedContentBaseline(base.advanced)),
+    cursor: 2,
+    history: compoundHistory,
+  };
+  replaceLegacyWorkspaceFixture(rows, id, seed);
+  const warm = await saveVideoWorkspaceSnapshot({
+    ...identity(seed),
+    expectedDraftRevision: null,
+    workspace: seed,
+    draft: null,
+  });
+  const branchOp: ReviewOperation = {
+    id: 'branch-op-new',
+    at: 10,
+    target: 'annotation',
+    before: null,
+    after: { id: 'note-branch', text: 'New branch', anchor: { kind: 'point', time: 1 } },
+  };
+  observed.parseOperation.mockClear();
+  observed.loadAdvancedContent.mockClear();
+  const saved = await saveVideoWorkspaceSnapshot({
+    ...identity(warm.workspace),
+    expectedDraftRevision: null,
+    workspace: {
+      ...warm.workspace,
+      cursor: 3,
+      history: [...warm.workspace.history.slice(0, 2), branchOp],
+    },
+    draft: null,
+  });
+  const transientOperationIds = observed.parseOperation.mock.calls
+    .filter(([, , lifetime]) => lifetime === 'transient')
+    .map(([raw]) => (isRecord(raw) ? raw['id'] : null));
+  expect(transientOperationIds).toEqual(['branch-op-2']);
+  // Captured baseline (1) + fresh in-tx baseline (1) + unmatched redo op-2 before/after (2).
+  expect(observed.loadAdvancedContent).toHaveBeenCalledTimes(4);
+  expect(saved.workspace.history[0]).toBe(warm.workspace.history[0]);
+  expect(saved.workspace.history[1]).toBe(warm.workspace.history[1]);
+  expect(saved.workspace.history[2]).toEqual(branchOp);
 });
 
 // Exercise rollover and refusal with a small budget; actual defaults have browser capacity proof.

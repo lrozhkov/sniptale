@@ -137,6 +137,7 @@ export function useReviewAnnotationEffects(
       listener: (transition: ReviewContentHistoryTransition) => void
     ) => () => void;
     flush(): Promise<void>;
+    drainLocal?: () => Promise<void>;
     allowed(): boolean;
     beforeAction?: ReviewBeforeAction | undefined;
     performAction?(action: () => Promise<boolean>): Promise<boolean | undefined>;
@@ -280,10 +281,13 @@ export function useReviewAnnotationEffects(
       })
     );
   };
+  const drainLocal = (owner: typeof args) =>
+    owner.drainLocal ? owner.drainLocal() : owner.flush();
   const execute = (
     action: (owner: typeof args, controller: AbortController) => Promise<void | boolean>,
     fallback: 'edit' | 'save' = 'edit',
-    context?: ReviewCommandContext
+    context?: ReviewCommandContext,
+    persistence: 'local' | 'flush' = 'local'
   ): Promise<boolean> => {
     if (completion.current) return Promise.resolve(false);
     const owner = args;
@@ -301,7 +305,7 @@ export function useReviewAnnotationEffects(
       setFailure(null);
       if (!context) owner.pause();
       try {
-        await owner.flush();
+        await (persistence === 'flush' ? owner.flush() : drainLocal(owner));
         if (!active(owner, controller)) return false;
         if (context && !owner.commands?.isCurrent(context, 'temporal')) {
           setFailure('stale');
@@ -345,8 +349,8 @@ export function useReviewAnnotationEffects(
         setFailure('invalid');
         return false;
       }
-      owner.setLane(() => lane);
-      await owner.flush();
+      owner.setLane(() => lane, true);
+      await drainLocal(owner);
       controller.signal.throwIfAborted();
     });
   const hasFieldPublication = () => {
@@ -366,7 +370,7 @@ export function useReviewAnnotationEffects(
       try {
         while (fields.published !== fields.staged) {
           const revision = fields.staged;
-          await owner.flush();
+          await drainLocal(owner);
           if (!current()) return false;
           fields.published = revision;
         }
@@ -482,7 +486,8 @@ export function useReviewAnnotationEffects(
         }
       },
       'edit',
-      context
+      context,
+      'flush'
     ).then(() => createdId);
   };
   const applyPatch = (item: ReviewAnnotationEffect, patch: Patch): ReviewAnnotationEffect => {
@@ -602,7 +607,7 @@ export function useReviewAnnotationEffects(
         }
         owner.setLane(() => next, true);
         try {
-          await owner.flush();
+          await drainLocal(owner);
         } finally {
           if (active(owner, controller)) owner.select({ kind: 'annotation-effect', id }, context);
         }
@@ -713,8 +718,8 @@ export function useReviewAnnotationEffects(
           setFailure('invalid');
           return;
         }
-        owner.setLane(() => next);
-        await owner.flush();
+        owner.setLane(() => next, true);
+        await drainLocal(owner);
         if (active(owner, controller)) owner.select({ kind: 'annotation-effect', id: copy.id });
       });
     },
@@ -767,9 +772,14 @@ export function useReviewAnnotationEffects(
       else if (failure === 'acquisition' && failedChoice.current)
         return add(failedChoice.current, failedContext.current);
       else if (failure === 'save')
-        void execute(async (owner) => {
-          await owner.session.saveBuffered();
-        }, 'save');
+        void execute(
+          async (owner) => {
+            await owner.session.saveBuffered();
+          },
+          'save',
+          undefined,
+          'flush'
+        );
       else if (failure === 'edit') void execute(async () => undefined);
     },
   };

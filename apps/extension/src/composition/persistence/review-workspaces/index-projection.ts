@@ -12,11 +12,7 @@ import type { ReviewOperation } from '../../../features/video/review/types';
 import type { ReviewOperationLifetime } from '../../../features/video/review/validation';
 import type { VideoWorkspace } from './contracts';
 import { sameReviewWorkspaceValue } from './history-retention';
-import {
-  alignWorkspaceHistoryOperations,
-  getAdmittedVideoWorkspaceSnapshot,
-  inspectVideoWorkspace,
-} from './parser';
+import { getAdmittedVideoWorkspaceSnapshot, inspectVideoWorkspace } from './parser';
 import {
   materializeWorkspaceStorage,
   workspaceStorageBaselineRow,
@@ -443,7 +439,9 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
             const rows = rawRows.map(stripRowIndexMetadata);
             const logical = materializeWorkspaceStorage(head, rows);
             const inspected =
-              logical === undefined ? null : inspectVideoWorkspace(logical, operationLifetime);
+              logical === undefined
+                ? null
+                : inspectVideoWorkspace(logical, operationLifetime, alignWith);
             let fact: AdmittedWorkspaceRead | null = null;
             if (
               binding.mode === 'readwrite' &&
@@ -459,29 +457,52 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
                 head['historyStart'] >= 0
                   ? head['historyStart']
                   : null;
-              const aligned =
+              const admittedReference =
                 operationLifetime === 'transient' &&
                 historyStart !== null &&
                 inspected?.workspace &&
+                inspected.workspace.formatVersion === 4 &&
+                inspected.workspace.baseline !== undefined &&
                 isRecord(head) &&
                 head['historyLength'] === inspected.workspace.history.length
-                  ? alignWorkspaceHistoryOperations(inspected.workspace, alignWith)
+                  ? getAdmittedVideoWorkspaceSnapshot(alignWith)
                   : null;
-              if (aligned && historyStart !== null && inspected?.workspace) {
+              if (
+                admittedReference &&
+                admittedReference.formatVersion === 4 &&
+                admittedReference.baseline !== undefined &&
+                historyStart !== null &&
+                inspected?.workspace &&
+                admittedReference.source.duration === inspected.workspace.source.duration
+              ) {
+                const admittedOperations = new Set(admittedReference.history);
                 const verifiedOperationsByOrdinal = new Map<number, ReviewOperation>();
-                for (const [index, operation] of aligned) {
-                  verifiedOperationsByOrdinal.set(historyStart + index + 1, operation);
+                for (let index = 0; index < inspected.workspace.history.length; index++) {
+                  const operation = inspected.workspace.history[index];
+                  if (operation && admittedOperations.has(operation)) {
+                    verifiedOperationsByOrdinal.set(historyStart + index + 1, operation);
+                  }
                 }
-                fact = createAlignedAdmittedWorkspaceRead(
-                  txToken,
-                  aggregateId,
-                  version,
-                  rawHead,
-                  rawRows,
-                  rows,
-                  verifiedOperationsByOrdinal,
-                  inspected.workspace.source.duration
-                );
+                fact =
+                  verifiedOperationsByOrdinal.size > 0
+                    ? createAlignedAdmittedWorkspaceRead(
+                        txToken,
+                        aggregateId,
+                        version,
+                        rawHead,
+                        rawRows,
+                        rows,
+                        verifiedOperationsByOrdinal,
+                        inspected.workspace.source.duration
+                      )
+                    : createAdmittedWorkspaceRead(
+                        txToken,
+                        aggregateId,
+                        version,
+                        rawHead,
+                        rawRows,
+                        rows
+                      );
               } else {
                 fact = createAdmittedWorkspaceRead(
                   txToken,

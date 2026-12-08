@@ -14,6 +14,7 @@ import { tryCloneReviewTimelineSelection } from './timeline-clone-commit';
 type MutationCommands = {
   session: LoadedReview['session'];
   run(action: () => Promise<unknown>): Promise<unknown>;
+  drainAdvanced?: (() => Promise<void>) | undefined;
   flushAdvanced(): Promise<void>;
   canStart(): boolean;
   setMessage(message: string): void;
@@ -51,7 +52,7 @@ export function ReviewTimelineCloneScope({
     setPending(true);
     try {
       await commands.run(async () => {
-        await commands.flushAdvanced();
+        await (commands.drainAdvanced ? commands.drainAdvanced() : commands.flushAdvanced());
         await tryCloneReviewTimelineSelection(commands, [selection], advanced.ui.mode, duration);
       });
     } finally {

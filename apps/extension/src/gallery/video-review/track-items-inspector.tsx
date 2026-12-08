@@ -29,6 +29,7 @@ type CollectionCommands = {
   canStart(): boolean;
   run(action: () => Promise<unknown>): Promise<unknown>;
   flushAnnotations(): Promise<void>;
+  drainAdvanced?: (() => Promise<void>) | undefined;
   flushAdvanced(): Promise<void>;
   setMessage?: ((message: string | null) => void) | undefined;
 };
@@ -140,7 +141,7 @@ export function ReviewTrackItemsInspector(props: {
     try {
       await commands.run(async () => {
         await commands.flushAnnotations();
-        await commands.flushAdvanced();
+        await (commands.drainAdvanced ? commands.drainAdvanced() : commands.flushAdvanced());
         if (track === 'source') {
           const snapshot = commands.session.getSnapshot();
           const currentDocument = snapshot.document;

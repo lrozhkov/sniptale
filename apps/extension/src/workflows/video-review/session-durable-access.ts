@@ -6,6 +6,7 @@ import { renameVideoWorkspaceProject } from '../../composition/persistence/revie
 import {
   createVideoWorkspaceProject,
   saveVideoWorkspaceSnapshot,
+  saveVideoWorkspaceSnapshotWithProjection,
   commitVideoWorkspace,
   commitVideoWorkspaceWithProjection,
   moveVideoWorkspaceHistory,
@@ -56,6 +57,7 @@ export const reviewSessionPersistence = {
     return created;
   },
   saveVideoWorkspaceSnapshot,
+  saveVideoWorkspaceSnapshotWithProjection,
   commitVideoWorkspace,
   commitVideoWorkspaceWithProjection,
   moveVideoWorkspaceHistory,
@@ -70,9 +72,25 @@ export function commitReviewWorkspace(
   deps: ReviewSessionPersistence,
   args: Parameters<typeof commitVideoWorkspace>[0]
 ): Promise<ReviewCommittedMutation> {
-  return deps.commitVideoWorkspaceWithProjection
-    ? deps.commitVideoWorkspaceWithProjection(args)
+  const projected = deps.commitVideoWorkspaceWithProjection;
+  return projected &&
+    (projected !== commitVideoWorkspaceWithProjection ||
+      deps.commitVideoWorkspace === commitVideoWorkspace)
+    ? projected(args)
     : deps.commitVideoWorkspace(args);
+}
+
+/** Uses only the supplied adapter; a legacy injected adapter retains strict post-save replay. */
+export function saveReviewWorkspaceSnapshot(
+  deps: ReviewSessionPersistence,
+  args: Parameters<typeof saveVideoWorkspaceSnapshot>[0]
+): Promise<ReviewCommittedMutation> {
+  const projected = deps.saveVideoWorkspaceSnapshotWithProjection;
+  return projected &&
+    (projected !== saveVideoWorkspaceSnapshotWithProjection ||
+      deps.saveVideoWorkspaceSnapshot === saveVideoWorkspaceSnapshot)
+    ? projected(args)
+    : deps.saveVideoWorkspaceSnapshot(args);
 }
 
 /** Read-only persisted history/byte/clip admission; it owns no session state, queue or writes. */

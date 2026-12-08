@@ -86,6 +86,10 @@ it.each([
         await waitForRelease();
         return reviewSessionPersistence.saveVideoWorkspaceSnapshot(args);
       },
+      saveVideoWorkspaceSnapshotWithProjection: async (args) => {
+        await waitForRelease();
+        return reviewSessionPersistence.saveVideoWorkspaceSnapshotWithProjection(args);
+      },
       saveVideoWorkspaceAdvanced: async (args) => {
         return reviewSessionPersistence.saveVideoWorkspaceAdvanced(args);
       },

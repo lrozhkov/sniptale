@@ -238,6 +238,22 @@ export function useReviewComposer(session: Session) {
   const flush = useCallback(async (): Promise<void> => {
     while (latest.current.dirty) await session.flushAutosave(['draft']);
   }, [session]);
+  const drainLocal = useCallback(async (): Promise<void> => {
+    while (latest.current.dirty) await session.drainAutosave(['draft']);
+  }, [session]);
+  const flushLifecycle = useCallback(async (): Promise<void> => {
+    while (latest.current.dirty || session.getSnapshot().dirty) {
+      const beforeVersion = latest.current.version;
+      const beforeSnapshot = session.getSnapshot().snapshot;
+      await session.flush();
+      const after = session.getSnapshot();
+      if (
+        latest.current.version === beforeVersion &&
+        (!after.dirty || after.snapshot === beforeSnapshot)
+      )
+        break;
+    }
+  }, [session]);
   const change = useCallback(
     (value: ReviewAnnotation | null, previous = latest.current.before) => {
       if (committing.current) return;
@@ -272,7 +288,7 @@ export function useReviewComposer(session: Session) {
     },
     [session]
   );
-  useRecoveryLifecycle(flush, mounted);
+  useRecoveryLifecycle(flushLifecycle, mounted);
   const clearLocal = () => {
     session.cancelAutosave('draft');
     checkpointEdit.current?.();
@@ -301,7 +317,7 @@ export function useReviewComposer(session: Session) {
   };
   const completion = createComposerCompletion({
     session,
-    flush,
+    flush: drainLocal,
     getCurrent: () => latest.current,
     commitField,
     clearLocal,

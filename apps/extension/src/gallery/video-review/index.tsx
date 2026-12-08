@@ -962,6 +962,7 @@ function ReviewEditor({
       add: state.add,
       leaveNewNote: state.leaveNewNote,
       retryAdvanced: state.retryAdvanced,
+      drainAdvanced: state.drainAdvanced,
       flushAdvanced: state.flushAdvanced,
       registerSpeechFlush: state.registerSpeechFlush,
       setVoiceoverSilent: state.setVoiceoverSilent,

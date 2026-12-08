@@ -228,6 +228,7 @@ type ReviewInspectorCommands = Pick<
   add(marker?: ReviewTelemetryMarker): void;
   leaveNewNote(): void;
   retryAdvanced(): Promise<void>;
+  drainAdvanced?: (() => Promise<void>) | undefined;
   flushAdvanced(): Promise<void>;
   registerSpeechFlush(owner: ReviewSpeechFlushRegistration): () => void;
   setVoiceoverSilent(value: boolean): void;
@@ -483,6 +484,7 @@ export function ReviewInspectorBinding({
         canStart: state.commands.canStart,
         run: state.commands.run,
         flushAnnotations: state.editors.annotationEffects.flush,
+        drainAdvanced: state.commands.drainAdvanced ?? state.commands.flushAdvanced,
         flushAdvanced: state.commands.flushAdvanced,
         setMessage: state.commands.setMessage,
       }}
@@ -567,6 +569,7 @@ export function ReviewInspectorBinding({
     commands: {
       session: state.session,
       run: state.commands.run,
+      drainAdvanced: state.commands.drainAdvanced ?? state.commands.flushAdvanced,
       flushAdvanced: state.commands.flushAdvanced,
       canStart: state.commands.canStart,
       setMessage: state.commands.setMessage,
@@ -857,6 +860,7 @@ function recordedPresentation(state: ReviewInspectorAccess) {
     setClickAnimations: state.commands.setClickAnimations,
     setKeyAnimations: state.commands.setKeyAnimations,
     setActionAudio: state.commands.setActionAudio,
+    drainAdvanced: state.commands.drainAdvanced ?? state.commands.flushAdvanced,
     flushAdvanced: state.commands.flushAdvanced,
     performAction: state.commands.performAction,
     actionSoundPreview: state.commands.actionSoundPreview,

@@ -2,13 +2,17 @@
 import { act } from 'react';
 import { expect, it, vi } from 'vitest';
 import { VideoReview } from './index';
+import { EDITOR_AUTOSAVE_POLICY } from '../../features/autosave/policy';
 import * as audioPlaybackEngine from '../../workflows/video-review/audio-playback-engine';
 import { FakeEngine } from './review-audio-runtime.test-support';
 import {
   createEditorFixture,
   committedEditorFixtureProjection,
 } from './editor-fixture.test-support';
-import type { commitVideoWorkspaceWithProjection } from '../../composition/persistence/review-workspaces/store';
+import type {
+  commitVideoWorkspaceWithProjection,
+  saveVideoWorkspaceSnapshotWithProjection,
+} from '../../composition/persistence/review-workspaces/store';
 
 vi.mock('../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../platform/i18n')>()),
@@ -48,6 +52,9 @@ vi.mock('../../composition/persistence/review-workspaces/store', async (importOr
   saveVideoWorkspaceDraft: integration.draft,
   saveVideoWorkspaceAdvanced: integration.advanced,
   saveVideoWorkspaceSnapshot: integration.snapshot,
+  saveVideoWorkspaceSnapshotWithProjection: async (
+    args: Parameters<typeof saveVideoWorkspaceSnapshotWithProjection>[0]
+  ) => committedEditorFixtureProjection(await integration.snapshot(args)),
   commitVideoWorkspace: integration.commit,
   commitVideoWorkspaceWithProjection: async (
     args: Parameters<typeof commitVideoWorkspaceWithProjection>[0]
@@ -588,5 +595,74 @@ it('keeps toolbar controls enabled through a quick split edit', async () => {
     }
   } finally {
     await fixture.cleanup();
+  }
+});
+
+it('coalesces mixed edits to one idle save with distinct Undo steps', async () => {
+  vi.useFakeTimers();
+  const fixture = createEditorFixture(integration);
+  integration.index.mockResolvedValue({
+    duration: 4,
+    boundaries: [0, 1, 2, 3, 4],
+    videoCodec: 'vp8',
+    audioCodec: 'opus',
+    processedAudioCodec: 'opus',
+    container: 'webm',
+    rotation: 0,
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.flush();
+    fixture.publication.mockClear();
+
+    await fixture.addFocus(0.25, 0.75);
+    expect(fixture.publication).toHaveBeenCalledTimes(0);
+
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    await selectTrack(fixture.host, 'source');
+    await fixture.selectRulerRange(2, 3);
+    await fixture.click('cutMode');
+    expect(fixture.publication).toHaveBeenCalledTimes(0);
+
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    await selectTrack(fixture.host, 'originalAudio');
+    await fixture.selectRulerRange(1, 1.5);
+    await fixture.click('originalAudioRange');
+    expect(fixture.publication).toHaveBeenCalledTimes(0);
+
+    await fixture.click('undo');
+    expect(fixture.publication).toHaveBeenCalledTimes(0);
+    await fixture.click('redo');
+    expect(fixture.publication).toHaveBeenCalledTimes(0);
+
+    await act(async () => vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay - 1));
+    expect(fixture.publication).toHaveBeenCalledTimes(0);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(fixture.publication).toHaveBeenCalledTimes(1);
+    expect(fixture.liveSession.getSnapshot()).toMatchObject({ dirty: false, error: null });
+    expect(fixture.persistedSnapshot.workspace.cursor).toBe(4);
+    expect(fixture.persistedSnapshot.workspace.history).toHaveLength(4);
+
+    fixture.liveSession.setAutosaveEnabled(false);
+    await fixture.click('undo');
+    expect(
+      fixture.liveSession.getSnapshot().document.advancedContent.audio.original.ranges ?? []
+    ).toHaveLength(0);
+    expect(fixture.liveSession.getSnapshot().document.edits).toHaveLength(1);
+    expect(fixture.liveSession.getSnapshot().document.advancedContent.zoom.regions).toHaveLength(1);
+
+    await fixture.click('undo');
+    expect(fixture.liveSession.getSnapshot().document.edits).toHaveLength(0);
+    expect(fixture.liveSession.getSnapshot().document.advancedContent.zoom.regions).toHaveLength(1);
+
+    await fixture.click('undo');
+    expect(fixture.liveSession.getSnapshot().document.advancedContent.zoom.regions).toHaveLength(0);
+    expect(fixture.publication).toHaveBeenCalledTimes(1);
+  } finally {
+    await fixture.cleanup();
+    vi.useRealTimers();
   }
 });

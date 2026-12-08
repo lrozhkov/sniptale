@@ -8,6 +8,7 @@ import { createQuickEditAdvancedState } from '../../features/video/review/advanc
 import type { ReviewSelection } from '../../features/video/review/types';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
+import { EDITOR_AUTOSAVE_POLICY } from '../../features/autosave/policy';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { useReviewAdvanced } from './use-advanced';
 import { useReviewSnapshot } from './use-session';
@@ -53,7 +54,12 @@ let advanced: ReturnType<typeof useReviewAdvanced>;
 let session: ReturnType<typeof createVideoReviewSession>;
 let blocked = false;
 let holdFlush: (() => Promise<void>) | null = null;
-function setup(inspect = false, withCommands = false, retainedSnapshot = snapshot) {
+function setup(
+  inspect = false,
+  withCommands = false,
+  retainedSnapshot = snapshot,
+  withDrainLocal = false
+) {
   const renders = vi.fn();
   const initial = createQuickEditAdvancedState();
   initial.ui.mode = 'advanced';
@@ -140,6 +146,14 @@ function setup(inspect = false, withCommands = false, retainedSnapshot = snapsho
           await holdFlush?.();
           await content.flush();
         },
+        ...(withDrainLocal
+          ? {
+              drainLocal: async () => {
+                await holdFlush?.();
+                await content.drainLocal();
+              },
+            }
+          : {}),
         allowed: () => !blocked && current.snapshot.workspace.advanced.ui.mode === 'advanced',
         pause,
         select,
@@ -1827,4 +1841,55 @@ it('handles phase tempo preview, cancel, history commit, undo/redo, and retry', 
   expect(advanced.pending).toBe(false);
   expect(readCommittedPhaseTempo()).toEqual({ exit: 0.5 });
   expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(3);
+});
+
+it('coalesces addText, duplicate, and remove bursts until idle with separate undo', async () => {
+  const { commands, save } = setup(false, true, snapshot, true);
+  session.setAutosaveEnabled(true);
+  const context = commands!.capture();
+  if (!context) throw new Error('Text insertion command unavailable');
+
+  await act(async () => {
+    expect(await editor.addText({ start: 0.5, end: 2.5 }, 'Burst title', context)).toBe(true);
+  });
+  const addedTextId = editor.lane?.textClips?.[0]?.id;
+  if (!addedTextId) throw new Error('Added text clip is missing');
+  await act(async () => vi.advanceTimersByTimeAsync(200));
+
+  await settle(() => editor.duplicate('first'));
+  const duplicatedId = editor.lane?.instances[1]?.id;
+  if (!duplicatedId) throw new Error('Duplicated annotation is missing');
+  await act(async () => vi.advanceTimersByTimeAsync(200));
+
+  await settle(() => editor.remove(duplicatedId));
+
+  expect(save).toHaveBeenCalledTimes(0);
+  expect(session.getSnapshot().dirty).toBe(true);
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(3);
+  expect(editor.lane?.instances.map((item) => item.id)).toEqual(['first']);
+  expect(editor.lane?.textClips?.map((clip) => clip.id)).toEqual([addedTextId]);
+
+  await act(async () => vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay - 1));
+  expect(save).toHaveBeenCalledTimes(0);
+
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(session.getSnapshot()).toMatchObject({ dirty: false, error: null });
+  const published = parseVideoWorkspace(save.mock.lastCall?.[0].workspace);
+  expect(published?.history).toHaveLength(3);
+  expect(published?.cursor).toBe(3);
+
+  session.setAutosaveEnabled(false);
+  await act(async () => session.history('undo'));
+  expect(editor.lane?.instances.map((item) => item.id)).toEqual(['first', duplicatedId]);
+  expect(editor.lane?.textClips?.map((clip) => clip.id)).toEqual([addedTextId]);
+
+  await act(async () => session.history('undo'));
+  expect(editor.lane?.instances.map((item) => item.id)).toEqual(['first']);
+  expect(editor.lane?.textClips?.map((clip) => clip.id)).toEqual([addedTextId]);
+
+  await act(async () => session.history('undo'));
+  expect(editor.lane?.instances.map((item) => item.id)).toEqual(['first']);
+  expect(editor.lane?.textClips ?? []).toHaveLength(0);
+  expect(save).toHaveBeenCalledTimes(1);
 });

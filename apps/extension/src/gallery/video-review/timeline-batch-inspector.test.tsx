@@ -39,6 +39,7 @@ function ReviewTimelineBatchInspector(props: { state: FixtureState; duration: nu
       commands={{
         session: state.session,
         run: state.run,
+        drainAdvanced: state.drainAdvanced,
         flushAdvanced: state.flushAdvanced,
         canStart: state.canStart,
         setMessage: state.setMessage,
@@ -62,6 +63,7 @@ function ReviewTimelineCloneScope(props: {
       commands={{
         session: state.session,
         run: state.run,
+        drainAdvanced: state.drainAdvanced,
         flushAdvanced: state.flushAdvanced,
         canStart: state.canStart,
         setMessage: state.setMessage,
@@ -974,6 +976,109 @@ it('groups Source timeline deletes and preserves mixed selection and refusal beh
     expect(documentState.edits.map((edit) => edit.id)).toEqual(['speed-1', 'cut-1', 'freeze-1']);
     expect(documentState.advancedContent.zoom.regions.map((region) => region.id)).toEqual(['z1']);
     expect(group.clear).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('uses drainAdvanced for clone, batch mute and batch remove', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  const content = createQuickEditAdvancedContent();
+  content.audio.voiceover = [
+    createQuickEditAudioClip({ id: 'v1', assetId: 'a1', timelineStart: 0, duration: 1, endMax: 4 }),
+  ];
+  content.audio.music = [
+    createQuickEditAudioClip({ id: 'm1', assetId: 'a2', timelineStart: 1, duration: 1, endMax: 4 }),
+  ];
+  advanced.audio = content.audio;
+  const documentState = {
+    advancedContent: content,
+    edits: [
+      {
+        id: 'spd',
+        kind: 'speed',
+        start: 0,
+        end: 1,
+        requestedStart: 0,
+        requestedEnd: 1,
+        rate: 2,
+        audio: 'speed',
+      },
+    ] as ReviewEdit[],
+  };
+  const drainAdvanced = vi.fn(async () => undefined);
+  const flushAdvanced = vi.fn(async () => undefined);
+  const commit = vi.fn(async (operation) => {
+    if (operation.target === 'advancedContent') documentState.advancedContent = operation.after;
+    else if (operation.target === 'edit' && operation.after)
+      documentState.edits.push(operation.after);
+  });
+  const state = {
+    activeSelection: { kind: 'edit', id: 'spd' } as ReviewSelection,
+    advanced,
+    snapshot: { document: documentState },
+    projected: { markers: [] },
+    cursorFocusKeys: [],
+    busy: false,
+    editing: { exporter: { phase: 'idle' } },
+    canStart: () => true,
+    drainAdvanced,
+    flushAdvanced,
+    run: async (action: () => Promise<void>) => action(),
+    session: { getSnapshot: () => ({ document: documentState }), commit },
+    setMessage: vi.fn(),
+  } as unknown as FixtureState;
+  function CloneButton() {
+    return useContext(ReviewInspectorCloneContext);
+  }
+  const group = {
+    keys: ['audio:v1', 'audio:m1'],
+    clear: vi.fn(),
+    captureModified: () => false,
+    deleteAction: { current: null as (() => void) | null },
+  };
+  try {
+    act(() =>
+      root.render(
+        <ReviewTimelineCloneScope state={state} duration={4}>
+          <CloneButton />
+        </ReviewTimelineCloneScope>
+      )
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>('button')!.click());
+    expect(drainAdvanced).toHaveBeenCalledTimes(1);
+    expect(flushAdvanced).not.toHaveBeenCalled();
+
+    act(() =>
+      root.render(
+        <ReviewTimelineMultiSelectionContext value={group}>
+          <ReviewTimelineBatchInspector state={state} duration={4} />
+        </ReviewTimelineMultiSelectionContext>
+      )
+    );
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.timelineSelectionMute"]'
+        )!
+        .click()
+    );
+    expect(drainAdvanced).toHaveBeenCalledTimes(2);
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.timelineSelectionDelete"]'
+        )!
+        .click()
+    );
+    expect(drainAdvanced).toHaveBeenCalledTimes(3);
+    expect(flushAdvanced).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
     host.remove();

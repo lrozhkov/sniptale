@@ -6,7 +6,10 @@ import {
   createEditorFixture,
   committedEditorFixtureProjection,
 } from './editor-fixture.test-support';
-import type { commitVideoWorkspaceWithProjection } from '../../composition/persistence/review-workspaces/store';
+import type {
+  commitVideoWorkspaceWithProjection,
+  saveVideoWorkspaceSnapshotWithProjection,
+} from '../../composition/persistence/review-workspaces/store';
 import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
 import { setLocalePreference, translate } from '../../platform/i18n';
 import {
@@ -139,6 +142,9 @@ vi.mock('../../composition/persistence/review-workspaces/store', async (importOr
   saveVideoWorkspaceDraft: integration.draft,
   saveVideoWorkspaceAdvanced: integration.advanced,
   saveVideoWorkspaceSnapshot: integration.snapshot,
+  saveVideoWorkspaceSnapshotWithProjection: async (
+    args: Parameters<typeof saveVideoWorkspaceSnapshotWithProjection>[0]
+  ) => committedEditorFixtureProjection(await integration.snapshot(args)),
   commitVideoWorkspace: integration.commit,
   commitVideoWorkspaceWithProjection: async (
     args: Parameters<typeof commitVideoWorkspaceWithProjection>[0]

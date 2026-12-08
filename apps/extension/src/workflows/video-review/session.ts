@@ -20,6 +20,7 @@ import type {
 import {
   failureCode,
   commitReviewWorkspace,
+  saveReviewWorkspaceSnapshot,
   createReviewAnnotationPublication,
   reviewPublicationReceiptAccepted,
   reviewWriteIdentity,
@@ -176,6 +177,11 @@ class VideoReviewSession {
   private readonly listeners = new Set<() => void>();
   private readonly captures = createReviewAutosaveCaptures();
   private readonly typingAttempts = new WeakMap<AutosaveCapture, ReviewTypingAttempt>();
+  private readonly autosave: ReturnType<typeof createAutosaveCoordinator<'window', null>>;
+  private autosaveDrainDepth = 0;
+  private activeDrain: Promise<void> | undefined;
+  private readonly immediateKeys = new Set<AutosaveKey>();
+  private readonly failedAutosaveKeys = new Set<AutosaveKey>();
 
   constructor(
     private readonly initial: VideoWorkspaceSnapshot,
@@ -212,7 +218,7 @@ class VideoReviewSession {
         return () => clearTimeout(timer);
       },
       capture: (key) => this.captures.capture(key),
-      commit: (captured) => this.commitAutosaveCapture(captured),
+      commit: (captured, key) => this.commitAutosaveCapture(captured, key),
       classifyFailure: (error) => (failureCode(error) === 'storage' ? 'retry' : 'stop'),
     });
     this.publication = createAutosaveCoordinator<'buffer', number>({
@@ -227,6 +233,18 @@ class VideoReviewSession {
       },
       classifyFailure: (error) => (failureCode(error) === 'storage' ? 'retry' : 'stop'),
     });
+    this.autosave = createAutosaveCoordinator<'window', null>({
+      now: () => Date.now(),
+      schedule: (callback, delay) => {
+        const timer = setTimeout(callback, delay);
+        return () => clearTimeout(timer);
+      },
+      capture: () => null,
+      commit: async () => {
+        await this.runScheduledAutosave().catch(() => undefined);
+      },
+      classifyFailure: () => 'retry',
+    });
   }
 
   api() {
@@ -236,7 +254,8 @@ class VideoReviewSession {
       getCheckpointExitReceipt: this.getCheckpointExitReceipt.bind(this),
       stageAutosave: this.stageAutosave.bind(this),
       beginCheckpointEdit: this.beginCheckpointEdit.bind(this),
-      flushAutosave: (keys?: Iterable<AutosaveKey>) => this.coordinator.flushCaptured(keys),
+      drainAutosave: this.drainAutosave.bind(this),
+      flushAutosave: this.flushAutosave.bind(this),
       cancelAutosave: this.cancelAutosave.bind(this),
       ...reviewDurableWorkspaceAccess(
         this.initial.workspace.aggregateId,
@@ -397,15 +416,90 @@ class VideoReviewSession {
       this.typingAttempts.set(captured, attempt);
     }
     if (attempt.attempted) return;
-    await this.execute(async () => this.state.snapshot, { kind: 'typing', change: attempt.change });
+    await this.execute(
+      async () => this.state.snapshot,
+      { kind: 'typing', change: attempt.change },
+      undefined,
+      false
+    );
     attempt.attempted = true;
+  }
+
+  private scheduleAutosave(policy: AutosavePolicy = EDITOR_AUTOSAVE_POLICY) {
+    if (!this.disposed) this.autosave.request('window', policy);
+  }
+
+  private async drainAllStagedCaptures() {
+    while (this.activeDrain) {
+      await this.activeDrain;
+      if (!this.captures.hasPending()) return;
+    }
+    const run = (async () => {
+      this.autosaveDrainDepth++;
+      try {
+        this.immediateKeys.clear();
+        await this.coordinator.flushCaptured();
+        while (!this.disposed && this.immediateKeys.size) {
+          const next = [...this.immediateKeys];
+          this.immediateKeys.clear();
+          await this.coordinator.flushCaptured(next);
+        }
+      } finally {
+        this.autosaveDrainDepth--;
+      }
+    })();
+    this.activeDrain = run;
+    try {
+      await run;
+    } finally {
+      if (this.activeDrain === run) this.activeDrain = undefined;
+    }
+  }
+
+  private async runScheduledAutosave() {
+    if (this.disposed) return;
+    await this.drainAllStagedCaptures();
+    if (this.disposed || !this.state.dirty || !this.state.autosaveEnabled) return;
+    this.requestBufferPublication({ delay: 0 });
+  }
+
+  private async drainAutosaveCaptures(keys: Iterable<AutosaveKey> | undefined, durable: boolean) {
+    const beforeVersion = this.bufferVersion;
+    if (keys === undefined) await this.drainAllStagedCaptures();
+    else await this.coordinator.flushCaptured(keys);
+    if (!this.captures.hasPending() && (!this.state.dirty || !this.state.autosaveEnabled)) {
+      this.autosave.cancel('window');
+      return;
+    }
+    if (
+      this.bufferVersion !== beforeVersion &&
+      this.state.dirty &&
+      this.state.autosaveEnabled &&
+      !this.disposed
+    ) {
+      if (durable) {
+        if (!this.captures.hasPending()) this.autosave.cancel('window');
+        this.requestBufferPublication({ delay: 0 });
+      } else {
+        this.scheduleAutosave(EDITOR_AUTOSAVE_POLICY);
+      }
+    }
+  }
+
+  /** Drains staged UI captures into the local buffer without starting durable publication. */
+  private drainAutosave(keys?: Iterable<AutosaveKey>) {
+    return this.drainAutosaveCaptures(keys, false);
+  }
+
+  private flushAutosave(keys?: Iterable<AutosaveKey>) {
+    return this.drainAutosaveCaptures(keys, true);
   }
 
   private requestBufferPublication(policy: AutosavePolicy = EDITOR_AUTOSAVE_POLICY) {
     if (this.state.autosaveEnabled && !this.disposed) this.publication.request('buffer', policy);
   }
 
-  private acceptLocalSnapshot(snapshot: VideoWorkspaceSnapshot) {
+  private acceptLocalSnapshot(snapshot: VideoWorkspaceSnapshot, schedulePublication = true) {
     this.bufferVersion++;
     const dirty =
       !this.original ||
@@ -418,8 +512,16 @@ class VideoReviewSession {
       document: projectReviewWorkspace(snapshot),
       dirty,
     };
-    if (dirty) this.requestBufferPublication();
-    else this.publication.cancel('buffer');
+    if (dirty) {
+      if (schedulePublication) {
+        if (this.state.autosaveEnabled && !this.disposed)
+          this.scheduleAutosave(EDITOR_AUTOSAVE_POLICY);
+        else this.publication.cancel('buffer');
+      }
+    } else {
+      this.publication.cancel('buffer');
+      if (!this.captures.hasPending()) this.autosave.cancel('window');
+    }
     return snapshot;
   }
 
@@ -433,7 +535,12 @@ class VideoReviewSession {
     return references;
   }
 
-  private acknowledgeBuffer(attempt: BufferAttempt, returned: VideoWorkspaceSnapshot) {
+  private acknowledgeBuffer(attempt: BufferAttempt, committed: ReviewCommittedMutation) {
+    const returned = 'snapshot' in committed ? committed.snapshot : committed;
+    const rawReceipt =
+      'snapshot' in committed
+        ? (committed.checkpointReceipt ?? returned.checkpointReceipt)
+        : returned.checkpointReceipt;
     if (
       returned.workspace.aggregateId !== attempt.basis.workspace.aggregateId ||
       returned.workspace.sourceAssetId !== attempt.basis.workspace.sourceAssetId ||
@@ -443,7 +550,7 @@ class VideoReviewSession {
       returned.workspace.revision <= attempt.basis.workspace.revision
     )
       throw new VideoWorkspaceError('conflict');
-    const snapshot = this.consumeCheckpointAcknowledgement(returned);
+    const snapshot = this.consumeCheckpointAcknowledgement(returned, rawReceipt);
     this.noteAcknowledgedWrite(snapshot, attempt.basis.workspace.revision);
     this.durable = snapshot;
     if (this.original) {
@@ -464,7 +571,11 @@ class VideoReviewSession {
               revision: snapshot.workspace.revision,
             },
           },
-      document: current ? projectReviewWorkspace(snapshot) : this.state.document,
+      document: current
+        ? 'snapshot' in committed
+          ? committed.document
+          : projectReviewWorkspace(snapshot)
+        : this.state.document,
       dirty: !current,
       error: this.state.error === 'storage' ? null : this.state.error,
     };
@@ -508,7 +619,7 @@ class VideoReviewSession {
         return;
       }
     }
-    const acknowledged = await this.deps.saveVideoWorkspaceSnapshot({
+    const acknowledged = await saveReviewWorkspaceSnapshot(this.deps, {
       ...reviewSnapshotSaveRequest(attempt.basis, attempt.capture.snapshot),
       ...(this.original ? { original: this.original } : {}),
     });
@@ -531,6 +642,7 @@ class VideoReviewSession {
         await this.settleBufferAttempt(attempt, false);
       }
       await this.annotationResources.reconcile(this.retainedBufferReferences(), !this.state.dirty);
+      if (!this.state.dirty && !this.captures.hasPending()) this.autosave.cancel('window');
       return this.state.snapshot;
     } catch (error) {
       this.state = {
@@ -594,7 +706,8 @@ class VideoReviewSession {
   private async transition(
     action: () => Promise<ReviewCommittedMutation>,
     local?: LocalReviewChange,
-    speechSaveKey?: string
+    speechSaveKey?: string,
+    schedulePublication = true
   ) {
     try {
       if (this.disposed) throw new Error('Review session is closed.');
@@ -608,7 +721,7 @@ class VideoReviewSession {
           throw new VideoWorkspaceError(this.state.error);
         const next = applyLocalReviewChange(this.state.snapshot, local);
         if (next === this.state.snapshot) return next;
-        const snapshot = this.acceptLocalSnapshot(next);
+        const snapshot = this.acceptLocalSnapshot(next, schedulePublication);
         await this.annotationResources.reconcile(this.retainedBufferReferences(), false);
         return snapshot;
       }
@@ -623,7 +736,12 @@ class VideoReviewSession {
       this.state = {
         ...this.state,
         snapshot,
-        document: 'snapshot' in committed ? committed.document : projectReviewWorkspace(snapshot),
+        document:
+          'snapshot' in committed
+            ? committed.document
+            : snapshot === this.state.snapshot
+              ? this.state.document
+              : projectReviewWorkspace(snapshot),
         dirty: false,
         error: null,
       };
@@ -654,13 +772,16 @@ class VideoReviewSession {
   private execute(
     action: () => Promise<ReviewCommittedMutation>,
     local?: LocalReviewChange,
-    speechSaveKey?: string
+    speechSaveKey?: string,
+    schedulePublication = true
   ) {
     this.state = { ...this.state, pending: this.state.pending + 1 };
     this.emit();
     return local
-      ? this.transition(action, local, speechSaveKey)
-      : this.publication.runOrdered(() => this.transition(action, local, speechSaveKey));
+      ? this.transition(action, local, speechSaveKey, schedulePublication)
+      : this.publication.runOrdered(() =>
+          this.transition(action, local, speechSaveKey, schedulePublication)
+        );
   }
 
   private enqueueLocal(action: () => Promise<VideoWorkspaceSnapshot>) {
@@ -785,7 +906,7 @@ class VideoReviewSession {
       throw new Error('Speech publication receipt changed.');
     owned.intent = intent;
     owned.changes = captured;
-    if (!owned.operation) await this.coordinator.flushCaptured();
+    if (!owned.operation) await this.drainAllStagedCaptures();
     return this.enqueue(
       async () => {
         if (this.state.error && this.failedSpeechSave !== receipt.id && !owned.operation)
@@ -827,7 +948,7 @@ class VideoReviewSession {
     );
   }
 
-  private async commitAutosaveCapture(captured: AutosaveCapture) {
+  private async commitAutosaveCapture(captured: AutosaveCapture, key: AutosaveKey) {
     try {
       await this.reconcileTentativeBuffer();
       const change = captured.change;
@@ -836,9 +957,9 @@ class VideoReviewSession {
         if (!content) throw new Error('Advanced content is invalid.');
         if (change.typing) {
           await this.commitTypingCapture(captured, content, change.typing);
+          this.failedAutosaveKeys.delete(key);
           this.captures.acknowledge(captured);
           this.emit();
-          if (this.state.dirty) this.requestBufferPublication({ delay: 0 });
           this.releaseCheckpointIfIdle();
           return;
         }
@@ -860,7 +981,9 @@ class VideoReviewSession {
               kind: 'commit',
               operation,
               consumeDraft: false,
-            }
+            },
+            undefined,
+            false
           );
         }
       } else if (change.kind === 'advanced') {
@@ -870,7 +993,9 @@ class VideoReviewSession {
               ...reviewWriteIdentity(this.state.snapshot),
               advanced: this.prepareAdvancedUi(change.advanced),
             }),
-          change
+          change,
+          undefined,
+          false
         );
       } else {
         await this.execute(
@@ -881,17 +1006,19 @@ class VideoReviewSession {
               before: change.before,
               expectedDraftRevision: this.state.snapshot.draft?.revision ?? null,
             }),
-          change
+          change,
+          undefined,
+          false
         );
       }
     } catch (error) {
+      if (failureCode(error) === 'storage') this.failedAutosaveKeys.add(key);
       captured.fail(error);
       throw error;
     }
+    this.failedAutosaveKeys.delete(key);
     this.captures.acknowledge(captured);
     this.emit();
-    // Captures already waited for their policy; reuse the native lane without a second delay.
-    if (this.state.dirty) this.requestBufferPublication({ delay: 0 });
     this.releaseCheckpointIfIdle();
   }
 
@@ -899,13 +1026,28 @@ class VideoReviewSession {
   private stageAutosave(key: AutosaveKey, capture: () => AutosaveCapture, policy: AutosavePolicy) {
     if (this.disposed) return;
     this.captures.register(key, capture);
-    this.coordinator.request(key, policy);
+    if (this.failedAutosaveKeys.delete(key)) this.coordinator.cancel(key);
+    this.coordinator.request(key, { delay: Infinity });
+    if (policy.delay <= 0) {
+      if (this.autosaveDrainDepth > 0) this.immediateKeys.add(key);
+      else {
+        this.immediateKeys.delete(key);
+        this.scheduleAutosave(EDITOR_AUTOSAVE_POLICY);
+      }
+    } else {
+      this.immediateKeys.delete(key);
+      this.scheduleAutosave(policy);
+    }
     this.emit();
   }
 
   private cancelAutosave(key: AutosaveKey) {
+    this.immediateKeys.delete(key);
+    this.failedAutosaveKeys.delete(key);
     this.coordinator.cancel(key);
     this.captures.cancel(key);
+    if (!this.captures.hasPending() && (!this.state.dirty || !this.state.autosaveEnabled))
+      this.autosave.cancel('window');
     this.emit();
     this.releaseCheckpointIfIdle();
   }
@@ -914,8 +1056,12 @@ class VideoReviewSession {
     if (this.disposed) return;
     this.state = { ...this.state, autosaveEnabled: enabled };
     this.emit();
-    if (enabled) this.requestBufferPublication();
-    else this.publication.cancel('buffer');
+    if (enabled) {
+      if (this.state.dirty) this.scheduleAutosave(EDITOR_AUTOSAVE_POLICY);
+    } else {
+      this.publication.cancel('buffer');
+      if (!this.captures.hasPending()) this.autosave.cancel('window');
+    }
   }
 
   private subscribe(listener: () => void) {
@@ -1195,13 +1341,21 @@ class VideoReviewSession {
         );
       if (this.pendingBuffer) await this.settleBufferAttempt(this.pendingBuffer, true);
       const next = applyLocalReviewChange(this.state.snapshot, { kind: 'reset' });
-      const snapshot = this.consumeCheckpointAcknowledgement(
-        await this.deps.saveVideoWorkspaceSnapshot(reviewSnapshotSaveRequest(this.durable, next))
+      const committed = await saveReviewWorkspaceSnapshot(
+        this.deps,
+        reviewSnapshotSaveRequest(this.durable, next)
       );
+      const returned = 'snapshot' in committed ? committed.snapshot : committed;
+      const rawReceipt =
+        'snapshot' in committed
+          ? (committed.checkpointReceipt ?? returned.checkpointReceipt)
+          : returned.checkpointReceipt;
+      const snapshot = this.consumeCheckpointAcknowledgement(returned, rawReceipt);
       this.noteAcknowledgedWrite(snapshot, this.durable.workspace.revision);
       this.bufferVersion++;
       this.publication.cancel('buffer');
-      return snapshot;
+      if (!this.captures.hasPending()) this.autosave.cancel('window');
+      return 'snapshot' in committed ? { snapshot, document: committed.document } : snapshot;
     });
   }
 
@@ -1229,7 +1383,7 @@ class VideoReviewSession {
 
   /** Saves every captured field before opening the new project. */
   private async createProject(commandId: string) {
-    await this.coordinator.flushCaptured();
+    await this.drainAllStagedCaptures();
     let created: VideoWorkspaceProjectCreationAcknowledgement | undefined;
     await this.enqueue(async () => {
       this.failedProjectCommand = undefined;
@@ -1303,7 +1457,7 @@ class VideoReviewSession {
   /** Metadata uses the same serialized writer and CAS as content, outside Undo history. */
   private async rename(name: string) {
     const retry = this.failedProjectCommand === 'rename';
-    await this.coordinator.flushCaptured();
+    await this.drainAllStagedCaptures();
     return this.enqueue(async () => {
       this.failedProjectCommand = undefined;
       await this.saveBufferExplicitly();
@@ -1355,6 +1509,9 @@ class VideoReviewSession {
 
   private reload() {
     this.checkpointExit = undefined;
+    this.autosave.cancel('window');
+    this.immediateKeys.clear();
+    this.failedAutosaveKeys.clear();
     this.publication.cancel('buffer');
     for (const key of this.captures.keys()) this.coordinator.cancel(key);
     this.captures.invalidate();
@@ -1367,6 +1524,9 @@ class VideoReviewSession {
         this.acknowledgeRetainedBuffer(this.pendingBuffer, read);
       }
       const snapshot = this.stripCheckpointReceipt(read);
+      this.autosave.cancel('window');
+      this.immediateKeys.clear();
+      this.failedAutosaveKeys.clear();
       this.captures.clear();
       this.checkpointActions.clear();
       this.state = { ...this.state, dirty: false };
@@ -1383,8 +1543,11 @@ class VideoReviewSession {
   private async flush(options?: { retryHistory: true }) {
     if (this.disposed) return;
     const hadPending = this.state.pending > 0;
-    await this.coordinator.flushCaptured();
+    this.autosave.cancel('window');
+    await this.drainAllStagedCaptures();
     await this.coordinator.runOrdered(async () => undefined);
+    if ((this.state.dirty || this.pendingBuffer) && this.state.autosaveEnabled && !this.disposed)
+      this.requestBufferPublication({ delay: 0 });
     await this.publication.flushCaptured();
     await this.publication.runOrdered(async () => undefined);
     // Only a completed history failure may be retried; pending/content failures stay strict.
@@ -1396,6 +1559,9 @@ class VideoReviewSession {
   private dispose(): Promise<void> {
     if (this.disposal) return this.disposal;
     this.disposed = true;
+    this.autosave.cancel('window');
+    this.immediateKeys.clear();
+    this.failedAutosaveKeys.clear();
     this.publication.cancel('buffer');
     this.checkpointExit = undefined;
     this.checkpointActions.clear();
@@ -1406,6 +1572,7 @@ class VideoReviewSession {
     this.disposal = this.coordinator
       .runOrdered(() => this.publication.runOrdered(() => this.annotationResources.dispose()))
       .finally(async () => {
+        this.autosave.dispose();
         this.coordinator.dispose();
         this.publication.dispose();
         this.releaseCheckpointIfIdle(true);

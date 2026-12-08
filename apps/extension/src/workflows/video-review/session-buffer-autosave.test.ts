@@ -4,6 +4,7 @@ import type { ReviewOperation } from '../../features/video/review/types';
 import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
 import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
 import { createVideoReviewSession } from './session';
+import { projectReviewWorkspace } from './session-durable-access';
 import type { ReviewSessionPersistence } from './session-types';
 import { EDITOR_AUTOSAVE_POLICY } from '../../features/autosave/policy';
 import { createReviewMusicAttachment } from './music-library';
@@ -776,3 +777,351 @@ it('does not treat a competing writer at the next revision as its own lost ackno
     vi.useRealTimers();
   }
 });
+
+function stageAdvanced(
+  session: ReturnType<typeof createVideoReviewSession>,
+  overlaysVisible: boolean
+) {
+  const current = session.getSnapshot().snapshot.workspace.advanced;
+  const advanced = { ...current, ui: { ...current.ui, overlaysVisible } };
+  const acknowledge = vi.fn();
+  session.stageAutosave(
+    'advanced',
+    () => ({
+      change: { kind: 'advanced', advanced },
+      acknowledge,
+      fail: vi.fn(),
+    }),
+    EDITOR_AUTOSAVE_POLICY
+  );
+  return acknowledge;
+}
+
+it('coalesces mixed staged and direct changes until idle into one durable save', async () => {
+  vi.useFakeTimers();
+  const f = fixture(false);
+  try {
+    const contentAck = stageContent(f.session, 1.25);
+    await vi.advanceTimersByTimeAsync(400);
+    await f.session.commit(note('direct'));
+    await vi.advanceTimersByTimeAsync(300);
+    const advancedAck = stageAdvanced(f.session, false);
+    await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay - 1);
+    expect(f.calls()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(contentAck).toHaveBeenCalledOnce();
+    expect(advancedAck).toHaveBeenCalledOnce();
+    expect(f.calls()).toBe(1);
+    expect(f.writes).toHaveLength(1);
+    const saved = await f.read();
+    expect(saved.workspace.history).toHaveLength(2);
+    expect(saved.workspace.history.some((entry) => entry.id === 'direct')).toBe(true);
+    expect(saved.workspace.advanced.ui.overlaysVisible).toBe(false);
+    expect(f.session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1.25);
+    expect(f.session.getSnapshot()).toMatchObject({ dirty: false, error: null });
+  } finally {
+    await f.session.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it('publishes continuous mixed staged and direct changes once at the original maximum wait', async () => {
+  vi.useFakeTimers();
+  const f = fixture(false);
+  try {
+    stageContent(f.session, 1.25);
+    for (let at = 500; at < EDITOR_AUTOSAVE_POLICY.maxWait; at += 500) {
+      await vi.advanceTimersByTimeAsync(500);
+      await f.session.commit(note(`step-${at}`));
+    }
+    await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.maxWait - 4500 - 1);
+    expect(f.calls()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.calls()).toBe(1);
+    expect(f.writes).toHaveLength(1);
+    const saved = await f.read();
+    expect(saved.workspace.history).toHaveLength(10);
+    expect(f.session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1.25);
+    expect(f.session.getSnapshot()).toMatchObject({ dirty: false, error: null });
+  } finally {
+    await f.session.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it('coalesces mixed edits made during an in-flight durable save into one follow-up save after idle', async () => {
+  vi.useFakeTimers();
+  const f = fixture(true);
+  try {
+    await f.session.commit(note('first'));
+    await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay);
+    await f.entered.promise;
+    expect(f.calls()).toBe(1);
+    stageContent(f.session, 1.25);
+    await vi.advanceTimersByTimeAsync(400);
+    await f.session.commit(note('second'));
+    f.release.resolve();
+    await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay - 1);
+    expect(f.calls()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.calls()).toBe(2);
+    expect(f.maximumActive()).toBe(1);
+    const saved = await f.read();
+    expect(saved.workspace.history).toHaveLength(3);
+    expect(saved.workspace.history.some((entry) => entry.id === 'first')).toBe(true);
+    expect(saved.workspace.history.some((entry) => entry.id === 'second')).toBe(true);
+    expect(f.session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1.25);
+    expect(f.session.getSnapshot()).toMatchObject({ dirty: false, error: null });
+  } finally {
+    f.release.resolve();
+    await f.session.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it('flushes mixed staged and direct edits in a single durable save', async () => {
+  vi.useFakeTimers();
+  const f = fixture(false);
+  try {
+    stageContent(f.session, 1.25);
+    await f.session.commit(note('direct'));
+    stageAdvanced(f.session, false);
+    expect(f.calls()).toBe(0);
+    await f.session.flush();
+    expect(f.calls()).toBe(1);
+    expect(f.writes).toHaveLength(1);
+    const saved = await f.read();
+    expect(saved.workspace.history).toHaveLength(2);
+    expect(saved.workspace.history.some((entry) => entry.id === 'direct')).toBe(true);
+    expect(saved.workspace.advanced.ui.overlaysVisible).toBe(false);
+    expect(f.session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1.25);
+    expect(f.session.getSnapshot()).toMatchObject({ dirty: false, error: null });
+  } finally {
+    await f.session.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it('coalesces drainAutosave boundaries and UI-only track controls until idle into one durable save', async () => {
+  vi.useFakeTimers();
+  const f = fixture(false);
+  try {
+    const firstAck = stageContent(f.session, 1.25);
+    await f.session.drainAutosave(['advanced', 'content']);
+    expect(firstAck).toHaveBeenCalledOnce();
+    expect(f.calls()).toBe(0);
+    expect(f.session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+    expect(f.session.getSnapshot().dirty).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(250);
+    const secondAck = stageContent(f.session, 1.5);
+    await f.session.drainAutosave(['advanced', 'content']);
+    expect(secondAck).toHaveBeenCalledOnce();
+    expect(f.calls()).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(250);
+    await f.session.setTrackControl('annotationEffects', { enabled: false });
+    expect(f.calls()).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay - 1);
+    expect(f.calls()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.calls()).toBe(1);
+    expect(f.writes).toHaveLength(1);
+    const saved = await f.read();
+    expect(saved.workspace.history).toHaveLength(2);
+    expect(saved.workspace.cursor).toBe(2);
+    expect(saved.workspace.advanced.ui.tracks.annotationEffects).toBe(false);
+    expect(f.session.getSnapshot()).toMatchObject({ dirty: false, error: null });
+
+    f.session.setAutosaveEnabled(false);
+    await f.session.history('undo');
+    expect(f.session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1.25);
+    expect(f.session.getSnapshot().snapshot.workspace.advanced.ui.tracks.annotationEffects).toBe(
+      false
+    );
+    await f.session.history('undo');
+    expect(f.session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1);
+    expect(f.session.getSnapshot().snapshot.workspace.advanced.ui.tracks.annotationEffects).toBe(
+      false
+    );
+    expect(f.calls()).toBe(1);
+  } finally {
+    await f.session.dispose();
+    vi.useRealTimers();
+  }
+});
+
+it(
+  'reuses projected ACK document and checkpointReceipt, guards newer buffer versions, ' +
+    'and falls back for legacy adapters',
+  async () => {
+    const makeInitial = (): VideoWorkspaceSnapshot => ({
+      workspace: {
+        aggregateId: 'recording:buffer',
+        sourceAssetId: 'source',
+        formatVersion: 1,
+        source: { duration: 2, width: 640, height: 360, mimeType: 'video/webm', size: 5 },
+        revision: 1,
+        cursor: 0,
+        history: [],
+        advanced: createQuickEditAdvancedState(),
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      draft: null,
+    });
+
+    // 1. Projected adapter: reuses returned document, consumes outer checkpointReceipt, and guards version skew.
+    let stored = makeInitial();
+    let holdSave: ReturnType<typeof deferred> | null = null;
+    const entered = deferred();
+    const receipt1 = {
+      rootKind: 'video-review' as const,
+      rootId: 'recording:buffer',
+      revision: '11111111-1111-4111-8111-111111111111',
+    };
+    const receipt2 = {
+      rootKind: 'video-review' as const,
+      rootId: 'recording:buffer',
+      revision: '22222222-2222-4222-8222-222222222222',
+    };
+    const receiptReset = {
+      rootKind: 'video-review' as const,
+      rootId: 'recording:buffer',
+      revision: '33333333-3333-4333-8333-333333333333',
+    };
+    const receipts = [receipt1, receipt2, receiptReset];
+    const projectedDocs: Array<ReturnType<typeof projectReviewWorkspace>> = [];
+    const legacySave = vi.fn(async () => {
+      throw new Error('Legacy save must not run when projected helper is available.');
+    });
+    const projectedSave = vi.fn(
+      async (args: Parameters<ReviewSessionPersistence['saveVideoWorkspaceSnapshot']>[0]) => {
+        if (holdSave) {
+          entered.resolve();
+          await holdSave.promise;
+          holdSave = null;
+        }
+        const workspace = parseVideoWorkspace(args.workspace);
+        if (!workspace) throw new Error('Invalid workspace');
+        stored = {
+          workspace: { ...workspace, revision: args.expectedRevision + 1 },
+          draft: null,
+        };
+        const snapshot = structuredClone(stored);
+        const document = projectReviewWorkspace(snapshot);
+        projectedDocs.push(document);
+        const checkpointReceipt = receipts.shift();
+        return {
+          snapshot,
+          document,
+          ...(checkpointReceipt ? { checkpointReceipt } : {}),
+        };
+      }
+    );
+    const projectedSession = createVideoReviewSession(structuredClone(stored), {
+      readVideoWorkspace: async () => structuredClone(stored),
+      saveVideoWorkspaceSnapshot: legacySave,
+      saveVideoWorkspaceSnapshotWithProjection: projectedSave,
+      commitVideoWorkspace: vi.fn(async () => {
+        throw new Error('Unexpected direct commit');
+      }),
+      moveVideoWorkspaceHistory: vi.fn(async () => {
+        throw new Error('Unexpected history move');
+      }),
+      saveVideoWorkspaceAdvanced: vi.fn(async () => {
+        throw new Error('Unexpected advanced save');
+      }),
+      saveVideoWorkspaceDraft: vi.fn(async () => {
+        throw new Error('Unexpected draft save');
+      }),
+    });
+    try {
+      projectedSession.setAutosaveEnabled(false);
+      await projectedSession.commit(note('ack-1'));
+      await projectedSession.saveBuffered();
+      expect(legacySave).not.toHaveBeenCalled();
+      expect(projectedSave).toHaveBeenCalledTimes(1);
+      expect(projectedSession.getSnapshot().document).toBe(projectedDocs[0]);
+      expect(projectedSession.getSnapshot().dirty).toBe(false);
+      expect(projectedSession.getCheckpointExitReceipt()).toEqual(receipt1);
+
+      // Version guard: a newer local edit during an in-flight buffered publication
+      // must not be overwritten by the older projected document.
+      await projectedSession.commit(note('ack-2'));
+      projectedSession.setAutosaveEnabled(true);
+      holdSave = deferred();
+      const inFlight = projectedSession.flush();
+      await entered.promise;
+      await projectedSession.commit(note('ack-3'));
+      const newerLocalDoc = projectedSession.getSnapshot().document;
+      holdSave.resolve();
+      await inFlight;
+      expect(projectedSession.getSnapshot().document).toBe(newerLocalDoc);
+      expect(projectedSession.getSnapshot().document).not.toBe(projectedDocs[1]);
+      expect(projectedSession.getSnapshot().dirty).toBe(true);
+      expect(projectedSession.getSnapshot().snapshot.workspace.revision).toBe(3);
+
+      // Reset uses saveReviewWorkspaceSnapshot and reuses projected document + outer checkpointReceipt.
+      await projectedSession.saveBuffered();
+      receipts.splice(0, receipts.length, receiptReset);
+      const beforeResetDocs = projectedDocs.length;
+      await projectedSession.reset();
+      expect(projectedSession.getSnapshot().document).toBe(projectedDocs[beforeResetDocs]);
+      expect(projectedSession.getSnapshot().dirty).toBe(false);
+      expect(projectedSession.getCheckpointExitReceipt()).toEqual(receiptReset);
+    } finally {
+      await projectedSession.dispose();
+    }
+
+    // 2. Legacy adapter fallback (no saveVideoWorkspaceSnapshotWithProjection).
+    let legacyStored = makeInitial();
+    const legacyReceipt = {
+      rootKind: 'video-review' as const,
+      rootId: 'recording:buffer',
+      revision: '44444444-4444-4444-8444-444444444444',
+    };
+    const legacyOnlySave = vi.fn(
+      async (args: Parameters<ReviewSessionPersistence['saveVideoWorkspaceSnapshot']>[0]) => {
+        const workspace = parseVideoWorkspace(args.workspace);
+        if (!workspace) throw new Error('Invalid workspace');
+        legacyStored = {
+          workspace: { ...workspace, revision: args.expectedRevision + 1 },
+          draft: null,
+        };
+        return {
+          ...structuredClone(legacyStored),
+          checkpointReceipt: legacyReceipt,
+        };
+      }
+    );
+    const legacySession = createVideoReviewSession(structuredClone(legacyStored), {
+      readVideoWorkspace: async () => structuredClone(legacyStored),
+      saveVideoWorkspaceSnapshot: legacyOnlySave,
+      commitVideoWorkspace: vi.fn(async () => {
+        throw new Error('Unexpected direct commit');
+      }),
+      moveVideoWorkspaceHistory: vi.fn(async () => {
+        throw new Error('Unexpected history move');
+      }),
+      saveVideoWorkspaceAdvanced: vi.fn(async () => {
+        throw new Error('Unexpected advanced save');
+      }),
+      saveVideoWorkspaceDraft: vi.fn(async () => {
+        throw new Error('Unexpected draft save');
+      }),
+    });
+    try {
+      legacySession.setAutosaveEnabled(false);
+      await legacySession.commit(note('legacy-1'));
+      await legacySession.saveBuffered();
+      expect(legacyOnlySave).toHaveBeenCalledTimes(1);
+      expect(legacySession.getSnapshot().dirty).toBe(false);
+      expect(legacySession.getSnapshot().document.annotations).toHaveLength(1);
+      expect(legacySession.getCheckpointExitReceipt()).toEqual(legacyReceipt);
+    } finally {
+      await legacySession.dispose();
+    }
+  }
+);

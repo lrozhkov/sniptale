@@ -139,7 +139,8 @@ export function useCanvasComments(args: {
     if (!guard()) return;
     await args.run(async () => {
       try {
-        await args.session.flushAutosave();
+        if (args.session.drainAutosave) await args.session.drainAutosave();
+        else await args.session.flushAutosave();
       } catch (error) {
         // A settled storage failure is retryable; conflicts still require recovery.
         if (args.session.getSnapshot().error !== 'storage') throw error;

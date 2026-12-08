@@ -35,6 +35,7 @@ import { ReviewButton, reviewDeleteButtonClassName, reviewTextButtonClassName } 
 type MutationCommands = {
   session: LoadedReview['session'];
   run(action: () => Promise<unknown>): Promise<unknown>;
+  drainAdvanced?: (() => Promise<void>) | undefined;
   flushAdvanced(): Promise<void>;
   canStart(): boolean;
   setMessage(message: string): void;
@@ -108,7 +109,7 @@ export function ReviewTimelineBatchInspector({
     let completed = false;
     try {
       await commands.run(async () => {
-        await commands.flushAdvanced();
+        await (commands.drainAdvanced ? commands.drainAdvanced() : commands.flushAdvanced());
         if (operation === 'clone') {
           completed = await tryCloneReviewTimelineSelection(
             commands,
