@@ -396,20 +396,19 @@
   position: absolute;
   z-index: 7;
   pointer-events: none;
-  border-block: 1px solid color-mix(in srgb, var(--sniptale-color-accent) 45%, transparent);
-  background: color-mix(in srgb, var(--sniptale-color-accent) 18%, transparent);
+  border: 0;
+  background: transparent;
 }
 
-.review-cut-transition-wing[data-cut-transition-side='before'] {
-  border-inline-start: 1px solid color-mix(in srgb, var(--sniptale-color-accent) 55%, transparent);
-  border-start-start-radius: var(--sniptale-radius-xs, 4px);
-  border-end-start-radius: var(--sniptale-radius-xs, 4px);
-}
-
-.review-cut-transition-wing[data-cut-transition-side='after'] {
-  border-inline-end: 1px solid color-mix(in srgb, var(--sniptale-color-accent) 55%, transparent);
-  border-start-end-radius: var(--sniptale-radius-xs, 4px);
-  border-end-end-radius: var(--sniptale-radius-xs, 4px);
+.review-cut-transition-wing::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  inset-inline: 0;
+  height: 2px;
+  transform: translateY(-50%);
+  background: var(--sniptale-color-accent);
+  pointer-events: none;
 }
 
 .review-cut-transition-handle {

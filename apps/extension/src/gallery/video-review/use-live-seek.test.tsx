@@ -689,3 +689,94 @@ it('cancels stale hover work and releases its lease on paused seek while retaini
   }
   expect(renderer.dispose).toHaveBeenCalledTimes(1);
 });
+
+it('ignores repeated null requests when already cleared without invoking clear or opening the renderer', async () => {
+  const renderer = { renderAtTime: vi.fn(async (_time: number) => frame()), dispose: vi.fn() };
+  const open = vi.fn(async () => renderer);
+  const present = vi.fn();
+  const clear = vi.fn();
+  const queue = createReviewLiveSeekQueue(open, present, clear);
+  try {
+    // Clearing before any active hover must not trigger clear() or open the renderer.
+    queue.request(null);
+    queue.request(null);
+    await settle();
+    expect(open).not.toHaveBeenCalled();
+    expect(clear).not.toHaveBeenCalled();
+
+    // After one active hover, only the first null request clears; repeated null requests are no-ops.
+    queue.request(1);
+    await settle();
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(present).toHaveBeenCalledTimes(1);
+
+    queue.request(null);
+    expect(clear).toHaveBeenCalledTimes(1);
+    queue.request(null);
+    queue.request(null);
+    queue.request(null);
+    await settle();
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(renderer.renderAtTime).toHaveBeenCalledTimes(1);
+  } finally {
+    queue.dispose();
+  }
+});
+
+it('publishes and clears hover frames without triggering parent React commits', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const context = { clearRect: vi.fn(), drawImage: vi.fn() } as unknown as CanvasRenderingContext2D;
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context);
+  const outputs = Array.from({ length: 2 }, frame);
+  let next = 0;
+  const renderer = {
+    renderAdvisoryAtTime: vi.fn(async (_time: number) => outputs[next++]!),
+    dispose: vi.fn(),
+  };
+  io.open.mockResolvedValue(renderer);
+  const { state, resource } = hookFixture();
+  const raster = { width: 64, height: 36 };
+  const root = createRoot(document.createElement('div'));
+  let hook!: ReturnType<typeof useReviewLiveSeek>;
+  let renders = 0;
+  function Harness() {
+    renders++;
+    hook = useReviewLiveSeek(resource, state, DEFAULT_QUICK_PREVIEW_PREFERENCES, raster, false);
+    return <div ref={hook.host} />;
+  }
+  try {
+    await act(async () => root.render(<Harness />));
+    const initial = renders;
+
+    // Cycle 1: publish then clear must update the imperative host without committing the parent.
+    await act(async () => {
+      hook.hover(1, 1);
+      await settle();
+    });
+    expect(hook.host.current?.firstChild).toBe(outputs[0]!.canvas);
+    expect(outputs[0]!.release).not.toHaveBeenCalled();
+
+    await act(async () => hook.clear());
+    expect(hook.host.current?.children).toHaveLength(0);
+    expect(outputs[0]!.release).toHaveBeenCalledOnce();
+
+    // Cycle 2: second publish then clear must also avoid parent React commits.
+    await act(async () => {
+      hook.hover(2, 2);
+      await settle();
+    });
+    expect(hook.host.current?.firstChild).toBe(outputs[1]!.canvas);
+    expect(outputs[1]!.release).not.toHaveBeenCalled();
+
+    await act(async () => hook.clear());
+    expect(hook.host.current?.children).toHaveLength(0);
+    expect(outputs[1]!.release).toHaveBeenCalledOnce();
+
+    expect(renders).toBe(initial);
+  } finally {
+    await act(async () => root.unmount());
+    vi.restoreAllMocks();
+    io.open.mockReset();
+    vi.unstubAllGlobals();
+  }
+});

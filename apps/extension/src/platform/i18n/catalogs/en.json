@@ -8845,7 +8845,10 @@
       "cursorMotionPathMode": "Path source",
       "cursorPathRecorded": "Recorded",
       "cursorPathManual": "Custom path",
-      "cursorMotionRecordedPathHint": "This interval follows the recorded cursor trajectory. Switch to Custom path to edit manual points."
+      "cursorMotionRecordedPathHint": "This interval follows the recorded cursor trajectory. Switch to Custom path to edit manual points.",
+      "annotationPhaseTempoEnter": "Entrance speed",
+      "annotationPhaseTempoHold": "Hold speed",
+      "annotationPhaseTempoExit": "Exit speed"
     },
     "recovery": {
       "checkingTitle": "Checking local data",

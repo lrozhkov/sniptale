@@ -1183,10 +1183,10 @@ it('keeps boundary marks clear of trim hit targets on narrow keyed Zoom pills', 
   expect(midMarker).not.toBeNull();
   expect(midMarker.className).not.toContain('top-1/2');
 
-  // Horizontal trim grips keep default neutral z-index and stay below the upper marker band on keyed pills.
+  // Horizontal trim grips keep default neutral z-index and full pill height without vertical clipping on keyed pills.
   const startEdge = block.querySelector<HTMLElement>('[data-zoom-edge="start"]')!;
   expect(startEdge.style.zIndex).toBe('');
-  expect(startEdge.style.top).toBe('11px');
+  expect(startEdge.style.top).toBe('');
   await track.event(startEdge, 'pointerdown', 200);
   await track.event(block, 'pointermove', 150, true);
   await track.event(block, 'pointerup', 150, true);
@@ -1198,7 +1198,7 @@ it('keeps boundary marks clear of trim hit targets on narrow keyed Zoom pills', 
 
   const endEdge = block.querySelector<HTMLElement>('[data-zoom-edge="end"]')!;
   expect(endEdge.style.zIndex).toBe('');
-  expect(endEdge.style.top).toBe('11px');
+  expect(endEdge.style.top).toBe('');
   await track.event(endEdge, 'pointerdown', 224);
   await track.event(block, 'pointermove', 300, true);
   await track.event(block, 'pointerup', 300, true);

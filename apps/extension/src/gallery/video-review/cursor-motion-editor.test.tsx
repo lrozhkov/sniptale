@@ -1112,3 +1112,94 @@ it('selects CursorMotion points (including boundaries) on first click under capt
     vi.unstubAllGlobals();
   }
 });
+
+it('keeps keyed CursorMotion trim grips vertically unclipped while preserving independent trim drags', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const projection = createTrackProjection(10, []);
+  const motion = {
+    id: 'm1',
+    start: 2,
+    end: 6,
+    timeDomain: 'result' as const,
+    enabled: true,
+    shape: 'arrow' as const,
+    size: 48,
+    color: '#000000',
+    outline: '#ffffff',
+    shadow: true,
+    easing: 'smooth' as const,
+    points: [
+      { id: 'p0', at: 0, x: 0.2, y: 0.2 },
+      { id: 'p1', at: 0.5, x: 0.5, y: 0.5 },
+      { id: 'p2', at: 1, x: 0.8, y: 0.8 },
+    ],
+  };
+  const onChange = vi.fn();
+  const select = vi.fn();
+  function Harness() {
+    const editor = useReviewCursorMotions({
+      commands: createReviewCommandFixture(() => ({ duration: 10, time: 0 })),
+      advanced: { ...createQuickEditAdvancedState(), cursorMotions: [motion] },
+      time: 0,
+      duration: 10,
+      selection: { kind: 'cursor-motion', id: 'm1', pointId: 'p1' },
+      onChange,
+      onEnabledChange: vi.fn(),
+      select,
+      seek: vi.fn(),
+      canStart: () => true,
+      setMessage: vi.fn(),
+      projection,
+    });
+    return <ReviewCursorMotionTrack editor={editor} busy={false} projection={projection} />;
+  }
+  try {
+    act(() => root.render(<Harness />));
+    const pill = host.querySelector<HTMLElement>('[data-review-removal-key="cursor-motion:m1"]')!;
+    Object.assign(pill, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    vi.spyOn(pill.parentElement!, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 1000, 40)
+    );
+    const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
+      act(() => {
+        const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, altKey: true });
+        Object.defineProperty(event, 'pointerId', { value: pointerId });
+        target.dispatchEvent(event);
+      });
+
+    const startEdge = pill.querySelector<HTMLElement>('[data-motion-edge="start"]')!;
+    const endEdge = pill.querySelector<HTMLElement>('[data-motion-edge="end"]')!;
+    expect(startEdge.style.zIndex).toBe('');
+    expect(startEdge.style.top).toBe('');
+    expect(startEdge.style.bottom).toBe('');
+    expect(endEdge.style.zIndex).toBe('');
+    expect(endEdge.style.top).toBe('');
+    expect(endEdge.style.bottom).toBe('');
+
+    dispatchPointer(startEdge, 'pointerdown', 200, 1);
+    dispatchPointer(pill, 'pointermove', 250, 1);
+    dispatchPointer(pill, 'pointerup', 250, 1);
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ id: 'm1', start: 2.5, end: 6, points: motion.points }),
+    ]);
+
+    dispatchPointer(endEdge, 'pointerdown', 600, 2);
+    dispatchPointer(pill, 'pointermove', 550, 2);
+    dispatchPointer(pill, 'pointerup', 550, 2);
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ id: 'm1', start: 2, end: 5.5, points: motion.points }),
+    ]);
+    expect(select).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

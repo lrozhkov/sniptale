@@ -151,6 +151,7 @@ export interface AnimationTemplate extends EffectControlSet {
   label: LocaleText & { en: string };
   description?: LocaleText | undefined;
   tags?: string[] | undefined;
+  phases?: { enterEnd: number; exitStart: number } | undefined;
   animation: LottieAnimation;
   resources: AnimationResource[];
   bindings: AnimationSlotBinding[];

@@ -8,11 +8,27 @@ import {
 } from './editor-fixture.test-support';
 import type { commitVideoWorkspaceWithProjection } from '../../composition/persistence/review-workspaces/store';
 import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
+import { setLocalePreference, translate } from '../../platform/i18n';
+import {
+  loadGalleryCatalogFixture,
+  prepareGalleryTranslations,
+} from '../test-support/translations.test-support';
 
-vi.mock('../../platform/i18n', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../platform/i18n')>()),
-  translate: (key: string) => key,
+vi.mock('../../platform/i18n/catalog-transport', () => ({
+  loadCatalogMessages: (locale: Parameters<typeof loadGalleryCatalogFixture>[0]) =>
+    loadGalleryCatalogFixture(locale),
 }));
+
+vi.mock('../../platform/i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../platform/i18n')>();
+  return {
+    ...actual,
+    translate: (
+      key: Parameters<typeof actual.translate>[0],
+      locale?: Parameters<typeof actual.translate>[1]
+    ) => (integration.useRealTranslations ? actual.translate(key, locale) : key),
+  };
+});
 
 const integration = vi.hoisted(() => ({
   load: vi.fn(),
@@ -28,6 +44,9 @@ const integration = vi.hoisted(() => ({
   editorRender: vi.fn(),
   inspectorRender: vi.fn(),
   laneRender: vi.fn(),
+  previewRender: vi.fn(),
+  timelineRender: vi.fn(),
+  useRealTranslations: false,
   useSilentMediaFixture: false,
   registerSpeechFlush: undefined as
     | ((owner: { hasPending(): boolean; flush(): Promise<void | false> }) => () => void)
@@ -76,6 +95,26 @@ vi.mock('./track-row', async (importOriginal) => {
     ReviewTrackRow: (props: Parameters<typeof actual.ReviewTrackRow>[0]) => {
       if (props.track) integration.laneRender(props.track);
       return actual.ReviewTrackRow(props);
+    },
+  };
+});
+vi.mock('./preview-binding', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./preview-binding')>();
+  return {
+    ...actual,
+    ReviewPreviewBinding: (props: Parameters<typeof actual.ReviewPreviewBinding>[0]) => {
+      integration.previewRender();
+      return actual.ReviewPreviewBinding(props);
+    },
+  };
+});
+vi.mock('./timeline-binding', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./timeline-binding')>();
+  return {
+    ...actual,
+    ReviewTimelineBinding: (props: Parameters<typeof actual.ReviewTimelineBinding>[0]) => {
+      integration.timelineRender();
+      return actual.ReviewTimelineBinding(props);
     },
   };
 });
@@ -3290,5 +3329,449 @@ it('keeps timeline lane and inspector comment hover out of unrelated lane and ed
     expect(integration.laneRender).not.toHaveBeenCalled();
   } finally {
     await fixture.cleanup();
+  }
+});
+
+it('updates cut transition fields live on handle drag without root or lane commits', async () => {
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'add-cut-transition',
+        at: 1,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'cut-transition',
+          kind: 'cut',
+          start: 1,
+          end: 2,
+          requestedStart: 1,
+          requestedEnd: 2,
+          transition: { type: 'dissolve', before: 0.25, after: 0.25 },
+        },
+      },
+    ],
+  });
+  integration.index.mockResolvedValue({
+    duration: 4,
+    boundaries: [0, 1, 2, 3, 4],
+    videoCodec: 'vp8',
+    audioCodec: null,
+    container: 'webm',
+    rotation: 0,
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.flush();
+
+    const cutButton = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-review-removal-key="edit:cut-transition"] button'
+    )!;
+    expect(cutButton).not.toBeNull();
+    await act(async () => cutButton.click());
+
+    const afterHandle = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="after"]'
+    )!;
+    const totalInput = fixture.host.querySelector<HTMLInputElement>(
+      'aside input[aria-label="gallery.videoReview.zoomTransitionDuration"]'
+    )!;
+    expect(afterHandle).not.toBeNull();
+    expect(totalInput).not.toBeNull();
+    expect(Number.parseFloat(totalInput.value)).toBeCloseTo(0.5);
+
+    vi.spyOn(afterHandle.parentElement!, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 400, 48)
+    );
+    Object.assign(afterHandle, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    const dispatchHandle = async (type: 'pointerdown' | 'pointermove' | 'pointerup', x: number) => {
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        clientX: x,
+        button: 0,
+        buttons: type === 'pointerup' ? 0 : 1,
+      });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      await act(async () => afterHandle.dispatchEvent(event));
+    };
+
+    await dispatchHandle('pointerdown', 225);
+    integration.editorRender.mockClear();
+    integration.laneRender.mockClear();
+
+    for (const x of [250, 275, 300]) {
+      await dispatchHandle('pointermove', x);
+    }
+
+    // Inspector stays live during drag while ReviewEditor and mounted lanes avoid per-move commits.
+    expect(Number.parseFloat(totalInput.value)).toBeCloseTo(1.25);
+    expect(integration.editorRender).not.toHaveBeenCalled();
+    expect(integration.laneRender).not.toHaveBeenCalled();
+
+    await dispatchHandle('pointerup', 300);
+    expect(fixture.snapshot.workspace.history.at(-1)).toMatchObject({
+      target: 'edit',
+      after: {
+        id: 'cut-transition',
+        kind: 'cut',
+        transition: { type: 'dissolve', before: 0.25, after: 1 },
+      },
+    });
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('keeps unrelated lanes and preview idle across track, tab, and item switches', async () => {
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'add-cut',
+        at: 1,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'cut-1',
+          kind: 'cut',
+          start: 0.5,
+          end: 1.5,
+          requestedStart: 0.5,
+          requestedEnd: 1.5,
+        },
+      },
+      {
+        id: 'add-speed',
+        at: 2,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'speed-1',
+          kind: 'speed',
+          start: 2,
+          end: 3,
+          requestedStart: 2,
+          requestedEnd: 3,
+          rate: 2,
+          audio: 'speed',
+        },
+      },
+    ],
+  });
+  integration.index.mockResolvedValue({
+    duration: 4,
+    boundaries: [0, 1, 2, 3, 4],
+    videoCodec: 'vp8',
+    audioCodec: null,
+    container: 'webm',
+    rotation: 0,
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.flush();
+
+    // 1. Track switch (zoom -> text): only outgoing/incoming lanes render; preview stays idle.
+    const zoomHeader = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-review-header-track="zoom"] [data-review-track-select]'
+    )!;
+    const textHeader = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-review-header-track="text"] [data-review-track-select]'
+    )!;
+    const sourceHeader = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-review-header-track="source"] [data-review-track-select]'
+    )!;
+    expect(zoomHeader).not.toBeNull();
+    expect(textHeader).not.toBeNull();
+    expect(sourceHeader).not.toBeNull();
+
+    await act(async () => zoomHeader.click());
+    integration.laneRender.mockClear();
+    integration.previewRender.mockClear();
+
+    await act(async () => textHeader.click());
+    expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
+      'gallery.videoReview.textTrack'
+    );
+    const unrelatedOnTrackSwitch = integration.laneRender.mock.calls
+      .map(([rendered]) => rendered)
+      .filter((rendered) => rendered !== 'zoom' && rendered !== 'text');
+    expect(unrelatedOnTrackSwitch).toEqual([]);
+    expect(integration.previewRender).not.toHaveBeenCalled();
+
+    // 2. Inspector section navigation (text track -> comments -> back to text track): no lanes or preview rerender.
+    integration.laneRender.mockClear();
+    integration.previewRender.mockClear();
+    await fixture.click('comments');
+    expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
+      'gallery.videoReview.comments'
+    );
+    await act(async () =>
+      fixture.host
+        .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.inspectorBack"]')!
+        .click()
+    );
+    expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
+      'gallery.videoReview.textTrack'
+    );
+    expect(integration.laneRender).not.toHaveBeenCalled();
+    expect(integration.previewRender).not.toHaveBeenCalled();
+
+    // 3. Track workspace tab switching on source (list -> information -> list): no lanes or preview rerender.
+    await act(async () => sourceHeader.click());
+    const tabs = Array.from(
+      fixture.host.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.trackWorkspace"] [role="tab"]'
+      )
+    );
+    expect(tabs.length).toBeGreaterThan(1);
+    const listTab = tabs[0]!;
+    const infoTab = tabs.at(-1)!;
+    integration.laneRender.mockClear();
+    integration.previewRender.mockClear();
+    await act(async () => infoTab.click());
+    expect(infoTab.getAttribute('aria-selected')).toBe('true');
+    await act(async () => listTab.click());
+    expect(listTab.getAttribute('aria-selected')).toBe('true');
+    expect(integration.laneRender).not.toHaveBeenCalled();
+    expect(integration.previewRender).not.toHaveBeenCalled();
+
+    // 4. Source item switch (cut-1 -> speed-1): inspector updates live; unrelated lanes stay idle.
+    const cutButton = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-review-removal-key="edit:cut-1"] button'
+    )!;
+    const speedButton = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-review-removal-key="edit:speed-1"] button'
+    )!;
+    expect(cutButton).not.toBeNull();
+    expect(speedButton).not.toBeNull();
+
+    await act(async () => cutButton.click());
+    expect(
+      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.deleteSelected"]')
+    ).not.toBeNull();
+    expect(
+      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.speedRate"]')
+    ).toBeNull();
+
+    integration.laneRender.mockClear();
+    await act(async () => speedButton.click());
+    expect(
+      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.speedRate"]')
+    ).not.toBeNull();
+    const unrelatedOnItemSwitch = integration.laneRender.mock.calls
+      .map(([rendered]) => rendered)
+      .filter((rendered) => rendered !== 'source');
+    expect(unrelatedOnItemSwitch).toEqual([]);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('keeps ReviewTimelineBinding idle across pure inspector navigation when timeline props are unchanged', async () => {
+  const fixture = createEditorFixture(integration);
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.flush();
+
+    const textHeader = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-review-header-track="text"] [data-review-track-select]'
+    )!;
+    const previewSettings = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.previewSettings"]'
+    )!;
+    expect(textHeader).not.toBeNull();
+    expect(previewSettings).not.toBeNull();
+
+    await act(async () => textHeader.click());
+    expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
+      'gallery.videoReview.textTrack'
+    );
+
+    // Pure inspector navigation (text -> preview settings -> back to text) leaves all
+    // ReviewTimelineBinding semantic props unchanged (including comments and export flags).
+    integration.timelineRender.mockClear();
+    integration.laneRender.mockClear();
+    integration.previewRender.mockClear();
+
+    await act(async () => previewSettings.click());
+    expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
+      'gallery.videoReview.previewSection'
+    );
+    expect(
+      fixture.host.querySelector('[data-ui="gallery.videoReview.previewInspector"]')
+    ).not.toBeNull();
+
+    const inspectorBack = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    expect(inspectorBack).not.toBeNull();
+    await act(async () => inspectorBack.click());
+    expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
+      'gallery.videoReview.textTrack'
+    );
+    expect(
+      fixture.host.querySelector('[data-ui="gallery.videoReview.previewInspector"]')
+    ).toBeNull();
+
+    expect(integration.timelineRender).not.toHaveBeenCalled();
+    expect(integration.laneRender).not.toHaveBeenCalled();
+    expect(integration.previewRender).not.toHaveBeenCalled();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('keeps timeline commands fresh after bailout and rerenders ReviewTimelineBinding on real prop changes', async () => {
+  const fixture = createEditorFixture(integration);
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.flush();
+
+    const textHeader = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-review-header-track="text"] [data-review-track-select]'
+    )!;
+    const previewSettings = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.previewSettings"]'
+    )!;
+    const commentsButton = fixture.host.querySelector<HTMLButtonElement>(
+      'button[aria-label="gallery.videoReview.comments"]'
+    )!;
+    const magnetToggle = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.annotationMagnetToggle"]'
+    )!;
+    expect(textHeader).not.toBeNull();
+    expect(previewSettings).not.toBeNull();
+    expect(commentsButton).not.toBeNull();
+    expect(magnetToggle).not.toBeNull();
+
+    await act(async () => textHeader.click());
+    expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
+      'gallery.videoReview.textTrack'
+    );
+
+    // Open Preview Settings so ReviewTimelineHost bails out while navigation.shown changes.
+    integration.timelineRender.mockClear();
+    await act(async () => previewSettings.click());
+    expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
+      'gallery.videoReview.previewSection'
+    );
+    expect(integration.timelineRender).not.toHaveBeenCalled();
+
+    // Clicking text track header while bailed out must use the latest navigation closure
+    // (returning from preview to text instead of seeing stale section === 'text').
+    await act(async () => textHeader.click());
+    expect(fixture.host.querySelector('aside header h2')?.textContent).toBe(
+      'gallery.videoReview.textTrack'
+    );
+    expect(
+      fixture.host.querySelector('[data-ui="gallery.videoReview.previewInspector"]')
+    ).toBeNull();
+
+    // Opening Comments changes commentsActive -> ReviewTimelineBinding must commit and update aria-pressed.
+    integration.timelineRender.mockClear();
+    await act(async () => commentsButton.click());
+    expect(integration.timelineRender).toHaveBeenCalled();
+    expect(commentsButton.getAttribute('aria-pressed')).toBe('true');
+
+    // Returning to Text clears commentsActive -> ReviewTimelineBinding commits and clears aria-pressed.
+    integration.timelineRender.mockClear();
+    await act(async () => textHeader.click());
+    expect(integration.timelineRender).toHaveBeenCalled();
+    expect(commentsButton.getAttribute('aria-pressed')).toBe('false');
+
+    // Toggling annotation magnet changes timeline preference -> ReviewTimelineBinding commits and updates aria-pressed.
+    const beforeMagnet = magnetToggle.getAttribute('aria-pressed');
+    integration.timelineRender.mockClear();
+    await act(async () => magnetToggle.click());
+    expect(integration.timelineRender).toHaveBeenCalled();
+    expect(magnetToggle.getAttribute('aria-pressed')).toBe(
+      beforeMagnet === 'true' ? 'false' : 'true'
+    );
+
+    // Supported public VideoReview always wires onProjectCreated, so New Project is present in the action menu.
+    const moreActions = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.moreActions"]'
+    )!;
+    expect(moreActions).not.toBeNull();
+    await act(async () => moreActions.click());
+    expect(document.querySelector('[data-ui="gallery.videoReview.newProject"]')).not.toBeNull();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('updates preview settings and fullscreen labels on live locale change on a paused editor', async () => {
+  const fixture = createEditorFixture(integration);
+  integration.useRealTranslations = true;
+  try {
+    await prepareGalleryTranslations('en');
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.flush();
+
+    const previewSettings = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.previewSettings"]'
+    )!;
+    const fullscreen = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.fullscreen"]'
+    )!;
+    const video = fixture.host.querySelector<HTMLVideoElement>(
+      '[data-ui="gallery.videoReview.stage"] video'
+    )!;
+    expect(previewSettings).not.toBeNull();
+    expect(fullscreen).not.toBeNull();
+    expect(video).not.toBeNull();
+
+    const enPreviewSettings = translate('gallery.videoReview.previewSettings');
+    const enFullscreen = translate('videoEditor.stage.enterFullscreen');
+    expect(enPreviewSettings).not.toBe('gallery.videoReview.previewSettings');
+    expect(enFullscreen).not.toBe('videoEditor.stage.enterFullscreen');
+    expect(previewSettings.getAttribute('aria-label')).toBe(enPreviewSettings);
+    expect(previewSettings.getAttribute('title')).toBe(enPreviewSettings);
+    expect(fullscreen.getAttribute('aria-label')).toBe(enFullscreen);
+    expect(fullscreen.getAttribute('title')).toBe(enFullscreen);
+    expect(video.paused).toBe(true);
+    expect(video.play).not.toHaveBeenCalled();
+
+    const revisionBefore = fixture.snapshot.workspace.revision;
+    await act(async () => {
+      await setLocalePreference('ru');
+    });
+    await vi.waitFor(() => expect(document.documentElement.lang).toBe('ru'));
+
+    const ruPreviewSettings = translate('gallery.videoReview.previewSettings');
+    const ruFullscreen = translate('videoEditor.stage.enterFullscreen');
+    expect(ruPreviewSettings).not.toBe(enPreviewSettings);
+    expect(ruPreviewSettings).not.toBe('gallery.videoReview.previewSettings');
+    expect(ruFullscreen).not.toBe(enFullscreen);
+    expect(ruFullscreen).not.toBe('videoEditor.stage.enterFullscreen');
+
+    expect(previewSettings.getAttribute('aria-label')).toBe(ruPreviewSettings);
+    expect(previewSettings.getAttribute('title')).toBe(ruPreviewSettings);
+    expect(fullscreen.getAttribute('aria-label')).toBe(ruFullscreen);
+    expect(fullscreen.getAttribute('title')).toBe(ruFullscreen);
+    expect(video.paused).toBe(true);
+    expect(video.play).not.toHaveBeenCalled();
+    expect(fixture.snapshot.workspace.revision).toBe(revisionBefore);
+  } finally {
+    await fixture.cleanup();
+    integration.useRealTranslations = false;
+    await setLocalePreference('en');
   }
 });

@@ -1146,7 +1146,6 @@ function CursorMotionPill({
         <span
           key={edge}
           data-motion-edge={edge}
-          style={pointMarkers.length > 0 ? { top: 11 } : undefined}
           className={`${reviewTimelineResizeHandleClassName} ${edge === 'start' ? 'left-0' : 'right-0'}`}
         />
       ))}

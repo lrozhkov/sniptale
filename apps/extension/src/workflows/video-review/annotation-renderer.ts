@@ -40,6 +40,7 @@ import {
 } from '../../features/video/review/annotation-effects/layout';
 import {
   projectReviewAnnotationEffect,
+  resolveReviewAnnotationPhaseTiming,
   sampleReviewAnnotationEffect,
   resolveUpcomingReviewAnnotationEffectSlice,
 } from '../../features/video/review/annotation-effects/timing';
@@ -111,12 +112,13 @@ export function planReviewAnnotationFrame(args: {
   )
     throw new Error('Annotation raster inputs are unavailable.');
   if (!instance.enabled) return null;
-  if (!reviewAnnotationEffectMatchesDocument(instance, document))
+  if (!reviewAnnotationEffectMatchesDocument(instance, document, args.snapshot.sha256))
     throw new Error('Annotation controls are unavailable.');
   const clock = sampleReviewAnnotationEffect(
     projectReviewAnnotationEffect(instance, args.segments),
     animationRuntimeDuration(document),
-    args.time
+    args.time,
+    resolveReviewAnnotationPhaseTiming(document, instance.phaseTempo, args.snapshot.sha256)
   );
   if (!clock) return null;
   const box = resolveReviewAnnotationEffectBox(instance.transform, plane);

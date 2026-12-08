@@ -137,3 +137,96 @@ it('previews time on ruler, objects and empty lanes but clears for gutter, drag 
     vi.unstubAllGlobals();
   }
 });
+
+it('suppresses redundant clears without active pointer, on option changes, or drags', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div'),
+    root = createRoot(host),
+    preview = vi.fn();
+  function Harness({
+    zoom = 1,
+    busy = false,
+    sourceRangeTool = false,
+  }: {
+    zoom?: number;
+    busy?: boolean;
+    sourceRangeTool?: boolean;
+  }) {
+    const hover = useReviewTimelineHover({
+      onPreview: preview,
+      busy,
+      duration: 10,
+      gutter: 100,
+      width: 1000,
+      zoom,
+      focusEnabled: false,
+      originalEnabled: false,
+      sourceRangeTool,
+      snapRangePreview: false,
+      boundaries: undefined,
+    });
+    return (
+      <div data-plane onPointerMove={hover.move} onPointerLeave={hover.clear}>
+        <div data-ui="gallery.videoReview.ruler" />
+        <div data-ui="gallery.videoReview.editBlock">
+          <button>cut</button>
+        </div>
+      </div>
+    );
+  }
+  try {
+    await act(async () => root.render(<Harness />));
+    // No pointer has entered the timeline yet; initial mount and option updates must not emit redundant null clears.
+    expect(preview).not.toHaveBeenCalled();
+    await act(async () => root.render(<Harness zoom={2} sourceRangeTool />));
+    expect(preview).not.toHaveBeenCalled();
+
+    const plane = host.querySelector<HTMLDivElement>('[data-plane]')!;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1100, 400));
+    const ruler = host.querySelector('[data-ui="gallery.videoReview.ruler"]')!;
+    const block = host.querySelector('[data-ui="gallery.videoReview.editBlock"]')!;
+    const move = async (target: Element, x: number, buttons = 0) =>
+      act(async () => {
+        target.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: x, buttons }));
+      });
+
+    // Establish one active hover sample, then clear it once.
+    await move(ruler, 600);
+    expect(preview).toHaveBeenLastCalledWith(5);
+    await act(async () =>
+      plane.dispatchEvent(
+        new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body })
+      )
+    );
+    expect(preview).toHaveBeenLastCalledWith(null);
+    preview.mockClear();
+
+    // Repeated leaves, gutter moves, active-drag pointermoves, and busy moves while already cleared must be no-ops.
+    for (let i = 0; i < 2; i++) {
+      await act(async () =>
+        plane.dispatchEvent(
+          new MouseEvent('pointerout', { bubbles: true, relatedTarget: document.body })
+        )
+      );
+    }
+    for (const x of [50, 40, 20]) {
+      await move(plane, x);
+    }
+    for (const [target, x] of [
+      [block, 400],
+      [block, 450],
+      [ruler, 500],
+      [ruler, 550],
+    ] as const) {
+      await move(target, x, 1);
+    }
+    await act(async () => root.render(<Harness zoom={2} sourceRangeTool busy />));
+    await move(ruler, 600);
+
+    expect(preview).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});

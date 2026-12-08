@@ -8,6 +8,7 @@ import { useReviewZoomPreview, type useReviewZoomEditor } from './zoom-editor';
 import {
   startTransition,
   useLayoutEffect,
+  useMemo,
   useRef,
   useSyncExternalStore,
   type ReactNode,
@@ -18,7 +19,11 @@ import type { createReviewTimeMap } from '../../features/video/review/timeline';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
 import type { CursorFocusTimelineKey } from '../../features/video/project/cursor-focus-path/timeline';
-import type { ReviewAnnotation, ReviewSelection } from '../../features/video/review/types';
+import type {
+  ReviewAnnotation,
+  ReviewSelection,
+  ReviewTransitionSettings,
+} from '../../features/video/review/types';
 import type { ReviewBeforeAction } from './note-transitions';
 import type { ReviewTransportPosition, ReviewTransportVisualStart } from './transport';
 import type { QuickPreviewPreferences } from '../../features/video/preview/quick-preferences';
@@ -179,6 +184,12 @@ type PreviewProps = ReviewPreviewInputs & {
   watermarkEditingAvailability?: ReviewWatermarkEditingAvailability | undefined;
   annotationMagnetEnabled?: boolean | undefined;
   previewOverlay?: ReactNode;
+  cutTransitionPreview?:
+    | {
+        read(): { editId: string; transition: ReviewTransitionSettings } | null;
+        subscribe(listener: () => void): () => void;
+      }
+    | undefined;
   previewPreferences?: QuickPreviewPreferences | undefined;
   onPreviewRendererStatus?: ((status: ReviewPreviewRendererStatus | null) => void) | undefined;
   onPresentedTime?: ((identity: string, resultTime: number) => void) | undefined;
@@ -317,6 +328,27 @@ function ReviewPreviewStage(
     overlays.hoveredAnnotation?.subscribe ?? subscribeEmptyHoveredAnnotation,
     overlays.hoveredAnnotation?.read ?? readEmptyHoveredAnnotation
   );
+  const cutTransitionPreview = useSyncExternalStore(
+    props.cutTransitionPreview?.subscribe ?? subscribeEmptyHoveredAnnotation,
+    props.cutTransitionPreview?.read ?? readEmptyHoveredAnnotation
+  );
+  const cutEdits = useMemo(() => {
+    if (
+      !overlays.advanced ||
+      !cutTransitionPreview ||
+      overlays.selection?.kind !== 'edit' ||
+      overlays.selection.id !== cutTransitionPreview.editId
+    )
+      return scene.edits;
+    let changed = false;
+    const next = scene.edits.map((edit) => {
+      if (edit.kind !== 'cut' || edit.id !== cutTransitionPreview.editId || !edit.transition)
+        return edit;
+      changed = true;
+      return { ...edit, transition: cutTransitionPreview.transition };
+    });
+    return changed ? next : scene.edits;
+  }, [scene.edits, overlays.advanced, overlays.selection, cutTransitionPreview]);
   const stageTime = request.timeMap.timelineToSource(sample.resultTime) ?? sample.sourceTime;
   const region = overlays.hoveredAnnotation
     ? reviewAnnotationDisplayRegion(
@@ -427,7 +459,7 @@ function ReviewPreviewStage(
         readTimeMap: request.readTimeMap,
         file: request.file,
         duration: scene.source.duration,
-        edits: scene.edits,
+        edits: cutEdits,
         time: sample.resultTime,
         renderedRange: request.renderedRange,
       }}

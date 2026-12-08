@@ -159,11 +159,7 @@ export const planeTimeFromBounds = (
     )
   );
 
-export const planeTime = (
-  event: React.PointerEvent<HTMLDivElement>,
-  duration: number,
-  gutter: number
-) =>
+const planeTime = (event: React.PointerEvent<HTMLDivElement>, duration: number, gutter: number) =>
   planeTimeFromBounds(event.currentTarget.getBoundingClientRect(), event.clientX, duration, gutter);
 
 /** The same hit zones drive both the gesture and its cursor/hover preview. */

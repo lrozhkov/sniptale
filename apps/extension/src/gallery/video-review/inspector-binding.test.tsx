@@ -69,6 +69,7 @@ vi.mock('./inspector', () => ({
     onOpenVideoEditor(): void;
     onBack(): void;
     onClose(): void;
+    onProject?(): void;
     message: string | null;
     scene: ReactNode;
     speech: ReactNode;
@@ -79,6 +80,7 @@ vi.mock('./inspector', () => ({
     <div>
       <button onClick={props.onBack}>Back</button>
       <button onClick={props.onClose}>Close</button>
+      <button onClick={props.onProject}>Inspector back</button>
       <button onClick={props.onOpenVideoEditor}>Continue in full editor</button>
       <p role="status">{props.message}</p>
       {sceneProbe.enabled ? props.scene : null}
@@ -940,12 +942,14 @@ async function checkHistoryPlaybackIsolation(
   const seek = vi.fn(),
     pause = vi.fn(),
     select = vi.fn(),
-    section = vi.fn();
+    section = vi.fn(),
+    onProject = vi.fn();
   const beforeAction = vi.fn((action: () => void) => action());
   const video = document.createElement('video');
   vi.spyOn(video, 'pause').mockImplementation(pause);
   const current: ComponentProps<typeof ReviewInspectorBinding> = {
     ...props,
+    onProject,
     navigation: { ...props.navigation, setSection: section },
     state: {
       ...props.state,
@@ -977,8 +981,12 @@ async function checkHistoryPlaybackIsolation(
       />
     )
   );
-  await act(async () => selectedProbe.mock.lastCall![0].onOpenHistory());
-  expect(section).toHaveBeenLastCalledWith('history');
+  expect(selectedProbe.mock.lastCall![0].onOpenHistory).toBeUndefined();
+  const inspectorBack = [...host.querySelectorAll('button')].find(
+    (node) => node.textContent === 'Inspector back'
+  )!;
+  await act(async () => inspectorBack.click());
+  expect(onProject).toHaveBeenCalledOnce();
   expect(pause).toHaveBeenCalledOnce();
   expect(seek).not.toHaveBeenCalled();
   const blocked = { ...current, state: { ...current.state, beforeAction: vi.fn() } };

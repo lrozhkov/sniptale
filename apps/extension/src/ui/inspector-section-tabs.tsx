@@ -43,6 +43,13 @@ function tabBasePositions(element: HTMLElement, moves: TabMotion['animations']) 
   );
 }
 
+function syncSlotProperty(slot: HTMLElement, name: string, value: string | null): boolean {
+  if ((value ?? '') === slot.style.getPropertyValue(name)) return false;
+  if (value === null) slot.style.removeProperty(name);
+  else slot.style.setProperty(name, value);
+  return true;
+}
+
 /** Reports whether the selected track tab hides its caption or clips it in the rendered DOM. */
 function measureTrackActiveLabelClipped(
   element: HTMLElement,
@@ -50,11 +57,13 @@ function measureTrackActiveLabelClipped(
   value: string,
   items: readonly { id: string }[],
   layout: TrackTabLayout,
-  fallbackClipped: readonly boolean[] | null
+  fallbackClipped: readonly boolean[] | null,
+  allowDomRead = true
 ): boolean {
   if (layout === 'icons') return true;
   const activeIndex = items.findIndex((item) => item.id === value);
   if (activeIndex < 0) return false;
+  if (!allowDomRead) return fallbackClipped?.[activeIndex] ?? true;
   const activeButton = [...element.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
     (button) => button.id === `${id}-${value}-tab`
   );
@@ -104,6 +113,8 @@ export function InspectorSectionTabs({
   const [focusRevision, setFocusRevision] = useState(0);
   const pendingFocus = useRef<string | null>(null);
   const motion = useRef<TabMotion>({ base: new Map(), before: null, animations: new Map() });
+  const committedValue = useRef(value);
+  const trackLayoutRef = useRef<TrackTabLayout>(trackLayout);
   const trackFitClipped = useRef<boolean[] | null>(null);
   const activeTrackState = useRef({
     id,
@@ -144,7 +155,7 @@ export function InspectorSectionTabs({
       );
       const slots = element.querySelectorAll<HTMLElement>('[data-inspector-tab-motion]');
       slots.forEach((slot, index) =>
-        slot.style.setProperty('--review-tab-caption-width', `${widths[index]}px`)
+        syncSlotProperty(slot, '--review-tab-caption-width', `${widths[index]}px`)
       );
       setExpandedLabels(
         widths.reduce((sum, width) => sum + width, 0) + (widths.length - 1) * 2 <= availableWidth
@@ -162,7 +173,22 @@ export function InspectorSectionTabs({
       const slots = element.querySelectorAll<HTMLElement>('[data-inspector-tab-motion]');
       const availableWidth = element.clientWidth;
       if (!availableWidth) return;
-      const commitTrackFit = (nextLayout: TrackTabLayout, fallbackClipped: boolean[] | null) => {
+      const commitTrackFit = (
+        nextLayout: TrackTabLayout,
+        fallbackClipped: boolean[] | null,
+        widths: readonly number[] | null
+      ) => {
+        let wroteWidths = false;
+        slots.forEach((slot, index) => {
+          const width = widths?.[index];
+          if (
+            syncSlotProperty(slot, '--review-tab-width', width === undefined ? null : `${width}px`)
+          ) {
+            wroteWidths = true;
+          }
+        });
+        const layoutChanged = nextLayout !== trackLayoutRef.current;
+        trackLayoutRef.current = nextLayout;
         trackFitClipped.current = fallbackClipped;
         setTrackLayout(nextLayout);
         const {
@@ -179,7 +205,8 @@ export function InspectorSectionTabs({
               currentValue,
               currentItems,
               nextLayout,
-              fallbackClipped
+              fallbackClipped,
+              !wroteWidths && !layoutChanged
             )
           );
         }
@@ -214,20 +241,18 @@ export function InspectorSectionTabs({
           });
           const totalCompactLabels = compactLabelWidths.reduce((sum, width) => sum + width, 0);
           if (totalCompactLabels <= innerWidth) {
-            slots.forEach((slot, index) =>
-              slot.style.setProperty('--review-tab-width', `${compactLabelWidths[index]}px`)
-            );
             commitTrackFit(
               'labels-compact',
-              labels.map(() => false)
+              labels.map(() => false),
+              compactLabelWidths
             );
             return;
           }
         }
-        slots.forEach((slot) => slot.style.removeProperty('--review-tab-width'));
         commitTrackFit(
           'icons',
-          labels.map(() => true)
+          labels.map(() => true),
+          null
         );
         return;
       }
@@ -238,19 +263,17 @@ export function InspectorSectionTabs({
           availableWidth < 400 &&
           (!requireFullTrackLabels || naturalWidths.every((width) => width <= equalWidth))
         ) {
-          slots.forEach((slot) => slot.style.removeProperty('--review-tab-width'));
           commitTrackFit(
             'labels-equal',
-            naturalWidths.map((natural) => natural > equalWidth)
+            naturalWidths.map((natural) => natural > equalWidth),
+            null
           );
           return;
         }
-        slots.forEach((slot, index) =>
-          slot.style.setProperty('--review-tab-width', `${naturalWidths[index]}px`)
-        );
         commitTrackFit(
           'labels',
-          labels.map(() => false)
+          labels.map(() => false),
+          naturalWidths
         );
         return;
       }
@@ -280,26 +303,33 @@ export function InspectorSectionTabs({
           if (extra > 0) extra -= 1;
         }
       }
-      slots.forEach((slot, index) =>
-        slot.style.setProperty('--review-tab-width', `${assigned[index]}px`)
-      );
       commitTrackFit(
         'labels',
-        naturalWidths.map((natural, index) => assigned[index]! < natural)
+        naturalWidths.map((natural, index) => assigned[index]! < natural),
+        assigned
       );
     };
     const fit = isTrack ? fitTrack : fitDefault;
     fit();
     const refresh = () => {
       fit();
-      if (isDefault) motion.current.base = tabBasePositions(element, motion.current.animations);
+      if (isDefault) {
+        if (motion.current.base.size > 0) {
+          motion.current.base = tabBasePositions(element, motion.current.animations);
+        } else {
+          motion.current.before = null;
+        }
+      }
     };
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(refresh);
     observer?.observe(element);
     let disposed = false;
-    void document.fonts?.ready.then(() => {
-      if (!disposed) refresh();
-    });
+    const fonts = document.fonts;
+    if (fonts && fonts.status !== 'loaded') {
+      void fonts.ready.then(() => {
+        if (!disposed) refresh();
+      });
+    }
     return () => {
       disposed = true;
       observer?.disconnect();
@@ -328,16 +358,19 @@ export function InspectorSectionTabs({
         id,
         value,
         currentItems,
-        trackLayout,
-        trackFitClipped.current
+        trackLayoutRef.current,
+        trackFitClipped.current,
+        false
       )
     );
   }, [isTrack, trackWorkspaceVisible, trackLayout, value, itemsKey, labelsKey, id]);
 
   useLayoutEffect(() => {
+    committedValue.current = value;
     if (!isDefault) return;
     const before = motion.current.before;
     motion.current.before = null;
+    if (!before && motion.current.base.size === 0) return;
     const element = navigation.current;
     const base = element
       ? tabBasePositions(element, motion.current.animations)
@@ -398,6 +431,20 @@ export function InspectorSectionTabs({
 
   const choose = (next: string) => {
     if (next === value) return;
+    if (isDefault && motion.current.base.size === 0) {
+      const canAnimate =
+        items.length <= 8 && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      onChange(next);
+      if (
+        canAnimate &&
+        navigation.current &&
+        committedValue.current === value &&
+        motion.current.base.size === 0
+      ) {
+        motion.current.before = tabBasePositions(navigation.current, motion.current.animations);
+      }
+      return;
+    }
     if (isDefault) {
       // Native progress includes the owned easing; command capture needs no layout read.
       motion.current.before = new Map(

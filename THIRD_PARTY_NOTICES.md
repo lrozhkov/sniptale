@@ -139,7 +139,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 
 | Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
 | --- | --- | --- | --- |
-| `apps/extension/public/video-effects/animations/frame.sniptale-animation.json` | https://github.com/googlefonts/golos-text | `17bb58fb69aec2dfb047a2ebf52534023e9b688c97a6b7ac795b0a72912c2063` | `d4a52d535d3fc657ca5387b8ec97bcfdde6e8dae2b8e0e8f29871477c18a42a3` |
+| `apps/extension/public/video-effects/animations/frame.sniptale-animation.json` | https://github.com/googlefonts/golos-text | `17bb58fb69aec2dfb047a2ebf52534023e9b688c97a6b7ac795b0a72912c2063` | `9a429d98472d0f19a8e1e4a05d67fda88afb8c45c858fc384ad2a0e71bc0b860` |
 | `apps/extension/src/features/video/project/effect-bundle/fixtures/retained/callout.sniptale-animation.json` | https://github.com/googlefonts/golos-text | `17bb58fb69aec2dfb047a2ebf52534023e9b688c97a6b7ac795b0a72912c2063` | `7638aac7a193c14792950668081a780685c2995a12206e4b446c5c600ef17cce` |
 
 ## Klecks raster algorithms
@@ -175,7 +175,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 
 | Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
 | --- | --- | --- | --- |
-| `apps/extension/public/video-effects/animations/interview-center.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/cormorantgaramond | `b20b7d9626dd956b2c5e558692ad328b1f19e3275e2782db4fa07670d83f35e0` | `4a5cbfe04c12fab3543faa7a7d5cc9720d72957e28b0f6cad73fc4cdea92a7be` |
+| `apps/extension/public/video-effects/animations/interview-center.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/cormorantgaramond | `b20b7d9626dd956b2c5e558692ad328b1f19e3275e2782db4fa07670d83f35e0` | `0535a83e3cca5bceae52f19f1405c9611c19a8ef921e49e19b60fc5b0c5418fe` |
 
 ## inter renamed static Lottie fonts
 
@@ -192,14 +192,14 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 
 | Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
 | --- | --- | --- | --- |
-| `apps/extension/public/video-effects/animations/arrow.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `79f181cc9688ba40a2c8f909ce676cf20720083d42dedc5879819b33367b4ed0` |
-| `apps/extension/public/video-effects/animations/chapters.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `5dd4bdd697fa9448c61c29a2644991ba4206932f7b20ab7871fcaf900ba5f156` |
-| `apps/extension/public/video-effects/animations/interview-center.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `4a5cbfe04c12fab3543faa7a7d5cc9720d72957e28b0f6cad73fc4cdea92a7be` |
-| `apps/extension/public/video-effects/animations/interview-rule.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `e2451fec7f6b7b4e045ff89f7f6eed80cf5fa28884254c281f1d6e883a90bec5` |
-| `apps/extension/public/video-effects/animations/interview-tag.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `7b91ef1e0b0bb3d21852ef0b11277a21398afd577d758382d4995eab0383114d` |
-| `apps/extension/public/video-effects/animations/leader-labels.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `d0dce7cc72a7200002e8f1e707228af11e5f8062fb42bd17e80769a0e50073c1` |
-| `apps/extension/public/video-effects/animations/lower-third.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `b17b459cf113a64724ffe4eda1dfb8c8b5c2c7a5595dde6bafff81244d6b96bb` |
-| `apps/extension/public/video-effects/animations/title.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `b36c7f557c72d4d2329f85b86a91ce0d959a1432476a0f64b20377104636e3d5` |
+| `apps/extension/public/video-effects/animations/arrow.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `55c560185fb272fbd369fdd505815e05afd1e21433a94635cd74cfd8f43f93cf` |
+| `apps/extension/public/video-effects/animations/chapters.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `b3fb9b223800b9893cdc053548359d4b710e411af37ac03a99b944ebc0fa705a` |
+| `apps/extension/public/video-effects/animations/interview-center.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `0535a83e3cca5bceae52f19f1405c9611c19a8ef921e49e19b60fc5b0c5418fe` |
+| `apps/extension/public/video-effects/animations/interview-rule.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `741e564042342da9ca271672c59cb67c333418edc6bb3958a124cd320873c8d2` |
+| `apps/extension/public/video-effects/animations/interview-tag.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `abaa0a9fd3f33566653b9e0604bd6eeb2f1608f6e8fa2515e8a1e75f5591def8` |
+| `apps/extension/public/video-effects/animations/leader-labels.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `11b6d0979ff9896ba0a91d6693ecea5bdb5a2d03ef2232b44e93ed289fd86bd8` |
+| `apps/extension/public/video-effects/animations/lower-third.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `9c2215ed8eab46cd74122a7fef78c1c8d48900999cb090e86b9023197dca763e` |
+| `apps/extension/public/video-effects/animations/title.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `90a8adc9f0509dbafc5fe8c92049ef0fc29d3e553aba1a085516f674fbfefa0d` |
 
 ## Opus Motion animation adaptations
 
@@ -216,14 +216,14 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 
 | Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
 | --- | --- | --- | --- |
-| `apps/extension/public/video-effects/animations/arrow.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `c2cb9e7c430c51666be1bdb15e0afed1a5be8fd6085dbf3ca5d9a50f847ae4a6` | `79f181cc9688ba40a2c8f909ce676cf20720083d42dedc5879819b33367b4ed0` |
-| `apps/extension/public/video-effects/animations/chapters.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `5dd4bdd697fa9448c61c29a2644991ba4206932f7b20ab7871fcaf900ba5f156` |
-| `apps/extension/public/video-effects/animations/interview-center.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `4a5cbfe04c12fab3543faa7a7d5cc9720d72957e28b0f6cad73fc4cdea92a7be` |
-| `apps/extension/public/video-effects/animations/interview-rule.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `e2451fec7f6b7b4e045ff89f7f6eed80cf5fa28884254c281f1d6e883a90bec5` |
-| `apps/extension/public/video-effects/animations/interview-tag.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `7b91ef1e0b0bb3d21852ef0b11277a21398afd577d758382d4995eab0383114d` |
-| `apps/extension/public/video-effects/animations/leader-labels.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `e09eee6432facf8f5cfa08719a4acb36e0abe807624ec1a810658ade0718f9fd` | `d0dce7cc72a7200002e8f1e707228af11e5f8062fb42bd17e80769a0e50073c1` |
-| `apps/extension/public/video-effects/animations/lower-third.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `b17b459cf113a64724ffe4eda1dfb8c8b5c2c7a5595dde6bafff81244d6b96bb` |
-| `apps/extension/public/video-effects/animations/title.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `b36c7f557c72d4d2329f85b86a91ce0d959a1432476a0f64b20377104636e3d5` |
+| `apps/extension/public/video-effects/animations/arrow.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `c2cb9e7c430c51666be1bdb15e0afed1a5be8fd6085dbf3ca5d9a50f847ae4a6` | `55c560185fb272fbd369fdd505815e05afd1e21433a94635cd74cfd8f43f93cf` |
+| `apps/extension/public/video-effects/animations/chapters.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `b3fb9b223800b9893cdc053548359d4b710e411af37ac03a99b944ebc0fa705a` |
+| `apps/extension/public/video-effects/animations/interview-center.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `0535a83e3cca5bceae52f19f1405c9611c19a8ef921e49e19b60fc5b0c5418fe` |
+| `apps/extension/public/video-effects/animations/interview-rule.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `741e564042342da9ca271672c59cb67c333418edc6bb3958a124cd320873c8d2` |
+| `apps/extension/public/video-effects/animations/interview-tag.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `abaa0a9fd3f33566653b9e0604bd6eeb2f1608f6e8fa2515e8a1e75f5591def8` |
+| `apps/extension/public/video-effects/animations/leader-labels.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `e09eee6432facf8f5cfa08719a4acb36e0abe807624ec1a810658ade0718f9fd` | `11b6d0979ff9896ba0a91d6693ecea5bdb5a2d03ef2232b44e93ed289fd86bd8` |
+| `apps/extension/public/video-effects/animations/lower-third.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `9c2215ed8eab46cd74122a7fef78c1c8d48900999cb090e86b9023197dca763e` |
+| `apps/extension/public/video-effects/animations/title.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `90a8adc9f0509dbafc5fe8c92049ef0fc29d3e553aba1a085516f674fbfefa0d` |
 
 ## Pixi Filters source image kernels v6.1.5
 

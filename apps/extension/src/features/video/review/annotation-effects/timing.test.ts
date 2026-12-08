@@ -368,3 +368,196 @@ it('resolves anchored text elapsed time identically to projected slices across C
     expect(segmentReads - readsBefore).toBeLessThanOrEqual(maxReadsPerLookup);
   }
 });
+
+it('samples piecewise enter, hold, exit and end-hold phase tempo without stretching clip duration', () => {
+  const sampleWithPhase = sampleReviewAnnotationEffect as (
+    projection: ReturnType<typeof projectReviewAnnotationEffect>,
+    documentDuration: number,
+    globalResultTime: number,
+    phaseTiming?: {
+      enterEnd: number;
+      exitStart: number;
+      tempo?: { enter?: number; hold?: number; exit?: number };
+    }
+  ) => ReturnType<typeof sampleReviewAnnotationEffect>;
+
+  const segments = buildReviewTimeMap(20, []);
+  const documentDuration = 5;
+  const projection = projectReviewAnnotationEffect({ start: 2, end: 10 }, segments);
+  const phaseTiming = {
+    enterEnd: 1,
+    exitStart: 4,
+    tempo: { enter: 2, hold: 0.5, exit: 4 },
+  };
+
+  // Enter [0, 0.5s clip): u = 0.25 -> time = 0.5, rate = 2.
+  const inEnter = sampleWithPhase(projection, documentDuration, 2.25, phaseTiming);
+  expect(inEnter).not.toBeNull();
+  expect(inEnter!.time).toBeCloseTo(0.5, 9);
+  expect(inEnter!.progress).toBeCloseTo(0.1, 9);
+  expect(inEnter!.playbackRate).toBeCloseTo(2, 9);
+
+  // Exact enter->hold boundary u = 0.5 -> time = 1, rate = 0.5.
+  const atHoldStart = sampleWithPhase(projection, documentDuration, 2.5, phaseTiming);
+  expect(atHoldStart).not.toBeNull();
+  expect(atHoldStart!.time).toBeCloseTo(1, 9);
+  expect(atHoldStart!.progress).toBeCloseTo(0.2, 9);
+  expect(atHoldStart!.playbackRate).toBeCloseTo(0.5, 9);
+
+  // Hold [0.5s, 6.5s clip): u = 2.5 -> time = 1 + (2.5 - 0.5) * 0.5 = 2, rate = 0.5.
+  const inHold = sampleWithPhase(projection, documentDuration, 4.5, phaseTiming);
+  expect(inHold).not.toBeNull();
+  expect(inHold!.time).toBeCloseTo(2, 9);
+  expect(inHold!.progress).toBeCloseTo(0.4, 9);
+  expect(inHold!.playbackRate).toBeCloseTo(0.5, 9);
+
+  // Exit [6.5s, 6.75s clip): u = 6.625 -> time = 4 + (6.625 - 6.5) * 4 = 4.5, rate = 4.
+  const inExit = sampleWithPhase(projection, documentDuration, 8.625, phaseTiming);
+  expect(inExit).not.toBeNull();
+  expect(inExit!.time).toBeCloseTo(4.5, 9);
+  expect(inExit!.progress).toBeCloseTo(0.9, 9);
+  expect(inExit!.playbackRate).toBeCloseTo(4, 9);
+
+  // End-hold u >= 6.75s: clamps to documentDuration while clip remains active, ends at clip.end.
+  const inEndHold = sampleWithPhase(projection, documentDuration, 9.5, phaseTiming);
+  expect(inEndHold).not.toBeNull();
+  expect(inEndHold!.time).toBeCloseTo(5, 9);
+  expect(inEndHold!.progress).toBeCloseTo(1, 9);
+  expect(sampleWithPhase(projection, documentDuration, 10, phaseTiming)).toBeNull();
+
+  // No clip stretch: slow tempo never extends the clip past its authored end.
+  const shortClip = projectReviewAnnotationEffect({ start: 2, end: 6 }, segments);
+  expect(
+    sampleWithPhase(shortClip, documentDuration, 5.5, {
+      enterEnd: 1,
+      exitStart: 4,
+      tempo: { enter: 0.25, hold: 0.25, exit: 0.25 },
+    })?.time
+  ).toBeCloseTo(0.875, 9);
+  expect(
+    sampleWithPhase(shortClip, documentDuration, 6, {
+      enterEnd: 1,
+      exitStart: 4,
+      tempo: { enter: 0.25, hold: 0.25, exit: 0.25 },
+    })
+  ).toBeNull();
+
+  // Default tempo (1x or omitted) matches baseline sampling identically.
+  for (const t of [2.25, 4.5, 6.9, 9.5]) {
+    expect(
+      sampleWithPhase(projection, documentDuration, t, {
+        enterEnd: 1,
+        exitStart: 4,
+        tempo: { enter: 1, hold: 1, exit: 1 },
+      })
+    ).toEqual(sampleReviewAnnotationEffect(projection, documentDuration, t));
+  }
+
+  // Invalid phase boundaries or out-of-range tempo multipliers throw.
+  for (const bad of [
+    { enterEnd: 4, exitStart: 1, tempo: { enter: 2 } },
+    { enterEnd: -0.1, exitStart: 4, tempo: { enter: 2 } },
+    { enterEnd: 1, exitStart: 5.1, tempo: { enter: 2 } },
+    { enterEnd: 1, exitStart: 4, tempo: { enter: 0.2 } },
+    { enterEnd: 1, exitStart: 4, tempo: { exit: 5 } },
+  ]) {
+    expect(() => sampleWithPhase(projection, documentDuration, 3, bad)).toThrow();
+  }
+});
+
+it('preserves piecewise phase tempo across cuts, speed, freeze, and visualAnchor without restarting', () => {
+  const sampleWithPhase = sampleReviewAnnotationEffect as (
+    projection: ReturnType<typeof projectReviewAnnotationEffect>,
+    documentDuration: number,
+    globalResultTime: number,
+    phaseTiming?: {
+      enterEnd: number;
+      exitStart: number;
+      tempo?: { enter?: number; hold?: number; exit?: number };
+    }
+  ) => ReturnType<typeof sampleReviewAnnotationEffect>;
+
+  const segments = buildReviewTimeMap(12, [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 2,
+      end: 2,
+      requestedStart: 2,
+      requestedEnd: 2,
+      duration: 1,
+      frameTime: 2,
+      frameDuration: 0.04,
+    },
+    { id: 'cut', kind: 'cut', start: 4, end: 6, requestedStart: 4, requestedEnd: 6 },
+    {
+      id: 'speed',
+      kind: 'speed',
+      start: 6,
+      end: 10,
+      requestedStart: 6,
+      requestedEnd: 10,
+      rate: 2,
+      audio: 'mute',
+    },
+  ]);
+  const projection = projectReviewAnnotationEffect({ start: 1, end: 11 }, segments);
+  const phaseTiming = {
+    enterEnd: 1.5,
+    exitStart: 3.5,
+    tempo: { enter: 0.5, hold: 2, exit: 2 },
+  };
+
+  // Inside freeze slice [2, 3): elapsed u = 1.5 -> enter at 0.5x => time = 0.75.
+  const duringFreeze = sampleWithPhase(projection, 5, 2.5, phaseTiming);
+  expect(duringFreeze?.time).toBeCloseTo(0.75, 9);
+  expect(duringFreeze?.progress).toBeCloseTo(0.15, 9);
+  expect(duringFreeze?.playbackRate).toBeCloseTo(0.5, 9);
+
+  // Before cut seam [3, 5): elapsed u = 3.5 -> hold at 2x => time = 1.5 + 0.5 * 2 = 2.5.
+  const beforeCut = sampleWithPhase(projection, 5, 4.5, phaseTiming);
+  expect(beforeCut?.time).toBeCloseTo(2.5, 9);
+  expect(beforeCut?.progress).toBeCloseTo(0.5, 9);
+  expect(beforeCut?.playbackRate).toBeCloseTo(2, 9);
+
+  // Immediately after cut seam inside speed slice [5, 7): elapsed u = 4.25 -> exit at 2x => time = 4.0.
+  const afterCut = sampleWithPhase(projection, 5, 5.25, phaseTiming);
+  expect(afterCut?.time).toBeCloseTo(4, 9);
+  expect(afterCut?.progress).toBeCloseTo(0.8, 9);
+  expect(afterCut?.playbackRate).toBeCloseTo(2, 9);
+
+  // End-hold inside speed slice [5, 7): elapsed u = 5.5 >= 4.75 -> clamps at documentDuration = 5.
+  const endHold = sampleWithPhase(projection, 5, 6.5, phaseTiming);
+  expect(endHold?.time).toBeCloseTo(5, 9);
+  expect(endHold?.progress).toBeCloseTo(1, 9);
+  expect(sampleWithPhase(projection, 5, 8, phaseTiming)).toBeNull();
+
+  // Visual-anchored clip under 2x speed multiplies slice rate by phase rate.
+  const plainMap = buildReviewTimeMap(10, []);
+  const speedMap = buildReviewTimeMap(10, [
+    {
+      id: 'fast',
+      kind: 'speed',
+      start: 0,
+      end: 4,
+      requestedStart: 0,
+      requestedEnd: 4,
+      rate: 2,
+      audio: 'mute',
+    },
+  ]);
+  const anchored = anchorReviewVisual(
+    { start: 0, end: 4, timeDomain: 'result' as const },
+    plainMap
+  );
+  const anchoredProjection = projectReviewAnnotationEffect(anchored, speedMap);
+  const anchoredSample = sampleWithPhase(anchoredProjection, 5, 0.5, phaseTiming);
+  expect(anchoredSample?.time).toBeCloseTo(0.5, 9);
+  expect(anchoredSample?.progress).toBeCloseTo(0.1, 9);
+  expect(anchoredSample?.playbackRate).toBeCloseTo(1, 9);
+
+  // Existing text clip timing remains unaffected.
+  const textClip = createReviewAnnotationTextClip('text', 'Title', 1, 4, 0);
+  expect(resolveReviewAnnotationTextTime(textClip, 2.5)).toEqual({ elapsed: 1.5, duration: 3 });
+  expect(sampleReviewAnnotationText(textClip, 2.5)).not.toBeNull();
+});

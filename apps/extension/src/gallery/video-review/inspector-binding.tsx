@@ -85,6 +85,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type ReactNode,
 } from 'react';
@@ -163,6 +164,15 @@ type ReviewInspectorEditors = {
   editing: {
     selected: import('../../features/video/review/types').ReviewEdit | null;
     commands: ReviewInspectorEditCommands;
+    cutTransitionPreview?:
+      | {
+          read(): {
+            editId: string;
+            transition: import('../../features/video/review/types').ReviewTransitionSettings;
+          } | null;
+          subscribe(listener: () => void): () => void;
+        }
+      | undefined;
   };
   zoom: ReturnType<typeof import('./zoom-editor').useReviewZoomEditor>;
   webcam: ReturnType<typeof import('./webcam-editor').useReviewWebcamEditor>;
@@ -1171,6 +1181,9 @@ function ReviewScenePropertiesBinding({
   );
 }
 
+const readEmptyCutTransitionPreview = () => null;
+const subscribeEmptyCutTransitionPreview = () => () => {};
+
 /** Wires selected-object controls to the existing state writers and preview clock. */
 function ReviewSelectionBinding({
   selectedMarkers,
@@ -1185,6 +1198,20 @@ function ReviewSelectionBinding({
   audio: ReviewInspectorAudio;
   canvasComments: ReturnType<typeof useCanvasComments>;
 }) {
+  const cutTransitionPreview = useSyncExternalStore(
+    state.editors.editing.cutTransitionPreview?.subscribe ?? subscribeEmptyCutTransitionPreview,
+    state.editors.editing.cutTransitionPreview?.read ?? readEmptyCutTransitionPreview
+  );
+  const selectedEdit =
+    state.model.advanced.ui.mode === 'advanced' &&
+    cutTransitionPreview &&
+    state.model.activeSelection.kind === 'edit' &&
+    state.model.activeSelection.id === cutTransitionPreview.editId &&
+    state.editors.editing.selected?.kind === 'cut' &&
+    state.editors.editing.selected.id === cutTransitionPreview.editId &&
+    state.editors.editing.selected.transition
+      ? { ...state.editors.editing.selected, transition: cutTransitionPreview.transition }
+      : state.editors.editing.selected;
   const position = state.media.readPosition();
   const video = {
     get current() {
@@ -1306,7 +1333,7 @@ function ReviewSelectionBinding({
       }
       advanced={state.model.advanced}
       selection={state.model.activeSelection}
-      editing={{ ...state.editors.editing, exporter: state.output }}
+      editing={{ ...state.editors.editing, selected: selectedEdit, exporter: state.output }}
       zoom={state.editors.zoom}
       sourceStyles={state.editors.sourceStyles}
       busy={state.model.busy}

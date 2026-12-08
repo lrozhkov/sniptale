@@ -234,7 +234,7 @@ export function ReviewKeyframeMarkers({
               .filter(Boolean)
               .join(' ')
           : verticalBand === 'top'
-            ? 'top-[6px] z-20 flex h-[5px] w-3 -translate-x-1/2 items-center justify-center bg-transparent p-0'
+            ? 'top-[4px] z-20 flex h-[5px] w-3 -translate-x-1/2 items-center justify-center bg-transparent p-0'
             : [
                 'top-1/2 z-20 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rotate-45 border',
                 marker.unreachable ? 'border-dashed' : '',
@@ -290,9 +290,7 @@ export function ReviewKeyframeMarkers({
                 aria-hidden="true"
                 className={[
                   'block shrink-0 rotate-45 border',
-                  isBoundary
-                    ? 'h-2 w-2 @max-[12px]/keyframes:h-1.5 @max-[12px]/keyframes:w-1.5'
-                    : 'h-[9px] w-[9px] @max-[12px]/keyframes:h-2 @max-[12px]/keyframes:w-2',
+                  'h-2 w-2 @max-[12px]/keyframes:h-1.5 @max-[12px]/keyframes:w-1.5',
                   marker.unreachable ? 'border-dashed' : '',
                   tone,
                 ].join(' ')}

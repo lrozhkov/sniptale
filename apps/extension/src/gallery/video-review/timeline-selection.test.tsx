@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
-import { act } from 'react';
+import { act, memo } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReviewSourceLane } from './timeline-selection';
@@ -1716,4 +1716,101 @@ it('drags and cancels clipped cut transition handles from effective positions wi
     before: expect.closeTo(0.25),
     after: 0.5,
   });
+});
+
+it('updates resize guide on drag without recreating ResizeObserver or sibling lanes', async () => {
+  let observerCreations = 0;
+  let observerDisconnects = 0;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor() {
+        observerCreations++;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        observerDisconnects++;
+      }
+    }
+  );
+  let siblingRenders = 0;
+  const SiblingLane = memo(function SiblingLane() {
+    siblingRenders++;
+    return <div data-sibling-lane />;
+  });
+  const onChangeEdit = vi.fn();
+  const edit = cut(2, 4);
+  const noop = vi.fn();
+  const edits = [edit];
+  const annotations: never[] = [];
+  const boundaries = [0, 2, 4, 6, 8, 10];
+  const selection: ReviewAnchor = { kind: 'point', time: 0 };
+  const viewport = { current: null };
+
+  act(() => {
+    root.render(
+      <ReviewTimelineResizeGuide
+        hover={null}
+        viewport={viewport}
+        gutter={0}
+        width={1000}
+        duration={10}
+      >
+        <ReviewSourceLane
+          duration={10}
+          time={0}
+          selection={selection}
+          annotations={annotations}
+          edits={edits}
+          boundaries={boundaries}
+          onEdit={noop}
+          onChangeEdit={onChangeEdit}
+          onSeek={noop}
+          onSelect={noop}
+          onComment={noop}
+        />
+        <SiblingLane />
+      </ReviewTimelineResizeGuide>
+    );
+  });
+
+  const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 48));
+  const block = lane.querySelector<HTMLElement>('[data-ui="gallery.videoReview.editBlock"]')!;
+  const end = block.querySelector<HTMLElement>('[data-edge="end"]')!;
+  Object.assign(block, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  const dispatch = async (target: Element, kind: string, x: number) =>
+    act(async () => {
+      target.dispatchEvent(
+        new MouseEvent(kind, { bubbles: true, clientX: x, button: 0, altKey: true })
+      );
+    });
+
+  await dispatch(end, 'pointerdown', 400);
+  await dispatch(block, 'pointermove', 450);
+  expect(host.querySelector<HTMLElement>('[data-resizing="true"]')?.style.left).toBe('450px');
+  expect(host.querySelector('[data-ui="gallery.videoReview.resizeDuration"]')).not.toBeNull();
+
+  observerCreations = 0;
+  observerDisconnects = 0;
+  siblingRenders = 0;
+
+  for (const x of [500, 550, 600]) {
+    await dispatch(block, 'pointermove', x);
+    expect(host.querySelector<HTMLElement>('[data-resizing="true"]')?.style.left).toBe(`${x}px`);
+  }
+
+  expect(host.querySelector('[data-ui="gallery.videoReview.resizeDuration"]')).not.toBeNull();
+  expect(siblingRenders).toBe(0);
+  expect(observerCreations).toBe(0);
+  expect(observerDisconnects).toBe(0);
+
+  await dispatch(block, 'pointerup', 600);
+  expect(host.querySelector('[data-resizing="true"]')).toBeNull();
+  expect(onChangeEdit).toHaveBeenCalledExactlyOnceWith(edit, { kind: 'range', start: 2, end: 6 });
 });

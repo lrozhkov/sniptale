@@ -43,6 +43,7 @@ afterEach(() => {
   container?.remove();
   container = null;
   observerCallback = null;
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -131,6 +132,63 @@ describe('overflow hints', () => {
     expect(buttons[1]?.getAttribute('title')).toBe('Align text to center');
     expect(buttons[2]?.getAttribute('aria-label')).toBe('Right');
     expect(buttons[2]?.getAttribute('title')).toBe('Right');
+  });
+
+  it('defers initial and text-update overflow reads until ResizeObserver runs', () => {
+    let clientWidthReads = 0;
+    let scrollWidthReads = 0;
+    let scrollWidthValue = 200;
+
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      if (this.classList.contains('property-label')) {
+        clientWidthReads += 1;
+        return 120;
+      }
+      return 0;
+    });
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      if (this.classList.contains('property-label')) {
+        scrollWidthReads += 1;
+        return scrollWidthValue;
+      }
+      return 0;
+    });
+
+    act(() =>
+      root?.render(
+        <TextWithOverflowHint className="property-label" text="A very long property label" />
+      )
+    );
+    const label = container?.querySelector<HTMLElement>('.property-label');
+    if (!label || !observerCallback) throw new Error('Expected observed property label');
+
+    expect(scrollWidthReads).toBe(0);
+    expect(clientWidthReads).toBe(0);
+    expect(label.hasAttribute('title')).toBe(false);
+
+    act(() => observerCallback?.([], {} as ResizeObserver));
+    expect(label.title).toBe('A very long property label');
+
+    clientWidthReads = 0;
+    scrollWidthReads = 0;
+    act(() =>
+      root?.render(
+        <TextWithOverflowHint className="property-label" text="Updated clipped property label" />
+      )
+    );
+    expect(scrollWidthReads).toBe(0);
+    expect(clientWidthReads).toBe(0);
+
+    act(() => observerCallback?.([], {} as ResizeObserver));
+    expect(label.title).toBe('Updated clipped property label');
+
+    scrollWidthValue = 80;
+    act(() => observerCallback?.([], {} as ResizeObserver));
+    expect(label.hasAttribute('title')).toBe(false);
   });
 });
 

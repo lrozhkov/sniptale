@@ -889,3 +889,198 @@ it('matches projected intervals across rounded Freeze/Speed segment boundaries',
     expect(reviewAnnotationTextWorkFitsSegments(clips, segments)).toBe(referenceFits(clips));
   }
 });
+
+it('parses bounded phaseTempo multipliers, omits default 1 values, and refuses invalid phaseTempo shapes', () => {
+  // Absent phaseTempo stays omitted.
+  const plain = parseReviewAnnotationEffects({ enabled: true, instances: [instance()] });
+  expect(plain).not.toBeNull();
+  expect('phaseTempo' in plain!.instances[0]!).toBe(false);
+
+  // Bounded values [0.25, 4] are preserved while default 1 values are omitted canonically.
+  const rawMixed = {
+    ...instance(),
+    phaseTempo: { enter: 0.25, hold: 1, exit: 4 },
+  };
+  const parsedMixed = parseReviewAnnotationEffects({ enabled: true, instances: [rawMixed] });
+  expect(parsedMixed).not.toBeNull();
+  expect(
+    (parsedMixed!.instances[0] as unknown as { phaseTempo?: Record<string, number> }).phaseTempo
+  ).toEqual({ enter: 0.25, exit: 4 });
+  expect(rawMixed.phaseTempo).toEqual({ enter: 0.25, hold: 1, exit: 4 });
+
+  // All-default or empty phaseTempo normalizes to omitted.
+  for (const defaultTempo of [{ enter: 1, hold: 1, exit: 1 }, { enter: 1 }, {}]) {
+    const parsedDefault = parseReviewAnnotationEffects({
+      enabled: true,
+      instances: [{ ...instance(), phaseTempo: defaultTempo }],
+    });
+    expect(parsedDefault, JSON.stringify(defaultTempo)).not.toBeNull();
+    expect('phaseTempo' in parsedDefault!.instances[0]!).toBe(false);
+  }
+
+  // Existing textClips remain preserved alongside phaseTempo instances.
+  const textClip = createReviewAnnotationTextClip('text-1', 'Caption', 1, 3, 1);
+  const combined = parseReviewAnnotationEffects({
+    enabled: true,
+    instances: [{ ...instance(), phaseTempo: { enter: 2 } }],
+    textClips: [textClip],
+  });
+  expect(combined?.textClips).toEqual([textClip]);
+  expect(combined?.instances[0]?.phaseTempo).toEqual({ enter: 2 });
+
+  // Out-of-range, non-finite, non-numeric, unknown-key, or non-object phaseTempo is refused.
+  for (const badTempo of [
+    { enter: 0 },
+    { enter: -0.5 },
+    { enter: 0.24 },
+    { hold: 4.01 },
+    { exit: Number.NaN },
+    { exit: Number.POSITIVE_INFINITY },
+    { enter: '2' },
+    { enter: null },
+    { loop: 2 },
+    2,
+    [],
+    null,
+  ]) {
+    expect(
+      parseReviewAnnotationEffects({
+        enabled: true,
+        instances: [{ ...instance(), phaseTempo: badTempo }],
+      }),
+      JSON.stringify(badTempo)
+    ).toBeNull();
+  }
+});
+
+it('exposes real phases for bundled and legacy snapshots without trusting id alone', async () => {
+  const timingModule = (await import('./timing')) as Record<string, unknown>;
+  const resolvePhases = timingModule['resolveReviewAnnotationEffectPhases'] as
+    | ((
+        document: NonNullable<ReturnType<typeof readReviewAnnotationEffectDocument>>,
+        sourceDigest?: string
+      ) => { enterEnd: number; exitStart: number } | null)
+    | undefined;
+  expect(typeof resolvePhases).toBe('function');
+
+  // Every known bundled template exposes real phases within (ip, op) and admits phaseTempo.
+  for (const name of [
+    'lower-third',
+    'title',
+    'chapters',
+    'callout',
+    'frame',
+    'corners',
+    'arrow',
+    'leader-labels',
+  ]) {
+    const text = source(name);
+    const retained = await byteSnapshot(text);
+    const document = readReviewAnnotationEffectDocument(text)!;
+    const phases = resolvePhases!(document, retained.sha256);
+    expect(phases, name).not.toBeNull();
+    expect(phases!.enterEnd).toBeGreaterThanOrEqual(document.animation.ip);
+    expect(phases!.exitStart).toBeGreaterThanOrEqual(phases!.enterEnd);
+    expect(phases!.exitStart).toBeLessThanOrEqual(document.animation.op);
+
+    const controls = Object.fromEntries(
+      document.controls.map((control) => [control.id, resolveEffectControlDefault(control, 'ru')])
+    );
+    const current = instance();
+    const anchors = initializeReviewAnnotationEffectAnchors(document, current.transform, controls, {
+      width: 1920,
+      height: 1080,
+    });
+    for (const handle of document.objectLayout?.handles ?? []) {
+      delete controls[handle.xControl];
+      delete controls[handle.yControl];
+    }
+    const matching = {
+      ...current,
+      controls,
+      ...(anchors ? { anchors } : {}),
+      phaseTempo: { enter: 2, hold: 0.5, exit: 1.5 },
+    } as ReviewAnnotationEffect;
+    expect(reviewAnnotationEffectMatchesDocument(matching, document), name).toBe(true);
+  }
+
+  // Legacy bundled snapshot (exact old immutable bytes without phases) still exposes real phases.
+  const bundledTitleSource = source('title');
+  const legacySource = bundledTitleSource.replace(
+    /\n {2}"phases": \{\n {4}"enterEnd": \d+,\n {4}"exitStart": \d+\n {2}\},/u,
+    ''
+  );
+  expect(legacySource).not.toBe(bundledTitleSource);
+  const legacySnapshot = await byteSnapshot(legacySource);
+  expect(legacySnapshot.sha256).toBe(
+    'b36c7f557c72d4d2329f85b86a91ce0d959a1432476a0f64b20377104636e3d5'
+  );
+  const legacyDocument = readReviewAnnotationEffectDocument(legacySource)!;
+  expect(resolvePhases!(legacyDocument, legacySnapshot.sha256)).toEqual({
+    enterEnd: 24,
+    exitStart: 132,
+  });
+  expect(resolvePhases!(legacyDocument, '0'.repeat(64))).toBeNull();
+  expect(resolvePhases!(structuredClone(legacyDocument), legacySnapshot.sha256)).toBeNull();
+  expect(
+    reviewAnnotationEffectMatchesDocument(
+      { ...instance(), phaseTempo: { enter: 2 } } as ReviewAnnotationEffect,
+      legacyDocument,
+      legacySnapshot.sha256
+    )
+  ).toBe(true);
+
+  // Same header/id/dimensions/layers with modified keyframes must NOT receive legacy phases.
+  const modifiedKeyframesSource = legacySource.replace('"t": 6,', '"t": 20,');
+  expect(modifiedKeyframesSource).not.toBe(legacySource);
+  const modifiedKeyframesSnapshot = await byteSnapshot(modifiedKeyframesSource);
+  const modifiedKeyframesDocument = readReviewAnnotationEffectDocument(modifiedKeyframesSource)!;
+  expect(modifiedKeyframesDocument.id).toBe('sniptale-title');
+  expect(resolvePhases!(modifiedKeyframesDocument)).toBeNull();
+  expect(resolvePhases!(modifiedKeyframesDocument, modifiedKeyframesSnapshot.sha256)).toBeNull();
+  expect(resolvePhases!(modifiedKeyframesDocument, legacySnapshot.sha256)).toBeNull();
+  expect(
+    reviewAnnotationEffectMatchesDocument(
+      { ...instance(), phaseTempo: { enter: 2 } } as ReviewAnnotationEffect,
+      modifiedKeyframesDocument
+    )
+  ).toBe(false);
+
+  // Spoofed custom template reusing a bundled template id with modified op must NOT expose phases.
+  const spoofedRaw = JSON.parse(legacySource) as Record<string, unknown>;
+  const spoofedAnimation = structuredClone(legacyDocument.animation);
+  spoofedAnimation.op = 120;
+  spoofedRaw['animation'] = spoofedAnimation;
+  const spoofedSource = JSON.stringify(spoofedRaw);
+  const spoofedSnapshot = await byteSnapshot(spoofedSource);
+  const spoofedDocument = readReviewAnnotationEffectDocument(spoofedSource)!;
+  expect(spoofedDocument.id).toBe('sniptale-title');
+  expect(resolvePhases!(spoofedDocument, spoofedSnapshot.sha256)).toBeNull();
+  expect(reviewAnnotationEffectMatchesDocument(instance(), spoofedDocument)).toBe(true);
+  expect(
+    reviewAnnotationEffectMatchesDocument(
+      { ...instance(), phaseTempo: { enter: 2 } } as ReviewAnnotationEffect,
+      spoofedDocument
+    )
+  ).toBe(false);
+
+  // Custom template with partial declared phases (enter + hold, no exit) rejects tempo for the absent exit phase.
+  const partialRaw = {
+    ...spoofedRaw,
+    id: 'custom-enter-hold',
+    phases: { enterEnd: 30, exitStart: 120 },
+  };
+  const partialDocument = readReviewAnnotationEffectDocument(JSON.stringify(partialRaw))!;
+  expect(
+    reviewAnnotationEffectMatchesDocument(
+      { ...instance(), phaseTempo: { enter: 2, hold: 0.5 } } as ReviewAnnotationEffect,
+      partialDocument
+    )
+  ).toBe(true);
+  expect(
+    reviewAnnotationEffectMatchesDocument(
+      { ...instance(), phaseTempo: { exit: 2 } } as ReviewAnnotationEffect,
+      partialDocument
+    )
+  ).toBe(false);
+});

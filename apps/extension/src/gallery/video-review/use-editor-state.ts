@@ -927,8 +927,12 @@ function useReviewEditorBase(resource: LoadedReview) {
         setPendingKeyPress(null);
       if (typeof next !== 'function' && selection.kind !== 'none' && captured)
         selectionNavigation.current(selection, captured, resolvedIntent);
-      activeSelectionRef.current = selection;
-      selectActive(selection);
+      const published =
+        selection.kind === 'none' && activeSelectionRef.current.kind === 'none'
+          ? activeSelectionRef.current
+          : selection;
+      activeSelectionRef.current = published;
+      selectActive(published);
     };
     if (selection.kind === 'none') {
       commandAdmission.current(() => apply());

@@ -1693,3 +1693,138 @@ it.each(['escape', 'pointercancel'] as const)(
     }
   }
 );
+
+it('handles phase tempo preview, cancel, history commit, undo/redo, and retry', async () => {
+  setup(true);
+  const openAnimationTab = () => {
+    const tab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((node) =>
+      node.getAttribute('aria-controls')?.endsWith('-sdk:animation')
+    );
+    if (tab) act(() => tab.click());
+  };
+  const phaseInput = (phase: 'enter' | 'hold' | 'exit') => {
+    openAnimationTab();
+    const row = host.querySelector<HTMLElement>(`[data-annotation-phase-tempo="${phase}"]`);
+    expect(row, `Missing phase tempo row for ${phase}`).not.toBeNull();
+    const field = row!.querySelector<HTMLInputElement>('input:not([type="range"])');
+    if (!field) throw new Error(`Missing numeric input for phase ${phase}`);
+    return field;
+  };
+  const setFieldValue = (field: HTMLInputElement, value: string) => {
+    act(() => {
+      field.focus();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      if (!setter) throw new Error('Missing native input value setter');
+      setter.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  const readCommittedPhaseTempo = () =>
+    (
+      session.getSnapshot().document.advancedContent.annotationEffects?.instances[0] as
+        | { phaseTempo?: { enter?: number; hold?: number; exit?: number } }
+        | undefined
+    )?.phaseTempo;
+  const readPreviewPhaseTempo = () =>
+    (
+      editor.previewLane?.instances[0] as
+        | { phaseTempo?: { enter?: number; hold?: number; exit?: number } }
+        | undefined
+    )?.phaseTempo;
+
+  // 1. Live stepper gesture preview + Escape cancel keeps history clean and restores baseline.
+  const enterField = phaseInput('enter');
+  const enterLabel = enterField.getAttribute('aria-label');
+  const enterIncrease = host.querySelector<HTMLButtonElement>(
+    `[data-annotation-phase-tempo="enter"] button[aria-label="${enterLabel} increase"]`
+  );
+  expect(enterIncrease).not.toBeNull();
+  act(() => {
+    enterIncrease!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+  });
+  expect(readPreviewPhaseTempo()).toEqual({ enter: 1.05 });
+  expect(readCommittedPhaseTempo()).toBeUndefined();
+  expect(editor.gestureId).toBe('first');
+  expect(editor.hasPending()).toBe(true);
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+  act(() => {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    );
+  });
+  expect(readPreviewPhaseTempo()).toBeUndefined();
+  expect(editor.gestureId).toBeNull();
+  expect(editor.hasPending()).toBe(false);
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+
+  // Draft text entry cancelled with Escape reverts locally without starting a gesture or history.
+  setFieldValue(enterField, '2');
+  expect(readPreviewPhaseTempo()).toBeUndefined();
+  act(() => {
+    enterField.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(enterField.value).toBe('1');
+  expect(readCommittedPhaseTempo()).toBeUndefined();
+  expect(editor.gestureId).toBeNull();
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+
+  // 2. Commit records one history entry without stretching clip bounds, and supports undo/redo.
+  setFieldValue(phaseInput('enter'), '2');
+  await settle(() => {
+    phaseInput('enter').dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+    );
+  });
+  expect(readCommittedPhaseTempo()).toEqual({ enter: 2 });
+  expect(editor.lane?.instances[0]?.start).toBe(1);
+  expect(editor.lane?.instances[0]?.end).toBe(3);
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+  await act(async () => session.history('undo'));
+  expect(readCommittedPhaseTempo()).toBeUndefined();
+  await act(async () => session.history('redo'));
+  expect(readCommittedPhaseTempo()).toEqual({ enter: 2 });
+
+  // 3. Returning to default 1 omits phaseTempo from committed state.
+  setFieldValue(phaseInput('enter'), '1');
+  await settle(() => {
+    phaseInput('enter').dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+    );
+  });
+  expect(readCommittedPhaseTempo()).toBeUndefined();
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(2);
+
+  // 4. Publication failure retains optimistic draft and recovers on retry without duplicating history.
+  holdFlush = async () => {
+    throw new Error('Synthetic phase tempo publication failure');
+  };
+  setFieldValue(phaseInput('exit'), '0.5');
+  await settle(() => {
+    phaseInput('exit').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  expect(editor.failure).toBe('edit');
+  expect(editor.hasPending()).toBe(true);
+  expect(
+    (editor.lane?.instances[0] as { phaseTempo?: { exit?: number } } | undefined)?.phaseTempo
+  ).toEqual({ exit: 0.5 });
+  expect(readCommittedPhaseTempo()).toBeUndefined();
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(2);
+
+  holdFlush = null;
+  await settle(() => editor.retry());
+  expect(editor.failure).toBeNull();
+  expect(editor.hasPending()).toBe(false);
+  expect(readCommittedPhaseTempo()).toEqual({ exit: 0.5 });
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(3);
+
+  // 5. Invalid phaseTempo patches are refused before poisoning the content buffer or history.
+  for (const badTempo of [{ enter: 0.1 }, { hold: 5 }, { exit: Number.NaN }]) {
+    await settle(() =>
+      editor.change('first', { phaseTempo: badTempo } as Partial<ReviewAnnotationEffect>)
+    );
+    expect(editor.failure).toBe('invalid');
+  }
+  expect(advanced.pending).toBe(false);
+  expect(readCommittedPhaseTempo()).toEqual({ exit: 0.5 });
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(3);
+});

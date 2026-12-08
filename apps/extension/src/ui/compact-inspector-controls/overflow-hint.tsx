@@ -52,23 +52,28 @@ export function useOverflowTitle<TElement extends HTMLElement>(
   const matchDescendantsSelector = options?.matchDescendantsSelector;
   const includeVertical = options?.includeVertical;
   const ref = useRef<TElement>(null);
-  const [isClipped, setIsClipped] = useState(false);
+  const measurementKey = `${text ?? ''}\0${matchDescendantsSelector ?? ''}\0${includeVertical ? 1 : 0}`;
+  const [clippedKey, setClippedKey] = useState<string | null>(null);
   const measure = useCallback(() => {
     const element = ref.current;
     if (!element) return;
-    setIsClipped(isElementClipped(element, matchDescendantsSelector, includeVertical));
-  }, [matchDescendantsSelector, includeVertical]);
+    const next = isElementClipped(element, matchDescendantsSelector, includeVertical)
+      ? measurementKey
+      : null;
+    setClippedKey((current) => (current === next ? current : next));
+  }, [matchDescendantsSelector, includeVertical, measurementKey]);
 
   useLayoutEffect(() => {
     if (!enabled) {
-      setIsClipped(false);
+      setClippedKey(null);
       return;
     }
     const element = ref.current;
     if (!element) return;
-    measure();
-
-    if (typeof ResizeObserver === 'undefined') return;
+    if (typeof ResizeObserver === 'undefined') {
+      measure();
+      return;
+    }
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     if (matchDescendantsSelector) {
@@ -77,9 +82,9 @@ export function useOverflowTitle<TElement extends HTMLElement>(
       }
     }
     return () => observer.disconnect();
-  }, [enabled, matchDescendantsSelector, measure, text]);
+  }, [enabled, matchDescendantsSelector, measure]);
 
-  return { ref, title: enabled && isClipped ? text : undefined };
+  return { ref, title: enabled && clippedKey === measurementKey ? text : undefined };
 }
 
 export function PresetNameWithOverflowHint({ name }: { name: string }) {

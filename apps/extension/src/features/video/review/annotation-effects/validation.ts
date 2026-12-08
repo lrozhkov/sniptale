@@ -11,12 +11,24 @@ import {
   parseAnimationTemplateSource,
   type AnimationTemplate,
 } from '@sniptale/runtime-contracts/animation-template';
-import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import { isPlainRecord, isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { EFFECT_BUNDLE_LIMITS } from '../../project/effect-bundle/limits';
-import { REVIEW_TEXT_DIRECTIONS, REVIEW_TEXT_LOOPS, REVIEW_TEXT_TRANSITIONS } from './types';
+import {
+  REVIEW_ANNOTATION_PHASE_TEMPO_MAX,
+  REVIEW_ANNOTATION_PHASE_TEMPO_MIN,
+  REVIEW_TEXT_DIRECTIONS,
+  REVIEW_TEXT_LOOPS,
+  REVIEW_TEXT_TRANSITIONS,
+} from './types';
+import {
+  isLegacyBundledPhaseTemplateId,
+  recordVerifiedAnnotationSourceDigest,
+  resolveReviewAnnotationEffectPhases,
+} from './timing';
 import { parseReviewTextAppearance } from './text-appearance';
 import type {
   ReviewAnnotationEffect,
+  ReviewAnnotationPhaseTempo,
   ReviewAnnotationTextClip,
   ReviewTextLoop,
   ReviewTextTransition,
@@ -105,6 +117,20 @@ function parseAnchors(raw: unknown): ReviewAnnotationEffect['anchors'] | null {
   return anchors;
 }
 
+function parsePhaseTempo(raw: unknown): ReviewAnnotationPhaseTempo | undefined | null {
+  if (raw === undefined) return undefined;
+  if (!isPlainRecord(raw)) return null;
+  const tempo: ReviewAnnotationPhaseTempo = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (key !== 'enter' && key !== 'hold' && key !== 'exit') return null;
+    if (value === undefined) continue;
+    if (!finite(value, REVIEW_ANNOTATION_PHASE_TEMPO_MIN, REVIEW_ANNOTATION_PHASE_TEMPO_MAX))
+      return null;
+    if (value !== 1) tempo[key] = value;
+  }
+  return Object.keys(tempo).length > 0 ? tempo : undefined;
+}
+
 function parseInstance(raw: unknown): ReviewAnnotationEffect | null {
   if (
     !isRecord(raw) ||
@@ -125,7 +151,8 @@ function parseInstance(raw: unknown): ReviewAnnotationEffect | null {
   const transform = parseTransform(raw['transform']);
   const controls = parseControls(raw['controls']);
   const anchors = parseAnchors(raw['anchors']);
-  if (!transform || !controls || anchors === null) return null;
+  const phaseTempo = parsePhaseTempo(raw['phaseTempo']);
+  if (!transform || !controls || anchors === null || phaseTempo === null) return null;
   return {
     id: raw['id'],
     snapshotId: raw['snapshotId'],
@@ -138,6 +165,7 @@ function parseInstance(raw: unknown): ReviewAnnotationEffect | null {
     transform,
     controls,
     ...(anchors ? { anchors } : {}),
+    ...(phaseTempo ? { phaseTempo } : {}),
     order: raw['order'],
   };
 }
@@ -667,9 +695,17 @@ export function readReviewAnnotationEffectDocument(
   digest?: string
 ): AnimationTemplate | null {
   const verified = digest ? readVerifiedRuntimeAnimationSource(source, digest) : null;
-  if (verified) return verified;
+  if (verified && digest) {
+    recordVerifiedAnnotationSourceDigest(verified, digest);
+    return verified;
+  }
   const result = parseAnimationTemplateSource(source);
-  return result.ok ? result.template : null;
+  if (!result.ok) return null;
+  if (result.template.phases === undefined && isLegacyBundledPhaseTemplateId(result.template.id)) {
+    const actualDigest = bytesToHex(sha256(new TextEncoder().encode(source)));
+    recordVerifiedAnnotationSourceDigest(result.template, actualDigest);
+  }
+  return result.template;
 }
 
 function parseSnapshot(raw: unknown): ReviewAnnotationEffectSnapshot | null {
@@ -746,7 +782,8 @@ export function mergeReviewAnnotationEffectSnapshots(
 /** Checks every retained instance against its own immutable source, including handle and option bindings. */
 export function reviewAnnotationEffectMatchesDocument(
   instance: ReviewAnnotationEffect,
-  document: AnimationTemplate
+  document: AnimationTemplate,
+  sourceDigest?: string
 ): boolean {
   const controls = new Map(document.controls.map((control) => [control.id, control]));
   const handles = document.objectLayout?.handles ?? [];
@@ -770,6 +807,16 @@ export function reviewAnnotationEffectMatchesDocument(
         return false;
     } else if (typeof value !== 'string') return false;
     if (control.options && !control.options.some((option) => option.value === value)) return false;
+  }
+  if (instance.phaseTempo !== undefined) {
+    if (parsePhaseTempo(instance.phaseTempo) === null) return false;
+    const phases = resolveReviewAnnotationEffectPhases(document, sourceDigest);
+    if (!phases) return false;
+    const { ip, op } = document.animation;
+    if (instance.phaseTempo.enter !== undefined && !(phases.enterEnd > ip)) return false;
+    if (instance.phaseTempo.hold !== undefined && !(phases.exitStart > phases.enterEnd))
+      return false;
+    if (instance.phaseTempo.exit !== undefined && !(op > phases.exitStart)) return false;
   }
   return true;
 }
@@ -808,6 +855,7 @@ export async function verifyReviewAnnotationEffectSnapshot(
   signal.throwIfAborted();
   // Structural parsing already succeeded above; failed full admission means resource integrity failed.
   if (!document) throw new ReviewAnnotationEffectUnavailableError('resource-integrity');
+  recordVerifiedAnnotationSourceDigest(document, snapshot.sha256);
   const assets: (ReviewAnnotationEffectAsset & { blob: Blob })[] = [];
   signal.throwIfAborted();
   return {

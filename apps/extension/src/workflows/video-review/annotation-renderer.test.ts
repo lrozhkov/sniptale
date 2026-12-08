@@ -2836,3 +2836,244 @@ it('keeps Lottie frame timing and playback tempo invariant when stretching an an
     renderer.dispose();
   }
 });
+
+it('applies piecewise phase tempo in plan, live render, GPU prepare, and end-hold', async () => {
+  const timingModule =
+    (await import('../../features/video/review/annotation-effects/timing')) as Record<
+      string,
+      unknown
+    >;
+  const resolvePhaseTiming = timingModule['resolveReviewAnnotationPhaseTiming'] as
+    | ((
+        document: NonNullable<ReturnType<typeof readReviewAnnotationEffectDocument>>,
+        tempo: { enter?: number; hold?: number; exit?: number } | undefined,
+        sourceDigest?: string
+      ) =>
+        | {
+            enterEnd: number;
+            exitStart: number;
+            tempo?: { enter?: number; hold?: number; exit?: number };
+          }
+        | undefined)
+    | undefined;
+  const sampleWithPhase = timingModule['sampleReviewAnnotationEffect'] as (
+    projection: ReturnType<typeof projectReviewAnnotationEffect>,
+    documentDuration: number,
+    globalResultTime: number,
+    phaseTiming?: {
+      enterEnd: number;
+      exitStart: number;
+      tempo?: { enter?: number; hold?: number; exit?: number };
+    }
+  ) => { time: number; progress: number; playbackRate: number } | null;
+  expect(typeof resolvePhaseTiming).toBe('function');
+
+  const f = await fixture(['title']);
+  const snapshot = f.scene.snapshots[0]!;
+  const document = f.documents.get(snapshot.id)!;
+  const documentDuration = animationRuntimeDuration(document);
+  const tempo = { enter: 2, hold: 0.5, exit: 4 };
+  const phaseTiming = resolvePhaseTiming!(document, tempo, snapshot.sha256);
+  expect(phaseTiming).toBeDefined();
+
+  const segments = buildReviewTimeMap(25, []);
+  const pacedInstance = {
+    ...f.scene.lane.instances[0]!,
+    start: 2,
+    end: 14,
+    phaseTempo: tempo,
+  } as ReviewAnnotationScene['lane']['instances'][number];
+  const projection = projectReviewAnnotationEffect(pacedInstance, segments);
+
+  const enterDuration = phaseTiming!.enterEnd / tempo.enter;
+  const holdDuration = (phaseTiming!.exitStart - phaseTiming!.enterEnd) / tempo.hold;
+  const exitDuration = (documentDuration - phaseTiming!.exitStart) / tempo.exit;
+  const sampleTimes = [
+    2 + enterDuration * 0.5,
+    2 + enterDuration + holdDuration * 0.5,
+    2 + enterDuration + holdDuration + exitDuration * 0.5,
+    2 + enterDuration + holdDuration + exitDuration + 0.5,
+  ];
+
+  // Plan parity across enter, hold, exit, and end-hold, with no clip stretch past instance.end.
+  for (const t of sampleTimes) {
+    const expected = sampleWithPhase(projection, documentDuration, t, phaseTiming)!;
+    const planned = planReviewAnnotationFrame({
+      snapshot,
+      document,
+      instance: pacedInstance,
+      segments,
+      time: t,
+      plane: f.scene.planes.content,
+      density: density.content,
+      fps: 30,
+    })!;
+    expect(planned.plan.time).toBeCloseTo(expected.time, 7);
+    expect(planned.plan.progress).toBeCloseTo(expected.progress, 7);
+    expect(planned.plan.frameIndex).toBe(Math.round(expected.time * 30));
+  }
+  expect(
+    planReviewAnnotationFrame({
+      snapshot,
+      document,
+      instance: pacedInstance,
+      segments,
+      time: 14,
+      plane: f.scene.planes.content,
+      density: density.content,
+      fps: 30,
+    })
+  ).toBeNull();
+
+  // Live render, GPU prepare, and live instance override all follow piecewise phase tempo without recreating executor.
+  const gpuExecutor = {
+    ...f.executor,
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+  };
+  f.scene.segments = segments;
+  f.scene.lane.instances = [pacedInstance];
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: vi.fn(() => gpuExecutor),
+  });
+  try {
+    const enterT = sampleTimes[0]!;
+    const expectedEnter = sampleWithPhase(projection, documentDuration, enterT, phaseTiming)!;
+    const batch = await renderer.render(enterT, density, 30, f.deps.signal);
+    try {
+      const request = f.executor.renderFrame.mock.calls[0]![0];
+      expect(request.time).toBeCloseTo(expectedEnter.time, 7);
+      expect(request.progress).toBeCloseTo(expectedEnter.progress, 7);
+      expect(
+        parseRuntimeAnimationFrame(request as unknown as Record<string, unknown>, document)
+      ).not.toBeNull();
+    } finally {
+      batch.release();
+    }
+
+    const gpuBatch = await renderer.prepareGpu(sampleTimes[2]!, density, 30, f.deps.signal);
+    try {
+      const expectedExit = sampleWithPhase(
+        projection,
+        documentDuration,
+        sampleTimes[2]!,
+        phaseTiming
+      )!;
+      const gpuRequest = gpuExecutor.prepareGpuFrame.mock.calls[0]![0];
+      expect(gpuRequest.time).toBeCloseTo(expectedExit.time, 7);
+      expect(gpuRequest.progress).toBeCloseTo(expectedExit.progress, 7);
+    } finally {
+      gpuBatch.release();
+    }
+
+    // Live preview override with faster enter tempo updates frame time without recreating verified resources.
+    const overrideTempo = { enter: 4, hold: 0.5, exit: 4 };
+    const overrideTiming = resolvePhaseTiming!(document, overrideTempo, snapshot.sha256);
+    const expectedOverride = sampleWithPhase(projection, documentDuration, enterT, overrideTiming)!;
+    const overridden = await renderer.render(enterT, density, 30, f.deps.signal, [
+      {
+        ...pacedInstance,
+        phaseTempo: overrideTempo,
+      } as ReviewAnnotationScene['lane']['instances'][number],
+    ]);
+    try {
+      const overrideRequest = f.executor.renderFrame.mock.calls[1]![0];
+      expect(overrideRequest.time).toBeCloseTo(expectedOverride.time, 7);
+      expect(overrideRequest.time).not.toBeCloseTo(expectedEnter.time, 3);
+    } finally {
+      overridden.release();
+    }
+  } finally {
+    renderer.dispose();
+  }
+});
+
+it('keeps piecewise phase tempo across cuts, speed, and freeze in renderer planning and execution', async () => {
+  const timingModule =
+    (await import('../../features/video/review/annotation-effects/timing')) as Record<
+      string,
+      unknown
+    >;
+  const resolvePhaseTiming = timingModule['resolveReviewAnnotationPhaseTiming'] as
+    | ((
+        document: NonNullable<ReturnType<typeof readReviewAnnotationEffectDocument>>,
+        tempo: { enter?: number; hold?: number; exit?: number } | undefined,
+        sourceDigest?: string
+      ) =>
+        | {
+            enterEnd: number;
+            exitStart: number;
+            tempo?: { enter?: number; hold?: number; exit?: number };
+          }
+        | undefined)
+    | undefined;
+  const sampleWithPhase = timingModule['sampleReviewAnnotationEffect'] as (
+    projection: ReturnType<typeof projectReviewAnnotationEffect>,
+    documentDuration: number,
+    globalResultTime: number,
+    phaseTiming?: {
+      enterEnd: number;
+      exitStart: number;
+      tempo?: { enter?: number; hold?: number; exit?: number };
+    }
+  ) => { time: number; progress: number; playbackRate: number } | null;
+  expect(typeof resolvePhaseTiming).toBe('function');
+
+  const f = await fixture(['title']);
+  const snapshot = f.scene.snapshots[0]!;
+  const document = f.documents.get(snapshot.id)!;
+  const documentDuration = animationRuntimeDuration(document);
+  const tempo = { enter: 0.5, hold: 2, exit: 2 };
+  const phaseTiming = resolvePhaseTiming!(document, tempo, snapshot.sha256);
+  expect(phaseTiming).toBeDefined();
+
+  f.scene.segments = buildReviewTimeMap(12, [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 2,
+      end: 2,
+      requestedStart: 2,
+      requestedEnd: 2,
+      duration: 1,
+      frameTime: 2,
+      frameDuration: 0.04,
+    },
+    { id: 'cut', kind: 'cut', start: 4, end: 6, requestedStart: 4, requestedEnd: 6 },
+    {
+      id: 'speed',
+      kind: 'speed',
+      start: 6,
+      end: 10,
+      requestedStart: 6,
+      requestedEnd: 10,
+      rate: 2,
+      audio: 'speed',
+    },
+  ]);
+  const pacedInstance = {
+    ...f.scene.lane.instances[0]!,
+    start: 1,
+    end: 11,
+    phaseTempo: tempo,
+  } as ReviewAnnotationScene['lane']['instances'][number];
+  f.scene.lane.instances = [pacedInstance];
+
+  const projection = projectReviewAnnotationEffect(pacedInstance, f.scene.segments);
+  const renderer = await createReviewAnnotationRenderer(f.scene, f.deps);
+  try {
+    for (const [index, t] of [2.5, 4.5, 5.25, 6.5].entries()) {
+      const expected = sampleWithPhase(projection, documentDuration, t, phaseTiming)!;
+      const frame = await renderer.render(t, density, 30, f.deps.signal);
+      try {
+        const request = f.executor.renderFrame.mock.calls[index]![0];
+        expect(request.time).toBeCloseTo(expected.time, 7);
+        expect(request.progress).toBeCloseTo(expected.progress, 7);
+      } finally {
+        frame.release();
+      }
+    }
+  } finally {
+    renderer.dispose();
+  }
+});

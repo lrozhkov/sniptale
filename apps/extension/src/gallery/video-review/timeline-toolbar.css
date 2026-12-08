@@ -139,6 +139,13 @@
     height: var(--review-toolbar-icon) !important;
     stroke-width: var(--sniptale-control-icon-stroke);
   }
+  .review-timeline-toolbar
+    button.review-command:is(
+      [data-ui='gallery.videoReview.annotationMagnetToggle'],
+      [data-ui='gallery.videoReview.liveSeekToggle']
+    ) {
+    --review-toolbar-icon: 14px;
+  }
   .review-timeline-toolbar button.review-command:enabled:hover,
   .review-timeline-toolbar [data-toolbar-side] button.sniptale-btn:enabled:hover {
     color: var(--sniptale-color-text-primary-strong) !important;

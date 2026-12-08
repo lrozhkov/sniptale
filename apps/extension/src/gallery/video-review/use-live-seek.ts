@@ -141,6 +141,7 @@ export function createReviewLiveSeekQueue(
     request(time: number | null) {
       if (disposed) return;
       if (time === null || !Number.isFinite(time) || time < 0) {
+        if (previous === null) return;
         previous = null;
         direction = 0;
         pass++;
@@ -204,20 +205,50 @@ export function useReviewLiveSeek(
   const host = useRef<HTMLDivElement>(null);
   const front = useRef<Frame | null>(null);
   const queue = useRef<ReturnType<typeof createReviewLiveSeekQueue> | null>(null);
-  const [presented, setPresented] = useState<{
+  const shown = useRef<{
     input: object;
     anchor: number | null;
     time: number;
   } | null>(null);
-  const shown = useRef<typeof presented>(null);
   const mainFrame = useRef<{ resource: LiveSeekResource; time: number } | null>(null);
   const handoff = useRef<{
-    frame: NonNullable<typeof presented>;
+    frame: NonNullable<typeof shown.current>;
     target: number | null;
     resource: LiveSeekResource;
   } | null>(null);
-  const latest = useRef({ time: state.resultTime, enabled, blocked, resource });
-  latest.current = { time: state.resultTime, enabled, blocked, resource };
+  const latest = useRef<{
+    time: number | null;
+    enabled: boolean;
+    blocked: boolean;
+    resource: LiveSeekResource;
+    input: object | null;
+  }>({ time: state.resultTime, enabled, blocked, resource, input: null });
+  const visibilityListeners = useRef(new Set<() => void>());
+  const lastVisible = useRef(false);
+  const computeVisible = useCallback(() => {
+    const presented = shown.current;
+    const current = latest.current;
+    return (
+      !!presented &&
+      current.enabled &&
+      !current.blocked &&
+      ((handoff.current?.frame === presented && handoff.current.resource === current.resource) ||
+        (presented.input === current.input && presented.anchor === current.time))
+    );
+  }, []);
+  const syncVisibility = useCallback(() => {
+    const next = computeVisible();
+    if (host.current) host.current.hidden = !next;
+    if (lastVisible.current === next) return;
+    lastVisible.current = next;
+    for (const listener of visibilityListeners.current) listener();
+  }, [computeVisible]);
+  const subscribeVisible = useCallback((listener: () => void) => {
+    visibilityListeners.current.add(listener);
+    return () => {
+      visibilityListeners.current.delete(listener);
+    };
+  }, []);
   const releaseFront = useCallback(() => {
     const previous = front.current;
     front.current = null;
@@ -230,17 +261,17 @@ export function useReviewLiveSeek(
   useLayoutEffect(() => releaseFront, [releaseFront]);
   const dismiss = useCallback(() => {
     if (handoff.current || !shown.current) return;
-    setPresented(null);
     shown.current = null;
     releaseFront();
-  }, [releaseFront]);
+    syncVisibility();
+  }, [releaseFront, syncVisibility]);
   const cancelHandoff = useCallback(() => {
     if (!handoff.current && !shown.current) return;
     handoff.current = null;
     shown.current = null;
     releaseFront();
-    setPresented(null);
-  }, [releaseFront]);
+    syncVisibility();
+  }, [releaseFront, syncVisibility]);
   const { advanced, snapshot, source, exporter, keyCues, clickCues } = state;
   const edits = useMemo(
     () => resolveQuickEditEffectiveEdits(snapshot.document.edits, advanced.ui.mode),
@@ -308,6 +339,15 @@ export function useReviewLiveSeek(
     keyCues,
     clickCues,
   ]);
+  latest.current = { time: state.resultTime, enabled, blocked, resource, input };
+  useLayoutEffect(syncVisibility, [
+    enabled,
+    blocked,
+    resource,
+    input,
+    state.resultTime,
+    syncVisibility,
+  ]);
   const anchorTime = enabled && !blocked ? state.resultTime : null;
   const hoverAnchor = useRef<{ value: number | null } | null>(null);
   const previousAnchor = useRef(anchorTime);
@@ -370,11 +410,9 @@ export function useReviewLiveSeek(
         const previousFront = front.current;
         front.current = frame;
         previousFront?.release();
-        const previous = shown.current;
         shown.current = { input, anchor: anchor.value, time };
         // Coordinates and completed pixels advance independently of editor React commits.
-        if (!previous || previous.input !== input || previous.anchor !== anchor.value)
-          setPresented(shown.current);
+        syncVisibility();
         return true;
       },
       dismiss
@@ -392,7 +430,18 @@ export function useReviewLiveSeek(
       if (queue.current === owner) queue.current = null;
       owner.dispose();
     };
-  }, [input, enabled, blocked, resource, source, advanced, edits, dismiss, cancelHandoff]);
+  }, [
+    input,
+    enabled,
+    blocked,
+    resource,
+    source,
+    advanced,
+    edits,
+    dismiss,
+    cancelHandoff,
+    syncVisibility,
+  ]);
   useEffect(() => {
     if (previousAnchor.current === anchorTime) return;
     previousAnchor.current = anchorTime;
@@ -437,8 +486,8 @@ export function useReviewLiveSeek(
     hoverAnchor.current = null;
     handoff.current = { frame, target: null, resource: current.resource };
     queue.current?.request(null);
-    setPresented(frame);
-  }, []);
+    syncVisibility();
+  }, [syncVisibility]);
   // Handoff targets and completion receipts use result time: one freeze raster can show distinct effects.
   const commit = useCallback(
     (time: number) => {
@@ -489,11 +538,10 @@ export function useReviewLiveSeek(
     finishIntent,
     onPresentedTime,
     available: exporter.index !== null && raster !== null,
-    visible:
-      !!presented &&
-      enabled &&
-      !blocked &&
-      ((handoff.current?.frame === presented && handoff.current.resource === resource) ||
-        (presented.input === input && presented.anchor === state.resultTime)),
+    subscribeVisible,
+    readVisible: computeVisible,
+    get visible() {
+      return computeVisible();
+    },
   };
 }

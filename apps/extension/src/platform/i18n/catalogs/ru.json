@@ -8845,7 +8845,10 @@
       "cursorMotionPathMode": "Источник траектории",
       "cursorPathRecorded": "Из записи",
       "cursorPathManual": "Свой путь",
-      "cursorMotionRecordedPathHint": "Этот интервал следует за записанной траекторией курсора. Переключите на «Свой путь», чтобы редактировать точки."
+      "cursorMotionRecordedPathHint": "Этот интервал следует за записанной траекторией курсора. Переключите на «Свой путь», чтобы редактировать точки.",
+      "annotationPhaseTempoEnter": "Темп входа",
+      "annotationPhaseTempoHold": "Темп удержания",
+      "annotationPhaseTempoExit": "Темп выхода"
     },
     "recovery": {
       "checkingTitle": "Проверяем локальные данные",

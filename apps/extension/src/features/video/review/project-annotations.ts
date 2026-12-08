@@ -9,7 +9,11 @@ import {
   readReviewAnnotationEffectDocument,
   reviewAnnotationEffectMatchesDocument,
 } from './annotation-effects/validation';
-import { projectReviewAnnotationEffect } from './annotation-effects/timing';
+import {
+  projectReviewAnnotationEffect,
+  resolveReviewAnnotationPhaseTiming,
+  type ReviewAnnotationPhaseTiming,
+} from './annotation-effects/timing';
 import type { ReviewTimeSegment } from './time-segment';
 
 const ANNOTATION_TIMING_EPSILON = 1e-7;
@@ -71,6 +75,83 @@ function planIntrinsicAnnotationPlacement(args: {
   };
 }
 
+/** Splits one host slice into contiguous Native placements matching Gallery's piecewise phase clock. */
+function planPhaseAnnotationPlacements(args: {
+  startTime: number;
+  hostDuration: number;
+  offset: number;
+  rate: number;
+  documentDuration: number;
+  phaseTiming?: ReviewAnnotationPhaseTiming;
+}): PlannedAnnotationPlacement[] {
+  const { startTime, hostDuration, rate, documentDuration, phaseTiming } = args;
+  const enterRate = phaseTiming?.tempo?.enter ?? 1;
+  const holdRate = phaseTiming?.tempo?.hold ?? 1;
+  const exitRate = phaseTiming?.tempo?.exit ?? 1;
+  if (!phaseTiming || (enterRate === 1 && holdRate === 1 && exitRate === 1))
+    return [planIntrinsicAnnotationPlacement(args)];
+  const sliceStartElapsed = Math.max(0, args.offset);
+  const sliceEndElapsed = sliceStartElapsed + hostDuration * rate;
+  const enterSpan = phaseTiming.enterEnd;
+  const holdSpan = phaseTiming.exitStart - phaseTiming.enterEnd;
+  const exitSpan = documentDuration - phaseTiming.exitStart;
+  const enterElapsed = enterSpan / enterRate;
+  const holdElapsed = holdSpan / holdRate;
+  const exitElapsed = exitSpan / exitRate;
+  const totalElapsed = enterElapsed + holdElapsed + exitElapsed;
+  const phases = [
+    { start: 0, end: enterElapsed, docStart: 0, phaseRate: enterRate },
+    {
+      start: enterElapsed,
+      end: enterElapsed + holdElapsed,
+      docStart: phaseTiming.enterEnd,
+      phaseRate: holdRate,
+    },
+    {
+      start: enterElapsed + holdElapsed,
+      end: totalElapsed,
+      docStart: phaseTiming.exitStart,
+      phaseRate: exitRate,
+    },
+  ];
+  const placements: PlannedAnnotationPlacement[] = [];
+  for (const phase of phases) {
+    const segStart = Math.max(sliceStartElapsed, phase.start);
+    const segEnd = Math.min(sliceEndElapsed, phase.end);
+    if (segEnd - segStart <= ANNOTATION_TIMING_EPSILON) continue;
+    const segHostDuration = (segEnd - segStart) / rate;
+    const segPlaybackRate = rate * phase.phaseRate;
+    const segSourceStart = Math.min(
+      documentDuration,
+      Math.max(0, phase.docStart + (segStart - phase.start) * phase.phaseRate)
+    );
+    placements.push({
+      startTime: startTime + (segStart - sliceStartElapsed) / rate,
+      hostDuration: segHostDuration,
+      duration: segHostDuration,
+      playbackRate: segPlaybackRate,
+      sourceStart: segSourceStart,
+    });
+  }
+  const holdStart = Math.max(sliceStartElapsed, totalElapsed);
+  if (sliceEndElapsed - holdStart > ANNOTATION_TIMING_EPSILON) {
+    const segHostDuration = (sliceEndElapsed - holdStart) / rate;
+    placements.push({
+      startTime: startTime + (holdStart - sliceStartElapsed) / rate,
+      hostDuration: segHostDuration,
+      duration: documentDuration,
+      playbackRate: 1,
+      sourceStart: 0,
+      playbackWindow: {
+        offset: documentDuration,
+        extent: documentDuration + segHostDuration,
+        holdAt: documentDuration,
+      },
+    });
+  }
+  return placements;
+}
+
 /** Materializes authored annotations as ordinary Native hosts without acquiring resources. */
 export function planReviewProjectAnnotations(args: {
   operationId: string;
@@ -98,8 +179,13 @@ export function planReviewProjectAnnotations(args: {
   const firstOrder = Math.min(0, ...args.tracks.map((track) => track.order)) - 1;
   for (const [index, annotation] of annotations.instances.entries()) {
     const snapshot = args.snapshots.find((entry) => entry.id === annotation.snapshotId);
-    const document = snapshot && readReviewAnnotationEffectDocument(snapshot.source);
-    if (!snapshot || !document || !reviewAnnotationEffectMatchesDocument(annotation, document))
+    const document =
+      snapshot && readReviewAnnotationEffectDocument(snapshot.source, snapshot.sha256);
+    if (
+      !snapshot ||
+      !document ||
+      !reviewAnnotationEffectMatchesDocument(annotation, document, snapshot.sha256)
+    )
       return null;
     const projection = projectReviewAnnotationEffect(annotation, args.segments);
     const dormant = projection.slices.length === 0;
@@ -112,25 +198,30 @@ export function planReviewProjectAnnotations(args: {
       args.segments.at(-1)?.resultEnd ??
       0;
     const documentDuration = animationRuntimeDuration(document);
+    const phaseTiming = resolveReviewAnnotationPhaseTiming(
+      document,
+      annotation.phaseTempo,
+      snapshot.sha256
+    );
     const placements = annotation.visualAnchor
-      ? projection.slices.map((slice) =>
-          planIntrinsicAnnotationPlacement({
+      ? projection.slices.flatMap((slice) =>
+          planPhaseAnnotationPlacements({
             startTime: slice.start,
             hostDuration: slice.end - slice.start,
             offset: slice.offset,
             rate: slice.rate ?? 1,
             documentDuration,
+            ...(phaseTiming ? { phaseTiming } : {}),
           })
         )
-      : [
-          planIntrinsicAnnotationPlacement({
-            startTime: defaultStart,
-            hostDuration: dormant ? annotation.end - annotation.start : projection.duration,
-            offset: 0,
-            rate: 1,
-            documentDuration,
-          }),
-        ];
+      : planPhaseAnnotationPlacements({
+          startTime: defaultStart,
+          hostDuration: dormant ? annotation.end - annotation.start : projection.duration,
+          offset: 0,
+          rate: 1,
+          documentDuration,
+          ...(phaseTiming ? { phaseTiming } : {}),
+        });
     if (!placements.length) continue;
     const plane = annotation.attachment === 'content' ? args.source : args.scene;
     const trackId = `${args.operationId}:annotation:${index}`;

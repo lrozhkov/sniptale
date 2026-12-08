@@ -255,24 +255,27 @@ export function useReviewAnnotationEffects(
       : undefined;
     const parsed = parseReviewAnnotationEffects(lane, hasAnchoredText ? segments : undefined);
     const needed = new Set(parsed?.instances.map((item) => item.snapshotId));
-    const documents = new Map(
+    const snapshots = new Map(
       (workspace.effectSnapshots ?? [])
         .filter((snapshot) => needed.has(snapshot.id))
         .map((snapshot) => [
           snapshot.id,
-          readReviewAnnotationEffectDocument(snapshot.source, snapshot.sha256),
+          {
+            sha256: snapshot.sha256,
+            document: readReviewAnnotationEffectDocument(snapshot.source, snapshot.sha256),
+          },
         ])
     );
     const resultEnd = segments?.at(-1)?.resultEnd;
     return (
       parsed &&
       parsed.instances.every((item) => {
-        const document = documents.get(item.snapshotId);
+        const entry = snapshots.get(item.snapshotId);
         return (
           (item.visualAnchor ||
             item.end <= (item.timeDomain === 'result' ? resultEnd! : workspace.source.duration)) &&
-          document &&
-          reviewAnnotationEffectMatchesDocument(item, document)
+          entry?.document &&
+          reviewAnnotationEffectMatchesDocument(item, entry.document, entry.sha256)
         );
       })
     );
@@ -484,7 +487,7 @@ export function useReviewAnnotationEffects(
   };
   const applyPatch = (item: ReviewAnnotationEffect, patch: Patch): ReviewAnnotationEffect => {
     const plane = geometry.read()?.[item.attachment];
-    return {
+    const next: ReviewAnnotationEffect = {
       ...item,
       ...structuredClone(patch),
       ...(patch.transform && !patch.anchors && plane && item.anchors
@@ -493,6 +496,21 @@ export function useReviewAnnotationEffects(
           }
         : {}),
     };
+    if ('phaseTempo' in patch) {
+      if (patch.phaseTempo === undefined) delete next.phaseTempo;
+      else if (
+        patch.phaseTempo &&
+        typeof patch.phaseTempo === 'object' &&
+        !Array.isArray(patch.phaseTempo)
+      ) {
+        const cleaned = Object.fromEntries(
+          Object.entries(patch.phaseTempo).filter(([, value]) => value !== 1 && value !== undefined)
+        ) as NonNullable<ReviewAnnotationEffect['phaseTempo']>;
+        if (Object.keys(cleaned).length === 0) delete next.phaseTempo;
+        else next.phaseTempo = cleaned;
+      }
+    }
+    return next;
   };
   const change = (
     id: string,

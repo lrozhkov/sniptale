@@ -1976,3 +1976,238 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     }
   });
 }
+
+for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
+  const locale = viewport.name === '1280x560' ? 'ru' : 'en';
+  const theme = viewport.name === '1280x560' ? 'dark' : 'light';
+  test(`keeps keyed Zoom and Cursor Motion trim grips unclipped with independent hit testing (${viewport.name}, ${theme})`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize(viewport.size);
+    const host = await startHostServer();
+    try {
+      const { dialog, plane, button } = await openGalleryRecording(
+        page,
+        host.origin,
+        locale,
+        theme
+      );
+      const ruler = plane.locator('[data-ui="gallery.videoReview.ruler"]');
+      const duration = Number(await plane.getAttribute('aria-valuemax'));
+      const hitTarget = (locator: Locator, x: number, y: number) =>
+        locator.evaluate(
+          (node, point) => {
+            const target = document.elementFromPoint(point.x, point.y);
+            return node.contains(target)
+              ? 'match'
+              : { point, element: target?.outerHTML.slice(0, 160) };
+          },
+          { x, y }
+        );
+      const expectGripUnclipped = async (
+        pill: Locator,
+        edgeAttr: 'data-zoom-edge' | 'data-motion-edge'
+      ) => {
+        for (const edge of ['start', 'end'] as const) {
+          const grip = pill.locator(`[${edgeAttr}="${edge}"]`);
+          await expect(grip).toBeVisible();
+          const metrics = await grip.evaluate((node) => {
+            const parent = node.parentElement!;
+            const pillRect = parent.getBoundingClientRect();
+            const pillStyle = getComputedStyle(parent);
+            const borderTop = parseFloat(pillStyle.borderTopWidth) || 0;
+            const borderBottom = parseFloat(pillStyle.borderBottomWidth) || 0;
+            const pillInnerTop = pillRect.top + borderTop;
+            const pillInnerBottom = pillRect.bottom - borderBottom;
+            const pillInnerHeight = pillInnerBottom - pillInnerTop;
+            const gripRect = node.getBoundingClientRect();
+            const afterStyle = getComputedStyle(node, '::after');
+            return {
+              topDelta: Math.abs(gripRect.top - pillInnerTop),
+              bottomDelta: Math.abs(gripRect.bottom - pillInnerBottom),
+              heightDelta: Math.abs(gripRect.height - pillInnerHeight),
+              centerDelta: Math.abs(
+                gripRect.top + gripRect.height / 2 - (pillInnerTop + pillInnerHeight / 2)
+              ),
+              afterHeight: parseFloat(afterStyle.height) || 0,
+            };
+          });
+          expect(metrics.topDelta, `${edgeAttr}=${edge} top alignment`).toBeLessThanOrEqual(1);
+          expect(metrics.bottomDelta, `${edgeAttr}=${edge} bottom alignment`).toBeLessThanOrEqual(
+            1
+          );
+          expect(metrics.heightDelta, `${edgeAttr}=${edge} full inner height`).toBeLessThanOrEqual(
+            1
+          );
+          expect(metrics.centerDelta, `${edgeAttr}=${edge} vertical center`).toBeLessThanOrEqual(1);
+          expect(metrics.afterHeight, `${edgeAttr}=${edge} bar height`).toBeGreaterThanOrEqual(14);
+        }
+      };
+
+      // 1. Keyed Zoom: unclipped trim grips + independent near-edge, boundary, interior, and trim hit testing & drag.
+      const regionId = await addFocusFamily(page, dialog, plane, locale, 'zoom', 0.5, 2.5);
+      const zoomBefore = (await persistedRegionById(page, regionId))!;
+      const rulerBox = (await ruler.boundingBox())!;
+      const nearEdgeOffset = Math.max(0.02, (6 / rulerBox.width) * duration);
+      const { pill: zoomPill, region: keyedZoom } = await addTwoFocusKeys(
+        page,
+        dialog,
+        plane,
+        locale,
+        regionId,
+        zoomBefore.start + nearEdgeOffset,
+        1.6
+      );
+      await zoomPill.scrollIntoViewIfNeeded();
+      await expectGripUnclipped(zoomPill, 'data-zoom-edge');
+
+      const zoomStartGrip = zoomPill.locator('[data-zoom-edge="start"]');
+      const zoomEndGrip = zoomPill.locator('[data-zoom-edge="end"]');
+      const zoomStartBoundary = zoomPill.locator('[data-focus-boundary-mark="start"]');
+      const zoomEndBoundary = zoomPill.locator('[data-focus-boundary-mark="end"]');
+      const zoomNearKey = zoomPill.locator(`[data-focus-key="${keyedZoom.keys![1]!.id}"]`);
+      const zoomMidKey = zoomPill.locator(`[data-focus-key="${keyedZoom.keys![2]!.id}"]`);
+      const zoomStartGripBox = (await zoomStartGrip.boundingBox())!;
+      const zoomNearKeyBox = (await zoomNearKey.boundingBox())!;
+      const zoomNearX = zoomNearKeyBox.x + zoomNearKeyBox.width / 2;
+      const zoomNearY = zoomNearKeyBox.y + zoomNearKeyBox.height / 2;
+      expect(zoomNearX).toBeLessThan(zoomStartGripBox.x + zoomStartGripBox.width);
+      for (const target of [
+        zoomStartBoundary,
+        zoomEndBoundary,
+        zoomNearKey,
+        zoomMidKey,
+        zoomStartGrip,
+        zoomEndGrip,
+      ]) {
+        const box = (await target.boundingBox())!;
+        expect(await hitTarget(target, box.x + box.width / 2, box.y + box.height / 2)).toEqual(
+          'match'
+        );
+      }
+
+      await page.mouse.move(zoomNearX, zoomNearY);
+      await page.mouse.down();
+      await page.mouse.move(zoomNearX + 32, zoomNearY, { steps: 6 });
+      await page.mouse.up();
+      await expect
+        .poll(async () => (await persistedRegionById(page, regionId))?.keys?.[1]?.at ?? 0)
+        .toBeGreaterThan(keyedZoom.keys![1]!.at + 0.03);
+      const zoomAfterKeyDrag = (await persistedRegionById(page, regionId))!;
+      expect(zoomAfterKeyDrag.start).toBeCloseTo(zoomBefore.start, 4);
+      expect(zoomAfterKeyDrag.end).toBeCloseTo(zoomBefore.end, 4);
+
+      const trimStep =
+        (await timelinePosition(plane, zoomBefore.start + 0.2)).x -
+        (await timelinePosition(plane, zoomBefore.start)).x;
+      for (const edge of ['start', 'end'] as const) {
+        await dragTrimGrip(
+          page,
+          zoomPill.locator(`[data-zoom-edge="${edge}"]`),
+          (edge === 'start' ? 1 : -1) * trimStep
+        );
+        await expect
+          .poll(async () => {
+            const current = (await persistedRegionById(page, regionId))!;
+            return edge === 'start'
+              ? current.start - zoomAfterKeyDrag.start
+              : zoomAfterKeyDrag.end - current.end;
+          })
+          .toBeGreaterThan(0.08);
+      }
+      expect((await persistedRegionById(page, regionId))?.keys).toEqual(zoomAfterKeyDrag.keys);
+
+      // 2. Keyed CursorMotion: unclipped trim grips + independent near-edge, boundary, interior, and trim hit testing & drag.
+      await seek(page, plane, 0.5);
+      await dialog
+        .locator('[data-review-header-track="cursorMotion"] [data-review-track-select]')
+        .click();
+      await button('gallery.videoReview.cursorMotionAdd').click();
+      const motionPill = dialog.locator('[data-review-removal-key^="cursor-motion:"]').first();
+      await expect(motionPill).toBeVisible();
+      const readMotion = async () => (await persistedReviewContent(page))?.cursorMotions?.[0];
+      await expect.poll(async () => (await readMotion())?.points.length ?? 0).toBe(2);
+      const motionInitial = (await readMotion())!;
+      const addPoint = dialog.locator('[data-ui="gallery.videoReview.cursorMotionAddPoint"]');
+      await seek(page, plane, motionInitial.start + nearEdgeOffset);
+      await addPoint.click();
+      await expect.poll(async () => (await readMotion())?.points.length ?? 0).toBe(3);
+      await seek(page, plane, motionInitial.start + 1.4);
+      await addPoint.click();
+      await expect.poll(async () => (await readMotion())?.points.length ?? 0).toBe(4);
+      const keyedMotion = (await readMotion())!;
+      await motionPill.scrollIntoViewIfNeeded();
+      await expectGripUnclipped(motionPill, 'data-motion-edge');
+
+      const motionStartGrip = motionPill.locator('[data-motion-edge="start"]');
+      const motionEndGrip = motionPill.locator('[data-motion-edge="end"]');
+      const motionStartBoundary = motionPill.locator('[data-focus-boundary-mark="start"]');
+      const motionEndBoundary = motionPill.locator('[data-focus-boundary-mark="end"]');
+      const motionNearPoint = motionPill.locator(
+        `[data-motion-point="${keyedMotion.points[1]!.id}"]`
+      );
+      const motionMidPoint = motionPill.locator(
+        `[data-motion-point="${keyedMotion.points[2]!.id}"]`
+      );
+      const motionStartGripBox = (await motionStartGrip.boundingBox())!;
+      const motionNearBox = (await motionNearPoint.boundingBox())!;
+      const motionNearX = motionNearBox.x + motionNearBox.width / 2;
+      const motionNearY = motionNearBox.y + motionNearBox.height / 2;
+      expect(motionNearX).toBeLessThan(motionStartGripBox.x + motionStartGripBox.width);
+      for (const target of [
+        motionStartBoundary,
+        motionEndBoundary,
+        motionNearPoint,
+        motionMidPoint,
+        motionStartGrip,
+        motionEndGrip,
+      ]) {
+        const box = (await target.boundingBox())!;
+        expect(await hitTarget(target, box.x + box.width / 2, box.y + box.height / 2)).toEqual(
+          'match'
+        );
+      }
+
+      await page.mouse.move(motionNearX, motionNearY);
+      await page.mouse.down();
+      await page.mouse.move(motionNearX + 32, motionNearY, { steps: 6 });
+      await page.mouse.up();
+      await expect
+        .poll(async () => (await readMotion())?.points[1]?.at ?? 0)
+        .toBeGreaterThan(keyedMotion.points[1]!.at + 0.02);
+      const motionAfterPointDrag = (await readMotion())!;
+      expect(motionAfterPointDrag.start).toBeCloseTo(motionInitial.start, 4);
+      expect(motionAfterPointDrag.end).toBeCloseTo(motionInitial.end, 4);
+
+      for (const edge of ['start', 'end'] as const) {
+        await dragTrimGrip(
+          page,
+          motionPill.locator(`[data-motion-edge="${edge}"]`),
+          (edge === 'start' ? 1 : -1) * trimStep
+        );
+        await expect
+          .poll(async () => {
+            const current = (await readMotion())!;
+            return edge === 'start'
+              ? current.start - motionAfterPointDrag.start
+              : motionAfterPointDrag.end - current.end;
+          })
+          .toBeGreaterThan(0.08);
+      }
+      expect((await readMotion())?.points).toEqual(motionAfterPointDrag.points);
+
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        );
+      });
+      await page.screenshot({
+        path: info.outputPath('keyed-trim-grips-geometry.png'),
+        fullPage: false,
+      });
+    } finally {
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
+}

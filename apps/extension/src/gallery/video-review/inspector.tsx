@@ -172,6 +172,10 @@ export function ReviewInspector(props: {
   const trackWorkspaceVisible =
     !recordingShown && ['track', 'history', 'speech', 'text', 'project'].includes(shown);
   const selectedVisible = !recordingShown && shown === 'selected';
+  const pendingPointerBackFocus = useRef<Pick<
+    ActiveListOrigin,
+    'trigger' | 'listScope' | 'selectionScopeKey'
+  > | null>(null);
   const previousNav = useRef({
     shown,
     recordingShown,
@@ -187,6 +191,7 @@ export function ReviewInspector(props: {
       selectionScopeKey: effectiveSelectionScopeKey,
     };
     const listOpen = props.navigation.consumeListOpen?.() ?? null;
+    pendingPointerBackFocus.current = null;
     if (recordingShown || prev.recordingShown) {
       if (recordingShown) setNavTransition(null);
       if (shown === 'preview' || prev.shown === 'preview') activeListOrigin.current = null;
@@ -207,13 +212,19 @@ export function ReviewInspector(props: {
         selectionScopeKey: effectiveSelectionScopeKey,
       };
       setNavTransition(prefersReducedMotion() ? null : 'forward');
-      const shouldFocusBack = listOpen.keyboard
-        ? !isFocusOutsideInspector(inspectorRef.current)
-        : shouldFocusBackAfterPointerOpen(inspectorRef.current, listOpen.trigger);
-      if (shouldFocusBack && isControlFocusable(backButtonRef.current)) {
-        restoreFloatingFocus(backButtonRef.current, focusOwner, {
-          mode: listOpen.keyboard ? 'keyboard' : 'pointer',
-        });
+      if (listOpen.keyboard) {
+        if (
+          !isFocusOutsideInspector(inspectorRef.current) &&
+          isControlFocusable(backButtonRef.current)
+        ) {
+          restoreFloatingFocus(backButtonRef.current, focusOwner, { mode: 'keyboard' });
+        }
+      } else {
+        pendingPointerBackFocus.current = {
+          trigger: listOpen.trigger,
+          listScope: props.listScope,
+          selectionScopeKey: effectiveSelectionScopeKey,
+        };
       }
       return;
     }
@@ -274,6 +285,26 @@ export function ReviewInspector(props: {
     props.navigation,
     focusOwner,
   ]);
+  useEffect(() => {
+    const pending = pendingPointerBackFocus.current;
+    if (!pending) return;
+    pendingPointerBackFocus.current = null;
+    if (
+      recordingShown ||
+      shown !== 'selected' ||
+      pending.listScope !== props.listScope ||
+      pending.selectionScopeKey !== effectiveSelectionScopeKey ||
+      !hasValidListOrigin(activeListOrigin.current, props.listScope, effectiveSelectionScopeKey)
+    ) {
+      return;
+    }
+    if (
+      shouldFocusBackAfterPointerOpen(inspectorRef.current, pending.trigger) &&
+      isControlFocusable(backButtonRef.current)
+    ) {
+      restoreFloatingFocus(backButtonRef.current, focusOwner, { mode: 'pointer' });
+    }
+  }, [shown, recordingShown, props.listScope, effectiveSelectionScopeKey, focusOwner]);
   const clearForwardTransition = useCallback((event: ReactAnimationEvent<HTMLElement>) => {
     if (event.target === event.currentTarget) {
       setNavTransition((current) => (current === 'forward' ? null : current));
@@ -303,6 +334,7 @@ export function ReviewInspector(props: {
     };
     inspector.addEventListener('animationcancel', onAnimationCancel);
     return () => {
+      pendingPointerBackFocus.current = null;
       inspector.removeEventListener('animationcancel', onAnimationCancel);
     };
   }, []);

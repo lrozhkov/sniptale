@@ -11,7 +11,7 @@ import {
 } from 'react';
 import { nearestReviewBoundary } from '../../features/video/review/cuts';
 import { reviewTimeLabel } from './controls';
-import { planeTime, reviewPlaneLane } from './timeline-drag';
+import { planeTimeFromBounds, reviewPlaneLane } from './timeline-drag';
 
 type HoverLane =
   | 'annotation'
@@ -152,10 +152,24 @@ export function useReviewTimelineHover(options: HoverOptions) {
     [source]
   );
   const { onPreview } = options;
+  const previewActive = useRef(false);
+  const emitPreview = useCallback(
+    (time: number | null) => {
+      if (time === null) {
+        if (!previewActive.current) return;
+        previewActive.current = false;
+        onPreview?.(null);
+        return;
+      }
+      previewActive.current = true;
+      onPreview?.(time);
+    },
+    [onPreview]
+  );
   const clear = useCallback(() => {
     publish(null);
-    onPreview?.(null);
-  }, [onPreview, publish]);
+    emitPreview(null);
+  }, [emitPreview, publish]);
   useEffect(
     () => clear(),
     [
@@ -172,9 +186,13 @@ export function useReviewTimelineHover(options: HoverOptions) {
   );
   const move = (event: PointerEvent<HTMLDivElement>, activeLane?: HoverLane) => {
     if (event.pointerType && event.pointerType !== 'mouse' && event.pointerType !== 'pen') return;
+    if (options.busy || (event.buttons !== 0 && !activeLane)) {
+      clear();
+      return;
+    }
     const bounds = event.currentTarget.getBoundingClientRect();
     const x = event.clientX - bounds.left;
-    if (options.busy || x < options.gutter || x > bounds.width) {
+    if (x < options.gutter || x > bounds.width) {
       clear();
       return;
     }
@@ -185,8 +203,10 @@ export function useReviewTimelineHover(options: HoverOptions) {
       )
     ) {
       publish(null);
-      options.onPreview?.(
-        event.buttons === 0 ? planeTime(event, options.duration, options.gutter) : null
+      emitPreview(
+        event.buttons === 0
+          ? planeTimeFromBounds(bounds, event.clientX, options.duration, options.gutter)
+          : null
       );
       return;
     }
@@ -201,13 +221,20 @@ export function useReviewTimelineHover(options: HoverOptions) {
       );
     if (hit === 'item' || hit === 'control') {
       publish(null);
-      options.onPreview?.(
-        event.buttons === 0 ? planeTime(event, options.duration, options.gutter) : null
+      emitPreview(
+        event.buttons === 0
+          ? planeTimeFromBounds(bounds, event.clientX, options.duration, options.gutter)
+          : null
       );
       return;
     }
     const lane = hit === 'gap' ? 'seek' : hit;
-    const pointerTime = planeTime(event, options.duration, options.gutter);
+    const pointerTime = planeTimeFromBounds(
+      bounds,
+      event.clientX,
+      options.duration,
+      options.gutter
+    );
     const time =
       lane === 'source' && options.snapRangePreview && options.boundaries?.length
         ? nearestReviewBoundary(pointerTime, options.boundaries)
@@ -223,7 +250,7 @@ export function useReviewTimelineHover(options: HoverOptions) {
       snapped: time !== pointerTime,
       lane,
     });
-    options.onPreview?.(event.buttons === 0 ? time : null);
+    emitPreview(event.buttons === 0 ? time : null);
   };
   const presentation = hoverPresentation(lane, options.busy, options.placementHints);
   return {
@@ -267,7 +294,7 @@ export function ReviewTimelineHoverGuide(props: {
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(node);
     return () => observer?.disconnect();
-  }, [props.label, active]);
+  }, [active]);
   if (!hover) return null;
   const viewportRight =
     (props.viewport.current?.scrollLeft ?? 0) +

@@ -35,10 +35,15 @@ import {
   TextareaField,
   ToggleField,
 } from '../../ui/compact-inspector-controls';
-import type {
-  ReviewAnnotationEffect,
-  ReviewAnnotationEffectSnapshot,
+import {
+  REVIEW_ANNOTATION_PHASE_TEMPO_MAX,
+  REVIEW_ANNOTATION_PHASE_TEMPO_MIN,
+  type ReviewAnnotationEffect,
+  type ReviewAnnotationEffectSnapshot,
+  type ReviewAnnotationPhaseKey,
+  type ReviewAnnotationPhaseTempo,
 } from '../../features/video/review/annotation-effects/types';
+import { resolveReviewAnnotationEffectPhases } from '../../features/video/review/annotation-effects/timing';
 import { resolveReviewAnnotationEffectControls } from '../../features/video/review/annotation-effects/layout';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import {
@@ -320,6 +325,68 @@ function AnnotationParameters(
       icon: effectControlRootIcon('appearance'),
       content: enabled,
     });
+  const phases = resolveReviewAnnotationEffectPhases(document, props.sourceDigest);
+  const phaseKeys: ReviewAnnotationPhaseKey[] = phases
+    ? [
+        ...(phases.enterEnd > document.animation.ip ? (['enter'] as const) : []),
+        ...(phases.exitStart > phases.enterEnd ? (['hold'] as const) : []),
+        ...(document.animation.op > phases.exitStart ? (['exit'] as const) : []),
+      ]
+    : [];
+  if (phaseKeys.length > 0) {
+    const phaseLabels: Record<ReviewAnnotationPhaseKey, string> = {
+      enter: translate('gallery.videoReview.annotationPhaseTempoEnter'),
+      hold: translate('gallery.videoReview.annotationPhaseTempoHold'),
+      exit: translate('gallery.videoReview.annotationPhaseTempoExit'),
+    };
+    const phaseTempoPatch = (phase: ReviewAnnotationPhaseKey, nextValue: number): Patch => {
+      const next: ReviewAnnotationPhaseTempo = { ...instance.phaseTempo };
+      if (nextValue === 1) delete next[phase];
+      else next[phase] = nextValue;
+      return { phaseTempo: Object.keys(next).length > 0 ? next : undefined };
+    };
+    const phaseControls = (
+      <div className="flex min-w-0 flex-col gap-1">
+        {phaseKeys.map((phase) => (
+          <div key={phase} data-annotation-phase-tempo={phase}>
+            <AnnotationNumeric
+              editor={editor}
+              id={instance.id}
+              patch={(next) => phaseTempoPatch(phase, next)}
+              label={phaseLabels[phase]}
+              value={instance.phaseTempo?.[phase] ?? 1}
+              disabled={disabled}
+              min={REVIEW_ANNOTATION_PHASE_TEMPO_MIN}
+              max={REVIEW_ANNOTATION_PHASE_TEMPO_MAX}
+              step={0.05}
+              unit="x"
+              stepperPlacement="sides"
+            />
+          </div>
+        ))}
+      </div>
+    );
+    const animationIndex = sdkSections.findIndex((section) => section.id === 'sdk:animation');
+    if (animationIndex >= 0) {
+      const section = sdkSections[animationIndex]!;
+      sdkSections[animationIndex] = {
+        ...section,
+        content: (
+          <>
+            {section.content}
+            {phaseControls}
+          </>
+        ),
+      };
+    } else {
+      sdkSections.push({
+        id: 'sdk:animation',
+        label: translate('videoEditor.effectsLibrary.objectAnimation'),
+        icon: effectControlRootIcon('animation'),
+        content: phaseControls,
+      });
+    }
+  }
   const boundControls = new Set(
     document.objectLayout?.handles?.flatMap((handle) => [handle.xControl, handle.yControl]) ?? []
   );

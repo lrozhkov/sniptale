@@ -4,6 +4,7 @@ import { act, startTransition, Suspense, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { ReviewZoomLane, ReviewAudioLane } from './timeline-lane-bindings';
 import type { ReviewZoomTrack } from './zoom-track';
 import type { ReviewAudioTrack } from './audio-track';
@@ -78,6 +79,23 @@ it.each([false, true])(
       );
     try {
       await act(async () => root.render(<ReviewZoomLane {...props} />));
+      const emptyLane = observed.zoom.mock.lastCall![0] as ComponentProps<typeof ReviewZoomTrack>;
+      expect([emptyLane.duration, emptyLane.time, emptyLane.toOutputTime!(4)]).toEqual([
+        2,
+        null,
+        2,
+      ]);
+      const populated: ComponentProps<typeof ReviewZoomLane> = {
+        ...props,
+        advanced: {
+          ...props.advanced,
+          zoom: {
+            ...props.advanced.zoom,
+            regions: [createQuickEditZoomRegion({ id: 'first', at: 0.25, duration: 1, endMax: 2 })],
+          },
+        },
+      };
+      await act(async () => root.render(<ReviewZoomLane {...populated} />));
       const lane = observed.zoom.mock.lastCall![0] as ComponentProps<typeof ReviewZoomTrack>;
       expect([lane.duration, lane.time, lane.toOutputTime!(4)]).toEqual([2, 1, 2]);
       for (const label of ['Toggle', 'Link', 'Inspect link']) await click(label);

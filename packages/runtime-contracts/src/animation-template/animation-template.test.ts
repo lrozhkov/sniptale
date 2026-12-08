@@ -1594,3 +1594,76 @@ it('expands scene-px render bounds for scaled ink and caps dimensions at 1_000_0
     );
   }
 });
+
+it('validates enter/hold/exit phases within [ip, op] and refuses invalid phases', () => {
+  const base = fixture();
+
+  // Full enter/hold/exit declaration is admitted and cloned independently of caller mutations.
+  const fullInput = { ...base, phases: { enterEnd: 15, exitStart: 45 } };
+  const fullResult = validateAnimationTemplate(fullInput);
+  expect(fullResult.diagnostics).toEqual([]);
+  expect(fullResult.ok).toBe(true);
+  if (!fullResult.ok) return;
+  expect((fullResult.template as { phases?: unknown }).phases).toEqual({
+    enterEnd: 15,
+    exitStart: 45,
+  });
+  fullInput.phases.enterEnd = 20;
+  expect((fullResult.template as { phases?: { enterEnd: number } }).phases?.enterEnd).toBe(15);
+
+  // Non-zero ip and valid two-phase combinations (enter+hold, hold+exit, enter+exit) are admitted.
+  for (const validCase of [
+    {
+      ...base,
+      animation: { ...base.animation, ip: 10, op: 70 },
+      phases: { enterEnd: 25, exitStart: 55 },
+    },
+    { ...base, phases: { enterEnd: 15, exitStart: 60 } },
+    { ...base, phases: { enterEnd: 0, exitStart: 45 } },
+    { ...base, phases: { enterEnd: 30, exitStart: 30 } },
+  ]) {
+    const admitted = validateAnimationTemplate(validCase);
+    expect(admitted.ok, JSON.stringify(validCase.phases)).toBe(true);
+  }
+
+  // Omitted phases remain valid for custom or legacy templates.
+  expect(validateAnimationTemplate(base).ok).toBe(true);
+
+  // Out-of-range, reversed, degenerate single-segment, non-finite, or extra-key phases are refused.
+  for (const invalidPhases of [
+    { enterEnd: -1, exitStart: 45 },
+    { enterEnd: 15, exitStart: 61 },
+    { enterEnd: 46, exitStart: 45 },
+    { enterEnd: 0, exitStart: 60 },
+    { enterEnd: 0, exitStart: 0 },
+    { enterEnd: 60, exitStart: 60 },
+    { enterEnd: Number.NaN, exitStart: 45 },
+    { enterEnd: 15, exitStart: Number.POSITIVE_INFINITY },
+    { enterEnd: '15', exitStart: 45 },
+    { enterEnd: 15, exitStart: 45, extra: 1 },
+    { enterEnd: 15 },
+    null,
+    [],
+  ]) {
+    expect(
+      validateAnimationTemplate({ ...base, phases: invalidPhases }).ok,
+      JSON.stringify(invalidPhases)
+    ).toBe(false);
+  }
+
+  // Non-zero ip also enforces ip <= enterEnd <= exitStart <= op and rejects single-segment collapse.
+  for (const invalidOffsetPhases of [
+    { enterEnd: 9, exitStart: 55 },
+    { enterEnd: 10, exitStart: 70 },
+    { enterEnd: 25, exitStart: 71 },
+  ]) {
+    expect(
+      validateAnimationTemplate({
+        ...base,
+        animation: { ...base.animation, ip: 10, op: 70 },
+        phases: invalidOffsetPhases,
+      }).ok,
+      JSON.stringify(invalidOffsetPhases)
+    ).toBe(false);
+  }
+});

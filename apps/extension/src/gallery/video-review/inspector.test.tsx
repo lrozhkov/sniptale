@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useState, type ReactNode } from 'react';
+import { act, useLayoutEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { Info, Shapes, Type } from 'lucide-react';
@@ -2329,6 +2329,152 @@ it('limits inspector tooltips to overflow or additional context via OverflowHint
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('defers pointer list-open focus past layout without stealing or losing focus', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const outside = document.createElement('button');
+  outside.textContent = 'Outside';
+  document.body.append(host, outside);
+  const root = createRoot(host);
+  let navigation!: ReturnType<typeof useReviewInspectorNavigation>;
+  let layoutCommitted = false;
+  let pointerFocusCalledInLayoutEffect = false;
+
+  const originalFocus = HTMLElement.prototype.focus;
+  const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (
+    this: HTMLElement,
+    options?: FocusOptions
+  ) {
+    if (this.getAttribute('data-ui') === 'gallery.videoReview.inspectorBack' && !layoutCommitted) {
+      pointerFocusCalledInLayoutEffect = true;
+    }
+    return originalFocus.call(this, options);
+  });
+
+  function Harness() {
+    const [item, setItem] = useState<string | null>(null);
+    const [trackView] = useState(createReviewInspectorTrackView);
+    navigation = useReviewInspectorNavigation({
+      contextKey: item ? `edit:${item}` : 'settings:none:',
+      contextSelection: item ? { kind: 'edit', id: item } : { kind: 'none' },
+      selectionLabel: item ? `Item ${item}` : undefined,
+      settingsAvailable: true,
+      exportAvailable: true,
+    });
+    useLayoutEffect(() => {
+      layoutCommitted = true;
+    });
+    return (
+      <Inspector
+        filename="clip.webm"
+        annotations={[]}
+        selectedId={null}
+        busy={false}
+        message={null}
+        settingsAvailable
+        navigation={navigation}
+        selectionLabel={item ? `Item ${item}` : undefined}
+        listScope="video:source"
+        selectionScopeKey={`video:source:${item ?? 'none'}`}
+        trackHeader={<ReviewTrackWorkspaceHeading id="lane" track="source" />}
+        onProject={() => {
+          setItem(null);
+          navigation.setSection('track');
+        }}
+        trackWorkspace={
+          <ReviewTrackWorkspace
+            id="lane"
+            track="source"
+            view={trackView}
+            list={
+              <button
+                type="button"
+                data-row="item-1"
+                onClick={(event) => {
+                  const trigger = event.currentTarget;
+                  setItem('item-1');
+                  navigation.openFromList(trigger, { keyboard: event.detail === 0 });
+                }}
+              >
+                Open item
+              </button>
+            }
+            sections={[]}
+          />
+        }
+        onBack={vi.fn()}
+        onAdd={vi.fn()}
+        onSelect={vi.fn()}
+        onHover={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onReport={vi.fn()}
+      >
+        <div>Selected body</div>
+      </Inspector>
+    );
+  }
+
+  try {
+    await act(async () => root.render(<Harness />));
+    const row = host.querySelector<HTMLButtonElement>('[data-row="item-1"]')!;
+
+    // Pointer open defers Back focus past useLayoutEffect while keeping pointer restoration.
+    row.focus();
+    layoutCommitted = false;
+    pointerFocusCalledInLayoutEffect = false;
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    });
+    const back = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    expect(pointerFocusCalledInLayoutEffect).toBe(false);
+    expect(document.activeElement).toBe(back);
+    expect(back.getAttribute('data-focus-restoration')).toBe('pointer');
+
+    // Back returns focus to originating row; external focus is never stolen on pointer open.
+    await act(async () => back.click());
+    expect(document.activeElement).toBe(row);
+    outside.focus();
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    });
+    expect(document.activeElement).toBe(outside);
+
+    // Returning to list while focus is outside does not steal external focus.
+    const backWhileOutside = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    await act(async () => backWhileOutside.click());
+    expect(document.activeElement).toBe(outside);
+
+    // Keyboard open focuses Back without pointer suppression and Escape restores row focus.
+    row.focus();
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }));
+    });
+    const backKeyboard = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    expect(document.activeElement).toBe(backKeyboard);
+    expect(backKeyboard.getAttribute('data-focus-restoration')).toBeNull();
+    await act(async () => {
+      backKeyboard.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(navigation.shown).toBe('track');
+    expect(document.activeElement).toBe(row);
+  } finally {
+    focusSpy.mockRestore();
+    await act(async () => root.unmount());
+    host.remove();
+    outside.remove();
     vi.unstubAllGlobals();
   }
 });

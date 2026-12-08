@@ -11,6 +11,10 @@
     "ru": "Lottie-адаптация по мотивам Opus Motion: редактируемые тексты, цвета и плавное появление."
   },
   "tags": ["sniptale", "opus-motion", "sniptale-lower-third"],
+  "phases": {
+    "enterEnd": 26,
+    "exitStart": 132
+  },
   "animation": {
     "w": 1000,
     "h": 250,

@@ -521,9 +521,13 @@ it('isolates editing controls while the voiceover tab is open and restores them 
       host.querySelector('[data-ui="gallery.videoReview.inspector"] header h2')?.textContent
     ).toContain('gallery.videoReview.recordVoiceover');
     expect(host.querySelector('[inert]')).not.toBeNull();
-    await act(async () =>
-      modal!.querySelector<HTMLButtonElement>('[aria-label="common.actions.close"]')!.click()
+    expect(modal!.querySelector('[aria-label="common.actions.close"]')).toBeNull();
+    const inspectorBack = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
     );
+    expect(inspectorBack).not.toBeNull();
+    await act(async () => inspectorBack!.click());
+    expect(host.querySelector('[data-ui="gallery.videoReview.voiceoverInspector"]')).toBeNull();
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(host.querySelector('[inert]')).toBeNull();
   } finally {

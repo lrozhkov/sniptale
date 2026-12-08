@@ -1025,6 +1025,262 @@ for (const variant of [
           2
         );
 
+        // Cut transition wings render as a thin orange horizontal line to the handle without box fill or border.
+        for (const [side, handle] of [
+          ['before', beforeHandle],
+          ['after', afterHandle],
+        ] as const) {
+          const wing = dialog.locator(
+            `[data-ui="gallery.videoReview.cutTransitionWing"][data-cut-transition-side="${side}"]`
+          );
+          await expect(wing).toBeVisible();
+          const [cutBox, handleBox] = await Promise.all([
+            cutBlock.boundingBox(),
+            handle.boundingBox(),
+          ]);
+          expect(cutBox).not.toBeNull();
+          expect(handleBox).not.toBeNull();
+          const wingGeometry = await wing.evaluate((node) => {
+            const parseColor = (value: string) => {
+              const normalized = value
+                .replaceAll('\t', ' ')
+                .replaceAll('\n', ' ')
+                .replaceAll('\r', ' ')
+                .trim()
+                .toLowerCase();
+              const parseChannels = (body: string, scale: number) => {
+                const parts = body
+                  .replaceAll(',', ' ')
+                  .replaceAll('/', ' ')
+                  .split(' ')
+                  .filter(Boolean);
+                if (parts.length !== 3 && parts.length !== 4) {
+                  return null;
+                }
+                const [r, g, b, a = 1] = parts.map((part) => Number(part));
+                if (
+                  r === undefined ||
+                  g === undefined ||
+                  b === undefined ||
+                  !Number.isFinite(r) ||
+                  !Number.isFinite(g) ||
+                  !Number.isFinite(b) ||
+                  !Number.isFinite(a)
+                ) {
+                  return null;
+                }
+                return {
+                  r: r * scale,
+                  g: g * scale,
+                  b: b * scale,
+                  a,
+                };
+              };
+              if (
+                (normalized.startsWith('rgb(') || normalized.startsWith('rgba(')) &&
+                normalized.endsWith(')')
+              ) {
+                const openParen = normalized.indexOf('(');
+                return parseChannels(normalized.slice(openParen + 1, -1), 1);
+              }
+              if (normalized.startsWith('color(') && normalized.endsWith(')')) {
+                const inner = normalized.slice('color('.length, -1).trim();
+                const firstSpace = inner.indexOf(' ');
+                if (firstSpace !== -1 && inner.slice(0, firstSpace) === 'srgb') {
+                  return parseChannels(inner.slice(firstSpace + 1), 255);
+                }
+              }
+              return null;
+            };
+            const isOrange = (value: string) => {
+              const color = parseColor(value);
+              return !!color && color.a > 0 && color.r > color.g && color.r > color.b;
+            };
+            const style = getComputedStyle(node);
+            const rect = node.getBoundingClientRect();
+            const borderWidths = [
+              parseFloat(style.borderTopWidth) || 0,
+              parseFloat(style.borderRightWidth) || 0,
+              parseFloat(style.borderBottomWidth) || 0,
+              parseFloat(style.borderLeftWidth) || 0,
+            ];
+            const bg = parseColor(style.backgroundColor);
+            const hasBoxFill = rect.height > 4 && !!bg && bg.a > 0;
+            let lineHeight = 0;
+            let lineOrange = false;
+            let lineCenterY: number | null = null;
+            if (rect.height <= 4) {
+              lineHeight = rect.height;
+              lineOrange = isOrange(style.backgroundColor);
+              lineCenterY = rect.top + rect.height / 2;
+            } else {
+              for (const pseudo of ['::before', '::after'] as const) {
+                const ps = getComputedStyle(node, pseudo);
+                if (ps.content === 'none' || ps.content === 'normal') continue;
+                const h = parseFloat(ps.height) || 0;
+                if (h > 0) {
+                  lineHeight = h;
+                  lineOrange = isOrange(ps.backgroundColor);
+                  const top = parseFloat(ps.top);
+                  lineCenterY = Number.isFinite(top) ? rect.top + top : rect.top + rect.height / 2;
+                  break;
+                }
+              }
+              if (!lineHeight && node.firstElementChild) {
+                const cs = getComputedStyle(node.firstElementChild);
+                const cr = node.firstElementChild.getBoundingClientRect();
+                lineHeight = cr.height;
+                lineOrange = isOrange(cs.backgroundColor);
+                lineCenterY = cr.top + cr.height / 2;
+              }
+            }
+            return {
+              left: rect.left,
+              right: rect.right,
+              maxBorderWidth: Math.max(...borderWidths),
+              hasBoxFill,
+              lineHeight,
+              lineOrange,
+              lineCenterY,
+            };
+          });
+          expect(wingGeometry.maxBorderWidth, `${side} wing border`).toBe(0);
+          expect(wingGeometry.hasBoxFill, `${side} wing fill`).toBe(false);
+          expect(wingGeometry.lineHeight, `${side} wing line thickness`).toBeGreaterThanOrEqual(1);
+          expect(wingGeometry.lineHeight, `${side} wing line thickness`).toBeLessThanOrEqual(3);
+          expect(wingGeometry.lineOrange, `${side} wing orange line`).toBe(true);
+          const handleCenterX = handleBox!.x + handleBox!.width / 2;
+          const handleCenterY = handleBox!.y + handleBox!.height / 2;
+          expect(
+            Math.abs((wingGeometry.lineCenterY ?? -999) - handleCenterY),
+            `${side} wing vertical alignment`
+          ).toBeLessThanOrEqual(2);
+          if (side === 'before') {
+            expect(
+              Math.abs(wingGeometry.left - handleCenterX),
+              'before wing reaches handle'
+            ).toBeLessThanOrEqual(2);
+            expect(
+              Math.abs(wingGeometry.right - cutBox!.x),
+              'before wing reaches cut start'
+            ).toBeLessThanOrEqual(2);
+          } else {
+            expect(
+              Math.abs(wingGeometry.left - (cutBox!.x + cutBox!.width)),
+              'after wing reaches cut end'
+            ).toBeLessThanOrEqual(2);
+            expect(
+              Math.abs(wingGeometry.right - handleCenterX),
+              'after wing reaches handle'
+            ).toBeLessThanOrEqual(2);
+          }
+        }
+
+        // Magnet and hover preview toolbar toggles use 14px icons inside their unchanged hit area
+        // (32x32px inline in the toolbar, or full-width >=32px rows when folded into the viewport popover).
+        const toolbar = dialog.locator('[data-ui="gallery.videoReview.toolbar"]');
+        const viewportTrigger = toolbar.locator(
+          '[data-ui="gallery.videoReview.viewportMenuTrigger"]'
+        );
+        const viewportPopover = page.locator('[data-ui="gallery.videoReview.viewportPopover"]');
+        const inlineMagnet = toolbar.locator(
+          '[data-ui="gallery.videoReview.annotationMagnetToggle"]'
+        );
+        const viewportFolded = !(await inlineMagnet.isVisible());
+        let popoverActionsBox: { x: number; y: number; width: number; height: number } | null =
+          null;
+        if (viewportFolded) {
+          await expect(toolbar).toHaveAttribute('data-viewport-folded', 'true');
+          await expect(viewportTrigger).toBeVisible();
+          await viewportTrigger.click();
+          await expect(viewportTrigger).toHaveAttribute('aria-expanded', 'true');
+          await expect(viewportPopover).toBeVisible();
+          popoverActionsBox = await viewportPopover
+            .locator('.review-viewport-popover-actions')
+            .boundingBox();
+          expect(popoverActionsBox).not.toBeNull();
+        }
+        const viewportControls = viewportFolded ? viewportPopover : toolbar;
+        for (const toggleId of [
+          'gallery.videoReview.annotationMagnetToggle',
+          'gallery.videoReview.liveSeekToggle',
+        ] as const) {
+          const toggle = viewportControls.locator(`[data-ui="${toggleId}"]`);
+          await expect(toggle).toBeVisible();
+          const toggleBox = (await toggle.boundingBox())!;
+          const svg = toggle.locator('svg').first();
+          await expect(svg).toBeVisible();
+          const svgBox = (await svg.boundingBox())!;
+          const svgCss = await svg.evaluate((node) => {
+            const style = getComputedStyle(node);
+            return { width: parseFloat(style.width), height: parseFloat(style.height) };
+          });
+          if (viewportFolded) {
+            expect(toggleBox.width, `${toggleId} popover hit width`).toBeGreaterThanOrEqual(32);
+            expect(
+              Math.abs(toggleBox.width - popoverActionsBox!.width),
+              `${toggleId} popover row width`
+            ).toBeLessThanOrEqual(1);
+            expect(toggleBox.height, `${toggleId} popover hit height`).toBeGreaterThanOrEqual(31.5);
+            expect(svgBox.x, `${toggleId} icon inside left bound`).toBeGreaterThanOrEqual(
+              toggleBox.x
+            );
+            expect(
+              svgBox.x + svgBox.width,
+              `${toggleId} icon inside right bound`
+            ).toBeLessThanOrEqual(toggleBox.x + toggleBox.width);
+          } else {
+            expect(Math.abs(toggleBox.width - 32), `${toggleId} hit width`).toBeLessThanOrEqual(
+              0.5
+            );
+            expect(Math.abs(toggleBox.height - 32), `${toggleId} hit height`).toBeLessThanOrEqual(
+              0.5
+            );
+            expect(
+              Math.abs(svgBox.x + svgBox.width / 2 - (toggleBox.x + toggleBox.width / 2)),
+              `${toggleId} icon horizontal center`
+            ).toBeLessThanOrEqual(1);
+          }
+          expect(Math.abs(svgBox.width - 14), `${toggleId} icon width`).toBeLessThanOrEqual(0.5);
+          expect(Math.abs(svgBox.height - 14), `${toggleId} icon height`).toBeLessThanOrEqual(0.5);
+          expect(Math.abs(svgCss.width - 14), `${toggleId} computed width`).toBeLessThanOrEqual(
+            0.5
+          );
+          expect(Math.abs(svgCss.height - 14), `${toggleId} computed height`).toBeLessThanOrEqual(
+            0.5
+          );
+          expect(
+            Math.abs(svgBox.y + svgBox.height / 2 - (toggleBox.y + toggleBox.height / 2)),
+            `${toggleId} icon vertical center`
+          ).toBeLessThanOrEqual(1);
+        }
+        const fitSvgBox = (await viewportControls
+          .getByRole('button', { name: label('gallery.videoReview.fit'), exact: true })
+          .locator('svg')
+          .first()
+          .boundingBox())!;
+        expect(Math.abs(fitSvgBox.width - 16), 'fit icon width stays 16px').toBeLessThanOrEqual(
+          0.5
+        );
+        expect(Math.abs(fitSvgBox.height - 16), 'fit icon height stays 16px').toBeLessThanOrEqual(
+          0.5
+        );
+        if (viewportFolded) {
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+            await new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+            );
+          });
+          await page.screenshot({
+            path: info.outputPath('toolbar-viewport-popover.png'),
+            fullPage: false,
+          });
+          await page.keyboard.press('Escape');
+          await expect(viewportPopover).toHaveCount(0);
+          await expect(viewportTrigger).toHaveAttribute('aria-expanded', 'false');
+        }
+
         await page.evaluate(async () => {
           await document.fonts.ready;
           await new Promise<void>((resolve) =>

@@ -1023,3 +1023,139 @@ it('resets only appearance SDK controls while preserving content, geometry, and 
   expect(calloutResolved?.transform).toBeUndefined();
   expect(calloutResolved?.anchors).toBeUndefined();
 });
+
+it('renders phase tempo controls for bundled and legacy templates with text controls', () => {
+  const phaseInput = (phase: 'enter' | 'hold' | 'exit') => {
+    openSection('sdk:animation');
+    const row = host.querySelector<HTMLElement>(`[data-annotation-phase-tempo="${phase}"]`);
+    expect(row, `Missing phase tempo control for ${phase}`).not.toBeNull();
+    const field = row!.querySelector<HTMLInputElement>('input:not([type="range"])');
+    if (!field) throw new Error(`Missing numeric input for phase ${phase}`);
+    return field;
+  };
+
+  for (const name of ['title', 'frame', 'leader-labels'] as const) {
+    const value = fixture(name);
+    render(value);
+    for (const phase of ['enter', 'hold', 'exit'] as const) {
+      const field = phaseInput(phase);
+      expect(Number(field.value)).toBeCloseTo(1, 6);
+      expect(field.disabled).toBe(false);
+    }
+
+    // Editing enter tempo previews and commits without stretching clip duration.
+    const enterField = phaseInput('enter');
+    act(() => enterField.focus());
+    type(enterField, '2');
+    act(() =>
+      enterField.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    );
+    const previewPatch = vi.mocked(value.editor.previewGesture).mock.lastCall?.[0] as
+      | {
+          phaseTempo?: { enter?: number; hold?: number; exit?: number };
+          start?: number;
+          end?: number;
+        }
+      | undefined;
+    expect(previewPatch?.phaseTempo).toEqual({ enter: 2 });
+    expect(previewPatch?.start).toBeUndefined();
+    expect(previewPatch?.end).toBeUndefined();
+    expect(value.editor.commitGesture).toHaveBeenCalledOnce();
+
+    // Returning enter tempo to default 1 omits default from the patch.
+    vi.mocked(value.editor.previewGesture).mockClear();
+    vi.mocked(value.editor.commitGesture).mockClear();
+    (value.instance as { phaseTempo?: { enter?: number } }).phaseTempo = { enter: 2 };
+    render(value);
+    const resetField = phaseInput('enter');
+    act(() => resetField.focus());
+    type(resetField, '1');
+    act(() =>
+      resetField.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    );
+    const defaultPatch = vi.mocked(value.editor.previewGesture).mock.lastCall?.[0] as
+      | { phaseTempo?: { enter?: number; hold?: number; exit?: number } }
+      | undefined;
+    expect(defaultPatch?.phaseTempo).toBeUndefined();
+    expect(value.editor.commitGesture).toHaveBeenCalledOnce();
+
+    // Existing text controls in sdk:content remain preserved.
+    openSection('sdk:content');
+    const titleControl = value.document.controls.find((item) => item.id === 'title')!;
+    const titleLabel = resolveEffectLocaleText(titleControl.label, getCurrentLocale());
+    expect(
+      host.querySelector(`textarea[aria-label="${titleLabel}"], input[aria-label="${titleLabel}"]`)
+    ).not.toBeNull();
+
+    // Appearance Reset preserves phaseTempo overrides.
+    (value.instance as { phaseTempo?: { enter?: number; exit?: number } }).phaseTempo = {
+      enter: 2,
+      exit: 0.5,
+    };
+    render(value);
+    const resetButton = host.querySelector<HTMLButtonElement>('[data-selection-action="reset"]');
+    if (resetButton) {
+      vi.mocked(value.editor.change).mockClear();
+      act(() => resetButton.click());
+      const edit = vi.mocked(value.editor.change).mock.lastCall?.[1];
+      const resolved = typeof edit === 'function' ? edit(value.instance) : edit;
+      expect((resolved as { phaseTempo?: unknown } | null)?.phaseTempo).toBeUndefined();
+    }
+  }
+
+  // Legacy bundled snapshots (exact old bytes without declared phases) still expose phase controls.
+  const legacy = fixture('title');
+  const legacyTitleSource = legacy.source.replace(
+    /\n {2}"phases": \{\n {4}"enterEnd": \d+,\n {4}"exitStart": \d+\n {2}\},/u,
+    ''
+  );
+  expect(legacyTitleSource).not.toBe(legacy.source);
+  render(legacy, legacyTitleSource);
+  for (const phase of ['enter', 'hold', 'exit'] as const) {
+    expect(phaseInput(phase).disabled).toBe(false);
+  }
+  const legacyCallout = fixture('callout');
+  render(legacyCallout);
+  for (const phase of ['enter', 'hold', 'exit'] as const) {
+    expect(phaseInput(phase).disabled).toBe(false);
+  }
+});
+
+it('hides phase tempo controls for unsupported custom templates even when reusing a bundled template id', () => {
+  // Same header/layers with modified keyframes must NOT expose phase tempo controls.
+  const spoofed = fixture('title');
+  const legacyTitleSource = spoofed.source.replace(
+    /\n {2}"phases": \{\n {4}"enterEnd": \d+,\n {4}"exitStart": \d+\n {2}\},/u,
+    ''
+  );
+  const modifiedKeyframesSource = legacyTitleSource.replace('"t": 6,', '"t": 20,');
+  expect(modifiedKeyframesSource).not.toBe(legacyTitleSource);
+  render(spoofed, modifiedKeyframesSource);
+  expect(host.querySelectorAll('[data-annotation-phase-tempo]')).toHaveLength(0);
+
+  // Spoofed custom template reusing sniptale-title id with modified animation content and no phases.
+  const spoofedRaw = structuredClone(spoofed.document) as unknown as Record<string, unknown>;
+  delete spoofedRaw['phases'];
+  const spoofedAnimation = structuredClone(spoofed.document.animation);
+  spoofedAnimation.op = 120;
+  spoofedRaw['animation'] = spoofedAnimation;
+  render(spoofed, JSON.stringify(spoofedRaw));
+  expect(host.querySelectorAll('[data-annotation-phase-tempo]')).toHaveLength(0);
+  // Existing text controls still render normally for custom templates.
+  openSection('sdk:content');
+  const titleControl = spoofed.document.controls.find((item) => item.id === 'title')!;
+  const titleLabel = resolveEffectLocaleText(titleControl.label, getCurrentLocale());
+  expect(host.querySelector(`textarea[aria-label="${titleLabel}"]`)).not.toBeNull();
+
+  // Custom template with partial declared phases (enter + hold, no exit) exposes only enter and hold.
+  const partialRaw = {
+    ...spoofedRaw,
+    id: 'custom-enter-hold',
+    phases: { enterEnd: 30, exitStart: 120 },
+  };
+  render(spoofed, JSON.stringify(partialRaw));
+  openSection('sdk:animation');
+  expect(host.querySelector('[data-annotation-phase-tempo="enter"]')).not.toBeNull();
+  expect(host.querySelector('[data-annotation-phase-tempo="hold"]')).not.toBeNull();
+  expect(host.querySelector('[data-annotation-phase-tempo="exit"]')).toBeNull();
+});
