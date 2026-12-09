@@ -269,11 +269,13 @@ function createRenderer(
   const adaptive =
     !preview && !args.frameProbe && args.renderSettings?.frameRateMode === 'adaptive';
   const allowDirectGpuOutput = !preview && !adaptive && !exportEnhancer && renderer === 'gpu';
+  const overlap = !preview && !args.frameProbe && !adaptive && !exportEnhancer;
   return createReviewPresentationRenderer({
     plan: prepared.plan,
     settings: prepared.settings,
     renderer,
     ...(allowDirectGpuOutput ? { allowDirectGpuOutput: true } : {}),
+    ...(overlap ? { maximumLeasedFrames: 2 } : {}),
     main: {
       transitionFrameRetention: preview ? 'frame' : 'transition',
       ...(exportEnhancer ? { exportEnhancer } : !preview ? { preparedScene: true } : {}),
@@ -449,12 +451,15 @@ export async function writeReviewPresentationFrames(
     await reviewExportPhase(args.signal, 'encode', () => output!.start());
     const drainAudio = createAudioDrain(audioState, encoder, args.signal, preview);
     const composedRenderer = renderer;
+    const adaptive = !preview && args.renderSettings?.frameRateMode === 'adaptive';
+    const overlap = !preview && !args.frameProbe && !adaptive && !enhancement;
     receipt.videoPackets = await reviewExportPhase(args.signal, 'compose', () =>
       renderPresentationVideo({
         plan: prepared.plan,
         renderer: composedRenderer,
         signal: args.signal,
-        adaptive: !preview && args.renderSettings?.frameRateMode === 'adaptive',
+        adaptive,
+        overlap,
         ...(preview ? { window: preview.window } : {}),
         ...(onProgress ? { onProgress } : {}),
         output: {

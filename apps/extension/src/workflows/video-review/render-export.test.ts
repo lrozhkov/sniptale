@@ -13,7 +13,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReviewEdit } from '../../features/video/review/types';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { createCanvasComment } from '../../features/video/review/comments';
-import { drainSegmentAudio, writeReviewFrames } from './render-export';
+import {
+  drainSegmentAudio,
+  renderSharedCompositionWindow,
+  writeReviewFrames,
+} from './render-export';
+import * as mediaOutput from './media-output';
+import { createAdaptiveComparisonBudget } from '../../features/video/project/export/adaptive-frames';
+import type { VideoSample } from 'mediabunny';
 import { renderRenderWindowFrames } from './render-export-composition.test-support';
 import { createNewWorkspacePresentationSettings } from '../../features/video/review/advanced/presentation';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
@@ -100,11 +107,17 @@ it('uses the shared compositor for a frame export without annotations', async ()
   const args = argsFixture({ frameRate: 2 });
   const release = vi.fn();
   const main = {
-    renderAtTime: vi.fn(async () => ({
-      canvas: { width: 320, height: 180 } as HTMLCanvasElement,
-      context: contextFixture(),
-      release,
-    })),
+    renderAtTime: vi.fn(
+      async (
+        _time: number,
+        _signal?: AbortSignal,
+        _options?: { output?: 'canvas2d' | 'gpu-surface' }
+      ) => ({
+        canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+        context: contextFixture(),
+        release,
+      })
+    ),
     dispose: vi.fn(),
   };
   annotationMain.open.mockReset().mockResolvedValue(main);
@@ -112,11 +125,17 @@ it('uses the shared compositor for a frame export without annotations', async ()
     await writeReviewFrames(args);
     expect(annotationMain.open).toHaveBeenCalledOnce();
     expect(main.renderAtTime.mock.calls).toEqual([
-      [0, undefined, { output: 'gpu-surface' }],
-      [0.5, undefined, { output: 'gpu-surface' }],
-      [1, undefined, { output: 'gpu-surface' }],
-      [1.5, undefined, { output: 'gpu-surface' }],
+      [0, expect.any(AbortSignal), { output: 'gpu-surface' }],
+      [0.5, expect.any(AbortSignal), { output: 'gpu-surface' }],
+      [1, expect.any(AbortSignal), { output: 'gpu-surface' }],
+      [1.5, expect.any(AbortSignal), { output: 'gpu-surface' }],
     ]);
+    const renderSignals = main.renderAtTime.mock.calls.map(([, signal]) => signal);
+    expect(renderSignals[0]).toBeInstanceOf(AbortSignal);
+    expect(renderSignals[0]).not.toBe(args.signal);
+    expect(renderSignals.every((signal) => signal === renderSignals[0] && !signal?.aborted)).toBe(
+      true
+    );
     expect(state.encoded.map((sample) => sample.timestamp)).toEqual([0, 0.5, 1, 1.5]);
     expect(release).toHaveBeenCalledTimes(4);
     expect(main.dispose).toHaveBeenCalledOnce();
@@ -1223,4 +1242,376 @@ it('keeps detailEnhancement exports off preparedScene and on the canvas2d contex
   expect(release).toHaveBeenCalledTimes(4);
   expect(main.dispose).toHaveBeenCalledOnce();
   expect(receipt.videoPackets).toBe(4);
+});
+
+async function flushPipelineMicrotasks() {
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+}
+
+type PipelineMainOpenInput = Record<string, unknown> & {
+  maximumLeasedFrames?: 1 | 2;
+};
+
+describe('bounded two-frame CFR export pipeline', () => {
+  it('overlaps next CFR render during current encode with at most two leased outputs', async () => {
+    const encode0Entered = Promise.withResolvers<void>();
+    const encode0Gate = Promise.withResolvers<void>();
+    const render1Gate = Promise.withResolvers<void>();
+    const renderCalls: number[] = [];
+    const emitted: Array<[number, number]> = [];
+    const progress: number[] = [];
+    const releases: ReturnType<typeof vi.fn>[] = [];
+    let activeLeases = 0;
+    let peakLeases = 0;
+
+    const main = {
+      renderAtTime: vi.fn(
+        async (
+          time: number,
+          _signal?: AbortSignal,
+          _options?: { output?: 'canvas2d' | 'gpu-surface' }
+        ) => {
+          renderCalls.push(time);
+          if (time === 0.5) await render1Gate.promise;
+          activeLeases += 1;
+          peakLeases = Math.max(peakLeases, activeLeases);
+          let released = false;
+          const release = vi.fn(() => {
+            if (released) return;
+            released = true;
+            activeLeases -= 1;
+          });
+          releases.push(release);
+          const canvas = { width: 320, height: 180 } as HTMLCanvasElement;
+          // Frame 0 uses direct gpu-surface; frames 1..3 exercise canvas2d fallback mid-window.
+          if (time === 0) {
+            return {
+              canvas,
+              outputKind: 'gpu-surface' as const,
+              isRetiredProvider: () => false,
+              retainedProviderBytes: () => 0,
+              release,
+            };
+          }
+          return {
+            canvas,
+            context: contextFixture(),
+            outputKind: 'canvas2d' as const,
+            release,
+          };
+        }
+      ),
+    };
+
+    const videoOut = {
+      add: vi.fn(async (sample: VideoSample) => {
+        if (sample.timestamp === 0) {
+          encode0Entered.resolve();
+          await encode0Gate.promise;
+        }
+        emitted.push([sample.timestamp, sample.duration]);
+      }),
+    };
+
+    const run = renderSharedCompositionWindow({
+      window: {
+        segment: segmentStub(0, 2),
+        timestamps: [0, 0.5, 1, 1.5],
+        sourceTimes: [0, 0.5, 1, 1.5],
+      },
+      main: main as unknown as Parameters<typeof renderSharedCompositionWindow>[0]['main'],
+      videoOut,
+      fps: 2,
+      adaptive: false,
+      allowDirectGpuOutput: true,
+      adaptiveBudget: createAdaptiveComparisonBudget(),
+      resultDuration: 2,
+      onProgress: (fraction) => progress.push(fraction),
+      signal: new AbortController().signal,
+    });
+
+    let startedNextDuringEncode0 = false;
+    let startedThirdBeforeRelease = false;
+    let startedThirdAfterFrame1Ready = false;
+    let peakWhileEncode0Blocked = 0;
+    try {
+      await encode0Entered.promise;
+      await flushPipelineMicrotasks();
+      startedNextDuringEncode0 = renderCalls.includes(0.5);
+      startedThirdBeforeRelease = renderCalls.includes(1);
+      render1Gate.resolve();
+      await flushPipelineMicrotasks();
+      peakWhileEncode0Blocked = peakLeases;
+      startedThirdAfterFrame1Ready = renderCalls.includes(1);
+    } finally {
+      render1Gate.resolve();
+      encode0Gate.resolve();
+    }
+    const count = await run;
+
+    expect(startedNextDuringEncode0).toBe(true);
+    expect(startedThirdBeforeRelease).toBe(false);
+    expect(startedThirdAfterFrame1Ready).toBe(false);
+    expect(peakWhileEncode0Blocked).toBe(2);
+    expect(peakLeases).toBeLessThanOrEqual(2);
+    expect(activeLeases).toBe(0);
+    expect(count).toBe(4);
+    expect(emitted).toEqual([
+      [0, 0.5],
+      [0.5, 0.5],
+      [1, 0.5],
+      [1.5, 0.5],
+    ]);
+    expect(progress).toEqual([0.25, 0.5, 0.75, 1]);
+    expect(releases).toHaveLength(4);
+    expect(releases.every((release) => release.mock.calls.length === 1)).toBe(true);
+  });
+
+  it.each(['ready-lease', 'next-render-error'] as const)(
+    'earliest encode error wins over %s and releases leased frames once',
+    async (nextOutcome) => {
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown) => unhandled.push(reason);
+      process.on('unhandledRejection', onUnhandled);
+      const encode0Entered = Promise.withResolvers<void>();
+      const encode0Gate = Promise.withResolvers<'fail'>();
+      const render1Gate = Promise.withResolvers<'ok' | 'fail'>();
+      const renderCalls: number[] = [];
+      const releases: ReturnType<typeof vi.fn>[] = [];
+      let activeLeases = 0;
+
+      const main = {
+        renderAtTime: vi.fn(async (time: number) => {
+          renderCalls.push(time);
+          if (time === 0.5) {
+            const outcome = await render1Gate.promise;
+            if (outcome === 'fail') throw new Error('render-1-failed');
+          }
+          activeLeases += 1;
+          const release = vi.fn(() => {
+            activeLeases -= 1;
+          });
+          releases.push(release);
+          return {
+            canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+            outputKind: 'gpu-surface' as const,
+            isRetiredProvider: () => false,
+            retainedProviderBytes: () => 0,
+            release,
+          };
+        }),
+      };
+
+      const videoOut = {
+        add: vi.fn(async (sample: VideoSample) => {
+          if (sample.timestamp === 0) {
+            encode0Entered.resolve();
+            await encode0Gate.promise;
+            throw new Error('encode-0-failed');
+          }
+        }),
+      };
+
+      const run = renderSharedCompositionWindow({
+        window: {
+          segment: segmentStub(0, 2),
+          timestamps: [0, 0.5, 1, 1.5],
+          sourceTimes: [0, 0.5, 1, 1.5],
+        },
+        main: main as unknown as Parameters<typeof renderSharedCompositionWindow>[0]['main'],
+        videoOut,
+        fps: 2,
+        adaptive: false,
+        allowDirectGpuOutput: true,
+        adaptiveBudget: createAdaptiveComparisonBudget(),
+        resultDuration: 2,
+        onProgress: undefined,
+        signal: new AbortController().signal,
+      });
+
+      let overlapped = false;
+      try {
+        await encode0Entered.promise;
+        await flushPipelineMicrotasks();
+        overlapped = renderCalls.includes(0.5);
+        render1Gate.resolve(nextOutcome === 'ready-lease' ? 'ok' : 'fail');
+        await flushPipelineMicrotasks();
+        encode0Gate.resolve('fail');
+        await expect(run).rejects.toThrow('encode-0-failed');
+        await flushPipelineMicrotasks();
+      } finally {
+        render1Gate.resolve('ok');
+        encode0Gate.resolve('fail');
+        process.off('unhandledRejection', onUnhandled);
+      }
+
+      expect(overlapped).toBe(true);
+      expect(activeLeases).toBe(0);
+      expect(releases).toHaveLength(nextOutcome === 'ready-lease' ? 2 : 1);
+      expect(releases.every((release) => release.mock.calls.length === 1)).toBe(true);
+      expect(unhandled).toEqual([]);
+    }
+  );
+
+  it('emits ready current frame before next render error surfaces without unhandled rejections', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    const encode0Entered = Promise.withResolvers<void>();
+    const encode0Gate = Promise.withResolvers<void>();
+    const render1Gate = Promise.withResolvers<'fail'>();
+    const renderCalls: number[] = [];
+    const emitted: number[] = [];
+    const releases: ReturnType<typeof vi.fn>[] = [];
+    const closed: ReturnType<typeof vi.fn>[] = [];
+
+    const main = {
+      renderAtTime: vi.fn(async (time: number) => {
+        renderCalls.push(time);
+        if (time === 0.5) {
+          await render1Gate.promise;
+          throw new Error('render-1-failed');
+        }
+        const release = vi.fn();
+        releases.push(release);
+        return {
+          canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+          outputKind: 'gpu-surface' as const,
+          isRetiredProvider: () => false,
+          retainedProviderBytes: () => 0,
+          release,
+        };
+      }),
+    };
+
+    const videoOut = {
+      add: vi.fn(async (sample: VideoSample) => {
+        closed.push(sample.close as unknown as ReturnType<typeof vi.fn>);
+        if (sample.timestamp === 0) {
+          encode0Entered.resolve();
+          await encode0Gate.promise;
+        }
+        emitted.push(sample.timestamp);
+      }),
+    };
+
+    let settled = false;
+    const run = renderSharedCompositionWindow({
+      window: {
+        segment: segmentStub(0, 2),
+        timestamps: [0, 0.5, 1, 1.5],
+        sourceTimes: [0, 0.5, 1, 1.5],
+      },
+      main: main as unknown as Parameters<typeof renderSharedCompositionWindow>[0]['main'],
+      videoOut,
+      fps: 2,
+      adaptive: false,
+      allowDirectGpuOutput: true,
+      adaptiveBudget: createAdaptiveComparisonBudget(),
+      resultDuration: 2,
+      onProgress: undefined,
+      signal: new AbortController().signal,
+    });
+    void run.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      }
+    );
+
+    let overlapped = false;
+    let settledBeforeEncode0Finished = false;
+    try {
+      await encode0Entered.promise;
+      await flushPipelineMicrotasks();
+      overlapped = renderCalls.includes(0.5);
+      render1Gate.resolve('fail');
+      await flushPipelineMicrotasks();
+      settledBeforeEncode0Finished = settled;
+      encode0Gate.resolve();
+      await expect(run).rejects.toThrow('render-1-failed');
+      await flushPipelineMicrotasks();
+    } finally {
+      render1Gate.resolve('fail');
+      encode0Gate.resolve();
+      process.off('unhandledRejection', onUnhandled);
+    }
+
+    expect(overlapped).toBe(true);
+    expect(settledBeforeEncode0Finished).toBe(false);
+    expect(emitted).toEqual([0]);
+    expect(closed[0]).toHaveBeenCalledOnce();
+    expect(releases[0]).toHaveBeenCalledOnce();
+    expect(unhandled).toEqual([]);
+  });
+
+  it('requests two leased frames for ordinary CFR export and keeps detailEnhancement serial', async () => {
+    const cfrMain = {
+      renderAtTime: vi.fn(async () => ({
+        canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+        outputKind: 'gpu-surface' as const,
+        isRetiredProvider: () => false,
+        retainedProviderBytes: () => 0,
+        release: vi.fn(),
+      })),
+      dispose: vi.fn(),
+    };
+    annotationMain.open.mockReset().mockResolvedValueOnce(cfrMain);
+    await writeReviewFrames(argsFixture({ frameRate: 2 }));
+    const cfrOpenInput = annotationMain.open.mock.calls[0]?.[0] as PipelineMainOpenInput;
+    expect(cfrOpenInput.maximumLeasedFrames).toBe(2);
+
+    const encode0Entered = Promise.withResolvers<void>();
+    const encode0Gate = Promise.withResolvers<void>();
+    const enhancedRenderCalls: number[] = [];
+    const enhancedMain = {
+      renderAtTime: vi.fn(async (time: number) => {
+        enhancedRenderCalls.push(time);
+        return {
+          canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+          context: contextFixture(),
+          release: vi.fn(),
+        };
+      }),
+      dispose: vi.fn(),
+    };
+    annotationMain.open.mockReset().mockResolvedValueOnce(enhancedMain);
+    const createOutput = mediaOutput.createReviewMediaOutput;
+    const factory = vi
+      .spyOn(mediaOutput, 'createReviewMediaOutput')
+      .mockImplementationOnce((input) => {
+        const tracks = createOutput(input);
+        const originalAdd = tracks.video.source.add;
+        tracks.video.source.add = vi.fn(async (sample) => {
+          if (sample.timestamp === 0) {
+            encode0Entered.resolve();
+            await encode0Gate.promise;
+          }
+          return originalAdd(sample);
+        });
+        return tracks;
+      });
+
+    let startedNextDuringEnhancedEncode = false;
+    try {
+      const running = writeReviewFrames({
+        ...argsFixture({ frameRate: 2 }),
+        renderSettings: { quality: 'HIGH', frameRate: 0, detailEnhancement: 'bicubic-sharpen' },
+      });
+      await encode0Entered.promise;
+      await flushPipelineMicrotasks();
+      startedNextDuringEnhancedEncode = enhancedRenderCalls.length > 1;
+      encode0Gate.resolve();
+      await running;
+    } finally {
+      encode0Gate.resolve();
+      factory.mockRestore();
+    }
+
+    const enhancedOpenInput = annotationMain.open.mock.calls[0]?.[0] as PipelineMainOpenInput;
+    expect(enhancedOpenInput.maximumLeasedFrames).not.toBe(2);
+    expect(startedNextDuringEnhancedEncode).toBe(false);
+  });
 });

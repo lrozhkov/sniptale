@@ -155,7 +155,8 @@ it('releases an active direct gpu-surface lease before retiring on abort during 
   const rejected = expect(rendering).rejects.toMatchObject({ name: 'AbortError' });
   try {
     await entered.promise;
-    expect(activeGpuLeases).toBe(1);
+    expect(activeGpuLeases).toBeGreaterThanOrEqual(1);
+    expect(activeGpuLeases).toBeLessThanOrEqual(2);
     controller.abort();
     expect(cancel).toHaveBeenCalledOnce();
   } finally {
@@ -166,11 +167,14 @@ it('releases an active direct gpu-surface lease before retiring on abort during 
   expect(presentationMain.open).toHaveBeenCalledWith(
     expect.objectContaining({ renderer: 'gpu', preparedScene: true })
   );
-  expect(main.renderAtTime.mock.calls.map(([, , options]) => options)).toEqual([
-    { output: 'gpu-surface' },
-  ]);
+  const renderedCount = main.renderAtTime.mock.calls.length;
+  expect(renderedCount).toBeGreaterThanOrEqual(1);
+  expect(renderedCount).toBeLessThanOrEqual(2);
+  expect(
+    main.renderAtTime.mock.calls.every(([, , options]) => options?.output === 'gpu-surface')
+  ).toBe(true);
   expect(activeGpuLeases).toBe(0);
-  expect(events).toEqual(['release', 'dispose']);
+  expect(events).toEqual([...Array(renderedCount).fill('release'), 'dispose']);
   expect(state.encoded).toHaveLength(0);
 });
 
@@ -223,11 +227,94 @@ it('releases a direct gpu-surface lease and cancels output when videoOut.add rej
   expect(presentationMain.open).toHaveBeenCalledWith(
     expect.objectContaining({ renderer: 'gpu', preparedScene: true })
   );
-  expect(main.renderAtTime.mock.calls.map(([, , options]) => options)).toEqual([
-    { output: 'gpu-surface' },
-  ]);
+  const renderedCount = main.renderAtTime.mock.calls.length;
+  expect(renderedCount).toBeGreaterThanOrEqual(1);
+  expect(renderedCount).toBeLessThanOrEqual(2);
+  expect(
+    main.renderAtTime.mock.calls.every(([, , options]) => options?.output === 'gpu-surface')
+  ).toBe(true);
   expect(activeGpuLeases).toBe(0);
-  expect(events).toEqual(['release', 'dispose']);
+  expect(events).toEqual([...Array(renderedCount).fill('release'), 'dispose']);
   expect(cancel).toHaveBeenCalledOnce();
   expect(state.encoded).toHaveLength(0);
+});
+
+it('releases both overlapped leases once without unhandled rejections on external abort', async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  const args = argsFixture({ frameRate: 2 });
+  const controller = new AbortController();
+  const encode0Entered = Promise.withResolvers<void>();
+  const encode0Gate = Promise.withResolvers<'abort'>();
+  const render1Gate = Promise.withResolvers<void>();
+  const releases: ReturnType<typeof vi.fn>[] = [];
+  const renderTimes: number[] = [];
+  let activeLeases = 0;
+
+  const main = {
+    renderAtTime: vi.fn(async (time: number) => {
+      renderTimes.push(time);
+      if (time === 0.5) await render1Gate.promise;
+      activeLeases += 1;
+      const release = vi.fn(() => {
+        activeLeases -= 1;
+      });
+      releases.push(release);
+      return {
+        canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+        outputKind: 'gpu-surface' as const,
+        isRetiredProvider: () => false,
+        retainedProviderBytes: () => 0,
+        release,
+      };
+    }),
+    dispose: vi.fn(),
+  };
+  presentationMain.open.mockReset().mockResolvedValue(main);
+
+  const createOutput = mediaOutput.createReviewMediaOutput;
+  const cancel = vi.fn(async () => {
+    encode0Gate.resolve('abort');
+  });
+  const factory = vi
+    .spyOn(mediaOutput, 'createReviewMediaOutput')
+    .mockImplementationOnce((input) => {
+      const tracks = createOutput(input);
+      tracks.output.cancel = cancel;
+      tracks.video.source.add = vi.fn(async () => {
+        encode0Entered.resolve();
+        await encode0Gate.promise;
+        throw controller.signal.reason;
+      });
+      return tracks;
+    });
+
+  let overlapped = false;
+  const rendering = writeReviewFrames({ ...args, signal: controller.signal });
+  const rejected = expect(rendering).rejects.toMatchObject({ name: 'AbortError' });
+  try {
+    await encode0Entered.promise;
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    overlapped = renderTimes.includes(0.5);
+    render1Gate.resolve();
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    controller.abort();
+    await rejected;
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+  } finally {
+    render1Gate.resolve();
+    encode0Gate.resolve('abort');
+    factory.mockRestore();
+    process.off('unhandledRejection', onUnhandled);
+  }
+
+  expect(overlapped).toBe(true);
+  expect(activeLeases).toBe(0);
+  expect(releases).toHaveLength(2);
+  expect(releases.every((release) => release.mock.calls.length === 1)).toBe(true);
+  expect(main.dispose).toHaveBeenCalledOnce();
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(state.encoded).toHaveLength(0);
+  expect(unhandled).toEqual([]);
 });

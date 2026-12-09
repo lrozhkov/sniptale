@@ -37,6 +37,7 @@ export interface ReviewPresentationRendererInput {
   plan: PresentationSequencePlan;
   renderer?: import('../../features/video/preview/preferences').VideoPreviewRenderer;
   allowDirectGpuOutput?: boolean;
+  maximumLeasedFrames?: 1 | 2;
   settings: QuickEditPresentationSettings;
   main: ReviewPresentationMainInput;
 }
@@ -130,11 +131,13 @@ class PresentationRenderer {
   private main: Main | null = null;
   private readonly media: Partial<Record<'intro' | 'outro', Media>> = {};
   private watermark: Watermark | null = null;
-  private front: PresentationFrameLease | null = null;
+  private readonly maxFronts: 1 | 2;
+  private readonly fronts = new Set<PresentationFrameLease>();
   private readonly joinEndpoints;
   private disposed = false;
   private retired = false;
   private busy = false;
+  private activeRequestSignal: AbortSignal | undefined;
   private readonly gpu;
   private glJoin: ReturnType<typeof createGlTransitionCanvas> | undefined;
 
@@ -142,15 +145,17 @@ class PresentationRenderer {
     private readonly args: ReviewPresentationRendererInput,
     private readonly plan: PresentationSequencePlan
   ) {
+    this.maxFronts = args.maximumLeasedFrames ?? 1;
     this.gpu = (args.renderer ?? 'gpu') === 'gpu' ? createPresentationGpu() : null;
     const { backing } = args.main.dimensions;
+    const extraFronts = this.maxFronts - 1;
+    const hasGlJoin = plan.joins?.some((join) => join.type === 'gl') ?? false;
+    const hasJoins = Boolean(plan.joins?.length);
     this.resources = createPreviewRenderResources({
-      maximumCanvases: plan.joins?.length ? 4 : 1,
+      maximumCanvases: (hasJoins ? 4 : 1) + extraFronts,
       maximumManagedBytes:
-        backing.width *
-          backing.height *
-          (plan.joins?.some((join) => join.type === 'gl') ? 28 : plan.joins?.length ? 16 : 4) +
-        (plan.joins?.some((join) => join.type === 'gl') ? 32768 : 0),
+        backing.width * backing.height * ((hasGlJoin ? 28 : hasJoins ? 16 : 4) + extraFronts * 4) +
+        (hasGlJoin ? 32768 : 0),
     });
     this.joinEndpoints = createCompositionJoinEndpoints({
       resources: this.resources,
@@ -174,8 +179,9 @@ class PresentationRenderer {
     args.main.signal.addEventListener('abort', this.dispose, { once: true });
   }
 
-  private assertLive() {
+  private assertLive(requestSignal = this.activeRequestSignal) {
     this.args.main.signal.throwIfAborted();
+    requestSignal?.throwIfAborted();
     this.controller.signal.throwIfAborted();
     if (this.disposed) throw new Error('Presentation renderer disposed');
   }
@@ -195,6 +201,7 @@ class PresentationRenderer {
     this.main = this.adopt(
       await createReviewPresentationMain({
         ...this.args.main,
+        ...(this.maxFronts === 2 ? { maximumLeasedFrames: 2 } : {}),
         skipCameraSchedule: ({ timestampUs }) => {
           const type = this.joinAt(timestampUs)?.join.type;
           return type === 'dissolve' || type === 'gl';
@@ -231,11 +238,19 @@ class PresentationRenderer {
     this.assertLive();
   }
 
-  async render(candidate: PresentationCandidate): Promise<PresentationFrameLease> {
-    this.assertLive();
-    if (this.busy || this.front) throw new Error('Presentation frame is already leased');
+  async render(
+    candidate: PresentationCandidate,
+    requestSignal?: AbortSignal
+  ): Promise<PresentationFrameLease> {
+    this.assertLive(requestSignal);
+    if (this.busy || this.fronts.size >= this.maxFronts)
+      throw new Error('Presentation frame is already leased');
     assertCandidate(this.plan, candidate);
     this.busy = true;
+    this.activeRequestSignal = requestSignal;
+    const onRequestAbort = requestSignal ? () => this.dispose() : undefined;
+    if (requestSignal && onRequestAbort)
+      requestSignal.addEventListener('abort', onRequestAbort, { once: true });
     let output: PresentationFrameLease | undefined;
     try {
       const selected = this.joinAt(candidate.timestampUs);
@@ -290,7 +305,7 @@ class PresentationRenderer {
         if (released) return;
         released = true;
         held.release();
-        if (this.front === lease) this.front = null;
+        this.fronts.delete(lease);
         if (this.disposed && this.canRetire()) this.retire();
       };
       const lease: PresentationFrameLease =
@@ -306,13 +321,16 @@ class PresentationRenderer {
               ...(held.outputKind ? { outputKind: held.outputKind } : {}),
               release,
             };
-      this.front = lease;
+      this.fronts.add(lease);
       return lease;
     } catch (error) {
       output?.release();
       this.dispose();
       throw error;
     } finally {
+      if (requestSignal && onRequestAbort)
+        requestSignal.removeEventListener('abort', onRequestAbort);
+      this.activeRequestSignal = undefined;
       this.busy = false;
       if (this.disposed && this.canRetire()) this.retire();
     }
@@ -352,6 +370,7 @@ class PresentationRenderer {
         heldMainLocalTime: this.holdTime,
         ...(cameraEndpoint ? { cameraEndpoint } : {}),
         ...(directGpu && !cameraEndpoint ? { output: 'gpu-surface' as const } : {}),
+        ...(this.activeRequestSignal ? { signal: this.activeRequestSignal } : {}),
       };
       return this.main!.render(candidate, options);
     }
@@ -546,8 +565,15 @@ class PresentationRenderer {
     if (this.canRetire()) this.retire();
   };
 
+  private hasActiveGpuFront() {
+    for (const front of this.fronts) if (front.outputKind === 'gpu-surface') return true;
+    return false;
+  }
+
   private canRetire() {
-    return !this.busy && this.front?.outputKind !== 'gpu-surface';
+    return (
+      !this.busy && (this.maxFronts === 1 || this.fronts.size === 0) && !this.hasActiveGpuFront()
+    );
   }
 
   private retire() {
@@ -557,8 +583,8 @@ class PresentationRenderer {
     this.gpu?.dispose();
     this.glJoin?.dispose();
     this.glJoin = undefined;
-    this.front?.release();
-    this.front = null;
+    for (const front of [...this.fronts]) front.release();
+    this.fronts.clear();
     this.joinEndpoints.dispose();
     for (const owner of this.owned.splice(0).reverse()) owner.dispose();
     this.resources.dispose();

@@ -462,7 +462,9 @@ it('stops video submission when cancellation occurs during bounded audio encodin
   expect(io.videoAdd).not.toHaveBeenCalled();
   expect(io.cancel).toHaveBeenCalledOnce();
   expect(io.audioSamples[0]!.close).toHaveBeenCalledOnce();
-  expect(io.release).toHaveBeenCalledOnce();
+  expect(io.render.mock.calls.length).toBeGreaterThanOrEqual(1);
+  expect(io.render.mock.calls.length).toBeLessThanOrEqual(2);
+  expect(io.release).toHaveBeenCalledTimes(io.render.mock.calls.length);
 });
 
 it('refuses missing native video capability and malformed provenance', async () => {
@@ -592,7 +594,9 @@ it('cancels pending presentation video admission before awaiting its rejection',
     pending.reject(controller.signal.reason);
     await rejected;
   }
-  expect(io.release).toHaveBeenCalledOnce();
+  expect(io.render.mock.calls.length).toBeGreaterThanOrEqual(1);
+  expect(io.render.mock.calls.length).toBeLessThanOrEqual(2);
+  expect(io.release).toHaveBeenCalledTimes(io.render.mock.calls.length);
   expect(io.rendererDispose).toHaveBeenCalledOnce();
   expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
 });
@@ -744,4 +748,196 @@ it('keeps adaptive and detailEnhancement exports off gpu-surface while enabling 
   const probeOpened = io.open.mock.calls[0]![0] as Stage2OpenedRendererInput;
   expect(probeOpened.main.preparedScene).toBe(true);
   expect(probeOpened.allowDirectGpuOutput).toBe(true);
+});
+
+async function flushPresentationExportMicrotasks() {
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+}
+
+type PipelineOpenedRendererInput = Stage2OpenedRendererInput & {
+  maximumLeasedFrames?: 1 | 2;
+};
+
+it('overlaps next presentation render while audio drain blocks CFR export', async () => {
+  const args = fixture();
+  args.index.duration = 0.2;
+  args.index.boundaries = [0, 0.2];
+  args.includeBookends = false;
+  io.probe.mockResolvedValue({ audible: true, multichannel: false, codec: 'aac' });
+
+  const audio0Entered = Promise.withResolvers<void>();
+  const audio0Gate = Promise.withResolvers<void>();
+  let audioCalls = 0;
+  io.audioAdd.mockImplementation(async () => {
+    if (audioCalls++ === 0) {
+      audio0Entered.resolve();
+      await audio0Gate.promise;
+    }
+  });
+
+  let activeLeases = 0;
+  let peakLeases = 0;
+  const renderTicks: number[] = [];
+  const releases: ReturnType<typeof vi.fn>[] = [];
+  io.render.mockImplementation(async (candidate) => {
+    renderTicks.push(candidate.tick);
+    activeLeases += 1;
+    peakLeases = Math.max(peakLeases, activeLeases);
+    const release = vi.fn(() => {
+      activeLeases -= 1;
+    });
+    releases.push(release);
+    return {
+      canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+      outputKind: 'gpu-surface' as const,
+      release,
+    } as unknown as Awaited<ReturnType<typeof io.render>>;
+  });
+
+  let startedNextDuringAudioDrain = false;
+  let startedThirdDuringAudioDrain = false;
+  const running = writeReviewPresentationFrames(args);
+  try {
+    await audio0Entered.promise;
+    await flushPresentationExportMicrotasks();
+    startedNextDuringAudioDrain = renderTicks.length >= 2;
+    startedThirdDuringAudioDrain = renderTicks.length >= 3;
+  } finally {
+    audio0Gate.resolve();
+  }
+  const receipt = await running;
+
+  const opened = io.open.mock.calls[0]?.[0] as PipelineOpenedRendererInput;
+  expect(opened.maximumLeasedFrames).toBe(2);
+  expect(startedNextDuringAudioDrain).toBe(true);
+  expect(startedThirdDuringAudioDrain).toBe(false);
+  expect(peakLeases).toBeLessThanOrEqual(2);
+  expect(activeLeases).toBe(0);
+  expect(receipt.videoPackets).toBe(io.samples.length);
+  expect(releases.every((release) => release.mock.calls.length === 1)).toBe(true);
+});
+
+it('keeps adaptive, frameProbe, preview and detailEnhancement presentation exports serial', async () => {
+  const assertSerialMode = async (
+    runCase: (gate: {
+      entered: ReturnType<typeof Promise.withResolvers<void>>;
+      release: ReturnType<typeof Promise.withResolvers<void>>;
+    }) => Promise<unknown>
+  ) => {
+    io.open.mockClear();
+    io.render.mockClear();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let startedNextWhileBlocked = false;
+    try {
+      const pending = runCase({ entered, release });
+      await Promise.race([entered.promise, pending]);
+      await flushPresentationExportMicrotasks();
+      startedNextWhileBlocked = io.render.mock.calls.length > 1;
+      release.resolve();
+      await pending;
+    } finally {
+      release.resolve();
+    }
+    const opened = io.open.mock.calls[0]?.[0] as PipelineOpenedRendererInput;
+    expect(opened.maximumLeasedFrames).not.toBe(2);
+    expect(startedNextWhileBlocked).toBe(false);
+  };
+
+  // 1. Adaptive mode stays serial.
+  const adaptiveCanvas = { width: 1, height: 1, pixels: new Uint8Array([1, 2, 3, 255]) };
+  vi.stubGlobal(
+    'VideoFrame',
+    class FakeAdaptiveFrame {
+      readonly pixels: Uint8Array;
+      close = vi.fn();
+      constructor(source: { pixels: Uint8Array }) {
+        this.pixels = source.pixels.slice();
+      }
+      async copyTo(target: Uint8Array) {
+        target.set(this.pixels);
+      }
+      clone() {
+        return new FakeAdaptiveFrame(this);
+      }
+    }
+  );
+  try {
+    await assertSerialMode(async ({ entered, release }) => {
+      const args = fixture();
+      args.index.duration = 0.2;
+      args.index.boundaries = [0, 0.2];
+      args.includeBookends = false;
+      args.renderSettings = { frameRate: 60, frameRateMode: 'adaptive' };
+      io.render.mockImplementation(async () => ({
+        canvas: adaptiveCanvas as unknown as HTMLCanvasElement,
+        context: { canvas: adaptiveCanvas } as unknown as CanvasRenderingContext2D,
+        release: io.release,
+      }));
+      let adds = 0;
+      io.videoAdd.mockImplementation(async () => {
+        if (adds++ === 0) {
+          entered.resolve();
+          await release.promise;
+        }
+      });
+      await writeReviewPresentationFrames(args);
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+
+  // 2. Sparse frameProbe stays serial.
+  await assertSerialMode(async ({ entered, release }) => {
+    const args = fixture();
+    args.index.duration = 0.2;
+    args.index.boundaries = [0, 0.2];
+    args.includeBookends = false;
+    io.render.mockImplementation(async () => ({
+      canvas: {} as HTMLCanvasElement,
+      context: {} as CanvasRenderingContext2D,
+      release: io.release,
+    }));
+    let adds = 0;
+    args.frameProbe = {
+      add: vi.fn(async () => {
+        if (adds++ === 0) {
+          entered.resolve();
+          await release.promise;
+        }
+      }),
+    };
+    await writeReviewPresentationFrames(args);
+  });
+
+  // 3. Presentation preview stays serial.
+  await assertSerialMode(async ({ entered, release }) => {
+    const args = fixture();
+    const preview = { ...endingPreview(args), renderer: 'gpu' as const };
+    let adds = 0;
+    io.videoAdd.mockImplementation(async () => {
+      if (adds++ === 0) {
+        entered.resolve();
+        await release.promise;
+      }
+    });
+    await writeReviewPresentationFrames(args, preview);
+  });
+
+  // 4. Detail enhancement stays serial.
+  await assertSerialMode(async ({ entered, release }) => {
+    const args = fixture();
+    args.index.duration = 0.2;
+    args.index.boundaries = [0, 0.2];
+    args.includeBookends = false;
+    args.renderSettings = { frameRate: 0, detailEnhancement: 'bicubic-sharpen' };
+    let adds = 0;
+    io.videoAdd.mockImplementation(async () => {
+      if (adds++ === 0) {
+        entered.resolve();
+        await release.promise;
+      }
+    });
+    await writeReviewPresentationFrames(args);
+  });
 });

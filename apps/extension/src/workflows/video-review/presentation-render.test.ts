@@ -954,3 +954,156 @@ it('releases an active direct gpu-surface lease and owners cleanly on disposal',
   expect(io.mainDispose).toHaveBeenCalledOnce();
   expect(io.gpuDispose).toHaveBeenCalledOnce();
 });
+
+type PipelineRendererInput = Stage2RendererInput & {
+  maximumLeasedFrames?: 1 | 2;
+};
+
+it('leases two mixed gpu-surface and bookend/join/fade frames, refuses third, defers retire', async () => {
+  const args = fixture(true, true) as PipelineRendererInput;
+  args.renderer = 'gpu';
+  args.allowDirectGpuOutput = true;
+  args.maximumLeasedFrames = 2;
+  args.main.index.duration = 1.5;
+  args.main.index.boundaries = [0, 1.5];
+  args.settings.fadeIn = { enabled: true, duration: 1 };
+  args.settings.fadeOut = { enabled: true, duration: 0.5 };
+  args.settings.introTransition = { type: 'dissolve', before: 0.25, after: 0.25 };
+  args.settings.outroTransition = {
+    type: 'fade-black',
+    before: 0.5,
+    after: 0.25,
+    color: '#ffffff',
+  };
+  const planned = planReviewPresentationSequence({
+    settings: args.settings,
+    mainDuration: 1.5,
+    fragmentOffset: 7,
+    includeBookends: true,
+    rate: { numerator: 4, denominator: 1 },
+  });
+  if (!planned.ok) throw new Error('Invalid mixed-path fixture');
+  args.plan = planned.plan;
+
+  io.render.mockImplementation(
+    async (_candidate: unknown, options?: { output?: 'canvas2d' | 'gpu-surface' }) =>
+      options?.output === 'gpu-surface' ? gpuSurfaceLease() : canvasLease()
+  );
+
+  const owner = await open(args);
+  expect(io.main).toHaveBeenCalledWith(expect.objectContaining({ maximumLeasedFrames: 2 }));
+
+  const candidates = [...iteratePresentationCandidates(args.plan)];
+  // Pair 1: intro bookend (tick 0, canvas2d) + dissolve join (tick 2, canvas2d) held simultaneously.
+  const introFrame = (await owner.render(candidates[0]!)) as Stage2RenderOutput;
+  const dissolveFrame = (await owner.render(candidates[2]!)) as Stage2RenderOutput;
+  expect(introFrame.context).toBeDefined();
+  expect(dissolveFrame.context).toBeDefined();
+  expect(introFrame.canvas).not.toBe(dissolveFrame.canvas);
+  await expect(owner.render(candidates[3]!)).rejects.toThrow('leased');
+  introFrame.release();
+  dissolveFrame.release();
+
+  // Pair 2: plain main (tick 4, gpu-surface) + fade-black main (tick 7, canvas2d) held across dispose.
+  const gpuMainFrame = (await owner.render(candidates[4]!)) as Stage2RenderOutput;
+  const fadeMainFrame = (await owner.render(candidates[7]!)) as Stage2RenderOutput;
+  expect(gpuMainFrame.outputKind).toBe('gpu-surface');
+  expect(gpuMainFrame.context).toBeUndefined();
+  expect(fadeMainFrame.context).toBeDefined();
+  await expect(owner.render(candidates[5]!)).rejects.toThrow('leased');
+
+  owner.dispose();
+  expect(io.mainDispose).not.toHaveBeenCalled();
+  expect(io.gpuDispose).not.toHaveBeenCalled();
+
+  gpuMainFrame.release();
+  // Retire must remain deferred until the second (canvas2d) lease is also released.
+  expect(io.mainDispose).not.toHaveBeenCalled();
+  expect(io.gpuDispose).not.toHaveBeenCalled();
+
+  fadeMainFrame.release();
+  fadeMainFrame.release();
+  expect(io.mainDispose).toHaveBeenCalledOnce();
+  expect(io.gpuDispose).toHaveBeenCalledOnce();
+});
+
+it('cancels future render on child signal while keeping active lease alive', async () => {
+  const args = fixture(false, false) as PipelineRendererInput;
+  args.settings.fadeIn.enabled = false;
+  args.settings.fadeOut.enabled = false;
+  const planned = planReviewPresentationSequence({
+    settings: args.settings,
+    mainDuration: 1,
+    fragmentOffset: 7,
+    includeBookends: false,
+    rate: args.plan.rate,
+  });
+  if (!planned.ok) throw new Error('Invalid fixture');
+  args.plan = planned.plan;
+  args.renderer = 'gpu';
+  args.allowDirectGpuOutput = true;
+  args.maximumLeasedFrames = 2;
+
+  const render1Entered = Promise.withResolvers<void>();
+  const render1Gate = Promise.withResolvers<void>();
+  const observedSignals: (AbortSignal | undefined)[] = [];
+  let calls = 0;
+  io.render.mockImplementation(
+    async (
+      _candidate: unknown,
+      options?: { output?: 'canvas2d' | 'gpu-surface'; signal?: AbortSignal }
+    ) => {
+      observedSignals.push(options?.signal);
+      if (calls++ === 1) {
+        render1Entered.resolve();
+        await render1Gate.promise;
+      }
+      return options?.output === 'gpu-surface' ? gpuSurfaceLease() : canvasLease();
+    }
+  );
+
+  const owner = await open(args);
+  const candidates = [...iteratePresentationCandidates(args.plan)];
+
+  // Completed render removes its requestSignal listener so a later abort on that signal does not dispose the owner.
+  const completedSignalController = new AbortController();
+  const initial = await owner.render(candidates[0]!, completedSignalController.signal);
+  expect(observedSignals[0]).toBe(completedSignalController.signal);
+  completedSignalController.abort(new Error('late-unrelated-abort'));
+  expect(io.mainDispose).not.toHaveBeenCalled();
+  expect(io.gpuDispose).not.toHaveBeenCalled();
+  expect(io.outputRelease).not.toHaveBeenCalled();
+
+  // In-flight future render receives child requestSignal; aborting it cancels future work while active lease survives.
+  const childController = new AbortController();
+  const consumerError = new Error('encode-0-failed');
+  const pendingFuture = owner.render(candidates[1]!, childController.signal);
+  try {
+    await render1Entered.promise;
+    expect(observedSignals[1]).toBe(childController.signal);
+    expect(observedSignals[1]?.aborted).toBe(false);
+
+    childController.abort(consumerError);
+    expect(observedSignals[1]?.aborted).toBe(true);
+    expect(observedSignals[1]?.reason).toBe(consumerError);
+    expect(io.mainDispose).not.toHaveBeenCalled();
+    expect(io.gpuDispose).not.toHaveBeenCalled();
+    expect(io.outputRelease).not.toHaveBeenCalled();
+
+    render1Gate.resolve();
+    await expect(pendingFuture).rejects.toBe(consumerError);
+  } finally {
+    render1Gate.resolve();
+  }
+
+  // Late future output is released once, while active previous lease keeps owner alive until release.
+  expect(io.outputRelease).toHaveBeenCalledOnce();
+  expect(io.mainDispose).not.toHaveBeenCalled();
+  expect(io.gpuDispose).not.toHaveBeenCalled();
+
+  initial.release();
+  initial.release();
+  expect(io.outputRelease).toHaveBeenCalledTimes(2);
+  expect(io.mainDispose).toHaveBeenCalledOnce();
+  expect(io.gpuDispose).toHaveBeenCalledOnce();
+});

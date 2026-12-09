@@ -2098,3 +2098,338 @@ it('falls back from gpu-surface to canvas2d on device loss during presentation m
   expect(gpu.surfaces[0]!.dispose).toHaveBeenCalledOnce();
   expect(first.canvas.remove).toHaveBeenCalledOnce();
 });
+
+async function flushMainPipelineMicrotasks() {
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+}
+
+type PipelineMainInput = ReviewPresentationMainInput & {
+  maximumLeasedFrames?: 1 | 2;
+};
+
+it('leases two mixed gpu-surface and canvas2d fallback frames, refuses third, defers retire', async () => {
+  const gpu = createGpuPresentationBackend();
+  io.renderPresentation.mockImplementationOnce(
+    (_frame: unknown, acquireOutput: GpuPresentationAcquireOutput) =>
+      gpuPresentationSurfaceLease(acquireOutput, gpu.backend)
+  );
+  const input: PipelineMainInput = {
+    ...fixture(),
+    renderer: 'gpu',
+    preparedScene: true,
+    maximumLeasedFrames: 2,
+  };
+  const owner = await open(input);
+
+  const first = await renderCandidateWithOutput(owner, candidate(0), { output: 'gpu-surface' });
+  expect(first.outputKind).toBe('gpu-surface');
+  expect(first.context).toBeUndefined();
+
+  // Hold first (gpu-surface) while rendering second (device-failed -> canvas2d fallback).
+  const second = await renderCandidateWithOutput(owner, candidate(0.5), { output: 'gpu-surface' });
+  expect(second.outputKind).toBe('canvas2d');
+  expect(second.context).toBeDefined();
+
+  // A third simultaneous lease must be refused while two outputs are active.
+  await expect(
+    renderCandidateWithOutput(owner, candidate(1), { output: 'gpu-surface' })
+  ).rejects.toThrow('unavailable');
+
+  owner.dispose();
+  expect(io.rendererDispose).not.toHaveBeenCalled();
+  expect(io.inputs[0]!.dispose).not.toHaveBeenCalled();
+  expect(gpu.surfaces[0]!.dispose).not.toHaveBeenCalled();
+
+  first.release();
+  // Retire must stay deferred while the fallback canvas2d lease is still active.
+  expect(io.rendererDispose).not.toHaveBeenCalled();
+  expect(io.inputs[0]!.dispose).not.toHaveBeenCalled();
+
+  second.release();
+  second.release();
+  expect(gpu.surfaces[0]!.releaseImage).toHaveBeenCalledOnce();
+  expect(gpu.surfaces[0]!.dispose).toHaveBeenCalledOnce();
+  expect(first.canvas.remove).toHaveBeenCalledOnce();
+  expect(io.rendererDispose).toHaveBeenCalledOnce();
+  expect(io.inputs[0]!.dispose).toHaveBeenCalledOnce();
+});
+
+it('starts full-quality prepareFrameInputs during export decode and releases on decode error', async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  const gpu = createGpuPresentationBackend();
+  io.renderPresentation.mockImplementation(
+    (_frame: unknown, acquireOutput: GpuPresentationAcquireOutput) =>
+      gpuPresentationSurfaceLease(acquireOutput, gpu.backend)
+  );
+
+  const scopeRelease1 = vi.fn();
+  const scope1 = { ready: Promise.resolve(), release: scopeRelease1 };
+  const scopeRelease2 = vi.fn();
+  const scope2 = { ready: Promise.resolve(), release: scopeRelease2 };
+  io.prepareFrameInputs.mockReturnValueOnce(scope1).mockReturnValueOnce(scope2);
+
+  const decodeEntered = Promise.withResolvers<void>();
+  const decodeGate = Promise.withResolvers<void>();
+  const baseSample = io.sample.getMockImplementation()!;
+  io.sample
+    .mockImplementationOnce(async (time: number) => {
+      decodeEntered.resolve();
+      await decodeGate.promise;
+      return baseSample(time);
+    })
+    .mockImplementationOnce(async () => {
+      throw new Error('export-decode-failed');
+    });
+
+  const owner = await open({
+    ...fixture(),
+    renderer: 'gpu',
+    preparedScene: true,
+  });
+
+  let preparedDuringDecode = false;
+  try {
+    const pending = renderAtTimeWithOutput(owner, 0.5, { output: 'gpu-surface' });
+    await decodeEntered.promise;
+    await flushMainPipelineMicrotasks();
+    preparedDuringDecode = io.prepareFrameInputs.mock.calls.length === 1;
+    decodeGate.resolve();
+    const frame = await pending;
+    frame.release();
+
+    await expect(renderAtTimeWithOutput(owner, 1, { output: 'gpu-surface' })).rejects.toThrow(
+      'export-decode-failed'
+    );
+    await flushMainPipelineMicrotasks();
+  } finally {
+    decodeGate.resolve();
+    owner.dispose();
+    process.off('unhandledRejection', onUnhandled);
+  }
+
+  expect(preparedDuringDecode).toBe(true);
+  expect(io.prepareFrameInputs).toHaveBeenNthCalledWith(
+    1,
+    expect.anything(),
+    expect.objectContaining({ resultTime: 7.5, firstUse: 7.5 }),
+    expect.any(AbortSignal)
+  );
+  const firstPrepArg = io.prepareFrameInputs.mock.calls[0]?.[1] as
+    | Record<string, unknown>
+    | undefined;
+  expect(firstPrepArg?.['effectPixelLimit']).toBeUndefined();
+  expect(firstPrepArg?.['playback']).toBeFalsy();
+  const renderedFrame = io.renderPresentation.mock.calls[0]?.[0] as
+    | Record<string, unknown>
+    | undefined;
+  expect(renderedFrame?.['annotationInputs']).toBe(scope1);
+  expect(renderedFrame?.['effectPixelLimit']).toBeUndefined();
+  expect(renderedFrame?.['playback']).toBeFalsy();
+  expect(scopeRelease1).toHaveBeenCalledOnce();
+  expect(scopeRelease2).toHaveBeenCalledOnce();
+  expect(unhandled).toEqual([]);
+});
+
+it.each(['exportEnhancer', 'unprepared'] as const)(
+  'skips export prepareFrameInputs overlap when %s is active',
+  async (mode) => {
+    const enhancer = { withEnhancedRegion: vi.fn(), dispose: vi.fn(async () => undefined) };
+    const scope = { ready: Promise.resolve(), release: vi.fn() };
+    io.prepareFrameInputs.mockReturnValue(scope);
+
+    const owner = await open({
+      ...fixture(),
+      renderer: 'gpu',
+      ...(mode === 'exportEnhancer' ? { exportEnhancer: enhancer } : { preparedScene: false }),
+    });
+    try {
+      const frame = await owner.renderAtTime(0.5);
+      frame.release();
+    } finally {
+      owner.dispose();
+    }
+
+    expect(io.prepareFrameInputs).not.toHaveBeenCalled();
+    expect(scope.release).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['decode-error', 'decode-error-release-rejects', 'abort'] as const)(
+  'awaits strict export annotationInputs retirement before settling or retiring on %s',
+  async (scenario) => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    const controller = new AbortController();
+    const readyGate = Promise.withResolvers<void>();
+    const releaseEntered = Promise.withResolvers<void>();
+    const releaseGate = Promise.withResolvers<void>();
+    const scopeRelease = vi.fn(() => {
+      releaseEntered.resolve();
+      return releaseGate.promise;
+    });
+    io.prepareFrameInputs.mockReturnValueOnce({
+      ready: readyGate.promise,
+      release: scopeRelease,
+    });
+
+    const decodeEntered = Promise.withResolvers<void>();
+    const decodeGate = Promise.withResolvers<void>();
+    const baseSample = io.sample.getMockImplementation()!;
+    io.sample.mockImplementationOnce(async (time: number) => {
+      decodeEntered.resolve();
+      await decodeGate.promise;
+      if (scenario === 'abort') return baseSample(time);
+      throw new Error('export-decode-failed');
+    });
+
+    const owner = await open({
+      ...fixture(),
+      renderer: 'gpu',
+      preparedScene: true,
+      signal: controller.signal,
+    });
+
+    let settled = false;
+    try {
+      const pending = renderAtTimeWithOutput(owner, 0.5, { output: 'gpu-surface' });
+      const observed = pending.then(
+        () => {
+          settled = true;
+        },
+        (reason) => {
+          settled = true;
+          throw reason;
+        }
+      );
+      void observed.catch(() => undefined);
+
+      await decodeEntered.promise;
+      expect(io.prepareFrameInputs).toHaveBeenCalledOnce();
+
+      if (scenario === 'abort') controller.abort();
+      decodeGate.resolve();
+
+      await releaseEntered.promise;
+      if (scenario !== 'abort') owner.dispose();
+      readyGate.reject(new Error('annotation-ready-aborted'));
+      await flushMainPipelineMicrotasks();
+
+      expect(settled).toBe(false);
+      expect(scopeRelease).toHaveBeenCalledOnce();
+      expect(io.rendererDispose).not.toHaveBeenCalled();
+      expect(io.inputs[0]!.dispose).not.toHaveBeenCalled();
+      expect(io.renderPresentation).not.toHaveBeenCalled();
+      expect(io.render).not.toHaveBeenCalled();
+
+      if (scenario === 'decode-error-release-rejects') {
+        releaseGate.reject(new Error('annotation-release-failed'));
+      } else {
+        releaseGate.resolve();
+      }
+
+      if (scenario === 'abort') {
+        await expect(observed).rejects.toMatchObject({ name: 'AbortError' });
+      } else {
+        await expect(observed).rejects.toThrow('export-decode-failed');
+      }
+      await flushMainPipelineMicrotasks();
+    } finally {
+      decodeGate.resolve();
+      releaseGate.resolve();
+      readyGate.resolve();
+      owner.dispose();
+      process.off('unhandledRejection', onUnhandled);
+    }
+
+    expect(scopeRelease).toHaveBeenCalledOnce();
+    expect(io.rendererDispose).toHaveBeenCalledOnce();
+    expect(io.inputs[0]!.dispose).toHaveBeenCalledOnce();
+    expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+    expect(unhandled).toEqual([]);
+  }
+);
+
+it('awaits strict export annotationInputs retirement and releases unpublished gpu-surface on abort', async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  const controller = new AbortController();
+  const outputReleased = vi.fn();
+  const gpu = createGpuPresentationBackend();
+  io.renderPresentation.mockImplementationOnce(
+    (_frame: unknown, acquireOutput: GpuPresentationAcquireOutput) =>
+      gpuPresentationSurfaceLease(acquireOutput, gpu.backend, outputReleased)
+  );
+
+  const releaseEntered = Promise.withResolvers<void>();
+  const releaseGate = Promise.withResolvers<void>();
+  const scopeRelease = vi.fn(() => {
+    releaseEntered.resolve();
+    return releaseGate.promise;
+  });
+  io.prepareFrameInputs.mockReturnValueOnce({
+    ready: Promise.resolve(),
+    release: scopeRelease,
+  });
+
+  const owner = await open({
+    ...fixture(),
+    renderer: 'gpu',
+    preparedScene: true,
+    signal: controller.signal,
+  });
+
+  let settled = false;
+  try {
+    const pending = renderAtTimeWithOutput(owner, 0.5, { output: 'gpu-surface' });
+    const observed = pending.then(
+      () => {
+        settled = true;
+      },
+      (reason) => {
+        settled = true;
+        throw reason;
+      }
+    );
+    void observed.catch(() => undefined);
+
+    await releaseEntered.promise;
+    await flushMainPipelineMicrotasks();
+
+    expect(io.renderPresentation).toHaveBeenCalledOnce();
+    expect(settled).toBe(false);
+    expect(scopeRelease).toHaveBeenCalledOnce();
+    expect(outputReleased).not.toHaveBeenCalled();
+    expect(gpu.surfaces[0]!.dispose).not.toHaveBeenCalled();
+
+    controller.abort();
+    await flushMainPipelineMicrotasks();
+
+    expect(settled).toBe(false);
+    expect(outputReleased).not.toHaveBeenCalled();
+    expect(gpu.surfaces[0]!.dispose).not.toHaveBeenCalled();
+    expect(io.rendererDispose).not.toHaveBeenCalled();
+    expect(io.inputs[0]!.dispose).not.toHaveBeenCalled();
+
+    releaseGate.resolve();
+    await expect(observed).rejects.toMatchObject({ name: 'AbortError' });
+    await flushMainPipelineMicrotasks();
+  } finally {
+    releaseGate.resolve();
+    owner.dispose();
+    process.off('unhandledRejection', onUnhandled);
+  }
+
+  expect(scopeRelease).toHaveBeenCalledOnce();
+  expect(outputReleased).toHaveBeenCalledOnce();
+  expect(gpu.surfaces[0]!.releaseImage).toHaveBeenCalledOnce();
+  expect(gpu.surfaces[0]!.dispose).toHaveBeenCalledOnce();
+  expect(gpu.surfaces[0]!.canvas.remove).toHaveBeenCalledOnce();
+  expect(io.rendererDispose).toHaveBeenCalledOnce();
+  expect(io.inputs[0]!.dispose).toHaveBeenCalledOnce();
+  expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+  expect(unhandled).toEqual([]);
+});

@@ -123,3 +123,54 @@ it('keeps size estimation probes on the canvas2d context path when detailEnhance
   expect(args.writer.writeAt).not.toHaveBeenCalled();
   expect(receipt.audioPackets).toBe(0);
 });
+
+it('keeps size estimation frameProbe strictly serial without overlapping next render', async () => {
+  const args = argsFixture({ frameRate: 2 });
+  const add0Entered = Promise.withResolvers<void>();
+  const add0Gate = Promise.withResolvers<void>();
+  const renderTimes: number[] = [];
+  const release = vi.fn();
+  const main = {
+    renderAtTime: vi.fn(async (time: number) => {
+      renderTimes.push(time);
+      return {
+        canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+        outputKind: 'gpu-surface' as const,
+        isRetiredProvider: () => false,
+        retainedProviderBytes: () => 0,
+        release,
+      };
+    }),
+    dispose: vi.fn(),
+  };
+  presentationMain.open.mockReset().mockResolvedValue(main);
+  let addCalls = 0;
+  const add = vi.fn(async () => {
+    if (addCalls++ === 0) {
+      add0Entered.resolve();
+      await add0Gate.promise;
+    }
+  });
+
+  let startedNextDuringProbe0 = false;
+  try {
+    const running = writeReviewFrames({ ...args, frameProbe: { add } });
+    await add0Entered.promise;
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    startedNextDuringProbe0 = renderTimes.length > 1;
+    add0Gate.resolve();
+    const receipt = await running;
+    expect(receipt.videoPackets).toBe(4);
+  } finally {
+    add0Gate.resolve();
+  }
+
+  const openInput = presentationMain.open.mock.calls[0]?.[0] as Record<string, unknown> & {
+    maximumLeasedFrames?: 1 | 2;
+  };
+  expect(openInput.maximumLeasedFrames).not.toBe(2);
+  expect(startedNextDuringProbe0).toBe(false);
+  expect(renderTimes).toEqual([0, 0.5, 1, 1.5]);
+  expect(release).toHaveBeenCalledTimes(4);
+  expect(main.dispose).toHaveBeenCalledOnce();
+});

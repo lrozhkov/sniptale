@@ -39,6 +39,7 @@ import { createReviewAudioClipRenderer, type ReviewAudioClipRenderer } from './a
 import { createReviewExportSampling } from './export-source-sampling';
 import { reviewExportPhase, cleanupReviewExportFailure } from './export-diagnostics';
 import { prepareReviewFrameDecorations, createReviewFrameOutput } from './render-export-setup';
+import { drainOrderedExportFrames } from './ordered-export-frames';
 
 type Segment = ReturnType<typeof buildReviewTimeMap>[number];
 type ReviewAudioOut = ReturnType<typeof createReviewMediaOutput>['audio'];
@@ -146,6 +147,7 @@ export async function writeReviewFrames(
       timeTracking?.finishAudio(segment);
       const composedMain = main;
       const adaptive = !args.frameProbe && args.renderSettings?.frameRateMode === 'adaptive';
+      const overlap = !adaptive && !args.frameProbe && !enhancement;
       receipt.videoPackets += await reviewExportPhase(args.signal, 'compose', () =>
         renderSharedCompositionWindow({
           window,
@@ -153,6 +155,7 @@ export async function writeReviewFrames(
           videoOut,
           fps: preparation.fps,
           adaptive,
+          overlap,
           allowDirectGpuOutput: !adaptive && !enhancement,
           adaptiveBudget,
           resultDuration: receipt.resultDuration,
@@ -367,6 +370,7 @@ export async function renderSharedCompositionWindow(args: {
   videoOut: { add(sample: VideoSample): Promise<void> };
   fps: number;
   adaptive: boolean;
+  overlap?: boolean;
   allowDirectGpuOutput?: boolean;
   adaptiveBudget: ReturnType<typeof createAdaptiveComparisonBudget>;
   resultDuration: number;
@@ -374,17 +378,24 @@ export async function renderSharedCompositionWindow(args: {
   signal: AbortSignal;
 }) {
   const directGpu = !!args.allowDirectGpuOutput && !args.adaptive;
+  const overlap = (args.overlap ?? true) && !args.adaptive;
   let writer: ReturnType<typeof createReviewFrameWriter> | undefined;
   try {
-    for (const [index, timestamp] of args.window.timestamps.entries()) {
-      args.signal.throwIfAborted();
-      const frame = await reviewExportPhase(args.signal, 'compose', () =>
-        directGpu
-          ? args.main.renderAtTime(timestamp, undefined, { output: 'gpu-surface' })
-          : args.main.renderAtTime(timestamp)
-      );
-      try {
-        args.signal.throwIfAborted();
+    await drainOrderedExportFrames({
+      items: args.window.timestamps.entries(),
+      signal: args.signal,
+      overlap,
+      render: ([, timestamp], renderSignal) =>
+        reviewExportPhase(renderSignal, 'compose', () =>
+          directGpu
+            ? args.main.renderAtTime(timestamp, overlap ? renderSignal : undefined, {
+                output: 'gpu-surface',
+              })
+            : overlap
+              ? args.main.renderAtTime(timestamp, renderSignal)
+              : args.main.renderAtTime(timestamp)
+        ),
+      consume: async ([index, timestamp], frame) => {
         const frameContext = 'context' in frame ? frame.context : undefined;
         writer ??= createReviewFrameWriter({
           canvas: frame.canvas,
@@ -403,11 +414,11 @@ export async function renderSharedCompositionWindow(args: {
           Math.min(1 / args.fps, args.window.segment.resultEnd - timestamp),
           { canvas: frame.canvas, context: frameContext }
         );
-      } finally {
-        frame.release();
-      }
-      args.onProgress?.(Math.min(1, (timestamp + 1 / args.fps) / args.resultDuration));
-    }
+      },
+      onConsumed: ([, timestamp]) => {
+        args.onProgress?.(Math.min(1, (timestamp + 1 / args.fps) / args.resultDuration));
+      },
+    });
     await writer?.flush();
     return writer?.count() ?? 0;
   } finally {

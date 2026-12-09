@@ -6,6 +6,7 @@ const frames = vi.hoisted(() => ({
   rows: [] as Array<[number, number]>,
   budgets: [] as unknown[],
   contexts: [] as unknown[],
+  beforeAdd: null as null | ((time: number, duration: number) => Promise<void>),
   flush: vi.fn(),
   dispose: vi.fn(),
 }));
@@ -21,7 +22,10 @@ vi.mock('./presentation-main', async (importOriginal) => {
         : actual.createReviewPresentationMain(...args),
   };
 });
-afterEach(() => presentationMain.open.mockReset());
+afterEach(() => {
+  presentationMain.open.mockReset();
+  frames.beforeAdd = null;
+});
 vi.mock('../../features/video/project/export/adaptive-frames', () => ({
   createAdaptiveComparisonBudget: () => ({}),
   createAdaptiveFrameWriter: (...inputs: unknown[]) => {
@@ -29,6 +33,7 @@ vi.mock('../../features/video/project/export/adaptive-frames', () => ({
     frames.budgets.push(inputs[3]);
     return {
       add: async (time: number, duration: number) => {
+        if (frames.beforeAdd) await frames.beforeAdd(time, duration);
         frames.rows.push([time, duration]);
       },
       flush: frames.flush,
@@ -167,4 +172,58 @@ it('fails fast if an adaptive export frame arrives without a 2D context', async 
   expect(release).toHaveBeenCalledOnce();
   expect(main.dispose).toHaveBeenCalledOnce();
   expect(frames.rows).toEqual([]);
+});
+
+it('keeps adaptive frame-rate export strictly serial while frame encode is blocked', async () => {
+  frames.rows = [];
+  frames.contexts = [];
+  const add0Entered = Promise.withResolvers<void>();
+  const add0Gate = Promise.withResolvers<void>();
+  const context = contextFixture();
+  const release = vi.fn();
+  const renderTimes: number[] = [];
+  const main = {
+    renderAtTime: vi.fn(async (time: number) => {
+      renderTimes.push(time);
+      return {
+        canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+        context,
+        release,
+      };
+    }),
+    dispose: vi.fn(),
+  };
+  presentationMain.open.mockReset().mockResolvedValue(main);
+  frames.beforeAdd = async (timeUs: number) => {
+    if (timeUs === 0) {
+      add0Entered.resolve();
+      await add0Gate.promise;
+    }
+  };
+
+  const args = argsFixture();
+  args.index.duration = 4 / 60;
+  let startedNextDuringAdd0 = false;
+  try {
+    const running = writeReviewFrames({
+      ...args,
+      renderSettings: { quality: 'HIGH', frameRate: 60, frameRateMode: 'adaptive' },
+    });
+    await add0Entered.promise;
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    startedNextDuringAdd0 = renderTimes.length > 1;
+    add0Gate.resolve();
+    await running;
+  } finally {
+    add0Gate.resolve();
+  }
+
+  const openInput = presentationMain.open.mock.calls[0]?.[0] as Record<string, unknown> & {
+    maximumLeasedFrames?: 1 | 2;
+  };
+  expect(openInput.maximumLeasedFrames).not.toBe(2);
+  expect(startedNextDuringAdd0).toBe(false);
+  expect(renderTimes).toHaveLength(4);
+  expect(release).toHaveBeenCalledTimes(4);
+  expect(main.dispose).toHaveBeenCalledOnce();
 });

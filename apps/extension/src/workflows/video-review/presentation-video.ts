@@ -10,6 +10,7 @@ import {
   type PresentationSequencePlan,
 } from '../../features/video/review/presentation-sequence';
 import type { createReviewPresentationRenderer } from './presentation-render';
+import { drainOrderedExportFrames } from './ordered-export-frames';
 
 /** Drains composed frames on the frozen sequence clock; both renderer and output remain borrowed. */
 export async function renderPresentationVideo(args: {
@@ -18,13 +19,16 @@ export async function renderPresentationVideo(args: {
   output: { add(sample: VideoSample): Promise<void> };
   signal: AbortSignal;
   adaptive?: boolean;
+  overlap?: boolean;
   windows?: readonly VideoExportSampleWindow[];
   window?: PresentationPreviewWindow;
   onProgress?(fraction: number): void;
 }): Promise<number> {
   const budget = createAdaptiveComparisonBudget();
-  let adaptive: ReturnType<typeof createAdaptiveFrameWriter> | null = null;
-  let context: CanvasRenderingContext2D | null = null;
+  const adaptiveState: {
+    writer: ReturnType<typeof createAdaptiveFrameWriter> | null;
+    context: CanvasRenderingContext2D | null;
+  } = { writer: null, context: null };
   let count = 0;
   const emit = async (
     source: HTMLCanvasElement | VideoFrame,
@@ -46,46 +50,47 @@ export async function renderPresentationVideo(args: {
       else if (typeof VideoFrame !== 'undefined' && source instanceof VideoFrame) source.close();
     }
   };
+  const overlap = !!args.overlap && !args.adaptive && !args.windows && !args.window;
   try {
-    for (const { candidate, timestampUs, durationUs } of iteratePresentationVideoFrames(
-      args.plan,
-      args
-    )) {
-      args.signal.throwIfAborted();
-      const frame = await args.renderer.render(candidate);
-      try {
-        args.signal.throwIfAborted();
+    await drainOrderedExportFrames({
+      items: iteratePresentationVideoFrames(args.plan, args),
+      signal: args.signal,
+      overlap,
+      render: ({ candidate }, renderSignal) =>
+        overlap ? args.renderer.render(candidate, renderSignal) : args.renderer.render(candidate),
+      consume: async ({ candidate, timestampUs, durationUs }, frame) => {
         if (args.adaptive) {
           if (!frame.context)
             throw new Error('Adaptive presentation export requires a 2D canvas context.');
-          if (context !== frame.context) {
-            await adaptive?.flush();
-            adaptive?.dispose();
-            context = frame.context;
-            adaptive = createAdaptiveFrameWriter(
-              context,
+          if (!adaptiveState.writer || adaptiveState.context !== frame.context) {
+            await adaptiveState.writer?.flush();
+            adaptiveState.writer?.dispose();
+            adaptiveState.context = frame.context;
+            adaptiveState.writer = createAdaptiveFrameWriter(
+              frame.context,
               (native, start, duration) => emit(native.clone(), start, duration),
               args.signal,
               budget
             );
           }
+          const writer = adaptiveState.writer;
           // Endpoint candidates remain individual frames, even on a completely static canvas.
-          if (candidate.retainEndpoint) await adaptive!.flush();
-          await adaptive!.add(timestampUs, durationUs);
-          if (candidate.retainEndpoint) await adaptive!.flush();
+          if (candidate.retainEndpoint) await writer.flush();
+          await writer.add(timestampUs, durationUs);
+          if (candidate.retainEndpoint) await writer.flush();
         } else await emit(frame.canvas, timestampUs, durationUs);
-      } finally {
-        frame.release();
-      }
-      args.onProgress?.(
-        (timestampUs + durationUs) /
-          (args.window ? args.window.endUs - args.window.startUs : args.plan.totalDurationUs)
-      );
-    }
-    await adaptive?.flush();
+      },
+      onConsumed: ({ timestampUs, durationUs }) => {
+        args.onProgress?.(
+          (timestampUs + durationUs) /
+            (args.window ? args.window.endUs - args.window.startUs : args.plan.totalDurationUs)
+        );
+      },
+    });
+    await adaptiveState.writer?.flush();
     return count;
   } finally {
-    adaptive?.dispose();
+    adaptiveState.writer?.dispose();
   }
 }
 

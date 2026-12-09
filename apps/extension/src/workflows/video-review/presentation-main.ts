@@ -60,6 +60,8 @@ export interface ReviewPresentationMainInput {
   renderer?: import('../../features/video/preview/preferences').VideoPreviewRenderer;
   /** The presentation consumer can select prepared GPU execution for its own render. */
   preparedScene?: boolean | undefined;
+  /** Bounded export pipelines can hold one frame in encode while rendering the next. */
+  maximumLeasedFrames?: 1 | 2;
   /** An advisory consumer owns an independent position in the common preview decoder. */
   advisorySourceUrl?: string;
   prepareTransitions?: boolean;
@@ -102,6 +104,7 @@ export async function createReviewPresentationMain(args: ReviewPresentationMainI
           heldMainLocalTime?: number;
           cameraEndpoint?: true;
           output?: 'canvas2d' | 'gpu-surface';
+          signal?: AbortSignal;
         }
       ) => owner.render(candidate, options)) as PresentationMain['render'],
       renderAtTime: ((
@@ -456,6 +459,7 @@ class PresentationMain {
       heldMainLocalTime?: number;
       cameraEndpoint?: true;
       output?: 'canvas2d';
+      signal?: AbortSignal;
     }
   ): Promise<CanvasOutput>;
   render(
@@ -464,6 +468,7 @@ class PresentationMain {
       heldMainLocalTime?: number;
       cameraEndpoint?: true;
       output: 'gpu-surface';
+      signal?: AbortSignal;
     }
   ): Promise<RenderOutput>;
   render(
@@ -472,6 +477,7 @@ class PresentationMain {
       heldMainLocalTime?: number;
       cameraEndpoint?: true;
       output?: 'canvas2d' | 'gpu-surface';
+      signal?: AbortSignal;
     }
   ): Promise<RenderOutput>;
   async render(
@@ -480,6 +486,7 @@ class PresentationMain {
       heldMainLocalTime?: number;
       cameraEndpoint?: true;
       output?: 'canvas2d' | 'gpu-surface';
+      signal?: AbortSignal;
     } = {}
   ): Promise<RenderOutput> {
     const directGpu =
@@ -493,7 +500,7 @@ class PresentationMain {
       directGpu ? this.renderDirectPresentation : this.renderCanvas,
       candidate.tick,
       !options.cameraEndpoint && candidate.mapping.kind === 'main' && !candidate.mapping.holdLast,
-      undefined,
+      options.signal,
       directGpu
     );
   }
@@ -618,7 +625,7 @@ class PresentationMain {
     requestSignal?: AbortSignal,
     directGpuOutput = false
   ) {
-    if (this.disposed || this.busy || this.fronts.size >= (this.liveOutput ? 2 : 1))
+    if (this.disposed || this.busy || this.fronts.size >= this.maxFronts())
       throw new Error('Main presentation frame is unavailable');
     this.busy = true;
     this.directGpuOutput = directGpuOutput;
@@ -633,12 +640,28 @@ class PresentationMain {
       (this.args.transitionFrameRetention !== 'frame' && !!this.args.advisorySourceUrl);
     const blend = reviewCutTransitionAt(mapped.localTime, this.transitions);
     if (this.transitionPlan !== (blend?.plan ?? null)) this.releaseTransition();
+    const awaitAnnotationRetirement =
+      !this.args.advisorySourceUrl && Boolean(this.args.preparedScene && !this.args.exportEnhancer);
     let camera: Awaited<ReturnType<Camera['readFrame']>> = null;
     let primaryCapture: PrimaryCapture | undefined;
     let annotationInputs: Frame['annotationInputs'];
+    let annotationInputsReleased = false;
+    let unpublishedOutput: Output | undefined;
+    let outputReleased = false;
+    let hasPrimaryError = false;
     let raw: VideoFrame | undefined;
     let cameraRaw: VideoFrame | undefined;
     let prepared: Awaited<ReturnType<Renderer['prepare']>> | undefined;
+    const releaseAnnotationInputs = () => {
+      if (!annotationInputs || annotationInputsReleased) return undefined;
+      annotationInputsReleased = true;
+      return annotationInputs.release();
+    };
+    const releaseUnpublishedOutput = () => {
+      if (!unpublishedOutput || outputReleased) return;
+      outputReleased = true;
+      unpublishedOutput.release();
+    };
     try {
       signal.throwIfAborted();
       if (blend && !this.transitionFrames) {
@@ -743,6 +766,33 @@ class PresentationMain {
             resultOffset: this.args.fragmentOffset,
           });
         await annotationInputs?.ready;
+      } else if (awaitAnnotationRetirement) {
+        if (!blend) annotationInputs = prepareInputs();
+        // All three inputs have an independent source lifetime; drain started work before reusing it.
+        const [primary, transition, cameraRead] = await Promise.allSettled([
+          readPrimary(),
+          readEndpoints(),
+          this.camera
+            ? this.camera.readFrame(
+                this.sourceTime,
+                this.resultTime,
+                useCameraSchedule ? plannedTick : undefined
+              )
+            : null,
+        ]);
+        if (primary.status === 'fulfilled') primaryCapture = primary.value;
+        if (cameraRead.status === 'fulfilled') camera = cameraRead.value ?? null;
+        if (primary.status === 'rejected') throw primary.reason;
+        if (transition.status === 'rejected') throw transition.reason;
+        if (cameraRead.status === 'rejected') throw cameraRead.reason;
+        endpoints = transition.value;
+        if (blend && endpoints)
+          annotationInputs = prepareInputs({
+            blend,
+            frames: endpoints,
+            resultOffset: this.args.fragmentOffset,
+          });
+        await annotationInputs?.ready;
       } else {
         primaryCapture = await readPrimary();
         signal.throwIfAborted();
@@ -831,10 +881,19 @@ class PresentationMain {
           this.resources.bytes('main-transition', this.transitionBytes[0] + this.transitionBytes[1])
         );
       const output = await draw(prepared, frame, signal);
+      unpublishedOutput = output;
       if (signal.aborted) {
-        output.release();
+        releaseUnpublishedOutput();
         signal.throwIfAborted();
       }
+      if (awaitAnnotationRetirement) {
+        await releaseAnnotationInputs();
+        if (signal.aborted) {
+          releaseUnpublishedOutput();
+          signal.throwIfAborted();
+        }
+      }
+      unpublishedOutput = undefined;
       this.fronts.add(output);
       let released = false;
       return {
@@ -847,6 +906,8 @@ class PresentationMain {
         },
       };
     } catch (error) {
+      hasPrimaryError = true;
+      releaseUnpublishedOutput();
       if (
         !retainTransition ||
         !requestSignal?.aborted ||
@@ -856,13 +917,23 @@ class PresentationMain {
         this.releaseTransition();
       throw error;
     } finally {
-      cameraRaw?.close();
-      raw?.close();
-      primaryCapture?.sample?.close();
-      primaryCapture?.lease?.release();
-      void annotationInputs?.release();
-      if (!retainTransition) this.releaseTransition();
       try {
+        cameraRaw?.close();
+        raw?.close();
+        primaryCapture?.sample?.close();
+        primaryCapture?.lease?.release();
+        if (awaitAnnotationRetirement) {
+          if (annotationInputs && !annotationInputsReleased) {
+            try {
+              await releaseAnnotationInputs();
+            } catch {
+              // Preserve the primary failure while still completing all cleanup and retirement.
+            }
+          }
+        } else {
+          void releaseAnnotationInputs();
+        }
+        if (!retainTransition) this.releaseTransition();
         camera?.release();
       } finally {
         for (const lease of leases) lease.release();
@@ -871,7 +942,7 @@ class PresentationMain {
         this.directGpuOutput = false;
         this.busy = false;
         if (this.disposed && this.canRetire()) this.retire();
-        signal.throwIfAborted();
+        if (!hasPrimaryError) signal.throwIfAborted();
       }
     }
   }
@@ -884,13 +955,19 @@ class PresentationMain {
     if (this.canRetire()) this.retire();
   };
 
+  private maxFronts(): 1 | 2 {
+    return this.liveOutput ? 2 : (this.args.maximumLeasedFrames ?? 1);
+  }
+
   private hasActiveGpuFront() {
     for (const front of this.fronts) if (front.outputKind === 'gpu-surface') return true;
     return false;
   }
 
   private canRetire() {
-    return !this.busy && (!this.liveOutput || this.fronts.size === 0) && !this.hasActiveGpuFront();
+    return (
+      !this.busy && (this.maxFronts() === 1 || this.fronts.size === 0) && !this.hasActiveGpuFront()
+    );
   }
 
   private releaseTransition() {
