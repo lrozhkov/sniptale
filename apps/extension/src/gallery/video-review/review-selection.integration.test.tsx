@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { expect, it, vi } from 'vitest';
 import { VideoReview, useReviewPreviewInputs } from './index';
@@ -3779,5 +3780,191 @@ it('updates preview settings and fullscreen labels on live locale change on a pa
     await fixture.cleanup();
     integration.useRealTranslations = false;
     await setLocalePreference('en');
+  }
+});
+
+it('does not rerender ReviewTimelineBinding on a geometry-independent annotation control edit', async () => {
+  const fixture = createEditorFixture(integration);
+  let releasePublication: (() => void) | undefined;
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.flush();
+
+    const source = readFileSync(
+      'apps/extension/src/features/video/project/effect-bundle/fixtures/retained/callout.sniptale-animation.json',
+      'utf8'
+    );
+    const retainedSnapshot = {
+      id: `effect:${'a'.repeat(64)}`,
+      sha256: 'a'.repeat(64),
+      source,
+      schemaVersion: 'sniptale.animation.v1' as const,
+      kind: 'standalone' as const,
+      documentId: 'sniptale-callout',
+      retainedByteLength: new TextEncoder().encode(source).byteLength,
+      assets: [],
+    };
+    await act(async () => {
+      await fixture.liveSession.applyAnnotationEffect({
+        expectedSourceAssetId: 'file',
+        snapshot: retainedSnapshot,
+        instance: {
+          id: 'callout-1',
+          snapshotId: retainedSnapshot.id,
+          start: 0.5,
+          end: 2.5,
+          enabled: true,
+          attachment: 'content',
+          transform: { x: 0.2, y: 0.2, width: 0.4, height: 0.2, rotation: 0 },
+          controls: {},
+          anchors: { tip: { x: 0.4, y: 0.4 } },
+          order: 0,
+        },
+        resources: [],
+        signal: new AbortController().signal,
+      });
+    });
+
+    const plate = fixture.host.querySelector<HTMLElement>(
+      '[data-annotation-effect-id="callout-1"]'
+    );
+    expect(plate).not.toBeNull();
+    await act(async () => {
+      plate!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+
+    const appearanceTab = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-inspector-tab-motion="sdk:appearance"] [role="tab"]'
+    );
+    expect(appearanceTab).not.toBeNull();
+    await act(async () => appearanceTab!.click());
+    expect(fixture.host.querySelector('[data-section="sdk:appearance"]')).not.toBeNull();
+
+    const autosaveStatus = () =>
+      fixture.host
+        .querySelector<HTMLButtonElement>('[data-ui="autosave-control"] button')
+        ?.getAttribute('aria-label');
+
+    const stepOpacity = async () => {
+      const slider = fixture.host.querySelector<HTMLInputElement>(
+        '[data-section="sdk:appearance"] input[type="range"][aria-label="Opacity"]'
+      );
+      expect(slider).not.toBeNull();
+      await act(async () => {
+        slider!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+      });
+      await act(async () => {
+        slider!.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', bubbles: true }));
+      });
+    };
+
+    // First edit establishes committed history state before measuring geometry-independent commits.
+    await stepOpacity();
+    expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.dirty');
+    await act(async () => {
+      await fixture.liveSession.drainAutosave(['content']);
+    });
+    expect(
+      fixture.liveSession.getSnapshot().document.advancedContent.annotationEffects?.instances[0]
+        ?.controls['opacity']
+    ).toBe(99);
+    expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.dirty');
+    await fixture.flush();
+    expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.saved');
+
+    integration.timelineRender.mockClear();
+    integration.laneRender.mockClear();
+
+    // Second geometry-independent control edit updates save status without rerendering the timeline.
+    await stepOpacity();
+    expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.dirty');
+    expect(integration.timelineRender).not.toHaveBeenCalled();
+    expect(integration.laneRender).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await fixture.liveSession.drainAutosave(['content']);
+    });
+    expect(
+      fixture.liveSession.getSnapshot().document.advancedContent.annotationEffects?.instances[0]
+        ?.controls['opacity']
+    ).toBe(98);
+    expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.dirty');
+    expect(integration.timelineRender).not.toHaveBeenCalled();
+    expect(integration.laneRender).not.toHaveBeenCalled();
+
+    const basePublication = fixture.publication.getMockImplementation()!;
+    let publicationStarted!: () => void;
+    const publicationEntered = new Promise<void>((resolve) => {
+      publicationStarted = resolve;
+    });
+    const publicationGate = new Promise<void>((resolve) => {
+      releasePublication = resolve;
+    });
+    fixture.publication.mockImplementationOnce(async (args) => {
+      publicationStarted();
+      await publicationGate;
+      return basePublication(args);
+    });
+
+    let flushPromise!: Promise<void>;
+    await act(async () => {
+      flushPromise = fixture.liveSession.flush();
+      await publicationEntered;
+    });
+    expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.saving');
+    expect(integration.timelineRender).not.toHaveBeenCalled();
+    expect(integration.laneRender).not.toHaveBeenCalled();
+
+    await act(async () => {
+      releasePublication?.();
+      await flushPromise;
+    });
+    expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.saved');
+    expect(integration.timelineRender).not.toHaveBeenCalled();
+    expect(integration.laneRender).not.toHaveBeenCalled();
+
+    // Geometry/timing and visibility edits must still propagate to the timeline subtree.
+    const activePlate = fixture.host.querySelector<HTMLElement>(
+      '[data-annotation-effect-id="callout-1"]'
+    );
+    expect(activePlate).not.toBeNull();
+    await act(async () => {
+      activePlate!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })
+      );
+    });
+    await act(async () => {
+      await fixture.liveSession.drainAutosave(['content']);
+    });
+    expect(integration.timelineRender).toHaveBeenCalled();
+    expect(
+      fixture.host
+        .querySelector<HTMLElement>('[data-annotation-effect-id="callout-1"]')
+        ?.getAttribute('data-review-snap-start')
+    ).toBe('0.6');
+
+    integration.timelineRender.mockClear();
+    const stateChoice =
+      '[data-section="sdk:appearance"] [data-ui="shared.ui.compact-inspector.state-choice"]';
+    const disableControl = fixture.host.querySelector<HTMLButtonElement>(
+      `${stateChoice} [role="radio"][aria-checked="false"], ${stateChoice} [role="switch"]`
+    );
+    expect(disableControl).not.toBeNull();
+    await act(async () => disableControl!.click());
+    await act(async () => {
+      await fixture.liveSession.drainAutosave(['content']);
+    });
+    expect(integration.timelineRender).toHaveBeenCalled();
+    expect(
+      fixture.host
+        .querySelector<HTMLElement>('[data-annotation-effect-id="callout-1"]')
+        ?.getAttribute('data-enabled')
+    ).toBe('false');
+  } finally {
+    releasePublication?.();
+    await fixture.cleanup();
   }
 });

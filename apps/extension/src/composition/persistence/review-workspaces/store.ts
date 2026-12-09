@@ -538,13 +538,18 @@ export async function readVideoWorkspaceOpening(input: {
     if (existing.snapshot.workspace.project?.lifecycle.trashedAt !== undefined)
       throw new VideoWorkspaceError('missing-media');
     return {
-      snapshot: withVideoWorkspaceStorageFormat(
-        {
-          ...existing.snapshot,
-          workspace: materializeVideoWorkspaceProject(existing.snapshot.workspace, media.filename),
-        },
-        existing.snapshot.storageFormatVersion
-      ),
+      snapshot: existing.snapshot.workspace.project
+        ? existing.snapshot
+        : withVideoWorkspaceStorageFormat(
+            {
+              ...existing.snapshot,
+              workspace: materializeVideoWorkspaceProject(
+                existing.snapshot.workspace,
+                media.filename
+              ),
+            },
+            existing.snapshot.storageFormatVersion
+          ),
     };
   }
   return {

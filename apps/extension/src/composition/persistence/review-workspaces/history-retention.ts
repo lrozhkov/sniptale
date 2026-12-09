@@ -41,16 +41,32 @@ export function retainedWorkspaceReplacementStart(
   return sameReviewWorkspaceValue(retainedBaseline, baseline) ? start : undefined;
 }
 
-/** Compacts a fully admitted graph in its owner mutation; current content is always retained. */
-export function compactVideoWorkspaceHistory(workspace: VideoWorkspace) {
-  const window = selectHistoryRetentionWindow(
-    workspace.history.map((operation) => ({
+function selectVideoWorkspaceRetentionWindow(
+  history: readonly VideoWorkspace['history'][number][],
+  cursor: number
+) {
+  return selectHistoryRetentionWindow(
+    history.map((operation) => ({
       actions: 1,
       bytes: reviewOperationEncodedBytes(operation) + 1,
     })),
-    workspace.cursor,
+    cursor,
     { ...EDITOR_HISTORY_LIMITS, maxBytes: EDITOR_HISTORY_LIMITS.maxBytes - 1 }
   );
+}
+
+/** True when retaining `history` at `cursor` exceeds the product action or byte budget. */
+export function videoWorkspaceNeedsHistoryCompaction(
+  history: readonly VideoWorkspace['history'][number][],
+  cursor: number
+): boolean {
+  const window = selectVideoWorkspaceRetentionWindow(history, cursor);
+  return window.start > 0 || window.end < history.length;
+}
+
+/** Compacts a fully admitted graph in its owner mutation; current content is always retained. */
+export function compactVideoWorkspaceHistory(workspace: VideoWorkspace) {
+  const window = selectVideoWorkspaceRetentionWindow(workspace.history, workspace.cursor);
   const changed = window.start > 0 || window.end < workspace.history.length;
   if (!changed) return { workspace, start: 0, end: workspace.history.length };
   const baseline = replayReviewHistory(

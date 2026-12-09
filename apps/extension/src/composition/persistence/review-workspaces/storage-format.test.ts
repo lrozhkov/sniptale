@@ -8,9 +8,16 @@ import type { ReviewAnnotationEffectSnapshot } from '../../../features/video/rev
 import { expect, it } from 'vitest';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
 import type { VideoWorkspace } from './contracts';
-import { parseVideoWorkspace } from './parser';
+import type { ReviewOperation } from '../../../features/video/review/types';
+import {
+  cloneAdmittedVideoWorkspace,
+  getAdmittedVideoWorkspaceDocument,
+  getAdmittedVideoWorkspaceSnapshot,
+  parseVideoWorkspace,
+} from './parser';
 import {
   WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+  materializeAndInspectWorkspaceStorage,
   materializeWorkspaceStorage,
   workspaceStorageCurrentDocumentRow,
   workspaceStorageHead,
@@ -462,4 +469,83 @@ it('retains cold read compatibility for legacy physical format 5 rows without or
     .filter((row) => row.ordinal !== -1)
     .map((row) => (row.ordinal === 0 ? { ...row, ui: legacyUi } : row));
   expect(parseVideoWorkspace(materializeWorkspaceStorage(legacyHead, legacyRows))).toEqual(input);
+});
+
+function format6LongWorkspace(operationCount = 520): VideoWorkspace {
+  const advanced = createQuickEditAdvancedState();
+  let currentContent = reviewAdvancedContentBaseline(advanced);
+  const history: ReviewOperation[] = [];
+  for (let index = 0; index < operationCount; index++) {
+    const nextContent = {
+      ...currentContent,
+      zoom: { ...currentContent.zoom, enabled: index % 2 === 0 },
+    };
+    history.push({
+      id: `f6-op-${index}`,
+      at: index + 1,
+      target: 'advancedContent',
+      before: currentContent,
+      after: nextContent,
+    });
+    currentContent = nextContent;
+  }
+  return {
+    ...workspace,
+    aggregateId: 'review-f6-long',
+    generation: 'gen-f6-long',
+    sourceMediaId: 'media:original',
+    formatVersion: 4,
+    project: {
+      name: 'Format 6 long project',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: operationCount + 1 },
+    },
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(advanced),
+    },
+    advanced,
+    cursor: history.length,
+    history,
+    updatedAt: operationCount + 1,
+  };
+}
+
+it('retains admitted provenance and document on retained Format 6 cold inspection with 520 ops', () => {
+  const input = format6LongWorkspace(520);
+  const head = structuredClone(workspaceStorageHead(input, ['indexed:v1'], 0));
+  const rows = structuredClone(workspaceStorageRows(input, 0));
+
+  const retained = materializeAndInspectWorkspaceStorage(head, [...rows].reverse(), 'retained');
+  expect(retained.inspected?.failure).toBeNull();
+  expect(retained.inspected?.workspace).toEqual(input);
+  const expectedDoc = replayReviewHistory(
+    input.history,
+    input.cursor,
+    input.source,
+    input.baseline!
+  );
+  expect(retained.inspected?.document).toEqual(expectedDoc);
+  expect(getAdmittedVideoWorkspaceSnapshot(retained.inspected?.workspace)).not.toBeNull();
+  expect(getAdmittedVideoWorkspaceDocument(retained.inspected?.workspace)).toEqual(expectedDoc);
+  const cloned = cloneAdmittedVideoWorkspace(retained.inspected!.workspace!);
+  expect(cloned).not.toBeNull();
+  expect(getAdmittedVideoWorkspaceDocument(cloned)).toEqual(expectedDoc);
+
+  const transient = materializeAndInspectWorkspaceStorage(
+    structuredClone(head),
+    structuredClone(rows),
+    'transient'
+  );
+  expect(transient.inspected?.failure).toBeNull();
+  expect(getAdmittedVideoWorkspaceSnapshot(transient.inspected?.workspace)).toBeNull();
+  expect(cloneAdmittedVideoWorkspace(transient.inspected!.workspace!)).toBeNull();
+
+  const tampered = materializeAndInspectWorkspaceStorage(
+    { ...structuredClone(head), currentDocumentDigest: '0'.repeat(64) },
+    structuredClone(rows),
+    'retained'
+  );
+  expect(tampered.inspected).toBeNull();
 });

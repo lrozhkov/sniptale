@@ -1042,7 +1042,7 @@ it.each(['source', 'result'] as const)(
       9
     );
     const effect = projectReviewAnnotationEffect(partial.annotationEffects!.instances[0]!, map);
-    expect(sampleReviewAnnotationEffect(effect, 1, 3.5)?.progress).toBeCloseTo(0.25, 9);
+    expect(sampleReviewAnnotationEffect(effect, 1, 3.5)?.progress).toBeCloseTo(0.5, 9);
     for (const cursor of [2, 3]) {
       const state = replay(cursor);
       expect(state.zoom.regions).toEqual(hidden.zoom.regions);
@@ -1095,7 +1095,7 @@ it.each(['source', 'result'] as const)(
         restored.annotationEffects!.instances[0]!,
         restoredMap
       );
-      expect(sampleReviewAnnotationEffect(restoredEffect, 1, 4)?.progress).toBeCloseTo(0.5, 9);
+      expect(sampleReviewAnnotationEffect(restoredEffect, 1, 4)?.progress).toBeCloseTo(1, 9);
     }
   }
 );
@@ -3689,4 +3689,89 @@ it('replays mixed Cut+text and Speed+focus with atomic undo/redo and rollback', 
   };
   expect(() => applyReviewOperation(beforeMixed, badMixed, source)).toThrow(ReviewHistoryError);
   expect(beforeMixed).toEqual(snapshotBefore);
+});
+
+it('avoids redundant immutability and equality walks on ordinary non-audio advancedContent changes', () => {
+  const before = createQuickEditAdvancedContent();
+  before.zoom = {
+    enabled: true,
+    regions: [createQuickEditZoomRegion({ id: 'z1', at: 1, duration: 2, endMax: 12 })],
+  };
+  const after: QuickEditAdvancedContent = {
+    ...before,
+    zoom: {
+      ...before.zoom,
+      regions: [
+        {
+          ...before.zoom.regions[0]!,
+          transform: { ...before.zoom.regions[0]!.transform, scale: 2.5 },
+        },
+      ],
+    },
+  };
+
+  const isFrozenSpy = vi.spyOn(Object, 'isFrozen');
+  const keysSpy = vi.spyOn(Object, 'keys');
+  try {
+    const operation = createReviewAdvancedContentOperation({
+      id: 'non-audio-zoom-scale',
+      at: 1,
+      before,
+      after,
+    });
+    expect(operation).toEqual({
+      id: 'non-audio-zoom-scale',
+      at: 1,
+      target: 'advancedContent',
+      before,
+      after,
+    });
+    expect(isFrozenSpy.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(keysSpy.mock.calls.filter(([target]) => target === after).length).toBeLessThanOrEqual(1);
+  } finally {
+    isFrozenSpy.mockRestore();
+    keysSpy.mockRestore();
+  }
+
+  // Parity: pure sourceAudio gain/mute compacts, compound stays advancedContent, no-op returns null.
+  const gainOnlyAfter: QuickEditAdvancedContent = {
+    ...before,
+    audio: { ...before.audio, original: { ...before.audio.original, muted: true, volume: 0.4 } },
+  };
+  expect(
+    createReviewAdvancedContentOperation({
+      id: 'gain-only',
+      at: 2,
+      before,
+      after: gainOnlyAfter,
+    })
+  ).toEqual({
+    id: 'gain-only',
+    at: 2,
+    target: 'sourceAudio',
+    before: { muted: false, volume: 1 },
+    after: { muted: true, volume: 0.4 },
+  });
+  expect(
+    createReviewAdvancedContentOperation({
+      id: 'compound',
+      at: 3,
+      before,
+      after: { ...gainOnlyAfter, zoom: after.zoom },
+    })
+  ).toEqual({
+    id: 'compound',
+    at: 3,
+    target: 'advancedContent',
+    before,
+    after: { ...gainOnlyAfter, zoom: after.zoom },
+  });
+  expect(
+    createReviewAdvancedContentOperation({
+      id: 'noop',
+      at: 4,
+      before,
+      after: structuredClone(before),
+    })
+  ).toBeNull();
 });

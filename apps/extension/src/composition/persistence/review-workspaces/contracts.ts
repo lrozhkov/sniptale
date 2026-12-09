@@ -6,12 +6,45 @@ import type {
   ReviewSource,
   ReviewDocument,
 } from '../../../features/video/review/types';
-import type { QuickEditAdvancedState } from '../../../features/video/review/advanced/types';
+import type {
+  QuickEditAdvancedContent,
+  QuickEditAdvancedState,
+} from '../../../features/video/review/advanced/types';
+import type { ReviewHistoryError } from '../../../features/video/review/document';
 import type { LibraryLifecycle } from '../library-lifecycle/contracts';
 import type { ReviewTextTypingTarget } from '../../../features/video/review/text-types';
 import type { ReviewAnnotationEffectSnapshot } from '../../../features/video/review/annotation-effects/types';
-import type { VideoWorkspaceTypingChange } from './typing';
-import type { VideoWorkspaceDiagnostic } from './parser';
+
+/** Safe parser location and invariant codes; no retained document values. */
+export type VideoWorkspaceDiagnostic = {
+  check:
+    | 'workspace-envelope'
+    | 'project-metadata'
+    | 'source-metadata'
+    | 'history-operation'
+    | 'history-replay'
+    | 'advanced-state'
+    | 'effect-snapshots'
+    | 'timeline'
+    | 'workspace-identity'
+    | 'draft';
+  reason: 'invalid' | 'duplicate-operation' | ReviewHistoryError['reason'];
+  operationIndex?: number | undefined;
+  target?: ReviewOperation['target'] | undefined;
+  cursor?: number | undefined;
+  historyLength?: number | undefined;
+};
+
+/** An immutable write capture belongs to one page-issued field-edit action. */
+export interface VideoWorkspaceTypingChange {
+  actionId: string;
+  target: ReviewTextTypingTarget;
+  writeId: string;
+  continuation: boolean;
+  before: QuickEditAdvancedContent;
+  after: QuickEditAdvancedContent;
+  at: number;
+}
 
 /** Recoverable failure codes; never include user text in the error. */
 export class VideoWorkspaceError extends Error {

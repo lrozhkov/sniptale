@@ -3,6 +3,16 @@ import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+const bodyMeasurementMocks = vi.hoisted(() => ({
+  createExecutor: vi.fn(),
+  measureBody: vi.fn(),
+}));
+vi.mock('../../workflows/video/effect-runtime-sandbox', () => ({
+  createEffectRuntimeSandboxExecutor: bodyMeasurementMocks.createExecutor,
+}));
+vi.mock('../../workflows/video-review/annotation-body-bounds', () => ({
+  measureReviewAnnotationBody: bodyMeasurementMocks.measureBody,
+}));
 import { resolveEffectControlDefault } from '@sniptale/runtime-contracts/effect-controls';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import { initializeReviewAnnotationEffectAnchors } from '../../features/video/review/annotation-effects/layout';
@@ -170,6 +180,8 @@ afterEach(() => {
   Reflect.deleteProperty(Element.prototype, 'hasPointerCapture');
   Reflect.deleteProperty(Element.prototype, 'releasePointerCapture');
   vi.restoreAllMocks();
+  bodyMeasurementMocks.createExecutor.mockReset();
+  bodyMeasurementMocks.measureBody.mockReset();
   vi.unstubAllGlobals();
 });
 
@@ -372,4 +384,218 @@ it('selects near a magnet without changing placement when the pointer has not mo
   expect(
     host.querySelectorAll('[data-ui="gallery.videoReview.annotationMagnetGuides"] line')
   ).toHaveLength(0);
+});
+
+it('reuses sandbox executor across rapid commits and skips refresh when bounds are unchanged', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('OffscreenCanvas', class {});
+  let createdExecutors = 0;
+  let disposedExecutors = 0;
+  bodyMeasurementMocks.createExecutor.mockImplementation(() => {
+    createdExecutors += 1;
+    let disposed = false;
+    return {
+      renderFrame: vi.fn(),
+      dispose: vi.fn(() => {
+        if (!disposed) {
+          disposed = true;
+          disposedExecutors += 1;
+        }
+      }),
+    };
+  });
+  const pending: Array<{
+    controls: Record<string, number | string>;
+    signal: AbortSignal;
+    resolve: (value: { x: number; y: number; width: number; height: number } | null) => void;
+  }> = [];
+  bodyMeasurementMocks.measureBody.mockImplementation(
+    (args: { controls: Record<string, number | string>; signal: AbortSignal }) =>
+      new Promise<{ x: number; y: number; width: number; height: number } | null>((resolve) => {
+        pending.push({ controls: args.controls, signal: args.signal, resolve });
+      })
+  );
+
+  try {
+    const { binding, instance } = fixture();
+    const renderWithControls = (controls: Record<string, number | string>) => {
+      const next = { ...instance, controls: { ...instance.controls, ...controls } };
+      const lane = { enabled: false, instances: [next] };
+      render({
+        ...binding,
+        editor: { ...binding.editor, lane, previewLane: lane },
+      });
+    };
+
+    renderWithControls({ fontSize: 24, opacity: 100 });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const initial = pending.at(-1);
+    expect(initial).toBeDefined();
+    await act(async () => {
+      initial!.resolve({ x: 10, y: 12, width: 120, height: 60 });
+      await Promise.resolve();
+    });
+    expect(binding.editor.refreshBodyGeometry).toHaveBeenCalledTimes(1);
+
+    const executorsBeforeBurst = createdExecutors;
+    vi.mocked(binding.editor.refreshBodyGeometry).mockClear();
+
+    for (const fontSize of [25, 26, 27]) {
+      renderWithControls({ fontSize, opacity: 100 });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30);
+      });
+    }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+
+    expect(createdExecutors - executorsBeforeBurst).toBeLessThanOrEqual(1);
+
+    const finalBurst = pending.at(-1);
+    expect(finalBurst).toBeDefined();
+    expect(finalBurst!.controls['fontSize']).toBe(27);
+    expect(finalBurst!.signal.aborted).toBe(false);
+
+    await act(async () => {
+      finalBurst!.resolve({ x: 10, y: 12, width: 120, height: 60 });
+      await Promise.resolve();
+    });
+    expect(binding.editor.refreshBodyGeometry).not.toHaveBeenCalled();
+
+    renderWithControls({ fontSize: 32, opacity: 100 });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const changed = pending.at(-1);
+    expect(changed).toBeDefined();
+    expect(changed!.controls['fontSize']).toBe(32);
+    const updatedBounds = { x: 18, y: 16, width: 168, height: 84 };
+    await act(async () => {
+      changed!.resolve(updatedBounds);
+      await Promise.resolve();
+    });
+    expect(binding.editor.refreshBodyGeometry).toHaveBeenCalledTimes(1);
+    expect([...binding.editor.bodyMeasurements.values()]).toContainEqual(updatedBounds);
+
+    act(() => root.render(null));
+    expect(createdExecutors).toBeGreaterThan(0);
+    expect(disposedExecutors).toBe(createdExecutors);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('aborts stale body measurements on newer edits, deselection, and unmount, applying final bounds', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('OffscreenCanvas', class {});
+  let createdExecutors = 0;
+  let disposedExecutors = 0;
+  bodyMeasurementMocks.createExecutor.mockImplementation(() => {
+    createdExecutors += 1;
+    let disposed = false;
+    return {
+      renderFrame: vi.fn(),
+      dispose: vi.fn(() => {
+        if (!disposed) {
+          disposed = true;
+          disposedExecutors += 1;
+        }
+      }),
+    };
+  });
+  const pending: Array<{
+    controls: Record<string, number | string>;
+    signal: AbortSignal;
+    resolve: (value: { x: number; y: number; width: number; height: number } | null) => void;
+  }> = [];
+  bodyMeasurementMocks.measureBody.mockImplementation(
+    (args: { controls: Record<string, number | string>; signal: AbortSignal }) =>
+      new Promise<{ x: number; y: number; width: number; height: number } | null>((resolve) => {
+        pending.push({ controls: args.controls, signal: args.signal, resolve });
+      })
+  );
+
+  try {
+    const { binding, instance } = fixture();
+    const renderState = (
+      controls: Record<string, number | string>,
+      selectedId: string | null = instance.id
+    ) => {
+      const next = { ...instance, controls: { ...instance.controls, ...controls } };
+      const lane = { enabled: false, instances: [next] };
+      render({
+        ...binding,
+        selectedId,
+        editor: { ...binding.editor, lane, previewLane: lane },
+      });
+    };
+
+    renderState({ fontSize: 24 });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const first = pending.at(-1)!;
+    expect(first.controls['fontSize']).toBe(24);
+    expect(first.signal.aborted).toBe(false);
+
+    renderState({ fontSize: 30 });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(first.signal.aborted).toBe(true);
+    const second = pending.at(-1)!;
+    expect(second.controls['fontSize']).toBe(30);
+
+    const staleBounds = { x: 99, y: 99, width: 10, height: 10 };
+    const finalBounds = { x: 22, y: 14, width: 170, height: 76 };
+    await act(async () => {
+      first.resolve(staleBounds);
+      await Promise.resolve();
+    });
+    expect(binding.editor.refreshBodyGeometry).not.toHaveBeenCalled();
+    expect([...binding.editor.bodyMeasurements.values()]).not.toContainEqual(staleBounds);
+
+    await act(async () => {
+      second.resolve(finalBounds);
+      await Promise.resolve();
+    });
+    expect(binding.editor.refreshBodyGeometry).toHaveBeenCalledTimes(1);
+    expect([...binding.editor.bodyMeasurements.values()]).toContainEqual(finalBounds);
+
+    vi.mocked(binding.editor.refreshBodyGeometry).mockClear();
+    renderState({ fontSize: 34 });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const third = pending.at(-1)!;
+    expect(third.signal.aborted).toBe(false);
+    renderState({ fontSize: 34 }, null);
+    expect(third.signal.aborted).toBe(true);
+    await act(async () => {
+      third.resolve({ x: 40, y: 40, width: 90, height: 40 });
+      await Promise.resolve();
+    });
+    expect(binding.editor.refreshBodyGeometry).not.toHaveBeenCalled();
+
+    renderState({ fontSize: 36 }, instance.id);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const fourth = pending.at(-1)!;
+    expect(fourth.signal.aborted).toBe(false);
+    act(() => root.render(null));
+    expect(fourth.signal.aborted).toBe(true);
+    await act(async () => {
+      fourth.resolve({ x: 50, y: 50, width: 80, height: 30 });
+      await Promise.resolve();
+    });
+    expect(binding.editor.refreshBodyGeometry).not.toHaveBeenCalled();
+    expect(createdExecutors).toBeGreaterThan(0);
+    expect(disposedExecutors).toBe(createdExecutors);
+  } finally {
+    vi.useRealTimers();
+  }
 });

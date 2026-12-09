@@ -51,10 +51,201 @@ export type PreviewScene = {
 
 type CursorContext = NonNullable<QuickEditZoomRegion['cursorFocus']>;
 type CursorPath = CursorContext['path'];
-/** Capture isolated scenes while retaining immutable native camera data within one renderer. */
+type AnnotationSnapshot = NonNullable<PreviewScene['annotationEffects']>['snapshots'][number];
+type AnnotationTextClips = NonNullable<
+  NonNullable<PreviewScene['annotationEffects']>['lane']['textClips']
+>;
+type CapturedFieldCache<T extends object> = { input: T; captured: T };
+
+const MAX_STRUCTURED_COMPARE_DEPTH = 32;
+const MAX_RETAINED_SNAPSHOTS = 64;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const prototype = Reflect.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+/** Verify plain JSON-like scene values before reusing an isolated capture; fall back to cloning otherwise. */
+function sameStructuredValue(left: unknown, right: unknown, depth = 0): boolean {
+  if (Object.is(left, right)) return true;
+  if (
+    depth >= MAX_STRUCTURED_COMPARE_DEPTH ||
+    left === null ||
+    right === null ||
+    typeof left !== 'object' ||
+    typeof right !== 'object'
+  ) {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    const leftKeys = Object.keys(left);
+    if (leftKeys.length !== Object.keys(right).length) return false;
+    for (let index = 0; index < left.length; index++) {
+      const leftDescriptor = Object.getOwnPropertyDescriptor(left, index);
+      const rightDescriptor = Object.getOwnPropertyDescriptor(right, index);
+      if (Boolean(leftDescriptor) !== Boolean(rightDescriptor)) return false;
+      if (!leftDescriptor) continue;
+      if (
+        leftDescriptor.get ||
+        leftDescriptor.set ||
+        rightDescriptor!.get ||
+        rightDescriptor!.set
+      ) {
+        return false;
+      }
+      if (!sameStructuredValue(leftDescriptor.value, rightDescriptor!.value, depth + 1)) {
+        return false;
+      }
+    }
+    for (const key of leftKeys) {
+      const index = Number(key);
+      if (Number.isInteger(index) && index >= 0 && index < left.length && String(index) === key) {
+        continue;
+      }
+      return false;
+    }
+    return true;
+  }
+  if (!isPlainObject(left) || !isPlainObject(right)) {
+    return false;
+  }
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    const leftDescriptor = Object.getOwnPropertyDescriptor(left, key);
+    const rightDescriptor = Object.getOwnPropertyDescriptor(right, key);
+    if (
+      !leftDescriptor ||
+      !rightDescriptor ||
+      leftDescriptor.get ||
+      leftDescriptor.set ||
+      rightDescriptor.get ||
+      rightDescriptor.set
+    ) {
+      return false;
+    }
+    if (!sameStructuredValue(leftDescriptor.value, rightDescriptor.value, depth + 1)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function createVerifiedFieldCapture<T extends object>(): (value: T) => T {
+  let last: CapturedFieldCache<T> | null = null;
+  return (value) => {
+    if (
+      last &&
+      last.input === value &&
+      value !== last.captured &&
+      sameStructuredValue(value, last.captured)
+    ) {
+      return last.captured;
+    }
+    const captured = structuredClone(value);
+    last = { input: value, captured };
+    return captured;
+  };
+}
+
+function createVerifiedOptionalCapture<T extends object>(): (
+  value: T | undefined
+) => T | undefined {
+  let last: CapturedFieldCache<T> | null = null;
+  return (value) => {
+    if (value === undefined) {
+      last = null;
+      return undefined;
+    }
+    if (
+      last &&
+      last.input === value &&
+      value !== last.captured &&
+      sameStructuredValue(value, last.captured)
+    ) {
+      return last.captured;
+    }
+    const captured = structuredClone(value);
+    last = { input: value, captured };
+    return captured;
+  };
+}
+
+function sameSnapshotMetadata(input: AnnotationSnapshot, captured: AnnotationSnapshot): boolean {
+  if (!isPlainObject(input) || !isPlainObject(captured)) return false;
+  const inputKeys = Object.keys(input);
+  if (inputKeys.length !== Object.keys(captured).length) return false;
+  for (const key of inputKeys) {
+    const inputDescriptor = Object.getOwnPropertyDescriptor(input, key);
+    const capturedDescriptor = Object.getOwnPropertyDescriptor(captured, key);
+    if (
+      !inputDescriptor ||
+      !capturedDescriptor ||
+      inputDescriptor.get ||
+      inputDescriptor.set ||
+      capturedDescriptor.get ||
+      capturedDescriptor.set
+    ) {
+      return false;
+    }
+    if (key === 'assets') {
+      if (!sameStructuredValue(inputDescriptor.value, capturedDescriptor.value)) return false;
+      continue;
+    }
+    if (!Object.is(inputDescriptor.value, capturedDescriptor.value)) return false;
+  }
+  return true;
+}
+
+/** Capture isolated scenes while retaining verified unchanged collections and immutable snapshots within one renderer. */
 export function createReviewPreviewSceneCapture(): (scene: PreviewScene) => PreviewScene {
   const contexts = new WeakMap<CursorContext, CursorContext>();
   const segments = new WeakMap<CursorPath['segments'], CursorPath['segments']>();
+  const captureSourceStyles =
+    createVerifiedOptionalCapture<NonNullable<PreviewScene['sourceStyles']>>();
+  const captureCaptions = createVerifiedOptionalCapture<NonNullable<PreviewScene['captions']>>();
+  const captureKeys = createVerifiedFieldCapture<PreviewScene['keys']>();
+  const captureClicks = createVerifiedFieldCapture<PreviewScene['clicks']>();
+  const captureComments = createVerifiedFieldCapture<PreviewScene['comments']>();
+  const captureAnnotationSegments =
+    createVerifiedOptionalCapture<NonNullable<PreviewScene['annotationEffects']>['segments']>();
+  let previousSnapshots = new Map<AnnotationSnapshot, AnnotationSnapshot>();
+  let lastTextClips: AnnotationTextClips | null = null;
+  const captureTextClips = (
+    clips: AnnotationTextClips | undefined
+  ): AnnotationTextClips | undefined => {
+    if (clips === undefined) {
+      lastTextClips = null;
+      return undefined;
+    }
+    if (lastTextClips && clips !== lastTextClips && sameStructuredValue(clips, lastTextClips)) {
+      return lastTextClips;
+    }
+    const captured = structuredClone([...clips]);
+    lastTextClips = captured;
+    return captured;
+  };
+  const captureSnapshots = (snapshots: readonly AnnotationSnapshot[]): AnnotationSnapshot[] => {
+    const nextSnapshots = new Map<AnnotationSnapshot, AnnotationSnapshot>();
+    const capturedList = snapshots.map((snapshot) => {
+      const previous = previousSnapshots.get(snapshot);
+      const captured =
+        previous && snapshot !== previous && sameSnapshotMetadata(snapshot, previous)
+          ? previous
+          : structuredClone(snapshot);
+      if (nextSnapshots.size < MAX_RETAINED_SNAPSHOTS) {
+        nextSnapshots.set(snapshot, captured);
+      }
+      return captured;
+    });
+    previousSnapshots = nextSnapshots;
+    return capturedList;
+  };
   const capturePath = (path: CursorPath): CursorPath => {
     let captured = segments.get(path.segments);
     if (!captured) {
@@ -77,10 +268,45 @@ export function createReviewPreviewSceneCapture(): (scene: PreviewScene) => Prev
     return captured;
   };
   return (scene) => {
-    const { zoomRegions, recordedCursor, ...rest } = scene;
+    const {
+      zoomRegions,
+      recordedCursor,
+      annotationEffects,
+      sourceStyles,
+      captions,
+      keys,
+      clicks,
+      comments,
+      ...rest
+    } = scene;
+    let capturedAnnotations: PreviewScene['annotationEffects'];
+    if (annotationEffects !== undefined) {
+      const capturedTextClips = captureTextClips(annotationEffects.lane.textClips);
+      capturedAnnotations = {
+        lane: {
+          enabled: annotationEffects.lane.enabled,
+          instances: structuredClone(annotationEffects.lane.instances),
+          ...(capturedTextClips !== undefined ? { textClips: capturedTextClips } : {}),
+        },
+        segments: captureAnnotationSegments(annotationEffects.segments)!,
+        snapshots: captureSnapshots(annotationEffects.snapshots),
+      };
+    } else {
+      previousSnapshots = new Map();
+      captureAnnotationSegments(undefined);
+      captureTextClips(undefined);
+    }
+    const capturedSourceStyles = captureSourceStyles(sourceStyles);
+    const capturedCaptions = captureCaptions(captions);
     return {
       ...structuredClone(rest),
       ...(recordedCursor !== undefined ? { recordedCursor } : {}),
+      ...(capturedAnnotations !== undefined ? { annotationEffects: capturedAnnotations } : {}),
+      ...(capturedSourceStyles !== undefined ? { sourceStyles: capturedSourceStyles } : {}),
+      ...(capturedCaptions !== undefined ? { captions: capturedCaptions } : {}),
+      keys: captureKeys(keys),
+      clicks: captureClicks(clicks),
+      comments: captureComments(comments),
       zoomRegions: zoomRegions.map(({ cursorFocus, ...region }) => ({
         ...structuredClone(region),
         ...(cursorFocus ? { cursorFocus: captureContext(cursorFocus) } : {}),
@@ -337,6 +563,48 @@ export function sameReviewPreviewSceneKey(left: PreviewSceneKey, right: PreviewS
     left.annotationSources.length === right.annotationSources.length &&
     left.annotationSources.every((source, index) => source === right.annotationSources[index])
   );
+}
+
+function sameCursorPathMetadata(
+  left: CursorPath | undefined,
+  right: CursorPath | undefined
+): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.segments !== right.segments) return false;
+  const { segments: _leftSegments, ...leftMeta } = left;
+  const { segments: _rightSegments, ...rightMeta } = right;
+  return sameStructuredValue(leftMeta, rightMeta);
+}
+
+/** Compare camera region keys without re-serializing unchanged zoom regions. */
+export function sameReviewPreviewCameraKey(left: PreviewSceneKey, right: PreviewSceneKey): boolean {
+  return sameCameraKey(left.camera, right.camera);
+}
+
+/** Detect in-place zoom region scalar mutations without traversing immutable cursor segments. */
+export function sameReviewPreviewZoomRegionScalars(
+  left: PreviewScene['zoomRegions'],
+  right: PreviewScene['zoomRegions']
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index++) {
+    const { cursorFocus: leftFocus, ...leftRegion } = left[index]!;
+    const { cursorFocus: rightFocus, ...rightRegion } = right[index]!;
+    if (!sameStructuredValue(leftRegion, rightRegion)) return false;
+    if (leftFocus === rightFocus) continue;
+    if (!leftFocus || !rightFocus) return false;
+    const { path: leftPath, observed: leftObserved, ...leftMeta } = leftFocus;
+    const { path: rightPath, observed: rightObserved, ...rightMeta } = rightFocus;
+    if (
+      !sameStructuredValue(leftMeta, rightMeta) ||
+      !sameCursorPathMetadata(leftPath, rightPath) ||
+      !sameCursorPathMetadata(leftObserved, rightObserved)
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Admit recorder refreshes only when the path delta carries a changed observation. */

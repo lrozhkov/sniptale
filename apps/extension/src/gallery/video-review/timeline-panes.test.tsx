@@ -207,3 +207,35 @@ it('applies the 157px + controls floor transiently without contaminating normal 
     scrollWidthSpy.mockRestore();
   }
 });
+
+it('skips redundant timeline pane CSS property writes when measured values are unchanged', async () => {
+  const { host } = renderTimeline();
+  await act(async () => {});
+  const panes = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timelinePanes"]')!;
+  expect(panes.style.getPropertyValue('--review-scrollbar-height')).toBe('0px');
+  expect(panes.style.getPropertyValue('--review-label-width')).toBe('120px');
+
+  const setProperty = vi.spyOn(panes.style, 'setProperty');
+  const label = host.querySelector<HTMLElement>('[data-track-label]')!;
+  await act(async () => {
+    label.textContent = 'Source';
+  });
+
+  expect(setProperty).not.toHaveBeenCalledWith('--review-scrollbar-height', expect.anything());
+  expect(setProperty).not.toHaveBeenCalledWith('--review-label-width', expect.anything());
+
+  const scrollWidthSpy = vi
+    .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-track-label') ? 98 : 0;
+    });
+  try {
+    await act(async () => {
+      label.textContent = 'Longer source label';
+    });
+    expect(setProperty).toHaveBeenCalledWith('--review-label-width', '142px');
+    expect(panes.style.getPropertyValue('--review-label-width')).toBe('142px');
+  } finally {
+    scrollWidthSpy.mockRestore();
+  }
+});

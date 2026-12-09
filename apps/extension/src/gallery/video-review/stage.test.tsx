@@ -247,11 +247,13 @@ const renderStage = (
   });
   return {
     video: host.querySelector('video')!,
-    event: async (target: Element, kind: string, x: number, y: number) =>
+    event: async (target: Element, kind: string, x: number, y: number, pointerId?: number) =>
       act(async () => {
-        target.dispatchEvent(
-          new MouseEvent(kind, { bubbles: true, clientX: x, clientY: y, button: 0 })
-        );
+        const event = new MouseEvent(kind, { bubbles: true, clientX: x, clientY: y, button: 0 });
+        if (pointerId !== undefined) {
+          Object.defineProperty(event, 'pointerId', { value: pointerId, configurable: true });
+        }
+        target.dispatchEvent(event);
       }),
   };
 };
@@ -1208,9 +1210,19 @@ it('preserves paused exposure and marks pointer gestures for selected-quality re
       .lastCall![0] as import('./use-preview-presentation').ReviewPreviewPresentationInput;
   expect(input().cameraTransform).toBeUndefined();
   const surface = host.querySelector('[data-ui="gallery.videoReview.stage"]')!;
-  await view.event(surface, 'pointerdown', 100, 100);
+  await view.event(surface, 'pointerdown', 100, 100, 1);
+  expect(input().interacting).toBe(false);
+  await view.event(surface, 'pointerup', 100, 100, 1);
+  expect(input().interacting).toBe(false);
+  await view.event(surface, 'pointerdown', 100, 100, 1);
+  expect(input().interacting).toBe(false);
+  await view.event(surface, 'pointermove', 100, 100, 1);
+  expect(input().interacting).toBe(false);
+  await view.event(surface, 'pointermove', 120, 100, 2);
+  expect(input().interacting).toBe(false);
+  await view.event(surface, 'pointermove', 120, 100, 1);
   expect(input().interacting).toBe(true);
-  await view.event(surface, 'pointerup', 100, 100);
+  await view.event(surface, 'pointerup', 120, 100, 1);
   expect(input().interacting).toBe(false);
   renderStage({
     scene: {

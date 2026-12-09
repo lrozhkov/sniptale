@@ -1644,3 +1644,267 @@ it('settles a paused frame stopped inside a cut instead of keeping preview updat
   expect(io.render).toHaveBeenCalledTimes(2);
   expect(ticks.size).toBe(0);
 });
+
+it('coalesces paused radius gestures on the interactive raster and settles detailed on release', async () => {
+  const baseline: ReviewAnnotationEffect = {
+    id: 'radius-callout',
+    snapshotId: 'effect:callout',
+    enabled: true,
+    start: 0,
+    end: 4,
+    attachment: 'content',
+    order: 0,
+    transform: { x: 0.1, y: 0.1, width: 0.3, height: 0.2, rotation: 0 },
+    controls: { radius: 8 },
+  };
+  const withRadius = (radius: number) => ({
+    ...props.scene,
+    annotationEffects: {
+      lane: {
+        enabled: true,
+        instances: [{ ...baseline, controls: { radius } }],
+      },
+      snapshots: [],
+      segments: [],
+    },
+  });
+  const phases: string[] = [];
+  props = {
+    ...props,
+    preferences: { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, pausedQuality: 'detailed' },
+    css: { width: 100, height: 50 },
+    interacting: false,
+    scene: withRadius(8),
+    onStatistics: (status) => phases.push(status.phase),
+  };
+
+  await render();
+  await step(0);
+  expect(result.status.phase).toBe('ready');
+  expect(io.prepare).toHaveBeenCalledTimes(1);
+  expect(io.prepare.mock.calls[0]![1].backing).toEqual({ width: 200, height: 100 });
+  expect(io.prepare.mock.calls[0]![0].annotationEffects.lane.instances[0].controls.radius).toBe(8);
+  const initialFront = props.host.current!.querySelector('canvas[data-preview-front="true"]');
+  expect(initialFront).not.toBeNull();
+
+  props = {
+    ...props,
+    annotationGesture: baseline,
+    scene: withRadius(10),
+  };
+  await render();
+  await step(50);
+  expect(result.status.phase).toBe('ready');
+  expect(io.prepare).toHaveBeenCalledTimes(2);
+  expect(io.prepare.mock.calls[1]![1].backing).toEqual({ width: 100, height: 50 });
+  expect(io.prepare.mock.calls[1]![0].annotationEffects.lane.instances[0].controls.radius).toBe(10);
+  const gestureFront = props.host.current!.querySelector('canvas[data-preview-front="true"]');
+  expect(gestureFront).not.toBeNull();
+  expect(gestureFront).not.toBe(initialFront);
+  expect(releases[0]).toHaveBeenCalledOnce();
+  expect(releases[1]).not.toHaveBeenCalled();
+
+  const compose = io.render.getMockImplementation()!;
+  const firstStepGate = Promise.withResolvers<void>();
+  io.render.mockImplementationOnce(async (...args) => {
+    const completed = compose(...args);
+    await firstStepGate.promise;
+    return completed;
+  });
+
+  phases.length = 0;
+  const rendersBeforeSteps = hookRenders;
+
+  props = { ...props, scene: withRadius(12) };
+  await render();
+  expect(result.status.phase).toBe('ready');
+  expect(phases).not.toContain('pending');
+  expect(hookRenders).toBe(rendersBeforeSteps + 1);
+  expect(props.host.current!.querySelector('canvas[data-preview-front="true"]')).toBe(gestureFront);
+
+  await step(100);
+  expect(io.prepare).toHaveBeenCalledTimes(3);
+  expect(io.prepare.mock.calls[2]![1].backing).toEqual({ width: 100, height: 50 });
+  expect(io.prepare.mock.calls[2]![0].annotationEffects.lane.instances[0].controls.radius).toBe(12);
+  expect(io.render).toHaveBeenCalledTimes(3);
+  const inFlightSignal = io.render.mock.lastCall![2] as AbortSignal;
+  expect(inFlightSignal.aborted).toBe(false);
+
+  props = { ...props, scene: withRadius(16) };
+  await render();
+  expect(result.status.phase).toBe('ready');
+  expect(phases).not.toContain('pending');
+  expect(hookRenders).toBe(rendersBeforeSteps + 2);
+  expect(inFlightSignal.aborted).toBe(false);
+
+  props = { ...props, scene: withRadius(20) };
+  await render();
+  expect(result.status.phase).toBe('ready');
+  expect(phases).not.toContain('pending');
+  expect(hookRenders).toBe(rendersBeforeSteps + 3);
+  expect(inFlightSignal.aborted).toBe(false);
+
+  await act(async () => {
+    firstStepGate.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(releases[1]).toHaveBeenCalledOnce();
+  expect(releases[2]).not.toHaveBeenCalled();
+
+  const staleGestureGate = Promise.withResolvers<void>();
+  io.render.mockImplementationOnce(async (...args) => {
+    const completed = compose(...args);
+    await staleGestureGate.promise;
+    return completed;
+  });
+  await step(150);
+  expect(io.prepare).toHaveBeenCalledTimes(4);
+  expect(io.prepare.mock.calls[3]![1].backing).toEqual({ width: 100, height: 50 });
+  expect(io.prepare.mock.calls[3]![0].annotationEffects.lane.instances[0].controls.radius).toBe(20);
+  const preparedRadii = io.prepare.mock.calls.map(
+    ([scene]) => scene.annotationEffects.lane.instances[0].controls.radius
+  );
+  expect(preparedRadii).toEqual([8, 10, 12, 20]);
+  const staleSignal = io.render.mock.lastCall![2] as AbortSignal;
+  expect(staleSignal.aborted).toBe(false);
+  const staleRelease = releases.at(-1)!;
+  const frontBeforeRelease = props.host.current!.querySelector('canvas[data-preview-front="true"]');
+
+  props = { ...props, annotationGesture: undefined, scene: withRadius(20) };
+  await render();
+  expect(staleSignal.aborted).toBe(true);
+  await act(async () => {
+    staleGestureGate.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(staleRelease).toHaveBeenCalledOnce();
+  expect(props.host.current!.querySelector('canvas[data-preview-front="true"]')).toBe(
+    frontBeforeRelease
+  );
+
+  await step(200);
+  expect(io.prepare).toHaveBeenCalledTimes(5);
+  expect(io.prepare.mock.calls[4]![1].backing).toEqual({ width: 200, height: 100 });
+  expect(io.prepare.mock.calls[4]![0].annotationEffects.lane.instances[0].controls.radius).toBe(20);
+  expect(result.status.phase).toBe('ready');
+  expect(releases[2]).toHaveBeenCalledOnce();
+  expect(releases.at(-1)).not.toHaveBeenCalled();
+  expect(io.factory).toHaveBeenCalledOnce();
+  expect(io.dispose).not.toHaveBeenCalled();
+});
+
+it.each(['seek', 'play'] as const)(
+  'bypasses paused annotation gesture coalescing on %s and releases stale gesture work',
+  async (interrupt) => {
+    const baseline: ReviewAnnotationEffect = {
+      id: 'radius-callout',
+      snapshotId: 'effect:callout',
+      enabled: true,
+      start: 0,
+      end: 4,
+      attachment: 'content',
+      order: 0,
+      transform: { x: 0.1, y: 0.1, width: 0.3, height: 0.2, rotation: 0 },
+      controls: { radius: 8 },
+    };
+    const withRadius = (radius: number) => ({
+      ...props.scene,
+      annotationEffects: {
+        lane: {
+          enabled: true,
+          instances: [{ ...baseline, controls: { radius } }],
+        },
+        snapshots: [],
+        segments: [],
+      },
+    });
+    props = {
+      ...props,
+      preferences: { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, pausedQuality: 'detailed' },
+      css: { width: 100, height: 50 },
+      interacting: false,
+      scene: withRadius(8),
+    };
+
+    await render();
+    await step(0);
+    expect(result.status.phase).toBe('ready');
+
+    props = {
+      ...props,
+      annotationGesture: baseline,
+      scene: withRadius(10),
+    };
+    await render();
+    await step(50);
+    expect(result.status.phase).toBe('ready');
+    expect(io.prepare.mock.calls[1]![1].backing).toEqual({ width: 100, height: 50 });
+
+    const compose = io.render.getMockImplementation()!;
+    const staleGate = Promise.withResolvers<void>();
+    io.render.mockImplementationOnce(async (...args) => {
+      const completed = compose(...args);
+      await staleGate.promise;
+      return completed;
+    });
+    props = { ...props, scene: withRadius(12) };
+    await render();
+    await step(100);
+    const staleSignal = io.render.mock.lastCall![2] as AbortSignal;
+    const staleRelease = releases.at(-1)!;
+    const frontBeforeInterrupt = props.host.current!.querySelector(
+      'canvas[data-preview-front="true"]'
+    );
+    expect(staleSignal.aborted).toBe(false);
+
+    if (interrupt === 'seek') {
+      props = {
+        ...props,
+        seekRevision: 1,
+        pausedSourceTime: 2.25,
+        pausedResultTime: 2,
+        scene: withRadius(14),
+      };
+    } else {
+      props.video.current!.currentTime = 2.25;
+      props = {
+        ...props,
+        playing: true,
+        scene: withRadius(14),
+      };
+    }
+    await render();
+    expect(staleSignal.aborted).toBe(true);
+    expect(result.status.phase).toBe('pending');
+
+    await act(async () => {
+      staleGate.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(staleRelease).toHaveBeenCalledOnce();
+    expect(props.host.current!.querySelector('canvas[data-preview-front="true"]')).toBe(
+      frontBeforeInterrupt
+    );
+
+    await step(150);
+    expect(result.status.phase).toBe('ready');
+    expect(io.prepare.mock.lastCall![0].annotationEffects.lane.instances[0].controls.radius).toBe(
+      14
+    );
+    expect(io.render.mock.lastCall![1]).toMatchObject({ sourceTime: 2.25, resultTime: 2 });
+    expect(props.host.current!.querySelector('canvas[data-preview-front="true"]')).not.toBe(
+      frontBeforeInterrupt
+    );
+    expect(releases[1]).toHaveBeenCalledOnce();
+    expect(releases.at(-1)).not.toHaveBeenCalled();
+  }
+);

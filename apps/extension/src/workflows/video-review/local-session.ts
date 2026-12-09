@@ -28,6 +28,7 @@ import { parseReviewOperation } from '../../features/video/review/validation';
 import {
   parseVideoWorkspace,
   parseVideoWorkspaceDraft,
+  tryAdmitLocalAdvancedContentAppend,
 } from '../../composition/persistence/review-workspaces/parser';
 import type {
   ReviewAnnotation,
@@ -181,6 +182,19 @@ export function applyLocalReviewChange(
       compactOp?.target === 'sourceAudio'
         ? (parseReviewOperation(compactOp, workspace.source.duration) ?? canonicalOp)
         : canonicalOp;
+    if (
+      !change.consumeDraft &&
+      change.effectSnapshots === undefined &&
+      operation.target === 'advancedContent'
+    ) {
+      const fast = tryAdmitLocalAdvancedContentAppend({
+        workspace,
+        rawOperation: change.operation,
+        operation,
+      });
+      if (fast.status === 'invalid') throw new Error('Invalid review workspace');
+      if (fast.status === 'admitted') return { workspace: fast.workspace, draft };
+    }
     workspace = {
       ...withoutVideoWorkspaceTyping(workspace),
       ...(merged ? { effectSnapshots: merged } : {}),
@@ -193,5 +207,9 @@ export function applyLocalReviewChange(
     change.kind === 'history' ? workspace : pruneReviewAnnotationEffectSnapshots(workspace)
   );
   if (!parsed) throw new Error('Invalid review workspace');
-  return { workspace: compactVideoWorkspaceHistory(parsed).workspace, draft };
+  const compacted = compactVideoWorkspaceHistory(parsed).workspace;
+  if (compacted === parsed) return { workspace: parsed, draft };
+  const admitted = parseVideoWorkspace(compacted);
+  if (!admitted) throw new Error('Invalid review workspace');
+  return { workspace: admitted, draft };
 }

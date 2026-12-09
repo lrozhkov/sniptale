@@ -66,27 +66,93 @@ type Choice = {
   plane: { width: number; height: number };
 };
 
-function sameInstance(first: ReviewAnnotationEffect, second: ReviewAnnotationEffect) {
-  const canonical = (instance: ReviewAnnotationEffect) => {
-    const parsed = parseReviewAnnotationEffects({ enabled: true, instances: [instance] })
-      ?.instances[0];
-    return (
-      parsed && {
-        ...parsed,
-        controls: Object.fromEntries(
-          Object.entries(parsed.controls).sort(([a], [b]) => a.localeCompare(b))
-        ),
-        ...(parsed.anchors
-          ? {
-              anchors: Object.fromEntries(
-                Object.entries(parsed.anchors).sort(([a], [b]) => a.localeCompare(b))
-              ),
-            }
-          : {}),
-      }
-    );
-  };
-  return JSON.stringify(canonical(first)) === JSON.stringify(canonical(second));
+function sameVisualAnchor(
+  first: ReviewAnnotationEffect['visualAnchor'],
+  second: ReviewAnnotationEffect['visualAnchor']
+): boolean {
+  if (first === second) return true;
+  if (!first || !second || first.length !== second.length) return false;
+  for (let index = 0; index < first.length; index++) {
+    const a = first[index]!;
+    const b = second[index]!;
+    if (
+      a.start !== b.start ||
+      a.end !== b.end ||
+      a.offset !== b.offset ||
+      a.rate !== b.rate ||
+      a.freezeId !== b.freezeId
+    )
+      return false;
+  }
+  return true;
+}
+
+function sameControls(
+  first: ReviewAnnotationEffect['controls'],
+  second: ReviewAnnotationEffect['controls']
+): boolean {
+  if (first === second) return true;
+  const firstKeys = Object.keys(first);
+  const secondKeys = Object.keys(second);
+  if (firstKeys.length !== secondKeys.length) return false;
+  for (const key of firstKeys) {
+    if (!Object.prototype.hasOwnProperty.call(second, key) || first[key] !== second[key])
+      return false;
+  }
+  return true;
+}
+
+function sameAnchors(
+  first: ReviewAnnotationEffect['anchors'],
+  second: ReviewAnnotationEffect['anchors']
+): boolean {
+  if (first === second) return true;
+  if (first === undefined || second === undefined) return false;
+  const firstKeys = Object.keys(first);
+  const secondKeys = Object.keys(second);
+  if (firstKeys.length !== secondKeys.length) return false;
+  for (const key of firstKeys) {
+    const a = first[key];
+    const b = second[key];
+    if (!a || !b || a.x !== b.x || a.y !== b.y) return false;
+  }
+  return true;
+}
+
+function samePhaseTempo(
+  first: ReviewAnnotationEffect['phaseTempo'],
+  second: ReviewAnnotationEffect['phaseTempo']
+): boolean {
+  if (first === second) return true;
+  const normalize = (value: number | undefined) => (value === undefined ? 1 : value);
+  return (
+    normalize(first?.enter) === normalize(second?.enter) &&
+    normalize(first?.hold) === normalize(second?.hold) &&
+    normalize(first?.exit) === normalize(second?.exit)
+  );
+}
+
+function sameInstance(first: ReviewAnnotationEffect, second: ReviewAnnotationEffect): boolean {
+  if (first === second) return true;
+  return (
+    first.id === second.id &&
+    first.snapshotId === second.snapshotId &&
+    first.enabled === second.enabled &&
+    (first.timeDomain === 'result') === (second.timeDomain === 'result') &&
+    first.start === second.start &&
+    first.end === second.end &&
+    first.attachment === second.attachment &&
+    first.order === second.order &&
+    first.transform.x === second.transform.x &&
+    first.transform.y === second.transform.y &&
+    first.transform.width === second.transform.width &&
+    first.transform.height === second.transform.height &&
+    first.transform.rotation === second.transform.rotation &&
+    sameVisualAnchor(first.visualAnchor, second.visualAnchor) &&
+    sameControls(first.controls, second.controls) &&
+    sameAnchors(first.anchors, second.anchors) &&
+    samePhaseTempo(first.phaseTempo, second.phaseTempo)
+  );
 }
 
 function findClip(lane: ReviewAnnotationEffects | undefined, id: string): Clip | undefined {
@@ -97,8 +163,57 @@ function findClip(lane: ReviewAnnotationEffects | undefined, id: string): Clip |
 }
 
 function sameClip(first: Clip, second: Clip) {
-  if ('text' in first || 'text' in second) return JSON.stringify(first) === JSON.stringify(second);
+  if (first === second) return true;
+  if ('text' in first || 'text' in second) {
+    if (!('text' in first && 'text' in second)) return false;
+    return JSON.stringify(first) === JSON.stringify(second);
+  }
   return sameInstance(first, second);
+}
+
+function sameLane(
+  first: ReviewAnnotationEffects | undefined,
+  second: ReviewAnnotationEffects | undefined
+): boolean {
+  if (first === second) return true;
+  if (!first || !second) return false;
+  if (first.enabled !== second.enabled) return false;
+  if (first.instances.length !== second.instances.length) return false;
+  for (let index = 0; index < first.instances.length; index++) {
+    if (!sameInstance(first.instances[index]!, second.instances[index]!)) return false;
+  }
+  const firstText = first.textClips;
+  const secondText = second.textClips;
+  if (firstText === secondText) return true;
+  if ((firstText?.length ?? 0) !== (secondText?.length ?? 0)) return false;
+  if (firstText && secondText) {
+    for (let index = 0; index < firstText.length; index++) {
+      if (!sameClip(firstText[index]!, secondText[index]!)) return false;
+    }
+  }
+  return true;
+}
+
+function singleChangedInstance(
+  previous: ReviewAnnotationEffects | undefined,
+  next: ReviewAnnotationEffects
+): ReviewAnnotationEffect | null {
+  if (
+    !previous ||
+    typeof next.enabled !== 'boolean' ||
+    previous.textClips !== next.textClips ||
+    previous.instances.length !== next.instances.length
+  )
+    return null;
+  let changed: ReviewAnnotationEffect | null = null;
+  for (let index = 0; index < next.instances.length; index++) {
+    const before = previous.instances[index]!;
+    const after = next.instances[index]!;
+    if (before === after) continue;
+    if (changed !== null || before.id !== after.id || before.order !== after.order) return null;
+    changed = after;
+  }
+  return changed;
 }
 
 function replaceClip(lane: ReviewAnnotationEffects, clip: Clip): ReviewAnnotationEffects {
@@ -244,9 +359,55 @@ export function useReviewAnnotationEffects(
   const active = (owner: typeof args, controller: AbortController) =>
     mounted.current && latest.current.session === owner.session && !controller.signal.aborted;
   const currentLane = () => args.session.getSnapshot().document.advancedContent.annotationEffects;
-  const valid = (lane: ReviewAnnotationEffects) => {
+  const parsedDocuments = useRef(
+    new Map<
+      string,
+      {
+        source: string;
+        sha256: string;
+        document: ReturnType<typeof readReviewAnnotationEffectDocument>;
+      }
+    >()
+  );
+  const readCachedSnapshotDocument = (snapshot: { id: string; source: string; sha256: string }) => {
+    let cached = parsedDocuments.current.get(snapshot.id);
+    if (!cached || cached.source !== snapshot.source || cached.sha256 !== snapshot.sha256) {
+      cached = {
+        source: snapshot.source,
+        sha256: snapshot.sha256,
+        document: readReviewAnnotationEffectDocument(snapshot.source, snapshot.sha256),
+      };
+      if (parsedDocuments.current.size >= 64) parsedDocuments.current.clear();
+      parsedDocuments.current.set(snapshot.id, cached);
+    }
+    return cached.document;
+  };
+  const valid = (lane: ReviewAnnotationEffects, previousLane?: ReviewAnnotationEffects) => {
     const snapshot = args.session.getSnapshot();
     const workspace = snapshot.snapshot.workspace;
+    const single = singleChangedInstance(previousLane, lane);
+    if (single) {
+      // Unchanged instances keep exact references, IDs, and orders from the admitted lane;
+      // validate only the single edited instance against its retained snapshot and bounds.
+      const parsed = parseReviewAnnotationEffects({ enabled: true, instances: [single] })
+        ?.instances[0];
+      if (!parsed) return false;
+      const entry = (workspace.effectSnapshots ?? []).find(
+        (candidate) => candidate.id === parsed.snapshotId
+      );
+      if (!entry) return false;
+      const document = readCachedSnapshotDocument(entry);
+      if (!document) return false;
+      const maxEnd =
+        parsed.visualAnchor || parsed.timeDomain !== 'result'
+          ? workspace.source.duration
+          : buildReviewTimeMap(workspace.source.duration, snapshot.document.edits).at(-1)
+              ?.resultEnd;
+      return (
+        (parsed.visualAnchor || (maxEnd !== undefined && parsed.end <= maxEnd)) &&
+        reviewAnnotationEffectMatchesDocument(parsed, document, entry.sha256)
+      );
+    }
     const hasAnchoredText = lane.textClips?.some((clip) => clip.visualAnchor) ?? false;
     const needsSegments =
       hasAnchoredText ||
@@ -263,7 +424,7 @@ export function useReviewAnnotationEffects(
           snapshot.id,
           {
             sha256: snapshot.sha256,
-            document: readReviewAnnotationEffectDocument(snapshot.source, snapshot.sha256),
+            document: readCachedSnapshotDocument(snapshot),
           },
         ])
     );
@@ -405,17 +566,12 @@ export function useReviewAnnotationEffects(
       const current = owner.readLane();
       const lane = update(current);
       if (lane === false) return false;
-      if (
-        lane === current ||
-        (lane !== undefined &&
-          current !== undefined &&
-          JSON.stringify(lane) === JSON.stringify(current))
-      ) {
+      if (sameLane(lane, current)) {
         const existing = owner.readContentCapture?.();
         if (existing) onAdmitted?.(existing);
         return true;
       }
-      if (lane && !valid(lane)) {
+      if (lane && !valid(lane, current)) {
         setFailure('invalid');
         return false;
       }
@@ -618,10 +774,14 @@ export function useReviewAnnotationEffects(
   };
   const activeGesture =
     gesture && draft.current?.session === args.session ? draft.current : gesture;
-  const previewCurrent =
-    activeGesture?.session === args.session
-      ? findClip(args.lane, activeGesture.before.id)
-      : undefined;
+  const activeBefore = activeGesture?.session === args.session ? activeGesture.before : undefined;
+  const activeAfter = activeGesture?.session === args.session ? activeGesture.after : undefined;
+  const previewLane = useMemo(() => {
+    if (!activeBefore || !activeAfter || !args.lane) return args.lane;
+    const previewCurrent = findClip(args.lane, activeBefore.id);
+    if (!previewCurrent || !sameClip(previewCurrent, activeBefore)) return args.lane;
+    return replaceClip(args.lane, activeAfter);
+  }, [args.lane, activeBefore, activeAfter]);
   return {
     geometry,
     bodyMeasurements,
@@ -635,10 +795,7 @@ export function useReviewAnnotationEffects(
     pending,
     failure,
     lane: args.lane,
-    previewLane:
-      activeGesture && args.lane && previewCurrent && sameClip(previewCurrent, activeGesture.before)
-        ? replaceClip(args.lane, activeGesture.after)
-        : args.lane,
+    previewLane,
     add,
     addText,
     changeText: (

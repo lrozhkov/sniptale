@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createFloatingFocusOwner,
   FLOATING_FOCUS_RESTORATION_ATTRIBUTE,
@@ -155,5 +155,62 @@ describe('createFloatingFocusOwner', () => {
     expect(contentRoot.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE)).toBe('pointer');
 
     unbind();
+  });
+
+  it('avoids redundant modality attribute writes on repeated same-modality input', () => {
+    const rootA = document.createElement('div');
+    const rootB = document.createElement('div');
+    document.body.append(rootA, rootB);
+
+    let currentRoot: Element = rootA;
+    const rootASetAttribute = vi.spyOn(rootA, 'setAttribute');
+    const rootBSetAttribute = vi.spyOn(rootB, 'setAttribute');
+
+    const owner = createFloatingFocusOwner({ getModalityRoot: () => currentRoot });
+    const unbind = owner.bind();
+
+    expect(rootASetAttribute).toHaveBeenCalledTimes(1);
+    expect(rootASetAttribute).toHaveBeenCalledWith(FLOATING_INPUT_MODALITY_ATTRIBUTE, 'pointer');
+    expect(rootA.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE)).toBe('pointer');
+
+    rootASetAttribute.mockClear();
+    document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(rootASetAttribute).not.toHaveBeenCalled();
+    expect(rootA.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE)).toBe('pointer');
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    expect(rootASetAttribute).toHaveBeenCalledTimes(1);
+    expect(rootASetAttribute).toHaveBeenCalledWith(FLOATING_INPUT_MODALITY_ATTRIBUTE, 'keyboard');
+    expect(rootA.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE)).toBe('keyboard');
+
+    rootASetAttribute.mockClear();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(rootASetAttribute).not.toHaveBeenCalled();
+    expect(rootA.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE)).toBe('keyboard');
+
+    document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(rootASetAttribute).toHaveBeenCalledTimes(1);
+    expect(rootASetAttribute).toHaveBeenCalledWith(FLOATING_INPUT_MODALITY_ATTRIBUTE, 'pointer');
+    expect(rootA.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE)).toBe('pointer');
+
+    currentRoot = rootB;
+    rootASetAttribute.mockClear();
+    document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(rootA.hasAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE)).toBe(false);
+    expect(rootASetAttribute).not.toHaveBeenCalled();
+    expect(rootBSetAttribute).toHaveBeenCalledTimes(1);
+    expect(rootBSetAttribute).toHaveBeenCalledWith(FLOATING_INPUT_MODALITY_ATTRIBUTE, 'pointer');
+    expect(rootB.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE)).toBe('pointer');
+
+    rootBSetAttribute.mockClear();
+    document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(rootBSetAttribute).not.toHaveBeenCalled();
+    expect(rootB.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE)).toBe('pointer');
+
+    unbind();
+    expect(rootB.hasAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE)).toBe(false);
   });
 });

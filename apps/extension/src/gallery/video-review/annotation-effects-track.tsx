@@ -613,13 +613,19 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
           />
         ) : null}
         {props.instances.map((instance) => {
-          const range = preview?.id === instance.id ? preview : instance;
+          const dragging = preview?.id === instance.id;
+          const range = dragging ? preview : instance;
           const name = instance.snapshotId
             ? (labels.get(instance.snapshotId) ??
               translate('gallery.videoReview.annotationEffects'))
             : instance.text?.trim() || translate('gallery.videoReview.annotationText');
           const value = reviewTimeLabel(range.end - range.start);
           const interval = `${reviewTimeLabel(range.start)} – ${reviewTimeLabel(range.end)}`;
+          // Keep tooltip attributes stable during drag to avoid per-pointermove hint observer churn.
+          const hintRange = dragging ? instance : range;
+          const hintInterval = dragging
+            ? `${reviewTimeLabel(instance.start)} – ${reviewTimeLabel(instance.end)}`
+            : interval;
           return (
             <div
               key={instance.id}
@@ -634,11 +640,11 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
               data-review-snap-end={instance.end}
               data-annotation-effect-row={rows.get(instance.id)}
               data-enabled={instance.enabled}
-              title={`${name} ${interval}`}
+              title={`${name} ${hintInterval}`}
               data-review-hint={reviewTimelineHint(
                 name,
-                range.start,
-                range.end,
+                hintRange.start,
+                hintRange.end,
                 instance.enabled ? undefined : translate('gallery.videoReview.itemDisabled')
               )}
               className={[

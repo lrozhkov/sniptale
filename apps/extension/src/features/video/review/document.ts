@@ -204,7 +204,11 @@ export function equalAdvancedContentValue(left: unknown, right: unknown): boolea
   if (left === right) return true;
   if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object')
     return sameAdvancedContentValue(left, right);
-  const immutable = isImmutableContentValue(left) && isImmutableContentValue(right);
+  const immutable =
+    (immutableContentValues.has(left) || Object.isFrozen(left)) &&
+    (immutableContentValues.has(right) || Object.isFrozen(right)) &&
+    isImmutableContentValue(left) &&
+    isImmutableContentValue(right);
   const previous = immutable ? immutableContentComparisons.get(left)?.get(right) : undefined;
   if (previous !== undefined) return previous;
   const equal = sameAdvancedContentValue(left, right);
@@ -236,22 +240,30 @@ export function createReviewAdvancedContentOperation(args: {
   after: QuickEditAdvancedContent;
 }): ReviewOperation | null {
   if (equalAdvancedContentValue(args.before, args.after)) return null;
-  const { muted, volume } = args.after.audio.original;
+  const beforeOriginal = args.before.audio.original;
+  const afterOriginal = args.after.audio.original;
+  if (
+    beforeOriginal.muted === afterOriginal.muted &&
+    beforeOriginal.volume === afterOriginal.volume
+  ) {
+    return { ...args, target: 'advancedContent' };
+  }
+  const { muted, volume } = afterOriginal;
   const gainOnly = {
     ...args.before,
     audio: {
       ...args.before.audio,
-      original: { ...args.before.audio.original, muted, volume },
+      original: { ...beforeOriginal, muted, volume },
     },
   };
-  if (equalAdvancedContentValue(gainOnly, args.after)) {
+  if (sameAdvancedContentValue(gainOnly, args.after)) {
     return {
       id: args.id,
       at: args.at,
       target: 'sourceAudio',
       before: {
-        muted: args.before.audio.original.muted,
-        volume: args.before.audio.original.volume,
+        muted: beforeOriginal.muted,
+        volume: beforeOriginal.volume,
       },
       after: { muted, volume },
     };

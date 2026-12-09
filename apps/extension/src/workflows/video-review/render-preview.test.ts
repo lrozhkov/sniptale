@@ -23,7 +23,11 @@ import { createQuickEditWebcam } from '../../features/video/review/advanced/webc
 import { reviewCutTransitionAt } from '../../features/video/review/cuts';
 import { DEFAULT_CAMERA_DEPTH as DEFAULT_QUICK_EDIT_DEPTH } from '../../features/video/project/motion/spatial';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
-import { createReviewCaptionSettings } from '../../features/video/review/text-document';
+import {
+  addReviewTextFragment,
+  createReviewCaptionSettings,
+  createReviewTextDocument,
+} from '../../features/video/review/text-document';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { createCanvasComment } from '../../features/video/review/comments';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
@@ -32,6 +36,7 @@ import { ReviewGpuPreviewOverlapError } from './gpu-preview';
 import { createReviewExportDiagnostics } from './export-diagnostics';
 import { EffectRuntimeFrameError } from '../../features/video/composition/effect-runtime/runtime/frame-error';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import { legacyReviewTextAppearance } from '../../features/video/review/annotation-effects/text-appearance';
 import { reviewAnnotationLayers } from './draw-annotation-text';
 import {
   createQuickEditSourceStyle,
@@ -8280,4 +8285,221 @@ it('admits a declared future camera program through the same scene scheduler and
     prepared.release();
     renderer.dispose();
   }
+});
+
+it('applies controls on retained fast path, isolates mutations, and keeps prior scene on abort', async () => {
+  const f = await annotationsFixture();
+  f.input.annotationEffects!.lane.instances.splice(1);
+  const segments = f.input.annotationEffects!.segments;
+  const added = addReviewTextFragment(createReviewTextDocument(), {
+    id: 'caption-1',
+    start: 0,
+    end: 5,
+    text: 'Caption line',
+  });
+  if (!added.ok) throw new Error('Expected valid review text document.');
+  const region = createQuickEditZoomRegion({ id: 'camera-1', at: 0, duration: 6 });
+  const comment = {
+    ...createCanvasComment({ id: 'comment-1', start: 0, end: 6, position: { x: 0.5, y: 0.8 } }),
+    text: 'Anchored note',
+    resolvedText: 'Anchored note',
+    renderToVideo: true,
+  };
+  const baseScene = {
+    ...f.input,
+    zoomRegions: [region],
+    comments: [comment],
+    captions: {
+      document: added.document,
+      settings: { ...createReviewCaptionSettings(), enabled: true },
+      segments,
+    },
+  };
+  const { resources, leases, reservations } = setup();
+  const createExecutor = vi.fn(() => f.executor);
+  const renderer = createReviewPreviewRenderer({ resources, annotationExecutor: createExecutor });
+  const first = await renderer.prepare(baseScene, dimensions, new AbortController().signal);
+  let second: Awaited<ReturnType<typeof renderer.prepare>> | null = null;
+  let releaseFontLoad: ((faces: { status: string }[]) => void) | undefined;
+  try {
+    (await renderer.render(first, frame())).release();
+    expect(f.executor.renderFrame.mock.calls.at(-1)![0].controls['radius']).toBe(0);
+    const captionsAfterFirst = io.captionPreparation.mock.calls.length;
+    expect(captionsAfterFirst).toBe(1);
+    expect(createExecutor).toHaveBeenCalledOnce();
+
+    const baseInstance = baseScene.annotationEffects!.lane.instances[0]!;
+    const controlEditedScene = {
+      ...baseScene,
+      annotationEffects: {
+        ...baseScene.annotationEffects!,
+        lane: {
+          ...baseScene.annotationEffects!.lane,
+          instances: [{ ...baseInstance, controls: { ...baseInstance.controls, radius: 18 } }],
+        },
+      },
+    };
+    second = await renderer.prepare(controlEditedScene, dimensions, new AbortController().signal);
+    expect(second.generation).toBeGreaterThan(first.generation);
+    expect(createExecutor).toHaveBeenCalledOnce();
+    expect(io.captionPreparation).toHaveBeenCalledTimes(captionsAfterFirst);
+
+    // Caller mutation after prepare must not leak into the prepared scene.
+    controlEditedScene.annotationEffects.lane.instances[0]!.controls['radius'] = 99;
+    f.executor.renderFrame.mockClear();
+    (await renderer.render(second, frame())).release();
+    expect(f.executor.renderFrame).toHaveBeenCalledOnce();
+    expect(f.executor.renderFrame.mock.calls[0]![0].controls['radius']).toBe(18);
+    await expect(renderer.render(first, frame())).rejects.toThrow('Preview scene is stale.');
+
+    // Aborting a subsequent fast-path async refresh must leave the previous prepared scene intact.
+    const fontLoadStarted = Promise.withResolvers<void>();
+    const fontLoadDeferred = Promise.withResolvers<{ status: string }[]>();
+    releaseFontLoad = fontLoadDeferred.resolve;
+    vi.mocked(document.fonts.load).mockImplementationOnce(() => {
+      fontLoadStarted.resolve();
+      return fontLoadDeferred.promise as unknown as ReturnType<typeof document.fonts.load>;
+    });
+    const abortController = new AbortController();
+    const cameraEditedScene = {
+      ...controlEditedScene,
+      zoomRegions: [{ ...region, transform: { ...region.transform, scale: 2 } }],
+    };
+    const pendingRefresh = renderer.prepare(cameraEditedScene, dimensions, abortController.signal);
+    const rejected = expect(pendingRefresh).rejects.toThrow();
+    await fontLoadStarted.promise;
+    abortController.abort();
+    fontLoadDeferred.resolve([{ status: 'loaded' }]);
+    await rejected;
+
+    f.executor.renderFrame.mockClear();
+    (await renderer.render(second, frame())).release();
+    expect(f.executor.renderFrame).toHaveBeenCalledOnce();
+    expect(f.executor.renderFrame.mock.calls[0]![0].controls['radius']).toBe(18);
+  } finally {
+    releaseFontLoad?.([{ status: 'loaded' }]);
+    second?.release();
+    first.release();
+    renderer.dispose();
+  }
+  expect(f.executor.dispose).toHaveBeenCalledOnce();
+  expect(f.bitmaps.every(({ close }) => close.mock.calls.length === 1)).toBe(true);
+  expect(leases.every((lease) => lease.release.mock.calls.length === 1)).toBe(true);
+  expect(reservations.every((release) => release.mock.calls.length === 1)).toBe(true);
+});
+
+it('detects in-place mutations to zoomRegions, textClips, and sourceStyles before retained prepare', async () => {
+  const f = await annotationsFixture();
+  f.input.annotationEffects!.lane.instances.splice(1);
+  const segments = f.input.annotationEffects!.segments;
+  const added = addReviewTextFragment(createReviewTextDocument(), {
+    id: 'caption-1',
+    start: 0,
+    end: 5,
+    text: 'Caption line',
+  });
+  if (!added.ok) throw new Error('Expected valid review text document.');
+  const region = createQuickEditZoomRegion({ id: 'camera-1', at: 0, duration: 6 });
+  region.transform = { ...region.transform, scale: 1.2 };
+  const comment = {
+    ...createCanvasComment({ id: 'comment-1', start: 0, end: 6, position: { x: 0.5, y: 0.8 } }),
+    text: 'Anchored note',
+    resolvedText: 'Anchored note',
+    renderToVideo: true,
+  };
+  const style = createQuickEditSourceStyle({
+    id: 'style-1',
+    placement: { start: 0, end: 6, visualAnchor: anchorReviewVisualSource({ start: 0, end: 6 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#112233ff',
+        layout: { padding: 12, cornerRadius: 8 },
+      },
+    },
+  })!;
+  const sourceStyles = projectQuickEditSourceStyles([style], segments);
+  const textClip: ReturnType<typeof createReviewAnnotationTextClip> = {
+    ...createReviewAnnotationTextClip('text-1', 'Headline', 0, 6, 1),
+    appearance: { ...legacyReviewTextAppearance, family: 'golos', weight: 600 },
+  };
+  const baseScene = {
+    ...f.input,
+    zoomRegions: [region],
+    comments: [comment],
+    sourceStyles,
+    captions: {
+      document: added.document,
+      settings: { ...createReviewCaptionSettings(), enabled: true },
+      segments,
+    },
+    annotationEffects: {
+      ...f.input.annotationEffects!,
+      lane: {
+        ...f.input.annotationEffects!.lane,
+        textClips: [textClip],
+      },
+    },
+  };
+  const { resources, leases, reservations } = setup();
+  const createExecutor = vi.fn(() => f.executor);
+  const renderer = createReviewPreviewRenderer({ resources, annotationExecutor: createExecutor });
+  const handles: Awaited<ReturnType<typeof renderer.prepare>>[] = [];
+  try {
+    const first = await renderer.prepare(baseScene, dimensions, new AbortController().signal);
+    handles.push(first);
+    (await renderer.render(first, frame())).release();
+    const captionsAfterFirst = io.captionPreparation.mock.calls.length;
+    expect(captionsAfterFirst).toBe(1);
+    expect(createExecutor).toHaveBeenCalledOnce();
+
+    // Mutate zoomRegions, sourceStyles, and textClip in place BEFORE the subsequent retained prepare.
+    region.transform.scale = 1.8;
+    if (
+      sourceStyles[0]!.appearance.background?.enabled &&
+      sourceStyles[0]!.appearance.background.type === 'solid'
+    ) {
+      sourceStyles[0]!.appearance.background.color = '#665544ff';
+    }
+    textClip.appearance = { ...legacyReviewTextAppearance, family: 'literata', weight: 600 };
+    const baseInstance = baseScene.annotationEffects.lane.instances[0]!;
+    const mutatedScene = {
+      ...baseScene,
+      annotationEffects: {
+        ...baseScene.annotationEffects,
+        lane: {
+          ...baseScene.annotationEffects.lane,
+          instances: [{ ...baseInstance, controls: { ...baseInstance.controls, radius: 14 } }],
+        },
+      },
+    };
+    const fontLoadsBeforeSecond = vi.mocked(document.fonts.load).mock.calls.length;
+    const second = await renderer.prepare(mutatedScene, dimensions, new AbortController().signal);
+    handles.push(second);
+    expect(second.generation).toBeGreaterThan(first.generation);
+    expect(createExecutor).toHaveBeenCalledOnce();
+    // In-place zoomRegion mutation triggered caption refresh (for burned-in comment occlusion).
+    expect(io.captionPreparation.mock.calls.length).toBeGreaterThan(captionsAfterFirst);
+    // In-place textClip font family mutation triggered font load for the new family.
+    expect(
+      vi
+        .mocked(document.fonts.load)
+        .mock.calls.slice(fontLoadsBeforeSecond)
+        .some(([font]) => font.includes('Literata Variable'))
+    ).toBe(true);
+
+    io.frame.mockClear();
+    f.executor.renderFrame.mockClear();
+    (await renderer.render(second, frame())).release();
+    expect(f.executor.renderFrame.mock.calls[0]![0].controls['radius']).toBe(14);
+    expect(io.frame.mock.calls.at(-1)![1].background).toMatchObject({ color: '#665544ff' });
+  } finally {
+    for (const handle of handles) handle.release();
+    renderer.dispose();
+  }
+  expect(f.executor.dispose).toHaveBeenCalledOnce();
+  expect(f.bitmaps.every(({ close }) => close.mock.calls.length === 1)).toBe(true);
+  expect(leases.every((lease) => lease.release.mock.calls.length === 1)).toBe(true);
+  expect(reservations.every((release) => release.mock.calls.length === 1)).toBe(true);
 });

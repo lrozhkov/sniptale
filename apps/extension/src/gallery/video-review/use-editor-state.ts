@@ -178,7 +178,10 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
       seekAuthoredSelectionDisplay(target.time, { time: target.displayTime });
     else if (target) core.seek(target.time, false);
   };
-  const actionsApplied = resolveQuickEditEffectiveState(advanced).actionsApplied;
+  const actionsApplied = useMemo(
+    () => resolveQuickEditEffectiveState(advanced).actionsApplied,
+    [advanced]
+  );
   const clickCues = useMemo(
     () =>
       scheduleReviewClicks(

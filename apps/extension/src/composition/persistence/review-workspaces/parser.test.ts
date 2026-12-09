@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { QUICK_EDIT_ADVANCED_SCHEMA_VERSION } from '../../../features/video/review/advanced/types';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { expect, it } from 'vitest';
@@ -6,10 +8,25 @@ import {
   createQuickEditAdvancedState,
 } from '../../../features/video/review/advanced/defaults';
 import {
+  advanceAdmittedVideoWorkspaceMetadata,
+  cloneAdmittedVideoWorkspace,
+  getAdmittedVideoWorkspaceDocument,
+  getAdmittedVideoWorkspaceSnapshot,
   inspectVideoWorkspace,
   parseVideoWorkspace,
   prepareCanonicalVideoWorkspaceAppend,
+  tryAdmitLocalAdvancedContentAppend,
 } from './parser';
+import {
+  materializeAndInspectWorkspaceStorage,
+  workspaceStorageHead,
+  workspaceStorageRows,
+} from './storage-format';
+import type { VideoWorkspace } from './contracts';
+import { readReviewAnnotationEffectDocument } from '../../../features/video/review/annotation-effects/validation';
+import type { ReviewAnnotationEffectSnapshot } from '../../../features/video/review/annotation-effects/types';
+import { parseReviewOperation } from '../../../features/video/review/validation';
+import type { ReviewOperation } from '../../../features/video/review/types';
 import {
   replayReviewHistory,
   reviewAdvancedContentBaseline,
@@ -1996,4 +2013,335 @@ it('admits timelineDeleteBatch workspaces at active/redo cursors and enforces sc
     expect(rejected.workspace).toBeNull();
     expect(rejected.failure).toMatchObject({ check: 'advanced-state', reason: 'invalid' });
   }
+});
+
+it('retains admitted provenance for retained inspect and parse on 520-op workspaces, not transient ones', () => {
+  const advanced = createQuickEditAdvancedState();
+  const baselineContent = reviewAdvancedContentBaseline(advanced);
+  let currentContent = baselineContent;
+  const history: ReviewOperation[] = [];
+  for (let index = 0; index < 520; index++) {
+    const nextContent = {
+      ...currentContent,
+      zoom: { ...currentContent.zoom, enabled: index % 2 === 0 },
+    };
+    history.push({
+      id: `retained-op-${index}`,
+      at: index + 1,
+      target: 'advancedContent',
+      before: currentContent,
+      after: nextContent,
+    });
+    currentContent = nextContent;
+  }
+  const raw = {
+    ...workspace(),
+    formatVersion: 4 as const,
+    project: {
+      name: 'Retained 520-op project',
+      lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 521 },
+    },
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: baselineContent,
+    },
+    advanced,
+    history,
+    cursor: history.length,
+    updatedAt: 521,
+  };
+
+  const inspected = inspectVideoWorkspace(structuredClone(raw), 'retained');
+  expect(inspected.failure).toBeNull();
+  expect(inspected.workspace).not.toBeNull();
+  expect(getAdmittedVideoWorkspaceSnapshot(inspected.workspace)).not.toBeNull();
+  expect(getAdmittedVideoWorkspaceDocument(inspected.workspace)).toEqual(inspected.document);
+  expect(cloneAdmittedVideoWorkspace(inspected.workspace!)).not.toBeNull();
+
+  const nextOp: Extract<ReviewOperation, { target: 'advancedContent' }> = {
+    id: 'retained-op-520',
+    at: 522,
+    target: 'advancedContent',
+    before: currentContent,
+    after: {
+      ...currentContent,
+      zoom: { ...currentContent.zoom, enabled: !currentContent.zoom.enabled },
+    },
+  };
+  const parsedOp = parseReviewOperation(nextOp, inspected.workspace!.source.duration);
+  expect(parsedOp?.target).toBe('advancedContent');
+  const fast = tryAdmitLocalAdvancedContentAppend({
+    workspace: inspected.workspace!,
+    rawOperation: nextOp,
+    operation: parsedOp as Extract<ReviewOperation, { target: 'advancedContent' }>,
+  });
+  expect(fast.status).toBe('admitted');
+  if (fast.status === 'admitted') {
+    expect(fast.workspace.history).toHaveLength(521);
+    expect(fast.workspace.cursor).toBe(521);
+    expect(parseVideoWorkspace(JSON.parse(JSON.stringify(fast.workspace)))).toEqual(fast.workspace);
+  }
+
+  const parsed = parseVideoWorkspace(structuredClone(raw));
+  expect(parsed).not.toBeNull();
+  expect(getAdmittedVideoWorkspaceSnapshot(parsed)).not.toBeNull();
+  expect(cloneAdmittedVideoWorkspace(parsed!)).not.toBeNull();
+
+  const transient = inspectVideoWorkspace(structuredClone(raw), 'transient');
+  expect(transient.failure).toBeNull();
+  expect(getAdmittedVideoWorkspaceSnapshot(transient.workspace)).toBeNull();
+  expect(cloneAdmittedVideoWorkspace(transient.workspace!)).toBeNull();
+
+  inspected.workspace!.updatedAt += 1;
+  expect(cloneAdmittedVideoWorkspace(inspected.workspace!)).toBeNull();
+  expect(
+    tryAdmitLocalAdvancedContentAppend({
+      workspace: inspected.workspace!,
+      rawOperation: nextOp,
+      operation: parsedOp as Extract<ReviewOperation, { target: 'advancedContent' }>,
+    })
+  ).toEqual({ status: 'fallback' });
+});
+
+it('retains immutable admitted metadata across clone, append, and advance with isolation', () => {
+  const source = readFileSync(
+    'apps/extension/public/video-effects/animations/frame.sniptale-animation.json',
+    'utf8'
+  );
+  const sha256 = createHash('sha256').update(source).digest('hex');
+  const effect = readReviewAnnotationEffectDocument(source)!;
+  const frameSnapshot: ReviewAnnotationEffectSnapshot = {
+    id: `effect:${sha256}`,
+    sha256,
+    source,
+    schemaVersion: 'sniptale.animation.v1',
+    kind: 'standalone',
+    documentId: effect.id,
+    retainedByteLength: new TextEncoder().encode(source).byteLength,
+    assets: [],
+  };
+  const advanced = createQuickEditAdvancedState();
+  const baselineContent = reviewAdvancedContentBaseline(advanced);
+  const withRadius = (content: typeof baselineContent, radius: number): typeof baselineContent => ({
+    ...content,
+    annotationEffects: {
+      enabled: true,
+      instances: [
+        {
+          id: 'frame-annotation-1',
+          snapshotId: frameSnapshot.id,
+          start: 1,
+          end: 3,
+          enabled: true,
+          attachment: 'content',
+          controls: { radius },
+          order: 0,
+          transform: { x: 0.1, y: 0.1, width: 0.5, height: 0.3, rotation: 0 },
+        },
+      ],
+    },
+  });
+  const firstAfter = withRadius(baselineContent, 18);
+  const secondAfter = withRadius(firstAfter, 22);
+  const raw: VideoWorkspace = {
+    ...workspace(),
+    formatVersion: 4,
+    project: {
+      name: 'Format 6 immutable metadata project',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 3 },
+    },
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: baselineContent,
+    },
+    advanced,
+    effectSnapshots: [frameSnapshot],
+    history: [
+      {
+        id: 'f6-meta-op-0',
+        at: 1,
+        target: 'advancedContent',
+        before: baselineContent,
+        after: firstAfter,
+      },
+      {
+        id: 'f6-meta-op-1',
+        at: 2,
+        target: 'advancedContent',
+        before: firstAfter,
+        after: secondAfter,
+      },
+    ],
+    cursor: 2,
+    updatedAt: 3,
+  };
+
+  const head = structuredClone(workspaceStorageHead(raw, ['indexed:v1'], 0));
+  const rows = structuredClone(workspaceStorageRows(raw, 0));
+  const { inspected } = materializeAndInspectWorkspaceStorage(
+    head,
+    [...rows].reverse(),
+    'retained'
+  );
+  expect(inspected?.failure).toBeNull();
+  const opened = inspected!.workspace!;
+  const admitted0 = getAdmittedVideoWorkspaceSnapshot(opened)!;
+  expect(admitted0).not.toBeNull();
+
+  const cloned = cloneAdmittedVideoWorkspace(opened)!;
+  expect(cloned).not.toBeNull();
+  expect(cloned).not.toBe(opened);
+  expect(cloned.history).not.toBe(opened.history);
+  expect(cloned.effectSnapshots).toBe(admitted0.effectSnapshots);
+  expect(cloned.effectSnapshots?.[0]).toBe(admitted0.effectSnapshots?.[0]);
+  expect(cloned.baseline).toBe(admitted0.baseline);
+  expect(cloned.project).toBe(admitted0.project);
+  expect(cloned.source).toBe(admitted0.source);
+  expect(cloned.advanced).toBe(admitted0.advanced);
+
+  const after3 = withRadius(secondAfter, 26);
+  const rawOp1: Extract<ReviewOperation, { target: 'advancedContent' }> = {
+    id: 'f6-meta-op-2',
+    at: 4,
+    target: 'advancedContent',
+    before: secondAfter,
+    after: after3,
+  };
+  const parsedOp1 = parseReviewOperation(rawOp1, cloned.source.duration) as Extract<
+    ReviewOperation,
+    { target: 'advancedContent' }
+  >;
+  const append1 = tryAdmitLocalAdvancedContentAppend({
+    workspace: cloned,
+    rawOperation: rawOp1,
+    operation: parsedOp1,
+  });
+  expect(append1.status).toBe('admitted');
+  if (append1.status !== 'admitted') throw new Error('Expected admitted first append');
+
+  const after4 = withRadius(after3, 30);
+  const rawOp2: Extract<ReviewOperation, { target: 'advancedContent' }> = {
+    id: 'f6-meta-op-3',
+    at: 5,
+    target: 'advancedContent',
+    before: after3,
+    after: after4,
+  };
+  const parsedOp2 = parseReviewOperation(rawOp2, append1.workspace.source.duration) as Extract<
+    ReviewOperation,
+    { target: 'advancedContent' }
+  >;
+  const append2 = tryAdmitLocalAdvancedContentAppend({
+    workspace: append1.workspace,
+    rawOperation: rawOp2,
+    operation: parsedOp2,
+  });
+  expect(append2.status).toBe('admitted');
+  if (append2.status !== 'admitted') throw new Error('Expected admitted second append');
+
+  expect(append1.workspace).not.toBe(cloned);
+  expect(append2.workspace).not.toBe(append1.workspace);
+  expect(append1.workspace.history).not.toBe(cloned.history);
+  expect(append2.workspace.history).not.toBe(append1.workspace.history);
+  expect(cloned.history).toHaveLength(2);
+  expect(append1.workspace.history).toHaveLength(3);
+  expect(append2.workspace.history).toHaveLength(4);
+
+  expect(append1.workspace.effectSnapshots).toBe(cloned.effectSnapshots);
+  expect(append2.workspace.effectSnapshots).toBe(append1.workspace.effectSnapshots);
+  expect(append2.workspace.effectSnapshots?.[0]).toBe(append1.workspace.effectSnapshots?.[0]);
+  expect(append1.workspace.baseline).toBe(cloned.baseline);
+  expect(append2.workspace.baseline).toBe(append1.workspace.baseline);
+  expect(append1.workspace.project).toBe(cloned.project);
+  expect(append2.workspace.project).toBe(append1.workspace.project);
+  expect(append1.workspace.source).toBe(cloned.source);
+  expect(append2.workspace.source).toBe(append1.workspace.source);
+  expect(append1.workspace.advanced).toBe(cloned.advanced);
+  expect(append2.workspace.advanced).toBe(append1.workspace.advanced);
+
+  const acked = advanceAdmittedVideoWorkspaceMetadata(
+    append2.workspace,
+    append2.workspace.revision + 1,
+    append2.workspace.updatedAt + 10
+  )!;
+  expect(acked).not.toBeNull();
+  expect(acked).not.toBe(append2.workspace);
+  expect(acked.history).not.toBe(append2.workspace.history);
+  expect(acked.revision).toBe(append2.workspace.revision + 1);
+  expect(acked.updatedAt).toBe(append2.workspace.updatedAt + 10);
+  expect(acked.effectSnapshots).toBe(append2.workspace.effectSnapshots);
+  expect(acked.effectSnapshots?.[0]).toBe(append2.workspace.effectSnapshots?.[0]);
+  expect(acked.baseline).toBe(append2.workspace.baseline);
+  expect(acked.project).toBe(append2.workspace.project);
+  expect(acked.source).toBe(append2.workspace.source);
+  expect(acked.advanced).toBe(append2.workspace.advanced);
+  expect(parseVideoWorkspace(JSON.parse(JSON.stringify(acked)))).toEqual(acked);
+
+  // Retained metadata references must be deeply frozen so callers cannot mutate accepted snapshots.
+  expect(Object.isFrozen(acked.effectSnapshots)).toBe(true);
+  expect(Object.isFrozen(acked.effectSnapshots?.[0])).toBe(true);
+  expect(Object.isFrozen(acked.baseline)).toBe(true);
+  expect(Object.isFrozen(acked.baseline?.advancedContent)).toBe(true);
+  expect(Object.isFrozen(acked.project)).toBe(true);
+  expect(Object.isFrozen(acked.source)).toBe(true);
+  expect(Object.isFrozen(acked.advanced)).toBe(true);
+  expect(() => {
+    append1.workspace.effectSnapshots![0]!.source = 'tampered';
+  }).toThrow(TypeError);
+  expect(() => {
+    append1.workspace.baseline!.edits.push({
+      id: 'tampered-cut',
+      kind: 'cut',
+      start: 0,
+      end: 1,
+      requestedStart: 0,
+      requestedEnd: 1,
+    });
+  }).toThrow(TypeError);
+  expect(() => {
+    append1.workspace.project!.name = 'Tampered';
+  }).toThrow(TypeError);
+  expect(acked.effectSnapshots?.[0]?.source).toBe(frameSnapshot.source);
+  expect(acked.baseline?.edits).toEqual([]);
+  expect(acked.project?.name).toBe('Format 6 immutable metadata project');
+
+  // Existing mutable parser output remains mutable, isolated from accepted workspaces, and falls back once mutated.
+  opened.project!.name = 'Mutated parser output';
+  opened.effectSnapshots![0]!.source = 'mutated-source';
+  expect(cloned.project?.name).toBe('Format 6 immutable metadata project');
+  expect(acked.project?.name).toBe('Format 6 immutable metadata project');
+  expect(acked.effectSnapshots?.[0]?.source).toBe(frameSnapshot.source);
+  expect(cloneAdmittedVideoWorkspace(opened)).toBeNull();
+  expect(
+    advanceAdmittedVideoWorkspaceMetadata(opened, opened.revision + 1, opened.updatedAt + 1)
+  ).toBeNull();
+  expect(
+    tryAdmitLocalAdvancedContentAppend({
+      workspace: opened,
+      rawOperation: rawOp1,
+      operation: parsedOp1,
+    })
+  ).toEqual({ status: 'fallback' });
+
+  // Untrusted mutable workspaces must never enter the fast path.
+  const untrusted = structuredClone(raw);
+  expect(cloneAdmittedVideoWorkspace(untrusted)).toBeNull();
+  expect(
+    advanceAdmittedVideoWorkspaceMetadata(
+      untrusted,
+      untrusted.revision + 1,
+      untrusted.updatedAt + 1
+    )
+  ).toBeNull();
+  expect(
+    tryAdmitLocalAdvancedContentAppend({
+      workspace: untrusted,
+      rawOperation: rawOp1,
+      operation: parsedOp1,
+    })
+  ).toEqual({ status: 'fallback' });
 });

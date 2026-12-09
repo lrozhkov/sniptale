@@ -1,7 +1,7 @@
 import { parseWorkspaceProject } from './project-metadata';
 import { isDiscardedHeaderChange, replayStoredReviewHistory } from './legacy-header-history';
 import { parseVideoWorkspaceTyping, withoutVideoWorkspaceTyping } from './typing';
-import { pruneReviewAnnotationEffectSnapshots } from './asset-refs';
+import { hasAddedContentResourceBinding, pruneReviewAnnotationEffectSnapshots } from './asset-refs';
 import {
   parseReviewAnnotationEffectSnapshots,
   readReviewAnnotationEffectDocument,
@@ -11,6 +11,7 @@ import {
 import type { ReviewAnnotationEffectSnapshot } from '../../../features/video/review/annotation-effects/types';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import {
+  applyReviewOperation,
   ReviewHistoryError,
   createReviewAdvancedContentOperation,
   reviewAdvancedContentBaseline,
@@ -18,6 +19,7 @@ import {
 import { createQuickEditAdvancedContent } from '../../../features/video/review/advanced/defaults';
 import { buildReviewTimeMap } from '../../../features/video/review/timeline';
 import {
+  getAdmittedReviewOperation,
   parseReviewAnnotation,
   parseReviewOperation,
   type ReviewOperationLifetime,
@@ -35,11 +37,20 @@ import type {
   ReviewSource,
 } from '../../../features/video/review/types';
 import type { QuickEditAdvancedState } from '../../../features/video/review/advanced/types';
-import type { VideoWorkspace, VideoWorkspaceDraft, VideoWorkspaceProject } from './contracts';
-import { sameReviewWorkspaceValue } from './history-retention';
+import type {
+  VideoWorkspace,
+  VideoWorkspaceDiagnostic,
+  VideoWorkspaceDraft,
+  VideoWorkspaceProject,
+} from './contracts';
+import {
+  sameReviewWorkspaceValue,
+  videoWorkspaceNeedsHistoryCompaction,
+} from './history-retention';
 
 const admittedWorkspaces = new WeakMap<object, VideoWorkspace>();
 const admittedDocuments = new WeakMap<object, ReviewDocument>();
+const admittedEffectSnapshotsReferenced = new WeakMap<object, boolean>();
 
 function deepFreeze<T>(value: T, seen = new Set<object>()): T {
   if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value) || seen.has(value))
@@ -152,25 +163,7 @@ export function reviewOperationSupportsBaselineSchema(
   return true;
 }
 
-/** Safe parser location and invariant codes; no retained document values. */
-export type VideoWorkspaceDiagnostic = {
-  check:
-    | 'workspace-envelope'
-    | 'project-metadata'
-    | 'source-metadata'
-    | 'history-operation'
-    | 'history-replay'
-    | 'advanced-state'
-    | 'effect-snapshots'
-    | 'timeline'
-    | 'workspace-identity'
-    | 'draft';
-  reason: 'invalid' | 'duplicate-operation' | ReviewHistoryError['reason'];
-  operationIndex?: number | undefined;
-  target?: ReviewOperation['target'] | undefined;
-  cursor?: number | undefined;
-  historyLength?: number | undefined;
-};
+export type { VideoWorkspaceDiagnostic };
 type Report = (failure: VideoWorkspaceDiagnostic) => void;
 const replayFailure = (error: unknown): VideoWorkspaceDiagnostic =>
   error instanceof ReviewHistoryError
@@ -344,7 +337,8 @@ function validEffectSnapshotClosure(
   snapshots: readonly ReviewAnnotationEffectSnapshot[],
   advanced: QuickEditAdvancedState,
   history: readonly ReviewOperation[],
-  duration: number
+  duration: number,
+  referencedIds?: Set<string>
 ): boolean {
   const documents = new Map(
     snapshots.map((snapshot) => [
@@ -363,12 +357,16 @@ function validEffectSnapshotClosure(
   return content.every((state) =>
     (state.annotationEffects?.instances ?? []).every((instance) => {
       const document = documents.get(instance.snapshotId);
-      return (
-        document !== undefined &&
-        document !== null &&
-        (instance.timeDomain === 'result' || instance.end <= duration) &&
-        reviewAnnotationEffectMatchesDocument(instance, document)
-      );
+      if (
+        document === undefined ||
+        document === null ||
+        (instance.timeDomain !== 'result' && instance.end > duration) ||
+        !reviewAnnotationEffectMatchesDocument(instance, document)
+      ) {
+        return false;
+      }
+      referencedIds?.add(instance.snapshotId);
+      return true;
     })
   );
 }
@@ -542,9 +540,17 @@ function parseWorkspace(
     value['effectSnapshots'] === undefined
       ? undefined
       : parseReviewAnnotationEffectSnapshots(value['effectSnapshots']);
+  const referencedEffectSnapshotIds =
+    retainAdmittedSnapshot && operationLifetime === 'retained' ? new Set<string>() : undefined;
   if (
     effectSnapshots === null ||
-    !validEffectSnapshotClosure(effectSnapshots ?? [], advanced, history, source.duration)
+    !validEffectSnapshotClosure(
+      effectSnapshots ?? [],
+      advanced,
+      history,
+      source.duration,
+      referencedEffectSnapshotIds
+    )
   ) {
     report({ check: 'effect-snapshots', reason: 'invalid' });
     return null;
@@ -575,9 +581,13 @@ function parseWorkspace(
   }
   if (retainAdmittedSnapshot && operationLifetime === 'retained') {
     const snapshot = createAdmittedWorkspaceSnapshot(workspace);
+    const allEffectSnapshotsReferenced = (effectSnapshots ?? []).every((entry) =>
+      referencedEffectSnapshotIds!.has(entry.id)
+    );
     admittedWorkspaces.set(workspace, snapshot);
     admittedDocuments.set(workspace, parsed.document);
     admittedDocuments.set(snapshot, parsed.document);
+    admittedEffectSnapshotsReferenced.set(snapshot, allEffectSnapshotsReferenced);
   }
   return { workspace, document: parsed.document };
 }
@@ -595,7 +605,7 @@ export function inspectVideoWorkspace(
       failure = detail;
     },
     operationLifetime,
-    false,
+    operationLifetime === 'retained',
     alignWith
   );
   if (admitted) return { ...admitted, failure: null };
@@ -841,10 +851,236 @@ export function prepareCanonicalWarmVideoWorkspaceSave(args: {
       ...(frozenSnapshots === undefined ? {} : { effectSnapshots: [...frozenSnapshots] }),
     };
     admittedWorkspaces.set(next, nextSnapshot);
+    admittedEffectSnapshotsReferenced.set(nextSnapshot, true);
     if (baseDocument) {
       admittedDocuments.set(nextSnapshot, baseDocument);
       admittedDocuments.set(next, baseDocument);
     }
     return next;
   };
+}
+
+function matchesAdmittedWorkspace(
+  workspace: VideoWorkspace,
+  admitted: VideoWorkspace,
+  requireNoTyping: boolean
+): boolean {
+  if (
+    'historyLength' in workspace ||
+    'historyStart' in workspace ||
+    workspace.aggregateId !== admitted.aggregateId ||
+    workspace.generation !== admitted.generation ||
+    workspace.sourceMediaId !== admitted.sourceMediaId ||
+    workspace.formatVersion !== admitted.formatVersion ||
+    workspace.sourceAssetId !== admitted.sourceAssetId ||
+    workspace.revision !== admitted.revision ||
+    workspace.cursor !== admitted.cursor ||
+    workspace.createdAt !== admitted.createdAt ||
+    workspace.updatedAt !== admitted.updatedAt
+  ) {
+    return false;
+  }
+  const hasProject = admitted.formatVersion === 3 || admitted.formatVersion === 4;
+  if (
+    hasProject
+      ? !sameReviewWorkspaceValue(workspace.project, admitted.project)
+      : 'project' in workspace
+  ) {
+    return false;
+  }
+  const complete = admitted.formatVersion === 2 || admitted.formatVersion === 4;
+  if (
+    complete
+      ? !sameReviewWorkspaceValue(workspace.baseline, admitted.baseline)
+      : 'baseline' in workspace
+  ) {
+    return false;
+  }
+  if (requireNoTyping) {
+    if (workspace.typing !== undefined || admitted.typing !== undefined) return false;
+  } else if (
+    admitted.typing === undefined
+      ? workspace.typing !== undefined
+      : !sameReviewWorkspaceValue(workspace.typing, admitted.typing)
+  ) {
+    return false;
+  }
+  if (
+    !sameReviewWorkspaceValue(workspace.source, admitted.source) ||
+    !sameReviewWorkspaceValue(workspace.advanced, admitted.advanced) ||
+    (admitted.effectSnapshots === undefined
+      ? workspace.effectSnapshots !== undefined
+      : !sameReviewWorkspaceValue(workspace.effectSnapshots, admitted.effectSnapshots))
+  ) {
+    return false;
+  }
+  if (!Array.isArray(workspace.history) || workspace.history.length !== admitted.history.length) {
+    return false;
+  }
+  for (let index = 0; index < admitted.history.length; index++) {
+    if (workspace.history[index] !== admitted.history[index]) return false;
+  }
+  return true;
+}
+
+/**
+ * Materializes a fresh workspace envelope and history array while reusing already-detached,
+ * deeply frozen metadata (`project`, `baseline`, `source`, `effectSnapshots`, `advanced`,
+ * `typing`) owned by the admitted snapshot.
+ */
+function materializeWorkspaceEnvelopeFromAdmitted(
+  admitted: VideoWorkspace,
+  history: ReviewOperation[],
+  cursor: number,
+  revisionValue = admitted.revision,
+  updatedAtValue = admitted.updatedAt
+): VideoWorkspace {
+  return {
+    aggregateId: admitted.aggregateId,
+    ...(admitted.generation !== undefined ? { generation: admitted.generation } : {}),
+    ...(admitted.sourceMediaId !== undefined ? { sourceMediaId: admitted.sourceMediaId } : {}),
+    formatVersion: admitted.formatVersion,
+    ...(admitted.project !== undefined ? { project: admitted.project } : {}),
+    ...(admitted.baseline !== undefined ? { baseline: admitted.baseline } : {}),
+    source: admitted.source,
+    sourceAssetId: admitted.sourceAssetId,
+    ...(admitted.effectSnapshots !== undefined
+      ? { effectSnapshots: admitted.effectSnapshots }
+      : {}),
+    revision: revisionValue,
+    history,
+    cursor,
+    advanced: admitted.advanced,
+    createdAt: admitted.createdAt,
+    updatedAt: updatedAtValue,
+    ...(admitted.typing !== undefined ? { typing: admitted.typing } : {}),
+  };
+}
+
+/** Clones an unmodified parser-admitted workspace envelope and history while retaining its deeply frozen metadata, local provenance, and document. */
+export function cloneAdmittedVideoWorkspace(workspace: VideoWorkspace): VideoWorkspace | null {
+  const admitted = admittedWorkspaces.get(workspace);
+  const document = admitted ? admittedDocuments.get(admitted) : undefined;
+  if (!admitted || !document || !matchesAdmittedWorkspace(workspace, admitted, false)) {
+    return null;
+  }
+  const cloned = materializeWorkspaceEnvelopeFromAdmitted(
+    admitted,
+    [...admitted.history],
+    admitted.cursor
+  );
+  admittedWorkspaces.set(cloned, admitted);
+  admittedDocuments.set(cloned, document);
+  return cloned;
+}
+
+/** Preserves local admitted provenance and deeply frozen admitted metadata when only durable revision and updatedAt advance. */
+export function advanceAdmittedVideoWorkspaceMetadata(
+  previous: VideoWorkspace,
+  revisionValue: number,
+  updatedAtValue: number
+): VideoWorkspace | null {
+  const admitted = admittedWorkspaces.get(previous);
+  const document = admitted ? admittedDocuments.get(admitted) : undefined;
+  if (
+    !admitted ||
+    !document ||
+    !matchesAdmittedWorkspace(previous, admitted, true) ||
+    !revision(revisionValue) ||
+    !timestamp(updatedAtValue) ||
+    updatedAtValue < admitted.createdAt
+  ) {
+    return null;
+  }
+  const nextSnapshot: VideoWorkspace = Object.freeze({
+    ...admitted,
+    revision: revisionValue,
+    updatedAt: updatedAtValue,
+  });
+  const next = materializeWorkspaceEnvelopeFromAdmitted(
+    admitted,
+    [...admitted.history],
+    admitted.cursor,
+    revisionValue,
+    updatedAtValue
+  );
+  admittedWorkspaces.set(next, nextSnapshot);
+  admittedDocuments.set(next, document);
+  admittedDocuments.set(nextSnapshot, document);
+  if (admittedEffectSnapshotsReferenced.has(admitted)) {
+    admittedEffectSnapshotsReferenced.set(
+      nextSnapshot,
+      admittedEffectSnapshotsReferenced.get(admitted)!
+    );
+  }
+  return next;
+}
+
+export type LocalAdvancedContentAppendAdmission =
+  | { status: 'admitted'; workspace: VideoWorkspace }
+  | { status: 'invalid' }
+  | { status: 'fallback' };
+
+/**
+ * Narrow local fast path for a single ordinary `advancedContent` append on an unmodified
+ * parser-admitted workspace at the end of history. Returns a fresh workspace envelope and
+ * history array retaining deeply frozen admitted metadata; any untrusted, branched,
+ * resource-adding, legacy-header, typing, unpruned-snapshot, or compacting case falls back
+ * to full admission.
+ */
+export function tryAdmitLocalAdvancedContentAppend(args: {
+  workspace: VideoWorkspace;
+  rawOperation: unknown;
+  operation: Extract<ReviewOperation, { target: 'advancedContent' }>;
+}): LocalAdvancedContentAppendAdmission {
+  const { workspace, rawOperation, operation } = args;
+  const admitted = admittedWorkspaces.get(workspace);
+  const currentDocument = admitted ? admittedDocuments.get(admitted) : undefined;
+  if (
+    !admitted ||
+    !currentDocument ||
+    admittedEffectSnapshotsReferenced.get(admitted) !== true ||
+    !matchesAdmittedWorkspace(workspace, admitted, true) ||
+    admitted.cursor !== admitted.history.length ||
+    getAdmittedReviewOperation(operation, admitted.source.duration) !== operation ||
+    isDiscardedHeaderChange(rawOperation, operation) ||
+    hasAddedContentResourceBinding(operation.before, operation.after)
+  ) {
+    return { status: 'fallback' };
+  }
+  if (admitted.history.some((entry) => entry.id === operation.id)) {
+    return { status: 'invalid' };
+  }
+  let nextDocument: ReviewDocument;
+  try {
+    nextDocument = applyReviewOperation(currentDocument, operation, admitted.source);
+  } catch {
+    return { status: 'invalid' };
+  }
+  if (
+    !validEffectSnapshotClosure(
+      admitted.effectSnapshots ?? [],
+      admitted.advanced,
+      [operation],
+      admitted.source.duration
+    )
+  ) {
+    return { status: 'invalid' };
+  }
+  const nextHistory = [...admitted.history, operation];
+  const nextCursor = admitted.cursor + 1;
+  if (videoWorkspaceNeedsHistoryCompaction(nextHistory, nextCursor)) {
+    return { status: 'fallback' };
+  }
+  const nextSnapshot: VideoWorkspace = Object.freeze({
+    ...admitted,
+    history: Object.freeze([...nextHistory]) as ReviewOperation[],
+    cursor: nextCursor,
+  });
+  const nextWorkspace = materializeWorkspaceEnvelopeFromAdmitted(admitted, nextHistory, nextCursor);
+  admittedWorkspaces.set(nextWorkspace, nextSnapshot);
+  admittedDocuments.set(nextWorkspace, nextDocument);
+  admittedDocuments.set(nextSnapshot, nextDocument);
+  admittedEffectSnapshotsReferenced.set(nextSnapshot, true);
+  return { status: 'admitted', workspace: nextWorkspace };
 }

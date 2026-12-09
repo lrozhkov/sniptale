@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { collectReviewAssetReferences } from '../../composition/persistence/review-workspaces/asset-refs';
 import {
   VideoWorkspaceError,
+  withVideoWorkspaceStorageFormat,
   type PublishVideoWorkspaceDeltaRequest,
   type VideoWorkspace,
   type VideoWorkspaceAtomicDeltaStep,
@@ -12,16 +13,34 @@ import {
   type VideoWorkspaceDraft,
   type VideoWorkspaceSnapshot,
 } from '../../composition/persistence/review-workspaces/contracts';
-import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
+import {
+  parseAdmittedVideoWorkspace,
+  parseVideoWorkspace,
+} from '../../composition/persistence/review-workspaces/parser';
+import {
+  materializeAndInspectWorkspaceStorage,
+  workspaceStorageHead,
+  workspaceStorageRows,
+} from '../../composition/persistence/review-workspaces/storage-format';
 import { EDITOR_AUTOSAVE_POLICY } from '../../features/autosave/policy';
 import { EDITOR_HISTORY_LIMITS } from '../../features/editor-history/policy';
-import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import {
+  createQuickEditAdvancedContent,
+  createQuickEditAdvancedState,
+} from '../../features/video/review/advanced/defaults';
+import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
 import type {
   ReviewAnnotationEffect,
   ReviewAnnotationEffectSnapshot,
 } from '../../features/video/review/annotation-effects/types';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
-import { replayReviewHistory } from '../../features/video/review/document';
+import {
+  applyReviewOperation,
+  replayReviewHistory,
+  reviewAdvancedContentBaseline,
+  reviewDocumentBaseline,
+} from '../../features/video/review/document';
+import { parseReviewOperation } from '../../features/video/review/validation';
 import type { ReviewAnnotation, ReviewOperation } from '../../features/video/review/types';
 import { createVideoReviewSession } from './session';
 import type { ReviewSessionPersistence } from './session-types';
@@ -39,7 +58,16 @@ vi.mock('../../features/video/review/document', async (original) => {
   const actual = await original<typeof import('../../features/video/review/document')>();
   return {
     ...actual,
+    applyReviewOperation: vi.fn(actual.applyReviewOperation),
     replayReviewHistory: vi.fn(actual.replayReviewHistory),
+  };
+});
+
+vi.mock('../../features/video/review/validation', async (original) => {
+  const actual = await original<typeof import('../../features/video/review/validation')>();
+  return {
+    ...actual,
+    parseReviewOperation: vi.fn(actual.parseReviewOperation),
   };
 });
 
@@ -86,6 +114,9 @@ interface FixtureOptions {
   firstProject?: boolean;
   firstSaveAckFormat6?: boolean;
   history?: ReviewOperation[];
+  effectSnapshots?: ReviewAnnotationEffectSnapshot[];
+  admitInitial?: boolean;
+  coldFormat6?: boolean;
 }
 
 function deferred() {
@@ -119,6 +150,9 @@ function createFixture(options: FixtureOptions = {}) {
     firstProject = false,
     firstSaveAckFormat6 = false,
     history = [],
+    effectSnapshots,
+    admitInitial = false,
+    coldFormat6 = false,
   } = options;
 
   let stored: VideoWorkspaceSnapshot = {
@@ -130,12 +164,13 @@ function createFixture(options: FixtureOptions = {}) {
       sourceAssetId: 'source',
       formatVersion: 1,
       source: { duration: 4, width: 640, height: 360, mimeType: 'video/webm', size: 5 },
+      ...(effectSnapshots ? { effectSnapshots } : {}),
       revision: 1,
       cursor: history.length,
       history,
       advanced: createQuickEditAdvancedState(),
       createdAt: 1,
-      updatedAt: 1,
+      updatedAt: admitInitial ? Math.max(1, history.length + 1) : 1,
     },
     draft: null,
   };
@@ -157,6 +192,31 @@ function createFixture(options: FixtureOptions = {}) {
           showInVideo: false,
         },
       ],
+    };
+  }
+
+  if (coldFormat6) {
+    stored = {
+      ...stored,
+      workspace: {
+        ...stored.workspace,
+        formatVersion: 4,
+        project: {
+          name: 'Cold Format 6 delta project',
+          lifecycle: {
+            storageClass: 'library',
+            savedAt: 1,
+            updatedAt: Math.max(1, history.length + 1),
+          },
+        },
+        baseline: {
+          annotations: [],
+          edits: [],
+          canvasComments: [],
+          advancedContent: reviewAdvancedContentBaseline(stored.workspace.advanced),
+        },
+        updatedAt: Math.max(1, history.length + 1),
+      },
     };
   }
 
@@ -340,12 +400,39 @@ function createFixture(options: FixtureOptions = {}) {
     ...(includeDeltaAdapter ? { publishVideoWorkspaceDelta } : {}),
   };
 
-  const initial: VideoWorkspaceSnapshot = format6
-    ? { ...structuredClone(stored), storageFormatVersion: 6 }
-    : structuredClone(stored);
+  let initial: VideoWorkspaceSnapshot;
+  if (coldFormat6) {
+    const coldHead = structuredClone(workspaceStorageHead(stored.workspace, ['indexed:v1'], 0));
+    const coldRows = structuredClone(workspaceStorageRows(stored.workspace, 0));
+    const { inspected } = materializeAndInspectWorkspaceStorage(
+      coldHead,
+      [...coldRows].reverse(),
+      'retained'
+    );
+    expect(inspected?.failure).toBeNull();
+    expect(inspected?.workspace).not.toBeNull();
+    initial = withVideoWorkspaceStorageFormat(
+      { workspace: inspected!.workspace!, draft: structuredClone(stored.draft) },
+      6
+    );
+  } else {
+    const admittedInitialWorkspace = admitInitial
+      ? parseAdmittedVideoWorkspace(stored.workspace)
+      : null;
+    if (admitInitial) expect(admittedInitialWorkspace).not.toBeNull();
+    const initialBase: VideoWorkspaceSnapshot = admittedInitialWorkspace
+      ? { workspace: admittedInitialWorkspace, draft: stored.draft }
+      : structuredClone(stored);
+    initial = format6 ? { ...initialBase, storageFormatVersion: 6 } : initialBase;
+  }
+
+  if (coldFormat6) vi.mocked(replayReviewHistory).mockClear();
+  const session = createVideoReviewSession(initial, deps, original);
+  const constructorReplayCalls = vi.mocked(replayReviewHistory).mock.calls.length;
 
   return {
-    session: createVideoReviewSession(initial, deps, original),
+    session,
+    constructorReplayCalls,
     deps,
     onFirstSave,
     readVideoWorkspace,
@@ -807,5 +894,721 @@ it('coalesces maxActions + append + start into one delta batch with exact local/
     expect(f.session.getSnapshot().document.annotations.map((a) => a.id)).toEqual(['s-0', 's-1']);
   } finally {
     await f.session.dispose();
+  }
+});
+
+function loadFrameEffectSnapshot(): ReviewAnnotationEffectSnapshot {
+  const source = readFileSync(
+    'apps/extension/public/video-effects/animations/frame.sniptale-animation.json',
+    'utf8'
+  );
+  const sha256 = createHash('sha256').update(source).digest('hex');
+  const effect = readReviewAnnotationEffectDocument(source)!;
+  return {
+    id: `effect:${sha256}`,
+    sha256,
+    source,
+    schemaVersion: 'sniptale.animation.v1',
+    kind: 'standalone',
+    documentId: effect.id,
+    retainedByteLength: new TextEncoder().encode(source).byteLength,
+    assets: [],
+  };
+}
+
+function withFrameRadius(
+  content: QuickEditAdvancedContent,
+  snapshotId: string,
+  radius: number
+): QuickEditAdvancedContent {
+  return {
+    ...content,
+    annotationEffects: {
+      enabled: true,
+      instances: [
+        {
+          id: 'frame-annotation-1',
+          snapshotId,
+          start: 1,
+          end: 3,
+          enabled: true,
+          attachment: 'content',
+          controls: { radius },
+          order: 0,
+          transform: { x: 0.1, y: 0.1, width: 0.5, height: 0.3, rotation: 0 },
+        },
+      ],
+    },
+  };
+}
+
+function buildLongFrameRadiusHistory(
+  frameSnapshot: ReviewAnnotationEffectSnapshot,
+  operationCount = 520,
+  baseContent: QuickEditAdvancedContent = createQuickEditAdvancedContent()
+): { history: ReviewOperation[]; currentRadius: number } {
+  let currentContent = baseContent;
+  const history: ReviewOperation[] = [];
+  let currentRadius = 18;
+  const firstAfter = withFrameRadius(currentContent, frameSnapshot.id, currentRadius);
+  history.push({
+    id: 'frame-op-0',
+    at: 1,
+    target: 'advancedContent',
+    before: currentContent,
+    after: firstAfter,
+  });
+  currentContent = firstAfter;
+  for (let index = 1; index < operationCount; index++) {
+    const nextRadius = (index % 60) + 1;
+    const after = withFrameRadius(currentContent, frameSnapshot.id, nextRadius);
+    history.push({
+      id: `frame-op-${index}`,
+      at: index + 1,
+      target: 'advancedContent',
+      before: currentContent,
+      after,
+    });
+    currentContent = after;
+    currentRadius = nextRadius;
+  }
+  return { history, currentRadius };
+}
+
+it('avoids full history parse and replay during local frame-radius append in a long Format 6 session', async () => {
+  const frameSnapshot = loadFrameEffectSnapshot();
+  const { history, currentRadius } = buildLongFrameRadiusHistory(frameSnapshot, 520);
+  const f = createFixture({
+    format6: true,
+    history,
+    effectSnapshots: [frameSnapshot],
+    admitInitial: true,
+  });
+  try {
+    const before = f.session.getSnapshot();
+    const originalHistory = structuredClone(before.snapshot.workspace.history);
+    const nextRadius = currentRadius === 24 ? 25 : 24;
+    const radiusOp: ReviewOperation = {
+      id: 'frame-radius-session-append',
+      at: 10_000,
+      target: 'advancedContent',
+      before: before.document.advancedContent,
+      after: withFrameRadius(before.document.advancedContent, frameSnapshot.id, nextRadius),
+    };
+
+    vi.mocked(parseVideoWorkspace).mockClear();
+    vi.mocked(parseReviewOperation).mockClear();
+    vi.mocked(applyReviewOperation).mockClear();
+    vi.mocked(replayReviewHistory).mockClear();
+
+    await f.session.commit(radiusOp);
+
+    expect(parseVideoWorkspace).not.toHaveBeenCalled();
+    expect(replayReviewHistory).not.toHaveBeenCalled();
+    expect(vi.mocked(parseReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
+    expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(3);
+
+    const after = f.session.getSnapshot();
+    expect(after.dirty).toBe(true);
+    expect(after.error).toBeNull();
+    expect(after.snapshot.workspace.history).toHaveLength(521);
+    expect(after.snapshot.workspace.cursor).toBe(521);
+    expect(after.snapshot.workspace.history.slice(0, 520)).toEqual(originalHistory);
+    expect(after.snapshot.workspace.history[520]?.id).toBe(radiusOp.id);
+    expect(after.document.advancedContent.annotationEffects?.instances[0]?.controls).toEqual({
+      radius: nextRadius,
+    });
+
+    const coldWorkspace = parseVideoWorkspace(JSON.parse(JSON.stringify(after.snapshot.workspace)));
+    expect(coldWorkspace).toEqual(after.snapshot.workspace);
+    const coldDocument = replayReviewHistory(
+      coldWorkspace!.history,
+      coldWorkspace!.cursor,
+      coldWorkspace!.source,
+      reviewDocumentBaseline(coldWorkspace!)
+    );
+    expect(after.document).toEqual(coldDocument);
+
+    vi.mocked(parseVideoWorkspace).mockClear();
+    vi.mocked(replayReviewHistory).mockClear();
+
+    await f.session.flush();
+
+    expect(f.publishVideoWorkspaceDelta).toHaveBeenCalledTimes(1);
+    expect(f.saveVideoWorkspaceSnapshot).not.toHaveBeenCalled();
+    expect(parseVideoWorkspace).not.toHaveBeenCalled();
+    expect(replayReviewHistory).not.toHaveBeenCalled();
+    expect(f.session.getSnapshot().document).toBe(after.document);
+    expect(f.session.getSnapshot()).toMatchObject({
+      dirty: false,
+      error: null,
+      snapshot: { workspace: { revision: 2, cursor: 521 } },
+    });
+    expect(deltaSteps(f.deltaRequests[0]!.delta)).toMatchObject([
+      { kind: 'append', operation: { id: radiusOp.id } },
+    ]);
+  } finally {
+    await f.session.dispose();
+  }
+});
+
+it('preserves fast-path provenance across a Format 6 delta flush for a later frame-radius append', async () => {
+  const frameSnapshot = loadFrameEffectSnapshot();
+  const { history, currentRadius } = buildLongFrameRadiusHistory(frameSnapshot, 520);
+  const f = createFixture({
+    format6: true,
+    history,
+    effectSnapshots: [frameSnapshot],
+    admitInitial: true,
+  });
+  try {
+    const firstRadius = currentRadius === 24 ? 25 : 24;
+    const secondRadius = 32;
+    const before1 = f.session.getSnapshot();
+    const firstOp: ReviewOperation = {
+      id: 'frame-radius-session-first',
+      at: 10_000,
+      target: 'advancedContent',
+      before: before1.document.advancedContent,
+      after: withFrameRadius(before1.document.advancedContent, frameSnapshot.id, firstRadius),
+    };
+
+    await f.session.commit(firstOp);
+    await f.session.flush();
+
+    const before2 = f.session.getSnapshot();
+    const secondOp: ReviewOperation = {
+      id: 'frame-radius-session-second',
+      at: 10_001,
+      target: 'advancedContent',
+      before: before2.document.advancedContent,
+      after: withFrameRadius(before2.document.advancedContent, frameSnapshot.id, secondRadius),
+    };
+
+    vi.mocked(parseVideoWorkspace).mockClear();
+    vi.mocked(parseReviewOperation).mockClear();
+    vi.mocked(applyReviewOperation).mockClear();
+    vi.mocked(replayReviewHistory).mockClear();
+
+    await f.session.commit(secondOp);
+
+    expect(parseVideoWorkspace).not.toHaveBeenCalled();
+    expect(replayReviewHistory).not.toHaveBeenCalled();
+    expect(vi.mocked(parseReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
+    expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(3);
+
+    const after2 = f.session.getSnapshot();
+    expect(after2.snapshot.workspace.history).toHaveLength(522);
+    expect(after2.snapshot.workspace.cursor).toBe(522);
+    expect(after2.document.advancedContent.annotationEffects?.instances[0]?.controls).toEqual({
+      radius: secondRadius,
+    });
+
+    vi.mocked(parseVideoWorkspace).mockClear();
+    vi.mocked(replayReviewHistory).mockClear();
+
+    await f.session.flush();
+
+    expect(f.publishVideoWorkspaceDelta).toHaveBeenCalledTimes(2);
+    expect(f.saveVideoWorkspaceSnapshot).not.toHaveBeenCalled();
+    expect(parseVideoWorkspace).not.toHaveBeenCalled();
+    expect(replayReviewHistory).not.toHaveBeenCalled();
+    expect(f.session.getSnapshot().document).toBe(after2.document);
+    expect(f.session.getSnapshot()).toMatchObject({
+      dirty: false,
+      error: null,
+      snapshot: { workspace: { revision: 3, cursor: 522 } },
+    });
+  } finally {
+    await f.session.dispose();
+  }
+});
+
+it('uses local fast path after cold Format 6 read and after undo-branch or typing fallbacks', async () => {
+  const frameSnapshot = loadFrameEffectSnapshot();
+  const baseWithText: QuickEditAdvancedContent = {
+    ...createQuickEditAdvancedContent(),
+    text: {
+      version: 1,
+      fragments: [
+        {
+          id: 'phrase',
+          start: 0,
+          end: 2,
+          text: '',
+          originalText: '',
+          revision: 0,
+          timingRevision: 0,
+          alignment: 'manual',
+          timeDomain: 'result',
+          showInVideo: false,
+        },
+      ],
+    },
+  };
+  const { history, currentRadius } = buildLongFrameRadiusHistory(frameSnapshot, 520, baseWithText);
+  const f = createFixture({
+    format6: true,
+    coldFormat6: true,
+    seedText: true,
+    history,
+    effectSnapshots: [frameSnapshot],
+  });
+  try {
+    // Session constructor must reuse cold-admitted provenance without full replay.
+    expect(f.constructorReplayCalls).toBe(0);
+
+    // 1. Rapid ordinary clicks immediately after cold Format 6 read must avoid full parse/replay.
+    const r1 = currentRadius === 24 ? 25 : 24;
+    const r2 = 30;
+    const r3 = 36;
+    const before1 = f.session.getSnapshot();
+    const afterContent1 = withFrameRadius(before1.document.advancedContent, frameSnapshot.id, r1);
+    const afterContent2 = withFrameRadius(afterContent1, frameSnapshot.id, r2);
+    const afterContent3 = withFrameRadius(afterContent2, frameSnapshot.id, r3);
+
+    vi.mocked(parseVideoWorkspace).mockClear();
+    vi.mocked(parseReviewOperation).mockClear();
+    vi.mocked(applyReviewOperation).mockClear();
+    vi.mocked(replayReviewHistory).mockClear();
+
+    await f.session.commit({
+      id: 'cold-f6-session-click-1',
+      at: 10_000,
+      target: 'advancedContent',
+      before: before1.document.advancedContent,
+      after: afterContent1,
+    });
+    await f.session.commit({
+      id: 'cold-f6-session-click-2',
+      at: 10_001,
+      target: 'advancedContent',
+      before: afterContent1,
+      after: afterContent2,
+    });
+    await f.session.commit({
+      id: 'cold-f6-session-click-3',
+      at: 10_002,
+      target: 'advancedContent',
+      before: afterContent2,
+      after: afterContent3,
+    });
+
+    expect(parseVideoWorkspace).not.toHaveBeenCalled();
+    expect(replayReviewHistory).not.toHaveBeenCalled();
+    expect(vi.mocked(parseReviewOperation).mock.calls.length).toBeLessThanOrEqual(6);
+    expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(9);
+
+    const afterClicks = f.session.getSnapshot();
+    expect(afterClicks.snapshot.workspace.history).toHaveLength(523);
+    expect(afterClicks.snapshot.workspace.cursor).toBe(523);
+    const coldAfterClicks = parseVideoWorkspace(
+      JSON.parse(JSON.stringify(afterClicks.snapshot.workspace))
+    );
+    expect(coldAfterClicks).toEqual(afterClicks.snapshot.workspace);
+    expect(afterClicks.document).toEqual(
+      replayReviewHistory(
+        coldAfterClicks!.history,
+        coldAfterClicks!.cursor,
+        coldAfterClicks!.source,
+        reviewDocumentBaseline(coldAfterClicks!)
+      )
+    );
+
+    vi.mocked(parseVideoWorkspace).mockClear();
+    vi.mocked(replayReviewHistory).mockClear();
+    await f.session.flush();
+    expect(f.publishVideoWorkspaceDelta).toHaveBeenCalledTimes(1);
+    expect(f.saveVideoWorkspaceSnapshot).not.toHaveBeenCalled();
+    expect(parseVideoWorkspace).not.toHaveBeenCalled();
+    expect(replayReviewHistory).not.toHaveBeenCalled();
+
+    // 2. Undo + branch fallback -> subsequent tail append must avoid full parse/replay.
+    await f.session.history('undo');
+    const beforeBranch = f.session.getSnapshot();
+    const branchedContent = withFrameRadius(
+      beforeBranch.document.advancedContent,
+      frameSnapshot.id,
+      44
+    );
+    await f.session.commit({
+      id: 'cold-f6-session-branch',
+      at: 10_010,
+      target: 'advancedContent',
+      before: beforeBranch.document.advancedContent,
+      after: branchedContent,
+    });
+
+    const afterBranchContent = withFrameRadius(branchedContent, frameSnapshot.id, 45);
+    vi.mocked(parseVideoWorkspace).mockClear();
+    vi.mocked(parseReviewOperation).mockClear();
+    vi.mocked(applyReviewOperation).mockClear();
+    vi.mocked(replayReviewHistory).mockClear();
+
+    await f.session.commit({
+      id: 'cold-f6-session-after-branch-tail',
+      at: 10_011,
+      target: 'advancedContent',
+      before: branchedContent,
+      after: afterBranchContent,
+    });
+
+    expect(parseVideoWorkspace).not.toHaveBeenCalled();
+    expect(replayReviewHistory).not.toHaveBeenCalled();
+    expect(vi.mocked(parseReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
+    expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(3);
+    const afterBranchTail = f.session.getSnapshot();
+    expect(afterBranchTail.snapshot.workspace.history).toHaveLength(524);
+    expect(
+      parseVideoWorkspace(JSON.parse(JSON.stringify(afterBranchTail.snapshot.workspace)))
+    ).toEqual(afterBranchTail.snapshot.workspace);
+
+    // 3. Typing fallback -> clearing commit -> subsequent tail append must avoid full parse/replay.
+    const typingAck = stageTyping(f.session, crypto.randomUUID(), 'Hello', false);
+    await f.session.drainAutosave(['content']);
+    expect(typingAck).toHaveBeenCalledOnce();
+    const afterTypingDoc = f.session.getSnapshot().document.advancedContent;
+    const clearTypingContent = withFrameRadius(afterTypingDoc, frameSnapshot.id, 50);
+    await f.session.commit({
+      id: 'cold-f6-session-clear-typing',
+      at: 10_020,
+      target: 'advancedContent',
+      before: afterTypingDoc,
+      after: clearTypingContent,
+    });
+
+    const afterTypingTailContent = withFrameRadius(clearTypingContent, frameSnapshot.id, 51);
+    vi.mocked(parseVideoWorkspace).mockClear();
+    vi.mocked(parseReviewOperation).mockClear();
+    vi.mocked(applyReviewOperation).mockClear();
+    vi.mocked(replayReviewHistory).mockClear();
+
+    await f.session.commit({
+      id: 'cold-f6-session-after-typing-tail',
+      at: 10_021,
+      target: 'advancedContent',
+      before: clearTypingContent,
+      after: afterTypingTailContent,
+    });
+
+    expect(parseVideoWorkspace).not.toHaveBeenCalled();
+    expect(replayReviewHistory).not.toHaveBeenCalled();
+    expect(vi.mocked(parseReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
+    expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(3);
+
+    const finalState = f.session.getSnapshot();
+    const coldFinal = parseVideoWorkspace(
+      JSON.parse(JSON.stringify(finalState.snapshot.workspace))
+    );
+    expect(coldFinal).toEqual(finalState.snapshot.workspace);
+    expect(finalState.document).toEqual(
+      replayReviewHistory(
+        coldFinal!.history,
+        coldFinal!.cursor,
+        coldFinal!.source,
+        reviewDocumentBaseline(coldFinal!)
+      )
+    );
+
+    // 4. Safety: invalid control value is still rejected without mutating history.
+    const historyCountBeforeReject = finalState.snapshot.workspace.history.length;
+    await expect(
+      f.session.commit({
+        id: 'cold-f6-session-invalid-radius',
+        at: 10_022,
+        target: 'advancedContent',
+        before: afterTypingTailContent,
+        after: withFrameRadius(afterTypingTailContent, frameSnapshot.id, 999),
+      })
+    ).rejects.toThrow();
+    expect(f.session.getSnapshot().snapshot.workspace.history).toHaveLength(
+      historyCountBeforeReject
+    );
+  } finally {
+    await f.session.dispose();
+  }
+});
+
+it('retains immutable admitted metadata across Format 6 appends, delta ACKs, and in-flight edits', async () => {
+  const frameSnapshot = loadFrameEffectSnapshot();
+  const { history, currentRadius } = buildLongFrameRadiusHistory(frameSnapshot, 520);
+  const f = createFixture({
+    format6: true,
+    coldFormat6: true,
+    holdFirstDelta: true,
+    history,
+    effectSnapshots: [frameSnapshot],
+  });
+  try {
+    expect(f.constructorReplayCalls).toBe(0);
+
+    const before = f.session.getSnapshot();
+    const r1 = currentRadius === 24 ? 25 : 24;
+    const r2 = 30;
+    const afterContent1 = withFrameRadius(before.document.advancedContent, frameSnapshot.id, r1);
+    const afterContent2 = withFrameRadius(afterContent1, frameSnapshot.id, r2);
+
+    vi.mocked(parseVideoWorkspace).mockClear();
+    vi.mocked(replayReviewHistory).mockClear();
+
+    await f.session.commit({
+      id: 'cold-f6-immutable-click-1',
+      at: 10_000,
+      target: 'advancedContent',
+      before: before.document.advancedContent,
+      after: afterContent1,
+    });
+
+    expect(parseVideoWorkspace).not.toHaveBeenCalled();
+    expect(replayReviewHistory).not.toHaveBeenCalled();
+
+    const after1 = f.session.getSnapshot();
+    expect(after1.snapshot.workspace).not.toBe(before.snapshot.workspace);
+    expect(after1.snapshot.workspace.history).not.toBe(before.snapshot.workspace.history);
+    expect(before.snapshot.workspace.history).toHaveLength(520);
+    expect(after1.snapshot.workspace.history).toHaveLength(521);
+    expect(after1.snapshot.workspace.effectSnapshots).toBe(
+      before.snapshot.workspace.effectSnapshots
+    );
+    expect(after1.snapshot.workspace.effectSnapshots?.[0]).toBe(
+      before.snapshot.workspace.effectSnapshots?.[0]
+    );
+    expect(after1.snapshot.workspace.baseline).toBe(before.snapshot.workspace.baseline);
+    expect(after1.snapshot.workspace.project).toBe(before.snapshot.workspace.project);
+    expect(after1.snapshot.workspace.source).toBe(before.snapshot.workspace.source);
+    expect(after1.snapshot.workspace.advanced).toBe(before.snapshot.workspace.advanced);
+
+    // Start delta #1 and commit click #2 while delta #1 is in flight, exercising the in-flight ACK branch.
+    const firstFlush = f.session.flush();
+    await f.entered.promise;
+
+    await f.session.commit({
+      id: 'cold-f6-immutable-click-2',
+      at: 10_001,
+      target: 'advancedContent',
+      before: afterContent1,
+      after: afterContent2,
+    });
+
+    const after2 = f.session.getSnapshot();
+    expect(after2.snapshot.workspace).not.toBe(after1.snapshot.workspace);
+    expect(after2.snapshot.workspace.history).not.toBe(after1.snapshot.workspace.history);
+    expect(after2.snapshot.workspace.history).toHaveLength(522);
+    expect(after2.snapshot.workspace.effectSnapshots).toBe(
+      before.snapshot.workspace.effectSnapshots
+    );
+    expect(after2.snapshot.workspace.baseline).toBe(before.snapshot.workspace.baseline);
+    expect(after2.snapshot.workspace.project).toBe(before.snapshot.workspace.project);
+    expect(after2.snapshot.workspace.source).toBe(before.snapshot.workspace.source);
+    expect(after2.snapshot.workspace.advanced).toBe(before.snapshot.workspace.advanced);
+
+    f.release.resolve();
+    await firstFlush;
+
+    const afterInFlightAck = f.session.getSnapshot();
+    expect(afterInFlightAck.dirty).toBe(true);
+    expect(afterInFlightAck.snapshot.workspace.revision).toBe(2);
+    expect(afterInFlightAck.snapshot.workspace.history).toHaveLength(522);
+    expect(afterInFlightAck.snapshot.workspace).not.toBe(after2.snapshot.workspace);
+    expect(afterInFlightAck.snapshot.workspace.effectSnapshots).toBe(
+      before.snapshot.workspace.effectSnapshots
+    );
+    expect(afterInFlightAck.snapshot.workspace.effectSnapshots?.[0]).toBe(
+      before.snapshot.workspace.effectSnapshots?.[0]
+    );
+    expect(afterInFlightAck.snapshot.workspace.baseline).toBe(before.snapshot.workspace.baseline);
+    expect(afterInFlightAck.snapshot.workspace.project).toBe(before.snapshot.workspace.project);
+    expect(afterInFlightAck.snapshot.workspace.source).toBe(before.snapshot.workspace.source);
+    expect(afterInFlightAck.snapshot.workspace.advanced).toBe(before.snapshot.workspace.advanced);
+
+    // Flush click #2 to exercise the clean ACK branch.
+    vi.mocked(parseVideoWorkspace).mockClear();
+    vi.mocked(replayReviewHistory).mockClear();
+    await f.session.flush();
+
+    expect(f.publishVideoWorkspaceDelta).toHaveBeenCalledTimes(2);
+    expect(f.saveVideoWorkspaceSnapshot).not.toHaveBeenCalled();
+    expect(parseVideoWorkspace).not.toHaveBeenCalled();
+    expect(replayReviewHistory).not.toHaveBeenCalled();
+
+    const afterCleanAck = f.session.getSnapshot();
+    expect(afterCleanAck.dirty).toBe(false);
+    expect(afterCleanAck.snapshot.workspace.revision).toBe(3);
+    expect(afterCleanAck.document).toBe(after2.document);
+    expect(afterCleanAck.snapshot.workspace).not.toBe(afterInFlightAck.snapshot.workspace);
+    expect(afterCleanAck.snapshot.workspace.effectSnapshots).toBe(
+      before.snapshot.workspace.effectSnapshots
+    );
+    expect(afterCleanAck.snapshot.workspace.effectSnapshots?.[0]).toBe(
+      before.snapshot.workspace.effectSnapshots?.[0]
+    );
+    expect(afterCleanAck.snapshot.workspace.baseline).toBe(before.snapshot.workspace.baseline);
+    expect(afterCleanAck.snapshot.workspace.project).toBe(before.snapshot.workspace.project);
+    expect(afterCleanAck.snapshot.workspace.source).toBe(before.snapshot.workspace.source);
+    expect(afterCleanAck.snapshot.workspace.advanced).toBe(before.snapshot.workspace.advanced);
+    expect(
+      parseVideoWorkspace(JSON.parse(JSON.stringify(afterCleanAck.snapshot.workspace)))
+    ).toEqual(afterCleanAck.snapshot.workspace);
+
+    // Retained immutable references must block caller mutation of accepted session state.
+    expect(Object.isFrozen(afterCleanAck.snapshot.workspace.effectSnapshots)).toBe(true);
+    expect(Object.isFrozen(afterCleanAck.snapshot.workspace.effectSnapshots?.[0])).toBe(true);
+    expect(Object.isFrozen(afterCleanAck.snapshot.workspace.baseline)).toBe(true);
+    expect(Object.isFrozen(afterCleanAck.snapshot.workspace.project)).toBe(true);
+    expect(() => {
+      after1.snapshot.workspace.effectSnapshots![0]!.source = 'tampered';
+    }).toThrow(TypeError);
+    expect(() => {
+      after1.snapshot.workspace.baseline!.edits.push({
+        id: 'tampered-cut',
+        kind: 'cut',
+        start: 0,
+        end: 1,
+        requestedStart: 0,
+        requestedEnd: 1,
+      });
+    }).toThrow(TypeError);
+    expect(() => {
+      after1.snapshot.workspace.project!.name = 'Tampered';
+    }).toThrow(TypeError);
+    expect(afterCleanAck.snapshot.workspace.effectSnapshots?.[0]?.source).toBe(
+      frameSnapshot.source
+    );
+    expect(afterCleanAck.snapshot.workspace.baseline?.edits).toEqual([]);
+    expect(afterCleanAck.snapshot.workspace.project?.name).toBe('Cold Format 6 delta project');
+
+    // Explicit metadata updates replace retained metadata and must not revert across subsequent fast appends or ACK.
+    await f.session.saveAdvanced({
+      ...afterCleanAck.snapshot.workspace.advanced,
+      ui: {
+        ...afterCleanAck.snapshot.workspace.advanced.ui,
+        overlaysVisible: false,
+      },
+    });
+    const afterUiChange = f.session.getSnapshot();
+    expect(afterUiChange.snapshot.workspace.advanced.ui.overlaysVisible).toBe(false);
+    expect(afterUiChange.snapshot.workspace.advanced).not.toBe(before.snapshot.workspace.advanced);
+
+    const r3 = 36;
+    const afterContent3 = withFrameRadius(afterContent2, frameSnapshot.id, r3);
+    vi.mocked(parseVideoWorkspace).mockClear();
+    vi.mocked(replayReviewHistory).mockClear();
+    await f.session.commit({
+      id: 'cold-f6-immutable-click-3-after-ui',
+      at: 10_002,
+      target: 'advancedContent',
+      before: afterContent2,
+      after: afterContent3,
+    });
+    expect(parseVideoWorkspace).not.toHaveBeenCalled();
+    expect(replayReviewHistory).not.toHaveBeenCalled();
+
+    const afterClick3 = f.session.getSnapshot();
+    expect(afterClick3.snapshot.workspace.advanced.ui.overlaysVisible).toBe(false);
+    expect(afterClick3.snapshot.workspace.advanced).not.toBe(before.snapshot.workspace.advanced);
+    expect(Object.isFrozen(afterClick3.snapshot.workspace.advanced)).toBe(true);
+
+    await f.session.flush();
+    const afterUiFlushAck = f.session.getSnapshot();
+    expect(afterUiFlushAck.dirty).toBe(false);
+    expect(afterUiFlushAck.snapshot.workspace.advanced.ui.overlaysVisible).toBe(false);
+    expect(afterUiFlushAck.snapshot.workspace.advanced).toBe(
+      afterClick3.snapshot.workspace.advanced
+    );
+    expect(afterUiFlushAck.snapshot.workspace.advanced).not.toBe(
+      before.snapshot.workspace.advanced
+    );
+    expect(afterUiFlushAck.snapshot.workspace.effectSnapshots).toBe(
+      afterClick3.snapshot.workspace.effectSnapshots
+    );
+  } finally {
+    await f.session.dispose();
+  }
+
+  // Mutable untrusted initial workspace must stay isolated from caller mutation after session open.
+  const untrustedAdvanced = createQuickEditAdvancedState();
+  const untrustedBaselineContent = reviewAdvancedContentBaseline(untrustedAdvanced);
+  const { history: smallHistory, currentRadius: smallRadius } = buildLongFrameRadiusHistory(
+    frameSnapshot,
+    2,
+    untrustedBaselineContent
+  );
+  const untrustedInitial: VideoWorkspaceSnapshot = withVideoWorkspaceStorageFormat(
+    {
+      workspace: {
+        aggregateId: 'recording:untrusted-initial',
+        generation: 'untrusted-gen',
+        sourceAssetId: 'source',
+        formatVersion: 4,
+        project: {
+          name: 'Untrusted initial project',
+          lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 3 },
+        },
+        baseline: {
+          annotations: [],
+          edits: [],
+          canvasComments: [],
+          advancedContent: structuredClone(untrustedBaselineContent),
+        },
+        source: { duration: 4, width: 640, height: 360, mimeType: 'video/webm', size: 5 },
+        effectSnapshots: [structuredClone(frameSnapshot)],
+        revision: 1,
+        cursor: smallHistory.length,
+        history: structuredClone(smallHistory),
+        advanced: untrustedAdvanced,
+        createdAt: 1,
+        updatedAt: 3,
+      },
+      draft: null,
+    },
+    6
+  );
+  const untrustedSession = createVideoReviewSession(untrustedInitial, f.deps);
+  try {
+    untrustedInitial.workspace.project!.name = 'Mutated untrusted caller';
+    untrustedInitial.workspace.effectSnapshots![0]!.source = 'mutated-untrusted-source';
+    untrustedInitial.workspace.baseline!.edits.push({
+      id: 'mutated-untrusted-cut',
+      kind: 'cut',
+      start: 0,
+      end: 1,
+      requestedStart: 0,
+      requestedEnd: 1,
+    });
+    untrustedInitial.workspace.source.duration = 999;
+    untrustedInitial.workspace.advanced.zoom.enabled =
+      !untrustedInitial.workspace.advanced.zoom.enabled;
+    untrustedInitial.workspace.history.length = 0;
+
+    const openedUntrusted = untrustedSession.getSnapshot();
+    expect(openedUntrusted.snapshot.workspace.project?.name).toBe('Untrusted initial project');
+    expect(openedUntrusted.snapshot.workspace.effectSnapshots?.[0]?.source).toBe(
+      frameSnapshot.source
+    );
+    expect(openedUntrusted.snapshot.workspace.baseline?.edits).toEqual([]);
+    expect(openedUntrusted.snapshot.workspace.source.duration).toBe(4);
+    expect(openedUntrusted.snapshot.workspace.history).toHaveLength(2);
+
+    const nextUntrustedRadius = smallRadius === 24 ? 25 : 24;
+    await untrustedSession.commit({
+      id: 'untrusted-isolated-append',
+      at: 10_000,
+      target: 'advancedContent',
+      before: openedUntrusted.document.advancedContent,
+      after: withFrameRadius(
+        openedUntrusted.document.advancedContent,
+        frameSnapshot.id,
+        nextUntrustedRadius
+      ),
+    });
+    const afterUntrustedCommit = untrustedSession.getSnapshot();
+    expect(afterUntrustedCommit.snapshot.workspace.project?.name).toBe('Untrusted initial project');
+    expect(afterUntrustedCommit.snapshot.workspace.effectSnapshots?.[0]?.source).toBe(
+      frameSnapshot.source
+    );
+    expect(afterUntrustedCommit.snapshot.workspace.baseline?.edits).toEqual([]);
+    expect(afterUntrustedCommit.snapshot.workspace.history).toHaveLength(3);
+  } finally {
+    await untrustedSession.dispose();
   }
 });

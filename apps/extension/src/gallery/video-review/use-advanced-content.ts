@@ -116,12 +116,34 @@ function classifyWorkspaceHistoryTransition(
   ) {
     return { baselineToken: previousBaseline, transition: null };
   }
-  const workspaceKey = workspaceHistoryKey(next);
-  const retainedIds = new Set(next.history.map((operation) => operation.id));
   const sameIdentity =
     previous.aggregateId === next.aggregateId &&
     previous.sourceAssetId === next.sourceAssetId &&
     previous.generation === next.generation;
+  if (
+    sameIdentity &&
+    previous.baseline === next.baseline &&
+    (previous.baseline !== undefined || previous.advanced === next.advanced)
+  ) {
+    // Pure cursor movement or prefix-preserving append on the same baseline cannot drop or compact history.
+    if (previous.history === next.history) {
+      return { baselineToken: previousBaseline, transition: null };
+    }
+    if (next.history.length >= previous.history.length) {
+      let prefixPreserved = true;
+      for (let index = 0; index < previous.history.length; index++) {
+        if (next.history[index]!.id !== previous.history[index]!.id) {
+          prefixPreserved = false;
+          break;
+        }
+      }
+      if (prefixPreserved) {
+        return { baselineToken: previousBaseline, transition: null };
+      }
+    }
+  }
+  const workspaceKey = workspaceHistoryKey(next);
+  const retainedIds = new Set(next.history.map((operation) => operation.id));
   if (!sameIdentity) {
     const toBaseline = allocateBaseline();
     return {
@@ -530,8 +552,10 @@ export function useReviewAdvancedContent(
     [session]
   );
   useEffect(() => {
-    if (!pending.current.length) optimistic.current = null;
-    setVersion((version) => version + 1);
+    if (!pending.current.length && optimistic.current !== null) {
+      optimistic.current = null;
+      setVersion((version) => version + 1);
+    }
   }, [documentContent]);
   const reset = useCallback(() => {
     generation.current += 1;

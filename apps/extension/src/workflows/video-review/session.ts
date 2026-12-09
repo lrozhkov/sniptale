@@ -69,6 +69,11 @@ import {
   type VideoWorkspaceTypingChange,
 } from '../../composition/persistence/review-workspaces/typing';
 import { sameReviewWorkspaceValue } from '../../composition/persistence/review-workspaces/history-retention';
+import {
+  advanceAdmittedVideoWorkspaceMetadata,
+  cloneAdmittedVideoWorkspace,
+  getAdmittedVideoWorkspaceDocument,
+} from '../../composition/persistence/review-workspaces/parser';
 import type {
   PublishVideoWorkspaceDeltaRequest,
   VideoWorkspace,
@@ -228,22 +233,32 @@ class VideoReviewSession {
       ? undefined
       : this.readStorageFormatVersion(this.initial);
     this.initial = this.consumeCheckpointAcknowledgement(this.initial);
-    const snapshot = structuredClone(this.initial);
-    const { history, source } = this.initial.workspace;
-    for (const [index, operation] of history.entries()) {
-      const admitted = getAdmittedReviewOperation(operation, source.duration);
-      if (admitted) snapshot.workspace.history[index] = admitted;
+    const clonedWorkspace = cloneAdmittedVideoWorkspace(this.initial.workspace);
+    const snapshot: VideoWorkspaceSnapshot = clonedWorkspace
+      ? { workspace: clonedWorkspace, draft: structuredClone(this.initial.draft) }
+      : structuredClone(this.initial);
+    if (!clonedWorkspace) {
+      const { history, source } = this.initial.workspace;
+      for (const [index, operation] of history.entries()) {
+        const admitted = getAdmittedReviewOperation(operation, source.duration);
+        if (admitted) snapshot.workspace.history[index] = admitted;
+      }
     }
     this.state = {
       snapshot,
-      document: projectReviewWorkspace(this.initial),
+      document:
+        (clonedWorkspace ? getAdmittedVideoWorkspaceDocument(clonedWorkspace) : null) ??
+        projectReviewWorkspace(this.initial),
       autosaveEnabled: true,
       saving: false,
       dirty: false,
       pending: 0,
       error: null as Failure | null,
     };
-    this.durable = structuredClone(this.initial);
+    const durableWorkspace = cloneAdmittedVideoWorkspace(this.initial.workspace);
+    this.durable = durableWorkspace
+      ? { workspace: durableWorkspace, draft: structuredClone(this.initial.draft) }
+      : structuredClone(this.initial);
     this.annotationResources = createReviewAnnotationResourceRetention({
       readDurableReferences: async () => {
         const saved = await this.deps.readVideoWorkspace(this.initial.workspace.aggregateId);
@@ -565,7 +580,8 @@ class VideoReviewSession {
     this.state = {
       ...this.state,
       snapshot,
-      document: projectReviewWorkspace(snapshot),
+      document:
+        getAdmittedVideoWorkspaceDocument(snapshot.workspace) ?? projectReviewWorkspace(snapshot),
       dirty,
     };
     if (dirty) {
@@ -796,7 +812,9 @@ class VideoReviewSession {
       this.state = {
         ...this.state,
         snapshot: canonical,
-        document: projectReviewWorkspace(canonical),
+        document:
+          getAdmittedVideoWorkspaceDocument(canonical.workspace) ??
+          projectReviewWorkspace(canonical),
         dirty: false,
         error: this.state.error === 'storage' ? null : this.state.error,
       };
@@ -807,7 +825,8 @@ class VideoReviewSession {
       this.state = {
         ...this.state,
         snapshot: replayed,
-        document: projectReviewWorkspace(replayed),
+        document:
+          getAdmittedVideoWorkspaceDocument(replayed.workspace) ?? projectReviewWorkspace(replayed),
         dirty: true,
         error: this.state.error === 'storage' ? null : this.state.error,
       };
@@ -868,7 +887,9 @@ class VideoReviewSession {
         ? { ...captured.draft, revision: ack.draftRevision, updatedAt: ack.updatedAt }
         : null;
     const { typing: _capturedTyping, ...baseWorkspace } = captured.workspace;
-    const ackedWorkspace: VideoWorkspace = {
+    const ackedWorkspace: VideoWorkspace = (ack.typing === undefined
+      ? advanceAdmittedVideoWorkspaceMetadata(captured.workspace, ack.revision, ack.updatedAt)
+      : null) ?? {
       ...baseWorkspace,
       revision: ack.revision,
       cursor: ack.cursor,
@@ -897,14 +918,19 @@ class VideoReviewSession {
     }
     const nextDraft =
       this.state.snapshot.draft === captured.draft ? ackedDraft : this.state.snapshot.draft;
+    const nextWorkspace = advanceAdmittedVideoWorkspaceMetadata(
+      this.state.snapshot.workspace,
+      ack.revision,
+      ack.updatedAt
+    ) ?? {
+      ...this.state.snapshot.workspace,
+      revision: ack.revision,
+      updatedAt: ack.updatedAt,
+    };
     this.state = {
       ...this.state,
       snapshot: {
-        workspace: {
-          ...this.state.snapshot.workspace,
-          revision: ack.revision,
-          updatedAt: ack.updatedAt,
-        },
+        workspace: nextWorkspace,
         draft: nextDraft,
       },
       dirty: true,
@@ -953,7 +979,8 @@ class VideoReviewSession {
       document: current
         ? 'snapshot' in committed
           ? committed.document
-          : projectReviewWorkspace(snapshot)
+          : (getAdmittedVideoWorkspaceDocument(snapshot.workspace) ??
+            projectReviewWorkspace(snapshot))
         : this.state.document,
       dirty: !current,
       error: this.state.error === 'storage' ? null : this.state.error,
@@ -1157,7 +1184,8 @@ class VideoReviewSession {
             ? committed.document
             : snapshot === this.state.snapshot
               ? this.state.document
-              : projectReviewWorkspace(snapshot),
+              : (getAdmittedVideoWorkspaceDocument(snapshot.workspace) ??
+                projectReviewWorkspace(snapshot)),
         dirty: false,
         error: null,
       };
@@ -1637,7 +1665,8 @@ class VideoReviewSession {
       this.state = {
         ...this.state,
         snapshot,
-        document: projectReviewWorkspace(snapshot),
+        document:
+          getAdmittedVideoWorkspaceDocument(snapshot.workspace) ?? projectReviewWorkspace(snapshot),
         dirty: true,
       };
       if (this.state.autosaveEnabled) return this.persistBuffer();

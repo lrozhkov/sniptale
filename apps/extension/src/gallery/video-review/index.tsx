@@ -72,6 +72,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -94,45 +95,94 @@ import type {
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 import type { ReviewTransitionSettings } from '../../features/video/review/types';
 
-/** Audio lane wiring: import and the recorder reuse the state-owned audio selection. */
-function ReviewHistoryControlBinding({
-  state,
-  readState = () => state,
+type ReviewHistoryControlsSnapshot = {
+  locale: ReturnType<typeof useAppLocale>;
+  busy: boolean;
+  cursor: number;
+  length: number;
+  autosaveEnabled: boolean;
+  error: ReturnType<typeof useReviewEditorState>['snapshot']['error'];
+  dirty: boolean;
+  saving: boolean;
+  autosaveBusy: boolean;
+};
+
+function sameHistoryControlsSnapshot(
+  first: ReviewHistoryControlsSnapshot,
+  second: ReviewHistoryControlsSnapshot
+): boolean {
+  return (
+    first.locale === second.locale &&
+    first.busy === second.busy &&
+    first.cursor === second.cursor &&
+    first.length === second.length &&
+    first.autosaveEnabled === second.autosaveEnabled &&
+    first.error === second.error &&
+    first.dirty === second.dirty &&
+    first.saving === second.saving &&
+    first.autosaveBusy === second.autosaveBusy
+  );
+}
+
+/** Isolates toolbar history and autosave status updates from full timeline subtree rerenders. */
+function createHistoryControlsStore(initial: ReviewHistoryControlsSnapshot) {
+  let current = initial;
+  const listeners = new Set<() => void>();
+  return {
+    read: () => current,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    publish(next: ReviewHistoryControlsSnapshot) {
+      if (sameHistoryControlsSnapshot(current, next)) return;
+      current = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+/** History and autosave controls subscribe independently so save transitions do not rerender lanes. */
+const ReviewHistoryControlBinding = memo(function ReviewHistoryControlBinding({
+  store,
+  readState,
 }: {
-  state: ReturnType<typeof useReviewEditorState>;
-  readState?: () => ReturnType<typeof useReviewEditorState>;
+  store: ReturnType<typeof createHistoryControlsStore>;
+  readState: () => ReturnType<typeof useReviewEditorState>;
 }) {
-  const { busy, composer, editing, snapshot } = state;
+  const current = useSyncExternalStore(store.subscribe, store.read, store.read);
   return (
     <ReviewHistoryControls
-      busy={busy || !!composer.before || editing.exporter.phase !== 'idle'}
-      cursor={snapshot.snapshot.workspace.cursor}
-      length={snapshot.snapshot.workspace.history.length}
+      busy={current.busy}
+      cursor={current.cursor}
+      length={current.length}
       onHistory={(direction) => readState().moveHistory(direction)}
       autosave={{
-        enabled: snapshot.autosaveEnabled,
-        error: snapshot.error,
-        errorMessage: snapshot.error ? reviewErrorMessage(snapshot.error) : null,
-        dirty: snapshot.dirty,
-        saving: snapshot.pending > 0 || snapshot.saving === true,
-        busy,
+        enabled: current.autosaveEnabled,
+        error: current.error,
+        errorMessage: current.error ? reviewErrorMessage(current.error) : null,
+        dirty: current.dirty,
+        saving: current.saving,
+        busy: current.autosaveBusy,
         onChange: (enabled) => {
-          const current = readState();
-          current.beforeAction(() => current.session.setAutosaveEnabled(enabled));
+          const latest = readState();
+          latest.beforeAction(() => latest.session.setAutosaveEnabled(enabled));
         },
         onReload: async () => {
-          const current = readState();
-          await current.runComposer(async () => {
-            await current.composer.reload();
-            current.annotationEffects.cancelGesture();
-            current.discardPendingKeyPress();
-            current.resetAdvanced();
+          const latest = readState();
+          await latest.runComposer(async () => {
+            await latest.composer.reload();
+            latest.annotationEffects.cancelGesture();
+            latest.discardPendingKeyPress();
+            latest.resetAdvanced();
           });
         },
       }}
     />
   );
-}
+});
 
 type ReviewEditorProps = {
   onJoinPreview?: ((slot: 'intro' | 'outro', target?: 'fade' | 'join') => void) | undefined;
@@ -190,6 +240,127 @@ function reviewTimelineTextCommands(readState: () => ReturnType<typeof useReview
       state.setCaptions({ ...state.text.captions, enabled: !state.text.captions.enabled });
     },
   };
+}
+
+function sameTimelineVisualAnchor(
+  first: NonNullable<
+    QuickEditAdvancedState['annotationEffects']
+  >['instances'][number]['visualAnchor'],
+  second: NonNullable<
+    QuickEditAdvancedState['annotationEffects']
+  >['instances'][number]['visualAnchor']
+): boolean {
+  if (first === second) return true;
+  if (!first || !second || first.length !== second.length) return false;
+  for (let index = 0; index < first.length; index++) {
+    const a = first[index]!;
+    const b = second[index]!;
+    if (
+      a.start !== b.start ||
+      a.end !== b.end ||
+      a.offset !== b.offset ||
+      a.rate !== b.rate ||
+      a.freezeId !== b.freezeId ||
+      a.sourceTime !== b.sourceTime
+    )
+      return false;
+  }
+  return true;
+}
+
+/** Compares only the annotation-lane fields that affect timeline geometry, labels, or order. */
+function sameTimelineAnnotationEffects(
+  previous: QuickEditAdvancedState['annotationEffects'],
+  next: QuickEditAdvancedState['annotationEffects']
+): boolean {
+  if (previous === next) return true;
+  if (!previous || !next) return false;
+  if (previous.enabled !== next.enabled) return false;
+  if (previous.instances.length !== next.instances.length) return false;
+  for (let index = 0; index < previous.instances.length; index++) {
+    const a = previous.instances[index]!;
+    const b = next.instances[index]!;
+    if (a === b) continue;
+    if (
+      a.id !== b.id ||
+      a.snapshotId !== b.snapshotId ||
+      a.enabled !== b.enabled ||
+      a.order !== b.order ||
+      a.start !== b.start ||
+      a.end !== b.end ||
+      a.timeDomain !== b.timeDomain ||
+      !sameTimelineVisualAnchor(a.visualAnchor, b.visualAnchor)
+    )
+      return false;
+  }
+  const prevText = previous.textClips;
+  const nextText = next.textClips;
+  if (prevText === nextText) return true;
+  if ((prevText?.length ?? 0) !== (nextText?.length ?? 0)) return false;
+  if (prevText && nextText) {
+    for (let index = 0; index < prevText.length; index++) {
+      const a = prevText[index]!;
+      const b = nextText[index]!;
+      if (a === b) continue;
+      if (
+        a.id !== b.id ||
+        a.enabled !== b.enabled ||
+        a.order !== b.order ||
+        a.text !== b.text ||
+        a.start !== b.start ||
+        a.end !== b.end ||
+        !sameTimelineVisualAnchor(a.visualAnchor, b.visualAnchor)
+      )
+        return false;
+    }
+  }
+  return true;
+}
+
+/** Retains unchanged effect snapshot arrays across cloned workspace commits. */
+function sameTimelineEffectSnapshots(
+  previous: ReviewTimelineBindingProps['effectSnapshots'],
+  next: ReviewTimelineBindingProps['effectSnapshots']
+): boolean {
+  if (previous === next) return true;
+  if (!previous || !next || previous.length !== next.length) return false;
+  for (let index = 0; index < previous.length; index++) {
+    const a = previous[index]!;
+    const b = next[index]!;
+    if (a === b) continue;
+    if (
+      a.id !== b.id ||
+      a.sha256 !== b.sha256 ||
+      a.documentId !== b.documentId ||
+      a.kind !== b.kind ||
+      a.schemaVersion !== b.schemaVersion ||
+      a.retainedByteLength !== b.retainedByteLength ||
+      a.source !== b.source
+    )
+      return false;
+  }
+  return true;
+}
+
+/** Retains the previous advanced projection when only geometry-independent annotation controls changed. */
+function retainTimelineAdvanced(
+  previous: QuickEditAdvancedState | null,
+  next: QuickEditAdvancedState
+): QuickEditAdvancedState {
+  if (!previous) return next;
+  if (previous === next) return previous;
+  const prevKeys = Object.keys(previous);
+  const nextKeys = Object.keys(next);
+  if (prevKeys.length !== nextKeys.length) return next;
+  for (const key of nextKeys) {
+    if (key === 'annotationEffects') {
+      if (!sameTimelineAnnotationEffects(previous.annotationEffects, next.annotationEffects))
+        return next;
+      continue;
+    }
+    if (!Object.is(Reflect.get(previous, key), Reflect.get(next, key))) return next;
+  }
+  return previous;
 }
 
 /** Retains the previous advanced projection when only unrelated lane visibility flags changed. */
@@ -446,12 +617,6 @@ type ReviewTimelineHostProps = {
   waveforms: ReviewTimelineBindingProps['waveforms'];
   exportActive: boolean;
   commentsActive: boolean;
-  historyCursor: number;
-  historyLength: number;
-  autosaveEnabled: boolean;
-  saveError: ReturnType<typeof useReviewEditorState>['snapshot']['error'];
-  saveDirty: boolean;
-  saveSaving: boolean;
   canBackup: boolean;
   canNewProject: boolean;
   liveSeekEnabled: boolean;
@@ -649,6 +814,37 @@ function ReviewEditor({
     [snapshot.document.edits, advanced.ui.mode]
   );
   const segments = useMemo(() => state.timeline.timeMap.getSegments(), [state.timeline.timeMap]);
+  const previousTimelineAdvanced = useRef<{
+    session: LoadedReview['session'];
+    value: QuickEditAdvancedState;
+  } | null>(null);
+  const timelineAdvanced = useMemo(() => {
+    const previous =
+      previousTimelineAdvanced.current?.session === state.session
+        ? previousTimelineAdvanced.current.value
+        : null;
+    const value = retainTimelineAdvanced(previous, state.advanced);
+    previousTimelineAdvanced.current = { session: state.session, value };
+    return value;
+  }, [state.session, state.advanced]);
+  const previousTimelineAnnotationLane = useRef<{
+    session: LoadedReview['session'];
+    value: ReturnType<typeof useReviewEditorState>['annotationEffects']['lane'];
+  } | null>(null);
+  const timelineAnnotationLane = useMemo(() => {
+    const previous =
+      previousTimelineAnnotationLane.current?.session === state.session
+        ? previousTimelineAnnotationLane.current.value
+        : undefined;
+    const next = state.annotationEffects.lane;
+    const value =
+      previousTimelineAnnotationLane.current?.session === state.session &&
+      sameTimelineAnnotationEffects(previous, next)
+        ? previous
+        : next;
+    previousTimelineAnnotationLane.current = { session: state.session, value };
+    return value;
+  }, [state.session, state.annotationEffects.lane]);
   const previousInspectorAdvanced = useRef<{
     session: LoadedReview['session'];
     value: QuickEditAdvancedState;
@@ -1194,13 +1390,83 @@ function ReviewEditor({
     }),
     []
   );
+  const historyBusy = busy || !!composer.before || editing.exporter.phase !== 'idle';
+  const historyCursor = snapshot.snapshot.workspace.cursor;
+  const historyLength = snapshot.snapshot.workspace.history.length;
+  const historyAutosaveEnabled = snapshot.autosaveEnabled;
+  const historySaveError = snapshot.error;
+  const historySaveDirty = snapshot.dirty;
+  const historySaveSaving = snapshot.pending > 0 || snapshot.saving === true;
+  const [historyControlsStore] = useState(() =>
+    createHistoryControlsStore({
+      locale,
+      busy: historyBusy,
+      cursor: historyCursor,
+      length: historyLength,
+      autosaveEnabled: historyAutosaveEnabled,
+      error: historySaveError,
+      dirty: historySaveDirty,
+      saving: historySaveSaving,
+      autosaveBusy: busy,
+    })
+  );
+  useLayoutEffect(() => {
+    historyControlsStore.publish({
+      locale,
+      busy: historyBusy,
+      cursor: historyCursor,
+      length: historyLength,
+      autosaveEnabled: historyAutosaveEnabled,
+      error: historySaveError,
+      dirty: historySaveDirty,
+      saving: historySaveSaving,
+      autosaveBusy: busy,
+    });
+  }, [
+    historyControlsStore,
+    locale,
+    historyBusy,
+    historyCursor,
+    historyLength,
+    historyAutosaveEnabled,
+    historySaveError,
+    historySaveDirty,
+    historySaveSaving,
+    busy,
+  ]);
+  const historyControlsElement = useMemo(
+    () => (
+      <ReviewHistoryControlBinding
+        store={historyControlsStore}
+        readState={timelineCommands.readState}
+      />
+    ),
+    [historyControlsStore, timelineCommands.readState]
+  );
   const timelineCanBackup = !(
     resource.original &&
     snapshot.snapshot.workspace.revision === resource.snapshot.workspace.revision
   );
   const timelineCanNewProject = Boolean(projectCommands.newProject);
-  const timelineEffectSnapshots =
+  const rawTimelineEffectSnapshots =
     state.snapshot.snapshot.workspace.effectSnapshots ?? EMPTY_PREVIEW_EFFECT_SNAPSHOTS;
+  const previousTimelineEffectSnapshots = useRef<{
+    session: LoadedReview['session'];
+    value: ReviewTimelineBindingProps['effectSnapshots'];
+  } | null>(null);
+  const timelineEffectSnapshots = useMemo(() => {
+    const previous =
+      previousTimelineEffectSnapshots.current?.session === state.session
+        ? previousTimelineEffectSnapshots.current.value
+        : undefined;
+    const value =
+      previousTimelineEffectSnapshots.current?.session === state.session &&
+      sameTimelineEffectSnapshots(previous, rawTimelineEffectSnapshots)
+        ? previous
+        : rawTimelineEffectSnapshots;
+    previousTimelineEffectSnapshots.current = { session: state.session, value };
+    return value;
+  }, [state.session, rawTimelineEffectSnapshots]);
   const timelineBindingProps: ReviewTimelineBindingProps = {
     commands: state.commands,
     onHoverTime: timelineCommands.onHoverTime,
@@ -1217,7 +1483,7 @@ function ReviewEditor({
     cursorArchiveAvailable: state.cursorArchiveAvailable,
     annotationEffects: state.annotationEffects,
     annotationToolCancellation: state.annotationToolCancellation,
-    effectSnapshots: timelineEffectSnapshots,
+    ...(timelineEffectSnapshots !== undefined ? { effectSnapshots: timelineEffectSnapshots } : {}),
     annotationSourceId: state.snapshot.snapshot.workspace.sourceAssetId,
     ...reviewTimelineTextCommands(timelineCommands.readState),
     ...reviewTimelineInspectorCommands({
@@ -1239,9 +1505,7 @@ function ReviewEditor({
     zoomAnchor: state.zoomAnchor,
     authoredSelectionDisplay: state.authoredSelectionDisplay,
     beforeAction: timelineCommands.beforeAction,
-    historyControls: (
-      <ReviewHistoryControlBinding state={state} readState={timelineCommands.readState} />
-    ),
+    historyControls: historyControlsElement,
     inspectorControls: (
       <ReviewInspectorToolbarNavigation
         navigation={{
@@ -1655,7 +1919,7 @@ function ReviewEditor({
                   composerBusy={!!composer.before}
                   selection={state.selection}
                   activeSelection={state.activeSelection}
-                  advanced={advanced}
+                  advanced={timelineAdvanced}
                   resultDuration={state.timeline.resultDuration}
                   outputTime={state.timeline.outputTime}
                   time={state.time}
@@ -1666,12 +1930,6 @@ function ReviewEditor({
                   waveforms={waveforms}
                   exportActive={navigation.shown === 'export'}
                   commentsActive={navigation.shown === 'comments'}
-                  historyCursor={snapshot.snapshot.workspace.cursor}
-                  historyLength={snapshot.snapshot.workspace.history.length}
-                  autosaveEnabled={snapshot.autosaveEnabled}
-                  saveError={snapshot.error}
-                  saveDirty={snapshot.dirty}
-                  saveSaving={snapshot.pending > 0 || snapshot.saving === true}
                   canBackup={timelineCanBackup}
                   canNewProject={timelineCanNewProject}
                   liveSeekEnabled={liveSeek.enabled}
@@ -1691,7 +1949,7 @@ function ReviewEditor({
                   zoomInsertionType={zoom.insertionType}
                   sourceStylesCanAdd={state.sourceStyles.canAdd}
                   sourceStylesAddHint={state.sourceStyles.addHint}
-                  annotationEffectsLane={state.annotationEffects.lane}
+                  annotationEffectsLane={timelineAnnotationLane}
                   annotationEffectsPending={state.annotationEffects.pending}
                   annotationEffectsFailure={state.annotationEffects.failure}
                   interactionPendingKeyPress={state.interactionEditor.pendingKeyPress}

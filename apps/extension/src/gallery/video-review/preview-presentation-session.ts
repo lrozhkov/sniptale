@@ -261,6 +261,7 @@ class ManualPresentationSession {
   private cameraDescription: Description | null = null;
   private resultTime = 0;
   private front: PresentedFrame | null = null;
+  private frontDescription: Description | null = null;
   private cursorHistory: {
     sourceIdentity: string;
     project: ReviewPreviewRecordingHistorySource['project'];
@@ -411,8 +412,8 @@ class ManualPresentationSession {
       prepare: this.prepare,
       capture: this.capture,
       render: this.render,
-      publish: (value, _request, fromPreviousScene, displayTime) =>
-        this.publish(value, fromPreviousScene, displayTime),
+      publish: (value, request, fromPreviousScene, displayTime) =>
+        this.publish(value, request.scene, fromPreviousScene, displayTime),
       onPrimed: (request) => {
         const start = this.visualStart;
         if (!start || start.signal.aborted) return;
@@ -546,6 +547,7 @@ class ManualPresentationSession {
     this.front?.canvas.parentElement?.replaceChildren();
     this.front?.release();
     this.front = null;
+    this.frontDescription = null;
     this.latest().input.onGeometry?.(null, undefined, this.sourceIdentity);
   }
 
@@ -3363,7 +3365,12 @@ class ManualPresentationSession {
     previous?.release();
   }
 
-  private publish(value: Publication, fromPreviousScene = false, displayTime?: number) {
+  private publish(
+    value: Publication,
+    description: Description,
+    fromPreviousScene = false,
+    displayTime?: number
+  ) {
     const gpuSurface =
       value.completed.outputKind === 'gpu-surface' && value.completed.renderer?.backend === 'gpu';
     if (fromPreviousScene && (value.source !== 'decoded' || !gpuSurface)) return false as const;
@@ -3390,6 +3397,7 @@ class ManualPresentationSession {
     const host = this.latest().input.host.current;
     if (!host) throw new PendingPresentation();
     this.publishCanvas(host, value);
+    this.frontDescription = description;
     const range = this.renderedRange;
     if (range?.video)
       range.video.publish(value.completed.resultTime, this.readReadyVideoClock(range, position));
@@ -3709,18 +3717,22 @@ class ManualPresentationSession {
       }
     }
     const input = this.latest().input;
-    const coalescing =
-      active &&
-      !input.playing &&
-      interacting &&
-      this.interacting &&
-      this.current &&
-      canCoalescePresentationInteraction(this.current, description);
     const preparingPlayback = !input.playing && !!input.preparingPlayback;
     const inspectorDeferral = !input.playing && !!input.deferFrames;
     this.priming =
       active && preparingPlayback && !!this.visualStart && !interacting && !inspectorDeferral;
     const deferFrames = (preparingPlayback && !this.priming) || inspectorDeferral;
+    const coalescing =
+      active &&
+      !deferFrames &&
+      !this.playing &&
+      !input.playing &&
+      !previousPriming &&
+      !this.priming &&
+      interacting &&
+      this.interacting &&
+      !!this.current &&
+      canCoalescePresentationInteraction(this.current, description);
     this.scenePreparationInterest(description, active && !interacting && !inspectorDeferral);
     this.pausedPosition =
       active && !input.playing && !deferFrames ? input.readPosition?.() : undefined;
@@ -3830,8 +3842,23 @@ class ManualPresentationSession {
     } else if (!this.cameraSource) {
       this.connectCamera();
     }
+    const compatibleCoalescedFront =
+      coalescing &&
+      !!this.front &&
+      !!this.frontDescription &&
+      !this.waiting &&
+      !this.diagnosed &&
+      !this.contextLost &&
+      !input.assetsPending &&
+      this.frontDescription.dimensions.backing.width === description.dimensions.backing.width &&
+      this.frontDescription.dimensions.backing.height === description.dimensions.backing.height &&
+      canCoalescePresentationInteraction(this.frontDescription, description);
     this.status(
-      active ? ((deferFrames || adopted) && this.front ? 'ready' : 'pending') : 'inactive'
+      active
+        ? ((deferFrames || adopted) && this.front) || compatibleCoalescedFront
+          ? 'ready'
+          : 'pending'
+        : 'inactive'
     );
   }
 

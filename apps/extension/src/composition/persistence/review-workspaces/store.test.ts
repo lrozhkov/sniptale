@@ -16,7 +16,13 @@ import {
   replaceLegacyWorkspaceFixture,
 } from './store.test-support';
 import type { ReviewAnnotation, ReviewOperation } from '../../../features/video/review/types';
-import { inspectVideoWorkspace, parseVideoWorkspace } from './parser';
+import {
+  cloneAdmittedVideoWorkspace,
+  getAdmittedVideoWorkspaceDocument,
+  getAdmittedVideoWorkspaceSnapshot,
+  inspectVideoWorkspace,
+  parseVideoWorkspace,
+} from './parser';
 import { moveStoredItemsToTrash, restoreStoredItemsFromTrash } from '../library-lifecycle/trash';
 
 const harness = vi.hoisted(() => ({
@@ -3821,6 +3827,86 @@ it(
     expect(rows).toEqual(corruptBefore);
   }
 );
+
+it('preserves admitted provenance across cold Format 6 read, open, and opening reads', async () => {
+  const { WORKSPACE_CURRENT_DOCUMENT_ORDINAL, workspaceStorageHead, workspaceStorageRows } =
+    await import('./storage-format');
+  const { replayReviewHistory } = await import('../../../features/video/review/document');
+  const base = await openVideoWorkspace(id, source);
+  let currentContent = base.workspace.baseline!.advancedContent;
+  const history: ReviewOperation[] = [];
+  for (let index = 0; index < 520; index++) {
+    const nextContent = {
+      ...currentContent,
+      zoom: { ...currentContent.zoom, enabled: index % 2 === 0 },
+    };
+    history.push({
+      id: `store-f6-op-${index}`,
+      at: index + 1,
+      target: 'advancedContent',
+      before: currentContent,
+      after: nextContent,
+    });
+    currentContent = nextContent;
+  }
+  const format4 = {
+    ...base.workspace,
+    formatVersion: 4 as const,
+    history,
+    cursor: history.length,
+    updatedAt: Math.max(base.workspace.updatedAt, history.length + 1),
+  };
+  const head = structuredClone(workspaceStorageHead(format4, ['indexed:v1'], 0));
+  const physicalRows = structuredClone(workspaceStorageRows(format4, 0));
+  replaceLegacyWorkspaceFixture(rows, id, head);
+  for (const row of physicalRows) {
+    rows.get('video_workspace_history')!.set(JSON.stringify([id, row.ordinal]), row);
+  }
+  const expectedDoc = replayReviewHistory(
+    format4.history,
+    format4.cursor,
+    format4.source,
+    format4.baseline!
+  );
+
+  const read = await readVideoWorkspace(id);
+  expect(read?.storageFormatVersion).toBe(6);
+  expect(read?.workspace.history).toHaveLength(520);
+  expect(getAdmittedVideoWorkspaceSnapshot(read?.workspace)).not.toBeNull();
+  expect(getAdmittedVideoWorkspaceDocument(read?.workspace)).toEqual(expectedDoc);
+  expect(cloneAdmittedVideoWorkspace(read!.workspace)).not.toBeNull();
+
+  const opened = await openVideoWorkspace(id, source);
+  expect(opened.storageFormatVersion).toBe(6);
+  expect(opened.workspace.history).toHaveLength(520);
+  expect(getAdmittedVideoWorkspaceSnapshot(opened.workspace)).not.toBeNull();
+  expect(getAdmittedVideoWorkspaceDocument(opened.workspace)).toEqual(expectedDoc);
+  expect(cloneAdmittedVideoWorkspace(opened.workspace)).not.toBeNull();
+
+  const opening = await readVideoWorkspaceOpening({
+    aggregateId: id,
+    source,
+    expectedSourceAssetId: base.workspace.sourceAssetId,
+  });
+  expect(opening.snapshot.storageFormatVersion).toBe(6);
+  expect(opening.snapshot.workspace.history).toHaveLength(520);
+  expect(getAdmittedVideoWorkspaceSnapshot(opening.snapshot.workspace)).not.toBeNull();
+  expect(getAdmittedVideoWorkspaceDocument(opening.snapshot.workspace)).toEqual(expectedDoc);
+  expect(cloneAdmittedVideoWorkspace(opening.snapshot.workspace)).not.toBeNull();
+
+  // Safety: missing ordinal -1 refuses cold read and opening.
+  rows
+    .get('video_workspace_history')!
+    .delete(JSON.stringify([id, WORKSPACE_CURRENT_DOCUMENT_ORDINAL]));
+  await expect(readVideoWorkspace(id)).rejects.toMatchObject({ code: 'invalid' });
+  await expect(
+    readVideoWorkspaceOpening({
+      aggregateId: id,
+      source,
+      expectedSourceAssetId: base.workspace.sourceAssetId,
+    })
+  ).rejects.toMatchObject({ code: 'invalid' });
+});
 
 // Exercise rollover and refusal with a small budget; actual defaults have browser capacity proof.
 vi.mock('../../../features/editor-history/policy', async (load) => ({

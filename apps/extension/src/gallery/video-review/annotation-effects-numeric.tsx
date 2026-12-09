@@ -28,6 +28,7 @@ export function AnnotationNumeric(props: {
   const active = useRef(false);
   const cancelled = useRef(false);
   const frozen = useRef<Scrub | undefined>(undefined);
+  const previewed = useRef<{ id: string; value: number } | null>(null);
   const preview = (value: number) => {
     if (props.disabled || cancelled.current) return false;
     const patch = props.patch(value);
@@ -38,6 +39,7 @@ export function AnnotationNumeric(props: {
       frozen.current = props.scrub;
     }
     props.editor.previewGesture(patch);
+    previewed.current = { id: props.id, value };
     return true;
   };
   const cancel = () => {
@@ -45,6 +47,7 @@ export function AnnotationNumeric(props: {
     if (active.current) props.editor.cancelGesture();
     active.current = false;
     frozen.current = undefined;
+    previewed.current = null;
   };
   return (
     <div
@@ -83,9 +86,16 @@ export function AnnotationNumeric(props: {
         onPreviewValue={preview}
         onCancelValue={cancel}
         onCommitValue={(value) => {
-          if (!preview(value)) return;
+          if (props.disabled || cancelled.current) return;
+          const alreadyPreviewed =
+            active.current &&
+            previewed.current !== null &&
+            previewed.current.id === props.id &&
+            Object.is(previewed.current.value, value);
+          if (!alreadyPreviewed && !preview(value)) return;
           active.current = false;
           frozen.current = undefined;
+          previewed.current = null;
           void props.editor.commitGesture();
         }}
       />

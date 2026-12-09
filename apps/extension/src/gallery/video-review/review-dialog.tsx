@@ -30,7 +30,8 @@ export function ReviewDialog({ children }: { children: ReactNode }) {
           committingField.current = false;
           const target = reviewKeyboardTarget(event.nativeEvent);
           if (!target) {
-            delete event.currentTarget.dataset['playbackFocus'];
+            if ('playbackFocus' in event.currentTarget.dataset)
+              delete event.currentTarget.dataset['playbackFocus'];
             return;
           }
           if (
@@ -42,7 +43,8 @@ export function ReviewDialog({ children }: { children: ReactNode }) {
           ) {
             if (focusReviewRegion(target, event.shiftKey)) {
               event.preventDefault();
-              delete event.currentTarget.dataset['playbackFocus'];
+              if ('playbackFocus' in event.currentTarget.dataset)
+                delete event.currentTarget.dataset['playbackFocus'];
             }
             return;
           }
@@ -60,7 +62,8 @@ export function ReviewDialog({ children }: { children: ReactNode }) {
             return;
           }
           if (event.key === 'Tab' || reviewOwnsNavigation(target)) {
-            delete event.currentTarget.dataset['playbackFocus'];
+            if ('playbackFocus' in event.currentTarget.dataset)
+              delete event.currentTarget.dataset['playbackFocus'];
           } else if (
             [' ', 'ArrowLeft', 'ArrowRight'].includes(event.key) &&
             !event.altKey &&
@@ -68,7 +71,8 @@ export function ReviewDialog({ children }: { children: ReactNode }) {
             !event.metaKey &&
             !event.nativeEvent.isComposing
           ) {
-            event.currentTarget.dataset['playbackFocus'] = 'true';
+            if (event.currentTarget.dataset['playbackFocus'] !== 'true')
+              event.currentTarget.dataset['playbackFocus'] = 'true';
           }
         }}
         onKeyUpCapture={() => {
@@ -82,7 +86,8 @@ export function ReviewDialog({ children }: { children: ReactNode }) {
         }}
         onPointerDownCapture={(event) => {
           committingField.current = false;
-          event.currentTarget.dataset['playbackFocus'] = 'true';
+          if (event.currentTarget.dataset['playbackFocus'] !== 'true')
+            event.currentTarget.dataset['playbackFocus'] = 'true';
         }}
         aria-label={translate('gallery.videoReview.title')}
         style={{

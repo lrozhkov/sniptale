@@ -49,8 +49,10 @@ import {
   reviewPreviewSceneKey,
   reviewPreviewPreparationKey,
   activeReviewPreviewScene,
+  sameReviewPreviewCameraKey,
   sameReviewPreviewSceneKey,
   sameReviewPreviewSceneSourceFilters,
+  sameReviewPreviewZoomRegionScalars,
   type PreviewSceneKey,
   type PreviewScene as Scene,
   type PreviewSceneDimensions as Dimensions,
@@ -302,6 +304,35 @@ function prepareSceneCameraPlans({ scene, dimensions }: PreparedScene) {
   // Raster composition and canonical exposure use distinct geometry cache entries.
   prepareReviewCameraPlans(scene.zoomRegions, scene);
   prepareReviewCameraPlans(scene.zoomRegions, { ...scene, output: dimensions.backing });
+}
+
+type AnnotationTextClips = NonNullable<Scene['annotationEffects']>['lane']['textClips'];
+
+function collectAnnotationTextFonts(clips: AnnotationTextClips): Set<string> | null {
+  if (!clips?.length) return null;
+  let fonts: Set<string> | null = null;
+  for (const clip of clips) {
+    const appearance = clip.appearance;
+    if (!clip.enabled || !clip.text.trim() || !appearance || appearance.family === 'legacy')
+      continue;
+    if (!fonts) fonts = new Set();
+    fonts.add(`${appearance.family}:${appearance.weight}`);
+  }
+  return fonts;
+}
+
+function hasPreparedAnnotationTextFonts(
+  previousClips: AnnotationTextClips,
+  nextClips: AnnotationTextClips
+): boolean {
+  const required = collectAnnotationTextFonts(nextClips);
+  if (!required) return true;
+  const prepared = collectAnnotationTextFonts(previousClips);
+  if (!prepared) return false;
+  for (const key of required) {
+    if (!prepared.has(key)) return false;
+  }
+  return true;
 }
 
 function validSize(size: Size) {
@@ -2900,41 +2931,86 @@ export function createReviewPreviewRenderer(args: {
           captured.prepared.scene,
           scene
         );
-        const sourceStylesChanged =
-          captured.prepared.scene.sourceStyles !== scene.sourceStyles ||
-          Boolean(captured.prepared.scene.sourceStyles?.length) !==
-            Boolean(scene.sourceStyles?.length);
         const prepared = {
           generation: ++generation,
           scene: captureScene(scene),
-          dimensions: structuredClone(dimensions),
+          dimensions: captured.prepared.dimensions,
         };
-        if (sourceStylesChanged) {
-          retainStyleAssetsForScene(captured.assets, prepared.scene, prepared.dimensions);
+        const sourceStylesChanged =
+          captured.prepared.scene.sourceStyles !== prepared.scene.sourceStyles &&
+          (Boolean(captured.prepared.scene.sourceStyles?.length) ||
+            Boolean(prepared.scene.sourceStyles?.length));
+        const cameraChanged =
+          !sameReviewPreviewCameraKey(captured.key, key) ||
+          !sameReviewPreviewZoomRegionScalars(
+            captured.prepared.scene.zoomRegions,
+            prepared.scene.zoomRegions
+          );
+        const cameraContextChanged =
+          prepared.scene.zoomRegions.length !== captured.prepared.scene.zoomRegions.length ||
+          prepared.scene.zoomRegions.some(
+            (region, index) =>
+              region.cursorFocus !== captured.prepared.scene.zoomRegions[index]?.cursorFocus
+          );
+        if (cameraChanged || cameraContextChanged) {
+          prepareSceneCameraPlans(prepared);
         }
-        prepareSceneCameraPlans(prepared);
+        const captionsEnabled = Boolean(prepared.scene.captions?.settings?.enabled);
+        const captionsNeedRefresh = captionsEnabled && (!captured.assets.captions || cameraChanged);
+        const fontsNeedRefresh = !hasPreparedAnnotationTextFonts(
+          captured.prepared.scene.annotationEffects?.lane.textClips,
+          prepared.scene.annotationEffects?.lane.textClips
+        );
+        if (!captionsNeedRefresh && !fontsNeedRefresh) {
+          signal.throwIfAborted();
+          if (disposed || current !== captured) throw new Error('Preview scene is stale.');
+          if (sourceStylesChanged) {
+            retainStyleAssetsForScene(captured.assets, prepared.scene, prepared.dimensions);
+          }
+          if (sourceFiltersChanged || sourceStylesChanged || cameraChanged) {
+            admitRender(
+              args.allocation,
+              prepared,
+              captured.assets,
+              undefined,
+              undefined,
+              false,
+              args.exportEnhancer
+            );
+          }
+          current = { ...captured, prepared, key, revision };
+          preparedSource = sourceScene;
+          return lease(prepared, current.assets, signal);
+        }
         const controller = new AbortController();
         captionRefresh = controller;
         const abort = () => controller.abort(signal.reason);
         signal.addEventListener('abort', abort, { once: true });
         try {
-          const refresh = prepareRetainedSceneCaptions(
-            prepared,
-            captured.assets,
-            args.resources,
-            args.allocation,
-            controller.signal
-          );
+          const refresh = captionsNeedRefresh
+            ? prepareRetainedSceneCaptions(
+                prepared,
+                captured.assets,
+                args.resources,
+                args.allocation,
+                controller.signal
+              )
+            : null;
           const [captions] = await Promise.all([
             refresh ?? captured.assets.captions,
-            prepareReviewAnnotationTextFonts(
-              scene.annotationEffects?.lane.textClips,
-              controller.signal
-            ),
+            fontsNeedRefresh
+              ? prepareReviewAnnotationTextFonts(
+                  prepared.scene.annotationEffects?.lane.textClips,
+                  controller.signal
+                )
+              : undefined,
           ]);
           controller.signal.throwIfAborted();
           if (disposed || current !== captured) throw new Error('Preview scene is stale.');
-          if (refresh || sourceFiltersChanged || sourceStylesChanged)
+          if (sourceStylesChanged) {
+            retainStyleAssetsForScene(captured.assets, prepared.scene, prepared.dimensions);
+          }
+          if (refresh || sourceFiltersChanged || sourceStylesChanged || cameraChanged)
             admitRender(
               args.allocation,
               prepared,

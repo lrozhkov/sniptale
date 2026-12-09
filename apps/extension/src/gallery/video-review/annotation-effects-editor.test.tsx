@@ -14,6 +14,7 @@ import { useReviewAdvanced } from './use-advanced';
 import { useReviewSnapshot } from './use-session';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
 import { useReviewAnnotationEffects } from './annotation-effects-editor';
+import { AnnotationNumeric } from './annotation-effects-numeric';
 import { ReviewAnnotationInspector } from './annotation-effects-inspector';
 import { translate } from '../../platform/i18n';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
@@ -1892,4 +1893,65 @@ it('coalesces addText, duplicate, and remove bursts until idle with separate und
   expect(editor.lane?.instances.map((item) => item.id)).toEqual(['first']);
   expect(editor.lane?.textClips ?? []).toHaveLength(0);
   expect(save).toHaveBeenCalledTimes(1);
+});
+
+it('retains previewLane object identity across unrelated rerenders during an active field gesture', () => {
+  const { render } = setup();
+  act(() => {
+    expect(editor.beginGesture('first', 'field')).toBe(true);
+    editor.previewGesture({ phaseTempo: { enter: 1.5 } });
+  });
+  const activePreview = editor.previewLane;
+  expect(activePreview).not.toBe(editor.lane);
+  expect(
+    (activePreview?.instances[0] as { phaseTempo?: { enter?: number } } | undefined)?.phaseTempo
+  ).toEqual({ enter: 1.5 });
+  act(() => render());
+  expect(editor.previewLane).toBe(activePreview);
+});
+
+it('skips a duplicate previewGesture when committing a stepper click with the same previewed value', () => {
+  setup();
+  const mockEditor = {
+    beginGesture: vi.fn(() => true),
+    previewGesture: vi.fn(),
+    commitGesture: vi.fn(async () => true),
+    cancelGesture: vi.fn(),
+  } as unknown as ReturnType<typeof useReviewAnnotationEffects>;
+
+  act(() =>
+    root.render(
+      <AnnotationNumeric
+        editor={mockEditor}
+        id="first"
+        label="Radius"
+        value={10}
+        min={0}
+        max={100}
+        step={1}
+        stepperPlacement="sides"
+        patch={(next) => ({ controls: { radius: next } })}
+        disabled={false}
+      />
+    )
+  );
+
+  const increase = host.querySelector<HTMLButtonElement>('button[aria-label="Radius increase"]');
+  expect(increase).not.toBeNull();
+  const down = new MouseEvent('pointerdown', { bubbles: true, button: 0 });
+  Object.defineProperty(down, 'pointerId', { value: 1 });
+  act(() => {
+    increase!.dispatchEvent(down);
+  });
+  expect(mockEditor.beginGesture).toHaveBeenCalledTimes(1);
+  expect(mockEditor.previewGesture).toHaveBeenCalledTimes(1);
+  expect(mockEditor.previewGesture).toHaveBeenLastCalledWith({ controls: { radius: 11 } });
+
+  const up = new MouseEvent('pointerup', { bubbles: true, button: 0 });
+  Object.defineProperty(up, 'pointerId', { value: 1 });
+  act(() => {
+    window.dispatchEvent(up);
+  });
+  expect(mockEditor.previewGesture).toHaveBeenCalledTimes(1);
+  expect(mockEditor.commitGesture).toHaveBeenCalledTimes(1);
 });

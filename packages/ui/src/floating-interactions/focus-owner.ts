@@ -107,7 +107,10 @@ export function createFloatingFocusOwner(
     }
     syncedRoot = nextRoot;
     if (syncedRoot) {
-      syncedRoot.setAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE, getModality());
+      const modality = getModality();
+      if (syncedRoot.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE) !== modality) {
+        syncedRoot.setAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE, modality);
+      }
     }
   };
 
