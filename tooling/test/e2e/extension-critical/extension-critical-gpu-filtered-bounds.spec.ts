@@ -36,7 +36,10 @@ test('filtered sparse groups preserve full-scissor pixels and faint convolution 
                   builder.onLoad({ filter: /[/\\]gpu-preview-bounds\.ts$/ }, () => ({
                     contents:
                       'export function createGpuPreviewDrawBounds(){' +
-                      'return(_layer,output)=>[0,0,output.width,output.height]}',
+                      'return(_layer,output)=>[0,0,output.width,output.height]}\n' +
+                      'export function computePassOccluders(layers){' +
+                      'return new Array(layers.length).fill(null)}\n' +
+                      'export function subtractOpaqueRect(scissor){return[scissor]}',
                     loader: 'ts',
                   }));
                 },

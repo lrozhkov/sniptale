@@ -17,7 +17,11 @@ import type {
   GpuPreviewPaintSource,
   GpuPreviewSpotlightDimRegion,
 } from './gpu-preview-types';
-import { createGpuPreviewDrawBounds } from './gpu-preview-bounds';
+import {
+  computePassOccluders,
+  createGpuPreviewDrawBounds,
+  subtractOpaqueRect,
+} from './gpu-preview-bounds';
 import { createGpuPreviewFilter, type createGpuPreviewFilterProgram } from './gpu-preview-filter';
 import {
   createGpuPreviewCssFilter,
@@ -909,8 +913,29 @@ export async function createGpuPreviewSlot({
           },
         ],
       });
+      const passOccluders = computePassOccluders(layers, output, logical, (layer) =>
+        imageFilterPlans.has(layer)
+      );
       let destinationCoverage: [number, number, number, number] = [0, 0, 0, 0];
       layers.forEach((layer, index) => {
+        const scissor = drawBounds(layer, output, logical, destinationCoverage);
+        if (layer.blend !== 'mask' && layer.blend !== 'erase' && layer.blend !== 'atop') {
+          const [x, y, width, height] = destinationCoverage;
+          if (width === 0 || height === 0) destinationCoverage = scissor;
+          else if (scissor[2] > 0 && scissor[3] > 0) {
+            const left = Math.min(x, scissor[0]),
+              top = Math.min(y, scissor[1]);
+            destinationCoverage = [
+              left,
+              top,
+              Math.max(x + width, scissor[0] + scissor[2]) - left,
+              Math.max(y + height, scissor[1] + scissor[3]) - top,
+            ];
+          }
+        }
+        const occluder = passOccluders[index] ?? null;
+        const strips = occluder ? subtractOpaqueRect(scissor, occluder) : [scissor];
+        if (!strips.length) return;
         const slot = uniformIndex++;
         let uniform = uniforms[slot];
         if (!uniform) {
@@ -987,23 +1012,11 @@ export async function createGpuPreviewSlot({
               : undefined;
           pass.setBindGroup(0, group);
         }
-        const scissor = drawBounds(layer, output, logical, destinationCoverage);
-        pass.setScissorRect(...scissor);
-        if (layer.blend !== 'mask' && layer.blend !== 'erase' && layer.blend !== 'atop') {
-          const [x, y, width, height] = destinationCoverage;
-          if (width === 0 || height === 0) destinationCoverage = scissor;
-          else if (scissor[2] > 0 && scissor[3] > 0) {
-            const left = Math.min(x, scissor[0]),
-              top = Math.min(y, scissor[1]);
-            destinationCoverage = [
-              left,
-              top,
-              Math.max(x + width, scissor[0] + scissor[2]) - left,
-              Math.max(y + height, scissor[1] + scissor[3]) - top,
-            ];
-          }
+        const vertices = layer.border ? 24 : 3;
+        for (const strip of strips) {
+          pass.setScissorRect(...strip);
+          pass.draw(vertices);
         }
-        pass.draw(layer.border ? 24 : 3);
       });
       pass.end();
     };

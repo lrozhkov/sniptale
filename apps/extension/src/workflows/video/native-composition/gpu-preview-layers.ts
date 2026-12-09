@@ -140,6 +140,7 @@ export async function buildNativeGpuPreviewLayers(args: {
   spotlightMaterial?: SceneSpotlightMaterialSource;
   sourceMask?: NativeGpuSourceMaterial;
   sourceDecoration?: NativeGpuSourceMaterial;
+  sourceHeader?: NativeGpuSourceMaterial;
   annotationMask?: NativeGpuSourceMaterial;
   snapshotGroup?: (group: GpuPreviewGroup) => Promise<ImageBitmap>;
   inputComposition?: EffectRuntimeInputComposition;
@@ -501,6 +502,7 @@ export async function buildNativeGpuPreviewLayers(args: {
     retain: (lease) => retained.push(lease),
     ...(args.sourceMask ? { sourceMask: args.sourceMask } : {}),
     ...(args.sourceDecoration ? { sourceDecoration: args.sourceDecoration } : {}),
+    ...(args.sourceHeader ? { sourceHeader: args.sourceHeader } : {}),
   });
   const paintLayers = (
     layers: readonly Layer[],

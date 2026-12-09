@@ -300,6 +300,7 @@ export function createNativeGpuPreviewRenderer(
       let capturedSources: ReturnType<typeof captureNativePreviewSources> = null;
       let inputDeviceFailure: GpuPreviewDeviceError | undefined;
       let plan: Awaited<ReturnType<typeof buildNativeGpuPreviewLayers>> | undefined;
+      let decoration: ReturnType<typeof materials.decoration> | undefined;
       let artwork: HTMLCanvasElement | undefined;
       let bordersArtwork: HTMLCanvasElement | undefined;
       const inks = new Map<string, ReturnType<typeof materials.borderInk>>();
@@ -407,9 +408,10 @@ export function createNativeGpuPreviewRenderer(
             ...admittedVisualWindowHeader(layer.clip, input.imageBank, false),
           };
           const window = getFittedMediaWindowFrame(fitted);
+          decoration = materials.decoration(input, layer, source, inverse);
           layers = [
             ...(backdrop ? [backdrop] : []),
-            ...materials.decoration(input, layer, source, inverse),
+            ...decoration.layers,
             {
               source,
               rect: getFittedMediaContentFrame(fitted),
@@ -448,6 +450,7 @@ export function createNativeGpuPreviewRenderer(
             spotlightMaterial: spotlightMaterials.acquire,
             sourceMask: materials.sourceMask,
             sourceDecoration: materials.sourceDecoration,
+            sourceHeader: materials.sourceHeader,
             annotationMask: materials.annotationMask,
             input,
             passes,
@@ -638,6 +641,7 @@ export function createNativeGpuPreviewRenderer(
             capturedSources?.release();
             preparedEffects?.release();
             plan?.release();
+            decoration?.release();
             for (const ink of inks.values()) ink.release();
             if (artwork) artwork.width = artwork.height = 0;
             if (bordersArtwork) bordersArtwork.width = bordersArtwork.height = 0;
@@ -705,6 +709,7 @@ async function composeNativeGpuEffectInput(args: {
       spotlightMaterial: args.spotlightMaterial,
       sourceMask: materials.sourceMask,
       sourceDecoration: materials.sourceDecoration,
+      sourceHeader: materials.sourceHeader,
       annotationMask: materials.annotationMask,
       input: { ...input, currentTime: request.time ?? input.currentTime },
       passes: {

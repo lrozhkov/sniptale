@@ -7,7 +7,11 @@ import { resolveVideoWindowMedia } from '../../../features/video/composition/dra
 import { resolveVideoMediaShadowParams } from '../../../features/video/composition/canvas/media-shadow';
 
 import { buildNativeGpuPreviewLayers } from './gpu-preview-layers';
-import { nativeGpuWindowHeader, paintNativeGpuDecoration } from './gpu-preview-video';
+import {
+  nativeGpuWindowHeader,
+  nativeGpuWindowHeaderKey,
+  paintNativeGpuDecoration,
+} from './gpu-preview-video';
 import { getFittedMediaWindowFrame } from '../../../features/video/composition/draw/fitted-media';
 import { roundedWindowRadius } from '../../../features/video/project/window-geometry';
 
@@ -411,6 +415,17 @@ function decorationLayer(
   };
 }
 
+const documentIds = new WeakMap<Document, number>();
+let nextDocumentId = 1;
+function documentId(ownerDocument: Document): number {
+  let id = documentIds.get(ownerDocument);
+  if (!id) {
+    id = nextDocumentId++;
+    documentIds.set(ownerDocument, id);
+  }
+  return id;
+}
+
 /** Adapt the shared immutable-value lease to canonical Native source-plane artwork. */
 function createSourceMaterials(cacheKey: string) {
   const owner = createRetainedRasterMaterialOwner<HTMLCanvasElement>();
@@ -419,9 +434,14 @@ function createSourceMaterials(cacheKey: string) {
       ownerDocument: Document,
       bounds: GpuPreviewLayer['rect'],
       key: string,
-      paint: (context: CanvasRenderingContext2D) => void
+      paint: (context: CanvasRenderingContext2D) => void,
+      identity: object = ownerDocument
     ) {
-      const material = owner.borrow(ownerDocument, JSON.stringify([bounds, key]), () => {
+      const materialKey =
+        identity === ownerDocument
+          ? JSON.stringify([bounds, key])
+          : JSON.stringify([documentId(ownerDocument), bounds, key]);
+      const material = owner.borrow(identity, materialKey, () => {
         const raster = createRaster(ownerDocument);
         try {
           raster.canvas.width = bounds.width;
@@ -457,16 +477,17 @@ function createSourceMaterials(cacheKey: string) {
 export function createNativeGpuPreviewMaterials() {
   let background: RetainedRaster | null = null;
   let decoration: RetainedRaster | null = null;
-  let header: RetainedRaster | null = null;
   let presentationBackground: RetainedRaster | null = null;
   let depthPlan: RetainedDepthPlan | null = null;
   const sourceMaskMaterials = createSourceMaterials('native-source-mask');
   const sourceDecorationMaterials = createSourceMaterials('native-source-decoration');
+  const sourceHeaderMaterials = createSourceMaterials('native-header');
   const annotationMaskMaterials = createSourceMaterials('native-annotation-mask');
   const borderMaterials = createSourceMaterials('native-border-ink');
   return {
     sourceMask: sourceMaskMaterials.acquire,
     sourceDecoration: sourceDecorationMaterials.acquire,
+    sourceHeader: sourceHeaderMaterials.acquire,
     annotationMask: annotationMaskMaterials.acquire,
     borderInk(document: Document, color: string) {
       return borderMaterials.acquire(
@@ -509,51 +530,53 @@ export function createNativeGpuPreviewMaterials() {
         frame: layer,
       };
       const image = media.windowHeaderImage;
-      if (!image) return shadows;
-      header ??= createRaster(input.canvas.ownerDocument);
-      const raster = header;
-      const key = JSON.stringify([
-        layer.clip.windowHeader,
-        image.naturalWidth,
-        image.naturalHeight,
-      ]);
-      const artwork = nativeGpuWindowHeader(
-        media,
-        (paint, _padded, bounds) => {
-          if (!bounds) throw new Error('Header raster dimensions are unavailable.');
-          if (raster.key !== key || raster.image !== image) {
-            raster.canvas.width = bounds.width;
-            raster.canvas.height = bounds.height;
-            paint(raster.context);
-            raster.key = key;
-            raster.image = image;
-            raster.revision++;
-          }
-          return {
-            source: raster.canvas,
-            rect: bounds,
-            inverse: IDENTITY,
-            cache: { key: 'native-header', revision: raster.revision },
-          };
-        },
-        inverse
-      );
-      if (!artwork) return shadows;
-      const window = getFittedMediaWindowFrame(media);
-      return [
-        ...shadows,
-        {
-          ...artwork,
-          clip: {
-            rect: window,
-            radius: roundedWindowRadius(
-              window.width,
-              window.height,
-              layer.clip.windowCornerRadius ?? 0
-            ),
+      if (!image) return { layers: shadows, release() {} };
+      let lease: { release(): void } | undefined;
+      try {
+        const artwork = nativeGpuWindowHeader(
+          media,
+          (paint, _padded, bounds) => {
+            if (!bounds) throw new Error('Header raster dimensions are unavailable.');
+            const borrowed = sourceHeaderMaterials.acquire(
+              input.canvas.ownerDocument,
+              bounds,
+              nativeGpuWindowHeaderKey(layer, image),
+              paint,
+              image
+            );
+            lease = borrowed;
+            return borrowed.layer;
           },
-        },
-      ];
+          inverse
+        );
+        if (!artwork) {
+          lease?.release();
+          return { layers: shadows, release() {} };
+        }
+        const window = getFittedMediaWindowFrame(media);
+        return {
+          layers: [
+            ...shadows,
+            {
+              ...artwork,
+              clip: {
+                rect: window,
+                radius: roundedWindowRadius(
+                  window.width,
+                  window.height,
+                  layer.clip.windowCornerRadius ?? 0
+                ),
+              },
+            },
+          ],
+          release() {
+            lease?.release();
+          },
+        };
+      } catch (error) {
+        lease?.release();
+        throw error;
+      }
     },
     async depth(
       args: Parameters<typeof buildNativeGpuPreviewLayers>[0],
@@ -590,13 +613,14 @@ export function createNativeGpuPreviewMaterials() {
     dispose() {
       sourceMaskMaterials.dispose();
       sourceDecorationMaterials.dispose();
+      sourceHeaderMaterials.dispose();
       annotationMaskMaterials.dispose();
       borderMaterials.dispose();
       depthPlan?.plan.release();
       depthPlan = null;
-      for (const raster of [background, decoration, header, presentationBackground])
+      for (const raster of [background, decoration, presentationBackground])
         if (raster) raster.canvas.width = raster.canvas.height = 0;
-      background = decoration = header = presentationBackground = null;
+      background = decoration = presentationBackground = null;
     },
   };
 }

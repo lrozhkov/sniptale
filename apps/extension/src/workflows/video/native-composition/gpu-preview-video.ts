@@ -66,8 +66,21 @@ export type NativeGpuSourceMaterial = (
   ownerDocument: Document,
   bounds: GpuPreviewLayer['rect'],
   key: string,
-  paint: (context: CanvasRenderingContext2D) => void
+  paint: (context: CanvasRenderingContext2D) => void,
+  identity?: object
 ) => { layer: GpuPreviewLayer; release(): void };
+
+/** Canonical cache key for retained window-header pixels; paired with the HTMLImageElement identity. */
+export function nativeGpuWindowHeaderKey(layer: VideoLayer, image: HTMLImageElement): string {
+  return JSON.stringify([
+    layer.clipId,
+    layer.clip.assetId,
+    layer.clip.windowHeader,
+    image.currentSrc || image.src,
+    image.naturalWidth,
+    image.naturalHeight,
+  ]);
+}
 
 /** Immutable source artwork is shared only by derived draws of the same resolved layer. */
 interface NativeGpuVideoSourceBody {
@@ -158,6 +171,12 @@ function buildNativeGpuVideoLayers(args: {
     key: string,
     paint: (context: CanvasRenderingContext2D) => void
   ) => GpuPreviewLayer;
+  sourceHeader?: (
+    bounds: GpuPreviewLayer['rect'],
+    key: string,
+    paint: (context: CanvasRenderingContext2D) => void,
+    identity: object
+  ) => GpuPreviewLayer;
   groupLayer: (
     layers: readonly GpuPreviewLayer[],
     padded?: boolean,
@@ -246,7 +265,22 @@ function buildNativeGpuVideoLayers(args: {
       layer.effectActionsOnly &&
       !layer.actions?.some((action) => action.gestureFeedback?.effect === 'magnify')
         ? null
-        : nativeGpuWindowHeader(media, raster, sourceInverse);
+        : nativeGpuWindowHeader(
+            media,
+            args.sourceHeader && media.windowHeaderImage
+              ? (paint, _padded, bounds) => {
+                  if (!bounds) throw new Error('Header raster dimensions are unavailable.');
+                  const image = media.windowHeaderImage!;
+                  return args.sourceHeader!(
+                    bounds,
+                    nativeGpuWindowHeaderKey(layer, image),
+                    paint,
+                    image
+                  );
+                }
+              : raster,
+            sourceInverse
+          );
     if (header && args.headerLayer) header = args.headerLayer(header);
     const paintMask = (context: CanvasRenderingContext2D) => {
       traceWindow(context);
@@ -618,6 +652,7 @@ export function createNativeGpuVideoLayerBuilder(args: {
   density(value: number): void;
   sourceMask?: NativeGpuSourceMaterial;
   sourceDecoration?: NativeGpuSourceMaterial;
+  sourceHeader?: NativeGpuSourceMaterial;
 }) {
   const demands = new WeakMap<object, { demand: string; build(demand: string): GpuPreviewLayer }>();
   const forDemand = (layers: readonly GpuPreviewLayer[], prefix: string): GpuPreviewLayer[] =>
@@ -648,6 +683,18 @@ export function createNativeGpuVideoLayerBuilder(args: {
       args.retain(lease);
       return lease.layer;
     };
+  const headerMaterial = args.sourceHeader
+    ? (
+        bounds: GpuPreviewLayer['rect'],
+        key: string,
+        paint: (context: CanvasRenderingContext2D) => void,
+        identity: object
+      ) => {
+        const lease = args.sourceHeader!(args.ownerDocument, bounds, key, paint, identity);
+        args.retain(lease);
+        return lease.layer;
+      }
+    : undefined;
   const build = (
     layer: VideoLayer,
     sourceOwner: VideoLayer,
@@ -825,6 +872,7 @@ export function createNativeGpuVideoLayerBuilder(args: {
       spotlight: args.spotlight,
       ...(args.sourceMask ? { sourceMask: material(args.sourceMask) } : {}),
       ...(args.sourceDecoration ? { sourceDecoration: material(args.sourceDecoration) } : {}),
+      ...(headerMaterial ? { sourceHeader: headerMaterial } : {}),
     });
   };
   return Object.assign(build, {

@@ -1475,3 +1475,169 @@ it('withdraws a cut before the shared device finishes opening and serves its nex
   expect(f.create).toHaveBeenCalledOnce();
   expect(f.dispose).toHaveBeenCalledOnce();
 });
+
+function spyHeaderImageDraws(image: HTMLImageElement) {
+  const draws: { canvas: HTMLCanvasElement; args: unknown[] }[] = [];
+  const contextSpies: { mockRestore(): void }[] = [];
+  const wrappedContexts = new WeakSet<CanvasRenderingContext2D>();
+  const originalGetContext = HTMLCanvasElement.prototype.getContext;
+  const getContextSpy = vi
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockImplementation(function (this: HTMLCanvasElement, contextId: string, options?: unknown) {
+      const context = originalGetContext.call(this, contextId, options);
+      if (
+        contextId === '2d' &&
+        context &&
+        'drawImage' in context &&
+        !wrappedContexts.has(context)
+      ) {
+        wrappedContexts.add(context);
+        const originalDrawImage = context.drawImage;
+        contextSpies.push(
+          vi.spyOn(context, 'drawImage').mockImplementation((...drawArgs: unknown[]) => {
+            if (drawArgs[0] === image) {
+              draws.push({ canvas: this, args: drawArgs });
+              return;
+            }
+            Reflect.apply(originalDrawImage, context, drawArgs);
+          })
+        );
+      }
+      return context;
+    } as HTMLCanvasElement['getContext']);
+  return {
+    draws,
+    restore() {
+      for (const spy of contextSpies.splice(0)) spy.mockRestore();
+      getContextSpy.mockRestore();
+    },
+  };
+}
+
+it('reuses the single retained header across general-plan frames and direct-to-general transitions', async () => {
+  const f = fixture();
+  const layer = f.passes.overlayFrame.visualLayers[0];
+  if (layer?.kind !== 'video') throw new Error('Expected video');
+  layer.clip.windowHeader = DEFAULT_WINDOW_HEADER;
+  const image = document.createElement('img');
+  Object.defineProperties(image, {
+    naturalWidth: { value: 931 },
+    naturalHeight: { value: 50 },
+    complete: { value: true },
+  });
+  f.input.imageBank[windowHeaderImageKey(layer.clip.id, DEFAULT_WINDOW_HEADER)] = image;
+  const headerDraws = spyHeaderImageDraws(image);
+  const findHeader = (
+    layers: readonly import('../../../features/video/composition/canvas/gpu-preview').GpuPreviewLayer[]
+  ):
+    | import('../../../features/video/composition/canvas/gpu-preview').GpuPreviewLayer
+    | undefined => {
+    for (const node of layers) {
+      if (node.clampSourceEdges?.includes('bottom')) return node;
+      if ('kind' in node.source && node.source.kind === 'group') {
+        const match = findHeader(node.source.layers);
+        if (match) return match;
+      }
+    }
+    return undefined;
+  };
+  try {
+    // 1. Direct fast path.
+    expect(await f.owner.render(f.input, f.passes, f.finish, () => false)).toBe(true);
+    const directHeader = findHeader(f.render.mock.calls[0]![0].layers);
+    expect(directHeader?.cache?.key).toBe('native-header');
+    expect(headerDraws.draws).toHaveLength(1);
+    expect(headerDraws.draws[0]?.canvas).toBe(directHeader?.source);
+
+    // 2. General plan (sourceContentTransform disqualifies direct fast path).
+    layer.sourceContentTransform = [1.5, 0, -1, 0, 1.5, -0.5, 0, 0, 1];
+    expect(await f.owner.render(f.input, f.passes, f.finish, () => false)).toBe(true);
+    const generalFirst = findHeader(f.render.mock.calls[1]![0].layers);
+    expect(generalFirst?.source).toBe(directHeader?.source);
+    expect(generalFirst?.cache).toEqual(directHeader?.cache);
+
+    // 3. Consecutive general-plan frame reuses same header without repaint.
+    expect(
+      await f.owner.render({ ...f.input, currentTime: 1.1 }, f.passes, f.finish, () => false)
+    ).toBe(true);
+    const generalSecond = findHeader(f.render.mock.calls[2]![0].layers);
+    expect(generalSecond?.source).toBe(directHeader?.source);
+    expect(generalSecond?.cache).toEqual(directHeader?.cache);
+
+    // 4. Transition back to direct fast path reuses the same header.
+    delete layer.sourceContentTransform;
+    expect(await f.owner.render(f.input, f.passes, f.finish, () => false)).toBe(true);
+    const directAgain = findHeader(f.render.mock.calls[3]![0].layers);
+    expect(directAgain?.source).toBe(directHeader?.source);
+    expect(directAgain?.cache).toEqual(directHeader?.cache);
+    expect(headerDraws.draws).toHaveLength(1);
+
+    if (!(directHeader?.source instanceof HTMLCanvasElement))
+      throw new Error('Expected header raster');
+    expect([directHeader.source.width, directHeader.source.height]).toEqual([931, 50]);
+    f.owner.dispose();
+    expect([directHeader.source.width, directHeader.source.height]).toEqual([0, 0]);
+  } finally {
+    headerDraws.restore();
+  }
+});
+
+it('releases retained header leases cleanly on abort and zeros pixels after disposal', async () => {
+  const f = fixture();
+  const layer = f.passes.overlayFrame.visualLayers[0];
+  if (layer?.kind !== 'video') throw new Error('Expected video');
+  layer.clip.windowHeader = DEFAULT_WINDOW_HEADER;
+  layer.sourceContentTransform = [1.2, 0, 0, 0, 1.2, 0, 0, 0, 1];
+  const image = document.createElement('img');
+  Object.defineProperties(image, {
+    naturalWidth: { value: 931 },
+    naturalHeight: { value: 50 },
+    complete: { value: true },
+  });
+  f.input.imageBank[windowHeaderImageKey(layer.clip.id, DEFAULT_WINDOW_HEADER)] = image;
+  const headerDraws = spyHeaderImageDraws(image);
+  const findHeader = (
+    layers: readonly import('../../../features/video/composition/canvas/gpu-preview').GpuPreviewLayer[]
+  ):
+    | import('../../../features/video/composition/canvas/gpu-preview').GpuPreviewLayer
+    | undefined => {
+    for (const node of layers) {
+      if (node.clampSourceEdges?.includes('bottom')) return node;
+      if ('kind' in node.source && node.source.kind === 'group') {
+        const match = findHeader(node.source.layers);
+        if (match) return match;
+      }
+    }
+    return undefined;
+  };
+  try {
+    const controller = new AbortController();
+    f.input.signal = controller.signal;
+    const fence = Promise.withResolvers<ImageBitmap>();
+    f.render.mockReturnValueOnce(fence.promise);
+    const pending = f.owner.render(f.input, f.passes, f.finish, () => false);
+    await vi.waitFor(() => expect(f.render).toHaveBeenCalledOnce());
+    const abortedHeader = findHeader(f.render.mock.calls[0]![0].layers);
+    if (!(abortedHeader?.source instanceof HTMLCanvasElement))
+      throw new Error('Expected header raster');
+    expect(abortedHeader.source.width).toBe(931);
+    controller.abort();
+    fence.resolve(f.bitmap);
+    expect(await pending).toBe(false);
+    expect(abortedHeader.source.width).toBe(931);
+
+    // Subsequent non-aborted render reuses the same retained header.
+    f.input.signal = new AbortController().signal;
+    expect(await f.owner.render(f.input, f.passes, f.finish, () => false)).toBe(true);
+    const nextHeader = findHeader(f.render.mock.calls[1]![0].layers);
+    expect(nextHeader?.source).toBe(abortedHeader.source);
+    expect(nextHeader?.cache).toEqual(abortedHeader.cache);
+    expect(headerDraws.draws).toHaveLength(1);
+    expect(headerDraws.draws[0]?.canvas).toBe(abortedHeader.source);
+
+    f.owner.dispose();
+    expect([abortedHeader.source.width, abortedHeader.source.height]).toEqual([0, 0]);
+  } finally {
+    headerDraws.restore();
+  }
+});

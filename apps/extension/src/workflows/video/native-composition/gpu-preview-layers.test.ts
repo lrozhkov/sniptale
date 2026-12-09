@@ -2535,3 +2535,299 @@ it('does not prepare dim/blur masks for a Native lens-only composition', async (
   expect(spotlightMaterial).not.toHaveBeenCalled();
   expect(flatten(plan.layers).some((layer) => layer.lens?.scale === 2)).toBe(true);
 });
+
+it('reuses retained header across frame/crop/transform/orientation and invalidates source/config', async () => {
+  const f = fixture();
+  const layer = f.passes.overlayFrame.visualLayers[0]!;
+  if (layer.kind !== 'video') throw new Error('Expected video');
+  layer.clip.windowHeader = { ...DEFAULT_WINDOW_HEADER };
+  const makeImage = (src: string) => {
+    const img = document.createElement('img');
+    img.src = src;
+    Object.defineProperties(img, {
+      naturalWidth: { value: 931 },
+      naturalHeight: { value: 50 },
+      complete: { value: true },
+    });
+    return img;
+  };
+  const image = makeImage('https://example.com/header-1.png');
+  f.input.imageBank[windowHeaderImageKey(layer.clip.id, layer.clip.windowHeader)] = image;
+  const materials = createNativeGpuPreviewMaterials();
+  const paint = vi
+    .spyOn(Object.getPrototypeOf(f.input.canvas.getContext('2d')), 'drawImage')
+    .mockImplementation(() => {});
+  const headerOf = (layers: readonly GpuPreviewLayer[]) =>
+    flatten(layers).find((node) => node.clampSourceEdges?.includes('bottom'));
+  try {
+    const first = await buildNativeGpuPreviewLayers({ ...f, sourceHeader: materials.sourceHeader });
+    plans.push(first);
+    const firstHeader = headerOf(first.layers);
+    expect(firstHeader?.cache?.key).toBe('native-header');
+    expect(paint).toHaveBeenCalledTimes(1);
+    first.release();
+
+    const nextSource = new VideoFrame(f.source);
+    layer.clip.sourceCrop = { x: 0.2, y: 0.1, width: 0.5, height: 0.6 };
+    layer.sourceContentTransform = [1.4, 0, -2.3, 0, 1.4, -1.7, 0, 0, 1];
+    f.borrowed = { ...f.borrowed, orientation: { rotation: 90, flip: true } };
+    f.media.set(layer.clipId, f.borrowed);
+    const second = await buildNativeGpuPreviewLayers({
+      ...f,
+      sources: new Map([[layer.clipId, nextSource]]),
+      sourceHeader: materials.sourceHeader,
+    });
+    plans.push(second);
+    const secondNodes = flatten(second.layers);
+    const secondHeader = headerOf(second.layers);
+    const secondVideo = secondNodes.find((node) => node.source === nextSource);
+    expect(secondHeader?.source).toBe(firstHeader?.source);
+    expect(secondHeader?.cache).toEqual(firstHeader?.cache);
+    expect(secondHeader?.inverse).toEqual(secondVideo?.inverse);
+    expect(secondHeader?.rect).not.toEqual(firstHeader?.rect);
+    expect(secondVideo?.clip?.shape).toBe('hard-rect');
+    expect(secondVideo?.orientation).toEqual({ rotation: 90, flip: true });
+    expect(paint).toHaveBeenCalledTimes(1);
+    second.release();
+
+    // Mutating src on the same HTMLImageElement invalidates.
+    image.src = 'https://example.com/header-2.png';
+    const srcChanged = await buildNativeGpuPreviewLayers({
+      ...f,
+      sourceHeader: materials.sourceHeader,
+    });
+    plans.push(srcChanged);
+    const srcHeader = headerOf(srcChanged.layers);
+    expect(srcHeader?.source).not.toBe(firstHeader?.source);
+    expect(srcHeader?.cache?.revision).not.toBe(firstHeader?.cache?.revision);
+    srcChanged.release();
+
+    // Replacing HTMLImageElement with identical src/size invalidates by identity.
+    const replacedImage = makeImage('https://example.com/header-2.png');
+    f.input.imageBank[windowHeaderImageKey(layer.clip.id, layer.clip.windowHeader)] = replacedImage;
+    const imageReplaced = await buildNativeGpuPreviewLayers({
+      ...f,
+      sourceHeader: materials.sourceHeader,
+    });
+    plans.push(imageReplaced);
+    const replacedHeader = headerOf(imageReplaced.layers);
+    expect(replacedHeader?.source).not.toBe(srcHeader?.source);
+    expect(replacedHeader?.cache?.revision).not.toBe(srcHeader?.cache?.revision);
+    imageReplaced.release();
+
+    // Changing windowHeader config invalidates.
+    layer.clip.windowHeader = { ...DEFAULT_WINDOW_HEADER, title: 'Updated' };
+    f.input.imageBank[windowHeaderImageKey(layer.clip.id, layer.clip.windowHeader)] = replacedImage;
+    const configChanged = await buildNativeGpuPreviewLayers({
+      ...f,
+      sourceHeader: materials.sourceHeader,
+    });
+    plans.push(configChanged);
+    const configHeader = headerOf(configChanged.layers);
+    expect(configHeader?.source).not.toBe(replacedHeader?.source);
+    expect(configHeader?.cache?.revision).not.toBe(replacedHeader?.cache?.revision);
+    configChanged.release();
+
+    // Changing assetId invalidates.
+    layer.clip.assetId = 'asset-2';
+    const assetChanged = await buildNativeGpuPreviewLayers({
+      ...f,
+      sourceHeader: materials.sourceHeader,
+    });
+    plans.push(assetChanged);
+    const assetHeader = headerOf(assetChanged.layers);
+    expect(assetHeader?.source).not.toBe(configHeader?.source);
+    expect(assetHeader?.cache?.revision).not.toBe(configHeader?.cache?.revision);
+    assetChanged.release();
+
+    // Changing clipId invalidates and drains after dispose + release.
+    layer.clipId = 'clip-2';
+    layer.clip.id = 'clip-2';
+    f.sources.set('clip-2', f.source);
+    f.media.set('clip-2', f.borrowed);
+    f.input.imageBank[windowHeaderImageKey('clip-2', layer.clip.windowHeader)] = replacedImage;
+    const clipChanged = await buildNativeGpuPreviewLayers({
+      ...f,
+      sourceHeader: materials.sourceHeader,
+    });
+    plans.push(clipChanged);
+    const clipHeader = headerOf(clipChanged.layers);
+    expect(clipHeader?.source).not.toBe(assetHeader?.source);
+    expect(clipHeader?.cache?.revision).not.toBe(assetHeader?.cache?.revision);
+    materials.dispose();
+    if (!(clipHeader?.source instanceof HTMLCanvasElement))
+      throw new Error('Expected retained header');
+    expect(clipHeader.source.width).toBe(931);
+    clipChanged.release();
+    expect([clipHeader.source.width, clipHeader.source.height]).toEqual([0, 0]);
+  } finally {
+    materials.dispose();
+    paint.mockRestore();
+  }
+});
+
+it('isolates distinct headers across multi-video layers and GL transitions without mutating pixels', async () => {
+  const f = fixture();
+  const original = f.input.project.clips[0]!;
+  if (original.type !== 'VIDEO') throw new Error('Expected video clip');
+  const headerA = { ...DEFAULT_WINDOW_HEADER, title: 'Clip A' };
+  const headerB = { ...DEFAULT_WINDOW_HEADER, title: 'Clip B' };
+  const a = { ...original, id: 'A', startTime: 0, duration: 10, windowHeader: headerA };
+  const b = { ...original, id: 'B', startTime: 5, duration: 10, windowHeader: headerB };
+  const makeImage = () => {
+    const img = document.createElement('img');
+    Object.defineProperties(img, {
+      naturalWidth: { value: 931 },
+      naturalHeight: { value: 50 },
+      complete: { value: true },
+    });
+    return img;
+  };
+  f.input.imageBank[windowHeaderImageKey('A', headerA)] = makeImage();
+  f.input.imageBank[windowHeaderImageKey('B', headerB)] = makeImage();
+  f.input.project.clips = [a, b];
+  f.input.currentTime = 6;
+  const aSource = new VideoFrame(f.input.canvas, { timestamp: 6_000_000 });
+  const bSource = new VideoFrame(f.input.canvas, { timestamp: 1_000_000 });
+  f.sources = new Map([
+    ['A', aSource],
+    ['B', bSource],
+  ]);
+  f.media = new Map([
+    ['A', f.borrowed],
+    ['B', f.borrowed],
+  ]);
+  const materials = createNativeGpuPreviewMaterials();
+  const paint = vi
+    .spyOn(Object.getPrototypeOf(f.input.canvas.getContext('2d')), 'drawImage')
+    .mockImplementation(() => {});
+  try {
+    // 1. Multi-video plan (two concurrent video clips with distinct headers).
+    f.passes = resolveVideoCompositionRenderPasses(f.input.project, 6);
+    const multiPlan = await buildNativeGpuPreviewLayers({
+      ...f,
+      sourceHeader: materials.sourceHeader,
+    });
+    plans.push(multiPlan);
+    const multiHeaders = flatten(multiPlan.layers).filter((node) =>
+      node.clampSourceEdges?.includes('bottom')
+    );
+    expect(multiHeaders).toHaveLength(2);
+    expect(multiHeaders[0]!.source).not.toBe(multiHeaders[1]!.source);
+    expect(multiHeaders[0]!.cache?.key).toBe('native-header');
+    expect(multiHeaders[1]!.cache).toBeUndefined();
+    const retainedCanvas = multiHeaders[0]!.source;
+    const tempCanvas = multiHeaders[1]!.source;
+    if (
+      !(retainedCanvas instanceof HTMLCanvasElement) ||
+      !(tempCanvas instanceof HTMLCanvasElement)
+    )
+      throw new Error('Expected header canvases');
+    multiPlan.release();
+    expect(tempCanvas.width).toBe(0);
+    expect(retainedCanvas.width).toBe(931);
+
+    // 2. GL transition before/after endpoints with distinct headers.
+    const selection = createGlTransitionSelection('CrossZoom')!;
+    f.input.project.transitions = [
+      {
+        id: 'AB',
+        leadingClipId: 'A',
+        trailingClipId: 'B',
+        duration: 5,
+        easing: 'LINEAR',
+        kind: 'gl',
+        selection,
+      },
+    ];
+    f.passes = resolveVideoCompositionRenderPasses(f.input.project, 6);
+    expect(f.passes.overlayFrame.glTrackPlans?.size).toBe(1);
+    const glPlan = await buildNativeGpuPreviewLayers({
+      ...f,
+      sourceHeader: materials.sourceHeader,
+    });
+    plans.push(glPlan);
+    const gl = flatten(glPlan.layers).find(
+      (layer) => 'kind' in layer.source && layer.source.kind === 'group' && layer.source.composition
+    );
+    if (!gl || !('kind' in gl.source) || gl.source.kind !== 'group')
+      throw new Error('Expected GL transition group');
+    const beforeHeader = flatten([gl.source.layers[0]!]).find((node) =>
+      node.clampSourceEdges?.includes('bottom')
+    );
+    const afterHeader = flatten([gl.source.layers[1]!]).find((node) =>
+      node.clampSourceEdges?.includes('bottom')
+    );
+    expect(beforeHeader?.source).toBe(retainedCanvas);
+    expect(beforeHeader?.cache?.key).toBe('native-header');
+    expect(afterHeader?.source).not.toBe(beforeHeader?.source);
+    expect(afterHeader?.cache).toBeUndefined();
+    if (!(afterHeader?.source instanceof HTMLCanvasElement))
+      throw new Error('Expected after header canvas');
+    glPlan.release();
+    expect(afterHeader.source.width).toBe(0);
+    expect(retainedCanvas.width).toBe(931);
+    materials.dispose();
+    expect(retainedCanvas.width).toBe(0);
+  } finally {
+    materials.dispose();
+    paint.mockRestore();
+  }
+});
+
+it('preserves retained header source and cache metadata inside enhanced sourceRasterScale demand groups', async () => {
+  const f = fixture();
+  const layer = f.passes.overlayFrame.visualLayers[0]!;
+  if (layer.kind !== 'video') throw new Error('Expected video');
+  layer.clip.windowHeader = DEFAULT_WINDOW_HEADER;
+  const image = document.createElement('img');
+  Object.defineProperties(image, {
+    naturalWidth: { value: 931 },
+    naturalHeight: { value: 50 },
+    complete: { value: true },
+  });
+  f.input.imageBank[windowHeaderImageKey(layer.clip.id, DEFAULT_WINDOW_HEADER)] = image;
+  const materials = createNativeGpuPreviewMaterials();
+  const paint = vi
+    .spyOn(Object.getPrototypeOf(f.input.canvas.getContext('2d')), 'drawImage')
+    .mockImplementation(() => {});
+  const sourceForFrame = () => ({
+    frames: f.sources,
+    media: f.media,
+    sourceRasterScale: () => 3.25,
+  });
+  try {
+    const first = await buildNativeGpuPreviewLayers({
+      ...f,
+      sourceForFrame,
+      sourceHeader: materials.sourceHeader,
+    });
+    plans.push(first);
+    const firstHeader = flatten(first.layers).find((node) =>
+      node.clampSourceEdges?.includes('bottom')
+    );
+    expect(firstHeader?.cache?.key).toBe('native-header');
+    first.release();
+
+    const second = await buildNativeGpuPreviewLayers({
+      ...f,
+      sourceForFrame,
+      sourceHeader: materials.sourceHeader,
+    });
+    plans.push(second);
+    const secondHeader = flatten(second.layers).find((node) =>
+      node.clampSourceEdges?.includes('bottom')
+    );
+    expect(secondHeader?.source).toBe(firstHeader?.source);
+    expect(secondHeader?.cache).toEqual(firstHeader?.cache);
+    expect(paint).toHaveBeenCalledTimes(1);
+    second.release();
+    materials.dispose();
+    if (!(firstHeader?.source instanceof HTMLCanvasElement))
+      throw new Error('Expected retained header');
+    expect(firstHeader.source.width).toBe(0);
+  } finally {
+    materials.dispose();
+    paint.mockRestore();
+  }
+});

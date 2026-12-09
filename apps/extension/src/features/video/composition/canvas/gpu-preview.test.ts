@@ -5807,3 +5807,313 @@ it('compiles the declared raster program without frame textures and shares it wi
   expect(g.device.createRenderPipelineAsync).toHaveBeenCalledTimes(compiled + 1);
   renderer.dispose();
 });
+
+function videoFrameWithFormat(
+  format: string | null | undefined,
+  displayWidth: number,
+  displayHeight: number
+): VideoFrame {
+  return Object.assign(new VideoFrame(raster()), {
+    format,
+    displayWidth,
+    displayHeight,
+    codedWidth: displayWidth,
+    codedHeight: displayHeight,
+  });
+}
+
+it('culls backgroundWave behind rounded opaque I420 video and skips fully occluded waves', async () => {
+  const g = graphics();
+  const renderer = await owner();
+  const size = { width: 1904, height: 1072 };
+  const bgRaster = document.createElement('canvas');
+  bgRaster.width = 1904;
+  bgRaster.height = 1072;
+  const headerRaster = document.createElement('canvas');
+  headerRaster.width = 1750;
+  headerRaster.height = 88;
+  const cursorRaster = document.createElement('canvas');
+  cursorRaster.width = 44;
+  cursorRaster.height = 44;
+  const windowClip = { rect: { x: 77.4, y: 40, width: 1749.2, height: 992 }, radius: 12 };
+  const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1] as const;
+
+  await renderer.render({
+    output: size,
+    logical: size,
+    signal: new AbortController().signal,
+    layers: [
+      {
+        source: bgRaster,
+        rect: { x: 0, y: 0, ...size },
+        inverse: identity,
+        backgroundWave: { time: 3.1, amount: 0.5, rasterHeight: size.height },
+      },
+      {
+        source: headerRaster,
+        rect: { x: 77.4, y: 40, width: 1749.2, height: 88 },
+        inverse: identity,
+        clip: windowClip,
+      },
+      {
+        source: videoFrameWithFormat('I420', 1904, 984),
+        rect: { x: 77.4, y: 128, width: 1749.2, height: 904 },
+        inverse: identity,
+        clip: windowClip,
+      },
+      {
+        source: cursorRaster,
+        rect: { x: 548, y: 441, width: 44, height: 44 },
+        inverse: identity,
+        clip: windowClip,
+      },
+    ],
+  });
+
+  // 4 strips for backgroundWave + 1 header + 1 video + 1 cursor = 7 draws, 4 pipelines/bindGroups.
+  expect(g.pass.setPipeline).toHaveBeenCalledTimes(4);
+  expect(g.pass.setBindGroup).toHaveBeenCalledTimes(4);
+  expect(g.pass.setScissorRect).toHaveBeenCalledTimes(7);
+  expect(g.pass.draw).toHaveBeenCalledTimes(7);
+  const waveStrips = g.pass.setScissorRect.mock.calls.slice(0, 4);
+  const wavePixels = waveStrips.reduce((sum, [, , w, h]) => sum + w * h, 0);
+  expect(wavePixels).toBe(size.width * size.height - 1746 * 891);
+  expect(wavePixels).toBeLessThan(size.width * size.height * 0.25);
+
+  // Fully covering zoomed opaque video skips backgroundWave completely (0 wave draws).
+  g.pass.setPipeline.mockClear();
+  g.pass.setBindGroup.mockClear();
+  g.pass.setScissorRect.mockClear();
+  g.pass.draw.mockClear();
+  await renderer.render({
+    output: size,
+    logical: size,
+    signal: new AbortController().signal,
+    layers: [
+      {
+        source: bgRaster,
+        rect: { x: 0, y: 0, ...size },
+        inverse: identity,
+        backgroundWave: { time: 3.2, amount: 0.5, rasterHeight: size.height },
+      },
+      {
+        source: videoFrameWithFormat('I420', 1904, 984),
+        rect: { x: -40, y: -40, width: 1984, height: 1152 },
+        inverse: identity,
+        clip: { rect: { x: -40, y: -40, width: 1984, height: 1152 }, radius: 12 },
+      },
+    ],
+  });
+  expect(g.pass.setPipeline).toHaveBeenCalledTimes(1);
+  expect(g.pass.setScissorRect).toHaveBeenCalledTimes(1);
+  expect(g.pass.draw).toHaveBeenCalledTimes(1);
+});
+
+it('culls only expensive backgroundWave behind opaque NV12 video and leaves non-wave draws unchanged', async () => {
+  const g = graphics();
+  const renderer = await owner();
+  const size = { width: 1280, height: 720 };
+  const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1] as const;
+  const bgRaster = document.createElement('canvas');
+  bgRaster.width = 1280;
+  bgRaster.height = 720;
+  const shadowRaster = document.createElement('canvas');
+  shadowRaster.width = 1120;
+  shadowRaster.height = 600;
+  const annotationRaster = document.createElement('canvas');
+  annotationRaster.width = 120;
+  annotationRaster.height = 60;
+  const shadowLayer: GpuPreviewLayer = {
+    source: shadowRaster,
+    rect: { x: 80, y: 60, width: 1120, height: 600 },
+    inverse: identity,
+  };
+  const videoLayer: GpuPreviewLayer = {
+    source: videoFrameWithFormat('NV12', 1280, 720),
+    rect: { x: 100, y: 80, width: 1080, height: 560 },
+    inverse: identity,
+    clip: { rect: { x: 100, y: 80, width: 1080, height: 560 }, radius: 10 },
+  };
+  const annotationLayer: GpuPreviewLayer = {
+    source: annotationRaster,
+    rect: { x: 300, y: 200, width: 120, height: 60 },
+    inverse: identity,
+  };
+
+  // Plain non-wave background and shadow stay at 1 draw each (no extra draw-call overhead).
+  await renderer.render({
+    output: size,
+    logical: size,
+    signal: new AbortController().signal,
+    layers: [
+      { source: bgRaster, rect: { x: 0, y: 0, ...size }, inverse: identity },
+      shadowLayer,
+      videoLayer,
+      annotationLayer,
+    ],
+  });
+  expect(g.pass.setScissorRect).toHaveBeenCalledTimes(4);
+  expect(g.pass.draw).toHaveBeenCalledTimes(4);
+  expect(g.pass.setScissorRect.mock.calls[0]).toEqual([0, 0, size.width, size.height]);
+
+  // Expensive backgroundWave is split into 4 strips while non-wave shadow remains 1 unchanged draw.
+  g.pass.setScissorRect.mockClear();
+  g.pass.draw.mockClear();
+  await renderer.render({
+    output: size,
+    logical: size,
+    signal: new AbortController().signal,
+    layers: [
+      {
+        source: bgRaster,
+        rect: { x: 0, y: 0, ...size },
+        inverse: identity,
+        backgroundWave: { time: 1.5, amount: 0.5, rasterHeight: size.height },
+      },
+      shadowLayer,
+      videoLayer,
+      annotationLayer,
+    ],
+  });
+
+  // 4 strips for backgroundWave + 1 shadow + 1 video + 1 annotation = 7 draws.
+  expect(g.pass.setScissorRect).toHaveBeenCalledTimes(7);
+  expect(g.pass.draw).toHaveBeenCalledTimes(7);
+  const wavePixels = g.pass.setScissorRect.mock.calls
+    .slice(0, 4)
+    .reduce((sum, [, , w, h]) => sum + w * h, 0);
+  expect(wavePixels).toBeLessThan(size.width * size.height * 0.4);
+});
+
+it('keeps full backgroundWave for 3D, ellipse, alpha, blend, RGBA, filter, mask, or transition', async () => {
+  const g = graphics();
+  const selection = createGlTransitionSelection(GL_TRANSITIONS[0]!.name)!;
+  vi.spyOn(glTransition, 'createGlTransitionGpu').mockReturnValue({
+    prepareProgram: vi.fn(async () => ({}) as never),
+    prepare: vi.fn(async () => ({}) as never),
+    encode: vi.fn(() => ({ release: vi.fn() })),
+    dispose: vi.fn(),
+  });
+  const renderer = await owner();
+  const size = { width: 640, height: 360 };
+  const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1] as const;
+  const bgRaster = document.createElement('canvas');
+  bgRaster.width = 640;
+  bgRaster.height = 360;
+  const bgLayer: GpuPreviewLayer = {
+    source: bgRaster,
+    rect: { x: 0, y: 0, ...size },
+    inverse: identity,
+    backgroundWave: { time: 1, amount: 0.4, rasterHeight: size.height },
+  };
+  const baseVideo: GpuPreviewLayer = {
+    source: videoFrameWithFormat('I420', 640, 360),
+    rect: { x: 40, y: 40, width: 560, height: 280 },
+    inverse: identity,
+    clip: { rect: { x: 40, y: 40, width: 560, height: 280 }, radius: 8 },
+  };
+
+  const unculledVariants: GpuPreviewLayer[][] = [
+    [bgLayer, { ...baseVideo, inverse: [1, 0, 0, 0, 1, 0, 0.001, 0, 1] }],
+    [bgLayer, { ...baseVideo, clip: { rect: baseVideo.rect, radius: 8, shape: 'ellipse' } }],
+    [bgLayer, { ...baseVideo, opacity: 0.9 }],
+    [bgLayer, { ...baseVideo, blend: 'screen' }],
+    [bgLayer, { ...baseVideo, source: videoFrameWithFormat('RGBA', 640, 360) }],
+    [bgLayer, { ...baseVideo, blur: 4 }],
+    [bgLayer, { ...baseVideo, cssFilter: { blur: 4 } }],
+    [
+      bgLayer,
+      {
+        ...baseVideo,
+        imageFilters: {
+          stack: { version: 1, filters: [createSourceImageFilter('sepia', 'f1')] },
+          logical: size,
+        },
+      },
+    ],
+    [
+      bgLayer,
+      {
+        source: raster(),
+        rect: { x: 100, y: 100, width: 50, height: 50 },
+        inverse: identity,
+        blend: 'mask',
+      },
+      baseVideo,
+    ],
+    [
+      bgLayer,
+      {
+        source: {
+          kind: 'group',
+          output: size,
+          logical: size,
+          composition: { kind: 'gl-transition', selection, progress: 0.5 },
+          layers: [
+            { source: raster(), rect: { x: 0, y: 0, ...size }, inverse: identity },
+            baseVideo,
+          ],
+        },
+        rect: { x: 0, y: 0, ...size },
+        inverse: identity,
+      },
+    ],
+  ];
+
+  for (const layers of unculledVariants) {
+    g.pass.setScissorRect.mockClear();
+    g.commands.length = 0;
+    await renderer.render({
+      output: size,
+      logical: size,
+      signal: new AbortController().signal,
+      layers,
+    });
+    const lastBegin = g.commands.lastIndexOf('begin');
+    const mainPassDraws = g.commands.slice(lastBegin).filter((cmd) => cmd === 'draw').length;
+    const mainPassScissors = g.pass.setScissorRect.mock.calls.slice(-mainPassDraws);
+    // Main pass must keep 1 draw per layer with un-culled full viewport [0, 0, 640, 360] for backgroundWave.
+    expect(mainPassScissors).toHaveLength(layers.length);
+    expect(mainPassScissors[0]).toEqual([0, 0, size.width, size.height]);
+  }
+});
+
+it('preserves full destinationCoverage for a trailing mask after culling an earlier backgroundWave', async () => {
+  const g = graphics();
+  const renderer = await owner();
+  const size = { width: 640, height: 360 };
+  const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1] as const;
+  const bgRaster = document.createElement('canvas');
+  bgRaster.width = 640;
+  bgRaster.height = 360;
+
+  await renderer.render({
+    output: size,
+    logical: size,
+    signal: new AbortController().signal,
+    layers: [
+      {
+        source: bgRaster,
+        rect: { x: 0, y: 0, ...size },
+        inverse: identity,
+        backgroundWave: { time: 1, amount: 0.4, rasterHeight: size.height },
+      },
+      {
+        source: videoFrameWithFormat('I420', 640, 360),
+        rect: { x: 40, y: 40, width: 560, height: 280 },
+        inverse: identity,
+        clip: { rect: { x: 40, y: 40, width: 560, height: 280 }, radius: 8 },
+      },
+      {
+        source: raster(),
+        rect: { x: 100, y: 100, width: 20, height: 20 },
+        inverse: identity,
+        blend: 'mask',
+      },
+    ],
+  });
+
+  // 4 strips for backgroundWave + 1 video + 1 mask = 6 draws; mask keeps full destinationCoverage.
+  expect(g.pass.setScissorRect).toHaveBeenCalledTimes(6);
+  expect(g.pass.setScissorRect.mock.calls.at(-1)).toEqual([0, 0, size.width, size.height]);
+});
