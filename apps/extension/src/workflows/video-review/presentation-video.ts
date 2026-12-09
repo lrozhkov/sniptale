@@ -56,6 +56,8 @@ export async function renderPresentationVideo(args: {
       try {
         args.signal.throwIfAborted();
         if (args.adaptive) {
+          if (!frame.context)
+            throw new Error('Adaptive presentation export requires a 2D canvas context.');
           if (context !== frame.context) {
             await adaptive?.flush();
             adaptive?.dispose();

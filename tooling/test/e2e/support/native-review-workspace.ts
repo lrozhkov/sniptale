@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { DB_NAME } from '../../../../apps/extension/src/composition/persistence/infrastructure/indexed-db/core.stores';
+import { stripRowIndexMetadata } from '../../../../apps/extension/src/composition/persistence/infrastructure/indexed-db/row-index-contract';
 import { materializeWorkspaceStorage } from '../../../../apps/extension/src/composition/persistence/review-workspaces/storage-format';
 import { parseVideoWorkspace } from '../../../../apps/extension/src/composition/persistence/review-workspaces/parser';
 import type { VideoWorkspace } from '../../../../apps/extension/src/composition/persistence/review-workspaces/contracts';
@@ -48,7 +49,10 @@ export async function readNativeReviewWorkspaceValue(
       }),
     { name: DB_NAME, id: aggregateId }
   );
-  return materializeWorkspaceStorage(stored.head, stored.rows);
+  return materializeWorkspaceStorage(
+    stripRowIndexMetadata(stored.head),
+    stored.rows.map(stripRowIndexMetadata)
+  );
 }
 
 /** Admit the complete observed workspace with the product parser. */

@@ -36,9 +36,19 @@ type Watermark = Awaited<ReturnType<typeof createWatermarkRenderer>>;
 export interface ReviewPresentationRendererInput {
   plan: PresentationSequencePlan;
   renderer?: import('../../features/video/preview/preferences').VideoPreviewRenderer;
+  allowDirectGpuOutput?: boolean;
   settings: QuickEditPresentationSettings;
   main: ReviewPresentationMainInput;
 }
+
+type PresentationFrameLease =
+  | (RenderCanvasLease & { outputKind?: 'canvas2d' })
+  | {
+      canvas: HTMLCanvasElement;
+      context?: undefined;
+      outputKind: 'gpu-surface';
+      release(): void;
+    };
 
 /** Shared full-export and sparse-seam renderer; caller releases each frame before requesting another. */
 export async function createReviewPresentationRenderer(args: ReviewPresentationRendererInput) {
@@ -120,9 +130,10 @@ class PresentationRenderer {
   private main: Main | null = null;
   private readonly media: Partial<Record<'intro' | 'outro', Media>> = {};
   private watermark: Watermark | null = null;
-  private front: RenderCanvasLease | null = null;
+  private front: PresentationFrameLease | null = null;
   private readonly joinEndpoints;
   private disposed = false;
+  private retired = false;
   private busy = false;
   private readonly gpu;
   private glJoin: ReturnType<typeof createGlTransitionCanvas> | undefined;
@@ -220,24 +231,16 @@ class PresentationRenderer {
     this.assertLive();
   }
 
-  async render(candidate: PresentationCandidate): Promise<RenderCanvasLease> {
+  async render(candidate: PresentationCandidate): Promise<PresentationFrameLease> {
     this.assertLive();
     if (this.busy || this.front) throw new Error('Presentation frame is already leased');
     assertCandidate(this.plan, candidate);
     this.busy = true;
-    let output: RenderCanvasLease | undefined;
+    let output: PresentationFrameLease | undefined;
     try {
       const selected = this.joinAt(candidate.timestampUs);
       const join = selected?.join;
       if (join?.type !== 'dissolve' && join?.type !== 'gl') this.joinEndpoints.clear();
-      if (selected?.join.type === 'gl')
-        output = await this.gl(selected.join, selected.blend.incoming);
-      else if (selected?.join.type === 'dissolve')
-        output = await this.dissolve(selected.join, selected.blend.incoming);
-      else {
-        output = await this.renderContent(candidate);
-      }
-      this.assertLive();
       const colors = [
         ...(selected && selected.join.type === 'fade-black'
           ? [{ opacity: selected.blend.black, color: selected.join.color ?? '#000000' }]
@@ -247,8 +250,24 @@ class PresentationRenderer {
           color: presentationColor(this.plan, candidate.timestampUs),
         },
       ].filter((color) => color.opacity > 0);
+      if (selected?.join.type === 'gl')
+        output = await this.gl(selected.join, selected.blend.incoming);
+      else if (selected?.join.type === 'dissolve')
+        output = await this.dissolve(selected.join, selected.blend.incoming);
+      else {
+        const directGpu =
+          candidate.segment === 'main' &&
+          colors.length === 0 &&
+          !!this.args.allowDirectGpuOutput &&
+          (this.args.renderer ?? 'gpu') === 'gpu' &&
+          !this.args.main.exportEnhancer;
+        output = await this.renderContent(candidate, undefined, directGpu);
+      }
+      this.assertLive();
       if (colors.length) {
         const content = output;
+        if (!content.context)
+          throw new Error('Presentation color overlay requires a 2D canvas context');
         const rendered = await this.gpu?.render({
           output: this.args.main.dimensions.backing,
           context: content.context,
@@ -267,16 +286,26 @@ class PresentationRenderer {
       }
       const held = output;
       let released = false;
-      const lease: RenderCanvasLease = {
-        canvas: held.canvas,
-        context: held.context,
-        release: () => {
-          if (released) return;
-          released = true;
-          held.release();
-          if (this.front === lease) this.front = null;
-        },
+      const release = () => {
+        if (released) return;
+        released = true;
+        held.release();
+        if (this.front === lease) this.front = null;
+        if (this.disposed && this.canRetire()) this.retire();
       };
+      const lease: PresentationFrameLease =
+        held.outputKind === 'gpu-surface'
+          ? {
+              canvas: held.canvas,
+              outputKind: 'gpu-surface',
+              release,
+            }
+          : {
+              canvas: held.canvas,
+              context: held.context,
+              ...(held.outputKind ? { outputKind: held.outputKind } : {}),
+              release,
+            };
       this.front = lease;
       return lease;
     } catch (error) {
@@ -285,7 +314,7 @@ class PresentationRenderer {
       throw error;
     } finally {
       this.busy = false;
-      if (this.disposed) this.retire();
+      if (this.disposed && this.canRetire()) this.retire();
     }
   }
 
@@ -303,15 +332,29 @@ class PresentationRenderer {
     return null;
   }
 
+  private renderContent(
+    candidate: PresentationCandidate,
+    cameraEndpoint: true,
+    directGpu?: false
+  ): Promise<RenderCanvasLease>;
+  private renderContent(
+    candidate: PresentationCandidate,
+    cameraEndpoint?: true,
+    directGpu?: boolean
+  ): Promise<PresentationFrameLease>;
   private async renderContent(
     candidate: PresentationCandidate,
-    cameraEndpoint?: true
-  ): Promise<RenderCanvasLease> {
-    if (candidate.segment === 'main')
-      return this.main!.render(candidate, {
+    cameraEndpoint?: true,
+    directGpu = false
+  ): Promise<PresentationFrameLease> {
+    if (candidate.segment === 'main') {
+      const options = {
         heldMainLocalTime: this.holdTime,
         ...(cameraEndpoint ? { cameraEndpoint } : {}),
-      });
+        ...(directGpu && !cameraEndpoint ? { output: 'gpu-surface' as const } : {}),
+      };
+      return this.main!.render(candidate, options);
+    }
     if (candidate.mapping.kind === 'main') throw new Error('Invalid bookend mapping');
     const frame = await this.media[candidate.segment]!.frame(candidate.mapping);
     let output: RenderCanvasLease | undefined;
@@ -500,10 +543,16 @@ class PresentationRenderer {
     this.disposed = true;
     this.args.main.signal.removeEventListener('abort', this.dispose);
     this.controller.abort();
-    if (!this.busy) this.retire();
+    if (this.canRetire()) this.retire();
   };
 
+  private canRetire() {
+    return !this.busy && this.front?.outputKind !== 'gpu-surface';
+  }
+
   private retire() {
+    if (this.retired) return;
+    this.retired = true;
     this.children.abort();
     this.gpu?.dispose();
     this.glJoin?.dispose();

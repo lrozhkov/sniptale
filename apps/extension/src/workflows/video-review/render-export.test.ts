@@ -111,7 +111,12 @@ it('uses the shared compositor for a frame export without annotations', async ()
   try {
     await writeReviewFrames(args);
     expect(annotationMain.open).toHaveBeenCalledOnce();
-    expect(main.renderAtTime.mock.calls).toEqual([[0], [0.5], [1], [1.5]]);
+    expect(main.renderAtTime.mock.calls).toEqual([
+      [0, undefined, { output: 'gpu-surface' }],
+      [0.5, undefined, { output: 'gpu-surface' }],
+      [1, undefined, { output: 'gpu-surface' }],
+      [1.5, undefined, { output: 'gpu-surface' }],
+    ]);
     expect(state.encoded.map((sample) => sample.timestamp)).toEqual([0, 0.5, 1, 1.5]);
     expect(release).toHaveBeenCalledTimes(4);
     expect(main.dispose).toHaveBeenCalledOnce();
@@ -1080,4 +1085,142 @@ it('routes anchored tail textClips into export rendering after Cut and excludes 
   coveredAdvanced.audio.voiceoverSegments = segments;
   coveredAdvanced.annotationEffects = { enabled: true, instances: [], textClips: [coveredClip] };
   expect(resolveQuickEditEffectiveState(coveredAdvanced).annotationEffects).toBeUndefined();
+});
+
+it('enables preparedScene and direct gpu-surface output without 2D context for normal CFR export', async () => {
+  const args = argsFixture({ frameRate: 2 });
+  let activeLeases = 0;
+  const release = vi.fn(() => {
+    activeLeases--;
+  });
+  const main = {
+    renderAtTime: vi.fn(
+      async (
+        _time: number,
+        _signal?: AbortSignal,
+        _options?: { output?: 'canvas2d' | 'gpu-surface' }
+      ) => {
+        activeLeases++;
+        return {
+          canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+          outputKind: 'gpu-surface' as const,
+          isRetiredProvider: () => false,
+          retainedProviderBytes: () => 0,
+          release,
+        };
+      }
+    ),
+    dispose: vi.fn(),
+  };
+  annotationMain.open.mockReset().mockResolvedValue(main);
+  const receipt = await writeReviewFrames(args);
+  expect(annotationMain.open).toHaveBeenCalledOnce();
+  expect(annotationMain.open).toHaveBeenCalledWith(
+    expect.objectContaining({ renderer: 'gpu', preparedScene: true })
+  );
+  expect(main.renderAtTime.mock.calls.map(([time, , options]) => [time, options])).toEqual([
+    [0, { output: 'gpu-surface' }],
+    [0.5, { output: 'gpu-surface' }],
+    [1, { output: 'gpu-surface' }],
+    [1.5, { output: 'gpu-surface' }],
+  ]);
+  expect(
+    state.encoded.map((sample) => [sample.timestamp, sample.duration, sample.width, sample.height])
+  ).toEqual([
+    [0, 0.5, 320, 180],
+    [0.5, 0.5, 320, 180],
+    [1, 0.5, 320, 180],
+    [1.5, 0.5, 320, 180],
+  ]);
+  expect(activeLeases).toBe(0);
+  expect(release).toHaveBeenCalledTimes(4);
+  expect(main.dispose).toHaveBeenCalledOnce();
+  expect(receipt.videoPackets).toBe(4);
+});
+
+it('continues CFR export when mid-export GPU device loss falls back from gpu-surface to canvas2d', async () => {
+  const args = argsFixture({ frameRate: 2 });
+  const release = vi.fn();
+  let frameIndex = 0;
+  const main = {
+    renderAtTime: vi.fn(
+      async (
+        _time: number,
+        _signal?: AbortSignal,
+        _options?: { output?: 'canvas2d' | 'gpu-surface' }
+      ) => {
+        const index = frameIndex++;
+        if (index === 0) {
+          return {
+            canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+            outputKind: 'gpu-surface' as const,
+            isRetiredProvider: () => false,
+            retainedProviderBytes: () => 0,
+            release,
+          };
+        }
+        return {
+          canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+          context: contextFixture(),
+          outputKind: 'canvas2d' as const,
+          release,
+        };
+      }
+    ),
+    dispose: vi.fn(),
+  };
+  annotationMain.open.mockReset().mockResolvedValue(main);
+  const receipt = await writeReviewFrames(args);
+  expect(annotationMain.open).toHaveBeenCalledWith(
+    expect.objectContaining({ renderer: 'gpu', preparedScene: true })
+  );
+  expect(main.renderAtTime.mock.calls.map(([, , options]) => options)).toEqual([
+    { output: 'gpu-surface' },
+    { output: 'gpu-surface' },
+    { output: 'gpu-surface' },
+    { output: 'gpu-surface' },
+  ]);
+  expect(state.encoded.map((sample) => [sample.timestamp, sample.duration])).toEqual([
+    [0, 0.5],
+    [0.5, 0.5],
+    [1, 0.5],
+    [1.5, 0.5],
+  ]);
+  expect(release).toHaveBeenCalledTimes(4);
+  expect(main.dispose).toHaveBeenCalledOnce();
+  expect(receipt.videoPackets).toBe(4);
+});
+
+it('keeps detailEnhancement exports off preparedScene and on the canvas2d context path', async () => {
+  const args = argsFixture({ frameRate: 2 });
+  const release = vi.fn();
+  const main = {
+    renderAtTime: vi.fn(
+      async (
+        _time: number,
+        _signal?: AbortSignal,
+        _options?: { output?: 'canvas2d' | 'gpu-surface' }
+      ) => ({
+        canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+        context: contextFixture(),
+        release,
+      })
+    ),
+    dispose: vi.fn(),
+  };
+  annotationMain.open.mockReset().mockResolvedValue(main);
+  const receipt = await writeReviewFrames({
+    ...args,
+    renderSettings: { quality: 'HIGH', frameRate: 0, detailEnhancement: 'bicubic-sharpen' },
+  });
+  expect(annotationMain.open).toHaveBeenCalledOnce();
+  const openInput = annotationMain.open.mock.calls[0]![0];
+  expect(openInput.exportEnhancer).toBeDefined();
+  expect(openInput.preparedScene).not.toBe(true);
+  expect(
+    main.renderAtTime.mock.calls.every(([, , options]) => options?.output !== 'gpu-surface')
+  ).toBe(true);
+  expect(release).toHaveBeenCalledTimes(4);
+  expect(main.dispose).toHaveBeenCalledOnce();
+  expect(receipt.videoPackets).toBe(4);
 });

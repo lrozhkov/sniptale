@@ -644,3 +644,104 @@ it('uses the shared GPU backend preference for full presentation export', async 
   await writeReviewPresentationFrames(fixture());
   expect(io.open.mock.calls[0]![0].renderer).toBe('gpu');
 });
+
+type Stage2OpenedRendererInput = ReviewPresentationRendererInput & {
+  allowDirectGpuOutput?: boolean;
+};
+
+it('enables preparedScene and gpu-surface output for CFR presentation export with mixed frames', async () => {
+  const args = fixture();
+  const mainCanvas = { width: 320, height: 180, kind: 'gpu-main' } as unknown as HTMLCanvasElement;
+  const bookendCanvas = {
+    width: 320,
+    height: 180,
+    kind: 'canvas2d-bookend',
+  } as unknown as HTMLCanvasElement;
+  io.render.mockImplementation(async (candidate) => {
+    if (candidate.segment === 'main') {
+      return {
+        canvas: mainCanvas,
+        outputKind: 'gpu-surface' as const,
+        release: io.release,
+      } as unknown as Awaited<ReturnType<typeof io.render>>;
+    }
+    return {
+      canvas: bookendCanvas,
+      context: {} as CanvasRenderingContext2D,
+      outputKind: 'canvas2d' as const,
+      release: io.release,
+    } as unknown as Awaited<ReturnType<typeof io.render>>;
+  });
+
+  const result = await writeReviewPresentationFrames(args);
+  const opened = io.open.mock.calls[0]![0] as Stage2OpenedRendererInput;
+  expect(opened.renderer).toBe('gpu');
+  expect(opened.allowDirectGpuOutput).toBe(true);
+  expect(opened.main.preparedScene).toBe(true);
+  expect(result.resultDuration).toBe(3.105);
+  expect(result.videoPackets).toBe(io.samples.length);
+  expect(io.samples.at(-1)!.timestamp + io.samples.at(-1)!.duration).toBeCloseTo(3.105, 12);
+  expect(io.release).toHaveBeenCalledTimes(io.samples.length);
+  expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+  expect(io.finalize).toHaveBeenCalledOnce();
+  expect(io.rendererDispose).toHaveBeenCalledOnce();
+});
+
+it('keeps adaptive and detailEnhancement exports off gpu-surface while enabling sparse probes', async () => {
+  // Adaptive export must disable direct gpu-surface output so 2D comparison contexts remain available.
+  const adaptiveArgs = fixture();
+  adaptiveArgs.index.duration = 0.2;
+  adaptiveArgs.index.boundaries = [0, 0.2];
+  adaptiveArgs.renderSettings = { frameRate: 60, frameRateMode: 'adaptive' };
+  const adaptiveCanvas = { width: 1, height: 1, pixels: new Uint8Array([1, 2, 3, 255]) };
+  io.render.mockImplementation(async () => ({
+    canvas: adaptiveCanvas as unknown as HTMLCanvasElement,
+    context: { canvas: adaptiveCanvas } as unknown as CanvasRenderingContext2D,
+    release: io.release,
+  }));
+  vi.stubGlobal(
+    'VideoFrame',
+    class FakeAdaptiveFrame {
+      readonly pixels: Uint8Array;
+      close = vi.fn();
+      constructor(source: { pixels: Uint8Array }) {
+        this.pixels = source.pixels.slice();
+      }
+      async copyTo(target: Uint8Array) {
+        target.set(this.pixels);
+      }
+      clone() {
+        return new FakeAdaptiveFrame(this);
+      }
+    }
+  );
+  try {
+    await writeReviewPresentationFrames(adaptiveArgs);
+    const adaptiveOpened = io.open.mock.calls[0]![0] as Stage2OpenedRendererInput;
+    expect(adaptiveOpened.allowDirectGpuOutput).not.toBe(true);
+    expect(adaptiveOpened.main.preparedScene).toBe(true);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+
+  // Detail enhancement must disable both preparedScene and direct gpu-surface output.
+  io.open.mockClear();
+  const enhancedArgs = fixture();
+  enhancedArgs.index.duration = 0.2;
+  enhancedArgs.index.boundaries = [0, 0.2];
+  enhancedArgs.renderSettings = { frameRate: 0, detailEnhancement: 'bicubic-sharpen' };
+  await writeReviewPresentationFrames(enhancedArgs);
+  const enhancedOpened = io.open.mock.calls[0]![0] as Stage2OpenedRendererInput;
+  expect(enhancedOpened.main.exportEnhancer).toBeDefined();
+  expect(enhancedOpened.main.preparedScene).not.toBe(true);
+  expect(enhancedOpened.allowDirectGpuOutput).not.toBe(true);
+
+  // Sparse CFR frame probe without detail enhancement is eligible for preparedScene and direct gpu-surface.
+  io.open.mockClear();
+  const probeArgs = fixture();
+  probeArgs.frameProbe = { add: vi.fn(async () => undefined) };
+  await writeReviewPresentationFrames(probeArgs);
+  const probeOpened = io.open.mock.calls[0]![0] as Stage2OpenedRendererInput;
+  expect(probeOpened.main.preparedScene).toBe(true);
+  expect(probeOpened.allowDirectGpuOutput).toBe(true);
+});

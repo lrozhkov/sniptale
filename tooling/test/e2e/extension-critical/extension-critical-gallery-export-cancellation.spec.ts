@@ -131,15 +131,14 @@ test('canceling a pending fragment render releases capture and permits another e
     await dialog
       .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
       .click();
-    await addReviewFocus(page);
+    await addReviewFocus(page, 'en', 'lens');
+    await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
     await dialog
-      .locator('[data-ui="gallery.videoReview.focusType"]')
-      .getByRole('button', {
-        name: label('gallery.videoReview.focusLens'),
-        exact: true,
-      })
+      .locator(
+        '[data-ui="gallery.videoReview.trackWorkspace"] > [data-ui="gallery.videoReview.inspectorSectionNavigation"]'
+      )
+      .getByRole('tab', { name: label('gallery.videoReview.canvas'), exact: true })
       .click();
-    await dialog.getByRole('button', { name: 'Scene', exact: true }).click();
     await dialog
       .locator('[data-ui="gallery.videoReview.canvasSettings"]')
       .getByRole('button', {

@@ -22,6 +22,7 @@ export async function prepareReviewFrameDecorations(
   return {
     main: await createReviewPresentationMain({
       renderer: 'gpu',
+      preparedScene: !exportEnhancer,
       transitionFrameRetention: 'transition',
       *plannedMainTimes() {
         for (const window of preparation.windows) yield* window.timestamps;

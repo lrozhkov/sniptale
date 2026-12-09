@@ -291,3 +291,115 @@ it('releases the newly acquired composition when flushing the previous context f
   expect(render).toHaveBeenCalledTimes(3);
   assertReleased(releases);
 });
+
+it('emits mixed gpu-surface and canvas2d frames in exact timing and retains leases through encode', async () => {
+  const { args, releases } = setup();
+  const canvases = [0, 1, 2, 3].map(
+    (index) => ({ width: 320, height: 180, frameIndex: index }) as unknown as HTMLCanvasElement
+  );
+  let frameIndex = 0;
+  const mixedRender = vi.fn(async () => {
+    const index = frameIndex++;
+    const release = vi.fn();
+    releases.push(release);
+    if (index === 1 || index === 2) {
+      return {
+        canvas: canvases[index]!,
+        outputKind: 'gpu-surface' as const,
+        release,
+      };
+    }
+    return {
+      canvas: canvases[index]!,
+      context: {} as CanvasRenderingContext2D,
+      outputKind: 'canvas2d' as const,
+      release,
+    };
+  });
+  const enteredGpuEncode = Promise.withResolvers<void>();
+  const finishGpuEncode = Promise.withResolvers<void>();
+  let addIndex = 0;
+  args.output.add.mockImplementation(async () => {
+    if (addIndex++ === 1) {
+      enteredGpuEncode.resolve();
+      await finishGpuEncode.promise;
+    }
+  });
+
+  const pending = renderPresentationVideo({
+    ...args,
+    renderer: { render: mixedRender } as unknown as typeof args.renderer,
+  });
+  await enteredGpuEncode.promise;
+  // Direct gpu-surface lease and sample must stay alive while output.add is awaiting encode.
+  expect(releases[0]).toHaveBeenCalledOnce();
+  expect(releases[1]).not.toHaveBeenCalled();
+  expect(samples[1]?.close).not.toHaveBeenCalled();
+  expect(mixedRender).toHaveBeenCalledTimes(2);
+
+  finishGpuEncode.resolve();
+  expect(await pending).toBe(4);
+  expect(samples.map((sample) => [sample.timestamp, sample.duration])).toEqual([
+    [0, 0.033333],
+    [0.033333, 0.033334],
+    [0.066667, 0.033333],
+    [0.1, 0.005],
+  ]);
+  expect(samples.map((sample) => sample.source)).toEqual(canvases);
+  expect(samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+  expect(releases.every((release) => release.mock.calls.length === 1)).toBe(true);
+});
+
+it('releases a direct gpu-surface lease and closes its sample when cancelled during pending encode', async () => {
+  const { args, controller, releases } = setup();
+  const gpuRender = vi.fn(async () => {
+    const release = vi.fn();
+    releases.push(release);
+    return {
+      canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+      outputKind: 'gpu-surface' as const,
+      release,
+    };
+  });
+  const entered = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<void>();
+  args.output.add.mockImplementationOnce(async () => {
+    entered.resolve();
+    await pending.promise;
+  });
+
+  const running = renderPresentationVideo({
+    ...args,
+    renderer: { render: gpuRender } as unknown as typeof args.renderer,
+  });
+  await entered.promise;
+  controller.abort();
+  expect(releases[0]).not.toHaveBeenCalled();
+  expect(samples[0]?.close).not.toHaveBeenCalled();
+  pending.resolve();
+  await expect(running).rejects.toMatchObject({ name: 'AbortError' });
+  expect(gpuRender).toHaveBeenCalledOnce();
+  expect(samples[0]?.close).toHaveBeenCalledOnce();
+  expect(releases[0]).toHaveBeenCalledOnce();
+});
+
+it('fails fast and releases the lease when adaptive presentation export lacks a 2D context', async () => {
+  const { args, releases } = adaptiveSetup();
+  const directGpuRender = vi.fn(async () => {
+    const release = vi.fn();
+    releases.push(release);
+    return {
+      canvas: { width: 1, height: 1 } as HTMLCanvasElement,
+      outputKind: 'gpu-surface' as const,
+      release,
+    };
+  });
+  await expect(
+    renderPresentationVideo({
+      ...args,
+      renderer: { render: directGpuRender } as unknown as typeof args.renderer,
+    })
+  ).rejects.toThrow(/2D canvas context/i);
+  expect(args.output.add).not.toHaveBeenCalled();
+  expect(releases[0]).toHaveBeenCalledOnce();
+});

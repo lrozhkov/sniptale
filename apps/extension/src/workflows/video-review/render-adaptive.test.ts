@@ -1,16 +1,31 @@
-import { argsFixture, state } from './render-export.test-support';
-import { expect, it, vi } from 'vitest';
+import { argsFixture, contextFixture, state } from './render-export.test-support';
+import { afterEach, expect, it, vi } from 'vitest';
 import { writeReviewFrames } from './render-export';
 
 const frames = vi.hoisted(() => ({
   rows: [] as Array<[number, number]>,
   budgets: [] as unknown[],
+  contexts: [] as unknown[],
   flush: vi.fn(),
   dispose: vi.fn(),
 }));
+const presentationMain = vi.hoisted(() => ({ open: vi.fn() }));
+vi.mock('./presentation-main', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./presentation-main')>();
+  return {
+    createReviewPresentationMain: (
+      ...args: Parameters<typeof actual.createReviewPresentationMain>
+    ) =>
+      presentationMain.open.getMockImplementation()
+        ? presentationMain.open(...args)
+        : actual.createReviewPresentationMain(...args),
+  };
+});
+afterEach(() => presentationMain.open.mockReset());
 vi.mock('../../features/video/project/export/adaptive-frames', () => ({
   createAdaptiveComparisonBudget: () => ({}),
   createAdaptiveFrameWriter: (...inputs: unknown[]) => {
+    frames.contexts.push(inputs[0]);
     frames.budgets.push(inputs[3]);
     return {
       add: async (time: number, duration: number) => {
@@ -90,4 +105,66 @@ it('does not emit a tail which rounds to zero microseconds', async () => {
   expect(frames.rows.every(([, duration]) => duration > 0)).toBe(true);
   const last = frames.rows.at(-1)!;
   expect(last[0] + last[1]).toBe(1_000_000);
+});
+
+it('keeps adaptive frame-rate exports on the canvas2d context path without requesting gpu-surface', async () => {
+  frames.rows = [];
+  frames.contexts = [];
+  const context = contextFixture();
+  const release = vi.fn();
+  const main = {
+    renderAtTime: vi.fn(
+      async (
+        _time: number,
+        _signal?: AbortSignal,
+        _options?: { output?: 'canvas2d' | 'gpu-surface' }
+      ) => ({
+        canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+        context,
+        release,
+      })
+    ),
+    dispose: vi.fn(),
+  };
+  presentationMain.open.mockReset().mockResolvedValue(main);
+  const args = argsFixture();
+  args.index.duration = 4 / 60;
+  await writeReviewFrames({
+    ...args,
+    renderSettings: { quality: 'HIGH', frameRate: 60, frameRateMode: 'adaptive' },
+  });
+  expect(presentationMain.open).toHaveBeenCalledOnce();
+  expect(presentationMain.open).toHaveBeenCalledWith(
+    expect.objectContaining({ renderer: 'gpu', preparedScene: true })
+  );
+  expect(
+    main.renderAtTime.mock.calls.every(([, , options]) => options?.output !== 'gpu-surface')
+  ).toBe(true);
+  expect(frames.contexts).toEqual([context]);
+  expect(release).toHaveBeenCalledTimes(4);
+  expect(main.dispose).toHaveBeenCalledOnce();
+});
+
+it('fails fast if an adaptive export frame arrives without a 2D context', async () => {
+  frames.rows = [];
+  frames.contexts = [];
+  const release = vi.fn();
+  const main = {
+    renderAtTime: vi.fn(async () => ({
+      canvas: { width: 320, height: 180 } as HTMLCanvasElement,
+      outputKind: 'gpu-surface' as const,
+      release,
+    })),
+    dispose: vi.fn(),
+  };
+  presentationMain.open.mockReset().mockResolvedValue(main);
+  await expect(
+    writeReviewFrames({
+      ...argsFixture(),
+      renderSettings: { quality: 'HIGH', frameRate: 60, frameRateMode: 'adaptive' },
+    })
+  ).rejects.toThrow('Adaptive frame export requires a 2D canvas context.');
+  expect(release).toHaveBeenCalledOnce();
+  expect(main.dispose).toHaveBeenCalledOnce();
+  expect(frames.rows).toEqual([]);
 });

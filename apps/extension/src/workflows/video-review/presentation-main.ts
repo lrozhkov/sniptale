@@ -96,8 +96,19 @@ export async function createReviewPresentationMain(args: ReviewPresentationMainI
   try {
     await owner.open();
     return {
-      render: owner.render.bind(owner),
-      renderAtTime: owner.renderAtTime.bind(owner),
+      render: ((
+        candidate: PresentationCandidate,
+        options?: {
+          heldMainLocalTime?: number;
+          cameraEndpoint?: true;
+          output?: 'canvas2d' | 'gpu-surface';
+        }
+      ) => owner.render(candidate, options)) as PresentationMain['render'],
+      renderAtTime: ((
+        localTime: number,
+        signal?: AbortSignal,
+        options?: { output?: 'canvas2d' | 'gpu-surface' }
+      ) => owner.renderAtTime(localTime, signal, options)) as PresentationMain['renderAtTime'],
       renderAdvisoryAtTime: owner.renderAdvisoryAtTime.bind(owner),
       /** Borrowed from the same Input; expires on disposal or cancellation. */
       audioTrack: owner.audioTrack,
@@ -131,10 +142,12 @@ class PresentationMain {
   private resolution = 0;
   private leadingSampleTime: number | undefined;
   private disposed = false;
+  private retired = false;
   private busy = false;
   private frameGeneration = 0;
   private readonly fronts = new Set<RenderOutput>();
   private liveOutput = false;
+  private directGpuOutput = false;
   private sourceTime = 0;
   private resultTime = 0;
   private sourceBytes: number | null = null;
@@ -194,7 +207,11 @@ class PresentationMain {
       camera: { retainedBytes: null, activeBytes: this.cameraBytes },
       transitionBytes: this.transitionBytes,
       previousFront: front ? { width: front.canvas.width, height: front.canvas.height } : null,
-      ...(this.liveOutput && this.args.renderer === 'gpu' ? { outputKind: 'gpu-surface' } : {}),
+      ...((this.liveOutput || this.directGpuOutput) &&
+      this.args.renderer === 'gpu' &&
+      !this.args.exportEnhancer
+        ? { outputKind: 'gpu-surface' }
+        : {}),
       ...(front?.outputKind ? { previousFrontKind: front.outputKind } : {}),
       ...(retired ? { previousProviderBytes: front.retainedProviderBytes() } : {}),
       assets: this.assets,
@@ -308,7 +325,10 @@ class PresentationMain {
       const history = await this.args.recordingHistory.read(
         this.segments[0]!.sourceStart,
         this.args.fragmentOffset,
-        { ...this.args.dimensions.backing, frameDuration: 1 / (this.args.fps ?? 30) },
+        {
+          ...this.args.dimensions.backing,
+          frameDuration: 1 / (this.args.fps ?? this.args.index.frameRate ?? 30),
+        },
         signal
       );
       this.applyHistory(history);
@@ -430,34 +450,98 @@ class PresentationMain {
    * Caller releases the output before another candidate; decoder samples close after paint.
    * A held candidate requires the last non-held main clock from the frozen output lattice.
    */
+  render(
+    candidate: PresentationCandidate,
+    options?: {
+      heldMainLocalTime?: number;
+      cameraEndpoint?: true;
+      output?: 'canvas2d';
+    }
+  ): Promise<CanvasOutput>;
+  render(
+    candidate: PresentationCandidate,
+    options: {
+      heldMainLocalTime?: number;
+      cameraEndpoint?: true;
+      output: 'gpu-surface';
+    }
+  ): Promise<RenderOutput>;
+  render(
+    candidate: PresentationCandidate,
+    options?: {
+      heldMainLocalTime?: number;
+      cameraEndpoint?: true;
+      output?: 'canvas2d' | 'gpu-surface';
+    }
+  ): Promise<RenderOutput>;
   async render(
     candidate: PresentationCandidate,
-    options: { heldMainLocalTime?: number; cameraEndpoint?: true } = {}
-  ) {
+    options: {
+      heldMainLocalTime?: number;
+      cameraEndpoint?: true;
+      output?: 'canvas2d' | 'gpu-surface';
+    } = {}
+  ): Promise<RenderOutput> {
+    const directGpu =
+      options.output === 'gpu-surface' &&
+      !options.cameraEndpoint &&
+      this.args.renderer === 'gpu' &&
+      !this.args.exportEnhancer;
     return this.renderFrame(
       this.map(candidate, options.heldMainLocalTime),
       candidate.tick,
-      this.renderCanvas,
+      directGpu ? this.renderDirectPresentation : this.renderCanvas,
       candidate.tick,
-      !options.cameraEndpoint && candidate.mapping.kind === 'main' && !candidate.mapping.holdLast
+      !options.cameraEndpoint && candidate.mapping.kind === 'main' && !candidate.mapping.holdLast,
+      undefined,
+      directGpu
     );
   }
 
   /** Ordinary export preserves the original segment-relative frame schedule. */
-  async renderAtTime(localTime: number, signal?: AbortSignal) {
+  renderAtTime(
+    localTime: number,
+    signal?: AbortSignal,
+    options?: { output?: 'canvas2d' }
+  ): Promise<CanvasOutput>;
+  renderAtTime(
+    localTime: number,
+    signal: AbortSignal | undefined,
+    options: { output: 'gpu-surface' }
+  ): Promise<RenderOutput>;
+  renderAtTime(
+    localTime: number,
+    signal?: AbortSignal,
+    options?: { output?: 'canvas2d' | 'gpu-surface' }
+  ): Promise<RenderOutput>;
+  async renderAtTime(
+    localTime: number,
+    signal?: AbortSignal,
+    options?: { output?: 'canvas2d' | 'gpu-surface' }
+  ): Promise<RenderOutput> {
     const generation = ++this.frameGeneration;
+    const directGpu =
+      options?.output === 'gpu-surface' &&
+      this.args.renderer === 'gpu' &&
+      !this.args.exportEnhancer;
     return this.renderFrame(
       this.mapTime(localTime),
       generation,
-      this.renderCanvas,
+      directGpu ? this.renderDirectPresentation : this.renderCanvas,
       this.args.plannedMainTimes ? generation - 1 : undefined,
       true,
-      signal
+      signal,
+      directGpu
     );
   }
 
   private renderCanvas: RenderPrepared<CanvasOutput> = (prepared, frame, signal) =>
     this.renderer.render(prepared, frame, signal);
+
+  private renderDirectPresentation: RenderPrepared<PresentedOutput> = (prepared, frame, signal) =>
+    this.renderer.renderPresentation(prepared, frame, signal, (size, backend) =>
+      this.resources.presentationCanvas(size, backend)
+    );
 
   /** The mounted advisory consumer owns the completed live surface until replacement or handoff. */
   async renderAdvisoryAtTime(
@@ -531,11 +615,13 @@ class PresentationMain {
     draw: RenderPrepared<Output>,
     plannedTick?: number,
     useCameraSchedule = true,
-    requestSignal?: AbortSignal
+    requestSignal?: AbortSignal,
+    directGpuOutput = false
   ) {
     if (this.disposed || this.busy || this.fronts.size >= (this.liveOutput ? 2 : 1))
       throw new Error('Main presentation frame is unavailable');
     this.busy = true;
+    this.directGpuOutput = directGpuOutput;
     this.sourceTime = mapped.sourceTime;
     this.resultTime = mapped.resultTime;
     const signal = requestSignal
@@ -563,20 +649,23 @@ class PresentationMain {
         );
         this.transitionPlan = blend.plan;
       }
+      const fps = this.args.fps ?? this.args.index.frameRate ?? 30;
+      let historyPrepared = false;
       if (this.args.recordingHistory) {
         const history = await this.args.recordingHistory.read(
           this.sourceTime,
           this.resultTime,
-          { ...this.args.dimensions.backing, frameDuration: 1 / (this.args.fps ?? 30) },
+          { ...this.args.dimensions.backing, frameDuration: 1 / fps },
           signal
         );
         this.applyHistory(history);
+        historyPrepared = true;
       }
       prepared = await this.renderer.prepare(
         this.scene!,
         this.args.dimensions,
         signal,
-        this.liveOutput ? this.scene! : undefined
+        this.scene!
       );
       signal.throwIfAborted();
       this.assets = prepared.allocationAssets;
@@ -604,7 +693,6 @@ class PresentationMain {
         if (blend && !endpoints) throw new QuickEditExportUnavailable(['transition-frames']);
         return endpoints;
       };
-      const fps = this.args.fps ?? this.args.index.frameRate ?? 30;
       const prepareInputs = (transition?: Frame['transition']) => {
         const inputs = this.renderer.prepareFrameInputs(
           prepared!,
@@ -691,9 +779,7 @@ class PresentationMain {
       const frame: Frame = {
         ...(this.args.exportEnhancer ? { exportEnhancer: this.args.exportEnhancer } : {}),
         ...(this.args.recordingHistory ? { recordingHistory: this.args.recordingHistory } : {}),
-        ...(this.liveOutput && this.args.recordingHistory
-          ? { recordingHistoryPrepared: true as const }
-          : {}),
+        ...(historyPrepared ? { recordingHistoryPrepared: true as const } : {}),
         generation,
         fps,
         ...(annotationInputs ? { annotationInputs } : {}),
@@ -757,8 +843,7 @@ class PresentationMain {
           if (released) return;
           released = true;
           output.release();
-          if (this.fronts.delete(output) && this.disposed && !this.busy && this.fronts.size === 0)
-            this.retire();
+          if (this.fronts.delete(output) && this.disposed && this.canRetire()) this.retire();
         },
       };
     } catch (error) {
@@ -783,8 +868,9 @@ class PresentationMain {
         for (const lease of leases) lease.release();
         prepared?.release();
         this.sourceBytes = this.cameraBytes = null;
+        this.directGpuOutput = false;
         this.busy = false;
-        if (this.disposed && (!this.liveOutput || this.fronts.size === 0)) this.retire();
+        if (this.disposed && this.canRetire()) this.retire();
         signal.throwIfAborted();
       }
     }
@@ -795,8 +881,17 @@ class PresentationMain {
     this.disposed = true;
     this.args.signal.removeEventListener('abort', this.dispose);
     this.controller.abort();
-    if (!this.busy && (!this.liveOutput || this.fronts.size === 0)) this.retire();
+    if (this.canRetire()) this.retire();
   };
+
+  private hasActiveGpuFront() {
+    for (const front of this.fronts) if (front.outputKind === 'gpu-surface') return true;
+    return false;
+  }
+
+  private canRetire() {
+    return !this.busy && (!this.liveOutput || this.fronts.size === 0) && !this.hasActiveGpuFront();
+  }
 
   private releaseTransition() {
     this.transitionFrames?.dispose();
@@ -808,6 +903,8 @@ class PresentationMain {
   }
 
   private retire() {
+    if (this.retired) return;
+    this.retired = true;
     this.releaseTransition();
     this.camera?.dispose();
     for (const front of this.fronts) front.release();

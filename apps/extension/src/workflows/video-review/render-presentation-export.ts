@@ -265,13 +265,18 @@ function createRenderer(
   exportEnhancer: ExportEnhancer | undefined,
   probeWindows: readonly VideoExportSampleWindow[] | undefined
 ) {
+  const renderer = preview?.renderer ?? 'gpu';
+  const adaptive =
+    !preview && !args.frameProbe && args.renderSettings?.frameRateMode === 'adaptive';
+  const allowDirectGpuOutput = !preview && !adaptive && !exportEnhancer && renderer === 'gpu';
   return createReviewPresentationRenderer({
     plan: prepared.plan,
     settings: prepared.settings,
-    renderer: preview?.renderer ?? 'gpu',
+    renderer,
+    ...(allowDirectGpuOutput ? { allowDirectGpuOutput: true } : {}),
     main: {
       transitionFrameRetention: preview ? 'frame' : 'transition',
-      ...(exportEnhancer ? { exportEnhancer } : {}),
+      ...(exportEnhancer ? { exportEnhancer } : !preview ? { preparedScene: true } : {}),
       *plannedCandidates() {
         for (const { candidate } of iteratePresentationVideoFrames(prepared.plan, {
           window: preview?.window,

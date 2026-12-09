@@ -173,10 +173,15 @@ test('preview quality never changes the encoded project output', async ({ page }
       'gallery.videoReview.previewPaused',
       label('gallery.videoReview.previewPausedDetailed')
     );
-    const showFrameRate = panel.getByRole('switch', {
-      name: label('gallery.videoReview.previewShowFrameRate'),
-      exact: true,
-    });
+    const showFrameRate = panel
+      .getByRole('radiogroup', {
+        name: label('gallery.videoReview.previewShowFrameRate'),
+        exact: true,
+      })
+      .getByRole('radio', {
+        name: label('shared.ui.stateChoice.on'),
+        exact: true,
+      });
     await showFrameRate.click();
     await expect(showFrameRate).toBeChecked();
     await expect(

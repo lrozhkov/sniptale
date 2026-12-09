@@ -14,7 +14,10 @@ import { createQuickEditWebcam } from '../../features/video/review/advanced/webc
 import type { PresentationCandidate } from '../../features/video/review/presentation-sequence';
 import type { ReviewCaptionConflict } from '../../features/video/review/caption-plan';
 import { createReviewCaptionSettings } from '../../features/video/review/text-document';
-import { calculatePreviewRenderAllocation } from './preview-render-allocation';
+import {
+  calculatePreviewRenderAllocation,
+  type PreviewRenderAllocationInput,
+} from './preview-render-allocation';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 
 const FRAME_SOURCE = readFileSync(
@@ -55,6 +58,8 @@ const io = vi.hoisted(() => ({
   previewDispose: vi.fn(),
   render: vi.fn(),
   renderPresentation: vi.fn(),
+  rendererDispose: vi.fn(),
+  allocations: [] as PreviewRenderAllocationInput[],
   realRenderer: false,
   retainedSpatialBytes: 0,
   resolution: 1000,
@@ -122,7 +127,8 @@ vi.mock('mediabunny', () => ({
       return io.sample(time);
     }
     async *samples(start: number) {
-      yield await io.sample(start);
+      const sample = await io.sample(start);
+      if (sample) yield sample;
     }
     async *samplesAtTimestamps(times: Iterable<number>) {
       io.stream();
@@ -167,7 +173,9 @@ vi.mock('./render-preview', async (importOriginal) => {
               };
             },
             admit: () => {
-              const graph = calculatePreviewRenderAllocation(args.allocation!.describe());
+              const described = args.allocation!.describe();
+              io.allocations.push(described);
+              const graph = calculatePreviewRenderAllocation(described);
               args.allocation!.replaceLimits({
                 ...graph,
                 maximumManagedBytes: graph.maximumManagedBytes + io.retainedSpatialBytes,
@@ -178,14 +186,23 @@ vi.mock('./render-preview', async (importOriginal) => {
               await io.render(frame);
               return args.resources.canvas('publication', { width: 64, height: 36 });
             },
-            renderPresentation: async (_prepared: unknown, frame: unknown) => {
-              await io.renderPresentation(frame);
+            renderPresentation: async (
+              _prepared: unknown,
+              frame: unknown,
+              signal: AbortSignal,
+              acquireOutput?: (
+                size: { width: number; height: number },
+                renderer: import('../../features/video/composition/canvas/gpu-preview').GpuPreviewRenderer
+              ) => import('./preview-render-resources').PreviewGpuCanvasLease
+            ) => {
+              const custom = await io.renderPresentation(frame, acquireOutput, signal);
+              if (custom) return custom;
               return {
                 ...args.resources.canvas('publication', { width: 64, height: 36 }),
                 outputKind: 'canvas2d',
               };
             },
-            dispose: vi.fn(),
+            dispose: io.rendererDispose,
           };
     },
   };
@@ -236,6 +253,7 @@ async function open(args = fixture()) {
 beforeEach(() => {
   vi.clearAllMocks();
   io.samples.length = io.times.length = io.inputs.length = io.canvases.length = 0;
+  io.allocations.length = 0;
   io.realRenderer = false;
   io.retainedSpatialBytes = 0;
   io.resolution = 1000;
@@ -251,6 +269,7 @@ beforeEach(() => {
   io.previewAcquire.mockResolvedValue(null);
   io.audio.mockResolvedValue(null);
   io.render.mockImplementation(() => undefined);
+  io.renderPresentation.mockReset();
   io.sample.mockImplementation(async (time: number) => {
     io.times.push(time);
     if (io.missingSample) return null;
@@ -269,6 +288,7 @@ beforeEach(() => {
       const canvas = {
         width: 0,
         height: 0,
+        remove: vi.fn(),
         getContext: () => ({
           reset: vi.fn(),
           save: vi.fn(),
@@ -1547,4 +1567,534 @@ it('decodes the persisted original frame throughout inserted time, including an 
     frame.release();
   }
   expect(io.times).toEqual([0.98, 0.98, 0.98, 1, 2.96, 2.96]);
+});
+
+type RenderAtTimeOptions = { output?: 'canvas2d' | 'gpu-surface' };
+type RenderAtTimeWithOutput = (
+  localTime: number,
+  signal?: AbortSignal,
+  options?: RenderAtTimeOptions
+) => Promise<{
+  canvas: HTMLCanvasElement;
+  context?: CanvasRenderingContext2D;
+  outputKind?: 'gpu-surface' | 'canvas2d';
+  release(): void;
+}>;
+
+function renderAtTimeWithOutput(
+  owner: Awaited<ReturnType<typeof createReviewPresentationMain>>,
+  localTime: number,
+  options?: RenderAtTimeOptions,
+  signal?: AbortSignal
+) {
+  return (owner.renderAtTime as unknown as RenderAtTimeWithOutput)(localTime, signal, options);
+}
+
+type GpuPresentationAcquireOutput = (
+  size: { width: number; height: number },
+  renderer: import('../../features/video/composition/canvas/gpu-preview').GpuPreviewRenderer
+) => import('./preview-render-resources').PreviewGpuCanvasLease;
+
+function createGpuPresentationBackend() {
+  const surfaces: Array<{
+    canvas: HTMLCanvasElement;
+    present: ReturnType<typeof vi.fn>;
+    releaseImage: ReturnType<typeof vi.fn>;
+    dispose: ReturnType<typeof vi.fn>;
+  }> = [];
+  const backend = {
+    allocatedBytes: 0,
+    render:
+      vi.fn<
+        import('../../features/video/composition/canvas/gpu-preview').GpuPreviewRenderer['render']
+      >(),
+    dispose: vi.fn(),
+    createSurface: vi.fn((canvas: HTMLCanvasElement) => {
+      const surface = {
+        canvas,
+        present: vi.fn(async () => undefined),
+        releaseImage: vi.fn(),
+        dispose: vi.fn(),
+      };
+      surfaces.push(surface);
+      return surface;
+    }),
+  } satisfies import('../../features/video/composition/canvas/gpu-preview').GpuPreviewRenderer;
+  return { backend, surfaces };
+}
+
+function gpuPresentationSurfaceLease(
+  acquireOutput: GpuPresentationAcquireOutput,
+  backend: import('../../features/video/composition/canvas/gpu-preview').GpuPreviewRenderer,
+  onRelease?: () => void
+) {
+  const lease = acquireOutput({ width: 64, height: 36 }, backend);
+  return {
+    canvas: lease.canvas,
+    outputKind: 'gpu-surface' as const,
+    isRetiredProvider: () => false,
+    retainedProviderBytes: () => 0,
+    release: vi.fn(() => {
+      onRelease?.();
+      lease.release();
+    }),
+  };
+}
+
+it('renders direct gpu-surface export frames with full quality and single-front ownership', async () => {
+  const released = vi.fn();
+  const gpu = createGpuPresentationBackend();
+  io.renderPresentation.mockImplementation(
+    (_frame: unknown, acquireOutput: GpuPresentationAcquireOutput) =>
+      gpuPresentationSurfaceLease(acquireOutput, gpu.backend, released)
+  );
+  const owner = await open({
+    ...fixture(),
+    renderer: 'gpu',
+    preparedScene: true,
+  });
+  const frame = await renderAtTimeWithOutput(owner, 0, { output: 'gpu-surface' });
+  expect(io.renderPresentation).toHaveBeenCalledOnce();
+  expect(io.render).not.toHaveBeenCalled();
+  expect(frame.outputKind).toBe('gpu-surface');
+  expect(frame.canvas.width).toBe(64);
+  expect(frame.context).toBeUndefined();
+  const renderedFrame = io.renderPresentation.mock.calls[0]![0];
+  expect(renderedFrame.playback).toBeFalsy();
+  expect(renderedFrame.effectPixelLimit).toBeUndefined();
+  expect(io.allocations.at(-1)?.publication.outputKind).toBe('gpu-surface');
+  await expect(renderAtTimeWithOutput(owner, 0.5, { output: 'gpu-surface' })).rejects.toThrow(
+    'unavailable'
+  );
+  frame.release();
+  expect(released).toHaveBeenCalledOnce();
+  const next = await renderAtTimeWithOutput(owner, 0.5, { output: 'gpu-surface' });
+  expect(next.outputKind).toBe('gpu-surface');
+  expect(next.canvas).toBe(frame.canvas);
+  next.release();
+  expect(released).toHaveBeenCalledTimes(2);
+  expect(gpu.backend.createSurface).toHaveBeenCalledOnce();
+  expect(gpu.surfaces[0]!.releaseImage).toHaveBeenCalledTimes(2);
+  owner.dispose();
+  expect(io.rendererDispose).toHaveBeenCalledOnce();
+  expect(gpu.surfaces[0]!.dispose).toHaveBeenCalledOnce();
+  expect(frame.canvas.remove).toHaveBeenCalledOnce();
+});
+
+it('defers retire until an active direct gpu-surface lease is released after abort or dispose', async () => {
+  const controller = new AbortController();
+  const released = vi.fn();
+  const gpu = createGpuPresentationBackend();
+  io.renderPresentation.mockImplementationOnce(
+    (_frame: unknown, acquireOutput: GpuPresentationAcquireOutput) =>
+      gpuPresentationSurfaceLease(acquireOutput, gpu.backend, released)
+  );
+  const owner = await open({
+    ...fixture(),
+    renderer: 'gpu',
+    preparedScene: true,
+    signal: controller.signal,
+  });
+  const frame = await renderAtTimeWithOutput(owner, 0, { output: 'gpu-surface' });
+  expect(frame.outputKind).toBe('gpu-surface');
+  controller.abort();
+  expect(io.rendererDispose).not.toHaveBeenCalled();
+  expect(io.inputs[0]!.dispose).not.toHaveBeenCalled();
+  expect(gpu.surfaces[0]!.dispose).not.toHaveBeenCalled();
+  expect(frame.canvas.remove).not.toHaveBeenCalled();
+  expect(frame.canvas.width).toBe(64);
+  frame.release();
+  frame.release();
+  expect(released).toHaveBeenCalledOnce();
+  expect(gpu.surfaces[0]!.releaseImage).toHaveBeenCalledOnce();
+  expect(gpu.surfaces[0]!.dispose).toHaveBeenCalledOnce();
+  expect(frame.canvas.remove).toHaveBeenCalledOnce();
+  expect(io.rendererDispose).toHaveBeenCalledOnce();
+  expect(io.inputs[0]!.dispose).toHaveBeenCalledOnce();
+});
+
+it.each(['abort', 'error'] as const)(
+  'releases direct gpu-surface work and retires cleanly on %s during renderPresentation',
+  async (outcome) => {
+    const controller = new AbortController();
+    const entered = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<void>();
+    const released = vi.fn();
+    const gpu = createGpuPresentationBackend();
+    io.renderPresentation.mockImplementationOnce(
+      async (_frame: unknown, acquireOutput: GpuPresentationAcquireOutput) => {
+        if (outcome === 'error') throw new Error('gpu-compose-failed');
+        const leased = gpuPresentationSurfaceLease(acquireOutput, gpu.backend, released);
+        entered.resolve();
+        await pending.promise;
+        return leased;
+      }
+    );
+    const owner = await open({
+      ...fixture(),
+      renderer: 'gpu',
+      preparedScene: true,
+      signal: controller.signal,
+    });
+    if (outcome === 'error') {
+      await expect(renderAtTimeWithOutput(owner, 0, { output: 'gpu-surface' })).rejects.toThrow(
+        'gpu-compose-failed'
+      );
+      expect(io.renderPresentation).toHaveBeenCalledOnce();
+      expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+      owner.dispose();
+      expect(io.rendererDispose).toHaveBeenCalledOnce();
+      expect(io.inputs[0]!.dispose).toHaveBeenCalledOnce();
+      return;
+    }
+    const rendering = renderAtTimeWithOutput(owner, 0, { output: 'gpu-surface' });
+    const rejected = expect(rendering).rejects.toMatchObject({ name: 'AbortError' });
+    await entered.promise;
+    controller.abort();
+    expect(released).not.toHaveBeenCalled();
+    expect(gpu.surfaces[0]!.dispose).not.toHaveBeenCalled();
+    expect(io.rendererDispose).not.toHaveBeenCalled();
+    expect(io.inputs[0]!.dispose).not.toHaveBeenCalled();
+    expect(io.samples.every((sample) => sample.close.mock.calls.length === 0)).toBe(true);
+    pending.resolve();
+    await rejected;
+    expect(io.renderPresentation).toHaveBeenCalledOnce();
+    expect(released).toHaveBeenCalledOnce();
+    expect(gpu.surfaces[0]!.releaseImage).toHaveBeenCalledOnce();
+    expect(gpu.surfaces[0]!.dispose).toHaveBeenCalledOnce();
+    expect(gpu.surfaces[0]!.canvas.remove).toHaveBeenCalledOnce();
+    expect(io.rendererDispose).toHaveBeenCalledOnce();
+    expect(io.inputs[0]!.dispose).toHaveBeenCalledOnce();
+    expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+  }
+);
+
+it('falls back transparently from gpu-surface to canvas2d on mid-export device loss', async () => {
+  const gpu = createGpuPresentationBackend();
+  io.renderPresentation.mockImplementationOnce(
+    (_frame: unknown, acquireOutput: GpuPresentationAcquireOutput) =>
+      gpuPresentationSurfaceLease(acquireOutput, gpu.backend)
+  );
+  const owner = await open({
+    ...fixture(),
+    renderer: 'gpu',
+    preparedScene: true,
+  });
+  const first = await renderAtTimeWithOutput(owner, 0, { output: 'gpu-surface' });
+  expect(first.outputKind).toBe('gpu-surface');
+  first.release();
+  const second = await renderAtTimeWithOutput(owner, 0.5, { output: 'gpu-surface' });
+  expect(second.outputKind).toBe('canvas2d');
+  expect(second.context).toBeDefined();
+  second.release();
+  const third = await renderAtTimeWithOutput(owner, 1, { output: 'gpu-surface' });
+  expect(third.outputKind).toBe('canvas2d');
+  expect(third.context).toBeDefined();
+  third.release();
+  expect(io.renderPresentation).toHaveBeenCalledTimes(3);
+  expect(io.render).not.toHaveBeenCalled();
+  expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+  owner.dispose();
+  expect(gpu.surfaces[0]!.releaseImage).toHaveBeenCalledOnce();
+  expect(gpu.surfaces[0]!.dispose).toHaveBeenCalledOnce();
+  expect(first.canvas.remove).toHaveBeenCalledOnce();
+  expect(
+    io.canvases
+      .filter((canvas) => canvas !== first.canvas)
+      .every((canvas) => canvas.width === 0 && canvas.height === 0)
+  ).toBe(true);
+});
+
+it('keeps exportEnhancer on the canvas2d path even when direct gpu-surface output is requested', async () => {
+  const enhancer = { withEnhancedRegion: vi.fn(), dispose: vi.fn(async () => undefined) };
+  const owner = await open({
+    ...fixture(),
+    renderer: 'gpu',
+    exportEnhancer: enhancer,
+  });
+  const frame = await renderAtTimeWithOutput(owner, 0, { output: 'gpu-surface' });
+  expect(io.render).toHaveBeenCalledOnce();
+  expect(io.render).toHaveBeenCalledWith(expect.objectContaining({ exportEnhancer: enhancer }));
+  expect(io.renderPresentation).not.toHaveBeenCalled();
+  expect(frame.context).toBeDefined();
+  expect(io.allocations.at(-1)?.publication.outputKind).not.toBe('gpu-surface');
+  frame.release();
+  owner.dispose();
+  expect(enhancer.dispose).not.toHaveBeenCalled();
+});
+
+it('passes scene revision, deduplicates recordingHistory reads, and invalidates on change', async () => {
+  const args = fixture();
+  const unchangedKeys: Array<NonNullable<ReviewPresentationMainInput['keyCues']>[number]> = [];
+  const changedKeys: Array<NonNullable<ReviewPresentationMainInput['keyCues']>[number]> = [];
+  const unchangedClicks: Array<NonNullable<ReviewPresentationMainInput['clickCues']>[number]> = [];
+  let callIndex = 0;
+  const recordingHistory = {
+    read: vi.fn(
+      async (
+        _source: number,
+        _result: number,
+        _output: { width: number; height: number; frameDuration: number },
+        _signal?: AbortSignal
+      ) => {
+        const index = callIndex++;
+        return {
+          telemetry: {
+            recordingId: 'recording',
+            createdAt: 1,
+            updatedAt: 1,
+            captureMode: null,
+            viewport: null,
+            cursorTrack: null,
+            actionEvents: [],
+            signals: [],
+          },
+          effective: args.effective,
+          keyCues: index >= 3 ? changedKeys : unchangedKeys,
+          clickCues: unchangedClicks,
+        };
+      }
+    ),
+    dispose: vi.fn(),
+  };
+  const gpu = createGpuPresentationBackend();
+  io.renderPresentation.mockImplementation(
+    (_frame: unknown, acquireOutput: GpuPresentationAcquireOutput) =>
+      gpuPresentationSurfaceLease(acquireOutput, gpu.backend)
+  );
+  const owner = await open({
+    ...args,
+    renderer: 'gpu',
+    preparedScene: true,
+    recordingHistory,
+  });
+  for (const time of [0, 0.5, 1]) {
+    const frame = await renderAtTimeWithOutput(owner, time, { output: 'gpu-surface' });
+    frame.release();
+  }
+  const scene0 = io.prepare.mock.calls[0]?.[0];
+  const rev0 = io.prepare.mock.calls[0]?.[3];
+  const scene1 = io.prepare.mock.calls[1]?.[0];
+  const rev1 = io.prepare.mock.calls[1]?.[3];
+  const scene2 = io.prepare.mock.calls[2]?.[0];
+  const rev2 = io.prepare.mock.calls[2]?.[3];
+  expect(rev0).toBe(scene0);
+  expect(rev1).toBe(scene0);
+  expect(scene1).toBe(scene0);
+  expect(scene2).not.toBe(scene0);
+  expect(rev2).toBe(scene2);
+  expect(
+    io.renderPresentation.mock.calls.every(([frame]) => frame.recordingHistoryPrepared === true)
+  ).toBe(true);
+  owner.dispose();
+
+  // Prove with the real renderer that recordingHistory.read is not called twice per export frame.
+  io.realRenderer = true;
+  callIndex = 0;
+  recordingHistory.read.mockClear();
+  const realOwner = await open({
+    ...fixture(),
+    recordingHistory,
+  });
+  for (const time of [0, 0.5]) {
+    const frame = await realOwner.renderAtTime(time);
+    frame.release();
+  }
+  expect(recordingHistory.read).toHaveBeenCalledTimes(3);
+  realOwner.dispose();
+});
+
+type RenderCandidateOptions = {
+  heldMainLocalTime?: number;
+  cameraEndpoint?: true;
+  output?: 'canvas2d' | 'gpu-surface';
+};
+type RenderCandidateWithOutput = (
+  item: PresentationCandidate,
+  options?: RenderCandidateOptions
+) => Promise<{
+  canvas: HTMLCanvasElement;
+  context?: CanvasRenderingContext2D;
+  outputKind?: 'gpu-surface' | 'canvas2d';
+  release(): void;
+}>;
+
+function renderCandidateWithOutput(
+  owner: Awaited<ReturnType<typeof createReviewPresentationMain>>,
+  item: PresentationCandidate,
+  options?: RenderCandidateOptions
+) {
+  return (owner.render as unknown as RenderCandidateWithOutput)(item, options);
+}
+
+it('renders presentation main candidates directly to gpu-surface with reuse and deferred retire', async () => {
+  const controller = new AbortController();
+  const released = vi.fn();
+  const gpu = createGpuPresentationBackend();
+  io.renderPresentation.mockImplementation(
+    (_frame: unknown, acquireOutput: GpuPresentationAcquireOutput) =>
+      gpuPresentationSurfaceLease(acquireOutput, gpu.backend, released)
+  );
+  const owner = await open({
+    ...fixture(),
+    renderer: 'gpu',
+    preparedScene: true,
+    signal: controller.signal,
+  });
+  const first = await renderCandidateWithOutput(owner, candidate(0), { output: 'gpu-surface' });
+  expect(io.renderPresentation).toHaveBeenCalledOnce();
+  expect(io.render).not.toHaveBeenCalled();
+  expect(first.outputKind).toBe('gpu-surface');
+  expect(first.canvas.width).toBe(64);
+  expect(first.context).toBeUndefined();
+  const renderedFrame = io.renderPresentation.mock.calls[0]![0];
+  expect(renderedFrame.playback).toBeFalsy();
+  expect(renderedFrame.effectPixelLimit).toBeUndefined();
+  expect(io.allocations.at(-1)?.publication.outputKind).toBe('gpu-surface');
+  await expect(
+    renderCandidateWithOutput(owner, candidate(0.5), { output: 'gpu-surface' })
+  ).rejects.toThrow('unavailable');
+  first.release();
+  expect(released).toHaveBeenCalledOnce();
+
+  const second = await renderCandidateWithOutput(owner, candidate(0.5), { output: 'gpu-surface' });
+  expect(second.outputKind).toBe('gpu-surface');
+  expect(second.canvas).toBe(first.canvas);
+  expect(gpu.backend.createSurface).toHaveBeenCalledOnce();
+
+  controller.abort();
+  expect(io.rendererDispose).not.toHaveBeenCalled();
+  expect(io.inputs[0]!.dispose).not.toHaveBeenCalled();
+  expect(gpu.surfaces[0]!.dispose).not.toHaveBeenCalled();
+  expect(second.canvas.width).toBe(64);
+
+  second.release();
+  second.release();
+  expect(released).toHaveBeenCalledTimes(2);
+  expect(gpu.surfaces[0]!.releaseImage).toHaveBeenCalledTimes(2);
+  expect(gpu.surfaces[0]!.dispose).toHaveBeenCalledOnce();
+  expect(second.canvas.remove).toHaveBeenCalledOnce();
+  expect(io.rendererDispose).toHaveBeenCalledOnce();
+  expect(io.inputs[0]!.dispose).toHaveBeenCalledOnce();
+});
+
+it('routes presentation main cut transitions to gpu-surface and keeps strict endpoint refusal', async () => {
+  const cutEdits: ReviewPresentationMainInput['edits'] = [
+    {
+      id: 'cut',
+      kind: 'cut',
+      start: 0.5,
+      end: 1,
+      requestedStart: 0.5,
+      requestedEnd: 1,
+      transition: { type: 'dissolve', before: 0.5, after: 0.5 },
+    },
+  ];
+  const gpu = createGpuPresentationBackend();
+  io.renderPresentation.mockImplementation(
+    (_frame: unknown, acquireOutput: GpuPresentationAcquireOutput) =>
+      gpuPresentationSurfaceLease(acquireOutput, gpu.backend)
+  );
+  const owner = await open({
+    ...fixture(),
+    edits: cutEdits,
+    renderer: 'gpu',
+    preparedScene: true,
+  });
+  const frame = await renderCandidateWithOutput(owner, candidate(0.25), { output: 'gpu-surface' });
+  expect(io.renderPresentation).toHaveBeenCalledOnce();
+  expect(io.renderPresentation.mock.calls[0]![0]).toEqual(
+    expect.objectContaining({
+      resultTime: 7.25,
+      transition: expect.objectContaining({ frames: expect.any(Object) }),
+    })
+  );
+  expect(io.render).not.toHaveBeenCalled();
+  expect(frame.outputKind).toBe('gpu-surface');
+  expect(frame.context).toBeUndefined();
+  expect(io.samples).toHaveLength(3);
+  expect(io.single).toHaveBeenCalledWith(0.499);
+  expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+  frame.release();
+  owner.dispose();
+
+  // Strict failure for unavailable transition endpoint frames must remain unchanged.
+  io.samples.length = 0;
+  io.renderPresentation.mockClear();
+  io.render.mockClear();
+  const baseSample = io.sample.getMockImplementation()!;
+  io.sample.mockImplementation(async (time: number) =>
+    time === 0.499 || time === 0 ? null : baseSample(time)
+  );
+  const strictOwner = await open({
+    ...fixture(),
+    edits: cutEdits,
+    renderer: 'gpu',
+    preparedScene: true,
+  });
+  await expect(
+    renderCandidateWithOutput(strictOwner, candidate(0.25), { output: 'gpu-surface' })
+  ).rejects.toMatchObject({
+    name: 'QuickEditExportUnavailable',
+    reasons: ['transition-frames'],
+  });
+  expect(io.renderPresentation).not.toHaveBeenCalled();
+  expect(io.render).not.toHaveBeenCalled();
+  expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+  strictOwner.dispose();
+});
+
+it.each(['exportEnhancer', 'legacy', 'cameraEndpoint', 'default'] as const)(
+  'keeps noneligible presentation main renders on canvas2d: %s',
+  async (mode) => {
+    const enhancer = { withEnhancedRegion: vi.fn(), dispose: vi.fn(async () => undefined) };
+    const owner = await open({
+      ...fixture(),
+      renderer: mode === 'legacy' ? 'legacy' : 'gpu',
+      ...(mode === 'exportEnhancer' ? { exportEnhancer: enhancer } : { preparedScene: true }),
+    });
+    const frame =
+      mode === 'default'
+        ? await renderCandidateWithOutput(owner, candidate(0))
+        : await renderCandidateWithOutput(owner, candidate(0), {
+            output: 'gpu-surface',
+            ...(mode === 'cameraEndpoint' ? { cameraEndpoint: true } : {}),
+          });
+    expect(io.render).toHaveBeenCalledOnce();
+    if (mode === 'exportEnhancer')
+      expect(io.render).toHaveBeenCalledWith(expect.objectContaining({ exportEnhancer: enhancer }));
+    expect(io.renderPresentation).not.toHaveBeenCalled();
+    expect(frame.context).toBeDefined();
+    expect(io.allocations.at(-1)?.publication.outputKind).not.toBe('gpu-surface');
+    frame.release();
+    owner.dispose();
+    if (mode === 'exportEnhancer') expect(enhancer.dispose).not.toHaveBeenCalled();
+  }
+);
+
+it('falls back from gpu-surface to canvas2d on device loss during presentation main render', async () => {
+  const gpu = createGpuPresentationBackend();
+  io.renderPresentation.mockImplementationOnce(
+    (_frame: unknown, acquireOutput: GpuPresentationAcquireOutput) =>
+      gpuPresentationSurfaceLease(acquireOutput, gpu.backend)
+  );
+  const owner = await open({
+    ...fixture(),
+    renderer: 'gpu',
+    preparedScene: true,
+  });
+  const first = await renderCandidateWithOutput(owner, candidate(0), { output: 'gpu-surface' });
+  expect(first.outputKind).toBe('gpu-surface');
+  first.release();
+  const second = await renderCandidateWithOutput(owner, candidate(0.5), { output: 'gpu-surface' });
+  expect(second.outputKind).toBe('canvas2d');
+  expect(second.context).toBeDefined();
+  second.release();
+  expect(io.renderPresentation).toHaveBeenCalledTimes(2);
+  expect(io.render).not.toHaveBeenCalled();
+  expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+  owner.dispose();
+  expect(gpu.surfaces[0]!.releaseImage).toHaveBeenCalledOnce();
+  expect(gpu.surfaces[0]!.dispose).toHaveBeenCalledOnce();
+  expect(first.canvas.remove).toHaveBeenCalledOnce();
 });
