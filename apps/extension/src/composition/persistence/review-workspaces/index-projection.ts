@@ -27,6 +27,7 @@ import {
   WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
   isValidBaselineSchemaVersion,
   isValidCurrentDocumentDigest,
+  isValidEffectSnapshotReferenceCounts,
   isValidHistoryOperationIds,
   isValidReferenceCounts,
   materializeAndInspectWorkspaceStorage,
@@ -612,6 +613,7 @@ function invalidateFormat6HeadFields(raw: unknown): unknown {
     baselineSchemaVersion: _baselineSchemaVersion,
     currentDocumentDigest: _currentDocumentDigest,
     referenceCounts: _refCounts,
+    effectSnapshotReferenceCounts: _effectSnapshotReferenceCounts,
     lastDelta: _lastDelta,
     ...rest
   } = raw;
@@ -961,6 +963,9 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
             if (binding.isAborted()) throw new Error('Workspace index transaction is aborted.');
             if (binding.mode !== 'readwrite') return false;
             const fact = admittedPointReads.get(handle);
+            const parsedEffectSchemas = isRecord(delta.head)
+              ? parseReviewAnnotationEffectSchemaDescriptors(delta.head.effectSchemas)
+              : null;
             if (
               !fact ||
               fact.txToken !== txToken ||
@@ -977,7 +982,12 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
                 delta.head.historyOperationIds,
                 delta.head.historyLength
               ) ||
-              !parseReviewAnnotationEffectSchemaDescriptors(delta.head.effectSchemas) ||
+              !parsedEffectSchemas ||
+              (delta.head.effectSnapshotReferenceCounts !== undefined &&
+                !isValidEffectSnapshotReferenceCounts(
+                  delta.head.effectSnapshotReferenceCounts,
+                  parsedEffectSchemas
+                )) ||
               !isValidBaselineSchemaVersion(delta.head.baselineSchemaVersion) ||
               !isValidCurrentDocumentDigest(delta.head.currentDocumentDigest) ||
               (delta.head.typing !== undefined &&

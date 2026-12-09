@@ -135,6 +135,7 @@ import {
   computeWorkspaceHistoryBytes,
   isValidBaselineSchemaVersion,
   isValidCurrentDocumentDigest,
+  isValidEffectSnapshotReferenceCounts,
   isValidHistoryOperationIds,
   isValidLastDeltaReceipt,
   isValidReferenceCounts,
@@ -207,6 +208,7 @@ interface ParsedFormat6Head {
   baselineSchemaVersion: number;
   currentDocumentDigest: string;
   referenceCounts: Record<string, number>;
+  effectSnapshotReferenceCounts?: Record<string, number>;
   createdAt: number;
   updatedAt: number;
   typing?: VideoWorkspaceTyping;
@@ -479,6 +481,7 @@ function parseFormat6Head(raw: unknown, aggregateId: string): ParsedFormat6Head 
   const generation = raw['generation'];
   const sourceMediaId = raw['sourceMediaId'];
   const refCounts = raw['referenceCounts'];
+  const effectSnapshotRefCounts = raw['effectSnapshotReferenceCounts'];
   const lastDelta = raw['lastDelta'];
   if (
     !source ||
@@ -519,6 +522,8 @@ function parseFormat6Head(raw: unknown, aggregateId: string): ParsedFormat6Head 
     !Number.isFinite(updatedAt) ||
     updatedAt < createdAt ||
     !isValidReferenceCounts(refCounts) ||
+    (effectSnapshotRefCounts !== undefined &&
+      !isValidEffectSnapshotReferenceCounts(effectSnapshotRefCounts, effectSchemas)) ||
     (lastDelta !== undefined &&
       !isValidLastDeltaReceipt(lastDelta, aggregateId, {
         revision,
@@ -559,6 +564,9 @@ function parseFormat6Head(raw: unknown, aggregateId: string): ParsedFormat6Head 
     baselineSchemaVersion,
     currentDocumentDigest,
     referenceCounts: { ...refCounts },
+    ...(effectSnapshotRefCounts !== undefined
+      ? { effectSnapshotReferenceCounts: { ...effectSnapshotRefCounts } }
+      : {}),
     createdAt,
     updatedAt,
     ...(typing !== undefined ? { typing } : {}),
@@ -617,17 +625,23 @@ function validateBaselineRow(
   raw: unknown,
   aggregateId: string,
   duration: number,
-  expectedBaselineSchemaVersion: number
+  expectedBaselineSchemaVersion: number,
+  effectSchemas: readonly ReviewAnnotationEffectSchemaDescriptor[],
+  effectSchemaMap: ReadonlyMap<string, ReviewAnnotationEffectSchemaDescriptor>
 ): BaselineRowState {
   if (
     !isRecord(raw) ||
     raw['aggregateId'] !== aggregateId ||
     raw['ordinal'] !== 0 ||
     !('baseline' in raw) ||
-    'ui' in raw ||
-    'advanced' in raw ||
-    'operation' in raw ||
-    'document' in raw
+    !Object.keys(raw).every(
+      (key) =>
+        key === 'aggregateId' ||
+        key === 'ordinal' ||
+        key === 'baseline' ||
+        key === 'recoveryV1' ||
+        key === 'effectSnapshots'
+    )
   ) {
     throw new VideoWorkspaceError('invalid');
   }
@@ -645,14 +659,30 @@ function validateBaselineRow(
   const recoveryV1 = raw['recoveryV1'];
   if (recoveryV1 !== undefined && typeof recoveryV1 !== 'string')
     throw new VideoWorkspaceError('invalid');
+  const parsedEffectSnapshots =
+    raw['effectSnapshots'] === undefined
+      ? undefined
+      : parseReviewAnnotationEffectSnapshots(raw['effectSnapshots']);
+  if (parsedEffectSnapshots === null) throw new VideoWorkspaceError('invalid');
+  const expectedSnapshotIds = effectSchemas.map((schema) => schema.snapshotId).sort();
+  const actualSnapshotIds = (parsedEffectSnapshots ?? []).map((snapshot) => snapshot.id).sort();
+  if (
+    expectedSnapshotIds.length !== actualSnapshotIds.length ||
+    expectedSnapshotIds.some((snapshotId, index) => snapshotId !== actualSnapshotIds[index])
+  ) {
+    throw new VideoWorkspaceError('invalid');
+  }
+  validateEffectInstances(
+    baseline.advancedContent.annotationEffects?.instances,
+    effectSchemaMap,
+    duration
+  );
   return {
     aggregateId,
     ordinal: 0,
     baseline,
     ...(recoveryV1 !== undefined ? { recoveryV1 } : {}),
-    ...(raw['effectSnapshots'] !== undefined
-      ? { effectSnapshots: raw['effectSnapshots'] as VideoWorkspace['effectSnapshots'] }
-      : {}),
+    ...(parsedEffectSnapshots !== undefined ? { effectSnapshots: parsedEffectSnapshots } : {}),
   };
 }
 
@@ -686,6 +716,47 @@ function adjustReferenceCounts(counts: Record<string, number>, row: unknown, del
     const next = (counts[key] ?? 0) + delta;
     if (next <= 0) delete counts[key];
     else counts[key] = next;
+  }
+}
+
+function collectContentEffectSnapshotIds(content: unknown, target: Set<string>): void {
+  if (!isRecord(content) || !isRecord(content['annotationEffects'])) return;
+  const instances = content['annotationEffects']['instances'];
+  if (!Array.isArray(instances)) return;
+  for (const instance of instances) {
+    if (isRecord(instance) && typeof instance['snapshotId'] === 'string') {
+      target.add(instance['snapshotId']);
+    }
+  }
+}
+
+function collectRowEffectSnapshotIds(row: unknown): Set<string> {
+  const ids = new Set<string>();
+  if (!isRecord(row)) return ids;
+  if (row['ordinal'] === 0 && isRecord(row['baseline'])) {
+    collectContentEffectSnapshotIds(row['baseline']['advancedContent'], ids);
+    return ids;
+  }
+  if ('operation' in row && isRecord(row['operation'])) {
+    const target = row['operation']['target'];
+    if (target === 'advancedContent' || target === 'timelineDeleteBatch') {
+      collectContentEffectSnapshotIds(row['operation']['before'], ids);
+      collectContentEffectSnapshotIds(row['operation']['after'], ids);
+    }
+  }
+  return ids;
+}
+
+function adjustEffectSnapshotReferenceCounts(
+  counts: Record<string, number> | undefined,
+  row: unknown,
+  delta: 1 | -1
+): void {
+  if (!counts) return;
+  for (const snapshotId of collectRowEffectSnapshotIds(row)) {
+    const next = (counts[snapshotId] ?? 0) + delta;
+    if (next <= 0) delete counts[snapshotId];
+    else counts[snapshotId] = next;
   }
 }
 
@@ -1157,6 +1228,10 @@ export async function publishVideoWorkspaceDelta(
         const initialMaxOpOrdinal = head.historyStart + head.historyLength;
         const initialRefCounts = { ...head.referenceCounts };
         const refCounts = { ...head.referenceCounts };
+        const effectSnapshotRefCounts =
+          head.effectSnapshotReferenceCounts !== undefined
+            ? { ...head.effectSnapshotReferenceCounts }
+            : undefined;
         const historyOperationIds = [...head.historyOperationIds];
         const effectSchemaMap = new Map(
           head.effectSchemas.map((schema) => [schema.snapshotId, schema])
@@ -1166,6 +1241,7 @@ export async function publishVideoWorkspaceDelta(
         let historyStart = head.historyStart;
         let historyLength = head.historyLength;
         let historyBytes = head.historyBytes;
+        let totalCompactedOps = 0;
         let ui: VideoWorkspace['advanced']['ui'] = head.ui;
         let typing: VideoWorkspaceTyping | undefined = head.typing;
         let currentDoc: ReviewDocument | null = null;
@@ -1213,7 +1289,9 @@ export async function publishVideoWorkspaceDelta(
             raw,
             request.aggregateId,
             head.source.duration,
-            baselineSchemaVersion
+            baselineSchemaVersion,
+            head.effectSchemas,
+            effectSchemaMap
           );
           baselineState = validated;
           return baselineState;
@@ -1244,6 +1322,7 @@ export async function publishVideoWorkspaceDelta(
           if (pending && 'operation' in pending) {
             op = assertTouchedOp(ordinal, pending.operation);
             adjustReferenceCounts(refCounts, pending, -1);
+            adjustEffectSnapshotReferenceCounts(effectSnapshotRefCounts, pending, -1);
             historyBytes -= reviewOperationEncodedBytes(op) + 1;
             pendingPuts.delete(ordinal);
           } else {
@@ -1253,6 +1332,11 @@ export async function publishVideoWorkspaceDelta(
               validateOperationRow(raw, request.aggregateId, ordinal, head.source.duration)
             );
             adjustReferenceCounts(refCounts, raw, -1);
+            adjustEffectSnapshotReferenceCounts(
+              effectSnapshotRefCounts,
+              { aggregateId: request.aggregateId, ordinal, operation: op },
+              -1
+            );
             historyBytes -= reviewOperationEncodedBytes(op) + 1;
           }
           if (
@@ -1289,16 +1373,88 @@ export async function publishVideoWorkspaceDelta(
           };
           pendingPuts.set(ordinal, row);
           adjustReferenceCounts(refCounts, row, 1);
+          adjustEffectSnapshotReferenceCounts(effectSnapshotRefCounts, row, 1);
           historyBytes += reviewOperationEncodedBytes(operation) + 1;
+        };
+
+        const compactNarrowPrefixIfNeeded = async (): Promise<void> => {
+          if (
+            historyLength <= EDITOR_HISTORY_LIMITS.maxActions &&
+            historyBytes <= EDITOR_HISTORY_LIMITS.maxBytes - 1
+          ) {
+            return;
+          }
+          if (cursor !== historyLength) {
+            throw new NeedsFullFallbackError('compaction-with-redo');
+          }
+          const base = await loadBaseline();
+          const previousBaselineSchemaVersion = baselineSchemaVersion;
+          let foldedBaseline = base.baseline;
+          adjustReferenceCounts(refCounts, base, -1);
+          adjustEffectSnapshotReferenceCounts(effectSnapshotRefCounts, base, -1);
+          while (
+            historyLength > EDITOR_HISTORY_LIMITS.maxActions ||
+            historyBytes > EDITOR_HISTORY_LIMITS.maxBytes - 1
+          ) {
+            if (cursor <= 0 || totalCompactedOps >= MAX_NARROW_COMPACT_OPS) {
+              throw new NeedsFullFallbackError('large-compaction');
+            }
+            const oldestOrdinal = historyStart + 1;
+            const oldestOp = await markDeleteOrdinal(oldestOrdinal);
+            try {
+              foldedBaseline = applyReviewOperation(foldedBaseline, oldestOp, head.source);
+            } catch {
+              throw new VideoWorkspaceError('invalid');
+            }
+            baselineSchemaVersion = foldedBaseline.advancedContent.schemaVersion;
+            historyOperationIds.shift();
+            historyStart += 1;
+            historyLength -= 1;
+            cursor -= 1;
+            totalCompactedOps += 1;
+          }
+          if (!isValidBaselineSchemaVersion(baselineSchemaVersion)) {
+            throw new VideoWorkspaceError('invalid');
+          }
+          if (baselineSchemaVersion < previousBaselineSchemaVersion) {
+            throw new NeedsFullFallbackError('baseline-schema-downgrade');
+          }
+          validateEffectInstances(
+            foldedBaseline.advancedContent.annotationEffects?.instances,
+            effectSchemaMap,
+            head.source.duration
+          );
+          baselineState = { ...base, baseline: foldedBaseline };
+          adjustReferenceCounts(refCounts, baselineState, 1);
+          adjustEffectSnapshotReferenceCounts(effectSnapshotRefCounts, baselineState, 1);
+          baselineDirty = true;
+          if (typing && historyLength === 0) {
+            typing = { ...typing, operationId: null };
+          }
+          if (head.effectSchemas.length > 0) {
+            const provenIds = new Set<string>();
+            collectContentEffectSnapshotIds(foldedBaseline.advancedContent, provenIds);
+            if (currentDoc) {
+              collectContentEffectSnapshotIds(currentDoc.advancedContent, provenIds);
+            }
+            const provenByLayerA = head.effectSchemas.every((schema) =>
+              provenIds.has(schema.snapshotId)
+            );
+            if (!provenByLayerA) {
+              const provenByLayerB =
+                effectSnapshotRefCounts !== undefined &&
+                head.effectSchemas.every(
+                  (schema) => (effectSnapshotRefCounts[schema.snapshotId] ?? 0) > 0
+                );
+              if (!provenByLayerB) {
+                throw new NeedsFullFallbackError('compaction-effect-snapshots');
+              }
+            }
+          }
         };
 
         try {
           for (const step of steps) {
-            if (
-              historyLength > EDITOR_HISTORY_LIMITS.maxActions ||
-              historyBytes > EDITOR_HISTORY_LIMITS.maxBytes - 1
-            )
-              throw new NeedsFullFallbackError('compaction-mid-batch');
             if (step.kind === 'append') {
               if (step.effectSnapshots !== undefined)
                 throw new NeedsFullFallbackError('effect-snapshots');
@@ -1373,6 +1529,7 @@ export async function publishVideoWorkspaceDelta(
                 draft = null;
                 draftDirty = true;
               }
+              await compactNarrowPrefixIfNeeded();
               changed = true;
             } else if (step.kind === 'ui') {
               const nextUi = parseWorkspaceUiState(step.ui);
@@ -1398,11 +1555,13 @@ export async function publishVideoWorkspaceDelta(
               if (change.continuation && typing?.operationId === null) {
                 const base = await loadBaseline();
                 adjustReferenceCounts(refCounts, base, -1);
+                adjustEffectSnapshotReferenceCounts(effectSnapshotRefCounts, base, -1);
                 baselineState = {
                   ...base,
                   baseline: { ...doc, advancedContent: change.after },
                 };
                 adjustReferenceCounts(refCounts, baselineState, 1);
+                adjustEffectSnapshotReferenceCounts(effectSnapshotRefCounts, baselineState, 1);
                 baselineDirty = true;
                 currentDoc = { ...doc, advancedContent: change.after };
                 currentDocDirty = true;
@@ -1420,6 +1579,7 @@ export async function publishVideoWorkspaceDelta(
                 if (existingPending && 'operation' in existingPending) {
                   tailOp = assertTouchedOp(tailOrdinal, existingPending.operation);
                   adjustReferenceCounts(refCounts, existingPending, -1);
+                  adjustEffectSnapshotReferenceCounts(effectSnapshotRefCounts, existingPending, -1);
                   historyBytes -= reviewOperationEncodedBytes(tailOp) + 1;
                 } else {
                   const rawTail = await readWorkspacePointRow(
@@ -1438,6 +1598,11 @@ export async function publishVideoWorkspaceDelta(
                     )
                   );
                   adjustReferenceCounts(refCounts, rawTail, -1);
+                  adjustEffectSnapshotReferenceCounts(
+                    effectSnapshotRefCounts,
+                    { aggregateId: request.aggregateId, ordinal: tailOrdinal, operation: tailOp },
+                    -1
+                  );
                   historyBytes -= reviewOperationEncodedBytes(tailOp) + 1;
                 }
                 if (tailOp.id !== change.actionId || tailOp.target !== 'advancedContent')
@@ -1483,6 +1648,7 @@ export async function publishVideoWorkspaceDelta(
                   operationId: change.actionId,
                 };
               }
+              await compactNarrowPrefixIfNeeded();
               changed = true;
             } else if (step.kind === 'cursor') {
               if (step.direction === 'undo') {
@@ -1588,48 +1754,9 @@ export async function publishVideoWorkspaceDelta(
             }
           }
 
-          // Narrow prefix compaction if limits exceeded.
-          if (
-            changed &&
-            (historyLength > EDITOR_HISTORY_LIMITS.maxActions ||
-              historyBytes > EDITOR_HISTORY_LIMITS.maxBytes - 1)
-          ) {
-            if (head.effectSchemas.length > 0)
-              throw new NeedsFullFallbackError('compaction-effect-snapshots');
-            const base = await loadBaseline();
-            if (base.effectSnapshots?.length)
-              throw new NeedsFullFallbackError('compaction-effect-snapshots');
-            let foldedBaseline = base.baseline;
-            adjustReferenceCounts(refCounts, base, -1);
-            let compactedCount = 0;
-            while (
-              historyLength > EDITOR_HISTORY_LIMITS.maxActions ||
-              historyBytes > EDITOR_HISTORY_LIMITS.maxBytes - 1
-            ) {
-              if (cursor <= 0 || compactedCount >= MAX_NARROW_COMPACT_OPS)
-                throw new NeedsFullFallbackError('large-compaction');
-              const oldestOrdinal = historyStart + 1;
-              const oldestOp = await markDeleteOrdinal(oldestOrdinal);
-              try {
-                foldedBaseline = applyReviewOperation(foldedBaseline, oldestOp, head.source);
-              } catch {
-                throw new VideoWorkspaceError('invalid');
-              }
-              baselineSchemaVersion = foldedBaseline.advancedContent.schemaVersion;
-              historyOperationIds.shift();
-              historyStart += 1;
-              historyLength -= 1;
-              cursor -= 1;
-              compactedCount += 1;
-            }
-            if (!isValidBaselineSchemaVersion(baselineSchemaVersion))
-              throw new VideoWorkspaceError('invalid');
-            baselineState = { ...base, baseline: foldedBaseline };
-            adjustReferenceCounts(refCounts, baselineState, 1);
-            baselineDirty = true;
-            if (typing && historyLength === 0) {
-              typing = { ...typing, operationId: null };
-            }
+          // Narrow prefix compaction if limits are still exceeded after the batch.
+          if (changed) {
+            await compactNarrowPrefixIfNeeded();
           }
 
           if (changed) {
@@ -1767,6 +1894,9 @@ export async function publishVideoWorkspaceDelta(
           baselineSchemaVersion,
           currentDocumentDigest: nextCurrentDocumentDigest,
           referenceCounts: refCounts,
+          ...(effectSnapshotRefCounts !== undefined
+            ? { effectSnapshotReferenceCounts: effectSnapshotRefCounts }
+            : {}),
           lastDelta: {
             requestToken: request.requestToken,
             requestDigest,

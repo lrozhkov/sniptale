@@ -24,7 +24,11 @@ import {
   reviewAdvancedContentBaseline,
   reviewDocumentBaseline,
 } from '../../features/video/review/document';
-import { parseReviewOperation } from '../../features/video/review/validation';
+import {
+  parseReviewOperation,
+  reviewOperationEncodedBytes,
+} from '../../features/video/review/validation';
+import { compactVideoWorkspaceHistory } from '../../composition/persistence/review-workspaces/history-retention';
 import {
   anchorReviewVoiceover,
   projectReviewVoiceover,
@@ -1806,4 +1810,253 @@ it('retains immutable admitted metadata across Format 6 local appends with untru
   expect(parseVideoWorkspace(JSON.parse(JSON.stringify(untrustedAfter.workspace)))).toEqual(
     untrustedAfter.workspace
   );
+});
+
+function openColdFormat6CapWorkspace(
+  history: ReviewOperation[],
+  frameSnapshot: ReviewAnnotationEffectSnapshot,
+  advanced = createQuickEditAdvancedState()
+): VideoWorkspaceSnapshot {
+  const base = initial();
+  const baselineContent = reviewAdvancedContentBaseline(advanced);
+  const raw: VideoWorkspace = {
+    ...base.workspace,
+    formatVersion: 4,
+    project: {
+      name: 'Cold Format 6 cap project',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: history.length + 1 },
+    },
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: baselineContent,
+    },
+    advanced,
+    effectSnapshots: [frameSnapshot],
+    history,
+    cursor: history.length,
+    updatedAt: history.length + 1,
+  };
+  const { inspected } = materializeAndInspectWorkspaceStorage(
+    workspaceStorageHead(raw, ['indexed:v1'], 0),
+    workspaceStorageRows(raw, 0),
+    'retained'
+  );
+  expect(inspected?.failure).toBeNull();
+  return { workspace: inspected!.workspace!, draft: null };
+}
+
+it('compacts cold Format 6 workspace incrementally at maxActions cap with retained effectSnapshots', () => {
+  const frameSnapshot = loadFrameEffectSnapshot();
+  const max = EDITOR_HISTORY_LIMITS.maxActions;
+  const maxAdvanced = createQuickEditAdvancedState();
+  const maxBaseContent = reviewAdvancedContentBaseline(maxAdvanced);
+  const maxHistory: ReviewOperation[] = Array.from({ length: max - 1 }, (_, index) => ({
+    id: `local-max-note-${index}`,
+    at: index + 1,
+    target: 'annotation' as const,
+    before: null,
+    after: {
+      id: `local-max-note-${index}`,
+      text: `Note ${index}`,
+      anchor: { kind: 'point' as const, time: 1 },
+    },
+  }));
+  maxHistory.push({
+    id: 'local-max-frame-init',
+    at: max,
+    target: 'advancedContent',
+    before: maxBaseContent,
+    after: withFrameRadius(maxBaseContent, frameSnapshot.id, 18),
+  });
+  const atLimit = openColdFormat6CapWorkspace(maxHistory, frameSnapshot, maxAdvanced);
+  const admitted0 = getAdmittedVideoWorkspaceSnapshot(atLimit.workspace)!;
+  expect(admitted0).not.toBeNull();
+  const beforeDoc = document(atLimit);
+  const overflowOp: ReviewOperation = {
+    id: 'local-max-radius-over',
+    at: max + 1,
+    target: 'advancedContent',
+    before: beforeDoc.advancedContent,
+    after: withFrameRadius(beforeDoc.advancedContent, frameSnapshot.id, 29),
+  };
+  const expectedMax = compactVideoWorkspaceHistory({
+    ...atLimit.workspace,
+    history: [...atLimit.workspace.history, overflowOp],
+    cursor: atLimit.workspace.cursor + 1,
+  }).workspace;
+
+  vi.mocked(parseVideoWorkspace).mockClear();
+  vi.mocked(replayReviewHistory).mockClear();
+
+  const compactedMax = commit(atLimit, overflowOp);
+
+  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(replayReviewHistory).not.toHaveBeenCalled();
+  expect(compactedMax.workspace).toEqual(expectedMax);
+  expect(Object.isFrozen(compactedMax.workspace.baseline)).toBe(true);
+  expect(compactedMax.workspace.effectSnapshots).toBe(admitted0.effectSnapshots);
+  expect(getAdmittedVideoWorkspaceDocument(compactedMax.workspace)).toEqual(document(compactedMax));
+  const undoneMax = applyLocalReviewChange(compactedMax, { kind: 'history', direction: 'undo' });
+  expect(document(undoneMax)).toEqual(beforeDoc);
+  const redoneMax = applyLocalReviewChange(undoneMax, { kind: 'history', direction: 'redo' });
+  expect(document(redoneMax)).toEqual(document(compactedMax));
+});
+
+it('compacts cold Format 6 workspace incrementally at byte cap with retained effectSnapshots', () => {
+  const frameSnapshot = loadFrameEffectSnapshot();
+  const max = EDITOR_HISTORY_LIMITS.maxActions;
+  const byteAdvanced = createQuickEditAdvancedState();
+  const byteBaseContent = reviewAdvancedContentBaseline(byteAdvanced);
+  const byteFrameInit: ReviewOperation = {
+    id: 'local-byte-frame-init',
+    at: 1000,
+    target: 'advancedContent',
+    before: byteBaseContent,
+    after: withFrameRadius(byteBaseContent, frameSnapshot.id, 20),
+  };
+  const byteFrameWeight = reviewOperationEncodedBytes(byteFrameInit) + 1;
+  const byteLimit = EDITOR_HISTORY_LIMITS.maxBytes - 1 - byteFrameWeight;
+  const noteA = {
+    id: 'local-byte-note-0',
+    text: 'a'.repeat(99_000),
+    anchor: { kind: 'point' as const, time: 1 },
+  };
+  const noteB = {
+    id: 'local-byte-note-0',
+    text: 'b'.repeat(99_000),
+    anchor: { kind: 'point' as const, time: 1 },
+  };
+  const firstOp: ReviewOperation = {
+    id: 'local-byte-note-0',
+    at: 1,
+    target: 'annotation',
+    before: null,
+    after: noteA,
+  };
+  const byteHistory: ReviewOperation[] = [firstOp];
+  let totalBytes = reviewOperationEncodedBytes(firstOp) + 1;
+  const baseUpdateWeight =
+    reviewOperationEncodedBytes({
+      id: 'local-byte-note-1',
+      at: 2,
+      target: 'annotation',
+      before: noteA,
+      after: noteB,
+    }) + 1;
+  let current = noteA;
+  let idx = 1;
+  while (true) {
+    const next = current === noteA ? noteB : noteA;
+    const weight = baseUpdateWeight + (String(idx).length - 1) + (String(idx + 1).length - 1);
+    if (totalBytes + weight > byteLimit) break;
+    byteHistory.push({
+      id: `local-byte-note-${idx}`,
+      at: idx + 1,
+      target: 'annotation',
+      before: current,
+      after: next,
+    });
+    totalBytes += weight;
+    current = next;
+    idx++;
+  }
+  while (byteLimit - totalBytes > 500) {
+    const padLength = Math.min(99_000, byteLimit - totalBytes - 300);
+    const padOp: ReviewOperation = {
+      id: `local-byte-note-${idx}`,
+      at: idx + 1,
+      target: 'annotation',
+      before: null,
+      after: {
+        id: `local-byte-note-${idx}`,
+        text: 'p'.repeat(padLength),
+        anchor: { kind: 'point', time: 1 },
+      },
+    };
+    const weight = reviewOperationEncodedBytes(padOp) + 1;
+    if (totalBytes + weight > byteLimit) break;
+    byteHistory.push(padOp);
+    totalBytes += weight;
+    idx++;
+  }
+  byteHistory.push({ ...byteFrameInit, at: byteHistory.length + 1 });
+  expect(byteHistory.length).toBeLessThan(max);
+
+  const atByteCap = openColdFormat6CapWorkspace(byteHistory, frameSnapshot, byteAdvanced);
+  const byteBeforeDoc = document(atByteCap);
+  const byteOverflowOp: ReviewOperation = {
+    id: 'local-byte-radius-over',
+    at: byteHistory.length + 5,
+    target: 'advancedContent',
+    before: byteBeforeDoc.advancedContent,
+    after: withFrameRadius(byteBeforeDoc.advancedContent, frameSnapshot.id, 31),
+  };
+  const expectedByte = compactVideoWorkspaceHistory({
+    ...atByteCap.workspace,
+    history: [...atByteCap.workspace.history, byteOverflowOp],
+    cursor: atByteCap.workspace.cursor + 1,
+  }).workspace;
+
+  vi.mocked(parseVideoWorkspace).mockClear();
+  vi.mocked(replayReviewHistory).mockClear();
+
+  const compactedByte = commit(atByteCap, byteOverflowOp);
+
+  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(replayReviewHistory).not.toHaveBeenCalled();
+  expect(compactedByte.workspace).toEqual(expectedByte);
+  expect(compactedByte.workspace.history.length).toBeLessThan(byteHistory.length + 1);
+  expect(getAdmittedVideoWorkspaceSnapshot(compactedByte.workspace)).not.toBeNull();
+});
+
+it('falls back and prunes effectSnapshots when cold Format 6 compaction drops last reference', () => {
+  const frameSnapshot = loadFrameEffectSnapshot();
+  const max = EDITOR_HISTORY_LIMITS.maxActions;
+  const dropAdvanced = createQuickEditAdvancedState();
+  const dropBase = reviewAdvancedContentBaseline(dropAdvanced);
+  const dropWithFx = withFrameRadius(dropBase, frameSnapshot.id, 18);
+  const dropHistory: ReviewOperation[] = [
+    { id: 'local-drop-add', at: 1, target: 'advancedContent', before: dropBase, after: dropWithFx },
+    { id: 'local-drop-rem', at: 2, target: 'advancedContent', before: dropWithFx, after: dropBase },
+    ...Array.from({ length: max - 2 }, (_, index) => ({
+      id: `local-drop-tail-${index}`,
+      at: index + 3,
+      target: 'annotation' as const,
+      before: null,
+      after: {
+        id: `local-drop-tail-${index}`,
+        text: `Tail ${index}`,
+        anchor: { kind: 'point' as const, time: 1 },
+      },
+    })),
+  ];
+  let dropSnap = openColdFormat6CapWorkspace(dropHistory, frameSnapshot, dropAdvanced);
+  const zoomOn = { ...dropBase, zoom: { ...dropBase.zoom, enabled: true } };
+  const zoomOff = { ...dropBase, zoom: { ...dropBase.zoom, enabled: false } };
+  dropSnap = commit(dropSnap, {
+    id: 'local-drop-over-1',
+    at: max + 1,
+    target: 'advancedContent',
+    before: dropBase,
+    after: zoomOn,
+  });
+  dropSnap = commit(dropSnap, {
+    id: 'local-drop-over-2',
+    at: max + 2,
+    target: 'advancedContent',
+    before: zoomOn,
+    after: zoomOff,
+  });
+  vi.mocked(parseVideoWorkspace).mockClear();
+  const prunedSnap = commit(dropSnap, {
+    id: 'local-drop-over-3',
+    at: max + 3,
+    target: 'advancedContent',
+    before: zoomOff,
+    after: zoomOn,
+  });
+  expect(parseVideoWorkspace).toHaveBeenCalled();
+  expect(prunedSnap.workspace.effectSnapshots).toEqual([]);
 });

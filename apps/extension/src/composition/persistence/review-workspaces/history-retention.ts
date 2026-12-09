@@ -55,15 +55,6 @@ function selectVideoWorkspaceRetentionWindow(
   );
 }
 
-/** True when retaining `history` at `cursor` exceeds the product action or byte budget. */
-export function videoWorkspaceNeedsHistoryCompaction(
-  history: readonly VideoWorkspace['history'][number][],
-  cursor: number
-): boolean {
-  const window = selectVideoWorkspaceRetentionWindow(history, cursor);
-  return window.start > 0 || window.end < history.length;
-}
-
 /** Compacts a fully admitted graph in its owner mutation; current content is always retained. */
 export function compactVideoWorkspaceHistory(workspace: VideoWorkspace) {
   const window = selectVideoWorkspaceRetentionWindow(workspace.history, workspace.cursor);

@@ -491,7 +491,7 @@ it('joins every editor buffer for either recognition source and guards related-t
           ...props.state.session,
           saveBuffered: save,
           getCheckpointExitReceipt: () => null,
-          getSnapshot: () => ({ ...props.state.snapshot, snapshot: expectedReview }),
+          getSnapshot: () => ({ ...props.state.snapshot, pending: 0, snapshot: expectedReview }),
         },
         run: async (action: () => Promise<unknown>) => {
           try {

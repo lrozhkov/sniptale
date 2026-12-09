@@ -9,7 +9,6 @@ import {
   getAdmittedVideoWorkspaceSnapshot,
   inspectVideoWorkspace,
   parseAdmittedVideoWorkspace,
-  parseVideoWorkspace,
 } from './parser';
 import {
   WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
@@ -387,7 +386,7 @@ it('falls back when an admitted workspace is mutated or mismatched against the p
     isAborted: () => false,
   });
   const s = await readAdmittedWorkspaceStorage(tx, 'review')!;
-  const genericParsed = parseVideoWorkspace({ ...review, revision: 2 });
+  const genericParsed = inspectVideoWorkspace({ ...review, revision: 2 }, 'transient').workspace;
   if (!genericParsed) throw new Error('Expected generic parsed workspace');
   expect(getAdmittedVideoWorkspaceSnapshot(genericParsed)).toBeNull();
   const admitted = parseAdmittedVideoWorkspace({ ...review, revision: 2 });
@@ -753,7 +752,9 @@ it('falls back to full parsing for malformed Date, Map, sparse array, extra key,
   expect(durationResult.workspace?.history[0]).not.toBe(admitted.history[0]);
   expect(durationResult.workspace?.history[1]).not.toBe(admitted.history[1]);
 
-  const unbranded = parseVideoWorkspace(initial);
+  const unbranded = inspectVideoWorkspace(initial, 'transient').workspace;
+  expect(unbranded).not.toBeNull();
+  expect(getAdmittedVideoWorkspaceSnapshot(unbranded)).toBeNull();
   const unbrandedResult = inspectVideoWorkspace(structuredClone(initial), 'transient', unbranded);
   expect(unbrandedResult.failure).toBeNull();
   expect(unbrandedResult.workspace?.history[0]).not.toBe(unbranded?.history[0]);

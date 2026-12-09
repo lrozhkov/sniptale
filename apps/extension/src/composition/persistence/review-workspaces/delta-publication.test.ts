@@ -11,6 +11,7 @@ import {
   reviewDocumentBaseline,
 } from '../../../features/video/review/document';
 import type { ReviewDocument, ReviewOperation } from '../../../features/video/review/types';
+import { reviewOperationEncodedBytes } from '../../../features/video/review/validation';
 import { EDITOR_HISTORY_LIMITS } from '../../../features/editor-history/policy';
 import { withIndexedRowProjections } from '../infrastructure/indexed-db/indexed-row-projections';
 import {
@@ -3196,4 +3197,590 @@ it('refuses divergent op IDs, baseline schema mismatch, and unsupported legacy o
     kind: 'append',
     operation: { ...nextOp, id: 'k-over3' },
   });
+});
+
+function loadCalloutEffectFixture() {
+  const effectSource = readFileSync(
+    'apps/extension/src/features/video/project/effect-bundle/fixtures/retained/' +
+      'callout.sniptale-animation.json',
+    'utf8'
+  );
+  const effectDoc = readReviewAnnotationEffectDocument(effectSource)!;
+  const sha = sha256Hex(effectSource);
+  const snapshotId = `effect:${sha}`;
+  const snapshot: NonNullable<VideoWorkspace['effectSnapshots']>[number] = {
+    id: snapshotId,
+    schemaVersion: 'sniptale.animation.v1',
+    kind: 'standalone',
+    documentId: effectDoc.id,
+    sha256: sha,
+    source: effectSource,
+    retainedByteLength: new TextEncoder().encode(effectSource).byteLength,
+    assets: [],
+  };
+  const makeInstance = (opacity = 100) => ({
+    id: 'fx-cap-1',
+    snapshotId,
+    enabled: true,
+    start: 1,
+    end: 4,
+    attachment: 'content' as const,
+    transform: { x: 0.1, y: 0.1, width: 0.3, height: 0.2, rotation: 0 },
+    controls: { opacity, fontSize: 24 },
+    anchors: { tip: { x: 0.5, y: 0.5 } },
+    order: 0,
+  });
+  return { snapshot, snapshotId, makeInstance };
+}
+
+function buildByteCapAnnotationHistory(prefix: string, reservedTailBytes = 0): ReviewOperation[] {
+  const limit = EDITOR_HISTORY_LIMITS.maxBytes - 1 - reservedTailBytes;
+  const noteA = {
+    id: `note-${prefix}-0`,
+    text: 'a'.repeat(99_000),
+    anchor: { kind: 'point' as const, time: 1 },
+  };
+  const noteB = {
+    id: `note-${prefix}-0`,
+    text: 'b'.repeat(99_000),
+    anchor: { kind: 'point' as const, time: 1 },
+  };
+  const firstOp: ReviewOperation = {
+    id: `${prefix}-0`,
+    at: 1,
+    target: 'annotation',
+    before: null,
+    after: noteA,
+  };
+  const ops: ReviewOperation[] = [firstOp];
+  let totalBytes = reviewOperationEncodedBytes(firstOp) + 1;
+  const baseUpdateWeight =
+    reviewOperationEncodedBytes({
+      id: `${prefix}-1`,
+      at: 2,
+      target: 'annotation',
+      before: noteA,
+      after: noteB,
+    }) + 1;
+  let current = noteA;
+  let index = 1;
+  while (true) {
+    const next = current === noteA ? noteB : noteA;
+    const weight = baseUpdateWeight + (String(index).length - 1) + (String(index + 1).length - 1);
+    if (totalBytes + weight > limit) break;
+    ops.push({
+      id: `${prefix}-${index}`,
+      at: index + 1,
+      target: 'annotation',
+      before: current,
+      after: next,
+    });
+    totalBytes += weight;
+    current = next;
+    index++;
+  }
+  while (limit - totalBytes > 500) {
+    const padLength = Math.min(99_000, limit - totalBytes - 300);
+    const padOp: ReviewOperation = {
+      id: `${prefix}-${index}`,
+      at: index + 1,
+      target: 'annotation',
+      before: null,
+      after: {
+        id: `note-${prefix}-${index}`,
+        text: 'p'.repeat(padLength),
+        anchor: { kind: 'point', time: 1 },
+      },
+    };
+    const weight = reviewOperationEncodedBytes(padOp) + 1;
+    if (totalBytes + weight > limit) break;
+    ops.push(padOp);
+    totalBytes += weight;
+    index++;
+  }
+  return ops;
+}
+
+it('compacts narrowly at byte cap when effectSnapshots are proven retained', async () => {
+  const { snapshot, makeInstance } = loadCalloutEffectFixture();
+
+  // Byte cap (< maxActions) with active effect in baseline/currentDoc on a legacy-style head
+  // without effectSnapshotReferenceCounts (Layer A direct witness proof).
+  const advanced = createQuickEditAdvancedState();
+  advanced.annotationEffects = { enabled: true, instances: [makeInstance(100)] };
+  const baseContent = reviewAdvancedContentBaseline(advanced);
+  const byteHistory = buildByteCapAnnotationHistory('bytefx', 0);
+  expect(byteHistory.length).toBeLessThan(EDITOR_HISTORY_LIMITS.maxActions);
+  const seededByte = seedFormat6Workspace({
+    history: byteHistory,
+    advanced,
+    effectSnapshots: [snapshot],
+  });
+  const storedByteHead = rows.get('video_workspaces')!.get(id) as Record<string, unknown>;
+  delete storedByteHead['effectSnapshotReferenceCounts'];
+
+  const byteOverflowOp: ReviewOperation = {
+    id: 'bytefx-over-opacity',
+    at: byteHistory.length + 10,
+    target: 'advancedContent',
+    before: baseContent,
+    after: {
+      ...baseContent,
+      annotationEffects: { enabled: true, instances: [makeInstance(80)] },
+    },
+  };
+  resetCounters();
+  const byteAck = await publishVideoWorkspaceDelta({
+    aggregateId: id,
+    expectedRevision: seededByte.revision,
+    expectedSourceAssetId: assetId,
+    expectedDraftRevision: null,
+    expectedGeneration: seededByte.generation,
+    requestToken: 'attempt-byte-cap-retained-fx',
+    delta: { kind: 'append', operation: byteOverflowOp },
+  });
+  assertZeroFullPathWork();
+  expect(observed.lifecycleLock).not.toHaveBeenCalled();
+  expect(observed.headPuts).toBe(1);
+  expect(observed.historyDeletes).toEqual([1]);
+  expect(byteAck).toMatchObject({
+    revision: seededByte.revision + 1,
+    cursor: byteHistory.length,
+    historyLength: byteHistory.length,
+    historyStart: 1,
+  });
+  assertFormat6RowRefs();
+  const reloadedByte = await readVideoWorkspace(id);
+  expect(reloadedByte?.workspace.effectSnapshots).toEqual([snapshot]);
+  expect(reloadedByte?.workspace.baseline?.annotations.map((entry) => entry.id)).toEqual([
+    'note-bytefx-0',
+  ]);
+  expect(reloadedByte?.workspace.history[0]?.id).toBe('bytefx-1');
+  expect(reloadedByte?.workspace.history.at(-1)).toEqual(byteOverflowOp);
+});
+
+it('compacts narrowly at maxActions cap when effectSnapshots are proven retained', async () => {
+  const { snapshot, makeInstance } = loadCalloutEffectFixture();
+
+  // maxActions cap with middle-history-only effect (neither baseline nor currentDoc
+  // references snapshotId; proven retained via head effectSnapshotReferenceCounts).
+  const max = EDITOR_HISTORY_LIMITS.maxActions;
+  const cleanAdvanced = createQuickEditAdvancedState();
+  const cleanBase = reviewAdvancedContentBaseline(cleanAdvanced);
+  const withFx = {
+    ...cleanBase,
+    annotationEffects: { enabled: true, instances: [makeInstance(100)] },
+  };
+  const middleHistory: ReviewOperation[] = [
+    buildAnnotationHistory(1, 'midfx-old')[0]!,
+    { id: 'midfx-add', at: 2, target: 'advancedContent', before: cleanBase, after: withFx },
+    { id: 'midfx-rem', at: 3, target: 'advancedContent', before: withFx, after: cleanBase },
+    ...buildAnnotationHistory(max - 3, 'midfx-tail').map((op, index) => ({ ...op, at: index + 4 })),
+  ];
+  const seededMid = seedFormat6Workspace({
+    history: middleHistory,
+    advanced: cleanAdvanced,
+    effectSnapshots: [snapshot],
+  });
+  const midOverflowOp: ReviewOperation = {
+    id: 'midfx-over',
+    at: max + 10,
+    target: 'annotation',
+    before: null,
+    after: { id: 'note-midfx-over', text: 'Middle over', anchor: { kind: 'point', time: 2 } },
+  };
+  resetCounters();
+  const midAck = await publishVideoWorkspaceDelta({
+    aggregateId: id,
+    expectedRevision: seededMid.revision,
+    expectedSourceAssetId: assetId,
+    expectedDraftRevision: null,
+    expectedGeneration: seededMid.generation,
+    requestToken: 'attempt-max-cap-middle-fx',
+    delta: { kind: 'append', operation: midOverflowOp },
+  });
+  assertZeroFullPathWork();
+  expect(observed.lifecycleLock).not.toHaveBeenCalled();
+  expect(observed.headPuts).toBe(1);
+  expect(observed.historyDeletes).toEqual([1]);
+  expect(midAck).toMatchObject({
+    revision: seededMid.revision + 1,
+    cursor: max,
+    historyLength: max,
+    historyStart: 1,
+  });
+  assertFormat6RowRefs();
+  const reloadedMid = await readVideoWorkspace(id);
+  expect(reloadedMid?.workspace.effectSnapshots).toEqual([snapshot]);
+  expect(reloadedMid?.workspace.baseline?.annotations.map((entry) => entry.id)).toEqual([
+    'note-midfx-old-0',
+  ]);
+  expect(reloadedMid?.workspace.history[0]?.id).toBe('midfx-add');
+  expect(reloadedMid?.workspace.history.at(-1)).toEqual(midOverflowOp);
+});
+
+it('compacts multi-step batches at cap with retained effectSnapshots without mid-batch fallback', async () => {
+  const { snapshot, makeInstance } = loadCalloutEffectFixture();
+  const max = EDITOR_HISTORY_LIMITS.maxActions;
+  const advanced = createQuickEditAdvancedState();
+  advanced.annotationEffects = { enabled: true, instances: [makeInstance(100)] };
+  const baseContent = reviewAdvancedContentBaseline(advanced);
+  const seeded = seedFormat6Workspace({
+    history: buildAnnotationHistory(max, 'batchfx'),
+    advanced,
+    effectSnapshots: [snapshot],
+  });
+  const after1 = {
+    ...baseContent,
+    annotationEffects: { enabled: true, instances: [makeInstance(90)] },
+  };
+  const after2 = {
+    ...baseContent,
+    annotationEffects: { enabled: true, instances: [makeInstance(80)] },
+  };
+  const op1: ReviewOperation = {
+    id: 'batchfx-over-1',
+    at: max + 1,
+    target: 'advancedContent',
+    before: baseContent,
+    after: after1,
+  };
+  const op2: ReviewOperation = {
+    id: 'batchfx-over-2',
+    at: max + 2,
+    target: 'advancedContent',
+    before: after1,
+    after: after2,
+  };
+  const nextUi = { ...seeded.advanced.ui, overlaysVisible: !seeded.advanced.ui.overlaysVisible };
+
+  resetCounters();
+  const ack = await publishVideoWorkspaceDelta({
+    aggregateId: id,
+    expectedRevision: seeded.revision,
+    expectedSourceAssetId: assetId,
+    expectedDraftRevision: null,
+    expectedGeneration: seeded.generation,
+    requestToken: 'attempt-batch-cap-retained-fx',
+    delta: {
+      kind: 'batch',
+      steps: [
+        { kind: 'append', operation: op1 },
+        { kind: 'append', operation: op2 },
+        { kind: 'ui', ui: nextUi },
+      ],
+    },
+  });
+
+  assertZeroFullPathWork();
+  expect(observed.lifecycleLock).not.toHaveBeenCalled();
+  expect(observed.headPuts).toBe(1);
+  expect(observed.historyDeletes).toEqual([1, 2]);
+  expect(ack).toMatchObject({
+    revision: seeded.revision + 1,
+    cursor: max,
+    historyLength: max,
+    historyStart: 2,
+  });
+  assertFormat6RowRefs();
+
+  const reloaded = await readVideoWorkspace(id);
+  expect(reloaded?.workspace.history).toHaveLength(max);
+  expect(reloaded?.workspace.history.slice(-2)).toEqual([op1, op2]);
+  expect(reloaded?.workspace.advanced.ui).toEqual(nextUi);
+  expect(reloaded?.workspace.effectSnapshots).toEqual([snapshot]);
+  expect(reloaded?.workspace.baseline?.annotations.map((entry) => entry.id)).toEqual([
+    'note-batchfx-0',
+    'note-batchfx-1',
+  ]);
+});
+
+it('falls back under lock when compaction drops last effect ref and refuses corrupt ordinal 0', async () => {
+  const { snapshot, makeInstance } = loadCalloutEffectFixture();
+  const max = EDITOR_HISTORY_LIMITS.maxActions;
+  const cleanAdvanced = createQuickEditAdvancedState();
+  const cleanBase = reviewAdvancedContentBaseline(cleanAdvanced);
+  const withFx = {
+    ...cleanBase,
+    annotationEffects: { enabled: true, instances: [makeInstance(100)] },
+  };
+  const dropHistory: ReviewOperation[] = [
+    { id: 'dropfx-add', at: 1, target: 'advancedContent', before: cleanBase, after: withFx },
+    { id: 'dropfx-rem', at: 2, target: 'advancedContent', before: withFx, after: cleanBase },
+    ...buildAnnotationHistory(max - 2, 'dropfx-tail').map((op, index) => ({
+      ...op,
+      at: index + 3,
+    })),
+  ];
+  const seededDrop = seedFormat6Workspace({
+    history: dropHistory,
+    advanced: cleanAdvanced,
+    effectSnapshots: [snapshot],
+  });
+
+  // Folding both dropfx-add and dropfx-rem removes the final reference to snapshotId.
+  resetCounters();
+  const dropAck = await publishVideoWorkspaceDelta({
+    aggregateId: id,
+    expectedRevision: seededDrop.revision,
+    expectedSourceAssetId: assetId,
+    expectedDraftRevision: null,
+    expectedGeneration: seededDrop.generation,
+    requestToken: 'attempt-drop-last-fx-ref',
+    delta: {
+      kind: 'batch',
+      steps: [
+        {
+          kind: 'append',
+          operation: {
+            id: 'dropfx-over-1',
+            at: max + 1,
+            target: 'annotation',
+            before: null,
+            after: { id: 'note-drop-1', text: 'Over 1', anchor: { kind: 'point', time: 1 } },
+          },
+        },
+        {
+          kind: 'append',
+          operation: {
+            id: 'dropfx-over-2',
+            at: max + 2,
+            target: 'annotation',
+            before: null,
+            after: { id: 'note-drop-2', text: 'Over 2', anchor: { kind: 'point', time: 2 } },
+          },
+        },
+      ],
+    },
+  });
+  expect(observed.lifecycleLock).toHaveBeenCalledTimes(1);
+  expect(observed.inspect).toHaveBeenCalled();
+  expect(dropAck.historyLength).toBe(max);
+
+  // Subsequent append prunes the now-unreferenced effectSnapshot and clears head.effectSchemas.
+  resetCounters();
+  await publishVideoWorkspaceDelta({
+    aggregateId: id,
+    expectedRevision: dropAck.revision,
+    expectedSourceAssetId: assetId,
+    expectedDraftRevision: null,
+    expectedGeneration: seededDrop.generation,
+    requestToken: 'attempt-prune-after-drop',
+    delta: {
+      kind: 'append',
+      operation: {
+        id: 'dropfx-over-3',
+        at: max + 3,
+        target: 'annotation',
+        before: null,
+        after: { id: 'note-drop-3', text: 'Over 3', anchor: { kind: 'point', time: 3 } },
+      },
+    },
+  });
+  const prunedReload = await readVideoWorkspace(id);
+  expect(prunedReload?.workspace.effectSnapshots).toEqual([]);
+  const prunedHead = rows.get('video_workspaces')!.get(id) as Record<string, unknown>;
+  expect(prunedHead['effectSchemas']).toEqual([]);
+
+  // Raw corruption on ordinal 0 effectSnapshots diverging from head.effectSchemas is refused with zero writes.
+  const activeAdvanced = createQuickEditAdvancedState();
+  activeAdvanced.annotationEffects = { enabled: true, instances: [makeInstance(100)] };
+  const seededCorrupt = seedFormat6Workspace({
+    history: buildAnnotationHistory(max, 'corruptfx'),
+    advanced: activeAdvanced,
+    effectSnapshots: [snapshot],
+  });
+  const baseRow = rows.get('video_workspace_history')!.get(JSON.stringify([id, 0])) as Record<
+    string,
+    unknown
+  >;
+  rows.get('video_workspace_history')!.set(JSON.stringify([id, 0]), {
+    ...baseRow,
+    effectSnapshots: [],
+  });
+  const beforeCorrupt = structuredClone(rows);
+  resetCounters();
+  await expect(
+    publishVideoWorkspaceDelta({
+      aggregateId: id,
+      expectedRevision: seededCorrupt.revision,
+      expectedSourceAssetId: assetId,
+      expectedDraftRevision: null,
+      expectedGeneration: seededCorrupt.generation,
+      requestToken: 'attempt-corrupt-ordinal0-fx',
+      delta: {
+        kind: 'append',
+        operation: {
+          id: 'corruptfx-over',
+          at: max + 1,
+          target: 'annotation',
+          before: null,
+          after: { id: 'note-corrupt-over', text: 'Over', anchor: { kind: 'point', time: 1 } },
+        },
+      },
+    })
+  ).rejects.toMatchObject({ code: 'invalid' });
+  expect([observed.headPuts, observed.historyPuts, observed.historyDeletes, rows]).toEqual([
+    0,
+    [],
+    [],
+    beforeCorrupt,
+  ]);
+});
+
+it('enforces deterministic concurrency and idempotency invariants during narrow effect-snapshot compaction at cap', async () => {
+  const { snapshot, makeInstance } = loadCalloutEffectFixture();
+  const max = EDITOR_HISTORY_LIMITS.maxActions;
+  const advanced = createQuickEditAdvancedState();
+  advanced.annotationEffects = { enabled: true, instances: [makeInstance(100)] };
+  const baseContent = reviewAdvancedContentBaseline(advanced);
+
+  // 1) Parallel writers at cap: winner compacts narrowly, stale loser rejects conflict.
+  const seededParallel = seedFormat6Workspace({
+    history: buildAnnotationHistory(max, 'parfx'),
+    advanced,
+    effectSnapshots: [snapshot],
+  });
+  const makeCapReq = (
+    suffix: string,
+    opacity: number,
+    expectedRevision: number,
+    generation: string,
+    requestToken?: string
+  ): PublishVideoWorkspaceDeltaRequest => ({
+    aggregateId: id,
+    expectedRevision,
+    expectedSourceAssetId: assetId,
+    expectedDraftRevision: null,
+    expectedGeneration: generation,
+    requestToken: requestToken ?? `attempt-capfx-${suffix}`,
+    delta: {
+      kind: 'append',
+      operation: {
+        id: `capfx-op-${suffix}`,
+        at: max + 5,
+        target: 'advancedContent',
+        before: baseContent,
+        after: {
+          ...baseContent,
+          annotationEffects: { enabled: true, instances: [makeInstance(opacity)] },
+        },
+      },
+    },
+  });
+
+  const gate = deferred();
+  let entered = false;
+  observed.beforeHeadPut = async () => {
+    if (!entered) {
+      entered = true;
+      await gate.promise;
+    }
+  };
+  resetCounters();
+  const first = publishVideoWorkspaceDelta(
+    makeCapReq('first', 90, seededParallel.revision, seededParallel.generation!)
+  );
+  const second = publishVideoWorkspaceDelta(
+    makeCapReq('second', 80, seededParallel.revision, seededParallel.generation!)
+  );
+  gate.resolve();
+  const [r1, r2] = await Promise.allSettled([first, second]);
+  expect([r1.status, r2.status].sort()).toEqual(['fulfilled', 'rejected']);
+  assertZeroFullPathWork();
+  expect(observed.lifecycleLock).not.toHaveBeenCalled();
+  const rejected = r1.status === 'rejected' ? r1 : r2;
+  if (rejected.status === 'rejected') {
+    expect(rejected.reason).toMatchObject({ code: 'conflict' });
+  }
+  const parallelReload = await readVideoWorkspace(id);
+  expect(parallelReload?.workspace.history).toHaveLength(max);
+  expect(parallelReload?.workspace.history.at(-1)?.id).toBe('capfx-op-first');
+  expect(parallelReload?.workspace.effectSnapshots).toEqual([snapshot]);
+
+  // 2) Aborted tx retry + lost-ACK idempotent replay + mismatched digest conflict at cap.
+  observed.beforeHeadPut = null;
+  const seededRetry = seedFormat6Workspace({
+    history: buildAnnotationHistory(max, 'retfx'),
+    advanced,
+    effectSnapshots: [snapshot],
+  });
+  const retryReq = makeCapReq(
+    'retryable',
+    75,
+    seededRetry.revision,
+    seededRetry.generation!,
+    'attempt-capfx-token'
+  );
+  const beforeAbort = structuredClone(rows);
+  observed.failHeadPut = true;
+  await expect(publishVideoWorkspaceDelta(retryReq)).rejects.toMatchObject({
+    name: 'QuotaExceededError',
+  });
+  expect(rows).toEqual(beforeAbort);
+
+  observed.failHeadPut = false;
+  resetCounters();
+  const committedAck = await publishVideoWorkspaceDelta(retryReq);
+  assertZeroFullPathWork();
+  expect(observed.lifecycleLock).not.toHaveBeenCalled();
+  expect(committedAck).toMatchObject({
+    revision: seededRetry.revision + 1,
+    cursor: max,
+    historyLength: max,
+    historyStart: 1,
+    requestToken: retryReq.requestToken,
+  });
+  const persistedAfterCommit = structuredClone(rows);
+
+  resetCounters();
+  const replayedAck = await publishVideoWorkspaceDelta(retryReq);
+  assertZeroFullPathWork();
+  expect([observed.headPuts, observed.historyPuts, observed.historyDeletes]).toEqual([0, [], []]);
+  expect(replayedAck).toEqual(committedAck);
+  expect(rows).toEqual(persistedAfterCommit);
+
+  resetCounters();
+  await expect(
+    publishVideoWorkspaceDelta(
+      makeCapReq(
+        'mutated',
+        70,
+        seededRetry.revision,
+        seededRetry.generation!,
+        retryReq.requestToken
+      )
+    )
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect([observed.headPuts, observed.historyPuts, rows]).toEqual([0, [], persistedAfterCommit]);
+
+  // 3) Delayed write after deletion or recreation with a new generation refuses conflict at cap.
+  const seededRecreate = seedFormat6Workspace({
+    history: buildAnnotationHistory(max, 'recfx'),
+    advanced,
+    effectSnapshots: [snapshot],
+  });
+  const delayedReq = makeCapReq(
+    'delayed',
+    65,
+    seededRecreate.revision,
+    seededRecreate.generation!,
+    'attempt-capfx-delayed'
+  );
+  rows.get('video_workspaces')!.delete(id);
+  const afterDelete = structuredClone(rows);
+  resetCounters();
+  await expect(publishVideoWorkspaceDelta(delayedReq)).rejects.toMatchObject({ code: 'conflict' });
+  expect([observed.headPuts, observed.historyPuts, rows]).toEqual([0, [], afterDelete]);
+
+  seedFormat6Workspace({
+    history: buildAnnotationHistory(max, 'recfx-new'),
+    advanced,
+    effectSnapshots: [snapshot],
+    generation: 'gen-recreated-cap',
+  });
+  const afterRecreate = structuredClone(rows);
+  resetCounters();
+  await expect(publishVideoWorkspaceDelta(delayedReq)).rejects.toMatchObject({ code: 'conflict' });
+  expect([observed.headPuts, observed.historyPuts, rows]).toEqual([0, [], afterRecreate]);
 });

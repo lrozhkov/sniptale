@@ -1,6 +1,21 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
-import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
+import {
+  withVideoWorkspaceStorageFormat,
+  type VideoWorkspace,
+  type VideoWorkspaceSnapshot,
+} from '../../composition/persistence/review-workspaces/contracts';
+import {
+  materializeAndInspectWorkspaceStorage,
+  workspaceStorageHead,
+  workspaceStorageRows,
+} from '../../composition/persistence/review-workspaces/storage-format';
+import { EDITOR_HISTORY_LIMITS } from '../../features/editor-history/policy';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
+import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
+import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
 import { createVideoReviewSession } from './session';
 import type { ReviewOperation } from '../../features/video/review/types';
 import { saveReviewSpeechTranscript } from './speech-publication';
@@ -909,4 +924,152 @@ it('saves buffered content before New and retries the same stable archive identi
   expect(create.mock.calls[0]?.[0]).toEqual(create.mock.calls[1]?.[0]);
   expect(save).toHaveBeenCalledOnce();
   await session.dispose();
+});
+
+it('acknowledges compacted Format 6 delta at cap with retained effects without reconcile read', async () => {
+  const effectSource = readFileSync(
+    'apps/extension/public/video-effects/animations/frame.sniptale-animation.json',
+    'utf8'
+  );
+  const sha = createHash('sha256').update(effectSource).digest('hex');
+  const effectDoc = readReviewAnnotationEffectDocument(effectSource)!;
+  const frameSnapshot: ReviewAnnotationEffectSnapshot = {
+    id: `effect:${sha}`,
+    sha256: sha,
+    source: effectSource,
+    schemaVersion: 'sniptale.animation.v1',
+    kind: 'standalone',
+    documentId: effectDoc.id,
+    retainedByteLength: new TextEncoder().encode(effectSource).byteLength,
+    assets: [],
+  };
+  const max = EDITOR_HISTORY_LIMITS.maxActions;
+  const base = initial();
+  const advanced = createQuickEditAdvancedState();
+  const baseContent = reviewAdvancedContentBaseline(advanced);
+  const withRadius = (radius: number) => ({
+    ...baseContent,
+    annotationEffects: {
+      enabled: true,
+      instances: [
+        {
+          id: 'session-frame-1',
+          snapshotId: frameSnapshot.id,
+          start: 0.5,
+          end: 1.5,
+          enabled: true,
+          attachment: 'content' as const,
+          controls: { radius },
+          order: 0,
+          transform: { x: 0.1, y: 0.1, width: 0.5, height: 0.3, rotation: 0 },
+        },
+      ],
+    },
+  });
+  const history: ReviewOperation[] = Array.from({ length: max - 1 }, (_, index) => ({
+    id: `sess-cap-note-${index}`,
+    at: index + 1,
+    target: 'annotation' as const,
+    before: null,
+    after: {
+      id: `sess-cap-note-${index}`,
+      text: `Note ${index}`,
+      anchor: { kind: 'point' as const, time: 1 },
+    },
+  }));
+  const initAfter = withRadius(18);
+  history.push({
+    id: 'sess-cap-frame-init',
+    at: max,
+    target: 'advancedContent',
+    before: baseContent,
+    after: initAfter,
+  });
+  const raw: VideoWorkspace = {
+    ...base.workspace,
+    generation: 'gen-session-f6-cap',
+    formatVersion: 4,
+    project: {
+      name: 'Session Format 6 cap project',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: max + 1 },
+    },
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: baseContent,
+    },
+    advanced,
+    effectSnapshots: [frameSnapshot],
+    history,
+    cursor: history.length,
+    updatedAt: max + 1,
+  };
+  const { inspected } = materializeAndInspectWorkspaceStorage(
+    structuredClone(workspaceStorageHead(raw, ['indexed:v1'], 0)),
+    structuredClone(workspaceStorageRows(raw, 0)),
+    'retained'
+  );
+  expect(inspected?.failure).toBeNull();
+  const opened = withVideoWorkspaceStorageFormat(
+    { workspace: inspected!.workspace!, draft: null },
+    6
+  );
+
+  const read = vi.fn(async () => opened);
+  const saveSnapshot = vi.fn(async () => opened);
+  const publishDelta = vi.fn(
+    async (
+      request: Parameters<
+        typeof import('../../composition/persistence/review-workspaces/store').publishVideoWorkspaceDelta
+      >[0]
+    ) => ({
+      aggregateId: request.aggregateId,
+      revision: request.expectedRevision + 1,
+      draftRevision: null,
+      cursor: max,
+      historyLength: max,
+      historyStart: 1,
+      updatedAt: max + 10,
+      requestToken: request.requestToken,
+    })
+  );
+  const unused = vi.fn(async () => opened);
+  const session = createVideoReviewSession(opened, {
+    readVideoWorkspace: read,
+    saveVideoWorkspaceSnapshot: saveSnapshot,
+    publishVideoWorkspaceDelta: publishDelta,
+    commitVideoWorkspace: unused,
+    moveVideoWorkspaceHistory: unused,
+    saveVideoWorkspaceAdvanced: unused,
+    saveVideoWorkspaceDraft: unused,
+  });
+
+  try {
+    const openedEffectSnapshots = session.getSnapshot().snapshot.workspace.effectSnapshots;
+    const overflowOp: ReviewOperation = {
+      id: 'sess-cap-radius-over',
+      at: max + 2,
+      target: 'advancedContent',
+      before: initAfter,
+      after: withRadius(29),
+    };
+    await session.commit(overflowOp);
+    await session.flush();
+
+    expect(publishDelta).toHaveBeenCalledOnce();
+    expect(saveSnapshot).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    const state = session.getSnapshot();
+    expect(state).toMatchObject({ dirty: false, pending: 0, error: null });
+    expect(state.snapshot.workspace.revision).toBe(opened.workspace.revision + 1);
+    expect(state.snapshot.workspace.cursor).toBe(max);
+    expect(state.snapshot.workspace.history).toHaveLength(max);
+    expect(state.snapshot.workspace.effectSnapshots).toBe(openedEffectSnapshots);
+    expect(state.document.advancedContent.annotationEffects?.instances[0]?.controls).toEqual({
+      radius: 29,
+    });
+  } finally {
+    await session.dispose();
+  }
 });

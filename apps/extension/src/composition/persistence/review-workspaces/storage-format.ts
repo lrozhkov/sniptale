@@ -90,6 +90,35 @@ export function computeWorkspaceReferenceCounts(
   return counts;
 }
 
+/** Per-row annotation effect snapshot reference counts across baseline (ordinal 0) and positive op rows. */
+export function computeWorkspaceEffectSnapshotReferenceCounts(
+  workspace: Pick<VideoWorkspace, 'advanced' | 'baseline' | 'history'>
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  const addIds = (ids: ReadonlySet<string>) => {
+    for (const id of ids) counts[id] = (counts[id] ?? 0) + 1;
+  };
+  const baselineIds = new Set<string>();
+  for (const instance of (workspace.baseline?.advancedContent ?? workspace.advanced)
+    .annotationEffects?.instances ?? []) {
+    baselineIds.add(instance.snapshotId);
+  }
+  addIds(baselineIds);
+  for (const operation of workspace.history) {
+    if (operation.target !== 'advancedContent' && operation.target !== 'timelineDeleteBatch')
+      continue;
+    const rowIds = new Set<string>();
+    for (const instance of operation.before.annotationEffects?.instances ?? []) {
+      rowIds.add(instance.snapshotId);
+    }
+    for (const instance of operation.after.annotationEffects?.instances ?? []) {
+      rowIds.add(instance.snapshotId);
+    }
+    addIds(rowIds);
+  }
+  return counts;
+}
+
 const TYPING_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function canonicalReviewJson(value: unknown): string {
@@ -208,6 +237,33 @@ export function isValidReferenceCounts(value: unknown): value is Record<string, 
   return true;
 }
 
+/** Structural guard for optional Format 6 per-row effect snapshot reference counts. */
+export function isValidEffectSnapshotReferenceCounts(
+  value: unknown,
+  effectSchemas?: readonly ReviewAnnotationEffectSchemaDescriptor[]
+): value is Record<string, number> {
+  if (!isRecord(value)) return false;
+  const allowedIds = effectSchemas
+    ? new Set(effectSchemas.map((schema) => schema.snapshotId))
+    : null;
+  for (const [key, count] of Object.entries(value)) {
+    if (
+      key.length === 0 ||
+      key.length > 256 ||
+      key.trim() !== key ||
+      key === '__proto__' ||
+      key === 'constructor' ||
+      key === 'prototype' ||
+      (allowedIds !== null && !allowedIds.has(key)) ||
+      typeof count !== 'number' ||
+      !Number.isSafeInteger(count) ||
+      count <= 0
+    )
+      return false;
+  }
+  return true;
+}
+
 /** Structural guard for persisted Format 6 idempotency receipt. */
 export function isValidLastDeltaReceipt(
   value: unknown,
@@ -281,6 +337,7 @@ export type VideoWorkspaceHead = Omit<
   baselineSchemaVersion?: number;
   currentDocumentDigest?: string;
   referenceCounts?: Record<string, number>;
+  effectSnapshotReferenceCounts?: Record<string, number>;
   lastDelta?: VideoWorkspaceLastDeltaReceipt;
   usageReferenceKeys: string[];
 };
@@ -423,6 +480,7 @@ export function materializeAndInspectWorkspaceStorage(
     baselineSchemaVersion: _baselineSchemaVersion,
     currentDocumentDigest: _currentDocumentDigest,
     referenceCounts: _refCounts,
+    effectSnapshotReferenceCounts: _effectSnapshotReferenceCounts,
     lastDelta: _lastDelta,
     ui: headUi,
     ...envelope
@@ -455,16 +513,22 @@ export function materializeAndInspectWorkspaceStorage(
     const headEffectSchemas = head['effectSchemas'];
     const headBaselineSchema = head['baselineSchemaVersion'];
     const headCurrentDigest = head['currentDocumentDigest'];
+    const parsedEffectSchemas = parseReviewAnnotationEffectSchemaDescriptors(headEffectSchemas);
     if (
       typeof head['historyBytes'] !== 'number' ||
       !Number.isSafeInteger(head['historyBytes']) ||
       head['historyBytes'] < 0 ||
       !isValidHistoryOperationIds(headOpIds, count) ||
-      !parseReviewAnnotationEffectSchemaDescriptors(headEffectSchemas) ||
+      !parsedEffectSchemas ||
       !isValidBaselineSchemaVersion(headBaselineSchema) ||
       !isValidCurrentDocumentDigest(headCurrentDigest) ||
       !parseWorkspaceUiState(headUi) ||
       !isValidReferenceCounts(head['referenceCounts']) ||
+      (head['effectSnapshotReferenceCounts'] !== undefined &&
+        !isValidEffectSnapshotReferenceCounts(
+          head['effectSnapshotReferenceCounts'],
+          parsedEffectSchemas
+        )) ||
       typeof headRev !== 'number' ||
       typeof headCursor !== 'number' ||
       typeof headUpdatedAt !== 'number' ||
@@ -501,7 +565,12 @@ export function materializeAndInspectWorkspaceStorage(
       !sameReviewWorkspaceValue(
         head['referenceCounts'],
         computeWorkspaceReferenceCounts(inspected.workspace)
-      )
+      ) ||
+      (head['effectSnapshotReferenceCounts'] !== undefined &&
+        !sameReviewWorkspaceValue(
+          head['effectSnapshotReferenceCounts'],
+          computeWorkspaceEffectSnapshotReferenceCounts(inspected.workspace)
+        ))
     ) {
       return { logical: head, inspected: null };
     }
@@ -566,6 +635,7 @@ export function workspaceStorageHead(
             ? { currentDocumentDigest: computeReviewDocumentDigest(resolvedCurrent) }
             : {}),
           referenceCounts: computeWorkspaceReferenceCounts(workspace),
+          effectSnapshotReferenceCounts: computeWorkspaceEffectSnapshotReferenceCounts(workspace),
         }
       : {}),
     usageReferenceKeys,
