@@ -407,7 +407,7 @@ it('defers legacy materialization and rolls back initial opening pending failure
   const materialized = await openVideoWorkspace(id, source);
   expect(materialized.workspace.project).toBeDefined();
   expect(materialized.workspace.formatVersion).toBe(4);
-  expect(materialized.storageFormatVersion).toBe(6);
+  expect(materialized.storageFormatVersion).toBe(7);
   expect(materialized.workspace.revision).toBeGreaterThan(opened.workspace.revision);
   expect(captures(id)).toHaveLength(0);
   expect(pendingRecords()).toHaveLength(1);
@@ -505,7 +505,7 @@ it('captures original Library metadata without changing its independent review o
 it('coalesces delta into pending checkpoint, rolls back on capture error, and dedupes ACK replay', async () => {
   const opened = await openVideoWorkspace(id, source, 'review-original');
   expect(opened.workspace.formatVersion).toBe(4);
-  expect(opened.storageFormatVersion).toBe(6);
+  expect(opened.storageFormatVersion).toBe(7);
   const firstPending = pending();
   const appendRequest = {
     aggregateId: id,

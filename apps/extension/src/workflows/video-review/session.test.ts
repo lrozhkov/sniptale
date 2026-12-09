@@ -1013,7 +1013,7 @@ it('acknowledges compacted Format 6 delta at cap with retained effects without r
   expect(inspected?.failure).toBeNull();
   const opened = withVideoWorkspaceStorageFormat(
     { workspace: inspected!.workspace!, draft: null },
-    6
+    7
   );
 
   const read = vi.fn(async () => opened);

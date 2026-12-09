@@ -40,12 +40,20 @@ function summaryHistoryCount(raw: Record<string, unknown>): number | null {
   }
   if (
     ['history', 'advanced', 'effectSnapshots', 'baseline', 'document'].some((key) => key in raw) ||
-    (raw['formatVersion'] === 6 ? !parseWorkspaceUiState(raw['ui']) : 'ui' in raw)
+    (raw['formatVersion'] === 6 || raw['formatVersion'] === 7
+      ? !parseWorkspaceUiState(raw['ui'])
+      : 'ui' in raw) ||
+    (raw['formatVersion'] === 7
+      ? typeof raw['hasEffectSnapshotsRow'] !== 'boolean'
+      : 'hasEffectSnapshotsRow' in raw)
   )
     return null;
   const count = raw['historyLength'];
   const complete =
-    raw['formatVersion'] === 3 || raw['formatVersion'] === 5 || raw['formatVersion'] === 6;
+    raw['formatVersion'] === 3 ||
+    raw['formatVersion'] === 5 ||
+    raw['formatVersion'] === 6 ||
+    raw['formatVersion'] === 7;
   const start = complete ? raw['historyStart'] : 0;
   return typeof count === 'number' &&
     Number.isSafeInteger(count) &&
@@ -64,7 +72,7 @@ function isSummaryEnvelope(
 ): boolean {
   const version = raw['formatVersion'];
   const physical = 'historyLength' in raw;
-  const versions = physical ? [2, 3, 4, 5, 6] : [1, 2, 3, 4];
+  const versions = physical ? [2, 3, 4, 5, 6, 7] : [1, 2, 3, 4];
   if (typeof version !== 'number' || !versions.includes(version)) return false;
   const requiresProject = physical ? version >= 4 : version >= 3;
   if (requiresProject ? !project : 'project' in raw) return false;

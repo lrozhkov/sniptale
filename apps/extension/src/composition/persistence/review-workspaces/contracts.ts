@@ -106,7 +106,7 @@ export interface VideoWorkspaceDraft {
 }
 
 /** Physical IndexedDB storage format version observed from admitted reads or writer ACKs. */
-export type VideoWorkspaceStorageFormatVersion = 2 | 3 | 4 | 5 | 6;
+export type VideoWorkspaceStorageFormatVersion = 2 | 3 | 4 | 5 | 6 | 7;
 
 export interface VideoWorkspaceSnapshot {
   /** Transient acknowledgement metadata; never part of durable review content. */
@@ -153,7 +153,7 @@ export interface VideoWorkspaceProjectCreationAcknowledgement extends VideoWorks
   readonly retainedEditorCheckpointReceipt?: SyncCheckpointReceipt;
 }
 
-/** Single atomic narrow delta step for Format 6 workspaces. */
+/** Single atomic narrow delta step for Format 7 workspaces. */
 export type VideoWorkspaceAtomicDeltaStep =
   | {
       kind: 'append';
@@ -166,7 +166,7 @@ export type VideoWorkspaceAtomicDeltaStep =
   | { kind: 'cursor'; direction: ReviewHistoryMove }
   | { kind: 'draft'; annotation: ReviewAnnotation | null; before: ReviewAnnotation | null };
 
-/** Narrow Format 6 delta operation, including an atomic multi-step batch variant. */
+/** Narrow Format 7 delta operation, including an atomic multi-step batch variant. */
 export type VideoWorkspaceDeltaOperation =
   | VideoWorkspaceAtomicDeltaStep
   | { kind: 'batch'; steps: readonly VideoWorkspaceAtomicDeltaStep[] };
@@ -196,7 +196,7 @@ export interface VideoWorkspaceDeltaAck {
   readonly checkpointReceipt?: SyncCheckpointReceipt;
 }
 
-/** Persisted idempotency receipt on a Format 6 head, bound to exact request digest. */
+/** Persisted idempotency receipt on a Format 7 head, bound to exact request digest. */
 export interface VideoWorkspaceLastDeltaReceipt {
   readonly requestToken: string;
   readonly requestDigest: string;

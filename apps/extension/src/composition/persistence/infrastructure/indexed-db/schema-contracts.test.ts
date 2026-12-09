@@ -931,7 +931,7 @@ it('fences older mixed-budget Image writers before admitting separate raster his
 });
 
 it('admits physical format 6 via contract-only 97->98 without rewriting rows and refuses old binary', async () => {
-  expect(DB_VERSION).toBe(98);
+  expect(DB_VERSION).toBeGreaterThanOrEqual(98);
   const plan = buildDatabaseMigrationPlan(97, 98);
   expect(plan).toHaveLength(1);
   expect(plan![0]).toMatchObject({
@@ -1010,6 +1010,96 @@ it.each(['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'
     names.add(missingStore);
     const retryTx = createNativeUpgradeTransaction(put);
     handleDatabaseUpgrade(db, 97, 98, retryTx);
+    expect(retryTx.abort).not.toHaveBeenCalled();
+    expect(retryTx.objectStore.mock.calls).toEqual([[SCHEMA_CONTRACTS_STORE]]);
+    expect(put.mock.calls.map(([value]) => value)).toEqual(CURRENT_SCHEMA_CONTRACTS);
+    expect(sourceAccess).not.toHaveBeenCalled();
+  }
+);
+
+it('admits format 7 via 98->99 without rewriting format 6 and refuses old binary', async () => {
+  expect(DB_VERSION).toBe(99);
+  const plan = buildDatabaseMigrationPlan(98, 99);
+  expect(plan).toHaveLength(1);
+  expect(plan![0]).toMatchObject({
+    fromDatabaseVersion: 98,
+    toDatabaseVersion: 99,
+    risk: 'additive',
+    backupCoverage: 'none',
+    stores: ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'],
+    domainVersions: [{ domainId: 'mediaLibrary', from: 70, to: 71 }],
+  });
+  expect(await plan![0]!.estimateAdditionalBytes()).toBe(64 * 1024);
+  expect(buildDatabaseMigrationPlan(99, 98)).toBeNull();
+
+  const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 98
+  )!;
+  const names = new Set<string>(source.stores);
+  const nativeRows = new Map<string, readonly unknown[]>(Object.entries(source.records));
+  nativeRows.set('video_workspaces', [{ aggregateId: 'legacy-f6', formatVersion: 6 }]);
+  nativeRows.set('video_workspace_history', [
+    { aggregateId: 'legacy-f6', ordinal: -1 },
+    { aggregateId: 'legacy-f6', ordinal: 0, effectSnapshots: [] },
+  ]);
+  nativeRows.set('video_workspace_drafts', [{ aggregateId: 'legacy-f6', revision: 1 }]);
+  const before = structuredClone(nativeRows);
+  const put = vi.fn();
+  const sourceAccess = vi.fn(() => {
+    throw new Error('Contract-only 98->99 must not read, rewrite, or delete existing rows.');
+  });
+  const db = {
+    objectStoreNames: { contains: (name: string) => names.has(name) },
+    createObjectStore: sourceAccess,
+    deleteObjectStore: sourceAccess,
+  };
+  const tx = {
+    abort: vi.fn(),
+    objectStore: vi.fn((name: string) => {
+      if (name !== SCHEMA_CONTRACTS_STORE) return sourceAccess();
+      return { put, getAll: sourceAccess, clear: sourceAccess, delete: sourceAccess };
+    }),
+  };
+  handleDatabaseUpgrade(db, 98, 99, tx);
+  expect(tx.abort).not.toHaveBeenCalled();
+  expect(tx.objectStore.mock.calls).toEqual([[SCHEMA_CONTRACTS_STORE]]);
+  expect(put.mock.calls.map(([value]) => value)).toEqual(CURRENT_SCHEMA_CONTRACTS);
+  expect(nativeRows).toEqual(before);
+  expect(sourceAccess).not.toHaveBeenCalled();
+
+  const oldContracts = Object.entries(source.domainVersions).map(([domainId, schemaVersion]) => ({
+    domainId,
+    schemaVersion,
+  }));
+  expect(parseStoredSchemaContracts(oldContracts)).toBeNull();
+});
+
+it.each(['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'])(
+  'aborts 98->99 format 7 admission when %s is missing and permits retry',
+  (missingStore) => {
+    const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+      (fixture) => fixture.databaseVersion === 98
+    )!;
+    const names = new Set<string>(source.stores);
+    names.delete(missingStore);
+    const put = vi.fn();
+    const sourceAccess = vi.fn(() => {
+      throw new Error('Contract-only 98->99 must not modify stores or rows.');
+    });
+    const db = {
+      objectStoreNames: { contains: (name: string) => names.has(name) },
+      createObjectStore: sourceAccess,
+      deleteObjectStore: sourceAccess,
+    };
+    const failedTx = createNativeUpgradeTransaction(put);
+    expect(() => handleDatabaseUpgrade(db, 98, 99, failedTx)).toThrow('unavailable');
+    expect(failedTx.abort).toHaveBeenCalledOnce();
+    expect(failedTx.objectStore).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+
+    names.add(missingStore);
+    const retryTx = createNativeUpgradeTransaction(put);
+    handleDatabaseUpgrade(db, 98, 99, retryTx);
     expect(retryTx.abort).not.toHaveBeenCalled();
     expect(retryTx.objectStore.mock.calls).toEqual([[SCHEMA_CONTRACTS_STORE]]);
     expect(put.mock.calls.map(([value]) => value)).toEqual(CURRENT_SCHEMA_CONTRACTS);

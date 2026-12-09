@@ -12,17 +12,22 @@ import {
 } from './parser';
 import {
   WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+  WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
   workspaceStorageBaselineRow,
   workspaceStorageCurrentDocumentRow,
   workspaceStorageHead,
   workspaceStorageOperationRow,
   workspaceStorageRows,
+  type VideoWorkspaceHistoryRow,
 } from './storage-format';
 import {
   commitAdmittedWorkspaceDelta,
+  commitAdmittedWorkspacePointDelta,
   createWorkspaceIndexMutation,
   projectWorkspaceHistoryRowReferenceKeys,
   projectWorkspaceReferenceKeys,
+  readAdmittedWorkspacePointHead,
+  readAdmittedWorkspacePointRow,
   readAdmittedWorkspaceSnapshot,
   readAdmittedWorkspaceStorage,
 } from './index-projection';
@@ -482,6 +487,7 @@ it('binds aligned format5 reads without deep-freezing unchanged raw rows and ref
   }
   const {
     ui: _ui,
+    hasEffectSnapshotsRow: _hasEffectSnapshotsRow,
     historyBytes: _historyBytes,
     historyOperationIds: _historyOperationIds,
     effectSchemas: _effectSchemas,
@@ -829,7 +835,7 @@ it('projects per-row retention refs for format 6 ordinal -1, baseline, applied, 
   const ws = format6RetentionWorkspace();
   const f6Head = workspaceStorageHead(ws, ['forged-summary'], 0);
   const f6Rows = workspaceStorageRows(ws, 0);
-  expect(f6Head.formatVersion).toBe(6);
+  expect(f6Head.formatVersion).toBe(7);
 
   const rowCurrent = f6Rows.find((row) => row.ordinal === WORKSPACE_CURRENT_DOCUMENT_ORDINAL)!;
   const rowBaseline = f6Rows.find((row) => row.ordinal === 0)!;
@@ -847,6 +853,24 @@ it('projects per-row retention refs for format 6 ordinal -1, baseline, applied, 
   );
   expect(
     projectWorkspaceHistoryRowReferenceKeys({ aggregateId: ws.aggregateId, ordinal: -2 })
+  ).toEqual([UNKNOWN_HISTORY_REFERENCES]);
+  expect(
+    projectWorkspaceHistoryRowReferenceKeys({
+      aggregateId: ws.aggregateId,
+      ordinal: WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
+      effectSnapshots: [{ assets: [{ assetId: 'project-asset:effect-sprite' }] }],
+    })
+  ).toEqual(['project-asset:effect-sprite']);
+  expect(
+    projectWorkspaceHistoryRowReferenceKeys({
+      aggregateId: ws.aggregateId,
+      ordinal: WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
+      effectSnapshots: [{ assets: [{ assetId: 'project-asset:effect-sprite' }] }],
+      extra: true,
+    })
+  ).toEqual([UNKNOWN_HISTORY_REFERENCES]);
+  expect(
+    projectWorkspaceHistoryRowReferenceKeys({ aggregateId: ws.aggregateId, ordinal: -3 })
   ).toEqual([UNKNOWN_HISTORY_REFERENCES]);
 
   const fixture = workspaceFixture();
@@ -997,6 +1021,7 @@ it('invalidates new format 6 head metadata and lastDelta receipt on generic raw 
     unknown
   >;
   expect(invalidatedHead[ROW_REFERENCE_FIELD]).toEqual([UNKNOWN_HISTORY_REFERENCES]);
+  expect(invalidatedHead).not.toHaveProperty('hasEffectSnapshotsRow');
   expect(invalidatedHead).not.toHaveProperty('historyOperationIds');
   expect(invalidatedHead).not.toHaveProperty('effectSchemas');
   expect(invalidatedHead).not.toHaveProperty('baselineSchemaVersion');
@@ -1004,4 +1029,80 @@ it('invalidates new format 6 head metadata and lastDelta receipt on generic raw 
   expect(invalidatedHead).not.toHaveProperty('historyBytes');
   expect(invalidatedHead).not.toHaveProperty('referenceCounts');
   expect(invalidatedHead).not.toHaveProperty('lastDelta');
+});
+
+it('invalidates format 7 head on raw -2 delete; refuses -2/baseline snapshots', async () => {
+  const ws: VideoWorkspace = { ...format6RetentionWorkspace(), effectSnapshots: [] };
+  const fixture = workspaceFixture();
+  const rows = workspaceStorageRows(ws, 0);
+  for (const row of rows) {
+    await fixture.mutation.put('video_workspace_history', row, 'put');
+  }
+  const head = workspaceStorageHead(ws, [], 0);
+  await fixture.mutation.put('video_workspaces', head, 'put');
+
+  const mutation = createWorkspaceIndexMutation(fixture.tx);
+  const tx = {};
+  mutation.bindTransaction(tx, {
+    mode: 'readwrite',
+    afterPending: (run) => run(),
+    serialized: (run) => run(),
+    isAborted: () => false,
+  });
+  const handle = await readAdmittedWorkspacePointHead(tx, ws.aggregateId)!;
+  expect(handle.head).toMatchObject({ formatVersion: 7, hasEffectSnapshotsRow: true });
+
+  // Point delta must refuse reading, putting, or deleting ordinal -2, and refuse effectSnapshots on ordinal 0.
+  expect(
+    await readAdmittedWorkspacePointRow(tx, handle, WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL)
+  ).toBeUndefined();
+  fixture.put.mockClear();
+  expect(
+    await commitAdmittedWorkspacePointDelta(tx, handle, {
+      aggregateId: ws.aggregateId,
+      deleteOrdinals: [],
+      putRows: [
+        {
+          aggregateId: ws.aggregateId,
+          ordinal: WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
+          effectSnapshots: [],
+        },
+      ],
+      head,
+    })
+  ).toBe(false);
+  expect(
+    await commitAdmittedWorkspacePointDelta(tx, handle, {
+      aggregateId: ws.aggregateId,
+      deleteOrdinals: [WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL],
+      putRows: [],
+      head,
+    })
+  ).toBe(false);
+  const malformedBaselineRow = {
+    ...workspaceStorageBaselineRow(ws),
+    effectSnapshots: [],
+  } as unknown as VideoWorkspaceHistoryRow;
+  expect(
+    await commitAdmittedWorkspacePointDelta(tx, handle, {
+      aggregateId: ws.aggregateId,
+      deleteOrdinals: [],
+      putRows: [malformedBaselineRow],
+      head,
+    })
+  ).toBe(false);
+  expect(fixture.put).not.toHaveBeenCalled();
+
+  // Raw proxy delete on [id, -2] invalidates the format 7 head including hasEffectSnapshotsRow.
+  await fixture.mutation.delete('video_workspace_history', [
+    ws.aggregateId,
+    WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
+  ]);
+  const invalidated = fixture.rows('video_workspaces').get(ws.aggregateId) as Record<
+    string,
+    unknown
+  >;
+  expect(invalidated[ROW_REFERENCE_FIELD]).toEqual([UNKNOWN_HISTORY_REFERENCES]);
+  expect(invalidated).not.toHaveProperty('hasEffectSnapshotsRow');
+  expect(invalidated).not.toHaveProperty('historyOperationIds');
 });

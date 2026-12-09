@@ -1142,7 +1142,8 @@ it('exports physical format 6 with ordinal -1 and draft as logical format 4 port
   };
   const head = workspaceStorageHead(input, ['indexed:v1'], 0);
   const rows = workspaceStorageRows(input, 0);
-  expect(head.formatVersion).toBe(6);
+  expect(head.formatVersion).toBe(7);
+  expect(head.hasEffectSnapshotsRow).toBe(false);
 
   const exported = await readVideoReviewForBackup({
     aggregateId: input.aggregateId,
@@ -1155,6 +1156,7 @@ it('exports physical format 6 with ordinal -1 and draft as logical format 4 port
   expect(exported?.workspace).not.toHaveProperty('sourceMediaId');
   expect(exported?.workspace).not.toHaveProperty('historyLength');
   expect(exported?.workspace).not.toHaveProperty('historyStart');
+  expect(exported?.workspace).not.toHaveProperty('hasEffectSnapshotsRow');
   expect(exported?.workspace).not.toHaveProperty('document');
   expect(exported?.workspace.project).toEqual(input.project);
   expect(exported?.workspace.baseline).toEqual(input.baseline);
@@ -1208,13 +1210,14 @@ it('exports physical format 6 with ordinal -1 and draft as logical format 4 port
 it('imports format 4 portable review into physical format 6 without storageFormatVersion leakage', async () => {
   const { createReviewWorkspaceStoreFixture } = await import('./store.test-support');
   const { createVideoWorkspaceStore } = await import('./storage');
-  const { WORKSPACE_CURRENT_DOCUMENT_ORDINAL } = await import('./storage-format');
+  const { WORKSPACE_CURRENT_DOCUMENT_ORDINAL, WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL } =
+    await import('./storage-format');
   const advanced = createQuickEditAdvancedState();
   const input: VideoWorkspace = {
     ...workspace,
     formatVersion: 4,
     project: {
-      name: 'Imported Format 6',
+      name: 'Imported Format 7',
       lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
     },
     baseline: {
@@ -1223,6 +1226,7 @@ it('imports format 4 portable review into physical format 6 without storageForma
       canvasComments: [],
       advancedContent: reviewAdvancedContentBaseline(advanced),
     },
+    effectSnapshots: [],
     advanced,
     cursor: 0,
     history: [
@@ -1235,14 +1239,31 @@ it('imports format 4 portable review into physical format 6 without storageForma
       },
     ],
   };
+  const inputHead = workspaceStorageHead(input, []);
+  const inputRows = workspaceStorageRows(input);
   const exported = await readVideoReviewForBackup({
     aggregateId: input.aggregateId,
     sourceAssetId: input.sourceAssetId,
-    db: snapshotDatabase(workspaceStorageHead(input, []), draft, workspaceStorageRows(input)),
+    db: snapshotDatabase(inputHead, draft, inputRows),
   });
   expect(exported).not.toHaveProperty('storageFormatVersion');
   expect(exported?.workspace).not.toHaveProperty('storageFormatVersion');
+  expect(exported?.workspace).not.toHaveProperty('hasEffectSnapshotsRow');
+  expect(exported?.workspace.effectSnapshots).toEqual([]);
   expect(JSON.stringify(exported)).not.toContain('storageFormatVersion');
+
+  // Missing ordinal -2 when hasEffectSnapshotsRow is true must block backup export.
+  await expect(
+    readVideoReviewForBackup({
+      aggregateId: input.aggregateId,
+      sourceAssetId: input.sourceAssetId,
+      db: snapshotDatabase(
+        inputHead,
+        draft,
+        inputRows.filter((row) => row.ordinal !== WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL)
+      ),
+    })
+  ).rejects.toThrow('source');
 
   const parsed = parsePortableVideoReview(
     JSON.parse(JSON.stringify(encodePortableReviewAssetRefs(exported!))),
@@ -1266,11 +1287,28 @@ it('imports format 4 portable review into physical format 6 without storageForma
   });
   await tx.done;
   const storedHead = fixture.rows.get('video_workspaces')!.get('recording:imported-f6');
-  expect(storedHead).toMatchObject({ formatVersion: 6, historyStart: 0, historyLength: 1 });
+  expect(storedHead).toMatchObject({
+    formatVersion: 7,
+    hasEffectSnapshotsRow: true,
+    historyStart: 0,
+    historyLength: 1,
+  });
   expect(storedHead).not.toHaveProperty('storageFormatVersion');
   expect(
     fixture.rows
       .get('video_workspace_history')!
       .has(JSON.stringify(['recording:imported-f6', WORKSPACE_CURRENT_DOCUMENT_ORDINAL]))
   ).toBe(true);
+  expect(
+    fixture.rows
+      .get('video_workspace_history')!
+      .get(JSON.stringify(['recording:imported-f6', WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL]))
+  ).toEqual({
+    aggregateId: 'recording:imported-f6',
+    ordinal: WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
+    effectSnapshots: [],
+  });
+  expect(
+    fixture.rows.get('video_workspace_history')!.get(JSON.stringify(['recording:imported-f6', 0]))
+  ).not.toHaveProperty('effectSnapshots');
 });

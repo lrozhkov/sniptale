@@ -17,12 +17,14 @@ import { parseReviewAnnotationEffectSnapshots } from '../../../features/video/re
 import type { ReviewAnnotationEffectSnapshot } from '../../../features/video/review/annotation-effects/types';
 import {
   WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+  WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
   materializeAndInspectWorkspaceStorage,
   materializeWorkspaceStorage,
   workspaceStorageHead,
   workspaceStorageRows,
   workspaceStorageBaselineRow,
   workspaceStorageCurrentDocumentRow,
+  workspaceStorageEffectSnapshotsRow,
   workspaceStorageOperationRow,
   type VideoWorkspaceHistoryRow,
 } from './storage-format';
@@ -93,13 +95,39 @@ export async function readWorkspaceEffectSnapshots(
     const version = head['formatVersion'];
     const length = head['historyLength'];
     if (
-      (version !== 2 && version !== 3 && version !== 4 && version !== 5 && version !== 6) ||
+      (version !== 2 &&
+        version !== 3 &&
+        version !== 4 &&
+        version !== 5 &&
+        version !== 6 &&
+        version !== 7) ||
       typeof length !== 'number' ||
       !Number.isSafeInteger(length) ||
       length < 0 ||
       'effectSnapshots' in head
     )
       return null;
+    if (version === 7) {
+      if (typeof head['hasEffectSnapshotsRow'] !== 'boolean') return null;
+      if (!head['hasEffectSnapshotsRow']) {
+        if (Array.isArray(head['effectSchemas']) && head['effectSchemas'].length > 0) return null;
+        return [];
+      }
+      const row = await tx
+        .objectStore(VIDEO_WORKSPACE_HISTORY_STORE)
+        .get([aggregateId, WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL]);
+      if (
+        !isRecord(row) ||
+        row['aggregateId'] !== aggregateId ||
+        row['ordinal'] !== WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL ||
+        !Array.isArray(row['effectSnapshots']) ||
+        !Object.keys(row).every(
+          (key) => key === 'aggregateId' || key === 'ordinal' || key === 'effectSnapshots'
+        )
+      )
+        return null;
+      return parseReviewAnnotationEffectSnapshots(row['effectSnapshots']);
+    }
     const baseline = await tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE).get([aggregateId, 0]);
     if (!isRecord(baseline) || baseline['aggregateId'] !== aggregateId || baseline['ordinal'] !== 0)
       return null;
@@ -225,7 +253,7 @@ export async function replaceWorkspaceStorage(
     currentDocument ?? (currentRow && 'document' in currentRow ? currentRow.document : undefined);
   const head = workspaceStorageHead(workspace, usageReferenceKeys, 0, resolvedCurrent);
   const storedHead =
-    lastDelta !== undefined && head.formatVersion === 6 ? { ...head, lastDelta } : head;
+    lastDelta !== undefined && head.formatVersion === 7 ? { ...head, lastDelta } : head;
   await tx.objectStore(VIDEO_WORKSPACES_STORE).put(storedHead);
   return head.formatVersion;
 }
@@ -264,13 +292,13 @@ async function writeCompleteWorkspaceDelta(
   args: Parameters<typeof writeWorkspaceStorage>[1]
 ): Promise<VideoWorkspaceStorageFormatVersion | null> {
   const { storage, previous, workspace, mode, usageReferenceKeys } = args;
-  const isFormat6 =
-    isRecord(storage.head) && storage.head['formatVersion'] === 6 && workspace.formatVersion === 4;
+  const isFormat7 =
+    isRecord(storage.head) && storage.head['formatVersion'] === 7 && workspace.formatVersion === 4;
   const isFormat3 =
     isRecord(storage.head) && storage.head['formatVersion'] === 3 && workspace.formatVersion === 2;
   if (
     !isRecord(storage.head) ||
-    (!isFormat6 && !isFormat3) ||
+    (!isFormat7 && !isFormat3) ||
     (mode === 'replace' && args.retentionStart === undefined)
   )
     return null;
@@ -303,7 +331,18 @@ async function writeCompleteWorkspaceDelta(
   }
   const putRows: VideoWorkspaceHistoryRow[] = [];
   let resolvedCurrentDocument = args.currentDocument;
-  if (isFormat6) {
+  if (isFormat7) {
+    const previousEffectSnapshots = storage.rows.find(
+      (row) => isRecord(row) && row['ordinal'] === WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL
+    );
+    const nextEffectSnapshots = workspaceStorageEffectSnapshotsRow(workspace);
+    if (nextEffectSnapshots) {
+      if (!storageValueEqual(previousEffectSnapshots, nextEffectSnapshots)) {
+        putRows.push(nextEffectSnapshots);
+      }
+    } else if (previousEffectSnapshots !== undefined) {
+      deleteOrdinals.push(WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL);
+    }
     const previousCurrent = storage.rows.find(
       (row) => isRecord(row) && row['ordinal'] === WORKSPACE_CURRENT_DOCUMENT_ORDINAL
     );

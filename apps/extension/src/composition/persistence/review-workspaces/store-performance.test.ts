@@ -758,7 +758,7 @@ it(
       workspace: seed,
       draft: null,
     });
-    expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 6 });
+    expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 7 });
     const added: ReviewOperation = {
       id: 'op-2',
       at: 3,
@@ -797,7 +797,7 @@ it(
     const storedHead = rows.get('video_workspaces')!.get(id);
     const storedHistory = [...rows.get('video_workspace_history')!.values()];
     expect(storedHead).toMatchObject({
-      formatVersion: 6,
+      formatVersion: 7,
       [ROW_REFERENCE_FIELD]: projectWorkspaceReferenceKeys(storedHead, storedHistory),
     });
     for (const row of storedHistory) {
@@ -880,7 +880,7 @@ it('avoids redundant snapshot parse and unchanged history re-encode on warm form
     workspace: seed,
     draft: null,
   });
-  expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 6 });
+  expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 7 });
   const last = warm.workspace.history[3];
   if (!last || last.target !== 'advancedContent') throw new Error('Missing warm compound op.');
   const opAudio: ReviewOperation = {
@@ -1070,7 +1070,7 @@ it('falls back cleanly when warm format5 save triggers history compaction', asyn
   const storedHead = rows.get('video_workspaces')!.get(id);
   const storedHistory = [...rows.get('video_workspace_history')!.values()];
   expect(storedHead).toMatchObject({
-    formatVersion: 6,
+    formatVersion: 7,
     historyStart: 1,
     historyLength: 50,
     [ROW_REFERENCE_FIELD]: projectWorkspaceReferenceKeys(storedHead, storedHistory),
@@ -1248,7 +1248,7 @@ it('compares unchanged operations structurally once across warm format5 save and
   const storedHead = rows.get('video_workspaces')!.get(id);
   const storedHistory = [...rows.get('video_workspace_history')!.values()];
   expect(storedHead).toMatchObject({
-    formatVersion: 6,
+    formatVersion: 7,
     [ROW_REFERENCE_FIELD]: projectWorkspaceReferenceKeys(storedHead, storedHistory),
   });
   expect(storedHead).toHaveProperty(ROW_REFERENCE_FIELD, [
@@ -1301,7 +1301,7 @@ it('returns exact projection on format upgrade, warm format5 compaction, and cor
     observed.inspect.mock.calls[0]?.[1],
   ]).toEqual([1, 1, 1, 'transient']);
   expect(warm.snapshot.workspace.formatVersion).toBe(4);
-  expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 6 });
+  expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 7 });
   expect(warm.document).toEqual(
     replayReviewHistory(
       warm.snapshot.workspace.history,

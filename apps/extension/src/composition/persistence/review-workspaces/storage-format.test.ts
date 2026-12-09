@@ -17,9 +17,12 @@ import {
 } from './parser';
 import {
   WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+  WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
+  computeWorkspaceReferenceCounts,
   materializeAndInspectWorkspaceStorage,
   materializeWorkspaceStorage,
   workspaceStorageCurrentDocumentRow,
+  workspaceStorageEffectSnapshotsRow,
   workspaceStorageHead,
   workspaceStorageRows,
 } from './storage-format';
@@ -130,14 +133,14 @@ it.each([3, 4] as const)(
       },
     };
     const head = workspaceStorageHead(input, ['indexed:v1']);
-    expect(head.formatVersion).toBe(formatVersion === 4 ? 6 : 4);
+    expect(head.formatVersion).toBe(formatVersion === 4 ? 7 : 4);
     expect(head.project).toEqual(input.project);
     const rows = workspaceStorageRows(input);
     const before = structuredClone({ head, rows });
     expect(parseVideoWorkspace(materializeWorkspaceStorage(head, rows))).toEqual(input);
     expect({ head, rows }).toEqual(before);
     expect(
-      parseVideoWorkspace(materializeWorkspaceStorage({ ...head, formatVersion: 7 }, rows))
+      parseVideoWorkspace(materializeWorkspaceStorage({ ...head, formatVersion: 8 }, rows))
     ).toBeNull();
     expect(
       parseVideoWorkspace(materializeWorkspaceStorage({ ...head, project: undefined }, rows))
@@ -244,10 +247,11 @@ function format6Workspace(): VideoWorkspace {
   };
 }
 
-it('roundtrips logical format 4 through physical format 6 with ordinal -1 current document', () => {
+it('roundtrips format 4 through format 7 with ordinal -2 effectSnapshots and -1 document', () => {
   const input = format6Workspace();
   const head = workspaceStorageHead(input, ['indexed:v1'], 5);
-  expect(head.formatVersion).toBe(6);
+  expect(head.formatVersion).toBe(7);
+  expect(head.hasEffectSnapshotsRow).toBe(true);
   expect(head.historyStart).toBe(5);
   expect(head.historyLength).toBe(2);
   expect(head.cursor).toBe(1);
@@ -260,8 +264,18 @@ it('roundtrips logical format 4 through physical format 6 with ordinal -1 curren
   expect(head).not.toHaveProperty('document');
 
   const rows = workspaceStorageRows(input, 5);
-  expect(rows).toHaveLength(4);
-  expect(rows.find((row) => row.ordinal === 0)).not.toHaveProperty('ui');
+  expect(rows).toHaveLength(5);
+  const baselineRow = rows.find((row) => row.ordinal === 0);
+  expect(baselineRow).not.toHaveProperty('ui');
+  expect(baselineRow).not.toHaveProperty('effectSnapshots');
+  const effectSnapshotsRow = workspaceStorageEffectSnapshotsRow(input);
+  expect(WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL).toBe(-2);
+  expect(effectSnapshotsRow).toEqual({
+    aggregateId: input.aggregateId,
+    ordinal: WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
+    effectSnapshots: input.effectSnapshots,
+  });
+  expect(rows).toContainEqual(effectSnapshotsRow);
   const currentRow = workspaceStorageCurrentDocumentRow(input);
   const expectedDoc = replayReviewHistory(
     input.history,
@@ -281,6 +295,47 @@ it('roundtrips logical format 4 through physical format 6 with ordinal -1 curren
   const assembled = materializeWorkspaceStorage(head, [...rows].reverse());
   expect(parseVideoWorkspace(assembled)).toEqual(input);
   expect({ head, rows }).toEqual(before);
+
+  // Without effectSnapshots (undefined): no ordinal -2 row, rowCount = historyLength + 2.
+  const { effectSnapshots: _omitted, ...withoutEffects } = input;
+  const headNoEffects = workspaceStorageHead(withoutEffects, ['indexed:v1'], 5);
+  const rowsNoEffects = workspaceStorageRows(withoutEffects, 5);
+  expect(headNoEffects.formatVersion).toBe(7);
+  expect(headNoEffects.hasEffectSnapshotsRow).toBe(false);
+  expect(rowsNoEffects).toHaveLength(4);
+  expect(rowsNoEffects.some((row) => row.ordinal === WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL)).toBe(
+    false
+  );
+  const parsedNoEffects = parseVideoWorkspace(
+    materializeWorkspaceStorage(headNoEffects, rowsNoEffects)
+  );
+  expect(parsedNoEffects).toEqual(withoutEffects);
+  expect(parsedNoEffects?.effectSnapshots).toBeUndefined();
+
+  // With empty effectSnapshots ([]): ordinal -2 row retained, roundtrips as [] rather than undefined.
+  const withEmptyEffects: VideoWorkspace = { ...withoutEffects, effectSnapshots: [] };
+  const headEmptyEffects = workspaceStorageHead(withEmptyEffects, ['indexed:v1'], 5);
+  const rowsEmptyEffects = workspaceStorageRows(withEmptyEffects, 5);
+  expect(headEmptyEffects.hasEffectSnapshotsRow).toBe(true);
+  expect(rowsEmptyEffects).toHaveLength(5);
+  expect(rowsEmptyEffects).toContainEqual({
+    aggregateId: withEmptyEffects.aggregateId,
+    ordinal: WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
+    effectSnapshots: [],
+  });
+  const parsedEmptyEffects = parseVideoWorkspace(
+    materializeWorkspaceStorage(headEmptyEffects, rowsEmptyEffects)
+  );
+  expect(parsedEmptyEffects?.effectSnapshots).toEqual([]);
+  // Removing ordinal -2 when effectSnapshots is [] must be refused on full admission.
+  expect(
+    parseVideoWorkspace(
+      materializeWorkspaceStorage(
+        headEmptyEffects,
+        rowsEmptyEffects.filter((row) => row.ordinal !== WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL)
+      )
+    )
+  ).toBeNull();
 });
 
 it.each([
@@ -299,11 +354,11 @@ it.each([
     }),
   },
   {
-    name: 'invalid negative ordinal -2',
+    name: 'invalid negative ordinal -3',
     mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
       head,
       rows: rows.map((row) =>
-        (row as { ordinal?: number }).ordinal === -1 ? { ...(row as object), ordinal: -2 } : row
+        (row as { ordinal?: number }).ordinal === -1 ? { ...(row as object), ordinal: -3 } : row
       ),
     }),
   },
@@ -359,9 +414,9 @@ it.each([
     }),
   },
   {
-    name: 'future physical format 7',
+    name: 'future physical format 8',
     mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
-      head: { ...head, formatVersion: 7 },
+      head: { ...head, formatVersion: 8 },
       rows,
     }),
   },
@@ -451,7 +506,48 @@ it.each([
       rows,
     }),
   },
-])('refuses malformed format 6 $name without mutating evidence', ({ mutate }) => {
+  {
+    name: 'missing ordinal -2 when hasEffectSnapshotsRow is true',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head,
+      rows: rows.filter((row) => (row as { ordinal?: number }).ordinal !== -2),
+    }),
+  },
+  {
+    name: 'extra ordinal -2 when hasEffectSnapshotsRow is false',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head: { ...head, hasEffectSnapshotsRow: false },
+      rows,
+    }),
+  },
+  {
+    name: 'format 7 head missing hasEffectSnapshotsRow',
+    mutate: (
+      { hasEffectSnapshotsRow: _ignored, ...head }: Record<string, unknown>,
+      rows: unknown[]
+    ) => ({ head, rows }),
+  },
+  {
+    name: 'format 7 ordinal 0 carrying effectSnapshots',
+    mutate: (head: Record<string, unknown>, rows: unknown[], input: VideoWorkspace) => ({
+      head,
+      rows: rows.map((row) =>
+        (row as { ordinal?: number }).ordinal === 0
+          ? { ...(row as object), effectSnapshots: input.effectSnapshots }
+          : row
+      ),
+    }),
+  },
+  {
+    name: 'format 7 ordinal -2 carrying extra key',
+    mutate: (head: Record<string, unknown>, rows: unknown[]) => ({
+      head,
+      rows: rows.map((row) =>
+        (row as { ordinal?: number }).ordinal === -2 ? { ...(row as object), extra: true } : row
+      ),
+    }),
+  },
+])('refuses malformed format 7 $name without mutating evidence', ({ mutate }) => {
   const input = format6Workspace();
   const baseHead = workspaceStorageHead(input, [], 0) as unknown as Record<string, unknown>;
   const baseRows = workspaceStorageRows(input, 0);
@@ -463,12 +559,42 @@ it.each([
 
 it('retains cold read compatibility for legacy physical format 5 rows without ordinal -1', () => {
   const input = format6Workspace();
-  const { ui: legacyUi, ...f6Head } = workspaceStorageHead(input, ['indexed:v1'], 0);
-  const legacyHead = { ...f6Head, formatVersion: 5 };
+  const {
+    ui: legacyUi,
+    hasEffectSnapshotsRow: _hasEffectSnapshotsRow,
+    ...f7Head
+  } = workspaceStorageHead(input, ['indexed:v1'], 0);
+  const legacyHead = { ...f7Head, formatVersion: 5 };
   const legacyRows = workspaceStorageRows(input, 0)
-    .filter((row) => row.ordinal !== -1)
-    .map((row) => (row.ordinal === 0 ? { ...row, ui: legacyUi } : row));
+    .filter((row) => row.ordinal !== -1 && row.ordinal !== -2)
+    .map((row) =>
+      row.ordinal === 0 ? { ...row, ui: legacyUi, effectSnapshots: input.effectSnapshots } : row
+    );
   expect(parseVideoWorkspace(materializeWorkspaceStorage(legacyHead, legacyRows))).toEqual(input);
+});
+
+it('retains cold read compatibility for legacy format 6 with ordinal 0 effectSnapshots', () => {
+  const input = format6Workspace();
+  const { hasEffectSnapshotsRow: _hasEffectSnapshotsRow, ...f7Head } = workspaceStorageHead(
+    input,
+    ['indexed:v1'],
+    0
+  );
+  const legacyF6Head = {
+    ...f7Head,
+    formatVersion: 6,
+    referenceCounts: computeWorkspaceReferenceCounts(input, false),
+  };
+  const legacyF6Rows = workspaceStorageRows(input, 0)
+    .filter((row) => row.ordinal !== WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL)
+    .map((row) => (row.ordinal === 0 ? { ...row, effectSnapshots: input.effectSnapshots } : row));
+  const { logical, inspected } = materializeAndInspectWorkspaceStorage(
+    legacyF6Head,
+    legacyF6Rows,
+    'retained'
+  );
+  expect(inspected?.workspace).toEqual(input);
+  expect(parseVideoWorkspace(logical)).toEqual(input);
 });
 
 function format6LongWorkspace(operationCount = 520): VideoWorkspace {
@@ -548,4 +674,25 @@ it('retains admitted provenance and document on retained Format 6 cold inspectio
     'retained'
   );
   expect(tampered.inspected).toBeNull();
+});
+
+it('separates immutable effectSnapshots from ordinal 0 baseline into ordinal -2 physical row', () => {
+  const input = format6Workspace();
+  const rows = workspaceStorageRows(input, 5);
+  const baselineRow = rows.find((row) => row.ordinal === 0);
+  const effectSnapshotsRow = rows.find((row) => row.ordinal === -2);
+
+  expect(baselineRow).toBeDefined();
+  expect(baselineRow).not.toHaveProperty('effectSnapshots');
+  expect(effectSnapshotsRow).toEqual({
+    aggregateId: input.aggregateId,
+    ordinal: -2,
+    effectSnapshots: input.effectSnapshots,
+  });
+
+  const baselineBytes = new TextEncoder().encode(JSON.stringify(baselineRow)).byteLength;
+  const effectSnapshotsBytes = new TextEncoder().encode(
+    JSON.stringify(input.effectSnapshots)
+  ).byteLength;
+  expect(baselineBytes).toBeLessThan(effectSnapshotsBytes);
 });

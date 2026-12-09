@@ -25,6 +25,7 @@ import {
 import { parseReviewAnnotationEffectSchemaDescriptors } from '../../../features/video/review/annotation-effects/validation';
 import {
   WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+  WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
   isValidBaselineSchemaVersion,
   isValidCurrentDocumentDigest,
   isValidEffectSnapshotReferenceCounts,
@@ -36,6 +37,7 @@ import {
   parseWorkspaceUiState,
   workspaceStorageBaselineRow,
   workspaceStorageCurrentDocumentRow,
+  workspaceStorageEffectSnapshotsRow,
   workspaceStorageHead,
   type VideoWorkspaceHead,
   type VideoWorkspaceHistoryRow,
@@ -185,12 +187,29 @@ export function projectWorkspaceHistoryRowReferenceKeys(row: unknown): string[] 
     !stripped['aggregateId'] ||
     typeof stripped['ordinal'] !== 'number' ||
     !Number.isSafeInteger(stripped['ordinal']) ||
-    stripped['ordinal'] < WORKSPACE_CURRENT_DOCUMENT_ORDINAL
+    stripped['ordinal'] < WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL
   ) {
     return [UNKNOWN_HISTORY_REFERENCES];
   }
   const ordinal = stripped['ordinal'];
   try {
+    if (ordinal === WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL) {
+      if (
+        !Object.keys(stripped).every(
+          (key) => key === 'aggregateId' || key === 'ordinal' || key === 'effectSnapshots'
+        ) ||
+        !isReviewEffectSnapshotsRecord(stripped['effectSnapshots'])
+      ) {
+        return [UNKNOWN_HISTORY_REFERENCES];
+      }
+      return projectAssetKeysFromRefs(
+        collectReviewAssetReferences({
+          advanced: EMPTY_ADVANCED_STATE,
+          history: [],
+          effectSnapshots: stripped['effectSnapshots'],
+        })
+      );
+    }
     if (ordinal === WORKSPACE_CURRENT_DOCUMENT_ORDINAL) {
       if (
         !isRecord(stripped['document']) ||
@@ -319,7 +338,15 @@ function createAdmittedWorkspaceRead(
 ): AdmittedWorkspaceRead | null {
   if (!isRecord(rawHead) || rawHead['aggregateId'] !== aggregateId) return null;
   const isFormat6 = rawHead['formatVersion'] === 6;
-  const minOrdinal = isFormat6 ? WORKSPACE_CURRENT_DOCUMENT_ORDINAL : 0;
+  const isFormat7 = rawHead['formatVersion'] === 7;
+  if (isFormat7 && typeof rawHead['hasEffectSnapshotsRow'] !== 'boolean') return null;
+  const hasPerRowReferences = isFormat6 || isFormat7;
+  const hasEffectSnapshotsRow = isFormat7 && rawHead['hasEffectSnapshotsRow'] === true;
+  const minOrdinal = hasEffectSnapshotsRow
+    ? WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL
+    : hasPerRowReferences
+      ? WORKSPACE_CURRENT_DOCUMENT_ORDINAL
+      : 0;
   const headKeys = rawHead[ROW_REFERENCE_FIELD];
   if (!Array.isArray(headKeys) || headKeys.includes(UNKNOWN_HISTORY_REFERENCES)) return null;
   if (rawRows.length !== strippedRows.length) return null;
@@ -341,7 +368,7 @@ function createAdmittedWorkspaceRead(
     const rowKeys = row[ROW_REFERENCE_FIELD];
     if (
       !Array.isArray(rowKeys) ||
-      (isFormat6 ? rowKeys.includes(UNKNOWN_HISTORY_REFERENCES) : rowKeys.length > 0)
+      (hasPerRowReferences ? rowKeys.includes(UNKNOWN_HISTORY_REFERENCES) : rowKeys.length > 0)
     )
       return null;
     ordinals.add(row['ordinal']);
@@ -349,7 +376,8 @@ function createAdmittedWorkspaceRead(
   }
   if (
     !rowsByOrdinal.has(0) ||
-    (isFormat6 && !rowsByOrdinal.has(WORKSPACE_CURRENT_DOCUMENT_ORDINAL))
+    (hasPerRowReferences && !rowsByOrdinal.has(WORKSPACE_CURRENT_DOCUMENT_ORDINAL)) ||
+    (isFormat7 && rowsByOrdinal.has(WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL) !== hasEffectSnapshotsRow)
   )
     return null;
   return Object.freeze({
@@ -376,12 +404,21 @@ function createAlignedAdmittedWorkspaceRead(
 ): AdmittedWorkspaceRead | null {
   if (
     verifiedOperationsByOrdinal.has(0) ||
-    verifiedOperationsByOrdinal.has(WORKSPACE_CURRENT_DOCUMENT_ORDINAL)
+    verifiedOperationsByOrdinal.has(WORKSPACE_CURRENT_DOCUMENT_ORDINAL) ||
+    verifiedOperationsByOrdinal.has(WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL)
   )
     return null;
   if (!isRecord(rawHead) || rawHead['aggregateId'] !== aggregateId) return null;
   const isFormat6 = rawHead['formatVersion'] === 6;
-  const minOrdinal = isFormat6 ? WORKSPACE_CURRENT_DOCUMENT_ORDINAL : 0;
+  const isFormat7 = rawHead['formatVersion'] === 7;
+  if (isFormat7 && typeof rawHead['hasEffectSnapshotsRow'] !== 'boolean') return null;
+  const hasPerRowReferences = isFormat6 || isFormat7;
+  const hasEffectSnapshotsRow = isFormat7 && rawHead['hasEffectSnapshotsRow'] === true;
+  const minOrdinal = hasEffectSnapshotsRow
+    ? WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL
+    : hasPerRowReferences
+      ? WORKSPACE_CURRENT_DOCUMENT_ORDINAL
+      : 0;
   const headKeys = rawHead[ROW_REFERENCE_FIELD];
   if (!Array.isArray(headKeys) || headKeys.includes(UNKNOWN_HISTORY_REFERENCES)) return null;
   if (rawRows.length !== strippedRows.length) return null;
@@ -403,7 +440,7 @@ function createAlignedAdmittedWorkspaceRead(
     const rowKeys = row[ROW_REFERENCE_FIELD];
     if (
       !Array.isArray(rowKeys) ||
-      (isFormat6 ? rowKeys.includes(UNKNOWN_HISTORY_REFERENCES) : rowKeys.length > 0)
+      (hasPerRowReferences ? rowKeys.includes(UNKNOWN_HISTORY_REFERENCES) : rowKeys.length > 0)
     )
       return null;
     const ordinal = row['ordinal'];
@@ -415,9 +452,12 @@ function createAlignedAdmittedWorkspaceRead(
   if (
     !ordinals.has(0) ||
     !rowsByOrdinal.has(0) ||
-    (isFormat6 &&
+    (hasPerRowReferences &&
       (!ordinals.has(WORKSPACE_CURRENT_DOCUMENT_ORDINAL) ||
-        !rowsByOrdinal.has(WORKSPACE_CURRENT_DOCUMENT_ORDINAL)))
+        !rowsByOrdinal.has(WORKSPACE_CURRENT_DOCUMENT_ORDINAL))) ||
+    (isFormat7 &&
+      (ordinals.has(WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL) !== hasEffectSnapshotsRow ||
+        rowsByOrdinal.has(WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL) !== hasEffectSnapshotsRow))
   )
     return null;
   return Object.freeze({
@@ -481,9 +521,16 @@ function physicalDeltaMatchesAdmittedWorkspace(
   );
   if (!actualHead || !expectedHead || !sameReviewWorkspaceValue(actualHead, expectedHead))
     return false;
-  const isFormat6 = head['formatVersion'] === 6;
-  if (nextOrdinals.size !== workspace.history.length + (isFormat6 ? 2 : 1)) return false;
-  if (isFormat6) {
+  const isFormat7 = head['formatVersion'] === 7;
+  const expectedEffectSnapshotsRow = isFormat7
+    ? workspaceStorageEffectSnapshotsRow(workspace)
+    : null;
+  if (
+    nextOrdinals.size !==
+    workspace.history.length + (isFormat7 ? (expectedEffectSnapshotsRow ? 3 : 2) : 1)
+  )
+    return false;
+  if (isFormat7) {
     const currentRow =
       putRowsByOrdinal.get(WORKSPACE_CURRENT_DOCUMENT_ORDINAL) ??
       fact.rowsByOrdinal.get(WORKSPACE_CURRENT_DOCUMENT_ORDINAL);
@@ -495,7 +542,25 @@ function physicalDeltaMatchesAdmittedWorkspace(
       )
     )
       return false;
-  } else if (nextOrdinals.has(WORKSPACE_CURRENT_DOCUMENT_ORDINAL)) {
+    if (expectedEffectSnapshotsRow) {
+      const effectSnapshotsRow =
+        putRowsByOrdinal.get(WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL) ??
+        fact.rowsByOrdinal.get(WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL);
+      if (
+        !effectSnapshotsRow ||
+        !sameReviewWorkspaceValue(
+          stripRowReferenceMetadata(effectSnapshotsRow),
+          expectedEffectSnapshotsRow
+        )
+      )
+        return false;
+    } else if (nextOrdinals.has(WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL)) {
+      return false;
+    }
+  } else if (
+    nextOrdinals.has(WORKSPACE_CURRENT_DOCUMENT_ORDINAL) ||
+    nextOrdinals.has(WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL)
+  ) {
     return false;
   }
   const baselineRow = putRowsByOrdinal.get(0) ?? fact.rowsByOrdinal.get(0);
@@ -604,9 +669,10 @@ export function commitAdmittedWorkspacePointDelta(
   return admission ? admission.commitPointDelta(handle, delta) : null;
 }
 
-function invalidateFormat6HeadFields(raw: unknown): unknown {
-  if (!isRecord(raw) || raw['formatVersion'] !== 6) return raw;
+function invalidateFormat6Or7HeadFields(raw: unknown): unknown {
+  if (!isRecord(raw) || (raw['formatVersion'] !== 6 && raw['formatVersion'] !== 7)) return raw;
   const {
+    hasEffectSnapshotsRow: _hasEffectSnapshotsRow,
     historyBytes: _bytes,
     historyOperationIds: _opIds,
     effectSchemas: _effectSchemas,
@@ -683,7 +749,7 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
     if (head !== undefined)
       await write(
         WORKSPACE_HEAD_STORE,
-        withRowReferenceMetadata(invalidateFormat6HeadFields(head), [UNKNOWN_HISTORY_REFERENCES])
+        withRowReferenceMetadata(invalidateFormat6Or7HeadFields(head), [UNKNOWN_HISTORY_REFERENCES])
       );
     invalidated.add(aggregateId);
   };
@@ -754,7 +820,9 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
             ) {
               const historyStart =
                 isRecord(head) &&
-                (head['formatVersion'] === 5 || head['formatVersion'] === 6) &&
+                (head['formatVersion'] === 5 ||
+                  head['formatVersion'] === 6 ||
+                  head['formatVersion'] === 7) &&
                 typeof head['historyStart'] === 'number' &&
                 Number.isSafeInteger(head['historyStart']) &&
                 head['historyStart'] >= 0
@@ -847,13 +915,26 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
               return false;
             const nextOrdinals = new Set<number>(fact.ordinals);
             const deletedOrdinals = new Set<number>();
+            const isFormat7 = delta.head['formatVersion'] === 7;
+            const allowDeleteEffectSnapshotsRow =
+              isFormat7 && delta.head['hasEffectSnapshotsRow'] === false;
             for (const ordinal of delta.deleteOrdinals) {
-              if (!Number.isSafeInteger(ordinal) || ordinal <= 0) return false;
+              if (
+                !Number.isSafeInteger(ordinal) ||
+                (ordinal <= 0 &&
+                  !(
+                    ordinal === WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL && allowDeleteEffectSnapshotsRow
+                  ))
+              )
+                return false;
               deletedOrdinals.add(ordinal);
               nextOrdinals.delete(ordinal);
             }
-            const isFormat6 = delta.head['formatVersion'] === 6;
-            const minOrdinal = isFormat6 ? WORKSPACE_CURRENT_DOCUMENT_ORDINAL : 0;
+            const minOrdinal = isFormat7
+              ? delta.head['hasEffectSnapshotsRow'] === true
+                ? WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL
+                : WORKSPACE_CURRENT_DOCUMENT_ORDINAL
+              : 0;
             const putRowsByOrdinal = new Map<number, VideoWorkspaceHistoryRow>();
             const putRowKeys = new Map<number, string[]>();
             for (const row of delta.putRows) {
@@ -863,10 +944,11 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
                 typeof row['ordinal'] !== 'number' ||
                 !Number.isSafeInteger(row['ordinal']) ||
                 row['ordinal'] < minOrdinal ||
+                (isFormat7 && row['ordinal'] === 0 && ('ui' in row || 'effectSnapshots' in row)) ||
                 putRowsByOrdinal.has(row['ordinal'])
               )
                 return false;
-              if (isFormat6) {
+              if (isFormat7) {
                 const rowKeys = projectWorkspaceHistoryRowReferenceKeys(row);
                 if (rowKeys.includes(UNKNOWN_HISTORY_REFERENCES)) return false;
                 putRowKeys.set(row['ordinal'], rowKeys);
@@ -907,7 +989,7 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
             for (const row of delta.putRows) {
               await write(
                 WORKSPACE_HISTORY_STORE,
-                withRowReferenceMetadata(row, isFormat6 ? (putRowKeys.get(row.ordinal) ?? []) : []),
+                withRowReferenceMetadata(row, isFormat7 ? (putRowKeys.get(row.ordinal) ?? []) : []),
                 'put'
               );
             }
@@ -928,7 +1010,7 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
               !invalidated.has(aggregateId) &&
               isRecord(rawHead) &&
               rawHead['aggregateId'] === aggregateId &&
-              rawHead['formatVersion'] === 6 &&
+              rawHead['formatVersion'] === 7 &&
               Array.isArray(rawHead[ROW_REFERENCE_FIELD]) &&
               !rawHead[ROW_REFERENCE_FIELD].includes(UNKNOWN_HISTORY_REFERENCES)
             ) {
@@ -975,7 +1057,8 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
               invalidated.has(delta.aggregateId) ||
               !isRecord(delta.head) ||
               delta.head['aggregateId'] !== delta.aggregateId ||
-              delta.head['formatVersion'] !== 6 ||
+              delta.head['formatVersion'] !== 7 ||
+              typeof delta.head.hasEffectSnapshotsRow !== 'boolean' ||
               !parseWorkspaceUiState(delta.head.ui) ||
               !isValidReferenceCounts(delta.head.referenceCounts) ||
               !isValidHistoryOperationIds(
@@ -983,6 +1066,7 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
                 delta.head.historyLength
               ) ||
               !parsedEffectSchemas ||
+              (parsedEffectSchemas.length > 0 && !delta.head.hasEffectSnapshotsRow) ||
               (delta.head.effectSnapshotReferenceCounts !== undefined &&
                 !isValidEffectSnapshotReferenceCounts(
                   delta.head.effectSnapshotReferenceCounts,
@@ -1007,7 +1091,7 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
                 typeof row['ordinal'] !== 'number' ||
                 !Number.isSafeInteger(row['ordinal']) ||
                 row['ordinal'] < WORKSPACE_CURRENT_DOCUMENT_ORDINAL ||
-                (row['ordinal'] === 0 && 'ui' in row) ||
+                (row['ordinal'] === 0 && ('ui' in row || 'effectSnapshots' in row)) ||
                 putRowKeys.has(row['ordinal'])
               )
                 return false;
@@ -1056,7 +1140,10 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
         remember(raw);
         if (typeof id === 'string' && !invalidated.has(id)) {
           const existingHead: unknown = await heads().get(id);
-          if (isRecord(existingHead) && existingHead['formatVersion'] === 6) {
+          if (
+            isRecord(existingHead) &&
+            (existingHead['formatVersion'] === 6 || existingHead['formatVersion'] === 7)
+          ) {
             await invalidateHead(id);
           }
         }
@@ -1071,7 +1158,7 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
         typeof id === 'string' ? await history().index('aggregateId').getAll(id) : [];
       const keys = projectWorkspaceReferenceKeys(raw, rows);
       const storedHead = keys.includes(UNKNOWN_HISTORY_REFERENCES)
-        ? invalidateFormat6HeadFields(raw)
+        ? invalidateFormat6Or7HeadFields(raw)
         : raw;
       const result = await write(
         WORKSPACE_HEAD_STORE,
@@ -1084,14 +1171,17 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
         else invalidated.delete(id);
       }
       if (!keys.includes(UNKNOWN_HISTORY_REFERENCES) && typeof id === 'string') {
-        const isFormat6 = isRecord(raw) && raw['formatVersion'] === 6;
+        const hasPerRowReferences =
+          isRecord(raw) && (raw['formatVersion'] === 6 || raw['formatVersion'] === 7);
         const changed = pending.get(id);
         for (const row of rows) {
           if (!isRecord(row) || typeof row['ordinal'] !== 'number') continue;
           const previousKeys = row[ROW_REFERENCE_FIELD];
           const unadmitted =
             Array.isArray(previousKeys) && previousKeys.includes(UNKNOWN_HISTORY_REFERENCES);
-          const nextRowKeys = isFormat6 ? projectWorkspaceHistoryRowReferenceKeys(row) : [];
+          const nextRowKeys = hasPerRowReferences
+            ? projectWorkspaceHistoryRowReferenceKeys(row)
+            : [];
           if (
             changed?.has(row['ordinal']) ||
             unadmitted ||
@@ -1134,7 +1224,7 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
         if (!cursor.update) throw new Error('Workspace index requires a writable transaction.');
         const target =
           store === WORKSPACE_HISTORY_STORE
-            ? invalidateFormat6HeadFields(cursor.value)
+            ? invalidateFormat6Or7HeadFields(cursor.value)
             : cursor.value;
         await cursor.update(withRowReferenceMetadata(target, [UNKNOWN_HISTORY_REFERENCES]));
         cursor = await cursor.continue();

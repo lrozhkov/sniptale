@@ -190,12 +190,13 @@ class NeedsFullFallbackError extends Error {
   }
 }
 
-interface ParsedFormat6Head {
+interface ParsedFormat7Head {
   aggregateId: string;
   generation?: string;
   sourceMediaId?: string;
   project: VideoWorkspaceProject;
   ui: VideoWorkspace['advanced']['ui'];
+  hasEffectSnapshotsRow: boolean;
   source: ReviewSource;
   sourceAssetId: string;
   revision: number;
@@ -220,7 +221,6 @@ interface BaselineRowState {
   ordinal: 0;
   baseline: ReviewDocument;
   recoveryV1?: VideoWorkspace['advanced']['recoveryV1'];
-  effectSnapshots?: VideoWorkspace['effectSnapshots'];
 }
 
 function canonicalStringify(value: unknown): string {
@@ -270,7 +270,7 @@ function deltaRequiresPrewriteResourceLock(
 
 async function hasVerifiedSyncSourceOwnership(
   tx: WriteTx,
-  head: ParsedFormat6Head,
+  head: ParsedFormat7Head,
   sourceMediaId: string
 ): Promise<boolean> {
   const media = parseMediaLibraryEntry(
@@ -351,7 +351,7 @@ async function hasVerifiedSyncSourceOwnership(
 async function canFastDeferVideoReviewSync(
   tx: WriteTx,
   profile: SyncCaptureProfile,
-  head: ParsedFormat6Head,
+  head: ParsedFormat7Head,
   sourceMediaId: string,
   refsChanged: boolean
 ): Promise<boolean> {
@@ -437,24 +437,18 @@ async function prepareDeltaReadySources(
   return prepared;
 }
 
-function isStaleLegacyHead(raw: unknown, request: PublishVideoWorkspaceDeltaRequest): boolean {
-  if (!isRecord(raw) || raw['aggregateId'] !== request.aggregateId) return false;
+function isLegacyPhysicalHead(raw: unknown, aggregateId: string): boolean {
+  if (!isRecord(raw) || raw['aggregateId'] !== aggregateId) return false;
   const version = raw['formatVersion'];
-  if (version !== 2 && version !== 3 && version !== 4 && version !== 5) return false;
-  return (
-    ('expectedGeneration' in request && raw['generation'] !== request.expectedGeneration) ||
-    (typeof raw['revision'] === 'number' && raw['revision'] !== request.expectedRevision) ||
-    (typeof raw['sourceAssetId'] === 'string' &&
-      raw['sourceAssetId'] !== request.expectedSourceAssetId)
-  );
+  return version === 2 || version === 3 || version === 4 || version === 5 || version === 6;
 }
 
-function parseFormat6Head(raw: unknown, aggregateId: string): ParsedFormat6Head {
+function parseFormat7Head(raw: unknown, aggregateId: string): ParsedFormat7Head {
   if (raw === undefined) throw new VideoWorkspaceError('conflict');
   if (
     !isRecord(raw) ||
     raw['aggregateId'] !== aggregateId ||
-    raw['formatVersion'] !== 6 ||
+    raw['formatVersion'] !== 7 ||
     'history' in raw ||
     'advanced' in raw ||
     'effectSnapshots' in raw ||
@@ -466,6 +460,7 @@ function parseFormat6Head(raw: unknown, aggregateId: string): ParsedFormat6Head 
   const source = parseReviewSource(raw['source']);
   const project = parseWorkspaceProject(raw['project']);
   const ui = parseWorkspaceUiState(raw['ui']);
+  const hasEffectSnapshotsRow = raw['hasEffectSnapshotsRow'];
   const revision = raw['revision'];
   const cursor = raw['cursor'];
   const historyStart = raw['historyStart'];
@@ -487,7 +482,9 @@ function parseFormat6Head(raw: unknown, aggregateId: string): ParsedFormat6Head 
     !source ||
     !project ||
     !ui ||
+    typeof hasEffectSnapshotsRow !== 'boolean' ||
     !effectSchemas ||
+    (effectSchemas.length > 0 && !hasEffectSnapshotsRow) ||
     typeof sourceAssetId !== 'string' ||
     !sourceAssetId ||
     sourceAssetId.length > 256 ||
@@ -552,6 +549,7 @@ function parseFormat6Head(raw: unknown, aggregateId: string): ParsedFormat6Head 
     ...(sourceMediaId !== undefined ? { sourceMediaId } : {}),
     project,
     ui,
+    hasEffectSnapshotsRow,
     source,
     sourceAssetId,
     revision,
@@ -626,7 +624,6 @@ function validateBaselineRow(
   aggregateId: string,
   duration: number,
   expectedBaselineSchemaVersion: number,
-  effectSchemas: readonly ReviewAnnotationEffectSchemaDescriptor[],
   effectSchemaMap: ReadonlyMap<string, ReviewAnnotationEffectSchemaDescriptor>
 ): BaselineRowState {
   if (
@@ -636,11 +633,7 @@ function validateBaselineRow(
     !('baseline' in raw) ||
     !Object.keys(raw).every(
       (key) =>
-        key === 'aggregateId' ||
-        key === 'ordinal' ||
-        key === 'baseline' ||
-        key === 'recoveryV1' ||
-        key === 'effectSnapshots'
+        key === 'aggregateId' || key === 'ordinal' || key === 'baseline' || key === 'recoveryV1'
     )
   ) {
     throw new VideoWorkspaceError('invalid');
@@ -659,19 +652,6 @@ function validateBaselineRow(
   const recoveryV1 = raw['recoveryV1'];
   if (recoveryV1 !== undefined && typeof recoveryV1 !== 'string')
     throw new VideoWorkspaceError('invalid');
-  const parsedEffectSnapshots =
-    raw['effectSnapshots'] === undefined
-      ? undefined
-      : parseReviewAnnotationEffectSnapshots(raw['effectSnapshots']);
-  if (parsedEffectSnapshots === null) throw new VideoWorkspaceError('invalid');
-  const expectedSnapshotIds = effectSchemas.map((schema) => schema.snapshotId).sort();
-  const actualSnapshotIds = (parsedEffectSnapshots ?? []).map((snapshot) => snapshot.id).sort();
-  if (
-    expectedSnapshotIds.length !== actualSnapshotIds.length ||
-    expectedSnapshotIds.some((snapshotId, index) => snapshotId !== actualSnapshotIds[index])
-  ) {
-    throw new VideoWorkspaceError('invalid');
-  }
   validateEffectInstances(
     baseline.advancedContent.annotationEffects?.instances,
     effectSchemaMap,
@@ -682,7 +662,6 @@ function validateBaselineRow(
     ordinal: 0,
     baseline,
     ...(recoveryV1 !== undefined ? { recoveryV1 } : {}),
-    ...(parsedEffectSnapshots !== undefined ? { effectSnapshots: parsedEffectSnapshots } : {}),
   };
 }
 
@@ -1163,8 +1142,9 @@ export async function publishVideoWorkspaceDelta(
       const tx = beginWriteTransaction(db);
       try {
         const pointHandle = await readWorkspacePointHead(tx, request.aggregateId);
-        if (isStaleLegacyHead(pointHandle.head, request)) throw new VideoWorkspaceError('conflict');
-        const head = parseFormat6Head(pointHandle.head, request.aggregateId);
+        if (isLegacyPhysicalHead(pointHandle.head, request.aggregateId))
+          throw new VideoWorkspaceError('conflict');
+        const head = parseFormat7Head(pointHandle.head, request.aggregateId);
         const sourceMediaId = head.sourceMediaId ?? request.aggregateId;
         const currentSourceAssetId = await readSourceAssetId(tx, sourceMediaId);
         if (head.sourceAssetId !== currentSourceAssetId)
@@ -1290,7 +1270,6 @@ export async function publishVideoWorkspaceDelta(
             request.aggregateId,
             head.source.duration,
             baselineSchemaVersion,
-            head.effectSchemas,
             effectSchemaMap
           );
           baselineState = validated;
@@ -1878,9 +1857,10 @@ export async function publishVideoWorkspaceDelta(
           aggregateId: request.aggregateId,
           ...(head.generation !== undefined ? { generation: head.generation } : {}),
           ...(head.sourceMediaId !== undefined ? { sourceMediaId: head.sourceMediaId } : {}),
-          formatVersion: 6,
+          formatVersion: 7,
           project: head.project,
           ui,
+          hasEffectSnapshotsRow: head.hasEffectSnapshotsRow,
           ...(typing !== undefined ? { typing } : {}),
           source: head.source,
           sourceAssetId: head.sourceAssetId,

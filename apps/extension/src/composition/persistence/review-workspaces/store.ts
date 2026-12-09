@@ -203,7 +203,12 @@ function readPhysicalStorageFormatVersion(
 ): VideoWorkspaceStorageFormatVersion | undefined {
   if (!isRecord(head) || !('historyLength' in head)) return undefined;
   const version = head['formatVersion'];
-  return version === 2 || version === 3 || version === 4 || version === 5 || version === 6
+  return version === 2 ||
+    version === 3 ||
+    version === 4 ||
+    version === 5 ||
+    version === 6 ||
+    version === 7
     ? version
     : undefined;
 }
@@ -213,7 +218,12 @@ function readTransientStorageFormat(
 ): VideoWorkspaceStorageFormatVersion | undefined {
   if (!isRecord(value)) return undefined;
   const version = value['storageFormatVersion'];
-  return version === 2 || version === 3 || version === 4 || version === 5 || version === 6
+  return version === 2 ||
+    version === 3 ||
+    version === 4 ||
+    version === 5 ||
+    version === 6 ||
+    version === 7
     ? version
     : undefined;
 }
@@ -1092,7 +1102,8 @@ export async function commitVideoWorkspaceWithProjection(args: CommitVideoWorksp
         isRecord(storage.head) &&
         (storage.head['formatVersion'] === 3 ||
           storage.head['formatVersion'] === 5 ||
-          storage.head['formatVersion'] === 6)
+          storage.head['formatVersion'] === 6 ||
+          storage.head['formatVersion'] === 7)
           ? await writePreparedWorkspace(
               tx,
               workspace,
@@ -1431,7 +1442,9 @@ export async function saveVideoWorkspaceSnapshotWithProjection(
       const isWarmFormat5 =
         !original &&
         isRecord(storage.head) &&
-        (storage.head['formatVersion'] === 5 || storage.head['formatVersion'] === 6) &&
+        (storage.head['formatVersion'] === 5 ||
+          storage.head['formatVersion'] === 6 ||
+          storage.head['formatVersion'] === 7) &&
         current.workspace.formatVersion === 4 &&
         current.workspace.baseline !== undefined &&
         workspace.formatVersion === 4 &&

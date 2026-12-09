@@ -64,6 +64,7 @@ import { betaV95Fixture } from './fixtures/beta-v95';
 import { betaV96Fixture } from './fixtures/beta-v96';
 import { betaV97Fixture } from './fixtures/beta-v97';
 import { betaV98Fixture } from './fixtures/beta-v98';
+import { betaV99Fixture } from './fixtures/beta-v99';
 import {
   CURRENT_SCHEMA_CONTRACTS,
   DATABASE_MIGRATIONS,
@@ -78,10 +79,11 @@ import {
   createVideoProjectEntryWithMediaClip,
 } from '../../projects/index.test-support';
 
-const CURRENT_MEDIA_LIBRARY_VERSION = 70;
+const CURRENT_MEDIA_LIBRARY_VERSION = 71;
 const FREEZE_AUDIO_PLACEMENT_ADMISSION_BYTES = 64 * 1024;
 const FREEZE_LANE_SETTINGS_ADMISSION_BYTES = 64 * 1024;
 const REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES = 64 * 1024;
+const REVIEW_WORKSPACE_FORMAT_7_ADMISSION_BYTES = 64 * 1024;
 const SOURCE_INDEX_BYTES_WITH_ONE_MEDIA_ROW = 66 * 1024;
 const DRAFT_INDEX_BYTES_WITH_ONE_MEDIA_ROW = 66 * 1024;
 const TRASH_INDEX_BYTES_WITH_TWO_SEEDED_ROWS = 68 * 1024;
@@ -259,7 +261,8 @@ async function seedDatabaseVersion(
     | 94
     | 95
     | 96
-    | 97,
+    | 97
+    | 98,
   domainVersions: Readonly<Record<string, number>>,
   advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48 | 49
 ): Promise<void> {
@@ -359,7 +362,8 @@ interface AdmissionFenceCase {
     | 93
     | 95
     | 96
-    | 97;
+    | 97
+    | 98;
   sourceDomainVersions: Readonly<Record<string, number>>;
   sourceMediaLibraryVersion: number;
   abortedTargetVersion: number;
@@ -394,7 +398,8 @@ async function runAdmissionFenceLifecycle(config: AdmissionFenceCase): Promise<v
       (config.sourceVersion < 90 ? 582 * 1024 : 0) +
       (config.sourceVersion < 96 ? FREEZE_AUDIO_PLACEMENT_ADMISSION_BYTES : 0) +
       (config.sourceVersion < 97 ? FREEZE_LANE_SETTINGS_ADMISSION_BYTES : 0) +
-      REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES,
+      (config.sourceVersion < 98 ? REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES : 0) +
+      REVIEW_WORKSPACE_FORMAT_7_ADMISSION_BYTES,
     status: 'insufficient-space',
     targetDatabaseVersion: DB_VERSION,
   });
@@ -492,7 +497,8 @@ async function expectOlderReaderRefusesDatabase(
     | 93
     | 95
     | 96
-    | 97,
+    | 97
+    | 98,
   actualVersion: number,
   expectedMediaLibraryVersion: number,
   beforeSerialized: string
@@ -2246,7 +2252,8 @@ describe('Image catalogue summary store DB 93 to 94 admission', () => {
       quota:
         512 * 1024 +
         FREEZE_LANE_SETTINGS_ADMISSION_BYTES +
-        REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES,
+        REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES +
+        REVIEW_WORKSPACE_FORMAT_7_ADMISSION_BYTES,
       usage: 0,
     });
     const upgraded = await core.initDB();
@@ -2395,7 +2402,8 @@ describe('Image catalogue summary store DB 93 to 94 admission', () => {
         PROJECT_ORIGINAL_BYTES_WITH_SEEDED_ROW +
         FREEZE_AUDIO_PLACEMENT_ADMISSION_BYTES +
         FREEZE_LANE_SETTINGS_ADMISSION_BYTES +
-        REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES,
+        REVIEW_WORKSPACE_FORMAT_6_ADMISSION_BYTES +
+        REVIEW_WORKSPACE_FORMAT_7_ADMISSION_BYTES,
       status: 'insufficient-space',
       targetDatabaseVersion: DB_VERSION,
     });
@@ -2646,6 +2654,26 @@ it('retains DB97 through refused format 6 admission, abort, and retry and fences
   const upgraded = await readDatabaseSnapshot();
   await expectOlderReaderRefusesDatabase(
     97,
+    DB_VERSION,
+    CURRENT_MEDIA_LIBRARY_VERSION,
+    upgraded.serialized
+  );
+});
+
+it('retains DB98 through refused format 7 admission, abort, and retry and fences DB98 readers', async () => {
+  expectContractOnlyFixtureMetadata(betaV98Fixture, betaV99Fixture, 70, 71);
+  await runAdmissionFenceLifecycle({
+    sourceVersion: 98,
+    sourceDomainVersions: betaV98Fixture.domainVersions,
+    sourceMediaLibraryVersion: 70,
+    abortedTargetVersion: 99,
+    abortedMediaLibraryVersion: 71,
+    requiredBytesToCurrent: 0,
+    advancedSchemaVersion: 49,
+  });
+  const upgraded = await readDatabaseSnapshot();
+  await expectOlderReaderRefusesDatabase(
+    98,
     DB_VERSION,
     CURRENT_MEDIA_LIBRARY_VERSION,
     upgraded.serialized

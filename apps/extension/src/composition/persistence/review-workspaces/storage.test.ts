@@ -2,6 +2,8 @@ import '../infrastructure/indexed-db/fake-indexed-db.test-support';
 import { openDB } from 'idb';
 import {
   WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+  WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
+  computeWorkspaceReferenceCounts,
   workspaceStorageHead,
   workspaceStorageRows,
 } from './storage-format';
@@ -13,6 +15,7 @@ import {
   createVideoWorkspaceStore,
   materializeWorkspaceHead,
   readAllWorkspaceStorage,
+  readWorkspaceEffectSnapshots,
   readWorkspaceStorage,
   writeWorkspaceStorage,
 } from './storage';
@@ -385,7 +388,7 @@ it('falls back conservatively on earlier unknown rows or interfering generic ops
   const head = f.rows.get('video_workspaces')!.get('review');
   const historyRows = [...f.rows.get('video_workspace_history')!.values()];
   expect(head).toMatchObject({
-    formatVersion: 6,
+    formatVersion: 7,
     [ROW_REFERENCE_FIELD]: projectWorkspaceReferenceKeys(head, historyRows),
   });
   expect(
@@ -571,7 +574,7 @@ it('isolates immutable read facts from nested row mutation and unbranded writers
     [ROW_REFERENCE_FIELD]: ['project-asset:kept'],
   });
   expect(head1).toMatchObject({
-    formatVersion: 6,
+    formatVersion: 7,
     [ROW_REFERENCE_FIELD]: projectWorkspaceReferenceKeys(head1, history1),
   });
   expect(head1).toHaveProperty(ROW_REFERENCE_FIELD, ['media:review', 'project-asset:kept']);
@@ -594,7 +597,7 @@ it('isolates immutable read facts from nested row mutation and unbranded writers
   const head2 = f.rows.get('video_workspaces')!.get('review');
   const history2 = [...f.rows.get('video_workspace_history')!.values()];
   expect(head2).toMatchObject({
-    formatVersion: 6,
+    formatVersion: 7,
     [ROW_REFERENCE_FIELD]: projectWorkspaceReferenceKeys(head2, history2),
   });
   expect(head2).toHaveProperty(ROW_REFERENCE_FIELD, ['media:review', 'project-asset:kept']);
@@ -611,7 +614,7 @@ it('isolates immutable read facts from nested row mutation and unbranded writers
   const head3 = f.rows.get('video_workspaces')!.get('review');
   const history3 = [...f.rows.get('video_workspace_history')!.values()];
   expect(head3).toMatchObject({
-    formatVersion: 6,
+    formatVersion: 7,
     [ROW_REFERENCE_FIELD]: projectWorkspaceReferenceKeys(head3, history3),
   });
   expect(head3).toHaveProperty(ROW_REFERENCE_FIELD, ['media:review', 'project-asset:kept']);
@@ -630,7 +633,8 @@ it('persists physical format 6 with ordinal -1 across cursor, branch, rollover, 
   const historyMap = () => fixture.rows.get('video_workspace_history')!;
   const currentKey = JSON.stringify(['review-f6', WORKSPACE_CURRENT_DOCUMENT_ORDINAL]);
   expect(fixture.rows.get('video_workspaces')!.get('review-f6')).toMatchObject({
-    formatVersion: 6,
+    formatVersion: 7,
+    hasEffectSnapshotsRow: false,
     historyStart: 0,
     historyLength: 2,
     cursor: 2,
@@ -723,8 +727,12 @@ it('cold-reads legacy format 5 without writes and refuses format 6 missing ordin
   const fixture = createReviewWorkspaceStoreFixture(() => false);
   const op1 = annotationOp('legacy-1', 1);
   const logical = format4Workspace('review-legacy-f5', [op1]);
-  const { ui: legacyUi, ...f6Head } = workspaceStorageHead(logical, [], 0);
-  const legacyHead = { ...f6Head, formatVersion: 5 };
+  const {
+    ui: legacyUi,
+    hasEffectSnapshotsRow: _hasEffectSnapshotsRow,
+    ...f7Head
+  } = workspaceStorageHead(logical, [], 0);
+  const legacyHead = { ...f7Head, formatVersion: 5 };
   const legacyRows = workspaceStorageRows(logical, 0)
     .filter((row) => row.ordinal !== -1)
     .map((row) => (row.ordinal === 0 ? { ...row, ui: legacyUi } : row));
@@ -804,9 +812,10 @@ it.each(['append', 'cursor'] as const)(
     });
     await tx.done;
 
-    expect(writtenFormat).toBe(6);
+    expect(writtenFormat).toBe(7);
     expect(fixture.rows.get('video_workspaces')!.get('review-p4')).toMatchObject({
-      formatVersion: 6,
+      formatVersion: 7,
+      hasEffectSnapshotsRow: false,
     });
     expect(
       fixture.rows
@@ -820,3 +829,128 @@ it.each(['append', 'cursor'] as const)(
     await reader.done;
   }
 );
+
+it('reads/skips/deletes format 7 ordinal -2 effectSnapshots and upgrades format 6', async () => {
+  const f = projectedStorageFixture();
+  const op1 = annotationOp('ef-1', 1);
+  const op2 = annotationOp('ef-2', 2);
+  const initial: VideoWorkspace = {
+    ...format4Workspace('review-f7-effects', [op1]),
+    effectSnapshots: [],
+  };
+  const seed = f.database.transaction(stores, 'readwrite');
+  await createVideoWorkspaceStore(seed).put(initial);
+  await seed.done;
+
+  // Format 7 readWorkspaceEffectSnapshots reads ordinal -2 when hasEffectSnapshotsRow is true.
+  const readTx = f.database.transaction(stores, 'readonly');
+  expect(
+    await readWorkspaceEffectSnapshots(readTx, initial.aggregateId, { allowMissingHead: false })
+  ).toEqual([]);
+  await readTx.done;
+
+  // Full-read delta with unchanged effectSnapshots must not rewrite ordinal -2.
+  f.reset();
+  const v2: VideoWorkspace = { ...initial, revision: 2, history: [op1, op2], cursor: 2 };
+  const tx2 = f.database.transaction(stores, 'readwrite');
+  await writeWorkspaceStorage(tx2, {
+    storage: await readWorkspaceStorage(tx2, initial.aggregateId),
+    previous: initial,
+    workspace: v2,
+    usageReferenceKeys: [],
+    mode: 'replace',
+    retentionStart: 0,
+  });
+  await tx2.done;
+  expect(
+    f.stats().historyPuts.some((put) => put.ordinal === WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL)
+  ).toBe(false);
+  expect(
+    f.rows
+      .get('video_workspace_history')!
+      .has(JSON.stringify([initial.aggregateId, WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL]))
+  ).toBe(true);
+
+  // Transitioning effectSnapshots from [] to undefined deletes ordinal -2 and flips head flag.
+  f.reset();
+  const { effectSnapshots: _removed, ...v3WithoutEffects } = v2;
+  const v3: VideoWorkspace = { ...v3WithoutEffects, revision: 3 };
+  const tx3 = f.database.transaction(stores, 'readwrite');
+  await writeWorkspaceStorage(tx3, {
+    storage: await readWorkspaceStorage(tx3, initial.aggregateId),
+    previous: v2,
+    workspace: v3,
+    usageReferenceKeys: [],
+    mode: 'replace',
+    retentionStart: 0,
+  });
+  await tx3.done;
+  expect(f.rows.get('video_workspaces')!.get(initial.aggregateId)).toMatchObject({
+    formatVersion: 7,
+    hasEffectSnapshotsRow: false,
+  });
+  expect(
+    f.rows
+      .get('video_workspace_history')!
+      .has(JSON.stringify([initial.aggregateId, WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL]))
+  ).toBe(false);
+  const readNoEffectsTx = f.database.transaction(stores, 'readonly');
+  expect(
+    await readWorkspaceEffectSnapshots(readNoEffectsTx, initial.aggregateId, {
+      allowMissingHead: false,
+    })
+  ).toEqual([]);
+  await readNoEffectsTx.done;
+
+  // Legacy format 6 head with embedded effectSnapshots reads cleanly and upgrades atomically to format 7 on write.
+  const fLegacy = createReviewWorkspaceStoreFixture(() => false);
+  const { hasEffectSnapshotsRow: _ignored, ...f7Head } = workspaceStorageHead(initial, [], 0);
+  const legacyF6Head = {
+    ...f7Head,
+    formatVersion: 6,
+    referenceCounts: computeWorkspaceReferenceCounts(initial, false),
+  };
+  const legacyF6Rows = workspaceStorageRows(initial, 0)
+    .filter((row) => row.ordinal !== WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL)
+    .map((row) => (row.ordinal === 0 ? { ...row, effectSnapshots: initial.effectSnapshots } : row));
+  fLegacy.rows.get('video_workspaces')!.set(initial.aggregateId, legacyF6Head);
+  for (const row of legacyF6Rows) {
+    fLegacy.rows
+      .get('video_workspace_history')!
+      .set(JSON.stringify([row.aggregateId, row.ordinal]), row);
+  }
+  const legacyReadTx = fLegacy.database.transaction(stores, 'readonly');
+  expect(
+    await readWorkspaceEffectSnapshots(legacyReadTx, initial.aggregateId, {
+      allowMissingHead: false,
+    })
+  ).toEqual([]);
+  await legacyReadTx.done;
+
+  const upgradeTx = fLegacy.database.transaction(stores, 'readwrite');
+  const upgradedFormat = await writeWorkspaceStorage(upgradeTx, {
+    storage: await readWorkspaceStorage(upgradeTx, initial.aggregateId),
+    previous: initial,
+    workspace: v2,
+    usageReferenceKeys: [],
+    mode: 'append',
+  });
+  await upgradeTx.done;
+  expect(upgradedFormat).toBe(7);
+  expect(fLegacy.rows.get('video_workspaces')!.get(initial.aggregateId)).toMatchObject({
+    formatVersion: 7,
+    hasEffectSnapshotsRow: true,
+  });
+  expect(
+    fLegacy.rows
+      .get('video_workspace_history')!
+      .get(JSON.stringify([initial.aggregateId, WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL]))
+  ).toEqual({
+    aggregateId: initial.aggregateId,
+    ordinal: WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
+    effectSnapshots: [],
+  });
+  expect(
+    fLegacy.rows.get('video_workspace_history')!.get(JSON.stringify([initial.aggregateId, 0]))
+  ).not.toHaveProperty('effectSnapshots');
+});

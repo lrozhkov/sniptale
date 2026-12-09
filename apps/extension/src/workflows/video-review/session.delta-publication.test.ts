@@ -287,7 +287,7 @@ function createFixture(options: FixtureOptions = {}) {
       };
       const ack: VideoWorkspaceSnapshot =
         firstSaveAckFormat6 || format6
-          ? { ...structuredClone(stored), storageFormatVersion: 6 }
+          ? { ...structuredClone(stored), storageFormatVersion: 7 }
           : structuredClone(stored);
       return ack;
     }
@@ -413,7 +413,7 @@ function createFixture(options: FixtureOptions = {}) {
     expect(inspected?.workspace).not.toBeNull();
     initial = withVideoWorkspaceStorageFormat(
       { workspace: inspected!.workspace!, draft: structuredClone(stored.draft) },
-      6
+      7
     );
   } else {
     const admittedInitialWorkspace = admitInitial
@@ -423,7 +423,7 @@ function createFixture(options: FixtureOptions = {}) {
     const initialBase: VideoWorkspaceSnapshot = admittedInitialWorkspace
       ? { workspace: admittedInitialWorkspace, draft: stored.draft }
       : structuredClone(stored);
-    initial = format6 ? { ...initialBase, storageFormatVersion: 6 } : initialBase;
+    initial = format6 ? { ...initialBase, storageFormatVersion: 7 } : initialBase;
   }
 
   if (coldFormat6) vi.mocked(replayReviewHistory).mockClear();
@@ -1561,7 +1561,7 @@ it('retains immutable admitted metadata across Format 6 appends, delta ACKs, and
       },
       draft: null,
     },
-    6
+    7
   );
   const untrustedSession = createVideoReviewSession(untrustedInitial, f.deps);
   try {
@@ -1610,5 +1610,35 @@ it('retains immutable admitted metadata across Format 6 appends, delta ACKs, and
     expect(afterUntrustedCommit.snapshot.workspace.history).toHaveLength(3);
   } finally {
     await untrustedSession.dispose();
+  }
+});
+
+it('routes legacy Format 6 session through full save to upgrade to Format 7, then uses narrow delta', async () => {
+  const f = createFixture({
+    format6: false,
+    firstSaveAckFormat6: true,
+  });
+  const baseInitial = f.session.getSnapshot().snapshot;
+  await f.session.dispose();
+
+  const legacyFormat6Initial = withVideoWorkspaceStorageFormat(structuredClone(baseInitial), 6);
+  const session = createVideoReviewSession(legacyFormat6Initial, f.deps);
+  try {
+    session.setAutosaveEnabled(false);
+    await session.commit(note('upgrade-from-f6'));
+    await session.saveBuffered();
+
+    expect(f.saveVideoWorkspaceSnapshot).toHaveBeenCalledTimes(1);
+    expect(f.publishVideoWorkspaceDelta).not.toHaveBeenCalled();
+
+    await session.commit(note('delta-on-f7'));
+    await session.saveBuffered();
+
+    expect(f.saveVideoWorkspaceSnapshot).toHaveBeenCalledTimes(1);
+    expect(f.publishVideoWorkspaceDelta).toHaveBeenCalledTimes(1);
+    expect(f.deltaRequests[0]!.expectedRevision).toBe(2);
+    expect(session.getSnapshot().snapshot.workspace.revision).toBe(3);
+  } finally {
+    await session.dispose();
   }
 });

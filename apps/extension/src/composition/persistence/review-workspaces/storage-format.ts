@@ -53,9 +53,10 @@ export function computeWorkspaceHistoryBytes(history: readonly ReviewOperation[]
   return bytes;
 }
 
-/** Per-row project-asset reference counts across baseline (ordinal 0) and positive op rows. */
+/** Per-row project-asset reference counts across ordinal -2 (format 7), baseline (ordinal 0), and positive op rows. */
 export function computeWorkspaceReferenceCounts(
-  workspace: Pick<VideoWorkspace, 'advanced' | 'baseline' | 'history' | 'effectSnapshots'>
+  workspace: Pick<VideoWorkspace, 'advanced' | 'baseline' | 'history' | 'effectSnapshots'>,
+  separateEffectSnapshotsRow = true
 ): Record<string, number> {
   const counts: Record<string, number> = {};
   const addKeys = (keys: readonly string[]) => {
@@ -71,10 +72,23 @@ export function computeWorkspaceReferenceCounts(
             : { ...EMPTY_ADVANCED_FOR_REFS, recoveryV1 },
         ...(workspace.baseline ? { baseline: workspace.baseline } : {}),
         history: [],
-        ...(workspace.effectSnapshots ? { effectSnapshots: workspace.effectSnapshots } : {}),
+        ...(!separateEffectSnapshotsRow && workspace.effectSnapshots !== undefined
+          ? { effectSnapshots: workspace.effectSnapshots }
+          : {}),
       })
     )
   );
+  if (separateEffectSnapshotsRow && workspace.effectSnapshots !== undefined) {
+    addKeys(
+      projectAssetRowKeys(
+        collectReviewAssetReferences({
+          advanced: EMPTY_ADVANCED_FOR_REFS,
+          history: [],
+          effectSnapshots: workspace.effectSnapshots,
+        })
+      )
+    );
+  }
   for (const operation of workspace.history) {
     if (operation.target !== 'advancedContent' && operation.target !== 'timelineDeleteBatch')
       continue;
@@ -316,19 +330,24 @@ export function isValidLastDeltaReceipt(
   );
 }
 
-/** Reserved history ordinal storing the materialized current ReviewDocument in physical format 6. */
+/** Reserved history ordinal storing immutable effectSnapshots in physical format 7. */
+export const WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL = -2;
+
+/** Reserved history ordinal storing the materialized current ReviewDocument in physical formats 6 and 7. */
 export const WORKSPACE_CURRENT_DOCUMENT_ORDINAL = -1;
 
 /**
  * Physical 2/3 stores logical 1/2. Physical 4/5 stores logical 3/4.
  * Physical 6 stores logical 4 with an ordinal -1 materialized current document.
+ * Physical 7 splits immutable effectSnapshots into an optional ordinal -2 row.
  */
 export type VideoWorkspaceHead = Omit<
   VideoWorkspace,
   'formatVersion' | 'history' | 'advanced' | 'effectSnapshots' | 'baseline'
 > & {
-  formatVersion: 2 | 3 | 4 | 5 | 6;
+  formatVersion: 2 | 3 | 4 | 5 | 6 | 7;
   ui?: VideoWorkspace['advanced']['ui'];
+  hasEffectSnapshotsRow?: boolean;
   historyStart?: number;
   historyLength: number;
   historyBytes?: number;
@@ -342,6 +361,12 @@ export type VideoWorkspaceHead = Omit<
   usageReferenceKeys: string[];
 };
 
+export type VideoWorkspaceEffectSnapshotsRow = {
+  aggregateId: string;
+  ordinal: typeof WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL;
+  effectSnapshots: NonNullable<VideoWorkspace['effectSnapshots']>;
+};
+
 export type VideoWorkspaceCurrentDocumentRow = {
   aggregateId: string;
   ordinal: typeof WORKSPACE_CURRENT_DOCUMENT_ORDINAL;
@@ -349,10 +374,12 @@ export type VideoWorkspaceCurrentDocumentRow = {
 };
 
 /**
- * Ordinal -1 retains the format 6 current document; ordinal 0 retains the baseline;
+ * Ordinal -2 retains immutable effectSnapshots (format 7); ordinal -1 retains the
+ * materialized current document (formats 6 and 7); ordinal 0 retains the baseline;
  * positive ordinals retain immutable operations.
  */
 export type VideoWorkspaceHistoryRow =
+  | VideoWorkspaceEffectSnapshotsRow
   | VideoWorkspaceCurrentDocumentRow
   | {
       aggregateId: string;
@@ -370,7 +397,7 @@ export type VideoWorkspaceHistoryRow =
     }
   | { aggregateId: string; ordinal: number; operation: VideoWorkspace['history'][number] };
 
-/** Materializes storage and reuses the single Format 6 inspection without double admission. */
+/** Materializes storage and reuses the single Format 6/7 inspection without double admission. */
 export function materializeAndInspectWorkspaceStorage(
   head: unknown,
   rows: readonly unknown[],
@@ -386,7 +413,8 @@ export function materializeAndInspectWorkspaceStorage(
       head['formatVersion'] !== 3 &&
       head['formatVersion'] !== 4 &&
       head['formatVersion'] !== 5 &&
-      head['formatVersion'] !== 6)
+      head['formatVersion'] !== 6 &&
+      head['formatVersion'] !== 7)
   ) {
     const logical = rows.length
       ? { aggregateId: isRecord(head) ? head['aggregateId'] : undefined }
@@ -395,10 +423,16 @@ export function materializeAndInspectWorkspaceStorage(
   }
   const version = head['formatVersion'];
   const count = head['historyLength'];
-  const hasCurrentDocument = version === 6;
-  const complete = version === 3 || version === 5 || version === 6;
-  const hasProject = version === 4 || version === 5 || version === 6;
+  const isFormat7 = version === 7;
+  const hasCurrentDocument = version === 6 || version === 7;
+  const complete = version === 3 || version === 5 || version === 6 || version === 7;
+  const hasProject = version === 4 || version === 5 || version === 6 || version === 7;
   const start = complete ? head['historyStart'] : 0;
+  if (
+    isFormat7 ? typeof head['hasEffectSnapshotsRow'] !== 'boolean' : 'hasEffectSnapshotsRow' in head
+  )
+    return { logical: head, inspected: null };
+  const hasEffectSnapshotsRow = isFormat7 && head['hasEffectSnapshotsRow'] === true;
   if (
     typeof head['aggregateId'] !== 'string' ||
     typeof count !== 'number' ||
@@ -408,7 +442,7 @@ export function materializeAndInspectWorkspaceStorage(
     !Number.isSafeInteger(start) ||
     start < 0 ||
     !Number.isSafeInteger(start + count) ||
-    rows.length !== count + (hasCurrentDocument ? 2 : 1) ||
+    rows.length !== count + (hasCurrentDocument ? 2 : 1) + (hasEffectSnapshotsRow ? 1 : 0) ||
     'history' in head ||
     'advanced' in head ||
     'effectSnapshots' in head ||
@@ -428,7 +462,16 @@ export function materializeAndInspectWorkspaceStorage(
     )
       return { logical: head, inspected: null };
     const ordinal = row['ordinal'];
-    if (ordinal === WORKSPACE_CURRENT_DOCUMENT_ORDINAL) {
+    if (ordinal === WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL) {
+      if (
+        !hasEffectSnapshotsRow ||
+        !Array.isArray(row['effectSnapshots']) ||
+        !Object.keys(row).every(
+          (key) => key === 'aggregateId' || key === 'ordinal' || key === 'effectSnapshots'
+        )
+      )
+        return { logical: head, inspected: null };
+    } else if (ordinal === WORKSPACE_CURRENT_DOCUMENT_ORDINAL) {
       if (
         !hasCurrentDocument ||
         !isRecord(row['document']) ||
@@ -444,6 +487,7 @@ export function materializeAndInspectWorkspaceStorage(
         ? (complete
             ? !('baseline' in row) ||
               (hasCurrentDocument ? 'ui' in row : !('ui' in row)) ||
+              (isFormat7 && 'effectSnapshots' in row) ||
               'advanced' in row
             : !('advanced' in row) || 'baseline' in row || 'ui' in row) ||
           'operation' in row ||
@@ -471,12 +515,17 @@ export function materializeAndInspectWorkspaceStorage(
     ? ordered.get(WORKSPACE_CURRENT_DOCUMENT_ORDINAL)
     : undefined;
   if (hasCurrentDocument && !currentRow) return { logical: head, inspected: null };
+  const effectSnapshotsRow = hasEffectSnapshotsRow
+    ? ordered.get(WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL)
+    : undefined;
+  if (hasEffectSnapshotsRow && !effectSnapshotsRow) return { logical: head, inspected: null };
   const {
     historyLength: _count,
     historyStart: _start,
     historyBytes: _bytes,
     historyOperationIds: _opIds,
     effectSchemas: _effectSchemas,
+    hasEffectSnapshotsRow: _hasEffectSnapshotsRow,
     baselineSchemaVersion: _baselineSchemaVersion,
     currentDocumentDigest: _currentDocumentDigest,
     referenceCounts: _refCounts,
@@ -488,6 +537,9 @@ export function materializeAndInspectWorkspaceStorage(
   const document = baseline['baseline'];
   if (complete && (!isRecord(document) || !isRecord(document['advancedContent'])))
     return { logical: head, inspected: null };
+  const assembledEffectSnapshots = isFormat7
+    ? effectSnapshotsRow?.['effectSnapshots']
+    : baseline['effectSnapshots'];
   const assembled = {
     ...envelope,
     formatVersion: hasProject ? (complete ? 4 : 3) : complete ? 2 : 1,
@@ -500,9 +552,9 @@ export function materializeAndInspectWorkspaceStorage(
           }
         : baseline['advanced'],
     ...(complete ? { baseline: document } : {}),
-    ...(baseline['effectSnapshots'] === undefined
+    ...(assembledEffectSnapshots === undefined
       ? {}
-      : { effectSnapshots: baseline['effectSnapshots'] }),
+      : { effectSnapshots: assembledEffectSnapshots }),
     history,
   };
   if (hasCurrentDocument && currentRow) {
@@ -520,6 +572,7 @@ export function materializeAndInspectWorkspaceStorage(
       head['historyBytes'] < 0 ||
       !isValidHistoryOperationIds(headOpIds, count) ||
       !parsedEffectSchemas ||
+      (isFormat7 && parsedEffectSchemas.length > 0 && !hasEffectSnapshotsRow) ||
       !isValidBaselineSchemaVersion(headBaselineSchema) ||
       !isValidCurrentDocumentDigest(headCurrentDigest) ||
       !parseWorkspaceUiState(headUi) ||
@@ -549,6 +602,8 @@ export function materializeAndInspectWorkspaceStorage(
     if (
       !inspected.workspace ||
       !inspected.document ||
+      (isFormat7 &&
+        hasEffectSnapshotsRow !== (inspected.workspace.effectSnapshots !== undefined)) ||
       !sameReviewWorkspaceValue(currentRow['document'], inspected.document) ||
       headCurrentDigest !== computeReviewDocumentDigest(currentRow['document']) ||
       headCurrentDigest !== computeReviewDocumentDigest(inspected.document) ||
@@ -564,7 +619,7 @@ export function materializeAndInspectWorkspaceStorage(
       headBaselineSchema !== inspected.workspace.baseline?.advancedContent.schemaVersion ||
       !sameReviewWorkspaceValue(
         head['referenceCounts'],
-        computeWorkspaceReferenceCounts(inspected.workspace)
+        computeWorkspaceReferenceCounts(inspected.workspace, isFormat7)
       ) ||
       (head['effectSnapshotReferenceCounts'] !== undefined &&
         !sameReviewWorkspaceValue(
@@ -599,8 +654,8 @@ export function workspaceStorageHead(
     baseline: _document,
     ...envelope
   } = workspace;
-  const isFormat6 = workspace.formatVersion === 4;
-  const resolvedCurrent = isFormat6
+  const isFormat7 = workspace.formatVersion === 4;
+  const resolvedCurrent = isFormat7
     ? (currentDocument ??
       getAdmittedVideoWorkspaceDocument(workspace) ??
       (workspace.baseline
@@ -614,18 +669,19 @@ export function workspaceStorageHead(
     : undefined;
   return {
     ...envelope,
-    formatVersion: isFormat6
-      ? 6
+    formatVersion: isFormat7
+      ? 7
       : workspace.formatVersion === 3
         ? 4
         : workspace.formatVersion === 2
           ? 3
           : 2,
-    ...(workspace.formatVersion === 2 || isFormat6 ? { historyStart } : {}),
+    ...(workspace.formatVersion === 2 || isFormat7 ? { historyStart } : {}),
     historyLength: history.length,
-    ...(isFormat6
+    ...(isFormat7
       ? {
           ui: workspace.advanced.ui,
+          hasEffectSnapshotsRow: workspace.effectSnapshots !== undefined,
           historyBytes: computeWorkspaceHistoryBytes(history),
           historyOperationIds: history.map((operation) => operation.id),
           effectSchemas: computeWorkspaceEffectSchemas(workspace.effectSnapshots),
@@ -634,7 +690,7 @@ export function workspaceStorageHead(
           ...(resolvedCurrent
             ? { currentDocumentDigest: computeReviewDocumentDigest(resolvedCurrent) }
             : {}),
-          referenceCounts: computeWorkspaceReferenceCounts(workspace),
+          referenceCounts: computeWorkspaceReferenceCounts(workspace, true),
           effectSnapshotReferenceCounts: computeWorkspaceEffectSnapshotReferenceCounts(workspace),
         }
       : {}),
@@ -642,13 +698,25 @@ export function workspaceStorageHead(
   };
 }
 
-/** Encodes the materialized current document at reserved ordinal -1 for physical format 6. */
+/** Encodes immutable effectSnapshots at reserved ordinal -2 for physical format 7. */
+export function workspaceStorageEffectSnapshotsRow(
+  workspace: VideoWorkspace
+): VideoWorkspaceEffectSnapshotsRow | null {
+  if (workspace.formatVersion !== 4 || workspace.effectSnapshots === undefined) return null;
+  return {
+    aggregateId: workspace.aggregateId,
+    ordinal: WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
+    effectSnapshots: workspace.effectSnapshots,
+  };
+}
+
+/** Encodes the materialized current document at reserved ordinal -1 for physical format 7. */
 export function workspaceStorageCurrentDocumentRow(
   workspace: VideoWorkspace,
   document?: ReviewDocument
 ): VideoWorkspaceCurrentDocumentRow {
   if (workspace.formatVersion !== 4 || !workspace.baseline) {
-    throw new Error('Physical format 6 current document requires logical format 4 baseline.');
+    throw new Error('Physical format 7 current document requires logical format 4 baseline.');
   }
   return {
     aggregateId: workspace.aggregateId,
@@ -664,13 +732,15 @@ export function workspaceStorageCurrentDocumentRow(
   };
 }
 
-/** Explicit replacement writes current state (format 6), baseline, and every retained operation. */
+/** Explicit replacement writes effectSnapshots (format 7), current state (format 7), baseline, and every retained operation. */
 export function workspaceStorageRows(
   workspace: VideoWorkspace,
   historyStart = 0,
   currentDocument?: ReviewDocument
 ): VideoWorkspaceHistoryRow[] {
+  const effectSnapshotsRow = workspaceStorageEffectSnapshotsRow(workspace);
   return [
+    ...(effectSnapshotsRow ? [effectSnapshotsRow] : []),
     ...(workspace.formatVersion === 4
       ? [workspaceStorageCurrentDocumentRow(workspace, currentDocument)]
       : []),
@@ -695,7 +765,9 @@ export function workspaceStorageBaselineRow(workspace: VideoWorkspace): VideoWor
             : { recoveryV1: workspace.advanced.recoveryV1 }),
         }
       : { advanced: workspace.advanced }),
-    ...(workspace.effectSnapshots ? { effectSnapshots: workspace.effectSnapshots } : {}),
+    ...(workspace.formatVersion !== 4 && workspace.effectSnapshots !== undefined
+      ? { effectSnapshots: workspace.effectSnapshots }
+      : {}),
   };
 }
 

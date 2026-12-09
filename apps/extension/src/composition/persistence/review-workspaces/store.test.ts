@@ -917,7 +917,7 @@ it.each([1, 2] as const)(
       sourceAssetId: legacy.sourceAssetId,
       project: { name: 'beta-v1.webm', lifecycle: { storageClass: 'library' } },
     });
-    expect(reopened.storageFormatVersion).toBe(6);
+    expect(reopened.storageFormatVersion).toBe(7);
     expect(await openVideoWorkspace(id, source)).toEqual(reopened);
   }
 );
@@ -958,7 +958,7 @@ it('materializes legacy metadata and consumes recovery in one workspace revision
     formatVersion: 4,
     project: { lifecycle: { storageClass: 'library' } },
   });
-  expect(result.storageFormatVersion).toBe(6);
+  expect(result.storageFormatVersion).toBe(7);
 });
 
 it('preserves authoritative project name and Trash when a buffered content snapshot contains different metadata', async () => {
@@ -3629,10 +3629,10 @@ it(
     const opened = await openVideoWorkspace(id, source);
     expect(opened.workspace.formatVersion).toBe(4);
     expect(opened.workspace.baseline).toBeDefined();
-    expect(opened.storageFormatVersion).toBe(6);
+    expect(opened.storageFormatVersion).toBe(7);
     expect(Object.keys(opened).sort()).toEqual(['draft', 'workspace']);
     expect(JSON.stringify(opened)).not.toContain('storageFormatVersion');
-    expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 6 });
+    expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 7 });
     expect(
       rows
         .get('video_workspace_history')!
@@ -3649,8 +3649,8 @@ it(
     });
     expect(sibling.workspace.formatVersion).toBe(4);
     expect(sibling.workspace.baseline).toBeDefined();
-    expect(sibling.storageFormatVersion).toBe(6);
-    expect(rows.get('video_workspaces')!.get(siblingId)).toMatchObject({ formatVersion: 6 });
+    expect(sibling.storageFormatVersion).toBe(7);
+    expect(rows.get('video_workspaces')!.get(siblingId)).toMatchObject({ formatVersion: 7 });
 
     const deferredId = 'recording:quick-project:deferred-f6';
     const opening = await readVideoWorkspaceOpening({
@@ -3676,8 +3676,8 @@ it(
       draft: null,
     });
     expect(firstSaved.workspace.formatVersion).toBe(4);
-    expect(firstSaved.storageFormatVersion).toBe(6);
-    expect(rows.get('video_workspaces')!.get(deferredId)).toMatchObject({ formatVersion: 6 });
+    expect(firstSaved.storageFormatVersion).toBe(7);
+    expect(rows.get('video_workspaces')!.get(deferredId)).toMatchObject({ formatVersion: 7 });
 
     // Project-bearing logical 3 / physical 4 with redo tail, draft, and resource promotes cleanly.
     const cam = createQuickEditWebcam('project-asset:cam-keep', source, source);
@@ -3739,9 +3739,9 @@ it(
     expect(promoted.workspace.history).toEqual([operation, op2]);
     expect(promoted.workspace.cursor).toBe(1);
     expect(promoted.draft?.annotation.text).toBe('Keep draft');
-    expect(promoted.storageFormatVersion).toBe(6);
-    expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 6 });
-    expect((await readVideoWorkspace(id))?.storageFormatVersion).toBe(6);
+    expect(promoted.storageFormatVersion).toBe(7);
+    expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 7 });
+    expect((await readVideoWorkspace(id))?.storageFormatVersion).toBe(7);
   }
 );
 
@@ -3760,6 +3760,7 @@ it(
     });
     const {
       ui: _ui,
+      hasEffectSnapshotsRow: _hasEffectSnapshotsRow,
       historyBytes: _historyBytes,
       historyOperationIds: _historyOperationIds,
       effectSchemas: _effectSchemas,
@@ -3800,8 +3801,8 @@ it(
       draft: null,
     });
     expect(upgraded.workspace.formatVersion).toBe(4);
-    expect(upgraded.storageFormatVersion).toBe(6);
-    expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 6 });
+    expect(upgraded.storageFormatVersion).toBe(7);
+    expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 7 });
     expect(
       rows
         .get('video_workspace_history')!
@@ -3870,14 +3871,14 @@ it('preserves admitted provenance across cold Format 6 read, open, and opening r
   );
 
   const read = await readVideoWorkspace(id);
-  expect(read?.storageFormatVersion).toBe(6);
+  expect(read?.storageFormatVersion).toBe(7);
   expect(read?.workspace.history).toHaveLength(520);
   expect(getAdmittedVideoWorkspaceSnapshot(read?.workspace)).not.toBeNull();
   expect(getAdmittedVideoWorkspaceDocument(read?.workspace)).toEqual(expectedDoc);
   expect(cloneAdmittedVideoWorkspace(read!.workspace)).not.toBeNull();
 
   const opened = await openVideoWorkspace(id, source);
-  expect(opened.storageFormatVersion).toBe(6);
+  expect(opened.storageFormatVersion).toBe(7);
   expect(opened.workspace.history).toHaveLength(520);
   expect(getAdmittedVideoWorkspaceSnapshot(opened.workspace)).not.toBeNull();
   expect(getAdmittedVideoWorkspaceDocument(opened.workspace)).toEqual(expectedDoc);
@@ -3888,7 +3889,7 @@ it('preserves admitted provenance across cold Format 6 read, open, and opening r
     source,
     expectedSourceAssetId: base.workspace.sourceAssetId,
   });
-  expect(opening.snapshot.storageFormatVersion).toBe(6);
+  expect(opening.snapshot.storageFormatVersion).toBe(7);
   expect(opening.snapshot.workspace.history).toHaveLength(520);
   expect(getAdmittedVideoWorkspaceSnapshot(opening.snapshot.workspace)).not.toBeNull();
   expect(getAdmittedVideoWorkspaceDocument(opening.snapshot.workspace)).toEqual(expectedDoc);

@@ -303,7 +303,7 @@ function assertFormat6RowRefs() {
     (row) => isRecord(row) && row['aggregateId'] === id
   );
   expect(storedHead).toMatchObject({
-    formatVersion: 6,
+    formatVersion: 7,
     [ROW_REFERENCE_FIELD]: projectWorkspaceReferenceKeys(storedHead, storedHistory),
   });
   for (const row of storedHistory) {
@@ -1024,7 +1024,7 @@ it.each([
     row['operation'] = { id: 'bad-op', target: 'unsupported' };
   } else {
     const head = rows.get('video_workspaces')!.get(id) as Record<string, unknown>;
-    head['formatVersion'] = 5;
+    head['formatVersion'] = 8;
   }
 
   const before = structuredClone(rows);
@@ -1059,6 +1059,44 @@ it.each([
   expect(observed.historyDeletes).toEqual([]);
   expect(rows).toEqual(before);
 });
+
+it.each([5, 6] as const)(
+  'refuses legacy formatVersion %i head on narrow delta publication with conflict and zero writes',
+  async (legacyFormatVersion) => {
+    const seeded = seedFormat6Workspace({
+      history: buildAnnotationHistory(2),
+    });
+    const head = rows.get('video_workspaces')!.get(id) as Record<string, unknown>;
+    head['formatVersion'] = legacyFormatVersion;
+
+    const before = structuredClone(rows);
+    resetCounters();
+    await expect(
+      publishVideoWorkspaceDelta({
+        aggregateId: id,
+        expectedRevision: seeded.revision,
+        expectedSourceAssetId: assetId,
+        expectedDraftRevision: null,
+        expectedGeneration: seeded.generation,
+        requestToken: `attempt-legacy-format-${legacyFormatVersion}`,
+        delta: {
+          kind: 'append',
+          operation: {
+            id: 'candidate-op',
+            at: 99,
+            target: 'annotation',
+            before: null,
+            after: { id: 'note-cand', text: 'Candidate', anchor: { kind: 'point', time: 1 } },
+          },
+        },
+      })
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect(observed.headPuts).toBe(0);
+    expect(observed.historyPuts).toEqual([]);
+    expect(observed.historyDeletes).toEqual([]);
+    expect(rows).toEqual(before);
+  }
+);
 
 it('commits an atomic mixed batch (appends + ui + draft) with bounded I/O and cold reload', async () => {
   const seeded = seedFormat6Workspace({ history: buildAnnotationHistory(10) });
@@ -1272,7 +1310,7 @@ it('canonicalizes advancedContent sourceAudio parity after full before-state adm
     before: { muted: false, volume: 1 },
     after: { muted: true, volume: 0.6 },
   });
-  expect(reloaded?.storageFormatVersion).toBe(6);
+  expect(reloaded?.storageFormatVersion).toBe(7);
 });
 
 it('skips lifecycle lock and OPFS journal scan when advancedContent keeps retained refs unchanged', async () => {
@@ -3066,6 +3104,17 @@ it('rejects bad requests, changed-source, missing media, corrupt draft, and stal
   await expect(
     publishVideoWorkspaceDelta({ ...baseReq, expectedRevision: seeded.revision + 5 })
   ).rejects.toMatchObject({ code: 'conflict' });
+  // Direct publishVideoWorkspaceDelta on legacy format 6 head refuses with conflict and zero writes.
+  rows.get('video_workspaces')!.set(id, { ...head, formatVersion: 6 });
+  const beforeLegacyF6 = structuredClone(rows);
+  resetCounters();
+  await expect(publishVideoWorkspaceDelta(baseReq)).rejects.toMatchObject({ code: 'conflict' });
+  expect([observed.headPuts, observed.historyPuts, observed.historyDeletes, rows]).toEqual([
+    0,
+    [],
+    [],
+    beforeLegacyF6,
+  ]);
   rows.get('video_workspaces')!.set(id, { ...head, cursor: 99 });
   await expect(publishVideoWorkspaceDelta(baseReq)).rejects.toMatchObject({ code: 'invalid' });
 });
@@ -3783,4 +3832,122 @@ it('enforces deterministic concurrency and idempotency invariants during narrow 
   resetCounters();
   await expect(publishVideoWorkspaceDelta(delayedReq)).rejects.toMatchObject({ code: 'conflict' });
   expect([observed.headPuts, observed.historyPuts, rows]).toEqual([0, [], afterRecreate]);
+});
+
+it('keeps immutable effectSnapshots on ordinal -2 without ordinal -2 I/O during cap compaction', async () => {
+  const { snapshot, makeInstance } = loadCalloutEffectFixture();
+  const max = EDITOR_HISTORY_LIMITS.maxActions;
+  const advanced = createQuickEditAdvancedState();
+  advanced.annotationEffects = { enabled: true, instances: [makeInstance(100)] };
+  const baseContent = reviewAdvancedContentBaseline(advanced);
+  const seeded = seedFormat6Workspace({
+    history: buildAnnotationHistory(max, 'splitfx'),
+    advanced,
+    effectSnapshots: [snapshot],
+  });
+  const beforeEffectSnapshotsRow = structuredClone(
+    rows.get('video_workspace_history')!.get(JSON.stringify([id, -2]))
+  );
+  const overflowOp: ReviewOperation = {
+    id: 'splitfx-over',
+    at: max + 1,
+    target: 'advancedContent',
+    before: baseContent,
+    after: {
+      ...baseContent,
+      annotationEffects: { enabled: true, instances: [makeInstance(85)] },
+    },
+  };
+
+  resetCounters();
+  const ack = await publishVideoWorkspaceDelta({
+    aggregateId: id,
+    expectedRevision: seeded.revision,
+    expectedSourceAssetId: assetId,
+    expectedDraftRevision: null,
+    expectedGeneration: seeded.generation,
+    requestToken: 'attempt-cap-split-effect-snapshots',
+    delta: { kind: 'append', operation: overflowOp },
+  });
+
+  assertZeroFullPathWork();
+  expect(observed.lifecycleLock).not.toHaveBeenCalled();
+  expect(observed.headPuts).toBe(1);
+  expect(observed.historyDeletes).toEqual([1]);
+  expect(observed.historyPointGets).not.toContain(-2);
+  expect(observed.historyPuts).not.toContain(-2);
+  expect(observed.historyDeletes).not.toContain(-2);
+  expect(ack).toMatchObject({
+    revision: seeded.revision + 1,
+    cursor: max,
+    historyLength: max,
+    historyStart: 1,
+  });
+
+  const storedBaseline = rows.get('video_workspace_history')!.get(JSON.stringify([id, 0]));
+  const storedEffectSnapshots = rows.get('video_workspace_history')!.get(JSON.stringify([id, -2]));
+  expect(storedBaseline).toBeDefined();
+  expect(storedBaseline).not.toHaveProperty('effectSnapshots');
+  const baselineBytes = new TextEncoder().encode(JSON.stringify(storedBaseline)).byteLength;
+  const effectSnapshotsBytes = new TextEncoder().encode(JSON.stringify([snapshot])).byteLength;
+  expect(baselineBytes).toBeLessThan(effectSnapshotsBytes);
+  expect(storedEffectSnapshots).toMatchObject({
+    aggregateId: id,
+    ordinal: -2,
+    effectSnapshots: [snapshot],
+  });
+  expect(storedEffectSnapshots).toEqual(beforeEffectSnapshotsRow);
+
+  const reloaded = await readVideoWorkspace(id);
+  expect(reloaded?.workspace.effectSnapshots).toEqual([snapshot]);
+
+  // Unproxied removal of ordinal -2 is detected and refused on cold full read.
+  rows.get('video_workspace_history')!.delete(JSON.stringify([id, -2]));
+  await expect(readVideoWorkspace(id)).rejects.toMatchObject({ code: 'invalid' });
+});
+
+it('invalidates format 7 head on proxied ordinal -2 mutation and refuses narrow delta with zero writes', async () => {
+  const { snapshot, makeInstance } = loadCalloutEffectFixture();
+  const advanced = createQuickEditAdvancedState();
+  advanced.annotationEffects = { enabled: true, instances: [makeInstance(100)] };
+  const seeded = seedFormat6Workspace({
+    history: buildAnnotationHistory(2, 'proxy-fx'),
+    advanced,
+    effectSnapshots: [snapshot],
+  });
+
+  // Proxied raw delete of ordinal -2 invalidates the format 7 head.
+  const db = await observed.database();
+  const tx = db.transaction(['video_workspaces', 'video_workspace_history'], 'readwrite');
+  await tx.objectStore('video_workspace_history').delete([id, -2]);
+  await tx.done;
+
+  const afterProxyDelete = structuredClone(rows);
+  resetCounters();
+  await expect(
+    publishVideoWorkspaceDelta({
+      aggregateId: id,
+      expectedRevision: seeded.revision,
+      expectedSourceAssetId: assetId,
+      expectedDraftRevision: null,
+      expectedGeneration: seeded.generation,
+      requestToken: 'attempt-after-proxy-delete-neg2',
+      delta: {
+        kind: 'append',
+        operation: {
+          id: 'proxy-fx-over',
+          at: 3,
+          target: 'annotation',
+          before: null,
+          after: { id: 'note-proxy-over', text: 'Over', anchor: { kind: 'point', time: 1 } },
+        },
+      },
+    })
+  ).rejects.toMatchObject({ code: 'invalid' });
+  expect([observed.headPuts, observed.historyPuts, observed.historyDeletes, rows]).toEqual([
+    0,
+    [],
+    [],
+    afterProxyDelete,
+  ]);
 });

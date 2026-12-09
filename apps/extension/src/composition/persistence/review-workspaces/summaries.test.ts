@@ -3,6 +3,7 @@ import { setImmediate } from 'node:timers/promises';
 import { createReviewWorkspaceStoreFixture } from './store.test-support';
 import { listVideoProjectsForEditing, listVideoWorkspaceSummaries } from './summaries';
 import { usageReferenceKey } from '../media-library/usage-index-keys';
+import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
 
 const mocks = vi.hoisted(() => ({ initDB: vi.fn() }));
 vi.mock('../infrastructure/indexed-db/core', async (original) => ({
@@ -87,6 +88,19 @@ it('projects legacy metadata without writing it and does not invent a preview pr
   fixture.rows.get('video_workspaces')!.clear();
   expect(await listVideoWorkspaceSummaries()).toEqual([]);
 });
+
+it('accepts valid physical format 7 summary head with ui and hasEffectSnapshotsRow', async () => {
+  fixture.rows.get('video_workspaces')!.set(id, {
+    ...head,
+    formatVersion: 7,
+    historyStart: 0,
+    ui: createQuickEditAdvancedState().ui,
+    hasEffectSnapshotsRow: true,
+  });
+  expect(await listVideoWorkspaceSummaries()).toEqual([
+    expect.objectContaining({ aggregateId: id, unavailableReason: null }),
+  ]);
+});
 it.each(['missing', 'changed', 'invalid'] as const)(
   'keeps an unavailable card for a %s source',
   async (reason) => {
@@ -112,6 +126,8 @@ it.each([
   { baseline: {} },
   { effectSnapshots: [] },
   { ui: {} },
+  { hasEffectSnapshotsRow: true },
+  { formatVersion: 7, historyStart: 0 },
   { updatedAt: 0 },
   { sourceAssetId: 'x'.repeat(257) },
 ])('keeps invalid physical envelope unavailable: %j', async (patch) => {

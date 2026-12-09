@@ -346,7 +346,12 @@ class VideoReviewSession {
     snapshot: VideoWorkspaceSnapshot | null | undefined
   ): VideoWorkspaceStorageFormatVersion | undefined {
     const version = snapshot?.storageFormatVersion;
-    return version === 2 || version === 3 || version === 4 || version === 5 || version === 6
+    return version === 2 ||
+      version === 3 ||
+      version === 4 ||
+      version === 5 ||
+      version === 6 ||
+      version === 7
       ? version
       : undefined;
   }
@@ -688,7 +693,7 @@ class VideoReviewSession {
     captureVersion: number
   ): BufferDeltaAttempt | undefined {
     if (
-      this.storageFormatVersion !== 6 ||
+      this.storageFormatVersion !== 7 ||
       this.original ||
       this.fullSnapshotOnlyVersion > 0 ||
       !resolveReviewDeltaPublisher(this.deps)
