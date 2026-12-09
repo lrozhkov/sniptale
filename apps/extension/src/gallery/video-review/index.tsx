@@ -84,7 +84,7 @@ import {
 import { translate, useAppLocale, usePageLocaleMetadata } from '../../platform/i18n';
 import { useReviewWaveforms } from './audio-waveform';
 import { ReviewTimelineBinding } from './timeline-binding';
-import { useLoadedReview, type LoadedReview } from './use-session';
+import { useLoadedReview, useReviewSessionSaveStatus, type LoadedReview } from './use-session';
 import { ReviewVoiceoverLayer } from './voiceover-panel';
 import { useReviewEditorState } from './use-editor-state';
 import { ReviewModeChoice } from './mode-choice';
@@ -100,10 +100,6 @@ type ReviewHistoryControlsSnapshot = {
   busy: boolean;
   cursor: number;
   length: number;
-  autosaveEnabled: boolean;
-  error: ReturnType<typeof useReviewEditorState>['snapshot']['error'];
-  dirty: boolean;
-  saving: boolean;
   autosaveBusy: boolean;
 };
 
@@ -116,10 +112,6 @@ function sameHistoryControlsSnapshot(
     first.busy === second.busy &&
     first.cursor === second.cursor &&
     first.length === second.length &&
-    first.autosaveEnabled === second.autosaveEnabled &&
-    first.error === second.error &&
-    first.dirty === second.dirty &&
-    first.saving === second.saving &&
     first.autosaveBusy === second.autosaveBusy
   );
 }
@@ -146,13 +138,16 @@ function createHistoryControlsStore(initial: ReviewHistoryControlsSnapshot) {
 
 /** History and autosave controls subscribe independently so save transitions do not rerender lanes. */
 const ReviewHistoryControlBinding = memo(function ReviewHistoryControlBinding({
+  session,
   store,
   readState,
 }: {
+  session: LoadedReview['session'];
   store: ReturnType<typeof createHistoryControlsStore>;
   readState: () => ReturnType<typeof useReviewEditorState>;
 }) {
   const current = useSyncExternalStore(store.subscribe, store.read, store.read);
+  const saveStatus = useReviewSessionSaveStatus(session);
   return (
     <ReviewHistoryControls
       busy={current.busy}
@@ -160,11 +155,11 @@ const ReviewHistoryControlBinding = memo(function ReviewHistoryControlBinding({
       length={current.length}
       onHistory={(direction) => readState().moveHistory(direction)}
       autosave={{
-        enabled: current.autosaveEnabled,
-        error: current.error,
-        errorMessage: current.error ? reviewErrorMessage(current.error) : null,
-        dirty: current.dirty,
-        saving: current.saving,
+        enabled: saveStatus.autosaveEnabled,
+        error: saveStatus.error,
+        errorMessage: saveStatus.error ? reviewErrorMessage(saveStatus.error) : null,
+        dirty: saveStatus.dirty,
+        saving: saveStatus.saving,
         busy: current.autosaveBusy,
         onChange: (enabled) => {
           const latest = readState();
@@ -417,8 +412,6 @@ type ReviewInspectorHostProps = {
   aggregateId: string;
   sourceAssetId: string;
   effectSnapshots: ReviewInspectorBindingProps['model']['workspace']['effectSnapshots'];
-  // ReviewInspectorStatus renders only failure/error recovery;
-  // pending/saving chrome lives in ReviewHistoryControlBinding.
   saveError: ReviewInspectorBindingProps['model']['save']['error'];
   saveFailed: boolean;
   advanced: QuickEditAdvancedState;
@@ -1054,7 +1047,6 @@ function ReviewEditor({
     () => (editing.exporter.result ? { receipt: editing.exporter.result.receipt } : null),
     [editing.exporter.result]
   );
-  const inspectorSaveSaving = snapshot.saving || (snapshot.autosaveEnabled && snapshot.dirty);
   const inspectorBindingProps: ReviewInspectorBindingProps = {
     onProject: () => {
       if (voiceover.recording) voiceover.requestClose.current?.();
@@ -1082,10 +1074,7 @@ function ReviewEditor({
         effectSnapshots: snapshot.snapshot.workspace.effectSnapshots,
       },
       save: {
-        pending: snapshot.pending,
         error: snapshot.error,
-        saving: inspectorSaveSaving,
-        advancedPending: state.advancedPending,
         advancedFailed: state.advancedFailed,
       },
       advanced: inspectorAdvanced,
@@ -1393,20 +1382,12 @@ function ReviewEditor({
   const historyBusy = busy || !!composer.before || editing.exporter.phase !== 'idle';
   const historyCursor = snapshot.snapshot.workspace.cursor;
   const historyLength = snapshot.snapshot.workspace.history.length;
-  const historyAutosaveEnabled = snapshot.autosaveEnabled;
-  const historySaveError = snapshot.error;
-  const historySaveDirty = snapshot.dirty;
-  const historySaveSaving = snapshot.pending > 0 || snapshot.saving === true;
   const [historyControlsStore] = useState(() =>
     createHistoryControlsStore({
       locale,
       busy: historyBusy,
       cursor: historyCursor,
       length: historyLength,
-      autosaveEnabled: historyAutosaveEnabled,
-      error: historySaveError,
-      dirty: historySaveDirty,
-      saving: historySaveSaving,
       autosaveBusy: busy,
     })
   );
@@ -1416,32 +1397,18 @@ function ReviewEditor({
       busy: historyBusy,
       cursor: historyCursor,
       length: historyLength,
-      autosaveEnabled: historyAutosaveEnabled,
-      error: historySaveError,
-      dirty: historySaveDirty,
-      saving: historySaveSaving,
       autosaveBusy: busy,
     });
-  }, [
-    historyControlsStore,
-    locale,
-    historyBusy,
-    historyCursor,
-    historyLength,
-    historyAutosaveEnabled,
-    historySaveError,
-    historySaveDirty,
-    historySaveSaving,
-    busy,
-  ]);
+  }, [historyControlsStore, locale, historyBusy, historyCursor, historyLength, busy]);
   const historyControlsElement = useMemo(
     () => (
       <ReviewHistoryControlBinding
+        session={resource.session}
         store={historyControlsStore}
         readState={timelineCommands.readState}
       />
     ),
-    [historyControlsStore, timelineCommands.readState]
+    [resource.session, historyControlsStore, timelineCommands.readState]
   );
   const timelineCanBackup = !(
     resource.original &&

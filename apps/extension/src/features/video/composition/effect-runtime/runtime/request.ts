@@ -1,6 +1,9 @@
 import type { AnimationTemplate } from '@sniptale/runtime-contracts/animation-template';
 import { createEffectRuntimeAssetSelectionId } from '../../../../../contracts/effect-runtime/immutable-refs';
-import { verifyRuntimeAnimationSource } from '../../../../../contracts/effect-runtime/animation';
+import {
+  readVerifiedRuntimeAnimationSourceProof,
+  verifyRuntimeAnimationSource,
+} from '../../../../../contracts/effect-runtime/animation';
 import type {
   EffectRuntimeFrameInputs,
   EffectRuntimeRenderCommand,
@@ -25,7 +28,9 @@ export async function createEffectRuntimeRenderMessage(args: {
   )
     throw new Error('EFFECT_RUNTIME_ANIMATION_SOURCE_REJECTED');
   const document =
-    prepared?.document ?? readEffectPresentationDocument(plan.documentSource).document;
+    prepared?.document ??
+    readVerifiedRuntimeAnimationSourceProof(plan.documentSource, plan.documentSha256)?.document ??
+    readEffectPresentationDocument(plan.documentSource).document;
   if (!document) throw new Error('EFFECT_RUNTIME_ANIMATION_SOURCE_REJECTED');
   const assetSelectionId = await createEffectRuntimeAssetSelectionId(
     document.resources.map(({ path, sha256 }) => ({ id: path, sha256 }))

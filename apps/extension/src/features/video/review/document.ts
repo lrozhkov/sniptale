@@ -64,6 +64,7 @@ import type {
 import { createQuickEditAdvancedContent } from './advanced/defaults';
 import type { QuickEditAdvancedContent, QuickEditCursorMotion } from './advanced/types';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import { isAdmittedImmutableReviewValue } from './validation';
 
 const historyMessages = {
   'identity-invalid': 'Review operation identity is invalid.',
@@ -181,34 +182,14 @@ function replaceAdvancedContent(
   return after;
 }
 
-const immutableContentValues = new WeakSet<object>();
 const immutableContentComparisons = new WeakMap<object, WeakMap<object, boolean>>();
-
-function isImmutableContentValue(value: object): boolean {
-  if (immutableContentValues.has(value)) return true;
-  if (!Object.isFrozen(value)) return false;
-  for (const key of Object.keys(value)) {
-    const field = Object.getOwnPropertyDescriptor(value, key);
-    // Frozen accessors can still return changing content.
-    if (!field || !('value' in field)) return false;
-    const child: unknown = field.value;
-    if (child !== null && typeof child === 'object' && !isImmutableContentValue(child))
-      return false;
-  }
-  immutableContentValues.add(value);
-  return true;
-}
 
 /** Compares validated advanced history values, including properties absent in older entries. */
 export function equalAdvancedContentValue(left: unknown, right: unknown): boolean {
   if (left === right) return true;
   if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object')
     return sameAdvancedContentValue(left, right);
-  const immutable =
-    (immutableContentValues.has(left) || Object.isFrozen(left)) &&
-    (immutableContentValues.has(right) || Object.isFrozen(right)) &&
-    isImmutableContentValue(left) &&
-    isImmutableContentValue(right);
+  const immutable = isAdmittedImmutableReviewValue(left) && isAdmittedImmutableReviewValue(right);
   const previous = immutable ? immutableContentComparisons.get(left)?.get(right) : undefined;
   if (previous !== undefined) return previous;
   const equal = sameAdvancedContentValue(left, right);

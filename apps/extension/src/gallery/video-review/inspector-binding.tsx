@@ -91,12 +91,11 @@ import {
 } from 'react';
 import { translate, useAppLocale } from '../../platform/i18n';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
-import type { LoadedReview } from './use-session';
+import type { LoadedReview, useReviewComposer } from './use-session';
 import type { ReviewAnchor, ReviewSelection } from '../../features/video/review/types';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import type { ReviewMediaIndex } from '../../workflows/video-review/media-index';
 import type { useReviewAdvanced } from './use-advanced';
-import type { useReviewComposer } from './use-session';
 import type { useReviewText } from './use-review-text';
 import type { ReviewInspectorEditCommands } from './selected-properties';
 import type { ReviewBeforeAction } from './note-transitions';
@@ -121,9 +120,8 @@ type ReviewInspectorModel = {
     sourceAssetId: string;
     effectSnapshots: SessionView['snapshot']['workspace']['effectSnapshots'];
   };
-  save: Pick<SessionView, 'pending' | 'error'> & {
-    saving?: boolean;
-    advancedPending: boolean;
+  save: {
+    error: SessionView['error'];
     advancedFailed: boolean;
   };
   advanced: QuickEditAdvancedState;
@@ -722,13 +720,7 @@ export function ReviewInspectorBinding({
               onJoinPreview={onJoinPreview}
             />
           }
-          saveStatus={
-            model.save.advancedFailed || model.save.error
-              ? 'failed'
-              : model.save.advancedPending || model.save.pending > 0 || model.save.saving
-                ? 'saving'
-                : 'saved'
-          }
+          saveStatus={model.save.advancedFailed || model.save.error ? 'failed' : 'saved'}
           onRetry={() => void run(state.commands.retryAdvanced)}
           message={model.save.error ? reviewErrorMessage(model.save.error) : null}
           onBack={() => leave(onBack)}

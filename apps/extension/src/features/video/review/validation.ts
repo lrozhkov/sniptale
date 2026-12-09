@@ -362,12 +362,18 @@ const admittedOperations = new WeakMap<
   object,
   { operation: ReviewOperation; duration: number; bytes?: number }
 >();
+const admittedImmutableValues = new WeakSet<object>();
 const operationEncoder = new TextEncoder();
 
 function freezeOperationValue(value: unknown): void {
   if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return;
   for (const child of Object.values(value)) freezeOperationValue(child);
   Object.freeze(value);
+}
+
+/** Reports whether a value is a detached, deeply frozen advanced-content root from an admitted retained operation. */
+export function isAdmittedImmutableReviewValue(value: unknown): boolean {
+  return value !== null && typeof value === 'object' && admittedImmutableValues.has(value);
 }
 
 /** Finds a detached immutable operation already admitted for this exact source duration. */
@@ -393,6 +399,12 @@ export function parseReviewOperation(
   if (!parsed || lifetime === 'transient') return parsed;
   const detached = structuredClone(parsed);
   freezeOperationValue(detached);
+  // Register only deeply frozen before/after roots (O(1) WeakSet entries per operation);
+  // marking every nested node bloats V8 ephemeron tables and regresses freeze/GC latency.
+  if (detached.target === 'advancedContent' || detached.target === 'timelineDeleteBatch') {
+    admittedImmutableValues.add(detached.before);
+    admittedImmutableValues.add(detached.after);
+  }
   admittedOperations.set(detached, { operation: detached, duration });
   return detached;
 }

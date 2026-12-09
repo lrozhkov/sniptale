@@ -197,9 +197,7 @@ function ReviewInspectorBinding(props: FixtureProps) {
           effectSnapshots: state.snapshot.snapshot.workspace.effectSnapshots,
         },
         save: {
-          pending: state.snapshot.pending,
           error: state.snapshot.error,
-          advancedPending: state.advancedPending,
           advancedFailed: state.advancedFailed,
         },
         advanced: state.advanced,

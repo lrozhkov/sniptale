@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
+import * as animationTemplate from '@sniptale/runtime-contracts/animation-template';
+import { verifyRuntimeAnimationSource } from '../../../../../contracts/effect-runtime/animation';
 import type { EffectRuntimeSandboxExecutor } from '../../../../../contracts/effect-runtime/types';
+import { createEffectRuntimeRenderMessage } from './request';
 import { createEffectRuntimeCompositionResourceLedger } from './resource-limits';
 import { renderEffectRuntimeFramePlans } from './driver';
 import type { EffectRuntimeFramePlan } from './types';
@@ -36,7 +39,7 @@ function plan(id: string): EffectRuntimeFramePlan {
     time: 0,
   };
 }
-function fixture(onFrame?: (index: number) => void, failAt?: number) {
+function fixture(onFrame?: (index: number) => void, failAt?: number, expectedSource = source) {
   const outputs: FakeBitmap[] = [];
   const requests: string[] = [];
   const inputMaterializer = {
@@ -60,7 +63,7 @@ function fixture(onFrame?: (index: number) => void, failAt?: number) {
       expect(request.inputFrames).toEqual({});
       await expect(request.materializeImmutablePayloads()).resolves.toEqual({
         assets: [],
-        documentSource: source,
+        documentSource: expectedSource,
       });
       const bitmap = new FakeBitmap();
       outputs.push(bitmap);
@@ -215,4 +218,121 @@ it('captures plan membership before awaiting the first executor', async () => {
   });
   await renderEffectRuntimeFramePlans({ ...f, plans });
   expect(f.requests).toEqual(['a', 'b']);
+});
+
+function createLargeSyntheticAnimationPackage(id: string) {
+  const largeSource =
+    JSON.stringify({
+      format: 'sniptale-animation',
+      version: 1,
+      id,
+      label: { en: `Synthetic ${id}` },
+      controls: [],
+      bindings: [],
+      resources: [],
+      animation: { v: '5.12.2', w: 10, h: 10, fr: 30, ip: 0, op: 60, assets: [], layers: [] },
+    }) + ' '.repeat(2 * 1024 * 1024 + 64);
+  const largeHash = createHash('sha256').update(largeSource).digest('hex');
+  const buildPlan = (
+    instanceId: string,
+    overrides?: Partial<EffectRuntimeFramePlan>
+  ): EffectRuntimeFramePlan => ({
+    ...plan(instanceId),
+    documentSha256: largeHash,
+    documentSource: largeSource,
+    snapshotId: largeHash,
+    ...overrides,
+  });
+  return { source: largeSource, hash: largeHash, buildPlan };
+}
+
+it('reuses a retained verified >2MiB animation package without reparsing across runtime requests', async () => {
+  const pkg = createLargeSyntheticAnimationPackage('driver-large-verified');
+  expect(Buffer.byteLength(pkg.source, 'utf8')).toBeGreaterThan(2 * 1024 * 1024);
+  const retained = await verifyRuntimeAnimationSource(pkg.source, pkg.hash);
+  expect(retained).not.toBeNull();
+  expect(Object.isFrozen(retained)).toBe(true);
+
+  const f = fixture(undefined, undefined, pkg.source);
+  const parse = vi.spyOn(animationTemplate, 'parseAnimationTemplateSource');
+  try {
+    const frames = await renderEffectRuntimeFramePlans({
+      ...f,
+      plans: [pkg.buildPlan('large-a'), pkg.buildPlan('large-b')],
+    });
+    expect([...frames.keys()]).toEqual(['large-a', 'large-b']);
+    expect(parse).not.toHaveBeenCalled();
+  } finally {
+    parse.mockRestore();
+  }
+  expect(retained?.id).toBe('driver-large-verified');
+});
+
+it('retains unverified fallback parsing and refuses wrong digest or integrity mismatch for >2MiB packages', async () => {
+  const unverified = createLargeSyntheticAnimationPackage('driver-large-unverified-fallback');
+  expect(Buffer.byteLength(unverified.source, 'utf8')).toBeGreaterThan(2 * 1024 * 1024);
+  const fallbackMessage = await createEffectRuntimeRenderMessage({
+    inputFrames: {},
+    plan: unverified.buildPlan('fallback-a'),
+    requestId: 'req-fallback',
+    sequenceId: 0,
+  });
+  await expect(fallbackMessage.materializeImmutablePayloads()).resolves.toEqual({
+    assets: [],
+    documentSource: unverified.source,
+  });
+
+  const verifiedPkg = createLargeSyntheticAnimationPackage('driver-large-integrity-check');
+  const retained = await verifyRuntimeAnimationSource(verifiedPkg.source, verifiedPkg.hash);
+  expect(retained).not.toBeNull();
+
+  const wrongHash = `${verifiedPkg.hash[0] === '0' ? '1' : '0'}${verifiedPkg.hash.slice(1)}`;
+  const parse = vi.spyOn(animationTemplate, 'parseAnimationTemplateSource');
+  try {
+    const wrongDigestMessage = await createEffectRuntimeRenderMessage({
+      inputFrames: {},
+      plan: verifiedPkg.buildPlan('wrong-digest', {
+        documentSha256: wrongHash,
+        snapshotId: wrongHash,
+      }),
+      requestId: 'req-wrong-digest',
+      sequenceId: 1,
+    });
+    expect(parse).toHaveBeenCalledTimes(1);
+    await expect(wrongDigestMessage.materializeImmutablePayloads()).rejects.toThrow(
+      'EFFECT_RUNTIME_ANIMATION_INTEGRITY_FAILED'
+    );
+
+    const tamperedSource = `${verifiedPkg.source} `;
+    parse.mockClear();
+    const tamperedMessage = await createEffectRuntimeRenderMessage({
+      inputFrames: {},
+      plan: verifiedPkg.buildPlan('tampered-source', {
+        documentSource: tamperedSource,
+      }),
+      requestId: 'req-tampered',
+      sequenceId: 2,
+    });
+    expect(parse).toHaveBeenCalledTimes(1);
+    await expect(tamperedMessage.materializeImmutablePayloads()).rejects.toThrow(
+      'EFFECT_RUNTIME_ANIMATION_INTEGRITY_FAILED'
+    );
+  } finally {
+    parse.mockRestore();
+  }
+
+  await expect(
+    createEffectRuntimeRenderMessage({
+      inputFrames: {},
+      verifiedDocument: {
+        source: verifiedPkg.source,
+        sha256: wrongHash,
+        document: retained!,
+      },
+      plan: verifiedPkg.buildPlan('prepared-mismatch'),
+      requestId: 'req-prepared-mismatch',
+      sequenceId: 3,
+    })
+  ).rejects.toThrow('EFFECT_RUNTIME_ANIMATION_SOURCE_REJECTED');
+  expect(retained?.id).toBe('driver-large-integrity-check');
 });

@@ -12,6 +12,7 @@ import type {
   saveVideoWorkspaceSnapshotWithProjection,
 } from '../../composition/persistence/review-workspaces/store';
 import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
+import { reviewSessionPersistence } from '../../workflows/video-review/session-durable-access';
 import { setLocalePreference, translate } from '../../platform/i18n';
 import {
   loadGalleryCatalogFixture,
@@ -3965,6 +3966,286 @@ it('does not rerender ReviewTimelineBinding on a geometry-independent annotation
     ).toBe('false');
   } finally {
     releasePublication?.();
+    await fixture.cleanup();
+  }
+});
+
+it('avoids root, preview, and lane rerenders on pending/saving transitions with accurate feedback', async () => {
+  const fixture = createEditorFixture(integration);
+  let pendingAdmissionGate: { entered: () => void; held: Promise<void> } | null = null;
+  let releaseAdmission: (() => void) | undefined;
+  let releasePublication: (() => void) | undefined;
+  let drainPromise: Promise<unknown> | undefined;
+  let flushPromise: Promise<unknown> | undefined;
+  let undoPromise: Promise<unknown> | undefined;
+
+  const baseAcquireCheckpointEdit = reviewSessionPersistence.acquireSyncCheckpointEdit;
+  vi.spyOn(reviewSessionPersistence, 'acquireSyncCheckpointEdit').mockImplementation(async () => {
+    const gate = pendingAdmissionGate;
+    if (gate) {
+      pendingAdmissionGate = null;
+      gate.entered();
+      await gate.held;
+    }
+    return baseAcquireCheckpointEdit();
+  });
+
+  const armCheckpointAdmissionGate = () => {
+    let entered!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    pendingAdmissionGate = { entered, held };
+    releaseAdmission = release;
+    return { started, release };
+  };
+
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.flush();
+
+    const source = readFileSync(
+      'apps/extension/src/features/video/project/effect-bundle/fixtures/retained/callout.sniptale-animation.json',
+      'utf8'
+    );
+    const retainedSnapshot = {
+      id: `effect:${'b'.repeat(64)}`,
+      sha256: 'b'.repeat(64),
+      source,
+      schemaVersion: 'sniptale.animation.v1' as const,
+      kind: 'standalone' as const,
+      documentId: 'sniptale-callout',
+      retainedByteLength: new TextEncoder().encode(source).byteLength,
+      assets: [],
+    };
+    await act(async () => {
+      await fixture.liveSession.applyAnnotationEffect({
+        expectedSourceAssetId: 'file',
+        snapshot: retainedSnapshot,
+        instance: {
+          id: 'callout-status-1',
+          snapshotId: retainedSnapshot.id,
+          start: 0.5,
+          end: 2.5,
+          enabled: true,
+          attachment: 'content',
+          transform: { x: 0.2, y: 0.2, width: 0.4, height: 0.2, rotation: 0 },
+          controls: {},
+          anchors: { tip: { x: 0.4, y: 0.4 } },
+          order: 0,
+        },
+        resources: [],
+        signal: new AbortController().signal,
+      });
+    });
+
+    const plate = fixture.host.querySelector<HTMLElement>(
+      '[data-annotation-effect-id="callout-status-1"]'
+    );
+    expect(plate).not.toBeNull();
+    await act(async () => {
+      plate!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+
+    const appearanceTab = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-inspector-tab-motion="sdk:appearance"] [role="tab"]'
+    );
+    expect(appearanceTab).not.toBeNull();
+    await act(async () => appearanceTab!.click());
+    expect(fixture.host.querySelector('[data-section="sdk:appearance"]')).not.toBeNull();
+
+    const autosaveStatus = () =>
+      fixture.host
+        .querySelector<HTMLButtonElement>('[data-ui="autosave-control"] button')
+        ?.getAttribute('aria-label');
+    const inspectorRetryButton = () =>
+      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.retry"]');
+    const inspectorStatusBanner = () =>
+      inspectorRetryButton()?.closest<HTMLDivElement>('aside div[role="status"]') ?? null;
+    const clearSurfaceCounters = () => {
+      integration.editorRender.mockClear();
+      integration.inspectorRender.mockClear();
+      integration.previewRender.mockClear();
+      integration.laneRender.mockClear();
+      integration.timelineRender.mockClear();
+    };
+    const stepOpacity = async () => {
+      const slider = fixture.host.querySelector<HTMLInputElement>(
+        '[data-section="sdk:appearance"] input[type="range"][aria-label="Opacity"]'
+      );
+      expect(slider).not.toBeNull();
+      await act(async () => {
+        slider!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+      });
+      await act(async () => {
+        slider!.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', bubbles: true }));
+      });
+    };
+
+    // Establish committed history baseline and clean idle checkpoint state.
+    await stepOpacity();
+    await act(async () => {
+      await fixture.liveSession.drainAutosave(['content']);
+    });
+    await fixture.flush();
+    expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.saved');
+    expect(inspectorStatusBanner()).toBeNull();
+    expect(inspectorRetryButton()).toBeNull();
+
+    // 1. Mounted edit release with controlled local pending gate (pending: 0 -> 1, saving: false):
+    // keydown starts the field gesture; keyup stages content and immediately drains via publishFields().
+    // Arm the checkpoint admission gate before keyup so the real release hits pending: 0 -> 1 deterministically.
+    const slider = fixture.host.querySelector<HTMLInputElement>(
+      '[data-section="sdk:appearance"] input[type="range"][aria-label="Opacity"]'
+    );
+    expect(slider).not.toBeNull();
+    await act(async () => {
+      slider!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
+    expect(fixture.liveSession.getSnapshot()).toMatchObject({ pending: 0, dirty: false });
+
+    clearSurfaceCounters();
+    const editAdmission = armCheckpointAdmissionGate();
+    await act(async () => {
+      slider!.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', bubbles: true }));
+      await editAdmission.started;
+    });
+    expect(fixture.liveSession.getSnapshot().pending).toBe(1);
+    expect(fixture.liveSession.getSnapshot().saving).toBeFalsy();
+    expect(fixture.liveSession.getSnapshot().dirty).toBe(true);
+    // The mounted keyup commits the field gesture once (editor + preview) without a duplicate
+    // pending-only root rerender and without rerendering timeline or lanes; toolbar stays dirty.
+    expect(integration.editorRender).toHaveBeenCalledTimes(1);
+    expect(integration.previewRender).toHaveBeenCalledTimes(1);
+    expect(integration.laneRender).not.toHaveBeenCalled();
+    expect(integration.timelineRender).not.toHaveBeenCalled();
+    expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.dirty');
+    expect(inspectorStatusBanner()).toBeNull();
+    expect(inspectorRetryButton()).toBeNull();
+
+    await act(async () => {
+      editAdmission.release();
+      drainPromise = fixture.liveSession.drainAutosave(['content']);
+      await drainPromise;
+    });
+    expect(
+      fixture.liveSession.getSnapshot().document.advancedContent.annotationEffects?.instances[0]
+        ?.controls['opacity']
+    ).toBe(98);
+    expect(fixture.liveSession.getSnapshot().pending).toBe(0);
+    expect(fixture.liveSession.getSnapshot().dirty).toBe(true);
+    expect(integration.laneRender).not.toHaveBeenCalled();
+    expect(integration.timelineRender).not.toHaveBeenCalled();
+    expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.dirty');
+    expect(inspectorStatusBanner()).toBeNull();
+    expect(inspectorRetryButton()).toBeNull();
+
+    // 2. Controlled durable publication gate (saving: false -> true -> false):
+    // root, inspector, preview, lanes, and timeline must not rerender; toolbar shows saving only on durable save.
+    const basePublication = fixture.publication.getMockImplementation()!;
+    let publicationStarted!: () => void;
+    const publicationEntered = new Promise<void>((resolve) => {
+      publicationStarted = resolve;
+    });
+    const publicationGate = new Promise<void>((resolve) => {
+      releasePublication = resolve;
+    });
+    fixture.publication.mockImplementationOnce(async (args) => {
+      publicationStarted();
+      await publicationGate;
+      return basePublication(args);
+    });
+
+    clearSurfaceCounters();
+    await act(async () => {
+      flushPromise = fixture.liveSession.flush();
+      await publicationEntered;
+    });
+    expect(fixture.liveSession.getSnapshot().saving).toBe(true);
+    expect(fixture.liveSession.getSnapshot().pending).toBe(0);
+    expect(integration.editorRender).not.toHaveBeenCalled();
+    expect(integration.inspectorRender).not.toHaveBeenCalled();
+    expect(integration.previewRender).not.toHaveBeenCalled();
+    expect(integration.laneRender).not.toHaveBeenCalled();
+    expect(integration.timelineRender).not.toHaveBeenCalled();
+    expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.saving');
+    expect(inspectorStatusBanner()).toBeNull();
+    expect(inspectorRetryButton()).toBeNull();
+
+    await act(async () => {
+      releasePublication?.();
+      await flushPromise;
+    });
+    expect(fixture.liveSession.getSnapshot()).toMatchObject({
+      pending: 0,
+      saving: false,
+      dirty: false,
+      error: null,
+    });
+    expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.saved');
+    expect(inspectorStatusBanner()).toBeNull();
+    expect(inspectorRetryButton()).toBeNull();
+    expect(integration.timelineRender).not.toHaveBeenCalled();
+    expect(integration.laneRender).not.toHaveBeenCalled();
+
+    // 3. Pure local pending transition from a clean saved state (pending: 0 -> 1, dirty: false):
+    // root, inspector, preview, lanes, and timeline stay idle; toolbar stays saved; no failure chrome appears.
+    clearSurfaceCounters();
+    const undoAdmission = armCheckpointAdmissionGate();
+    await act(async () => {
+      undoPromise = fixture.liveSession.history('undo');
+      await undoAdmission.started;
+    });
+    expect(fixture.liveSession.getSnapshot()).toMatchObject({ pending: 1, dirty: false });
+    expect(fixture.liveSession.getSnapshot().saving).toBeFalsy();
+    expect(integration.editorRender).not.toHaveBeenCalled();
+    expect(integration.inspectorRender).not.toHaveBeenCalled();
+    expect(integration.previewRender).not.toHaveBeenCalled();
+    expect(integration.laneRender).not.toHaveBeenCalled();
+    expect(integration.timelineRender).not.toHaveBeenCalled();
+    expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.saved');
+    expect(inspectorStatusBanner()).toBeNull();
+    expect(inspectorRetryButton()).toBeNull();
+
+    await act(async () => {
+      undoAdmission.release();
+      await undoPromise;
+    });
+    expect(fixture.liveSession.getSnapshot()).toMatchObject({ pending: 0, dirty: true });
+    expect(autosaveStatus()).toBe('editor.documentActions.autosaveTitle: common.states.dirty');
+    expect(inspectorStatusBanner()).toBeNull();
+    expect(inspectorRetryButton()).toBeNull();
+
+    // 4. Durable save failure remains visible in both toolbar and inspector recovery chrome.
+    fixture.publication.mockRejectedValueOnce(new Error('Quota'));
+    await act(async () => {
+      await expect(fixture.liveSession.flush()).rejects.toThrow('Quota');
+    });
+    expect(fixture.liveSession.getSnapshot()).toMatchObject({
+      error: 'storage',
+      dirty: true,
+      pending: 0,
+      saving: false,
+    });
+    expect(autosaveStatus()).toBe(
+      'editor.documentActions.autosaveTitle: editor.documentActions.saveErrorTitle'
+    );
+    expect(inspectorStatusBanner()?.textContent).toContain('gallery.videoReview.saveFailed');
+    expect(inspectorRetryButton()).not.toBeNull();
+  } finally {
+    pendingAdmissionGate = null;
+    releaseAdmission?.();
+    releasePublication?.();
+    await drainPromise?.catch(() => undefined);
+    await flushPromise?.catch(() => undefined);
+    await undoPromise?.catch(() => undefined);
     await fixture.cleanup();
   }
 });

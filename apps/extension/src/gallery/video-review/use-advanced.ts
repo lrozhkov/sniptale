@@ -13,7 +13,7 @@ import type {
   QuickEditTrack,
 } from '../../features/video/review/advanced/types';
 import { useReviewAdvancedContent } from './use-advanced-content';
-import { useReviewSnapshot } from './use-session';
+import { useReviewEditorSnapshot } from './use-session';
 
 type Session = ReturnType<
   typeof import('../../workflows/video-review/session').createVideoReviewSession
@@ -24,7 +24,7 @@ type PendingSave = { revision: number; value: QuickEditAdvancedState };
 
 /** UI chrome autosave remains outside user history; rendered content uses the history owner. */
 export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
-  const snapshot = useReviewSnapshot(session);
+  const snapshot = useReviewEditorSnapshot(session);
   const persisted = snapshot.snapshot.workspace.advanced;
   const rawEdits = snapshot.document.edits;
   const previousEdits = useRef<{ session: Session; value: ReviewDocument['edits'] } | null>(null);

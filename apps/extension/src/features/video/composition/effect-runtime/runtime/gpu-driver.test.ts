@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as animationTemplate from '@sniptale/runtime-contracts/animation-template';
+import { verifyRuntimeAnimationSource } from '../../../../../contracts/effect-runtime/animation';
 import { createEffectRuntimeFailure } from '../../../../../contracts/effect-runtime/identity';
 import type {
   EffectRuntimeErrorCode,
@@ -376,4 +378,56 @@ it('retains the first GPU preparation failure when a concurrent frame returns ci
   await f.complete(1, 'circuitOpen');
   await f.complete(0, 'timeout');
   await rejection;
+});
+
+it('reuses a retained verified >2MiB animation package without reparsing during GPU frame preparation', async () => {
+  const largeSource =
+    JSON.stringify({
+      format: 'sniptale-animation',
+      version: 1,
+      id: 'gpu-large-verified',
+      label: { en: 'GPU large verified' },
+      controls: [],
+      bindings: [],
+      resources: [],
+      animation: { v: '5.12.2', w: 8, h: 8, fr: 30, ip: 0, op: 30, assets: [], layers: [] },
+    }) + ' '.repeat(2 * 1024 * 1024 + 64);
+  const largeSha256 = createHash('sha256').update(largeSource).digest('hex');
+  expect(Buffer.byteLength(largeSource, 'utf8')).toBeGreaterThan(2 * 1024 * 1024);
+
+  const retained = await verifyRuntimeAnimationSource(largeSource, largeSha256);
+  expect(retained).not.toBeNull();
+  expect(Object.isFrozen(retained)).toBe(true);
+
+  const largePlan = (id: string): EffectRuntimeFramePlan => ({
+    ...plan(id),
+    snapshotId: 'effect:' + largeSha256,
+    documentSha256: largeSha256,
+    documentSource: largeSource,
+  });
+  const ledger = createEffectRuntimeGpuFrameLedger(undefined, 2);
+  const owner = executor(new Bitmap());
+  const bitmaps: Bitmap[] = [];
+  owner.prepareGpuFrame = async (request) => {
+    const bitmap = new Bitmap();
+    bitmaps.push(bitmap);
+    return executor(bitmap).prepareGpuFrame!(request);
+  };
+
+  const parse = vi.spyOn(animationTemplate, 'parseAnimationTemplateSource');
+  try {
+    const frames = await prepareEffectRuntimeGpuFramePlans({
+      executor: owner,
+      plans: [largePlan('gpu-large-a'), largePlan('gpu-large-b')],
+      ledger,
+    });
+    expect([...frames.keys()]).toEqual(['gpu-large-a', 'gpu-large-b']);
+    expect(parse).not.toHaveBeenCalled();
+    for (const frame of frames.values()) frame.dispose();
+  } finally {
+    parse.mockRestore();
+  }
+  for (const bitmap of bitmaps) expect(bitmap.close).toHaveBeenCalledOnce();
+  expect(ledger.snapshot().liveDecodedRasterBytes).toBe(0);
+  expect(retained?.id).toBe('gpu-large-verified');
 });

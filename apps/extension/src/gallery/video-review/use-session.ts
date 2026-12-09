@@ -195,6 +195,119 @@ export function useReviewSnapshot(session: Session) {
   return view;
 }
 
+type ReviewSessionSnapshot = ReturnType<Session['getSnapshot']>;
+
+/** Root editor projection excluding transient pending/saving status transitions. */
+export type ReviewEditorSnapshot = Omit<ReviewSessionSnapshot, 'pending' | 'saving'>;
+
+/** Save-status projection subscribed independently by toolbar and inspector feedback chrome. */
+export type ReviewSessionSaveStatus = Pick<
+  ReviewSessionSnapshot,
+  'autosaveEnabled' | 'dirty' | 'error' | 'pending'
+> & {
+  saving: boolean;
+};
+
+/** Root editor subscription that ignores pending-only and saving-only session emits. */
+export function useReviewEditorSnapshot(session: Session): ReviewEditorSnapshot {
+  const cached = useRef<{
+    session: Session;
+    projected: ReviewEditorSnapshot;
+  } | null>(null);
+  const getSnapshot = useCallback((): ReviewEditorSnapshot => {
+    const current = session.getSnapshot();
+    const previous = cached.current;
+    if (
+      previous &&
+      previous.session === session &&
+      Object.is(previous.projected.snapshot, current.snapshot) &&
+      Object.is(previous.projected.document, current.document) &&
+      Object.is(previous.projected.autosaveEnabled, current.autosaveEnabled) &&
+      Object.is(previous.projected.dirty, current.dirty) &&
+      Object.is(previous.projected.error, current.error)
+    ) {
+      return previous.projected;
+    }
+    const projected: ReviewEditorSnapshot = {
+      snapshot: current.snapshot,
+      document: current.document,
+      autosaveEnabled: current.autosaveEnabled,
+      dirty: current.dirty,
+      error: current.error,
+    };
+    cached.current = { session, projected };
+    return projected;
+  }, [session]);
+  const snapshot = useSyncExternalStore(session.subscribe, getSnapshot, getSnapshot);
+  const previousEdits = useRef<{
+    session: Session;
+    key: string;
+    edits: ReviewEditorSnapshot['document']['edits'];
+  } | null>(null);
+  const edits = useMemo(() => {
+    const key = JSON.stringify(snapshot.document.edits);
+    if (previousEdits.current?.session === session && previousEdits.current.key === key)
+      return previousEdits.current.edits;
+    previousEdits.current = { session, key, edits: snapshot.document.edits };
+    return snapshot.document.edits;
+  }, [session, snapshot.document.edits]);
+  // A content-only save must not rebuild every timeline map or restart recording-history readers.
+  const view = useMemo<ReviewEditorSnapshot>(
+    () =>
+      edits === snapshot.document.edits
+        ? snapshot
+        : {
+            ...snapshot,
+            document: { ...snapshot.document, edits },
+          },
+    [snapshot, edits]
+  );
+  useEffect(() => {
+    const protect = (event: BeforeUnloadEvent) => {
+      if (!session.getSnapshot().dirty) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', protect);
+    return () => window.removeEventListener('beforeunload', protect);
+  }, [session]);
+  return view;
+}
+
+/** Independent reactive save-status subscription for toolbar and inspector feedback chrome. */
+export function useReviewSessionSaveStatus(session: Session): ReviewSessionSaveStatus {
+  const cached = useRef<{
+    session: Session;
+    status: ReviewSessionSaveStatus;
+  } | null>(null);
+  const getSnapshot = useCallback((): ReviewSessionSaveStatus => {
+    const current = session.getSnapshot();
+    const saving = current.saving === true;
+    const previous = cached.current;
+    if (
+      previous &&
+      previous.session === session &&
+      Object.is(previous.status.autosaveEnabled, current.autosaveEnabled) &&
+      Object.is(previous.status.dirty, current.dirty) &&
+      Object.is(previous.status.error, current.error) &&
+      Object.is(previous.status.pending, current.pending) &&
+      Object.is(previous.status.saving, saving)
+    ) {
+      return previous.status;
+    }
+    const status: ReviewSessionSaveStatus = {
+      autosaveEnabled: current.autosaveEnabled,
+      dirty: current.dirty,
+      error: current.error,
+      pending: current.pending,
+      saving,
+    };
+    cached.current = { session, status };
+    return status;
+  }, [session]);
+  return useSyncExternalStore(session.subscribe, getSnapshot, getSnapshot);
+}
+
 function useComposerUnloadProtection(latest: RefObject<{ dirty: boolean }>) {
   useEffect(() => {
     const protect = (event: BeforeUnloadEvent) => {

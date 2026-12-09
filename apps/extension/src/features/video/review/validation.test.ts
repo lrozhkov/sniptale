@@ -1,7 +1,8 @@
-import { replayReviewHistory } from './document';
-import { expect, it } from 'vitest';
+import { equalAdvancedContentValue, replayReviewHistory } from './document';
+import { expect, it, vi } from 'vitest';
 import {
   getAdmittedReviewOperation,
+  isAdmittedImmutableReviewValue,
   parseReviewAnnotation,
   parseReviewDocumentBaseline,
   parseReviewOperation,
@@ -873,4 +874,228 @@ it('parses timelineDeleteBatch operations, enforces bounds and flags, and accoun
   expect(parseReviewOperation({ ...valid, preserveVisualAnchors: undefined }, 12)).toBeNull();
   expect(parseReviewOperation({ ...valid, before: null }, 12)).toBeNull();
   expect(parseReviewOperation({ ...valid, after: null }, 12)).toBeNull();
+});
+
+it('admits only retained advancedContent/timelineDeleteBatch roots for zero-descriptor equality', () => {
+  const makeContentWithPresses = (count: number) => {
+    const content = createQuickEditAdvancedContent();
+    content.interactionTimeline = {
+      presses: Array.from({ length: count }, (_, index) => ({
+        id: `press-${index}`,
+        family: 'mouse' as const,
+        start: index * 0.15,
+        end: index * 0.15 + 0.1,
+        button: 0,
+        x: 0.4,
+        y: 0.6,
+        label: 'Click',
+      })),
+      overrides: [],
+    };
+    return content;
+  };
+  const collectObjects = (root: unknown): object[] => {
+    const seen = new Set<object>();
+    const stack: unknown[] = [root];
+    while (stack.length > 0) {
+      const current = stack.pop();
+      if (current === null || typeof current !== 'object' || seen.has(current)) continue;
+      seen.add(current);
+      for (const child of Object.values(current)) stack.push(child);
+    }
+    return [...seen];
+  };
+
+  const before = makeContentWithPresses(16);
+  const after = { ...before, actionsEnabled: false };
+  const raw = { id: 'admitted-equality', at: 1, target: 'advancedContent', before, after };
+  const retained = parseReviewOperation(raw, 10);
+  const twin = parseReviewOperation({ ...raw, id: 'admitted-equality-twin' }, 10);
+  const transient = parseReviewOperation(raw, 10, 'transient');
+  const largeBefore = makeContentWithPresses(64);
+  const largeRetained = parseReviewOperation(
+    {
+      id: 'admitted-equality-large',
+      at: 2,
+      target: 'advancedContent',
+      before: largeBefore,
+      after: { ...largeBefore, actionsEnabled: false },
+    },
+    10
+  );
+  const cut = {
+    id: 'cut-admitted',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const rawBatch = {
+    id: 'admitted-batch',
+    at: 3,
+    target: 'timelineDeleteBatch',
+    edits: [{ before: cut, after: null }],
+    before,
+    after,
+    preserveFocusAnchors: true,
+    preserveVisualAnchors: true,
+  };
+  const batchRetained = parseReviewOperation(rawBatch, 10);
+  const batchTransient = parseReviewOperation(rawBatch, 10, 'transient');
+  const retainedAnnotation = parseReviewOperation(
+    { id: 'admitted-annotation', at: 4, target: 'annotation', before: null, after: annotation },
+    10
+  );
+  if (
+    retained?.target !== 'advancedContent' ||
+    twin?.target !== 'advancedContent' ||
+    transient?.target !== 'advancedContent' ||
+    largeRetained?.target !== 'advancedContent' ||
+    batchRetained?.target !== 'timelineDeleteBatch' ||
+    batchTransient?.target !== 'timelineDeleteBatch' ||
+    retainedAnnotation?.target !== 'annotation'
+  ) {
+    throw new Error('Invalid admitted advancedContent proof');
+  }
+
+  // Deep freeze still covers the entire retained graph, while WeakSet admission stays O(1) root-only.
+  expect(Object.isFrozen(retained.before.interactionTimeline?.presses[0])).toBe(true);
+  expect(Object.isFrozen(transient.before)).toBe(false);
+  expect(isAdmittedImmutableReviewValue(retained)).toBe(false);
+  expect(isAdmittedImmutableReviewValue(retained.before)).toBe(true);
+  expect(isAdmittedImmutableReviewValue(retained.after)).toBe(true);
+  expect(isAdmittedImmutableReviewValue(retained.before.interactionTimeline)).toBe(false);
+  expect(isAdmittedImmutableReviewValue(retained.before.interactionTimeline?.presses[0])).toBe(
+    false
+  );
+  expect(isAdmittedImmutableReviewValue(retained.after.audio)).toBe(false);
+  expect(isAdmittedImmutableReviewValue(batchRetained)).toBe(false);
+  expect(isAdmittedImmutableReviewValue(batchRetained.before)).toBe(true);
+  expect(isAdmittedImmutableReviewValue(batchRetained.after)).toBe(true);
+  expect(isAdmittedImmutableReviewValue(batchRetained.edits)).toBe(false);
+  expect(isAdmittedImmutableReviewValue(batchRetained.before.audio)).toBe(false);
+  expect(isAdmittedImmutableReviewValue(batchTransient.before)).toBe(false);
+  expect(isAdmittedImmutableReviewValue(batchTransient.after)).toBe(false);
+  expect(isAdmittedImmutableReviewValue(retainedAnnotation)).toBe(false);
+  expect(isAdmittedImmutableReviewValue(retainedAnnotation.after)).toBe(false);
+  expect(isAdmittedImmutableReviewValue(transient)).toBe(false);
+  expect(isAdmittedImmutableReviewValue(transient.before)).toBe(false);
+  expect(isAdmittedImmutableReviewValue(transient.after)).toBe(false);
+  expect(isAdmittedImmutableReviewValue(null)).toBe(false);
+  expect(isAdmittedImmutableReviewValue('primitive')).toBe(false);
+
+  // Deterministic O(1) registration bound: growing the nested graph never adds per-object entries.
+  const retainedNodes = collectObjects(retained);
+  const largeNodes = collectObjects(largeRetained);
+  expect(retainedNodes.every((node) => Object.isFrozen(node))).toBe(true);
+  expect(largeNodes.length).toBeGreaterThan(retainedNodes.length + 40);
+  const admittedInRetained = retainedNodes.filter((node) => isAdmittedImmutableReviewValue(node));
+  const admittedInLarge = largeNodes.filter((node) => isAdmittedImmutableReviewValue(node));
+  const admittedInBatch = collectObjects(batchRetained).filter((node) =>
+    isAdmittedImmutableReviewValue(node)
+  );
+  const admittedInAnnotation = collectObjects(retainedAnnotation).filter((node) =>
+    isAdmittedImmutableReviewValue(node)
+  );
+  expect(admittedInRetained).toHaveLength(2);
+  expect(new Set(admittedInRetained)).toEqual(new Set([retained.before, retained.after]));
+  expect(admittedInLarge).toHaveLength(2);
+  expect(new Set(admittedInLarge)).toEqual(new Set([largeRetained.before, largeRetained.after]));
+  expect(admittedInBatch).toHaveLength(2);
+  expect(new Set(admittedInBatch)).toEqual(new Set([batchRetained.before, batchRetained.after]));
+  expect(admittedInAnnotation).toHaveLength(0);
+
+  const descriptors = vi.spyOn(Object, 'getOwnPropertyDescriptor');
+  try {
+    expect(equalAdvancedContentValue(retained.before, twin.before)).toBe(true);
+    expect(equalAdvancedContentValue(retained.before, retained.after)).toBe(false);
+    expect(descriptors).not.toHaveBeenCalled();
+  } finally {
+    descriptors.mockRestore();
+  }
+
+  // Root pairs remain cached for replay, while arbitrary nested nodes compare fresh.
+  const cacheKeys = vi.spyOn(Object, 'keys');
+  try {
+    expect(equalAdvancedContentValue(retained.before, twin.before)).toBe(true);
+    expect(cacheKeys).not.toHaveBeenCalled();
+    expect(
+      equalAdvancedContentValue(
+        retained.before.interactionTimeline,
+        twin.before.interactionTimeline
+      )
+    ).toBe(true);
+    expect(cacheKeys).toHaveBeenCalled();
+    cacheKeys.mockClear();
+    expect(
+      equalAdvancedContentValue(
+        retained.before.interactionTimeline,
+        twin.before.interactionTimeline
+      )
+    ).toBe(true);
+    expect(cacheKeys).toHaveBeenCalled();
+  } finally {
+    cacheKeys.mockRestore();
+  }
+
+  // Replay preserves before-mismatch and no-op rejection on admitted roots.
+  expect(replayReviewHistory([retained], 1, source, retained.before).advancedContent).toBe(
+    retained.after
+  );
+  expect(() => replayReviewHistory([retained], 1, source, retained.after)).toThrow(
+    'does not match'
+  );
+  const noopRetained = parseReviewOperation({ ...raw, id: 'admitted-noop', after: before }, 10);
+  if (noopRetained?.target !== 'advancedContent') throw new Error('Invalid no-op proof');
+  expect(() => replayReviewHistory([noopRetained], 1, source, noopRetained.before)).toThrow(
+    'no change'
+  );
+
+  expect(equalAdvancedContentValue(transient.before, retained.before)).toBe(true);
+  transient.before.audio.original.volume = 0.25;
+  expect(equalAdvancedContentValue(transient.before, retained.before)).toBe(false);
+
+  const externalShallow = Object.freeze(structuredClone(retained.before));
+  expect(getAdmittedReviewOperation(externalShallow, 10)).toBeNull();
+  expect(isAdmittedImmutableReviewValue(externalShallow)).toBe(false);
+  expect(equalAdvancedContentValue(externalShallow, retained.before)).toBe(true);
+  externalShallow.audio.original.volume = 0.5;
+  expect(equalAdvancedContentValue(externalShallow, retained.before)).toBe(false);
+
+  let dynamicVolume = retained.before.audio.original.volume;
+  const externalAccessor = Object.freeze({
+    ...structuredClone(retained.before),
+    audio: Object.freeze({
+      ...structuredClone(retained.before.audio),
+      original: Object.freeze({
+        ...structuredClone(retained.before.audio.original),
+        get volume() {
+          return dynamicVolume;
+        },
+      }),
+    }),
+  });
+  expect(isAdmittedImmutableReviewValue(externalAccessor)).toBe(false);
+  expect(equalAdvancedContentValue(externalAccessor, retained.before)).toBe(true);
+  dynamicVolume = 0.25;
+  expect(equalAdvancedContentValue(externalAccessor, retained.before)).toBe(false);
+
+  const deepFreeze = <T>(value: T): T => {
+    if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+      for (const child of Object.values(value)) deepFreeze(child);
+      Object.freeze(value);
+    }
+    return value;
+  };
+  const externalDeep = deepFreeze(structuredClone(retained.before));
+  expect(isAdmittedImmutableReviewValue(externalDeep)).toBe(false);
+  expect(equalAdvancedContentValue(externalDeep, retained.before)).toBe(true);
+  const keys = vi.spyOn(Object, 'keys');
+  try {
+    expect(equalAdvancedContentValue(externalDeep, retained.before)).toBe(true);
+    expect(keys).toHaveBeenCalled();
+  } finally {
+    keys.mockRestore();
+  }
 });

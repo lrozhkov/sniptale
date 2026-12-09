@@ -26,6 +26,7 @@ import {
   applyReviewOperation,
   CANONICAL_REVIEW_EDIT_FLAGS,
   createReviewAdvancedContentOperation,
+  equalAdvancedContentValue,
   replayReviewHistory,
   ReviewHistoryError,
 } from './document';
@@ -963,6 +964,155 @@ it('preserves repeated immutable no-change and before-mismatch refusals', () => 
     ).toThrowError('Review operation does not match the current document.');
   }
 });
+
+function nestedAdmittedContentTransition() {
+  const before = createQuickEditAdvancedContent();
+  before.interactionTimeline = {
+    presses: Array.from({ length: 24 }, (_, index) => ({
+      id: `synthetic-press-${index}`,
+      family: 'mouse' as const,
+      start: index * 0.4,
+      end: index * 0.4 + 0.2,
+      button: 0,
+      x: 0.5,
+      y: 0.5,
+      label: 'Click',
+    })),
+    overrides: [],
+  };
+  before.annotationEffects = {
+    enabled: true,
+    instances: [
+      {
+        id: 'synthetic-frame',
+        snapshotId: `effect:${'a'.repeat(64)}`,
+        enabled: true,
+        start: 1,
+        end: 5,
+        attachment: 'content',
+        transform: { x: 0.1, y: 0.1, width: 0.4, height: 0.4, rotation: 0 },
+        controls: { radius: 8 },
+        order: 0,
+      },
+    ],
+  };
+  const after: QuickEditAdvancedContent = {
+    ...before,
+    annotationEffects: {
+      ...before.annotationEffects,
+      instances: [
+        {
+          ...before.annotationEffects.instances[0]!,
+          controls: { radius: 9 },
+        },
+      ],
+    },
+  };
+  const operation = parseReviewOperation(
+    { id: 'admitted-nested-op', at: 1, target: 'advancedContent', before, after },
+    source.duration
+  );
+  const twin = parseReviewOperation(
+    { id: 'admitted-nested-twin', at: 1, target: 'advancedContent', before, after },
+    source.duration
+  );
+  const noop = parseReviewOperation(
+    {
+      id: 'admitted-nested-noop',
+      at: 2,
+      target: 'advancedContent',
+      before: structuredClone(before),
+      after: structuredClone(before),
+    },
+    source.duration
+  );
+  if (
+    operation?.target !== 'advancedContent' ||
+    twin?.target !== 'advancedContent' ||
+    noop?.target !== 'advancedContent'
+  )
+    throw new Error('Invalid nested admitted proof');
+  const document = { ...replayReviewHistory([], 0, source), advancedContent: twin.before };
+  return { operation, noop, document };
+}
+
+it('avoids descriptor recursion on first equality of parser-admitted deeply frozen advancedContent operations', () => {
+  const { operation, noop, document } = nestedAdmittedContentTransition();
+  expect(operation.before).not.toBe(document.advancedContent);
+  expect(noop.before).not.toBe(noop.after);
+  const descriptors = vi.spyOn(Object, 'getOwnPropertyDescriptor');
+  try {
+    expect(
+      createReviewAdvancedContentOperation({
+        id: 'first-op',
+        at: 3,
+        before: operation.before,
+        after: operation.after,
+      })
+    ).toEqual({
+      id: 'first-op',
+      at: 3,
+      target: 'advancedContent',
+      before: operation.before,
+      after: operation.after,
+    });
+    expect(applyReviewOperation(document, operation, source).advancedContent).toBe(operation.after);
+    expect(
+      createReviewAdvancedContentOperation({
+        id: 'noop-op',
+        at: 4,
+        before: noop.before,
+        after: noop.after,
+      })
+    ).toBeNull();
+    expect(() =>
+      applyReviewOperation(document, { ...operation, after: operation.before }, source)
+    ).toThrowError('Review operation has no change.');
+    expect(() =>
+      applyReviewOperation({ ...document, advancedContent: operation.after }, operation, source)
+    ).toThrowError('Review operation does not match the current document.');
+    expect(descriptors).not.toHaveBeenCalled();
+  } finally {
+    descriptors.mockRestore();
+  }
+});
+
+it.each(['mutable', 'shallow-frozen', 'accessor'] as const)(
+  'rechecks %s content on repeated equalAdvancedContentValue and createReviewAdvancedContentOperation calls',
+  (kind) => {
+    const { operation } = nestedAdmittedContentTransition();
+    const content = structuredClone(operation.before);
+    let audio = content.audio;
+    const candidate =
+      kind === 'accessor'
+        ? Object.freeze(
+            Object.defineProperty({ ...content }, 'audio', { enumerable: true, get: () => audio })
+          )
+        : kind === 'shallow-frozen'
+          ? Object.freeze(content)
+          : content;
+    expect(equalAdvancedContentValue(candidate, operation.before)).toBe(true);
+    expect(
+      createReviewAdvancedContentOperation({
+        id: 'before-mutation',
+        at: 1,
+        before: candidate,
+        after: operation.before,
+      })
+    ).toBeNull();
+    if (kind === 'accessor') audio = { ...audio, original: { ...audio.original, volume: 0.25 } };
+    else content.audio.original.volume = 0.25;
+    expect(equalAdvancedContentValue(candidate, operation.before)).toBe(false);
+    expect(
+      createReviewAdvancedContentOperation({
+        id: 'after-mutation',
+        at: 2,
+        before: candidate,
+        after: operation.before,
+      })?.target
+    ).toBe('sourceAudio');
+  }
+);
 
 it.each(['source', 'result'] as const)(
   'keeps %s visual elements intact when a CUT is moved or removed',

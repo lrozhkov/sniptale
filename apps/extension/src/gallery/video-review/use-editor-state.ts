@@ -43,7 +43,7 @@ import type {
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 import { useReviewBackgroundImport } from './use-review-background';
 import { useReviewSourceStyles } from './use-source-styles';
-import { useReviewComposer, useReviewSnapshot, type LoadedReview } from './use-session';
+import { useReviewComposer, useReviewEditorSnapshot, type LoadedReview } from './use-session';
 import { useReviewExport } from './use-export';
 import { useReviewAdvanced } from './use-advanced';
 import {
@@ -624,7 +624,7 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
 /** Owns the review session and local selection state. */
 function useReviewEditorBase(resource: LoadedReview) {
   const { session, source } = resource;
-  const rawSnapshot = useReviewSnapshot(session);
+  const rawSnapshot = useReviewEditorSnapshot(session);
   const previousDocument = useRef<{
     session: LoadedReview['session'];
     value: typeof rawSnapshot.document;

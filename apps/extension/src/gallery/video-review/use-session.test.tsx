@@ -10,7 +10,14 @@ import {
   parseVideoWorkspaceDraft,
 } from '../../composition/persistence/review-workspaces/parser';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
-import { useReviewComposer, useReviewSnapshot } from './use-session';
+import {
+  useReviewComposer,
+  useReviewEditorSnapshot,
+  useReviewSessionSaveStatus,
+  useReviewSnapshot,
+  type ReviewEditorSnapshot,
+  type ReviewSessionSaveStatus,
+} from './use-session';
 
 const sessions: ReturnType<typeof createVideoReviewSession>[] = [];
 let root: Root;
@@ -21,7 +28,11 @@ const annotation = {
   text: 'Final dictated text',
   anchor: { kind: 'point' as const, time: 1 },
 };
-function setup() {
+function setup(options?: {
+  acquireSyncCheckpointEdit?: NonNullable<
+    Parameters<typeof createVideoReviewSession>[1]
+  >['acquireSyncCheckpointEdit'];
+}) {
   let snapshot: VideoWorkspaceSnapshot = {
     workspace: {
       aggregateId: 'recording:r',
@@ -38,6 +49,9 @@ function setup() {
     draft: null,
   };
   const deps = {
+    ...(options?.acquireSyncCheckpointEdit
+      ? { acquireSyncCheckpointEdit: options.acquireSyncCheckpointEdit }
+      : {}),
     saveVideoWorkspaceDraft: vi.fn(async (args) => {
       snapshot = {
         ...snapshot,
@@ -432,4 +446,314 @@ it('switches existing edits by discarding unchanged, committing modified, and re
   });
   expect(composer.annotation).toBeNull();
   expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(3);
+});
+
+type ReviewSession = ReturnType<typeof createVideoReviewSession>;
+type ReviewSessionFullSnapshot = ReturnType<ReviewSession['getSnapshot']>;
+
+function createCheckpointAdmissionGate() {
+  let pendingGate: { entered: () => void; held: Promise<void> } | null = null;
+  let releaseCurrent: (() => void) | null = null;
+  const acquireSyncCheckpointEdit = vi.fn(async () => {
+    const gate = pendingGate;
+    if (gate) {
+      pendingGate = null;
+      gate.entered();
+      await gate.held;
+    }
+    return { release: async () => undefined };
+  });
+  return {
+    acquireSyncCheckpointEdit,
+    arm() {
+      let entered!: () => void;
+      let release!: () => void;
+      const started = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      pendingGate = { entered, held };
+      releaseCurrent = release;
+      return {
+        started,
+        release: () => {
+          release();
+          if (releaseCurrent === release) releaseCurrent = null;
+        },
+      };
+    },
+    releaseAll() {
+      releaseCurrent?.();
+      releaseCurrent = null;
+      pendingGate = null;
+    },
+  };
+}
+
+it('keeps global useReviewSnapshot returning full pending and saving status', async () => {
+  const checkpoint = createCheckpointAdmissionGate();
+  const { session, deps } = setup({
+    acquireSyncCheckpointEdit: checkpoint.acquireSyncCheckpointEdit,
+  });
+  let latest!: ReviewSessionFullSnapshot;
+  let renders = 0;
+  function GlobalConsumer() {
+    renders += 1;
+    latest = useReviewSnapshot(session);
+    return null;
+  }
+  act(() => root.render(<GlobalConsumer />));
+  expect(latest).toMatchObject({
+    autosaveEnabled: true,
+    dirty: false,
+    error: null,
+    pending: 0,
+  });
+
+  let commitPromise: Promise<unknown> | undefined;
+  let flushPromise: Promise<unknown> | undefined;
+  let releasePublication: (() => void) | undefined;
+  try {
+    renders = 0;
+    const admission = checkpoint.arm();
+    await act(async () => {
+      commitPromise = session.commit({
+        id: 'global-snapshot-op',
+        at: 2,
+        target: 'annotation',
+        before: null,
+        after: annotation,
+      });
+      await admission.started;
+    });
+    expect(session.getSnapshot().pending).toBe(1);
+    expect(latest.pending).toBe(1);
+    expect(latest.saving).toBeFalsy();
+    expect(renders).toBe(1);
+
+    await act(async () => {
+      admission.release();
+      await commitPromise;
+    });
+    expect(latest).toMatchObject({ pending: 0, dirty: true });
+
+    renders = 0;
+    const publication = gatePublication(deps);
+    releasePublication = publication.release;
+    await act(async () => {
+      flushPromise = session.flush();
+      await publication.started;
+    });
+    expect(session.getSnapshot().saving).toBe(true);
+    expect(latest.saving).toBe(true);
+    expect(latest.pending).toBe(0);
+    expect(renders).toBe(1);
+
+    await act(async () => {
+      publication.release();
+      await flushPromise;
+    });
+    expect(latest).toMatchObject({ pending: 0, saving: false, dirty: false, error: null });
+  } finally {
+    checkpoint.releaseAll();
+    releasePublication?.();
+    await commitPromise?.catch(() => undefined);
+    await flushPromise?.catch(() => undefined);
+  }
+});
+
+it('omits pending/saving from useReviewEditorSnapshot while useReviewSessionSaveStatus updates', async () => {
+  const checkpoint = createCheckpointAdmissionGate();
+  const { session: nextSession } = setup();
+  const { session, deps } = setup({
+    acquireSyncCheckpointEdit: checkpoint.acquireSyncCheckpointEdit,
+  });
+
+  let latestRoot!: ReviewEditorSnapshot;
+  let latestStatus!: ReviewSessionSaveStatus;
+  let rootRenders = 0;
+  let statusRenders = 0;
+
+  function EditorRootProbe({ activeSession }: { activeSession: ReviewSession }) {
+    rootRenders += 1;
+    latestRoot = useReviewEditorSnapshot(activeSession);
+    return null;
+  }
+  function SaveStatusProbe({ activeSession }: { activeSession: ReviewSession }) {
+    statusRenders += 1;
+    latestStatus = useReviewSessionSaveStatus(activeSession);
+    return null;
+  }
+
+  act(() =>
+    root.render(
+      <>
+        <EditorRootProbe activeSession={session} />
+        <SaveStatusProbe activeSession={session} />
+      </>
+    )
+  );
+  expect('pending' in latestRoot).toBe(false);
+  expect('saving' in latestRoot).toBe(false);
+  expect(latestStatus).toEqual({
+    autosaveEnabled: true,
+    dirty: false,
+    error: null,
+    pending: 0,
+    saving: false,
+  });
+
+  let commitPromise: Promise<unknown> | undefined;
+  let flushPromise: Promise<unknown> | undefined;
+  let releasePublication: (() => void) | undefined;
+  try {
+    // 1. Local pending-only transition (pending: 0 -> 1) must not rerender the root projection.
+    rootRenders = 0;
+    statusRenders = 0;
+    const admission = checkpoint.arm();
+    await act(async () => {
+      commitPromise = session.commit({
+        id: 'root-projection-op-1',
+        at: 2,
+        target: 'annotation',
+        before: null,
+        after: annotation,
+      });
+      await admission.started;
+    });
+    expect(session.getSnapshot().pending).toBe(1);
+    expect(session.getSnapshot().saving).toBeFalsy();
+    expect(rootRenders).toBe(0);
+    expect(statusRenders).toBe(1);
+    expect(latestStatus).toEqual({
+      autosaveEnabled: true,
+      dirty: false,
+      error: null,
+      pending: 1,
+      saving: false,
+    });
+
+    // Releasing admission commits snapshot/document/dirty -> root projection updates once.
+    await act(async () => {
+      admission.release();
+      await commitPromise;
+    });
+    expect(rootRenders).toBe(1);
+    expect(latestRoot.dirty).toBe(true);
+    expect(latestRoot.document.annotations).toEqual([annotation]);
+    expect(latestStatus).toEqual({
+      autosaveEnabled: true,
+      dirty: true,
+      error: null,
+      pending: 0,
+      saving: false,
+    });
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
+
+    // 2. Durable saving-only transition (saving: false -> true) must not rerender the root projection.
+    rootRenders = 0;
+    statusRenders = 0;
+    const publication = gatePublication(deps);
+    releasePublication = publication.release;
+    await act(async () => {
+      flushPromise = session.flush();
+      await publication.started;
+    });
+    expect(session.getSnapshot().saving).toBe(true);
+    expect(session.getSnapshot().pending).toBe(0);
+    expect(rootRenders).toBe(0);
+    expect(statusRenders).toBe(1);
+    expect(latestStatus).toEqual({
+      autosaveEnabled: true,
+      dirty: true,
+      error: null,
+      pending: 0,
+      saving: true,
+    });
+
+    await act(async () => {
+      publication.release();
+      await flushPromise;
+    });
+    expect(rootRenders).toBe(1);
+    expect(latestRoot.dirty).toBe(false);
+    expect(latestStatus).toEqual({
+      autosaveEnabled: true,
+      dirty: false,
+      error: null,
+      pending: 0,
+      saving: false,
+    });
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true);
+
+    // 3. Autosave preference and durable save failures still update both root projection and status.
+    rootRenders = 0;
+    statusRenders = 0;
+    act(() => session.setAutosaveEnabled(false));
+    expect(rootRenders).toBe(1);
+    expect(statusRenders).toBe(1);
+    expect(latestRoot.autosaveEnabled).toBe(false);
+    expect(latestStatus.autosaveEnabled).toBe(false);
+
+    act(() => session.setAutosaveEnabled(true));
+    expect(latestRoot.autosaveEnabled).toBe(true);
+    expect(latestStatus.autosaveEnabled).toBe(true);
+
+    const edited = { ...annotation, text: 'After durable failure' };
+    await act(async () => {
+      await session.commit({
+        id: 'root-projection-op-2',
+        at: 3,
+        target: 'annotation',
+        before: annotation,
+        after: edited,
+      });
+    });
+    const failedPublication = gatePublication(deps, 'failed');
+    releasePublication = failedPublication.release;
+    await act(async () => {
+      flushPromise = session.flush();
+      await failedPublication.started;
+    });
+    await act(async () => {
+      failedPublication.release();
+      await expect(flushPromise).rejects.toThrow('Quota after unmount');
+    });
+    expect(latestRoot.error).toBe('storage');
+    expect(latestRoot.dirty).toBe(true);
+    expect(latestStatus).toEqual({
+      autosaveEnabled: true,
+      dirty: true,
+      error: 'storage',
+      pending: 0,
+      saving: false,
+    });
+
+    // 4. Switching sessions in place never returns stale cached projections or mixes session status.
+    act(() =>
+      root.render(
+        <>
+          <EditorRootProbe activeSession={nextSession} />
+          <SaveStatusProbe activeSession={nextSession} />
+        </>
+      )
+    );
+    expect(latestRoot.dirty).toBe(false);
+    expect(latestRoot.error).toBeNull();
+    expect(latestRoot.document.annotations).toEqual([]);
+    expect(latestStatus).toEqual({
+      autosaveEnabled: true,
+      dirty: false,
+      error: null,
+      pending: 0,
+      saving: false,
+    });
+  } finally {
+    checkpoint.releaseAll();
+    releasePublication?.();
+    await commitPromise?.catch(() => undefined);
+    await flushPromise?.catch(() => undefined);
+  }
 });
