@@ -10,12 +10,14 @@ import {
   createQuickEditSpotlight,
 } from '../../project/scene/focus-appearance';
 import { buildReviewTimeMap } from '../timeline';
+import { projectReviewFocus } from '../focus-edits';
 import { anchorReviewVisual, anchorReviewVisualSource } from '../visual-anchor';
 import { createQuickEditZoomRegion } from './zoom';
 import {
   MAX_QUICK_EDIT_FOCUS_KEYS,
   MIN_FOCUS_KEY_GAP,
   authorQuickEditFocusKeyAtPhase,
+  cameraTranslation,
   canAuthorQuickEditFocusKeyAtPhase,
   cloneQuickEditFocusKeys,
   createQuickEditFocusKeyAtPhase,
@@ -325,6 +327,230 @@ describe('parseQuickEditFocusKeys', () => {
 });
 
 describe('family evaluators and exact two-sided boundaries', () => {
+  it('keeps nonzero matching velocity through a smooth intermediate key in every focus family', () => {
+    const base = createQuickEditZoomRegion({ id: 'path', at: 0, duration: 8 });
+    const times = [0, 0.35, 1];
+    const values = [0.2, 0.4, 0.7];
+    const area = (x: number) => ({ x, y: 0.2, width: 0.2, height: 0.2 });
+    const border = createQuickEditBorder();
+    const spot = createQuickEditSpotlight();
+    const zoom = { ...base, keys: times.map((at, i) => zoomKey(`z${i}`, at, 2, values[i]!)) };
+    const framed = {
+      ...base,
+      border,
+      keys: times.map((at, i): QuickEditBorderFocusKey => ({
+        id: `b${i}`,
+        at,
+        family: 'border',
+        border: { ...border, area: area(values[i]!) },
+      })),
+    };
+    const spotlight = {
+      ...base,
+      spotlight: spot,
+      keys: times.map((at, i): QuickEditSpotlightFocusKey => ({
+        id: `s${i}`,
+        at,
+        family: 'spotlight',
+        spotlight: {
+          area: area(values[i]!),
+          effect: 'dim',
+          strength: 0.6,
+          blur: 8,
+          roundness: 0.1,
+        },
+      })),
+    };
+    const lens = {
+      ...base,
+      spotlight: { ...spot, effect: 'magnify' as const },
+      keys: times.map((at, i): QuickEditLensFocusKey => ({
+        id: `l${i}`,
+        at,
+        family: 'lens',
+        spotlight: { area: area(values[i]!), magnification: 2, roundness: 0.1 },
+      })),
+    };
+    const spatial = {
+      ...base,
+      effect: '3d' as const,
+      keys: times.map((at, i): QuickEditSpatialFocusKey => ({
+        id: `p${i}`,
+        at,
+        family: '3d',
+        perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateX: values[i]! * 30 },
+      })),
+    };
+    const spotX = (region: typeof spotlight | typeof lens, phase: number) => {
+      const result = evaluateQuickEditSpotlightKeyAtPhase(region, phase);
+      if (result?.kind !== 'single') throw new Error('Expected one focus appearance');
+      return result.spotlight.area.x;
+    };
+    const readers = [
+      (u: number) => cameraTranslation(evaluateQuickEditZoomKeyAtPhase(zoom, u)).x,
+      (u: number) => evaluateQuickEditBorderKeyAtPhase(framed, u).area.x,
+      (u: number) => spotX(spotlight, u),
+      (u: number) => spotX(lens, u),
+      (u: number) => evaluateQuickEditSpatialKeyAtPhase(spatial, u).perspective!.rotateX,
+    ];
+    for (const read of readers) {
+      const key = 0.35,
+        epsilon = 1e-5;
+      const before = (read(key) - read(key - epsilon)) / epsilon;
+      const after = (read(key + epsilon) - read(key)) / epsilon;
+      expect(before).toBeGreaterThan(0.05);
+      expect(after).toBeCloseTo(before, 2);
+    }
+  });
+
+  it('restarts promptly after a real corner without overshooting the camera boundary', () => {
+    const region = {
+      ...createQuickEditZoomRegion({ id: 'corner', at: 0, duration: 7.76 }),
+      keys: [
+        zoomKey('start', 0, 1.5, 0.528, 0.517),
+        zoomKey('corner', 0.15245, 1.5, 0.165, 0.073),
+        zoomKey('end', 0.84207, 1.5, 0.792, 0.01),
+        zoomKey('return', 1, 1.5, 0.528, 0.517),
+      ],
+    };
+    const sample = (u: number) => cameraTranslation(evaluateQuickEditZoomKeyAtPhase(region, u));
+    expect(sample(0.15245)).toEqual({ x: 0, y: 0 });
+    expect(sample(0.15245 + 0.1 / 7.76).x).toBeGreaterThan(0.002);
+    for (let i = 0; i <= 1000; i++) {
+      const { x, y } = sample(i / 1000);
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x).toBeLessThanOrEqual(0.5);
+      expect(y).toBeGreaterThanOrEqual(0);
+      expect(y).toBeLessThanOrEqual(0.5);
+    }
+  });
+
+  it('keeps coupled zoom and opening geometry inside the admitted domain', () => {
+    const base = createQuickEditZoomRegion({ id: 'bounded', at: 0, duration: 6 });
+    const zoom = {
+      ...base,
+      keys: [
+        zoomKey('a', 0, 1.2, 0.75, 0.2),
+        zoomKey('b', 0.3, 3, 0.8, 0.8),
+        zoomKey('c', 1, 1.4, 0.1, 0.1),
+      ],
+    };
+    const border = createQuickEditBorder();
+    const areas = [
+      { x: 0.6, y: 0, width: 0.4, height: 0.6 },
+      { x: 0.2, y: 0.6, width: 0.8, height: 0.4 },
+      { x: 0.1, y: 0.8, width: 0.7, height: 0.2 },
+    ];
+    const framed = {
+      ...base,
+      border,
+      keys: [0, 0.3, 1].map((at, i): QuickEditBorderFocusKey => ({
+        id: `b${i}`,
+        at,
+        family: 'border',
+        border: { ...border, area: areas[i]! },
+      })),
+    };
+    for (let i = 0; i <= 600; i++) {
+      const phase = i / 600;
+      const camera = evaluateQuickEditZoomKeyAtPhase(zoom, phase);
+      const translation = cameraTranslation(camera);
+      expect(camera.scale).toBeGreaterThanOrEqual(1.2);
+      expect(camera.scale).toBeLessThanOrEqual(3);
+      expect(translation.x).toBeGreaterThanOrEqual(0);
+      expect(translation.y).toBeGreaterThanOrEqual(0);
+      expect(translation.x).toBeLessThanOrEqual(camera.scale - 1);
+      expect(translation.y).toBeLessThanOrEqual(camera.scale - 1);
+      const area = evaluateQuickEditBorderKeyAtPhase(framed, phase).area;
+      expect(area.x).toBeGreaterThanOrEqual(-1e-8);
+      expect(area.y).toBeGreaterThanOrEqual(-1e-8);
+      expect(area.width).toBeGreaterThanOrEqual(0.01);
+      expect(area.height).toBeGreaterThanOrEqual(0.01);
+      expect(area.x + area.width).toBeLessThanOrEqual(1.0000001);
+      expect(area.y + area.height).toBeLessThanOrEqual(1.0000001);
+    }
+    for (const key of zoom.keys)
+      expect(evaluateQuickEditZoomKeyAtPhase(zoom, key.at)).toEqual(key.transform);
+    for (const key of framed.keys)
+      expect(evaluateQuickEditBorderKeyAtPhase(framed, key.at).area).toEqual(key.border.area);
+  });
+
+  it('continues through the 3D roll seam and moves the depth-of-field area without a stop', () => {
+    const region = {
+      ...createQuickEditZoomRegion({ id: 'roll', at: 0, duration: 6 }),
+      effect: '3d' as const,
+      keys: [170, -175, -145].map((rotateZ, i): QuickEditSpatialFocusKey => ({
+        id: `r${i}`,
+        at: [0, 0.4, 1][i]!,
+        family: '3d',
+        perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateZ, strength: 0.8 },
+        depthOfField: { ...DEFAULT_CAMERA_DEPTH, enabled: true, x: 0.2 + 0.2 * i },
+      })),
+    };
+    const read = (u: number) => evaluateQuickEditSpatialKeyAtPhase(region, u);
+    const near = read(0.4 - 1e-5),
+      at = read(0.4),
+      after = read(0.4 + 1e-5);
+    expect(at.perspective!.rotateZ).toBe(-175);
+    expect(near.perspective!.rotateZ).toBeLessThan(-175);
+    expect(after.perspective!.rotateZ).toBeGreaterThan(-175);
+    const first = (at.perspective!.rotateZ - near.perspective!.rotateZ) / 1e-5;
+    const second = (after.perspective!.rotateZ - at.perspective!.rotateZ) / 1e-5;
+    expect(first).toBeGreaterThan(1);
+    expect(second).toBeCloseTo(first, 2);
+    expect(near.depthOfField!.x).toBeLessThan(at.depthOfField!.x);
+    expect(after.depthOfField!.x).toBeGreaterThan(at.depthOfField!.x);
+  });
+
+  it('authors the visible trajectory pose on retimed and legacy frozen source anchors', () => {
+    const base = {
+      ...createQuickEditZoomRegion({ id: 'retimed', at: 0, duration: 5 }),
+      keys: [zoomKey('a', 0, 2, 0.25), zoomKey('b', 0.5, 2, 0.45), zoomKey('c', 1, 2, 0.65)],
+    };
+    const speed = buildReviewTimeMap(10, [
+      {
+        id: 'fast',
+        kind: 'speed',
+        start: 0,
+        end: 10,
+        requestedStart: 0,
+        requestedEnd: 10,
+        rate: 2,
+        audio: 'speed',
+      },
+    ]);
+    const freeze = buildReviewTimeMap(10, [
+      {
+        id: 'held',
+        kind: 'freeze',
+        start: 2,
+        end: 2,
+        requestedStart: 2,
+        requestedEnd: 2,
+        duration: 4,
+        frameTime: 2,
+        frameDuration: 0.04,
+      },
+    ]);
+    const source = { ...base, sourceAnchor: { start: 0, end: 10 } };
+    const visual = { ...base, visualAnchor: anchorReviewVisualSource({ start: 0, end: 10 }) };
+    for (const [region, timeMap] of [
+      [source, speed],
+      [visual, speed],
+      [source, freeze],
+    ] as const) {
+      const phase = 0.025;
+      const projected = projectReviewFocus([region], timeMap)[0]!;
+      const visible = evaluateQuickEditZoomKeyAtPhase(projected, phase);
+      const authored = authorQuickEditFocusKeyAtPhase(region, phase, () => 'new', timeMap)!;
+      const key = authored.region.keys!.find((value) => value.id === 'new');
+      expect(key?.family).toBe('zoom');
+      if (key?.family !== 'zoom') throw new Error('Zoom key was not created');
+      expect(key.transform).toEqual(visible);
+      expect(authored.region.phaseClock).toBeUndefined();
+    }
+  });
+
   it('holds outside the first/last key without extrapolation and respects linear, ease-in-out, and hold', () => {
     const region = {
       ...createQuickEditZoomRegion({ id: 'z', at: 0, duration: 10 }),

@@ -26,6 +26,11 @@ import { projectReviewVisualRange } from '../timeline-placement';
 import { projectReviewVisualAnchor, reviewVisualAnchorDuration } from '../visual-anchor';
 import type { ReviewTimeSegment } from '../time-segment';
 import { quickEditFocusType } from './focus-layout';
+import {
+  sampleFocusTrajectory,
+  smoothFocusSpan,
+  type FocusTrajectorySpan,
+} from './focus-trajectory';
 import type {
   QuickEditBorderFocusKey,
   QuickEditBorderKeyPayload,
@@ -307,13 +312,13 @@ export function evaluateQuickEditFocusPhase(
 function sampleQuickEditFocusKeySpan<T extends QuickEditFocusKey>(
   keys: readonly T[],
   phase: number
-): { from: T; to: T; t: number } | null {
+): FocusTrajectorySpan<T> | null {
   if (!keys.length) return null;
   const u = clamp01(phase);
   const first = keys[0]!;
-  if (keys.length === 1 || u <= first.at) return { from: first, to: first, t: 0 };
+  if (keys.length === 1 || u <= first.at) return { from: first, to: first, raw: 0, t: 0 };
   const last = keys[keys.length - 1]!;
-  if (u >= last.at) return { from: last, to: last, t: 0 };
+  if (u >= last.at) return { from: last, to: last, raw: 0, t: 0 };
   let low = 0;
   let high = keys.length - 1;
   while (low + 1 < high) {
@@ -323,11 +328,21 @@ function sampleQuickEditFocusKeySpan<T extends QuickEditFocusKey>(
   }
   const from = keys[low]!;
   const to = keys[low + 1]!;
-  if (from.transition === 'hold') return { from, to: from, t: 0 };
+  if (from.transition === 'hold') return { from, to: from, raw: 0, t: 0 };
   const span = to.at - from.at;
   const raw = span > 0 ? (u - from.at) / span : 1;
   const t = cameraTransitionProgress(raw, from.transition ?? 'ease-in-out');
-  return { from, to, t };
+  const previous =
+    smoothFocusSpan(from) && low > 0 && smoothFocusSpan(keys[low - 1]!) ? keys[low - 1] : undefined;
+  const next = smoothFocusSpan(from) && smoothFocusSpan(to) ? keys[low + 2] : undefined;
+  return { from, to, raw, t, ...(previous ? { previous } : {}), ...(next ? { next } : {}) };
+}
+
+function focusTrajectoryDuration(region: QuickEditZoomRegion) {
+  return (
+    (region.phaseClock ?? region.spatialClock ?? region.borderClock)?.duration ??
+    region.end - region.start
+  );
 }
 
 /** Translation in units of the unscaled camera window; clamping prevents empty camera edges. */
@@ -366,7 +381,24 @@ export function evaluateQuickEditZoomKeyAtPhase(
   if (!zoomKeys?.length) return region.transform;
   const span = sampleQuickEditFocusKeySpan(zoomKeys, phase);
   if (!span) return region.transform;
-  return interpolateZoomCamera(span.from.transform, span.to.transform, span.t);
+  if ((!span.previous && !span.next) || span.t <= 0 || span.t >= 1)
+    return interpolateZoomCamera(span.from.transform, span.to.transform, span.t);
+  const values = sampleFocusTrajectory(
+    span,
+    focusTrajectoryDuration(region),
+    (key) => {
+      const { x, y } = cameraTranslation(key.transform);
+      return [key.transform.scale, x, y];
+    },
+    ([scale, x, y]) => x! >= 0 && y! >= 0 && x! <= scale! - 1 && y! <= scale! - 1
+  )!;
+  const [scale, x, y] = values;
+  const maxOffset = Math.max(0, scale! - 1);
+  return {
+    scale: scale!,
+    centerX: (Math.max(0, Math.min(maxOffset, x!)) + 0.5) / scale!,
+    centerY: (Math.max(0, Math.min(maxOffset, y!)) + 0.5) / scale!,
+  };
 }
 
 function lerpArea(
@@ -380,6 +412,30 @@ function lerpArea(
     width: lerp(from.width, to.width, t),
     height: lerp(from.height, to.height, t),
   };
+}
+
+function sampleFocusArea<T extends QuickEditFocusKey>(
+  region: QuickEditZoomRegion,
+  span: FocusTrajectorySpan<T>,
+  read: (key: T) => QuickEditSpotlight['area']
+): QuickEditSpotlight['area'] {
+  const values = sampleFocusTrajectory(
+    span,
+    focusTrajectoryDuration(region),
+    (key) => {
+      const { x, y, width, height } = read(key);
+      return [x, y, width, height];
+    },
+    ([x, y, width, height]) =>
+      x! >= 0 &&
+      y! >= 0 &&
+      width! >= 0.01 &&
+      height! >= 0.01 &&
+      x! + width! <= 1.0000001 &&
+      y! + height! <= 1.0000001
+  )!;
+  const [x, y, width, height] = values;
+  return { x: x!, y: y!, width: width!, height: height! };
 }
 
 export function materializeSpotlightFromKey(
@@ -442,27 +498,44 @@ export function evaluateQuickEditSpotlightKeyAtPhase(
   if (span.t <= 0 || span.from === span.to) return { kind: 'single', spotlight: from };
   const to = materializeSpotlightFromKey(base, span.to);
   if (span.t >= 1) return { kind: 'single', spotlight: to };
+  const area = sampleFocusArea(region, span, (key) => key.spotlight.area);
   if (from.effect !== to.effect || from.lensShape !== to.lensShape) {
-    return { kind: 'blend', from, to, t: span.t };
+    return span.previous || span.next
+      ? { kind: 'blend', from: { ...from, area }, to: { ...to, area }, t: span.t }
+      : { kind: 'blend', from, to, t: span.t };
   }
   const optics = to.lensOptics ?? from.lensOptics;
+  const [strength, blur, roundness, magnification, lensEdgeWidth] = sampleFocusTrajectory(
+    span,
+    focusTrajectoryDuration(region),
+    (key) => {
+      const value = materializeSpotlightFromKey(base, key);
+      return [
+        value.strength,
+        value.blur,
+        value.roundness,
+        value.magnification ?? 2,
+        value.lensEdgeWidth ?? 8,
+      ];
+    }
+  )!;
   return {
     kind: 'single',
     spotlight: {
       ...to,
-      area: lerpArea(from.area, to.area, span.t),
-      strength: lerp(from.strength, to.strength, span.t),
-      blur: lerp(from.blur, to.blur, span.t),
-      roundness: lerp(from.roundness, to.roundness, span.t),
+      area,
+      strength: strength!,
+      blur: blur!,
+      roundness: roundness!,
       ...(from.effect === 'magnify'
         ? {
             ...(from.magnification === undefined && to.magnification === undefined
               ? {}
-              : { magnification: lerp(from.magnification ?? 2, to.magnification ?? 2, span.t) }),
+              : { magnification: magnification! }),
             ...(optics === undefined ? {} : { lensOptics: optics }),
             ...(from.lensEdgeWidth === undefined && to.lensEdgeWidth === undefined
               ? {}
-              : { lensEdgeWidth: lerp(from.lensEdgeWidth ?? 8, to.lensEdgeWidth ?? 8, span.t) }),
+              : { lensEdgeWidth: lensEdgeWidth! }),
           }
         : {}),
     },
@@ -498,12 +571,16 @@ export function evaluateQuickEditBorderKeyAtPhase(
   if (span.t <= 0 || span.from === span.to) return { ...base, ...from };
   const to = span.to.border;
   if (span.t >= 1) return { ...base, ...to };
+  const [width, roundness] = sampleFocusTrajectory(span, focusTrajectoryDuration(region), (key) => [
+    key.border.width,
+    key.border.roundness,
+  ])!;
   return {
     ...base,
-    area: lerpArea(from.area, to.area, span.t),
+    area: sampleFocusArea(region, span, (key) => key.border.area),
     color: lerpHexRgba(from.color, to.color, span.t),
-    width: lerp(from.width, to.width, span.t),
-    roundness: lerp(from.roundness, to.roundness, span.t),
+    width: width!,
+    roundness: roundness!,
     style: from.style,
   };
 }
@@ -511,6 +588,10 @@ export function evaluateQuickEditBorderKeyAtPhase(
 function normalizeRollAngle(angle: number): number {
   const normalized = ((((angle + 180) % 360) + 360) % 360) - 180;
   return normalized === -180 && angle > 0 ? 180 : normalized;
+}
+
+function shortestRollDelta(from: number, to: number): number {
+  return ((((to - from + 540) % 360) + 360) % 360) - 180;
 }
 
 function interpolateSpatialPerspective(
@@ -527,13 +608,53 @@ function interpolateSpatialPerspective(
     ? from
     : { enabled: false, rotateX: 0, rotateY: 0, rotateZ: 0, strength: 0 };
   const b = to.enabled ? to : { enabled: false, rotateX: 0, rotateY: 0, rotateZ: 0, strength: 0 };
-  const rollDelta = ((((b.rotateZ - a.rotateZ + 540) % 360) + 360) % 360) - 180;
+  const rollDelta = shortestRollDelta(a.rotateZ, b.rotateZ);
   return {
     enabled: true,
     rotateX: lerp(a.rotateX, b.rotateX, t),
     rotateY: lerp(a.rotateY, b.rotateY, t),
     rotateZ: normalizeRollAngle(a.rotateZ + rollDelta * t),
     strength: lerp(a.strength, b.strength, t),
+  };
+}
+
+function sampleSpatialPerspective(
+  region: QuickEditZoomRegion,
+  span: FocusTrajectorySpan<QuickEditSpatialFocusKey>
+): CameraPerspective {
+  const original = interpolateSpatialPerspective(
+    span.from.perspective,
+    span.to.perspective,
+    span.t
+  );
+  if ((!span.previous && !span.next) || span.t <= 0 || span.t >= 1 || !original.enabled)
+    return original;
+  const roll = (key: QuickEditSpatialFocusKey) =>
+    key.perspective.enabled ? key.perspective.rotateZ : 0;
+  const fromRoll = roll(span.from);
+  const toRoll = fromRoll + shortestRollDelta(fromRoll, roll(span.to));
+  const values = sampleFocusTrajectory(span, focusTrajectoryDuration(region), (key) => {
+    const p = key.perspective;
+    const angle =
+      key === span.next
+        ? toRoll + shortestRollDelta(roll(span.to), roll(key))
+        : key === span.previous
+          ? fromRoll - shortestRollDelta(roll(key), fromRoll)
+          : fromRoll + shortestRollDelta(fromRoll, roll(key));
+    return [
+      p.enabled ? p.rotateX : 0,
+      p.enabled ? p.rotateY : 0,
+      angle,
+      p.enabled ? p.strength : 0,
+    ];
+  })!;
+  const [rotateX, rotateY, rotateZ, strength] = values;
+  return {
+    enabled: true,
+    rotateX: rotateX!,
+    rotateY: rotateY!,
+    rotateZ: normalizeRollAngle(rotateZ!),
+    strength: strength!,
   };
 }
 
@@ -568,6 +689,33 @@ function interpolateSpatialDepth(
   return from;
 }
 
+function sampleSpatialDepth(
+  region: QuickEditZoomRegion,
+  span: FocusTrajectorySpan<QuickEditSpatialFocusKey>
+): CameraDepthOfField | undefined {
+  const { from, to, t } = span;
+  const original = interpolateSpatialDepth(from.depthOfField, to.depthOfField, t);
+  if (
+    (!span.previous && !span.next) ||
+    t <= 0 ||
+    t >= 1 ||
+    !original?.enabled ||
+    !from.depthOfField?.enabled ||
+    !to.depthOfField?.enabled ||
+    from.depthOfField.mode !== to.depthOfField.mode
+  )
+    return original;
+  const values = sampleFocusTrajectory(span, focusTrajectoryDuration(region), (key) => {
+    const depth = key.depthOfField;
+    return depth?.enabled && depth.mode === original.mode
+      ? [depth.x, depth.y, depth.width, depth.softness, depth.strength]
+      : null;
+  });
+  if (!values) return original;
+  const [x, y, width, softness, strength] = values;
+  return { ...original, x: x!, y: y!, width: width!, softness: softness!, strength: strength! };
+}
+
 /** Interpolates manual 3D pose. Automatic composition belongs to the interval. */
 export function evaluateQuickEditSpatialKeyAtPhase(
   region: QuickEditZoomRegion,
@@ -579,10 +727,10 @@ export function evaluateQuickEditSpatialKeyAtPhase(
   if (!span) return projectPose ? projectPose(region, false) : region;
   const { depthOfField: _depth, ...rest } = region;
   const { from, to, t } = span;
-  const depthOfField = interpolateSpatialDepth(from.depthOfField, to.depthOfField, t);
+  const depthOfField = sampleSpatialDepth(region, span);
   const pose: QuickEditZoomRegion = {
     ...rest,
-    perspective: interpolateSpatialPerspective(from.perspective, to.perspective, t),
+    perspective: sampleSpatialPerspective(region, span),
     ...(depthOfField ? { depthOfField } : {}),
   };
   // A pose can cross the neutral angle inside a span with spatial endpoints.
@@ -1177,14 +1325,24 @@ export function resolveQuickEditFirstFocusKeyPhase(
 export function authorQuickEditFocusKeyAtPhase(
   region: QuickEditZoomRegion,
   phase: number,
-  createId: () => string
+  createId: () => string,
+  segments?: readonly ReviewTimeSegment[]
 ): { region: QuickEditZoomRegion; keyId: string } | null {
   if (!canAuthorQuickEditFocusKeyAtPhase(region, phase)) return null;
   const family = quickEditFocusType(region);
   const existing = region.keys ?? [];
   if (existing.length > 0) {
     const keyId = createId();
-    const key = createQuickEditFocusKeyAtPhase(region, phase, keyId);
+    const duration = visibleFocusPhaseSlices(region, segments)[0]?.duration;
+    // Sample with the same authored duration as the projected scene; never store its derived clock.
+    const samplingRegion =
+      duration === undefined
+        ? region
+        : {
+            ...region,
+            phaseClock: { duration, offset: 0, rate: 1, enter: region.enter, exit: region.exit },
+          };
+    const key = createQuickEditFocusKeyAtPhase(samplingRegion, phase, keyId);
     if (!key) return null;
     const updated = insertQuickEditFocusKey(region, key);
     return updated ? { region: updated, keyId } : null;

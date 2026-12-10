@@ -672,7 +672,12 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
       ? phase
       : resolveQuickEditFirstFocusKeyPhase(region, phase, timeMap);
     if (targetPhase === null) return null;
-    const authored = authorQuickEditFocusKeyAtPhase(region, targetPhase, () => crypto.randomUUID());
+    const authored = authorQuickEditFocusKeyAtPhase(
+      region,
+      targetPhase,
+      () => crypto.randomUUID(),
+      timeMap
+    );
     if (!authored) return null;
     args.setZoom((zoom) => ({
       ...zoom,
