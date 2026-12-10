@@ -30,6 +30,7 @@ export function createBaseState(): BorderPresetEditorTestState {
     handleResizeStart: vi.fn(),
     handleSave: vi.fn(),
     hasBlockedProps: false,
+    hasUnsavedChanges: false,
     name: 'Preset',
     padding: { top: 2, right: 2, bottom: 2, left: 2 },
     previewStyle: PREVIEW_STYLE,

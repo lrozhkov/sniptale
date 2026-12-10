@@ -27,6 +27,8 @@ export function applyEditorKeyboardAction(
       options.duplicateSelection();
       return { preventDefault: true };
     case 'ignore':
+    case 'select-all-layers':
+    case 'suppress-select-all':
     case 'exit-text-edit':
     case 'cancel-text-edit':
     case 'cancel-transient':

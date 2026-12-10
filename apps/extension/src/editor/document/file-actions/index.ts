@@ -14,7 +14,10 @@ import type {
   EditorDocumentInsertImagePort,
   EditorDocumentOpenPort,
 } from './ports';
-import { assertEditorRasterImageFileCanBeRead } from './raster-intake';
+import {
+  assertEditorRasterImageBlobCanBeRead,
+  assertEditorRasterImageFileCanBeRead,
+} from './raster-intake';
 import type { EditorSessionAutosaveService } from '../session-autosave';
 export {
   EditorStoragePromptError,
@@ -104,15 +107,34 @@ export async function openEditorImageFromFile(
 
 export async function insertEditorImageFromFile(
   controller: EditorDocumentInsertImagePort,
-  file: File | undefined
-): Promise<void> {
-  if (!file) {
-    return;
-  }
-
+  file: File | undefined,
+  isCurrent?: () => boolean
+): Promise<boolean> {
+  if (!file) return false;
   assertEditorRasterImageFileCanBeRead(file);
-  const dataUrl = await readFileAsDataUrl(file);
-  await controller.insertImage(dataUrl, file.name);
+  return commitEditorRasterImage(controller, file, file.name, isCurrent);
+}
+
+/** A Library display name is independent of its stored raster format. */
+export async function insertEditorImageFromRasterBlob(
+  controller: EditorDocumentInsertImagePort,
+  blob: Blob,
+  name: string,
+  isCurrent?: () => boolean
+): Promise<boolean> {
+  assertEditorRasterImageBlobCanBeRead(blob);
+  return commitEditorRasterImage(controller, blob, name, isCurrent);
+}
+
+async function commitEditorRasterImage(
+  controller: EditorDocumentInsertImagePort,
+  blob: Blob,
+  name: string,
+  isCurrent?: () => boolean
+): Promise<boolean> {
+  const dataUrl = await readFileAsDataUrl(blob);
+  if (isCurrent?.() === false) return false;
+  return controller.insertImage(dataUrl, name, isCurrent);
 }
 
 export async function importEditorSessionFromFile(
@@ -184,6 +206,7 @@ async function loadEditorSessionDocument(
 export async function exportEditorSession(
   controller: ExportEditorSessionController
 ): Promise<void> {
+  await controller.getRasterRuntime?.()?.prepareRasterSave();
   const sessionDocument = controller.exportDocument();
   const blob = new Blob([JSON.stringify(sessionDocument, null, 2)], { type: 'application/json' });
   try {

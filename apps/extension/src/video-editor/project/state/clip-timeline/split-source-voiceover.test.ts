@@ -82,6 +82,42 @@ function fixture() {
   return { project, clip, track };
 }
 
+it('keeps the existing project and selection when a copy exceeds the independent take budget', () => {
+  const { project, clip } = fixture();
+  const document = project.sourceVoiceoverDocuments![0]!;
+  const clips = Array.from({ length: 253 }, (_, index) => ({
+    ...clip,
+    id: `projected-source-${index}`,
+    sourceInstanceId: document.binding.sourceInstanceId,
+    startTime: index * clip.duration,
+  }));
+  const accepted = applyVideoProjectMutationPatch(project, {
+    clips,
+    duration: clips.length * clip.duration,
+    sourceVoiceoverDocuments: [
+      {
+        ...document,
+        playbackClock: {
+          scene: Array.from({ length: 256 }, (_, index) => ({
+            sourceTime: 1 + index / 256,
+            duration: 0.001,
+          })),
+          audio: [],
+        },
+      },
+    ],
+  });
+  expect(isExportReadyVideoProject(accepted)).toBe(true);
+  const store = createVideoEditorProjectTestStore();
+  store.getState().setProject(accepted);
+  const before = store.getState();
+  store.getState().duplicateClip(clips[0]!.id);
+  const after = store.getState();
+  expect(after.project === before.project).toBe(true);
+  expect(after.selection).toEqual(before.selection);
+  expect(after.projectHistory).toBe(before.projectHistory);
+});
+
 it('keeps a legacy whole take through actual split move trim rate and deletion commands', () => {
   const { project, clip } = fixture();
   const before = structuredClone(project);

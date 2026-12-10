@@ -104,8 +104,12 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expect.poll(async () => (await persistedFocus(page))?.border?.area).toEqual(beforeSize);
       await button('gallery.videoReview.redo').click();
       await expect.poll(async () => (await persistedFocus(page))?.border?.area).toEqual(saved);
-      await button('common.actions.close').click();
+      await button('gallery.videoReview.moreActions').click();
+      await page
+        .getByRole('menuitem', { name: label('common.actions.close'), exact: true })
+        .click();
       await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      await page.getByRole('button', { name: /^beta-v1\.webm\s/ }).click();
       await dialog
         .locator('[data-ui="gallery.videoReview.zoomLane"] [role="button"]')
         .first()

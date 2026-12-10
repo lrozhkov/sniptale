@@ -19,7 +19,7 @@ export function AppearanceSectionContent(props: {
   const view = props.view === 'context-menu' ? 'context-menu' : 'interface';
   const { navigationRef, interfaceRef, contextMenuRef } = useAppearanceViewFocus(view);
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <SettingsSubpageTabs
         navRef={navigationRef}
         activeId={view}
@@ -47,7 +47,7 @@ export function AppearanceSectionContent(props: {
       <section
         ref={contextMenuRef}
         hidden={view !== 'context-menu'}
-        className={settingsSectionClassName}
+        className={`${settingsSectionClassName} w-full max-w-[960px]`}
       >
         <ContextMenuControls state={state} visible={view === 'context-menu'} />
       </section>

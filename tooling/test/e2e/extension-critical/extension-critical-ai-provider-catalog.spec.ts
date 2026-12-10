@@ -310,7 +310,7 @@ async function runRealScenarioText(
   await page
     .getByPlaceholder(translate('aiModal.modelSearchPlaceholder', 'en'), { exact: true })
     .fill(model.displayName);
-  await page.getByTitle(model.displayName, { exact: true }).click();
+  await page.getByRole('option', { name: model.displayName, exact: true }).click();
   await expect(picker).toContainText(model.displayName);
   await dialog.locator('textarea').fill(
     'Replace the text with exactly: Integration text verified. Use only the setText operation for ' +
@@ -477,14 +477,17 @@ async function runRealPageText(
     await page
       .getByPlaceholder(translate('aiModal.modelSearchPlaceholder', 'en'), { exact: true })
       .fill(model.displayName);
-    await page.getByTitle(model.displayName, { exact: true }).click();
+    await page.getByRole('option', { name: model.displayName, exact: true }).click();
     await expect(selector).toContainText(model.displayName);
     await expect(ui('content.ai-text.submit')).toBeDisabled();
     await ui('content.ai-text.prompt').fill(
       'Return exactly these four words and nothing else: Revised synthetic page text'
     );
     await ui('content.ai-text.submit').click();
-    await expect(source).toHaveText('Revised synthetic page text', { timeout: 60000 });
+    await expect(ui('content.ai-text.review')).toBeVisible({ timeout: 60000 });
+    await expect(source).toHaveText('Original synthetic page text');
+    await ui('content.ai-text.review-apply').click();
+    await expect(source).toHaveText('Revised synthetic page text');
     await expect(popover).toHaveCount(0);
     const remembered = await settings.evaluate(
       async () =>
@@ -501,6 +504,7 @@ async function runRealPageText(
     await page.screenshot({ path: screenshotPath, fullPage: false });
     await page.keyboard.press('Control+z');
     await expect(source).toHaveText('Original synthetic page text');
+    await expect(ui('content.toolbar.ai-text')).toHaveAttribute('aria-pressed', 'true');
     await source.click();
     await expect(popover.locator('.sniptale-ai-model-selector-trigger')).toContainText(
       model.displayName
@@ -595,7 +599,7 @@ async function runRealPageExtraction(
   await page
     .getByPlaceholder(translate('aiModal.modelSearchPlaceholder', 'en'), { exact: true })
     .fill(model.displayName);
-  await page.getByTitle(model.displayName, { exact: true }).click();
+  await page.getByRole('option', { name: model.displayName, exact: true }).click();
   await page.screenshot({ path: screenshotPath.replace('applied', 'prepared'), fullPage: false });
   await modal
     .locator('.sniptale-tree-row-field')

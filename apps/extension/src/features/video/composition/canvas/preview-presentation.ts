@@ -19,8 +19,10 @@ export type GpuPreviewTargetFactory = (
 
 /** Visibility and matching geometry commit together in the mounted frontend. */
 export interface GpuPreviewFramePresenter {
+  /** Number of exclusive outputs this owner can retain in addition to the visible front. */
+  readonly maximumPendingFrames?: number;
   acquire: GpuPreviewTargetFactory;
-  publish(output: GpuPreviewOutput | null, acceptGeometry: () => void): void;
+  publish(output: GpuPreviewOutput | null, acceptGeometry: () => void, time?: number): void;
 }
 
 interface PresentationOptions {
@@ -28,6 +30,7 @@ interface PresentationOptions {
   host: () => HTMLDivElement | null;
   role?: 'stage' | 'inspector';
   background?: 'black' | 'transparent';
+  maximumPendingFrames?: number;
 }
 interface Destination {
   canvas: HTMLCanvasElement;
@@ -42,6 +45,7 @@ interface Destination {
 /** Owns frontend destinations and accepted publication, never the GPU device or project model. */
 class PreviewPresentationSession implements GpuPreviewFramePresenter {
   private readonly destinations = new Set<Destination>();
+  readonly maximumPendingFrames: number;
   private readonly role: 'stage' | 'inspector';
   private readonly marker: 'data-preview-stage-canvas' | 'data-preview-inspector-canvas';
   private mounted = false;
@@ -54,6 +58,13 @@ class PreviewPresentationSession implements GpuPreviewFramePresenter {
 
   constructor(private options: PresentationOptions) {
     this.role = options.role ?? 'stage';
+    this.maximumPendingFrames = options.maximumPendingFrames ?? 2;
+    if (
+      !Number.isSafeInteger(this.maximumPendingFrames) ||
+      this.maximumPendingFrames < 1 ||
+      this.maximumPendingFrames > 7
+    )
+      throw new Error('Invalid preview presentation capacity.');
     this.marker =
       this.role === 'inspector' ? 'data-preview-inspector-canvas' : 'data-preview-stage-canvas';
   }
@@ -133,7 +144,8 @@ class PreviewPresentationSession implements GpuPreviewFramePresenter {
     const pending = [...this.destinations].filter(
       (destination) => destination.leased && destination.canvas !== this.front?.canvas
     );
-    if (pending.length >= 2) throw new Error('Preview presentation destinations are busy.');
+    if (pending.length >= this.maximumPendingFrames)
+      throw new Error('Preview presentation destinations are busy.');
     for (const destination of this.destinations)
       if (
         !destination.leased &&
@@ -151,7 +163,7 @@ class PreviewPresentationSession implements GpuPreviewFramePresenter {
         candidate.height === size.height
     );
     if (!destination) {
-      if (this.destinations.size >= (this.role === 'stage' ? 3 : 2))
+      if (this.destinations.size >= this.maximumPendingFrames + (this.role === 'stage' ? 1 : 0))
         throw new Error('Preview presentation destinations are busy.');
       const canvas = host.ownerDocument.createElement('canvas');
       let surface: GpuPreviewPresentationSurface | undefined;
@@ -200,7 +212,7 @@ class PreviewPresentationSession implements GpuPreviewFramePresenter {
     };
   };
 
-  publish = (output: GpuPreviewOutput | null, acceptGeometry: () => void): void => {
+  publish = (output: GpuPreviewOutput | null, acceptGeometry: () => void, time?: number): void => {
     const host = this.currentHost();
     if (
       output &&
@@ -226,7 +238,12 @@ class PreviewPresentationSession implements GpuPreviewFramePresenter {
     if (previous && previous !== output) previous.release();
     const canvas = output?.canvas ?? this.fallback;
     if (this.role === 'stage')
-      canvas?.dispatchEvent(new Event('sniptale-preview-frame', { bubbles: true }));
+      canvas?.dispatchEvent(
+        new CustomEvent('sniptale-preview-frame', {
+          bubbles: true,
+          ...(time === undefined ? {} : { detail: { time } }),
+        })
+      );
   };
 
   dispose = (): void => {

@@ -21,6 +21,7 @@ async function open() {
     upgrade(database) {
       database.createObjectStore(media, { keyPath: 'id' });
       database.createObjectStore(image, { keyPath: 'aggregateId' });
+      database.createObjectStore('image_workspace_summaries', { keyPath: 'aggregateId' });
       database.createObjectStore(state, { keyPath: ['domain', 'key'] });
       database.createObjectStore('web_snapshots', { keyPath: 'id' });
     },

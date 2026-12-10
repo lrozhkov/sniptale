@@ -4,6 +4,7 @@ import { act, startTransition, Suspense, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { ReviewZoomLane, ReviewAudioLane } from './timeline-lane-bindings';
 import type { ReviewZoomTrack } from './zoom-track';
 import type { ReviewAudioTrack } from './audio-track';
@@ -78,6 +79,23 @@ it.each([false, true])(
       );
     try {
       await act(async () => root.render(<ReviewZoomLane {...props} />));
+      const emptyLane = observed.zoom.mock.lastCall![0] as ComponentProps<typeof ReviewZoomTrack>;
+      expect([emptyLane.duration, emptyLane.time, emptyLane.toOutputTime!(4)]).toEqual([
+        2,
+        null,
+        2,
+      ]);
+      const populated: ComponentProps<typeof ReviewZoomLane> = {
+        ...props,
+        advanced: {
+          ...props.advanced,
+          zoom: {
+            ...props.advanced.zoom,
+            regions: [createQuickEditZoomRegion({ id: 'first', at: 0.25, duration: 1, endMax: 2 })],
+          },
+        },
+      };
+      await act(async () => root.render(<ReviewZoomLane {...populated} />));
       const lane = observed.zoom.mock.lastCall![0] as ComponentProps<typeof ReviewZoomTrack>;
       expect([lane.duration, lane.time, lane.toOutputTime!(4)]).toEqual([2, 1, 2]);
       for (const label of ['Toggle', 'Link', 'Inspect link']) await click(label);
@@ -105,6 +123,7 @@ it('audio edits retain their result-time values and the existing lane mutation o
     setSelectedId: vi.fn(),
     moveClip: vi.fn(),
     trimClip: vi.fn(),
+    patchClip: vi.fn(),
     setOriginal: vi.fn(),
     toggleLaneMute: vi.fn(),
   };
@@ -135,6 +154,32 @@ it('audio edits retain their result-time values and the existing lane mutation o
     expect(audio.setSelectedId).toHaveBeenCalledWith('music');
     expect(audio.moveClip).toHaveBeenCalledWith('music', 'music', 1.5);
     expect(audio.trimClip).toHaveBeenCalledWith('music', 'music', 'end', 2);
+
+    const clip = {
+      id: 'music',
+      assetId: 'asset',
+      timeDomain: 'result' as const,
+      timelineStart: 1.5,
+      duration: 1.25,
+      sourceOffset: 0.25,
+      volume: 0.5,
+      muted: false,
+      fadeIn: 0.1,
+      fadeOut: 0.2,
+    };
+    lane.onPlaceHeldClip!('music', clip);
+    expect(audio.patchClip).not.toHaveBeenCalled();
+
+    const freezePlacement = [{ start: 1.5, end: 2.75, offset: 0, rate: 1 }];
+    lane.onPlaceHeldClip!('music', { ...clip, freezePlacement });
+    expect(audio.patchClip).toHaveBeenCalledExactlyOnceWith('music', clip.id, {
+      timelineStart: 1.5,
+      duration: 1.25,
+      sourceOffset: 0.25,
+      fadeIn: 0.1,
+      fadeOut: 0.2,
+      freezePlacement,
+    });
   } finally {
     await act(async () => root.unmount());
   }
@@ -490,12 +535,17 @@ it.each([
       '[data-ui="gallery.videoReview.webcamHiddenMarker"]'
     )!;
     Object.defineProperty(hidden, 'getClientRects', { value: () => ({ length: 1 }) });
+    vi.spyOn(hidden, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 12, 24));
     const sourceRange = host.querySelector<HTMLElement>('[data-source-end]');
-    if (sourceRange)
+    if (sourceRange) {
       Object.defineProperty(sourceRange, 'getClientRects', { value: () => ({ length: 1 }) });
+      vi.spyOn(sourceRange, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 100, 24));
+    }
     const editBoundary = host.querySelector<HTMLElement>('[data-edit-boundary]');
-    if (editBoundary)
+    if (editBoundary) {
       Object.defineProperty(editBoundary, 'getClientRects', { value: () => ({ length: 1 }) });
+      vi.spyOn(editBoundary, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 24));
+    }
     const width = projection.display.duration * 100;
     vi.spyOn(marker.parentElement!, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, width, 36)

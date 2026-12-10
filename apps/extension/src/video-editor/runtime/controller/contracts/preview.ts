@@ -8,7 +8,6 @@ import type { VideoEditorSelections } from '../selections';
 import type { VideoEditorRuntimeController } from '../../session';
 import type { VideoEditorInsertionActions } from './insertion';
 import type {
-  VideoEditorPreviewMode,
   VideoPreviewRenderer,
   VideoEditorPreviewFrameRate,
   VideoEditorPreviewRasterPreset,
@@ -42,8 +41,6 @@ export interface VideoEditorPreviewController {
   preferences: {
     renderer: VideoPreviewRenderer;
     onRendererChange: (renderer: VideoPreviewRenderer) => void;
-    mode: VideoEditorPreviewMode;
-    onModeChange: (mode: VideoEditorPreviewMode) => void;
     onRasterPresetChange: (rasterPreset: VideoEditorPreviewRasterPreset) => void;
     onRetrySave: () => void;
     onZoomChange: (zoom: VideoEditorPreviewZoom) => void;
@@ -69,7 +66,7 @@ export interface VideoEditorPreviewController {
   transport: {
     currentTime: number;
     isPlaying: boolean;
-    onPausePlayback: () => number;
+    onPausePlayback: (presentedTime?: number) => number;
     playbackRange: VideoEditorPlaybackRange | null;
     onSeek: VideoEditorRuntimeController['seekTo'];
     onTogglePlay: VideoEditorRuntimeController['togglePlayback'];

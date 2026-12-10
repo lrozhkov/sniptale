@@ -74,38 +74,46 @@ it('forks any template in one click, guards unsaved return, and opens saving onl
     )
   );
 
-  const fork = host.querySelector<HTMLButtonElement>(
-    `button[data-template-fork-source="${inactivePreset.id}"]`
+  const presetRow = host.querySelector<HTMLElement>('.sniptale-callout-preset-row');
+  expect(presetRow?.style.minHeight).toBe('34px');
+  expect(host.querySelector('.sniptale-glass-preset-list--scroll')).toBeNull();
+  expect(host.querySelectorAll('[data-annotation-scroll-owner="true"]')).toHaveLength(1);
+  expect(host.querySelector('.sniptale-glass-preset-check')).not.toBeNull();
+  expect(host.querySelector('[data-template-fork-source]')).toBeNull();
+  expect(
+    host.querySelector(`button[title="${translate('content.stepBadge.hidePreset')}"]`)
+  ).toBeNull();
+  const customize = host.querySelector<HTMLButtonElement>(
+    '[data-settings-action="customize-current"]'
   )!;
-  act(() => fork.click());
-  expect(onForkPreset).toHaveBeenCalledWith(inactivePreset);
+  act(() => customize.click());
+  expect(onForkPreset).toHaveBeenCalledWith(preset);
   expect(host.querySelector('[data-ui="content.step-badge.manual-section"]')).not.toBeNull();
-  const temporaryStatus = host.querySelector(
-    '[data-ui="shared.categorized-inspector.section-status"]'
+  expect(
+    host
+      .querySelector('[data-ui="shared.step-badge-style-inspector"]')
+      ?.getAttribute('data-hide-section-heading')
+  ).toBe('true');
+  expect(host.querySelector('[data-ui="shared.categorized-inspector.section-heading"]')).toBeNull();
+  const anchorButton = host.querySelector<HTMLButtonElement>(
+    '[data-ui="content.step-badge.position-controls"] button'
   );
-  expect(temporaryStatus?.textContent).toBe(translate('content.templateFork.temporaryStatus'));
-  expect(temporaryStatus?.closest('nav')).not.toBeNull();
-  expect(host.querySelector('.sniptale-settings-popover-header')?.contains(temporaryStatus)).toBe(
-    false
-  );
-  expect(host.querySelector('[aria-pressed="true"]')?.getAttribute('aria-label')).toBe(
+  expect(anchorButton?.style.width).toBe('26px');
+  expect(anchorButton?.style.height).toBe('26px');
+  const statusBadge = host.querySelector('[data-ui="shared.settings-popover.status-badge"]');
+  expect(statusBadge?.textContent).toBe(translate('content.templateFork.modifiedBadge'));
+  expect(host.querySelector('.sniptale-settings-popover-header')?.contains(statusBadge)).toBe(true);
+  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('aria-label')).toBe(
     translate('content.stepBadge.numberingSection')
   );
   expect(
     host.querySelector('.sniptale-settings-popover-header [data-settings-action="apply-to-future"]')
   ).toBeNull();
 
-  const saveSection = host.querySelector<HTMLButtonElement>(
-    `button[aria-label="${translate('content.stepBadge.saveSection')}"]`
-  )!;
-  act(() => saveSection.click());
-
   const applyToFuture = host.querySelector<HTMLButtonElement>(
-    '[data-settings-action="apply-to-future"]'
+    '[data-ui="content.template-fork.footer"] [data-settings-action="apply-to-future"]'
   )!;
-  expect(
-    applyToFuture.closest('[data-ui="shared.highlighter-template-save-settings"]')
-  ).not.toBeNull();
+  expect(applyToFuture).not.toBeNull();
   act(() => applyToFuture.click());
   expect(onApplyToFuture).not.toHaveBeenCalled();
   expect(
@@ -124,9 +132,9 @@ it('forks any template in one click, guards unsaved return, and opens saving onl
     (button) => button.textContent === translate('content.templateFork.goToSave')
   )!;
   act(() => save.click());
-  expect(host.querySelector('[aria-pressed="true"]')?.getAttribute('aria-label')).toBe(
-    translate('content.stepBadge.saveSection')
-  );
+  expect(
+    host.querySelector('[data-ui="shared.highlighter-template-save-settings"]')
+  ).not.toBeNull();
   const input = host.querySelector<HTMLInputElement>('input')!;
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
   act(() => {
@@ -141,11 +149,12 @@ it('forks any template in one click, guards unsaved return, and opens saving onl
   expect(onShowPresets).toHaveBeenCalledOnce();
 });
 
-it('uses the fallback fork handler and supports the optional template source control', () => {
+it('uses the fallback fork handler, explicit template source row, and auto reorder in manual mode', () => {
   const preset = createSystemStepBadgePresetCatalog()[0]!;
   const settings = createStepBadgeSettingsFromTemplate(preset.settings, preset.id);
   const onSettingsChange = vi.fn();
   const sourceChange = vi.fn();
+  const onReorder = vi.fn();
   act(() =>
     root.render(
       <StepBadgePopoverContent
@@ -162,6 +171,7 @@ it('uses the fallback fork handler and supports the optional template source con
         onCreatePreset={vi.fn(async () => ({ outcome: 'applied' }))}
         onDisable={vi.fn()}
         onOffsetToggle={vi.fn()}
+        onReorder={onReorder}
         onResetPreset={vi.fn()}
         onSettingsChange={onSettingsChange}
         onShowPresets={vi.fn()}
@@ -177,22 +187,28 @@ it('uses the fallback fork handler and supports the optional template source con
       />
     )
   );
+  const sourceButtons = [
+    ...host.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="shared.annotation-template-source"] button'
+    ),
+  ];
+  expect(sourceButtons).toHaveLength(2);
+  act(() => sourceButtons[0]?.click());
+  expect(sourceChange).toHaveBeenCalledWith('frame-default');
+
+  expect(
+    host.querySelector(`button[aria-label="${translate('content.templateFork.fork')}"]`)
+  ).toBeNull();
   act(() =>
-    host
-      .querySelector<HTMLButtonElement>(
-        `button[aria-label="${translate('content.templateFork.fork')}"]`
-      )
-      ?.click()
+    host.querySelector<HTMLButtonElement>('[data-settings-action="customize-current"]')?.click()
   );
   expect(onSettingsChange).toHaveBeenCalledWith({});
-  act(() =>
-    host
-      .querySelector<HTMLButtonElement>(
-        `[title="${translate('content.stepBadge.templateSourceForcedHint')}"]`
-      )
-      ?.click()
-  );
-  expect(sourceChange).toHaveBeenCalledWith('frame-default');
+  const moveUp = host.querySelector<HTMLButtonElement>('[data-step-badge-reorder="up"]');
+  const moveDown = host.querySelector<HTMLButtonElement>('[data-step-badge-reorder="down"]');
+  expect(moveUp).not.toBeNull();
+  expect(moveDown).not.toBeNull();
+  act(() => moveDown?.click());
+  expect(onReorder).toHaveBeenCalledWith('down', 'frame-2');
 });
 
 for (const scoped of [false, true]) {

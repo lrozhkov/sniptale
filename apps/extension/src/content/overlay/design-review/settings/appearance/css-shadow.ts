@@ -25,43 +25,43 @@ function normalizeLength(value: string | undefined, fallback: string): string {
   return trimmed.endsWith('px') ? trimmed : `${trimmed}px`;
 }
 
-function isCssWhitespace(character: string | undefined): boolean {
-  return character === ' ' || character === '\n' || character === '\t';
+/** Computed CSS serializes colors first; commas within color functions are not layers. */
+function tokenizeShadow(value: string): string[] | null {
+  const tokens: string[] = [];
+  let start = 0;
+  let depth = 0;
+  for (let i = 0; i < value.length; i++) {
+    const character = value[i]!;
+    if (character === '(') depth += 1;
+    if (character === ')') depth -= 1;
+    if (depth < 0 || (depth === 0 && character === ',')) return null;
+    if (depth === 0 && character.trim() === '') {
+      if (i > start) tokens.push(value.slice(start, i));
+      start = i + 1;
+    }
+  }
+  if (depth !== 0) return null;
+  if (value.length > start) tokens.push(value.slice(start));
+  return tokens;
 }
 
-function readNextToken(
-  source: string,
-  startIndex: number
-): { endIndex: number; token: string } | null {
-  let tokenStart = startIndex;
-  while (isCssWhitespace(source[tokenStart])) {
-    tokenStart += 1;
-  }
-
-  if (tokenStart >= source.length) {
-    return null;
-  }
-
-  let tokenEnd = tokenStart;
-  while (tokenEnd < source.length && !isCssWhitespace(source[tokenEnd])) {
-    tokenEnd += 1;
-  }
-
-  return { endIndex: tokenEnd, token: source.slice(tokenStart, tokenEnd) };
+function isLengthToken(token: string): boolean {
+  const number = token.endsWith('px') ? token.slice(0, -2) : token;
+  return number !== '' && Number.isFinite(Number(number));
 }
 
-function parseLengthToken(source: string, startIndex: number) {
-  const nextToken = readNextToken(source, startIndex);
-  if (!nextToken) {
-    return null;
+function isColorToken(token: string): boolean {
+  if (token.toLowerCase() === 'inset') return false;
+  if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function') {
+    return CSS.supports('color', token);
   }
-
-  const lengthValue = nextToken.token.endsWith('px')
-    ? nextToken.token.slice(0, -2)
-    : nextToken.token;
-  return Number.isFinite(Number(lengthValue))
-    ? { endIndex: nextToken.endIndex, value: nextToken.token }
-    : null;
+  const name = token.split('(', 1)[0]?.toLowerCase();
+  if (token.endsWith(')')) {
+    return ['rgb', 'rgba', 'hsl', 'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch', 'color'].includes(
+      name ?? ''
+    );
+  }
+  return /^#[0-9a-f]{3,8}$/iu.test(token) || /^[a-z]+$/iu.test(token);
 }
 
 export function createDefaultBoxShadow(): CssBoxShadow {
@@ -74,22 +74,23 @@ function isNoneShadowValue(value: string): boolean {
 }
 
 export function parseCssBoxShadow(value: string): CssBoxShadow | null {
-  const x = parseLengthToken(value, 0);
-  const y = x ? parseLengthToken(value, x.endIndex) : null;
-  if (!x || !y) {
-    return null;
+  const tokens = tokenizeShadow(value);
+  if (!tokens) return null;
+  const lengths: string[] = [];
+  let color: string | undefined;
+  for (const token of tokens) {
+    if (isLengthToken(token)) lengths.push(token);
+    else if (!color && isColorToken(token)) color = token;
+    else return null;
   }
-  const blur = parseLengthToken(value, y.endIndex);
-  const spread = parseLengthToken(value, blur?.endIndex ?? y.endIndex);
-  const colorStartIndex = spread?.endIndex ?? blur?.endIndex ?? y.endIndex;
-  const color = value.slice(colorStartIndex).trim();
+  if (lengths.length < 2 || lengths.length > 4 || !color) return null;
 
   return {
-    x: normalizeLength(x.value, DEFAULT_SHADOW.x),
-    y: normalizeLength(y.value, DEFAULT_SHADOW.y),
-    blur: normalizeLength(blur?.value, DEFAULT_SHADOW.blur),
-    spread: normalizeLength(spread?.value, DEFAULT_SHADOW.spread),
-    color: color || DEFAULT_SHADOW.color,
+    x: normalizeLength(lengths[0], '0px'),
+    y: normalizeLength(lengths[1], '0px'),
+    blur: normalizeLength(lengths[2], '0px'),
+    spread: normalizeLength(lengths[3], '0px'),
+    color,
   };
 }
 

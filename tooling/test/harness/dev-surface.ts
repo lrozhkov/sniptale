@@ -12,6 +12,7 @@ const profiles = [
   'scenario-editor',
   'components',
   'image-inspector',
+  'content-preparation',
   'audio-preview',
 ] as const;
 type Profile = (typeof profiles)[number];
@@ -85,6 +86,8 @@ export function devSurfaceProfileFromUrl(url: URL): Profile | null {
   if (url.pathname.includes('/scenario-editor/')) return 'scenario-editor';
   if (url.pathname.includes('/design-system/')) return 'components';
   if (url.pathname === '/tooling/test/harness/editor.html') return 'image-inspector';
+  if (url.pathname === '/tooling/test/harness/content-preparation.html')
+    return 'content-preparation';
   if (url.pathname.includes('/preview-audio-diagnostic.html')) return 'audio-preview';
   if (url.pathname.includes('/editor/')) return 'image-editor';
   if (url.pathname.includes('/gallery/'))
@@ -188,6 +191,26 @@ export async function prepareDevSurface(config: DevSurfaceConfig, ports: Surface
   };
 }
 async function prepareAdapters(config: DevSurfaceConfig) {
+  let runtimeResponses: SniptaleHarnessBootstrap['runtimeResponses'];
+  let installProfileMocks: (() => void) | undefined;
+  if (config.profile === 'settings') {
+    // Show browser capability UI without probing the host's speech engine from the fixture.
+    for (const name of ['SpeechRecognition', 'webkitSpeechRecognition']) {
+      Object.defineProperty(window, name, { configurable: true, value: undefined });
+    }
+    const settingsDevSurface = await import('./dev-surface-settings');
+    runtimeResponses = settingsDevSurface.createSettingsDevRuntimeResponses();
+    installProfileMocks = () => {
+      settingsDevSurface.installSettingsDevChromeExtensionMock();
+      settingsDevSurface.installSettingsDevVoiceHistoryPortMock();
+    };
+  } else if (config.profile === 'content-preparation') {
+    const contentDevSurface = await import('./dev-surface-content-runtime');
+    runtimeResponses = contentDevSurface.createContentDevRuntimeResponses();
+    installProfileMocks = () => {
+      contentDevSurface.installContentDevRuntimeMocks();
+    };
+  }
   const storage = {
     'sniptale-locale-preference': config.locale,
     'sniptale-theme-preference': config.theme,
@@ -195,6 +218,7 @@ async function prepareAdapters(config: DevSurfaceConfig) {
   const bootstrap: SniptaleHarnessBootstrap = {
     preserveMediaLibrary: true,
     storage,
+    ...(runtimeResponses ? { runtimeResponses } : {}),
     apiBehavior: { runtimeFallback: 'typed-success' },
   };
   window.__sniptaleHarnessBootstrap = bootstrap;
@@ -210,6 +234,7 @@ async function prepareAdapters(config: DevSurfaceConfig) {
   document.documentElement.style.colorScheme = document.documentElement.dataset['theme'];
   const { harnessReady } = await import('./browser-mocks/browser-mocks');
   await harnessReady;
+  installProfileMocks?.();
 }
 async function prepareCatalogs(config: DevSurfaceConfig): Promise<void> {
   const catalogProfiles: Record<Profile, CatalogProfile | null> = {
@@ -222,6 +247,7 @@ async function prepareCatalogs(config: DevSurfaceConfig): Promise<void> {
     'scenario-editor': 'scenario-editor',
     components: 'design-system',
     'image-inspector': 'editor',
+    'content-preparation': 'content',
     'audio-preview': null,
   };
   const profile = catalogProfiles[config.profile];
@@ -436,6 +462,9 @@ async function mount(profile: Profile) {
       break;
     case 'image-inspector':
       await import('./editor');
+      break;
+    case 'content-preparation':
+      await import('./content-preparation');
       break;
     case 'popup':
       await import('../../../apps/extension/src/popup/shell/app/startup.css');

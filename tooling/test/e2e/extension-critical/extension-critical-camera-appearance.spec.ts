@@ -33,8 +33,12 @@ async function verifyShadowEditing(controls: Locator, camera: Locator, label: st
   await expect(controls).toBeVisible();
 }
 
-async function verifyLiveZoom(controls: Locator, video: Locator, popup: Page, label: string) {
-  const slider = controls.getByRole('slider', { name: `${label} range`, exact: true });
+async function verifyLiveZoom(controls: Locator, video: Locator, popup: Page, locale: AppLocale) {
+  const label = translate('popup.video.webcamPresentationZoom', locale);
+  const slider = controls.getByRole('slider', {
+    name: translate('shared.ui.numericSliderLabel', locale).replace('{field}', label),
+    exact: true,
+  });
   await controls.getByRole('textbox', { name: label, exact: true }).hover();
   await slider.scrollIntoViewIfNeeded();
   const bounds = (await slider.boundingBox())!;
@@ -74,7 +78,11 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
       const locale: AppLocale = size.width === 1280 ? 'en' : 'ru';
       const text = (key: Parameters<typeof translate>[0]) => translate(key, locale);
       const host = await startHostServer();
-      const browser = await launchExtensionBrowser({ viewport: size, fakeMediaDevices: true });
+      const browser = await launchExtensionBrowser({
+        viewport: size,
+        fakeMediaDevices: true,
+        showScrollbars: true,
+      });
       try {
         const { page, popup } = await openDesignReview(
           browser.context,
@@ -236,7 +244,7 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
           path: info.outputPath('toolbar-shadow-color.png'),
           fullPage: false,
         });
-        await verifyLiveZoom(controls, video, popup, text('popup.video.webcamPresentationZoom'));
+        await verifyLiveZoom(controls, video, popup, locale);
         const resetZoom = controls.getByRole('textbox', {
           name: text('popup.video.webcamPresentationZoom'),
           exact: true,
@@ -316,7 +324,7 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
           popupControls,
           popup.locator('[data-ui="popup.video.webcam-preview-mask"] video'),
           popup,
-          text('popup.video.webcamPresentationZoom')
+          locale
         );
         await page.bringToFront();
         await page.locator('[data-ui="content.toolbar.video-recording.camera.menu"]').click();

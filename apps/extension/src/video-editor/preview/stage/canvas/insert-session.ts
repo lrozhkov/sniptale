@@ -10,6 +10,7 @@ import {
 } from './insert';
 import { handlePreviewStageRootPointerDown } from './layers';
 import type { PreviewStageCanvasProps } from '../types';
+import { resolveActivePreviewClips } from '../runtime/index';
 
 export type PreviewStageInsertPreviewFrame = CanvasFrame;
 
@@ -21,6 +22,7 @@ export type PreviewStageInsertSessionParams = Pick<
   PreviewStageCanvasProps,
   | 'activeInsertKind'
   | 'camera'
+  | 'cameraAccess'
   | 'onAddShapeOverlay'
   | 'onAddTextOverlay'
   | 'onClearActiveInsertKind'
@@ -73,6 +75,12 @@ function createPreviewStageInsertPointerHandlers(args: {
   setInsertPreviewFrame: (frame: PreviewStageInsertPreviewFrame | null) => void;
 }) {
   const { insertSessionRef, params, setInsertPreviewFrame } = args;
+  const read = () =>
+    params.cameraAccess?.read() ?? {
+      camera: params.camera,
+      time: params.fallbackPointerParams.currentTime,
+      facts: undefined,
+    };
   const begin = (event: React.PointerEvent<HTMLDivElement>) =>
     beginPreviewStageCanvasInsertPointer(event, {
       activeInsertKind: params.activeInsertKind,
@@ -93,7 +101,17 @@ function createPreviewStageInsertPointerHandlers(args: {
     cancel,
     onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => {
       if (insertSessionRef.current || begin(event)) return;
-      handlePreviewStageRootPointerDown(event, params.fallbackPointerParams);
+      const receipt = read();
+      handlePreviewStageRootPointerDown(event, {
+        ...params.fallbackPointerParams,
+        activeClips:
+          receipt.time === params.fallbackPointerParams.currentTime && !receipt.facts
+            ? params.fallbackPointerParams.activeClips
+            : resolveActivePreviewClips(receipt.facts ?? params.project, receipt.time),
+        project: receipt.facts ?? params.project,
+        camera: receipt.camera,
+        currentTime: receipt.time,
+      });
     },
     onPointerDownCapture: begin,
     onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => {

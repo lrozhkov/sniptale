@@ -168,6 +168,14 @@ export const SETTINGS_NAV_ITEMS_BY_ID = Object.fromEntries(
   SETTINGS_NAV_ITEMS.map((item) => [item.id, item])
 ) as Record<SettingsSectionId, SettingsNavItem>;
 
+const SETTINGS_NAV_GROUP_BY_SECTION = Object.fromEntries(
+  SETTINGS_NAV_GROUPS.flatMap((group) => group.items.map((item) => [item.id, group]))
+) as Record<SettingsSectionId, SettingsNavGroup>;
+
+export function getSettingsNavGroup(section: SettingsSectionId): SettingsNavGroup {
+  return SETTINGS_NAV_GROUP_BY_SECTION[section];
+}
+
 export type SettingsSectionModule = Record<
   string,
   ComponentType<{ onViewChange?: (view: string) => void; view?: string }>

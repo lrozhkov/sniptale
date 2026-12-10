@@ -170,6 +170,9 @@ it('groups integrated trim edits in existing narration history', async () => {
 it('opens a recording draft and closes it without altering saved narration', async () => {
   await render();
   act(() =>
+    host.querySelector<HTMLButtonElement>('[data-segment-face][title="Microphone"]')!.click()
+  );
+  act(() =>
     [...host.querySelectorAll('button')].find((button) => button.textContent === 'Record')!.click()
   );
   expect(recordingHost.querySelector('[data-ui="audio-recording.inspector"]')).not.toBeNull();

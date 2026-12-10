@@ -43,7 +43,14 @@
   pointer-events: none;
   text-overflow: ellipsis;
 }
-:is(.inspector-hex-editor, .alpha-value):has(> button:disabled) input {
+/* Opt-in: a real input receives native pointer caret/selection; the button remains keyboard-accessible. */
+.inspector-hex-editor[data-native-pointer-editing='true'] > input[readonly] {
+  pointer-events: auto;
+}
+.inspector-hex-editor[data-native-pointer-editing='true'] > .inspector-hex-trigger:enabled {
+  pointer-events: none;
+}
+:is(.inspector-hex-editor, .alpha-value):has(> button:disabled) :is(input, .field-unit) {
   opacity: 0.4;
 }
 

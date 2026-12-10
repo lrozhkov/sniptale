@@ -21,6 +21,8 @@ import {
   type CameraTransitionPhase,
 } from '../../project/camera/transition-phase';
 import { isCanonicalReviewVisualAnchor, parseReviewVisualAnchor } from '../visual-anchor';
+import { reviewSegmentAtResult, reviewSegmentSourceTime } from '../timeline';
+import type { ReviewTimeSegment } from '../time-segment';
 import {
   cameraSplitPanels,
   FULL_CAMERA_PANEL,
@@ -319,6 +321,30 @@ interface ProjectedWebcamHold {
 }
 
 const projectedWebcamHolds = new WeakMap<QuickEditWebcam, readonly ProjectedWebcamHold[]>();
+const projectedWebcamMedia = new WeakMap<QuickEditWebcam, readonly ReviewTimeSegment[]>();
+
+/** Associates the immutable camera media map with a disposable projected settings object. */
+export function setProjectedWebcamMedia(
+  webcam: QuickEditWebcam,
+  segments: readonly ReviewTimeSegment[]
+) {
+  projectedWebcamMedia.set(webcam, segments);
+}
+
+/** Detaches a capture request and retains its immutable camera projection. */
+export function snapshotQuickEditWebcam(webcam: QuickEditWebcam): QuickEditWebcam {
+  const snapshot = structuredClone(webcam);
+  const media = projectedWebcamMedia.get(webcam);
+  if (media) {
+    setProjectedWebcamMedia(snapshot, media);
+    setProjectedWebcamHolds(snapshot, projectedWebcamHolds.get(webcam) ?? []);
+    for (const [index, position] of webcam.positions.entries()) {
+      const phase = getProjectedWebcamPhase(position);
+      if (phase) setProjectedWebcamPhase(snapshot.positions[index]!, phase);
+    }
+  }
+  return snapshot;
+}
 
 export function setProjectedWebcamHolds(
   webcam: QuickEditWebcam,
@@ -445,6 +471,12 @@ export function quickEditWebcamFrameAt(
   cameraDuration: number,
   resultTime = sourceTime
 ): { time: number; placement: QuickEditWebcamPlacement; crop?: QuickEditWebcamCrop } | null {
+  const media = projectedWebcamMedia.get(webcam);
+  if (media) {
+    const segment = reviewSegmentAtResult(media, resultTime);
+    if (!segment) return null;
+    sourceTime = reviewSegmentSourceTime(segment, resultTime);
+  }
   const time = sourceTime - webcam.offsetSeconds;
   const visualTime = webcam.timeDomain === 'result' ? resultTime : sourceTime;
   if (

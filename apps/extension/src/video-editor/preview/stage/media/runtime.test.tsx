@@ -21,7 +21,6 @@ import {
   VideoProjectClipType,
 } from '../../../../features/video/project/types';
 import { usePreviewStageMediaRuntime } from './runtime';
-import { createVideoPreviewExactFrameCache } from '../../cache/exact-frame-cache';
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -112,7 +111,11 @@ function MediaRuntimeHarness(props: {
   activeClips: VideoProjectClip[];
   currentTime: number;
   isPlaying: boolean;
-  onResolve: (value: { audioBankClipIds: string[]; videoBankClipIds: string[] }) => void;
+  onResolve: (value: {
+    audioBankClipIds: string[];
+    videoBankClipIds: string[];
+    sourceSelected: boolean;
+  }) => void;
   project: VideoProject;
 }) {
   const runtime = usePreviewStageMediaRuntime({
@@ -125,8 +128,6 @@ function MediaRuntimeHarness(props: {
       onRetry: vi.fn(),
       retryVersion: 0,
     },
-    previewExactFrameCache: createVideoPreviewExactFrameCache(1024),
-    previewMode: 'live',
     onPresentationTime: vi.fn(),
     playbackRange: null,
     previewRasterSize: { height: 720, width: 1280 },
@@ -138,6 +139,7 @@ function MediaRuntimeHarness(props: {
     props.onResolve({
       audioBankClipIds: runtime.audioBankClips.map((clip) => clip.id),
       videoBankClipIds: runtime.videoBankClips.map((clip) => clip.id),
+      sourceSelected: runtime.sourceRuntime.selected,
     });
   }, [props, runtime]);
 
@@ -193,7 +195,8 @@ it('keeps audio-capable videos in the hidden audio bank and excludes silent vide
 
   expect(onResolve).toHaveBeenCalledWith({
     audioBankClipIds: [videoClip.id, audioClip.id],
-    videoBankClipIds: [videoClip.id, silentVideoClip.id],
+    videoBankClipIds: [],
+    sourceSelected: true,
   });
 });
 
@@ -221,6 +224,7 @@ it('prefers the linked audio companion over a duplicate hidden video driver', as
 
   expect(onResolve).toHaveBeenCalledWith({
     audioBankClipIds: [audioClip.id],
-    videoBankClipIds: [videoClip.id],
+    videoBankClipIds: [],
+    sourceSelected: true,
   });
 });

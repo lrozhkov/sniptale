@@ -170,6 +170,11 @@ class ProjectSourceVoiceoverAudioRuntime {
     }
   }
 
+  readOutputDelay(): number | undefined {
+    const clock = this.playing ? this.engine?.readActiveClock?.() : undefined;
+    return clock?.outputTime != null ? Math.max(0, clock.graphTime - clock.outputTime) : undefined;
+  }
+
   reset(): void {
     this.invalidate();
     this.buffers.clear();

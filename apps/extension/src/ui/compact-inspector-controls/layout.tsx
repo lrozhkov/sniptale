@@ -1,6 +1,7 @@
 import React from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { cx } from './shared';
+import { useOverflowHintScope, useOverflowTitle } from './overflow-hint';
 
 const InspectorLayoutContext = React.createContext(false);
 type RowMeasurement = () => (() => void) | null;
@@ -152,14 +153,25 @@ export function useInspectorFitting() {
 /** Keep the value in its column unless the field declares a stacked layout. */
 export function InspectorParameterRow(props: {
   label: string;
+  labelId?: string | undefined;
+  hideLabel?: boolean | undefined;
   labelAccessory?: React.ReactNode;
   labelModified?: boolean | undefined;
+  overflowTitle?: boolean | undefined;
   children: React.ReactNode;
   stacked?: boolean;
   className?: string | undefined;
   dataUi?: string;
   onActivate?(): void;
 }) {
+  const scopedOverflow = useOverflowHintScope();
+  const useOverflow = props.overflowTitle === true || scopedOverflow;
+  const labelOverflow = useOverflowTitle<HTMLSpanElement>(
+    props.hideLabel ? undefined : props.label,
+    {
+      enabled: useOverflow && !props.hideLabel,
+    }
+  );
   const isActivation = (target: EventTarget) =>
     target instanceof Element && !target.closest('button,input,textarea,select,a,[role="slider"]');
   return (
@@ -182,14 +194,18 @@ export function InspectorParameterRow(props: {
       }}
     >
       <span
+        id={props.labelId}
         data-compact-select-menu-label=""
-        title={props.label}
+        title={props.hideLabel || useOverflow ? undefined : props.label}
+        aria-hidden={props.hideLabel || undefined}
         className={cx(
           'sniptale-parameter-name',
           props.labelModified && '!text-[var(--sniptale-color-accent)]'
         )}
       >
-        <span>{props.label}</span>
+        <span ref={labelOverflow.ref} title={useOverflow ? labelOverflow.title : undefined}>
+          {props.hideLabel ? null : props.label}
+        </span>
         {props.labelAccessory ? (
           <span data-parameter-label-accessory className="ml-1 inline-flex shrink-0">
             {props.labelAccessory}

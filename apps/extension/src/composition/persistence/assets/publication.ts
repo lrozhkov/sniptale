@@ -1,4 +1,4 @@
-import type { AssetReadyJournal, AssetRef } from './contracts';
+import type { AssetReadyJournal, AssetRef, PhysicalDeleteAssetOperation } from './contracts';
 import {
   deleteReadyJournal,
   releaseAssetPublicationTransitions,
@@ -12,7 +12,11 @@ import { initDB } from '../infrastructure/indexed-db/core';
 
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
 import { ASSET_OPERATIONS_STORE } from '../infrastructure/indexed-db/core';
-import { buildPhysicalDeleteOperation, completePhysicalDeleteOperation } from './operations';
+import {
+  buildPhysicalDeleteOperation,
+  completePhysicalDeleteOperation,
+  skipPendingPhysicalDeleteAssetIds,
+} from './operations';
 
 /** A known publication precondition was invalidated by another authoritative write. */
 export class SupersededAssetPublicationError extends Error {
@@ -41,17 +45,41 @@ export function assertSourcePublicationVersion(
   return false;
 }
 
+interface CancelAssetPublicationOptions {
+  reusePendingPhysicalDelete?: boolean;
+  completePhysicalDelete?: (
+    operation: PhysicalDeleteAssetOperation,
+    permit: DurableAssetLifecyclePermit
+  ) => Promise<void>;
+}
+
 /** Durable cancellation releases only unowned staged bytes after dropping this ready claim. */
 export async function cancelAssetPublication(
   journal: AssetReadyJournal,
-  permit?: DurableAssetLifecyclePermit
+  permit?: DurableAssetLifecyclePermit,
+  options?: CancelAssetPublicationOptions
 ): Promise<void> {
   await initDB();
   await runWithDurableAssetLifecycleLock(async (activePermit) => {
-    const operation = buildPhysicalDeleteOperation(journal.assetRefs.map((ref) => ref.assetId));
-    await runWithIndexedDbMutation((db) => db.put(ASSET_OPERATIONS_STORE, operation));
+    const operation = await runWithIndexedDbMutation(async (db) => {
+      const candidates = journal.assetRefs.map((ref) => ref.assetId);
+      const assetIds = options?.reusePendingPhysicalDelete
+        ? await skipPendingPhysicalDeleteAssetIds(db, candidates)
+        : candidates;
+      if (!assetIds.length) return undefined;
+      const pending = buildPhysicalDeleteOperation(assetIds);
+      await db.put(ASSET_OPERATIONS_STORE, pending);
+      return pending;
+    });
     await deleteReadyJournal(journal.journalId);
-    await completePhysicalDeleteOperation(operation, activePermit);
+    if (!operation) return;
+    if (options?.completePhysicalDelete) {
+      await options.completePhysicalDelete(operation, activePermit);
+      return;
+    }
+    await completePhysicalDeleteOperation(operation, activePermit, {
+      verifyObjectTypeBeforeDelete: true,
+    });
   }, permit);
 }
 

@@ -1,5 +1,5 @@
+import './drawer.css';
 import { useEffect, useRef, useState } from 'react';
-import { ProductModal } from '@sniptale/ui/product-modal';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
 import {
   useFormatMode,
@@ -15,10 +15,23 @@ import {
   usePaintModeState,
   type PaintModeDrafts,
 } from '../../../../../ui/paint-selector/mode-state';
-import { usePaintSelectorLifecycle } from '../../../../../ui/paint-selector/lifecycle';
+import { getOwnedFloatingInteractionLayers } from '@sniptale/ui/floating-interactions/ownership';
 import { InspectorFieldClear } from '../../../../../ui/compact-inspector-controls/text-field';
 import type { StoredGradientPreset } from '../../../../../composition/persistence/gradient-presets';
-import { settingsModalClassName } from '../../../../section-surface';
+import { SettingsEditorDialog } from '../../../../section-surface';
+import type { SettingsEditorDialogControls } from '../../../../section-surface/editor-dialog';
+import {
+  resolveInitialFocusTarget,
+  restoreFocusIfAvailable,
+  trapTabKeyInContainers,
+} from '../../../../section-surface/focus-trap';
+
+function getOwnedLayers(ownerScope: HTMLElement | null): HTMLElement[] {
+  if (!ownerScope) return [];
+  const composedRoot = ownerScope.getRootNode();
+  if (!(composedRoot instanceof Document || composedRoot instanceof ShadowRoot)) return [];
+  return getOwnedFloatingInteractionLayers(ownerScope, composedRoot);
+}
 
 function fallbackGradient(): Gradient {
   return {
@@ -46,7 +59,7 @@ function PresetName(props: { name: string; onChange(name: string): void; disable
   const input = useRef<HTMLInputElement>(null);
   const label = translate('settings.editor.presetName');
   return (
-    <div className="sniptale-text-value">
+    <div className="sniptale-text-value" data-framed="">
       <ProductInput
         ref={input}
         className="h-7! min-h-7! rounded-[4px]! py-0!"
@@ -96,17 +109,18 @@ function useGradientSession(preset: StoredGradientPreset | null) {
 }
 
 function GradientPresetSession(props: EditorProps) {
-  const [name, setName] = useState(props.preset?.name ?? '');
+  const initialName = props.preset?.name ?? '';
+  const [name, setName] = useState(initialName);
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
   const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement | null>(null);
+  const dialogControlsRef = useRef<SettingsEditorDialogControls | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const active = document.activeElement;
     opener.current = active instanceof HTMLElement ? active : null;
     return () => {
-      if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
+      restoreFocusIfAvailable(opener.current);
     };
   }, []);
   const eyedropper = useRef(false);
@@ -114,19 +128,62 @@ function GradientPresetSession(props: EditorProps) {
   const session = useGradientSession(props.preset);
   const preferences = usePickerPreferences();
   const format = useFormatMode();
-  const cancel = () => {
-    if (!pending.current && !eyedropper.current && !isEyedropperSessionActive()) props.onClose();
+  const hasUnsavedChanges =
+    name !== initialName || JSON.stringify(session.draft) !== JSON.stringify(session.original);
+  const canDismiss = () => !pending.current && !eyedropper.current && !isEyedropperSessionActive();
+  const closeImmediately = () => {
+    if (canDismiss()) props.onClose();
   };
-  usePaintSelectorLifecycle({
-    cancel,
-    disabled: undefined,
-    eyedropperActiveRef: eyedropper,
-    layerRef: root,
-    rootRef: root,
-    triggerRef: trigger,
-    onOpenChange: undefined,
-    open: true,
-  });
+  const requestClose = () => {
+    if (canDismiss()) dialogControlsRef.current?.requestClose();
+  };
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const dialog = root.current?.querySelector<HTMLElement>('[role="dialog"]') ?? root.current;
+      if (!dialog) return;
+      resolveInitialFocusTarget(dialog).focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  useEffect(() => {
+    const keyboard = (event: KeyboardEvent) => {
+      const dialogRoot = root.current?.closest<HTMLElement>('.sniptale-settings-editor-dialog');
+      const discardDialog = dialogRoot?.querySelector<HTMLElement>('[role="alertdialog"]') ?? null;
+      if (event.key === 'Escape') {
+        if (!canDismiss()) return;
+        if (discardDialog) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          dialogControlsRef.current?.handleEscape();
+          return;
+        }
+        if (
+          root.current?.querySelector(
+            '[data-picker-local-layer], [aria-expanded="true"][aria-haspopup]'
+          )
+        )
+          return;
+        if (getOwnedLayers(root.current).length > 0) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        dialogControlsRef.current?.handleEscape();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      if (discardDialog) {
+        trapTabKeyInContainers(event, [discardDialog], discardDialog, { stopPropagation: true });
+        return;
+      }
+      const scope = dialogRoot ?? root.current;
+      if (!scope) return;
+      const ownedLayers = getOwnedLayers(root.current);
+      trapTabKeyInContainers(event, [scope, ...ownedLayers], scope);
+    };
+    document.addEventListener('keydown', keyboard, true);
+    return () => {
+      document.removeEventListener('keydown', keyboard, true);
+    };
+  }, []);
   const save = async () => {
     if (!name.trim() || session.draft.kind !== 'gradient' || pending.current) return;
     pending.current = true;
@@ -140,21 +197,28 @@ function GradientPresetSession(props: EditorProps) {
       setSaving(false);
     }
   };
+  const title = translate(
+    props.preset ? 'settings.editor.gradients.editTitle' : 'settings.editor.gradients.addTitle'
+  );
   return (
-    <ProductModal
-      dialogClassName={settingsModalClassName}
+    <SettingsEditorDialog
       isOpen
-      onClose={cancel}
+      onClose={closeImmediately}
+      closeDisabled={saving}
+      hasUnsavedChanges={hasUnsavedChanges}
+      controlsRef={dialogControlsRef}
+      restoreFocus={false}
       role="presentation"
+      dialogClassName="sniptale-settings-gradient-drawer"
+      title={title}
       width="620px"
       maxWidth="calc(100vw - 24px)"
-      maxHeight="calc(100vh - 24px)"
     >
-      <div ref={root} className="flex max-h-[inherit] min-h-0 flex-col" aria-busy={saving}>
+      <div ref={root} className="flex h-full min-h-0 flex-1 flex-col" aria-busy={saving}>
         <fieldset
           disabled={saving}
           inert={saving}
-          className="m-0 flex max-h-[inherit] min-h-0 min-w-0 flex-col border-0 p-0"
+          className="m-0 flex h-full max-h-[inherit] min-h-0 min-w-0 flex-1 flex-col border-0 p-0"
         >
           <PaintSelectorPopup
             resources={props.resources}
@@ -164,7 +228,7 @@ function GradientPresetSession(props: EditorProps) {
             applyLabel={translate('common.actions.save')}
             applyDisabled={saving || !name.trim()}
             showSaveTemplate={false}
-            cancel={cancel}
+            cancel={requestClose}
             createId={session.createId}
             draft={session.draft}
             original={session.original}
@@ -194,7 +258,7 @@ function GradientPresetSession(props: EditorProps) {
           />
         </fieldset>
       </div>
-    </ProductModal>
+    </SettingsEditorDialog>
   );
 }
 

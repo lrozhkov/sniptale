@@ -65,20 +65,14 @@ it('edits positioning, numbering, appearance, and saves a system preset in place
   const controller = createController();
   await act(async () => root.render(<StepBadgePresetEditor controller={controller} />));
   expect(document.body.textContent).toContain('highlighter.stepBadgePresets.editor.editTitle');
+  expect(document.querySelector('.sniptale-settings-drawer')).not.toBeNull();
   expect(document.body.textContent).toContain('content.stepBadge.autoTitle');
   expect(
     document.querySelector('[data-ui="shared.step-badge-preset-editor.inspector"]')
   ).not.toBeNull();
   expect(
-    document.querySelector('[data-ui="shared.highlighter-manual-inspector-surface"]')
+    document.querySelector('[data-ui="shared.step-badge-preset-editor.preview-panel"]')
   ).not.toBeNull();
-  expect(
-    document.querySelector('[data-ui="shared.categorized-inspector.section-heading"]')?.textContent
-  ).toBe('content.stepBadge.numberingSection');
-  const positionSection = document.querySelector<HTMLButtonElement>(
-    'button[aria-label="content.stepBadge.positionSection"]'
-  );
-  await act(async () => positionSection?.click());
   expect(document.querySelectorAll('button[aria-pressed]').length).toBeGreaterThanOrEqual(9);
   const anchors = [
     ...document.querySelectorAll<HTMLButtonElement>('.grid.w-24 button[aria-pressed]'),
@@ -89,10 +83,10 @@ it('edits positioning, numbering, appearance, and saves a system preset in place
   );
   await act(async () => offset?.click());
   await act(async () => offset?.click());
-  const sizeSection = document.querySelector<HTMLButtonElement>(
-    'button[aria-label="content.stepBadge.sizeSection"]'
+  const appearanceSection = document.querySelector<HTMLButtonElement>(
+    'button[aria-label="content.stepBadge.appearanceSection"]'
   );
-  await act(async () => sizeSection?.click());
+  await act(async () => appearanceSection?.click());
   const customSize = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
     (button) => button.textContent === 'content.stepBadge.sizeCustom'
   );
@@ -133,4 +127,35 @@ it('starts and saves a named user preset from the current default', async () => 
   expect(controller.actions.save).toHaveBeenCalledWith(
     expect.objectContaining({ id: '', name: 'Mine', origin: 'user' })
   );
+});
+
+it('protects unsaved drafts in the settings drawer when dismissing with Escape', async () => {
+  const controller = createController(false);
+  await act(async () => root.render(<StepBadgePresetEditor controller={controller} />));
+  const name = document.querySelector<HTMLInputElement>('input[maxlength="64"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(name, 'Draft');
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+  expect(controller.actions.closeEditor).not.toHaveBeenCalled();
+});
+
+it('wires onReset for customized system numbering presets', async () => {
+  const controller = createController();
+  controller.editor = {
+    isOpen: true,
+    preset: { ...controller.catalog!.presets[0]!, origin: 'system', customized: true },
+  };
+  await act(async () => root.render(<StepBadgePresetEditor controller={controller} />));
+  const resetButton = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) =>
+    button.textContent?.includes('highlighter.stepBadgePresets.reset')
+  );
+  expect(resetButton).toBeDefined();
+  await act(async () => resetButton?.click());
+  expect(controller.actions.reset).toHaveBeenCalledWith(controller.catalog!.presets[0]!.id);
+  expect(controller.actions.closeEditor).toHaveBeenCalledOnce();
 });

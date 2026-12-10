@@ -59,6 +59,8 @@ function imageReadinessFixture(
   options: {
     inactiveCount?: number;
     inactiveComplete?: boolean;
+    primaryImageIndex?: number;
+    extraNaturalWidth?: number;
     configure?: (project: VideoProject) => void;
   } = {}
 ) {
@@ -72,13 +74,13 @@ function imageReadinessFixture(
   const extraReads = vi.fn(() => options.inactiveComplete ?? true);
   const extraImages: HTMLImageElement[] = [];
   let imageCount = 0;
-  vi.spyOn(document, 'createElement').mockImplementation((tagName, options) => {
-    if (tagName !== 'img') return createElement(tagName, options);
-    if (imageCount++ === 0) return image;
+  vi.spyOn(document, 'createElement').mockImplementation((tagName, createOptions) => {
+    if (tagName !== 'img') return createElement(tagName, createOptions);
+    if (imageCount++ === (options.primaryImageIndex ?? 0)) return image;
     const inactive = createElement('img');
     Object.defineProperties(inactive, {
       complete: { configurable: true, get: extraReads },
-      naturalWidth: { configurable: true, value: 0 },
+      naturalWidth: { configurable: true, value: options.extraNaturalWidth ?? 0 },
     });
     extraImages.push(inactive);
     return inactive;
@@ -264,10 +266,11 @@ it('requires the current window header and allows retry after its decode failure
       if (clip.type === 'IMAGE') clip.windowHeader = { ...DEFAULT_WINDOW_HEADER };
     },
   });
-  expect(extraImages).toHaveLength(1);
+  expect(extraImages).toHaveLength(0);
   await expect(owner.renderFrame(0, new AbortController().signal)).rejects.toThrow(
     'could not be decoded'
   );
+  expect(extraImages).toHaveLength(1);
   expect(paintScene).not.toHaveBeenCalled();
   Object.defineProperty(extraImages[0]!, 'naturalWidth', { value: 320 });
   await expect(owner.renderFrame(0, new AbortController().signal)).resolves.toBe(owner.canvas);
@@ -278,6 +281,8 @@ it('waits for image dependencies that occur only in motion-blur samples', async 
   vi.useFakeTimers();
   const { owner, image, readiness, extraImages, project } = imageReadinessFixture(false, 0, {
     inactiveCount: 1,
+    primaryImageIndex: 1,
+    extraNaturalWidth: 320,
     configure(project) {
       project.duration = 4;
       project.clips = [
@@ -305,7 +310,7 @@ it('waits for image dependencies that occur only in motion-blur samples', async 
       ];
     },
   });
-  Object.defineProperty(extraImages[0]!, 'naturalWidth', { value: 320 });
+  expect(extraImages).toHaveLength(0);
   const plan = resolveVideoCompositionRenderPasses(project, 1.5);
   expect(plan.overlayFrame.visualLayers.map((layer) => layer.clipId)).not.toContain('before');
   expect(
@@ -315,6 +320,7 @@ it('waits for image dependencies that occur only in motion-blur samples', async 
   ).toBe(true);
   const pending = owner.renderFrame(1.5, new AbortController().signal);
   await vi.advanceTimersByTimeAsync(0);
+  expect(extraImages).toHaveLength(1);
   expect(paintScene).not.toHaveBeenCalled();
   readiness.complete = true;
   readiness.naturalWidth = 320;

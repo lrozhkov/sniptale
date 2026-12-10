@@ -38,6 +38,28 @@ function createBrowserFrame(overrides: Partial<BrowserFrameState> = {}): Browser
   };
 }
 
+it('reserves the original header height even when the canvas is shorter than the template', () => {
+  const layout = resolveEditorSceneLayout({
+    frame: createFrame(),
+    browserFrame: createBrowserFrame({
+      enabled: true,
+      scaleMode: 'original',
+      canvasMode: 'keep-size',
+      contentMode: 'fit-content',
+    }),
+    hasBrowserFrame: true,
+    canvas: { width: 240, height: 65 },
+    source: { width: 180, height: 20 },
+    preserveCanvasSize: true,
+    fitSourceToContent: true,
+  });
+  expect(layout.header?.height).toBe(86);
+  expect(layout.header?.top).toBe(10);
+  expect(layout.source.top).toBe(96);
+  expect(layout.canvas.height).toBe(127);
+  expect(layout.source.height).toBe(1);
+});
+
 function expectBrowserHeaderHeightModes() {
   expect(getBrowserHeaderHeight(false)).toBe(0);
   expect(getBrowserHeaderHeight(true)).toBe(BROWSER_HEADER_HEIGHT);

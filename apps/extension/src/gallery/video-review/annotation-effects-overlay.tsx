@@ -75,6 +75,19 @@ type Drag = {
   locks: AnnotationMagnetLocks;
 };
 
+type BodyBounds = { x: number; y: number; width: number; height: number };
+
+const BODY_MEASUREMENT_COALESCE_MS = 120;
+
+function sameBodyBounds(first: BodyBounds, second: BodyBounds): boolean {
+  return (
+    first.x === second.x &&
+    first.y === second.y &&
+    first.width === second.width &&
+    first.height === second.height
+  );
+}
+
 /** Only interaction geometry is SVG; the existing prepared compositor owns effect pixels. */
 export function ReviewAnnotationOverlay({
   binding,
@@ -123,6 +136,18 @@ export function ReviewAnnotationOverlay({
   }, [binding.snapshots]);
   const [, refreshBody] = useState(0);
   const bodyCache = useRef(binding.editor.bodyMeasurements);
+  bodyCache.current = binding.editor.bodyMeasurements;
+  const bodyExecutor = useRef<ReturnType<typeof createEffectRuntimeSandboxExecutor> | null>(null);
+  const appliedBodyBounds = useRef(
+    new Map<string, { document: AnimationTemplate; bounds: BodyBounds }>()
+  );
+  useEffect(
+    () => () => {
+      bodyExecutor.current?.dispose();
+      bodyExecutor.current = null;
+    },
+    []
+  );
   const selectedBody = binding.editor.previewLane?.instances.find(
     (item) => item.id === binding.selectedId
   );
@@ -171,35 +196,49 @@ export function ReviewAnnotationOverlay({
       typeof OffscreenCanvas === 'undefined'
     )
       return;
+    const applyMeasuredBounds = (bounds: BodyBounds, notifyEditor: boolean) => {
+      const previous = appliedBodyBounds.current.get(instance.id);
+      const unchanged =
+        previous !== undefined &&
+        previous.document === document &&
+        sameBodyBounds(previous.bounds, bounds);
+      appliedBodyBounds.current.set(instance.id, { document, bounds });
+      setReviewAnnotationBodyBounds(document, instance.id, bounds);
+      if (unchanged) return;
+      refreshBody((value) => value + 1);
+      if (notifyEditor) latest.current.editor.refreshBodyGeometry();
+    };
     const cached = bodyCache.current.get(key);
     if (cached) {
-      setReviewAnnotationBodyBounds(document, instance.id, cached);
-      refreshBody((value) => value + 1);
+      applyMeasuredBounds(cached, false);
       return;
     }
     if (!snapshot) return;
     const controller = new AbortController();
-    const executor = createEffectRuntimeSandboxExecutor({ compositionBackend: 'gpu-preview' });
-    void measureReviewAnnotationBody({
-      executor,
-      snapshot,
-      document,
-      controls,
-      signal: controller.signal,
-    })
-      .then((bounds) => {
-        if (!bounds || controller.signal.aborted) return;
-        if (bodyCache.current.size >= 32) bodyCache.current.clear();
-        bodyCache.current.set(key, bounds);
-        setReviewAnnotationBodyBounds(document, instance.id, bounds);
-        refreshBody((value) => value + 1);
-        latest.current.editor.refreshBodyGeometry();
+    // Coalesce rapid committed control edits and reuse one lazily created overlay sandbox executor.
+    const timer = window.setTimeout(() => {
+      if (controller.signal.aborted) return;
+      const executor = (bodyExecutor.current ??= createEffectRuntimeSandboxExecutor({
+        compositionBackend: 'gpu-preview',
+      }));
+      void measureReviewAnnotationBody({
+        executor,
+        snapshot,
+        document,
+        controls,
+        signal: controller.signal,
       })
-      .catch(() => undefined)
-      .finally(() => executor.dispose());
+        .then((bounds) => {
+          if (!bounds || controller.signal.aborted) return;
+          if (bodyCache.current.size >= 32) bodyCache.current.clear();
+          bodyCache.current.set(key, bounds);
+          applyMeasuredBounds(bounds, true);
+        })
+        .catch(() => undefined);
+    }, BODY_MEASUREMENT_COALESCE_MS);
     return () => {
+      window.clearTimeout(timer);
       controller.abort();
-      executor.dispose();
     };
   }, [bodyDocument, bodyKey, bodyId, bodyGesture]);
 

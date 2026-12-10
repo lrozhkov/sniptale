@@ -130,8 +130,8 @@ test('Montage recognizes an audible source, remembers selection and preserves di
   expect(await selections(page)).toEqual(beforeChoices);
   await selector.click();
   const menu = panel.locator('.sniptale-dropdown-menu');
-  await menu.getByRole('textbox').fill(connection.displayName);
-  await menu.getByRole('button', { name: connection.displayName, exact: true }).click();
+  await menu.getByRole('combobox').fill(connection.displayName);
+  await menu.getByRole('option', { name: connection.displayName, exact: true }).click();
   const recognized =
     await test.step('Consent, recognize and Apply the bound audible source', async () => {
       return recognizeAudibleClip(page, panel, connection, clip.name, before.id);

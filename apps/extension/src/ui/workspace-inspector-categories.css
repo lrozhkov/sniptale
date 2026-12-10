@@ -1,0 +1,87 @@
+.sniptale-workspace-inspector-categories {
+  grid-template-columns: 49px minmax(0, 1fr);
+}
+.sniptale-workspace-inspector-categories > nav {
+  padding: 0 6px;
+}
+.sniptale-workspace-inspector-categories > div {
+  padding: 0 12px;
+}
+:is(.sniptale-workspace-inspector-categories, .sniptale-workspace-inspector-tabs)
+  [data-ui='shared.categorized-inspector.section-heading'] {
+  min-width: 0;
+  min-height: 32px;
+  margin-bottom: 8px;
+  font: 500 14px / 20px var(--sniptale-font-interface);
+  color: var(--sniptale-color-text-primary);
+  overflow-wrap: anywhere;
+}
+:is(.sniptale-workspace-inspector-categories, .sniptale-workspace-inspector-tabs)
+  [data-ui='shared.categorized-inspector.section-heading']
+  > span {
+  min-width: 0;
+}
+.sniptale-workspace-inspector-tabs,
+.sniptale-workspace-inspector-tabs > div {
+  min-width: 0;
+}
+.sniptale-workspace-inspector-tabs > nav {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding-top: 8px;
+  background: var(--sniptale-color-surface-panel);
+}
+.sniptale-workspace-inspector-tabs[data-hide-section-heading='true'] > nav {
+  padding-top: 0;
+  padding-bottom: 6px;
+}
+.sniptale-workspace-inspector-tabs .review-inspector-tab {
+  display: inline-flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  font: 500 12px / 16px var(--sniptale-font-interface);
+  cursor: pointer;
+}
+.sniptale-workspace-inspector-categories > nav button {
+  border: 0;
+  transition: color var(--sniptale-duration-fast) ease;
+}
+.sniptale-workspace-inspector-categories > nav button:hover {
+  background: transparent;
+  color: var(--sniptale-color-text-primary-strong);
+}
+.sniptale-workspace-inspector-categories > nav button[aria-pressed='true'] {
+  background: var(--sniptale-color-surface-hover);
+  color: var(--sniptale-color-text-primary);
+}
+.sniptale-workspace-inspector-categories > nav button[aria-pressed='true']:hover {
+  color: var(--sniptale-color-text-primary-strong);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sniptale-workspace-inspector-categories > nav button {
+    transition: none;
+  }
+}
+
+.sniptale-workspace-inspector-tabs > nav:has(.workspace-inspector-tab-actions) {
+  display: flex;
+  align-items: start;
+  gap: 4px;
+}
+.sniptale-workspace-inspector-tabs > nav:has(.workspace-inspector-tab-actions) > :first-child {
+  flex: 1;
+}
+.workspace-inspector-tab-actions {
+  flex: none;
+  inline-size: 32px;
+}
+
+.workspace-inspector-tab-actions button {
+  inline-size: 32px;
+  min-inline-size: 32px;
+  block-size: 32px;
+  min-block-size: 32px;
+  padding-inline: 0;
+}

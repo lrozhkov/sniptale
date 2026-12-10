@@ -22,6 +22,13 @@ const anchors: StepBadgeAnchor[] = [
   'bottom-right',
 ];
 
+const COMPACT_OFFSET_BUTTON_STYLE = { height: 26, width: 26 } as const;
+const COMPACT_OFFSET_GRID_STYLE = {
+  gap: 3,
+  gridTemplateColumns: 'repeat(3, 26px)',
+  gridTemplateRows: 'repeat(3, 26px)',
+} as const;
+
 export function StepBadgePositionGrid(props: {
   anchor: StepBadgeAnchor;
   offsets: StepBadgeOffsetDirection[];
@@ -29,7 +36,7 @@ export function StepBadgePositionGrid(props: {
   onOffsetToggle: (direction: StepBadgeOffsetDirection) => void;
 }) {
   return (
-    <div className="grid w-full grid-cols-2 items-center gap-4">
+    <div className="grid w-full grid-cols-2 items-center gap-2">
       <div className="flex justify-center">
         <div className="grid w-24 grid-cols-3 gap-1 rounded-lg border border-[var(--sniptale-color-border-soft)] p-1">
           {anchors.map((anchor) => (
@@ -51,7 +58,7 @@ export function StepBadgePositionGrid(props: {
         </div>
       </div>
       <div className="flex justify-center">
-        <ProductGlassArrowGrid>
+        <ProductGlassArrowGrid style={COMPACT_OFFSET_GRID_STYLE}>
           <span />
           <OffsetButton direction="up" Icon={ArrowUp} {...props} />
           <span />
@@ -73,13 +80,16 @@ function OffsetButton(props: {
   offsets: StepBadgeOffsetDirection[];
   onOffsetToggle: (direction: StepBadgeOffsetDirection) => void;
 }) {
+  const label = translate(`content.stepBadge.offset${capitalize(props.direction)}`);
   return (
     <ProductGlassIconButton
       active={props.offsets.includes(props.direction)}
+      aria-label={label}
       onClick={() => props.onOffsetToggle(props.direction)}
-      title={translate(`content.stepBadge.offset${capitalize(props.direction)}`)}
+      style={COMPACT_OFFSET_BUTTON_STYLE}
+      title={label}
     >
-      <props.Icon size={14} />
+      <props.Icon aria-hidden="true" size={13} />
     </ProductGlassIconButton>
   );
 }

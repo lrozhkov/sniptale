@@ -20,6 +20,7 @@ export function QuickActionInformationSettings(props: {
     <div className="space-y-3">
       <ToggleField
         label={translate('settings.quickActions.appearanceInformationEnabled')}
+        presentation="segments"
         value={info.enabled}
         onChange={(enabled) => update({ enabled })}
       />
@@ -67,7 +68,10 @@ export function QuickActionInformationSettings(props: {
             onChange={(color) => update({ color })}
           />
           <NumericRow
+            appearance="plain"
             label={translate('settings.quickActions.appearanceCaptionSize')}
+            rangePresentation="field"
+            scrub={{ min: 10, max: 48, step: 1 }}
             value={info.size}
             min={10}
             max={48}

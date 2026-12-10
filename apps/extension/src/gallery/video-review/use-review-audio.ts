@@ -1,4 +1,5 @@
-import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { buildReviewTimeMap, createReviewDisplayMap } from '../../features/video/review/timeline';
+import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import { retimeReviewVoiceover } from '../../features/video/review/voiceover-timing';
 import { canPlaceOriginalAudioRange } from '../../features/video/review/advanced/original-audio';
 import {
@@ -8,6 +9,7 @@ import {
 } from '../../features/video/review/advanced/original-audio-mutes';
 import type { ReviewAnchor, ReviewEdit } from '../../features/video/review/types';
 import {
+  anchorIndependentAudioClip,
   anchorReviewVoiceover,
   isReviewVoiceoverCut,
 } from '../../features/video/review/voiceover-edits';
@@ -33,6 +35,7 @@ export type ReviewAudioLane = 'voiceover' | 'music';
 
 type ReviewAudioArgs = {
   audio: QuickEditAudioState;
+  audioTimeline?: readonly ReviewTimeSegment[] | undefined;
   setAudio(update: (audio: QuickEditAudioState) => QuickEditAudioState, discrete?: boolean): void;
   timelineDuration: number;
   sourceDuration?: number;
@@ -75,6 +78,7 @@ export function useReviewAudio(args: ReviewAudioArgs) {
     .find((item) => item.clip.id === selectedId);
   const { addClip, ...clipActions } = createReviewAudioClipActions({
     audio: args.audio,
+    audioTimeline: args.audioTimeline,
     setAudio: args.setAudio,
     timelineDuration: args.timelineDuration,
     ...(args.sourceDuration !== undefined ? { sourceDuration: args.sourceDuration } : {}),
@@ -93,13 +97,19 @@ export function useReviewAudio(args: ReviewAudioArgs) {
       ? {
           ...selected,
           clip: selected.clip.sourceAnchor
-            ? retimeReviewVoiceover(selected.clip, args.audio.voiceoverSegments)
+            ? retimeReviewVoiceover(
+                selected.clip,
+                args.audioTimeline ?? args.audio.voiceoverSegments
+              )
             : selected.clip,
           cutSuppressed:
             Boolean(selected.clip.sourceAnchor) &&
             isReviewVoiceoverCut(
-              retimeReviewVoiceover(selected.clip, args.audio.voiceoverSegments),
-              args.audio.voiceoverSegments
+              retimeReviewVoiceover(
+                selected.clip,
+                args.audioTimeline ?? args.audio.voiceoverSegments
+              ),
+              args.audioTimeline ?? args.audio.voiceoverSegments
             ),
         }
       : null,
@@ -141,7 +151,7 @@ export function useReviewAudio(args: ReviewAudioArgs) {
 function createReviewAudioClipActions(
   args: Pick<
     ReviewAudioArgs,
-    'audio' | 'setAudio' | 'timelineDuration' | 'sourceDuration' | 'edits'
+    'audio' | 'audioTimeline' | 'setAudio' | 'timelineDuration' | 'sourceDuration' | 'edits'
   > & { assets: ReadonlyMap<string, ReviewAudioAsset>; onRemoved(id: string): void }
 ) {
   const patchLane = (
@@ -172,15 +182,18 @@ function createReviewAudioClipActions(
   return {
     addClip: (clip: QuickEditAudioClip, lane: ReviewAudioLane) =>
       args.setAudio((audio) => {
+        const inserted = args.audioTimeline
+          ? anchorIndependentAudioClip(clip, args.audioTimeline)
+          : clip;
         if (lane !== 'voiceover') {
           const voiceoverSegments =
-            clip.sourceAnchor && !audio.voiceoverSegments
+            (inserted.sourceAnchor || inserted.freezePlacement) && !audio.voiceoverSegments
               ? buildReviewTimeMap(args.sourceDuration ?? args.timelineDuration, args.edits ?? [])
               : audio.voiceoverSegments;
           return {
             ...audio,
             ...(voiceoverSegments ? { voiceoverSegments } : {}),
-            [lane]: [...audio[lane], clip],
+            [lane]: [...audio[lane], inserted],
           };
         }
         const voiceoverSegments =
@@ -189,8 +202,8 @@ function createReviewAudioClipActions(
         return {
           ...audio,
           voiceoverSegments,
-          voiceover: [...audio.voiceover, clip].map((item) =>
-            anchorReviewVoiceover(item, voiceoverSegments)
+          voiceover: [...audio.voiceover, inserted].map((item) =>
+            anchorReviewVoiceover(item, args.audioTimeline ?? voiceoverSegments)
           ),
         };
       }),
@@ -200,7 +213,7 @@ function createReviewAudioClipActions(
           clip,
           timelineStart,
           clipDuration(clip),
-          args.audio.voiceoverSegments
+          args.audioTimeline ?? args.audio.voiceoverSegments
         )
       ),
     trimClip: (
@@ -217,7 +230,7 @@ function createReviewAudioClipActions(
           timelineTime,
           clipDuration(clip),
           assetDuration ?? args.assets.get(clip.assetId)?.duration,
-          args.audio.voiceoverSegments
+          args.audioTimeline ?? args.audio.voiceoverSegments
         )
       ),
     patchClip: (
@@ -238,6 +251,12 @@ function createReviewAudioClipActions(
             audio,
             id,
             patch,
+            display: audio.voiceover.some((clip) => clip.id === id && clip.freezePlacement)
+              ? createReviewDisplayMap(
+                  args.sourceDuration ?? args.timelineDuration,
+                  (args.edits ?? []).filter((edit) => edit.kind !== 'cut')
+                )
+              : undefined,
             segments:
               audio.voiceoverSegments ??
               buildReviewTimeMap(args.sourceDuration ?? args.timelineDuration, args.edits ?? []),
@@ -337,12 +356,12 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
   const originalRanges = args.audio.original.ranges ?? [];
   const includeTakes = args.voiceoverEnabled !== false;
   const originalViews = useMemo(
-    () => originalAudioRangeViews(args.audio, includeTakes),
-    [args.audio, includeTakes]
+    () => originalAudioRangeViews(args.audio, includeTakes, args.audioTimeline),
+    [args.audio, args.audioTimeline, includeTakes]
   );
   const originalPlayback = useMemo(
-    () => resolveOriginalSourceAudio(args.audio, includeTakes),
-    [args.audio, includeTakes]
+    () => resolveOriginalSourceAudio(args.audio, includeTakes, args.audioTimeline),
+    [args.audio, args.audioTimeline, includeTakes]
   );
   const changeMute = (
     id: string,
@@ -353,6 +372,7 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
       id,
       patch,
       duration: args.sourceDuration ?? args.timelineDuration,
+      segments: args.audioTimeline,
     });
     if (!next) {
       setOriginalFeedback('limit');
@@ -365,6 +385,7 @@ function useOriginalAudioRanges(args: Parameters<typeof useReviewAudio>[0]) {
           id,
           patch,
           duration: args.sourceDuration ?? args.timelineDuration,
+          segments: args.audioTimeline,
         }) ?? audio
     );
     return true;

@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Download } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
+import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import {
   useGlTransitionCatalog,
   type GlCatalogItem,
@@ -16,16 +17,40 @@ import {
   type EffectFileImportResult,
 } from '../../../../composition/persistence/effect-bundles/import-files';
 import { EFFECT_CATALOG_CHANGED_EVENT } from '../../../../features/video/project/effect-bundle/catalog/presets';
-import { EffectCatalogControls, EffectImportSummary } from '../../../../ui/effect-catalog-controls';
-import { translate, useAppLocale } from '../../../../platform/i18n';
+import { createGlTransitionSelection } from '../../../../features/video/project/transition/gl-catalog';
+import { SearchField } from '../../../../ui/compact-inspector-controls';
+import { EffectImportSummary } from '../../../../ui/effect-catalog-controls';
+import { glTransitionLabel } from '../../../../ui/gl-transition-labels';
+import { translate, useAppLocale, type AppLocale } from '../../../../platform/i18n';
 import {
   SettingsCollection,
+  settingsModalClassName,
   settingsSectionClassName,
   type SettingsCollectionItem,
 } from '../../../section-surface';
+import { GlTransitionPreview } from './gl-transition-preview';
+
+const INLINE_ACTION_BUTTON_CLASS_NAME = [
+  'flex !h-8 !w-8 !p-0 items-center justify-center rounded-[4px]',
+  'text-[var(--sniptale-color-text-muted)] hover:bg-[var(--sniptale-color-surface-hover)]',
+  'focus-visible:outline-none focus-visible:ring-2',
+  'focus-visible:ring-[var(--sniptale-color-focus-ring)] disabled:opacity-45',
+].join(' ');
+
+const INLINE_ALERT_CLASS_NAME = [
+  'flex flex-wrap items-center justify-between gap-2 rounded-[4px] border',
+  'border-[var(--sniptale-color-border-soft)] px-3 py-2 text-[13px] leading-[18px]',
+  'text-[var(--sniptale-color-danger)]',
+].join(' ');
+
+function resolveGlCatalogTitle(item: GlCatalogItem, locale: AppLocale): string {
+  if (!item.builtin) return item.name;
+  const selection = createGlTransitionSelection(item.transitionName);
+  return selection ? glTransitionLabel(selection, locale) : item.name;
+}
 
 export function GlCatalogSettings() {
-  useAppLocale();
+  const locale = useAppLocale();
   const catalog = useGlTransitionCatalog(),
     input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState(''),
@@ -53,21 +78,38 @@ export function GlCatalogSettings() {
     }
   };
   const items: SettingsCollectionItem[] = catalog.items
-    .filter((item) =>
-      `${item.name} ${item.transitionName}`
+    .map((item) => ({
+      item,
+      displayTitle: resolveGlCatalogTitle(item, locale),
+    }))
+    .filter(({ item, displayTitle }) =>
+      `${displayTitle} ${item.name} ${item.transitionName}`
         .toLocaleLowerCase()
         .includes(query.trim().toLocaleLowerCase())
     )
-    .map((item) => ({
+    .map(({ item, displayTitle }) => ({
       id: item.id,
-      title: item.name,
+      title: displayTitle,
       meta: item.builtin ? translate('videoEditor.effectsLibrary.builtinGl') : item.transitionName,
       enabled: item.enabled,
       isBuiltIn: item.builtin,
+      ...(item.status === 'ready'
+        ? {
+            previewVariant: 'image' as const,
+            preview: <GlTransitionPreview selection={item.selection} />,
+          }
+        : {}),
       busy,
       capabilities: { toggle: item.status === 'ready', delete: !item.builtin },
       ...(item.status === 'unsupported'
         ? {
+            badges: [
+              {
+                id: 'unsupported',
+                label: translate('videoEditor.effectsLibrary.presetUnavailable'),
+                tone: 'warning' as const,
+              },
+            ],
             footer: (
               <span className="text-[12px] leading-4 text-[var(--sniptale-color-text-secondary)]">
                 {translate('videoEditor.effectsLibrary.glUnavailable')}
@@ -79,7 +121,7 @@ export function GlCatalogSettings() {
         <ContentToolbarButton
           tone="utility"
           type="button"
-          className="!h-8 !w-8 !p-0"
+          className={INLINE_ACTION_BUTTON_CLASS_NAME}
           disabled={busy}
           aria-label={translate('videoEditor.effectsLibrary.glDownloadPreset')}
           title={translate('videoEditor.effectsLibrary.glDownloadPreset')}
@@ -101,6 +143,7 @@ export function GlCatalogSettings() {
         </ContentToolbarButton>
       ) : undefined,
     }));
+  const hasQuery = query.trim().length > 0;
   return (
     <section className={settingsSectionClassName} data-ui="settings.gl-transitions">
       <input
@@ -127,34 +170,85 @@ export function GlCatalogSettings() {
             });
         }}
       />
-      <p className="mb-4 text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
-        {translate('videoEditor.effectsLibrary.catalogDescription')}
-      </p>
-      {failed || catalog.error ? (
-        <p role="alert" className="mb-3 text-[13px] text-[var(--sniptale-color-danger)]">
-          {translate('videoEditor.effectsLibrary.updateFailed')}
-        </p>
+      {failed || (catalog.error && catalog.items.length > 0) ? (
+        <div role="alert" className={INLINE_ALERT_CLASS_NAME}>
+          <p>{translate('videoEditor.effectsLibrary.updateFailed')}</p>
+          <ProductActionButton
+            compact
+            tone="secondary"
+            type="button"
+            disabled={busy}
+            onClick={() => void catalog.reload()}
+          >
+            {translate('common.actions.retry')}
+          </ProductActionButton>
+        </div>
       ) : null}
       <EffectImportSummary results={results} />
       <SettingsCollection
         ariaLabel={translate('videoEditor.effectsLibrary.glCatalog')}
-        state={catalog.loading ? 'loading' : catalog.error ? 'error' : 'ready'}
+        state={
+          catalog.loading
+            ? 'loading'
+            : catalog.error && catalog.items.length === 0
+              ? 'error'
+              : 'ready'
+        }
         items={items}
         toolbarControls={
-          <EffectCatalogControls
-            hideCategories
-            disabled={busy}
-            filter={{ query, kind: 'all', theme: 'all' }}
-            onChange={(filter) => setQuery(filter.query)}
-          />
+          <div className="w-full max-w-[280px]" data-ui="effect-catalog.filters">
+            <SearchField
+              dataUi="effect-catalog.search"
+              label={translate('videoEditor.effectsLibrary.searchPlaceholder')}
+              placeholder={translate('videoEditor.effectsLibrary.searchPlaceholder')}
+              value={query}
+              disabled={busy}
+              onChange={setQuery}
+            />
+          </div>
         }
         addAction={{
           label: translate('videoEditor.effectsLibrary.importMany'),
           disabled: busy,
           onInvoke: () => input.current?.click(),
         }}
-        emptyState={translate('videoEditor.effectsLibrary.noSearchResults')}
-        errorState={translate('videoEditor.effectsLibrary.catalogLoadFailed')}
+        emptyState={
+          catalog.items.length > 0 ? (
+            <div className="flex flex-col items-center gap-2">
+              <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
+                {translate('videoEditor.effectsLibrary.noSearchResults')}
+              </p>
+              {hasQuery ? (
+                <ProductActionButton
+                  compact
+                  tone="secondary"
+                  type="button"
+                  onClick={() => setQuery('')}
+                >
+                  {translate('highlighter.templateTags.clearSearch')}
+                </ProductActionButton>
+              ) : null}
+            </div>
+          ) : (
+            translate('videoEditor.effectsLibrary.noImportedPacks')
+          )
+        }
+        errorState={
+          <div className="flex flex-col items-center gap-2">
+            <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-danger)]">
+              {translate('videoEditor.effectsLibrary.catalogLoadFailed')}
+            </p>
+            <ProductActionButton
+              compact
+              tone="secondary"
+              type="button"
+              disabled={busy}
+              onClick={() => void catalog.reload()}
+            >
+              {translate('common.actions.retry')}
+            </ProductActionButton>
+          </div>
+        }
         onAction={(action) => {
           const item = catalog.items.find((item) => item.id === action.itemId);
           if (!item) return;
@@ -170,6 +264,7 @@ export function GlCatalogSettings() {
       <ProductConfirmDialog
         isOpen={deleting !== null}
         isLoading={busy}
+        dialogClassName={settingsModalClassName}
         title={translate('videoEditor.effectsLibrary.removeConfirm').replace(
           '{name}',
           deleting?.name ?? ''

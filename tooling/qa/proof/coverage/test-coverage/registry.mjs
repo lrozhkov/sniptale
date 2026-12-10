@@ -4,6 +4,7 @@ import { COVERAGE_ROLLOUT_EXACT_FILES } from './rollout-files.data.mjs';
 
 const COVERAGE_ROLLOUT_EXACT_GROUPS = [
   'coreRuntimeOwners',
+  'uiProductSurfaces',
   'contentParserExport',
   'contentHighlighterAndQuickEdit',
   'contentSelectionAndCapture',
@@ -73,6 +74,7 @@ export const COVERAGE_ROLLOUT_GROUPS = [
       'apps/extension/src/editor/inspector/',
       'apps/extension/src/scenario-editor/',
     ],
+    files: COVERAGE_ROLLOUT_EXACT_FILES?.uiProductSurfaces,
   },
   {
     id: 'content-parser-export',

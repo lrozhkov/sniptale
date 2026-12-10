@@ -7,7 +7,7 @@ export interface PreviewRendererStatus {
   fallback?: 'unavailable' | 'device-failed';
 }
 
-export const VIDEO_EDITOR_PREVIEW_MODES = ['live', 'cache'] as const;
+export const VIDEO_EDITOR_PREVIEW_MODES = ['live'] as const;
 export const VIDEO_EDITOR_PREVIEW_RASTER_PRESETS = [
   '360p',
   '540p',
@@ -18,7 +18,7 @@ export const VIDEO_EDITOR_PREVIEW_RASTER_PRESETS = [
 ] as const;
 export const VIDEO_EDITOR_PREVIEW_ZOOM_LEVELS = ['fit', '75%', '100%'] as const;
 
-export const VideoEditorPreviewMode = { CACHE: 'cache', LIVE: 'live' } as const;
+export const VideoEditorPreviewMode = { LIVE: 'live' } as const;
 export type VideoEditorPreviewMode = (typeof VIDEO_EDITOR_PREVIEW_MODES)[number];
 
 export const VideoEditorPreviewRasterPreset = {

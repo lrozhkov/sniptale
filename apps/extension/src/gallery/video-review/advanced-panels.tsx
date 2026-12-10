@@ -51,7 +51,7 @@ function removeZoomRegion(args: ReviewAdvancedPanelsProps, regionId: string): vo
 
 /** Advanced-mode inspector panels: the canvas background, a zoom region, or a zoom link. */
 export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
-  const zoom = useReviewZoomPreview(input.zoom);
+  const zoom = useReviewZoomPreview(input.zoom, 'inspector');
   const args = { ...input, zoom };
   if (args.advanced.ui.mode !== 'advanced') return null;
   const zoomRegion = args.zoom.selected(args.advanced.zoom);

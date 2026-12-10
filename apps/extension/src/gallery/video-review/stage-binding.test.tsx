@@ -47,11 +47,13 @@ vi.mock('./use-review-background', () => ({
 let outerFadePlan: Parameters<typeof ReviewStage>[0]['outerFadePlan'];
 let watermark: Parameters<typeof ReviewStage>[0]['watermark'];
 let scene: Parameters<typeof ReviewStage>[0]['scene'];
+let zoom: Parameters<typeof ReviewStage>[0]['zoom'];
 vi.mock('./stage', () => ({
   ReviewStage: (props: Parameters<typeof ReviewStage>[0]) => {
     outerFadePlan = props.outerFadePlan;
     scene = props.scene;
     watermark = props.watermark;
+    zoom = props.zoom;
     return null;
   },
 }));
@@ -164,6 +166,9 @@ it.each(['spotlight', 'border', 'zoom'] as const)(
         ...cameraRegions.map((region) => region.id),
         ...projected.map((region) => region.id),
       ]);
+      expect(zoom?.projectedRegionIds).toEqual(
+        projectReviewFocus([selected], map).map(({ id }) => id)
+      );
       const selectedTail = scene?.focus?.regions.find((region) => region.id === 'focus:slice:1');
       expect(selectedTail?.enter.type).toBe('none');
       if (kind !== 'border') expect(selectedTail?.linkTo).toBe('target');

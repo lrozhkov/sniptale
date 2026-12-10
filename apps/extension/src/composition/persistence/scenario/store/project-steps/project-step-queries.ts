@@ -1,4 +1,4 @@
-import { getScenarioProject, readCommittedScenarioProjectEntry } from '../../projects';
+import { getScenarioProject, readCommittedScenarioCurrentDocument } from '../../projects';
 import type {
   ScenarioRecentStep,
   ScenarioPreviewStep,
@@ -31,7 +31,7 @@ export async function readCommittedScenarioPreviewSteps(
   projectId: string,
   expectedRevision: number | undefined
 ): Promise<ScenarioPreviewStep[] | null> {
-  const entry = await readCommittedScenarioProjectEntry(projectId);
+  const entry = await readCommittedScenarioCurrentDocument(projectId);
   if (!entry || (expectedRevision !== undefined && entry.workspaceRevision !== expectedRevision)) {
     return null;
   }

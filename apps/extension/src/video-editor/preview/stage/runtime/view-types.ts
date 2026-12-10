@@ -1,4 +1,5 @@
 import type { VideoEditorMotionPreview } from '../../../contracts/workspace';
+import type { VideoEditorProjectActions } from '../../../contracts/commands/project';
 import type { VideoProjectEffectInstancePatch } from '../../../contracts/commands/patches';
 import type { VideoProjectActionOccurrence } from '../../../../features/video/project/action-occurrences';
 import type { ReactNode } from 'react';
@@ -6,7 +7,6 @@ import type { VideoProjectAnnotationTemplatePatch } from '../../../../features/v
 import type {
   VideoProject,
   VideoProjectActionPreset,
-  VideoProjectClip,
   VideoProjectMotionRegion,
   VideoProjectShapeType,
   VideoTrackKind,
@@ -21,7 +21,6 @@ import type { VideoEditorPlacementMode } from '../../../contracts/placement';
 import type { VideoEditorPlaybackRange } from '../../../interaction/playback/range';
 import type { PlaybackPreviewRuntime } from '../../../interaction/playback/types';
 import type {
-  VideoEditorPreviewMode,
   VideoPreviewRenderer,
   VideoEditorPreviewFrameRate,
   VideoEditorPreviewRasterPreset,
@@ -45,7 +44,6 @@ export interface PreviewStageProps {
   isPlaying: boolean;
   mutePreviewAudio?: boolean;
   playbackRange: VideoEditorPlaybackRange | null;
-  previewMode: VideoEditorPreviewMode;
   previewRenderer?: VideoPreviewRenderer | undefined;
   onPreviewRendererChange?: ((renderer: VideoPreviewRenderer) => void) | undefined;
   previewPreferencesSaveFailed: boolean;
@@ -74,7 +72,7 @@ export interface PreviewStageProps {
   onUpdateEffectInstance?:
     | ((instanceId: string, patch: VideoProjectEffectInstancePatch) => void)
     | undefined;
-  onUpdateClipTransform: (clipId: string, patch: Partial<VideoProjectClip['transform']>) => void;
+  onUpdateClipTransform: VideoEditorProjectActions['updateClipTransform'];
   motionProject?: VideoProject | undefined;
   onPreviewMotion?: ((preview: VideoEditorMotionPreview | null) => void) | undefined;
   onUpdateMotionRegion: (motionRegionId: string, patch: VideoEditorMotionRegionPatch) => void;
@@ -89,8 +87,7 @@ export interface PreviewStageProps {
   onImport: PreviewStageImportHandlers;
   registerPreviewRuntime: (runtime: PlaybackPreviewRuntime | null) => void;
   onSeek: (time: number) => void;
-  onPausePlayback: () => number;
-  onPreviewModeChange: (mode: VideoEditorPreviewMode) => void;
+  onPausePlayback: (presentedTime?: number) => number;
   onPreviewPreferencesRetry: () => void;
   onPreviewFrameRateChange?: ((frameRate: VideoEditorPreviewFrameRate) => void) | undefined;
   onPreviewRasterPresetChange: (rasterPreset: VideoEditorPreviewRasterPreset) => void;

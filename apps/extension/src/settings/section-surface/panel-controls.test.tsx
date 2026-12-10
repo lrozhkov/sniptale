@@ -41,7 +41,9 @@ vi.mock('@sniptale/ui/product-glass-controls', () => ({
 import {
   SettingsControlRow,
   SettingsDragHandle,
+  SettingsGroup,
   SettingsRange,
+  SettingsStateChoice,
   SettingsSwitch,
 } from './panel-controls';
 
@@ -164,6 +166,42 @@ function runSettingsPanelControlsSuite() {
     expect(row?.className).toContain('max-w-[560px]');
     expect(row?.querySelector('.sniptale-parameter-name')?.textContent).toBe('Language');
     expect(row?.querySelector('.sniptale-parameter-value button')?.textContent).toBe('Choose');
+  });
+
+  it('groups related setting rows with a compact heading, description, and action slot', () => {
+    renderElement(
+      <SettingsGroup
+        title="Browser menu"
+        description="Control commands exposed in the context menu."
+        actions={<button type="button">Reset</button>}
+      >
+        <SettingsControlRow label="Enable">
+          <button type="button">On</button>
+        </SettingsControlRow>
+      </SettingsGroup>
+    );
+
+    const group = container?.querySelector('[data-ui="settings.group"]');
+    expect(group?.querySelector('h2')?.textContent).toBe('Browser menu');
+    expect(group?.textContent).toContain('Control commands exposed in the context menu.');
+    expect(group?.querySelector('button')?.textContent).toBe('Reset');
+    expect(group?.querySelector('.sniptale-parameter-stack')).not.toBeNull();
+  });
+
+  it('renders textual On/Off state choices through the shared inspector control', () => {
+    const onChange = vi.fn();
+    renderElement(<SettingsStateChoice label="Page launcher" value={false} onChange={onChange} />);
+
+    const group = container?.querySelector('[role="radiogroup"]');
+    const radios = Array.from(group?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? []);
+    expect(radios).toHaveLength(2);
+    expect(radios[0]?.getAttribute('aria-checked')).toBe('true');
+    expect(radios[1]?.getAttribute('aria-checked')).toBe('false');
+
+    act(() => {
+      radios[1]?.click();
+    });
+    expect(onChange).toHaveBeenCalledWith(true);
   });
 }
 

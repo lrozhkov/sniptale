@@ -352,6 +352,142 @@ describe('contextless GPU presentation resources', () => {
     next.release();
     f.resources.dispose();
   });
+  it('reuses one work target and two independent display targets for ready images', async () => {
+    const accept = vi.fn();
+    const f = setup(4000, 5);
+    f.createCanvas.mockImplementation(() => {
+      const canvas = document.createElement('canvas');
+      Object.defineProperty(canvas, 'getContext', {
+        value: vi.fn(() => ({ transferFromImageBitmap: accept })),
+      });
+      return canvas;
+    });
+    const images = Array.from(
+      { length: 3 },
+      () => ({ ...size, close: vi.fn() }) as unknown as ImageBitmap
+    );
+    const capture = vi
+      .fn()
+      .mockResolvedValueOnce(images[0])
+      .mockResolvedValueOnce(images[1])
+      .mockResolvedValueOnce(images[2]);
+    const backend = {
+      allocatedBytes: 0,
+      render: vi.fn(),
+      dispose: vi.fn(),
+      createSurface: vi.fn((canvas: HTMLCanvasElement) => ({
+        canvas,
+        present: vi.fn(),
+        capture,
+        dispose: vi.fn(),
+      })),
+    };
+    const controller = new AbortController();
+    const request = { output: size, logical: size, layers: [], signal: controller.signal };
+    const first = f.resources.deferredPresentationCanvas(size, backend);
+    await first.surface.present(request);
+    const second = f.resources.deferredPresentationCanvas(size, backend);
+    await second.surface.present(request);
+    expect(first.canvas).toBe(second.canvas);
+    expect(f.resources.counters.managedBytes).toBe(800);
+    expect(accept).not.toHaveBeenCalled();
+    const front = first.publishImage!();
+    const next = second.publishImage!();
+    expect(next).not.toBe(front);
+    expect(accept.mock.calls).toEqual([[images[0]], [images[1]]]);
+    first.release();
+    const third = f.resources.deferredPresentationCanvas(size, backend);
+    await third.surface.present(request);
+    expect(third.publishImage!()).toBe(front);
+    expect(accept.mock.calls.at(-1)).toEqual([images[2]]);
+    expect(images.map((image) => vi.mocked(image.close).mock.calls.length)).toEqual([1, 1, 1]);
+    expect(backend.createSurface).toHaveBeenCalledOnce();
+    second.release();
+    third.release();
+    f.resources.dispose();
+    expect(f.resources.counters.managedBytes).toBe(0);
+  });
+
+  it('keeps the previous bitmap lease on transfer failure and transfers it on success', () => {
+    const accept = vi.fn();
+    const f = setup(4000, 5);
+    f.createCanvas.mockImplementation(() => {
+      const canvas = document.createElement('canvas');
+      Object.defineProperty(canvas, 'getContext', {
+        value: vi.fn(() => ({ transferFromImageBitmap: accept })),
+      });
+      return canvas;
+    });
+    const stage = (raster = size) => {
+      const image = { ...raster, close: vi.fn() };
+      return {
+        image,
+        receipt: f.resources.stageImage(raster, image),
+      };
+    };
+    const first = stage();
+    const front = first.receipt.publishImage();
+    const rejected = stage();
+    accept.mockImplementationOnce(() => {
+      throw new Error('transfer failed');
+    });
+    expect(() => rejected.receipt.publishImage(front)).toThrow('transfer failed');
+    expect(rejected.image.close).toHaveBeenCalledOnce();
+    rejected.receipt.release();
+
+    const second = stage();
+    expect(second.receipt.publishImage(front)).toBe(front);
+    first.receipt.release();
+    const alternate = stage();
+    expect(alternate.receipt.publishImage()).not.toBe(front);
+    alternate.receipt.release();
+    second.receipt.release();
+    const afterRelease = stage();
+    expect(afterRelease.receipt.publishImage()).toBe(front);
+    const wider = stage({ width: 20, height: 10 });
+    expect(wider.receipt.publishImage(front)).not.toBe(front);
+    expect(front.width).toBe(size.width);
+    wider.receipt.release();
+    afterRelease.receipt.release();
+    f.resources.dispose();
+    expect(f.resources.counters.managedBytes).toBe(0);
+  });
+
+  it('closes an image that arrives after its queued publication is released', async () => {
+    const { resources } = setup(4000, 5);
+    const acquired = Promise.withResolvers<ImageBitmap>();
+    const backend = {
+      allocatedBytes: 0,
+      render: vi.fn(),
+      dispose: vi.fn(),
+      createSurface: (canvas: HTMLCanvasElement) => ({
+        canvas,
+        present: vi.fn(),
+        capture: () => acquired.promise,
+        dispose: vi.fn(),
+      }),
+    };
+    const controller = new AbortController();
+    const frame = resources.deferredPresentationCanvas(size, backend);
+    const pending = frame.surface.present({
+      output: size,
+      logical: size,
+      layers: [],
+      signal: controller.signal,
+    });
+    frame.release();
+    controller.abort();
+    const image = { ...size, close: vi.fn() } as unknown as ImageBitmap;
+    acquired.resolve(image);
+    await expect(pending).rejects.toThrow();
+    expect(image.close).toHaveBeenCalledOnce();
+    expect(resources.counters.managedBytes).toBe(0);
+    const work = resources.presentationCanvas(size, backend);
+    expect(work.canvas).toBe(frame.canvas);
+    work.release();
+    resources.dispose();
+  });
+
   it('allows the dissolve reserve while keeping a fixed backend cap', () => {
     const f = setup(10000, 5);
     const resources = createPreviewRenderResources({

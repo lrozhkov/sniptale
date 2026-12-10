@@ -102,8 +102,8 @@ async function generateSpeechPreview(voice: Locator, connection: LiveConnection)
   const selector = voice.locator('.sniptale-ai-model-selector-trigger');
   await selector.click();
   const menu = voice.locator('.sniptale-dropdown-menu');
-  await menu.getByRole('textbox').fill(connection.displayName);
-  await menu.getByRole('button', { name: connection.displayName, exact: true }).click();
+  await menu.getByRole('combobox').fill(connection.displayName);
+  await menu.getByRole('option', { name: connection.displayName, exact: true }).click();
   await expect(selector).toContainText(connection.displayName);
   await voice
     .getByRole('textbox', { name: label('gallery.videoReview.speechVoice'), exact: true })

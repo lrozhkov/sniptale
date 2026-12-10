@@ -1,6 +1,6 @@
 import { projectSourceContentRect } from '../motion/source-window';
 import type { QuickEditHomography } from '../motion/spatial-geometry';
-import { sampleSceneBorder } from '../scene-border';
+import { sampleSceneBorderShapes, sceneBorderRasterFrame } from '../scene-border';
 import type { VideoCompositionBorderState } from '../types';
 import type { RenderResources, RenderCanvasLease } from '../canvas/render-resources';
 import type { SceneBorderFrame } from '../scene-border';
@@ -336,6 +336,30 @@ function rasterizeBorderReveal(
   }
 }
 
+/** Resolve a Native border in the same window and source coordinates for both renderers. */
+export function compositionBorderShapes(
+  states: readonly VideoCompositionBorderState[] | undefined,
+  window: QuickEditBorder['area'],
+  scale: number,
+  originalWindow?: QuickEditBorder['area'],
+  sourceContentTransform?: QuickEditHomography
+) {
+  if (!states?.length || window.width <= 0 || window.height <= 0) return [];
+  const source = originalWindow ?? window;
+  const projectedSource = sourceContentTransform
+    ? projectSourceContentRect(source, sourceContentTransform, scale)
+    : null;
+  return states.flatMap((state) =>
+    sampleSceneBorderShapes({
+      ...state,
+      window:
+        state.coordinateSpace === 'source-window' ? (projectedSource?.rect ?? source) : window,
+      scale:
+        scale * (state.coordinateSpace === 'source-window' ? (projectedSource?.scale ?? 1) : 1),
+    })
+  );
+}
+
 /** Rasterize Native window or viewport borders under the current transform exactly once. */
 export function drawCompositionBorders(
   context: CanvasRenderingContext2D,
@@ -346,20 +370,14 @@ export function drawCompositionBorders(
   originalWindow?: QuickEditBorder['area'],
   sourceContentTransform?: QuickEditHomography
 ): void {
-  if (!states?.length || window.width <= 0 || window.height <= 0) return;
-  const source = originalWindow ?? window;
-  const projectedSource = sourceContentTransform
-    ? projectSourceContentRect(source, sourceContentTransform, scale)
-    : null;
-  const frames = states.flatMap((state) =>
-    sampleSceneBorder({
-      ...state,
-      window:
-        state.coordinateSpace === 'source-window' ? (projectedSource?.rect ?? source) : window,
-      scale:
-        scale * (state.coordinateSpace === 'source-window' ? (projectedSource?.scale ?? 1) : 1),
-    })
-  );
+  const frames = compositionBorderShapes(
+    states,
+    window,
+    scale,
+    originalWindow,
+    sourceContentTransform
+  ).map(sceneBorderRasterFrame);
+  if (!frames.length) return;
   const ownerDocument = context.canvas.ownerDocument ?? document;
   drawSceneBorders(
     context,

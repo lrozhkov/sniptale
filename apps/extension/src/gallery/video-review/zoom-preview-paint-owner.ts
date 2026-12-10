@@ -1,3 +1,4 @@
+import { resolveGalleryPreviewRollout } from './preview-rollout';
 import { VideoSample } from 'mediabunny';
 import {
   createPreviewSourceProvider,
@@ -112,7 +113,9 @@ export function createZoomPreviewPaintOwner(args: {
           acquired.seekRevision !== input.liveSource.seekRevision ||
           acquired.segmentStart !== input.liveSource.segmentStart;
         if (typeof VideoDecoder !== 'undefined') {
-          provider ??= createPreviewSourceProvider();
+          provider ??= createPreviewSourceProvider({
+            preparedPlayback: resolveGalleryPreviewRollout().preparedScene,
+          });
           provider.retainSources(new Set([input.liveSource.url]));
           lease = await provider.acquire(demands, controller.signal, { discontinuity });
         }

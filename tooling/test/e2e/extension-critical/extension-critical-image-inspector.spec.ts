@@ -71,12 +71,20 @@ for (const variant of [
         })
         .click();
       const parameters = ui('editor.floating.layer-effects-panel');
-      const status = parameters.locator('[data-ui="shared.ui.compact-inspector.status-row"]');
-      await expect(status).toBeVisible();
-      expect(await status.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-      const statusLabel = status.locator(':scope > span').first();
-      expect(await statusLabel.evaluate((node) => node.clientWidth >= node.scrollWidth)).toBe(true);
-      await expect(status.getByText(longName, { exact: true })).toHaveAttribute('title', longName);
+      const name = ui('editor.floating.layer-effects-panel.name');
+      await expect(name).toBeVisible();
+      await expect(name).toHaveText(longName);
+      await expect(name).toHaveAttribute('title', longName);
+      expect(await name.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+      const back = ui('editor.floating.layer-effects-panel.back');
+      const [nameBox, backBox] = await Promise.all([name.boundingBox(), back.boundingBox()]);
+      expect(nameBox!.x).toBeGreaterThanOrEqual(backBox!.x + backBox!.width);
+      expect(
+        Math.abs(nameBox!.y + nameBox!.height / 2 - backBox!.y - backBox!.height / 2)
+      ).toBeLessThanOrEqual(1);
+      await expect(
+        parameters.getByText(label('editor.layerEffects.selectedLayer'), { exact: true })
+      ).toBeHidden();
       await expect(
         parameters.locator('[data-section="transformations"] summary svg.lucide-move')
       ).toHaveCount(0);
@@ -95,46 +103,62 @@ for (const variant of [
       await expect(parameters).toBeHidden();
       await ui('editor.floating.view-controls.workspace').click();
       const workspace = ui('editor.floating.view-controls.popover.workspace');
-      const grid = workspace.getByRole('button', {
+      const gridGroup = workspace.getByRole('radiogroup', {
         name: label('editor.compact.showGrid'),
         exact: true,
       });
-      const size = workspace.getByRole('textbox', {
+      const gridOff = gridGroup.getByRole('radio', {
+        name: label('shared.ui.stateChoice.off'),
+        exact: true,
+      });
+      const gridOn = gridGroup.getByRole('radio', {
+        name: label('shared.ui.stateChoice.on'),
+        exact: true,
+      });
+      const size = workspace.getByRole('slider', {
         name: label('editor.compact.gridSize'),
         exact: true,
       });
-      await expect(grid).toHaveAttribute('aria-pressed', 'false');
+      await expect(gridOff).toHaveAttribute('aria-checked', 'true');
+      await expect(gridOn).toHaveAttribute('aria-checked', 'false');
       await expect(size).toHaveCount(0);
-      const snap = workspace.getByRole('button', {
+      const snapGroup = workspace.getByRole('radiogroup', {
         name: label('editor.compact.enableGridSnap'),
         exact: true,
       });
-      await expect(snap).toBeVisible();
-      await expect(snap).toHaveAttribute('aria-pressed', 'false');
-      const row = ui('editor.workspace.background-default-row');
-      const resetColor = row.getByRole('button', {
-        name: label('editor.compact.workspaceResetColor'),
+      const snapOff = snapGroup.getByRole('radio', {
+        name: label('shared.ui.stateChoice.off'),
         exact: true,
       });
+      const snapOn = snapGroup.getByRole('radio', {
+        name: label('shared.ui.stateChoice.on'),
+        exact: true,
+      });
+      await expect(snapGroup).toBeVisible();
+      await expect(snapOff).toHaveAttribute('aria-checked', 'true');
+      await expect(snapOn).toHaveAttribute('aria-checked', 'false');
+      const row = ui('editor.workspace.background-default-row');
+      await expect(
+        row.getByRole('button', {
+          name: label('editor.compact.workspaceResetColor'),
+          exact: true,
+        })
+      ).toHaveCount(0);
       const colorField = row.locator('[data-ui="shared.ui.compact-inspector.color-field"]');
+      const valueTrigger = row.locator('[data-ui="shared.ui.color-selector.value-trigger"]');
+      const colorTrigger = row.locator('[data-ui="shared.ui.color-selector.picker-trigger"]');
       const rowBox = (await row.boundingBox())!;
       const fieldBox = (await colorField.boundingBox())!;
-      const actionBox = (await resetColor.boundingBox())!;
-      // Labels can grow with locale and font; both targets must fit without overlapping.
-      for (const box of [fieldBox, actionBox]) {
+      const valueBox = (await valueTrigger.boundingBox())!;
+      const swatchBox = (await colorTrigger.boundingBox())!;
+      // Labels can grow with locale and font; value and swatch targets must fit without overlapping.
+      for (const box of [fieldBox, valueBox, swatchBox]) {
         expect(box.x).toBeGreaterThanOrEqual(rowBox.x - 1);
         expect(box.x + box.width).toBeLessThanOrEqual(rowBox.x + rowBox.width + 1);
         expect(box.y).toBeGreaterThanOrEqual(rowBox.y - 1);
         expect(box.y + box.height).toBeLessThanOrEqual(rowBox.y + rowBox.height + 1);
       }
-      const separated =
-        fieldBox.x + fieldBox.width <= actionBox.x + 1 ||
-        actionBox.x + actionBox.width <= fieldBox.x + 1 ||
-        fieldBox.y + fieldBox.height <= actionBox.y + 1 ||
-        actionBox.y + actionBox.height <= fieldBox.y + 1;
-      expect(separated).toBe(true);
-      expect(actionBox.height).toBeGreaterThanOrEqual(28);
-      const colorTrigger = row.locator('[data-ui="shared.ui.color-selector.picker-trigger"]');
+      expect(valueBox.x + valueBox.width).toBeLessThanOrEqual(swatchBox.x + 1);
       const picker = ui('shared.ui.color-selector.picker');
       for (let index = 0; index < WORKSPACE_BACKGROUND_PALETTE.length; index += 1) {
         await colorTrigger.click();
@@ -153,6 +177,12 @@ for (const variant of [
           .toContain(WORKSPACE_BACKGROUND_PALETTE[index]!.slice(1).toLowerCase());
       }
       await colorTrigger.click();
+      await expect(
+        picker.getByRole('button', {
+          name: label('editor.compact.workspaceResetColor'),
+          exact: true,
+        })
+      ).toBeVisible();
       await picker
         .getByRole('textbox', { name: label('shared.ui.colorSelectorHex'), exact: true })
         .fill('#123456');
@@ -171,19 +201,28 @@ for (const variant of [
       await picker
         .getByRole('button', { name: label('shared.ui.colorSelectorCancel'), exact: true })
         .click();
-      await grid.click();
-      await expect(grid).toHaveAttribute('aria-pressed', 'true');
-      await size.fill('42');
-      await size.press('Enter');
-      await snap.click();
-      await expect(snap).toHaveAttribute('aria-pressed', 'true');
-      await grid.click();
-      await expect(grid).toHaveAttribute('aria-pressed', 'false');
+      await gridOn.click();
+      await expect(gridOn).toHaveAttribute('aria-checked', 'true');
+      await expect(size).toBeVisible();
+      await workspace
+        .getByRole('button', { name: label('editor.compact.gridSize'), exact: true })
+        .click();
+      const sizeEditor = workspace.getByRole('spinbutton', {
+        name: label('editor.compact.gridSize'),
+        exact: true,
+      });
+      await sizeEditor.fill('42');
+      await sizeEditor.press('Enter');
       await expect(size).toHaveValue('42');
-      await expect(snap).toBeVisible();
-      await expect(snap).toHaveAttribute('aria-pressed', 'true');
-      await expect(grid).toBeFocused();
-      await grid.click();
+      await snapOn.click();
+      await expect(snapOn).toHaveAttribute('aria-checked', 'true');
+      await gridOff.click();
+      await expect(gridOff).toHaveAttribute('aria-checked', 'true');
+      await expect(size).toHaveValue('42');
+      await expect(snapGroup).toBeVisible();
+      await expect(snapOn).toHaveAttribute('aria-checked', 'true');
+      await expect(gridOff).toBeFocused();
+      await gridOn.click();
       await expect(size).toHaveValue('42');
       const surface = workspace.locator('.editor-inspector-surface');
       expect(await surface.evaluate((node) => node.scrollHeight <= node.clientHeight)).toBe(true);
@@ -193,7 +232,7 @@ for (const variant of [
       await ui('editor.floating.view-controls.workspace').click();
       await ui('editor.floating.view-controls.workspace').click();
       await expect(size).toHaveValue('42');
-      await expect(snap).toHaveAttribute('aria-pressed', 'true');
+      await expect(snapOn).toHaveAttribute('aria-checked', 'true');
       await ui('editor.floating.view-controls.workspace').click();
       await ui('editor.floating.layers.mode.frame').click();
       const kinds = ui('editor.frame.background-mode');
@@ -269,7 +308,12 @@ for (const locale of ['en', 'ru'] as const) {
           await expect(trigger).toBeVisible();
           const name = (await row.locator('.sniptale-parameter-name').boundingBox())!;
           const swatch = (await trigger.boundingBox())!;
-          expect(Math.abs(name.y - swatch.y)).toBeLessThanOrEqual(4);
+          expect(
+            Math.abs(name.y + name.height / 2 - (swatch.y + swatch.height / 2))
+          ).toBeLessThanOrEqual(4);
+          expect(name.x + name.width).toBeLessThanOrEqual(swatch.x + 1);
+          const label = row.locator('.sniptale-parameter-name > span:first-child');
+          expect(await label.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
           expect(await row.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
           await page.screenshot({
             path: info.outputPath(`workspace-${viewport.width}.png`),

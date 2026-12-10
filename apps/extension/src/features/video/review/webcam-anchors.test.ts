@@ -13,7 +13,10 @@ import { MAX_REVIEW_VISUAL_ANCHOR_SPANS } from './visual-anchor';
 import {
   anchorReviewWebcam,
   moveAnchoredReviewWebcamPosition,
+  reviewWebcamAuthoringDisplay,
+  reviewWebcamDisplayHiddenRanges,
   reviewWebcamDisplayPositions,
+  setReviewWebcamDisplayHiddenRange,
 } from './webcam-anchors';
 import type { ReviewEdit } from './types';
 import type { ReviewTimeSegment } from './time-segment';
@@ -32,6 +35,66 @@ const cut: ReviewEdit = {
   requestedStart: 2,
   requestedEnd: 5,
 };
+
+it('round trips a camera position and hide through the scene display after opting out of a Freeze', () => {
+  const camera = makeCamera();
+  camera.positions = [
+    { id: 'key', time: 7, placement: camera.placement, transition: { type: 'none', duration: 0 } },
+  ];
+  camera.hiddenRanges = [{ id: 'hide', start: 7.6, end: 8.6 }];
+  const authored = anchorReviewWebcam(camera, buildReviewTimeMap(sourceDuration, []))!;
+  const edits: ReviewEdit[] = [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 2,
+      frameTime: 3.98,
+      frameDuration: 0.04,
+      shiftCamera: false,
+    },
+    {
+      id: 'speed',
+      kind: 'speed',
+      start: 6,
+      end: 8,
+      requestedStart: 6,
+      requestedEnd: 8,
+      rate: 2,
+      audio: 'speed',
+    },
+  ];
+  const segments = buildReviewCameraTimeMap(sourceDuration, edits);
+  const display = reviewWebcamAuthoringDisplay(
+    createReviewDisplayMap(sourceDuration, edits),
+    segments
+  );
+  expect(reviewWebcamDisplayPositions(authored, display)[0]?.time).toBeCloseTo(6.5);
+  const hidden = reviewWebcamDisplayHiddenRanges(authored, display)[0]!;
+  expect(hidden.start).toBeCloseTo(6.8);
+  expect(hidden.end).toBeCloseTo(7.6);
+  const moved = moveAnchoredReviewWebcamPosition(authored, display, 'key', 7.4);
+  expect(moved.positions[0]?.pointAnchor?.sourceTime).toBeCloseTo(8.4);
+  expect(reviewWebcamDisplayPositions(moved, display)[0]?.time).toBeCloseTo(7.4);
+  const changed = setReviewWebcamDisplayHiddenRange(moved, display, 'hide', {
+    start: 5,
+    end: 5.75,
+  });
+  expect(changed.hiddenRanges[0]?.visualAnchor).toEqual([
+    { start: 5, end: 5.75, rate: 1, offset: 0 },
+  ]);
+  expect(reviewWebcamDisplayHiddenRanges(changed, display)[0]).toMatchObject({
+    start: 5,
+    end: 5.75,
+  });
+  expect(projectReviewWebcam(changed, segments)?.hiddenRanges[0]).toMatchObject({
+    start: 5,
+    end: 5.75,
+  });
+});
 
 it('keeps a newly inserted Freeze hidden when it holds a hidden source frame', () => {
   const camera = makeCamera();

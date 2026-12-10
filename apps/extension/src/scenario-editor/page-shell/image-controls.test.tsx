@@ -9,6 +9,7 @@ vi.mock('../../platform/i18n/catalog-transport', () => ({
 }));
 beforeAll(prepareScenarioTranslations);
 
+import { changeState, stateOption } from './test-support/guide-controls';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -81,7 +82,7 @@ async function render(
           url={url}
           disabled={disabled}
           onChange={change}
-          onClose={close}
+          onEscape={close}
           t={createTranslator('en')}
         />
       </GuideImageFramingProvider>
@@ -202,7 +203,7 @@ it('holds inspector geometry when bounds are on until the current image decodes'
           url="blob:image"
           disabled={false}
           onChange={change}
-          onClose={close}
+          onEscape={close}
           t={createTranslator('en')}
         />
       </>
@@ -329,7 +330,7 @@ it('offers image block placement and preserves image metadata', async () => {
   await render();
   await click('Half width');
   expect(change.mock.calls.at(-1)).toEqual([{ ...block, width: 'half' }, null]);
-  await click('Start a new row');
+  await changeState(host, 'New row');
   expect(change.mock.calls.at(-1)).toEqual([{ ...block, rowStart: true }, null]);
 });
 
@@ -374,7 +375,7 @@ it('keeps every image field and bottom action available across inspector present
   expect(sectionLabels).toEqual(allLabels);
   await render('blob:image', false, block, false, 'all');
   await render('blob:image', false, block, false, 'sections');
-  expect(host.querySelector('nav [aria-pressed="true"]')?.getAttribute('aria-label')).toBe(
+  expect(host.querySelector('nav [aria-selected="true"]')?.getAttribute('aria-label')).toBe(
     'HTML images'
   );
   expect(change).not.toHaveBeenCalled();
@@ -396,9 +397,8 @@ it('restricts active framing to its category without dropping the draft fields',
     true,
     'sections'
   );
-  expect(
-    [...host.querySelectorAll('nav button')].map((button) => button.getAttribute('aria-label'))
-  ).toEqual(['Framing']);
+  expect(host.querySelector('[role="tablist"]')).toBeNull();
+  expect(host.querySelector('.guide-inspector-static-heading')?.textContent).toBe('Framing');
   expect(host.querySelector<HTMLInputElement>('input[aria-label="Zoom"]')?.value).toBe('200');
   expect(host.querySelector('[data-inspector-edit-image]')).toBeNull();
   expect(change).not.toHaveBeenCalled();
@@ -441,7 +441,7 @@ it('retains independent HTML preferences through frame mode and restores inherit
     htmlExport: { ...DEFAULT_HTML_IMAGES, content: 'frame' },
   };
   await render('blob:image', false, image);
-  const viewer = host.querySelector<HTMLButtonElement>('[aria-label="Click to view"]')!;
+  const viewer = stateOption(host, 'Click viewer', true);
   expect(viewer.disabled).toBe(true);
   expect(viewer.getAttribute('aria-checked')).toBe('false');
   await click('Saved content');
@@ -450,7 +450,7 @@ it('retains independent HTML preferences through frame mode and restores inherit
   )!;
   await act(async () => full.click());
   expect(change).toHaveBeenLastCalledWith({ ...image, htmlExport: DEFAULT_HTML_IMAGES }, null);
-  await click('Guide defaults');
+  await changeState(host, 'HTML settings');
   expect(change).toHaveBeenLastCalledWith({ ...image, htmlExport: undefined }, null);
   expect(image.htmlExport?.viewer).toBe(true);
 });

@@ -19,7 +19,7 @@ export interface VideoEditorRuntimeController {
   setTimelinePreviewSuspended: (suspended: boolean) => void;
   setTimelinePreviewViewport: (viewport: TimelinePreviewViewport) => void;
   registerPreviewRuntime: (runtime: PlaybackPreviewRuntime | null) => void;
-  pausePlayback: () => number;
+  pausePlayback: (presentedTime?: number) => number;
   seekTo: (time: number) => void;
   stepByFrames: (frameDelta: number) => void;
   setPlaybackPlaying: (playing: boolean) => void | Promise<boolean>;

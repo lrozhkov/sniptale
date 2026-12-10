@@ -33,7 +33,7 @@ vi.mock('@sniptale/ui/product-form-controls', async (importOriginal) => ({
   ),
 }));
 
-import { CaptureActionRow, DownloadPresetRows } from './cards';
+import { DownloadPresetRows } from './cards';
 
 let container: HTMLDivElement;
 let root: Root;
@@ -49,22 +49,6 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
-});
-
-it('keeps after-capture behavior separate from file destination controls', async () => {
-  await act(async () => {
-    root.render(
-      <CaptureActionRow
-        captureAction="download_default"
-        captureActionOptions={[{ value: 'download_default', label: 'Download' }]}
-        isLoading={false}
-        onCaptureActionChange={vi.fn(async () => undefined)}
-      />
-    );
-  });
-  expect(container.querySelectorAll('select')).toHaveLength(1);
-  expect(container.textContent).toContain('savePresets.section.captureActionDescription');
-  expect(container.textContent).not.toContain('savePresets.section.downloadsDescription');
 });
 
 it('shows three compact file destination rows with live values and disabled state', async () => {
@@ -97,6 +81,7 @@ it('shows three compact file destination rows with live values and disabled stat
     'savePresets.section.exportPresetLabel',
   ]);
   expect(selects.map((select) => select.value)).toEqual(['image', 'video', 'export']);
+  expect(container.textContent).not.toContain('savePresets.section.downloadsDescription');
   expect(container.textContent).not.toContain('savePresets.section.captureActionLabel');
   await act(async () => {
     selects[0]!.value = 'video';
@@ -118,4 +103,75 @@ it('shows three compact file destination rows with live values and disabled stat
   expect(Array.from(container.querySelectorAll('select')).every((select) => select.disabled)).toBe(
     true
   );
+});
+
+it('renders quick-add template buttons next to each download preset select and routes clicks by field', async () => {
+  const onAddPresetForField = vi.fn();
+  const callbacks = {
+    onDefaultExportChange: vi.fn(async () => undefined),
+    onDefaultImageChange: vi.fn(async () => undefined),
+    onDefaultVideoChange: vi.fn(async () => undefined),
+  };
+
+  await act(async () => {
+    root.render(
+      <DownloadPresetRows
+        {...callbacks}
+        defaultExportPresetId={null}
+        defaultImagePresetId={null}
+        defaultVideoPresetId={null}
+        isEditorOpen={false}
+        isLoading={false}
+        onAddPresetForField={onAddPresetForField}
+        presetOptions={[{ value: '', label: 'Not set' }]}
+      />
+    );
+  });
+
+  const addButtons = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('[data-ui="settings.saving.quick-add-preset"]')
+  );
+  expect(addButtons).toHaveLength(3);
+  expect(addButtons.map((btn) => btn.getAttribute('data-field'))).toEqual([
+    'defaultImagePresetId',
+    'defaultVideoPresetId',
+    'defaultExportPresetId',
+  ]);
+  expect(addButtons.map((btn) => btn.getAttribute('aria-label'))).toEqual([
+    'savePresets.section.addButton: savePresets.section.imagePresetLabel',
+    'savePresets.section.addButton: savePresets.section.videoPresetLabel',
+    'savePresets.section.addButton: savePresets.section.exportPresetLabel',
+  ]);
+
+  await act(async () => {
+    addButtons[0]!.click();
+    addButtons[1]!.click();
+    addButtons[2]!.click();
+  });
+  expect(onAddPresetForField.mock.calls).toEqual([
+    ['defaultImagePresetId'],
+    ['defaultVideoPresetId'],
+    ['defaultExportPresetId'],
+  ]);
+
+  // Disabled while editor is open to prevent duplicate opens.
+  await act(async () => {
+    root.render(
+      <DownloadPresetRows
+        {...callbacks}
+        defaultExportPresetId={null}
+        defaultImagePresetId={null}
+        defaultVideoPresetId={null}
+        isEditorOpen
+        isLoading={false}
+        onAddPresetForField={onAddPresetForField}
+        presetOptions={[{ value: '', label: 'Not set' }]}
+      />
+    );
+  });
+  expect(
+    Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[data-ui="settings.saving.quick-add-preset"]')
+    ).every((btn) => btn.disabled)
+  ).toBe(true);
 });

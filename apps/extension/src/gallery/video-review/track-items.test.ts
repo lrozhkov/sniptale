@@ -4,6 +4,40 @@ import { createQuickEditZoomRegion } from '../../features/video/review/advanced/
 import { loadQuickEditAdvancedContentState } from '../../features/video/review/advanced/validation';
 import { removeReviewTrackItems, reviewTrackItems } from './track-items';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
+
+it('lists held Music on its authored source range after Cut', () => {
+  const advancedContent = createQuickEditAdvancedContent();
+  advancedContent.audio.music = [
+    {
+      ...createQuickEditAudioClip({
+        id: 'held',
+        assetId: 'asset',
+        timelineStart: 3,
+        duration: 4,
+        endMax: 10,
+      }),
+      timeDomain: 'result',
+      freezePlacement: [{ start: 3, end: 7, offset: 0, rate: 1 }],
+    },
+  ];
+  expect(
+    reviewTrackItems({
+      track: 'music',
+      source: { duration: 10, width: 160, height: 90, mimeType: 'video/webm', size: 1 },
+      filename: 'capture.webm',
+      assets: new Map(),
+      snapshots: [],
+      locale: 'ru',
+      document: {
+        advancedContent,
+        annotations: [],
+        canvasComments: [],
+        edits: [{ id: 'cut', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 }],
+      },
+    })
+  ).toMatchObject([{ id: 'held', start: 3, end: 7 }]);
+});
 
 it('lists anchored camera times on the lane even when playback skips them', () => {
   const source = { duration: 10, width: 160, height: 90, mimeType: 'video/webm', size: 1 };

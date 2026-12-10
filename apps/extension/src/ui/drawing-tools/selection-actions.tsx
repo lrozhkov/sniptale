@@ -19,7 +19,7 @@ import {
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { translate } from '../../platform/i18n';
 
-function DrawingDeselectOption(props: { onClick: () => void }) {
+function DrawingDeselectOption(props: { disabled?: boolean; onClick: () => void }) {
   const label = translate('content.toolbar.drawingDeselect');
   const scoped = useContext(CommandPressScope);
   if (scoped) {
@@ -28,6 +28,7 @@ function DrawingDeselectOption(props: { onClick: () => void }) {
         type="button"
         tone="close"
         title={label}
+        disabled={Boolean(props.disabled)}
         dataUi="content.toolbar.drawing-options.deselect"
         className="!h-7 !min-h-7 !w-7 !min-w-7 !rounded-[4px] !p-0"
         onClick={props.onClick}
@@ -41,10 +42,12 @@ function DrawingDeselectOption(props: { onClick: () => void }) {
       type="button"
       aria-label={label}
       title={label}
+      disabled={Boolean(props.disabled)}
       data-ui="content.toolbar.drawing-options.deselect"
       className={[
         'sniptale-dismiss-button',
         'flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border-0',
+        'disabled:cursor-not-allowed disabled:opacity-45',
         'transition-colors',
         'focus-visible:outline-2 focus-visible:outline-[var(--sniptale-color-accent)]',
       ].join(' ')}
@@ -123,6 +126,7 @@ export function DrawingSelectionActions(props: {
   canReorder: boolean;
   canDuplicate: boolean;
   canDelete: boolean;
+  canDeselect?: boolean;
   onMove: (direction: 'front' | 'forward' | 'backward' | 'back') => void;
   onDuplicate: () => void;
   onDelete: () => void;
@@ -222,7 +226,7 @@ export function DrawingSelectionActions(props: {
         className={`shrink-0 bg-[var(--sniptale-color-border-soft)] ${props.vertical ? 'h-px w-5' : 'h-5 w-px'}`}
         aria-hidden
       />
-      <DrawingDeselectOption onClick={props.onDeselect} />
+      <DrawingDeselectOption disabled={props.canDeselect === false} onClick={props.onDeselect} />
     </div>
   );
 }

@@ -24,6 +24,7 @@ beforeEach(() => {
     busy: false,
     onDeleteAllRequest: vi.fn(),
     onDeleteExpiredRequest: vi.fn(),
+    onDeleteLocalDataRequest: vi.fn(),
     policy: { ...DEFAULT_LOCAL_STORAGE_POLICY, cleanupEnabled: true, trashCleanupEnabled: true },
     policyLoaded: true,
     retryTrashPolicy: vi.fn(),
@@ -52,6 +53,23 @@ function button(label: string) {
   return found!;
 }
 
+function stateChoiceOption(label: string, checked: boolean) {
+  const labelNode = Array.from(container.querySelectorAll('.sniptale-parameter-name')).find(
+    (node) => node.textContent === label
+  );
+  expect(labelNode?.id).toBeTruthy();
+  const group = container.querySelector<HTMLElement>(
+    `[role="radiogroup"][aria-labelledby="${labelNode?.id}"]`
+  );
+  expect(group).not.toBeNull();
+  const optionLabel = translate(checked ? 'shared.ui.stateChoice.on' : 'shared.ui.stateChoice.off');
+  const radio = group?.querySelector<HTMLButtonElement>(
+    `button[role="radio"][aria-label="${optionLabel}"]`
+  );
+  expect(radio).not.toBeNull();
+  return radio!;
+}
+
 async function select(label: string, optionLabel: string) {
   act(() => button(label).click());
   const option = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(
@@ -61,7 +79,7 @@ async function select(label: string, optionLabel: string) {
   await act(async () => option!.click());
 }
 
-it('keeps deletion consequences without redundant explanations in the drafts form', () => {
+it('omits noisy retention hints and redundant explanations in the drafts form', () => {
   render();
   expect(container.textContent).not.toContain(
     translate('settings.storageDrafts.destinationDescription')
@@ -72,8 +90,10 @@ it('keeps deletion consequences without redundant explanations in the drafts for
   expect(container.textContent).not.toContain(
     translate('settings.storageDrafts.trashCleanupDescription')
   );
-  expect(container.textContent).toContain(translate('settings.storageDrafts.retentionConsequence'));
-  expect(container.textContent).toContain(
+  expect(container.textContent).not.toContain(
+    translate('settings.storageDrafts.retentionConsequence')
+  );
+  expect(container.textContent).not.toContain(
     translate('settings.storageDrafts.trashRetentionConsequence')
   );
 });
@@ -107,20 +127,22 @@ it('routes destination, cleanup, and numeric retention selections to their polic
     );
     expect(props.updatePolicy).toHaveBeenLastCalledWith({ [key]: 7 });
   }
-  act(() => button(translate('settings.storageDrafts.cleanupEnabled')).click());
+  act(() => stateChoiceOption(translate('settings.storageDrafts.cleanupEnabled'), false).click());
   expect(props.updatePolicy).toHaveBeenLastCalledWith({ cleanupEnabled: false });
-  act(() => button(translate('settings.storageDrafts.trashCleanupEnabled')).click());
+  act(() =>
+    stateChoiceOption(translate('settings.storageDrafts.trashCleanupEnabled'), false).click()
+  );
   expect(props.updatePolicy).toHaveBeenLastCalledWith({ trashCleanupEnabled: false });
 });
 
-it('shows retention and deletion consequences without the repeated Details explanation', () => {
+it('omits the repeated Details explanation and static retention hints', () => {
   render();
   expect(container.querySelector('details')).toBeNull();
   expect(container.textContent).not.toContain(
     translate('settings.storageDrafts.newItemsDescription')
   );
   for (const message of ['retentionConsequence', 'trashRetentionConsequence'] as const) {
-    expect(container.textContent).toContain(translate(`settings.storageDrafts.${message}`));
+    expect(container.textContent).not.toContain(translate(`settings.storageDrafts.${message}`));
   }
 });
 
@@ -136,7 +158,7 @@ it('reports trash save progress and retries only when the failed policy is edita
   expect(
     Array.from(
       container.querySelectorAll<HTMLButtonElement>(
-        'button[aria-haspopup="listbox"], button[role="switch"]'
+        'button[aria-haspopup="listbox"], button[role="radio"]'
       )
     ).every((node) => node.disabled)
   ).toBe(true);
@@ -155,7 +177,7 @@ it('reports trash save progress and retries only when the failed policy is edita
   }
 });
 
-it('keeps management in Library and preserves cleanup warnings and privacy navigation', () => {
+it('keeps management in Library, preserves cleanup warnings, and uses a danger confirmation trigger', () => {
   props.policy.cleanupEnabled = false;
   props.policy.trashCleanupEnabled = false;
   render();
@@ -178,10 +200,11 @@ it('keeps management in Library and preserves cleanup warnings and privacy navig
   render();
   expect(container.textContent).toContain(translate('settings.storageDrafts.loading'));
   expect(container.textContent).not.toContain(all);
-  act(() => button(translate('settings.storageDrafts.privacyLink')).click());
-  expect(navigation.openSettingsPage).toHaveBeenCalledWith({
-    route: { section: 'access-data', view: 'privacy' },
-  });
+  const deleteButton = button(translate('settings.storageDrafts.privacyLink'));
+  expect(deleteButton.className).toContain('danger');
+  act(() => deleteButton.click());
+  expect(props.onDeleteLocalDataRequest).toHaveBeenCalledOnce();
+  expect(navigation.openSettingsPage).not.toHaveBeenCalled();
   props.usage = { available: 70, drafts: 10, library: 20, total: 30 };
   render();
   expect(container.querySelectorAll('dl dd')).toHaveLength(4);

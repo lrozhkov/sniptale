@@ -662,6 +662,54 @@ it.each([0, 1, 5, 9, 10])(
   }
 );
 
+it('centers a selected held take inside its Freeze interval', () => {
+  const { host, props } = renderTimeline({
+    duration: 10,
+    time: 0,
+    edits: [
+      {
+        id: 'hold',
+        kind: 'freeze',
+        start: 4,
+        end: 4,
+        requestedStart: 4,
+        requestedEnd: 4,
+        frameTime: 4,
+        frameDuration: 0.1,
+        duration: 2,
+      },
+    ],
+    zoomAnchor: {
+      heldAudio: [{ start: 0.25, end: 0.75, offset: 0, rate: 1, freezeId: 'hold', sourceTime: 4 }],
+    },
+  });
+  const viewport = host.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.timelineViewport"]'
+  )!;
+  const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+  const width =
+    viewport.clientWidth - Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter'));
+  changeZoom(host, '50');
+  expect(viewport.scrollLeft).toBeCloseTo((4.5 / 12) * width * 4 - width / 2);
+  expect(props.onSeek).not.toHaveBeenCalled();
+});
+
+it('centers a retained take after its Freeze has been removed', () => {
+  const { host } = renderTimeline({
+    duration: 10,
+    time: 0,
+    zoomAnchor: { heldAudio: [{ start: 4, end: 5, offset: 0, rate: 1 }] },
+  });
+  const viewport = host.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.timelineViewport"]'
+  )!;
+  const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+  const width =
+    viewport.clientWidth - Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter'));
+  changeZoom(host, '50');
+  expect(viewport.scrollLeft).toBeCloseTo((4.5 / 10) * width * 4 - width / 2);
+});
+
 it('defers zoom and its scroll change until the existing before-action gate accepts', () => {
   let accept: (() => void) | undefined;
   const { host, props } = renderTimeline({

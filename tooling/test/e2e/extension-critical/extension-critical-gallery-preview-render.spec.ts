@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { build } from 'esbuild';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { sanitizeStructuredDiagnosticExportData } from '../../../../packages/platform/src/observability/diagnostics/sanitizer';
 import { startHostServer } from '../support/host-server';
 
@@ -78,6 +78,111 @@ test('prepared preview matches the existing export composition with every visibl
     expect(result.resources, evidence).toEqual({ canvases: 0, bytes: 0 });
   }
 });
+
+async function preparedProbeBundle(page: Page) {
+  const url = 'http://localhost/prepared-window-proof';
+  await page.route(url, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><title>Preview and export</title>',
+    })
+  );
+  await page.goto(url);
+  const bundle = await build({
+    entryPoints: ['tooling/test/e2e/support/quick-preview-render-parity-probe.ts'],
+    bundle: true,
+    format: 'esm',
+    platform: 'browser',
+    write: false,
+    loader: { '.svg': 'text', '.woff2': 'dataurl', '.bin': 'dataurl' },
+    define: {
+      'process.env.NODE_ENV': '"production"',
+      'import.meta.env.VITE_SNIPTALE_PREPARED_PREVIEW': '"1"',
+    },
+  });
+  return bundle.outputFiles[0]!.text;
+}
+
+gpuTest(
+  'prepared window preserves export landmarks through zoom, mask and return',
+  async ({ page }, info) => {
+    const result = await page.evaluate(
+      async (source) => {
+        const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+        try {
+          const probe: typeof import('../support/quick-preview-render-parity-probe') = await import(
+            url
+          );
+          return await probe.probePreparedWindow();
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      },
+      await preparedProbeBundle(page)
+    );
+    await writeFile(
+      info.outputPath('prepared-window-and-export.json'),
+      JSON.stringify(result, null, 2)
+    );
+    await page.screenshot({
+      path: info.outputPath('prepared-window-and-export.png'),
+      fullPage: false,
+    });
+    expect(result.map((frame) => frame.prepared)).toEqual([true, true, true, true]);
+    for (const frame of result) {
+      expect(frame.gpu).toBe(true);
+      expect([frame.source, frame.presented]).toEqual([frame.at, frame.at]);
+      expect(frame.meanChannelError, JSON.stringify(frame)).toBeLessThan(2);
+      for (const landmark of frame.landmarks) {
+        expect(landmark.expected, JSON.stringify(landmark)).not.toBeNull();
+        expect(landmark.actual, JSON.stringify(landmark)).not.toBeNull();
+        landmark.expected!.forEach((v, i) =>
+          expect(
+            Math.abs(landmark.actual![i]! - v),
+            JSON.stringify({ at: frame.at, ...landmark })
+          ).toBeLessThanOrEqual(1)
+        );
+      }
+    }
+  }
+);
+
+for (const quality of ['playback', 'paused'] as const) {
+  gpuTest(
+    'moving spatial window preserves high-contrast detail in both directions of the exposure at ' +
+      quality +
+      ' quality',
+    async ({ page }, info) => {
+      gpuTest.setTimeout(120_000);
+      const frames = await page.evaluate(
+        async ({ source, quality }) => {
+          const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+          try {
+            const probe: typeof import('../support/quick-preview-render-parity-probe') =
+              await import(url);
+            return await probe.probeSpatialMaterial(quality);
+          } finally {
+            URL.revokeObjectURL(url);
+          }
+        },
+        { source: await preparedProbeBundle(page), quality }
+      );
+      await writeFile(
+        info.outputPath('moving-spatial-window.json'),
+        JSON.stringify(frames, null, 2)
+      );
+      await page.screenshot({
+        path: info.outputPath('moving-spatial-window.png'),
+        fullPage: false,
+      });
+      for (const frame of frames) {
+        expect(frame.edges, JSON.stringify(frame)).toBeGreaterThan(1000);
+        expect(frame.missingEdges, JSON.stringify(frame)).toBe(0);
+        expect(frame.meanChannelError, JSON.stringify(frame)).toBeLessThan(2);
+      }
+    }
+  );
+}
 
 gpuTest.describe('authored GPU queue', () => {
   gpuTest(

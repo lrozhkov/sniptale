@@ -70,7 +70,6 @@ async function draw(
           appearanceActive={options.appearanceActive ?? false}
           onDuplicate={duplicate}
           onDelete={remove}
-          onReload={reload}
           onPreview={vi.fn()}
           previewRef={createRef<HTMLButtonElement>()}
           previewDisabled={false}

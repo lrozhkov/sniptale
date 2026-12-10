@@ -8,6 +8,7 @@ export const UNKNOWN_ASSET_REFERENCES = 'unknown:asset';
 export const QUARANTINED_WEB_SNAPSHOT_REFERENCES = 'quarantined:asset:web-snapshot';
 export const UNKNOWN_MEDIA_REFERENCES = 'unknown:media';
 export const UNKNOWN_HISTORY_REFERENCES = 'unknown:history';
+export const COLLECTABLE_PROJECT_ORIGINAL = 'maintenance:collectable-project-original';
 
 const DRAFT_EXPIRY_GROUP_FIELD = '__sniptaleDraftExpiryGroup';
 export const DRAFT_EXPIRY_INDEX = 'draftExpiry';

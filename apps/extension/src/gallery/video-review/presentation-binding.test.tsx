@@ -173,7 +173,11 @@ it('shows effective timing without committing opposite or dormant authored durat
     root.render(<ReviewPresentationBinding editor={editor} mainDuration={2} />)
   );
   expect(host.querySelector<HTMLInputElement>('input[aria-label="Duration"]')?.value).toBe('2');
-  await act(async () => button('Fade audio').click());
+  const fadeAudioRow = [
+    ...host.querySelectorAll<HTMLElement>('[data-ui="shared.ui.compact-inspector.state-choice"]'),
+  ].find((node) => node.textContent?.includes('Fade audio'))!;
+  const [, fadeAudioOn] = fadeAudioRow.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+  await act(async () => fadeAudioOn!.click());
   const changed = vi.mocked(editor.change).mock.calls[0]![0];
   if (!changed) throw new Error('Expected settings commit');
   expect(changed.outroControl).toEqual(before.outroControl);

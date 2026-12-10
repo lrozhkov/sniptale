@@ -1,6 +1,9 @@
 import { initDB } from '../../../../apps/extension/src/composition/persistence/infrastructure/indexed-db/core';
 import { collectOrphanAssetObjectsDuringIdle } from '../../../../apps/extension/src/composition/persistence/asset-publication-recovery/audit';
-import { listAssetObjectIds } from '../../../../apps/extension/src/composition/persistence/assets/opfs-store';
+import {
+  listAssetObjectIds,
+  prepareAssetReadyClaimIndex,
+} from '../../../../apps/extension/src/composition/persistence/assets/opfs-store';
 
 /** Real IndexedDB, OPFS and Web Locks; no retention/storage adapter substitutions. */
 export async function probe() {
@@ -40,26 +43,32 @@ export async function probe() {
       size: 4,
     });
   await tx.done;
+  await prepareAssetReadyClaimIndex();
   const original = IDBObjectStore.prototype.getAll;
+  const getDirectoryHandle = FileSystemDirectoryHandle.prototype.getDirectoryHandle;
   let reads = 0;
+  let writingReads = 0;
+  let readyReads = 0;
   IDBObjectStore.prototype.getAll = function (query, count) {
     reads++;
     return original.call(this, query, count);
   };
-  let ticks = 0;
-  let timer: ReturnType<typeof setInterval> | undefined;
+  FileSystemDirectoryHandle.prototype.getDirectoryHandle = function (name, options) {
+    if (name === 'writing') writingReads++;
+    if (name === 'ready') readyReads++;
+    return getDirectoryHandle.call(this, name, options);
+  };
   try {
     await collectOrphanAssetObjectsDuringIdle(new AbortController().signal);
-    const idleReads = reads;
+    const idle = { fullStoreReads: reads, writingReads, readyReads };
     for (let i = 0; i < 12; i++) await write(`orphan-${i}`);
-    timer = setInterval(() => ticks++, 0);
     await collectOrphanAssetObjectsDuringIdle(new AbortController().signal);
-    const batchReads = reads - idleReads;
+    const batchFullStoreReads = reads - idle.fullStoreReads;
     const remaining = await listAssetObjectIds();
     const intents = await db.count('asset_operations');
-    return { idleReads, batchReads, ticks, remaining, intents };
+    return { idle, batchFullStoreReads, remaining, intents };
   } finally {
-    clearInterval(timer);
     IDBObjectStore.prototype.getAll = original;
+    FileSystemDirectoryHandle.prototype.getDirectoryHandle = getDirectoryHandle;
   }
 }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
+import { act, isValidElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { UserViewportPreset } from '../../../../../contracts/settings';
@@ -18,11 +18,18 @@ vi.mock('@sniptale/ui/product-modal', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@sniptale/ui/product-modal')>()),
   ProductModal: (props: React.PropsWithChildren<Record<string, unknown>>) => {
     mocks.modal(props);
-    return <div>{props.children}</div>;
+    return (
+      <div
+        role={typeof props['role'] === 'string' ? props['role'] : undefined}
+        aria-labelledby={typeof props['labelledBy'] === 'string' ? props['labelledBy'] : undefined}
+      >
+        {props.children}
+      </div>
+    );
   },
   ProductModalHeader: (props: Record<string, unknown>) => {
     mocks.header(props);
-    return <div />;
+    return <div>{props['title'] as ReactNode}</div>;
   },
 }));
 vi.mock('./helpers', async (importOriginal) => ({
@@ -104,11 +111,22 @@ it('wires edit mode through the modal, form, and footer role contracts', () => {
     preset,
   });
   expect(mocks.modal).toHaveBeenCalledWith(
-    expect.objectContaining({ isOpen: true, width: '420px' })
+    expect.objectContaining({ isOpen: true, width: '420px', labelledBy: expect.any(String) })
   );
+  const labelledBy = mocks.modal.mock.lastCall?.[0]?.['labelledBy'] as string | undefined;
+  expect(labelledBy).toBeTruthy();
   expect(mocks.header).toHaveBeenCalledWith(
-    expect.objectContaining({ disabled: false, title: 'Preset title' })
+    expect.objectContaining({ disabled: false, title: expect.anything() })
   );
+  const headerTitle = mocks.header.mock.lastCall?.[0]?.['title'] as unknown;
+  expect(isValidElement(headerTitle)).toBe(true);
+  if (isValidElement<{ id?: string; children?: ReactNode }>(headerTitle)) {
+    expect(headerTitle.props.id).toBe(labelledBy);
+    expect(headerTitle.props.children).toBe('Preset title');
+  }
+  const dialog = container?.querySelector<HTMLElement>('[role="dialog"]');
+  expect(dialog?.getAttribute('aria-labelledby')).toBe(labelledBy);
+  expect(document.getElementById(labelledBy ?? '')?.textContent).toBe('Preset title');
   expect(mocks.content).toHaveBeenCalledWith(expect.objectContaining({ width: 1280, height: 720 }));
   expect(mocks.footer).toHaveBeenCalledWith(expect.objectContaining({ preset }));
 });

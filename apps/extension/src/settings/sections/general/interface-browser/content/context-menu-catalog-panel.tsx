@@ -66,12 +66,13 @@ export function ContextMenuCatalogPanel(props: CatalogPanelProps) {
       data-context-menu-catalog
       tabIndex={-1}
       data-drop-active={props.dropActive || undefined}
-      className="context-menu-catalog flex h-[min(28rem,55vh)] min-h-48 min-w-0 flex-col"
+      className="context-menu-catalog flex min-w-0 flex-col"
       aria-label={t('settings.appearance.contextMenuCatalog')}
     >
       <h3
         className={[
-          'flex h-12 shrink-0 items-center border-b px-3 text-[13px] font-semibold',
+          'flex h-12 shrink-0 items-center border-b px-3 text-[14px] leading-5 font-medium',
+          'text-[var(--sniptale-color-text-primary)]',
           'border-[var(--sniptale-color-border-soft)]',
         ].join(' ')}
       >
@@ -92,7 +93,7 @@ export function ContextMenuCatalogPanel(props: CatalogPanelProps) {
             data-command-key={`command:${item.command}`}
             className="touch-pan-y block h-10 w-full truncate rounded-[4px] px-3 text-left text-[13px]
               hover:bg-[var(--sniptale-color-surface-hover)] focus-visible:outline-none
-"
+              focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-[var(--sniptale-color-focus-ring)]"
             title={item.label}
             aria-label={`${t('settings.appearance.contextMenuAddCommand')}: ${item.label}`}
             onClick={() => add(item.command)}

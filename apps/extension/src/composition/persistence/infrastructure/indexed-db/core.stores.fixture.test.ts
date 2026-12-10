@@ -1,6 +1,8 @@
 import { imageAppV54Fixture } from './fixtures/image-app-v54';
 import { imageAppV55Fixture } from './fixtures/image-app-v55';
 import { betaV59Fixture } from './fixtures/beta-v59';
+import { betaV92Fixture } from './fixtures/beta-v92';
+import { betaV93Fixture } from './fixtures/beta-v93';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { SUPPORTED_BETA_DATABASE_FIXTURES } from './fixtures';
@@ -125,10 +127,11 @@ it('keeps every released migration aligned with its immutable source and target 
       objectStore: (name: string) => ({
         createIndex: createIndex(name),
         openCursor: async () => null,
-        index: () => ({ getAll: async () => [] }),
+        index: () => ({ getAll: async () => [], openCursor: async () => null }),
         clear: mutateRows,
         delete: mutateRows,
         getAll: vi.fn(() => []),
+        getAllKeys: async () => [],
         put: mutateRows,
       }),
     };
@@ -149,6 +152,7 @@ it('keeps every released migration aligned with its immutable source and target 
           store: {
             openCursor: async () => null,
             count: async () => 0,
+            getAllKeys: async () => [],
             index: () => ({ count: async () => 0 }),
           },
         }),
@@ -228,6 +232,222 @@ it('admits Gallery camera split framing without changing version 89 rows, indexe
     ],
     toDatabaseVersion: 90,
   });
+});
+
+it('admits Source batch history with a metadata-only upgrade from database 90', () => {
+  const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 90
+  )!;
+  const target = SUPPORTED_BETA_DATABASE_FIXTURES.find((fixture) => fixture.databaseVersion === 91);
+  expect(target).toMatchObject({
+    records: source.records,
+    opfsObjects: source.opfsObjects,
+    stores: source.stores,
+    indexes: source.indexes,
+    domainVersions: { ...source.domainVersions, mediaLibrary: 63 },
+  });
+  expect(buildDatabaseMigrationPlan(91, 90)).toBeNull();
+  expect(DATABASE_MIGRATIONS.find((step) => step.fromDatabaseVersion === 90)).toMatchObject({
+    backupCoverage: 'none',
+    risk: 'additive',
+    stores: ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'],
+    domainVersions: [{ domainId: 'mediaLibrary', from: 62, to: 63 }],
+    toDatabaseVersion: 91,
+  });
+});
+
+it('admits mixed timeline batch history with a metadata-only upgrade from database 91', () => {
+  const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 91
+  )!;
+  const target = SUPPORTED_BETA_DATABASE_FIXTURES.find((fixture) => fixture.databaseVersion === 92);
+  expect(target).toMatchObject({
+    records: source.records,
+    opfsObjects: source.opfsObjects,
+    stores: source.stores,
+    indexes: source.indexes,
+    domainVersions: { ...source.domainVersions, mediaLibrary: 64 },
+  });
+  expect(buildDatabaseMigrationPlan(92, 91)).toBeNull();
+  expect(DATABASE_MIGRATIONS.find((step) => step.fromDatabaseVersion === 91)).toMatchObject({
+    backupCoverage: 'none',
+    risk: 'additive',
+    stores: ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'],
+    domainVersions: [{ domainId: 'mediaLibrary', from: 63, to: 64 }],
+    toDatabaseVersion: 92,
+  });
+});
+
+it('admits sparse trashedAt indexes across canonical Trash root stores from database 92', async () => {
+  const source = betaV92Fixture;
+  const target = SUPPORTED_BETA_DATABASE_FIXTURES.find((fixture) => fixture.databaseVersion === 93);
+  expect(target).toMatchObject({
+    records: source.records,
+    opfsObjects: source.opfsObjects,
+    stores: source.stores,
+    indexes: {
+      ...source.indexes,
+      media_library: [...source.indexes.media_library, 'trashedAt'],
+      video_projects: [...source.indexes.video_projects, 'trashedAt'],
+      image_workspaces: [...source.indexes.image_workspaces, 'trashedAt'],
+      video_workspaces: [...source.indexes.video_workspaces, 'trashedAt'],
+    },
+    domainVersions: {
+      ...source.domainVersions,
+      mediaLibrary: 65,
+      videoProjects: 21,
+    },
+  });
+  expect(buildDatabaseMigrationPlan(93, 92)).toBeNull();
+  const migration = DATABASE_MIGRATIONS.find((step) => step.fromDatabaseVersion === 92)!;
+  expect(migration).toMatchObject({
+    backupCoverage: 'none',
+    risk: 'additive',
+    stores: ['media_library', 'video_projects', 'image_workspaces', 'video_workspaces'],
+    domainVersions: [
+      { domainId: 'mediaLibrary', from: 64, to: 65 },
+      { domainId: 'videoProjects', from: 20, to: 21 },
+    ],
+    toDatabaseVersion: 93,
+  });
+  await expect(
+    migration.estimateAdditionalBytes({
+      transaction() {
+        throw new DOMException('Missing old workspace store', 'NotFoundError');
+      },
+    })
+  ).resolves.toBe(64 * 1024);
+  await expect(
+    migration.estimateAdditionalBytes({
+      transaction() {
+        throw new DOMException('Storage unavailable', 'InvalidStateError');
+      },
+    })
+  ).rejects.toMatchObject({ name: 'InvalidStateError' });
+});
+
+it('admits derived image workspace summary store without rewriting version 93 rows or immutable bytes', async () => {
+  vi.stubGlobal('IDBKeyRange', { bound: (lower: string, upper: string) => ({ lower, upper }) });
+  try {
+    const source = betaV93Fixture;
+    const target = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+      (fixture) => fixture.databaseVersion === 94
+    );
+    expect(target).toMatchObject({
+      records: { ...source.records, image_workspace_summaries: [] },
+      opfsObjects: source.opfsObjects,
+      indexes: {
+        ...source.indexes,
+        image_workspace_summaries: [],
+      },
+      domainVersions: {
+        ...source.domainVersions,
+        mediaLibrary: 66,
+      },
+    });
+    expect(target?.stores.filter((name) => name !== 'image_workspace_summaries')).toEqual(
+      source.stores
+    );
+    expect(buildDatabaseMigrationPlan(94, 93)).toBeNull();
+    const migration = DATABASE_MIGRATIONS.find((step) => step.fromDatabaseVersion === 93)!;
+    expect(migration).toMatchObject({
+      backupCoverage: 'none',
+      risk: 'additive',
+      stores: ['image_workspaces', 'image_workspace_summaries'],
+      domainVersions: [{ domainId: 'mediaLibrary', from: 65, to: 66 }],
+      toDatabaseVersion: 94,
+    });
+    expect(
+      PERSISTENCE_DOMAIN_REGISTRY.find((domain) => domain.domainId === 'mediaLibrary')
+    ).toMatchObject({
+      schemaVersion: 71,
+      stores: expect.arrayContaining([
+        { storeName: 'image_workspace_summaries', dataClass: 'derived-rebuildable' },
+      ]),
+    });
+    await expect(
+      migration.estimateAdditionalBytes({
+        transaction() {
+          throw new DOMException('Missing old workspace store', 'NotFoundError');
+        },
+      })
+    ).resolves.toBe(64 * 1024);
+    const openLegacyCursor = vi.fn(async () => null);
+    await expect(
+      migration.estimateAdditionalBytes({
+        version: 71,
+        transaction: () => ({
+          store: {
+            openCursor: openLegacyCursor,
+            index() {
+              throw new DOMException('Missing retentionReferenceKeys index', 'NotFoundError');
+            },
+          },
+        }),
+      })
+    ).resolves.toBe(64 * 1024);
+    expect(openLegacyCursor).toHaveBeenCalledOnce();
+    await expect(
+      migration.estimateAdditionalBytes({
+        transaction() {
+          throw new DOMException('Storage unavailable', 'InvalidStateError');
+        },
+      })
+    ).rejects.toMatchObject({ name: 'InvalidStateError' });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('admits Freeze audio placement without changing version 95 rows, indexes, or files', () => {
+  const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 95
+  )!;
+  const target = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 96
+  )!;
+  expect(target.records).toEqual(source.records);
+  expect(target.opfsObjects).toEqual(source.opfsObjects);
+  expect(target.stores).toEqual(source.stores);
+  expect(target.indexes).toEqual(source.indexes);
+  expect(target.domainVersions).toEqual({ ...source.domainVersions, mediaLibrary: 68 });
+  expect(buildDatabaseMigrationPlan(96, 95)).toBeNull();
+  expect(buildDatabaseMigrationPlan(95, 96)).toMatchObject([
+    {
+      risk: 'additive',
+      backupCoverage: 'none',
+      domainVersions: [{ domainId: 'mediaLibrary', from: 67, to: 68 }],
+    },
+  ]);
+});
+
+it('preserves all files and rows while admitting independent Freeze settings', () => {
+  const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 96
+  )!;
+  const target = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 97
+  )!;
+  expect(target.records).toEqual(source.records);
+  expect(target.opfsObjects).toEqual(source.opfsObjects);
+  expect(target.stores).toEqual(source.stores);
+  expect(target.indexes).toEqual(source.indexes);
+  expect(target.domainVersions).toEqual({
+    ...source.domainVersions,
+    mediaLibrary: 69,
+    videoProjects: 22,
+  });
+  expect(buildDatabaseMigrationPlan(97, 96)).toBeNull();
+  expect(buildDatabaseMigrationPlan(96, 97)).toMatchObject([
+    {
+      risk: 'additive',
+      backupCoverage: 'none',
+      domainVersions: [
+        { domainId: 'mediaLibrary', from: 68, to: 69 },
+        { domainId: 'videoProjects', from: 21, to: 22 },
+      ],
+    },
+  ]);
 });
 
 it('pins the complete released beta fixture to the database and domain registries', () => {
@@ -558,7 +778,7 @@ it('adds empty capture and native revision stores without rewriting version 39 r
   expect(
     PERSISTENCE_DOMAIN_REGISTRY.find((domain) => domain.domainId === 'videoProjects')
   ).toMatchObject({
-    schemaVersion: 20,
+    schemaVersion: 22,
     stores: expect.arrayContaining([
       { storeName: 'video_project_revisions', dataClass: 'durable-authority' },
     ]),
@@ -1368,5 +1588,67 @@ it('admits Gallery interaction anchors while retaining version 80 rows, stores a
     stores: ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'],
     domainVersions: [{ domainId: 'mediaLibrary', from: 54, to: 55 }],
     toDatabaseVersion: 81,
+  });
+});
+
+it('admits physical format 6 via contract-only 97->98 without changing v97 rows, stores, or files', () => {
+  const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 97
+  )!;
+  const target = SUPPORTED_BETA_DATABASE_FIXTURES.find((fixture) => fixture.databaseVersion === 98);
+  expect(target).toBeDefined();
+  expect(target).toMatchObject({
+    records: source.records,
+    opfsObjects: source.opfsObjects,
+    stores: source.stores,
+    indexes: source.indexes,
+    domainVersions: { ...source.domainVersions, mediaLibrary: 70 },
+  });
+  expect(
+    parseStoredSchemaContracts(
+      Object.entries(source.domainVersions).map(([domainId, schemaVersion]) => ({
+        domainId,
+        schemaVersion,
+      }))
+    )
+  ).toBeNull();
+  expect(buildDatabaseMigrationPlan(98, 97)).toBeNull();
+  expect(DATABASE_MIGRATIONS.find((step) => step.fromDatabaseVersion === 97)).toMatchObject({
+    backupCoverage: 'none',
+    risk: 'additive',
+    stores: ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'],
+    domainVersions: [{ domainId: 'mediaLibrary', from: 69, to: 70 }],
+    toDatabaseVersion: 98,
+  });
+});
+
+it('admits physical format 7 via contract-only 98->99 without changing v98 rows, stores, or files', () => {
+  const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 98
+  )!;
+  const target = SUPPORTED_BETA_DATABASE_FIXTURES.find((fixture) => fixture.databaseVersion === 99);
+  expect(target).toBeDefined();
+  expect(target).toMatchObject({
+    records: source.records,
+    opfsObjects: source.opfsObjects,
+    stores: source.stores,
+    indexes: source.indexes,
+    domainVersions: { ...source.domainVersions, mediaLibrary: 71 },
+  });
+  expect(
+    parseStoredSchemaContracts(
+      Object.entries(source.domainVersions).map(([domainId, schemaVersion]) => ({
+        domainId,
+        schemaVersion,
+      }))
+    )
+  ).toBeNull();
+  expect(buildDatabaseMigrationPlan(99, 98)).toBeNull();
+  expect(DATABASE_MIGRATIONS.find((step) => step.fromDatabaseVersion === 98)).toMatchObject({
+    backupCoverage: 'none',
+    risk: 'additive',
+    stores: ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'],
+    domainVersions: [{ domainId: 'mediaLibrary', from: 70, to: 71 }],
+    toDatabaseVersion: 99,
   });
 });

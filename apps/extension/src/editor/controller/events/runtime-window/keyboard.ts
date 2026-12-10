@@ -8,6 +8,7 @@ import type { RuntimeWindowKeyboardBindings } from './types';
 
 export function createRuntimeWindowKeyDownHandler(bindings: RuntimeWindowKeyboardBindings) {
   return (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing) return;
     const hasDrawSession = Boolean(bindings.getDrawSession?.());
     const result = handleEditorWindowKeyDown({
       canvas: bindings.getCanvas(),

@@ -21,6 +21,7 @@ import {
 } from '../../features/video/review/visual-anchor';
 import { anchorReviewVoiceover } from '../../features/video/review/voiceover-edits';
 import { cloneReviewTimelineSelection } from './timeline-clone';
+import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 
 const document: ReviewDocument = {
   edits: [{ id: 'e', kind: 'cut', start: 1, end: 2, requestedStart: 1, requestedEnd: 2 }],
@@ -31,6 +32,92 @@ const document: ReviewDocument = {
   canvasComments: [createCanvasComment({ id: 'c', at: 1 })],
   advancedContent: createQuickEditAdvancedContent(),
 };
+
+it('anchors timeline zoom at the authored middle of selected held audio', () => {
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.ui.tracks.audio = true;
+  advanced.audio.music = [
+    {
+      ...createQuickEditAudioClip({
+        id: 'held',
+        assetId: 'asset',
+        timelineStart: 1.5,
+        duration: 4,
+        endMax: 10,
+      }),
+      timeDomain: 'result',
+      freezePlacement: [{ start: 1.5, end: 5.5, offset: 0, rate: 1 }],
+    },
+  ];
+  expect(
+    reviewSelectionSourceTime({ kind: 'audio', id: 'held', lane: 'music' }, document, advanced, 10)
+  ).toBe(3.5);
+});
+
+it('opens a held audio row at its authored midpoint before and after the covering Cut', () => {
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.ui.tracks.audio = true;
+  const freeze = {
+    id: 'held-frame',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 4,
+    frameDuration: 0.1,
+  };
+  advanced.audio.music = [
+    {
+      ...createQuickEditAudioClip({
+        id: 'held',
+        assetId: 'asset',
+        timelineStart: 4.25,
+        duration: 0.5,
+        endMax: 10,
+      }),
+      timeDomain: 'result',
+      freezePlacement: [
+        { start: 0.25, end: 0.75, offset: 0, rate: 1, freezeId: freeze.id, sourceTime: 4 },
+      ],
+    },
+  ];
+  const selection = { kind: 'audio' as const, lane: 'music' as const, id: 'held' };
+  const context = {
+    document: { ...document, edits: [freeze] },
+    advanced,
+    duration: 10,
+    resultTime: 0,
+    sourceTime: 0,
+    markers: [],
+  };
+  expect(reviewSelectionSeekTarget(selection, context, { kind: 'inspector-list' })).toEqual({
+    domain: 'result',
+    time: 4.5,
+  });
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 3,
+    end: 5,
+    requestedStart: 3,
+    requestedEnd: 5,
+  };
+  const covered = { ...context, document: { ...document, edits: [freeze, cut] } };
+  expect(reviewSelectionSeekTarget(selection, covered, { kind: 'inspector-list' })).toEqual({
+    domain: 'source',
+    time: 4,
+    displayTime: 4.5,
+  });
+  expect(reviewSelectionInterval([selection], covered)).toEqual({
+    start: 4,
+    end: 4,
+    displayRange: { start: 4.25, end: 4.75 },
+  });
+});
 
 it('seeks and selects camera geometry by its authored identity inside Cut', () => {
   const size = { width: 160, height: 90 };

@@ -1,3 +1,4 @@
+import { resolveGalleryPreviewRollout } from './preview-rollout';
 import { VideoSample } from 'mediabunny';
 import {
   createPreviewSourceProvider,
@@ -126,7 +127,9 @@ export function createWebcamCropPaintOwner(options: {
           },
         ];
         if (typeof VideoDecoder !== 'undefined') {
-          provider ??= createPreviewSourceProvider();
+          provider ??= createPreviewSourceProvider({
+            preparedPlayback: resolveGalleryPreviewRollout().preparedScene,
+          });
           provider.retainSources(new Set([input.source.url]));
           lease = await provider.acquire(demands, signal, { discontinuity: true });
         }

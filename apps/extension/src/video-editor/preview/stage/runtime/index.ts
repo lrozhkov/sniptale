@@ -22,13 +22,14 @@ import type {
 } from '../../../../features/video/project/types/index';
 import {
   createPreviewMediaSyncState,
+  observePreviewPlaybackTime,
+  PREVIEW_MEDIA_WARMUP_SECONDS,
   shouldRefreshPreviewMediaTime,
   updatePreviewMediaSyncState,
 } from '../media/sync';
 import type { PreviewStageVideoSyncParams } from '../types';
 
 const logger = createLogger({ namespace: 'VideoEditorPreview' });
-const PREVIEW_STAGE_VIDEO_WARMUP_SECONDS = 0.5;
 
 function stringifyPreviewError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -104,6 +105,17 @@ function syncPreviewVideoElement(params: {
   }
 }
 
+/** Visibility within a visible track follows the clip interval and physical camera coverage. */
+export function isActiveVisualPreviewClip(
+  project: VideoProject,
+  clip: VideoProjectClip,
+  time: number
+) {
+  return (
+    isVisualClip(clip) && isClipActiveAtTime(clip, time) && hasCameraMediaAt(project, clip, time)
+  );
+}
+
 export function resolveActivePreviewClips(project: VideoProject, currentTime: number) {
   const result: VideoProjectClip[] = [];
   const sortedTracks = getSortedTracks(project).toReversed();
@@ -115,17 +127,61 @@ export function resolveActivePreviewClips(project: VideoProject, currentTime: nu
 
     const clips = getTrackClips(project, track.id);
     for (const clip of clips) {
-      if (
-        isVisualClip(clip) &&
-        isClipActiveAtTime(clip, currentTime) &&
-        hasCameraMediaAt(project, clip, currentTime)
-      ) {
+      if (isActiveVisualPreviewClip(project, clip, currentTime)) {
         result.push(resolveCameraVisualClip(project, clip, currentTime));
       }
     }
   }
 
   return result;
+}
+
+/** Controls and mounted media change at clip edges, warmup boundaries and camera coverage edges. */
+export function createPreviewStageControlIntervals(project: VideoProject) {
+  const visible = new Set(project.tracks.filter((track) => track.visible).map((track) => track.id));
+  const clips = project.clips.filter((clip) => visible.has(clip.trackId));
+  const boundaries = [
+    ...new Set(
+      clips.flatMap((clip) => {
+        const start = clip.startTime;
+        const end = getClipEndTime(clip);
+        return isVideoClip(clip) || clip.type === 'AUDIO'
+          ? [start - PREVIEW_MEDIA_WARMUP_SECONDS, start, end, end + PREVIEW_MEDIA_WARMUP_SECONDS]
+          : [start, end];
+      })
+    ),
+  ].sort((a, b) => a - b);
+  const cameras = clips.filter((clip) => isVideoClip(clip) && clip.cameraTiming);
+  let interval = -1;
+  const available = cameras.map(() => false);
+  return (time: number) => {
+    let next = interval;
+    if (
+      interval < 0 ||
+      time < (boundaries[interval - 1] ?? -Infinity) ||
+      time >= (boundaries[interval] ?? Infinity)
+    ) {
+      let low = 0;
+      let high = boundaries.length;
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        if (boundaries[middle]! <= time) low = middle + 1;
+        else high = middle;
+      }
+      next = low;
+    }
+    let changed = next !== interval;
+    interval = next;
+    for (const [index, clip] of cameras.entries()) {
+      const relevant =
+        time >= clip.startTime - PREVIEW_MEDIA_WARMUP_SECONDS &&
+        time < getClipEndTime(clip) + PREVIEW_MEDIA_WARMUP_SECONDS &&
+        hasCameraMediaAt(project, clip, time);
+      if (available[index] !== relevant) changed = true;
+      available[index] = relevant;
+    }
+    return changed;
+  };
 }
 
 export function useActivePreviewClips(project: VideoProject, currentTime: number) {
@@ -137,30 +193,44 @@ export function usePreviewStageVideoSync(params: PreviewStageVideoSyncParams) {
   const mediaSyncStateRef = useRef(createPreviewMediaSyncState());
 
   useLayoutEffect(() => {
-    const activeIds = new Set(activeClips.filter(isVideoClip).map((clip) => clip.id));
     const syncedVideoClips = syncedClips.filter(isVideoClip);
     const syncedIds = new Set(syncedVideoClips.map((clip) => clip.id));
 
     pauseInactivePreviewVideos(syncedIds, videoRefs);
+    if (!syncedVideoClips.length) return;
+    return observePreviewPlaybackTime(params.playbackTime, currentTime, (time) => {
+      for (const clip of syncedVideoClips) {
+        const video = videoRefs.current[clip.id];
+        if (!video) {
+          continue;
+        }
 
-    for (const clip of syncedVideoClips) {
-      const video = videoRefs.current[clip.id];
-      if (!video) {
-        continue;
+        syncPreviewVideoElement({
+          clip,
+          currentTime: time,
+          isPlaying,
+          isVideoActive:
+            isPlaying &&
+            (params.project
+              ? isActiveVisualPreviewClip(params.project, clip, time)
+              : activeClips.some((active) => active.id === clip.id)),
+          state: mediaSyncStateRef.current,
+          video,
+        });
       }
 
-      syncPreviewVideoElement({
-        clip,
-        currentTime,
-        isPlaying,
-        isVideoActive: isPlaying && activeIds.has(clip.id),
-        state: mediaSyncStateRef.current,
-        video,
-      });
-    }
-
-    updatePreviewMediaSyncState(mediaSyncStateRef.current, currentTime, isPlaying);
-  }, [activeClips, assetUrls, currentTime, isPlaying, syncedClips, videoRefs]);
+      updatePreviewMediaSyncState(mediaSyncStateRef.current, time, isPlaying);
+    });
+  }, [
+    activeClips,
+    assetUrls,
+    currentTime,
+    isPlaying,
+    params.playbackTime,
+    params.project,
+    syncedClips,
+    videoRefs,
+  ]);
 
   useEffect(() => {
     const videos = videoRefs.current;
@@ -194,8 +264,8 @@ export function usePreviewStageVideoBankClips(
           continue;
         }
 
-        const warmupStart = clip.startTime - PREVIEW_STAGE_VIDEO_WARMUP_SECONDS;
-        const warmupEnd = getClipEndTime(clip) + PREVIEW_STAGE_VIDEO_WARMUP_SECONDS;
+        const warmupStart = clip.startTime - PREVIEW_MEDIA_WARMUP_SECONDS;
+        const warmupEnd = getClipEndTime(clip) + PREVIEW_MEDIA_WARMUP_SECONDS;
         if (currentTime < warmupStart || currentTime >= warmupEnd) {
           continue;
         }

@@ -1,0 +1,59 @@
+/* Keep secret-protection actions visibly framed as standard buttons across all Settings surfaces. */
+@layer utilities {
+  button.sniptale-secret-protection-action,
+  button[data-command-press][data-command-tone].sniptale-secret-protection-action {
+    border-width: 1px !important;
+    border-style: solid !important;
+    border-color: var(--sniptale-color-border-soft) !important;
+    border-radius: var(--sniptale-radius-sm, 4px) !important;
+    background: var(--sniptale-color-surface-input) !important;
+    padding-inline: 10px !important;
+  }
+
+  button.sniptale-secret-protection-action:enabled:hover,
+  button[data-command-press][data-command-tone].sniptale-secret-protection-action:enabled:hover,
+  button[data-command-press][data-command-tone='primary'].sniptale-secret-protection-action,
+  button.sniptale-secret-protection-action[data-secret-protection-tone='primary'] {
+    border-color: var(--sniptale-color-border-strong) !important;
+    background: var(--sniptale-color-surface-hover) !important;
+  }
+
+  button[data-command-press][data-command-tone='primary'].sniptale-secret-protection-action:enabled:hover,
+  button.sniptale-secret-protection-action[data-secret-protection-tone='primary']:enabled:hover {
+    border-color: var(--sniptale-color-border-strong) !important;
+    background: color-mix(
+      in srgb,
+      var(--sniptale-color-text-secondary) 18%,
+      var(--sniptale-color-surface-panel)
+    ) !important;
+  }
+
+  button[data-command-press][data-command-tone='danger'].sniptale-secret-protection-action,
+  button.sniptale-secret-protection-action[data-secret-protection-tone='danger'] {
+    border-color: color-mix(
+      in srgb,
+      var(--sniptale-color-danger) 36%,
+      var(--sniptale-color-border-soft)
+    ) !important;
+    background: color-mix(
+      in srgb,
+      var(--sniptale-color-danger-soft) 36%,
+      var(--sniptale-color-surface-panel)
+    ) !important;
+    color: var(--sniptale-color-danger) !important;
+  }
+
+  button[data-command-press][data-command-tone='danger'].sniptale-secret-protection-action:enabled:hover,
+  button.sniptale-secret-protection-action[data-secret-protection-tone='danger']:enabled:hover {
+    border-color: color-mix(
+      in srgb,
+      var(--sniptale-color-danger) 56%,
+      var(--sniptale-color-border-soft)
+    ) !important;
+    background: color-mix(
+      in srgb,
+      var(--sniptale-color-danger-soft) 55%,
+      var(--sniptale-color-surface-panel)
+    ) !important;
+  }
+}

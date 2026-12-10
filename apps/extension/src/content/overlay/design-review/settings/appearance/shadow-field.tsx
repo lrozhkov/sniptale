@@ -1,16 +1,16 @@
 import { CompactColorSelector } from '../../../../../ui/color-selector';
-import { CompactInput, CompactSelect } from '../../../../../ui/compact-inspector-controls';
+import { CompactSelect } from '../../../../../ui/compact-inspector-controls';
+import { WORKSPACE_COLOR_PALETTE } from '../../../../../ui/workspace-color-palettes';
 import { translate } from '../../../../../platform/i18n';
 import { stepCssLength } from '../css-length';
-import { Field, PAGE_STYLE_CONTROL_CLASS_NAME, PAGE_STYLE_SELECT_CLASS_NAME } from '../field-shell';
+import { Field } from '../field-shell';
+import { CssLengthInput } from '../numeric-field';
 import {
   createDefaultBoxShadow,
   resolveCssBoxShadow,
   serializeCssBoxShadow,
   type CssBoxShadow,
 } from './css-shadow';
-
-const COLOR_PALETTE = ['rgba(0, 0, 0, 0.2)', '#000000', '#27272a', '#6b7280', '#f97316'];
 
 function getShadowModeOptions() {
   return [
@@ -29,8 +29,9 @@ function normalizeLengthInput(value: string): string {
 }
 
 type ShadowFieldModel = {
-  mode: 'enabled' | 'none';
+  mode: 'enabled' | 'none' | 'unsupported';
   shadow: CssBoxShadow;
+  source: string;
   unsupported: boolean;
   updateShadow: (patch: Partial<CssBoxShadow>) => void;
 };
@@ -42,8 +43,9 @@ function useShadowFieldModel(value: string, onChange: (value: string) => void): 
     onChange(serializeCssBoxShadow({ ...shadow, ...patch }));
 
   return {
-    mode: resolved.mode === 'none' ? 'none' : 'enabled',
+    mode: resolved.mode,
     shadow,
+    source: value,
     unsupported: resolved.mode === 'unsupported',
     updateShadow,
   };
@@ -51,6 +53,7 @@ function useShadowFieldModel(value: string, onChange: (value: string) => void): 
 
 export function ShadowField(props: {
   defaultValue?: string | undefined;
+  target?: Element | null | undefined;
   disabled: boolean;
   label: string;
   modified?: boolean | undefined;
@@ -61,35 +64,24 @@ export function ShadowField(props: {
   const model = useShadowFieldModel(props.value, props.onChange);
 
   return (
-    <Field
-      defaultValue={props.defaultValue}
-      label={props.label}
-      modified={props.modified}
-      onReset={props.onReset}
-    >
-      <ShadowFieldBody
-        disabled={props.disabled}
+    <div data-ui="content.design-review.shadow-field" className="grid min-w-0 gap-2">
+      <Field
+        defaultValue={props.defaultValue}
         label={props.label}
-        model={model}
-        onChange={props.onChange}
-      />
-    </Field>
-  );
-}
-
-function ShadowFieldBody(props: {
-  disabled: boolean;
-  label: string;
-  model: ShadowFieldModel;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <div data-ui="content.design-review.shadow-field" className="grid gap-1">
-      <ShadowModeRow {...props} />
-      {props.model.mode === 'enabled' ? (
-        <ShadowSubControls disabled={props.disabled} model={props.model} />
+        modified={props.modified}
+        onReset={props.onReset}
+      >
+        <ShadowModeRow
+          disabled={props.disabled}
+          label={props.label}
+          model={model}
+          onChange={props.onChange}
+        />
+      </Field>
+      {model.mode === 'enabled' ? (
+        <ShadowSubControls disabled={props.disabled} model={model} target={props.target} />
       ) : null}
-      {props.model.unsupported ? <UnsupportedValueNotice /> : null}
+      {model.unsupported ? <UnsupportedValueNotice /> : null}
     </div>
   );
 }
@@ -101,19 +93,32 @@ function ShadowModeRow(props: {
   onChange: (value: string) => void;
 }) {
   return (
-    <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] gap-2">
+    <div className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-1.5">
       <ShadowPreview model={props.model} />
       <CompactSelect
+        menuClassName="sniptale-design-review-focus-layer"
+        appearance="plain"
         aria-label={props.label}
-        className={PAGE_STYLE_SELECT_CLASS_NAME}
         disabled={props.disabled}
-        options={getShadowModeOptions()}
+        options={
+          props.model.unsupported
+            ? [
+                ...getShadowModeOptions(),
+                {
+                  value: 'unsupported',
+                  label: translate('content.designReview.shadowCustom'),
+                  disabled: true,
+                },
+              ]
+            : getShadowModeOptions()
+        }
         value={props.model.mode}
-        onChange={(nextMode) =>
+        onChange={(nextMode) => {
+          if (nextMode === 'unsupported') return;
           props.onChange(
             nextMode === 'none' ? 'none' : serializeCssBoxShadow(createDefaultBoxShadow())
-          )
-        }
+          );
+        }}
       />
     </div>
   );
@@ -125,55 +130,76 @@ function ShadowPreview(props: { model: ShadowFieldModel }) {
       aria-hidden="true"
       className={[
         'h-8 rounded-[4px] border bg-[var(--sniptale-color-surface-panel)]',
-        'border-[color:var(--sniptale-color-border-soft)]',
+        'border-[color:var(--sniptale-color-field-border)]',
       ].join(' ')}
       style={{
         boxShadow:
-          props.model.mode === 'enabled' ? serializeCssBoxShadow(props.model.shadow) : undefined,
+          props.model.mode === 'enabled'
+            ? serializeCssBoxShadow(props.model.shadow)
+            : props.model.unsupported
+              ? props.model.source
+              : undefined,
       }}
     />
   );
 }
 
-function ShadowSubControls(props: { disabled: boolean; model: ShadowFieldModel }) {
+function ShadowSubControls(props: {
+  disabled: boolean;
+  model: ShadowFieldModel;
+  target?: Element | null | undefined;
+}) {
+  const colorLabel = translate('content.designReview.shadowColor');
   return (
     <div
       data-ui="content.design-review.shadow-sub-controls"
-      className="grid min-w-0 grid-cols-[repeat(2,minmax(0,1fr))] gap-2"
+      className="sniptale-design-review-pair"
     >
       <ShadowLengthInput
         disabled={props.disabled}
+        target={props.target}
         label={translate('content.designReview.shadowOffsetX')}
         value={props.model.shadow.x}
         onChange={(x) => props.model.updateShadow({ x })}
       />
       <ShadowLengthInput
         disabled={props.disabled}
+        target={props.target}
         label={translate('content.designReview.shadowOffsetY')}
         value={props.model.shadow.y}
         onChange={(y) => props.model.updateShadow({ y })}
       />
       <ShadowLengthInput
         disabled={props.disabled}
+        target={props.target}
         label={translate('content.designReview.shadowBlur')}
+        minimum={0}
         value={props.model.shadow.blur}
         onChange={(blur) => props.model.updateShadow({ blur })}
       />
       <ShadowLengthInput
         disabled={props.disabled}
+        target={props.target}
         label={translate('content.designReview.shadowSpread')}
         value={props.model.shadow.spread}
         onChange={(spread) => props.model.updateShadow({ spread })}
       />
-      <div className="col-span-2">
-        <CompactColorSelector
-          label={translate('content.designReview.shadowColor')}
-          title={translate('content.designReview.shadowColor')}
-          palette={COLOR_PALETTE}
-          recentColors={[props.model.shadow.color]}
-          value={props.model.shadow.color}
-          onChange={(color) => props.model.updateShadow({ color })}
-        />
+      <div className="col-span-full">
+        <Field label={colorLabel}>
+          <CompactColorSelector
+            layerClassName="sniptale-design-review-focus-layer"
+            disabled={props.disabled}
+            nativeValuePointerEditing
+            floatingPlacement="side"
+            label={colorLabel}
+            title={colorLabel}
+            palette={WORKSPACE_COLOR_PALETTE}
+            recentColors={[props.model.shadow.color]}
+            triggerVariant="swatch"
+            value={props.model.shadow.color}
+            onChange={(color) => props.model.updateShadow({ color })}
+          />
+        </Field>
       </div>
     </div>
   );
@@ -181,30 +207,42 @@ function ShadowSubControls(props: { disabled: boolean; model: ShadowFieldModel }
 
 function ShadowLengthInput(props: {
   disabled: boolean;
+  target?: Element | null | undefined;
   label: string;
+  minimum?: number | undefined;
   onChange: (value: string) => void;
   value: string;
 }) {
+  const normalize = (value: string) => {
+    const normalized = normalizeLengthInput(value);
+    const numeric = Number(normalized.replace(/px$/u, ''));
+    if (!Number.isFinite(numeric)) return props.value;
+    return props.minimum === undefined ? `${numeric}px` : `${Math.max(props.minimum, numeric)}px`;
+  };
   return (
-    <CompactInput
-      aria-label={props.label}
-      className={PAGE_STYLE_CONTROL_CLASS_NAME}
-      disabled={props.disabled}
-      inputMode="decimal"
-      onNumericStep={(direction) => {
-        const numericValue = Number(props.value.replace(/px$/, ''));
-        const value = Number.isFinite(numericValue) ? `${numericValue}px` : props.value;
-        props.onChange(normalizeLengthInput(stepCssLength(value, undefined, direction)));
-      }}
-      value={props.value.replace(/px$/, '')}
-      onChange={(event) => props.onChange(normalizeLengthInput(event.currentTarget.value))}
-    />
+    <Field label={props.label} stacked>
+      <CssLengthInput
+        ariaLabel={props.label}
+        compact
+        rawCss
+        defaultValue="0px"
+        target={props.target}
+        disabled={props.disabled}
+        value={props.value}
+        onNormalizeInput={normalize}
+        onStep={(currentValue, direction) => {
+          const normalized = normalize(currentValue);
+          return normalize(stepCssLength(normalized, undefined, direction));
+        }}
+        onChange={props.onChange}
+      />
+    </Field>
   );
 }
 
 function UnsupportedValueNotice() {
   return (
-    <div className="text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-warning)]">
+    <div className="text-[12px] leading-[16px] font-medium text-[var(--sniptale-color-warning)]">
       {translate('content.designReview.unsupportedCssValue')}
     </div>
   );

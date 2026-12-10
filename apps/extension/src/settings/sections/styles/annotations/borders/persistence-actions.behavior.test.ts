@@ -7,6 +7,7 @@ import { createHighlighterSettingsActions } from './persistence-actions';
 const mocks = vi.hoisted(() => ({
   load: vi.fn(),
   saveBlur: vi.fn(),
+  saveEffectMode: vi.fn(),
   saveFocus: vi.fn(),
   setDefault: vi.fn(),
   setEnabled: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock('../../../../../composition/persistence/highlighter', async (importOrigi
   ...(await importOriginal()),
   loadHighlighterSettings: mocks.load,
   saveDefaultBlurSettings: mocks.saveBlur,
+  saveDefaultEffectMode: mocks.saveEffectMode,
   saveDefaultFocusSettings: mocks.saveFocus,
   setBorderPresetEnabled: mocks.setEnabled,
   setDefaultBorderPreset: mocks.setDefault,
@@ -47,6 +49,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.load.mockReset();
   mocks.saveBlur.mockResolvedValue(true);
+  mocks.saveEffectMode.mockResolvedValue(undefined);
   mocks.saveFocus.mockResolvedValue(true);
   mocks.setDefault.mockResolvedValue(true);
   mocks.setEnabled.mockResolvedValue(true);
@@ -109,5 +112,20 @@ describe('highlighter settings canonical actions', () => {
     expect(mocks.toastError).toHaveBeenCalledWith(
       'common.states.errorhighlighter.section.saveErrorSuffix'
     );
+  });
+
+  it('persists defaultEffectMode updates through highlighter persistence', async () => {
+    const state = createState();
+    const confirmed = {
+      ...createDefaultHighlighterSettings(),
+      defaultEffectMode: 'focus' as const,
+    };
+    mocks.load.mockResolvedValue(confirmed);
+    const actions = createHighlighterSettingsActions(state);
+
+    await actions.handleUpdateDefaultEffectMode('focus');
+
+    expect(mocks.saveEffectMode).toHaveBeenCalledWith('focus');
+    expect(state.settings.defaultEffectMode).toBe('focus');
   });
 });

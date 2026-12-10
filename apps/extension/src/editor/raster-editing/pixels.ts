@@ -84,8 +84,19 @@ export function paintRasterColorPixel(
   coverage: number
 ): void {
   const p = index * 4;
-  composePixel(planes, index, result, p);
   const sourceAlpha = (color[3] / 255) * coverage;
+  if (sourceAlpha === 1) {
+    result.set(color, p);
+    return;
+  }
+  if (planes.visibility === null && planes.key === null && planes.color[p + 3] === 255) {
+    const remaining = 1 - sourceAlpha;
+    for (let c = 0; c < 3; c++)
+      result[p + c] = color[c]! * sourceAlpha + planes.color[p + c]! * remaining;
+    result[p + 3] = 255;
+    return;
+  }
+  composePixel(planes, index, result, p);
   const destinationAlpha = result[p + 3]! / 255;
   const alpha = sourceAlpha + destinationAlpha * (1 - sourceAlpha);
   for (let c = 0; c < 3; c++)
@@ -96,12 +107,18 @@ export function paintRasterColorPixel(
   result[p + 3] = alpha * 255;
 }
 
+function clearTransparentColors(pixels: Uint8ClampedArray): void {
+  for (let p = 0; p < pixels.length; p += 4) {
+    if (pixels[p + 3] === 0) pixels.fill(0, p, p + 3);
+  }
+}
+
 /** Compose independent RGBA bytes; base color, source alpha and visibility remain authoritative. */
 export function composeRasterPixels(planes: RasterPixelData): Uint8ClampedArray {
   if (planes.visibility === null && planes.key === null) {
     assertRasterPixelData(planes);
     const result = planes.color.slice();
-    for (let p = 3; p < result.length; p += 4) if (result[p] === 0) result.fill(0, p - 3, p);
+    clearTransparentColors(result);
     return result;
   }
   return composeRasterRegion(planes, { x: 0, y: 0, width: planes.width, height: planes.height });
@@ -130,6 +147,15 @@ export function composeRasterRegion(
   const right = Math.min(bounds.width, planes.width - bounds.x);
   const top = Math.max(0, -bounds.y);
   const bottom = Math.min(bounds.height, planes.height - bounds.y);
+  if (planes.visibility === null && planes.key === null && left < right) {
+    for (let y = top; y < bottom; y++) {
+      const start = ((bounds.y + y) * planes.width + bounds.x + left) * 4;
+      const end = start + (right - left) * 4;
+      result.set(planes.color.subarray(start, end), (y * bounds.width + left) * 4);
+    }
+    clearTransparentColors(result);
+    return result;
+  }
   for (let y = top; y < bottom; y++)
     for (let x = left; x < right; x++)
       composePixel(

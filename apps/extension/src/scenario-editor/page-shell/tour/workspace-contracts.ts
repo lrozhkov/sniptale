@@ -6,7 +6,7 @@ import type {
   importScenarioNarration,
 } from '../../../composition/persistence/scenario/store/public';
 import type { useGuidePanels } from '../panel-layout';
-import type { useTourSelection } from './selection';
+import type { TourSelectionMemory, useTourSelection } from './selection';
 import type { Translate } from '../../../platform/i18n';
 
 export type TourWorkspaceProps = {
@@ -15,6 +15,7 @@ export type TourWorkspaceProps = {
     input: Omit<Parameters<typeof importScenarioNarration>[0], 'project' | 'baseUpdatedAt'>
   ) => Promise<boolean>;
   initialSlideId?: string | null;
+  selectionMemory?: TourSelectionMemory;
   onEditImage?: (slideId: string) => void;
   project: GuideProject;
   images: Record<string, string | null>;

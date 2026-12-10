@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ToolbarMenuState } from '../state/menu';
+import { createToolbarMenuFocusOwner } from '../state/menu-focus';
 import { ToolbarSettingsMenu } from './settings';
 
 vi.mock('@sniptale/platform/browser/runtime', async (importOriginal) => ({
@@ -28,6 +29,7 @@ it('keeps an open settings dropdown transient instead of marking its trigger act
   const root = createRoot(container);
   const toolbarMenuState = {
     activeMenuType: 'settings',
+    focusOwner: createToolbarMenuFocusOwner(),
     showCaptureMenu: false,
     showTimerMenu: false,
     viewportMenuOpen: false,

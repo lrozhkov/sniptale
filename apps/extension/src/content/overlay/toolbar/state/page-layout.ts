@@ -69,9 +69,10 @@ const MODE_ITEMS: Record<PageToolbarMode, PageToolbarLayoutItem[]> = {
   'quick-edit': [
     'editing-block-selection',
     'editing-direct-text',
-    'editing-ai',
     'editing-marker',
+    'separator:editing-ai',
     'editing-ai-text',
+    'editing-ai',
   ],
   'design-review': [
     'review-navigate',

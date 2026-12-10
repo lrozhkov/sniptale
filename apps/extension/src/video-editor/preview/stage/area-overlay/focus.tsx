@@ -48,27 +48,30 @@ const FOCUS_CORNER_LABELS = {
   se: 'gallery.videoReview.key_bottom-right',
 } as const;
 
+/** Only an editable authored focus area needs the camera from the displayed frame. */
+export function editableStageFocusRegion(
+  params: Pick<
+    AreaOverlayParams,
+    'project' | 'motionProject' | 'onPreviewMotion' | 'selectedMotionRegion'
+  >
+) {
+  const accepted = params.motionProject ?? params.project;
+  if (!params.onPreviewMotion || getVideoProjectUtilityLanes(accepted).camera.locked) return null;
+  const region = accepted.motionRegions?.find(
+    (item) => item.id === params.selectedMotionRegion?.id
+  );
+  return region?.border || region?.spotlight ? region : null;
+}
+
 /** A focus-area gesture presents one disposable draft and commits once against its accepted snapshot. */
 export function PreviewStageFocusAreaOverlay(params: AreaOverlayParams) {
-  const accepted = params.motionProject ?? params.project;
-  const id = params.selectedMotionRegion?.id;
-  const region = accepted.motionRegions?.find((item) => item.id === id);
-  const displayed = params.project.motionRegions?.find((item) => item.id === id) ?? region;
-  const locked = getVideoProjectUtilityLanes(accepted).camera.locked;
+  const region = editableStageFocusRegion(params);
+  const displayed = params.project.motionRegions?.find((item) => item.id === region?.id) ?? region;
   const stage = params.stageRef.current;
-  const appearance = region?.border ?? region?.spotlight;
   const displayedAppearance = displayed?.border ?? displayed?.spotlight;
-  const mapping = appearance && stage ? focusTargetMapping(params, stage) : null;
+  const mapping = region && stage ? focusTargetMapping(params, stage) : null;
   const editing = useFocusAreaEditing(params, mapping);
-  if (
-    !appearance ||
-    !displayedAppearance ||
-    !mapping ||
-    !editing ||
-    locked ||
-    !params.onPreviewMotion
-  )
-    return null;
+  if (!displayedAppearance || !mapping || !editing) return null;
   const area = displayed?.spotlight
     ? resolveQuickEditLensArea(displayed.spotlight, mapping.window)
     : displayedAppearance.area;
@@ -277,6 +280,20 @@ function resizeFocusArea(area: Area, corner: Corner, dx: number, dy: number, rat
   };
 }
 
+/** Preview geometry and its subscription use the same projected target at the displayed time. */
+export function resolveStageFocusTarget(
+  project: AreaOverlayParams['project'],
+  region: NonNullable<AreaOverlayParams['selectedMotionRegion']>,
+  time: number
+) {
+  const target = region.border ? region.borderTarget : region.spotlightTarget;
+  if (target !== 'window' && target !== 'scene' && target !== 'source-scene') return 'viewport';
+  const layer = resolveVideoCompositionVisualLayers(project, time).find(
+    (item) => item.clipId === region.sourceBinding?.clipId && item.kind === 'video'
+  );
+  return layer?.kind === 'video' ? layer : null;
+}
+
 /** Each concrete video's resolved visual layer supplies the same fit and affine transform as paint. */
 function focusTargetMapping(params: AreaOverlayParams, stage: HTMLDivElement) {
   const region = params.selectedMotionRegion;
@@ -284,12 +301,9 @@ function focusTargetMapping(params: AreaOverlayParams, stage: HTMLDivElement) {
   const project = params.project;
   let mapping: VisualLayerSourcePointMapping | null = null;
   let lock = true;
-  const target = region.border ? region.borderTarget : region.spotlightTarget;
-  if (target === 'window' || target === 'scene' || target === 'source-scene') {
-    const layer = resolveVideoCompositionVisualLayers(project, params.currentTime ?? 0).find(
-      (item) => item.clipId === region.sourceBinding?.clipId && item.kind === 'video'
-    );
-    if (!layer || layer.kind !== 'video') return null;
+  const layer = resolveStageFocusTarget(project, region, params.currentTime ?? 0);
+  if (!layer) return null;
+  if (layer !== 'viewport') {
     mapping = focusWindowMapping(project, layer);
     if (region.sourceBinding?.coordinateSpace)
       mapping.coordinateSpace = region.sourceBinding.coordinateSpace;

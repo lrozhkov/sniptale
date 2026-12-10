@@ -10,28 +10,23 @@ import { useSavePresetDialogs } from '../actions/dialogs';
 import { useSavePresetsSync } from '../actions/sync';
 
 function resolveSavePresetsDialogState(dialogState: ReturnType<typeof useSavePresetDialogs>) {
-  return dialogState.editingPreset === undefined
-    ? {
-        closeDeleteDialog: dialogState.closeDeleteDialog,
-        closeEditor: dialogState.closeEditor,
-        confirmDelete: dialogState.confirmDelete,
-        isEditorOpen: dialogState.isEditorOpen,
-        openEditor: dialogState.openEditor,
-        setConfirmDelete: dialogState.setConfirmDelete,
-        setEditingPreset: dialogState.setEditingPreset,
-        setIsEditorOpen: dialogState.setIsEditorOpen,
-      }
-    : {
-        closeDeleteDialog: dialogState.closeDeleteDialog,
-        closeEditor: dialogState.closeEditor,
-        confirmDelete: dialogState.confirmDelete,
-        editingPreset: dialogState.editingPreset,
-        isEditorOpen: dialogState.isEditorOpen,
-        openEditor: dialogState.openEditor,
-        setConfirmDelete: dialogState.setConfirmDelete,
-        setEditingPreset: dialogState.setEditingPreset,
-        setIsEditorOpen: dialogState.setIsEditorOpen,
-      };
+  return {
+    closeDeleteDialog: dialogState.closeDeleteDialog,
+    closeEditor: dialogState.closeEditor,
+    confirmDelete: dialogState.confirmDelete,
+    isEditorOpen: dialogState.isEditorOpen,
+    openEditor: dialogState.openEditor,
+    openEditorForDefaultField: dialogState.openEditorForDefaultField,
+    setConfirmDelete: dialogState.setConfirmDelete,
+    setEditingPreset: dialogState.setEditingPreset,
+    setIsEditorOpen: dialogState.setIsEditorOpen,
+    ...(dialogState.editingPreset === undefined
+      ? {}
+      : { editingPreset: dialogState.editingPreset }),
+    ...(dialogState.targetDefaultField === undefined
+      ? {}
+      : { targetDefaultField: dialogState.targetDefaultField }),
+  };
 }
 
 export function useSavePresetsSection() {

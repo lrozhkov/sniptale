@@ -25,4 +25,19 @@ describe('toolbar-menu-items contract', () => {
     expect(toolbarMenuItemsStylesheet).not.toContain('.sniptale-popover-menu {');
     expect(toolbarMenuItemsStylesheet).not.toContain('.sniptale-countdown-toast {');
   });
+
+  it('provides a neutral keyboard focus ring and suppresses focus rings in pointer modality', () => {
+    const focusRule = toolbarMenuItemsStylesheet.match(
+      /\.sniptale-popover-item:focus-visible:not\(\[data-focus-restoration='pointer'\]\)\s*\{[^}]*\}/u
+    )?.[0];
+    expect(focusRule).toBeTruthy();
+    expect(focusRule).toContain('outline: 2px solid var(--sniptale-color-focus-ring);');
+    expect(focusRule).not.toContain('var(--sniptale-color-accent)');
+    expect(toolbarMenuItemsStylesheet).toContain(
+      "[data-sniptale-input-modality='pointer'] .sniptale-popover-item:focus-visible"
+    );
+    expect(toolbarMenuItemsStylesheet).toContain(
+      ":host([data-sniptale-input-modality='pointer']) .sniptale-popover-item:focus-visible"
+    );
+  });
 });

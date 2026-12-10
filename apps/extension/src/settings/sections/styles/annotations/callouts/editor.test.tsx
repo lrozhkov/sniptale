@@ -127,20 +127,31 @@ describe('CalloutPresetEditor', () => {
   it('shows line routing and both endpoint markers for a line preset', async () => {
     await renderEditor(4);
     const navigation = [...document.querySelectorAll<HTMLButtonElement>('nav button')];
-    expect(navigation.at(-1)?.getAttribute('aria-label')).toBe('content.callout.positionSection');
+    expect(navigation.map((button) => button.getAttribute('aria-label'))).toEqual([
+      'content.callout.manualCard',
+      'content.callout.manualText',
+      'content.callout.manualElements',
+      'content.callout.manualConnector',
+      'content.callout.manualCss',
+    ]);
     expect(document.querySelectorAll('[data-callout-anchor]')).toHaveLength(0);
-    await openSection('content.callout.positionSection');
+    await openSection('content.callout.manualConnector');
     expect(document.body.textContent).toContain(
       'highlighter.calloutPresets.editor.defaultPosition'
     );
     expect(document.querySelectorAll('[data-callout-anchor]')).toHaveLength(8);
-    await openSection('content.callout.manualConnector');
     expect(document.body.textContent).toContain('content.callout.routingLabel');
     expect(document.body.textContent).toContain('content.callout.frameMarker');
     expect(document.body.textContent).toContain('content.callout.blockMarker');
     await openSection('content.callout.manualText');
     expect(document.body.textContent).toContain('content.callout.fontFamilyLabel');
-    await openSection('content.callout.manualTitle');
+    await openSection('content.callout.manualElements');
+    const titleToggle = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="shared.ui.compact-inspector.disclosure.trigger"]'
+      ),
+    ][0];
+    await act(async () => titleToggle?.click());
     expect(document.body.textContent).toContain('content.callout.titleFontSizeLabel');
     expect(document.querySelector<HTMLInputElement>('input[maxlength="64"]')).not.toBeNull();
   });
@@ -160,7 +171,16 @@ describe('CalloutPresetEditor', () => {
     );
     expect(surfaceSelector).not.toBeNull();
     await act(async () => surfaceSelector?.click());
-    expect(document.body.textContent).toContain('content.callout.surfaceStyle.advancedCss');
+    expect(
+      document.querySelector('[aria-label="content.callout.surfaceStyle.backgroundType"]')
+    ).not.toBeNull();
+    expect(document.body.textContent).not.toContain('content.callout.surfaceStyle.advancedCss');
+    expect(
+      document.querySelector('[aria-label="content.callout.surfaceStyle.favorite"]')
+    ).toBeNull();
+    expect(
+      document.querySelector('[aria-label="content.callout.surfaceStyle.duplicate"]')
+    ).toBeNull();
     expect(document.querySelectorAll('[data-color-field]').length).toBeGreaterThan(0);
     expect(
       document.querySelectorAll('[data-ui="shared.ui.compact-inspector.numeric-row"]').length
@@ -195,5 +215,24 @@ describe('CalloutPresetEditor', () => {
 
     expect(controller.actions.reset).toHaveBeenCalledWith(source.id);
     expect(controller.actions.closeEditor).toHaveBeenCalledOnce();
+  });
+
+  it('renders in the right-edge settings drawer and guards unsaved drafts on Escape', async () => {
+    const controller = createController(0);
+    await act(async () => root?.render(<CalloutPresetEditor controller={controller} />));
+    expect(document.querySelector('.sniptale-settings-drawer')).not.toBeNull();
+    const name = document.querySelector<HTMLInputElement>('input[maxlength="64"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+        name,
+        'Edited callout'
+      );
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+    expect(controller.actions.closeEditor).not.toHaveBeenCalled();
   });
 });

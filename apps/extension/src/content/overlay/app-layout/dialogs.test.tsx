@@ -127,7 +127,7 @@ function createProps() {
   } satisfies { dialogs: ContentAppLayoutDialogsProps };
 }
 
-async function renderStack(props: ReturnType<typeof createProps>) {
+async function renderStack(props: { dialogs: ContentAppLayoutDialogsProps }) {
   if (!container) {
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -190,5 +190,33 @@ describe('ContentDialogStack', () => {
 
     expect(countdownToastMock).toHaveBeenCalledTimes(1);
     expect(container?.querySelector('[data-ui="content.countdown-toast"]')?.textContent).toBe('5');
+  });
+
+  it('forwards pendingReview and review callbacks to the lazy AI modal', async () => {
+    const props: { dialogs: ContentAppLayoutDialogsProps } = createProps();
+    const pendingReview = {
+      items: [{ id: 0, label: 'Title', before: 'Old', after: 'New' }],
+      issueCount: 1,
+    };
+    const handleApplyAiReview = vi.fn(async () => undefined);
+    const handleDiscardAiReview = vi.fn();
+    props.dialogs.aiController = {
+      ...props.dialogs.aiController,
+      pendingReview,
+      failure: { phase: 'apply', message: 'Failed' },
+      handleApplyAiReview,
+      handleDiscardAiReview,
+    };
+
+    await renderStack(props);
+
+    expect(aiModalMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pendingReview,
+        failure: { phase: 'apply', message: 'Failed' },
+        onApplyReview: handleApplyAiReview,
+        onDiscardReview: handleDiscardAiReview,
+      })
+    );
   });
 });

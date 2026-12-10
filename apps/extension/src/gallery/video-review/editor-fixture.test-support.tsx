@@ -370,6 +370,8 @@ export function createEditorFixture(
     liveSession = createSession(initial, {
       ...(deps ?? reviewSessionPersistence),
       saveVideoWorkspaceSnapshot: persistence.saveSnapshot,
+      saveVideoWorkspaceSnapshotWithProjection: async (args) =>
+        committedEditorFixtureProjection(await persistence.saveSnapshot(args)),
     });
     return liveSession;
   });

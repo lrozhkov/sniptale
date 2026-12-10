@@ -1,6 +1,6 @@
-import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { getControlSecondaryButtonClassName } from '@sniptale/ui/control-language';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { useMemo, useState, type RefObject } from 'react';
+import { useId, useMemo, useState, type RefObject } from 'react';
 import { writeBrowserClipboardText } from '@sniptale/platform/browser/clipboard';
 import { ProductSelect } from '@sniptale/ui/product-form-controls';
 import type {
@@ -11,10 +11,29 @@ import type {
   SettingsTransferTreeNode,
 } from '../../../../contracts/settings-transfer';
 import { translate } from '../../../../platform/i18n';
-import { settingsAddButtonClassName, settingsPanelClassName } from '../../../section-surface';
+import { SettingsControlRow, SettingsGroup } from '../../../section-surface';
 import { SettingsTransferTree } from './tree';
 import { buildVisibleSettingsTransferConflicts } from './conflict-view';
 import { downloadSettingsTransferText } from './ui-helpers';
+
+const subtleSurfaceBgClassName =
+  'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-canvas)_35%,var(--sniptale-color-surface-panel)_65%)]';
+
+const importDropzoneClassName = [
+  'w-full max-w-[680px] rounded-[4px] border border-dashed p-5 text-center',
+  'border-[var(--sniptale-color-border-strong)]',
+  subtleSurfaceBgClassName,
+].join(' ');
+
+const conflictTableHeadClassName = [
+  'border-b border-[var(--sniptale-color-border-soft)]',
+  subtleSurfaceBgClassName,
+].join(' ');
+
+const conflictLabelClassName = [
+  'block truncate text-[13px] font-medium leading-[18px]',
+  'text-[var(--sniptale-color-text-primary)]',
+].join(' ');
 
 export function ImportFilePicker(props: {
   inputRef: RefObject<HTMLInputElement | null>;
@@ -27,7 +46,7 @@ export function ImportFilePicker(props: {
   };
   return (
     <div
-      className="mt-4 rounded-xl border border-dashed border-[var(--sniptale-color-border-strong)] p-6 text-center"
+      className={importDropzoneClassName}
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => {
         event.preventDefault();
@@ -47,18 +66,24 @@ export function ImportFilePicker(props: {
           acceptFile(file);
         }}
       />
-      <p className="text-sm text-[var(--sniptale-color-text-muted)]">
+      <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]">
         {translate('settings.settingsTransfer.dropFile')}
       </p>
-      <ContentToolbarButton
-        tone="outline"
+      <button
+        type="button"
         ref={props.buttonRef}
-        className={`${settingsAddButtonClassName} mt-3`}
+        className={[
+          getControlSecondaryButtonClassName({ density: 'compact' }),
+          'mt-3 !h-8 !min-h-8 !rounded-[4px] !px-3 text-[13px] leading-[18px]',
+          'border border-solid border-[var(--sniptale-color-border-strong)]',
+          'bg-[var(--sniptale-color-surface-panel)]',
+          'focus-visible:shadow-none focus-visible:ring-1 focus-visible:ring-[var(--sniptale-color-border-strong)]',
+        ].join(' ')}
         disabled={props.disabled}
         onClick={() => props.inputRef.current?.click()}
       >
         {translate('settings.settingsTransfer.chooseFile')}
-      </ContentToolbarButton>
+      </button>
     </div>
   );
 }
@@ -80,47 +105,85 @@ type ImportReviewProps = {
 
 export function ImportReview(props: ImportReviewProps) {
   const destructiveBlocked = props.strategy === 'exact-restore' && !props.confirmed;
+  const emptySelection = props.selected.size === 0;
+  const disabledReasonId = useId();
+  const confirmId = useId();
+
   return (
-    <div className="mt-5 space-y-4">
-      <p className="text-sm">{translate('settings.settingsTransfer.compatibleFile')}</p>
-      <SettingsTransferTree
-        nodes={props.inspection.tree}
-        selected={props.selected}
-        onToggle={props.onToggle}
-        onBulkToggle={props.onBulkToggle}
-      />
-      <ImportStrategy
-        inspection={props.inspection}
-        strategy={props.strategy}
-        onChange={props.onStrategyChange}
-      />
-      <ImportConflictTable
-        inspection={props.inspection}
-        selected={props.selected}
-        decisions={props.decisions}
-        onChange={props.onDecisionChange}
-      />
-      {props.strategy === 'exact-restore' ? (
-        <label className="flex items-start gap-2 text-sm">
-          <input
-            className="sniptale-checkbox"
-            type="checkbox"
-            checked={props.confirmed}
-            onChange={(event) => props.onConfirmedChange(event.currentTarget.checked)}
-          />
-          <span>{translate('settings.settingsTransfer.destructiveConfirm')}</span>
-        </label>
-      ) : null}
-      <ProductActionButton
-        tone="secondary"
-        className={settingsAddButtonClassName}
-        disabled={props.busy || props.selected.size === 0 || destructiveBlocked}
-        onClick={props.onCommit}
+    <div className="mt-4 w-full max-w-[680px] space-y-4">
+      <SettingsGroup
+        title={translate('settings.settingsTransfer.treeLabel')}
+        description={translate('settings.settingsTransfer.compatibleFile')}
       >
-        {props.busy
-          ? translate('settings.settingsTransfer.working')
-          : translate('settings.settingsTransfer.apply')}
-      </ProductActionButton>
+        <div className="px-2 pt-1">
+          <SettingsTransferTree
+            nodes={props.inspection.tree}
+            selected={props.selected}
+            onToggle={props.onToggle}
+            onBulkToggle={props.onBulkToggle}
+          />
+        </div>
+      </SettingsGroup>
+
+      <SettingsGroup>
+        <ImportStrategy
+          inspection={props.inspection}
+          strategy={props.strategy}
+          onChange={props.onStrategyChange}
+        />
+        <ImportConflictTable
+          inspection={props.inspection}
+          selected={props.selected}
+          decisions={props.decisions}
+          onChange={props.onDecisionChange}
+        />
+      </SettingsGroup>
+
+      <div className="space-y-3 px-2">
+        {props.strategy === 'exact-restore' ? (
+          <label
+            id={confirmId}
+            className={[
+              'flex items-start gap-2 rounded-[4px] border px-3 py-2 text-[13px] leading-[18px]',
+              destructiveBlocked
+                ? 'border-[var(--sniptale-color-border-strong)] text-[var(--sniptale-color-text-primary)]'
+                : 'border-[var(--sniptale-color-border-soft)] text-[var(--sniptale-color-text-secondary)]',
+            ].join(' ')}
+          >
+            <input
+              className="sniptale-checkbox mt-0.5"
+              type="checkbox"
+              checked={props.confirmed}
+              onChange={(event) => props.onConfirmedChange(event.currentTarget.checked)}
+            />
+            <span>{translate('settings.settingsTransfer.destructiveConfirm')}</span>
+          </label>
+        ) : null}
+
+        <div className="flex flex-wrap items-center gap-3">
+          <ProductActionButton
+            compact
+            tone="primary"
+            aria-describedby={
+              emptySelection ? disabledReasonId : destructiveBlocked ? confirmId : undefined
+            }
+            disabled={props.busy || emptySelection || destructiveBlocked}
+            onClick={props.onCommit}
+          >
+            {props.busy
+              ? translate('settings.settingsTransfer.working')
+              : translate('settings.settingsTransfer.apply')}
+          </ProductActionButton>
+          {emptySelection ? (
+            <p
+              id={disabledReasonId}
+              className="m-0 text-xs leading-4 tabular-nums text-[var(--sniptale-color-text-secondary)]"
+            >
+              {`${translate('settings.settingsTransfer.treeLabel')}: 0`}
+            </p>
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }
@@ -140,17 +203,14 @@ function ImportStrategy(props: {
     },
   ] satisfies Array<{ value: SettingsTransferStrategy; label: string; disabled?: boolean }>;
   return (
-    <div className="max-w-sm text-sm">
-      <span className="mb-1 block font-medium">
-        {translate('settings.settingsTransfer.strategy')}
-      </span>
+    <SettingsControlRow label={translate('settings.settingsTransfer.strategy')}>
       <ProductSelect<SettingsTransferStrategy>
         aria-label={translate('settings.settingsTransfer.strategy')}
         value={props.strategy}
         options={options}
         onChange={props.onChange}
       />
-    </div>
+    </SettingsControlRow>
   );
 }
 
@@ -167,24 +227,31 @@ function ImportConflictTable(props: {
   });
   if (conflicts.length === 0) return null;
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-left text-sm">
-        <thead>
+    <div className="mx-2 mt-2 overflow-x-auto rounded-[4px] border border-[var(--sniptale-color-border-soft)]">
+      <table className="w-full border-collapse text-left text-xs">
+        <thead className={conflictTableHeadClassName}>
           <tr>
-            <th className="py-2">{translate('settings.settingsTransfer.conflict')}</th>
-            <th>{translate('settings.settingsTransfer.decision')}</th>
+            <th className="px-3 py-2 font-medium text-[var(--sniptale-color-text-secondary)]">
+              {translate('settings.settingsTransfer.conflict')}
+            </th>
+            <th className="px-3 py-2 font-medium text-[var(--sniptale-color-text-secondary)]">
+              {translate('settings.settingsTransfer.decision')}
+            </th>
           </tr>
         </thead>
         <tbody>
           {conflicts.map(({ conflict, label }) => (
-            <tr key={conflict.id} className="border-t border-[var(--sniptale-color-border-soft)]">
-              <td className="max-w-xs py-2 pr-3">
-                <span className="block truncate font-medium">{label}</span>
-                <span className="block truncate font-mono text-[10px] text-[var(--sniptale-color-text-dim)]">
+            <tr
+              key={conflict.id}
+              className="border-t border-[var(--sniptale-color-border-soft)] first:border-t-0"
+            >
+              <td className="max-w-xs px-3 py-2">
+                <span className={conflictLabelClassName}>{label}</span>
+                <span className="block truncate font-mono text-[11px] leading-4 text-[var(--sniptale-color-text-dim)]">
                   {conflict.nodeId}
                 </span>
               </td>
-              <td className="w-64 py-2">
+              <td className="w-64 px-3 py-2">
                 <ProductSelect<SettingsTransferConflictDecision>
                   controlSize="sm"
                   aria-label={translate('settings.settingsTransfer.conflictDecisionLabel').replace(
@@ -226,53 +293,75 @@ export function ImportReport(props: { report: SettingsTransferCommitReport; onRe
     }
   };
   return (
-    <section className={settingsPanelClassName}>
-      <h2 className="text-base font-semibold">
-        {translate('settings.settingsTransfer.reportTitle')}
-      </h2>
-      <dl className="mt-4 grid grid-cols-2 gap-2 text-sm">
-        <dt>{translate('settings.settingsTransfer.added')}</dt>
-        <dd>{props.report.added}</dd>
-        <dt>{translate('settings.settingsTransfer.updated')}</dt>
-        <dd>{props.report.updated}</dd>
-        <dt>{translate('settings.settingsTransfer.copied')}</dt>
-        <dd>{props.report.copiedRemapped}</dd>
-        <dt>{translate('settings.settingsTransfer.skipped')}</dt>
-        <dd>{props.report.skipped}</dd>
-      </dl>
-      <div className="mt-4 flex flex-wrap gap-2">
-        <ProductActionButton
-          tone="secondary"
-          className={settingsAddButtonClassName}
-          disabled={copyState === 'copying'}
-          onClick={() => void copyReport()}
-        >
-          {copyState === 'copying'
-            ? translate('settings.settingsTransfer.working')
-            : translate('settings.settingsTransfer.copyReport')}
-        </ProductActionButton>
-        <ProductActionButton
-          tone="secondary"
-          className={settingsAddButtonClassName}
-          onClick={() =>
-            downloadSettingsTransferText('sniptale-settings-import-report.json', reportText)
-          }
-        >
-          {translate('settings.settingsTransfer.downloadReport')}
-        </ProductActionButton>
-        <ProductActionButton
-          tone="secondary"
-          className={settingsAddButtonClassName}
-          onClick={props.onReset}
-        >
-          {translate('settings.settingsTransfer.done')}
-        </ProductActionButton>
-      </div>
-      {copyState === 'error' ? (
-        <p className="mt-3 text-sm text-red-600" role="alert">
-          {translate('settings.settingsTransfer.copyReportError')}
-        </p>
-      ) : null}
-    </section>
+    <div className="w-full max-w-[560px]">
+      <SettingsGroup title={translate('settings.settingsTransfer.reportTitle')}>
+        <dl className="m-0 divide-y divide-[var(--sniptale-color-border-subtle)] px-2 text-[13px] leading-[18px]">
+          <div className="flex min-h-7 items-center justify-between gap-3 py-1">
+            <dt className="text-[var(--sniptale-color-text-secondary)]">
+              {translate('settings.settingsTransfer.added')}
+            </dt>
+            <dd className="m-0 tabular-nums text-[var(--sniptale-color-text-primary)]">
+              {props.report.added}
+            </dd>
+          </div>
+          <div className="flex min-h-7 items-center justify-between gap-3 py-1">
+            <dt className="text-[var(--sniptale-color-text-secondary)]">
+              {translate('settings.settingsTransfer.updated')}
+            </dt>
+            <dd className="m-0 tabular-nums text-[var(--sniptale-color-text-primary)]">
+              {props.report.updated}
+            </dd>
+          </div>
+          <div className="flex min-h-7 items-center justify-between gap-3 py-1">
+            <dt className="text-[var(--sniptale-color-text-secondary)]">
+              {translate('settings.settingsTransfer.copied')}
+            </dt>
+            <dd className="m-0 tabular-nums text-[var(--sniptale-color-text-primary)]">
+              {props.report.copiedRemapped}
+            </dd>
+          </div>
+          <div className="flex min-h-7 items-center justify-between gap-3 py-1">
+            <dt className="text-[var(--sniptale-color-text-secondary)]">
+              {translate('settings.settingsTransfer.skipped')}
+            </dt>
+            <dd className="m-0 tabular-nums text-[var(--sniptale-color-text-primary)]">
+              {props.report.skipped}
+            </dd>
+          </div>
+        </dl>
+        <div className="flex flex-wrap gap-2 px-2 pt-3">
+          <ProductActionButton
+            compact
+            tone="secondary"
+            disabled={copyState === 'copying'}
+            onClick={() => void copyReport()}
+          >
+            {copyState === 'copying'
+              ? translate('settings.settingsTransfer.working')
+              : translate('settings.settingsTransfer.copyReport')}
+          </ProductActionButton>
+          <ProductActionButton
+            compact
+            tone="secondary"
+            onClick={() =>
+              downloadSettingsTransferText('sniptale-settings-import-report.json', reportText)
+            }
+          >
+            {translate('settings.settingsTransfer.downloadReport')}
+          </ProductActionButton>
+          <ProductActionButton compact tone="primary" onClick={props.onReset}>
+            {translate('settings.settingsTransfer.done')}
+          </ProductActionButton>
+        </div>
+        {copyState === 'error' ? (
+          <p
+            className="mt-2 px-2 text-xs leading-4 text-[var(--sniptale-color-danger)]"
+            role="alert"
+          >
+            {translate('settings.settingsTransfer.copyReportError')}
+          </p>
+        ) : null}
+      </SettingsGroup>
+    </div>
   );
 }

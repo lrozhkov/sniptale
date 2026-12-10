@@ -163,8 +163,41 @@ it('paired phases and recorded repeats target their own families and stop auditi
       presetId: 'typing-recorded-v2' as const,
     },
   ];
-  const clickLabel = (label: Parameters<typeof translate>[0]) =>
-    act(() => host.querySelector<HTMLElement>(`[aria-label="${translate(label)}"]`)!.click());
+  const selectChoice = (label: Parameters<typeof translate>[0], next: boolean) => {
+    const groupLabel = translate(label);
+    const group = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find((node) => {
+      const labelledBy = node.getAttribute('aria-labelledby');
+      const name = labelledBy
+        ? labelledBy
+            .split(/\s+/)
+            .map(
+              (id) =>
+                node.ownerDocument.getElementById(id)?.textContent ??
+                [...host.querySelectorAll('[id]')].find((el) => el.id === id)?.textContent ??
+                ''
+            )
+            .join(' ')
+            .trim()
+        : (node.getAttribute('aria-label')?.trim() ?? '');
+      return name === groupLabel;
+    });
+    expect(group).toBeDefined();
+    const option = (state: 'off' | 'on') => {
+      const optionLabel = translate(
+        state === 'on' ? 'shared.ui.stateChoice.on' : 'shared.ui.stateChoice.off'
+      );
+      const radio = [...group!.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+        (node) => node.getAttribute('aria-label') === optionLabel
+      );
+      expect(radio).toBeDefined();
+      return radio!;
+    };
+    const current = option(next ? 'off' : 'on');
+    const target = option(next ? 'on' : 'off');
+    expect(current.getAttribute('aria-checked')).toBe('true');
+    expect(target.getAttribute('aria-checked')).toBe('false');
+    act(() => target.click());
+  };
   try {
     act(() =>
       root.render(
@@ -178,11 +211,11 @@ it('paired phases and recorded repeats target their own families and stop auditi
         />
       )
     );
-    clickLabel('gallery.videoReview.actionAudioDown');
+    selectChoice('gallery.videoReview.actionAudioDown', false);
     expect(onChange).toHaveBeenLastCalledWith([mouse], { downEnabled: false });
-    clickLabel('gallery.videoReview.actionAudioUp');
+    selectChoice('gallery.videoReview.actionAudioUp', false);
     expect(onChange).toHaveBeenLastCalledWith([mouse], { upEnabled: false });
-    clickLabel('gallery.videoReview.actionAudioRepeats');
+    selectChoice('gallery.videoReview.actionAudioRepeats', true);
     expect(onChange).toHaveBeenLastCalledWith([typing], { includeRepeats: true });
     for (const [label, field] of [
       ['gallery.videoReview.actionAudioDownGain', 'downGain'],

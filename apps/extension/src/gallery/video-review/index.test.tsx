@@ -264,6 +264,13 @@ it('keeps first lane settings and local subsection navigation inside the actual 
   const before = { ...observed.renders };
   await act(async () => tab('canvas').click());
   expect(tab('canvas').getAttribute('aria-selected')).toBe('true');
+  expect(
+    host
+      .querySelector(
+        '[data-ui="gallery.videoReview.trackWorkspace"] [role="tabpanel"]:not([hidden])'
+      )
+      ?.getAttribute('tabindex')
+  ).toBeNull();
   expect(observed.renders).toEqual(before);
   await act(async () => tab('style').click());
   expect(tab('style').getAttribute('aria-selected')).toBe('true');
@@ -293,6 +300,8 @@ it('keeps first lane settings and local subsection navigation inside the actual 
   await act(async () => presentation.click());
   expect(presentation.getAttribute('aria-pressed')).toBe('false');
   expect(observed.renders).toEqual(selected);
+  expect(host.querySelector('[data-ui="gallery.videoReview.inspectorBack"]')).not.toBeNull();
+  expect(host.querySelector('[data-ui="gallery.videoReview.inspector"] header h2 svg')).toBeNull();
 });
 afterEach(async () => {
   await act(async () => root.unmount());

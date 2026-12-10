@@ -47,17 +47,28 @@ vi.mock('@sniptale/ui/product-form-controls', async (importOriginal) => ({
 
 vi.mock('@sniptale/ui/product-modal', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@sniptale/ui/product-modal')>()),
-  ProductModal: (props: { children: React.ReactNode; maxHeight?: string; width?: string }) => (
-    <div data-max-height={props.maxHeight} data-width={props.width}>
+  ProductModal: (props: {
+    backdropClassName?: string;
+    children: React.ReactNode;
+    maxHeight?: string;
+    width?: string;
+  }) => (
+    <div
+      data-backdrop={props.backdropClassName}
+      data-max-height={props.maxHeight}
+      data-width={props.width}
+    >
       {props.children}
     </div>
   ),
-  ProductModalBody: (props: {
-    asForm?: boolean;
-    children: React.ReactNode;
-    onSubmit?: React.FormEventHandler<HTMLFormElement>;
-  }) => <form onSubmit={props.onSubmit}>{props.children}</form>,
-  ProductModalFooter: (props: { children: React.ReactNode }) => <div>{props.children}</div>,
+  ProductModalBody: (props: { children: React.ReactNode; className?: string }) => (
+    <div data-modal-body className={props.className}>
+      {props.children}
+    </div>
+  ),
+  ProductModalFooter: (props: { children: React.ReactNode }) => (
+    <div data-modal-footer>{props.children}</div>
+  ),
   ProductModalHeader: (props: { compact?: boolean; onClose: () => void; title: string }) => (
     <header data-compact={String(props.compact)}>
       {props.title}
@@ -70,9 +81,17 @@ vi.mock('@sniptale/ui/product-modal', async (importOriginal) => ({
 
 vi.mock('@sniptale/ui/product-modal/actions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@sniptale/ui/product-modal/actions')>()),
-  ProductActionButton: (props: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
-    <button {...props} />
-  ),
+  ProductActionButton: ({
+    active: _active,
+    compact,
+    tone: _tone,
+    type = 'button',
+    ...props
+  }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+    active?: boolean;
+    compact?: boolean;
+    tone?: string;
+  }) => <button data-compact={String(Boolean(compact))} type={type} {...props} />,
 }));
 
 import {
@@ -145,8 +164,16 @@ it('shows the codec selector without opening a disclosure', () => {
 it('creates a named profile and submits the selected output combination', () => {
   const props = renderEditor();
   expect(container?.textContent).toContain('settings.videoQuality.createTitle');
-  expect(container?.firstElementChild?.getAttribute('data-width')).toBe('560px');
-  expect(container?.firstElementChild?.getAttribute('data-max-height')).toBe('84vh');
+  const host = container?.querySelector('[data-ui="settings.editor-dialog.host"]');
+  const modal = host?.querySelector('[data-width][data-max-height][data-backdrop]');
+  expect(modal).not.toBeNull();
+  expect(modal?.getAttribute('data-width')).toBe('560px');
+  expect(modal?.getAttribute('data-max-height')).toBe('100dvh');
+  expect(modal?.getAttribute('data-backdrop')).not.toContain('backdrop-blur-sm');
+  const body = container?.querySelector('[data-modal-body]');
+  const footer = container?.querySelector('[data-modal-footer]');
+  expect(body?.className).toContain('sniptale-settings-form');
+  expect(body?.contains(footer ?? null)).toBe(false);
   expect(container?.querySelector('header')?.getAttribute('data-compact')).toBe('true');
   expect(container?.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
   expect(
@@ -162,7 +189,15 @@ it('creates a named profile and submits the selected output combination', () => 
       .find((button) => button.textContent === 'settings.videoQuality.qualityLow')
       ?.click()
   );
-  act(() => container?.querySelector<HTMLInputElement>('input[value="MP4"]')?.click());
+  act(() =>
+    Array.from(
+      container?.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="settings.videoQuality.containerLabel"] button'
+      ) ?? []
+    )
+      .find((button) => button.textContent === 'MP4')
+      ?.click()
+  );
   change(
     container?.querySelector('[aria-label="settings.videoQuality.codecLabel"]'),
     VideoOutputCodec.AVC
@@ -205,7 +240,7 @@ it('keeps the codec status slot mounted through format checks and their result',
   expect(status?.textContent).toBe('');
 });
 
-it('edits a profile, normalizes an incompatible codec, and closes from either action', () => {
+it('normalizes an incompatible codec and confirms dismissal of the edited profile', () => {
   const onClose = vi.fn();
   const props = renderEditor({
     busy: false,
@@ -227,7 +262,15 @@ it('edits a profile, normalizes an incompatible codec, and closes from either ac
     false
   );
 
-  act(() => container?.querySelector<HTMLInputElement>('input[value="WEBM"]')?.click());
+  act(() =>
+    Array.from(
+      container?.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="settings.videoQuality.containerLabel"] button'
+      ) ?? []
+    )
+      .find((button) => button.textContent === 'WebM')
+      ?.click()
+  );
   act(() => container?.querySelector('form')?.requestSubmit());
   expect(props.onSave).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -240,10 +283,18 @@ it('edits a profile, normalizes an incompatible codec, and closes from either ac
 
   const buttons = Array.from(container?.querySelectorAll('button') ?? []);
   act(() => buttons.find((button) => button.textContent === 'close')?.click());
+  expect(onClose).not.toHaveBeenCalled();
+  act(() => container?.querySelector<HTMLButtonElement>('[role="alertdialog"] button')?.click());
   act(() =>
     buttons.find((button) => button.textContent === 'settings.videoQuality.cancel')?.click()
   );
-  expect(onClose).toHaveBeenCalledTimes(2);
+  expect(onClose).not.toHaveBeenCalled();
+  const discard = [...(container?.querySelectorAll('[role="alertdialog"] button') ?? [])].find(
+    (button) => button.textContent === 'settings.editorDialog.discardAction'
+  );
+  expect(discard).toBeInstanceOf(HTMLButtonElement);
+  act(() => (discard as HTMLButtonElement).click());
+  expect(onClose).toHaveBeenCalledOnce();
 });
 
 it('preserves compatible codecs and maps every frame-rate option into the profile', () => {
@@ -259,7 +310,15 @@ it('preserves compatible codecs and maps every frame-rate option into the profil
     '[aria-label="settings.videoQuality.frameRateLabel"]'
   );
 
-  act(() => container?.querySelector<HTMLInputElement>('input[value="WEBM"]')?.click());
+  act(() =>
+    Array.from(
+      container?.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="settings.videoQuality.containerLabel"] button'
+      ) ?? []
+    )
+      .find((button) => button.textContent === 'WebM')
+      ?.click()
+  );
   change(frameRateSelect, String(VideoFrameRate.FPS24));
   act(() => container?.querySelector('form')?.requestSubmit());
   change(frameRateSelect, String(VideoFrameRate.FPS60));

@@ -124,6 +124,7 @@ export async function collectDurableAssetSnapshot(
     expectedOwners,
     owners: ownersResult.entries,
     operationIds: operationsResult.operationIds,
+    deferredPhysicalDeleteAssetIds: operationsResult.deferredPhysicalDeleteAssetIds,
     protectedRollbackAssetIds: operationsResult.protectedRollbackAssetIds,
     publishedProjectAssetIds,
     refs: refsResult.entries,
@@ -230,12 +231,14 @@ async function readAssetOperationClaims(
   signal?: AbortSignal
 ): Promise<{
   operationIds: Set<string>;
+  deferredPhysicalDeleteAssetIds: Set<string>;
   protectedRollbackAssetIds: Set<string>;
   archiveSessions: ArchiveRestoreSession[];
   valid: boolean;
 }> {
   const archiveSessions: ArchiveRestoreSession[] = [];
   const backupOperationIds = new Set<string>();
+  const deferredPhysicalDeleteAssetIds = new Set<string>();
   const protectedRollbackAssetIds = new Set<string>();
   const valid = await visitDurableRows(
     db,
@@ -250,6 +253,9 @@ async function readAssetOperationClaims(
         for (const assetId of collectBackupRollbackAssetIds(backup))
           protectedRollbackAssetIds.add(assetId);
       }
+      if (physicalDelete?.status === 'deferred') {
+        for (const assetId of physicalDelete.assetIds) deferredPhysicalDeleteAssetIds.add(assetId);
+      }
       return archive !== null || backup !== null || physicalDelete !== null;
     },
     signal
@@ -260,6 +266,7 @@ async function readAssetOperationClaims(
       ...archiveSessions.map((operation) => operation.operationId),
       ...backupOperationIds,
     ]),
+    deferredPhysicalDeleteAssetIds,
     protectedRollbackAssetIds,
     valid,
   };

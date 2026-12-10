@@ -17,6 +17,7 @@ export function useStepBadgeInteraction(args: {
   canDelete?: boolean;
   chromeScale?: number;
   frameRect: StepBadgeFrameRect | undefined;
+  isControlsPinned?: boolean;
   isSettingsOpen: boolean | undefined;
   onPositionChange: ((placement: StepBadgeManualPlacement) => void) | undefined;
   onFramePositionChange?: (point: { x: number; y: number }) => void;
@@ -47,7 +48,9 @@ export function useStepBadgeInteraction(args: {
     args.frameRect && pointDrag.draftPoint && args.onFramePositionChange
       ? { ...args.frameRect, ...pointDrag.draftPoint }
       : args.frameRect;
-  const visibility = useTransientControlVisibility(drag.isDragging || Boolean(args.isSettingsOpen));
+  const visibility = useTransientControlVisibility(
+    drag.isDragging || Boolean(args.isSettingsOpen) || Boolean(args.isControlsPinned)
+  );
   const effectiveSettings =
     !args.onFramePositionChange && boundaryDrag.draftPlacement
       ? { ...args.settings, manualPlacement: boundaryDrag.draftPlacement }

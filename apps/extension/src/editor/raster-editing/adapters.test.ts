@@ -4,6 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { DEFAULT_EDITOR_FRAME_SETTINGS } from '../../features/editor/document/constants';
 import { createEditorRasterMetadata, decodeEditorRasterPixels } from './image-state';
 import { createRasterTargetAdapter } from './adapters';
+import * as rasterWorker from './compute-worker-client';
+import { syncEditorRasterEffects } from '../controller/layer-effects/raster-effects';
 
 const source = 'data:image/png;base64,QUJDRA==';
 function image() {
@@ -61,12 +63,25 @@ it('resolves exact native target, content permission, retained state and stale r
   expect(target.permission).toBe('allowed');
   expect(target.metadata.sniptaleRasterOriginalData).toBe(source);
   expect(adapter.isCurrent(target)).toBe(true);
+  expect(object.getSrc).not.toHaveBeenCalled();
   object.sniptaleContentLocked = true;
   expect(adapter.resolve()?.permission).toBe('blocked');
   expect(adapter.isCurrent(target)).toBe(false);
   object.sniptaleContentLocked = false;
-  objects[0] = image();
+  object.setElement(image().getElement());
   expect(adapter.isCurrent(target)).toBe(false);
+  const updated = adapter.resolve()!;
+  objects[0] = image();
+  expect(adapter.isCurrent(updated)).toBe(false);
+});
+
+it('retains the visible source of a materialized layer for a subsequent pixel edit', () => {
+  const { adapter, object } = setup();
+  const visible = 'data:image/png;base64,ZWZnaA==';
+  object.sniptaleRasterColorData = visible;
+  vi.mocked(object.getSrc).mockReturnValue(visible);
+  expect(adapter.resolve()?.pixelSource).toBe(visible);
+  expect(adapter.resolve()?.metadata.sniptaleRasterOriginalData).toBe(source);
 });
 
 it('allows content without clearing native position locks and commits once', () => {
@@ -90,7 +105,9 @@ it('publishes native planes with native transform and visible source placement i
   const { adapter, object, commitNative } = setup();
   const target = adapter.resolve()!;
   const transform = object.calcTransformMatrix();
-  vi.spyOn(FabricImage, 'fromURL').mockImplementation(async () => image());
+  const prepared = image();
+  const original = prepared.getElement();
+  const load = vi.spyOn(FabricImage, 'fromURL').mockResolvedValue(prepared);
   expect(
     await adapter.publish(target, { metadata: target.metadata, visibleFullDataUrl: source })
   ).toBe(true);
@@ -99,7 +116,80 @@ it('publishes native planes with native transform and visible source placement i
   expect(object.sniptaleType).toBe('image');
   expect(object.sniptaleRasterOriginalData).toBe(source);
   expect(object.flipX).toBe(true);
+  expect(load).toHaveBeenCalledOnce();
+  expect(object.getElement()).toBe(original);
+  expect(object._originalElement).toBe(original);
   expect(commitNative).toHaveBeenCalledOnce();
+});
+
+it('reuses the published filter pixels when a native layer is prepared again', async () => {
+  const { adapter, object } = setup();
+  object.sniptaleEffects = [
+    { id: 'vignette', enabled: true, intensity: 1, amount: 0.5, radius: 0.5, softness: 0.5 },
+  ];
+  vi.spyOn(FabricImage, 'fromURL').mockImplementation(async () => image());
+  vi.spyOn(rasterWorker, 'createRasterComputeWorkerClient').mockReturnValue({
+    run: vi.fn(async () => ({
+      kind: 'filtered-source' as const,
+      pixels: new Uint8ClampedArray(16 * 12 * 4),
+    })),
+    cancel: vi.fn(),
+    dispose: vi.fn(),
+  });
+  const target = adapter.resolve()!;
+  expect(
+    await adapter.publish(target, { metadata: target.metadata, visibleFullDataUrl: source })
+  ).toBe(true);
+  const published = object.getElement();
+  syncEditorRasterEffects(object);
+  expect(object.getElement()).toBe(published);
+  expect(object._filteredEl).toBe(published);
+});
+
+it('projects committed brush pixels without loading or serializing the bitmap as another PNG', async () => {
+  const { adapter, object, commitNative } = setup();
+  const target = adapter.resolve()!;
+  const { width, height } = target.geometry;
+  const load = vi.spyOn(FabricImage, 'fromURL');
+  const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL');
+  const color = new Uint8ClampedArray(width * height * 4);
+  color.set([10, 20, 30, 255]);
+  expect(
+    await adapter.publish(
+      target,
+      { metadata: target.metadata, visibleFullDataUrl: source },
+      undefined,
+      undefined,
+      { width, height, color, visibility: null, key: null }
+    )
+  ).toBe(true);
+  const rendered = object.getElement() as HTMLCanvasElement;
+  expect([...rendered.getContext('2d')!.getImageData(0, 0, 1, 1).data]).toEqual([10, 20, 30, 255]);
+  expect(object.getSrc()).toBe(source);
+  expect(object.getSrc(true)).toBe(source);
+  expect(load).not.toHaveBeenCalled();
+  expect(encode).not.toHaveBeenCalled();
+  expect(commitNative).toHaveBeenCalledOnce();
+});
+
+it('previews a native adjustment from the accepted bitmap without decoding its data URL', async () => {
+  const { adapter, object } = setup();
+  const original = object.getElement() as HTMLCanvasElement;
+  const context = original.getContext('2d')!;
+  context.fillStyle = '#808080';
+  context.fillRect(0, 0, original.width, original.height);
+  const copy = await adapter.prepareNativeCorrectionPreview(adapter.resolve()!, [
+    { id: 'brightness', enabled: true, amount: 0.2 },
+  ]);
+  try {
+    if (!(copy?.object instanceof FabricImage)) throw new Error('Missing native image preview');
+    const preview = copy.object.getElement() as HTMLCanvasElement;
+    expect(preview.getContext('2d')?.getImageData(0, 0, 1, 1).data[0]).toBeGreaterThan(128);
+    expect(object.getElement()).toBe(original);
+    expect(context.getImageData(0, 0, 1, 1).data[0]).toBe(128);
+  } finally {
+    copy?.dispose();
+  }
 });
 
 it('crop keeps source coordinates fixed inside a transformed group', async () => {
@@ -410,9 +500,8 @@ it('copies full-source corrections before cropping and masks only unselected fra
   object.sniptaleEffects = [{ id: 'brightness', enabled: true, amount: 0.2 }];
   const { adapter, canvas, commitNative } = setup(object);
   const target = adapter.resolve()!;
-  let loads = 0;
-  vi.spyOn(FabricImage, 'fromURL').mockImplementation(async (source) => {
-    const size = ++loads === 1 ? { width: 16, height: 12 } : { width: 4, height: 3 };
+  const loadFragment = vi.spyOn(FabricImage, 'fromURL').mockImplementation(async (source) => {
+    const size = { width: 4, height: 3 };
     const pixels = await decodeEditorRasterPixels(
       createEditorRasterMetadata(source, size.width, size.height)
     );
@@ -437,5 +526,6 @@ it('copies full-source corrections before cropping and masks only unselected fra
   expect([...output.getContext('2d')!.getImageData(0, 0, 1, 1).data]).toEqual([91, 101, 111, 255]);
   expect([...output.getContext('2d')!.getImageData(2, 1, 1, 1).data]).toEqual([0, 0, 0, 0]);
   expect(object.sniptaleRasterOriginalData).toBe(full);
+  expect(loadFragment).toHaveBeenCalledOnce();
   expect(commitNative).toHaveBeenCalledOnce();
 });

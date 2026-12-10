@@ -103,6 +103,39 @@ it('converts both annotation planes with Gallery phase through cuts speed and re
   expect(input).toEqual(before);
 });
 
+it('preserves intrinsic clock and end-frame hold for annotations longer than the document after reopen', async () => {
+  const input = await annotationsFixture();
+  input.document.edits = [input.document.edits[0]!];
+  for (const annotation of input.document.advancedContent.annotationEffects!.instances) {
+    annotation.start = 0;
+    annotation.end = 7.5;
+  }
+  const before = structuredClone(input);
+  const result = planReviewProjectConversion(input);
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
+  const project = hydrateVideoProject(JSON.parse(JSON.stringify(result.project)));
+  expect(isExportReadyVideoProject(project)).toBe(true);
+  const annotation = input.document.advancedContent.annotationEffects!.instances[0]!;
+  const document = readReviewAnnotationEffectDocument(input.annotationSnapshots[0]!.source)!;
+  const documentDuration = (document.animation.op - document.animation.ip) / document.animation.fr;
+  const projection = projectReviewAnnotationEffect(
+    annotation,
+    buildReviewTimeMap(input.source.duration, input.document.edits)
+  );
+  expect(projection.duration).toBeGreaterThan(documentDuration);
+  for (const time of [1.5, 4.5, 5.0, 5.75, 6.4]) {
+    const expected = sampleReviewAnnotationEffect(projection, documentDuration, time)!;
+    const plans = resolveEffectRuntimeFramePlans(project, time);
+    expect(plans).toHaveLength(2);
+    for (const plan of plans) {
+      expect(plan.time).toBeCloseTo(expected.time, 7);
+      expect(plan.progress).toBeCloseTo(expected.progress, 7);
+    }
+  }
+  expect(resolveEffectRuntimeFramePlans(project, 6.5)).toEqual([]);
+  expect(input).toEqual(before);
+});
+
 it('refuses unavailable snapshots and retains wholly cut authored intervals without mutating the source', async () => {
   const input = await annotationsFixture();
   expect(planReviewProjectConversion({ ...input, annotationSnapshots: [] }).status).toBe('blocked');
@@ -545,3 +578,263 @@ it.each([
     expect(input).toEqual(before);
   }
 );
+
+it('preserves intrinsic clock across anchored cuts, speed overrun, held tail, and reopen', async () => {
+  const input = await annotationsFixture();
+  input.document.edits = [
+    { id: 'cut', kind: 'cut', start: 2, end: 3, requestedStart: 2, requestedEnd: 3 },
+    {
+      id: 'speed',
+      kind: 'speed',
+      start: 4,
+      end: 6,
+      requestedStart: 4,
+      requestedEnd: 6,
+      rate: 2,
+      audio: 'speed',
+    },
+  ];
+  const visualAnchor = [
+    { start: 0, end: 2, offset: 0, rate: 1 },
+    { start: 3, end: 6, offset: 2.5, rate: 1 },
+    { start: 6, end: 8, offset: 5.5, rate: 1 },
+  ];
+  for (const annotation of input.document.advancedContent.annotationEffects!.instances) {
+    annotation.start = 0;
+    annotation.end = 7.5;
+    annotation.timeDomain = 'result';
+    annotation.visualAnchor = structuredClone(visualAnchor);
+  }
+  const before = structuredClone(input);
+  const result = planReviewProjectConversion(input);
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
+  const reopened = syncProjectDuration(
+    hydrateVideoProject(JSON.parse(JSON.stringify(result.project)))
+  );
+  expect(reopened.version).toBeGreaterThanOrEqual(43);
+  expect(isExportReadyVideoProject(reopened)).toBe(true);
+  const annotation = input.document.advancedContent.annotationEffects!.instances[0]!;
+  const document = readReviewAnnotationEffectDocument(input.annotationSnapshots[0]!.source)!;
+  const documentDuration = (document.animation.op - document.animation.ip) / document.animation.fr;
+  const projection = projectReviewAnnotationEffect(
+    annotation,
+    buildReviewTimeMap(input.source.duration, input.document.edits)
+  );
+  for (const time of [0.5, 2.5, 3.25, 3.75, 3.9, 4.5, 5.5]) {
+    const expected = sampleReviewAnnotationEffect(projection, documentDuration, time)!;
+    const plans = resolveEffectRuntimeFramePlans(reopened, time);
+    expect(plans).toHaveLength(2);
+    for (const plan of plans) {
+      expect(plan.time).toBeCloseTo(expected.time, 7);
+      expect(plan.progress).toBeCloseTo(expected.progress, 7);
+    }
+  }
+  expect(resolveEffectRuntimeFramePlans(reopened, 6)).toEqual([]);
+  expect(input).toEqual(before);
+});
+
+it('converts phase tempo with piecewise clock, end-hold, and reopen parity', async () => {
+  const timingModule = (await import('./annotation-effects/timing')) as Record<string, unknown>;
+  const resolvePhaseTiming = timingModule['resolveReviewAnnotationPhaseTiming'] as
+    | ((
+        document: NonNullable<ReturnType<typeof readReviewAnnotationEffectDocument>>,
+        tempo: { enter?: number; hold?: number; exit?: number } | undefined,
+        sourceDigest?: string
+      ) =>
+        | {
+            enterEnd: number;
+            exitStart: number;
+            tempo?: { enter?: number; hold?: number; exit?: number };
+          }
+        | undefined)
+    | undefined;
+  const sampleWithPhase = sampleReviewAnnotationEffect as (
+    projection: ReturnType<typeof projectReviewAnnotationEffect>,
+    documentDuration: number,
+    globalResultTime: number,
+    phaseTiming?: {
+      enterEnd: number;
+      exitStart: number;
+      tempo?: { enter?: number; hold?: number; exit?: number };
+    }
+  ) => ReturnType<typeof sampleReviewAnnotationEffect>;
+  expect(typeof resolvePhaseTiming).toBe('function');
+
+  const input = await annotationsFixture();
+  input.document.edits = [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 2,
+      end: 2,
+      requestedStart: 2,
+      requestedEnd: 2,
+      duration: 1,
+      frameTime: 2,
+      frameDuration: 0.04,
+    },
+    { id: 'cut', kind: 'cut', start: 3, end: 4, requestedStart: 3, requestedEnd: 4 },
+    {
+      id: 'speed',
+      kind: 'speed',
+      start: 4,
+      end: 6,
+      requestedStart: 4,
+      requestedEnd: 6,
+      rate: 2,
+      audio: 'speed',
+    },
+  ];
+  const tempo = { enter: 2, hold: 2, exit: 4 };
+  for (const annotation of input.document.advancedContent.annotationEffects!.instances) {
+    annotation.start = 0.5;
+    annotation.end = 7.5;
+    (annotation as { phaseTempo?: typeof tempo }).phaseTempo = { ...tempo };
+  }
+  const before = structuredClone(input);
+  const result = planReviewProjectConversion(input);
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
+  const reopened = syncProjectDuration(
+    hydrateVideoProject(JSON.parse(JSON.stringify(result.project)))
+  );
+  expect(isExportReadyVideoProject(reopened)).toBe(true);
+
+  const annotation = input.document.advancedContent.annotationEffects!.instances[0]!;
+  const snapshot = input.annotationSnapshots[0]!;
+  const document = readReviewAnnotationEffectDocument(snapshot.source)!;
+  const documentDuration = (document.animation.op - document.animation.ip) / document.animation.fr;
+  const phaseTiming = resolvePhaseTiming!(document, tempo, snapshot.sha256);
+  expect(phaseTiming).toBeDefined();
+  const segments = buildReviewTimeMap(input.source.duration, input.document.edits);
+  const projection = projectReviewAnnotationEffect(annotation, segments);
+  const clipEnd = projection.slices.at(-1)!.end;
+
+  for (const time of [0.6, 1.5, 2.5, 3.6, 4.2, 5.2, clipEnd - 0.05]) {
+    const expected = sampleWithPhase(projection, documentDuration, time, phaseTiming)!;
+    expect(expected, `t=${time}`).not.toBeNull();
+    const plans = resolveEffectRuntimeFramePlans(reopened, time);
+    expect(plans, `t=${time}`).toHaveLength(2);
+    for (const plan of plans) {
+      expect(plan.time).toBeCloseTo(expected.time, 7);
+      expect(plan.progress).toBeCloseTo(expected.progress, 7);
+    }
+  }
+  // No clip stretch: past the authored clip end, no Native frame plans are active.
+  expect(resolveEffectRuntimeFramePlans(reopened, clipEnd)).toEqual([]);
+  expect(input).toEqual(before);
+});
+
+it('preserves legacy bundled phase tempo in Native and refuses custom templates', async () => {
+  const timingModule = (await import('./annotation-effects/timing')) as Record<string, unknown>;
+  const resolvePhaseTiming = timingModule['resolveReviewAnnotationPhaseTiming'] as
+    | ((
+        document: NonNullable<ReturnType<typeof readReviewAnnotationEffectDocument>>,
+        tempo: { enter?: number; hold?: number; exit?: number } | undefined,
+        sourceDigest?: string
+      ) =>
+        | {
+            enterEnd: number;
+            exitStart: number;
+            tempo?: { enter?: number; hold?: number; exit?: number };
+          }
+        | undefined)
+    | undefined;
+  const sampleWithPhase = sampleReviewAnnotationEffect as (
+    projection: ReturnType<typeof projectReviewAnnotationEffect>,
+    documentDuration: number,
+    globalResultTime: number,
+    phaseTiming?: {
+      enterEnd: number;
+      exitStart: number;
+      tempo?: { enter?: number; hold?: number; exit?: number };
+    }
+  ) => ReturnType<typeof sampleReviewAnnotationEffect>;
+  expect(typeof resolvePhaseTiming).toBe('function');
+
+  // Legacy bundled snapshot (exact old immutable bytes without phases) converts and matches Gallery.
+  const legacyInput = await annotationsFixture();
+  const baseSource = legacyInput.annotationSnapshots[0]!.source;
+  const baseDoc = readReviewAnnotationEffectDocument(baseSource)!;
+  const legacySource = baseSource.replace(
+    /\n {2}"phases": \{\n {4}"enterEnd": \d+,\n {4}"exitStart": \d+\n {2}\},/u,
+    ''
+  );
+  expect(legacySource).not.toBe(baseSource);
+  const legacySha = bytesToHex(hashSha256(new TextEncoder().encode(legacySource)));
+  expect(legacySha).toBe('b36c7f557c72d4d2329f85b86a91ce0d959a1432476a0f64b20377104636e3d5');
+  const legacySnapshot = {
+    ...legacyInput.annotationSnapshots[0]!,
+    id: `effect:${legacySha}`,
+    sha256: legacySha,
+    source: legacySource,
+    retainedByteLength: new TextEncoder().encode(legacySource).byteLength,
+  };
+  legacyInput.annotationSnapshots = [legacySnapshot];
+  for (const annotation of legacyInput.document.advancedContent.annotationEffects!.instances) {
+    annotation.snapshotId = legacySnapshot.id;
+    (annotation as { phaseTempo?: { enter: number } }).phaseTempo = { enter: 2 };
+  }
+  const legacyResult = planReviewProjectConversion(legacyInput);
+  expect(legacyResult.status).toBe('prepared');
+  if (legacyResult.status !== 'prepared') return;
+  const legacyProject = hydrateVideoProject(JSON.parse(JSON.stringify(legacyResult.project)));
+  const legacyDoc = readReviewAnnotationEffectDocument(legacySource)!;
+  const documentDuration =
+    (legacyDoc.animation.op - legacyDoc.animation.ip) / legacyDoc.animation.fr;
+  const legacyTiming = resolvePhaseTiming!(legacyDoc, { enter: 2 }, legacySha);
+  const legacyProjection = projectReviewAnnotationEffect(
+    legacyInput.document.advancedContent.annotationEffects!.instances[0]!,
+    buildReviewTimeMap(legacyInput.source.duration, legacyInput.document.edits)
+  );
+  const expected = sampleWithPhase(legacyProjection, documentDuration, 1.25, legacyTiming)!;
+  const plans = resolveEffectRuntimeFramePlans(legacyProject, 1.25);
+  expect(plans).toHaveLength(2);
+  for (const plan of plans) {
+    expect(plan.time).toBeCloseTo(expected.time, 7);
+    expect(plan.progress).toBeCloseTo(expected.progress, 7);
+  }
+
+  // Same header/layers with modified keyframes refuses phaseTempo.
+  const modifiedKeyframesSource = legacySource.replace('"t": 6,', '"t": 20,');
+  expect(modifiedKeyframesSource).not.toBe(legacySource);
+  const modifiedKeyframesInput = await annotationsFixture();
+  const modifiedKeyframesSha = bytesToHex(
+    hashSha256(new TextEncoder().encode(modifiedKeyframesSource))
+  );
+  const modifiedKeyframesSnapshot = {
+    ...modifiedKeyframesInput.annotationSnapshots[0]!,
+    id: `effect:${modifiedKeyframesSha}`,
+    sha256: modifiedKeyframesSha,
+    source: modifiedKeyframesSource,
+    retainedByteLength: new TextEncoder().encode(modifiedKeyframesSource).byteLength,
+  };
+  modifiedKeyframesInput.annotationSnapshots = [modifiedKeyframesSnapshot];
+  for (const annotation of modifiedKeyframesInput.document.advancedContent.annotationEffects!
+    .instances) {
+    annotation.snapshotId = modifiedKeyframesSnapshot.id;
+    (annotation as { phaseTempo?: { enter: number } }).phaseTempo = { enter: 2 };
+  }
+  expect(planReviewProjectConversion(modifiedKeyframesInput).status).toBe('blocked');
+
+  // Unsupported custom template reusing bundled template id with modified op refuses phaseTempo.
+  const customInput = await annotationsFixture();
+  const customObj = JSON.parse(legacySource) as Record<string, unknown>;
+  const customAnim = structuredClone(baseDoc.animation);
+  customAnim.op = 120;
+  customObj['animation'] = customAnim;
+  const customSource = JSON.stringify(customObj);
+  const customSha = bytesToHex(hashSha256(new TextEncoder().encode(customSource)));
+  const customSnapshot = {
+    ...customInput.annotationSnapshots[0]!,
+    id: `effect:${customSha}`,
+    sha256: customSha,
+    source: customSource,
+    retainedByteLength: new TextEncoder().encode(customSource).byteLength,
+  };
+  customInput.annotationSnapshots = [customSnapshot];
+  for (const annotation of customInput.document.advancedContent.annotationEffects!.instances) {
+    annotation.snapshotId = customSnapshot.id;
+    (annotation as { phaseTempo?: { enter: number } }).phaseTempo = { enter: 2 };
+  }
+  expect(planReviewProjectConversion(customInput).status).toBe('blocked');
+});

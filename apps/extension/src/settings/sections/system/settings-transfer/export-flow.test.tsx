@@ -139,6 +139,44 @@ it('disables empty selective exports and exports the selection restored by tree 
   expect(mocks.download).toHaveBeenCalledTimes(1);
 });
 
+it('removes noisy group description and preserves privacy notice as contextual hint on download', async () => {
+  await renderFlow();
+
+  const groupDescription = container.querySelector('[data-ui="settings.group"] p');
+  expect(groupDescription).toBeNull();
+
+  const downloadButton = button('download');
+  expect(downloadButton.getAttribute('title')).toBe('settings.settingsTransfer.exportDescription');
+  const describedBy = downloadButton.getAttribute('aria-describedby');
+  expect(describedBy).toBeTruthy();
+  const hintNode = container.querySelector(`#${CSS.escape(describedBy!)}`);
+  expect(hintNode?.textContent).toBe('settings.settingsTransfer.exportDescription');
+});
+
+it('exports only stable domain keys when toggling a navigation category group', async () => {
+  mocks.send.mockResolvedValueOnce({
+    operation: 'read-export-tree',
+    tree: groupedTransferTree(),
+  });
+  await renderFlow();
+  await clickButton('selectivePackage');
+  await clickButton('clearAll');
+
+  const checkboxes = container.querySelectorAll<HTMLInputElement>(
+    '[role="tree"] input[type="checkbox"]'
+  );
+  await act(async () => checkboxes[0]?.click());
+  mocks.send.mockResolvedValueOnce(exportResponse());
+
+  await clickButton('download');
+
+  expect(mocks.send).toHaveBeenLastCalledWith({
+    operation: 'build-export-package',
+    exportKind: 'selective',
+    selectedNodeIds: ['capture.image', 'capture.image.format'],
+  });
+});
+
 async function renderFlow() {
   await act(async () =>
     root.render(
@@ -195,6 +233,48 @@ function transferTree(): SettingsTransferTreeNode[] {
           children: [],
         },
       ],
+    },
+  ];
+}
+
+function groupedTransferTree(): SettingsTransferTreeNode[] {
+  return [
+    {
+      id: 'capture.image',
+      parentId: null,
+      domainId: 'capture.image',
+      labelKey: 'settings.settingsTransfer.domains.captureImage',
+      descriptionKey: 'settings.settingsTransfer.domainDescription',
+      kind: 'scalar',
+      classification: 'transferable',
+      selectable: true,
+      requiredBy: [],
+      children: [
+        {
+          id: 'capture.image.format',
+          parentId: 'capture.image',
+          domainId: 'capture.image',
+          labelKey: 'settings.settingsTransfer.fields.format',
+          descriptionKey: 'settings.settingsTransfer.fieldDescription',
+          kind: 'scalar',
+          classification: 'transferable',
+          selectable: true,
+          requiredBy: [],
+          children: [],
+        },
+      ],
+    },
+    {
+      id: 'system.voice',
+      parentId: null,
+      domainId: 'system.voice',
+      labelKey: 'settings.settingsTransfer.domains.systemVoice',
+      descriptionKey: 'settings.settingsTransfer.domainDescription',
+      kind: 'scalar',
+      classification: 'transferable',
+      selectable: true,
+      requiredBy: [],
+      children: [],
     },
   ];
 }

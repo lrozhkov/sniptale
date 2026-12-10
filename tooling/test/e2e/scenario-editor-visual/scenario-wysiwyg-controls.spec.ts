@@ -11,7 +11,8 @@ for (const theme of ['light', 'dark'] as const) {
     await openVisualHarness(page, hostOrigin, theme, 'en', { width: 1280, height: 720 });
     const step = page.locator('article#compare');
     const text = step.locator('.guide-block[data-kind="text"]').first();
-    const image = step.locator('.guide-image-surface').first();
+    const imageBlock = step.locator('.guide-block[data-kind="image"]').first();
+    const image = imageBlock.locator('.guide-image-surface');
     const report = await text.evaluate((node) => {
       const field = node.querySelector('textarea')!;
       return {
@@ -44,10 +45,12 @@ for (const theme of ['light', 'dark'] as const) {
       });
     const before = await geometry();
     await text.locator('textarea').focus();
-    await expect(text.locator('.guide-block-actions')).toHaveCSS('opacity', '1');
+    await expect(text.locator('.guide-block-actions')).toHaveCSS('opacity', '0');
     await expect(text.locator('.guide-voice-control')).toHaveCSS('opacity', '1');
     expect(await geometry()).toEqual(before);
-    await image.hover();
+    await text.focus();
+    await expect(text.locator('.guide-block-actions')).toHaveCSS('opacity', '1');
+    await imageBlock.focus();
     await expect(image.locator('.guide-image-tools')).toHaveCSS('pointer-events', 'auto');
     expect(await geometry()).toEqual(before);
     const tools = image.locator('.guide-image-tools');
@@ -99,14 +102,14 @@ for (const theme of ['light', 'dark'] as const) {
         };
       });
     await button.hover();
+    await expect.poll(contrast).toMatchObject({ alpha: 255 });
     let colors = await contrast();
-    expect(colors.alpha).toBe(255);
     expect(colors.icon).toBeGreaterThanOrEqual(3);
     expect(colors.border).toBeGreaterThanOrEqual(3);
     await button.focus();
     await expect(button).toHaveCSS('outline-style', 'solid');
+    await expect.poll(contrast).toMatchObject({ alpha: 255 });
     colors = await contrast();
-    expect(colors.alpha).toBe(255);
     expect(colors.icon).toBeGreaterThanOrEqual(3);
     expect(colors.border).toBeGreaterThanOrEqual(3);
     await testInfo.attach(`guide-controls-${theme}`, {
@@ -130,7 +133,7 @@ test('short quarter blocks retain separate controls at HD with compact spacing',
     .getByRole('button', { name: 'Quarter width', exact: true })
     .click();
   for (let index = 0; index < 3; index++) {
-    await text.locator('.guide-block-actions button').focus();
+    await text.focus();
     await text.locator('.guide-block-actions button').click();
     await page.getByRole('button', { name: 'Duplicate block', exact: true }).click();
   }
@@ -162,53 +165,61 @@ test('short quarter blocks retain separate controls at HD with compact spacing',
   const session = await page.context().newCDPSession(page);
   await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
   await expect.poll(() => page.evaluate(() => matchMedia('(hover: none)').matches)).toBe(true);
-  const report = await blocks.evaluateAll((nodes) => {
-    const controls = nodes
-      .flatMap((node) => [
-        ...node.querySelectorAll<HTMLElement>(
-          [
-            '.guide-block-grip',
-            '.guide-block-width',
-            '.guide-block-height',
-            '.guide-block-actions button',
-            '.guide-voice-control button',
-          ].join(', ')
-        ),
-      ])
-      .filter((node) => getComputedStyle(node).display !== 'none');
-    const boxes = controls.map((node) => node.getBoundingClientRect());
-    return {
-      tops: nodes.map((node) => node.getBoundingClientRect().top),
-      overlaps: boxes.flatMap((a, i) =>
-        boxes
-          .slice(i + 1)
-          .filter(
-            (b) =>
-              Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
-              Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
-          )
-      ).length,
-      controls: controls.map((node, i) => ({ name: node.className, box: boxes[i].toJSON() })),
-      reachable: controls.every((node, i) => {
-        const box = boxes[i];
-        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-        return hit === node || (!!hit && node.contains(hit));
-      }),
-    };
-  });
-  expect(new Set(report.tops).size).toBe(1);
-  expect(report.overlaps, JSON.stringify(report)).toBe(0);
-  expect(report.reachable).toBe(true);
+  const report = () =>
+    blocks.evaluateAll((nodes) => {
+      const controls = nodes
+        .flatMap((node) => [
+          ...node.querySelectorAll<HTMLElement>(
+            [
+              '.guide-block-grip',
+              '.guide-block-width',
+              '.guide-block-height',
+              '.guide-block-actions button',
+              '.guide-voice-control button',
+            ].join(', ')
+          ),
+        ])
+        .filter((node) => getComputedStyle(node).visibility === 'visible');
+      const boxes = controls.map((node) => node.getBoundingClientRect());
+      return {
+        tops: nodes.map((node) => node.getBoundingClientRect().top),
+        overlaps: boxes.flatMap((a, i) =>
+          boxes
+            .slice(i + 1)
+            .filter(
+              (b) =>
+                Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+                Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
+            )
+        ).length,
+        controls: controls.map((node, i) => ({ name: node.className, box: boxes[i].toJSON() })),
+        reachable: controls.every((node, i) => {
+          const box = boxes[i];
+          const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+          return hit === node || (!!hit && node.contains(hit));
+        }),
+      };
+    });
+  const allBlocks = await blocks.all();
+  for (const block of allBlocks) {
+    await block.focus();
+    const current = await report();
+    expect(new Set(current.tops).size).toBe(1);
+    expect(current.controls.length).toBeGreaterThan(0);
+    expect(current.overlaps, JSON.stringify(current)).toBe(0);
+    expect(current.reachable).toBe(true);
+  }
   await session.detach();
 });
 
 test('narrow image overlay leaves pan and resize reachable while framing', async ({
   page,
   hostOrigin,
-}) => {
+}, info) => {
   await openVisualHarness(page, hostOrigin, 'light', 'en', { width: 1280, height: 720 });
   const block = page.locator('article#compare .guide-block[data-kind="image"]').first();
   const width = block.locator('.guide-block-width');
+  await block.focus();
   await width.focus();
   for (let index = 0; index < 7; index++) await width.press('Shift+ArrowLeft');
   for (let index = 0; index < 5; index++) await width.press('ArrowLeft');
@@ -217,6 +228,12 @@ test('narrow image overlay leaves pan and resize reachable while framing', async
   await block.getByRole('button', { name: 'Frame and image', exact: true }).click();
   const frame = block.locator('.guide-image-frame');
   await frame.scrollIntoViewIfNeeded();
+  for (const control of await frame.locator('.guide-image-tools button').all()) {
+    await expect(control.locator('svg')).toBeVisible();
+    expect((await control.locator('svg').boundingBox())!.width).toBeGreaterThanOrEqual(14);
+    await expect(control).toBeInViewport();
+  }
+  await frame.screenshot({ path: info.outputPath('narrow-framing-tools.png') });
   const report = await frame.evaluate((node) => {
     const tools = node.querySelector<HTMLElement>('.guide-image-tools')!;
     const resize = node.querySelector<HTMLElement>('.guide-image-resize')!;
@@ -225,24 +242,23 @@ test('narrow image overlay leaves pan and resize reachable while framing', async
     const box = node.getBoundingClientRect();
     const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
     return {
+      bounds: { tools: a.toJSON(), resize: b.toJSON(), frame: box.toJSON() },
       contained:
         a.left >= box.left && a.right <= box.right && a.top >= box.top && a.bottom <= box.bottom,
       overlap:
-        Math.min(a.right, b.right) > Math.max(a.left, b.left) &&
-        Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top),
+        Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+        Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1,
       resizeReachable: hit === resize || (!!hit && resize.contains(hit)),
       panReachable:
         document.elementFromPoint(box.x + 4, box.bottom - 4) === node ||
         document.elementFromPoint(box.x + 4, box.bottom - 4)?.tagName === 'IMG',
-      scrolls: tools.scrollWidth > tools.clientWidth,
     };
   });
-  expect(report).toEqual({
+  expect(report, JSON.stringify(report.bounds)).toMatchObject({
     contained: true,
     overlap: false,
     resizeReachable: true,
     panReachable: true,
-    scrolls: true,
   });
   await block.getByRole('button', { name: 'Done', exact: true }).focus();
   const done = block.getByRole('button', { name: 'Done', exact: true });

@@ -10,7 +10,7 @@ import { parseAnimationTemplateSource } from '@sniptale/runtime-contracts/animat
 import { translate } from '../support/catalog-fixture';
 import { startHostServer } from '../support/host-server';
 import { createInlineWorkerBundlePlugin } from '../support/inline-worker-bundle';
-import { seedReviewVideo } from '../support/quick-editor-media-fixture';
+import { readFixtureReviewWorkspace, seedReviewVideo } from '../support/quick-editor-media-fixture';
 import { readNativeReviewWorkspace } from '../support/native-review-workspace';
 import { persistedReviewContent } from '../support/voiceover-speech-fixture';
 import {
@@ -1671,5 +1671,462 @@ test('previews localized text motion and keeps the visual preset after editing a
     await expect(amount).toHaveValue(savedAmount);
   } finally {
     await new Promise<void>((resolve) => host.server.close(() => resolve()));
+  }
+});
+
+async function selectAnnotationRulerRange(page: Page, dialog: Locator, start: number, end: number) {
+  const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
+  await ruler.scrollIntoViewIfNeeded();
+  const bounds = await ruler.boundingBox();
+  if (!bounds) throw new Error('Timeline ruler is absent');
+  const y = bounds.y + Math.min(15, bounds.height / 2);
+  await page.mouse.move(bounds.x + (bounds.width * start) / 12, y);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + (bounds.width * end) / 12, y, { steps: 8 });
+  await page.mouse.up();
+}
+
+async function closeAnnotationReviewDialog(page: Page, dialog: Locator, locale: 'ru' | 'en') {
+  const moreActions = translate('gallery.videoReview.moreActions', locale);
+  await dialog.getByRole('button', { name: moreActions, exact: true }).click();
+  await page
+    .getByRole('menu', { name: moreActions, exact: true })
+    .getByRole('menuitem', { name: translate('common.actions.close', locale), exact: true })
+    .click();
+  await expect(dialog).toHaveCount(0);
+}
+
+async function visibleHandlePoint(handle: Locator) {
+  await handle.scrollIntoViewIfNeeded();
+  await expect(handle).toBeVisible();
+  return handle.evaluate((node) => {
+    const rect = node.getBoundingClientRect();
+    let left = Math.max(0, rect.left);
+    let right = Math.min(innerWidth, rect.right);
+    let top = Math.max(0, rect.top);
+    let bottom = Math.min(innerHeight, rect.bottom);
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (style.display === 'contents') continue;
+      const clip = parent.getBoundingClientRect();
+      if (/auto|scroll|hidden|clip/.test(style.overflowX)) {
+        left = Math.max(left, clip.left);
+        right = Math.min(right, clip.right);
+      }
+      if (/auto|scroll|hidden|clip/.test(style.overflowY)) {
+        top = Math.max(top, clip.top);
+        bottom = Math.min(bottom, clip.bottom);
+      }
+      if (style.position === 'fixed') break;
+    }
+    const xs = [(left + right) / 2, Math.ceil(left) + 1, Math.floor(right) - 1].filter(
+      (x) => x > left && x < right
+    );
+    const ys = [(top + bottom) / 2, Math.ceil(top) + 1, Math.floor(bottom) - 1].filter(
+      (y) => y > top && y < bottom
+    );
+    let lastHit = 'none';
+    for (const y of ys) {
+      for (const x of xs) {
+        const hit = document.elementFromPoint(x, y);
+        if (hit && (hit === node || node.contains(hit))) return { x, y };
+        const dataUi = hit?.getAttribute('data-ui');
+        lastHit = hit
+          ? `${hit.tagName.toLowerCase()}${dataUi ? `[data-ui="${dataUi}"]` : ''}`
+          : 'null';
+      }
+    }
+    throw new Error(`Annotation resize handle is obscured (last elementFromPoint: ${lastHit})`);
+  });
+}
+
+for (const variant of [
+  { width: 1280, height: 560, locale: 'ru', theme: 'light', lowerThird: 'Имя и должность' },
+  { width: 1920, height: 900, locale: 'en', theme: 'dark', lowerThird: 'Name and role' },
+] as const) {
+  test(
+    'annotation phase tempo edits, undo/redo, trim and reopen at ' +
+      `${variant.width}x${variant.height} ${variant.locale}`,
+    async ({ page }, info) => {
+      test.setTimeout(90_000);
+      await page.setViewportSize({ width: variant.width, height: variant.height });
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      const host = await startHostServer();
+      const label = (key: Parameters<typeof translate>[0]) => translate(key, variant.locale);
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      const button = (key: Parameters<typeof translate>[0]) =>
+        dialog.getByRole('button', { name: label(key), exact: true });
+      const lane = dialog.locator('[data-ui="gallery.videoReview.annotationEffectsLane"]');
+      const plates = lane.locator('[data-annotation-effect-id]');
+      const inspector = dialog.locator('[data-ui="gallery.videoReview.annotationInspector"]');
+      const workspace = () => readFixtureReviewWorkspace(page);
+      const instance = async () =>
+        (await persistedReviewContent(page))?.annotationEffects?.instances[0];
+      const phaseField = (phase: 'enter' | 'hold' | 'exit', key: Parameters<typeof translate>[0]) =>
+        inspector
+          .locator(`[data-annotation-phase-tempo="${phase}"]`)
+          .getByRole('textbox', { name: label(key), exact: true });
+      const readNumber = async (field: Locator) =>
+        Number((await field.inputValue()).replace(',', '.'));
+      try {
+        await applyHarnessBootstrap(page, {
+          preserveMediaLibrary: true,
+          storage: {
+            'sniptale-locale-preference': variant.locale,
+            'sniptale-theme-preference': variant.theme,
+            sniptale_quick_preview_preferences: {
+              rasterPreset: '360p',
+              frameRate: '30',
+              pausedQuality: 'same',
+              showFrameRate: false,
+            },
+          },
+        });
+        await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${variant.theme}`);
+        await page.locator('[data-ui="gallery.page.root"]').waitFor();
+        await seedReviewVideo(page, 'review-vp8-opus.webm', {
+          width: 160,
+          height: 90,
+          duration: 12,
+        });
+        await page.reload();
+        await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+        await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+        await expect(dialog).toBeVisible();
+        await button('gallery.videoReview.advancedEditing').click();
+        await expect.poll(async () => (await workspace())?.advanced.ui.mode).toBe('advanced');
+        await expect
+          .poll(async () => (await persistedReviewContent(page))?.zoom.enabled)
+          .toBe(true);
+        await expect
+          .poll(() => new URL(page.url()).searchParams.get('mediaId'))
+          .toMatch(/^recording:quick-project:/);
+        const projectId = new URL(page.url()).searchParams.get('mediaId')!;
+
+        await dialog
+          .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
+          .click();
+        await selectAnnotationRulerRange(page, dialog, 1, 7);
+        const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+        await button('gallery.videoReview.annotationEffectsAdd').click();
+        await expect(drawer).toBeVisible();
+        const lowerThirdChoice = drawer.getByRole('button', {
+          name: variant.lowerThird,
+          exact: true,
+        });
+        await expect(lowerThirdChoice).toBeEnabled();
+        await lowerThirdChoice.dblclick();
+        await expect(drawer).toBeHidden();
+        await expect(plates).toHaveCount(1);
+        await expect(inspector).toBeVisible();
+        await expect
+          .poll(
+            async () => (await persistedReviewContent(page))?.annotationEffects?.instances.length
+          )
+          .toBe(1);
+
+        const before = (await instance())!;
+        expect(before.start).toBeCloseTo(1, 1);
+        expect(before.end).toBeCloseTo(7, 1);
+        expect(before.phaseTempo).toBeUndefined();
+
+        const animationTab = inspector.getByRole('tab', {
+          name: label('videoEditor.effectsLibrary.objectAnimation'),
+          exact: true,
+        });
+        await expect(animationTab).toBeVisible();
+        await animationTab.click();
+
+        const enter = phaseField('enter', 'gallery.videoReview.annotationPhaseTempoEnter');
+        const hold = phaseField('hold', 'gallery.videoReview.annotationPhaseTempoHold');
+        const exit = phaseField('exit', 'gallery.videoReview.annotationPhaseTempoExit');
+        for (const field of [enter, hold, exit]) {
+          await field.scrollIntoViewIfNeeded();
+          await expect(field).toBeVisible();
+          await expect.poll(() => readNumber(field)).toBeCloseTo(1, 2);
+        }
+
+        const setTempo = async (
+          phase: 'enter' | 'hold' | 'exit',
+          field: Locator,
+          value: number
+        ) => {
+          await field.scrollIntoViewIfNeeded();
+          await field.fill(String(value));
+          await field.press('Enter');
+          await expect.poll(async () => (await instance())?.phaseTempo?.[phase]).toBe(value);
+        };
+        await setTempo('enter', enter, 1.5);
+        await setTempo('hold', hold, 0.75);
+        await setTempo('exit', exit, 2);
+
+        const afterTempo = (await instance())!;
+        expect(afterTempo.phaseTempo).toEqual({ enter: 1.5, hold: 0.75, exit: 2 });
+        expect(afterTempo.start).toBe(before.start);
+        expect(afterTempo.end).toBe(before.end);
+        expect(afterTempo.end - afterTempo.start).toBeCloseTo(before.end - before.start, 6);
+        await exit.scrollIntoViewIfNeeded();
+        await page.screenshot({
+          path: info.outputPath(
+            `annotation-phase-tempo-${variant.locale}-${variant.width}x${variant.height}.png`
+          ),
+          fullPage: false,
+        });
+
+        const cursorAfterTempo = (await workspace())!.cursor;
+        await button('gallery.videoReview.undo').click();
+        await expect
+          .poll(async () => ({
+            cursor: (await workspace())?.cursor,
+            phaseTempo: (await instance())?.phaseTempo,
+          }))
+          .toEqual({
+            cursor: cursorAfterTempo - 1,
+            phaseTempo: { enter: 1.5, hold: 0.75 },
+          });
+        await expect.poll(() => readNumber(exit)).toBeCloseTo(1, 2);
+
+        await button('gallery.videoReview.redo').click();
+        await expect
+          .poll(async () => ({
+            cursor: (await workspace())?.cursor,
+            phaseTempo: (await instance())?.phaseTempo,
+          }))
+          .toEqual({
+            cursor: cursorAfterTempo,
+            phaseTempo: { enter: 1.5, hold: 0.75, exit: 2 },
+          });
+        await expect.poll(() => readNumber(exit)).toBeCloseTo(2, 2);
+
+        const edge = plates.first().locator('[data-annotation-effect-edge="end"]');
+        const handlePoint = await visibleHandlePoint(edge);
+        await page.mouse.move(handlePoint.x, handlePoint.y);
+        await page.mouse.down();
+        await page.mouse.move(handlePoint.x + 32, handlePoint.y, { steps: 6 });
+        await page.mouse.up();
+        await expect.poll(async () => (await instance())?.end ?? 0).toBeGreaterThan(before.end);
+        const afterResize = (await instance())!;
+        expect(afterResize.start).toBe(before.start);
+        expect(afterResize.phaseTempo).toEqual({ enter: 1.5, hold: 0.75, exit: 2 });
+        await expect.poll(() => readNumber(enter)).toBeCloseTo(1.5, 2);
+        await expect.poll(() => readNumber(hold)).toBeCloseTo(0.75, 2);
+        await expect.poll(() => readNumber(exit)).toBeCloseTo(2, 2);
+
+        await closeAnnotationReviewDialog(page, dialog, variant.locale);
+        await expect
+          .poll(async () => {
+            const current = await readNativeReviewWorkspace(page, projectId);
+            if (!current) return undefined;
+            const saved = replayReviewHistory(
+              current.history,
+              current.cursor,
+              current.source,
+              reviewDocumentBaseline(current)
+            ).advancedContent.annotationEffects?.instances[0];
+            return saved ? { end: saved.end, phaseTempo: saved.phaseTempo } : undefined;
+          })
+          .toEqual({
+            end: afterResize.end,
+            phaseTempo: { enter: 1.5, hold: 0.75, exit: 2 },
+          });
+
+        const reopenEnter = page.locator('[data-ui="gallery.videoReview.enter"]');
+        await reopenEnter.click();
+        await reopenEnter
+          .locator('..')
+          .locator('button.gallery-preview-related[title="beta-v1.webm"]')
+          .click();
+        await expect(dialog).toBeVisible();
+        await expect.poll(() => new URL(page.url()).searchParams.get('mediaId')).toBe(projectId);
+        await expect(plates).toHaveCount(1);
+        await plates.first().click();
+        await expect(inspector).toBeVisible();
+        await animationTab.click();
+        await expect
+          .poll(async () => await instance())
+          .toMatchObject({
+            start: before.start,
+            end: afterResize.end,
+            phaseTempo: { enter: 1.5, hold: 0.75, exit: 2 },
+          });
+        for (const [field, expected] of [
+          [enter, 1.5],
+          [hold, 0.75],
+          [exit, 2],
+        ] as const) {
+          await field.scrollIntoViewIfNeeded();
+          await expect.poll(() => readNumber(field)).toBeCloseTo(expected, 2);
+        }
+        await page.screenshot({
+          path: info.outputPath(
+            `annotation-phase-tempo-reopened-${variant.locale}-${variant.width}x${variant.height}.png`
+          ),
+          fullPage: false,
+        });
+        expect(errors).toEqual([]);
+      } finally {
+        await new Promise<void>((resolve, reject) =>
+          host.server.close((error) => (error ? reject(error) : resolve()))
+        );
+      }
+    }
+  );
+}
+
+test('custom PNG annotation without phases omits phase tempo controls in Gallery inspector', async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1920, height: 900 });
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const host = await startHostServer();
+  const title = 'PNG без фаз';
+  const label = (key: Parameters<typeof translate>[0]) => translate(key, 'ru');
+  const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+  const button = (key: Parameters<typeof translate>[0]) =>
+    dialog.getByRole('button', { name: label(key), exact: true });
+  const workspace = () => readFixtureReviewWorkspace(page);
+  try {
+    await applyHarnessBootstrap(page, {
+      preserveMediaLibrary: true,
+      storage: {
+        'sniptale-locale-preference': 'ru',
+        'sniptale-theme-preference': 'light',
+      },
+    });
+    await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}`);
+    await page.locator('[data-ui="gallery.page.root"]').waitFor();
+    await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+    const dataUrl = await page.evaluate(() => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 32, height: 32 });
+      canvas.getContext('2d')!.fillStyle = '#17b65a';
+      canvas.getContext('2d')!.fillRect(0, 0, 32, 32);
+      return canvas.toDataURL('image/png');
+    });
+    const bytes = Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
+    const authoredSource = JSON.stringify({
+      format: 'sniptale-animation',
+      version: 1,
+      id: 'custom-png-no-phases',
+      label: { ru: title, en: 'Custom PNG without phases' },
+      controls: [],
+      bindings: [],
+      resources: [
+        {
+          path: 'images/mark.png',
+          mimeType: 'image/png',
+          byteLength: bytes.length,
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+          base64: bytes.toString('base64'),
+        },
+      ],
+      animation: {
+        v: '5.12.2',
+        w: 160,
+        h: 90,
+        fr: 30,
+        ip: 0,
+        op: 90,
+        ddd: 0,
+        assets: [{ id: 'mark', w: 32, h: 32, u: 'images/', p: 'mark.png', e: 0 }],
+        layers: [
+          {
+            ty: 2,
+            ind: 1,
+            refId: 'mark',
+            ddd: 0,
+            sr: 1,
+            ip: 0,
+            op: 90,
+            st: 0,
+            ks: {
+              p: { a: 0, k: [16, 16, 0] },
+              a: { a: 0, k: [0, 0, 0] },
+              s: { a: 0, k: [100, 100, 100] },
+              r: { a: 0, k: 0 },
+              o: { a: 0, k: 100 },
+            },
+          },
+        ],
+      },
+    });
+    const admitted = parseAnimationTemplateSource(authoredSource);
+    expect(admitted.diagnostics, JSON.stringify(admitted.diagnostics)).toEqual([]);
+    expect(admitted.ok).toBe(true);
+
+    await page.goto(`${host.origin}${SETTINGS_HARNESS_PATH}?section=video-effects`);
+    await page.locator('[data-ui="settings.video-effects"]').waitFor();
+    const chooser = page.waitForEvent('filechooser');
+    await page
+      .locator('[data-ui="settings.video-effects"]')
+      .getByRole('button', { name: label('videoEditor.effectsLibrary.importMany'), exact: true })
+      .click();
+    await (
+      await chooser
+    ).setFiles({
+      name: 'custom-png-no-phases.sniptale-animation.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(admitted.template)),
+    });
+    await expect(
+      page.locator('[data-settings-collection-item]').filter({ hasText: title })
+    ).toBeVisible();
+
+    await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}`);
+    await page.locator('[data-ui="gallery.page.root"]').waitFor();
+    await page
+      .locator('[data-gallery-keyboard-id="recording:beta-v1-recording"]')
+      .getByRole('button', { name: 'beta-v1.webm', exact: true })
+      .first()
+      .click();
+    await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+    await expect(dialog).toBeVisible();
+    await button('gallery.videoReview.advancedEditing').click();
+    await expect.poll(async () => (await workspace())?.advanced.ui.mode).toBe('advanced');
+    await expect.poll(async () => (await persistedReviewContent(page))?.zoom.enabled).toBe(true);
+
+    await dialog
+      .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
+      .click();
+    await selectAnnotationRulerRange(page, dialog, 1, 7);
+    const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+    await button('gallery.videoReview.annotationEffectsAdd').click();
+    await expect(drawer).toBeVisible();
+    await drawer.getByRole('button', { name: title, exact: true }).dblclick();
+    await expect(drawer).toBeHidden();
+    await expect(dialog.locator('[data-annotation-effect-id]')).toHaveCount(1);
+
+    const inspector = dialog.locator('[data-ui="gallery.videoReview.annotationInspector"]');
+    await expect(inspector).toBeVisible();
+    await expect(
+      inspector.getByRole('tab', {
+        name: label('videoEditor.effectsLibrary.objectAnimation'),
+        exact: true,
+      })
+    ).toHaveCount(0);
+    await expect(inspector.locator('[data-annotation-phase-tempo]')).toHaveCount(0);
+    await expect
+      .poll(async () => {
+        const persisted = await workspace();
+        const instance = (await persistedReviewContent(page))?.annotationEffects?.instances[0];
+        const snapshot =
+          instance && persisted?.effectSnapshots?.find((item) => item.id === instance.snapshotId);
+        return snapshot?.documentId ?? null;
+      })
+      .toBe('custom-png-no-phases');
+    expect(
+      (await persistedReviewContent(page))?.annotationEffects?.instances[0]?.phaseTempo
+    ).toBeUndefined();
+    await page.screenshot({
+      path: info.outputPath('annotation-custom-png-no-phase-tempo.png'),
+      fullPage: false,
+    });
+    expect(errors).toEqual([]);
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      host.server.close((error) => (error ? reject(error) : resolve()))
+    );
   }
 });

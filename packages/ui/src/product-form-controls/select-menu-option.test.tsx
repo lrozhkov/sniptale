@@ -20,3 +20,23 @@ describe('ProductSelectMenuOption', () => {
     expect(markup).toContain('data-testid="preview"');
   });
 });
+
+it('allows an opted-in menu label renderer without changing the label class or option role', () => {
+  const markup = renderToStaticMarkup(
+    <ProductSelectMenuOption
+      className="option"
+      isSelected={false}
+      label="Child"
+      onSelect={() => undefined}
+      renderMenuLabel={(text, className) => (
+        <span data-overflow-label="true" className={className}>
+          {text}
+        </span>
+      )}
+    />
+  );
+  expect(markup).toContain('data-overflow-label="true"');
+  expect(markup).toContain('sniptale-select-value-label sniptale-select-value-label-menu');
+  expect(markup).toContain('>Child</span>');
+  expect(markup).toContain('role="option"');
+});

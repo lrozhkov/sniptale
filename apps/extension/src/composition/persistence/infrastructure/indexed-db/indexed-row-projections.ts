@@ -1,4 +1,7 @@
-import { projectRowReferenceKeys } from '../../assets/retention-index-projection';
+import {
+  projectImageWorkspaceRow,
+  projectRowReferenceKeys,
+} from '../../assets/retention-index-projection';
 import {
   createWorkspaceIndexMutation,
   type WorkspaceIndexTransaction,
@@ -11,7 +14,11 @@ import {
   withDraftExpiryMetadata,
   withRowReferenceMetadata,
 } from './row-index-contract';
-import { MEDIA_LIBRARY_STORE } from './core.stores';
+import {
+  IMAGE_WORKSPACES_STORE,
+  IMAGE_WORKSPACE_SUMMARIES_STORE,
+  MEDIA_LIBRARY_STORE,
+} from './core.stores';
 import { sanitizeStoredProvenance } from './maintenance/provenance-fields';
 
 interface Transaction extends WorkspaceIndexTransaction {
@@ -34,6 +41,8 @@ const workspaceStores: ReadonlySet<string> = new Set([
   WORKSPACE_HEAD_STORE,
   WORKSPACE_HISTORY_STORE,
 ]);
+const DERIVED_IMAGE_SUMMARY_MUTATION_ERROR =
+  'Derived image workspace summary store is maintained atomically by the canonical image workspace writer.';
 
 function cleanMany(value: unknown): unknown {
   return Array.isArray(value) ? value.map(stripRowIndexMetadata) : value;
@@ -50,16 +59,23 @@ function boundMember(target: object, key: PropertyKey): unknown {
   return typeof value === 'function' ? value.bind(target) : value;
 }
 
-function wrapCursor<T extends object>(raw: T, source: object, indexed: boolean): T {
+function wrapCursor<T extends object>(
+  raw: T,
+  source: object,
+  indexed: boolean,
+  blockCursorMutations: boolean
+): T {
   return new Proxy(raw, {
     get(target, key) {
       if (key === 'source') return source;
       if (key === 'value' && indexed)
         return stripRowIndexMetadata(Reflect.get(target, key, target));
-      if (indexed && (key === 'update' || key === 'delete'))
+      if (blockCursorMutations && (key === 'update' || key === 'delete'))
         return () => {
           throw new Error(
-            'Indexed source cursor mutation requires the canonical object store writer.'
+            indexed
+              ? 'Indexed source cursor mutation requires the canonical object store writer.'
+              : DERIVED_IMAGE_SUMMARY_MUTATION_ERROR
           );
         };
       const method: unknown = Reflect.get(target, key, target);
@@ -70,7 +86,7 @@ function wrapCursor<T extends object>(raw: T, source: object, indexed: boolean):
         return async (...args: unknown[]) => {
           const next: unknown = await Reflect.apply(method, target, args);
           return next !== null && typeof next === 'object'
-            ? wrapCursor(next, source, indexed)
+            ? wrapCursor(next, source, indexed, blockCursorMutations)
             : next;
         };
       }
@@ -82,6 +98,7 @@ function wrapCursor<T extends object>(raw: T, source: object, indexed: boolean):
 type PendingReader = <T>(run: () => Promise<T>) => Promise<T>;
 interface ReaderContext {
   indexed: boolean;
+  blockCursorMutations: boolean;
   afterPending: PendingReader;
   transaction(): Transaction;
   store(): ReturnType<Transaction['objectStore']>;
@@ -92,6 +109,7 @@ function wrapIterator(
   iterator: object,
   source: object,
   indexed: boolean,
+  blockCursorMutations: boolean,
   afterPending: PendingReader
 ): object {
   return new Proxy(iterator, {
@@ -114,7 +132,7 @@ function wrapIterator(
             )
               return {
                 ...step,
-                value: wrapCursor(step.value, source, indexed),
+                value: wrapCursor(step.value, source, indexed, blockCursorMutations),
               };
             return step;
           });
@@ -144,7 +162,12 @@ function wrapRead<T extends object>(reader: T, context: ReaderContext): T {
           context.afterPending(async () => {
             const cursor: unknown = await Reflect.apply(method, target, args);
             return cursor !== null && typeof cursor === 'object'
-              ? wrapCursor(cursor, context.cursorSource(adapted), context.indexed)
+              ? wrapCursor(
+                  cursor,
+                  context.cursorSource(adapted),
+                  context.indexed,
+                  context.blockCursorMutations
+                )
               : cursor;
           });
       if (['getAllKeys', 'getKey', 'count'].includes(String(key)) && typeof method === 'function')
@@ -162,6 +185,7 @@ function wrapRead<T extends object>(reader: T, context: ReaderContext): T {
             iterator,
             context.cursorSource(adapted),
             context.indexed,
+            context.blockCursorMutations,
             context.afterPending
           );
         };
@@ -180,6 +204,11 @@ function wrapRead<T extends object>(reader: T, context: ReaderContext): T {
 
 function transactionQueue(raw: Transaction) {
   let pending: Promise<unknown> | undefined;
+  let aborted = false;
+  const markAborted = () => {
+    aborted = true;
+  };
+  const isAborted = () => aborted;
   const afterPending = <T>(run: () => Promise<T>): Promise<T> =>
     pending ? pending.then(run) : run();
   const serialized = <T>(run: () => Promise<T>): Promise<T> => {
@@ -191,6 +220,8 @@ function transactionQueue(raw: Transaction) {
         if (pending === next) pending = undefined;
       },
       () => {
+        if (aborted) return;
+        aborted = true;
         try {
           raw.abort();
         } catch {
@@ -200,24 +231,27 @@ function transactionQueue(raw: Transaction) {
     );
     return next;
   };
-  return { afterPending, serialized };
+  return { afterPending, serialized, markAborted, isAborted };
 }
 
 function wrapTransaction(
   raw: Transaction,
   singleStore: string | undefined,
+  mode: IDBTransactionMode,
   database: () => object
 ): Transaction {
   const stores = new Map<string, ReturnType<Transaction['objectStore']>>();
   const workspace = createWorkspaceIndexMutation(raw);
-  const { afterPending, serialized } = transactionQueue(raw);
+  const { afterPending, serialized, markAborted, isAborted } = transactionQueue(raw);
   function store(name: string): ReturnType<Transaction['objectStore']> {
     const known = stores.get(name);
     if (known) return known;
     const source = raw.objectStore(name);
     const indexed = indexedStores.has(name);
+    const blockCursorMutations = indexed || name === IMAGE_WORKSPACE_SUMMARIES_STORE;
     const readable = wrapRead(source, {
       indexed,
+      blockCursorMutations,
       afterPending,
       transaction: () => transactionResult,
       store: () => store(name),
@@ -225,12 +259,39 @@ function wrapTransaction(
     });
     const result = new Proxy(readable, {
       get(target, key) {
+        if (
+          name === IMAGE_WORKSPACE_SUMMARIES_STORE &&
+          (key === 'put' || key === 'add' || key === 'delete' || key === 'clear')
+        )
+          return () => {
+            throw new Error(DERIVED_IMAGE_SUMMARY_MUTATION_ERROR);
+          };
         if (key === 'put' || key === 'add')
           return (value: unknown, rowKey?: IDBValidKey) => {
             if (workspaceStores.has(name))
               return serialized(() => workspace.put(name, value, key, rowKey));
             const write = source[key];
             if (!write) throw new Error('Indexed source write requires a writable transaction.');
+            if (name === IMAGE_WORKSPACES_STORE)
+              return serialized(async () => {
+                const sanitized = sanitizeStoredProvenance(name, value);
+                const { keys, summary } = projectImageWorkspaceRow(sanitized);
+                const projected = withRowReferenceMetadata(sanitized, keys);
+                const primaryKey: unknown = await write.call(source, projected, rowKey);
+                const summaries = raw.objectStore(IMAGE_WORKSPACE_SUMMARIES_STORE);
+                if (summary !== null) {
+                  const writeSummary = boundMember(summaries, 'put');
+                  if (typeof writeSummary !== 'function')
+                    throw new Error('Image workspace summary write is unavailable.');
+                  await Reflect.apply(writeSummary, summaries, [summary]);
+                } else {
+                  const removeSummary = boundMember(summaries, 'delete');
+                  if (typeof removeSummary !== 'function')
+                    throw new Error('Image workspace summary deletion is unavailable.');
+                  await Reflect.apply(removeSummary, summaries, [primaryKey]);
+                }
+                return primaryKey;
+              });
             return afterPending(() =>
               write.call(source, indexed ? projectIndexedRow(name, value) : value, rowKey)
             );
@@ -240,6 +301,34 @@ function wrapTransaction(
             serialized(() => workspace.delete(name, rowKey));
         if (workspaceStores.has(name) && key === 'clear')
           return () => serialized(() => workspace.clear(name));
+        if (name === IMAGE_WORKSPACES_STORE && key === 'delete')
+          return (rowKey: IDBValidKey | IDBKeyRange) => {
+            const remove = boundMember(source, 'delete');
+            if (typeof remove !== 'function')
+              throw new Error('Indexed source write requires a writable transaction.');
+            return serialized(async () => {
+              await Reflect.apply(remove, source, [rowKey]);
+              const summaries = raw.objectStore(IMAGE_WORKSPACE_SUMMARIES_STORE);
+              const removeSummary = boundMember(summaries, 'delete');
+              if (typeof removeSummary !== 'function')
+                throw new Error('Image workspace summary deletion is unavailable.');
+              await Reflect.apply(removeSummary, summaries, [rowKey]);
+            });
+          };
+        if (name === IMAGE_WORKSPACES_STORE && key === 'clear')
+          return () => {
+            const clearSource = boundMember(source, 'clear');
+            if (typeof clearSource !== 'function')
+              throw new Error('Indexed source write requires a writable transaction.');
+            return serialized(async () => {
+              await Reflect.apply(clearSource, source, []);
+              const summaries = raw.objectStore(IMAGE_WORKSPACE_SUMMARIES_STORE);
+              const clearSummaries = boundMember(summaries, 'clear');
+              if (typeof clearSummaries !== 'function')
+                throw new Error('Image workspace summary clear is unavailable.');
+              await Reflect.apply(clearSummaries, summaries, []);
+            });
+          };
         if (key === 'delete' || key === 'clear') {
           const method = boundMember(source, key);
           if (typeof method === 'function')
@@ -260,9 +349,15 @@ function wrapTransaction(
       if (key === 'db') return database();
       if (key === 'objectStore') return store;
       if (key === 'store') return singleStore ? store(singleStore) : undefined;
+      if (key === 'abort')
+        return () => {
+          markAborted();
+          return target.abort();
+        };
       return boundMember(target, key);
     },
   });
+  workspace.bindTransaction(transactionResult, { mode, afterPending, serialized, isAborted });
   return transactionResult;
 }
 
@@ -275,11 +370,15 @@ async function writeShortcut(
   rowKey?: IDBValidKey
 ): Promise<unknown> {
   // Shortcuts must enter the same decorated transaction path as explicit writes.
+  if (name === IMAGE_WORKSPACE_SUMMARIES_STORE)
+    throw new Error(DERIVED_IMAGE_SUMMARY_MUTATION_ERROR);
   const selected = workspaceStores.has(name)
     ? [WORKSPACE_HEAD_STORE, WORKSPACE_HISTORY_STORE]
-    : [name];
+    : name === IMAGE_WORKSPACES_STORE
+      ? [IMAGE_WORKSPACES_STORE, IMAGE_WORKSPACE_SUMMARIES_STORE]
+      : [name];
   const native = db.transaction(selected, 'readwrite');
-  const current = wrapTransaction(native, name, database);
+  const current = wrapTransaction(native, name, 'readwrite', database);
   const source = current.objectStore(name);
   const call = (method: string, args: unknown[]) => {
     const member = boundMember(source, method);
@@ -328,12 +427,21 @@ export function withIndexedRowProjections<T extends ProjectionDatabase>(db: T): 
         ) => {
           const selected = typeof names === 'string' ? [names] : [...names];
           const originalSingle = selected.length === 1 ? selected[0] : undefined;
-          if (mode === 'readwrite' && selected.some((name) => workspaceStores.has(name))) {
-            for (const name of workspaceStores) if (!selected.includes(name)) selected.push(name);
+          if (mode === 'readwrite') {
+            if (selected.some((name) => workspaceStores.has(name))) {
+              for (const name of workspaceStores) if (!selected.includes(name)) selected.push(name);
+            }
+            if (
+              selected.includes(IMAGE_WORKSPACES_STORE) &&
+              !selected.includes(IMAGE_WORKSPACE_SUMMARIES_STORE)
+            ) {
+              selected.push(IMAGE_WORKSPACE_SUMMARIES_STORE);
+            }
           }
           return wrapTransaction(
             target.transaction(selected, mode, options),
             originalSingle,
+            mode,
             () => admitted
           );
         };

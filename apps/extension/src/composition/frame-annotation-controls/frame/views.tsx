@@ -1,8 +1,5 @@
-import { useInspectorLayout } from '../../../ui/compact-inspector-controls/layout';
 import type { ReactNode } from 'react';
-import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { useState } from 'react';
-import { CopyPlus, Eye, Minus } from 'lucide-react';
 
 import { ContentPopoverSection } from '@sniptale/ui/content-popover-adapter';
 import type { AnnotationTemplateTag } from '@sniptale/runtime-contracts/highlighter/annotation-template-tags';
@@ -26,14 +23,14 @@ import { getBorderPresetDisplayName } from '../../../features/highlighter/preset
 import { PresetNameWithOverflowHint } from '../../../ui/compact-inspector-controls/overflow-hint';
 import { BorderStyleInspector } from '../../../ui/highlighter-preset-editor/fields/inspector';
 import type { LinkedAnnotationTemplateOptions } from '../../../ui/highlighter-preset-editor/fields/inspector';
-import { BorderManualSaveSettings } from '../../../ui/highlighter-preset-editor/fields/save-settings';
 import { HighlighterManualInspectorSurface } from '../../../ui/highlighter-preset-editor/manual-inspector-surface';
+import { BorderManualSaveSettings } from '../../../ui/highlighter-preset-editor/fields/save-settings';
 import type {
   AppliedBorderSettings,
   BorderVisualStylePatch,
 } from '../../../features/highlighter/contracts';
 import type { FloatingPopoverDrag } from '../popover/drag';
-import { SettingsPopoverHeader, type SettingsPopoverContext } from '../popover/header';
+import type { SettingsPopoverContext } from '../popover/header';
 import { selectOrClosePopoverPreset } from '../popover/preset-selection';
 import { useOpeningPresetSelection } from '../popover/preset-order';
 import {
@@ -45,12 +42,10 @@ import {
   resolveAnnotationTemplateTags,
   useAnnotationTemplateTagState,
 } from '../../../ui/annotation-template-query';
-import { TemplateForkReturnGuard, useTemplateForkWorkflow } from '../popover/template-fork';
 import {
-  ApplyToFutureFramesGuard,
-  ApplyToFutureFramesSetting,
-  useApplyToFutureFrames,
-} from '../popover/apply-future';
+  AnnotationTemplatePopoverShell,
+  useAnnotationTemplatePopoverSession,
+} from '../popover/template-popover-shell';
 import { FrameBlurControls, FrameDecorationToggle, FrameFocusControls } from './effect-controls';
 
 function getFrameEffectTitle(effectMode: EffectMode) {
@@ -85,7 +80,7 @@ interface FrameSettingsPopoverContentProps {
   handleManualBorderChange: (patch: BorderVisualStylePatch) => void;
   handleForkPreset?: (preset: BorderPreset) => void;
   handleSelectPreset: (preset: BorderPreset) => void;
-  handleTogglePresetEnabled: (preset: BorderPreset) => void;
+  handleTogglePresetEnabled?: (preset: BorderPreset) => void;
   localBlurSettings: BlurSettings;
   localBorderSettings: AppliedBorderSettings;
   localFocusSettings: FocusSettings;
@@ -103,139 +98,104 @@ interface FrameSettingsPopoverContentProps {
 }
 
 function FrameEffectParameterGroup(props: { children: ReactNode }) {
-  return useInspectorLayout() ? (
+  return (
     <ContentPopoverSection>
       <div className="sniptale-parameter-stack">{props.children}</div>
     </ContentPopoverSection>
-  ) : (
-    props.children
   );
 }
 
 export function FrameSettingsPopoverContent(props: FrameSettingsPopoverContentProps) {
-  const inspector = useInspectorLayout();
   const showDecoration =
     props.effectMode === 'border' ||
     (props.effectMode === 'blur'
       ? props.localBlurSettings.showBorder === true
       : props.localFocusSettings.showBorder === true);
-  const workflow = useTemplateForkWorkflow({
-    ...(props.selectedPresetId ? { activeTemplateId: props.selectedPresetId } : {}),
+  const session = useAnnotationTemplatePopoverSession({
+    activeTemplateId: props.selectedPresetId,
+    forceGuardHeight: !showDecoration,
+    headerContext: props.headerContext,
+    onApplyToFuture: props.onApplyToFuture,
     onFork: props.handleForkPreset ?? props.handleSelectPreset,
     onRestore: props.handleSelectPreset,
     onShowTemplates: props.onShowPresets,
     templates: props.globalSettings.borderPresets,
+    tool: 'frame',
   });
-  const applyToFuture = useApplyToFutureFrames(props.onApplyToFuture);
-  const onUseForNewFrames =
-    workflow.session.mode === 'temporary' &&
-    props.headerContext === 'element' &&
-    props.onApplyToFuture
-      ? applyToFuture.request
-      : undefined;
+  const { saveOpen, workflow } = session;
 
   return (
-    <>
-      <SettingsPopoverHeader
-        {...(workflow.session.mode === 'temporary'
-          ? {
-              action: {
-                label: translate('content.templateFork.backToTemplates'),
-                onClick: workflow.requestTemplates,
-              },
-            }
-          : {})}
-        closeLabel={translate('content.interactiveFrame.closeEffectSettings')}
-        context={props.headerContext}
-        {...(props.headerDrag ? { drag: props.headerDrag } : {})}
-        onClose={props.onClose}
-        title={getFrameEffectTitle(props.effectMode)}
-      />
-      {applyToFuture.confirming ? (
-        <ApplyToFutureFramesGuard
-          onCancel={applyToFuture.cancel}
-          onConfirm={applyToFuture.confirm}
-        />
-      ) : workflow.confirmingReturn ? (
-        <TemplateForkReturnGuard
-          onContinue={workflow.continueEditing}
-          onDiscard={workflow.discard}
-          onGoToSave={workflow.goToSave}
-        />
-      ) : (
-        <>
-          {props.effectMode === 'blur' ? (
-            <FrameEffectParameterGroup>
-              <FrameBlurControls
-                embedded={inspector}
-                handleBlurChange={props.handleBlurChange}
-                handleBlurTypeChange={props.handleBlurTypeChange}
-                settings={props.localBlurSettings}
-              />
-              <FrameDecorationToggle
-                embedded={inspector}
-                onChange={props.handleBlurShowBorderChange}
-                showBorder={props.localBlurSettings.showBorder ?? false}
-              />
-            </FrameEffectParameterGroup>
-          ) : null}
+    <AnnotationTemplatePopoverShell
+      closeLabel={translate('content.interactiveFrame.closeEffectSettings')}
+      headerContext={props.headerContext}
+      headerDrag={props.headerDrag}
+      onClose={props.onClose}
+      pendingPresetIds={props.pendingPresetIds}
+      session={session}
+      showFooter={showDecoration}
+      title={getFrameEffectTitle(props.effectMode)}
+    >
+      {props.effectMode === 'blur' ? (
+        <FrameEffectParameterGroup>
+          <FrameBlurControls
+            embedded
+            handleBlurChange={props.handleBlurChange}
+            handleBlurTypeChange={props.handleBlurTypeChange}
+            settings={props.localBlurSettings}
+          />
+          <FrameDecorationToggle
+            embedded
+            onChange={props.handleBlurShowBorderChange}
+            showBorder={props.localBlurSettings.showBorder ?? false}
+          />
+        </FrameEffectParameterGroup>
+      ) : null}
 
-          {props.effectMode === 'focus' ? (
-            <FrameEffectParameterGroup>
-              <FrameFocusControls
-                embedded={inspector}
-                handleFocusBlurChange={props.handleFocusBlurChange}
-                handleFocusChange={props.handleFocusChange}
-                settings={props.localFocusSettings}
-              />
-              <FrameDecorationToggle
-                embedded={inspector}
-                onChange={props.handleFocusShowBorderChange}
-                showBorder={props.localFocusSettings.showBorder ?? false}
-              />
-            </FrameEffectParameterGroup>
-          ) : null}
+      {props.effectMode === 'focus' ? (
+        <FrameEffectParameterGroup>
+          <FrameFocusControls
+            embedded
+            handleFocusBlurChange={props.handleFocusBlurChange}
+            handleFocusChange={props.handleFocusChange}
+            settings={props.localFocusSettings}
+          />
+          <FrameDecorationToggle
+            embedded
+            onChange={props.handleFocusShowBorderChange}
+            showBorder={props.localFocusSettings.showBorder ?? false}
+          />
+        </FrameEffectParameterGroup>
+      ) : null}
 
-          {showDecoration ? (
-            <FrameBorderSection
-              borderPresets={props.globalSettings.borderPresets}
-              {...(props.acceptAction ? { acceptAction: props.acceptAction } : {})}
-              handleManualBorderChange={props.handleManualBorderChange}
-              handleSelectPreset={props.handleSelectPreset}
-              handleTogglePresetEnabled={props.handleTogglePresetEnabled}
-              pendingPresetIds={props.pendingPresetIds}
-              localBorderSettings={props.localBorderSettings}
-              linkedTemplateOptions={
-                props.linkedTemplateOptions ?? { callouts: [], stepBadges: [] }
-              }
-              manual={{
-                ...props.manual,
-                save: (input) =>
-                  props.manual.save({
-                    ...input,
-                    tagIds: workflow.session.sourceTemplate?.tagIds ?? [],
-                  }),
-              }}
-              {...(workflow.session.mode === 'temporary'
-                ? { manualStatus: translate('content.templateFork.temporaryStatus') }
-                : {})}
-              mode={workflow.session.mode === 'templates' ? 'preset' : 'manual'}
-              onForkPreset={workflow.fork}
-              onCreated={workflow.completeSave}
-              {...(onUseForNewFrames ? { onUseForNewFrames } : {})}
-              {...(workflow.saveRequest > 0 ? { saveSectionRequest: workflow.saveRequest } : {})}
-              onClose={props.onClose}
-              {...(props.onFloatingInteractionChange
-                ? { onFloatingInteractionChange: props.onFloatingInteractionChange }
-                : {})}
-              {...(props.selectedPresetId === undefined
-                ? {}
-                : { selectedPresetId: props.selectedPresetId })}
-            />
-          ) : null}
-        </>
-      )}
-    </>
+      {showDecoration ? (
+        <FrameBorderSection
+          borderPresets={props.globalSettings.borderPresets}
+          {...(props.acceptAction ? { acceptAction: props.acceptAction } : {})}
+          handleManualBorderChange={props.handleManualBorderChange}
+          handleSelectPreset={props.handleSelectPreset}
+          localBorderSettings={props.localBorderSettings}
+          linkedTemplateOptions={props.linkedTemplateOptions ?? { callouts: [], stepBadges: [] }}
+          manual={{
+            ...props.manual,
+            save: (input) =>
+              props.manual.save({
+                ...input,
+                tagIds: workflow.session.sourceTemplate?.tagIds ?? [],
+              }),
+          }}
+          mode={workflow.session.mode === 'templates' ? 'preset' : 'manual'}
+          onCreated={workflow.completeSave}
+          onClose={props.onClose}
+          {...(props.onFloatingInteractionChange
+            ? { onFloatingInteractionChange: props.onFloatingInteractionChange }
+            : {})}
+          saveOpen={saveOpen}
+          {...(props.selectedPresetId === undefined
+            ? {}
+            : { selectedPresetId: props.selectedPresetId })}
+        />
+      ) : null}
+    </AnnotationTemplatePopoverShell>
   );
 }
 
@@ -244,25 +204,17 @@ function FrameBorderSection(props: {
   borderPresets: BorderPreset[];
   handleManualBorderChange: (patch: BorderVisualStylePatch) => void;
   handleSelectPreset: (preset: BorderPreset) => void;
-  handleTogglePresetEnabled: (preset: BorderPreset) => void;
-  pendingPresetIds: ReadonlySet<string>;
   selectedPresetId?: string;
   localBorderSettings: AppliedBorderSettings;
   linkedTemplateOptions: LinkedAnnotationTemplateOptions;
   manual: FrameManualBorderEditor;
-  manualStatus?: string;
   onCreated: () => void;
-  onUseForNewFrames?: () => void;
-  onForkPreset: (preset: BorderPreset) => void;
-  saveSectionRequest?: number;
   mode: 'preset' | 'manual';
   onClose: () => void;
   onFloatingInteractionChange?: (open: boolean) => void;
+  saveOpen: boolean;
 }) {
   const locale = useAppLocale();
-  const enabledPresetCount = props.borderPresets.filter(
-    (preset) => preset.enabled !== false
-  ).length;
 
   return (
     <ContentPopoverSection className="sniptale-frame-style-section">
@@ -270,16 +222,12 @@ function FrameBorderSection(props: {
         <FramePresetMode
           {...(props.acceptAction ? { acceptAction: props.acceptAction } : {})}
           borderPresets={props.borderPresets}
-          enabledPresetCount={enabledPresetCount}
-          onForkPreset={props.onForkPreset}
           handleSelectPreset={props.handleSelectPreset}
-          handleTogglePresetEnabled={props.handleTogglePresetEnabled}
           locale={locale}
           onClose={props.onClose}
           {...(props.onFloatingInteractionChange
             ? { onFloatingInteractionChange: props.onFloatingInteractionChange }
             : {})}
-          pendingPresetIds={props.pendingPresetIds}
           {...(props.selectedPresetId === undefined
             ? {}
             : { selectedPresetId: props.selectedPresetId })}
@@ -293,14 +241,10 @@ function FrameBorderSection(props: {
 function FramePresetMode(props: {
   acceptAction?: (event: Event) => boolean;
   borderPresets: BorderPreset[];
-  enabledPresetCount: number;
-  onForkPreset: (preset: BorderPreset) => void;
   handleSelectPreset: (preset: BorderPreset) => void;
-  handleTogglePresetEnabled: (preset: BorderPreset) => void;
   locale: ReturnType<typeof useAppLocale>;
   onClose: () => void;
   onFloatingInteractionChange?: (open: boolean) => void;
-  pendingPresetIds: ReadonlySet<string>;
   selectedPresetId?: string;
 }) {
   const [query, setQuery] = useState('');
@@ -338,18 +282,14 @@ function FramePresetMode(props: {
             query={query}
           />
         ) : (
-          <ProductGlassPresetList scrollable variant="menu">
+          <ProductGlassPresetList variant="menu">
             {orderedPresets.map((preset) => (
               <FramePresetRow
                 {...(props.acceptAction ? { acceptAction: props.acceptAction } : {})}
-                enabledPresetCount={props.enabledPresetCount}
-                onForkPreset={props.onForkPreset}
                 handleSelectPreset={props.handleSelectPreset}
-                handleTogglePresetEnabled={props.handleTogglePresetEnabled}
                 key={preset.id}
                 locale={props.locale}
                 onClose={props.onClose}
-                pending={props.pendingPresetIds.has(preset.id)}
                 preset={preset}
                 selected={props.selectedPresetId === preset.id}
                 tags={resolveAnnotationTemplateTags(preset.tagIds, tagState.state.tags)}
@@ -364,27 +304,15 @@ function FramePresetMode(props: {
 
 function FramePresetRow(props: {
   acceptAction?: (event: Event) => boolean;
-  enabledPresetCount: number;
-  onForkPreset: (preset: BorderPreset) => void;
   handleSelectPreset: (preset: BorderPreset) => void;
-  handleTogglePresetEnabled: (preset: BorderPreset) => void;
   locale: ReturnType<typeof useAppLocale>;
   onClose: () => void;
-  pending: boolean;
   preset: BorderPreset;
   selected: boolean;
   tags: readonly AnnotationTemplateTag[];
 }) {
   const displayName = getBorderPresetDisplayName(props.preset, props.locale);
   const isEnabled = props.preset.enabled !== false;
-  const isLastEnabled = isEnabled && props.enabledPresetCount <= 1;
-  const visibilityActionLabel = translate(
-    isLastEnabled
-      ? 'highlighter.section.lastEnabledPresetDisabled'
-      : isEnabled
-        ? 'content.overlayControls.hideFrameStyle'
-        : 'content.overlayControls.restoreFrameStyle'
-  );
 
   return (
     <div className="sniptale-frame-style-preset-row" data-enabled={String(isEnabled)}>
@@ -411,43 +339,6 @@ function FramePresetRow(props: {
           />
         </ProductGlassPresetMeta>
       </ProductGlassPresetItem>
-      <span className="sniptale-frame-style-preset-actions">
-        <ProductActionButton
-          compact
-          tone="secondary"
-          aria-label={translate('content.templateFork.fork')}
-          className="sniptale-frame-style-preset-action"
-          data-frame-style-action="fork"
-          data-template-fork-source={props.preset.id}
-          disabled={props.pending}
-          onClick={(event) => {
-            if (acceptFrameSettingsAction(event.nativeEvent, props.acceptAction)) {
-              props.onForkPreset(props.preset);
-            }
-          }}
-          title={translate('content.templateFork.fork')}
-          type="button"
-        >
-          <CopyPlus size={15} />
-        </ProductActionButton>
-        <ProductActionButton
-          compact
-          tone="secondary"
-          aria-label={visibilityActionLabel}
-          className="sniptale-frame-style-preset-action"
-          data-frame-style-action="toggle-visibility"
-          disabled={props.pending || isLastEnabled}
-          onClick={(event) => {
-            if (acceptFrameSettingsAction(event.nativeEvent, props.acceptAction)) {
-              props.handleTogglePresetEnabled(props.preset);
-            }
-          }}
-          title={visibilityActionLabel}
-          type="button"
-        >
-          {isEnabled ? <Minus size={15} /> : <Eye size={15} />}
-        </ProductActionButton>
-      </span>
     </div>
   );
 }
@@ -465,44 +356,36 @@ function FrameManualMode(props: {
   localBorderSettings: AppliedBorderSettings;
   linkedTemplateOptions: LinkedAnnotationTemplateOptions;
   manual: FrameManualBorderEditor;
-  manualStatus?: string;
   onCreated: () => void;
-  onUseForNewFrames?: () => void;
-  saveSectionRequest?: number;
   onFloatingInteractionChange?: (open: boolean) => void;
+  saveOpen: boolean;
 }) {
+  if (props.saveOpen) {
+    return (
+      <BorderManualSaveSettings
+        disabled={Boolean(props.manual.cssError)}
+        isSaving={props.manual.isSaving}
+        onSave={props.manual.save}
+        onCreated={props.onCreated}
+        onOverwritten={props.onCreated}
+        {...(props.onFloatingInteractionChange
+          ? { onFloatingInteractionChange: props.onFloatingInteractionChange }
+          : {})}
+        presets={props.borderPresets}
+      />
+    );
+  }
   return (
     <HighlighterManualInspectorSurface>
       <BorderStyleInspector
         cssDraft={props.manual.cssDraft}
         cssError={props.manual.cssError}
+        mode="popover"
         onChange={props.handleManualBorderChange}
         onCssDraftChange={props.manual.onCssDraftChange}
         {...(props.onFloatingInteractionChange
           ? { onFloatingInteractionChange: props.onFloatingInteractionChange }
           : {})}
-        {...(props.saveSectionRequest === undefined
-          ? {}
-          : { saveSectionRequest: props.saveSectionRequest })}
-        saveSection={
-          <BorderManualSaveSettings
-            disabled={Boolean(props.manual.cssError)}
-            isSaving={props.manual.isSaving}
-            {...(props.onUseForNewFrames
-              ? {
-                  leadingContent: <ApplyToFutureFramesSetting onClick={props.onUseForNewFrames} />,
-                }
-              : {})}
-            onSave={props.manual.save}
-            onCreated={props.onCreated}
-            onOverwritten={props.onCreated}
-            {...(props.onFloatingInteractionChange
-              ? { onFloatingInteractionChange: props.onFloatingInteractionChange }
-              : {})}
-            presets={props.borderPresets}
-          />
-        }
-        {...(props.manualStatus ? { saveSectionStatus: props.manualStatus } : {})}
         style={props.localBorderSettings}
         linkedTemplateOptions={props.linkedTemplateOptions}
       />

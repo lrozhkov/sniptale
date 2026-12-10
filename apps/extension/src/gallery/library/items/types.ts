@@ -10,7 +10,7 @@ import type {
 } from '../../../composition/persistence/media-library/contracts';
 import type { VideoProjectListItem } from '../../../features/media-hub/video-project-list-items';
 import type { ScenarioExportFormat } from '@sniptale/runtime-contracts/scenario/types/base';
-import type { ScenarioProjectSummary } from '../../../features/scenario/contracts/types/project';
+import type { ScenarioCatalogueSummary } from '../../../features/scenario/contracts/types/project';
 import type { ScenarioExportEntry } from '@sniptale/runtime-contracts/scenario/types/session';
 import type { LibraryLifecycle } from '../../../contracts/settings/library-lifecycle';
 import type { RecordingGroupMember } from '../../../features/media-hub/recording-groups';
@@ -63,7 +63,7 @@ export interface GalleryScenarioItem extends GalleryItemBase {
   height: null;
   kind: 'scenario';
   mimeType: 'application/x-sniptale-scenario';
-  project: ScenarioProjectSummary;
+  project: ScenarioCatalogueSummary;
   type: 'scenario';
   width: null;
 }
@@ -76,7 +76,7 @@ export interface GalleryScenarioExportItem extends GalleryItemBase {
   height: null;
   kind: 'scenario-export';
   mimeType: 'application/x-sniptale-scenario-export';
-  project: ScenarioProjectSummary;
+  project: ScenarioCatalogueSummary;
   type: 'scenario-export';
   width: null;
 }

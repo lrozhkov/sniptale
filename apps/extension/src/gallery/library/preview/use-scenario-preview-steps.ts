@@ -2,12 +2,11 @@ import { useEffect, useState } from 'react';
 import { readCommittedScenarioPreviewSteps } from '../../../composition/persistence/scenario/store/project-steps/project-step-queries';
 import type {
   ScenarioPreviewStep,
-  ScenarioProjectSummary,
+  ScenarioCatalogueSummary,
 } from '../../../features/scenario/contracts/types/project';
 
 interface SavedPreview {
-  projectId: string;
-  revision: number | undefined;
+  key: string;
   steps: ScenarioPreviewStep[] | null;
 }
 
@@ -15,28 +14,36 @@ type PreviewState =
   | { status: 'loading' | 'unavailable'; recentSteps: [] }
   | { status: 'ready'; recentSteps: ScenarioPreviewStep[] };
 
-export function useScenarioPreviewSteps(project: ScenarioProjectSummary | undefined): PreviewState {
+export function useScenarioPreviewSteps(
+  project: ScenarioCatalogueSummary | undefined
+): PreviewState {
   const projectId = project?.id;
   const revision = project?.workspaceRevision;
-  const available = project?.availability === 'available';
+  const updatedAt = project?.updatedAt;
+  const lifecycleUpdatedAt = project?.lifecycle?.updatedAt;
+  const available = project?.availability === 'available' || project?.availability === 'pending';
+  const key =
+    available && projectId !== undefined
+      ? JSON.stringify([projectId, revision ?? null, updatedAt ?? null, lifecycleUpdatedAt ?? null])
+      : null;
   const [preview, setPreview] = useState<SavedPreview>();
 
   useEffect(() => {
-    if (!available || projectId === undefined) return;
+    if (!key || projectId === undefined) return;
 
     let active = true;
     const settle = (steps: ScenarioPreviewStep[] | null) => {
-      if (active) setPreview({ projectId, revision, steps });
+      if (active) setPreview({ key, steps });
     };
     void readCommittedScenarioPreviewSteps(projectId, revision).then(settle, () => settle(null));
 
     return () => {
       active = false;
     };
-  }, [available, projectId, revision]);
+  }, [key, projectId, revision]);
 
-  if (!available) return { status: 'unavailable', recentSteps: [] };
-  if (!preview || preview.projectId !== projectId || preview.revision !== revision) {
+  if (!key) return { status: 'unavailable', recentSteps: [] };
+  if (!preview || preview.key !== key) {
     return { status: 'loading', recentSteps: [] };
   }
   if (!preview.steps) return { status: 'unavailable', recentSteps: [] };

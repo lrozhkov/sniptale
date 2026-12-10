@@ -322,15 +322,15 @@ export function resolveReviewPreviewHeaderImage(
   return baseKey === key ? fallback : null;
 }
 
-/** True when either the base scene or any projected source style enables image filters. */
+/** Checks the base scene and projected styles for an active source filter. */
 export function hasReviewPreviewSourceFilters(
-  scene: Pick<PreviewScene, 'sourceFilters' | 'sourceStyles'>
+  scene: Pick<PreviewScene, 'sourceFilters' | 'sourceStyles'>,
+  hasActiveFilters = hasSourceImageFilters
 ): boolean {
-  if (scene.sourceFilters && hasSourceImageFilters(scene.sourceFilters)) return true;
+  if (scene.sourceFilters && hasActiveFilters(scene.sourceFilters)) return true;
   return (
     scene.sourceStyles?.some(
-      (slice) =>
-        slice.appearance.sourceFilters && hasSourceImageFilters(slice.appearance.sourceFilters)
+      (slice) => slice.appearance.sourceFilters && hasActiveFilters(slice.appearance.sourceFilters)
     ) ?? false
   );
 }

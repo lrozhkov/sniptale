@@ -52,6 +52,7 @@ interface ColorValueProps {
   disabled: boolean;
   allowAlpha: boolean;
   allowTransparent: boolean;
+  nativeValuePointerEditing?: boolean | undefined;
   onCommit: (value: string) => void;
 }
 
@@ -96,6 +97,7 @@ function FramedColorValue(props: ColorValueProps & { hex: string }) {
         disabled={props.disabled}
         invalid={translate('shared.ui.colorSelectorInvalid')}
         errorTarget={errorTarget}
+        nativePointerEditing={props.nativeValuePointerEditing}
         label={props.label}
         onCommit={({ color, hasAlpha }) => {
           if (color === COLOR_SELECTOR_TRANSPARENT) {
@@ -254,6 +256,7 @@ export function ColorSelectorTrigger(props: {
   formatMode: ColorSelectorFormatMode;
   label: string;
   pickerOnly?: boolean;
+  nativeValuePointerEditing?: boolean | undefined;
   value: string;
   allowAlpha?: boolean;
   allowTransparent?: boolean;
@@ -277,6 +280,7 @@ export function ColorSelectorTrigger(props: {
         type="button"
         disabled={props.disabled}
         aria-label={translate('shared.ui.colorSelectorChooseColor')}
+        aria-expanded={props.active === true}
         title={displayValue}
         onMouseDown={(event) => {
           const input = event.currentTarget.parentElement?.querySelector('input');
@@ -312,6 +316,7 @@ export function ColorSelectorTrigger(props: {
           disabled={props.disabled === true || props.active === true}
           allowAlpha={props.allowAlpha !== false}
           allowTransparent={props.allowTransparent !== false}
+          nativeValuePointerEditing={props.nativeValuePointerEditing}
           onCommit={props.onCommit}
         />
       )}

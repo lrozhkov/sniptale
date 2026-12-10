@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeAll, beforeEach, afterEach, expect, it, vi } from 'vitest';
 import en from '../../../../platform/i18n/catalogs/en.json';
@@ -42,7 +42,17 @@ vi.mock('../../../../features/video/project/effect-bundle/catalog/export', async
   >()),
   exportEffectCatalog: exportCatalog,
 }));
+vi.mock('./gl-catalog', () => ({
+  GlCatalogSettings: () => <section data-ui="settings.gl-transitions" />,
+}));
+vi.mock('../editor-resources/audio/view', () => ({
+  AudioPresetsSettings: () => <section data-ui="settings.audio-presets" />,
+}));
 import { VideoEffectsSection } from './index';
+import {
+  SettingsNavigationLockProvider,
+  useSettingsNavigationLock,
+} from '../../../section-surface';
 import { translate } from '../../../../platform/i18n';
 let root: Root;
 let container: HTMLDivElement;
@@ -368,6 +378,126 @@ it('serializes preparation and copy saves, preserves the source and retries the 
   });
   expect(container.innerHTML).toBe('');
   expect(catalog).toEqual(before);
+});
+
+it('syncs subpage tabs with route view and obeys navigation lock', async () => {
+  const onViewChange = vi.fn();
+  await act(async () => root.render(<VideoEffectsSection onViewChange={onViewChange} />));
+  expect(container.querySelector('[data-ui="settings.video-effects"]')).not.toBeNull();
+  expect(container.querySelector('[data-ui="settings.gl-transitions"]')).toBeNull();
+
+  const transitionTab = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+    (button) => button.textContent?.trim() === translate('videoEditor.effectsLibrary.glCatalog')
+  )!;
+  await act(async () => transitionTab.click());
+  expect(onViewChange).toHaveBeenCalledExactlyOnceWith('transition');
+
+  await act(async () =>
+    root.render(<VideoEffectsSection view="transition" onViewChange={onViewChange} />)
+  );
+  expect(container.querySelector('[data-ui="settings.gl-transitions"]')).not.toBeNull();
+  expect(container.querySelector('[data-ui="settings.video-effects"]')).toBeNull();
+  expect(container.querySelector('[data-ui="settings.audio-presets"]')).toBeNull();
+
+  const audioTab = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+    (button) => button.textContent?.trim() === translate('settings.navigation.views.audio')
+  )!;
+  await act(async () => audioTab.click());
+  expect(onViewChange).toHaveBeenLastCalledWith('audio');
+
+  await act(async () =>
+    root.render(<VideoEffectsSection view="audio" onViewChange={onViewChange} />)
+  );
+  expect(container.querySelector('[data-ui="settings.audio-presets"]')).not.toBeNull();
+  expect(container.querySelector('[data-ui="settings.video-effects"]')).toBeNull();
+  expect(container.querySelector('[data-ui="settings.gl-transitions"]')).toBeNull();
+
+  function LockedWrapper() {
+    const { setLocked } = useSettingsNavigationLock();
+    useEffect(() => {
+      setLocked(true);
+    }, [setLocked]);
+    return <VideoEffectsSection view="transition" onViewChange={onViewChange} />;
+  }
+
+  onViewChange.mockClear();
+  await act(async () =>
+    root.render(
+      <SettingsNavigationLockProvider>
+        <LockedWrapper />
+      </SettingsNavigationLockProvider>
+    )
+  );
+  const animationTab = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+    (button) => button.textContent?.trim() === translate('videoEditor.effectsLibrary.lottieCatalog')
+  )!;
+  expect(animationTab.disabled).toBe(true);
+  await act(async () => animationTab.click());
+  expect(onViewChange).not.toHaveBeenCalled();
+});
+
+it('renders theme select and search without a category switcher on one filter row', async () => {
+  const rows = catalogRows();
+  const first = rows[0];
+  const second = rows[1];
+  if (!first || first.status !== 'ready' || !second || second.status !== 'ready') {
+    throw new Error('Missing fixture');
+  }
+  const themedEntry = {
+    ...first.entry,
+    source: 'builtin' as const,
+    documents: [
+      {
+        ...first.entry.documents[0]!,
+        presentation: {
+          label: { en: 'Frame', ru: 'Рамка' },
+          duration: 2,
+          defaultControlPresetId: 'midnight-clean',
+          controlPresets: [
+            {
+              id: 'midnight-clean',
+              theme: { id: 'midnight', label: { en: 'Midnight', ru: 'Полночь' } },
+              style: { id: 'clean', label: { en: 'Clean', ru: 'Чистый' } },
+            },
+          ],
+        },
+      },
+    ],
+  };
+  list.mockResolvedValue([
+    {
+      ...first,
+      source: 'builtin',
+      entry: themedEntry,
+      documents: themedEntry.documents,
+    },
+    second,
+  ]);
+
+  await act(async () => root.render(<VideoEffectsSection />));
+
+  const filters = container.querySelector<HTMLElement>('[data-ui="effect-catalog.filters"]')!;
+  expect(filters).not.toBeNull();
+  expect(container.textContent).not.toContain(
+    translate('videoEditor.effectsLibrary.catalogDescription')
+  );
+  expect(filters.querySelector('[role="radiogroup"]')).toBeNull();
+  expect(filters.textContent).not.toContain(translate('videoEditor.effectsLibrary.annotations'));
+  const children = [...filters.children] as HTMLElement[];
+  expect(children).toHaveLength(2);
+  expect(children[0]!.classList.contains('min-w-[200px]')).toBe(true);
+  expect(children[0]!.classList.contains('max-w-[280px]')).toBe(true);
+  expect(children[0]!.classList.contains('flex-1')).toBe(true);
+  expect(children[0]!.classList.contains('sniptale-inspector-search')).toBe(false);
+  expect(
+    children[0]!.querySelector<HTMLElement>('[data-ui="effect-catalog.search"]')
+  ).not.toBeNull();
+  expect(children[1]!.classList.contains('w-[180px]')).toBe(true);
+  expect(children[1]!.classList.contains('w-full')).toBe(false);
+  expect(
+    children[1]!.querySelector<HTMLElement>('[data-ui="shared.ui.compact-select"]')
+  ).not.toBeNull();
+  expect(container.querySelectorAll('[data-settings-collection-item]')).toHaveLength(2);
 });
 
 function flatCatalogFixture(value: unknown, prefix = ''): Record<string, string> {

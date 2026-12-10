@@ -172,7 +172,7 @@ async function renderSceneHarness(
     );
   });
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.runAllTimersAsync();
   });
 }
 
@@ -227,14 +227,6 @@ function installSceneHarnessEnvironment() {
   root = createRoot(container);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', ResizeObserverMock);
-  vi.stubGlobal('cancelAnimationFrame', vi.fn());
-  vi.stubGlobal(
-    'requestAnimationFrame',
-    vi.fn((callback: FrameRequestCallback) => {
-      callback(0);
-      return 1;
-    })
-  );
   installCanvasDimensions();
   installCanvasContextMock();
   resolveVideoCompositionRenderPassesMock.mockReset();
@@ -280,7 +272,7 @@ describe('preview-stage/scene', () => {
       video.dispatchEvent(new Event('seeked'));
     });
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.runAllTimersAsync();
     });
 
     expect(resolveVideoCompositionRenderPassesMock.mock.calls.length).toBeGreaterThan(

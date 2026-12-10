@@ -3,8 +3,11 @@ import { useVideoProjectTextVoice } from '../../runtime/session/text-voice';
 import { useVideoProjectTextRewrite } from '../../runtime/session/text-rewrite';
 import { ExportSettingsPanel } from '../../export/dialog';
 import { useVideoProjectRecognition } from '../../runtime/session/recognition';
-import { FileOutput, List, PanelLeft } from 'lucide-react';
-import { WorkspacePanelButton, WorkspacePanelHeader } from './panel-header';
+import { FileOutput } from 'lucide-react';
+import {
+  WorkspaceInspectorPresentationButton,
+  WorkspacePanelHeader,
+} from '../../../ui/workspace-panel-header';
 import { useWorkspacePreference } from '../../runtime/controller/workspace-preferences';
 import { WorkspacePanelCloseButton } from './index';
 import { FloatingChromePanel } from '@sniptale/ui/floating-chrome';
@@ -194,20 +197,15 @@ function VideoEditorFloatingInspectorContent({
 function InspectorPresentationToggle() {
   const [mode, setMode] = useWorkspacePreference('inspectorPresentation');
   const all = mode === 'all';
-  const Icon = all ? List : PanelLeft;
   const label = translate(
     all ? 'videoEditor.app.inspectorShowSelected' : 'videoEditor.app.inspectorShowAll'
   );
   return (
-    <WorkspacePanelButton
-      type="button"
+    <WorkspaceInspectorPresentationButton
       dataUi="video-editor.inspector.presentation-toggle"
-      title={label}
-      aria-label={label}
-      aria-pressed={all}
+      all={all}
+      label={label}
       onClick={() => setMode(all ? 'sections' : 'all')}
-    >
-      <Icon size={14} aria-hidden="true" />
-    </WorkspacePanelButton>
+    />
   );
 }

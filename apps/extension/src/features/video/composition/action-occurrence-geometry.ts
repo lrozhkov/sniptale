@@ -74,26 +74,46 @@ export function canEditVideoActionOccurrence(
   );
 }
 
-export function mapVideoActionOccurrencePointToScene(
+/** Bind the selected action's effective point once for this project revision. */
+export function prepareVideoActionOccurrencePoint(
   project: VideoProject,
-  occurrence: VideoProjectActionOccurrence,
-  currentTime: number,
-  camera: VideoCompositionCameraState
+  occurrence: VideoProjectActionOccurrence
 ) {
-  if (!canEditVideoActionOccurrence(project, occurrence, currentTime)) return null;
   const point =
     resolveVideoProjectActionPresentations(project).find(
       (item) =>
         item.occurrence.eventId === occurrence.eventId &&
         item.occurrence.clipId === occurrence.clipId
     )?.point ?? null;
-  if (!point || occurrence.clipId === null) return point;
-  const mapping = resolveVideoCompositionActionSourceMapping(project, occurrence, currentTime);
-  const mapped = mapping && mapSourceNormalizedPointToVisualLayer({ ...mapping, point });
+  if (!point) return null;
   const clip = project.clips.find((item) => item.id === occurrence.clipId);
-  return mapped && clip && shouldLockVideoClipToViewport(clip, camera, project)
-    ? mapViewportPointToComposition(mapped, camera)
-    : mapped;
+  const projectPoint = (time: number, camera: VideoCompositionCameraState) => {
+    if (!canEditVideoActionOccurrence(project, occurrence, time)) return null;
+    if (occurrence.clipId === null) return point;
+    const mapping = resolveVideoCompositionActionSourceMapping(project, occurrence, time);
+    const mapped = mapping && mapSourceNormalizedPointToVisualLayer({ ...mapping, point });
+    return mapped && clip && shouldLockVideoClipToViewport(clip, camera, project)
+      ? mapViewportPointToComposition(mapped, camera)
+      : mapped;
+  };
+  // Receipt selection and the mounted handle read the same projected pose.
+  let last:
+    | { time: number; camera: VideoCompositionCameraState; point: ReturnType<typeof projectPoint> }
+    | undefined;
+  return (time: number, camera: VideoCompositionCameraState) => {
+    if (!last || last.time !== time || last.camera !== camera)
+      last = { time, camera, point: projectPoint(time, camera) };
+    return last.point;
+  };
+}
+
+export function mapVideoActionOccurrencePointToScene(
+  project: VideoProject,
+  occurrence: VideoProjectActionOccurrence,
+  currentTime: number,
+  camera: VideoCompositionCameraState
+) {
+  return prepareVideoActionOccurrencePoint(project, occurrence)?.(currentTime, camera) ?? null;
 }
 
 export function mapScenePointToVideoActionOccurrence(

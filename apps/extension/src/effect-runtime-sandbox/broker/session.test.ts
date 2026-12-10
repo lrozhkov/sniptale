@@ -4,6 +4,9 @@ import { createEffectRuntimeAssetSelectionId } from '../../contracts/effect-runt
 
 import {
   EFFECT_RUNTIME_PROTOCOL_VERSION,
+  EFFECT_RUNTIME_SANDBOX_CANCEL_MODEL,
+  EFFECT_RUNTIME_SANDBOX_CONNECT_MESSAGE,
+  EFFECT_RUNTIME_WORKER_MODEL_REQUEST,
   EFFECT_RUNTIME_WORKER_READY,
   EFFECT_RUNTIME_WORKER_REQUEST,
   EFFECT_RUNTIME_WORKER_RESPONSE,
@@ -13,8 +16,11 @@ import {
 import { verifyRuntimeAnimationSource } from '../../contracts/effect-runtime/animation';
 import { EFFECT_RUNTIME_RESOURCE_LIMITS } from '../../features/video/composition/effect-runtime';
 import { createAnimationDocument } from './request-boundary.test-support';
-import { EffectRuntimePreparationError } from './prepare-frame';
+import { EffectRuntimePreparationError, prepareEffectRuntimeWorkerRequest } from './prepare-frame';
 import { createEffectRuntimeBrokerSession } from './session';
+import { attachEffectRuntimeSandbox, type EffectRuntimeSandboxWindow } from './runtime';
+import { PendingEffectRuntimeRequest } from '../../workflows/video/effect-runtime-sandbox-request';
+import { getEffectRuntimeIdentity } from '../../contracts/effect-runtime/identity';
 import type { EffectRuntimeWorkerLike } from './worker-startup';
 import { finishWorkerStartupOnFirstListener } from './worker.test-support';
 
@@ -31,27 +37,36 @@ class ReplyWorker implements EffectRuntimeWorkerLike {
   onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
   onmessageerror: ((event: MessageEvent<unknown>) => void) | null = null;
   readonly terminate = vi.fn();
-  constructor(ready = true) {
+  constructor(
+    ready = true,
+    private readonly echoRequest = false
+  ) {
     if (ready) finishWorkerStartupOnFirstListener(this);
   }
-  postMessage(): void {
-    const request = createWorkerRequest();
+  postMessage(message?: EffectRuntimeWorkerMessage): void {
+    const request = (this.echoRequest && message) || createWorkerRequest();
+    const output =
+      request.type === EFFECT_RUNTIME_WORKER_MODEL_REQUEST
+        ? { kind: 'model-ready' }
+        : {
+            bitmap: new FakeBitmap(request.renderWidth, request.renderHeight),
+            height: request.renderHeight,
+            kind: 'frame',
+            width: request.renderWidth,
+          };
     this.onmessage?.(
       new MessageEvent('message', {
         data: {
           result: {
+            ...output,
             acknowledged: {
               assetSelectionId: request.assetSelectionRef.id,
               documentId: request.documentRef.id,
             },
-            bitmap: new FakeBitmap(request.width, request.height),
             effectInstanceId: request.effectInstanceId,
-            height: request.height,
-            kind: 'frame',
             requestId: request.requestId,
             sequenceId: request.sequenceId,
             snapshotId: request.snapshotId,
-            width: request.width,
           },
           type: EFFECT_RUNTIME_WORKER_RESPONSE,
         },
@@ -206,8 +221,642 @@ it('rejects detached SVG clone amplification before constructing or messaging a 
   expect(workerFactory).not.toHaveBeenCalled();
 });
 
-async function createMessage(): Promise<EffectRuntimeRenderMessage> {
-  const documentSource = JSON.stringify(createAnimationDocument(10, 10));
+it('rechecks Gallery interest on native ports after verification and before renderer dispatch', async () => {
+  const [modelInput, frameInput] = await Promise.all([
+    createMessage('Advisory effect'),
+    createMessage('Required effect'),
+  ]);
+  const verifying = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const worker = new ReplyWorker(true, true);
+  const dispatched = vi.spyOn(worker, 'postMessage').mockImplementation((request) => {
+    worker.onmessage?.(
+      new MessageEvent('message', {
+        data: {
+          result: { ...getEffectRuntimeIdentity(request), kind: 'error', code: 'outputRejected' },
+          type: EFFECT_RUNTIME_WORKER_RESPONSE,
+        },
+      })
+    );
+  });
+  const session = createEffectRuntimeBrokerSession({
+    compositionBackend: 'gpu-scene',
+    workerFactory: () => worker,
+    verifierWorkerFactory: () => {
+      const verifier = new VerifierWorkerStub();
+      const dispatch = verifier.postMessage.getMockImplementation()!;
+      verifier.postMessage.mockImplementation((message) => {
+        if (message.digest !== modelInput.documentRef.id) dispatch(message);
+        else {
+          verifying.resolve();
+          void release.promise.then(() => dispatch(message));
+        }
+      });
+      return verifier;
+    },
+  });
+  const control = new MessageChannel();
+  const nonce = '3afcbe8c-1224-4d43-aff0-8f38f58d2903';
+  let connect!: Parameters<EffectRuntimeSandboxWindow['addEventListener']>[1];
+  attachEffectRuntimeSandbox(
+    {
+      parent: null,
+      addEventListener: (_type, listener) => {
+        connect = listener;
+      },
+    },
+    session,
+    nonce
+  );
+  connect({
+    data: { type: EFFECT_RUNTIME_SANDBOX_CONNECT_MESSAGE, connectionNonce: nonce },
+    ports: [control.port1],
+    source: null,
+  });
+  const interest = new AbortController();
+  const active = new Set<PendingEffectRuntimeRequest>();
+  const request = (message: EffectRuntimeRenderMessage, signal?: AbortSignal) =>
+    new PendingEffectRuntimeRequest({
+      active,
+      current: { controlPort: control.port2 },
+      request: message,
+      timeoutMs: 2000,
+      clearSession: vi.fn(),
+      ...(signal ? { signal } : {}),
+    });
+  const originalPost = MessagePort.prototype.postMessage;
+  let heldCancel = false;
+  const delayed = vi.spyOn(MessagePort.prototype, 'postMessage').mockImplementation(function (
+    this: MessagePort,
+    data: unknown,
+    transfer?: Transferable[] | StructuredSerializeOptions
+  ) {
+    if (data === EFFECT_RUNTIME_SANDBOX_CANCEL_MODEL && !heldCancel) {
+      heldCancel = true;
+      return;
+    }
+    Reflect.apply(originalPost, this, transfer ? [data, transfer] : [data]);
+  });
+  const pending = request(
+    { ...modelInput, kind: 'prepareModel', requestId: 'obsolete' },
+    interest.signal
+  );
+  const model = pending.start();
+  try {
+    await verifying.promise;
+    interest.abort();
+    expect(heldCancel).toBe(true);
+    release.resolve();
+    await expect(model).resolves.toMatchObject({ kind: 'error', code: 'stale' });
+    expect(dispatched).not.toHaveBeenCalled();
+    const frame = request({ ...frameInput, requestId: 'required' });
+    await expect(frame.start()).resolves.toMatchObject({
+      kind: 'error',
+      code: 'outputRejected',
+      requestId: 'required',
+    });
+    expect(dispatched).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ requestId: 'required', type: EFFECT_RUNTIME_WORKER_REQUEST }),
+      expect.any(Array)
+    );
+    expect(active.size).toBe(0);
+  } finally {
+    release.resolve();
+    delayed.mockRestore();
+    control.port1.close();
+    control.port2.close();
+    await model;
+  }
+});
+
+it('verifies upcoming immutable inputs while a required frame owns the renderer', async () => {
+  const [requiredInput, upcomingInput] = await Promise.all([
+    createMessage('Current frame'),
+    createMessage('Upcoming model'),
+  ]);
+  const worker = new ReplyWorker(true, true);
+  const submitted = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const dispatch = worker.postMessage.bind(worker);
+  const send = vi.spyOn(worker, 'postMessage').mockImplementation((request) => {
+    if (request?.requestId === 'required') {
+      submitted.resolve();
+      void release.promise.then(() => dispatch(request));
+    } else dispatch(request);
+  });
+  const session = createEffectRuntimeBrokerSession({
+    compositionBackend: 'gpu-scene',
+    workerFactory: () => worker,
+    verifierWorkerFactory: () => new VerifierWorkerStub(),
+  });
+  const frame = session.execute({ ...requiredInput, requestId: 'required' });
+  await submitted.promise;
+  try {
+    await expect(session.execute({ ...upcomingInput, kind: 'verifyModelInputs' })).resolves.toEqual(
+      {
+        requestId: upcomingInput.requestId,
+        sequenceId: upcomingInput.sequenceId,
+        snapshotId: upcomingInput.snapshotId,
+        effectInstanceId: upcomingInput.effectInstanceId,
+        kind: 'model-inputs-verified',
+        acknowledged: {
+          documentId: upcomingInput.documentRef.id,
+          assetSelectionId: upcomingInput.assetSelectionRef.id,
+        },
+      }
+    );
+    expect(send).toHaveBeenCalledOnce();
+    expect(session.snapshot()).toMatchObject({ activeRequests: 1, consecutiveFailures: 0 });
+  } finally {
+    release.resolve();
+    await frame;
+  }
+  const model = await session.execute({
+    ...upcomingInput,
+    kind: 'prepareModel',
+    documentRef: { id: upcomingInput.documentRef.id },
+    assetSelectionRef: { id: upcomingInput.assetSelectionRef.id },
+  });
+  expect(model).toMatchObject({ kind: 'model-ready' });
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1]![0]).toMatchObject({
+    type: EFFECT_RUNTIME_WORKER_MODEL_REQUEST,
+    documentRef: {
+      id: upcomingInput.documentRef.id,
+      document: expect.objectContaining({ animation: expect.any(Object) }),
+    },
+    assetSelectionRef: { id: upcomingInput.assetSelectionRef.id, assets: {} },
+  });
+});
+
+it('verifies a model once and admits the later frame with references on the same GPU worker', async () => {
+  const message = await createMessage();
+  const worker = new ReplyWorker(true, true);
+  const submit = vi.spyOn(worker, 'postMessage');
+  const workerFactory = vi.fn(() => worker);
+  const verifier = new VerifierWorkerStub();
+  const modelVerifier = new VerifierWorkerStub();
+  const session = createEffectRuntimeBrokerSession({
+    compositionBackend: 'gpu-scene',
+    workerFactory,
+    verifierWorkerFactory: vi.fn().mockReturnValueOnce(verifier).mockReturnValue(modelVerifier),
+  });
+  const model = await session.execute({ ...message, kind: 'prepareModel' });
+  expect(model).toMatchObject({
+    kind: 'model-ready',
+    acknowledged: {
+      documentId: message.documentRef.id,
+      assetSelectionId: message.assetSelectionRef.id,
+    },
+  });
+  expect(model).not.toHaveProperty('bitmap');
+  expect(submit).toHaveBeenNthCalledWith(
+    1,
+    expect.objectContaining({
+      type: EFFECT_RUNTIME_WORKER_MODEL_REQUEST,
+      documentRef: { id: message.documentRef.id, document: createAnimationDocument(10, 10) },
+    }),
+    expect.any(Array)
+  );
+  const frame = await session.execute({
+    ...message,
+    requestId: 'actual-frame',
+    documentRef: { id: message.documentRef.id },
+    assetSelectionRef: { id: message.assetSelectionRef.id },
+    renderWidth: 8,
+    renderHeight: 8,
+    time: 1.5,
+    frameIndex: 45,
+    progress: 0.75,
+  });
+  expect(frame).toMatchObject({ kind: 'frame', requestId: 'actual-frame', width: 8, height: 8 });
+  expect(submit).toHaveBeenNthCalledWith(
+    2,
+    expect.objectContaining({
+      type: EFFECT_RUNTIME_WORKER_REQUEST,
+      documentRef: { id: message.documentRef.id },
+      time: 1.5,
+    }),
+    expect.any(Array)
+  );
+  expect(workerFactory).toHaveBeenCalledOnce();
+  expect(modelVerifier.postMessage).toHaveBeenCalledOnce();
+  expect(verifier.postMessage).not.toHaveBeenCalled();
+});
+
+it.each([undefined, 'gpu-scene-plan'] as const)(
+  'refuses a model on a session without the playback capability (%s)',
+  async (compositionBackend) => {
+    const message = await createMessage();
+    const worker = new ReplyWorker(true, true);
+    const submit = vi.spyOn(worker, 'postMessage');
+    const session = createEffectRuntimeBrokerSession({
+      ...(compositionBackend ? { compositionBackend } : {}),
+      workerFactory: () => worker,
+    });
+    await expect(session.execute({ ...message, kind: 'prepareModel' })).resolves.toMatchObject({
+      kind: 'error',
+      code: 'inputRejected',
+    });
+    expect(submit).not.toHaveBeenCalled();
+  }
+);
+
+it('defers a model that is still in preparation when a real frame arrives', async () => {
+  const message = await createMessage();
+  const worker = new ReplyWorker(true, true);
+  const submit = vi.spyOn(worker, 'postMessage');
+  const modelStarted = Promise.withResolvers<void>();
+  const frameStarted = Promise.withResolvers<void>();
+  const releaseModel = Promise.withResolvers<void>();
+  const releaseFrame = Promise.withResolvers<void>();
+  const session = createEffectRuntimeBrokerSession({
+    compositionBackend: 'gpu-scene',
+    workerFactory: () => worker,
+    async prepare(request) {
+      if (request.kind === 'prepareModel') {
+        modelStarted.resolve();
+        await releaseModel.promise;
+      } else {
+        frameStarted.resolve();
+        await releaseFrame.promise;
+      }
+      return prepareEffectRuntimeWorkerRequest(request);
+    },
+  });
+  const model = session.execute({ ...message, kind: 'prepareModel' });
+  await modelStarted.promise;
+  const frame = session.execute({ ...message, requestId: 'foreground' });
+  await frameStarted.promise;
+  releaseModel.resolve();
+  await expect(model).resolves.toMatchObject({ kind: 'error', code: 'stale' });
+  expect(submit).not.toHaveBeenCalled();
+  expect(session.snapshot().consecutiveFailures).toBe(0);
+  releaseFrame.resolve();
+  await expect(frame).resolves.toMatchObject({ kind: 'frame', requestId: 'foreground' });
+  expect(submit).toHaveBeenCalledOnce();
+});
+
+it('keeps both foreground admissions while a model is waiting for its inputs', async () => {
+  const message = await createMessage();
+  const modelStarted = Promise.withResolvers<void>();
+  const bothFramesStarted = Promise.withResolvers<void>();
+  const releaseModel = Promise.withResolvers<void>();
+  const releaseFrames = Promise.withResolvers<void>();
+  let required = 0;
+  const session = createEffectRuntimeBrokerSession({
+    compositionBackend: 'gpu-scene',
+    workerFactory: () => new ReplyWorker(true, true),
+    async prepare(request) {
+      if (request.kind === 'prepareModel') {
+        modelStarted.resolve();
+        await releaseModel.promise;
+      } else {
+        if (++required === 2) bothFramesStarted.resolve();
+        await releaseFrames.promise;
+      }
+      return prepareEffectRuntimeWorkerRequest(request);
+    },
+  });
+  const model = session.execute({ ...message, kind: 'prepareModel' });
+  await modelStarted.promise;
+  const frames = [1, 2].map((n) => session.execute({ ...message, requestId: 'foreground-' + n }));
+  try {
+    const second = frames[1]!;
+    await expect(
+      Promise.race([
+        bothFramesStarted.promise.then(() => 'admitted'),
+        second.then((result) => (result.kind === 'error' ? result.code : result.kind)),
+      ])
+    ).resolves.toBe('admitted');
+    await expect(session.execute({ ...message, kind: 'prepareModel' })).resolves.toMatchObject({
+      code: 'stale',
+    });
+    releaseModel.resolve();
+    await expect(model).resolves.toMatchObject({ code: 'stale' });
+  } finally {
+    releaseModel.resolve();
+    releaseFrames.resolve();
+    await Promise.allSettled([model, ...frames]);
+  }
+  await expect(Promise.all(frames)).resolves.toEqual([
+    expect.objectContaining({ kind: 'frame', requestId: 'foreground-1' }),
+    expect.objectContaining({ kind: 'frame', requestId: 'foreground-2' }),
+  ]);
+});
+
+it('rechecks foreground priority after the renderer sends its ready reply', async () => {
+  const message = await createMessage();
+  const worker = new ReplyWorker(false, true);
+  const submit = vi.spyOn(worker, 'postMessage');
+  const modelPrepared = Promise.withResolvers<void>();
+  const framePrepared = Promise.withResolvers<void>();
+  const session = createEffectRuntimeBrokerSession({
+    compositionBackend: 'gpu-scene',
+    workerFactory: () => worker,
+    async prepare(request) {
+      const prepared = await prepareEffectRuntimeWorkerRequest(request);
+      queueMicrotask(
+        request.kind === 'prepareModel' ? modelPrepared.resolve : framePrepared.resolve
+      );
+      return prepared;
+    },
+  });
+  const model = session.execute({ ...message, kind: 'prepareModel' });
+  await modelPrepared.promise;
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const frame = session.execute({ ...message, requestId: 'foreground' });
+  await framePrepared.promise;
+  expect(submit).not.toHaveBeenCalled();
+  worker.onmessage?.(
+    new MessageEvent('message', {
+      data: { initialized: true, type: EFFECT_RUNTIME_WORKER_READY },
+    })
+  );
+  await expect(model).resolves.toMatchObject({ code: 'stale' });
+  await expect(frame).resolves.toMatchObject({ kind: 'frame', requestId: 'foreground' });
+  expect(submit).toHaveBeenCalledOnce();
+});
+
+it('preserves the required verifier startup code after an already-posted model resets the renderer', async () => {
+  const [modelInput, frameInput] = await Promise.all([
+    createMessage('Advisory effect'),
+    createMessage('Required effect'),
+  ]);
+  const requiredVerifier = new VerifierWorkerStub(false);
+  const modelVerifier = new VerifierWorkerStub();
+  const verifierWorkerFactory = vi.fn(() => modelVerifier).mockReturnValueOnce(requiredVerifier);
+  const worker = new ReplyWorker(true, true);
+  const posted = Promise.withResolvers<void>();
+  const post = vi.spyOn(worker, 'postMessage').mockImplementation(() => posted.resolve());
+  const session = createEffectRuntimeBrokerSession({
+    compositionBackend: 'gpu-scene',
+    workerFactory: () => worker,
+    verifierWorkerFactory,
+  });
+  const model = session.execute({ ...modelInput, kind: 'prepareModel' });
+  await posted.promise;
+  const frame = session.execute(frameInput);
+  worker.onerror?.(new Event('error') as ErrorEvent);
+  await expect(model).resolves.toMatchObject({ code: 'crashed' });
+  requiredVerifier.onmessageerror?.(new MessageEvent('messageerror'));
+  await expect(frame).resolves.toMatchObject({
+    requestId: frameInput.requestId,
+    code: 'circuitOpen',
+    startupFailureCode: 'malformed',
+  });
+  expect(post).toHaveBeenCalledOnce();
+});
+
+it('retires a cancelled model after verifier completion without posting to the renderer', async () => {
+  const [modelInput, frameInput] = await Promise.all([
+    createMessage('Future model'),
+    createMessage('Required frame'),
+  ]);
+  const verifying = Promise.withResolvers<void>();
+  const complete = Promise.withResolvers<void>();
+  const worker = new ReplyWorker(true, true);
+  const posted = vi.spyOn(worker, 'postMessage');
+  const session = createEffectRuntimeBrokerSession({
+    compositionBackend: 'gpu-scene',
+    workerFactory: () => worker,
+    verifierWorkerFactory: () => {
+      const verifier = new VerifierWorkerStub();
+      const verify = verifier.postMessage.getMockImplementation()!;
+      verifier.postMessage.mockImplementation((message) => {
+        if (message.digest !== modelInput.documentRef.id) verify(message);
+        else {
+          verifying.resolve();
+          void complete.promise.then(() => verify(message));
+        }
+      });
+      return verifier;
+    },
+  });
+  const interest = new AbortController();
+  const model = session.execute(
+    { ...modelInput, kind: 'prepareModel' },
+    { signal: interest.signal }
+  );
+  await verifying.promise;
+  interest.abort();
+  complete.resolve();
+  await expect(model).resolves.toMatchObject({ kind: 'error', code: 'stale' });
+  expect(posted).not.toHaveBeenCalled();
+  await expect(session.execute(frameInput)).resolves.toMatchObject({ kind: 'frame' });
+  expect(posted).toHaveBeenCalledOnce();
+});
+
+it('allows both required frames to finish while a model is waiting for authorization', async () => {
+  const message = await createMessage();
+  const offered = Promise.withResolvers<void>();
+  const authorize = Promise.withResolvers<boolean>();
+  const worker = new ReplyWorker(true, true);
+  const posted = vi.spyOn(worker, 'postMessage');
+  const session = createEffectRuntimeBrokerSession({
+    compositionBackend: 'gpu-scene',
+    workerFactory: () => worker,
+  });
+  const model = session.execute(
+    { ...message, kind: 'prepareModel', requestId: 'future' },
+    {
+      signal: new AbortController().signal,
+      authorize() {
+        offered.resolve();
+        return authorize.promise;
+      },
+    }
+  );
+  await offered.promise;
+  expect(posted).not.toHaveBeenCalled();
+  const required = ['first', 'second'].map((requestId) =>
+    session.execute({ ...message, requestId })
+  );
+  try {
+    await expect(Promise.all(required)).resolves.toEqual([
+      expect.objectContaining({ kind: 'frame', requestId: 'first' }),
+      expect.objectContaining({ kind: 'frame', requestId: 'second' }),
+    ]);
+    expect(posted).toHaveBeenCalledTimes(2);
+  } finally {
+    authorize.resolve(true);
+    await Promise.allSettled([model, ...required]);
+  }
+  await expect(model).resolves.toMatchObject({ kind: 'model-ready', requestId: 'future' });
+  expect(posted).toHaveBeenCalledTimes(3);
+});
+
+it('keeps the common renderer startup cause for the first required frame', async () => {
+  const message = await createMessage();
+  const requiredVerifier = new VerifierWorkerStub();
+  const modelVerifier = new VerifierWorkerStub(false);
+  const created = Promise.withResolvers<void>();
+  const verifierWorkerFactory = vi
+    .fn(() => {
+      created.resolve();
+      return modelVerifier;
+    })
+    .mockReturnValueOnce(requiredVerifier);
+  const worker = new ReplyWorker(false, true);
+  const session = createEffectRuntimeBrokerSession({
+    compositionBackend: 'gpu-scene',
+    workerFactory: () => worker,
+    verifierWorkerFactory,
+  });
+  const firstModel = session.execute({
+    ...message,
+    kind: 'prepareModel',
+    requestId: 'model-first',
+  });
+  await created.promise;
+  modelVerifier.onerror?.(new Event('error') as ErrorEvent);
+  await expect(firstModel).resolves.toMatchObject({ code: 'circuitOpen' });
+  expect(await firstModel).not.toHaveProperty('startupFailureCode');
+  worker.onmessageerror?.(new MessageEvent('messageerror'));
+  const nextModel = await session.execute({
+    ...message,
+    kind: 'prepareModel',
+    requestId: 'model-next',
+  });
+  expect(nextModel).toMatchObject({ code: 'circuitOpen' });
+  expect(nextModel).not.toHaveProperty('startupFailureCode');
+  await expect(session.execute(message)).resolves.toMatchObject({
+    code: 'circuitOpen',
+    startupFailureCode: 'malformed',
+  });
+  expect(await session.execute(message)).not.toHaveProperty('startupFailureCode');
+});
+
+it('counts failures only for the required frame circuit', async () => {
+  const message = await createMessage();
+  const worker = new ReplyWorker(true, true);
+  const respond = worker.postMessage.bind(worker);
+  vi.spyOn(worker, 'postMessage').mockImplementation((request) => {
+    if (!request?.requestId.startsWith('refuse')) {
+      respond(request);
+      return;
+    }
+    worker.onmessage?.(
+      new MessageEvent('message', {
+        data: {
+          type: EFFECT_RUNTIME_WORKER_RESPONSE,
+          result: {
+            kind: 'error',
+            code: 'resourceLimit',
+            effectInstanceId: request.effectInstanceId,
+            requestId: request.requestId,
+            sequenceId: request.sequenceId,
+            snapshotId: request.snapshotId,
+          },
+        },
+      })
+    );
+  });
+  const session = createEffectRuntimeBrokerSession({
+    compositionBackend: 'gpu-scene',
+    workerFactory: () => worker,
+  });
+  await expect(
+    session.execute({ ...message, requestId: 'refuse-advisory', kind: 'prepareModel' })
+  ).resolves.toMatchObject({ code: 'resourceLimit' });
+  await expect(
+    session.execute({ ...message, requestId: 'refuse-required-1' })
+  ).resolves.toMatchObject({ code: 'resourceLimit' });
+  await expect(
+    session.execute({ ...message, requestId: 'known-model', kind: 'prepareModel' })
+  ).resolves.toMatchObject({ kind: 'model-ready' });
+  expect(session.snapshot().consecutiveFailures).toBe(1);
+  await expect(
+    session.execute({ ...message, requestId: 'refuse-required-2' })
+  ).resolves.toMatchObject({ code: 'resourceLimit' });
+  expect(session.snapshot().consecutiveFailures).toBe(2);
+  await expect(session.execute({ ...message, requestId: 'required' })).resolves.toMatchObject({
+    kind: 'frame',
+    requestId: 'required',
+  });
+});
+
+it('verifies two distinct required documents while advisory verification is held', async () => {
+  const [modelInput, firstInput, secondInput] = await Promise.all([
+    createMessage('Advisory effect'),
+    createMessage('First required effect'),
+    createMessage('Second required effect'),
+  ]);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const session = createEffectRuntimeBrokerSession({
+    compositionBackend: 'gpu-scene',
+    workerFactory: () => new ReplyWorker(true, true),
+    verifierWorkerFactory: () => {
+      const worker = new VerifierWorkerStub();
+      const dispatch = worker.postMessage.getMockImplementation()!;
+      worker.postMessage.mockImplementation((message) => {
+        if (message.digest !== modelInput.documentRef.id) dispatch(message);
+        else {
+          entered.resolve();
+          void release.promise.then(() => dispatch(message));
+        }
+      });
+      return worker;
+    },
+  });
+  const model = session.execute({ ...modelInput, requestId: 'advisory', kind: 'prepareModel' });
+  await entered.promise;
+  const first = session.execute({ ...firstInput, requestId: 'required-1' });
+  const second = session.execute({ ...secondInput, requestId: 'required-2' });
+  try {
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      expect.objectContaining({ kind: 'frame', requestId: 'required-1' }),
+      expect.objectContaining({ kind: 'frame', requestId: 'required-2' }),
+    ]);
+  } finally {
+    release.resolve();
+    await model;
+  }
+});
+
+it('recovers a required frame when a model retires the renderer before that frame was sent', async () => {
+  const [modelInput, frameInput] = await Promise.all([
+    createMessage('Advisory effect'),
+    createMessage('Required effect'),
+  ]);
+  const modelSent = Promise.withResolvers<void>();
+  const requiredPrepared = Promise.withResolvers<void>();
+  const initial = new ReplyWorker(true, true);
+  const replacement = new ReplyWorker(true, true);
+  initial.postMessage = vi.fn(() => modelSent.resolve());
+  const submitRequired = vi.spyOn(replacement, 'postMessage');
+  const factory = vi.fn().mockReturnValueOnce(initial).mockReturnValueOnce(replacement);
+  const session = createEffectRuntimeBrokerSession({
+    compositionBackend: 'gpu-scene',
+    workerFactory: factory,
+    async prepare(request) {
+      const prepared = await prepareEffectRuntimeWorkerRequest(request);
+      if (request.kind !== 'prepareModel') queueMicrotask(requiredPrepared.resolve);
+      return prepared;
+    },
+  });
+  vi.useFakeTimers();
+  try {
+    const model = session.execute({ ...modelInput, kind: 'prepareModel', requestId: 'advisory' });
+    await modelSent.promise;
+    const required = session.execute({ ...frameInput, requestId: 'required' });
+    await requiredPrepared.promise;
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(EFFECT_RUNTIME_RESOURCE_LIMITS.renderTimeoutMs);
+    await expect(model).resolves.toMatchObject({ kind: 'error', code: 'timeout' });
+    await expect(required).resolves.toMatchObject({ kind: 'frame', requestId: 'required' });
+    expect(initial.terminate).toHaveBeenCalledOnce();
+    expect(submitRequired).toHaveBeenCalledOnce();
+    expect(session.snapshot().consecutiveFailures).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+async function createMessage(label?: string): Promise<EffectRuntimeRenderMessage> {
+  const document = createAnimationDocument(10, 10);
+  const documentSource = JSON.stringify(label ? { ...document, label: { en: label } } : document);
   const documentSha256 = await createHash('sha256')
     .update(new TextEncoder().encode(documentSource))
     .digest('hex');
@@ -450,15 +1099,35 @@ it('refuses a retired oversized GPU plan and releases every transferred resource
 
 it('verifies cold packages through the off-main verifier worker and skips it on exact local cache hits', async () => {
   const message = await createMessage();
+  const following = { ...message, requestId: 'request-2', sequenceId: 2 };
   const verifierWorker = new VerifierWorkerStub();
   const verifierWorkerFactory = vi.fn(() => verifierWorker);
+  const verification = Promise.withResolvers<{ digest: string; job: number; source: string }>();
+  verifierWorker.postMessage.mockImplementation((request) => verification.resolve(request));
+  const prepare = vi.fn(prepareEffectRuntimeWorkerRequest);
   const session = createEffectRuntimeBrokerSession({
-    prepare: vi.fn().mockResolvedValue(createWorkerRequest()),
+    prepare,
     verifierWorkerFactory,
-    workerFactory: () => new ReplyWorker(),
+    workerFactory: () => new ReplyWorker(true, true),
   });
 
-  await expect(session.execute(message)).resolves.toMatchObject({ kind: 'frame' });
+  const first = session.execute(message);
+  const second = session.execute(following);
+  const { digest, job, source } = await verification.promise;
+  expect(session.snapshot().activeRequests).toBe(2);
+  verifierWorker.onmessage?.(
+    new MessageEvent('message', {
+      data: {
+        digest,
+        document: await verifyRuntimeAnimationSource(source, digest),
+        job,
+        type: 'sniptale:effect-runtime:verifier-response',
+      },
+    })
+  );
+  await expect(first).resolves.toMatchObject({ kind: 'frame', requestId: message.requestId });
+  await expect(second).resolves.toMatchObject({ kind: 'frame', requestId: following.requestId });
+  expect(prepare.mock.calls[0]![0].document).toBe(prepare.mock.calls[1]![0].document);
   await expect(session.execute(message)).resolves.toMatchObject({ kind: 'frame' });
   expect(verifierWorkerFactory).toHaveBeenCalledOnce();
   expect(verifierWorker.postMessage).toHaveBeenCalledOnce();
@@ -770,11 +1439,8 @@ it.each([false, true])(
     renderer.postMessage = vi.fn();
     const factory = vi.fn(() => renderer);
     const verifier = new VerifierWorkerStub();
-    const bothVerifying = Promise.withResolvers<void>();
-    let pendingChecks = 0;
-    verifier.postMessage.mockImplementation(() => {
-      if (++pendingChecks === 2) bothVerifying.resolve();
-    });
+    const verificationStarted = Promise.withResolvers<void>();
+    verifier.postMessage.mockImplementation(() => verificationStarted.resolve());
     const prepare = vi.fn().mockResolvedValue(createWorkerRequest());
     const session = createEffectRuntimeBrokerSession({
       compositionBackend: 'gpu-scene',
@@ -785,7 +1451,9 @@ it.each([false, true])(
 
     const first = session.execute(message);
     const second = session.execute(message);
-    await bothVerifying.promise;
+    await verificationStarted.promise;
+    expect(session.snapshot().activeRequests).toBe(2);
+    expect(verifier.postMessage).toHaveBeenCalledOnce();
     renderer.onmessageerror?.(new MessageEvent('messageerror'));
     const next = nextRequestFirst ? session.execute(message) : null;
     const primary = await (next ?? first);

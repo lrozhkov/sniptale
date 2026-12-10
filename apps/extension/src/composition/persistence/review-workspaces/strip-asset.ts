@@ -248,6 +248,37 @@ export function stripReviewAssetReference(
   let cursor = workspace.cursor;
   const history = workspace.history.flatMap<VideoWorkspace['history'][number]>(
     (operation, index) => {
+      if (operation.target === 'timelineDeleteBatch') {
+        const before = stripContent(operation.before, assetId, removedSnapshots);
+        const after = stripContent(operation.after, assetId, removedSnapshots);
+        if (JSON.stringify(before) === JSON.stringify(after)) {
+          const {
+            target: _target,
+            edits,
+            before: _before,
+            after: _after,
+            ...metadataAndFlags
+          } = operation;
+          if (edits.length === 1) {
+            return [
+              {
+                ...metadataAndFlags,
+                target: 'edit',
+                before: edits[0]!.before,
+                after: null,
+              },
+            ];
+          }
+          return [
+            {
+              ...metadataAndFlags,
+              target: 'editBatch',
+              operations: edits,
+            },
+          ];
+        }
+        return [{ ...operation, before, after }];
+      }
       if (operation.target !== 'advancedContent') return [operation];
       const before = stripContent(operation.before, assetId, removedSnapshots);
       const after = stripContent(operation.after, assetId, removedSnapshots);

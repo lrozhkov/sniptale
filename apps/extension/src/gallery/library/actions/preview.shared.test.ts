@@ -35,6 +35,7 @@ const {
   buildEditorUrlMock,
   openGalleryPageMock,
   openScenarioEditorPageMock,
+  readScenarioViewingSnapshotMock,
   openVideoEditorPageMock,
 } = vi.hoisted(() => ({
   preparePublicationMock: vi.fn(),
@@ -60,6 +61,7 @@ const {
   }),
   openGalleryPageMock: vi.fn(),
   openScenarioEditorPageMock: vi.fn(),
+  readScenarioViewingSnapshotMock: vi.fn(),
   openVideoEditorPageMock: vi.fn(),
 }));
 
@@ -115,6 +117,13 @@ vi.mock('../../../platform/navigation/extension-pages/index', async (importOrigi
   openScenarioEditorPage: openScenarioEditorPageMock,
   openVideoEditorPage: openVideoEditorPageMock,
   openWebSnapshotViewerPage: vi.fn(),
+}));
+
+vi.mock('../../../composition/persistence/scenario/projects/viewing', async (original) => ({
+  ...(await original<
+    typeof import('../../../composition/persistence/scenario/projects/viewing')
+  >()),
+  readScenarioViewingSnapshot: readScenarioViewingSnapshotMock,
 }));
 
 vi.mock('../../../composition/persistence/scenario/export-artifacts', () => ({
@@ -384,7 +393,7 @@ it.each(['missing', 'revision', 'read-failed'] as const)(
   }
 );
 
-function verifyOpenInEditorFlow() {
+async function verifyOpenInEditorFlow() {
   openInEditor(createMediaItem({ id: 'asset-1', kind: 'image' }));
   openInEditor(createMediaItem({ id: 'asset-2', kind: 'recording' }));
   openInEditor(
@@ -401,7 +410,15 @@ function verifyOpenInEditorFlow() {
       },
     })
   );
-  openInEditor(createScenarioItem({ entityId: 'project-1', id: 'scenario:project-1' }));
+  const scenario = createScenarioItem({ entityId: 'project-1', id: 'scenario:project-1' });
+  await openInEditor({
+    ...scenario,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 3, trashedAt: 3 },
+  });
+  expect(readScenarioViewingSnapshotMock).not.toHaveBeenCalled();
+  readScenarioViewingSnapshotMock.mockResolvedValueOnce({ revision: 1, project: {} });
+  await openInEditor(scenario);
+  expect(readScenarioViewingSnapshotMock).toHaveBeenCalledExactlyOnceWith('project-1');
   openInEditor(createVideoProjectItem({ entityId: 'video-project-1' }));
   openInEditor(
     createVideoProjectItem({ entityId: 'invalid-project', unavailableReason: 'invalid' })
@@ -442,7 +459,10 @@ describe('gallery preview shared actions', () => {
     'surfaces preview download and copy failures through the banner owner seam',
     verifyPreviewErrorBannerFlow
   );
-  it('opens only image assets in the editor flow', verifyOpenInEditorFlow);
+  it(
+    'opens supported editor routes and admits the active Scenario before navigation',
+    verifyOpenInEditorFlow
+  );
   it(
     'downloads the immutable original, restores it in place, and saves copies with a new id',
     verifyOriginalAndCopyActions

@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import { getVoiceInputProviderErrorKey } from '../../../../composition/voice-input/provider-error-copy';
+import { ProductModalBody } from '@sniptale/ui/product-modal';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { AlertCircle, ChevronDown, Download, Info, Mic, Square } from 'lucide-react';
+import { AlertCircle, Download, History, Mic, Square } from 'lucide-react';
 import { AudioAmplitudeBars } from '@sniptale/ui/audio-amplitude-bars';
 import { ProductSelect } from '@sniptale/ui/product-form-controls';
 import { usePushToTalk } from '@sniptale/ui/voice-input/use-push-to-talk';
@@ -8,9 +10,12 @@ import { translate, type TranslationKey } from '../../../../platform/i18n';
 import {
   settingsCompactWorkbenchClassName,
   SettingsControlRow,
+  SettingsEditorDialog,
+  SettingsGroup,
   settingsSectionClassName,
 } from '../../../section-surface';
 import { SettingsDraftTextarea } from '../../../section-surface/draft-textarea';
+import { InformationDisclosure } from '../../../../ui/compact-inspector-controls/disclosure';
 import { VoiceModelPreferences } from './model-preferences';
 import { VoiceInputHistoryPanel } from './history';
 import type { VoiceInputSettingsController } from './controller-contract';
@@ -73,6 +78,11 @@ function fallbackDescriptionKey(value: string): TranslationKey {
   return keys[value] ?? 'settings.voiceInput.fallbackLocalUnavailable';
 }
 
+const statusCardClassName = [
+  'grid min-h-7 min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)]',
+  'items-baseline gap-x-3 gap-y-0.5 py-1.5',
+].join(' ');
+
 function StatusCard(props: {
   label: string;
   value: string;
@@ -80,25 +90,25 @@ function StatusCard(props: {
   error?: boolean;
 }) {
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 py-1.5">
-      <p className="text-[13px] font-normal leading-[18px] text-[var(--sniptale-color-text-muted)]">
+    <div className={statusCardClassName}>
+      <dt className="text-[13px] font-normal leading-[18px] text-[var(--sniptale-color-text-secondary)]">
         {props.label}
-      </p>
-      <div
+      </dt>
+      <dd
         className={[
-          'flex items-center justify-end gap-2 text-[13px] leading-[18px]',
-          'text-[var(--sniptale-color-text-primary)]',
+          'm-0 flex items-center justify-end gap-1.5 text-[13px] leading-[18px] tabular-nums',
+          props.error
+            ? 'text-[var(--sniptale-color-danger)]'
+            : 'text-[var(--sniptale-color-text-primary)]',
         ].join(' ')}
       >
-        {props.error ? (
-          <AlertCircle aria-hidden="true" className="h-4 w-4 text-[var(--sniptale-color-danger)]" />
-        ) : null}
-        {props.value}
-      </div>
+        {props.error ? <AlertCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /> : null}
+        <span>{props.value}</span>
+      </dd>
       {props.description ? (
-        <p className="col-span-2 text-xs leading-4 text-[var(--sniptale-color-text-muted)]">
+        <dd className="col-span-2 m-0 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
           {props.description}
-        </p>
+        </dd>
       ) : null}
     </div>
   );
@@ -207,8 +217,8 @@ function VoiceInputStatusGrid({ controller }: { controller: VoiceInputSettingsCo
     : null;
 
   return (
-    <div
-      className={`${settingsCompactWorkbenchClassName} grid divide-y divide-[var(--sniptale-color-border-subtle)]`}
+    <dl
+      className="m-0 grid divide-y divide-[var(--sniptale-color-border-subtle)]"
       aria-live="polite"
     >
       {controller.preferences.backend === 'browser' ? (
@@ -253,7 +263,7 @@ function VoiceInputStatusGrid({ controller }: { controller: VoiceInputSettingsCo
           .join(' · ')}
         error={controller.status.snapshot.phase === 'error'}
       />
-    </div>
+    </dl>
   );
 }
 
@@ -452,6 +462,51 @@ function VoiceInputActions({
   );
 }
 
+const testControlBarClassName = [
+  'flex flex-wrap items-center gap-3 rounded-[4px] border border-[var(--sniptale-color-border-soft)] p-2.5',
+  'bg-[color:color-mix(in_srgb,var(--sniptale-color-surface-canvas)_35%,var(--sniptale-color-surface-panel)_65%)]',
+].join(' ');
+
+function resolveTestStatus(args: {
+  active: boolean;
+  pending: boolean;
+  phase: VoiceInputSettingsController['status']['snapshot']['phase'];
+  microphoneAccess: VoiceInputSettingsController['status']['microphoneAccess'];
+  soundDetected: boolean;
+}): { label: string; tone: 'idle' | 'active' | 'detected' | 'error' } {
+  if (args.pending) {
+    return { label: translate(statusKey(args.phase)), tone: 'active' };
+  }
+  if (args.active) {
+    if (args.phase === 'listening') {
+      return {
+        label: translate(
+          args.soundDetected
+            ? 'settings.voiceInput.signalDetected'
+            : 'settings.voiceInput.signalListening'
+        ),
+        tone: args.soundDetected ? 'detected' : 'active',
+      };
+    }
+    return { label: translate(statusKey(args.phase)), tone: 'active' };
+  }
+  if (args.phase === 'error') {
+    return { label: translate('settings.voiceInput.phaseError'), tone: 'error' };
+  }
+  if (args.microphoneAccess !== 'granted') {
+    const error =
+      args.microphoneAccess === 'denied' ||
+      args.microphoneAccess === 'no-device' ||
+      args.microphoneAccess === 'device-busy' ||
+      args.microphoneAccess === 'unavailable';
+    return {
+      label: translate(statusKey(args.microphoneAccess)),
+      tone: error ? 'error' : 'idle',
+    };
+  }
+  return { label: translate('settings.voiceInput.signalIdle'), tone: 'idle' };
+}
+
 function VoiceInputLevelMeter({
   active,
   level,
@@ -477,8 +532,8 @@ function VoiceInputLevelMeter({
       aria-valuenow={percent}
       aria-valuetext={signalStatus}
       className={
-        'relative flex h-10 items-center justify-center overflow-hidden rounded-[4px] ' +
-        'bg-[var(--sniptale-color-surface-input)] px-10'
+        'flex h-8 min-w-[140px] flex-1 items-center justify-center overflow-hidden ' +
+        'rounded-[4px] bg-[var(--sniptale-color-surface-input)] px-3'
       }
       role="meter"
     >
@@ -488,9 +543,6 @@ function VoiceInputLevelMeter({
         peaks={peaks}
         soundDetected={soundDetected}
       />
-      <output className="absolute right-3 text-xs tabular-nums text-[var(--sniptale-color-text-muted)]">
-        {percent}%
-      </output>
     </div>
   );
 }
@@ -505,6 +557,29 @@ function VoiceInputTestPanel({
   controller: VoiceInputSettingsController;
 }) {
   const transcript = `${controller.transcript.finalText}${controller.transcript.interimText}`;
+  const normalizedLevel = Math.max(0, Math.min(1, controller.status.audioLevel));
+  const soundDetected = active && normalizedLevel >= 0.04;
+  const testStatus = resolveTestStatus({
+    active,
+    pending,
+    phase: controller.status.snapshot.phase,
+    microphoneAccess: controller.status.microphoneAccess,
+    soundDetected,
+  });
+  const statusDotClass =
+    testStatus.tone === 'detected'
+      ? 'bg-[var(--sniptale-color-accent)]'
+      : testStatus.tone === 'error'
+        ? 'bg-[var(--sniptale-color-danger)]'
+        : testStatus.tone === 'active'
+          ? 'bg-[var(--sniptale-color-text-primary)]'
+          : 'bg-[var(--sniptale-color-text-dim)]';
+  const statusTextClass =
+    testStatus.tone === 'error'
+      ? 'text-[var(--sniptale-color-danger)]'
+      : testStatus.tone === 'detected' || testStatus.tone === 'active'
+        ? 'text-[var(--sniptale-color-text-primary)]'
+        : 'text-[var(--sniptale-color-text-secondary)]';
   const installAvailable =
     !active &&
     controller.status.microphoneAccess === 'granted' &&
@@ -513,53 +588,55 @@ function VoiceInputTestPanel({
     (controller.status.snapshot.localAvailability === 'downloadable' ||
       controller.status.snapshot.localAvailability === 'downloading');
   return (
-    <div className={`${settingsCompactWorkbenchClassName} @container/voice-test`}>
-      <div className="grid grid-cols-2 gap-4" data-ui="settings.voice.test-grid">
-        <div className="min-w-0 space-y-2" data-ui="settings.voice.microphone-test">
-          <h2
-            className={[
-              'text-[14px] leading-5 font-[var(--sniptale-font-weight-interface-heading)]',
-              'text-[var(--sniptale-color-text-secondary)]',
-            ].join(' ')}
-          >
-            {translate('settings.voiceInput.testTitle')}
-          </h2>
-          <VoiceInputLevelMeter
-            active={active}
-            level={controller.status.audioLevel}
-            peaks={controller.status.audioPeaks}
-          />
+    <SettingsGroup
+      title={translate('settings.voiceInput.testTitle')}
+      className={settingsCompactWorkbenchClassName}
+    >
+      <div className="space-y-3 px-2 pt-1" data-ui="settings.voice.test-workbench">
+        <div className={testControlBarClassName} data-ui="settings.voice.microphone-test">
           <VoiceInputActions
             active={active}
             controller={controller}
             installAvailable={installAvailable}
             pending={pending}
           />
-        </div>
-        <div
-          className={
-            'flex min-w-0 flex-col gap-2 pt-[26px] text-[13px] leading-[18px] ' +
-            'text-[var(--sniptale-color-text-secondary)]'
-          }
-        >
-          <SettingsDraftTextarea
-            label={translate('settings.voiceInput.textareaLabel')}
-            className="!min-h-28 w-full !text-[13px] !leading-5"
-            placeholder={translate('settings.voiceInput.textareaPlaceholder')}
-            readOnly={active || pending}
-            value={transcript}
-            onChange={(event) => controller.transcript.setFinalText(event.target.value)}
+          <VoiceInputLevelMeter
+            active={active}
+            level={controller.status.audioLevel}
+            peaks={controller.status.audioPeaks}
           />
+          <span
+            data-ui="settings.voice.test-status"
+            role="status"
+            className={`inline-flex shrink-0 items-center gap-1.5 text-xs leading-4 ${statusTextClass}`}
+          >
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 shrink-0 rounded-full ${statusDotClass}`}
+            />
+            <span>{testStatus.label}</span>
+          </span>
         </div>
+        <SettingsDraftTextarea
+          label={translate('settings.voiceInput.textareaLabel')}
+          className="!min-h-24 w-full !text-[13px] !leading-5"
+          placeholder={translate('settings.voiceInput.textareaPlaceholder')}
+          readOnly={active || pending}
+          value={transcript}
+          onChange={(event) => controller.transcript.setFinalText(event.target.value)}
+        />
       </div>
-    </div>
+    </SettingsGroup>
   );
 }
 
 export function VoiceInputSettingsContent(controller: VoiceInputSettingsController) {
+  const [historyOpen, setHistoryOpen] = useState(false);
   const active = isActive(controller);
   const phase = controller.status.snapshot.phase;
   const pending = phase === 'stopping' || phase === 'processing-asr' || phase === 'processing-text';
+  const showModelHistory =
+    controller.preferences.enabled !== false && controller.preferences.backend === 'model';
   return (
     <section className={settingsSectionClassName}>
       <ErrorNotice
@@ -568,68 +645,72 @@ export function VoiceInputSettingsContent(controller: VoiceInputSettingsControll
         errorCode={controller.status.snapshot.errorCode}
       />
 
-      <div
-        className={
-          controller.preferences.enabled !== false && controller.preferences.backend === 'model'
-            ? 'grid grid-cols-[minmax(0,1fr)_minmax(240px,300px)] items-start gap-4'
-            : ''
-        }
-        data-ui="settings.voice.layout"
-      >
-        <div className="min-w-0 space-y-4">
+      <div className="min-w-0 space-y-4" data-ui="settings.voice.layout">
+        <SettingsGroup className={settingsCompactWorkbenchClassName}>
           <VoiceModelPreferences
             controller={controller}
             disabled={active || pending || controller.preferences.saving}
           />
           {controller.preferences.enabled !== false ? (
-            <>
+            <div className="pt-1">
               <VoiceInputPreferencesPanel active={active || pending} controller={controller} />
-              <VoiceInputTestPanel active={active} pending={pending} controller={controller} />
-              <details className={`${settingsCompactWorkbenchClassName} group/voice-status`}>
-                <summary
-                  className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-[4px] px-2
-          text-[13px] leading-[18px] text-[var(--sniptale-color-text-secondary)]
-          hover:bg-[var(--sniptale-color-surface-hover)] [&::-webkit-details-marker]:hidden"
-                >
-                  <Info size={16} aria-hidden="true" className="shrink-0" />
-                  <span className="min-w-0 flex-1">
-                    {translate('settings.voiceInput.diagnosticsTitle')}
-                  </span>
-                  <ChevronDown
-                    size={14}
-                    aria-hidden="true"
-                    className="group-open/voice-status:rotate-180"
-                  />
-                </summary>
-                <div className="pl-[30px] pr-2 pt-2">
-                  <VoiceInputStatusGrid controller={controller} />
-                  {controller.preferences.backend === 'browser' ? (
-                    <div className="space-y-1 pt-2 text-xs leading-5 text-[var(--sniptale-color-text-secondary)]">
-                      <p>{translate('settings.voiceInput.localDisclosure')}</p>
-                      <p>{translate('settings.voiceInput.browserDisclosure')}</p>
-                    </div>
-                  ) : null}
-                </div>
-              </details>
-            </>
+            </div>
           ) : null}
-        </div>
-        {controller.preferences.enabled !== false && controller.preferences.backend === 'model' ? (
-          <aside
-            className={[
-              'sticky top-0 flex h-[calc(100dvh-124px)] min-h-0 min-w-0 flex-col overflow-hidden border-l pl-4',
-              'border-[var(--sniptale-color-border-subtle)]',
-            ].join(' ')}
-            aria-label={translate('settings.voiceInput.historyTitle')}
-          >
+        </SettingsGroup>
+        {controller.preferences.enabled !== false ? (
+          <>
+            {showModelHistory ? (
+              <SettingsGroup className={settingsCompactWorkbenchClassName}>
+                <SettingsControlRow
+                  label={translate('settings.voiceInput.historyTitle')}
+                  valueClassName="flex justify-start"
+                >
+                  <ProductActionButton
+                    compact
+                    tone="secondary"
+                    type="button"
+                    data-ui="settings.voice.history-open"
+                    onClick={() => setHistoryOpen(true)}
+                  >
+                    <History aria-hidden="true" className="h-4 w-4" />
+                    {translate('settings.voiceInput.historyOpen')}
+                  </ProductActionButton>
+                </SettingsControlRow>
+              </SettingsGroup>
+            ) : null}
+            <SettingsGroup className={settingsCompactWorkbenchClassName}>
+              <InformationDisclosure label={translate('settings.voiceInput.diagnosticsTitle')}>
+                <VoiceInputStatusGrid controller={controller} />
+                {controller.preferences.backend === 'browser' ? (
+                  <div className="space-y-1 pt-2 text-xs leading-5 text-[var(--sniptale-color-text-secondary)]">
+                    <p>{translate('settings.voiceInput.localDisclosure')}</p>
+                    <p>{translate('settings.voiceInput.browserDisclosure')}</p>
+                  </div>
+                ) : null}
+              </InformationDisclosure>
+            </SettingsGroup>
+            <VoiceInputTestPanel active={active} pending={pending} controller={controller} />
+          </>
+        ) : null}
+      </div>
+
+      {showModelHistory ? (
+        <SettingsEditorDialog
+          isOpen={historyOpen}
+          onClose={() => setHistoryOpen(false)}
+          title={translate('settings.voiceInput.historyTitle')}
+          width="520px"
+        >
+          <ProductModalBody compact className="flex flex-col">
             <VoiceInputHistoryPanel
+              hideHeading
               showRetry={controller.preferences.backend === 'model'}
               refreshToken={phase}
               canRetry={controller.models.transcriptionSelectionId !== null}
             />
-          </aside>
-        ) : null}
-      </div>
+          </ProductModalBody>
+        </SettingsEditorDialog>
+      ) : null}
     </section>
   );
 }

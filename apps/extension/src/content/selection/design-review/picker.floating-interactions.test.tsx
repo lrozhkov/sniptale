@@ -16,6 +16,9 @@ vi.mock('../../../platform/i18n/catalog-transport', () => ({
 beforeAll(() => prepareContentTranslations('ru'));
 import { CompactSelect } from '../../../ui/compact-inspector-controls';
 import { CompactColorSelector } from '../../../ui/color-selector';
+import { BoxSection } from '../../overlay/design-review/settings/sections/frame';
+import { TextSection } from '../../overlay/design-review/settings/sections/text';
+import type { DesignReviewActions, DesignReviewViewState } from '../../overlay/design-review/types';
 import { initializeContentUiRoots } from '../../platform/dom-host';
 import { installContentUiActivationBridge } from '../../runtime/ui-activation-bridge';
 
@@ -190,4 +193,207 @@ it('keeps a color picker Apply click inside the selected element inspector', asy
     projection
   );
   expect(onChange).toHaveBeenCalledWith('#123456');
+});
+
+it.each([
+  ['z-index', BoxSection, '[data-ui="content.design-review.z-index"] input', '', '42'],
+  [
+    'line-height',
+    TextSection,
+    '[data-field-label="Высота строки"] input',
+    '1.37',
+    'calc(1em + 2px)',
+  ],
+  ['letter-spacing', TextSection, '[data-field-label="Интервал букв"] input', '-0.25em', '2px'],
+] as const)(
+  'gives focused %s input first Escape cancel precedence over picker capture and guards IME',
+  (property, Section, selector, original, draft) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const contentHost = document.createElement('div');
+    const contentRoot = contentHost.attachShadow({ mode: 'open' });
+    document.body.append(contentHost);
+    initializeContentUiRoots(contentRoot);
+
+    const popover = document.createElement('aside');
+    popover.dataset['ui'] = 'content.design-review.popover';
+    const mount = document.createElement('div');
+    popover.append(mount);
+    contentRoot.append(popover);
+
+    const selected = makeVisible(document.createElement('div'));
+    document.body.append(selected);
+    const onInspectorDismissRequested = vi.fn(() => true);
+    const updateValue = vi.fn();
+    pickerRuntime = startDesignReviewPicker({
+      hasInspector: () => true,
+      onDisableRequested: vi.fn(),
+      onInspectorDismissRequested,
+      onSelection: vi.fn(),
+    });
+    expect(pickerRuntime.selectElement(selected)).toBe(true);
+
+    const actions: DesignReviewActions = {
+      close: vi.fn(),
+      comment: {
+        commit: vi.fn(() => true),
+        endComposition: vi.fn(),
+        startComposition: vi.fn(),
+        updateDraft: vi.fn(),
+      },
+      copyElement: vi.fn(async () => true),
+      copyPath: vi.fn(async () => undefined),
+      delete: vi.fn(),
+      navigateElement: vi.fn(),
+      resetValue: vi.fn(),
+      selectAction: vi.fn(),
+      setSettingsOpen: vi.fn(),
+      text: { edit: vi.fn(), reset: vi.fn() },
+      updateValue,
+      updateValues: vi.fn(),
+      voice: { cancel: vi.fn(), start: vi.fn(), stop: vi.fn() },
+    };
+    const state: DesignReviewViewState = {
+      action: 'refine',
+      anchor: null,
+      comment: { commitFailed: false, draft: '', marker: null },
+      defaultValues: {
+        height: '50px',
+        width: '100px',
+        'z-index': 'auto',
+        'line-height': '1.37',
+        'letter-spacing': '-0.25em',
+      },
+      draftPatch: { declarations: [] },
+      modifiedProperties: [],
+      selection: {
+        domPath: 'div',
+        element: selected,
+        kind: 'block',
+        patch: { declarations: [] },
+        selectorLabel: 'div',
+        tagName: 'div',
+        textPreview: '',
+      },
+      settingsOpen: true,
+      text: { editable: false, modified: false, preview: '', resettable: false },
+      treeNavigation: { child: null, parent: null },
+      values: {
+        height: '50px',
+        width: '100px',
+        'z-index': 'auto',
+        'line-height': '1.37',
+        'letter-spacing': '-0.25em',
+      },
+      voice: {
+        active: false,
+        audioLevel: 0,
+        caretPosition: null,
+        errorCode: null,
+        pending: false,
+        phase: 'idle',
+      },
+    };
+
+    reactRoot = createRoot(mount);
+    act(() => {
+      reactRoot?.render(<Section actions={actions} disabled={false} state={state} />);
+    });
+    const input = contentRoot.querySelector<HTMLInputElement>(selector)!;
+    const setVal = (value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    };
+
+    act(() => {
+      input.focus();
+      setVal(draft);
+    });
+    expect(contentRoot.activeElement).toBe(input);
+
+    // IME composing Escape must neither cancel the draft nor dismiss the inspector.
+    const imeEscape = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      isComposing: true,
+      key: 'Escape',
+    });
+    act(() => {
+      input.dispatchEvent(imeEscape);
+    });
+    expect(input.value).toBe(draft);
+    expect(contentRoot.activeElement).toBe(input);
+    expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+    expect(updateValue).not.toHaveBeenCalled();
+
+    // First real Escape cancels the draft locally and retains the inspector.
+    const firstEscape = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      key: 'Escape',
+    });
+    act(() => {
+      input.dispatchEvent(firstEscape);
+    });
+    expect(input.value).toBe(original);
+    if (property === 'z-index') expect(input.placeholder).toBe('—');
+    expect(contentRoot.activeElement).not.toBe(input);
+    expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+    expect(updateValue).not.toHaveBeenCalled();
+
+    // Subsequent Escape follows normal picker behavior and dismisses the inspector.
+    const secondEscape = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      key: 'Escape',
+    });
+    act(() => {
+      popover.dispatchEvent(secondEscape);
+    });
+    expect(onInspectorDismissRequested).toHaveBeenCalledOnce();
+    vi.unstubAllGlobals();
+  }
+);
+
+it('guards composing computed search from capture Escape even if the browser omits IME flags', () => {
+  const contentHost = document.createElement('div');
+  const contentRoot = contentHost.attachShadow({ mode: 'open' });
+  document.body.append(contentHost);
+  initializeContentUiRoots(contentRoot);
+  const inspector = document.createElement('aside');
+  inspector.dataset['ui'] = 'content.design-review.tool-panel';
+  const search = document.createElement('div');
+  search.dataset['ui'] = 'content.design-review.computed-filter';
+  const input = document.createElement('input');
+  input.type = 'search';
+  search.append(input);
+  inspector.append(search);
+  contentRoot.append(inspector);
+
+  const onInspectorDismissRequested = vi.fn(() => true);
+  pickerRuntime = startDesignReviewPicker({
+    hasInspector: () => true,
+    onDisableRequested: vi.fn(),
+    onInspectorDismissRequested,
+    onSelection: vi.fn(),
+  });
+  input.focus();
+  expect(contentRoot.activeElement).toBe(input);
+  input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, composed: true }));
+  const escape = () =>
+    new KeyboardEvent('keydown', {
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+      key: 'Escape',
+    });
+  const composingEscape = escape();
+  input.dispatchEvent(composingEscape);
+  expect(composingEscape.defaultPrevented).toBe(false);
+  expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+  input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, composed: true }));
+  input.dispatchEvent(escape());
+  expect(onInspectorDismissRequested).toHaveBeenCalledOnce();
 });

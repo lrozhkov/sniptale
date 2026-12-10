@@ -1,4 +1,6 @@
+import { getDocumentFloatingEscapeStack } from '@sniptale/ui/floating-interactions/dismissal';
 import type { EditorKeyboardAction, EditorKeyboardResolverOptions } from './keyboard-types';
+import { isSelectAllShortcut } from '../../../features/keyboard-shortcuts/hotkeys';
 import { resolveEditorKeyboardNudge } from './keyboard-nudge';
 import {
   resolveEditorEnterKeyboardAction,
@@ -13,6 +15,14 @@ export function resolveEditorKeyboardAction(
   options: EditorKeyboardResolverOptions
 ): EditorKeyboardAction {
   if (!options.hasCanvas) {
+    return 'ignore';
+  }
+
+  if (
+    options.key === 'Escape' &&
+    typeof document !== 'undefined' &&
+    getDocumentFloatingEscapeStack(document).size() > 0
+  ) {
     return 'ignore';
   }
 
@@ -42,6 +52,12 @@ export function resolveEditorKeyboardAction(
       return modified ? 'ignore' : 'exit-text-edit';
     }
     return options.key === 'Escape' ? resolveEditorFallbackKeyboardAction(options) : 'ignore';
+  }
+
+  if (isSelectAllShortcut(options)) {
+    return options.hasCropGuide || options.hasDrawSession
+      ? 'suppress-select-all'
+      : 'select-all-layers';
   }
 
   const nudge = resolveEditorKeyboardNudge(options);

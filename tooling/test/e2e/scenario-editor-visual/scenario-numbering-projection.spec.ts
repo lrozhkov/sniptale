@@ -4,7 +4,11 @@ import {
   GALLERY_HARNESS_PATH,
   SCENARIO_EDITOR_VISUAL_HARNESS_PATH,
 } from '../extension-critical.helpers';
-import { openVisualHarness, createPageIssueCollector } from './scenario-editor-visual.helpers';
+import {
+  stateOption,
+  openVisualHarness,
+  createPageIssueCollector,
+} from './scenario-editor-visual.helpers';
 
 for (const theme of ['light', 'dark'] as const) {
   test(`library preview uses all images and saved step numbers in ${theme}`, async ({
@@ -22,7 +26,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.goto(url.toString());
     await page.getByRole('button', { name: 'Show all settings', exact: true }).click();
     await page.getByRole('textbox', { name: 'Scenario', exact: true }).fill(id);
-    await page.getByRole('switch', { name: 'Show step number', exact: true }).uncheck();
+    await stateOption(page, 'Step number', false).click();
     await page
       .locator('article#text-only')
       .getByRole('textbox', { name: 'Step title', exact: true })

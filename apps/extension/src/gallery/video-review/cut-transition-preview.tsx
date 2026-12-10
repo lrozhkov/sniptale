@@ -1,4 +1,3 @@
-import { createReviewDecodedSampleSink } from '../../workflows/video-review/decoded-video-sample';
 import { prepareDecodedVideoFrame } from '../../features/video/composition/draw/decoded-sample';
 import {
   useEffect,
@@ -9,7 +8,6 @@ import {
   type CSSProperties,
   type RefObject,
 } from 'react';
-import { ALL_FORMATS, BlobSource, Input, VideoSampleSink } from 'mediabunny';
 import {
   planReviewCutTransitions,
   reviewCutTransitionAt,
@@ -17,15 +15,15 @@ import {
 } from '../../features/video/review/cuts';
 import type { ReviewEdit } from '../../features/video/review/types';
 import {
-  createReviewTransitionFrames,
   reviewTransitionFrameKey,
   isReviewTransitionFrame,
   paintReviewCutTransition,
-  type ReviewTransitionFrames,
 } from '../../workflows/video-review/cut-transition-frames';
 import { translate } from '../../platform/i18n';
 import { ReviewButton } from './controls';
 import { PreviewLoadingOverlay } from './preview-loading-overlay';
+import { createReviewTransitionEndpointOwner } from './preview-transition-endpoints';
+import type { ReviewPreviewRangeSource } from '../../workflows/video-review/preview-rendered-range';
 
 /** Preview-only media input; persistent edits and the native playback clock remain caller-owned. */
 export interface ReviewCutPreviewBinding {
@@ -34,6 +32,7 @@ export interface ReviewCutPreviewBinding {
   duration: number;
   edits: readonly ReviewEdit[];
   time: number;
+  renderedRange?: ReviewPreviewRangeSource | undefined;
 }
 
 export type ReviewCutPreviewRaster = { active: boolean; frame: HTMLCanvasElement | null };
@@ -208,26 +207,68 @@ export function ReviewCutTransitionPreview(props: {
 export function useReviewCutTransitionProvider(
   binding: ReviewCutPreviewBinding | undefined,
   managed = false,
-  admit?: (bytes: readonly [number, number]) => { release(): void }
+  admit?: (bytes: readonly [number, number]) => { release(): void },
+  seekRevision?: number
 ) {
   const { plans, blend } = useReviewCutTransitionProjection(binding, managed);
+  const file = binding?.file;
+  const bindingTime = binding?.time;
   const [requested, setRequested] = useState<{
+    file: File | undefined;
     plans: readonly ReviewCutTransitionPlan[];
     bindingTime: number | undefined;
+    seekRevision: number | undefined;
     next: ReviewCutTransitionPlan | undefined;
   }>();
+  const finalPlan = plans.at(-1);
   const next =
-    managed && requested?.plans === plans && requested.bindingTime === binding?.time
+    managed &&
+    requested?.plans === plans &&
+    requested.file === file &&
+    requested.bindingTime === bindingTime &&
+    requested.seekRevision === seekRevision
       ? requested.next
-      : (blend?.plan ?? plans.find((plan) => plan.seam + plan.after > (binding?.time ?? 0)));
-  const { current, retry } = useTransitionEndpoints(binding?.file, next, managed, admit);
-  const latest = useRef({ plans, current, managed, next, bindingTime: binding?.time });
-  latest.current = { plans, current, managed, next, bindingTime: binding?.time };
+      : (blend?.plan ?? plans.find((plan) => plan.seam + plan.after > (bindingTime ?? 0)));
+  const { current, retry, lookup, prepare, retainReady } = useTransitionEndpoints(
+    file,
+    next,
+    managed,
+    admit,
+    plans,
+    managed && finalPlan ? reviewTransitionFrameKey(finalPlan) : undefined
+  );
+  const snapshot = {
+    file,
+    plans,
+    current,
+    managed,
+    next,
+    bindingTime,
+    seekRevision,
+    lookup,
+    prepare,
+    retainReady,
+  };
+  const latest = useRef(snapshot);
+  latest.current = snapshot;
   return {
     plans,
     blend,
     current,
     retry,
+    hasEndpoints(plan: ReviewCutTransitionPlan) {
+      const value = latest.current;
+      return value.plans.includes(plan) && !!value.lookup(reviewTransitionFrameKey(plan))?.frames;
+    },
+    retainReadyEndpoints(plan: ReviewCutTransitionPlan, signal: AbortSignal) {
+      const value = latest.current;
+      return value.managed && value.plans.includes(plan) && value.retainReady(plan, signal);
+    },
+    prepareEndpoints(plan: ReviewCutTransitionPlan, signal: AbortSignal) {
+      const value = latest.current;
+      if (!value.managed || !value.plans.includes(plan)) return false;
+      return value.prepare(plan, signal);
+    },
     read(time: number, advance = true) {
       const value = latest.current;
       const sampled = reviewCutTransitionAt(time, value.plans);
@@ -235,12 +276,21 @@ export function useReviewCutTransitionProvider(
       // Only a change of endpoint pair reaches React; frame time remains transport-owned.
       if (advance && value.managed && next !== value.next) {
         value.next = next;
-        setRequested({ plans: value.plans, bindingTime: value.bindingTime, next });
+        setRequested({
+          file: value.file,
+          plans: value.plans,
+          bindingTime: value.bindingTime,
+          seekRevision: value.seekRevision,
+          next,
+        });
       }
       if (!sampled) return null;
       const key = reviewTransitionFrameKey(sampled.plan);
-      const admitted =
-        value.current?.lease.active && value.current.key === key ? value.current : null;
+      const admitted = value.managed
+        ? value.lookup(key)
+        : value.current?.lease.active && value.current.key === key
+          ? value.current
+          : null;
       return {
         blend: sampled,
         allocationBytes: admitted?.allocationBytes ?? null,
@@ -252,110 +302,54 @@ export function useReviewCutTransitionProvider(
   };
 }
 
-type TransitionEndpointLease = {
-  active: boolean;
-  retain(): (() => void) | undefined;
-};
-
-/** Owns endpoint decoding and invalidates every published pair before disposing it. */
+/** React selects the requested key. The endpoint owner retains compatible physical pairs. */
 function useTransitionEndpoints(
   file: File | undefined,
   next: ReviewCutTransitionPlan | undefined,
   managed: boolean,
-  admit: ((bytes: readonly [number, number]) => { release(): void }) | undefined
+  admit: ((bytes: readonly [number, number]) => { release(): void }) | undefined,
+  plans: readonly ReviewCutTransitionPlan[],
+  finalKey: string | undefined
 ) {
-  const key = next ? reviewTransitionFrameKey(next) : '';
   const latest = useRef(next);
   latest.current = next;
   const [attempt, setAttempt] = useState(0);
-  const [loaded, setLoaded] = useState<{
-    file: File;
-    key: string;
-    frames: ReviewTransitionFrames | null;
-    allocationBytes: readonly [number, number] | null;
-    failed: boolean;
-    lease: TransitionEndpointLease;
-  } | null>(null);
+  const [, refresh] = useState(0);
+  const owner = useMemo(
+    () => createReviewTransitionEndpointOwner(file, managed, admit),
+    [file, managed, admit]
+  );
+  const keys = useMemo(() => new Set(plans.map(reviewTransitionFrameKey)), [plans]);
+  const retained = finalKey && owner.read(finalKey)?.frames;
+  const key = next ? reviewTransitionFrameKey(next) : retained ? finalKey : '';
+  useEffect(() => () => owner.dispose(), [owner]);
+  useEffect(() => owner.prune(keys), [owner, keys]);
   useEffect(() => {
     const next = latest.current;
-    if (!file || !next || reviewTransitionFrameKey(next) !== key) return;
-    const controller = new AbortController();
-    const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
-    let owner: ReturnType<typeof createReviewTransitionFrames> | null = null;
-    let reservation: { release(): void } | undefined;
-    let borrowers = 0;
-    let disposed = false;
-    const disposeRetired = () => {
-      if (lease.active || borrowers || disposed) return;
-      disposed = true;
-      owner?.dispose();
-      reservation?.release();
-      reservation = undefined;
-      input.dispose();
-    };
-    const lease: TransitionEndpointLease = {
-      active: true,
-      retain() {
-        if (!lease.active) return;
-        borrowers++;
-        let released = false;
-        return () => {
-          if (released) return;
-          released = true;
-          borrowers--;
-          disposeRetired();
-        };
-      },
-    };
-    setLoaded(null);
-    void (async () => {
-      try {
-        const track = await input.getPrimaryVideoTrack();
-        controller.signal.throwIfAborted();
-        if (!track) throw new Error('Video track unavailable.');
-        owner = createReviewTransitionFrames(
-          createReviewDecodedSampleSink(
-            new VideoSampleSink(track),
-            controller.signal,
-            await track.getDecoderConfig()
-          ),
-          controller.signal
-        );
-        const frames = await owner.load(next);
-        controller.signal.throwIfAborted();
-        const allocationBytes = managed && frames ? transitionAllocation(frames) : null;
-        if (allocationBytes) reservation = admit?.(allocationBytes);
-        setLoaded({ file, key, frames, allocationBytes, failed: !frames, lease });
-      } catch {
-        owner?.dispose();
-        reservation?.release();
-        reservation = undefined;
-        if (!controller.signal.aborted)
-          setLoaded({ file, key, frames: null, allocationBytes: null, failed: true, lease });
-      }
-    })();
+    if (!next || reviewTransitionFrameKey(next) !== key) return;
+    const entry = owner.select(next, attempt);
+    if (!entry) return;
+    let selected = true;
+    if (!entry.result) {
+      refresh((version) => version + 1);
+      void entry.settled.then(() => {
+        if (selected) refresh((version) => version + 1);
+      });
+    }
     return () => {
-      lease.active = false;
-      controller.abort();
-      disposeRetired();
+      selected = false;
+      owner.releaseSelection(entry);
     };
-  }, [file, key, attempt, managed, admit]);
-  const current =
-    loaded?.lease.active && loaded.file === file && loaded.key === key ? loaded : null;
-  return { current, retry: () => setAttempt((value) => value + 1) };
-}
-
-/** Measure decoder payload before publishing or retaining a managed endpoint pair. */
-function transitionAllocation(frames: ReviewTransitionFrames): readonly [number, number] {
-  const left = frames.left.allocationSize?.();
-  const right = frames.right.allocationSize?.();
-  if (
-    left === undefined ||
-    right === undefined ||
-    ![left, right, left + right].every((bytes) => Number.isSafeInteger(bytes) && bytes > 0)
-  )
-    throw new Error('Transition allocation unavailable');
-  return [left, right];
+  }, [owner, key, attempt]);
+  return {
+    current: owner.read(key),
+    lookup: owner.read,
+    retainReady: (plan: ReviewCutTransitionPlan, signal: AbortSignal) =>
+      owner.retainReady(plan, attempt, signal),
+    prepare: (plan: ReviewCutTransitionPlan, signal: AbortSignal) =>
+      owner.prepare(plan, attempt, signal),
+    retry: () => setAttempt((value) => value + 1),
+  };
 }
 
 /** Final output-plane fade, independent of source raster geometry and decoder readiness. */

@@ -13,8 +13,13 @@ import { useRef, useState } from 'react';
 import type { TourSlide } from '@sniptale/runtime-contracts/scenario/types/tour';
 import { FloatingChromePanel } from '@sniptale/ui/floating-chrome';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { X, Settings2, SquarePen, ArrowLeft } from 'lucide-react';
-import { GuideInspectorPresentationToggle, ScenarioWorkspaceFrame } from '../workspace';
+import { Settings2, SquarePen, Image, MousePointer2, Flag, AudioLines } from 'lucide-react';
+import { ScenarioWorkspaceFrame } from '../workspace';
+import {
+  handleInspectorBackKey,
+  ScenarioInspectorBackButton,
+  ScenarioInspectorHeader,
+} from '../panel-header';
 import { GuideResourceDrawer, GuideResourceTrigger } from '../resource-drawer';
 import { TourViewControls, useTourViewMode } from './view-controls';
 import { TourInspector } from './inspector';
@@ -25,12 +30,23 @@ import { TourCanvas } from './canvas';
 import type { TourWorkspaceProps, SelectedTourProps } from './workspace-contracts';
 import './tour.css';
 import { TourNarrationAI } from './narration-ai';
+import { TourPaintPreviewContext, type TourPaintPreview } from './paint-preview';
+
+const tourInspectorClassName =
+  'guide-inspector-panel tour-inspector-panel sniptale-inspector-surface sniptale-inspector-fields';
 
 /** Tour editing uses the page's existing buffer, resource drawer and panel frame. */
 export function TourWorkspace(props: TourWorkspaceProps) {
   const { project, panels, disabled, importDisabled = disabled, t, onChange, onImport } = props;
-  const state = useTourSelection(project, disabled, onChange, props.initialSlideId);
+  const state = useTourSelection(
+    project,
+    disabled,
+    onChange,
+    props.initialSlideId,
+    props.selectionMemory
+  );
   const view = useTourViewMode(state.selection, state.slide);
+  const [paintPreview, setPaintPreview] = useState<TourPaintPreview | null>(null);
   const [generating, setGenerating] = useState(false);
   const [aiTargets, setAITargets] = useState<ScenarioNarrationText[] | null>(null);
   const aiOrigin = useRef<HTMLElement | null>(null);
@@ -92,6 +108,7 @@ export function TourWorkspace(props: TourWorkspaceProps) {
       <GuideResourceDrawer
         t={t}
         disabled={importDisabled}
+        slides={project.tour?.slides}
         selectedStepId={null}
         onImport={onImport}
       >
@@ -124,26 +141,24 @@ export function TourWorkspace(props: TourWorkspaceProps) {
                 />
                 {props.narrationAI && (
                   <ContentToolbarButton
-                    className="guide-labeled-action"
+                    className="tour-tool"
                     title={t('scenario.editor.tourNarrationAIBatch')}
                     data-ai-batch
                     disabled={importDisabled || !listScenarioNarrationTexts(project).length}
                     onClick={() => openAI(listScenarioNarrationTexts(project))}
                   >
-                    <span>{t('scenario.editor.tourNarrationAIBatch')}</span>
+                    <AudioLines size={16} aria-hidden="true" />
                   </ContentToolbarButton>
                 )}
                 {editImage && (
                   <ContentToolbarButton
-                    className="guide-labeled-action"
+                    className="tour-tool"
                     title={t('scenario.editor.guideEditImage')}
                     data-tour-edit-image={editImage.slideId}
-                    data-header-collapse="3"
                     disabled={editImage.disabled}
                     onClick={() => props.onEditImage?.(editImage.slideId)}
                   >
                     <SquarePen size={16} aria-hidden="true" />
-                    <span>{t('scenario.editor.guideEditImage')}</span>
                   </ContentToolbarButton>
                 )}
                 {state.slide && (
@@ -172,18 +187,20 @@ export function TourWorkspace(props: TourWorkspaceProps) {
             right={
               <>
                 <div style={{ display: recording ? 'none' : 'contents' }} inert={recording}>
-                  <TourSettingsPanel
-                    {...props}
-                    state={state}
-                    onSelectObject={selectObject}
-                    aiTargets={aiTargets}
-                    onOpenAI={openAI}
-                    onCloseAI={closeAI}
-                  />
+                  <TourPaintPreviewContext.Provider value={setPaintPreview}>
+                    <TourSettingsPanel
+                      {...props}
+                      state={state}
+                      onSelectObject={selectObject}
+                      aiTargets={aiTargets}
+                      onOpenAI={openAI}
+                      onCloseAI={closeAI}
+                    />
+                  </TourPaintPreviewContext.Provider>
                 </div>
                 <FloatingChromePanel
                   id="tour-recording-inspector"
-                  className="guide-inspector-panel tour-inspector-panel sniptale-inspector-surface"
+                  className={tourInspectorClassName}
                   hidden={!recording}
                 >
                   <div ref={setRecordingHost} className="h-full min-h-0 min-w-0" />
@@ -195,6 +212,7 @@ export function TourWorkspace(props: TourWorkspaceProps) {
               {...props}
               state={state}
               mode={view}
+              paintPreview={panels.rightOpen && !aiTargets && !recording ? paintPreview : null}
               onSelectObject={selectObject}
               generating={generating}
               onGenerationChange={setGenerating}
@@ -248,49 +266,58 @@ function TourSettingsPanel({
     (panels.rightScope === 'selection' &&
       state.selection?.kind === 'slide' &&
       Boolean(state.selection.objectId));
-  const grouped = panels.rightScope === 'document' || state.selection?.kind === 'slide';
+  const Icon =
+    panels.rightScope === 'document'
+      ? Settings2
+      : state.selection?.kind === 'end'
+        ? Flag
+        : state.slide?.kind === 'image'
+          ? Image
+          : state.slide?.kind === 'navigation'
+            ? MousePointer2
+            : Settings2;
+  const grouped =
+    !aiTargets &&
+    (panels.rightScope === 'document' ||
+      (state.selection?.kind === 'slide' &&
+        (!state.selection.objectId ||
+          state.slide?.kind === 'image' ||
+          Boolean(onImportNarration))));
+  const goBack = aiTargets ? onCloseAI : () => selectObject(null);
   return (
     <FloatingChromePanel
       role="complementary"
       id="guide-inspector-panel"
-      className="guide-inspector-panel tour-inspector-panel sniptale-inspector-surface"
+      className={tourInspectorClassName}
       hidden={!panels.rightOpen}
       aria-label={inspectorTitle}
+      onKeyDown={nested ? (event) => handleInspectorBackKey(event, goBack) : undefined}
     >
-      <div className="guide-panel-heading">
-        {nested ? (
-          <ContentToolbarButton
-            className="tour-inspector-back"
-            size="compact"
-            title={t('scenario.editor.tourBackToSlide')}
-            onClick={aiTargets ? onCloseAI : () => selectObject(null)}
-          >
-            <ArrowLeft size={16} aria-hidden="true" />
-          </ContentToolbarButton>
-        ) : (
-          <Settings2 size={16} />
-        )}
-        <h2 title={inspectorTitle}>{inspectorTitle}</h2>
-        {grouped && (
-          <GuideInspectorPresentationToggle
-            presentation={panels.presentation}
-            onToggle={panels.togglePresentation}
-            t={t}
-          />
-        )}
-        <ContentToolbarButton
-          tone="close"
-          size="compact"
-          title={t('scenario.editor.close')}
-          onClick={() => {
-            if (aiTargets) onCloseAI();
-            panels.toggleRight();
-          }}
-        >
-          <X size={16} />
-        </ContentToolbarButton>
-      </div>
-      <div className="guide-panel-scroll">
+      <ScenarioInspectorHeader
+        title={inspectorTitle}
+        showSection={!aiTargets}
+        leading={
+          nested ? (
+            <ScenarioInspectorBackButton
+              className="tour-inspector-back"
+              label={t('scenario.editor.tourBackToSlide')}
+              onBack={goBack}
+            />
+          ) : (
+            <Icon size={16} aria-hidden="true" />
+          )
+        }
+        presentation={panels.presentation}
+        onTogglePresentation={grouped ? panels.togglePresentation : undefined}
+        onClose={() => {
+          if (aiTargets) onCloseAI();
+          panels.toggleRight();
+        }}
+        t={t}
+      />
+      <div
+        className={aiTargets ? 'guide-panel-scroll tour-narration-ai-scroll' : 'guide-panel-scroll'}
+      >
         {aiTargets && narrationAI && (
           <TourNarrationAI
             key={project.id}

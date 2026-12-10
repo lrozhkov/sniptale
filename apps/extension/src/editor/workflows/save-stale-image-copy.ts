@@ -16,7 +16,9 @@ export async function saveStaleEditorImageCopy(args: {
   pageTitle: string;
   sourceAggregateId: string;
 }): Promise<'saved' | 'stale'> {
-  const snapshot = args.autosaveService.captureSnapshot(() => args.controller.exportDocument());
+  const snapshot = await args.autosaveService.captureSnapshot(() =>
+    args.controller.exportDocument()
+  );
   const document = snapshot.document;
   const previewBlob = await dataUrlToBlob(
     await args.controller.renderForExport({ format: 'png', quality: 1 })

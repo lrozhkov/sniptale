@@ -18,7 +18,7 @@ test('preview pointer interaction does not focus the surrounding editor canvas',
   );
   await page.getByRole('button', { name: 'Interactive tour', exact: true }).click();
   const panel = page.locator('#guide-inspector-panel');
-  await panel.getByRole('navigation').getByRole('button', { name: 'Actions', exact: true }).click();
+  await panel.getByRole('navigation').getByRole('tab', { name: 'Actions', exact: true }).click();
   await panel.getByRole('button', { name: 'Text action', exact: true }).click();
   await page.getByRole('button', { name: 'Preview from here', exact: true }).click();
   const stage = page.locator('.tour-stage-host[data-view="preview"]');
@@ -69,7 +69,7 @@ for (const viewport of [
     const panel = page.locator('#guide-inspector-panel');
     await panel
       .getByRole('navigation')
-      .getByRole('button', { name: t('scenario.editor.tourObjects'), exact: true })
+      .getByRole('tab', { name: t('scenario.editor.tourObjects'), exact: true })
       .click();
     await panel
       .getByRole('button', { name: t('scenario.editor.tourAnnotation'), exact: true })

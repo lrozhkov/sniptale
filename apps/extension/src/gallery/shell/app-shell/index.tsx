@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { DocumentFloatingFocusOwnerScope } from '../../../composition/frame-annotation-controls/popover/hooks';
 import { usePageLocaleMetadata } from '../../../platform/i18n';
 import { useCommandPaletteHotkey } from '../../../ui/command-palette/hotkey';
 import { GalleryCommandPalette } from '../command-palette';
@@ -27,7 +28,7 @@ export function GalleryApp() {
   });
 
   return (
-    <>
+    <DocumentFloatingFocusOwnerScope>
       <GalleryAppBindings
         controller={controller}
         actions={actions}
@@ -42,6 +43,6 @@ export function GalleryApp() {
         onClose={() => setCommandPaletteOpen(false)}
         onRefresh={handleRefreshAll}
       />
-    </>
+    </DocumentFloatingFocusOwnerScope>
   );
 }

@@ -1,8 +1,7 @@
 import { RecordingDiscardConfirmation } from '../../composition/audio-recording/dialog/dismissal';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { Mic, Pause, Play, RotateCcw, Save, Square, X } from 'lucide-react';
+import { Mic, Pause, Play, RotateCcw, Save, Square } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { useAudioRecordingDialogSession } from '../../composition/audio-recording/dialog/controller';
 import {
   AudioRecordingDeviceSelect,
@@ -174,15 +173,6 @@ export function ReviewVoiceoverRecording(props: {
             <span className="mr-auto text-xs tabular-nums text-[var(--sniptale-color-text-muted)]">
               {formatDurationLabel(props.playhead)}
             </span>
-            <ContentToolbarButton
-              tone="close"
-              className="!h-9 !w-9 !min-w-9 !px-0"
-              disabled={isSaving}
-              onClick={session.requestClose}
-              title={translate('common.actions.close')}
-            >
-              <X size={16} aria-hidden="true" />
-            </ContentToolbarButton>
           </header>
           {trim ? (
             <VoiceoverTakeReview session={session} durationLimit={durationLimit} />

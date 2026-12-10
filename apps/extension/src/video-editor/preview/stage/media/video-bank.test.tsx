@@ -492,3 +492,22 @@ it('keeps canceled demand private and rejects retained prior-project callbacks',
   expect(owner!.images['B']).toBeUndefined();
   expect(requested).toHaveLength(count);
 });
+
+it('does not create a second image bank while the composition owner supplies images', () => {
+  const project = createEmptyVideoProject();
+  const requested: HTMLImageElement[] = [];
+  vi.stubGlobal('Image', function () {
+    const image = document.createElement('img');
+    requested.push(image);
+    return image;
+  });
+  const clip = { ...createVideoClip(), type: VideoProjectClipType.IMAGE };
+  function Probe({ enabled }: { enabled: boolean }) {
+    usePreviewStageImageBank(project, [clip], { [clip.assetId]: 'blob:one' }, enabled);
+    return null;
+  }
+  act(() => root!.render(<Probe enabled={false} />));
+  expect(requested).toHaveLength(0);
+  act(() => root!.render(<Probe enabled />));
+  expect(requested).toHaveLength(1);
+});

@@ -71,6 +71,7 @@
     "qa:e2e:build": "vite build --config apps/extension/vite.config.ts --mode test-e2e",
     "qa:e2e:build:release": "SNIPTALE_RELEASE_E2E_OUTPUT=1 vite build --config apps/extension/vite.config.ts --mode release",
     "qa:e2e:build:security": "vite build --config apps/extension/vite.config.ts --mode security-e2e",
+    "qa:ui:release": "playwright test --config tooling/test/e2e/release-ui.config.ts",
     "web-snapshot:smoke": "npm run build && node tooling/web-snapshot-smoke/runtime/polygon-runner.mjs",
     "qa:raw:oxlint": "node tooling/qa/guards/quality/verify-oxlint.mjs",
     "qa:raw:oxfmt": "node tooling/qa/guards/quality/verify-oxfmt.mjs",
@@ -110,7 +111,8 @@
     "simplify:check": "node tooling/simplify-lab/run.mjs",
     "simplify:corpus": "node tooling/simplify-lab/corpus.mjs",
     "simplify:bench": "node tooling/simplify-lab/bench.mjs",
-    "dev:surface": "node tooling/dev-surface/cli.mjs"
+    "dev:surface": "node tooling/dev-surface/cli.mjs",
+    "dev:ui": "node --import tsx tooling/dev-surface/release-watch.ts"
   },
   "dependencies": {
     "@fontsource/marck-script": "5.3.0",
@@ -120,9 +122,10 @@
     "@webav/mp4box.js": "^0.5.7",
     "@zip.js/zip.js": "^2.24.0",
     "@zumer/snapdom": "3.3.5",
+    "axe-core": "4.14.1",
     "color-name": "1.1.4",
     "color-name-list": "14.72.0",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "fabric": "^7.4.0",
     "idb": "^8.0.4",
     "jszip": "^3.10.2",
@@ -199,7 +202,7 @@
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vite": "^8.3.4",
     "vitest": "5.0.5",
-    "ws": "^8.22.0",
+    "ws": "^8.23.1",
     "yaml": "2.9.1",
     "gl-transitions": "3.2.0",
     "ajv": "8.20.0",
@@ -247,7 +250,7 @@
     "vitest": {
       "picomatch": "^4.0.7"
     },
-    "minimatch@>=7.0.0 <11.0.1": "11.0.1"
+    "minimatch@>=7.0.0 <11.0.10": "11.0.10"
   },
   "allowScripts": {
     "canvas@3.2.3": true

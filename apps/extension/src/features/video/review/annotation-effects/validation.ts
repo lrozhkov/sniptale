@@ -11,12 +11,24 @@ import {
   parseAnimationTemplateSource,
   type AnimationTemplate,
 } from '@sniptale/runtime-contracts/animation-template';
-import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import { isPlainRecord, isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { EFFECT_BUNDLE_LIMITS } from '../../project/effect-bundle/limits';
-import { REVIEW_TEXT_DIRECTIONS, REVIEW_TEXT_LOOPS, REVIEW_TEXT_TRANSITIONS } from './types';
+import {
+  REVIEW_ANNOTATION_PHASE_TEMPO_MAX,
+  REVIEW_ANNOTATION_PHASE_TEMPO_MIN,
+  REVIEW_TEXT_DIRECTIONS,
+  REVIEW_TEXT_LOOPS,
+  REVIEW_TEXT_TRANSITIONS,
+} from './types';
+import {
+  isLegacyBundledPhaseTemplateId,
+  recordVerifiedAnnotationSourceDigest,
+  resolveReviewAnnotationEffectPhases,
+} from './timing';
 import { parseReviewTextAppearance } from './text-appearance';
 import type {
   ReviewAnnotationEffect,
+  ReviewAnnotationPhaseTempo,
   ReviewAnnotationTextClip,
   ReviewTextLoop,
   ReviewTextTransition,
@@ -105,6 +117,20 @@ function parseAnchors(raw: unknown): ReviewAnnotationEffect['anchors'] | null {
   return anchors;
 }
 
+function parsePhaseTempo(raw: unknown): ReviewAnnotationPhaseTempo | undefined | null {
+  if (raw === undefined) return undefined;
+  if (!isPlainRecord(raw)) return null;
+  const tempo: ReviewAnnotationPhaseTempo = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (key !== 'enter' && key !== 'hold' && key !== 'exit') return null;
+    if (value === undefined) continue;
+    if (!finite(value, REVIEW_ANNOTATION_PHASE_TEMPO_MIN, REVIEW_ANNOTATION_PHASE_TEMPO_MAX))
+      return null;
+    if (value !== 1) tempo[key] = value;
+  }
+  return Object.keys(tempo).length > 0 ? tempo : undefined;
+}
+
 function parseInstance(raw: unknown): ReviewAnnotationEffect | null {
   if (
     !isRecord(raw) ||
@@ -125,7 +151,8 @@ function parseInstance(raw: unknown): ReviewAnnotationEffect | null {
   const transform = parseTransform(raw['transform']);
   const controls = parseControls(raw['controls']);
   const anchors = parseAnchors(raw['anchors']);
-  if (!transform || !controls || anchors === null) return null;
+  const phaseTempo = parsePhaseTempo(raw['phaseTempo']);
+  if (!transform || !controls || anchors === null || phaseTempo === null) return null;
   return {
     id: raw['id'],
     snapshotId: raw['snapshotId'],
@@ -138,6 +165,7 @@ function parseInstance(raw: unknown): ReviewAnnotationEffect | null {
     transform,
     controls,
     ...(anchors ? { anchors } : {}),
+    ...(phaseTempo ? { phaseTempo } : {}),
     order: raw['order'],
   };
 }
@@ -667,9 +695,17 @@ export function readReviewAnnotationEffectDocument(
   digest?: string
 ): AnimationTemplate | null {
   const verified = digest ? readVerifiedRuntimeAnimationSource(source, digest) : null;
-  if (verified) return verified;
+  if (verified && digest) {
+    recordVerifiedAnnotationSourceDigest(verified, digest);
+    return verified;
+  }
   const result = parseAnimationTemplateSource(source);
-  return result.ok ? result.template : null;
+  if (!result.ok) return null;
+  if (result.template.phases === undefined && isLegacyBundledPhaseTemplateId(result.template.id)) {
+    const actualDigest = bytesToHex(sha256(new TextEncoder().encode(source)));
+    recordVerifiedAnnotationSourceDigest(result.template, actualDigest);
+  }
+  return result.template;
 }
 
 function parseSnapshot(raw: unknown): ReviewAnnotationEffectSnapshot | null {
@@ -743,23 +779,196 @@ export function mergeReviewAnnotationEffectSnapshots(
   return parseReviewAnnotationEffectSnapshots([...merged.values()]);
 }
 
-/** Checks every retained instance against its own immutable source, including handle and option bindings. */
-export function reviewAnnotationEffectMatchesDocument(
-  instance: ReviewAnnotationEffect,
-  document: AnimationTemplate
-): boolean {
-  const controls = new Map(document.controls.map((control) => [control.id, control]));
+/** Compact per-snapshot validation schema derived from an admitted animation template. */
+export interface ReviewAnnotationEffectControlDescriptor {
+  readonly id: string;
+  readonly kind: 'number' | 'string';
+  readonly min?: number;
+  readonly max?: number;
+  readonly options?: readonly (string | number)[];
+}
+
+export interface ReviewAnnotationEffectPhaseFlags {
+  readonly enter: boolean;
+  readonly hold: boolean;
+  readonly exit: boolean;
+}
+
+export interface ReviewAnnotationEffectSchemaDescriptor {
+  readonly snapshotId: string;
+  readonly handleIds: readonly string[];
+  readonly controls: readonly ReviewAnnotationEffectControlDescriptor[];
+  readonly phases: ReviewAnnotationEffectPhaseFlags | null;
+}
+
+function buildReviewAnnotationEffectSchemaDescriptor(
+  snapshotId: string,
+  document: AnimationTemplate,
+  sourceDigest?: string
+): ReviewAnnotationEffectSchemaDescriptor {
   const handles = document.objectLayout?.handles ?? [];
+  const handleIds = handles.map((handle) => handle.id);
+  const bound = new Set(handles.flatMap((handle) => [handle.xControl, handle.yControl]));
+  const controls: ReviewAnnotationEffectControlDescriptor[] = [];
+  for (const control of document.controls) {
+    if (bound.has(control.id)) continue;
+    const isNumber = control.kind === 'number';
+    controls.push({
+      id: control.id,
+      kind: isNumber ? 'number' : 'string',
+      ...(isNumber && control.min !== undefined ? { min: control.min } : {}),
+      ...(isNumber && control.max !== undefined ? { max: control.max } : {}),
+      ...(control.options ? { options: control.options.map((option) => option.value) } : {}),
+    });
+  }
+  const resolved = resolveReviewAnnotationEffectPhases(document, sourceDigest);
+  const phases: ReviewAnnotationEffectPhaseFlags | null = resolved
+    ? {
+        enter: resolved.enterEnd > document.animation.ip,
+        hold: resolved.exitStart > resolved.enterEnd,
+        exit: document.animation.op > resolved.exitStart,
+      }
+    : null;
+  return { snapshotId, handleIds, controls, phases };
+}
+
+/** Derives the compact validation schema directly from an admitted effect snapshot. */
+export function deriveReviewAnnotationEffectSchemaDescriptor(
+  snapshot: ReviewAnnotationEffectSnapshot
+): ReviewAnnotationEffectSchemaDescriptor | null {
+  const document = readReviewAnnotationEffectDocument(snapshot.source, snapshot.sha256);
+  if (!document) return null;
+  return buildReviewAnnotationEffectSchemaDescriptor(snapshot.id, document);
+}
+
+function parseControlDescriptor(raw: unknown): ReviewAnnotationEffectControlDescriptor | null {
+  if (!isPlainRecord(raw) || !identity(raw['id'])) return null;
+  const kind = raw['kind'];
+  if (kind !== 'number' && kind !== 'string') return null;
+  for (const key of Object.keys(raw)) {
+    if (key !== 'id' && key !== 'kind' && key !== 'min' && key !== 'max' && key !== 'options')
+      return null;
+  }
+  let min: number | undefined;
+  let max: number | undefined;
+  if (kind === 'string') {
+    if ('min' in raw || 'max' in raw) return null;
+  } else {
+    const rawMin = raw['min'];
+    const rawMax = raw['max'];
+    if (rawMin !== undefined) {
+      if (typeof rawMin !== 'number' || !Number.isFinite(rawMin)) return null;
+      min = rawMin;
+    }
+    if (rawMax !== undefined) {
+      if (typeof rawMax !== 'number' || !Number.isFinite(rawMax)) return null;
+      max = rawMax;
+    }
+    if (min !== undefined && max !== undefined && min > max) return null;
+  }
+  let options: (string | number)[] | undefined;
+  if ('options' in raw) {
+    const rawOptions = raw['options'];
+    if (!Array.isArray(rawOptions) || rawOptions.length > 256) return null;
+    options = [];
+    for (const value of rawOptions) {
+      if (kind === 'number') {
+        if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+      } else if (typeof value !== 'string') {
+        return null;
+      }
+      options.push(value);
+    }
+  }
+  return {
+    id: raw['id'],
+    kind,
+    ...(min !== undefined ? { min } : {}),
+    ...(max !== undefined ? { max } : {}),
+    ...(options !== undefined ? { options } : {}),
+  };
+}
+
+/** Strict structural parser for Format 6 per-head effect schema descriptors. */
+export function parseReviewAnnotationEffectSchemaDescriptors(
+  raw: unknown
+): ReviewAnnotationEffectSchemaDescriptor[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_INSTANCES) return null;
+  const descriptors: ReviewAnnotationEffectSchemaDescriptor[] = [];
+  const seenIds = new Set<string>();
+  for (const item of raw) {
+    if (!isPlainRecord(item) || Object.keys(item).length !== 4) return null;
+    const snapshotId = item['snapshotId'];
+    if (
+      typeof snapshotId !== 'string' ||
+      !/^effect:[a-f0-9]{64}$/u.test(snapshotId) ||
+      seenIds.has(snapshotId)
+    )
+      return null;
+    const rawHandleIds = item['handleIds'];
+    if (!Array.isArray(rawHandleIds) || rawHandleIds.length > 256) return null;
+    const handleIds: string[] = [];
+    const seenHandles = new Set<string>();
+    for (const handleId of rawHandleIds) {
+      if (!identity(handleId) || seenHandles.has(handleId)) return null;
+      seenHandles.add(handleId);
+      handleIds.push(handleId);
+    }
+    const rawControls = item['controls'];
+    if (!Array.isArray(rawControls) || rawControls.length > 256) return null;
+    const controls: ReviewAnnotationEffectControlDescriptor[] = [];
+    const seenControls = new Set<string>();
+    for (const rawControl of rawControls) {
+      const control = parseControlDescriptor(rawControl);
+      if (!control || seenControls.has(control.id)) return null;
+      seenControls.add(control.id);
+      controls.push(control);
+    }
+    const rawPhases = item['phases'];
+    let phases: ReviewAnnotationEffectPhaseFlags | null;
+    if (rawPhases === null) {
+      phases = null;
+    } else if (
+      isPlainRecord(rawPhases) &&
+      Object.keys(rawPhases).length === 3 &&
+      typeof rawPhases['enter'] === 'boolean' &&
+      typeof rawPhases['hold'] === 'boolean' &&
+      typeof rawPhases['exit'] === 'boolean'
+    ) {
+      phases = {
+        enter: rawPhases['enter'],
+        hold: rawPhases['hold'],
+        exit: rawPhases['exit'],
+      };
+    } else {
+      return null;
+    }
+    seenIds.add(snapshotId);
+    descriptors.push({ snapshotId, handleIds, controls, phases });
+  }
+  for (let index = 1; index < descriptors.length; index++) {
+    if (descriptors[index - 1]!.snapshotId.localeCompare(descriptors[index]!.snapshotId) >= 0)
+      return null;
+  }
+  return descriptors;
+}
+
+/** Shared validation semantics for checking an effect instance against a compact schema descriptor. */
+export function reviewAnnotationEffectMatchesSchemaDescriptor(
+  instance: ReviewAnnotationEffect,
+  descriptor: ReviewAnnotationEffectSchemaDescriptor
+): boolean {
+  if (instance.snapshotId !== descriptor.snapshotId) return false;
   const anchorIds = Object.keys(instance.anchors ?? {});
   if (
-    anchorIds.length !== handles.length ||
-    handles.some((handle) => !instance.anchors?.[handle.id])
+    anchorIds.length !== descriptor.handleIds.length ||
+    descriptor.handleIds.some((handleId) => !instance.anchors?.[handleId])
   )
     return false;
-  const bound = new Set(handles.flatMap((handle) => [handle.xControl, handle.yControl]));
+  const controls = new Map(descriptor.controls.map((control) => [control.id, control]));
   for (const [key, value] of Object.entries(instance.controls)) {
     const control = controls.get(key);
-    if (!control || bound.has(key)) return false;
+    if (!control) return false;
     if (control.kind === 'number') {
       if (
         typeof value !== 'number' ||
@@ -769,9 +978,28 @@ export function reviewAnnotationEffectMatchesDocument(
       )
         return false;
     } else if (typeof value !== 'string') return false;
-    if (control.options && !control.options.some((option) => option.value === value)) return false;
+    if (control.options && !control.options.includes(value)) return false;
+  }
+  if (instance.phaseTempo !== undefined) {
+    if (parsePhaseTempo(instance.phaseTempo) === null) return false;
+    if (!descriptor.phases) return false;
+    if (instance.phaseTempo.enter !== undefined && !descriptor.phases.enter) return false;
+    if (instance.phaseTempo.hold !== undefined && !descriptor.phases.hold) return false;
+    if (instance.phaseTempo.exit !== undefined && !descriptor.phases.exit) return false;
   }
   return true;
+}
+
+/** Checks every retained instance against its own immutable source, including handle and option bindings. */
+export function reviewAnnotationEffectMatchesDocument(
+  instance: ReviewAnnotationEffect,
+  document: AnimationTemplate,
+  sourceDigest?: string
+): boolean {
+  return reviewAnnotationEffectMatchesSchemaDescriptor(
+    instance,
+    buildReviewAnnotationEffectSchemaDescriptor(instance.snapshotId, document, sourceDigest)
+  );
 }
 
 /** Content-free read failure; retained source and authored history are never repaired or dropped. */
@@ -808,6 +1036,7 @@ export async function verifyReviewAnnotationEffectSnapshot(
   signal.throwIfAborted();
   // Structural parsing already succeeded above; failed full admission means resource integrity failed.
   if (!document) throw new ReviewAnnotationEffectUnavailableError('resource-integrity');
+  recordVerifiedAnnotationSourceDigest(document, snapshot.sha256);
   const assets: (ReviewAnnotationEffectAsset & { blob: Blob })[] = [];
   signal.throwIfAborted();
   return {

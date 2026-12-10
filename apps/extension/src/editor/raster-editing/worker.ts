@@ -14,7 +14,13 @@ self.addEventListener('message', (event: MessageEvent<unknown>) => {
     return;
   const id = value.id;
   void executeRasterCompute(value.command).then(
-    (result) => self.postMessage({ id, ok: true, value: result }),
+    (result) => {
+      const transfer =
+        result.kind === 'filtered-source' && result.pixels.buffer instanceof ArrayBuffer
+          ? [result.pixels.buffer]
+          : [];
+      self.postMessage({ id, ok: true, value: result }, { transfer });
+    },
     (error: unknown) => self.postMessage({ id, ok: false, code: rasterComputeFailure(error) })
   );
 });

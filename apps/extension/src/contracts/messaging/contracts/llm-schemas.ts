@@ -7,6 +7,7 @@ import type {
   RequestLlmSessionResponse,
 } from '../llm';
 import { aiEgressAuthoritySchema } from '../../ai/egress-authority';
+import { AI_TEXT_REQUEST_FAILURE_CODES } from '../../ai/text-request-failure';
 import { SHA256_DIGEST_PATTERN } from '@sniptale/runtime-contracts/protocol/digest';
 import {
   AI_CAPTURE_MODES,
@@ -80,6 +81,7 @@ export const processWithLlmResponseSchema = defineProcessWithLlmResponseSchema(
       changes: z.array(aiEditChangeSchema).optional(),
       error: z.string().optional(),
       parseErrors: z.array(z.string()).optional(),
+      requestFailureCode: z.enum(AI_TEXT_REQUEST_FAILURE_CODES).optional(),
     })
     .strict()
 );

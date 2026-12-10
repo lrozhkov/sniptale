@@ -22,6 +22,26 @@ describe('css shadow helpers', () => {
     expect(resolveCssBoxShadow('inset 0 0 4px red').mode).toBe('unsupported');
   });
 
+  it('parses browser computed color-first and modern rgb forms', () => {
+    expect(parseCssBoxShadow('rgba(0, 0, 0, 0.2) 0px 8px 18px 0px')).toEqual(
+      createDefaultBoxShadow()
+    );
+    expect(parseCssBoxShadow('rgb(0 0 0 / 0.2) -1px 2px')).toEqual({
+      x: '-1px',
+      y: '2px',
+      blur: '0px',
+      spread: '0px',
+      color: 'rgb(0 0 0 / 0.2)',
+    });
+    expect(parseCssBoxShadow('0px 2px red, 0px 3px blue')).toBeNull();
+    expect(parseCssBoxShadow('red 0px 2px inset')).toBeNull();
+    expect(parseCssBoxShadow('  rgba(0, 0, 0, 0.2) 0px 8px 18px 0px  ')).toEqual(
+      createDefaultBoxShadow()
+    );
+    expect(parseCssBoxShadow('rgba(0, 0, 0, 0.2 0px 8px')).toBeNull();
+    expect(parseCssBoxShadow('rgba(0, 0, 0, 0.2)) 0px 8px')).toBeNull();
+  });
+
   it('serializes the structured shadow model in CSS order', () => {
     expect(serializeCssBoxShadow(createDefaultBoxShadow())).toBe(
       '0px 8px 18px 0px rgba(0, 0, 0, 0.2)'

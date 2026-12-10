@@ -1,4 +1,5 @@
 import {
+  EFFECT_RUNTIME_WORKER_MODEL_REQUEST,
   EFFECT_RUNTIME_WORKER_REQUEST,
   type EffectRuntimeErrorCode,
   type EffectRuntimeRenderRequest,
@@ -49,7 +50,10 @@ export async function prepareEffectRuntimeWorkerRequest(
     sequenceId: request.sequenceId,
     snapshotId: request.snapshotId,
     time: request.time,
-    type: EFFECT_RUNTIME_WORKER_REQUEST,
+    type:
+      request.kind === 'prepareModel'
+        ? EFFECT_RUNTIME_WORKER_MODEL_REQUEST
+        : EFFECT_RUNTIME_WORKER_REQUEST,
     width: request.width,
   };
 }

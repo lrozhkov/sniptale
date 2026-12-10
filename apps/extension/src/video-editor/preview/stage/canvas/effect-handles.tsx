@@ -18,6 +18,7 @@ type Props = Pick<
   | 'camera'
   | 'stageRef'
   | 'onUpdateEffectInstance'
+  | 'onBeginEffectAnchorDrag'
   | 'onPreviewEffectAnchors'
 >;
 
@@ -91,18 +92,18 @@ export function PreviewEffectHandles(props: Props) {
               if (!delta) return;
               event.preventDefault();
               event.stopPropagation();
+              const axis = delta.x === 0 ? 'y' : 'x';
+              const next = anchor[axis] + delta[axis];
+              const limit = axis === 'x' ? props.project.width : props.project.height;
               props.onUpdateEffectInstance?.(instance.id, {
                 sceneAnchors: {
                   ...instance.sceneAnchors,
                   [handle.id]: {
-                    x:
+                    ...anchor,
+                    [axis]:
                       clip.attachment?.kind === 'source'
-                        ? anchor.x + delta.x
-                        : Math.max(0, Math.min(props.project.width, anchor.x + delta.x)),
-                    y:
-                      clip.attachment?.kind === 'source'
-                        ? anchor.y + delta.y
-                        : Math.max(0, Math.min(props.project.height, anchor.y + delta.y)),
+                        ? next
+                        : Math.max(0, Math.min(limit, next)),
                   },
                 },
               });
@@ -127,6 +128,7 @@ function beginHandleDrag(
   const button = event.currentTarget;
   const pointerId = event.pointerId;
   button.setPointerCapture(pointerId);
+  props.onBeginEffectAnchorDrag?.(props.currentTime);
   let next = anchors;
   let finished = false;
   let changed = false;
@@ -176,7 +178,9 @@ function beginHandleDrag(
     if (frame !== null) cancelAnimationFrame(frame);
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
-    window.removeEventListener('pointercancel', cancel);
+    window.removeEventListener('pointercancel', cancelPointer);
+    button.removeEventListener('lostpointercapture', cancelPointer);
+    window.removeEventListener('blur', cancel);
     window.removeEventListener('keydown', key, true);
     if (button.hasPointerCapture(pointerId)) button.releasePointerCapture(pointerId);
     if (commit && changed) props.onUpdateEffectInstance?.(instanceId, { sceneAnchors: next });
@@ -189,6 +193,9 @@ function beginHandleDrag(
     }
   };
   const cancel = () => finish(false);
+  const cancelPointer = (pointer: globalThis.PointerEvent) => {
+    if (pointer.pointerId === pointerId) cancel();
+  };
   const key = (keyboard: KeyboardEvent) => {
     if (keyboard.key === 'Escape') {
       keyboard.preventDefault();
@@ -198,7 +205,9 @@ function beginHandleDrag(
   };
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);
-  window.addEventListener('pointercancel', cancel);
+  window.addEventListener('pointercancel', cancelPointer);
+  button.addEventListener('lostpointercapture', cancelPointer);
+  window.addEventListener('blur', cancel);
   window.addEventListener('keydown', key, true);
   return cancel;
 }

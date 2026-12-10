@@ -575,3 +575,74 @@ it('persists linked overlays and drafts, maps attachments, and clears deleted se
     await fixture.close();
   }
 });
+
+it('drains autosave locally on patch without an early durable save', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const comment = createCanvasComment({ id: 'c', at: 0 });
+  let saved: VideoWorkspaceSnapshot = {
+    workspace: {
+      aggregateId: 'recording:patch-local',
+      sourceAssetId: 'source',
+      formatVersion: 1,
+      source: { duration: 4, width: 640, height: 360, size: 5, mimeType: 'video/webm' },
+      revision: 1,
+      cursor: 1,
+      createdAt: 1,
+      updatedAt: 1,
+      advanced: createQuickEditAdvancedState(),
+      history: [{ id: 'create', at: 1, target: 'canvasComment', before: null, after: comment }],
+    },
+    draft: null,
+  };
+  const save = vi.fn(async (request: { workspace: unknown; draft: unknown }) => {
+    const workspace = parseVideoWorkspace(request.workspace);
+    if (!workspace || request.draft !== null) throw new Error('Invalid snapshot');
+    saved = { workspace: { ...workspace, revision: saved.workspace.revision + 1 }, draft: null };
+    return structuredClone(saved);
+  });
+  const session = createVideoReviewSession(saved, {
+    readVideoWorkspace: async () => structuredClone(saved),
+    saveVideoWorkspaceSnapshot: save,
+    commitVideoWorkspace: async () => structuredClone(saved),
+    moveVideoWorkspaceHistory: async () => structuredClone(saved),
+    saveVideoWorkspaceDraft: async () => structuredClone(saved),
+    saveVideoWorkspaceAdvanced: async () => structuredClone(saved),
+  });
+  const drainSpy = vi.spyOn(session, 'drainAutosave');
+  const flushSpy = vi.spyOn(session, 'flushAutosave');
+  const root = createRoot(document.createElement('div'));
+  let controller!: ReturnType<typeof useCanvasComments>;
+  function Harness() {
+    controller = useCanvasComments({
+      session,
+      commands: createReviewCommandFixture(() => ({
+        duration: 4,
+        time: 0,
+        session,
+        document: session.getSnapshot().document,
+        advanced: saved.workspace.advanced,
+      })),
+      time: 0,
+      busy: false,
+      exporterPhase: 'idle',
+      canStart: () => true,
+      run: (action) => action(),
+    });
+    return null;
+  }
+  try {
+    await act(async () => root.render(<Harness />));
+    await act(async () => controller.onPatch(comment, { text: 'Patched locally' }));
+    expect(drainSpy).toHaveBeenCalledOnce();
+    expect(flushSpy).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(session.getSnapshot().document.canvasComments[0]!.text).toBe('Patched locally');
+    expect(session.getSnapshot().dirty).toBe(true);
+  } finally {
+    await session.dispose();
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});

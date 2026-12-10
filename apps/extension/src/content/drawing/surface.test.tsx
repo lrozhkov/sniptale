@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createDrawingSession, resolveDrawingToolCursor } from '../../features/drawing/public';
 import type { DrawingDocumentCommit, DrawingTool } from '../../features/drawing/public';
-import type { ContentDrawingController } from './controller';
+import { createContentDrawingController, type ContentDrawingController } from './controller';
 import { DrawingSurface, getDrawingViewportProjection, toDrawingScenePoint } from './surface';
 
 const domHostMocks = vi.hoisted(() => ({ toggleContentHostClass: vi.fn() }));
@@ -1002,5 +1002,128 @@ it('keeps drawing content editable without invisible resize handles during recor
     expect(resized.bounds).toEqual({ x: 100, y: 100, width: 120, height: 80 });
   } finally {
     act(() => root.unmount());
+  }
+});
+
+it('preserves the new text draft and continuity by preventing native canvas mousedown focus transfer', () => {
+  const session = createDrawingSession({ onDocumentCommit: () => true });
+  session.setActiveTool('text');
+  session.commitObject({
+    backgroundColor: null,
+    bounds: { x: 20, y: 30, width: 140, height: 40 },
+    color: '#111827',
+    fontSize: 20,
+    id: 'first-text',
+    kind: 'text',
+    text: 'First text',
+  });
+  expect(session.getSnapshot().selectedObjectIds).toEqual(['first-text']);
+
+  const controller = createContentDrawingController(session);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+
+  const pointerEvent = (type: string, clientX: number, clientY: number) => {
+    const event = new MouseEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      clientX,
+      clientY,
+    });
+    Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: 'mouse' } });
+    return event;
+  };
+
+  try {
+    act(() => root.render(<DrawingSurface active chromeHidden={false} controller={controller} />));
+    const canvas = host.querySelector<HTMLCanvasElement>('canvas')!;
+
+    // 1. Clicking empty canvas with Text tool while first text is selected starts new text + continuity
+    act(() => canvas.dispatchEvent(pointerEvent('pointerdown', 300, 220)));
+    const editorAfterPointerDown = host.querySelector<HTMLTextAreaElement>(
+      '[data-ui="content.drawing.text-input"]'
+    );
+    expect(editorAfterPointerDown).not.toBeNull();
+    expect(document.activeElement).toBe(editorAfterPointerDown);
+    expect(session.getSnapshot().selectedObjectIds).toEqual([]);
+    expect(controller.getRetainedSelectionActionsTool?.()).toBe('text');
+
+    // 2. Native browser mousedown on canvas right after pointerdown MUST be defaultPrevented
+    // so the browser does not focus canvas and blur the freshly mounted empty textarea.
+    const mouseDown = new MouseEvent('mousedown', {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      clientX: 300,
+      clientY: 220,
+    });
+    act(() => {
+      canvas.dispatchEvent(mouseDown);
+      if (!mouseDown.defaultPrevented) {
+        canvas.focus();
+      }
+    });
+    expect(mouseDown.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(editorAfterPointerDown);
+    expect(controller.getRetainedSelectionActionsTool?.()).toBe('text');
+
+    // 3. Completing pointerup / mouseup / click keeps the SAME textarea instance and continuity active
+    act(() => {
+      canvas.dispatchEvent(pointerEvent('pointerup', 300, 220));
+      canvas.dispatchEvent(
+        new MouseEvent('mouseup', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: 300,
+          clientY: 220,
+        })
+      );
+      canvas.dispatchEvent(
+        new MouseEvent('click', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: 300,
+          clientY: 220,
+        })
+      );
+    });
+    expect(host.querySelector('[data-ui="content.drawing.text-input"]')).toBe(
+      editorAfterPointerDown
+    );
+    expect(document.activeElement).toBe(editorAfterPointerDown);
+    expect(controller.getRetainedSelectionActionsTool?.()).toBe('text');
+
+    // 4. Typing and pressing Enter commits the second text, selects it, and ends continuity
+    act(() => {
+      inputText(editorAfterPointerDown!, 'Second text');
+    });
+    act(() => {
+      editorAfterPointerDown!.dispatchEvent(
+        new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' })
+      );
+    });
+    expect(host.querySelector('[data-ui="content.drawing.text-input"]')).toBeNull();
+    expect(session.getSnapshot().document.objects).toHaveLength(2);
+    expect(session.getSnapshot().selectedObjectIds).toHaveLength(1);
+    expect(controller.getRetainedSelectionActionsTool?.()).toBeNull();
+
+    // 5. Clicking an existing text does NOT preventDefault on mousedown
+    act(() => canvas.dispatchEvent(pointerEvent('pointerdown', 40, 40)));
+    const existingMouseDown = new MouseEvent('mousedown', {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      clientX: 40,
+      clientY: 40,
+    });
+    act(() => canvas.dispatchEvent(existingMouseDown));
+    expect(existingMouseDown.defaultPrevented).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
   }
 });

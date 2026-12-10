@@ -38,6 +38,7 @@ it.each([false, true])(
           canReorder={enabled}
           canDuplicate={enabled}
           canDelete={enabled}
+          canDeselect={enabled}
           layerCombination={{
             canGroup: enabled,
             canMerge: enabled,
@@ -100,13 +101,16 @@ it.each([false, true])(
       button('delete')?.click();
       button('group')?.click();
       button('merge')?.click();
+      deselect?.click();
     });
     expect(callbacks.onMove).toHaveBeenCalledTimes(1);
     expect(callbacks.onDuplicate).toHaveBeenCalledTimes(1);
     expect(callbacks.onDelete).toHaveBeenCalledTimes(1);
+    expect(callbacks.onDeselect).toHaveBeenCalledTimes(1);
     expect(callbacks.onGroup).toHaveBeenCalledTimes(1);
     expect(callbacks.onMerge).toHaveBeenCalledTimes(1);
     expect(button('front')?.disabled).toBe(true);
+    expect(deselect?.disabled).toBe(true);
     act(() => root.unmount());
     host.remove();
   }

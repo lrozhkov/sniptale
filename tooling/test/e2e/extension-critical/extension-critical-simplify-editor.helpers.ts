@@ -15,7 +15,13 @@ async function saveRendered(editor: Page) {
   const before = await editor.evaluate(
     () => window.__sniptaleHarness?.getRuntimeMessages().length ?? 0
   );
-  await editor.locator('[data-ui="editor.floating.document-bar.save-button"]').click();
+  const inlineSave = editor.locator('[data-ui="editor.floating.document-bar.save-button"]');
+  if (await inlineSave.isVisible()) {
+    await inlineSave.click();
+  } else {
+    await editor.locator('[data-ui="editor.floating.document-bar.menu-button"]').click();
+    await editor.locator('[data-ui="editor.floating.document-bar.menu.save-button"]').click();
+  }
   await expect
     .poll(() =>
       editor.evaluate(
@@ -90,6 +96,36 @@ export async function mountSimplifyEditorHarness(editor: Page, hostOrigin: strin
   }, MessageType.EXECUTE_SAVE);
 }
 
+/**
+ * Sample the same visible CSS-pixel region without a clipped browser capture changing
+ * the live editor viewport during a held gesture. Decode only the screenshot off-DOM.
+ */
+async function readEditorScreenshotRegion(
+  editor: Page,
+  roi: { x: number; y: number; width: number; height: number }
+): Promise<Buffer> {
+  const png = await editor.screenshot({ fullPage: false });
+  const pixels = await editor.evaluate(
+    async ({ png, roi }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      if (image.width !== innerWidth || image.height !== innerHeight) {
+        throw new Error('Screenshot and editor viewport coordinates differ');
+      }
+      const region = document.createElement('canvas');
+      region.width = roi.width;
+      region.height = roi.height;
+      const context = region.getContext('2d');
+      if (!context) throw new Error('Screenshot sample canvas unavailable');
+      context.drawImage(image, -roi.x, -roi.y);
+      return Array.from(context.getImageData(0, 0, roi.width, roi.height).data);
+    },
+    { png: png.toString('base64'), roi }
+  );
+  return Buffer.from(pixels);
+}
+
 export async function assertEditorAutomaticSimplify(
   editor: Page,
   commands: unknown[],
@@ -140,7 +176,7 @@ export async function assertEditorAutomaticSimplify(
       throw new Error('Visible high-contrast editor source edge missing');
     });
   const roi = { x: start.x + 8, y: start.y + 8, width: 40, height: 20 };
-  const beforePixels = await editor.screenshot({ clip: roi, fullPage: false });
+  const beforePixels = await readEditorScreenshotRegion(editor, roi);
   await editor.mouse.move(start.x, start.y);
   await editor.mouse.down();
   await editor.mouse.move(
@@ -148,8 +184,22 @@ export async function assertEditorAutomaticSimplify(
     start.y + Math.min(70, bounds.height * 0.3),
     { steps: 5 }
   );
-  const draftPixels = await editor.screenshot({ clip: roi, fullPage: false });
+  const readDraft = () =>
+    editor.evaluate(() =>
+      window.__sniptaleEditorHarness
+        ?.getCanvasObjects()
+        .find(
+          (object) =>
+            object['sniptaleType'] === 'simplify' &&
+            typeof object['src'] !== 'string' &&
+            Number(object['width']) > 3 &&
+            Number(object['height']) > 3
+        )
+    );
+  await expect.poll(async () => Boolean(await readDraft())).toBe(true);
+  const draftPixels = await readEditorScreenshotRegion(editor, roi);
   expect(draftPixels.equals(beforePixels)).toBe(false);
+  expect(await readDraft()).toBeDefined();
   await editor.screenshot({ path: info.outputPath('editor-draft.png'), fullPage: false });
   await editor.evaluate(() => {
     const state = {
@@ -185,7 +235,7 @@ export async function assertEditorAutomaticSimplify(
     requestAnimationFrame(sample);
   });
   await editor.mouse.up();
-  const releasePixels = await editor.screenshot({ clip: roi, fullPage: false });
+  const releasePixels = await readEditorScreenshotRegion(editor, roi);
   expect(releasePixels.equals(beforePixels)).toBe(false);
   await editor.screenshot({ path: info.outputPath('editor-release.png'), fullPage: false });
   await expect.poll(async () => (await accepted()).length).toBe(1);

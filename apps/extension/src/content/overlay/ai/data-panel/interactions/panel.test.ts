@@ -44,13 +44,7 @@ vi.mock('./resize', async () => {
   };
 });
 
-import {
-  createCopyFormattedJsonHandler,
-  createDataResizeStartHandler,
-  createJsonResizeStartHandler,
-  createToggleSpoilerHandler,
-  getSummaryToneClass,
-} from './panel';
+import { createDataResizeStartHandler, getSummaryToneClass } from './panel';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -71,22 +65,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('createToggleSpoilerHandler', () => {
-  it('toggles the local spoiler state', () => {
-    const setIsDataSpoilerOpen = vi.fn();
-
-    createToggleSpoilerHandler(false, setIsDataSpoilerOpen)();
-
-    expect(setIsDataSpoilerOpen).toHaveBeenCalledWith(true);
-  });
-});
-
 describe('resize handlers', () => {
-  it('delegate data and json resize events to the shared resize helper', () => {
+  it('delegates data resize events to the shared resize helper', () => {
     const dataContainerRef = { current: document.createElement('div') };
-    const jsonPreviewRef = { current: document.createElement('pre') };
     const setIsDataResizing = vi.fn();
-    const setIsJsonResizing = vi.fn();
     const event = {
       clientY: 100,
       preventDefault: vi.fn(),
@@ -94,58 +76,12 @@ describe('resize handlers', () => {
     };
 
     createDataResizeStartHandler({ dataContainerRef, setIsDataResizing })(event);
-    createJsonResizeStartHandler({ jsonPreviewRef, setIsJsonResizing })(event);
 
     expect(resizeElementMock).toHaveBeenNthCalledWith(
       1,
       event,
       dataContainerRef.current,
       setIsDataResizing
-    );
-    expect(resizeElementMock).toHaveBeenNthCalledWith(
-      2,
-      event,
-      jsonPreviewRef.current,
-      setIsJsonResizing
-    );
-  });
-});
-
-describe('createCopyFormattedJsonHandler', () => {
-  it('copies formatted json and resets copied state after the timeout', async () => {
-    const setCopied = vi.fn();
-
-    createCopyFormattedJsonHandler({
-      formattedJSON: '{\n  "status": "open"\n}',
-      setCopied,
-    })();
-
-    await Promise.resolve();
-    expect(writeTextMock).toHaveBeenCalledWith('{\n  "status": "open"\n}');
-    expect(setCopied).toHaveBeenCalledWith(true);
-
-    vi.runAllTimers();
-
-    expect(setCopied).toHaveBeenLastCalledWith(false);
-  });
-
-  it('surfaces clipboard failures without leaving copied state stuck', async () => {
-    const setCopied = vi.fn();
-    writeTextMock.mockRejectedValueOnce(new Error('denied'));
-
-    createCopyFormattedJsonHandler({
-      formattedJSON: '{\n  "status": "open"\n}',
-      setCopied,
-    })();
-
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(setCopied).toHaveBeenCalledWith(false);
-    expect(showToastMock).toHaveBeenCalledWith('Copy failed', 'error');
-    expect(loggerErrorMock).toHaveBeenCalledWith(
-      'Failed to copy formatted JSON to clipboard',
-      expect.any(Error)
     );
   });
 });

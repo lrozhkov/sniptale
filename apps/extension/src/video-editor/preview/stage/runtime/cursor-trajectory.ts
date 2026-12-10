@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { VideoEditorPlaybackTimeSource } from '../../../contracts/controller-store';
+import { observePreviewPlaybackTime } from '../media/sync';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   useRecordingHistoryReadLifetime,
   runRecordingHistoryReads,
@@ -20,6 +22,7 @@ import {
 import type { PreviewEffectRuntimeFeedback } from '../types';
 
 const logger = createLogger({ namespace: 'VideoEditorCursorTrajectory' });
+const noClockSubscription = () => () => {};
 type Request = { project: VideoProject; time: number };
 
 /** One active read and one replaceable playhead request belong to this mounted preview. */
@@ -27,7 +30,8 @@ export function useCursorTrajectoryProject(
   project: VideoProject,
   time: number,
   createRenderer = createRecordingCursorTrajectoryRenderer,
-  feedback?: Pick<PreviewEffectRuntimeFeedback, 'onFailure' | 'onRecovery' | 'retryVersion'>
+  feedback?: Pick<PreviewEffectRuntimeFeedback, 'onFailure' | 'onRecovery' | 'retryVersion'>,
+  playbackTime?: VideoEditorPlaybackTimeSource
 ): {
   project: VideoProject;
   canRender: (time: number) => boolean;
@@ -43,6 +47,7 @@ export function useCursorTrajectoryProject(
       latest: { project: null as VideoProject | null, time: 0 },
       pending: null as Request | null,
       failedProject: null as VideoProject | null,
+      prepared: null as { source: VideoProject; project: VideoProject } | null,
     }),
     [createRenderer]
   );
@@ -95,70 +100,91 @@ export function useCursorTrajectoryProject(
     camera.feedbackRetry === retryVersion
       ? camera
       : null;
+  const cameraFailed = useSyncExternalStore(
+    currentCamera?.failed && playbackTime ? playbackTime.subscribe : noClockSubscription,
+    () =>
+      currentCamera?.failed === true &&
+      hasCursorFollowingCameraAt(project, playbackTime?.getSnapshot() ?? time)
+  );
   useEffect(() => {
-    if (currentCamera?.failed && hasCursorFollowingCameraAt(project, time))
-      onFailure?.('camera-history', currentCamera.error);
+    if (currentCamera?.failed && cameraFailed) onFailure?.('camera-history', currentCamera.error);
     else onRecovery?.('camera-history');
-  }, [currentCamera, project, time, onFailure, onRecovery]);
+  }, [currentCamera, cameraFailed, onFailure, onRecovery]);
   const [completed, setCompleted] = useState<{
     source: VideoProject;
     project: VideoProject;
     unavailable: boolean;
     readFailed: boolean;
   } | null>(null);
-  owner.latest = { project, time };
+  owner.latest = { project, time: playbackTime?.getSnapshot() ?? time };
   useRecordingHistoryReadLifetime(owner);
   useEffect(() => {
     if (!project.cursorTrack?.sourceObservations?.some((group) => group.trajectory)) return;
-    owner.pending = { project, time };
-    runRecordingHistoryReads(owner, async (request, epoch) => {
-      try {
-        const prepared = await owner.renderer.prepare(request.project, request.time);
-        if (
-          owner.active &&
-          owner.epoch === epoch &&
-          owner.latest.project === request.project &&
-          (cursorTrajectoryProjectCoversTime(prepared, owner.latest.time) ||
-            !cursorTrajectoryProjectCoversTime(prepared, request.time))
-        ) {
-          owner.failedProject = null;
-          const unavailable = !cursorTrajectoryProjectCoversTime(prepared, request.time);
-          setCompleted((previous) =>
-            previous?.source === request.project &&
-            previous.project === prepared &&
-            previous.unavailable === unavailable &&
-            !previous.readFailed
-              ? previous
-              : {
-                  source: request.project,
-                  project: prepared,
-                  unavailable,
-                  readFailed: false,
-                }
-          );
+    return observePreviewPlaybackTime(playbackTime, time, (at) => {
+      owner.latest = { project, time: at };
+      if (
+        playbackTime &&
+        owner.prepared?.source === project &&
+        cursorTrajectoryProjectCoversTime(owner.prepared.project, at)
+      )
+        return;
+      owner.pending = { project, time: at };
+      runRecordingHistoryReads(owner, async (request, epoch) => {
+        try {
+          if (
+            playbackTime &&
+            owner.prepared?.source === request.project &&
+            cursorTrajectoryProjectCoversTime(owner.prepared.project, request.time)
+          )
+            return;
+          const prepared = await owner.renderer.prepare(request.project, request.time);
+          if (
+            owner.active &&
+            owner.epoch === epoch &&
+            owner.latest.project === request.project &&
+            (cursorTrajectoryProjectCoversTime(prepared, owner.latest.time) ||
+              !cursorTrajectoryProjectCoversTime(prepared, request.time))
+          ) {
+            owner.failedProject = null;
+            owner.prepared = { source: request.project, project: prepared };
+            const unavailable = !cursorTrajectoryProjectCoversTime(prepared, request.time);
+            setCompleted((previous) =>
+              previous?.source === request.project &&
+              previous.project === prepared &&
+              previous.unavailable === unavailable &&
+              !previous.readFailed
+                ? previous
+                : {
+                    source: request.project,
+                    project: prepared,
+                    unavailable,
+                    readFailed: false,
+                  }
+            );
+          }
+        } catch {
+          if (owner.active && owner.epoch === epoch && owner.latest.project === request.project) {
+            if (owner.failedProject !== request.project)
+              logger.warn('Cursor trajectory preview is unavailable');
+            owner.failedProject = request.project;
+            owner.prepared = null;
+            setCompleted((previous) =>
+              previous?.source === request.project && previous.unavailable && previous.readFailed
+                ? previous
+                : {
+                    source: request.project,
+                    project: request.project,
+                    unavailable: true,
+                    readFailed: true,
+                  }
+            );
+          }
         }
-      } catch {
-        if (owner.active && owner.epoch === epoch && owner.latest.project === request.project) {
-          if (owner.failedProject !== request.project)
-            logger.warn('Cursor trajectory preview is unavailable');
-          owner.failedProject = request.project;
-          setCompleted((previous) =>
-            previous?.source === request.project && previous.unavailable && previous.readFailed
-              ? previous
-              : {
-                  source: request.project,
-                  project: request.project,
-                  unavailable: true,
-                  readFailed: true,
-                }
-          );
-        }
-      }
+      });
     });
-  }, [owner, project, time]);
+  }, [owner, playbackTime, project, time, retryVersion]);
   const current = completed?.source === project ? completed : null;
   const frameProject = current?.project ?? project;
-  const cameraFailed = currentCamera?.failed === true && hasCursorFollowingCameraAt(project, time);
   const manualFallback = cameraFailed && current?.unavailable === true && !current.readFailed;
   const cameraProject = currentCamera?.project;
   const bundle = cameraProject && preparedProjectCamera(cameraProject);

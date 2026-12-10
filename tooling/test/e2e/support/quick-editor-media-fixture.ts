@@ -385,12 +385,13 @@ export async function recordedAudioResources(page: Page, excludedKeys: string[] 
 export async function addReviewFocus(
   page: Page,
   locale?: Parameters<typeof translate>[1],
-  kind: 'zoom' | 'border' | '3d' = 'zoom'
+  kind: 'zoom' | 'lens' | 'border' | '3d' = 'zoom'
 ) {
   const dialog = page.locator('dialog');
   await dialog.locator('[data-review-header-track="zoom"] [data-review-track-select]').click();
   const labelKey = {
     zoom: 'gallery.videoReview.zoomRegionLabel',
+    lens: 'gallery.videoReview.focusLens',
     border: 'gallery.videoReview.focusBorder',
     '3d': 'gallery.videoReview.focus3d',
   } as const;

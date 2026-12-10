@@ -1,15 +1,18 @@
+import { handleCompleteAiPickApply } from './lifecycle';
 import { handleResumeAiPickMode } from './mode';
 import type { AiPickControllerContext, UseAiPickControllerParams } from './types';
 
 type AiPickControllerStateSnapshot = Pick<
   AiPickControllerContext,
   | 'beginAiPickEnableSession'
+  | 'consumePreviousQuickEditSubmode'
   | 'isAILoading'
   | 'invalidateAiPickEnableSession'
   | 'isCurrentAiPickEnableSession'
   | 'requestGate'
   | 'setIsAIModalOpen'
   | 'setIsAILoading'
+  | 'setPreviousQuickEditSubmode'
   | 'setTreeData'
   | 'treeData'
 >;
@@ -25,6 +28,9 @@ type AiPickControllerRuntimeContextArgs = {
   aiState: AiPickControllerStateSnapshot;
   cancelActiveAiRequest: () => void;
   preloadAIModal: UseAiPickControllerParams['preloadAIModal'];
+  quickEditDocumentMode?: boolean;
+  quickEditMode?: boolean;
+  restoreQuickEditSubmode?: UseAiPickControllerParams['restoreQuickEditSubmode'];
   setAiPickMode: (enabled: boolean) => void;
   setHighlighterMode: (enabled: boolean) => void;
   setQuickEditDocumentMode: (enabled: boolean) => void;
@@ -39,13 +45,26 @@ function createAiPickControllerRuntimeArgs(
     aiPickSource: args.aiPickSource,
     beginAiPickEnableSession: args.aiState.beginAiPickEnableSession,
     cancelActiveAiRequest: args.cancelActiveAiRequest,
+    ...(args.aiState.consumePreviousQuickEditSubmode
+      ? { consumePreviousQuickEditSubmode: args.aiState.consumePreviousQuickEditSubmode }
+      : {}),
     invalidateAiPickEnableSession: args.aiState.invalidateAiPickEnableSession,
     isCurrentAiPickEnableSession: args.aiState.isCurrentAiPickEnableSession,
     isAILoading: args.aiState.isAILoading,
     preloadAIModal: args.preloadAIModal,
+    ...(args.quickEditDocumentMode === undefined
+      ? {}
+      : { quickEditDocumentMode: args.quickEditDocumentMode }),
+    ...(args.quickEditMode === undefined ? {} : { quickEditMode: args.quickEditMode }),
     requestGate: args.aiState.requestGate,
+    ...(args.restoreQuickEditSubmode
+      ? { restoreQuickEditSubmode: args.restoreQuickEditSubmode }
+      : {}),
     setAiPickMode: args.setAiPickMode,
     setHighlighterMode: args.setHighlighterMode,
+    ...(args.aiState.setPreviousQuickEditSubmode
+      ? { setPreviousQuickEditSubmode: args.aiState.setPreviousQuickEditSubmode }
+      : {}),
     setQuickEditDocumentMode: args.setQuickEditDocumentMode,
     setQuickEditMode: args.setQuickEditMode,
     setIsAIModalOpen: args.aiState.setIsAIModalOpen,
@@ -57,28 +76,12 @@ function createAiPickControllerRuntimeArgs(
 
 function createAiPickControllerContext(
   args: AiPickControllerRuntimeArgs & {
+    completeAiPickApply: () => void;
     resumeAiPickMode: () => void;
   }
 ): AiPickControllerContext {
   return {
-    aiPickSource: args.aiPickSource,
-    aiPickMode: args.aiPickMode,
-    beginAiPickEnableSession: args.beginAiPickEnableSession,
-    cancelActiveAiRequest: args.cancelActiveAiRequest,
-    invalidateAiPickEnableSession: args.invalidateAiPickEnableSession,
-    isCurrentAiPickEnableSession: args.isCurrentAiPickEnableSession,
-    isAILoading: args.isAILoading,
-    preloadAIModal: args.preloadAIModal,
-    requestGate: args.requestGate,
-    resumeAiPickMode: args.resumeAiPickMode,
-    setAiPickMode: args.setAiPickMode,
-    setHighlighterMode: args.setHighlighterMode,
-    setQuickEditDocumentMode: args.setQuickEditDocumentMode,
-    setQuickEditMode: args.setQuickEditMode,
-    setIsAIModalOpen: args.setIsAIModalOpen,
-    setIsAILoading: args.setIsAILoading,
-    setTreeData: args.setTreeData,
-    treeData: args.treeData,
+    ...args,
   };
 }
 
@@ -92,32 +95,20 @@ export function createCancelAiPromptHandler(args: {
   };
 }
 
-function createResumeAiPickModeHandler(
-  args: {
-    aiPickMode: boolean;
-    cancelActiveAiRequest: () => void;
-  } & Omit<AiPickControllerRuntimeArgs, 'aiPickMode' | 'cancelActiveAiRequest'>
-) {
+function createResumeAiPickModeHandler(args: AiPickControllerRuntimeArgs) {
   return () =>
     handleResumeAiPickMode({
-      aiPickMode: args.aiPickMode,
-      aiPickSource: args.aiPickSource,
-      beginAiPickEnableSession: args.beginAiPickEnableSession,
-      cancelActiveAiRequest: args.cancelActiveAiRequest,
-      invalidateAiPickEnableSession: args.invalidateAiPickEnableSession,
-      isCurrentAiPickEnableSession: args.isCurrentAiPickEnableSession,
-      isAILoading: args.isAILoading,
-      preloadAIModal: args.preloadAIModal,
-      requestGate: args.requestGate,
+      ...args,
       resumeAiPickMode: () => {},
-      setAiPickMode: args.setAiPickMode,
-      setHighlighterMode: args.setHighlighterMode,
-      setQuickEditDocumentMode: args.setQuickEditDocumentMode,
-      setQuickEditMode: args.setQuickEditMode,
-      setIsAIModalOpen: args.setIsAIModalOpen,
-      setIsAILoading: args.setIsAILoading,
-      setTreeData: args.setTreeData,
-      treeData: args.treeData,
+    });
+}
+
+function createCompleteAiPickApplyHandler(args: AiPickControllerRuntimeArgs) {
+  return () =>
+    handleCompleteAiPickApply({
+      ...args,
+      completeAiPickApply: () => {},
+      resumeAiPickMode: () => {},
     });
 }
 
@@ -125,10 +116,12 @@ export function createAiPickControllerRuntimeContext(
   args: AiPickControllerRuntimeContextArgs
 ): AiPickControllerContext {
   const runtimeArgs = createAiPickControllerRuntimeArgs(args);
+  const completeAiPickApply = createCompleteAiPickApplyHandler(runtimeArgs);
   const resumeAiPickMode = createResumeAiPickModeHandler(runtimeArgs);
 
   return createAiPickControllerContext({
     ...runtimeArgs,
+    completeAiPickApply,
     resumeAiPickMode,
   });
 }

@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   createAIModalKeyDownHandler,
   createAIModalSubmitHandler,
+  formatAIContextUsageLabel,
+  formatCompactTokenCount,
+  getAIContextUsage,
   getAIModalFooterProps,
 } from './helpers';
 import type { useAIModalState } from '../session';
@@ -63,7 +66,11 @@ function createModalState() {
       },
     ],
     resizerRef: { current: null },
-    selectedData: 'data',
+    selectedData: JSON.stringify({
+      i: 'update',
+      f: [{ id: 'field-1', n: 'Name', c: 'Old', new: '' }],
+      t: [],
+    }),
     selectedModelId: 'model-1',
     setIsEditorOpen: vi.fn(),
     setPrompt: vi.fn(),
@@ -90,13 +97,17 @@ function createModalState() {
 describe('createAIModalSubmitHandler', () => {
   it('submits only non-empty prompts after trimming whitespace', () => {
     const onSubmit = vi.fn();
+    const data = createModalState().selectedData;
 
-    createAIModalSubmitHandler(onSubmit, false, '  prompt  ', 'data', 'model-1')();
-    createAIModalSubmitHandler(onSubmit, false, '   ', 'data', 'model-1')();
-    createAIModalSubmitHandler(onSubmit, false, 'prompt', 'data', null)();
+    createAIModalSubmitHandler(onSubmit, false, '  prompt  ', data, 'model-1')();
+    createAIModalSubmitHandler(onSubmit, false, '   ', data, 'model-1')();
+    createAIModalSubmitHandler(onSubmit, false, 'prompt', data, null)();
+    for (const invalid of ['', 'data', JSON.stringify({ i: 'update', f: [], t: [] })]) {
+      createAIModalSubmitHandler(onSubmit, false, 'prompt', invalid, 'model-1')();
+    }
 
     expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit).toHaveBeenCalledWith('prompt', 'data', 'model-1');
+    expect(onSubmit).toHaveBeenCalledWith('prompt', data, 'model-1');
   });
 });
 
@@ -129,6 +140,58 @@ describe('getAIModalFooterProps', () => {
         selectedModelId: 'model-1',
         totalTokens: 12,
       })
+    );
+  });
+});
+
+describe('AI context usage helpers', () => {
+  it('formats token counts compactly while keeping small counts exact', () => {
+    expect(formatCompactTokenCount(-5)).toBe('0');
+    expect(formatCompactTokenCount(Number.NaN)).toBe('0');
+    expect(formatCompactTokenCount(12)).toBe('12');
+    expect(formatCompactTokenCount(999)).toBe('999');
+    expect(formatCompactTokenCount(1_000)).toBe('1k');
+    expect(formatCompactTokenCount(1_500)).toBe('1.5k');
+    expect(formatCompactTokenCount(12_300)).toBe('12k');
+    expect(formatCompactTokenCount(128_000)).toBe('128k');
+    expect(formatCompactTokenCount(999_500)).toBe('1M');
+    expect(formatCompactTokenCount(1_500_000)).toBe('1.5M');
+  });
+
+  it('classifies unknown, neutral, near and exceeds context usage states', () => {
+    expect(getAIContextUsage(120, undefined)).toEqual({
+      estimatedTokens: 120,
+      contextWindow: null,
+      status: 'unknown',
+    });
+    expect(getAIContextUsage(120, 0)).toEqual({
+      estimatedTokens: 120,
+      contextWindow: null,
+      status: 'unknown',
+    });
+    expect(getAIContextUsage(12_000, 128_000)).toEqual({
+      estimatedTokens: 12_000,
+      contextWindow: 128_000,
+      status: 'neutral',
+    });
+    expect(getAIContextUsage(102_400, 128_000)).toEqual({
+      estimatedTokens: 102_400,
+      contextWindow: 128_000,
+      status: 'near',
+    });
+    expect(getAIContextUsage(128_000, 128_000)).toEqual({
+      estimatedTokens: 128_000,
+      contextWindow: 128_000,
+      status: 'exceeds',
+    });
+  });
+
+  it('formats usage labels with or without a known context window', () => {
+    expect(formatAIContextUsageLabel(getAIContextUsage(12, undefined), 'tokens')).toBe(
+      '~12 tokens'
+    );
+    expect(formatAIContextUsageLabel(getAIContextUsage(12_000, 128_000), 'tokens')).toBe(
+      '~12k / 128k tokens'
     );
   });
 });

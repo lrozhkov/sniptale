@@ -27,13 +27,33 @@ it('preserves saved order and removed dividers, inserting a newly available butt
     'mode',
     'editing-ai',
   ]);
-  expect(layout.indexOf('editing-direct-text') + 1).toBe(layout.indexOf('editing-ai'));
+  expect(layout.indexOf('editing-marker') + 1).toBe(layout.indexOf('editing-ai-text'));
+  expect(layout.indexOf('editing-ai-text') + 1).toBe(layout.indexOf('editing-ai'));
+  expect(layout.indexOf('editing-direct-text') + 1).toBe(layout.indexOf('editing-marker'));
   expect(layout.indexOf('editing-block-selection') + 1).toBe(layout.indexOf('editing-direct-text'));
   expect(layout.some((item) => item.startsWith('separator:'))).toBe(false);
   expect(new Set(layout)).toEqual(
     new Set(getPageToolbarLayout('quick-edit').filter((item) => !item.startsWith('separator:')))
   );
 });
+it('places the AI data and text commands together after a divider in the default editing layout', () => {
+  const layout = getPageToolbarLayout('quick-edit');
+  const first = layout.indexOf('editing-block-selection');
+  expect(layout.slice(first, first + 6)).toEqual([
+    'editing-block-selection',
+    'editing-direct-text',
+    'editing-marker',
+    'separator:editing-ai',
+    'editing-ai-text',
+    'editing-ai',
+  ]);
+  expect(getPageToolbarLayout('quick-edit', [...layout])).toEqual(layout);
+  const custom = layout.map((item) =>
+    item === 'editing-ai-text' ? 'editing-ai' : item === 'editing-ai' ? 'editing-ai-text' : item
+  );
+  expect(getPageToolbarLayout('quick-edit', custom)).toEqual(custom);
+});
+
 it('moves buttons across old group boundaries and moves dividers without losing identities', () => {
   const items = getPageToolbarLayout('drawing');
   const moved = movePageToolbarItem(items, 'capture-visible', 'drawing-select', true);

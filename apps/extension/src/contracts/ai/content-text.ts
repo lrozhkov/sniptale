@@ -3,12 +3,14 @@ import { z } from 'zod';
 import { aiJobControlSchemas, aiJobRequestIdSchema, approvedAiStartSchema } from './job-command';
 import { CONTENT_AI_PAYLOAD_LIMITS } from '@sniptale/runtime-contracts/ai/payload-policy';
 import { processWithLlmMessageSchema } from '../messaging/contracts/llm-schemas';
+import { AI_TEXT_REQUEST_FAILURE_CODES } from './text-request-failure';
 
 export const CONTENT_TEXT_PORT_NAME = 'sniptale-content-text-rewrite';
 export const CONTENT_TEXT_TIMEOUT_MS = 120_000;
 export const CONTENT_TEXT_KEEPALIVE_MS = 20_000;
 export const CONTENT_TEXT_MAX_CHARS = CONTENT_AI_PAYLOAD_LIMITS.maxLegacyNodeTextChars;
 export const CONTENT_TEXT_FAILURE_CODES = [
+  ...AI_TEXT_REQUEST_FAILURE_CODES,
   'invalid-request',
   'unauthorized',
   'model-unavailable',

@@ -347,7 +347,7 @@ it('fences timing at schema 32 and admits video timing on compatible ordinary tr
   expect(isHydratableVideoProject({ ...project, version: 53 })).toBe(true);
   expect(isHydratableVideoProject({ ...project, version: 55 })).toBe(true);
   expect(isHydratableVideoProject({ ...project, version: 57 })).toBe(true);
-  expect(isHydratableVideoProject({ ...project, version: 60 })).toBe(false);
+  expect(isHydratableVideoProject({ ...project, version: 61 })).toBe(false);
   expect(
     isHydratableVideoProject({
       ...project,

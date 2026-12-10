@@ -15,6 +15,8 @@ import type {
   ReviewAnchor,
   ReviewAnnotation,
   ReviewEdit,
+  ReviewEditBatchDeleteStep,
+  ReviewEditPolicyFlags,
   ReviewOperation,
   ReviewRegion,
   ReviewSource,
@@ -217,9 +219,13 @@ function parseEdit(value: unknown, duration: number): ReviewEdit | null {
     requestedEnd: value['requestedEnd'],
   };
   if (value['kind'] === 'freeze') {
+    const shiftCamera = value['shiftCamera'];
+    const shiftAudio = value['shiftAudio'];
     if (
       range.start !== range.end ||
       range.requestedStart !== range.requestedEnd ||
+      (shiftCamera !== undefined && typeof shiftCamera !== 'boolean') ||
+      (shiftAudio !== undefined && typeof shiftAudio !== 'boolean') ||
       !finite(value['duration']) ||
       value['duration'] <= 0 ||
       value['duration'] > 600 ||
@@ -236,6 +242,8 @@ function parseEdit(value: unknown, duration: number): ReviewEdit | null {
       duration: value['duration'],
       frameTime: value['frameTime'],
       frameDuration: value['frameDuration'],
+      ...(shiftCamera !== undefined ? { shiftCamera } : {}),
+      ...(shiftAudio !== undefined ? { shiftAudio } : {}),
     };
   }
   if (range.start >= range.end || range.requestedStart >= range.requestedEnd) return null;
@@ -354,12 +362,18 @@ const admittedOperations = new WeakMap<
   object,
   { operation: ReviewOperation; duration: number; bytes?: number }
 >();
+const admittedImmutableValues = new WeakSet<object>();
 const operationEncoder = new TextEncoder();
 
 function freezeOperationValue(value: unknown): void {
   if (value === null || typeof value !== 'object' || Object.isFrozen(value)) return;
   for (const child of Object.values(value)) freezeOperationValue(child);
   Object.freeze(value);
+}
+
+/** Reports whether a value is a detached, deeply frozen advanced-content root from an admitted retained operation. */
+export function isAdmittedImmutableReviewValue(value: unknown): boolean {
+  return value !== null && typeof value === 'object' && admittedImmutableValues.has(value);
 }
 
 /** Finds a detached immutable operation already admitted for this exact source duration. */
@@ -385,6 +399,12 @@ export function parseReviewOperation(
   if (!parsed || lifetime === 'transient') return parsed;
   const detached = structuredClone(parsed);
   freezeOperationValue(detached);
+  // Register only deeply frozen before/after roots (O(1) WeakSet entries per operation);
+  // marking every nested node bloats V8 ephemeron tables and regresses freeze/GC latency.
+  if (detached.target === 'advancedContent' || detached.target === 'timelineDeleteBatch') {
+    admittedImmutableValues.add(detached.before);
+    admittedImmutableValues.add(detached.after);
+  }
   admittedOperations.set(detached, { operation: detached, duration });
   return detached;
 }
@@ -396,6 +416,103 @@ export function reviewOperationEncodedBytes(operation: ReviewOperation): number 
   const bytes = operationEncoder.encode(JSON.stringify(operation)).byteLength;
   if (admitted) admitted.bytes = bytes;
   return bytes;
+}
+
+function parseReviewEditPolicyFlags(value: Record<string, unknown>): ReviewEditPolicyFlags | null {
+  if (value['preserveFocusAnchors'] !== undefined && value['preserveFocusAnchors'] !== true)
+    return null;
+  if (value['preserveVisualAnchors'] !== undefined && value['preserveVisualAnchors'] !== true)
+    return null;
+  if (
+    (value['preserveAnnotationTextAnchors'] !== undefined &&
+      value['preserveAnnotationTextAnchors'] !== true) ||
+    (value['preserveAnnotationTextAnchors'] === true && value['preserveVisualAnchors'] !== true)
+  )
+    return null;
+  if (
+    (value['preserveInteractionAnchors'] !== undefined &&
+      value['preserveInteractionAnchors'] !== true) ||
+    (value['preserveInteractionAnchors'] === true && value['preserveVisualAnchors'] !== true)
+  )
+    return null;
+  if (
+    value['preserveWebcamAnchors'] !== undefined &&
+    (value['preserveWebcamAnchors'] !== true || value['preserveVisualAnchors'] !== true)
+  )
+    return null;
+  if (value['preserveUnderCuts'] !== undefined && value['preserveUnderCuts'] !== true) return null;
+  if (value['preserveUnderCuts'] === true && value['preserveFocusAnchors'] !== true) return null;
+  if (value['preserveVoiceoverAnchors'] !== undefined && value['preserveVoiceoverAnchors'] !== true)
+    return null;
+  if (
+    (value['preserveAudioAnchors'] !== undefined && value['preserveAudioAnchors'] !== true) ||
+    (value['preserveAudioAnchors'] === true && value['preserveVoiceoverAnchors'] !== true)
+  )
+    return null;
+  if (
+    value['preserveHeldAudioAnchors'] !== undefined &&
+    (value['preserveHeldAudioAnchors'] !== true || value['preserveAudioAnchors'] !== true)
+  )
+    return null;
+  if (value['preserveTextAnchors'] !== undefined && value['preserveTextAnchors'] !== true)
+    return null;
+  if (
+    (value['preserveResultText'] !== undefined && value['preserveResultText'] !== true) ||
+    (value['preserveResultText'] === true && value['preserveTextAnchors'] !== true)
+  )
+    return null;
+  if (
+    (value['normalizeVoiceoverTempo'] !== undefined && value['normalizeVoiceoverTempo'] !== true) ||
+    (value['normalizeVoiceoverTempo'] === true && value['preserveVoiceoverAnchors'] !== true)
+  )
+    return null;
+  return {
+    ...(value['preserveFocusAnchors'] === true ? { preserveFocusAnchors: true as const } : {}),
+    ...(value['preserveVisualAnchors'] === true ? { preserveVisualAnchors: true as const } : {}),
+    ...(value['preserveAnnotationTextAnchors'] === true
+      ? { preserveAnnotationTextAnchors: true as const }
+      : {}),
+    ...(value['preserveInteractionAnchors'] === true
+      ? { preserveInteractionAnchors: true as const }
+      : {}),
+    ...(value['preserveWebcamAnchors'] === true ? { preserveWebcamAnchors: true as const } : {}),
+    ...(value['preserveUnderCuts'] === true ? { preserveUnderCuts: true as const } : {}),
+    ...(value['preserveVoiceoverAnchors'] === true
+      ? { preserveVoiceoverAnchors: true as const }
+      : {}),
+    ...(value['preserveAudioAnchors'] === true ? { preserveAudioAnchors: true as const } : {}),
+    ...(value['preserveHeldAudioAnchors'] === true
+      ? { preserveHeldAudioAnchors: true as const }
+      : {}),
+    ...(value['preserveTextAnchors'] === true ? { preserveTextAnchors: true as const } : {}),
+    ...(value['preserveResultText'] === true ? { preserveResultText: true as const } : {}),
+    ...(value['normalizeVoiceoverTempo'] === true
+      ? { normalizeVoiceoverTempo: true as const }
+      : {}),
+  };
+}
+
+function parseReviewEditBatchDeleteSteps(
+  rawSteps: unknown,
+  minLength: number,
+  duration: number
+): ReviewEditBatchDeleteStep[] | null {
+  if (!Array.isArray(rawSteps) || rawSteps.length < minLength) return null;
+  const steps: ReviewEditBatchDeleteStep[] = [];
+  const seenIds = new Set<string>();
+  for (const step of rawSteps) {
+    if (
+      !isRecord(step) ||
+      Object.keys(step).some((key) => key !== 'before' && key !== 'after') ||
+      step['after'] !== null
+    )
+      return null;
+    const before = parseEdit(step['before'], duration);
+    if (!before || seenIds.has(before.id)) return null;
+    seenIds.add(before.id);
+    steps.push({ before, after: null });
+  }
+  return steps;
 }
 
 /** Parses both undo values, preserving no unvalidated extension properties. */
@@ -424,77 +541,43 @@ function parseReviewOperationValue(value: unknown, duration: number): ReviewOper
       (!before && !after)
     )
       return null;
-    if (value['preserveFocusAnchors'] !== undefined && value['preserveFocusAnchors'] !== true)
-      return null;
-    if (value['preserveVisualAnchors'] !== undefined && value['preserveVisualAnchors'] !== true)
-      return null;
-    if (
-      (value['preserveAnnotationTextAnchors'] !== undefined &&
-        value['preserveAnnotationTextAnchors'] !== true) ||
-      (value['preserveAnnotationTextAnchors'] === true && value['preserveVisualAnchors'] !== true)
-    )
-      return null;
-    if (
-      (value['preserveInteractionAnchors'] !== undefined &&
-        value['preserveInteractionAnchors'] !== true) ||
-      (value['preserveInteractionAnchors'] === true && value['preserveVisualAnchors'] !== true)
-    )
-      return null;
-    if (
-      value['preserveWebcamAnchors'] !== undefined &&
-      (value['preserveWebcamAnchors'] !== true || value['preserveVisualAnchors'] !== true)
-    )
-      return null;
-    if (value['preserveUnderCuts'] !== undefined && value['preserveUnderCuts'] !== true)
-      return null;
-    if (value['preserveUnderCuts'] === true && value['preserveFocusAnchors'] !== true) return null;
-    if (
-      value['preserveVoiceoverAnchors'] !== undefined &&
-      value['preserveVoiceoverAnchors'] !== true
-    )
-      return null;
-    if (
-      (value['preserveAudioAnchors'] !== undefined && value['preserveAudioAnchors'] !== true) ||
-      (value['preserveAudioAnchors'] === true && value['preserveVoiceoverAnchors'] !== true)
-    )
-      return null;
-    if (value['preserveTextAnchors'] !== undefined && value['preserveTextAnchors'] !== true)
-      return null;
-    if (
-      (value['preserveResultText'] !== undefined && value['preserveResultText'] !== true) ||
-      (value['preserveResultText'] === true && value['preserveTextAnchors'] !== true)
-    )
-      return null;
-    if (
-      (value['normalizeVoiceoverTempo'] !== undefined &&
-        value['normalizeVoiceoverTempo'] !== true) ||
-      (value['normalizeVoiceoverTempo'] === true && value['preserveVoiceoverAnchors'] !== true)
-    )
-      return null;
+    const flags = parseReviewEditPolicyFlags(value);
+    if (!flags) return null;
     return {
       ...metadata,
       target: 'edit',
       before,
       after,
-      ...(value['preserveFocusAnchors'] === true ? { preserveFocusAnchors: true as const } : {}),
-      ...(value['preserveVisualAnchors'] === true ? { preserveVisualAnchors: true as const } : {}),
-      ...(value['preserveAnnotationTextAnchors'] === true
-        ? { preserveAnnotationTextAnchors: true as const }
-        : {}),
-      ...(value['preserveInteractionAnchors'] === true
-        ? { preserveInteractionAnchors: true as const }
-        : {}),
-      ...(value['preserveWebcamAnchors'] === true ? { preserveWebcamAnchors: true as const } : {}),
-      ...(value['preserveUnderCuts'] === true ? { preserveUnderCuts: true as const } : {}),
-      ...(value['preserveVoiceoverAnchors'] === true
-        ? { preserveVoiceoverAnchors: true as const }
-        : {}),
-      ...(value['preserveAudioAnchors'] === true ? { preserveAudioAnchors: true as const } : {}),
-      ...(value['preserveTextAnchors'] === true ? { preserveTextAnchors: true as const } : {}),
-      ...(value['preserveResultText'] === true ? { preserveResultText: true as const } : {}),
-      ...(value['normalizeVoiceoverTempo'] === true
-        ? { normalizeVoiceoverTempo: true as const }
-        : {}),
+      ...flags,
+    };
+  }
+  if (value['target'] === 'editBatch') {
+    const flags = parseReviewEditPolicyFlags(value);
+    if (!flags) return null;
+    const operations = parseReviewEditBatchDeleteSteps(value['operations'], 2, duration);
+    if (!operations) return null;
+    return {
+      ...metadata,
+      target: 'editBatch',
+      operations,
+      ...flags,
+    };
+  }
+  if (value['target'] === 'timelineDeleteBatch') {
+    const flags = parseReviewEditPolicyFlags(value);
+    if (!flags) return null;
+    const edits = parseReviewEditBatchDeleteSteps(value['edits'], 1, duration);
+    if (!edits) return null;
+    const before = loadQuickEditAdvancedContentState(value['before']);
+    const after = loadQuickEditAdvancedContentState(value['after']);
+    if (!before || !after) return null;
+    return {
+      ...metadata,
+      target: 'timelineDeleteBatch',
+      edits,
+      before,
+      after,
+      ...flags,
     };
   }
   if (value['target'] === 'canvasComment') {

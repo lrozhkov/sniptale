@@ -8,6 +8,7 @@ import { cx } from './shared';
 import { X } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import { InspectorParameterRow, useInspectorLayout } from './layout';
+import { TextWithOverflowHint, useOverflowHintScope } from './overflow-hint';
 
 const TEXT_FIELD_LABEL_CLASS_NAME = [
   'sniptale-interface-label',
@@ -67,6 +68,8 @@ export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function T
     </div>
   );
 
+  const useOverflow = useOverflowHintScope();
+
   if (inspector)
     return (
       <InspectorParameterRow
@@ -88,9 +91,13 @@ export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function T
       data-editing={editing ? 'true' : 'false'}
       className={cx('flex w-full min-w-0 flex-col items-stretch gap-1.5', className)}
     >
-      <span className={cx('min-w-0', TEXT_FIELD_LABEL_CLASS_NAME)} title={label}>
-        {label}
-      </span>
+      {useOverflow ? (
+        <TextWithOverflowHint className={cx('min-w-0', TEXT_FIELD_LABEL_CLASS_NAME)} text={label} />
+      ) : (
+        <span className={cx('min-w-0', TEXT_FIELD_LABEL_CLASS_NAME)} title={label}>
+          {label}
+        </span>
+      )}
       {field}
     </div>
   );

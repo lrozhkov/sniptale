@@ -61,6 +61,31 @@ it('hydrates the source into a stable URL without a temporary object URL', async
   expect(revokeObjectUrl).not.toHaveBeenCalled();
 });
 
+it.each(['auto', 'original'] as const)(
+  'restores the %s header scale from storage',
+  async (mode) => {
+    const document = createEditorDocumentFixture();
+    document.browserFrame = {
+      canvasMode: 'resize',
+      contentMode: 'push-down',
+      scaleMode: mode,
+      title: 'Page',
+      url: 'https://example.test',
+    };
+    const prepared = await preparePersistedEditorDocument(document);
+    const persisted = parsePersistedEditorDocument(JSON.parse(JSON.stringify(prepared.document)))!;
+    expect(persisted.browserFrame?.scaleMode).toBe(mode);
+
+    mocks.readAssetFile.mockResolvedValue(new File(['source'], 'source', { type: 'image/png' }));
+    const hydrated = await hydratePersistedEditorDocument({
+      document: persisted,
+      refs: prepared.refs,
+    });
+    expect(hydrated.document.browserFrame?.scaleMode).toBe(mode);
+    hydrated.release();
+  }
+);
+
 it('reuses hydrated immutable assets without staging their OPFS files again', async () => {
   const prepared = await preparePersistedEditorDocument(createEditorDocumentFixture());
   mocks.readAssetFile.mockResolvedValue(new File(['source'], 'source', { type: 'image/png' }));

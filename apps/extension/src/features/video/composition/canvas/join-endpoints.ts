@@ -103,16 +103,26 @@ export function createCompositionJoinEndpoints(params: {
         pair.outgoingTime !== outgoingTime ||
         pair.incomingTime !== incomingTime
       ) {
-        clear();
+        const previous = pair;
+        pair = null;
+        let outgoing =
+          previous?.key === key && previous.outgoingTime === outgoingTime
+            ? previous.outgoing
+            : undefined;
+        let incoming =
+          previous?.key === key && previous.incomingTime === incomingTime
+            ? previous.incoming
+            : undefined;
+        if (!outgoing) previous?.outgoing.release();
+        if (!incoming) previous?.incoming.release();
         const revision = generation;
-        const outgoing = await copy(outgoingTime, 'composition-join-outgoing', signal, revision);
-        let incoming: Endpoint | undefined;
         try {
-          incoming = await copy(incomingTime, 'composition-join-incoming', signal, revision);
+          outgoing ??= await copy(outgoingTime, 'composition-join-outgoing', signal, revision);
+          incoming ??= await copy(incomingTime, 'composition-join-incoming', signal, revision);
           assertLive(signal, revision);
           pair = { key, outgoingTime, incomingTime, outgoing, incoming };
         } catch (error) {
-          outgoing.release();
+          outgoing?.release();
           incoming?.release();
           throw error;
         }

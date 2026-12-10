@@ -59,8 +59,12 @@ function runtime() {
   const render = vi.fn(
     async ({ width, height }: { width: number; height: number }) => new Bitmap(width, height)
   );
-  const dispose = vi.fn(),
-    createRenderer = vi.fn(async () => ({ render, dispose }));
+  const dispose = vi.fn();
+  const prepare = async ({ signal }: { signal: AbortSignal }) => ({
+    bounds: { x: 0, y: 0, width: 320, height: 180 },
+    signal,
+  });
+  const createRenderer = vi.fn(async () => ({ prepare, render, dispose }));
   const execution = createEffectRuntimeWorkerExecutionState({ createRenderer });
   const posted: unknown[] = [];
   const worker: Worker = {
@@ -98,6 +102,7 @@ it('passes a checked self-contained package through broker and worker and reuses
     width: 160,
     height: 90,
     requestId: 'request-1',
+    modelCache: { revision: 0, sequence: 1 },
   });
   expect(
     await state.session.execute({
@@ -107,7 +112,12 @@ it('passes a checked self-contained package through broker and worker and reuses
       documentRef: { id: input.documentRef.id },
       assetSelectionRef: { id: input.assetSelectionRef.id },
     })
-  ).toMatchObject({ kind: 'frame', requestId: 'request-2', sequenceId: 2 });
+  ).toMatchObject({
+    kind: 'frame',
+    requestId: 'request-2',
+    sequenceId: 2,
+    modelCache: { revision: 0, sequence: 2 },
+  });
   expect(state.createRenderer).toHaveBeenCalledOnce();
   expect(state.posted).toHaveLength(2);
   expect(state.posted[0]).toMatchObject({

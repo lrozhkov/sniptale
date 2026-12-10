@@ -79,7 +79,7 @@ import { useGuideHistory } from './runtime/history';
 import { GUIDE_AUTOSAVE_IDLE_MS } from './runtime/autosave';
 import { ScenarioEditorPage } from './ScenarioEditorPage';
 import type { GuideLibraryBrowser } from './library-browser';
-import { clickGuideControl } from './test-support/guide-controls';
+import { clickGuideControl, changeState } from './test-support/guide-controls';
 
 let root: Root;
 let container: HTMLDivElement;
@@ -437,7 +437,7 @@ it('keeps consecutive numeric holds as separate Undo actions in one persisted ch
   if (!link) throw new Error('Missing step navigation');
   await act(async () => link.click());
   await click('Numbering');
-  await click('Restart numbering');
+  await changeState(container, 'Numbering reset');
   const input = () => container.querySelector<HTMLInputElement>('input[aria-label="Start at"]')!;
   const increase = container.querySelector<HTMLButtonElement>('[aria-label="Start at increase"]');
   if (!increase) throw new Error('Missing numeric stepper');

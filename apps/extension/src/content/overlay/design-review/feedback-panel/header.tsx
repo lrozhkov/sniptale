@@ -8,6 +8,7 @@ import { FeedbackFilter } from './filter';
 
 export function FeedbackPanelHeader(props: {
   count: number;
+  visibleCount?: number;
   onClose: () => void;
   searchOpen: boolean;
   searchTriggerRef: RefObject<HTMLButtonElement | null>;
@@ -22,11 +23,13 @@ export function FeedbackPanelHeader(props: {
   onPointerCancel: PointerEventHandler<HTMLElement>;
   onLostPointerCapture: PointerEventHandler<HTMLElement>;
 }) {
+  const showFilteredCount = props.visibleCount !== undefined && props.visibleCount !== props.count;
+
   return (
     <header
       className={[
-        'flex h-11 shrink-0 cursor-default items-center gap-1 px-2',
-        'border-b border-solid border-[color:var(--sniptale-color-border-soft)]',
+        'flex h-10 shrink-0 cursor-default items-center gap-1 rounded-t-[8px] px-2.5',
+        'border-b border-solid border-transparent',
       ].join(' ')}
     >
       {props.searchOpen ? (
@@ -51,12 +54,24 @@ export function FeedbackPanelHeader(props: {
             onPointerCancel={props.onPointerCancel}
             onLostPointerCapture={props.onLostPointerCapture}
           >
-            <FeedbackCollectionIcon size={17} />
-            <strong className="ml-1 text-[14px] leading-5 font-medium">
+            <FeedbackCollectionIcon size={16} />
+            <span
+              className={[
+                'ml-1.5 truncate text-[13px] leading-5 font-medium',
+                'text-[var(--sniptale-color-text-primary)]',
+              ].join(' ')}
+            >
               {translate('content.designReview.panelTitle')}
-            </strong>
-            <span className="ml-1 text-xs tabular-nums text-[var(--sniptale-color-text-dim)]">
-              {props.count}
+            </span>
+            <span
+              data-ui="content.design-review.feedback-count"
+              className={[
+                'ml-1.5 inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center',
+                'rounded-full bg-[var(--sniptale-color-surface-input)] px-1.5',
+                'text-[11px] font-medium leading-none tabular-nums text-[var(--sniptale-color-text-secondary)]',
+              ].join(' ')}
+            >
+              {showFilteredCount ? `${props.visibleCount} / ${props.count}` : props.count}
             </span>
           </div>
           <div

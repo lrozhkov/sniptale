@@ -1,18 +1,31 @@
+import { resolveGalleryPreviewRollout } from './preview-rollout';
 import type {
   DecodedGpuSurfaceOwnership,
   ReviewPreviewRendererStatus,
 } from './preview-presentation-state';
 import type { ReviewWatermarkEditingAvailability } from './watermark-overlay';
 import { useReviewZoomPreview, type useReviewZoomEditor } from './zoom-editor';
-import { startTransition, useLayoutEffect, useRef, type ReactNode } from 'react';
+import {
+  startTransition,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
+import { reviewAnnotationDisplayRegion } from './use-editor-state';
 import type { ReviewPlaybackPresentationClock } from './playback-presentation-clock';
 import type { createReviewTimeMap } from '../../features/video/review/timeline';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
 import type { CursorFocusTimelineKey } from '../../features/video/project/cursor-focus-path/timeline';
-import type { ReviewAnnotation, ReviewSelection } from '../../features/video/review/types';
+import type {
+  ReviewAnnotation,
+  ReviewSelection,
+  ReviewTransitionSettings,
+} from '../../features/video/review/types';
 import type { ReviewBeforeAction } from './note-transitions';
-import type { ReviewTransportPosition } from './transport';
+import type { ReviewTransportPosition, ReviewTransportVisualStart } from './transport';
 import type { QuickPreviewPreferences } from '../../features/video/preview/quick-preferences';
 import { translate } from '../../platform/i18n';
 import { ReviewButton } from './controls';
@@ -72,6 +85,7 @@ interface ReviewPreviewRequest {
   clock: ReviewPlaybackPresentationClock;
   readPosition(): ReviewTransportPosition;
   readTimeMap?: (() => import('./transport').ReviewTransportTimeMapSnapshot) | undefined;
+  registerVisualStart?: ((prepare: ReviewTransportVisualStart) => () => void) | undefined;
   onDecodedSurfaceOwnership?:
     | ((owner: object, state: DecodedGpuSurfaceOwnership | null) => void)
     | undefined;
@@ -80,6 +94,7 @@ interface ReviewPreviewRequest {
   resultDuration: number;
   seekRevision: number;
   sourceFrameRate?: number | undefined;
+  renderedRange?: NonNullable<StageProps['cutPreview']>['renderedRange'];
   sourceToResult(time: number): number | null;
 }
 
@@ -88,6 +103,13 @@ interface ReviewPreviewOverlays {
   advanced: boolean;
   selection?: ReviewSelection | undefined;
   region: StageProps['region'];
+  hoveredAnnotation?:
+    | {
+        read(): ReviewAnnotation | null;
+        subscribe(listener: () => void): () => void;
+      }
+    | undefined;
+  selectedAnnotation?: ReviewAnnotation | null | undefined;
   annotation?: ReviewAnnotation | undefined;
   zoom: ZoomCommands;
   authoredZoom: QuickEditAdvancedState['zoom'];
@@ -118,7 +140,6 @@ interface ReviewPreviewStatus {
   history?:
     | {
         failed: boolean;
-        pending: boolean;
         initialLoading: boolean;
         incomplete: boolean;
         retry(): void;
@@ -163,6 +184,12 @@ type PreviewProps = ReviewPreviewInputs & {
   watermarkEditingAvailability?: ReviewWatermarkEditingAvailability | undefined;
   annotationMagnetEnabled?: boolean | undefined;
   previewOverlay?: ReactNode;
+  cutTransitionPreview?:
+    | {
+        read(): { editId: string; transition: ReviewTransitionSettings } | null;
+        subscribe(listener: () => void): () => void;
+      }
+    | undefined;
   previewPreferences?: QuickPreviewPreferences | undefined;
   onPreviewRendererStatus?: ((status: ReviewPreviewRendererStatus | null) => void) | undefined;
   onPresentedTime?: ((identity: string, resultTime: number) => void) | undefined;
@@ -290,10 +317,48 @@ function ReviewPreviewContent(props: SurfaceProps) {
   );
 }
 
+const readEmptyHoveredAnnotation = () => null;
+const subscribeEmptyHoveredAnnotation = () => () => {};
+
 function ReviewPreviewStage(
   props: SurfaceProps & { fullscreen: boolean; focusInteracting: boolean }
 ) {
   const { scene, request, overlays, status, commands, sample } = props;
+  const hoveredAnnotation = useSyncExternalStore(
+    overlays.hoveredAnnotation?.subscribe ?? subscribeEmptyHoveredAnnotation,
+    overlays.hoveredAnnotation?.read ?? readEmptyHoveredAnnotation
+  );
+  const cutTransitionPreview = useSyncExternalStore(
+    props.cutTransitionPreview?.subscribe ?? subscribeEmptyHoveredAnnotation,
+    props.cutTransitionPreview?.read ?? readEmptyHoveredAnnotation
+  );
+  const cutEdits = useMemo(() => {
+    if (
+      !overlays.advanced ||
+      !cutTransitionPreview ||
+      overlays.selection?.kind !== 'edit' ||
+      overlays.selection.id !== cutTransitionPreview.editId
+    )
+      return scene.edits;
+    let changed = false;
+    const next = scene.edits.map((edit) => {
+      if (edit.kind !== 'cut' || edit.id !== cutTransitionPreview.editId || !edit.transition)
+        return edit;
+      changed = true;
+      return { ...edit, transition: cutTransitionPreview.transition };
+    });
+    return changed ? next : scene.edits;
+  }, [scene.edits, overlays.advanced, overlays.selection, cutTransitionPreview]);
+  const stageTime = request.timeMap.timelineToSource(sample.resultTime) ?? sample.sourceTime;
+  const region = overlays.hoveredAnnotation
+    ? reviewAnnotationDisplayRegion(
+        stageTime,
+        overlays.annotation ?? null,
+        hoveredAnnotation,
+        overlays.selectedAnnotation ?? null,
+        scene.annotations
+      )
+    : overlays.region;
   const sceneAvailable = !status.playing && !status.exporting && !overlays.annotation;
   const sceneEditable = sceneAvailable && !status.busy;
   return (
@@ -340,7 +405,9 @@ function ReviewPreviewStage(
           ? {
               preferences: props.previewPreferences,
               playing: status.playing,
+              preparingPlayback: status.preparingPlayback && !status.playing,
               onDecodedSurfaceOwnership: request.onDecodedSurfaceOwnership,
+              registerVisualStart: request.registerVisualStart,
               nativeVisualGated: request.nativeVisualGated,
               onPresentedTime: props.onPresentedTime,
               interacting: props.focusInteracting,
@@ -353,7 +420,7 @@ function ReviewPreviewStage(
               waitingReason:
                 [
                   status.preparingPlayback ? translate('gallery.videoReview.audioPreparing') : null,
-                  status.history?.pending || status.history?.initialLoading
+                  status.history?.initialLoading
                     ? translate('gallery.videoReview.recordingHistoryLoading')
                     : null,
                   status.webcam.pending ? translate('gallery.videoReview.webcamLoading') : null,
@@ -392,8 +459,9 @@ function ReviewPreviewStage(
         readTimeMap: request.readTimeMap,
         file: request.file,
         duration: scene.source.duration,
-        edits: scene.edits,
+        edits: cutEdits,
         time: sample.resultTime,
+        renderedRange: request.renderedRange,
       }}
       backgroundPending={status.backgroundPending}
       url={request.sourceIdentity}
@@ -404,7 +472,7 @@ function ReviewPreviewStage(
       windowHeader={scene.windowHeader}
       video={request.video}
       drawing={!!overlays.annotation && !status.playing && !status.busy}
-      region={overlays.region}
+      region={region}
       zoomRegions={scene.zoomRegions}
       background={scene.background}
       outputTime={sample.resultTime}
@@ -418,7 +486,7 @@ function ReviewPreviewStage(
       annotations={scene.annotations}
       canvasComments={overlays.canvasComments}
       overlaysVisible={scene.overlaysVisible}
-      time={request.timeMap.timelineToSource(sample.resultTime) ?? sample.sourceTime}
+      time={stageTime}
       busy={status.busy}
       onRegion={commands.onRegion}
       onReady={commands.onReady}
@@ -442,6 +510,11 @@ function focusOverlay({ scene, request, overlays, status, commands }: SurfacePro
     selectedKeyId,
     segments
   );
+  const areaOrigin =
+    resolveGalleryPreviewRollout().preparedScene &&
+    (target.editableRegion.border || target.editableRegion.spotlight?.effect === 'magnify')
+      ? 'stage-area'
+      : undefined;
   const followCursor =
     !region.border &&
     !region.spotlight &&
@@ -469,7 +542,7 @@ function focusOverlay({ scene, request, overlays, status, commands }: SurfacePro
         return;
       }
       const adapted = target.toRegionPatch(patch);
-      if (adapted) overlays.zoom.preview(region.id, adapted);
+      if (adapted) overlays.zoom.preview(region.id, adapted, areaOrigin);
     },
     onChange: (patch: Parameters<typeof overlays.zoom.change>[1]) => {
       const adapted = target.toRegionPatch(patch);

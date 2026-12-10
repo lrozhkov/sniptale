@@ -1,5 +1,6 @@
 import { APICallError, type ProviderV4 } from '@ai-sdk/provider';
 import type { AIConnectionReason, AIModelOperation } from '../../contracts/settings/ai-catalog';
+import type { AITextRequestFailureCode } from '../../contracts/ai/text-request-failure';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createAnthropic } from '@ai-sdk/anthropic';
@@ -87,7 +88,8 @@ export function createAIProviderRuntime(options: AIProviderRuntimeOptions): Prov
 export class AIProviderRequestError extends Error {
   constructor(
     readonly reason: AIConnectionReason,
-    message: string = reason
+    message: string = reason,
+    readonly requestFailureCode?: AITextRequestFailureCode
   ) {
     super(message);
     this.name = 'AIProviderRequestError';

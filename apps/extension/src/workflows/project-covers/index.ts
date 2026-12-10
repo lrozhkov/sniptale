@@ -14,6 +14,8 @@ export interface ProjectCoverRequest {
   kind: 'scenario' | 'video-project';
   id: string;
   workspaceRevision: number;
+  updatedAt?: number;
+  lifecycleUpdatedAt?: number;
   trashedAt?: number;
 }
 export interface ProjectCoverSources {
@@ -22,7 +24,11 @@ export interface ProjectCoverSources {
   getMediaAssetBlob: typeof getMediaAssetBlob;
   getRecording: typeof getRecording;
   getScenarioAsset: typeof getScenarioAsset;
-  getScenarioProjectEntry: typeof readCommittedScenarioCurrentDocument;
+  getScenarioProjectEntry(
+    id: string,
+    expectedRevision: number,
+    freshness?: { updatedAt?: number; lifecycleUpdatedAt?: number | null }
+  ): ReturnType<typeof readCommittedScenarioCurrentDocument>;
   getScenarioAssetBlob: typeof getScenarioAssetBlob;
 }
 const MAX_ACTIVE = 3;
@@ -129,6 +135,16 @@ async function readVideoAsset(
   }
 }
 
+function readScenarioProjectEntry(sources: ProjectCoverSources, item: ProjectCoverRequest) {
+  if (item.updatedAt === undefined && item.lifecycleUpdatedAt === undefined) {
+    return sources.getScenarioProjectEntry(item.id, item.workspaceRevision);
+  }
+  return sources.getScenarioProjectEntry(item.id, item.workspaceRevision, {
+    ...(item.updatedAt === undefined ? {} : { updatedAt: item.updatedAt }),
+    lifecycleUpdatedAt: item.lifecycleUpdatedAt ?? null,
+  });
+}
+
 async function buildProjectCover(
   item: ProjectCoverRequest,
   signal: AbortSignal,
@@ -160,7 +176,7 @@ async function buildProjectCover(
     }
   }
   if (item.kind === 'scenario') {
-    const entry = await sources.getScenarioProjectEntry(item.id);
+    const entry = await readScenarioProjectEntry(sources, item);
     if (
       signal.aborted ||
       !entry ||
@@ -225,7 +241,7 @@ async function isCurrentCover(sources: ProjectCoverSources, item: ProjectCoverRe
   const current =
     item.kind === 'video-project'
       ? await sources.getVideoProject(item.id)
-      : await sources.getScenarioProjectEntry(item.id);
+      : await readScenarioProjectEntry(sources, item);
   return Boolean(
     current &&
     (!('status' in current) || current.status === 'ready') &&
@@ -241,7 +257,15 @@ function requestCover(
   signal?: AbortSignal
 ): Promise<Blob | undefined> {
   if (signal?.aborted) return Promise.resolve(undefined);
-  const key = [item.kind, item.id, item.workspaceRevision, item.trashedAt ?? 'active'].join(':');
+  const key = [
+    item.kind,
+    item.id,
+    item.workspaceRevision,
+    item.trashedAt ?? 'active',
+    ...(item.updatedAt !== undefined || item.lifecycleUpdatedAt !== undefined
+      ? [item.updatedAt ?? '', item.lifecycleUpdatedAt ?? '']
+      : []),
+  ].join(':');
   const cached = state.retained.get(key);
   if (cached) {
     state.retained.delete(key);

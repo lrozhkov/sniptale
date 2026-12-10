@@ -179,14 +179,14 @@ async function category(
 ) {
   await inspector(page)
     .getByRole('navigation')
-    .getByRole('button', { name: createTranslator(locale)(`scenario.editor.${key}`), exact: true })
+    .getByRole('tab', { name: createTranslator(locale)(`scenario.editor.${key}`), exact: true })
     .click();
 }
 async function slide(page: Page, locale: Locale, index: number) {
   const t = createTranslator(locale);
   await page
     .locator('#guide-library-panel .guide-left-navigation')
-    .getByRole('button', { name: t('scenario.editor.tourSlides'), exact: true })
+    .getByRole('tab', { name: t('scenario.editor.tourSlides'), exact: true })
     .click();
   await page.locator('.tour-slide-select:has(img)').nth(index).click();
   const back = inspector(page).locator('.tour-inspector-back');
@@ -278,8 +278,8 @@ async function openSingle(page: Page, locale: Locale, index = 0) {
   await expect(form(page).locator('[data-ai-consent]')).toBeVisible();
   const back = inspector(page).locator('.guide-panel-heading .tour-inspector-back');
   const box = await back.boundingBox();
-  expect(box?.width).toBe(32);
-  expect(box?.height).toBe(32);
+  expect(box?.width).toBe(28);
+  expect(box?.height).toBe(28);
   await expect(back.locator('svg')).toHaveAttribute('width', '16');
 }
 async function openBatch(page: Page) {
@@ -320,13 +320,13 @@ for (const [locale, theme, viewport] of [
       .getByRole('button', { name: t('scenario.editor.appearance'), exact: true })
       .click();
     await expect(inspector(page)).toHaveAttribute('aria-label', t('scenario.editor.tourSettings'));
-    const selected = inspector(page).getByRole('navigation').getByRole('button', { pressed: true });
+    const selected = inspector(page).getByRole('navigation').getByRole('tab', { selected: true });
     const category = await selected.getAttribute('aria-label');
     await openBatch(page);
     await closeForm(page, locale, 'batch');
     await expect(inspector(page)).toHaveAttribute('aria-label', t('scenario.editor.tourSettings'));
     await expect(
-      inspector(page).getByRole('navigation').getByRole('button', { pressed: true })
+      inspector(page).getByRole('navigation').getByRole('tab', { selected: true })
     ).toHaveAttribute('aria-label', category!);
   });
 
@@ -341,8 +341,8 @@ for (const [locale, theme, viewport] of [
     await selector.focus();
     await selector.press('Enter');
     const menu = form(page).locator('.sniptale-dropdown-menu');
-    await menu.getByRole('textbox').fill('Alternate');
-    const option = menu.getByRole('button', { name: 'Alternate fixture speech', exact: true });
+    await menu.getByRole('combobox').fill('Alternate');
+    const option = menu.getByRole('option', { name: 'Alternate fixture speech', exact: true });
     await option.focus();
     await option.press('Enter');
     await expect(selector).toContainText('Alternate fixture speech');
@@ -382,7 +382,7 @@ for (const [locale, theme, viewport] of [
       await selector.click();
       await form(page)
         .locator('.sniptale-dropdown-menu')
-        .getByRole('button', { name: 'Alternate fixture speech', exact: true })
+        .getByRole('option', { name: 'Alternate fixture speech', exact: true })
         .click();
     };
     await chooseAlternate();
@@ -412,6 +412,11 @@ for (const [locale, theme, viewport] of [
     const issues = createPageIssueCollector(page);
     const t = await setup(page, hostOrigin, locale, theme, viewport);
     await openSingle(page, locale);
+    const profile = form(page).locator('[data-ui="video.speech.profile"]');
+    await expect(profile).toBeVisible();
+    const advanced = profile.locator('[data-ui="video.speech.profile.advanced"]');
+    await expect(advanced).not.toHaveAttribute('open', '');
+    await screenshot(page, info, 'single-synthesis-settings');
     await expect(form(page)).toContainText('Local speech fixture');
     await expect(form(page)).toContainText('Fixture speech');
     await expect(form(page)).toContainText(t('scenario.editor.tourNarrationAISave'));
@@ -517,7 +522,9 @@ for (const [locale, theme, viewport] of [
     await page
       .getByRole('button', { name: t('scenario.editor.tourReturnToEditing'), exact: true })
       .click();
-    await page.getByRole('button', { name: t('scenario.editor.export'), exact: true }).click();
+    await page
+      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
+      .click();
     await page
       .locator('.guide-export-stage')
       .getByRole('button', { name: t('scenario.editor.tourHtmlPrepare'), exact: true })
@@ -618,7 +625,7 @@ for (const [locale, theme, viewport] of [
     await openSingle(page, locale);
     await approve(page);
     await form(page).locator('.sniptale-ai-model-selector-trigger').click();
-    await form(page).getByRole('button', { name: 'Alternate fixture speech', exact: true }).click();
+    await form(page).getByRole('option', { name: 'Alternate fixture speech', exact: true }).click();
     await expect(form(page).locator('[data-ai-consent]')).not.toBeChecked();
     await expect(form(page).locator('[data-ai-generate]')).toBeDisabled();
     expect(await requests(page)).toEqual([]);

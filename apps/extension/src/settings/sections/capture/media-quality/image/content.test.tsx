@@ -109,6 +109,12 @@ describe('ImageSettingsSectionContent', () => {
     expect(container?.querySelector('ul')).toBeNull();
     expect(container?.textContent).toContain('imageSettings.section.fullPageProfileMaximum');
     expect(container?.textContent).not.toContain('imageSettings.section.fullPageReset');
+    expect(container?.textContent).not.toContain('imageSettings.section.fullPageDescription');
+    expect(container?.textContent).not.toContain(
+      'imageSettings.section.fullPagePreloadContentHint'
+    );
+    expect(container?.textContent).not.toContain('imageSettings.section.fullPagePauseMotionHint');
+    expect(container?.textContent).not.toContain('imageSettings.section.fullPageLimitsDescription');
 
     const buttons = Array.from(container?.querySelectorAll('button') ?? []);
     await act(async () => {
@@ -167,8 +173,18 @@ it('routes full-page format and preparation controls without changing ordinary i
     act(() => button!.click());
   };
   click('[title="imageSettings.section.formatJpegLabel"]');
-  click('[aria-label="content.toolbar.fullPageLazyContent"]');
-  click('[aria-label="content.toolbar.fullPageFreezeMotion"]');
+  const clickStateChoiceOff = (labelKey: string) => {
+    const labelNode = [...section.querySelectorAll('.sniptale-parameter-name')].find(
+      (node) => node.textContent?.trim() === labelKey
+    );
+    const offRadio = labelNode
+      ?.closest('.sniptale-parameter-row')
+      ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[0];
+    expect(offRadio).toBeDefined();
+    act(() => offRadio!.click());
+  };
+  clickStateChoiceOff('imageSettings.section.fullPagePreloadContent');
+  clickStateChoiceOff('imageSettings.section.fullPagePauseMotion');
   const floating = Array.from(section.querySelectorAll<HTMLButtonElement>('button')).find(
     (button) => button.textContent === 'content.toolbar.fullPageFloatingHide'
   );

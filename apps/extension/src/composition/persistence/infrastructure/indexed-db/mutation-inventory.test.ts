@@ -30,6 +30,8 @@ const delegatedMutationHelpers = new Set([
   'apps/extension/src/composition/persistence/infrastructure/indexed-db/indexed-row-projections.ts',
   // The v72 upgrade writes only through its caller's native upgrade transaction.
   'apps/extension/src/composition/persistence/infrastructure/indexed-db/legacy-library-projects-migration.ts',
+  // The project-original index backfill writes only through its caller's native upgrade transaction.
+  'apps/extension/src/composition/persistence/infrastructure/indexed-db/project-original-index-migration.ts',
   // Project saves supply both stores from their admitted native transaction.
   'apps/extension/src/composition/persistence/library-lifecycle/project-recordings.ts',
   // repairTemporaryProjectLifecycles admits all repair pages under its active permit.

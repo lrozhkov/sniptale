@@ -1,12 +1,13 @@
 import { MAX_AUDIO_FADE_SECONDS } from '../../audio/fades';
 import { retimeReviewVoiceover } from '../voiceover-timing';
+import { refitHeldAudioPlacement } from '../held-audio-edit';
 import {
   anchorReviewVoiceover,
   moveReviewVoiceover,
   trimReviewVoiceover,
 } from '../voiceover-edits';
 import type { QuickEditAudioClip, QuickEditAudioState, QuickEditOriginalAudio } from './types';
-import type { ReviewTimeSegment } from '../timeline';
+import type { createReviewDisplayMap, ReviewTimeSegment } from '../timeline';
 
 /** Renderer-consistent clip bounds, matching the persisted validation. */
 const MIN_CLIP_SECONDS = 0.001;
@@ -58,7 +59,7 @@ export function clampQuickEditAudioClip(
   clip: QuickEditAudioClip,
   timelineDuration: number
 ): QuickEditAudioClip {
-  if (clip.sourceAnchor) return clip;
+  if (clip.sourceAnchor || clip.freezePlacement) return clip;
   const timelineStart = clamp(
     clip.timelineStart,
     0,
@@ -155,6 +156,7 @@ export function updateQuickEditVoiceoverTempo(args: {
   id: string;
   patch: Partial<Omit<QuickEditAudioClip, 'id' | 'assetId'>>;
   segments: readonly ReviewTimeSegment[];
+  display?: ReturnType<typeof createReviewDisplayMap> | undefined;
 }): QuickEditAudioState {
   const segments = args.audio.voiceoverSegments ?? [...args.segments];
   return {
@@ -162,7 +164,11 @@ export function updateQuickEditVoiceoverTempo(args: {
     voiceoverSegments: segments,
     voiceover: args.audio.voiceover.map((stored) => {
       const clip = anchorReviewVoiceover(stored, segments);
-      return clip.id === args.id ? updateQuickEditAudioClip(clip, args.patch) : clip;
+      if (clip.id !== args.id) return clip;
+      const next = updateQuickEditAudioClip(clip, args.patch);
+      return args.display && clip.freezePlacement && next.tempo !== clip.tempo
+        ? (refitHeldAudioPlacement(next, args.display) ?? clip)
+        : next;
     }),
   };
 }

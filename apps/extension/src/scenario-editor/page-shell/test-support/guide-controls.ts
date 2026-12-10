@@ -52,3 +52,24 @@ export async function clickGuideControl(label: string, scope: ParentNode) {
   if (!button) throw new Error(`Missing test control ${label}`);
   await act(async () => button.click());
 }
+
+export function findStateChoice(scope: ParentNode, label: string) {
+  return [...scope.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find((group) => {
+    const labelId = group.getAttribute('aria-labelledby');
+    const name = labelId ? group.ownerDocument.getElementById(labelId)?.textContent : null;
+    return (name ?? group.getAttribute('aria-label')) === label;
+  });
+}
+
+export function stateOption(scope: ParentNode, label: string, value: boolean) {
+  const button = findStateChoice(scope, label)?.querySelectorAll<HTMLButtonElement>(
+    '[role="radio"]'
+  )[Number(value)];
+  if (!button) throw new Error(`Missing state option for ${label}`);
+  return button;
+}
+
+export async function changeState(scope: ParentNode, label: string) {
+  const current = stateOption(scope, label, true).getAttribute('aria-checked') === 'true';
+  await act(async () => stateOption(scope, label, !current).click());
+}

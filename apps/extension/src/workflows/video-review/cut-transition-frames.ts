@@ -3,6 +3,8 @@ import {
   type reviewCutTransitionAt,
   type ReviewCutTransitionPlan,
 } from '../../features/video/review/cuts';
+import type { GlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
+import type { PreviewScene } from './preview-scene';
 
 /** Decoded raster with its actual presentation timestamp; a seek request is not frame authority. */
 export interface ReviewTransitionSample {
@@ -27,11 +29,50 @@ export interface ReviewTransitionSample {
 type FrameSink = {
   getSample(time: number): Promise<ReviewTransitionSample | null>;
   samples(start: number, end: number): AsyncIterable<ReviewTransitionSample>;
+  samplesAtTimestamps?(times: readonly number[]): AsyncIterable<ReviewTransitionSample | null>;
+  /** Metadata-only presentation-order floor lookup at a physical PTS. */
+  packetAt?(time: number): Promise<{ timestamp: number; duration: number } | null>;
 };
 
 export interface ReviewTransitionFrames {
   left: ReviewTransitionSample;
   right: ReviewTransitionSample;
+}
+
+/** A physical GL join can retain a side at the exact live working raster. */
+export function supportsSampledReviewCutSide(plan: ReviewCutTransitionPlan): boolean {
+  return plan.type === 'gl' && plan.scope !== 'video' && plan.sourceSplit === undefined;
+}
+
+/** Fixed scene pixels are reusable across a physical join with an independent moving side. */
+export function supportsPreparedReviewCutSide(
+  plan: ReviewCutTransitionPlan,
+  scene: Pick<PreviewScene, 'annotationEffects' | 'sourceStyles'>
+): boolean {
+  if (plan.scope === 'video' || plan.sourceSplit !== undefined) return false;
+  const lane = scene.annotationEffects?.lane;
+  if (plan.type === 'dissolve') {
+    const text = lane?.enabled
+      ? lane.textClips?.filter((clip) => clip.enabled && clip.text.trim())
+      : undefined;
+    if (
+      text?.length &&
+      (text.some((clip) => clip.attachment === 'content') ||
+        lane?.instances.some((item) => item.enabled && item.attachment === 'viewport'))
+    )
+      return false;
+    return (
+      !!scene.sourceStyles?.length ||
+      (!!lane?.enabled && lane.instances.some((item) => item.enabled))
+    );
+  }
+  if (plan.type !== 'gl' || scene.sourceStyles?.length) return false;
+  return !(
+    lane?.enabled &&
+    lane.textClips?.some(
+      (clip) => clip.enabled && clip.attachment === 'viewport' && clip.text.trim()
+    )
+  );
 }
 
 /** Membership is checked after decoding, including range APIs that return a preceding frame. */
@@ -72,6 +113,26 @@ function beforeEndpoint(value: number) {
   view.setFloat64(0, value);
   view.setBigUint64(0, view.getBigUint64(0) - 1n);
   return view.getFloat64(0);
+}
+
+/** Media packet lookup rounds to the track timescale, so a float ULP can select the excluded packet. */
+function beforeDecodedEndpoint(value: number, resolution: number | undefined) {
+  if (resolution === undefined || !Number.isFinite(resolution) || resolution <= 0)
+    return beforeEndpoint(value);
+  const tick = Math.ceil(value * resolution) - 1;
+  const time = tick / resolution;
+  return Number.isSafeInteger(tick) && time < value ? time : beforeEndpoint(value);
+}
+
+/** A first-range lookup may directly probe the earliest possible container PTS. */
+function firstDecodedEndpoint(value: number, resolution: number | undefined) {
+  if (resolution === undefined || !Number.isFinite(resolution) || resolution <= 0) return value;
+  let tick = Math.ceil(value * resolution);
+  if (!Number.isSafeInteger(tick)) return value;
+  // The multiplication may round a timestamp already on the grid to just above its tick.
+  if ((tick - 1) / resolution >= value) tick--;
+  const time = tick / resolution;
+  return time >= value && (tick - 1) / resolution < value ? time : value;
 }
 
 /** Reads only actual retained timestamps. The caller owns the returned sample. */
@@ -118,8 +179,103 @@ export async function readRetainedTransitionSample<T extends ReviewTransitionSam
   }
 }
 
+type RetainedLookup = {
+  range: ReviewCutTransitionPlan['left'];
+  requestedTime: number | undefined;
+  fallback: 'first' | 'last';
+};
+
+/** The duration suggests a candidate; only a predecessor proof permits skipping the first range decode. */
+async function resolveFirstPacketCandidate(
+  sink: FrameSink,
+  range: RetainedLookup['range'],
+  resolution: number | undefined,
+  check: () => void
+) {
+  const initial = firstDecodedEndpoint(range.start, resolution);
+  if (!sink.packetAt || resolution === undefined || !Number.isFinite(resolution) || resolution <= 0)
+    return initial;
+  try {
+    check();
+    const prior = await sink.packetAt(initial);
+    check();
+    if (!prior || !Number.isFinite(prior.timestamp) || prior.timestamp >= range.start)
+      return initial;
+    if (!Number.isFinite(prior.duration) || prior.duration <= 0) return initial;
+    const estimate = (Math.round((prior.timestamp + prior.duration) * resolution) + 1) / resolution;
+    if (!isReviewTransitionFrame(estimate, range) || estimate <= initial) return initial;
+    const candidate = await sink.packetAt(estimate);
+    check();
+    if (!candidate || !isReviewTransitionFrame(candidate.timestamp, range)) return initial;
+    const tick = Math.round(candidate.timestamp * resolution);
+    if (!Number.isSafeInteger(tick) || tick / resolution !== candidate.timestamp) return initial;
+    const previousTime = (tick - 1) / resolution;
+    if (previousTime >= candidate.timestamp) return initial;
+    const previous = await sink.packetAt(previousTime);
+    check();
+    if (previous && !(previous.timestamp < range.start)) return initial;
+    return candidate.timestamp;
+  } catch {
+    // Metadata is advisory. Preserve the original range reader, unless the request was cancelled.
+    check();
+    return initial;
+  }
+}
+
+/** One sparse pass can share decode work. Every returned sample still needs its own range proof. */
+async function readSparseTransitionSamples(
+  sink: FrameSink,
+  lookups: readonly [RetainedLookup, RetainedLookup],
+  timeResolution: number | undefined,
+  check: () => void
+) {
+  if (!sink.samplesAtTimestamps) return;
+  const candidate = async (lookup: RetainedLookup) =>
+    lookup.requestedTime ??
+    (lookup.fallback === 'first'
+      ? await resolveFirstPacketCandidate(sink, lookup.range, timeResolution, check)
+      : NaN);
+  const times = [await candidate(lookups[0]), await candidate(lookups[1])] as const;
+  if (!times.every(Number.isFinite) || times[0] > times[1]) return;
+  const selected: [ReviewTransitionSample | null, ReviewTransitionSample | null] = [null, null];
+  let index: 0 | 1 = 0;
+  try {
+    check();
+    for await (const sample of sink.samplesAtTimestamps(times)) {
+      try {
+        check();
+      } catch (error) {
+        sample?.close();
+        throw error;
+      }
+      const lookup = lookups[index];
+      if (
+        sample &&
+        isReviewTransitionFrame(sample.timestamp, lookup.range) &&
+        (lookup.requestedTime !== undefined || sample.timestamp === times[index])
+      ) {
+        selected[index] = sample;
+      } else {
+        sample?.close();
+      }
+      if (index === 1) break;
+      index = 1;
+    }
+    check();
+    return selected;
+  } catch (error) {
+    for (const sample of selected) sample?.close();
+    throw error;
+  }
+}
+
 /** Owns at most one endpoint pair; the caller owns the sink's Input and cancels it on teardown. */
-export function createReviewTransitionFrames(sink: FrameSink, signal: AbortSignal) {
+export function createReviewTransitionFrames(
+  sink: FrameSink,
+  signal: AbortSignal,
+  timeResolution?: number,
+  options: { batch?: boolean } = {}
+) {
   let generation = 0;
   let disposed = false;
   let retained: ReviewTransitionFrames | null = null;
@@ -143,35 +299,51 @@ export function createReviewTransitionFrames(sink: FrameSink, signal: AbortSigna
       try {
         current();
         const heldFrameTime = reviewStandaloneHeldFrameTime(plan);
-        const acquireSide = (
-          range: ReviewCutTransitionPlan['left'],
-          requestedTime: number | undefined,
-          fallback: 'first' | 'last'
-        ) =>
+        const acquireSide = (lookup: RetainedLookup, skipDirect: boolean) =>
           heldFrameTime === undefined
-            ? readRetainedTransitionSample(sink, range, requestedTime, fallback, current)
+            ? readRetainedTransitionSample(
+                sink,
+                lookup.range,
+                skipDirect ? undefined : lookup.requestedTime,
+                lookup.fallback,
+                current
+              )
             : readReviewTransitionHold(sink, heldFrameTime, current);
         const retainedIsland = standaloneTransitionIsland(plan);
         const emptyLeft = retainedIsland && plan.left.end === retainedIsland.start;
         const emptyRight = retainedIsland && plan.right.start === retainedIsland.end;
-        const left = await acquireSide(
-          retainedIsland ?? plan.left,
-          emptyLeft ? undefined : (plan.left.frameTime ?? beforeEndpoint(plan.left.end)),
-          retainedIsland ? 'first' : 'last'
-        );
-        if (!left) return null;
-        owned.push(left);
-        const right = await acquireSide(
-          retainedIsland ?? plan.right,
-          retainedIsland
+        const leftLookup: RetainedLookup = {
+          range: retainedIsland ?? plan.left,
+          requestedTime: emptyLeft
+            ? undefined
+            : (plan.left.frameTime ?? beforeDecodedEndpoint(plan.left.end, timeResolution)),
+          fallback: retainedIsland ? 'first' : 'last',
+        };
+        const rightLookup: RetainedLookup = {
+          range: retainedIsland ?? plan.right,
+          requestedTime: retainedIsland
             ? emptyRight
-              ? beforeEndpoint(retainedIsland.end)
+              ? beforeDecodedEndpoint(retainedIsland.end, timeResolution)
               : plan.right.start
             : plan.right.frameTime,
-          emptyRight ? 'last' : 'first'
-        );
+          fallback: emptyRight ? 'last' : 'first',
+        };
+        const batch =
+          options.batch && heldFrameTime === undefined
+            ? await readSparseTransitionSamples(
+                sink,
+                [leftLookup, rightLookup],
+                timeResolution,
+                current
+              )
+            : undefined;
+        if (batch) for (const sample of batch) if (sample) owned.push(sample);
+        const left = batch?.[0] ?? (await acquireSide(leftLookup, !!batch));
+        if (!left) return null;
+        if (!batch?.[0]) owned.push(left);
+        const right = batch?.[1] ?? (await acquireSide(rightLookup, !!batch));
         if (!right) return null;
-        owned.push(right);
+        if (!batch?.[1]) owned.push(right);
         current();
         retained = { left, right };
         owned.length = 0;
@@ -202,6 +374,134 @@ function cutTransitionSideTimes(
 ): readonly [number, number] {
   return beforeSeam ? [resultTime, seam] : [beforeEndpoint(seam), resultTime];
 }
+
+/** The exact sample time and the first result time when that sample is visible. */
+export interface ReviewFrameSampleDemand {
+  readonly time: number;
+  readonly firstUse: number;
+}
+
+/** A fixed side has an authored result sample, admitted source range, and a first visible use. */
+interface ReviewCutSideInput extends ReviewFrameSampleDemand {
+  readonly phase: 'before' | 'after';
+  readonly probeTime: number;
+  readonly source: ReviewCutTransitionPlan['left'];
+}
+
+/** Declare both fixed content inputs even when the compositor must render them live. */
+export function planUpcomingReviewCutSideInputs(
+  plans: readonly ReviewCutTransitionPlan[],
+  scene: Pick<PreviewScene, 'annotationEffects' | 'sourceStyles' | 'webcam'>,
+  frame: { resultTime: number; fps: number; cameraOverride: boolean; recordingHistory: boolean },
+  lead: number
+) {
+  const { resultTime, fps } = frame;
+  const earliest = resultTime + 2 / fps;
+  return plans.flatMap((plan) => {
+    if (
+      !supportsCutAnnotationSamples(plan) ||
+      plan.seam < earliest ||
+      plan.seam - plan.before > resultTime + lead
+    )
+      return [];
+    const sides: ReviewCutSideInput[] = cutFixedSamples(plan)
+      .filter((sample) => sample.firstUse >= earliest)
+      .map((sample) => ({
+        ...sample,
+        probeTime:
+          sample.phase === 'before'
+            ? sample.firstUse + Math.min(plan.before / 2, 0.5 / fps)
+            : sample.firstUse,
+      }));
+    const reusable =
+      plan.before > 0 &&
+      plan.after > 0 &&
+      !scene.webcam?.enabled &&
+      !frame.cameraOverride &&
+      !frame.recordingHistory &&
+      (supportsPreparedReviewCutSide(plan, scene) || supportsSampledReviewCutSide(plan));
+    return [{ plan, sides, reusable }];
+  });
+}
+
+export interface ReviewCutProgramDependency {
+  readonly key: object;
+  readonly selection: GlTransitionSelection;
+  readonly firstUse: number;
+}
+
+/** A transition program becomes visible at the start of its incoming blend interval. */
+export function upcomingReviewCutPrograms(
+  plans: readonly ReviewCutTransitionPlan[],
+  earliest: number,
+  latest: number
+): ReviewCutProgramDependency[] {
+  const programs: ReviewCutProgramDependency[] = [];
+  for (const plan of plans) {
+    if (plan.type !== 'gl') continue;
+    const firstUse = plan.seam - plan.before;
+    if (firstUse >= earliest && firstUse <= latest)
+      programs.push({ key: plan, selection: plan.selection, firstUse });
+  }
+  return programs;
+}
+
+/** Result-clock annotation inputs that stay fixed while the other side of a cut moves. */
+function supportsCutAnnotationSamples(plan: ReviewCutTransitionPlan) {
+  return (
+    plan.type !== 'fade-black' &&
+    plan.scope !== 'video' &&
+    plan.sourceSplit === undefined &&
+    plan.seam > 0 &&
+    (plan.before > 0 || plan.after > 0)
+  );
+}
+
+function cutFixedSamples(cut: ReviewCutTransitionPlan) {
+  const samples: Omit<ReviewCutSideInput, 'probeTime'>[] = [];
+  if (cut.before > 0)
+    samples.push({
+      phase: 'before',
+      time: cutTransitionSideTimes(true, cut.seam, cut.seam)[1],
+      source: cut.right,
+      firstUse: cut.seam - cut.before,
+    });
+  if (cut.after > 0)
+    samples.push({
+      phase: 'after',
+      time: cutTransitionSideTimes(false, cut.seam, cut.seam)[0],
+      source: cut.left,
+      firstUse: cut.seam,
+    });
+  return samples;
+}
+
+function cutAnnotationSamples(cut: ReviewCutTransitionPlan): ReviewFrameSampleDemand[] {
+  return cutFixedSamples(cut).map(({ time, firstUse }) => ({ time, firstUse }));
+}
+
+/** Exact model uses are declared for the montage, independent of the raster preparation horizon. */
+export function planReviewCutAnnotationSamples(plans: readonly ReviewCutTransitionPlan[]) {
+  return plans.filter(supportsCutAnnotationSamples).flatMap(cutAnnotationSamples);
+}
+
+export function upcomingReviewCutAnnotationInputs(
+  plans: readonly ReviewCutTransitionPlan[],
+  time: number,
+  lead: number
+) {
+  const cut = plans.find(
+    (plan) =>
+      supportsCutAnnotationSamples(plan) &&
+      plan.seam - plan.before <= time + lead &&
+      time < plan.seam + plan.after
+  );
+  return cut ? { cut, samples: cutAnnotationSamples(cut) } : undefined;
+}
+
+export type ReviewCutAnnotationInputs = NonNullable<
+  ReturnType<typeof upcomingReviewCutAnnotationInputs>
+> & { mapRevision: number };
 
 /** Canonical rendered endpoint result times for a transition, or null when timing inputs are invalid. */
 export function reviewCutTransitionResultTimes(

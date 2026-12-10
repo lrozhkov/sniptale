@@ -115,6 +115,19 @@ export function mountEditorController(
         controller.syncRuntimeState();
         canvas.requestRenderAll();
       },
+      rebaseNative: () => {
+        const history = controller.history;
+        flushDeferredEditorHistory(history);
+        const document = controller.exportDocument();
+        if (history)
+          replaceCurrentEditorSnapshotHistory({
+            history,
+            expectedRevision: history.getRevision(),
+            exportDocument: () => document,
+          });
+        controller.autosaveService?.scheduleAutosave(document);
+        controller.syncRuntimeState();
+      },
       publishBackground: (candidate, options) =>
         controller.applyFrameSettings(
           {
@@ -136,6 +149,8 @@ export function mountEditorController(
       initialColor: useEditorStore.getState().toolSettings.pencil.color,
       getMainTool: () => controller.activeTool,
       isPanning: () => controller.isSpacePressed || controller.panSession !== null,
+      onActivityChange: (editing, busy) =>
+        controller.autosaveService?.setRasterActivity(editing, busy),
       onModeChange: (active) => {
         if (!active) return;
         controller.activeTool = 'select';

@@ -15,6 +15,15 @@ import { assertMetadataJson } from './codec';
 import { parseBackupRootEnvelope } from './shared-object-envelope';
 import { decodeBackupMetadata } from './metadata-transport';
 import type { MediaHubBackupRootInventoryItem } from './contracts';
+import { createPersistedEditorDocumentFixture } from '../../../composition/persistence/document-assets/test-support';
+import { createEditorDocumentFixture } from '../../../editor/document/page-session/document.test-support';
+import { encodePortableEditorDocument } from './root-codecs/editor-document';
+import { createVideoProjectEntry } from '../../../composition/persistence/projects/index.test-support';
+import { createGuideProject } from '../../../features/scenario/project/public';
+import {
+  encodePortableScenarioProjectEntry,
+  encodePortableVideoProjectAssetRefs,
+} from './root-codecs/projects';
 
 it.each(['library-folders-v2', 'library-folders-v3'] as const)(
   'exports exact streamed object bytes through %s',
@@ -496,4 +505,711 @@ it('compresses declared JSON transport while leaving the readable original avail
   } finally {
     await reader.close();
   }
+});
+
+function portableMediaRoot(args: {
+  id: string;
+  bodyText: string;
+  thumbnailText?: string;
+  linkedSourceMediaId?: string;
+  savedIndependently?: boolean;
+  openBody?: (signal?: AbortSignal) => Promise<{
+    size: number;
+    pipeTo(sink: WritableStream<Uint8Array>, signal?: AbortSignal): Promise<void>;
+  }>;
+}): MediaHubBackupRootInventoryItem {
+  const safeId = args.id.replace(/:/g, '-');
+  const bodyBlob = new Blob([args.bodyText], { type: 'image/png' });
+  const thumbBlob = args.thumbnailText
+    ? new Blob([args.thumbnailText], { type: 'image/png' })
+    : null;
+  const objects = [
+    args.openBody
+      ? {
+          open: args.openBody,
+          ref: {
+            filename: `${safeId}.png`,
+            mimeType: 'image/png',
+            objectId: `${args.id}-body`,
+            path: `Screenshots/${safeId}.png`,
+            size: bodyBlob.size,
+          },
+        }
+      : {
+          blob: bodyBlob,
+          ref: {
+            filename: `${safeId}.png`,
+            mimeType: 'image/png',
+            objectId: `${args.id}-body`,
+            path: `Screenshots/${safeId}.png`,
+            size: bodyBlob.size,
+          },
+        },
+    ...(thumbBlob
+      ? [
+          {
+            blob: thumbBlob,
+            ref: {
+              filename: 'thumbnail.png',
+              mimeType: 'image/png',
+              objectId: `${args.id}-thumbnail`,
+              path: `_sniptale/assets/${safeId}-thumbnail/thumbnail.png`,
+              size: thumbBlob.size,
+            },
+          },
+        ]
+      : []),
+  ];
+  const metadata = {
+    entry: {
+      id: args.id,
+      kind: 'image',
+      filename: `${args.id}.png`,
+      originalFilename: `${args.id}.png`,
+      mimeType: 'image/png',
+      size: bodyBlob.size,
+      width: 1,
+      height: 1,
+      duration: null,
+      createdAt: 1,
+      updatedAt: 1,
+      sourceUrl: null,
+      sourceTitle: null,
+      sourceFavicon: null,
+      tags: [],
+      source: { kind: 'stored-asset' },
+      ...(args.linkedSourceMediaId
+        ? {
+            lifecycle: {
+              storageClass: 'library',
+              createdAt: 1,
+              updatedAt: 1,
+              promotedAt: 1,
+            },
+          }
+        : {}),
+    },
+    originalObjectId: `${args.id}-body`,
+    ...(thumbBlob
+      ? {
+          thumbnail: {
+            objectId: `${args.id}-thumbnail`,
+            createdAt: 1,
+            updatedAt: 1,
+            width: 1,
+            height: 1,
+          },
+        }
+      : {}),
+    ...(args.linkedSourceMediaId
+      ? {
+          linkedSourceMediaId: args.linkedSourceMediaId,
+          workspace: {
+            aggregateId: args.id,
+            document: encodePortableEditorDocument({
+              document: createPersistedEditorDocumentFixture(
+                createEditorDocumentFixture(),
+                'source'
+              ),
+              objectsByAssetId: new Map([['source', `${args.id}-body`]]),
+            }),
+            createdAt: 1,
+            updatedAt: 2,
+            revision: 1,
+            sourceTitle: null,
+            sourceUrl: null,
+          },
+        }
+      : {}),
+    ...(args.savedIndependently !== undefined
+      ? { savedIndependently: args.savedIndependently }
+      : {}),
+  };
+  assertMetadataJson(metadata);
+  return {
+    descriptor: {
+      mediaSubtype: 'library-item',
+      metadataPath: `_sniptale/metadata/media/${encodeURIComponent(args.id)}.json`,
+      objectCount: objects.length,
+      rootId: args.id,
+      rootKind: 'media',
+      totalBytes: objects.reduce((sum, object) => sum + object.ref.size, 0),
+    },
+    summary: {
+      draftCount: 0,
+      recordingCount: 0,
+      sourceMetadataCount: 0,
+      telemetryCount: 0,
+      thumbnailCount: thumbBlob ? 1 : 0,
+      webSnapshotCount: 0,
+    },
+    load: async () => ({ metadata, objects }),
+  };
+}
+
+describe('media backup v6 late source failure isolation', () => {
+  it.each(['reopen-unavailable', 'mid-stream-truncation'] as const)(
+    'isolates %s during partial library backup without leaking omitted bytes or breaking shared objects',
+    async (mode) => {
+      const sharedThumb = 'shared-thumbnail-bytes';
+      let opens = 0;
+      const unstable = portableMediaRoot({
+        id: 'unstable',
+        bodyText: 'UNSTABLE_SECRET_PAYLOAD_123456',
+        thumbnailText: sharedThumb,
+        openBody: async () => {
+          opens += 1;
+          if (mode === 'reopen-unavailable') {
+            throw new DOMException('Source disappeared before export read.', 'NotFoundError');
+          }
+          return {
+            size: 'UNSTABLE_SECRET_PAYLOAD_123456'.length,
+            async pipeTo(sink) {
+              const writer = sink.getWriter();
+              await writer.write(new TextEncoder().encode('UNSTABLE_SECRET'));
+              await writer.close();
+            },
+          };
+        },
+      });
+      const privateOrigin = portableMediaRoot({
+        id: 'private-origin',
+        bodyText: 'PRIVATE_ORIGIN_SECRET_BYTES',
+        savedIndependently: false,
+      });
+      const dependent = portableMediaRoot({
+        id: 'linked-consumer',
+        bodyText: 'DEPENDENT_CONSUMER_BYTES',
+        linkedSourceMediaId: 'unstable',
+      });
+      const privateLinked = portableMediaRoot({
+        id: 'private-linked',
+        bodyText: 'PRIVATE_LINKED_BYTES',
+        linkedSourceMediaId: 'private-origin',
+        openBody: async () => {
+          throw new DOMException('Linked consumer source disappeared.', 'NotFoundError');
+        },
+      });
+      const healthy = portableMediaRoot({
+        id: 'healthy',
+        bodyText: 'HEALTHY_INDEPENDENT_BYTES',
+        thumbnailText: sharedThumb,
+      });
+      const healthyTwo = portableMediaRoot({
+        id: 'healthy-two',
+        bodyText: 'HEALTHY_SECOND_BYTES',
+        thumbnailText: sharedThumb,
+      });
+
+      const plan = buildMediaHubBackupExportPlanV6({
+        layout: 'library-folders-v3',
+        roots: [unstable, privateOrigin, dependent, privateLinked, healthy, healthyTwo],
+        privacy: {
+          includeSourceMetadata: false,
+          includeTelemetry: false,
+          includeWebSnapshots: false,
+        },
+      });
+      const sink = createArchiveMemorySink();
+      const onOmittedRoots = vi.fn();
+
+      await exportMediaHubBackupV6({
+        plan,
+        sink: sink.sink,
+        allowPartialLibraryBackup: true,
+        onOmittedRoots,
+      });
+
+      expect(opens).toBe(1);
+      expect(onOmittedRoots).toHaveBeenCalledExactlyOnceWith(3);
+
+      const archiveBlob = sink.blob();
+      const rawText = new TextDecoder('latin1').decode(await archiveBlob.arrayBuffer());
+      expect(rawText).not.toContain('UNSTABLE_SECRET');
+      expect(rawText).not.toContain('PRIVATE_ORIGIN_SECRET_BYTES');
+      expect(rawText).not.toContain('DEPENDENT_CONSUMER_BYTES');
+      expect(rawText).not.toContain('PRIVATE_LINKED_BYTES');
+
+      const inspection = await inspectMediaHubBackupV6(archiveBlob);
+      expect(inspection.rootKeys).toEqual([
+        'media:library-item:healthy',
+        'media:library-item:healthy-two',
+      ]);
+      expect(inspection.manifest.sharedObjects).toHaveLength(1);
+      expect(inspection.manifest.sharedObjects?.[0]?.path).toContain('healthy-thumbnail');
+
+      const reader = await openArchiveReader(archiveBlob);
+      try {
+        expect(await reader.entry('Screenshots/healthy.png')?.text()).toBe(
+          'HEALTHY_INDEPENDENT_BYTES'
+        );
+        expect(await reader.entry('Screenshots/healthy-two.png')?.text()).toBe(
+          'HEALTHY_SECOND_BYTES'
+        );
+        expect(reader.entry('Screenshots/unstable.png')).toBeNull();
+        expect(reader.entry('Screenshots/private-origin.png')).toBeNull();
+        expect(reader.entry('Screenshots/linked-consumer.png')).toBeNull();
+        expect(reader.entry('Screenshots/private-linked.png')).toBeNull();
+      } finally {
+        await reader.close();
+      }
+    }
+  );
+
+  it('keeps strict export fail-fast when allowPartialLibraryBackup is not enabled', async () => {
+    const unstable = portableMediaRoot({
+      id: 'unstable',
+      bodyText: 'STRICT_BODY',
+      openBody: async () => {
+        throw new DOMException('Missing source.', 'NotFoundError');
+      },
+    });
+    const healthy = portableMediaRoot({
+      id: 'healthy',
+      bodyText: 'HEALTHY_BODY',
+    });
+    const plan = buildMediaHubBackupExportPlanV6({
+      layout: 'library-folders-v3',
+      roots: [unstable, healthy],
+      privacy: {
+        includeSourceMetadata: false,
+        includeTelemetry: false,
+        includeWebSnapshots: false,
+      },
+    });
+    const sink = createArchiveMemorySink();
+    await expect(exportMediaHubBackupV6({ plan, sink: sink.sink })).rejects.toThrow(
+      'Missing source.'
+    );
+  });
+
+  it('preserves cancellation and real destination failures during partial library backup', async () => {
+    const healthy = portableMediaRoot({ id: 'healthy', bodyText: 'HEALTHY_BYTES' });
+    const aborted = new AbortController();
+    const onOmittedRoots = vi.fn();
+    const cancellingRoot = portableMediaRoot({
+      id: 'cancelling',
+      bodyText: 'CANCEL_BYTES',
+      openBody: async () => {
+        aborted.abort();
+        throw new DOMException('Cancelled.', 'AbortError');
+      },
+    });
+    const cancelPlan = buildMediaHubBackupExportPlanV6({
+      layout: 'library-folders-v3',
+      roots: [cancellingRoot, healthy],
+      privacy: {
+        includeSourceMetadata: false,
+        includeTelemetry: false,
+        includeWebSnapshots: false,
+      },
+    });
+    await expect(
+      exportMediaHubBackupV6({
+        plan: cancelPlan,
+        sink: createArchiveMemorySink().sink,
+        signal: aborted.signal,
+        allowPartialLibraryBackup: true,
+        onOmittedRoots,
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(onOmittedRoots).not.toHaveBeenCalled();
+
+    const abortSink = vi.fn(async () => undefined);
+    const failingSink = {
+      writable: new WritableStream<Uint8Array>({
+        write() {
+          throw new Error('Disk full');
+        },
+      }),
+      close: vi.fn(async () => undefined),
+      abort: abortSink,
+    };
+    const sinkPlan = buildMediaHubBackupExportPlanV6({
+      layout: 'library-folders-v3',
+      roots: [healthy],
+      privacy: {
+        includeSourceMetadata: false,
+        includeTelemetry: false,
+        includeWebSnapshots: false,
+      },
+    });
+    await expect(
+      exportMediaHubBackupV6({
+        plan: sinkPlan,
+        sink: failingSink,
+        allowPartialLibraryBackup: true,
+        onOmittedRoots,
+      })
+    ).rejects.toThrow('Disk full');
+    expect(abortSink).toHaveBeenCalledOnce();
+    expect(onOmittedRoots).not.toHaveBeenCalled();
+  });
+
+  it('keeps an explicitly selected private origin when its dependent root fails late', async () => {
+    const privateOrigin = portableMediaRoot({
+      id: 'explicit-origin',
+      bodyText: 'EXPLICIT_ORIGIN_BYTES',
+      savedIndependently: false,
+    });
+    const failedConsumer = portableMediaRoot({
+      id: 'failed-consumer',
+      bodyText: 'CONSUMER_BYTES',
+      linkedSourceMediaId: 'explicit-origin',
+      openBody: async () => {
+        throw new DOMException('Consumer missing.', 'NotFoundError');
+      },
+    });
+    const plan = {
+      ...buildMediaHubBackupExportPlanV6({
+        layout: 'library-folders-v3',
+        roots: [privateOrigin, failedConsumer],
+        privacy: {
+          includeSourceMetadata: false,
+          includeTelemetry: false,
+          includeWebSnapshots: false,
+        },
+      }),
+      explicitRootKeys: new Set([
+        'media:library-item:explicit-origin',
+        'media:library-item:failed-consumer',
+      ]),
+    };
+    const sink = createArchiveMemorySink();
+    const onOmittedRoots = vi.fn();
+
+    await exportMediaHubBackupV6({
+      plan,
+      sink: sink.sink,
+      allowPartialLibraryBackup: true,
+      onOmittedRoots,
+    });
+
+    expect(onOmittedRoots).toHaveBeenCalledExactlyOnceWith(1);
+    const inspection = await inspectMediaHubBackupV6(sink.blob());
+    expect(inspection.rootKeys).toEqual(['media:library-item:explicit-origin']);
+  });
+
+  it('eliminates unsafe second reads of a source that would fail on reopen in partial library backup', async () => {
+    let opens = 0;
+    const oneShot = portableMediaRoot({
+      id: 'one-shot',
+      bodyText: 'READ_ONCE_ONLY_BYTES',
+      openBody: async () => {
+        opens += 1;
+        if (opens > 1) throw new Error('Source unavailable on second open.');
+        return {
+          size: 'READ_ONCE_ONLY_BYTES'.length,
+          pipeTo: (sink, signal) =>
+            new Blob(['READ_ONCE_ONLY_BYTES']).stream().pipeTo(sink, signal ? { signal } : {}),
+        };
+      },
+    });
+    const plan = buildMediaHubBackupExportPlanV6({
+      layout: 'library-folders-v3',
+      roots: [oneShot],
+      privacy: {
+        includeSourceMetadata: false,
+        includeTelemetry: false,
+        includeWebSnapshots: false,
+      },
+    });
+    const sink = createArchiveMemorySink();
+    const onOmittedRoots = vi.fn();
+
+    await exportMediaHubBackupV6({
+      plan,
+      sink: sink.sink,
+      allowPartialLibraryBackup: true,
+      onOmittedRoots,
+    });
+
+    expect(opens).toBe(1);
+    expect(onOmittedRoots).not.toHaveBeenCalled();
+    const inspection = await inspectMediaHubBackupV6(sink.blob());
+    expect(inspection.rootKeys).toEqual(['media:library-item:one-shot']);
+    const reader = await openArchiveReader(sink.blob());
+    try {
+      expect(await reader.entry('Screenshots/one-shot.png')?.text()).toBe('READ_ONCE_ONLY_BYTES');
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it('prunes unselected Montage dependencies in selected scope and keeps shared items', async () => {
+    const createMontageRoot = (args: {
+      id: string;
+      assets: Array<
+        | { id: string; kind: 'recording'; recordingId: string }
+        | { id: string; kind: 'library-asset'; mediaId: string }
+      >;
+      scenarioProjectIds?: string[];
+      openThumbnail?: () => Promise<never>;
+    }): MediaHubBackupRootInventoryItem => {
+      const entry = createVideoProjectEntry({ id: args.id });
+      const {
+        history: _h,
+        historyPublicationId: _hp,
+        ...portableEntry
+      } = entry as typeof entry & {
+        history?: unknown;
+        historyPublicationId?: unknown;
+      };
+      portableEntry.project = {
+        ...entry.project,
+        assets: args.assets.map((asset) =>
+          asset.kind === 'recording'
+            ? {
+                id: asset.id,
+                name: `${asset.id}.webm`,
+                type: 'VIDEO' as const,
+                createdAt: 1,
+                metadata: {
+                  audioPeaks: null,
+                  duration: 2,
+                  hasAudio: false,
+                  height: 720,
+                  mimeType: 'video/webm',
+                  size: 100,
+                  width: 1280,
+                },
+                source: { kind: 'recording' as const, recordingId: asset.recordingId },
+              }
+            : {
+                id: asset.id,
+                name: `${asset.id}.png`,
+                type: 'IMAGE' as const,
+                createdAt: 1,
+                metadata: {
+                  audioPeaks: null,
+                  duration: 2,
+                  hasAudio: false,
+                  height: 720,
+                  mimeType: 'image/png',
+                  size: 100,
+                  width: 1280,
+                },
+                source: { kind: 'library-asset' as const, mediaId: asset.mediaId },
+              }
+        ),
+      };
+      const thumbBlob = new Blob([`${args.id}-thumb`], { type: 'image/png' });
+      const metadata = {
+        entry: {
+          ...portableEntry,
+          project: encodePortableVideoProjectAssetRefs(portableEntry.project),
+        },
+        projectAssets: [],
+        projectExports: [],
+        thumbnail: {
+          objectId: `${args.id}-thumbnail`,
+          createdAt: 1,
+          updatedAt: 1,
+          width: 1,
+          height: 1,
+        },
+        ...(args.scenarioProjectIds?.length
+          ? {
+              history: {
+                snapshots: [],
+                sources: args.scenarioProjectIds.map((id) => ({
+                  kind: 'scenario-project' as const,
+                  id,
+                })),
+              },
+            }
+          : {}),
+      };
+      assertMetadataJson(metadata);
+      return {
+        descriptor: {
+          metadataPath: `_sniptale/metadata/video-projects/${args.id}.json`,
+          objectCount: 1,
+          rootId: args.id,
+          rootKind: 'video-project',
+          totalBytes: thumbBlob.size,
+        },
+        summary: {
+          draftCount: 0,
+          recordingCount: 0,
+          sourceMetadataCount: 0,
+          telemetryCount: 0,
+          thumbnailCount: 1,
+          webSnapshotCount: 0,
+        },
+        load: async () => ({
+          metadata,
+          objects: [
+            {
+              ...(args.openThumbnail ? { open: args.openThumbnail } : { blob: thumbBlob }),
+              ref: {
+                objectId: `${args.id}-thumbnail`,
+                filename: 'thumbnail.png',
+                path: `_sniptale/assets/${args.id}-thumbnail/thumbnail.png`,
+                mimeType: 'image/png',
+                size: thumbBlob.size,
+              },
+            },
+          ],
+        }),
+      };
+    };
+
+    const createScenarioRoot = (id: string, bodyText: string): MediaHubBackupRootInventoryItem => {
+      const project = createGuideProject(id, id, 1);
+      const thumbBlob = new Blob([bodyText], { type: 'image/png' });
+      const metadata = {
+        entry: encodePortableScenarioProjectEntry({
+          id,
+          project,
+          createdAt: 1,
+          updatedAt: 1,
+          workspaceRevision: 1,
+          lifecycle: { savedAt: 1, storageClass: 'library', updatedAt: 1 },
+        }),
+        assets: [],
+        exports: [],
+        exportThumbnails: [],
+        stepDocuments: [],
+        thumbnail: {
+          objectId: `${id}-thumbnail`,
+          createdAt: 1,
+          updatedAt: 1,
+          width: 1,
+          height: 1,
+        },
+      };
+      assertMetadataJson(metadata);
+      return {
+        descriptor: {
+          metadataPath: `_sniptale/metadata/scenario-projects/${id}.json`,
+          objectCount: 1,
+          rootId: id,
+          rootKind: 'scenario-project',
+          totalBytes: thumbBlob.size,
+        },
+        summary: {
+          draftCount: 0,
+          recordingCount: 0,
+          sourceMetadataCount: 0,
+          telemetryCount: 0,
+          thumbnailCount: 1,
+          webSnapshotCount: 0,
+        },
+        load: async () => ({
+          metadata,
+          objects: [
+            {
+              blob: thumbBlob,
+              ref: {
+                objectId: `${id}-thumbnail`,
+                filename: 'thumbnail.png',
+                path: `_sniptale/assets/${id}-thumbnail/thumbnail.png`,
+                mimeType: 'image/png',
+                size: thumbBlob.size,
+              },
+            },
+          ],
+        }),
+      };
+    };
+
+    const makeRoots = () => [
+      portableMediaRoot({
+        id: 'recording:rec-only-fail',
+        bodyText: 'UNSELECTED_RECORDING_BYTES',
+        savedIndependently: true,
+      }),
+      portableMediaRoot({
+        id: 'shared-dep',
+        bodyText: 'LIVE_SHARED_DEPENDENCY_BYTES',
+        savedIndependently: true,
+      }),
+      portableMediaRoot({
+        id: 'healthy-shot',
+        bodyText: 'HEALTHY_SELECTED_SHOT_BYTES',
+        savedIndependently: true,
+      }),
+      createScenarioRoot('scenario-only-fail', 'UNSELECTED_SCENARIO_BYTES'),
+      createMontageRoot({
+        id: 'montage-fail',
+        assets: [
+          { id: 'a-rec', kind: 'recording', recordingId: 'rec-only-fail' },
+          { id: 'a-shared', kind: 'library-asset', mediaId: 'shared-dep' },
+        ],
+        scenarioProjectIds: ['scenario-only-fail'],
+        openThumbnail: async () => {
+          throw new DOMException('Montage source disappeared.', 'NotFoundError');
+        },
+      }),
+      createMontageRoot({
+        id: 'montage-ok',
+        assets: [{ id: 'a-shared-ok', kind: 'library-asset', mediaId: 'shared-dep' }],
+      }),
+    ];
+
+    // Selected-files mode: only explicitly selected roots seed survival.
+    const selectedPlan = {
+      ...buildMediaHubBackupExportPlanV6({
+        layout: 'library-folders-v3',
+        roots: makeRoots(),
+        privacy: {
+          includeSourceMetadata: false,
+          includeTelemetry: false,
+          includeWebSnapshots: false,
+        },
+      }),
+      explicitRootKeys: new Set([
+        'video-project:montage-fail',
+        'video-project:montage-ok',
+        'media:library-item:healthy-shot',
+      ]),
+    };
+    const selectedSink = createArchiveMemorySink();
+    const selectedOmitted = vi.fn();
+    await exportMediaHubBackupV6({
+      plan: selectedPlan,
+      sink: selectedSink.sink,
+      allowPartialLibraryBackup: true,
+      onOmittedRoots: selectedOmitted,
+    });
+    expect(selectedOmitted).toHaveBeenCalledExactlyOnceWith(1);
+    const selectedInspection = await inspectMediaHubBackupV6(selectedSink.blob());
+    expect(selectedInspection.rootKeys).toEqual([
+      'media:library-item:shared-dep',
+      'media:library-item:healthy-shot',
+      'video-project:montage-ok',
+    ]);
+    const selectedRaw = new TextDecoder('latin1').decode(await selectedSink.blob().arrayBuffer());
+    expect(selectedRaw).not.toContain('UNSELECTED_RECORDING_BYTES');
+    expect(selectedRaw).not.toContain('UNSELECTED_SCENARIO_BYTES');
+
+    // Full Library mode: independent recording and Scenario still survive when Montage fails.
+    const fullPlan = buildMediaHubBackupExportPlanV6({
+      layout: 'library-folders-v3',
+      roots: makeRoots(),
+      privacy: {
+        includeSourceMetadata: false,
+        includeTelemetry: false,
+        includeWebSnapshots: false,
+      },
+    });
+    const fullSink = createArchiveMemorySink();
+    const fullOmitted = vi.fn();
+    await exportMediaHubBackupV6({
+      plan: fullPlan,
+      sink: fullSink.sink,
+      allowPartialLibraryBackup: true,
+      onOmittedRoots: fullOmitted,
+    });
+    expect(fullOmitted).toHaveBeenCalledExactlyOnceWith(1);
+    const fullInspection = await inspectMediaHubBackupV6(fullSink.blob());
+    expect(fullInspection.rootKeys).toEqual([
+      'media:library-item:recording:rec-only-fail',
+      'media:library-item:shared-dep',
+      'media:library-item:healthy-shot',
+      'scenario-project:scenario-only-fail',
+      'video-project:montage-ok',
+    ]);
+  });
 });

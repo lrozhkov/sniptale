@@ -53,6 +53,7 @@ export function ReviewTimelineResizeGuide(
       <ReviewTimelineHoverGuide
         {...props}
         resizing={active}
+        hoverSource={active ? undefined : props.hoverSource}
         label={boundary?.durations ? <ResizeDuration {...boundary.durations} /> : undefined}
         hover={
           boundary
@@ -62,7 +63,7 @@ export function ReviewTimelineResizeGuide(
                 snapped: false,
                 lane: 'seek',
               }
-            : props.hover
+            : (props.hover ?? null)
         }
       />
     </BoundaryContext>

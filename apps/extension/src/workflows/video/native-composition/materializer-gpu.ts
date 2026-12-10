@@ -10,12 +10,17 @@ import type {
   GpuPreviewTarget,
   GpuPreviewTargetFactory,
 } from '../../../features/video/composition/canvas/preview-presentation';
-import type { VideoEditorPreviewRasterSize } from './types';
+import type {
+  NativeCompositionBackendLease,
+  NativeGpuPreviewRenderer,
+  VideoEditorPreviewRasterSize,
+} from './types';
 /** Owns GPU availability and completion for materialized endpoint composition. */
 export function createMaterializerGpuComposer(
   rasterSize: VideoEditorPreviewRasterSize,
   isCancelled: () => boolean,
-  rendererPreference: VideoPreviewRenderer = 'gpu'
+  rendererPreference: VideoPreviewRenderer = 'gpu',
+  mounted?: Pick<NativeGpuPreviewRenderer, 'acquireCompositionBackend' | 'fallbackReason'>
 ) {
   let joinGpu: Promise<GpuPreviewRenderer | null> | null = null;
   let joinGpuUnavailable = false;
@@ -35,16 +40,30 @@ export function createMaterializerGpuComposer(
     if (disposed || isCancelled())
       throw new DOMException('Preview preparation was cancelled', 'AbortError');
   };
-  const acquireBackend = async (signal: AbortSignal) => {
+  const acquireBackend = async (
+    signal: AbortSignal
+  ): Promise<NativeCompositionBackendLease | null> => {
+    if (mounted?.acquireCompositionBackend) {
+      const lease = await mounted.acquireCompositionBackend(signal);
+      if (!lease) {
+        joinGpuUnavailable = true;
+        fallback = mounted.fallbackReason ?? 'unavailable';
+      }
+      return lease;
+    }
     joinGpu ??= createGpuPreviewRenderer();
     backend = await joinGpu;
-    assertCurrent(signal);
     if (!backend) joinGpuUnavailable = true;
-    return backend;
+    return backend ? { renderer: backend, release() {} } : null;
   };
-  const deviceFailed = (error: unknown, signal: AbortSignal) => {
+  const deviceFailed = (
+    error: unknown,
+    signal: AbortSignal,
+    lease?: NativeCompositionBackendLease | null
+  ) => {
     assertCurrent(signal);
     if (!(error instanceof GpuPreviewDeviceError)) throw error;
+    lease?.reportDeviceFailure?.();
     joinGpuUnavailable = true;
     fallback = 'device-failed';
   };
@@ -57,10 +76,12 @@ export function createMaterializerGpuComposer(
     if (rendererPreference === 'legacy' || joinGpuUnavailable) return false;
     active++;
     let bitmap: ImageBitmap | undefined;
+    let lease: NativeCompositionBackendLease | null = null;
     try {
-      const renderer = await acquireBackend(signal);
-      if (!renderer) return false;
-      bitmap = await renderer.render({
+      lease = await acquireBackend(signal);
+      assertCurrent(signal);
+      if (!lease) return false;
+      bitmap = await lease.renderer.render({
         output: rasterSize,
         logical: rasterSize,
         layers,
@@ -81,12 +102,13 @@ export function createMaterializerGpuComposer(
       }
       return true;
     } catch (error) {
-      deviceFailed(error, signal);
+      deviceFailed(error, signal, lease);
       return false;
     } finally {
       try {
         bitmap?.close();
       } finally {
+        lease?.release();
         active--;
         settleRetirement();
       }
@@ -94,23 +116,47 @@ export function createMaterializerGpuComposer(
   };
   /** Presents into a caller-owned target; the caller retains all sources through completion. */
   const present = async (
-    layers: readonly GpuPreviewLayer[],
+    composition:
+      | readonly GpuPreviewLayer[]
+      | ((
+          renderer: GpuPreviewRenderer,
+          submit: (layers: readonly GpuPreviewLayer[]) => Promise<void>
+        ) => Promise<void>),
     signal: AbortSignal,
-    acquire: GpuPreviewTargetFactory
+    acquire: GpuPreviewTargetFactory,
+    onSubmitted?: () => void
   ): Promise<GpuPreviewOutput | undefined> => {
     assertCurrent(signal);
     if (rendererPreference === 'legacy' || joinGpuUnavailable) return undefined;
     active++;
-    let acquired: GpuPreviewTarget | undefined;
+    const pending: { target?: GpuPreviewTarget } = {};
+    let lease: NativeCompositionBackendLease | null = null;
     try {
-      const renderer = await acquireBackend(signal);
-      if (!renderer) return undefined;
-      const target = acquire(rasterSize, renderer);
-      acquired = target;
-      await target.surface.present({ output: rasterSize, logical: rasterSize, layers, signal });
+      lease = await acquireBackend(signal);
       assertCurrent(signal);
+      if (!lease) return undefined;
+      const renderer = lease.renderer;
+      const submit = async (layers: readonly GpuPreviewLayer[]) => {
+        assertCurrent(signal);
+        const target = acquire(rasterSize, renderer);
+        pending.target = target;
+        await target.surface.present({
+          output: rasterSize,
+          logical: rasterSize,
+          layers,
+          signal,
+          ...(onSubmitted ? { onSubmitted } : {}),
+        });
+      };
+      if (typeof composition === 'function') await composition(renderer, submit);
+      else await submit(composition);
+      assertCurrent(signal);
+      const target = pending.target;
+      if (!target) throw new Error('Missing composition output.');
       publicationHolds++;
-      acquired = undefined;
+      delete pending.target;
+      const publishedLease = lease;
+      lease = null;
       let released = false;
       return {
         canvas: target.canvas,
@@ -120,18 +166,20 @@ export function createMaterializerGpuComposer(
           try {
             target.release();
           } finally {
+            publishedLease.release();
             publicationHolds--;
             settleRetirement();
           }
         },
       };
     } catch (error) {
-      deviceFailed(error, signal);
+      deviceFailed(error, signal, lease);
       return undefined;
     } finally {
       try {
-        acquired?.release();
+        pending.target?.release();
       } finally {
+        lease?.release();
         active--;
         settleRetirement();
       }

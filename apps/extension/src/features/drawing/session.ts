@@ -25,6 +25,8 @@ export interface DrawingDocumentCommit {
 
 export interface DrawingSession {
   getSnapshot(): DrawingSessionSnapshot;
+  /** Monotonic revision of the canonical committed document (immune to layout projection). */
+  getDocumentRevision?(): number;
   /** Reads accepted geometry in the current layout without including an in-progress preview. */
   getCommittedDocument(): DrawingDocument;
   /** Replays an admitted recovery version without creating a second history entry. */
@@ -105,6 +107,7 @@ class DrawingSessionOwner implements DrawingSession {
   private selectedObjectIds: readonly string[] = [];
   private defaults: DrawingToolDefaults;
   private revision = 0;
+  private documentRevision = 0;
   private disposed = false;
   private commitInProgress = false;
   private readonly listeners = new Set<() => void>();
@@ -130,6 +133,7 @@ class DrawingSessionOwner implements DrawingSession {
 
   private applyDocument(next: DrawingDocument, nextSelectedIds: readonly string[]) {
     this.document = next;
+    this.documentRevision += 1;
     this.selectedObjectIds = this.normalizeSelection(nextSelectedIds, next);
     this.emit();
   }
@@ -182,6 +186,7 @@ class DrawingSessionOwner implements DrawingSession {
       if (hadPreview) this.emit();
       return;
     }
+    this.documentRevision += 1;
     if (this.revision === revisionBeforeCommit) this.emit();
   }
 
@@ -202,6 +207,10 @@ class DrawingSessionOwner implements DrawingSession {
 
   getCommittedDocument(): DrawingDocument {
     return this.projectDocument(this.document);
+  }
+
+  getDocumentRevision(): number {
+    return this.documentRevision;
   }
 
   getSnapshot(): DrawingSessionSnapshot {
@@ -380,6 +389,7 @@ class DrawingSessionOwner implements DrawingSession {
     this.options.onDispose?.();
     this.listeners.clear();
     this.document = EMPTY_DOCUMENT;
+    this.documentRevision += 1;
     this.previewDocument = null;
     this.selectedObjectIds = [];
   }

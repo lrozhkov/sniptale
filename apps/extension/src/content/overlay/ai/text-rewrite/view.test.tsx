@@ -22,10 +22,12 @@ import { pagePreparationHistory } from '../../../parser/page-preparation/history
 
 it('opens the selected text form, rejects synthetic submission and commits literal text with Undo/Redo', async () => {
   await click(target, false);
-  expect(shadow.querySelector('[data-ui="content.ai-text.popover"]')).toBeNull();
+  expect(ui('content.ai-text.pick-guidance')).not.toBeNull();
   await selectTarget();
   expect(ui('content.ai-text.source').textContent).toBe('Original words');
   await fill('Shorten this');
+  expect(ui('content.ai-text.submit').getAttribute('data-command-tone')).toBe('primary');
+  expect(shadow.querySelector('[data-ui="content.ai-text.replace-target"]')).toBeNull();
   await click(ui('content.ai-text.submit'), false);
   expect(mocks.request).not.toHaveBeenCalled();
   expect(mocks.remember).not.toHaveBeenCalled();
@@ -38,14 +40,31 @@ it('opens the selected text form, rejects synthetic submission and commits liter
       model: expect.objectContaining({ id: 'model' }),
     })
   );
+  expect(target.textContent).toBe('Original words');
+  expect(ui('content.ai-text.review-before').textContent).toBe('Original words');
+  expect(ui<HTMLTextAreaElement>('content.ai-text.review-after').value).toBe(
+    '<b>Literal answer</b>'
+  );
+  expect(ui('content.ai-text.review-back').getAttribute('data-command-tone')).toBe('secondary');
+  expect(ui('content.ai-text.review-apply').getAttribute('data-command-tone')).toBe('primary');
+  await click(ui('content.ai-text.review-apply'), false);
+  expect(target.textContent).toBe('Original words');
+  await click(ui('content.ai-text.review-apply'));
   expect(target.textContent).toBe('<b>Literal answer</b>');
   expect(target.querySelector('b')).toBeNull();
   expect(shadow.querySelector('[data-ui="content.ai-text.popover"]')).toBeNull();
+  expect(ui('content.toolbar.ai-text').getAttribute('aria-pressed')).toBe('true');
   expect(shadow.activeElement).toBe(ui('content.toolbar.ai-text'));
   act(() => pagePreparationHistory.undo('page-editing'));
-  expect(target.querySelector('strong')?.textContent).toBe('Original');
+  expect(target.textContent).toBe('Original words');
   act(() => pagePreparationHistory.redo('page-editing'));
   expect(target.textContent).toBe('<b>Literal answer</b>');
+  const next = document.createElement('p');
+  next.textContent = 'Next text';
+  document.body.append(next);
+  await click(next);
+  expect(ui('content.ai-text.source').textContent).toBe('Next text');
+  expect(ui<HTMLTextAreaElement>('content.ai-text.prompt').value).toBe('Shorten this');
 });
 
 it('shows elapsed time and preserves the draft after Stop, retry and a late response', async () => {
@@ -66,12 +85,13 @@ it('shows elapsed time and preserves the draft after Stop, retry and a late resp
   expect(ui<HTMLTextAreaElement>('content.ai-text.prompt').value).toBe('Keep this draft');
   expect(target.textContent).toBe('Original words');
   await submit();
+  await click(ui('content.ai-text.review-apply'));
   expect(target.textContent).toBe('Edited source');
   await act(async () => pending.resolve('Late old answer'));
   expect(target.textContent).toBe('Edited source');
 });
 
-it('cancels on close and restores focus without applying a delayed response', async () => {
+it('cancels on form close and stays in picker without applying a delayed response', async () => {
   const pending = deferred<string>();
   mocks.request.mockReturnValueOnce(pending.promise);
   await selectTarget();
@@ -80,7 +100,9 @@ it('cancels on close and restores focus without applying a delayed response', as
   const signal: AbortSignal = mocks.request.mock.calls[0]?.[0].signal;
   await click(ui('content.ai-text.close'));
   expect(signal.aborted).toBe(true);
-  expect(ui('content.toolbar.ai-text').getAttribute('aria-pressed')).toBe('false');
+  expect(ui('content.toolbar.ai-text').getAttribute('aria-pressed')).toBe('true');
+  expect(shadow.querySelector('[data-ui="content.ai-text.popover"]')).toBeNull();
+  expect(ui('content.ai-text.pick-guidance').classList.contains('sr-only')).toBe(true);
   expect(shadow.activeElement).toBe(ui('content.toolbar.ai-text'));
   await act(async () => pending.resolve('Late answer'));
   expect(target.textContent).toBe('Original words');
@@ -93,7 +115,7 @@ it('cancels when another mode hides the tool and does not apply its late result'
   await fill('Instruction');
   await submit();
   const signal: AbortSignal = mocks.request.mock.calls[0]?.[0].signal;
-  await act(async () => root.render(<Harness active={false} visible={false} />));
+  await act(async () => root.render(<Harness active={true} visible={false} />));
   expect(signal.aborted).toBe(true);
   expect(shadow.querySelector('[data-ui="content.ai-text.popover"]')).toBeNull();
   await act(async () => pending.resolve('Late answer'));
@@ -111,11 +133,16 @@ it('switches the target during a request, preserving the draft and cancelling th
   document.body.append(second);
   const signal: AbortSignal = mocks.request.mock.calls[0]?.[0].signal;
   await click(second);
+  expect(signal.aborted).toBe(false);
+  expect(ui('content.ai-text.source').textContent).toBe('Original words');
+  await click(ui('content.ai-text.close'));
+  await click(second);
   expect(signal.aborted).toBe(true);
   expect(ui('content.ai-text.source').textContent).toBe('Second source');
   expect(ui<HTMLTextAreaElement>('content.ai-text.prompt').value).toBe('Shared instruction');
   await submit();
   await act(async () => pending.resolve('Wrong old answer'));
+  await click(ui('content.ai-text.review-apply'));
   expect(target.textContent).toBe('Original words');
   expect(second.textContent).toBe('Edited source');
 });
@@ -130,8 +157,10 @@ it('preserves external source edits, then permits a fresh selection and request'
   await act(async () => pending.resolve('Stale response'));
   expect(target.textContent).toBe('External update');
   expect(ui('content.ai-text.feedback').textContent).toBe('content.toolbar.aiTextStale');
+  await click(ui('content.ai-text.close'));
   await selectTarget();
   await submit();
+  await click(ui('content.ai-text.review-apply'));
   expect(target.textContent).toBe('Edited source');
   act(() => pagePreparationHistory.undo('page-editing'));
   expect(target.textContent).toBe('External update');
@@ -142,11 +171,12 @@ it('retains the accepted DOM and prompt after history refusal and allows retry',
   await fill('Instruction');
   const refused = vi.spyOn(pagePreparationHistory, 'beginTransaction').mockReturnValueOnce(false);
   await submit();
-  expect(target.querySelector('strong')?.textContent).toBe('Original');
+  await click(ui('content.ai-text.review-apply'));
+  expect(target.textContent).toBe('Original words');
   expect(ui('content.ai-text.feedback').textContent).toBe('content.toolbar.aiTextError');
-  expect(ui<HTMLTextAreaElement>('content.ai-text.prompt').value).toBe('Instruction');
+  expect(ui<HTMLTextAreaElement>('content.ai-text.review-after').value).toBe('Edited source');
   refused.mockRestore();
-  await submit();
+  await click(ui('content.ai-text.review-apply'));
   expect(target.textContent).toBe('Edited source');
 });
 
@@ -172,11 +202,12 @@ it('recovers after a model bootstrap refusal without sending a request without a
   expect(shadow.textContent).toContain('content.toolbar.aiTextModelsError');
   expect(ui<HTMLButtonElement>('content.ai-text.submit').disabled).toBe(true);
   expect(mocks.request).not.toHaveBeenCalled();
-  await click(ui('content.ai-text.close'));
+  await click(ui('content.toolbar.ai-text'));
   await click(ui('content.toolbar.ai-text'));
   await selectTarget();
   await fill('Instruction');
   await submit();
+  await click(ui('content.ai-text.review-apply'));
   expect(target.textContent).toBe('Edited source');
 });
 
@@ -196,6 +227,35 @@ it('keeps IME composition intact, then supports trusted keyboard submission and 
   trusted.add(composing);
   await act(async () => input.dispatchEvent(composing));
   expect(mocks.request).not.toHaveBeenCalled();
+  await act(async () =>
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, composed: true }))
+  );
+  const unflagged = new KeyboardEvent('keydown', {
+    key: 'Enter',
+    ctrlKey: true,
+    composed: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  const composingEscape = new KeyboardEvent('keydown', {
+    key: 'Escape',
+    composed: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  trusted.add(unflagged);
+  trusted.add(composingEscape);
+  await act(async () => {
+    input.dispatchEvent(unflagged);
+    input.dispatchEvent(composingEscape);
+  });
+  expect(mocks.request).not.toHaveBeenCalled();
+  expect(ui('content.ai-text.prompt')).toBe(input);
+  expect(input.value).toBe('Instruction');
+  expect(composingEscape.defaultPrevented).toBe(false);
+  await act(async () =>
+    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, composed: true }))
+  );
   const enter = new KeyboardEvent('keydown', {
     key: 'Enter',
     ctrlKey: true,
@@ -210,7 +270,8 @@ it('keeps IME composition intact, then supports trusted keyboard submission and 
   trusted.add(escape);
   await act(async () => input.dispatchEvent(escape));
   expect(signal.aborted).toBe(true);
-  expect(shadow.querySelector('[data-ui="content.ai-text.popover"]')).toBeNull();
+  expect(shadow.querySelector('[data-ui="content.ai-text.prompt"]')).toBeNull();
+  expect(ui('content.toolbar.ai-text').getAttribute('aria-pressed')).toBe('true');
   await act(async () => pending.resolve('Late answer'));
   expect(target.textContent).toBe('Original words');
 });
@@ -264,6 +325,9 @@ it('offers ready prompts and places public dictation inside the prompt field', a
   await selectTarget();
   expect(ui('content.ai-text.prompt-field').contains(ui('content.ai-text.prompt'))).toBe(true);
   expect(ui('content.ai-text.prompt-field').contains(ui('content.ai-text.voice'))).toBe(true);
+  expect(ui('content.ai-text.composer-actions').contains(ui('ai-modal.template-picker'))).toBe(
+    true
+  );
   expect(ui('content.ai-text.footer').contains(ui('content.ai-text.voice'))).toBe(false);
   const picker = ui('ai-modal.template-picker');
   await click(picker.querySelector<HTMLButtonElement>('button')!);
@@ -440,6 +504,7 @@ it('accepts private bridged Submit once and refuses the retained event on a late
     dispatchBridgedMouseEvent(button, 'click', new MouseEvent('click'));
   });
   expect(mocks.request).toHaveBeenCalledOnce();
+  await click(ui('content.ai-text.review-apply'));
   expect(target.textContent).toBe('Edited source');
   act(() => pagePreparationHistory.undo('page-editing'));
   await selectTarget();
@@ -527,4 +592,269 @@ it('shows a loading selector with status until the delayed catalog resolves with
   expect(shadow.querySelector('[role="status"]')).toBeNull();
   expect(ui<HTMLButtonElement>('content.ai-text.submit').disabled).toBe(false);
   expect(mocks.remember).not.toHaveBeenCalled();
+});
+
+it('keeps source context accessible without adding a visible row before review', async () => {
+  const longText = 'A'.repeat(200);
+  const longParagraph = document.createElement('p');
+  longParagraph.textContent = longText;
+  document.body.append(longParagraph);
+  await click(longParagraph);
+
+  const source = ui('content.ai-text.source');
+  expect(source.classList.contains('sr-only')).toBe(true);
+  expect(source.textContent).toHaveLength(120);
+  expect(ui('content.ai-text.popover').getAttribute('aria-describedby')).toBe(source.id);
+  expect(shadow.querySelector('[data-ui="content.ai-text.source-toggle"]')).toBeNull();
+  await fill('Shorten');
+  await submit();
+  expect(ui('content.ai-text.review-before').textContent).toBe(longText);
+});
+
+it('keeps an accessible instruction label without a visible row', async () => {
+  await selectTarget();
+  const label = ui<HTMLLabelElement>('content.ai-text.prompt-label');
+  const textarea = ui<HTMLTextAreaElement>('content.ai-text.prompt');
+
+  expect(label.classList.contains('sr-only')).toBe(true);
+  expect(label.htmlFor).toBe(textarea.id);
+  expect(textarea.id.length).toBeGreaterThan(0);
+  expect(label.textContent).toBe('content.toolbar.aiTextPrompt');
+});
+
+it('omits any context warning when the selected model has no known contextWindow', async () => {
+  const longParagraph = document.createElement('p');
+  longParagraph.textContent = 'Word '.repeat(200);
+  document.body.append(longParagraph);
+  await click(longParagraph);
+  await fill('Rewrite concisely');
+
+  expect(shadow.querySelector('[data-ui="content.ai-text.context-warning"]')).toBeNull();
+});
+
+it('shows a concise non-blocking context warning only when near or exceeding a known contextWindow', async () => {
+  await click(ui('content.toolbar.ai-text'));
+  mocks.models.mockResolvedValue({
+    scenario: 'page-edit',
+    remembered: null,
+    resolution: { status: 'initial', modelId: 'bounded', previousSelection: null, reason: null },
+    models: [
+      {
+        id: 'bounded',
+        providerId: 'provider',
+        modelCode: 'qwen-small',
+        displayName: 'Bounded model',
+        capabilities: {
+          operations: {},
+          input: {},
+          output: {},
+          features: {},
+          contextWindow: 100,
+        },
+      },
+    ],
+    providers: [
+      {
+        id: 'provider',
+        name: 'Provider',
+        connectionType: 'alibaba',
+        incarnation: 'page-provider-incarnation',
+        createdAt: 1,
+        hasStoredApiKey: true,
+        destinationKind: 'external',
+        destinationBinding: `sha256:${'a'.repeat(64)}`,
+      },
+    ],
+  });
+  await click(ui('content.toolbar.ai-text'));
+
+  // Well below limit: no extra UI
+  await selectTarget();
+  await fill('Short');
+  expect(shadow.querySelector('[data-ui="content.ai-text.context-warning"]')).toBeNull();
+
+  // Near limit (~85 / 100 tokens): concise warning, submit remains enabled
+  const nearParagraph = document.createElement('p');
+  nearParagraph.textContent = 'A'.repeat(340);
+  document.body.append(nearParagraph);
+  await click(ui('content.ai-text.close'));
+  await click(nearParagraph);
+  await fill('Short');
+  const nearWarning = ui('content.ai-text.context-warning');
+  expect(ui('content.ai-text.composer-actions').contains(nearWarning)).toBe(true);
+  expect(ui('content.ai-text.composer-actions').contains(ui('content.ai-text.voice'))).toBe(true);
+  expect(nearWarning.dataset['contextStatus']).toBe('near');
+  expect(nearWarning.textContent).toContain('content.toolbar.aiTextContextNear');
+  expect(ui<HTMLButtonElement>('content.ai-text.submit').disabled).toBe(false);
+
+  // Exceeds limit (~120 / 100 tokens): concise warning, still non-blocking
+  const overParagraph = document.createElement('p');
+  overParagraph.textContent = 'B'.repeat(480);
+  document.body.append(overParagraph);
+  await click(ui('content.ai-text.close'));
+  await click(overParagraph);
+  await fill('Short');
+  const overWarning = ui('content.ai-text.context-warning');
+  expect(overWarning.dataset['contextStatus']).toBe('exceeds');
+  expect(overWarning.textContent).toContain('content.toolbar.aiTextContextExceeded');
+  expect(ui<HTMLButtonElement>('content.ai-text.submit').disabled).toBe(false);
+
+  await submit();
+  expect(mocks.request).toHaveBeenCalledOnce();
+  expect(ui('content.ai-text.review')).not.toBeNull();
+  expect(shadow.querySelector('[data-ui="content.ai-text.context-warning"]')).toBeNull();
+  expect(shadow.querySelector('[data-ui="content.ai-text.context-usage"]')).toBeNull();
+});
+
+it.each([
+  ['context-window-exceeded', 'background.runtime.llmContextWindowExceeded'],
+  ['response-truncated', 'background.runtime.llmResponseTruncated'],
+] as const)(
+  'keeps prompt editable, model preserved and retry working after %s failure',
+  async (code, expectedKey) => {
+    await selectTarget();
+    const before = target.innerHTML;
+    await fill('Keep this instruction');
+    mocks.request.mockRejectedValueOnce(new Error(code));
+    await submit();
+
+    expect(ui('content.ai-text.feedback').textContent).toBe(expectedKey);
+    expect(target.innerHTML).toBe(before);
+    const textarea = ui<HTMLTextAreaElement>('content.ai-text.prompt');
+    expect(textarea.disabled).toBe(false);
+    expect(textarea.value).toBe('Keep this instruction');
+    expect(ui<HTMLButtonElement>('content.ai-text.submit').disabled).toBe(false);
+
+    await fill('Shorter instruction');
+    await submit();
+    await click(ui('content.ai-text.review-apply'));
+    expect(target.textContent).toBe('Edited source');
+  }
+);
+
+it('warns before changing mixed formatting and restores exact markup with Undo', async () => {
+  target.innerHTML = '<strong>Original</strong> words';
+  const markup = target.innerHTML;
+  await selectTarget();
+  await fill('Make concise');
+  await submit();
+  expect(ui('content.ai-text.markup-warning').textContent).toContain(
+    'content.toolbar.aiTextMarkupWarning'
+  );
+  expect(target.innerHTML).toBe(markup);
+  await click(ui('content.ai-text.review-apply'));
+  expect(target.textContent).toBe('Edited source');
+  act(() => pagePreparationHistory.undo('page-editing'));
+  expect(target.innerHTML).toBe(markup);
+});
+it('keeps the prompt on Back, refuses identical proposals and rechecks staleness on Apply', async () => {
+  mocks.request.mockResolvedValueOnce(target.textContent);
+  await selectTarget();
+  await fill('Instruction');
+  await submit();
+  expect(ui<HTMLButtonElement>('content.ai-text.review-apply').disabled).toBe(true);
+  await click(ui('content.ai-text.review-back'));
+  expect(ui<HTMLTextAreaElement>('content.ai-text.prompt').value).toBe('Instruction');
+  await submit();
+  target.textContent = 'External edit';
+  await click(ui('content.ai-text.review-apply'));
+  expect(target.textContent).toBe('External edit');
+  expect(ui('content.ai-text.feedback').textContent).toBe('content.toolbar.aiTextStale');
+  expect(pagePreparationHistory.getState().canUndo).toBe(false);
+});
+
+it('applies the user-edited proposal rather than the original model response', async () => {
+  await selectTarget();
+  await fill('Instruction');
+  await submit();
+  const result = ui<HTMLTextAreaElement>('content.ai-text.review-after');
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setter.call(result, 'Edited by user');
+    result.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+  });
+  expect(target.textContent).toBe('Original words');
+  await click(ui('content.ai-text.review-apply'));
+  expect(target.textContent).toBe('Edited by user');
+});
+
+it('preserves an edited proposal during flagged and unflagged IME Escape', async () => {
+  await selectTarget();
+  await fill('Instruction');
+  await submit();
+  const result = ui<HTMLTextAreaElement>('content.ai-text.review-after');
+  const pressEscape = (isComposing = false) => {
+    const event = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+      isComposing,
+    });
+    trusted.add(event);
+    result.dispatchEvent(event);
+    return event;
+  };
+  await act(async () => {
+    result.focus();
+    expect(pressEscape(true).defaultPrevented).toBe(false);
+    result.dispatchEvent(
+      new CompositionEvent('compositionstart', { bubbles: true, composed: true })
+    );
+    expect(pressEscape().defaultPrevented).toBe(false);
+    const enter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      ctrlKey: true,
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+    });
+    trusted.add(enter);
+    result.dispatchEvent(enter);
+  });
+  expect(ui('content.ai-text.review-after')).toBe(result);
+  expect(target.textContent).toBe('Original words');
+  expect(mocks.request).toHaveBeenCalledOnce();
+  await act(async () => {
+    result.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, composed: true }));
+    pressEscape();
+  });
+  expect(shadow.querySelector('[data-ui="content.ai-text.review"]')).toBeNull();
+  expect(ui<HTMLTextAreaElement>('content.ai-text.prompt').value).toBe('Instruction');
+  expect(target.textContent).toBe('Original words');
+});
+
+it('restores focus on review Escape, then reselects from the toolbar with the draft', async () => {
+  await selectTarget();
+  await fill('Keep this draft');
+  await submit();
+  const result = ui<HTMLTextAreaElement>('content.ai-text.review-after');
+  result.focus();
+  const escape = () =>
+    new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+    });
+  const reviewEscape = escape();
+  trusted.add(reviewEscape);
+  await act(async () => result.dispatchEvent(reviewEscape));
+  const prompt = ui<HTMLTextAreaElement>('content.ai-text.prompt');
+  expect(prompt.value).toBe('Keep this draft');
+  expect(shadow.activeElement).toBe(prompt);
+
+  const composeEscape = escape();
+  trusted.add(composeEscape);
+  await act(async () => prompt.dispatchEvent(composeEscape));
+  const trigger = ui('content.toolbar.ai-text');
+  expect(shadow.activeElement).toBe(trigger);
+  expect(trigger.getAttribute('aria-pressed')).toBe('true');
+  expect(shadow.querySelector('[data-ui="content.ai-text.popover"]')).toBeNull();
+  const next = document.createElement('p');
+  next.textContent = 'Next target';
+  document.body.append(next);
+  await click(next);
+  expect(ui('content.ai-text.source').textContent).toBe('Next target');
+  expect(ui<HTMLTextAreaElement>('content.ai-text.prompt').value).toBe('Keep this draft');
 });

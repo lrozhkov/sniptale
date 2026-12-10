@@ -1,20 +1,21 @@
-.editor-icon-appearance.sniptale-compact-workspace {
-  --sniptale-numeric-stepper-inset: 0px;
-  cursor: default;
+.editor-elements-appearance-preview-controls {
+  display: grid;
+  min-inline-size: 0;
+  gap: 12px;
 }
 
-.editor-icon-appearance.sniptale-compact-workspace :is(button:not(:disabled), [role='button']) {
-  cursor: pointer;
-}
+@media (max-height: 620px) {
+  .editor-elements-appearance-preview-controls {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
+    align-items: center;
+  }
 
-.editor-icon-appearance.sniptale-compact-workspace :is(input, textarea) {
-  cursor: text;
-}
+  .editor-elements-appearance-preview {
+    block-size: 64px;
+  }
 
-.editor-icon-appearance.sniptale-compact-workspace :disabled {
-  cursor: not-allowed;
-}
-
-.editor-icon-appearance.sniptale-compact-workspace input[type='range']:not(:disabled) {
-  cursor: pointer;
+  .editor-elements-appearance-preview > img {
+    inline-size: 48px;
+    block-size: 48px;
+  }
 }

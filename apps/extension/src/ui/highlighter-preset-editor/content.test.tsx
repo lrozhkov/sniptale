@@ -167,13 +167,13 @@ function expectSharedModalState(state: EditorState) {
       maxHeight: '86vh',
       maxWidth: '94vw',
       scrollable: true,
-      width: '660px',
+      width: '720px',
     })
   );
   expect(modalPropsSpy.mock.calls[0]?.[0]).not.toHaveProperty('accent');
 
   expect(container?.querySelector('[data-testid="product-modal-body"]')?.className).toContain(
-    'space-y-4'
+    'space-y-3'
   );
 }
 
@@ -255,6 +255,26 @@ describe('BorderPresetEditorContent edit mode', () => {
 
     expect(state.handleSave).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('renders a reset button for customized system presets via the shared footer', async () => {
+    const onReset = vi.fn();
+    await renderComponent(
+      <BorderPresetEditorContent
+        onClose={vi.fn()}
+        onReset={onReset}
+        preset={{ ...createPreset(), customized: true, origin: 'system' }}
+        state={createState()}
+      />
+    );
+    const resetButton = Array.from(container?.querySelectorAll('button') ?? []).find((button) =>
+      button.textContent?.includes('highlighter.section.resetSystemPresetTitle')
+    );
+    expect(resetButton).toBeDefined();
+    await act(async () => {
+      resetButton?.click();
+    });
+    expect(onReset).toHaveBeenCalledOnce();
   });
 
   it('closes on Escape without consuming ordinary editor keys', async () => {

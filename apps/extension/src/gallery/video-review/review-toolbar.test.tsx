@@ -303,7 +303,9 @@ it('keeps track settings quiet while preserving active and focus states', async 
     )!;
     expect(button.className).not.toContain('enabled:hover:!border-');
     expect(button.className).toContain('enabled:hover:!text-');
-    expect(button.className).toContain('focus-visible:ring-2');
+    expect(button.className).not.toContain('focus-visible:ring-2');
+    expect(button.className).toContain('focus-visible:outline-1');
+    expect(button.className).toContain('focus-visible:outline-[var(--sniptale-color-field-focus)]');
     expect(button.getAttribute('aria-pressed')).toBe('true');
     await act(async () => button.click());
     expect(toggle).toHaveBeenCalledOnce();

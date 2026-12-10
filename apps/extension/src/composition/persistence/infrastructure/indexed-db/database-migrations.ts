@@ -1,5 +1,13 @@
 import { requireMigrationStores } from './migration-validation';
 import {
+  estimateProjectOriginalIndexBytes,
+  installProjectOriginalKeys,
+} from './project-original-index-migration';
+import {
+  estimateImageCatalogueBytes,
+  installImageCatalogueMigration,
+} from './image-catalogue-migration';
+import {
   estimateLegacyLibraryProjectBytes,
   installLegacyLibraryProjectMigration,
   LEGACY_LIBRARY_PROJECT_MIGRATION_STORES,
@@ -29,6 +37,7 @@ import {
   VOICE_INPUT_HISTORY_STORE,
   IMAGE_WORKSPACES_STORE,
   IMAGE_WORKSPACE_IDENTITIES_STORE,
+  IMAGE_WORKSPACE_SUMMARIES_STORE,
   SCENARIO_STEP_EDITOR_DOCUMENTS_STORE,
   SYNC_CAPTURE_STORE,
   SYNC_OUTBOX_STORE,
@@ -47,6 +56,9 @@ import {
   MEDIA_SOURCE_INDEX_KEY_PATHS,
   RETENTION_CLASS_INDEX,
   REVIEW_WORKSPACE_FORMAT_INDEX,
+  TRASHED_AT_INDEX,
+  TRASHED_AT_INDEX_KEY_PATHS,
+  TRASHED_AT_STORES,
   RETENTION_CLASS_KEY_PATH,
   RETENTION_CLASS_STORES,
   PROJECT_ASSETS_STORE,
@@ -1578,6 +1590,170 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigrationDescriptor[] = [
       VIDEO_PROJECT_REVISIONS_STORE,
     ],
     diagnostic: 'Camera framing project stores are unavailable.',
+  }),
+  contractOnlyMigration({
+    domainVersions: [{ domainId: 'mediaLibrary', from: 62, to: 63 }],
+    fromDatabaseVersion: 90,
+    toDatabaseVersion: 91,
+    stores: [VIDEO_WORKSPACES_STORE, VIDEO_WORKSPACE_HISTORY_STORE, VIDEO_WORKSPACE_DRAFTS_STORE],
+    validationStores: [
+      VIDEO_WORKSPACES_STORE,
+      VIDEO_WORKSPACE_HISTORY_STORE,
+      VIDEO_WORKSPACE_DRAFTS_STORE,
+    ],
+    diagnostic: 'Source batch history stores are unavailable.',
+  }),
+  contractOnlyMigration({
+    domainVersions: [{ domainId: 'mediaLibrary', from: 63, to: 64 }],
+    fromDatabaseVersion: 91,
+    toDatabaseVersion: 92,
+    stores: [VIDEO_WORKSPACES_STORE, VIDEO_WORKSPACE_HISTORY_STORE, VIDEO_WORKSPACE_DRAFTS_STORE],
+    validationStores: [
+      VIDEO_WORKSPACES_STORE,
+      VIDEO_WORKSPACE_HISTORY_STORE,
+      VIDEO_WORKSPACE_DRAFTS_STORE,
+    ],
+    diagnostic: 'Mixed timeline batch history stores are unavailable.',
+  }),
+  {
+    fromDatabaseVersion: 92,
+    toDatabaseVersion: 93,
+    domainVersions: [
+      { domainId: 'mediaLibrary', from: 64, to: 65 },
+      { domainId: 'videoProjects', from: 20, to: 21 },
+    ],
+    stores: TRASHED_AT_STORES,
+    risk: 'additive',
+    backupCoverage: 'none',
+    async estimateAdditionalBytes(source) {
+      if (!source) throw new Error('Trash index migration requires a source database.');
+      let bytes = 64 * 1024;
+      for (const name of TRASHED_AT_STORES) {
+        let store;
+        try {
+          store = source.transaction(name, 'readonly').store;
+        } catch (error) {
+          // Older beta sources predate some workspace stores created in earlier steps.
+          if (error instanceof DOMException && error.name === 'NotFoundError') continue;
+          throw error;
+        }
+        const count = await store.count?.();
+        if (count === undefined || !Number.isSafeInteger(count) || count < 0)
+          throw new Error('Trash index store count is invalid.');
+        bytes += count * 2048;
+      }
+      if (!Number.isSafeInteger(bytes)) throw new Error('Trash index size is invalid.');
+      return bytes;
+    },
+    migrate(_db, transaction) {
+      for (const name of TRASHED_AT_STORES) {
+        const store = transaction.objectStore(name);
+        if (!store.createIndex) throw new Error('Trash index creation is unavailable.');
+        if (!store.indexNames?.contains(TRASHED_AT_INDEX))
+          store.createIndex(TRASHED_AT_INDEX, TRASHED_AT_INDEX_KEY_PATHS[name]);
+      }
+      return undefined;
+    },
+    validate(db) {
+      return requireMigrationStores(db, TRASHED_AT_STORES, 'Trash index stores are unavailable.');
+    },
+  },
+  {
+    fromDatabaseVersion: 93,
+    toDatabaseVersion: 94,
+    domainVersions: [{ domainId: 'mediaLibrary', from: 65, to: 66 }],
+    stores: [IMAGE_WORKSPACES_STORE, IMAGE_WORKSPACE_SUMMARIES_STORE],
+    risk: 'additive',
+    backupCoverage: 'none',
+    estimateAdditionalBytes: estimateImageCatalogueBytes,
+    migrate(db, transaction) {
+      return installImageCatalogueMigration(db, transaction);
+    },
+    validate(db) {
+      return requireMigrationStores(
+        db,
+        [IMAGE_WORKSPACES_STORE, IMAGE_WORKSPACE_SUMMARIES_STORE],
+        'Image workspace summary store is unavailable.'
+      );
+    },
+  },
+  {
+    fromDatabaseVersion: 94,
+    toDatabaseVersion: 95,
+    domainVersions: [{ domainId: 'mediaLibrary', from: 66, to: 67 }],
+    stores: [MEDIA_LIBRARY_STORE],
+    risk: 'additive',
+    backupCoverage: 'none',
+    estimateAdditionalBytes: estimateProjectOriginalIndexBytes,
+    migrate(_db, transaction) {
+      return installProjectOriginalKeys(transaction);
+    },
+    validate(db) {
+      return requireMigrationStores(
+        db,
+        [MEDIA_LIBRARY_STORE],
+        'Media original index is unavailable.'
+      );
+    },
+  },
+  contractOnlyMigration({
+    domainVersions: [{ domainId: 'mediaLibrary', from: 67, to: 68 }],
+    fromDatabaseVersion: 95,
+    toDatabaseVersion: 96,
+    stores: [VIDEO_WORKSPACES_STORE, VIDEO_WORKSPACE_HISTORY_STORE, VIDEO_WORKSPACE_DRAFTS_STORE],
+    validationStores: [
+      VIDEO_WORKSPACES_STORE,
+      VIDEO_WORKSPACE_HISTORY_STORE,
+      VIDEO_WORKSPACE_DRAFTS_STORE,
+    ],
+    diagnostic: 'Freeze audio placement workspace stores are unavailable.',
+  }),
+  contractOnlyMigration({
+    domainVersions: [
+      { domainId: 'mediaLibrary', from: 68, to: 69 },
+      { domainId: 'videoProjects', from: 21, to: 22 },
+    ],
+    fromDatabaseVersion: 96,
+    toDatabaseVersion: 97,
+    stores: [
+      VIDEO_WORKSPACES_STORE,
+      VIDEO_WORKSPACE_HISTORY_STORE,
+      VIDEO_WORKSPACE_DRAFTS_STORE,
+      VIDEO_PROJECTS_STORE,
+      VIDEO_PROJECT_REVISIONS_STORE,
+    ],
+    validationStores: [
+      VIDEO_WORKSPACES_STORE,
+      VIDEO_WORKSPACE_HISTORY_STORE,
+      VIDEO_WORKSPACE_DRAFTS_STORE,
+      VIDEO_PROJECTS_STORE,
+      VIDEO_PROJECT_REVISIONS_STORE,
+    ],
+    diagnostic: 'Freeze lane settings project stores are unavailable.',
+  }),
+  contractOnlyMigration({
+    domainVersions: [{ domainId: 'mediaLibrary', from: 69, to: 70 }],
+    fromDatabaseVersion: 97,
+    toDatabaseVersion: 98,
+    stores: [VIDEO_WORKSPACES_STORE, VIDEO_WORKSPACE_HISTORY_STORE, VIDEO_WORKSPACE_DRAFTS_STORE],
+    validationStores: [
+      VIDEO_WORKSPACES_STORE,
+      VIDEO_WORKSPACE_HISTORY_STORE,
+      VIDEO_WORKSPACE_DRAFTS_STORE,
+    ],
+    diagnostic: 'Review workspace format 6 stores are unavailable.',
+  }),
+  contractOnlyMigration({
+    domainVersions: [{ domainId: 'mediaLibrary', from: 70, to: 71 }],
+    fromDatabaseVersion: 98,
+    toDatabaseVersion: 99,
+    stores: [VIDEO_WORKSPACES_STORE, VIDEO_WORKSPACE_HISTORY_STORE, VIDEO_WORKSPACE_DRAFTS_STORE],
+    validationStores: [
+      VIDEO_WORKSPACES_STORE,
+      VIDEO_WORKSPACE_HISTORY_STORE,
+      VIDEO_WORKSPACE_DRAFTS_STORE,
+    ],
+    diagnostic: 'Review workspace format 7 stores are unavailable.',
   }),
 ];
 

@@ -35,6 +35,7 @@ it('selects categories and supports roving keyboard navigation', () => {
         initialSection="outline"
         renderSection={(section) => <div data-section={section}>{section}</div>}
         sections={sections}
+        singleTabStop
       />
     );
   });
@@ -43,6 +44,7 @@ it('selects categories and supports roving keyboard navigation', () => {
   const fill = container.querySelector<HTMLButtonElement>('button[aria-label="Fill"]');
   const effects = container.querySelector<HTMLButtonElement>('button[aria-label="Effects"]');
   expect(outline?.getAttribute('aria-pressed')).toBe('true');
+  expect([outline?.tabIndex, fill?.tabIndex, effects?.tabIndex]).toEqual([0, -1, -1]);
 
   act(() => {
     const hover = new MouseEvent('pointerover', { bubbles: true });
@@ -61,6 +63,7 @@ it('selects categories and supports roving keyboard navigation', () => {
   });
   expect(effects?.getAttribute('aria-pressed')).toBe('true');
   expect(document.activeElement).toBe(effects);
+  expect([outline?.tabIndex, fill?.tabIndex, effects?.tabIndex]).toEqual([-1, -1, 0]);
 });
 
 it('optionally shows the active section label above its controls', () => {
@@ -198,4 +201,115 @@ it('reports user selection for both pointer and keyboard without reporting initi
   expect(onSectionChange).toHaveBeenLastCalledWith('fill');
   act(() => fill.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
   expect(onSectionChange).toHaveBeenLastCalledWith('effects');
+});
+
+it('keeps default shared scroll layout unchanged and supports independent content scrolling', () => {
+  act(() => {
+    root.render(
+      <CategorizedInspector
+        ariaLabel="Border categories"
+        dataUi="test.inspector"
+        initialSection="outline"
+        renderSection={(section) => <div data-section={section}>{section}</div>}
+        sections={sections}
+      />
+    );
+  });
+
+  const sharedRoot = container.querySelector<HTMLElement>('[data-ui="test.inspector"]')!;
+  const sharedContent = container.querySelector<HTMLElement>(
+    '[data-ui="shared.categorized-inspector.content"]'
+  )!;
+  expect(sharedRoot.dataset['scrollLayout']).toBeUndefined();
+  expect(sharedRoot.className).toContain('min-h-48');
+  expect(sharedRoot.className).not.toContain('overflow-hidden');
+  expect(sharedContent.className).not.toContain('overflow-y-auto');
+
+  act(() => {
+    root.render(
+      <CategorizedInspector
+        ariaLabel="Border categories"
+        dataUi="test.inspector"
+        initialSection="outline"
+        renderSection={(section) => <div data-section={section}>{section}</div>}
+        scrollLayout="content"
+        sections={sections}
+      />
+    );
+  });
+
+  const independentRoot = container.querySelector<HTMLElement>('[data-ui="test.inspector"]')!;
+  const nav = container.querySelector<HTMLElement>(
+    '[data-ui="shared.categorized-inspector.navigation"]'
+  )!;
+  const content = container.querySelector<HTMLElement>(
+    '[data-ui="shared.categorized-inspector.content"]'
+  )!;
+  expect(independentRoot.dataset['scrollLayout']).toBe('content');
+  expect(independentRoot.className).toContain('min-h-0');
+  expect(independentRoot.className).toContain('flex-1');
+  expect(independentRoot.className).toContain('grid-rows-[minmax(0,1fr)]');
+  expect(independentRoot.className).toContain('overflow-hidden');
+  expect(nav.className).toContain('min-h-0');
+  expect(nav.className).toContain('overflow-y-auto');
+  expect(content.className).toContain('min-h-0');
+  expect(content.className).toContain('overflow-y-auto');
+  expect(content.className).toContain('overscroll-contain');
+  expect(content.className).toContain('[scrollbar-gutter:stable]');
+
+  content.scrollTop = 120;
+  act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Fill"]')?.click());
+  expect(content.scrollTop).toBe(0);
+});
+
+it('overlays numeric statuses without changing rail rows or losing the full count', () => {
+  const render = (status?: string) => {
+    act(() =>
+      root.render(
+        <CategorizedInspector
+          ariaLabel="Settings"
+          initialSection="outline"
+          renderSection={(section) => section}
+          statusPresentation="badge"
+          sections={[
+            { ...sections[0], ...(status === undefined ? {} : { status }) },
+            { ...sections[1], status: 'Unsaved' },
+          ]}
+        />
+      )
+    );
+  };
+  render();
+  const button = container.querySelector<HTMLButtonElement>('button[aria-label="Outline"]')!;
+  const row = button.parentElement!;
+  const originalClass = button.className;
+  expect(row.children).toHaveLength(1);
+
+  render('4');
+  const badge = button.querySelector<HTMLElement>('[data-status-presentation="badge"]')!;
+  expect(badge.textContent).toBe('4');
+  expect(badge.className).toContain('absolute');
+  expect(badge.className).toContain('rounded-full');
+  expect(badge.className).toContain('text-[var(--sniptale-color-warning)]');
+  expect(button.className).toBe(originalClass);
+  expect(row.children).toHaveLength(1);
+  expect(button.title).toBe('Outline (4)');
+  const description = document.getElementById(button.getAttribute('aria-describedby')!);
+  expect(description?.textContent).toBe('4');
+
+  render('125');
+  expect(badge.textContent).toBe('99+');
+  expect(badge.title).toBe('125');
+  expect(button.title).toBe('Outline (125)');
+  expect(description?.textContent).toBe('125');
+  expect(button.className).toBe(originalClass);
+  expect(row.children).toHaveLength(1);
+  expect(
+    container.querySelector('button[aria-label="Fill"]')?.nextElementSibling?.textContent
+  ).toBe('Unsaved');
+
+  render();
+  expect(button.querySelector('[data-status-presentation="badge"]')).toBeNull();
+  expect(button.getAttribute('aria-describedby')).toBeNull();
+  expect(row.children).toHaveLength(1);
 });

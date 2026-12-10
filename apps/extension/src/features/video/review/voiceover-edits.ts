@@ -8,9 +8,16 @@ import {
   reviewVoiceoverSourceAtOffset,
 } from './voiceover-timing';
 import { MAX_AUDIO_ANCHOR_SPANS_PER_CLIP } from './voiceover-validation';
+import {
+  anchorReviewVisualBounded,
+  MAX_REVIEW_VISUAL_ANCHOR_SPANS,
+  projectReviewVisualAnchor,
+  type ReviewVisualPlacement,
+} from './visual-anchor';
 import type { QuickEditAudioClip, QuickEditVoiceoverAnchor } from './advanced/types';
 import type { ReviewTimeSegment } from './timeline';
 import type { ReviewEdit } from './types';
+import { projectHeldAudioPlacement, withReviewAudioTail } from './held-audio-edit';
 
 /** Shared work and allocation budget for generated audio anchors during Cut/redo replay. */
 export interface AudioAnchorConversionBudget {
@@ -19,7 +26,10 @@ export interface AudioAnchorConversionBudget {
 }
 
 /** First segment with resultEnd > start; valid because buildReviewTimeMap result times are monotonic. */
-function firstSegmentEndingAfterResult(map: readonly ReviewTimeSegment[], start: number): number {
+export function firstSegmentEndingAfterResult(
+  map: readonly ReviewTimeSegment[],
+  start: number
+): number {
   let low = 0;
   let high = map.length;
   while (low < high) {
@@ -184,20 +194,40 @@ export function resultRangeOverlapsFreeze(
 export function anchorReviewAudioClipBounded(
   clip: QuickEditAudioClip,
   map: readonly ReviewTimeSegment[],
-  budget: AudioAnchorConversionBudget
+  budget: AudioAnchorConversionBudget,
+  preserveHeldPlacement = false
 ): QuickEditAudioClip | null {
-  if (clip.sourceAnchor || clip.dormant) return clip;
+  if (clip.sourceAnchor || clip.freezePlacement || clip.dormant) return clip;
   if (clip.timeDomain !== 'result') return anchorReviewVoiceoverBounded(clip, map, budget);
   const tempo = clip.tempo ?? 1;
   const clipStart = clip.timelineStart;
   const clipEnd = clipStart + clip.duration / tempo;
-  for (let i = firstSegmentEndingAfterResult(map, clipStart); i < map.length; i += 1) {
+  const first = firstSegmentEndingAfterResult(map, clipStart);
+  for (let i = first; i < map.length; i += 1) {
     const segment = map[i]!;
     if (segment.resultStart >= clipEnd) break;
     budget.remainingSteps -= 1;
     if (budget.remainingSteps < 0) return null;
-    if (segment.kind === 'freeze' && clipStart < segment.resultEnd && clipEnd > segment.resultStart)
-      return clip;
+    if (
+      segment.kind === 'freeze' &&
+      clipStart < segment.resultEnd &&
+      clipEnd > segment.resultStart
+    ) {
+      if (!preserveHeldPlacement) return clip;
+      const end = firstSegmentEndingAfterResult(map, clipEnd);
+      budget.remainingSteps -= Math.min(map.length, end + 1) - first;
+      if (budget.remainingSteps < 0) return null;
+      const captured = anchorReviewVisualBounded<ReviewVisualPlacement>(
+        { start: clipStart, end: clipEnd },
+        map,
+        Math.min(MAX_REVIEW_VISUAL_ANCHOR_SPANS, budget.remainingSpans)
+      );
+      if (!captured) return null;
+      budget.remainingSpans -= captured.spanCount;
+      return captured.item.visualAnchor
+        ? { ...clip, freezePlacement: captured.item.visualAnchor }
+        : clip;
+    }
   }
   const { timeDomain: _timeDomain, ...sourceClip } = clip;
   const anchored = anchorReviewVoiceoverBounded(sourceClip, map, budget);
@@ -211,12 +241,48 @@ export function anchorReviewAudioClipBounded(
  */
 export function anchorReviewAudioClip(
   clip: QuickEditAudioClip,
+  map: readonly ReviewTimeSegment[],
+  preserveHeldPlacement = false
+): QuickEditAudioClip {
+  return anchorReviewAudioClipBounded(
+    clip,
+    map,
+    { remainingSpans: Number.POSITIVE_INFINITY, remainingSteps: Number.POSITIVE_INFINITY },
+    preserveHeldPlacement
+  )!;
+}
+
+/** Captures an independent insertion while retaining a valid result-clock tail beyond the source. */
+export function anchorIndependentAudioClip(
+  clip: QuickEditAudioClip,
   map: readonly ReviewTimeSegment[]
 ): QuickEditAudioClip {
-  return anchorReviewAudioClipBounded(clip, map, {
-    remainingSpans: Number.POSITIVE_INFINITY,
-    remainingSteps: Number.POSITIVE_INFINITY,
-  })!;
+  const end = clip.timelineStart + clip.duration / (clip.tempo ?? 1);
+  return clip.timeDomain === 'result' && end <= (map.at(-1)?.resultEnd ?? 0)
+    ? anchorReviewAudioClip(clip, map, true)
+    : clip;
+}
+
+/** Capture both the physical prefix and the external samples after the source ends. */
+export function anchorReviewAudioTail(
+  clip: QuickEditAudioClip,
+  map: readonly ReviewTimeSegment[],
+  budget: AudioAnchorConversionBudget
+): QuickEditAudioClip | null {
+  const last = map.at(-1);
+  if (!last) return clip;
+  const end = clip.timelineStart + clip.duration / (clip.tempo ?? 1);
+  budget.remainingSteps -= map.length;
+  if (budget.remainingSteps < 0) return null;
+  const extended = withReviewAudioTail(map, last.sourceEnd + end - last.resultEnd);
+  const captured = anchorReviewVisualBounded<ReviewVisualPlacement>(
+    { start: clip.timelineStart, end },
+    extended,
+    Math.min(MAX_REVIEW_VISUAL_ANCHOR_SPANS, budget.remainingSpans)
+  );
+  if (!captured?.item.visualAnchor) return null;
+  budget.remainingSpans -= captured.spanCount;
+  return { ...clip, freezePlacement: captured.item.visualAnchor };
 }
 
 /**
@@ -446,6 +512,12 @@ export function projectReviewVoiceover(
   holdPolicy: 'continue' | 'source' | 'fill' = 'continue'
 ): QuickEditAudioClip[] {
   return clips.flatMap((clip) => {
+    if (clip.freezePlacement && map)
+      return projectHeldReviewAudio(
+        clip,
+        projectHeldAudioPlacement(clip, clip.freezePlacement, map),
+        map
+      );
     if (!clip.sourceAnchor || !map) {
       const tempo = clip.tempo ?? 1;
       return tempo === 1
@@ -462,6 +534,46 @@ export function projectReviewVoiceover(
     const anchors = retimeReviewVoiceover(clip, map).sourceAnchor ?? clip.sourceAnchor;
     return projectReviewVoiceoverAnchors(clip, anchors, map, holdPolicy);
   });
+}
+
+/** Bounds of the visible waveform including any gap between surviving slices. */
+export function reviewAudioClipResultRange(
+  clip: QuickEditAudioClip,
+  map: readonly ReviewTimeSegment[],
+  lane: 'music' | 'voiceover'
+): { start: number; end: number } | undefined {
+  if (clip.dormant) return undefined;
+  const slices = projectReviewVoiceover([clip], map, lane === 'music' ? 'fill' : 'continue');
+  const first = slices[0];
+  const last = slices.at(-1);
+  return first && last
+    ? { start: first.timelineStart, end: last.timelineStart + last.duration }
+    : undefined;
+}
+
+/** Projects surviving source and Freeze spans without moving the retained asset phase. */
+function projectHeldReviewAudio(
+  clip: QuickEditAudioClip,
+  placement: NonNullable<QuickEditAudioClip['freezePlacement']>,
+  map: readonly ReviewTimeSegment[]
+) {
+  const { freezePlacement: _placement, ...recording } = clip;
+  const tempo = clip.tempo ?? 1;
+  const end = placement.at(-1);
+  const segments = end && !end.freezeId ? withReviewAudioTail(map, end.end) : map;
+  const slices = projectReviewVisualAnchor(placement, segments).map((slice, index) => {
+    const offset = slice.offset * tempo;
+    return {
+      ...recording,
+      id: `${clip.id}:held:${index}`,
+      timelineStart: slice.start,
+      sourceOffset: clip.sourceOffset + offset,
+      duration: slice.end - slice.start,
+      playbackRate: tempo * slice.rate,
+      fadePhase: { offset, duration: clip.duration },
+    };
+  });
+  return joinContinuousReviewAudio(clip.id, slices);
 }
 
 /** Adjacent retimed spans can divide one intact take at an inserted-video boundary. */
@@ -506,7 +618,8 @@ export function projectReviewVoiceoverAnchors(
   clip: QuickEditAudioClip,
   anchors: readonly QuickEditVoiceoverAnchor[],
   map: readonly ReviewTimeSegment[],
-  holdPolicy: 'continue' | 'source' | 'fill' = 'continue'
+  holdPolicy: 'continue' | 'source' | 'fill' = 'continue',
+  fillPhase?: { priorHoldDuration: number; totalHoldDuration: number }
 ): QuickEditAudioClip[] {
   const { sourceAnchor: _anchor, ...recording } = clip;
   const crossingHolds = reviewVoiceoverCrossingFreezes(anchors, map);
@@ -514,13 +627,15 @@ export function projectReviewVoiceoverAnchors(
   const tempo = clip.tempo ?? 1;
   const filledSamples =
     holdPolicy === 'fill'
-      ? crossingHolds.reduce((sum, part) => sum + (part.resultEnd - part.resultStart) * tempo, 0)
+      ? fillPhase
+        ? fillPhase.totalHoldDuration * tempo
+        : crossingHolds.reduce((sum, part) => sum + (part.resultEnd - part.resultStart) * tempo, 0)
       : 0;
   const slices: QuickEditAudioClip[] = [];
   if (anchors.length && map.length) {
     let segIndex = firstSegmentAtOrAfterSource(map, anchors[0]!.start);
     let holdIndex = 0;
-    let runningDelay = 0;
+    let runningDelay = fillPhase?.priorHoldDuration ?? 0;
     for (let anchorIndex = 0; anchorIndex < anchors.length; anchorIndex += 1) {
       const anchor = anchors[anchorIndex]!;
       while (
@@ -555,7 +670,13 @@ export function projectReviewVoiceoverAnchors(
         if (holdPolicy !== 'source') {
           while (
             holdIndex < crossingHolds.length &&
-            crossingHolds[holdIndex]!.resultEnd <= placedStart + 1e-7
+            finishedAudioHold(
+              crossingHolds[holdIndex]!,
+              start,
+              placedStart,
+              filling,
+              fillPhase !== undefined
+            )
           ) {
             runningDelay +=
               crossingHolds[holdIndex]!.resultEnd - crossingHolds[holdIndex]!.resultStart;
@@ -579,6 +700,25 @@ export function projectReviewVoiceoverAnchors(
       }
     }
   }
+  return joinContinuousReviewAudio(clip.id, slices);
+}
+
+/** Native occurrence edits can reorder result time without reordering retained source phases. */
+function finishedAudioHold(
+  hold: ReviewTimeSegment,
+  source: number,
+  result: number,
+  filling: boolean,
+  local: boolean
+): boolean {
+  if (!local) return hold.resultEnd <= result + 1e-7;
+  return (
+    hold.sourceStart < source ||
+    (hold.sourceStart === source && (!filling || hold.resultEnd <= result + 1e-7))
+  );
+}
+
+function joinContinuousReviewAudio(clipId: string, slices: QuickEditAudioClip[]) {
   const continuous: QuickEditAudioClip[] = [];
   for (const slice of slices) {
     const previous = continuous.at(-1);
@@ -586,7 +726,7 @@ export function projectReviewVoiceoverAnchors(
       previous.duration += slice.duration;
     } else continuous.push(slice);
   }
-  return continuous.length === 1 ? [{ ...continuous[0]!, id: clip.id }] : continuous;
+  return continuous.length === 1 ? [{ ...continuous[0]!, id: clipId }] : continuous;
 }
 
 /** Retained result slices for an interval measured in the intact audio asset's native seconds. */
@@ -911,12 +1051,13 @@ export function areReviewVoiceoverSlicesContinuous(
   slice: QuickEditAudioClip
 ): boolean {
   return (
-    JSON.stringify(previous.audioProcessing) === JSON.stringify(slice.audioProcessing) &&
     Math.abs(previous.playbackRate! - slice.playbackRate!) < REVIEW_VOICEOVER_CONTINUITY_EPSILON &&
     Math.abs(previous.timelineStart + previous.duration - slice.timelineStart) <
       REVIEW_VOICEOVER_CONTINUITY_EPSILON &&
     Math.abs(
       previous.sourceOffset + previous.duration * previous.playbackRate! - slice.sourceOffset
-    ) < REVIEW_VOICEOVER_CONTINUITY_EPSILON
+    ) < REVIEW_VOICEOVER_CONTINUITY_EPSILON &&
+    (previous.audioProcessing === slice.audioProcessing ||
+      JSON.stringify(previous.audioProcessing) === JSON.stringify(slice.audioProcessing))
   );
 }

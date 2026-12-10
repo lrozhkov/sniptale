@@ -27,6 +27,17 @@ import {
 const svg =
   '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#22d3ee"/></svg>';
 
+// At .05 the smooth entry places the cyan edge at x=204.375; both cubic and linear miss this pair.
+// The disabled phases hold the second camera target through its former exit window.
+const cameraLandmarks = [
+  [0.05, 198, 'smooth-left', false],
+  [0.05, 211, 'smooth-right', true],
+  [0.3, 226, 'linear-exit-left', false],
+  [0.3, 240, 'linear-exit-right', true],
+  [0.9, 100, 'none-enter', true],
+  [1.125, 100, 'none-exit', true],
+] as const;
+
 async function openFixture(
   page: Page,
   origin: string,
@@ -79,6 +90,7 @@ async function openFixture(
   ];
   if (authored) {
     project.version = 18;
+    project.fps = 40;
     project.motionRegions[0]!.phaseTransitions = { enter: 'ease-in-out', exit: 'linear' };
     project.motionRegions[1]!.phaseTransitions = { enter: 'none', exit: 'none' };
     for (const region of project.motionRegions) {
@@ -247,16 +259,25 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         .poll(async () => (await first()).phaseTransitions)
         .toEqual({ enter: 'ease-in-out' });
       const authored = await read();
+      const rememberedExit = (await first()).zoomOutDuration;
       await choose('enter', 'gallery.videoReview.transitionSmooth');
       expect(await read()).toEqual(authored);
       await choose('exit', 'gallery.videoReview.transitionNone');
       await expect(duration('exit')).toBeDisabled();
-      await expect.poll(async () => (await first()).zoomOutDuration).toBe(0);
+      await expect(duration('exit')).toHaveValue('0');
+      await expect.poll(async () => (await first()).zoomOutDuration).toBe(rememberedExit);
+      await expect.poll(async () => (await first()).phaseTransitions?.exit).toBe('none');
       await page.locator('[data-ui="video-editor.timeline.toolbar.undo"]').click();
       await expect(duration('exit')).toBeEnabled();
+      await expect(duration('exit')).toHaveValue(String(rememberedExit));
+      await expect
+        .poll(async () => (await first()).phaseTransitions)
+        .toEqual({ enter: 'ease-in-out' });
       await page.locator('[data-ui="video-editor.timeline.toolbar.redo"]').click();
       await expect(duration('exit')).toBeDisabled();
+      await expect.poll(async () => (await first()).zoomOutDuration).toBe(rememberedExit);
       await choose('exit', 'gallery.videoReview.transitionLinear');
+      await expect(duration('exit')).toHaveValue(String(rememberedExit));
       await duration('exit').fill('0.11');
       await duration('exit').press('Enter');
       await expect.poll(async () => (await first()).zoomOutDuration).toBe(0.11);
@@ -292,14 +313,12 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         expect(await inspector.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(
           true
         );
-        if (size === 520 && index === 0)
-          await expect(
-            phase('enter').getByRole('button', {
-              name: label('gallery.videoReview.transitionSmooth'),
-              exact: true,
-            })
-          ).toBeVisible();
-        else await expect(phase('enter').locator('button[aria-haspopup="listbox"]')).toBeVisible();
+        const curve = phase('enter').getByRole('button', {
+          name: label('gallery.videoReview.zoomTransitionType'),
+          exact: true,
+        });
+        await expect(curve).toHaveAttribute('aria-haspopup', 'listbox');
+        await expect(curve).toHaveText(label('gallery.videoReview.transitionSmooth'));
         await page.screenshot({
           path: info.outputPath(`camera-phases-${size}.png`),
           fullPage: false,
@@ -355,6 +374,39 @@ for (const format of ['MP4', 'WEBM'] as const)
       await openFixture(page, host.origin, 'en', 'dark', true);
       await expect.poll(async () => (await readNativeVideoProject(page))?.version).toBe(18);
       const project = (await readNativeVideoProject(page))!;
+      const playhead = page.locator('[data-ui="video-editor.timeline.playhead-handle"]');
+      const front = page.locator('[data-preview-stage-canvas]');
+      await playhead.press('Home');
+      const liveSamples: number[][] = [];
+      let frame = 0;
+      for (const [time, x, phase, cyan] of cameraLandmarks) {
+        while (frame < Math.round(time * project.fps)) {
+          await playhead.press('ArrowRight');
+          frame++;
+        }
+        await expect
+          .poll(async () => Number(await playhead.getAttribute('aria-valuenow')))
+          .toBeCloseTo(time, 3);
+        const expected = cyan ? [28, 149, 179] : [18, 52, 86];
+        let pixel: number[] = [];
+        await expect
+          .poll(
+            async () => {
+              pixel = await front.evaluate((source: HTMLCanvasElement, x) => {
+                const canvas = document.createElement('canvas');
+                canvas.width = 320;
+                canvas.height = 180;
+                const context = canvas.getContext('2d')!;
+                context.drawImage(source, 0, 0, canvas.width, canvas.height);
+                return Array.from(context.getImageData(x, 100, 1, 1).data);
+              }, x);
+              return Math.max(...expected.map((value, i) => Math.abs(value - pixel[i]!)));
+            },
+            { message: phase }
+          )
+          .toBeLessThanOrEqual(8);
+        liveSamples.push(pixel);
+      }
       await page.goto(`${host.origin}${OFFSCREEN_HARNESS_PATH}`);
       await page.locator('[data-ui="offscreen.harness.root"][data-state="ready"]').waitFor();
       const jobId = `camera-phases-${format}`;
@@ -403,7 +455,8 @@ for (const format of ['MP4', 'WEBM'] as const)
         await getRuntimeMessagesByType(page, VideoMessageType.PROJECT_EXPORT_COMPLETED)
       ).find((message) => message.jobId === jobId)!;
       if (typeof completion.exportId !== 'string') throw new Error('Missing export identity');
-      const proof = await page.evaluate(async (exportId) => {
+      const sampleRequest = { exportId: completion.exportId, landmarks: cameraLandmarks };
+      const proof = await page.evaluate(async ({ exportId, landmarks }) => {
         const db = await new Promise<IDBDatabase>((resolve, reject) => {
           const request = indexedDB.open('sniptale-db');
           request.onsuccess = () => resolve(request.result);
@@ -444,17 +497,7 @@ for (const format of ['MP4', 'WEBM'] as const)
         const context = canvas.getContext('2d')!;
         const samples = [];
         try {
-          // Smoothstep at t=.05 gives p=.15625, scale=1.1875 and cyan left edge204.375.
-          // Legacy cubic puts that edge189.75; linear puts it219. Both must fail this pair.
-          // None holds the second target until region end, including its former exit window.
-          for (const [time, x, phase, cyan] of [
-            [0.05, 198, 'smooth-left', false],
-            [0.05, 211, 'smooth-right', true],
-            [0.3, 226, 'linear-exit-left', false],
-            [0.3, 240, 'linear-exit-right', true],
-            [0.9, 100, 'none-enter', true],
-            [1.125, 100, 'none-exit', true],
-          ] as const) {
+          for (const [time, x, phase, cyan] of landmarks) {
             if (video.currentTime !== time)
               await new Promise<void>((resolve) => {
                 const presented: VideoFrameRequestCallback = (_now, metadata) => {
@@ -490,18 +533,22 @@ for (const format of ['MP4', 'WEBM'] as const)
           video.remove();
           URL.revokeObjectURL(url);
         }
-      }, completion.exportId);
+      }, sampleRequest);
       await writeFile(
         info.outputPath(`camera-phases-${format}.json`),
-        JSON.stringify(proof, null, 2)
+        JSON.stringify({ ...proof, liveSamples }, null, 2)
       );
       expect(proof.width).toBe(320);
       expect(proof.height).toBe(180);
       expect(proof.size).toBeGreaterThan(1000);
       expect(Math.abs(proof.duration - 1.2)).toBeLessThan(0.025001);
-      for (const sample of proof.samples) {
+      for (const [index, sample] of proof.samples.entries()) {
         expect(sample.pixel[3]).toBe(255);
         expect(sample.error, JSON.stringify(sample)).toBeLessThan(14);
+        const live = liveSamples[index]!;
+        const error =
+          sample.expected.reduce((sum, _, i) => sum + Math.abs(live[i]! - sample.pixel[i]!), 0) / 3;
+        expect(error, sample.phase).toBeLessThan(14);
       }
     } finally {
       host.server.closeAllConnections();

@@ -22,9 +22,20 @@ import {
   type ReviewVisualPlacement,
 } from './visual-anchor';
 import type { ReviewTimeSegment } from './time-segment';
-import type { createReviewDisplayMap } from './timeline';
+import { usesIndependentReviewCameraTime, type createReviewDisplayMap } from './timeline';
 
-type WebcamDisplay = ReturnType<typeof createReviewDisplayMap>;
+type SceneDisplay = ReturnType<typeof createReviewDisplayMap>;
+type WebcamDisplay = SceneDisplay & { cameraTimeline?: readonly ReviewTimeSegment[] };
+
+/** Retains the scene ruler while attaching the clock used to edit camera items. */
+export function reviewWebcamAuthoringDisplay(
+  display: SceneDisplay,
+  cameraTimeline: readonly ReviewTimeSegment[] | undefined
+): WebcamDisplay {
+  if (!cameraTimeline || !usesIndependentReviewCameraTime(cameraTimeline)) return display;
+  const end = cameraTimeline.at(-1)?.resultEnd ?? 0;
+  return { ...display, duration: display.resultToDisplay(end, 'end'), cameraTimeline };
+}
 
 export function hasReviewWebcamAnchors(webcam: QuickEditWebcam) {
   return (
@@ -213,10 +224,13 @@ export function reviewWebcamDisplayPositions(
   webcam: QuickEditWebcam,
   display: WebcamDisplay
 ): QuickEditWebcamPosition[] {
+  const projection = display.cameraTimeline && webcamProjectionIndex(display.cameraTimeline);
   return webcam.positions
     .map((position) => {
       const { pointAnchor } = position;
       if (!pointAnchor) return { ...position, time: display.resultToDisplay(position.time) };
+      const location = projection && projectPoint(pointAnchor, projection, false);
+      if (location) return { ...position, time: display.resultToDisplay(location.time) };
       const part =
         'freezeId' in pointAnchor
           ? display.parts.find(({ segment }) => segment.freezeId === pointAnchor.freezeId)
@@ -232,19 +246,50 @@ export function reviewWebcamDisplayPositions(
 
 /** Use the authored interval identity even when playback omits or splits its visibility. */
 export function reviewWebcamDisplayHiddenRanges(webcam: QuickEditWebcam, display: WebcamDisplay) {
+  const timeline = display.cameraTimeline;
+  const projection = timeline && webcamProjectionIndex(timeline);
   return webcam.hiddenRanges
-    .map((range) => ({
-      ...range,
-      start: displayReviewVisualAnchor(range, display),
-      end: displayReviewVisualAnchor(
-        range,
-        display,
-        range.visualAnchor
-          ? reviewVisualAnchorDuration(range.visualAnchor)
-          : range.end - range.start
-      ),
-    }))
+    .map((range) => {
+      const slices =
+        timeline && projection && range.visualAnchor
+          ? projectWebcamSlices(range.visualAnchor, timeline, projection)
+          : [];
+      const first = slices[0];
+      const last = slices.at(-1);
+      return first && last
+        ? {
+            ...range,
+            start: display.resultToDisplay(first.start),
+            end: display.resultToDisplay(last.end, 'end'),
+          }
+        : {
+            ...range,
+            start: displayReviewVisualAnchor(range, display),
+            end: displayReviewVisualAnchor(
+              range,
+              display,
+              range.visualAnchor
+                ? reviewVisualAnchorDuration(range.visualAnchor)
+                : range.end - range.start
+            ),
+          };
+    })
     .sort((a, b) => a.start - b.start);
+}
+
+function captureWebcamDisplayRange(range: { start: number; end: number }, display: WebcamDisplay) {
+  if (!display.cameraTimeline) return anchorReviewVisualDisplay(range, display);
+  const start = display.displayToResult(range.start);
+  const end = display.displayToResult(range.end);
+  if (start === end) return anchorReviewVisualDisplay(range, display);
+  const limit = display.cameraTimeline.at(-1)?.resultEnd ?? 0;
+  return end > limit
+    ? null
+    : (anchorReviewVisualBounded<ReviewVisualPlacement>(
+        { start, end },
+        display.cameraTimeline,
+        MAX_REVIEW_VISUAL_ANCHOR_SPANS
+      )?.item ?? null);
 }
 
 /** Capture an intentional interval on the timeline, including covered source and Freeze time. */
@@ -254,8 +299,8 @@ export function setReviewWebcamDisplayHiddenRange(
   id: string,
   range: { start: number; end: number }
 ): QuickEditWebcam {
-  const hidden = anchorReviewVisualDisplay(range, display);
-  if (!hidden.visualAnchor?.length) return webcam;
+  const hidden = captureWebcamDisplayRange(range, display);
+  if (!hidden?.visualAnchor?.length) return webcam;
   return {
     ...webcam,
     hiddenRanges: [...webcam.hiddenRanges.filter((item) => item.id !== id), { id, ...hidden }],
@@ -265,6 +310,8 @@ export function setReviewWebcamDisplayHiddenRange(
 function captureWebcamDisplayPoint(display: WebcamDisplay, time: number) {
   const part = display.parts.find(({ start, end }) => time >= start && time < end);
   if (!part) return null;
+  if (display.cameraTimeline && part.segment.kind !== 'cut')
+    return capturePoint(display.displayToResult(time), display.cameraTimeline);
   const { segment } = part;
   const offset = time - part.start;
   return segment.freezeId
@@ -281,8 +328,8 @@ function anchorWebcamDisplayTransition(
   const { type, duration } = position.transition;
   if (type === 'none' || duration === 0) return {};
   const target = moveReviewVisualDisplayRange(display, duration, time);
-  const end = Math.min(nextTime ?? display.duration, target?.end ?? display.duration);
-  const anchor = anchorReviewVisualDisplay({ start: time, end }, display).visualAnchor;
+  const end = Math.min(display.duration, nextTime ?? Infinity, target?.end ?? Infinity);
+  const anchor = captureWebcamDisplayRange({ start: time, end }, display)?.visualAnchor;
   if (!anchor?.length) return null;
   return {
     transitionAnchor: anchor,
@@ -387,7 +434,8 @@ export function moveAnchoredReviewWebcamPosition(
 
 function projectPoint(
   anchor: ReviewWebcamPointAnchor,
-  index: ReturnType<typeof createWebcamProjectionIndex>
+  index: ReturnType<typeof createWebcamProjectionIndex>,
+  includeCovered = true
 ) {
   if ('freezeId' in anchor) {
     const freeze = index.freezes.get(anchor.freezeId);
@@ -396,10 +444,15 @@ function projectPoint(
         ? { time: freeze.resultStart + anchor.offset, sourceTime: freeze.sourceStart }
         : null;
     const held = index.covered.get(anchor.freezeId);
-    return held && anchor.offset < held.duration ? held : null;
+    return includeCovered && held && anchor.offset < held.duration ? held : null;
   }
   const segment = firstSegmentEndingAfter(index.source, anchor.sourceTime, 'sourceEnd');
-  if (!segment || anchor.sourceTime < segment.sourceStart) return null;
+  if (
+    !segment ||
+    anchor.sourceTime < segment.sourceStart ||
+    (!includeCovered && segment.kind === 'cut')
+  )
+    return null;
   const sourceTime = anchor.sourceTime;
   return {
     sourceTime,

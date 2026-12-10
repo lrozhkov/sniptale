@@ -1,4 +1,7 @@
-import { replaceNativeReviewWorkspace } from '../support/native-review-workspace';
+import {
+  readNativeReviewWorkspace,
+  replaceNativeReviewWorkspace,
+} from '../support/native-review-workspace';
 import { expect, test, type Page } from '@playwright/test';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -66,7 +69,11 @@ async function pixels(path: string, time: number) {
   );
   return stdout;
 }
-function exportPlan(workspace: NonNullable<Awaited<ReturnType<typeof readWebcamWorkspace>>>) {
+async function readActiveWorkspace(page: Page) {
+  const aggregateId = new URL(page.url()).searchParams.get('mediaId');
+  return aggregateId ? readNativeReviewWorkspace(page, aggregateId) : readWebcamWorkspace(page);
+}
+function exportPlan(workspace: NonNullable<Awaited<ReturnType<typeof readActiveWorkspace>>>) {
   const document = replayReviewHistory(
     workspace.history,
     workspace.cursor,
@@ -109,21 +116,46 @@ test('preview quality never changes the encoded project output', async ({ page }
     await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
     await page.locator('[data-ui="gallery.videoReview.enter"]').click();
     await button('gallery.videoReview.advancedEditing').click();
-    await button('gallery.videoReview.scene').click();
-    const watermark = review.locator('[data-ui="gallery.videoReview.watermarkInspector"]');
-    await watermark
-      .getByRole('button', { name: label('gallery.videoReview.watermarkText'), exact: true })
+    await review.locator('[data-review-header-track="source"] [data-review-track-select]').click();
+    await review
+      .locator('[data-ui="gallery.videoReview.trackWorkspace"]')
+      .locator('[data-ui="gallery.videoReview.inspectorSectionNavigation"][data-variant="track"]')
+      .first()
+      .getByRole('tab', { name: label('gallery.videoReview.watermark'), exact: true })
       .click();
+    const watermark = review.locator('[data-ui="gallery.videoReview.watermarkInspector"]');
+    await expect(watermark).toBeVisible();
+    const watermarkText = watermark.getByRole('button', {
+      name: label('gallery.videoReview.watermarkText'),
+      exact: true,
+    });
+    if (await watermarkText.isVisible()) {
+      await watermarkText.click();
+    } else {
+      await watermark
+        .locator('button[aria-haspopup="listbox"]')
+        .and(
+          watermark.getByRole('button', {
+            name: label('gallery.videoReview.watermark'),
+            exact: true,
+          })
+        )
+        .first()
+        .click();
+      await page
+        .getByRole('option', { name: label('gallery.videoReview.watermarkText'), exact: true })
+        .click();
+    }
     await expect(watermark).toHaveAttribute('aria-busy', 'false');
     await expect
       .poll(async () => {
-        const saved = await readWebcamWorkspace(page);
+        const saved = await readActiveWorkspace(page);
         const plan = saved ? exportPlan(saved) : null;
         return plan && 'video' in plan ? plan.video : undefined;
       })
       .toBe('render');
     const currentPath = await download('current-preview.webm');
-    const before = await readWebcamWorkspace(page);
+    const before = await readActiveWorkspace(page);
     if (!before) throw new Error('Missing authored workspace');
     const beforePlan = exportPlan(before);
     expect('video' in beforePlan && beforePlan.video).toBe('render');
@@ -141,10 +173,15 @@ test('preview quality never changes the encoded project output', async ({ page }
       'gallery.videoReview.previewPaused',
       label('gallery.videoReview.previewPausedDetailed')
     );
-    const showFrameRate = panel.getByRole('switch', {
-      name: label('gallery.videoReview.previewShowFrameRate'),
-      exact: true,
-    });
+    const showFrameRate = panel
+      .getByRole('radiogroup', {
+        name: label('gallery.videoReview.previewShowFrameRate'),
+        exact: true,
+      })
+      .getByRole('radio', {
+        name: label('shared.ui.stateChoice.on'),
+        exact: true,
+      });
     await showFrameRate.click();
     await expect(showFrameRate).toBeChecked();
     await expect(
@@ -155,11 +192,11 @@ test('preview quality never changes the encoded project output', async ({ page }
     await expect(
       review.getByText(label('gallery.videoReview.previewFailed'), { exact: true })
     ).toHaveCount(0);
-    const afterPreferences = await readWebcamWorkspace(page);
+    const afterPreferences = await readActiveWorkspace(page);
     expect(afterPreferences).toEqual(before);
     expect(JSON.stringify(afterPreferences)).not.toContain('rasterPreset');
     const manualPath = await download('manual-preview.webm');
-    const after = await readWebcamWorkspace(page);
+    const after = await readActiveWorkspace(page);
     expect(after).toEqual(before);
     if (!after) throw new Error('Missing workspace after export');
     expect(exportPlan(after)).toEqual(beforePlan);
@@ -210,7 +247,7 @@ test('preview quality never changes the encoded project output', async ({ page }
 });
 
 async function seedCutZooms(page: Page) {
-  const stored = await readWebcamWorkspace(page);
+  const stored = await readActiveWorkspace(page);
   if (!stored) throw new Error('Missing saved workspace');
   const before = replayReviewHistory(
     stored.history,
@@ -322,23 +359,22 @@ for (const viewport of [
       );
       await page.reload();
       await open();
-      await expect(button('gallery.videoReview.advancedEditing')).toHaveAttribute(
-        'aria-pressed',
-        'true'
-      );
-      await expect.poll(async () => !!(await readWebcamWorkspace(page))).toBe(true);
+      await expect(
+        review.locator('[data-review-header-track="zoom"] [data-review-track-select]')
+      ).toBeVisible();
+      await expect.poll(async () => !!(await readActiveWorkspace(page))).toBe(true);
       await seedCutZooms(page);
       await page.reload();
       // The mediaId/mode route restores the editor; the gallery is behind its dialog.
       await expect(review).toBeVisible();
       await expect(page).toHaveTitle('beta-v1.webm');
-      await expect(review.getByRole('button', { name: 'beta-v1.webm', exact: true })).toBeVisible();
-      await expect(button('gallery.videoReview.advancedEditing')).toHaveAttribute(
-        'aria-pressed',
-        'true'
-      );
-      const saved = await readWebcamWorkspace(page);
+      await expect(review.getByText('beta-v1.webm', { exact: true }).first()).toBeVisible();
+      await expect(
+        review.locator('[data-review-header-track="zoom"] [data-review-track-select]')
+      ).toBeVisible();
+      const saved = await readActiveWorkspace(page);
       if (!saved) throw new Error('Missing cut zoom workspace');
+      expect(saved.advanced.ui.mode).toBe('advanced');
       const authored = replayReviewHistory(
         saved.history,
         saved.cursor,

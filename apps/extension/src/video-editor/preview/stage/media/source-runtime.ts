@@ -1,3 +1,4 @@
+import { resolvePreparedPreviewRollout } from '../../../../workflows/video/preview-rollout';
 import type { NativePreviewSourceRuntime } from '../types';
 export type { NativePreviewSourceRuntime } from '../types';
 import { useEffect, useMemo, useReducer, useRef } from 'react';
@@ -8,7 +9,11 @@ import {
   type PreviewSourceDemand,
   type PreviewSourceProvider,
 } from '../../../../workflows/video/preview-source';
-import { getVideoClipSourceTime, isVideoClip } from '../../../../features/video/project/timeline';
+import { isVideoClip } from '../../../../features/video/project/timeline';
+import {
+  createNativePreviewSourceDemand,
+  sameNativePreviewSourceDemand,
+} from '../../../../workflows/video/native-composition/source-frames';
 import type { VideoProject } from '../../../../features/video/project/types';
 import { resolveActivePreviewClips } from '../runtime/index';
 import {
@@ -21,6 +26,7 @@ interface SourceContext {
   assetUrls: Record<string, string>;
   key: string;
   selected: boolean;
+  nativeAvailable: boolean;
   mountGeneration: number;
 }
 
@@ -34,16 +40,9 @@ function nominalSourceDemands(context: SourceContext, time: number): PreviewSour
     if (!isVideoClip(clip)) continue;
     const url = context.assetUrls[clip.assetId];
     if (!url) return null;
-    const offset = clip.cameraTiming?.offsetSeconds ?? 0;
-    demands.push({
-      id: clip.id,
-      url,
-      time: getVideoClipSourceTime(clip, time),
-      rangeStart: clip.sourceStart - offset,
-      rangeEnd: clip.sourceStart + clip.sourceDuration - offset,
-      // Container audio can outlast video; retain its final sample inside the authored range.
-      holdEnd: true,
-    });
+    demands.push(
+      createNativePreviewSourceDemand(clip, time, clip.id, url, undefined, context.project.fps)
+    );
   }
   return demands;
 }
@@ -54,25 +53,27 @@ interface SceneSourceInterest {
   demands: readonly PreviewSourceDemand[];
   signal: AbortSignal;
   outcome: Promise<SourceReadiness>;
+  outputTime: number | undefined;
 }
 interface SourceReadinessInterest {
   context: SourceContext;
   demands: readonly PreviewSourceDemand[];
   signal: AbortSignal;
   handoff?: SceneSourceInterest;
+  outputTime: number;
 }
-function matchingSourceInterest(
+function relatedSourceInterest(
   scene: SceneSourceInterest | undefined,
   readiness: SourceReadinessInterest
-): scene is SceneSourceInterest {
-  return (
-    !!scene &&
-    scene.context === readiness.context &&
-    !scene.signal.aborted &&
+) {
+  if (!scene || scene.context !== readiness.context || scene.signal.aborted) return undefined;
+  if (
     readiness.demands.every((demand) =>
-      scene.demands.some((other) => other.url === demand.url && other.time === demand.time)
+      scene.demands.some((other) => sameNativePreviewSourceDemand(other, demand))
     )
-  );
+  )
+    return 'same-inputs';
+  return scene.outputTime === readiness.outputTime ? 'same-output' : undefined;
 }
 /** A readiness observer cancels only its own wait, never the Scene lease or request. */
 function awaitSourceReadiness(
@@ -110,7 +111,7 @@ function createNativeSourceReadiness(
       context: SourceContext,
       demands: readonly PreviewSourceDemand[],
       signal: AbortSignal,
-      options?: PreviewSourceAcquireOptions
+      options?: Parameters<NativePreviewSourceRuntime['acquire']>[2]
     ) {
       signal.throwIfAborted();
       if (!isCurrent(context)) throw staleSourceRequest();
@@ -120,8 +121,9 @@ function createNativeSourceReadiness(
         demands: demands.map((demand) => ({ ...demand })),
         signal,
         outcome: outcome.promise,
+        outputTime: options?.outputTime,
       };
-      if (readiness && !readiness.signal.aborted && matchingSourceInterest(interest, readiness))
+      if (readiness && !readiness.signal.aborted && relatedSourceInterest(interest, readiness))
         readiness.handoff = interest;
       scene = interest;
       const result = acquire(context, demands, signal, options);
@@ -138,19 +140,24 @@ function createNativeSourceReadiness(
     async prepare(
       context: SourceContext,
       demands: readonly PreviewSourceDemand[],
-      signal: AbortSignal
+      signal: AbortSignal,
+      outputTime: number
     ): Promise<'ready' | 'retry'> {
       signal.throwIfAborted();
       if (!demands.length) return 'ready';
-      const interest: SourceReadinessInterest = { context, demands, signal };
+      const interest: SourceReadinessInterest = { context, demands, signal, outputTime };
       readiness = interest;
       try {
-        if (matchingSourceInterest(scene, interest)) {
-          const result = await awaitSourceReadiness(scene.outcome, signal);
-          if (result.kind === 'failed') throw result.error;
-          if (result.kind === 'unsupported') return 'retry';
+        const currentScene = scene;
+        const relation = relatedSourceInterest(currentScene, interest);
+        if (currentScene && relation) {
+          const result = await awaitSourceReadiness(currentScene.outcome, signal);
           signal.throwIfAborted();
           if (!isCurrent(context)) throw staleSourceRequest();
+          // A different physical input of the same output must finish before priming can enqueue.
+          if (relation === 'same-output') return 'retry';
+          if (result.kind === 'failed') throw result.error;
+          if (result.kind === 'unsupported') return 'retry';
         } else {
           const lease = await acquire(context, demands, signal, { discontinuity: true });
           if (!lease) return 'retry';
@@ -158,12 +165,12 @@ function createNativeSourceReadiness(
         }
         return 'ready';
       } catch (error) {
-        // Only the core queue's known replacement, with a live matching Scene, permits retry.
+        // A live scene may replace a waiting prime. Only identical physical inputs prove readiness.
         if (
           error instanceof PreviewSourceSupersededError &&
           !signal.aborted &&
           isCurrent(context) &&
-          matchingSourceInterest(interest.handoff, interest)
+          relatedSourceInterest(interest.handoff, interest)
         )
           return 'retry';
         throw error;
@@ -174,23 +181,38 @@ function createNativeSourceReadiness(
   };
 }
 
+type NativeSourceBackend =
+  | { kind: 'decoded'; projectId: string; value: PreviewSourceProvider }
+  | {
+      kind: 'html';
+      projectId: string;
+      key: string;
+      value: ReturnType<typeof createPreviewHtmlSourceProvider>;
+    };
+
 function createNativeSourceOwner() {
   let active = true;
   let mountedBefore = false;
   let current: SourceContext | undefined;
   let bound: SourceContext | undefined;
-  let unsupportedKey: string | undefined;
-  let provider: { projectId: string; value: PreviewSourceProvider } | undefined;
-  let html:
-    | { projectId: string; value: ReturnType<typeof createPreviewHtmlSourceProvider> }
-    | undefined;
+  let backend: NativeSourceBackend | undefined;
   const retire = () => {
-    const previous = provider;
-    provider = undefined;
+    const previous = backend;
+    backend = undefined;
     previous?.value.dispose();
-    html?.value.dispose();
-    html = undefined;
   };
+  const alignBackend = (context: SourceContext) => {
+    if (
+      backend &&
+      (!context.selected ||
+        (backend.kind === 'decoded' && !context.nativeAvailable) ||
+        backend.projectId !== context.project.id ||
+        (backend.kind === 'html' && backend.key !== context.key))
+    )
+      retire();
+  };
+  const htmlFor = (context: SourceContext) =>
+    backend?.kind === 'html' && backend.key === context.key ? backend.value : undefined;
   const isCurrent = (context: SourceContext) => active && current === context;
   const acquire = async (
     context: SourceContext,
@@ -201,30 +223,57 @@ function createNativeSourceOwner() {
     signal.throwIfAborted();
     if (!isCurrent(context)) throw staleSourceRequest();
     if (!context.selected) return null;
-    if (provider && provider.projectId !== context.project.id) retire();
-    provider ??= { projectId: context.project.id, value: createPreviewSourceProvider() };
-    provider.value.retainSources(new Set(Object.values(context.assetUrls)));
-    let lease: PreparedPreviewSourceLease | null =
-      unsupportedKey === context.key
-        ? null
-        : await provider.value.acquire(demands, signal, options);
-    if (!isCurrent(context) || signal.aborted) {
-      lease?.release();
-      signal.throwIfAborted();
-      throw staleSourceRequest();
+    alignBackend(context);
+    const urls = new Set(Object.values(context.assetUrls));
+    const currentBackend = (backend ??= context.nativeAvailable
+      ? {
+          kind: 'decoded',
+          projectId: context.project.id,
+          value: createPreviewSourceProvider({
+            preparedPlayback: resolvePreparedPreviewRollout().preparedScene,
+          }),
+        }
+      : {
+          kind: 'html',
+          projectId: context.project.id,
+          key: context.key,
+          value: createPreviewHtmlSourceProvider(),
+        });
+    const check = (lease: PreparedPreviewSourceLease | null) => {
+      if (!isCurrent(context) || signal.aborted) {
+        lease?.release();
+        signal.throwIfAborted();
+        throw staleSourceRequest();
+      }
+      return lease;
+    };
+    currentBackend.value.retainSources(urls);
+    if (currentBackend.kind === 'html')
+      return check(await currentBackend.value.acquire(demands, signal));
+
+    let lease: PreparedPreviewSourceLease | null = null;
+    try {
+      lease = await currentBackend.value.acquire(demands, signal, options);
+    } catch (error) {
+      // Disposing the declined backend also wakes its queued reads. Their callers still own
+      // their own cancellation and supersession, independently of this route change.
+      if (
+        !htmlFor(context) ||
+        !(error instanceof DOMException && error.name === 'AbortError') ||
+        error instanceof PreviewSourceSupersededError
+      )
+        throw error;
     }
-    if (!lease) {
-      unsupportedKey = context.key;
-      html ??= { projectId: context.project.id, value: createPreviewHtmlSourceProvider() };
-      html.value.retainSources(new Set(Object.values(context.assetUrls)));
-      lease = await html.value.acquire(demands, signal);
+    check(lease);
+    if (lease) return lease;
+    let html = htmlFor(context);
+    if (!html) {
+      html = createPreviewHtmlSourceProvider();
+      backend = { kind: 'html', key: context.key, projectId: context.project.id, value: html };
+      currentBackend.value.dispose();
     }
-    if (!isCurrent(context) || signal.aborted) {
-      lease?.release();
-      signal.throwIfAborted();
-      throw staleSourceRequest();
-    }
-    return lease;
+    html.retainSources(urls);
+    return check(await html.acquire(demands, signal));
   };
   const coordination = createNativeSourceReadiness(isCurrent, acquire);
   return {
@@ -232,15 +281,25 @@ function createNativeSourceOwner() {
       bound = current = context;
       return {
         selected: context.selected,
+        timelineFps: context.project.fps,
         acquire: (demands, signal, options) =>
           coordination.scene(context, demands, signal, options),
+        async prefetch(demands, signal, firstUse) {
+          if (
+            isCurrent(context) &&
+            context.selected &&
+            backend?.kind === 'decoded' &&
+            backend.projectId === context.project.id
+          )
+            await backend.value.prefetch?.(demands, signal, firstUse);
+        },
         async prepare(time, signal) {
           signal.throwIfAborted();
           if (!isCurrent(context)) return 'retry';
           if (!context.selected) return 'ready';
           const demands = nominalSourceDemands(context, time);
           if (!demands) return 'retry';
-          return coordination.prepare(context, demands, signal);
+          return coordination.prepare(context, demands, signal, time);
         },
       };
     },
@@ -252,12 +311,8 @@ function createNativeSourceOwner() {
     },
     suspend(context: SourceContext) {
       if (!isCurrent(context)) return;
-      if (!context.selected || provider?.projectId !== context.project.id) retire();
-      else {
-        const urls = new Set(Object.values(context.assetUrls));
-        provider.value.retainSources(urls);
-        html?.value.retainSources(urls);
-      }
+      alignBackend(context);
+      backend?.value.retainSources(new Set(Object.values(context.assetUrls)));
     },
     dispose() {
       active = false;
@@ -278,25 +333,27 @@ export function useNativePreviewSourceRuntime(params: {
   const ownerRef = useRef<ReturnType<typeof createNativeSourceOwner> | null>(null);
   ownerRef.current ??= createNativeSourceOwner();
   const owner = ownerRef.current;
+  const nativeAvailable = typeof VideoDecoder !== 'undefined' && typeof VideoFrame !== 'undefined';
   const sourceKey = useMemo(
     () =>
       JSON.stringify([
         params.project.id,
         params.retryVersion,
+        nativeAvailable,
         Object.entries(params.assetUrls).sort(),
       ]),
-    [params.project.id, params.assetUrls, params.retryVersion]
+    [params.project.id, params.assetUrls, params.retryVersion, nativeAvailable]
   );
-  const capable = typeof VideoDecoder !== 'undefined' && typeof VideoFrame !== 'undefined';
   const context = useMemo<SourceContext>(
     () => ({
       project: params.project,
       assetUrls: params.assetUrls,
       key: sourceKey,
-      selected: params.enabled && capable,
+      selected: params.enabled,
+      nativeAvailable,
       mountGeneration,
     }),
-    [params.project, params.assetUrls, params.enabled, capable, sourceKey, mountGeneration]
+    [params.project, params.assetUrls, params.enabled, nativeAvailable, sourceKey, mountGeneration]
   );
   const runtime = useMemo(() => owner.bind(context), [owner, context]);
   useEffect(() => {

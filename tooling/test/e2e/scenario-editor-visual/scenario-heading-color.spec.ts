@@ -6,6 +6,7 @@ import {
   EDITOR_HARNESS_PATH,
   SETTINGS_HARNESS_PATH,
 } from '../extension-critical.helpers';
+import { translate } from '../support/catalog-fixture';
 import { openVisualHarness } from './scenario-editor-visual.helpers';
 const check = expect.configure({ soft: true, timeout: 1000 });
 
@@ -25,17 +26,15 @@ for (const theme of ['light', 'dark'] as const) {
       const panel = page.locator('#guide-inspector-panel');
       await checkInspectorUtility(
         page,
-        panel.locator('.guide-panel-heading > button').last(),
+        panel.locator('[data-ui="shared.workspace-panel.actions"] > button').last(),
         '4px',
         'secondary'
       );
       await page.screenshot({ path: info.outputPath('inspector-utilities.png'), fullPage: false });
       const mode = page.locator('.tour-representation-switch [aria-pressed="true"]');
       await page.mouse.move(700, 100);
-      const idleBorder = await mode.evaluate((node) => getComputedStyle(node).borderTopColor);
       await check(mode).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-      await check(mode).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      check(await mode.evaluate((node) => getComputedStyle(node, '::before').height)).toBe('2px');
+      await check(mode).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await check(mode.locator(':scope > .sniptale-command-content > span')).toHaveCSS(
         'font-size',
         '13px'
@@ -45,10 +44,10 @@ for (const theme of ['light', 'dark'] as const) {
         await mode.evaluate((node) => getComputedStyle(node).color)
       );
       await mode.hover();
-      await check(mode).toHaveCSS('border-top-color', idleBorder);
+      await check(mode).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await panel
         .getByRole('navigation')
-        .getByRole('button', { name: ru ? 'Оформление' : 'Appearance', exact: true })
+        .getByRole('tab', { name: ru ? 'Оформление' : 'Appearance', exact: true })
         .click();
       const nestedStyle = panel.locator('.guide-style-fields > .guide-inspector-group');
       for (const group of await nestedStyle.all()) {
@@ -58,15 +57,23 @@ for (const theme of ['light', 'dark'] as const) {
       }
       const accent = panel.locator('.guide-style-accent');
       check((await accent.boundingBox())!.height).toBeLessThanOrEqual(40);
-      const resetEdge = await accent.evaluate(
-        (node) =>
-          node.getBoundingClientRect().right -
-          node.querySelector(':scope > button')!.getBoundingClientRect().right
-      );
-      check(Math.abs(resetEdge)).toBeLessThanOrEqual(1);
+      await expect(
+        accent.getByRole('button', {
+          name: translate('scenario.editor.appearanceAccentReset', locale),
+          exact: true,
+        })
+      ).toBeVisible();
+      const columns = await accent.evaluate((node) => {
+        const color = node.querySelector('.sniptale-parameter-value')!;
+        const labelEnd = node
+          .querySelector('[data-parameter-label-accessory]')!
+          .getBoundingClientRect().right;
+        return { labelEnd, valueStart: color.getBoundingClientRect().left };
+      });
+      check(columns.labelEnd).toBeLessThan(columns.valueStart);
       const colorTrigger = accent.locator('[data-ui="shared.ui.color-selector.trigger"]');
-      await check(colorTrigger).toHaveCSS('border-top-width', '0px');
-      await check(colorTrigger).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await check(colorTrigger).toHaveCSS('border-top-width', '1px');
+      await check(colorTrigger).toHaveCSS('border-radius', '4px');
       const picker = accent.locator('[data-ui="shared.ui.color-selector.picker-trigger"]');
       const palette = accent.locator('[data-ui="shared.ui.color-selector.palette-trigger"]');
       await check(palette).toHaveCount(0);
@@ -85,24 +92,28 @@ for (const theme of ['light', 'dark'] as const) {
       check(popupBounds!.x + popupBounds!.width).toBeLessThanOrEqual(triggerBounds!.x - 8);
       await page.screenshot({ path: info.outputPath('color-open.png'), fullPage: false });
       await popup.getByRole('button', { name: 'RGB', exact: true }).click();
+      await expect(
+        popup.getByRole('spinbutton', {
+          name: translate('shared.ui.colorSelectorRed', locale),
+          exact: true,
+        })
+      ).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(picker).toBeFocused();
-      await expect(value).toContainText('RGB(');
+      const readout = colorTrigger.locator('input[readonly]');
+      await expect(readout).toHaveValue(/^#[0-9A-F]{6}$/u);
       const divider = page.locator('.guide-panel-divider-right');
       await divider.focus();
       await page.keyboard.press('Home');
       for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowRight');
-      await expect(divider).toHaveAttribute('aria-valuenow', '260');
+      await expect(divider).toHaveAttribute('aria-valuenow', '320');
       await checkInspectorLabels(panel);
-      const valueGeometry = await value.evaluate((node) => ({
+      const valueGeometry = await readout.evaluate((node) => ({
         width: node.clientWidth,
-        content: node.scrollWidth,
         height: node.getBoundingClientRect().height,
       }));
       check(valueGeometry.width).toBeGreaterThan(20);
-      await check(value).toHaveCSS('overflow-x', 'hidden');
-      await check(value).toHaveCSS('text-overflow', 'ellipsis');
-      await check(value).toHaveAttribute('title', (await value.textContent())!);
+      await check(readout).toHaveCSS('text-overflow', 'ellipsis');
       const narrowValueBounds = (await value.boundingBox())!;
       const narrowTriggerBounds = (await colorTrigger.boundingBox())!;
       check(narrowValueBounds.x).toBeGreaterThanOrEqual(narrowTriggerBounds.x - 1);
@@ -183,10 +194,48 @@ for (const theme of ['light', 'dark'] as const) {
       await panel
         .getByRole('button', { name: ru ? 'Точка действия' : 'Hotspot', exact: true })
         .click();
+      await panel.locator('.tour-object-inspector').evaluate(async (inspector) => {
+        await Promise.all(inspector.getAnimations().map((animation) => animation.finished));
+      });
       const textColor = panel.locator(
         '.tour-hint-style-settings [data-ui="shared.ui.compact-inspector.color-field"]'
       );
-      check((await textColor.boundingBox())!.height).toBeLessThanOrEqual(40);
+      const styleSelect = panel.locator(
+        '.tour-hint-style-settings [data-ui="shared.ui.surface-style-selector.trigger"]'
+      );
+      const selectBox = (await styleSelect.boundingBox())!;
+      const arrowBox = (await styleSelect.locator('svg.lucide-chevron-down').boundingBox())!;
+      const colorBox = (await textColor
+        .locator('[data-ui="shared.ui.color-selector.trigger"]')
+        .boundingBox())!;
+      expect(selectBox.height).toBe(32);
+      expect(colorBox.height).toBe(32);
+      expect(
+        Math.abs(selectBox.y + selectBox.height / 2 - arrowBox.y - arrowBox.height / 2)
+      ).toBeLessThanOrEqual(0.5);
+      expect(selectBox.x).toBeCloseTo(colorBox.x, 0);
+      expect(selectBox.width).toBeCloseTo(colorBox.width, 0);
+      expect(colorBox.y - selectBox.y).toBeCloseTo(36, 0);
+      const coordinates = await panel
+        .getByRole('textbox', { name: /^(X|Y)$/u })
+        .evaluateAll((fields) =>
+          fields.map((field) => {
+            const input = field as HTMLInputElement;
+            const style = getComputedStyle(input);
+            const context = document.createElement('canvas').getContext('2d')!;
+            context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+            const row = input.closest('.sniptale-parameter-row')!.getBoundingClientRect();
+            return {
+              y: row.top,
+              width: row.width,
+              valueFits: input.clientWidth >= Math.ceil(context.measureText(input.value).width),
+            };
+          })
+        );
+      expect(coordinates).toHaveLength(2);
+      expect(coordinates.every(({ valueFits }) => valueFits)).toBe(true);
+      expect(coordinates[1]!.y - coordinates[0]!.y).toBeCloseTo(36, 0);
+      expect(coordinates[1]!.width).toBeCloseTo(coordinates[0]!.width, 0);
       await expect(
         panel.getByText(ru ? 'Скругление' : 'Corner radius', { exact: true })
       ).toHaveCount(0);
@@ -298,7 +347,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.mouse.move(500, 20);
     const openBorder = await dropdown.evaluate((node) => {
       const probe = document.createElement('span');
-      probe.style.color = 'var(--sniptale-color-border-strong)';
+      probe.style.color = 'var(--sniptale-color-field-border)';
       node.append(probe);
       const color = getComputedStyle(probe).color;
       probe.remove();
@@ -318,7 +367,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(save).toBeFocused();
     await page.locator('.guide-block[data-kind="text"]').first().locator('textarea').focus();
     const panel = page.locator('#guide-inspector-panel');
-    const back = panel.locator('.scenario-inspector-navigation');
+    const back = panel.getByRole('button', { name: 'Step settings', exact: true });
     await back.hover();
     const backBounds = await back.boundingBox();
     const sectionBounds = await panel
@@ -338,11 +387,13 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(selected).toHaveCount(1);
       await expect(selected).toHaveAccessibleName(optionName);
       await selected.hover();
-      await check(selected).toHaveCSS('border-top-width', '0px');
+      await check(selected).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
       await check(selected).toHaveCSS('box-shadow', 'none');
-      await check(selected).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      check(
+        await selected.evaluate((node) => getComputedStyle(node, '::before').backgroundColor)
+      ).not.toBe('rgba(0, 0, 0, 0)');
     };
-    await categories.getByRole('button', { name: 'Placement', exact: true }).click();
+    await categories.getByRole('tab', { name: 'Placement', exact: true }).click();
     await checkSelected('Block width', 'Full width');
     const automaticHeight = blockInspector.getByRole('button', {
       name: 'Automatic height',
@@ -352,7 +403,7 @@ for (const theme of ['light', 'dark'] as const) {
     resetAlignments.push(
       await automaticHeight.evaluate((node) => getComputedStyle(node).justifyContent)
     );
-    await categories.getByRole('button', { name: 'Text', exact: true }).click();
+    await categories.getByRole('tab', { name: 'Text', exact: true }).click();
     await checkSelected('Text size', 'Normal');
     await checkSelected('Text alignment', 'Start');
     await page.screenshot({ path: info.outputPath('text-alignment.png'), fullPage: false });
@@ -413,7 +464,7 @@ for (const theme of ['light', 'dark'] as const) {
       const panel = page.locator('#guide-inspector-panel');
       await panel
         .getByRole('navigation')
-        .getByRole('button', {
+        .getByRole('tab', {
           name: locale === 'ru' ? 'Оформление' : 'Appearance',
           exact: true,
         })
@@ -453,8 +504,12 @@ for (const theme of ['light', 'dark'] as const) {
       const error = field.getByRole('alert');
       await expect(error).toBeVisible();
       const invalidBounds = (await field.boundingBox())!;
-      expect(invalidBounds).toEqual({ ...before, height: before!.height + 18 });
-      expect((await error.boundingBox())!.height).toBeLessThanOrEqual(18);
+      const errorBounds = (await error.boundingBox())!;
+      expect(invalidBounds).toMatchObject({ x: before!.x, y: before!.y, width: before!.width });
+      expect(invalidBounds.height).toBeGreaterThan(before!.height);
+      expect(errorBounds.y + errorBounds.height).toBeLessThanOrEqual(
+        invalidBounds.y + invalidBounds.height
+      );
       await input.press('Escape');
       await expect(value).toHaveText('#ABCDEF');
       expect(await field.boundingBox()).toEqual(before);
@@ -545,13 +600,14 @@ for (const theme of ['light', 'dark'] as const) {
           { exact: false }
         )
       ).toBeVisible();
-      const values = page.locator('[data-ui="shared.ui.color-selector.value-trigger"]');
-      await expect(values).toHaveCount(10);
-      await values.first().click();
-      const input = page.locator('[data-ui="shared.ui.color-selector.trigger"] input');
-      await input.fill('#123456');
-      await input.press('Enter');
-      await expect(values.first()).toHaveText('#123456');
+      const swatches = page.locator('[data-ui="shared.ui.color-selector.picker-trigger"]');
+      await expect(swatches).toHaveCount(10);
+      await swatches.first().click();
+      const settingsPicker = page.locator('[data-ui="shared.ui.color-selector.picker-layer"]');
+      await settingsPicker.getByRole('button', { name: 'HEX', exact: true }).click();
+      await settingsPicker.getByRole('textbox', { name: 'HEX', exact: true }).fill('#123456');
+      await settingsPicker.getByRole('button', { name: /^(Apply|Применить)$/ }).click();
+      await expect(settingsPicker).toBeHidden();
       await page.screenshot({
         path: info.outputPath('fixed-palette-settings.png'),
         fullPage: false,

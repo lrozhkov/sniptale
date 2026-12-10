@@ -41,6 +41,47 @@ function fixture(edits: ReviewEdit[] = [], duration = 6, tempo = 1) {
 }
 
 describe('authored take source attenuation', () => {
+  it('visits only nearby segments for many held audio slices and keeps the Cut gap', () => {
+    const state = fixture();
+    const length = 256;
+    const speed: ReviewEdit[] = Array.from({ length }, (_, start) => ({
+      id: `speed:${start}`,
+      kind: 'speed',
+      start,
+      end: start + 1,
+      requestedStart: start,
+      requestedEnd: start + 1,
+      rate: start % 2 ? 2 : 0.5,
+      audio: 'speed',
+    }));
+    const map = buildReviewTimeMap(length, [
+      ...speed,
+      { id: 'cut', kind: 'cut', start: 96, end: 97, requestedStart: 96, requestedEnd: 97 },
+    ]);
+    let visits = 0;
+    state.audio.voiceoverSegments = new Proxy(map, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) visits += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const { sourceAnchor: _sourceAnchor, ...take } = state.audio.voiceover[0]!;
+    state.audio.voiceover = [
+      {
+        ...take,
+        timeDomain: 'result',
+        timelineStart: 0,
+        duration: length,
+        freezePlacement: [{ start: 0, end: length, offset: 0, rate: 1 }],
+      },
+    ];
+    expect(originalAudioRangeViews(state.audio).map(({ start, end }) => [start, end])).toEqual([
+      [0, 96],
+      [97, length],
+    ]);
+    expect(visits).toBeLessThan(length * 16);
+  });
+
   it('admits bounded metadata, rejects orphan/duplicate/aliased bindings and opens older projects', () => {
     const state = fixture();
     expect(loadQuickEditAdvancedState(state)).toEqual(state);

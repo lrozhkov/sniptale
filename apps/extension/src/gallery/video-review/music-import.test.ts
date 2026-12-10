@@ -8,6 +8,7 @@ import {
   createQuickEditAdvancedState,
 } from '../../features/video/review/advanced/defaults';
 import { createReviewTimeMap } from '../../features/video/review/timeline';
+import { projectReviewVoiceover } from '../../features/video/review/voiceover-edits';
 import { importedAudioClip } from '../../workflows/video-review/audio-import';
 import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
 import { createReviewCommandPort } from './command-context';
@@ -54,6 +55,7 @@ let state: Parameters<typeof useReviewMusicImport>[0] & {
   time: number;
   source: { duration: number };
   playbackRange: { start: number; end: number } | null;
+  timeline: { outputTime: number | null };
 };
 let content: QuickEditAdvancedContent;
 let persisted: QuickEditAdvancedContent;
@@ -123,10 +125,12 @@ beforeEach(() => {
       readPosition: () => ({
         epoch: 0,
         mapRevision: 0,
-        resultTime: createReviewTimeMap(
-          state.source.duration,
-          state.session.getSnapshot().document.edits
-        ).sourceToTimeline(state.time),
+        resultTime:
+          state.timeline.outputTime ??
+          createReviewTimeMap(
+            state.source.duration,
+            state.session.getSnapshot().document.edits
+          ).sourceToTimeline(state.time),
         source: {
           kind: 'video',
           sourceTime: state.time,
@@ -219,6 +223,36 @@ it('captures insertion intent and commits one bounded normal music clip durably'
   expect(state.flushAdvanced).toHaveBeenCalledTimes(1);
   expect(api.drawer).toBeNull();
   expect(pause).toHaveBeenCalled();
+});
+
+it('anchors an insertion inside an independently playing Freeze to the audio clock', async () => {
+  const hold = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.98,
+    frameDuration: 0.04,
+    shiftAudio: false,
+  };
+  state.time = 4;
+  state.timeline.outputTime = 4.5;
+  io.inspect.mockResolvedValue(1);
+  state.session.getSnapshot = (() => ({
+    snapshot: { workspace: { aggregateId: 'review' } },
+    document: { advancedContent: content, edits: [hold] },
+  })) as typeof state.session.getSnapshot;
+  await open();
+  await act(async () => api.drawer!.onSelect('song'));
+  expect(content.audio.music[0]).toMatchObject({
+    timelineStart: 4.5,
+    sourceAnchor: [{ start: 4.5, end: 5.5, offset: 0, duration: 1 }],
+  });
+  const enabled = createReviewTimeMap(10, [{ ...hold, shiftAudio: true }]).getSegments();
+  expect(projectReviewVoiceover(content.audio.music, enabled, 'fill')[0]?.timelineStart).toBe(6.5);
 });
 
 it('refuses a local temporal edit while the music drawer retains its original intent', async () => {

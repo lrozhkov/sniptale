@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  type PointerEvent,
+  type RefObject,
+} from 'react';
+import { readContentUiScaleCompensation } from '@sniptale/ui/floating-interactions/scale';
 
 type FloatingPopoverPosition = { left: number; top: number };
 type DragSession = {
@@ -18,11 +27,14 @@ function clampPosition(
   element: HTMLElement | null,
   position: FloatingPopoverPosition
 ): FloatingPopoverPosition {
-  const width = element?.offsetWidth ?? 400;
-  const height = element?.offsetHeight ?? 600;
+  const uiScale = element ? readContentUiScaleCompensation(element) : 1;
+  const rect = element?.getBoundingClientRect();
+  const width = rect && rect.width > 0 ? rect.width : (element?.offsetWidth ?? 400) * uiScale;
+  const height = rect && rect.height > 0 ? rect.height : (element?.offsetHeight ?? 400) * uiScale;
+  const margin = VIEWPORT_MARGIN * uiScale;
   return {
-    left: clamp(position.left, VIEWPORT_MARGIN, window.innerWidth - width - VIEWPORT_MARGIN),
-    top: clamp(position.top, VIEWPORT_MARGIN, window.innerHeight - height - VIEWPORT_MARGIN),
+    left: clamp(position.left, margin, window.innerWidth - width - margin),
+    top: clamp(position.top, margin, window.innerHeight - height - margin),
   };
 }
 
@@ -34,6 +46,7 @@ export function useFloatingPopoverDrag(args: {
 }) {
   const [manualPosition, setManualPosition] = useState<FloatingPopoverPosition | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [, refresh] = useReducer((value: number) => value + 1, 0);
   const dragRef = useRef<DragSession | null>(null);
 
   useEffect(() => {
@@ -42,6 +55,24 @@ export function useFloatingPopoverDrag(args: {
     setManualPosition(null);
   }, [args.isOpen, args.resetKey]);
 
+  useEffect(() => {
+    if (!args.isOpen || manualPosition === null) return;
+    const element = args.popoverRef.current;
+    const onResize = () => refresh();
+    window.addEventListener('resize', onResize, { passive: true });
+    const observer =
+      typeof ResizeObserver === 'undefined' || !element ? null : new ResizeObserver(onResize);
+    if (observer && element) observer.observe(element);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      observer?.disconnect();
+    };
+  }, [args.isOpen, args.popoverRef, manualPosition]);
+
+  const effectivePosition = manualPosition
+    ? clampPosition(args.popoverRef.current, manualPosition)
+    : args.basePosition;
+
   const onPointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
       if (event.button !== 0 || (event.target as Element).closest('button')) return;
@@ -49,14 +80,14 @@ export function useFloatingPopoverDrag(args: {
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
       dragRef.current = {
-        origin: manualPosition ?? args.basePosition,
+        origin: effectivePosition,
         pointerId: event.pointerId,
         startX: event.clientX,
         startY: event.clientY,
       };
       setIsDragging(true);
     },
-    [args.basePosition, manualPosition]
+    [effectivePosition]
   );
   const onPointerMove = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
@@ -83,7 +114,7 @@ export function useFloatingPopoverDrag(args: {
     onPointerDown,
     onPointerMove,
     onPointerUp,
-    position: manualPosition ?? args.basePosition,
+    position: effectivePosition,
   };
 }
 

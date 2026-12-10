@@ -20,6 +20,9 @@
     "apps/extension/build/color-catalog.ts",
     "apps/extension/build/content-runtime-build-id.ts",
     "apps/extension/build/extension-html-inputs.ts",
+    "apps/extension/build/gl-transition-bloom-mix.ts",
+    "apps/extension/build/gl-transition-row-geometry.ts",
+    "apps/extension/build/gl-transition-shard-geometry.ts",
     "apps/extension/build/gl-transitions.ts",
     "apps/extension/build/i18n-catalogs.ts",
     "apps/extension/build/i18n-profile-selections.ts",
@@ -230,6 +233,12 @@
       "sourcePath": "tooling/test/harness/dev-surface.html",
       "rollupName": "testHarnessDevSurface",
       "mode": "test-e2e"
+    },
+    {
+      "outputPath": "tooling/test/harness/content-preparation.html",
+      "sourcePath": "tooling/test/harness/content-preparation.html",
+      "rollupName": "testHarnessContentPreparation",
+      "mode": "test-e2e"
     }
   ],
   "requiredReleaseArtifacts": [
@@ -303,6 +312,7 @@
     "@zip.js/zip.js",
     "@zumer/snapdom",
     "ai",
+    "axe-core",
     "color-name",
     "color-name-list",
     "dompurify",

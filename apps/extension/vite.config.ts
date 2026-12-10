@@ -13,7 +13,7 @@ import { videoEffectResources } from './build/video-effect-resources.ts';
 import { copyFile, mkdir } from 'node:fs/promises';
 import { dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vite';
+import { build, defineConfig } from 'vite';
 import type { Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { crx } from '@crxjs/vite-plugin';
@@ -28,7 +28,12 @@ import {
 } from './build/injected-build.ts';
 import { createContentRuntimeBuildId } from './build/content-runtime-build-id.ts';
 import { extensionHtmlInputs } from './build/extension-html-inputs.ts';
-import { createExtensionBuildLayout, extensionRollupInputs, layoutPolicy } from './build/layout.ts';
+import {
+  createExtensionBuildLayout,
+  extensionHarnessInputs,
+  extensionRollupInputs,
+  layoutPolicy,
+} from './build/layout.ts';
 import { buildManifestForMode, CHROME_BUILD_TARGET } from './build/manifest.ts';
 
 const APP_ROOT = fileURLToPath(new URL('.', import.meta.url));
@@ -148,6 +153,66 @@ function createRollupOptions(mode: string) {
   };
 }
 
+/** Give mock pages their own module graph without replacing any extension output. */
+function buildHarnessPages(mode: string): Plugin {
+  const input = extensionHarnessInputs(BUILD_LAYOUT, mode);
+  const audioRuntime = audioEffects();
+  return {
+    name: 'sniptale:separate-harness-build',
+    apply: 'build',
+    async writeBundle({ dir }) {
+      if (Object.keys(input).length === 0) return;
+      if (!dir) throw new Error('The browser harness requires an extension output directory.');
+      await build({
+        configFile: false,
+        mode,
+        root: BUILD_LAYOUT.appRoot,
+        publicDir: resolvePath(BUILD_LAYOUT.appRoot, 'public'),
+        base: './',
+        define: buildDefines(mode),
+        resolve: { alias: BUILD_ALIASES },
+        plugins: [
+          compactColorCatalog(),
+          i18nCatalogs(BUILD_LAYOUT.repositoryRoot, { emitPackagedAssets: false }),
+          createZodRuntimeFallbackPlugin(),
+          createBlobOnlyInlineWorkerPlugin(),
+          tourPlayerScript(),
+          { name: audioRuntime.name, resolveId: audioRuntime.resolveId },
+          extensionHtmlInputs(BUILD_LAYOUT),
+          tailwindcss(),
+          createReactTransformPlugins(),
+          {
+            name: 'sniptale:harness-output-boundary',
+            generateBundle: {
+              order: 'post',
+              handler(_options, bundle) {
+                const unexpected = Object.keys(bundle).find(
+                  (name) =>
+                    !name.startsWith('harness-assets/') && !name.startsWith('tooling/test/harness/')
+                );
+                if (unexpected)
+                  throw new Error(`Harness cannot write extension output: ${unexpected}`);
+              },
+            },
+          },
+        ],
+        worker: { format: 'iife' },
+        build: {
+          outDir: dir,
+          emptyOutDir: false,
+          copyPublicDir: false,
+          assetsDir: 'harness-assets',
+          modulePreload: false,
+          target: CHROME_BUILD_TARGET,
+          chunkSizeWarningLimit: layoutPolicy.chunkSizeWarningLimitKb,
+          sourcemap: shouldEmitBuildSourcemaps(mode),
+          rollupOptions: { input, output: { charset: 'utf8' } },
+        },
+      });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => ({
   root: BUILD_LAYOUT.appRoot,
   cacheDir: resolvePath(BUILD_LAYOUT.repositoryRoot, '.tmp/vite-cache'),
@@ -170,6 +235,7 @@ export default defineConfig(({ mode }) => ({
     crx({ manifest: buildManifestForMode(manifest, mode) }),
     buildContentRuntime(mode),
     buildContentRuntimeShim(mode),
+    buildHarnessPages(mode),
   ],
   define: buildDefines(mode),
   build: {

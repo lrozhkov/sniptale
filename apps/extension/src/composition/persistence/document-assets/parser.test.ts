@@ -84,6 +84,7 @@ const invalidNestedOverrides: ReadonlyArray<
   ['malformed browser kind', { browserFrame: { kind: 'popup' } }],
   ['malformed browser style', { browserFrame: { style: 'classic' } }],
   ['malformed browser theme', { browserFrame: { theme: 'auto' } }],
+  ['malformed browser scale mode', { browserFrame: { scaleMode: 'fit' } }],
   ['malformed browser favicon enabled', { browserFrame: { faviconEnabled: 'yes' } }],
   ['malformed browser favicon source', { browserFrame: { faviconSource: 'remote' } }],
 ];
@@ -152,6 +153,7 @@ it('retains explicit decoration metadata and the selected favicon across persist
       kind: 'application',
       style: 'macos',
       theme: 'dark',
+      scaleMode: 'original',
       faviconEnabled: true,
       faviconSource: 'file',
       favicon: { assetId: 'favicon' },
@@ -163,6 +165,7 @@ it('retains explicit decoration metadata and the selected favicon across persist
   const legacy = parsePersistedEditorDocument(document);
   expect(legacy?.browserFrame).not.toHaveProperty('kind');
   expect(legacy?.browserFrame).not.toHaveProperty('faviconEnabled');
+  expect(legacy?.browserFrame).not.toHaveProperty('scaleMode');
 });
 
 it('preserves legacy null favicon source without adding or coercing decoration defaults', () => {

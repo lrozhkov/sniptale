@@ -81,13 +81,15 @@ function setup(overrides?: Partial<NonNullable<Parameters<typeof createVideoRevi
     }),
     ...overrides,
   });
+  const renders = vi.fn();
   function Harness() {
+    renders();
     const snapshot = useReviewSnapshot(session);
     content = useReviewAdvancedContent(session, snapshot.document.advancedContent);
     return null;
   }
   act(() => root.render(<Harness />));
-  return { session, commit };
+  return { session, commit, renders };
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -642,4 +644,39 @@ it('tracks owner-confirmed compaction, branch pruning, and baseline replacement 
   } finally {
     unsubscribe();
   }
+});
+
+it('does not trigger a redundant rerender on documentContent updates when no optimistic entry is active', async () => {
+  const { session } = setup();
+  const renders = vi.fn();
+  let directContent!: ReturnType<typeof useReviewAdvancedContent>;
+  function DirectHarness({
+    documentContent,
+  }: {
+    documentContent: Parameters<typeof useReviewAdvancedContent>[1];
+  }) {
+    renders();
+    directContent = useReviewAdvancedContent(session, documentContent);
+    return null;
+  }
+  act(() =>
+    root.render(<DirectHarness documentContent={session.getSnapshot().document.advancedContent} />)
+  );
+  act(() => directContent.commands.setActionsEnabled(false));
+  await act(async () => directContent.flush());
+  act(() =>
+    root.render(<DirectHarness documentContent={session.getSnapshot().document.advancedContent} />)
+  );
+  expect(directContent.pending).toBe(false);
+  expect(directContent.content.actionsEnabled).toBe(false);
+
+  await act(async () => {
+    await session.history('undo');
+  });
+  renders.mockClear();
+  act(() =>
+    root.render(<DirectHarness documentContent={session.getSnapshot().document.advancedContent} />)
+  );
+  expect(directContent.content.actionsEnabled).toBeUndefined();
+  expect(renders).toHaveBeenCalledTimes(1);
 });

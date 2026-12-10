@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   openGalleryPage: vi.fn(),
   openSettingsPage: vi.fn(),
   patchLocalStoragePolicy: vi.fn(),
+  requestLocalExtensionDataErasure: vi.fn(),
   showToast: vi.fn(),
   state: vi.fn(),
 }));
@@ -63,6 +64,9 @@ vi.mock('../../../../platform/navigation/extension-pages', async (importOriginal
   openGalleryPage: mocks.openGalleryPage,
   openSettingsPage: mocks.openSettingsPage,
 }));
+vi.mock('../../../runtime/privacy-erasure-client', () => ({
+  requestLocalExtensionDataErasure: mocks.requestLocalExtensionDataErasure,
+}));
 vi.mock('@sniptale/ui/product-feedback/toast-service', () => ({ showToast: mocks.showToast }));
 
 import { StorageDraftsSection } from '.';
@@ -79,6 +83,23 @@ function SectionHarness(props: { view?: 'drafts' | 'storage' }) {
       <StorageDraftsSection {...(props.view === undefined ? {} : { view: props.view })} />
     </SettingsSectionHeaderActionsProvider>
   );
+}
+
+function stateChoiceRadio(container: HTMLElement, label: string, checked: boolean) {
+  const labelNode = Array.from(container.querySelectorAll('.sniptale-parameter-name')).find(
+    (node) => node.textContent === label
+  );
+  expect(labelNode?.id).toBeTruthy();
+  const group = container.querySelector<HTMLElement>(
+    `[role="radiogroup"][aria-labelledby="${labelNode?.id}"]`
+  );
+  expect(group).not.toBeNull();
+  const optionLabel = translate(checked ? 'shared.ui.stateChoice.on' : 'shared.ui.stateChoice.off');
+  const radio = group?.querySelector<HTMLButtonElement>(
+    `button[role="radio"][aria-label="${optionLabel}"]`
+  );
+  expect(radio).not.toBeNull();
+  return radio!;
 }
 
 it('connects the storage policy state owner to all storage controls', async () => {
@@ -101,7 +122,9 @@ it('connects the storage policy state owner to all storage controls', async () =
   const root = createRoot(container);
   act(() => root.render(<SectionHarness />));
   expect(container.textContent).toContain(translate('settings.storageDrafts.newItemsTitle'));
-  expect(container.textContent).toContain(translate('settings.storageDrafts.retentionConsequence'));
+  expect(container.textContent).not.toContain(
+    translate('settings.storageDrafts.retentionConsequence')
+  );
   expect(container.textContent).not.toContain(translate('settings.storageDrafts.loading'));
 
   const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('button'));
@@ -145,8 +168,12 @@ it('renders usage, policy warnings, confirmation, and editable policy fields', a
   act(() => root.render(<SectionHarness />));
 
   expect(container.textContent).toContain('30');
-  const toggle = container.querySelector<HTMLButtonElement>('[role="switch"]');
-  act(() => toggle?.click());
+  const cleanupOff = stateChoiceRadio(
+    container,
+    translate('settings.storageDrafts.cleanupEnabled'),
+    false
+  );
+  act(() => cleanupOff.click());
   expect(state.updatePolicy).toHaveBeenCalledWith({ cleanupEnabled: false });
 
   const selects = container.querySelectorAll<HTMLButtonElement>('[aria-haspopup="listbox"]');
@@ -188,16 +215,56 @@ it('renders usage, policy warnings, confirmation, and editable policy fields', a
     expect(button).toBeDefined();
     act(() => button?.click());
   };
+  mocks.requestLocalExtensionDataErasure.mockReset();
+  mocks.requestLocalExtensionDataErasure.mockResolvedValue(undefined);
   clickAction(translate('settings.storageDrafts.privacyLink'));
+  expect(mocks.requestLocalExtensionDataErasure).not.toHaveBeenCalled();
+  expect(mocks.confirmDialog).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      title: translate('settings.privacy.deleteLocalDataTitle'),
+      confirmText: translate('settings.privacy.confirmDelete'),
+      message: `${translate('settings.privacy.dataClasses')} ${translate(
+        'settings.privacy.deleteLocalDataDescription'
+      )}`,
+    })
+  );
+  act(() => container.querySelector<HTMLButtonElement>('[data-testid="cancel"]')?.click());
+  expect(mocks.requestLocalExtensionDataErasure).not.toHaveBeenCalled();
+  clickAction(translate('settings.storageDrafts.privacyLink'));
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>('[data-testid="confirm"]')?.click();
+  });
+  expect(mocks.requestLocalExtensionDataErasure).toHaveBeenCalledWith({
+    includeAiProviderSecrets: false,
+    preservePreferences: true,
+  });
+  expect(container.textContent).toContain(translate('settings.privacy.success'));
+  let rejectErasure!: (reason?: unknown) => void;
+  mocks.requestLocalExtensionDataErasure.mockImplementationOnce(
+    () =>
+      new Promise<void>((_, reject) => {
+        rejectErasure = reject;
+      })
+  );
+  clickAction(translate('settings.storageDrafts.privacyLink'));
+  act(() => container.querySelector<HTMLButtonElement>('[data-testid="confirm"]')?.click());
+  expect(mocks.confirmDialog).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      confirmText: translate('settings.privacy.working'),
+      isLoading: true,
+    })
+  );
+  act(() => container.querySelector<HTMLButtonElement>('[data-testid="cancel"]')?.click());
+  expect(container.querySelector('[data-testid="confirm-dialog"]')).not.toBeNull();
+  await act(async () => rejectErasure(new Error('storage failure')));
+  expect(container.querySelector('[data-testid="confirm-dialog"]')).toBeNull();
+  expect(container.textContent).toContain(translate('settings.privacy.error'));
   act(() => root.render(<SectionHarness view="drafts" />));
   expect(container.textContent).not.toContain(
     translate('settings.storageDrafts.draftActionsTitle')
   );
   expect(container.textContent).not.toContain(translate('settings.storageDrafts.deleteAll'));
   expect(state.runCleanup).not.toHaveBeenCalled();
-  expect(mocks.openSettingsPage).toHaveBeenCalledWith({
-    route: { section: 'access-data', view: 'privacy' },
-  });
   expect(nativeConfirm).not.toHaveBeenCalled();
   mocks.state.mockReturnValue({
     ...state,
@@ -280,14 +347,16 @@ it('keeps trash cleanup independent and disables its age control until enabled',
     Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
       (button) => button.getAttribute('aria-label') === label
     );
-  const trashToggle = () => control(translate('settings.storageDrafts.trashCleanupEnabled'));
+  const trashChoice = (checked: boolean) =>
+    stateChoiceRadio(container, translate('settings.storageDrafts.trashCleanupEnabled'), checked);
   const trashAge = () => control(translate('settings.storageDrafts.trashRetention'));
-  expect(trashToggle()?.getAttribute('aria-checked')).toBe('false');
+  expect(trashChoice(false).getAttribute('aria-checked')).toBe('true');
+  expect(trashChoice(true).getAttribute('aria-checked')).toBe('false');
   expect(trashAge()?.disabled).toBe(true);
-  expect(container.textContent).toContain(
+  expect(container.textContent).not.toContain(
     translate('settings.storageDrafts.trashRetentionConsequence')
   );
-  act(() => trashToggle()?.click());
+  act(() => trashChoice(true).click());
   expect(state.updatePolicy).toHaveBeenCalledWith({ trashCleanupEnabled: true });
 
   state.policy.trashCleanupEnabled = true;
@@ -302,7 +371,8 @@ it('keeps trash cleanup independent and disables its age control until enabled',
   expect(state.updatePolicy).toHaveBeenCalledWith({ trashRetentionDays: 7 });
   state.busy = true;
   act(() => root.render(<SectionHarness />));
-  expect(trashToggle()?.disabled).toBe(true);
+  expect(trashChoice(false).disabled).toBe(true);
+  expect(trashChoice(true).disabled).toBe(true);
   expect(trashAge()?.disabled).toBe(true);
   act(() => root.unmount());
   container.remove();

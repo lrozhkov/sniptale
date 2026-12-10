@@ -1,0 +1,359 @@
+/*
+ * Unified settings dropdown surface for ProductSelect and CompactSelect.
+ * Scoped to the settings document root so portaled menus in document.body or native
+ * dialogs share the same geometry without affecting other extension surfaces.
+ */
+
+html[data-sniptale-page='settings']
+  button:is(.sniptale-select, .sniptale-inspector-select)[aria-haspopup='listbox'] {
+  box-sizing: border-box;
+  height: 32px;
+  min-height: 32px;
+  gap: 6px;
+  border: 1px solid var(--sniptale-color-field-border);
+  border-radius: 4px;
+  background: var(--sniptale-color-field);
+  box-shadow: none;
+  color: var(--sniptale-color-text-primary);
+  font: var(--sniptale-font-weight-interface, 400) 13px / 18px var(--sniptale-font-interface);
+  text-align: start;
+  transition:
+    background-color var(--sniptale-duration-fast, 150ms) var(--sniptale-ease-standard, ease),
+    border-color var(--sniptale-duration-fast, 150ms) var(--sniptale-ease-standard, ease);
+}
+
+html[data-sniptale-page='settings'] button.sniptale-select[aria-haspopup='listbox'] {
+  padding: 0 30px 0 8px;
+}
+
+html[data-sniptale-page='settings'] button.sniptale-inspector-select[aria-haspopup='listbox'] {
+  padding: 0 0 0 8px;
+}
+
+html[data-sniptale-page='settings']
+  button:is(.sniptale-select, .sniptale-inspector-select)[aria-haspopup='listbox']
+  :is(.truncate, .sniptale-select-value-label-trigger, .sniptale-select-placeholder) {
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-sniptale-page='settings']
+  button.sniptale-select[aria-haspopup='listbox']
+  .sniptale-select-placeholder {
+  color: var(--sniptale-color-text-secondary);
+}
+
+html[data-sniptale-page='settings']
+  button:is(.sniptale-select, .sniptale-inspector-select)[aria-haspopup='listbox']
+  :is(.sniptale-compact-select-description, .sniptale-select-option-description) {
+  display: none;
+}
+
+html[data-sniptale-page='settings']
+  button:is(.sniptale-select, .sniptale-inspector-select)[aria-haspopup='listbox']:hover:not(
+    :disabled
+  ) {
+  background: var(--sniptale-color-field-hover);
+  border-color: var(--sniptale-color-field-border);
+  box-shadow: none;
+}
+
+html[data-sniptale-page='settings']
+  button:is(
+    .sniptale-select,
+    .sniptale-inspector-select
+  )[aria-haspopup='listbox']:focus-visible:not(:disabled, [aria-expanded='true']) {
+  background: var(--sniptale-color-field-hover);
+  border-color: var(--sniptale-color-field-focus);
+  outline: 1px solid var(--sniptale-color-text-muted-strong);
+  outline-offset: -1px;
+  box-shadow: none;
+}
+
+html[data-sniptale-page='settings']
+  button:is(
+    .sniptale-select,
+    .sniptale-inspector-select
+  )[aria-haspopup='listbox'][aria-expanded='true']:not(:disabled) {
+  background: var(--sniptale-color-field-hover);
+  border-color: var(--sniptale-color-field-focus);
+  outline: none;
+  box-shadow: none;
+}
+
+html[data-sniptale-page='settings']
+  button.sniptale-select[aria-haspopup='listbox'][aria-expanded='true']:enabled
+  > :is(.sniptale-select-value, .sniptale-select-placeholder),
+html[data-sniptale-page='settings']
+  button.sniptale-inspector-select[aria-haspopup='listbox'][aria-expanded='true']:enabled
+  > span:first-child {
+  opacity: 0.4;
+}
+
+html[data-sniptale-page='settings']
+  button:is(.sniptale-select, .sniptale-inspector-select)[aria-haspopup='listbox']:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+html[data-sniptale-page='settings']
+  button:is(.sniptale-select, .sniptale-inspector-select)[aria-haspopup='listbox']
+  > svg:last-child {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  color: var(--sniptale-color-text-muted-strong);
+  stroke-width: 1.4;
+  transition: transform 120ms var(--sniptale-ease-standard, ease);
+}
+
+html[data-sniptale-page='settings']
+  button.sniptale-select[aria-haspopup='listbox']
+  > .sniptale-select-chevron-edge {
+  right: 8px;
+}
+
+html[data-sniptale-page='settings']
+  button.sniptale-inspector-select[aria-haspopup='listbox']
+  > svg:last-child {
+  margin-inline: 8px;
+}
+
+/* Portaled dropdown menus */
+html[data-sniptale-page='settings']
+  :is(.sniptale-select-menu, .sniptale-inspector-select-menu)[role='listbox'][data-theme] {
+  --sniptale-font-sans: var(--sniptale-font-interface);
+  --sniptale-color-text-primary: var(--sniptale-color-text-interface);
+  --sniptale-radius-sm: 4px;
+}
+
+html[data-sniptale-page='settings']
+  :is(.sniptale-select-menu, .sniptale-inspector-select-menu)[role='listbox'] {
+  --sniptale-font-sans: var(--sniptale-font-interface);
+  --sniptale-color-text-primary: var(--sniptale-color-text-interface);
+  --sniptale-radius-sm: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+  border: 1px solid color-mix(in srgb, var(--sniptale-color-border-soft) 86%, transparent);
+  border-radius: 4px;
+  background: var(--sniptale-color-surface-panel);
+  backdrop-filter: blur(var(--sniptale-glass-blur));
+  box-shadow: var(--sniptale-shadow-floating-strong);
+  color: var(--sniptale-color-text-primary);
+  font: var(--sniptale-font-weight-interface, 400) 13px / 18px var(--sniptale-font-interface);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sniptale-color-border-strong) transparent;
+}
+
+html[data-sniptale-page='settings']
+  .sniptale-select-menu.sniptale-select-menu-overflow-visible[role='listbox'] {
+  max-height: none;
+  overflow-y: visible;
+  overscroll-behavior: auto;
+}
+
+html[data-sniptale-page='settings']
+  :is(.sniptale-select-menu, .sniptale-inspector-select-menu)[role='listbox']::-webkit-scrollbar {
+  width: 6px;
+}
+
+html[data-sniptale-page='settings']
+  :is(
+    .sniptale-select-menu,
+    .sniptale-inspector-select-menu
+  )[role='listbox']::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html[data-sniptale-page='settings']
+  :is(
+    .sniptale-select-menu,
+    .sniptale-inspector-select-menu
+  )[role='listbox']::-webkit-scrollbar-thumb {
+  background: var(--sniptale-color-border-strong);
+  border-radius: 999px;
+}
+
+/* Menu options */
+html[data-sniptale-page='settings']
+  :is(.sniptale-select-menu, .sniptale-inspector-select-menu)[role='listbox']
+  [role='option'] {
+  flex-shrink: 0;
+  width: 100%;
+  min-height: 32px;
+  margin: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--sniptale-color-text-primary);
+  font: var(--sniptale-font-weight-interface, 400) 13px / 18px var(--sniptale-font-interface);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--sniptale-duration-fast, 150ms)
+    var(--sniptale-ease-standard, ease);
+}
+
+html[data-sniptale-page='settings'] .sniptale-select-menu[role='listbox'] .sniptale-select-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 8px;
+}
+
+html[data-sniptale-page='settings']
+  .sniptale-select-menu[role='listbox']
+  .sniptale-select-option-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+html[data-sniptale-page='settings']
+  .sniptale-select-menu[role='listbox']
+  .sniptale-select-option-group
+  > .sniptale-select-option {
+  padding-inline-start: 24px;
+}
+
+html[data-sniptale-page='settings']
+  .sniptale-select-menu[role='listbox']
+  .sniptale-select-option-copy {
+  min-width: 0;
+  gap: 2px;
+}
+
+html[data-sniptale-page='settings'] .sniptale-select-menu[role='listbox'] .sniptale-select-value {
+  gap: 8px;
+}
+
+html[data-sniptale-page='settings']
+  .sniptale-select-menu[role='listbox']
+  :is(.sniptale-select-value-label-menu, .sniptale-select-option-description),
+html[data-sniptale-page='settings'] .sniptale-inspector-select-menu[role='listbox'] .truncate {
+  display: block;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: unset;
+}
+
+html[data-sniptale-page='settings']
+  .sniptale-select-menu[role='listbox']
+  .sniptale-select-option-description,
+html[data-sniptale-page='settings']
+  .sniptale-inspector-select-menu[role='listbox']
+  [role='option']
+  span[title] {
+  color: var(--sniptale-color-text-secondary);
+  font: 400 12px / 16px var(--sniptale-font-interface);
+}
+
+html[data-sniptale-page='settings']
+  :is(.sniptale-select-menu, .sniptale-inspector-select-menu)[role='listbox']
+  [role='option']:is([aria-selected='true'], :hover:not(:disabled)) {
+  background: var(--sniptale-color-surface-hover);
+  color: var(--sniptale-color-text-primary);
+  font-weight: var(--sniptale-font-weight-interface, 400);
+}
+
+html[data-sniptale-page='settings']
+  :is(.sniptale-select-menu, .sniptale-inspector-select-menu)[role='listbox']
+  [role='option']:focus-visible:not(:disabled) {
+  background: var(--sniptale-color-surface-hover);
+  color: var(--sniptale-color-text-primary);
+  outline: 1px solid var(--sniptale-color-field-focus);
+  outline-offset: -1px;
+}
+
+html[data-sniptale-page='settings']
+  :is(.sniptale-select-menu, .sniptale-inspector-select-menu)[role='listbox']
+  [role='option']:disabled {
+  background: transparent;
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+html[data-sniptale-page='settings'] {
+  --sniptale-select-check-color: var(--sniptale-color-accent);
+}
+
+html[data-sniptale-page='settings']
+  :is(.sniptale-select-menu, .sniptale-inspector-select-menu)[role='listbox']
+  [role='option'][aria-selected='true']
+  :is(.sniptale-select-option-check, svg.lucide-check) {
+  width: 14px;
+  height: 14px;
+  justify-self: center;
+  color: var(--sniptale-select-check-color);
+}
+
+/* Reduced transparency, backdrop fallback, forced colors, and reduced motion */
+@supports not (backdrop-filter: blur(1px)) {
+  html[data-sniptale-page='settings']
+    :is(.sniptale-select-menu, .sniptale-inspector-select-menu)[role='listbox'] {
+    background: rgb(from var(--sniptale-color-surface-panel) r g b);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-sniptale-page='settings']
+    :is(.sniptale-select-menu, .sniptale-inspector-select-menu)[role='listbox'] {
+    background: rgb(from var(--sniptale-color-surface-panel) r g b);
+    backdrop-filter: none;
+  }
+}
+
+@media (forced-colors: active) {
+  html[data-sniptale-page='settings']
+    button:is(.sniptale-select, .sniptale-inspector-select)[aria-haspopup='listbox'],
+  html[data-sniptale-page='settings']
+    :is(.sniptale-select-menu, .sniptale-inspector-select-menu)[role='listbox'] {
+    background: Canvas;
+    color: CanvasText;
+    border-color: ButtonText;
+    backdrop-filter: none;
+  }
+
+  html[data-sniptale-page='settings']
+    :is(.sniptale-select-menu, .sniptale-inspector-select-menu)[role='listbox']
+    [role='option']:is(:hover, :focus-visible):not(:disabled) {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  html[data-sniptale-page='settings'] {
+    --sniptale-select-check-color: Highlight;
+  }
+
+  html[data-sniptale-page='settings']
+    :is(.sniptale-select-menu, .sniptale-inspector-select-menu)[role='listbox']
+    [role='option'][aria-selected='true']:is(:hover, :focus-visible):not(:disabled)
+    :is(.sniptale-select-option-check, svg.lucide-check) {
+    color: HighlightText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-sniptale-page='settings']
+    button:is(.sniptale-select, .sniptale-inspector-select)[aria-haspopup='listbox'],
+  html[data-sniptale-page='settings']
+    button:is(.sniptale-select, .sniptale-inspector-select)[aria-haspopup='listbox']
+    > svg:last-child,
+  html[data-sniptale-page='settings']
+    :is(.sniptale-select-menu, .sniptale-inspector-select-menu)[role='listbox']
+    [role='option'] {
+    transition: none;
+  }
+}

@@ -8,6 +8,7 @@ import {
   prepareSettingsTranslations,
 } from '../../../../catalog-fixture.test-support';
 import { createRecommendedContextMenuSettings } from '../../../../../contracts/settings/context-menu-layout';
+import { translate } from '../../../../../platform/i18n';
 import { ContextMenuEditor } from './context-menu-editor';
 import { installPersistenceLockManagerForTests } from '../../../../../composition/persistence/infrastructure/mutation-barrier';
 import { CONTEXT_MENU_PENDING_DRAFT_KEY } from './context-menu-draft-recovery';
@@ -102,7 +103,11 @@ it('restores the recommended hierarchy without changing the master switch', asyn
     contextMenuViewportPresets: createSystemViewportPresetCatalog(),
   };
   await renderEditor();
-  await click('Restore recommended configuration');
+  const restoreLabel = translate('settings.appearance.contextMenuRestore', 'en');
+  const restoreButton = button(restoreLabel);
+  expect(restoreButton.getAttribute('title')).toBe(restoreLabel);
+  expect(restoreButton.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+  await click(restoreLabel);
   await settleDebounce();
   const layout = update.mock.calls[0]?.[0].layout;
   expect(layout.nodes[0]).toMatchObject({ type: 'section', id: 'recommended-screenshots' });
@@ -499,6 +504,60 @@ it('returns an entire section to the catalog and Undo restores the saved hierarc
   } finally {
     Reflect.deleteProperty(document, 'elementFromPoint');
   }
+});
+
+it('offers safe undo when restoring the recommended configuration over a customized tree', async () => {
+  editorState = {
+    ...editorState,
+    contextMenu: {
+      ...editorState.contextMenu,
+      layout: {
+        version: 2,
+        nodes: [
+          {
+            type: 'section',
+            id: 'custom-tools',
+            title: 'Custom tools',
+            enabled: true,
+            children: [{ type: 'command', command: 'sniptale.gallery', enabled: true }],
+          },
+        ],
+      },
+    },
+  };
+  await renderEditor();
+  await click('Expand: Custom tools');
+  const customizedKeys = [...container.querySelectorAll('[data-tree-key]')].map((node) =>
+    node.getAttribute('data-tree-key')
+  );
+  expect(customizedKeys).toEqual(['section:custom-tools', 'command:sniptale.gallery']);
+
+  await click(translate('settings.appearance.contextMenuRestore', 'en'));
+  expect(container.querySelector('[data-tree-key="section:custom-tools"]')).toBeNull();
+  expect(container.querySelector('[role="status"]')).not.toBeNull();
+  await settleDebounce();
+  expect(update.mock.calls.at(-1)?.[0].layout.nodes[0]).toMatchObject({
+    type: 'section',
+    id: 'recommended-screenshots',
+  });
+
+  await click('Undo');
+  expect(container.querySelector('[role="status"]')).toBeNull();
+  expect(
+    [...container.querySelectorAll('[data-tree-key]')].map((node) =>
+      node.getAttribute('data-tree-key')
+    )
+  ).toEqual(customizedKeys);
+  await settleDebounce();
+  expect(update.mock.calls.at(-1)?.[0].layout.nodes).toMatchObject([
+    {
+      type: 'section',
+      id: 'custom-tools',
+      title: 'Custom tools',
+      enabled: true,
+      children: [{ type: 'command', command: 'sniptale.gallery', enabled: true }],
+    },
+  ]);
 });
 
 vi.mock('../../../../../platform/i18n/catalog-transport', () => ({

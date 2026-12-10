@@ -1,20 +1,13 @@
 {
   "schemaVersion": 2,
   "controlId": "qa.rule.repository-readability",
-  "findingCount": 28,
-  "findingDigest": "sha256:f8d4b9411b937cb573c3c768645720d72f0a57a196dae2eaabb8aa97b6079022",
+  "findingCount": 11,
+  "findingDigest": "sha256:d198d99218effd801e03f7c4ec258bdaeccf7415fceb2f4e90cb1251adbb78e7",
   "findings": [
     {
       "file": "tooling/ci/candidate-image-maintenance.mjs",
       "line": 78,
       "message": "has 124 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
-      "file": "tooling/ci/workflow-contract.test.ts",
-      "line": 192,
-      "message": "has 125 characters on a changed line (limit 120)",
       "rule": "max-line-length",
       "noiseId": "noise.repository-readability.reviewed-exact-lines"
     },
@@ -82,121 +75,9 @@
       "noiseId": "noise.repository-readability.reviewed-exact-lines"
     },
     {
-      "file": "tooling/qa/guards/architecture/runtime-topology/check.mjs",
-      "line": 254,
-      "message": "has 123 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
-      "file": "tooling/qa/guards/architecture/runtime-topology/check.mjs",
-      "line": 265,
-      "message": "has 125 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
       "file": "tooling/qa/proof/coverage/profile-v8-coverage-provider.mjs",
       "line": 90,
       "message": "has 128 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
-      "file": "tooling/qa/proof/focused-coverage/maps/editor.mjs",
-      "line": 23,
-      "message": "has 123 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
-      "file": "tooling/qa/proof/focused-coverage/maps/local.mjs",
-      "line": 108,
-      "message": "has 121 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
-      "file": "tooling/qa/proof/focused-coverage/maps/local.mjs",
-      "line": 129,
-      "message": "has 142 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
-      "file": "tooling/qa/proof/focused-coverage/maps/local.mjs",
-      "line": 167,
-      "message": "has 133 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
-      "file": "tooling/qa/proof/focused-coverage/maps/local.mjs",
-      "line": 175,
-      "message": "has 148 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
-      "file": "tooling/qa/proof/focused-coverage/maps/local.mjs",
-      "line": 183,
-      "message": "has 129 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
-      "file": "tooling/qa/proof/focused-coverage/maps/local.mjs",
-      "line": 202,
-      "message": "has 136 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
-      "file": "tooling/qa/proof/focused-coverage/maps/local.mjs",
-      "line": 210,
-      "message": "has 144 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
-      "file": "tooling/qa/proof/focused-coverage/maps/local.mjs",
-      "line": 218,
-      "message": "has 132 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
-      "file": "tooling/qa/proof/focused-coverage/maps/local.mjs",
-      "line": 245,
-      "message": "has 143 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
-      "file": "tooling/qa/proof/focused-coverage/maps/local.mjs",
-      "line": 253,
-      "message": "has 125 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
-      "file": "tooling/qa/proof/focused-coverage/maps/local.mjs",
-      "line": 269,
-      "message": "has 127 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
-      "file": "tooling/qa/proof/focused-coverage/maps/local.mjs",
-      "line": 296,
-      "message": "has 130 characters on a changed line (limit 120)",
-      "rule": "max-line-length",
-      "noiseId": "noise.repository-readability.reviewed-exact-lines"
-    },
-    {
-      "file": "tooling/qa/proof/focused-coverage/maps/video-project-export.mjs",
-      "line": 118,
-      "message": "has 144 characters on a changed line (limit 120)",
       "rule": "max-line-length",
       "noiseId": "noise.repository-readability.reviewed-exact-lines"
     }

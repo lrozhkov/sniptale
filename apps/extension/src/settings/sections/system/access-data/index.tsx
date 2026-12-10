@@ -1,7 +1,7 @@
 import { SecretProtectionView } from '../../../secret-protection/view';
 import { useSettingsSecretProtection } from '../../../secret-protection/context';
 import { translate } from '../../../../platform/i18n';
-import { SettingsSubpageTabs } from '../../../section-surface';
+import { SettingsSubpageTabs, settingsSectionClassName } from '../../../section-surface';
 import { PermissionsSection } from './permissions';
 import { PrivacySection } from './privacy';
 
@@ -18,7 +18,7 @@ export function AccessDataSection(props: { onViewChange?: (view: string) => void
       ? props.view
       : 'permissions';
   return (
-    <div className="space-y-5">
+    <div className={settingsSectionClassName}>
       <SettingsSubpageTabs
         activeId={view}
         ariaLabel={translate('settings.navigation.accessData')}

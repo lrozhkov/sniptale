@@ -1,7 +1,21 @@
-import type { CSSProperties, FocusEventHandler, MouseEventHandler, ReactNode } from 'react';
+import {
+  useEffect,
+  useRef,
+  type CSSProperties,
+  type FocusEventHandler,
+  type MouseEventHandler,
+  type ReactNode,
+} from 'react';
+import {
+  focusFirstMenuItem,
+  isKeyboardInputModalityActive,
+  useMenuKeyboardNavigation,
+} from '../../floating-interactions/toolbar-navigation';
 import { useFloatingSurfaceWheelContainment } from '../../floating-interactions/wheel';
 
 export type ProductToolbarMenuPlacement = 'down' | 'up' | 'side';
+export type ProductToolbarMenuListRole = 'menu' | 'group' | 'dialog';
+export type ProductToolbarMenuItemRole = 'menuitem' | 'menuitemradio' | 'menuitemcheckbox';
 
 export interface ProductToolbarMenuProps {
   children: ReactNode;
@@ -11,16 +25,24 @@ export interface ProductToolbarMenuProps {
   compact?: boolean;
   placement?: ProductToolbarMenuPlacement;
   variant?: 'default' | 'viewport' | 'capture' | 'drawing';
+  ariaLabel?: string;
+  ariaLabelledBy?: string;
+  listRole?: ProductToolbarMenuListRole;
+  enableKeyboardNavigation?: boolean;
+  autoFocusFirst?: boolean;
+  onTabOut?: (event: KeyboardEvent) => void;
 }
 
 export interface ProductToolbarMenuItemProps {
   children: ReactNode;
   className?: string;
   dataUi?: string;
+  ariaChecked?: boolean;
   ariaDescribedBy?: string;
   ariaDisabled?: boolean;
   ariaPressed?: boolean;
   disabled?: boolean;
+  role?: ProductToolbarMenuItemRole;
   selected?: boolean;
   onFocus?: FocusEventHandler<HTMLButtonElement>;
   onMouseDown?: MouseEventHandler<HTMLButtonElement>;
@@ -60,8 +82,31 @@ export function ProductToolbarMenu({
   compact = false,
   placement = 'down',
   variant = 'default',
+  ariaLabel,
+  ariaLabelledBy,
+  listRole = 'menu',
+  enableKeyboardNavigation = true,
+  autoFocusFirst,
+  onTabOut,
 }: ProductToolbarMenuProps) {
   const menuRef = useFloatingSurfaceWheelContainment<HTMLDivElement>();
+  const listRef = useRef<HTMLDivElement | null>(null);
+  useMenuKeyboardNavigation({
+    containerRef: listRef,
+    enabled: enableKeyboardNavigation && listRole === 'menu',
+    ...(onTabOut === undefined ? {} : { onTabOut }),
+  });
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (!enableKeyboardNavigation || listRole !== 'menu' || autoFocusFirst === false || !list) {
+      return;
+    }
+    if (autoFocusFirst === true || isKeyboardInputModalityActive(list)) {
+      focusFirstMenuItem(list);
+    }
+  }, [autoFocusFirst, enableKeyboardNavigation, listRole]);
+
   const resolvedClassName = [
     'sniptale-popover-menu',
     'sniptale-toolbar-menu',
@@ -77,9 +122,22 @@ export function ProductToolbarMenu({
     .join(' ');
 
   return (
-    <div ref={menuRef} className={resolvedClassName} style={style}>
+    <div
+      ref={menuRef}
+      className={resolvedClassName}
+      style={style}
+      data-sniptale-activation-bridge="defer"
+    >
       {title ? <div className="sniptale-toolbar-menu-title">{title}</div> : null}
-      <div className="sniptale-toolbar-menu-list">{children}</div>
+      <div
+        ref={listRef}
+        className="sniptale-toolbar-menu-list"
+        role={listRole}
+        aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
+      >
+        {children}
+      </div>
     </div>
   );
 }
@@ -88,17 +146,27 @@ export function ProductToolbarMenuItem({
   children,
   className = '',
   dataUi,
+  ariaChecked,
   ariaDescribedBy,
   ariaDisabled = false,
   ariaPressed,
   disabled = false,
-  selected = false,
+  role,
+  selected,
   onFocus,
   onMouseDown,
   onMouseEnter,
   onClick,
   type = 'button',
 }: ProductToolbarMenuItemProps) {
+  const isSelectableRadio = selected !== undefined && ariaPressed === undefined;
+  const resolvedRole: ProductToolbarMenuItemRole =
+    role ?? (ariaChecked !== undefined || isSelectableRadio ? 'menuitemradio' : 'menuitem');
+  const resolvedAriaChecked =
+    resolvedRole === 'menuitemradio' || resolvedRole === 'menuitemcheckbox'
+      ? (ariaChecked ?? Boolean(selected))
+      : undefined;
+
   const resolvedClassName = [
     'sniptale-popover-item',
     'sniptale-toolbar-menu-item',
@@ -112,7 +180,9 @@ export function ProductToolbarMenuItem({
   return (
     <button
       type={type}
+      role={resolvedRole}
       data-ui={dataUi}
+      aria-checked={resolvedAriaChecked}
       aria-describedby={ariaDescribedBy}
       aria-disabled={ariaDisabled || undefined}
       aria-pressed={ariaPressed}

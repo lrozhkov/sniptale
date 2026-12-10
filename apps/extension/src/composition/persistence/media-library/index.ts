@@ -6,6 +6,7 @@ export {
   getMediaLibraryEntry,
   getMediaThumbnail,
   listMediaLibrary,
+  listTrashedMediaLibrary,
   setMediaLibraryOriginalClaim,
   syncLegacyMediaLibrary,
   updateMediaLibraryEntry,

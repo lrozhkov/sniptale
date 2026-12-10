@@ -4,9 +4,10 @@ import {
   getEffectRuntimeIdentity,
 } from '../../contracts/effect-runtime/identity';
 import { closeEffectRuntimeBitmaps } from '../../contracts/effect-runtime/bitmap-lifetime';
-import type {
-  EffectRuntimeWorkerResult,
-  EffectRuntimeWorkerRequest,
+import {
+  EFFECT_RUNTIME_WORKER_MODEL_REQUEST,
+  type EffectRuntimeWorkerResult,
+  type EffectRuntimeWorkerRequest,
 } from '../../contracts/effect-runtime/types';
 import { createEffectRuntimePreparedModelCache } from './cache/models';
 import { resolveEffectRuntimeWorkerRequest } from './protocol/request';
@@ -22,7 +23,7 @@ interface PreparedModel {
   renderer: Renderer | null;
   loading: Promise<Renderer> | null;
   retired: boolean;
-  lastRenderSucceeded: boolean;
+  requiresReplacement: boolean;
 }
 interface ExecutionDependencies {
   createRenderer: typeof createLottieFrameRenderer;
@@ -35,8 +36,12 @@ export function createEffectRuntimeWorkerExecutionState(
 ) {
   let disposed = false;
   const lifetime = new AbortController();
+  let cacheRevision = 0;
+  let receiptSequence = 0;
+  const modelCacheReceipt = () => ({ revision: cacheRevision, sequence: ++receiptSequence });
   const models = createEffectRuntimePreparedModelCache<PreparedModel>({
     dispose(model) {
+      cacheRevision++;
       model.retired = true;
       model.renderer?.dispose();
     },
@@ -71,7 +76,7 @@ export function createEffectRuntimeWorkerExecutionState(
           // Failed instances still require the existing full-replacement recovery.
           if (
             retained &&
-            !models.find((model) => model.documentId === id && !model.lastRenderSucceeded) &&
+            !models.find((model) => model.documentId === id && model.requiresReplacement) &&
             JSON.stringify(retained.document) === JSON.stringify(supplied)
           )
             return;
@@ -87,6 +92,9 @@ export function createEffectRuntimeWorkerExecutionState(
       const request = resolution.request;
       const modelKey = JSON.stringify([request.documentId, request.effectInstanceId]);
       const retained = models.get(modelKey);
+      const preparingModel = request.type === EFFECT_RUNTIME_WORKER_MODEL_REQUEST;
+      if (preparingModel && retained?.requiresReplacement)
+        return createEffectRuntimeFailure(request, 'outputRejected');
       // Count shared document bytes per instance conservatively within the existing total budget.
       const model: PreparedModel = retained ?? {
         documentId: request.documentId,
@@ -96,11 +104,13 @@ export function createEffectRuntimeWorkerExecutionState(
         renderer: null,
         loading: null,
         retired: false,
-        lastRenderSucceeded: false,
+        requiresReplacement: false,
       };
-      model.lastRenderSucceeded = false;
+      model.requiresReplacement = true;
       const previousBytes = model.retainedBytes;
-      model.retainedBytes = request.renderWidth * request.renderHeight * 4;
+      if (!preparingModel) model.retainedBytes = request.renderWidth * request.renderHeight * 4;
+      else if (!retained)
+        model.retainedBytes = request.document.animation.w * request.document.animation.h * 4;
       if (!models.set(modelKey, model)) {
         model.retainedBytes = previousBytes;
         throw new EffectRuntimeResourceError();
@@ -113,8 +123,33 @@ export function createEffectRuntimeWorkerExecutionState(
         model.renderer = renderer;
         return renderer;
       });
-      const renderer = await model.loading;
+      let renderer: Renderer;
+      try {
+        renderer = await model.loading;
+        if (preparingModel) {
+          await renderer.prepare({
+            values: request.controls,
+            sceneScale: request.sceneScale,
+            signal: lifetime.signal,
+          });
+        }
+      } catch (error) {
+        // A speculative failure must not retain a rejected player for the required frame.
+        if (preparingModel) models.deleteWhere((entry) => entry === model);
+        throw error;
+      }
       lifetime.signal.throwIfAborted();
+      const receipt = {
+        ...getEffectRuntimeIdentity(request),
+        acknowledged: {
+          documentId: request.documentId,
+          assetSelectionId: request.assetSelectionId,
+        },
+      };
+      if (preparingModel) {
+        model.requiresReplacement = false;
+        return { ...receipt, kind: 'model-ready', modelCache: modelCacheReceipt() };
+      }
       const bitmap = await renderer.render({
         time: request.time,
         width: request.renderWidth,
@@ -131,17 +166,14 @@ export function createEffectRuntimeWorkerExecutionState(
         bitmap.close();
         return createEffectRuntimeFailure(request, 'outputRejected');
       }
-      model.lastRenderSucceeded = true;
+      model.requiresReplacement = false;
       return {
-        ...getEffectRuntimeIdentity(request),
+        ...receipt,
         kind: 'frame',
         bitmap,
         width: bitmap.width,
         height: bitmap.height,
-        acknowledged: {
-          documentId: request.documentId,
-          assetSelectionId: request.assetSelectionId,
-        },
+        modelCache: modelCacheReceipt(),
       };
     } catch (error) {
       closeEffectRuntimeBitmaps(value);

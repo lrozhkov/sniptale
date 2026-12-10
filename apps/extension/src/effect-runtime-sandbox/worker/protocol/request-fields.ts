@@ -11,9 +11,11 @@ import {
 } from '../../../contracts/effect-runtime/identity';
 import {
   EFFECT_RUNTIME_PROTOCOL_VERSION,
+  EFFECT_RUNTIME_WORKER_MODEL_REQUEST,
   EFFECT_RUNTIME_WORKER_REQUEST,
   type EffectRuntimeFrameIdentity,
   type EffectRuntimeWorkerAsset,
+  type EffectRuntimeWorkerMessage,
 } from '../../../contracts/effect-runtime/types';
 import { assertEffectDecodedRaster } from '../resource-policy';
 import {
@@ -25,6 +27,7 @@ export interface WorkerRequestEnvelope {
   assetSelectionRef: { assets?: unknown; id: string };
   documentRef: { document?: AnimationTemplate; id: string };
   identity: EffectRuntimeFrameIdentity;
+  type: EffectRuntimeWorkerMessage['type'];
   value: Record<string, unknown>;
 }
 export type WorkerRequestFields = NonNullable<ReturnType<typeof parseRuntimeAnimationFrame>> & {
@@ -62,16 +65,17 @@ export function parseWorkerRequestEnvelope(value: unknown): WorkerRequestEnvelop
   const identity = parseEffectRuntimeIdentity(value),
     document = documentRef(value['documentRef']),
     assets = assetRef(value['assetSelectionRef']);
+  const type = value['type'];
   if (
     !identity ||
     !document ||
     !assets ||
-    value['type'] !== EFFECT_RUNTIME_WORKER_REQUEST ||
+    (type !== EFFECT_RUNTIME_WORKER_REQUEST && type !== EFFECT_RUNTIME_WORKER_MODEL_REQUEST) ||
     value['protocolVersion'] !== EFFECT_RUNTIME_PROTOCOL_VERSION ||
     value['snapshotId'] !== `effect:${document.id}`
   )
     return null;
-  return { identity, documentRef: document, assetSelectionRef: assets, value };
+  return { identity, documentRef: document, assetSelectionRef: assets, type, value };
 }
 export function parseWorkerRequestFields(
   envelope: WorkerRequestEnvelope,

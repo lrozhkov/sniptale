@@ -9,6 +9,178 @@ import {
   commitWorkspaceMock,
 } from './autosave.test-support';
 
+it('buffers raster edits and Undo until editing ends, including background flushes', async () => {
+  const { createEditorSessionAutosaveService } = await import('./');
+  const {
+    createEditorSnapshotHistory,
+    prepareEditorHistoryCheckpoint,
+    pushEditorSnapshotHistory,
+    readCurrentEditorSnapshot,
+    restoreEditorHistoryCheckpoint,
+  } = await import('../../controller/history');
+  const base = createDocument('data:image/png;base64,QUJD');
+  const history = createEditorSnapshotHistory(base);
+  const prepareHistory = vi.fn(() => prepareEditorHistoryCheckpoint(history));
+  const autosave = createEditorSessionAutosaveService({ prepareHistory });
+  activate(autosave);
+  autosave.scheduleAutosave(base);
+  prepareHistory.mockClear();
+  autosave.setRasterActivity(true, false);
+
+  autosave.setRasterActivity(true, true);
+  const first = { ...base, displayName: 'First stroke' };
+  pushEditorSnapshotHistory({ history, muted: false, exportDocument: () => first });
+  autosave.scheduleAutosave(first);
+  autosave.setRasterActivity(true, false);
+  const second = { ...base, displayName: 'Second stroke' };
+  pushEditorSnapshotHistory({ history, muted: false, exportDocument: () => second });
+  autosave.scheduleAutosave(second);
+  history.undo();
+  autosave.scheduleAutosave(readCurrentEditorSnapshot(history)!);
+  const serialize = vi.fn(() => first);
+  await autosave.flushAutosave(serialize, { background: true });
+  await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.maxWait * 2);
+  expect(serialize).not.toHaveBeenCalled();
+  expect(prepareHistory).not.toHaveBeenCalled();
+  expect(commitWorkspaceMock).not.toHaveBeenCalled();
+  expect(autosave.hasUnsavedChanges()).toBe(true);
+
+  autosave.setRasterActivity(false, false);
+  await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay);
+  expect(prepareHistory).toHaveBeenCalledExactlyOnceWith(first, 'background');
+  expect(commitWorkspaceMock).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ document: first, expectedRevision: 0 })
+  );
+  const restored = restoreEditorHistoryCheckpoint(commitWorkspaceMock.mock.calls[0]![0].history);
+  expect(readCurrentEditorSnapshot(restored)).toEqual(first);
+  restored?.redo();
+  expect(readCurrentEditorSnapshot(restored)).toEqual(second);
+  expect(autosave.hasUnsavedChanges()).toBe(false);
+  autosave.dispose();
+});
+
+it('keeps already admitted writes ordered without starting another raster write', async () => {
+  const { createEditorSessionAutosaveService } = await import('./');
+  const autosave = createEditorSessionAutosaveService();
+  activate(autosave);
+  const admitted = Promise.withResolvers<ReturnType<typeof createWorkspaceCommitResult>>();
+  commitWorkspaceMock.mockReturnValueOnce(admitted.promise);
+  autosave.scheduleAutosave(createDocument('older'));
+  await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay);
+  autosave.setRasterActivity(true, false);
+  autosave.scheduleAutosave(createDocument('newer'));
+  admitted.resolve(createWorkspaceCommitResult(1));
+  await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.maxWait * 2);
+  expect(commitWorkspaceMock).toHaveBeenCalledOnce();
+  expect(autosave.hasUnsavedChanges()).toBe(true);
+  autosave.setRasterActivity(false, false);
+  await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay);
+  expect(commitWorkspaceMock).toHaveBeenCalledTimes(2);
+  expect(commitWorkspaceMock).toHaveBeenLastCalledWith(
+    expect.objectContaining({ document: createDocument('newer'), expectedRevision: 1 })
+  );
+  autosave.dispose();
+});
+
+it('does not publish the previous raster buffer after the editor opens a different image', async () => {
+  const { createEditorSessionAutosaveService } = await import('./');
+  const autosave = createEditorSessionAutosaveService();
+  activate(autosave);
+  autosave.setRasterActivity(true, false);
+  autosave.scheduleAutosave(createDocument('previous image'));
+  autosave.activate({
+    aggregateId: 'another-image',
+    durableRevision: 7,
+    renderPresentation: null,
+    sourceTitle: null,
+    sourceUrl: null,
+  });
+  autosave.setRasterActivity(false, false);
+  autosave.scheduleAutosave(createDocument('new image'));
+  await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay);
+  expect(commitWorkspaceMock).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      aggregateId: 'another-image',
+      document: createDocument('new image'),
+      expectedRevision: 7,
+    })
+  );
+  autosave.dispose();
+});
+
+it('holds a queued thumbnail regeneration until raster editing finishes', async () => {
+  const { createEditorSessionAutosaveService } = await import('./');
+  const autosave = createEditorSessionAutosaveService();
+  activate(autosave);
+  const renderPresentation = vi.fn(async () => 'data:image/png;base64,QUJD');
+  autosave.updateContext({ renderPresentation });
+  await autosave.saveNow(() => createDocument('saved'));
+  autosave.setRasterActivity(true, false);
+  await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.maxWait * 2);
+  expect(renderPresentation).not.toHaveBeenCalled();
+  expect(commitPresentationMock).not.toHaveBeenCalled();
+  autosave.setRasterActivity(false, false);
+  await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.maxWait);
+  expect(renderPresentation).toHaveBeenCalledOnce();
+  expect(commitPresentationMock).toHaveBeenCalledOnce();
+  autosave.dispose();
+});
+
+it.each(['saveNow', 'flushAutosave'] as const)(
+  'waits for the active raster operation before explicit %s',
+  async (command) => {
+    const { createEditorSessionAutosaveService } = await import('./');
+    const autosave = createEditorSessionAutosaveService();
+    activate(autosave);
+    autosave.setRasterActivity(true, true);
+    let document = createDocument('before the stroke finishes');
+    const serialize = vi.fn(() => document);
+    const saving = autosave[command](serialize);
+    await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.maxWait * 2);
+    expect(serialize).not.toHaveBeenCalled();
+    expect(commitWorkspaceMock).not.toHaveBeenCalled();
+    document = createDocument('complete stroke');
+    autosave.scheduleAutosave(document);
+    autosave.setRasterActivity(true, false);
+    await saving;
+    expect(commitWorkspaceMock).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ document, expectedRevision: 0 })
+    );
+    autosave.scheduleAutosave(createDocument('another stroke'));
+    await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.maxWait * 2);
+    expect(commitWorkspaceMock).toHaveBeenCalledOnce();
+    autosave.dispose();
+  }
+);
+
+it('waits for a newer raster edit when an exit flush already awaits its first acknowledgement', async () => {
+  const { createEditorSessionAutosaveService } = await import('./');
+  const autosave = createEditorSessionAutosaveService();
+  activate(autosave);
+  autosave.setRasterActivity(true, false);
+  const firstWrite = Promise.withResolvers<ReturnType<typeof createWorkspaceCommitResult>>();
+  commitWorkspaceMock.mockReturnValueOnce(firstWrite.promise);
+  let latest = createDocument('before exit');
+  autosave.scheduleAutosave(latest);
+  const exiting = autosave.flushAutosave(() => latest);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(commitWorkspaceMock).toHaveBeenCalledOnce();
+  autosave.setRasterActivity(true, true);
+  latest = createDocument('accepted during exit');
+  autosave.scheduleAutosave(latest);
+  firstWrite.resolve(createWorkspaceCommitResult(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(commitWorkspaceMock).toHaveBeenCalledOnce();
+  autosave.setRasterActivity(true, false);
+  await exiting;
+  expect(commitWorkspaceMock).toHaveBeenCalledTimes(2);
+  expect(commitWorkspaceMock).toHaveBeenLastCalledWith(
+    expect.objectContaining({ document: latest, expectedRevision: 1 })
+  );
+  expect(autosave.hasUnsavedChanges()).toBe(false);
+  autosave.dispose();
+});
+
 it('keeps an Undo result dirty while an older save acknowledges, then saves the newer revision', async () => {
   const { createEditorSessionAutosaveService } = await import('./');
   const { useEditorStore } = await import('../../state/useEditorStore');

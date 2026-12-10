@@ -1,3 +1,4 @@
+import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { useState } from 'react';
 import { RotateCcw, Trash2 } from 'lucide-react';
@@ -6,7 +7,11 @@ import { translate } from '../../../../../platform/i18n';
 import { createUserFacingErrorMessage } from '../../../../../platform/i18n/user-facing-error';
 import type { LocalExtensionDataErasureOptions } from '../../../../../composition/persistence/privacy-erasure';
 import { requestLocalExtensionDataErasure } from '../../../../runtime/privacy-erasure-client';
-import { settingsPanelClassName, settingsSectionClassName } from '../../../../section-surface';
+import {
+  settingsModalClassName,
+  settingsPanelClassName,
+  settingsSectionClassName,
+} from '../../../../section-surface';
 import { settingsCompactWorkbenchClassName } from '../../../../section-surface/classes';
 
 type PrivacyAction = 'delete-local-data' | 'factory-reset';
@@ -21,35 +26,35 @@ function getActionOptions(action: PrivacyAction): LocalExtensionDataErasureOptio
     : { includeAiProviderSecrets: true, preservePreferences: false };
 }
 
-function getActionLabels(action: PrivacyAction, confirmation: PrivacyAction | null) {
+function getActionLabels(action: PrivacyAction) {
   if (action === 'delete-local-data') {
+    const description = translate('settings.privacy.deleteLocalDataDescription');
     return {
-      button:
-        confirmation === action
-          ? translate('settings.privacy.confirmDelete')
-          : translate('settings.privacy.startDelete'),
-      description: translate('settings.privacy.deleteLocalDataDescription'),
+      button: translate('settings.privacy.startDelete'),
+      confirmButton: translate('settings.privacy.confirmDelete'),
+      confirmMessage: `${translate('settings.privacy.dataClasses')} ${description}`,
+      description,
       title: translate('settings.privacy.deleteLocalDataTitle'),
     };
   }
 
+  const description = translate('settings.privacy.factoryResetDescription');
   return {
-    button:
-      confirmation === action
-        ? translate('settings.privacy.confirmFactoryReset')
-        : translate('settings.privacy.startFactoryReset'),
-    description: translate('settings.privacy.factoryResetDescription'),
+    button: translate('settings.privacy.startFactoryReset'),
+    confirmButton: translate('settings.privacy.confirmFactoryReset'),
+    confirmMessage: description,
+    description,
     title: translate('settings.privacy.factoryResetTitle'),
   };
 }
 
 function PrivacyActionRow(props: {
   action: PrivacyAction;
-  confirmation: PrivacyAction | null;
   disabled: boolean;
-  onRun: (action: PrivacyAction) => void;
+  isRunning: boolean;
+  onRequest: (action: PrivacyAction) => void;
 }) {
-  const labels = getActionLabels(props.action, props.confirmation);
+  const labels = getActionLabels(props.action);
   const Icon = props.action === 'delete-local-data' ? Trash2 : RotateCcw;
 
   return (
@@ -70,9 +75,9 @@ function PrivacyActionRow(props: {
         compact
         type="button"
         disabled={props.disabled}
-        onClick={() => props.onRun(props.action)}
+        onClick={() => props.onRequest(props.action)}
       >
-        {props.disabled ? translate('settings.privacy.working') : labels.button}
+        {props.isRunning ? translate('settings.privacy.working') : labels.button}
       </ProductActionButton>
     </div>
   );
@@ -87,11 +92,18 @@ function PrivacyStatusMessage({ status }: { status: PrivacyStatus }) {
     status.kind === 'success'
       ? 'text-[var(--sniptale-color-success)]'
       : 'text-[var(--sniptale-color-danger)]';
-  return <p className={['text-sm font-medium', color].join(' ')}>{status.message}</p>;
+  return (
+    <p
+      role={status.kind === 'error' ? 'alert' : 'status'}
+      className={['mt-3 text-xs font-medium leading-4', color].join(' ')}
+    >
+      {status.message}
+    </p>
+  );
 }
 
 function usePrivacyErasureActions() {
-  const [confirmation, setConfirmation] = useState<PrivacyAction | null>(null);
+  const [pendingAction, setPendingAction] = useState<PrivacyAction | null>(null);
   const [runningAction, setRunningAction] = useState<PrivacyAction | null>(null);
   const [status, setStatus] = useState<PrivacyStatus>(null);
 
@@ -101,7 +113,6 @@ function usePrivacyErasureActions() {
     setStatus(null);
     try {
       await requestLocalExtensionDataErasure(options);
-      setConfirmation(null);
       setStatus({ kind: 'success', message: translate('settings.privacy.success') });
     } catch (error) {
       setStatus({
@@ -113,21 +124,30 @@ function usePrivacyErasureActions() {
         }),
       });
     } finally {
+      setPendingAction(null);
       setRunningAction(null);
     }
   }
 
-  function handleAction(action: PrivacyAction): void {
-    if (confirmation !== action) {
-      setConfirmation(action);
-      setStatus(null);
-      return;
-    }
-
-    void runConfirmedAction(action);
+  function requestAction(action: PrivacyAction): void {
+    if (runningAction !== null) return;
+    setStatus(null);
+    setPendingAction(action);
   }
 
-  return { confirmation, handleAction, runningAction, status };
+  function cancelPendingAction(): void {
+    if (runningAction !== null) return;
+    setPendingAction(null);
+  }
+
+  return {
+    cancelPendingAction,
+    pendingAction,
+    requestAction,
+    runConfirmedAction,
+    runningAction,
+    status,
+  };
 }
 
 function PrivacyDataClasses() {
@@ -144,7 +164,15 @@ function PrivacyDataClasses() {
 }
 
 export function PrivacySection() {
-  const { confirmation, handleAction, runningAction, status } = usePrivacyErasureActions();
+  const {
+    cancelPendingAction,
+    pendingAction,
+    requestAction,
+    runConfirmedAction,
+    runningAction,
+    status,
+  } = usePrivacyErasureActions();
+  const pendingLabels = pendingAction ? getActionLabels(pendingAction) : null;
 
   return (
     <section className={settingsSectionClassName}>
@@ -152,18 +180,35 @@ export function PrivacySection() {
         <PrivacyDataClasses />
         <PrivacyActionRow
           action="delete-local-data"
-          confirmation={confirmation}
           disabled={runningAction !== null}
-          onRun={handleAction}
+          isRunning={runningAction === 'delete-local-data'}
+          onRequest={requestAction}
         />
         <PrivacyActionRow
           action="factory-reset"
-          confirmation={confirmation}
           disabled={runningAction !== null}
-          onRun={handleAction}
+          isRunning={runningAction === 'factory-reset'}
+          onRequest={requestAction}
         />
         <PrivacyStatusMessage status={status} />
       </div>
+      {pendingAction && pendingLabels ? (
+        <ProductConfirmDialog
+          isOpen
+          title={pendingLabels.title}
+          message={pendingLabels.confirmMessage}
+          confirmText={
+            runningAction === pendingAction
+              ? translate('settings.privacy.working')
+              : pendingLabels.confirmButton
+          }
+          cancelText={translate('common.actions.cancel')}
+          isLoading={runningAction === pendingAction}
+          dialogClassName={settingsModalClassName}
+          onCancel={cancelPendingAction}
+          onConfirm={() => runConfirmedAction(pendingAction)}
+        />
+      ) : null}
     </section>
   );
 }

@@ -823,3 +823,24 @@ it.each(borrowedSourcePhases)(
     expect(loadMontage).not.toHaveBeenCalled();
   }
 );
+
+it('records only explicit root keys for selected-scope plans', async () => {
+  const selectedPlan = await buildMediaHubBackupExportPlanFromLibraryV6(
+    createMediaHubBackupExportOptions({
+      scope: 'selected',
+      selected: {
+        mediaAssetIds: ['shot-1'],
+        scenarioProjectIds: ['scenario-1'],
+        videoProjectIds: ['montage-1'],
+      },
+    })
+  );
+  expect(selectedPlan.explicitRootKeys).toEqual(
+    new Set(['media:library-item:shot-1', 'scenario-project:scenario-1', 'video-project:montage-1'])
+  );
+
+  const fullPlan = await buildMediaHubBackupExportPlanFromLibraryV6(
+    createMediaHubBackupExportOptions({ scope: 'all' })
+  );
+  expect(fullPlan.explicitRootKeys).toBeUndefined();
+});

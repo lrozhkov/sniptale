@@ -16,6 +16,7 @@ function Harness({ time = 0, playing = true, projectId = 'one', editing = false 
     timelineRef,
   });
   useProjectTimelinePlaybackFollow({
+    startTime: navigation.projection.startTime,
     currentTime: time,
     isPlaying: playing,
     projectId,
@@ -54,6 +55,14 @@ it('pages at 95 percent and places playback at 10 percent; follows backward loop
   expect(render({ time: 9.5 })).toBe(8.5);
   expect(render({ time: 10 })).toBe(8.5);
   expect(render({ time: 2 })).toBe(1);
+});
+it('keeps playback inside the known viewport without forcing a layout read', () => {
+  render();
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get');
+  width.mockClear();
+  expect(render({ time: 1 })).toBe(0);
+  expect(render({ time: 2 })).toBe(0);
+  expect(width).not.toHaveBeenCalled();
 });
 it('preserves paused and editing viewports', () => {
   expect(render({ time: 20, playing: false })).toBe(0);

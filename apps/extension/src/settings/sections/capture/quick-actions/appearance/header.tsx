@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import type { QuickActionAppearance } from '../../../../../contracts/quick-action-appearance';
 import { WindowHeaderSettings } from '../../../../../workflows/browser-frame/settings';
+import { WindowHeaderScaleField } from '../../../../../workflows/browser-frame/scale-field';
 import {
   importWindowHeaderIcon,
   WINDOW_HEADER_ICON_ACCEPT,
@@ -76,6 +77,7 @@ function QuickActionFaviconSettings(props: AppearanceSettingsProps) {
     <>
       <ToggleField
         label={translate('settings.quickActions.appearanceIconEnabled')}
+        presentation="segments"
         value={header.faviconEnabled}
         onChange={clearIcon}
       />
@@ -122,6 +124,7 @@ function QuickActionFaviconSettings(props: AppearanceSettingsProps) {
                 }}
               />
               <ProductActionButton
+                compact
                 tone="secondary"
                 disabled={busy}
                 onClick={() => input.current?.click()}
@@ -159,7 +162,16 @@ export function QuickActionHeaderSettings(props: AppearanceSettingsProps) {
       </p>
       <WindowHeaderSettings
         header={header ?? undefined}
-        onChange={(next) => update({ header: next ?? null })}
+        onChange={(next) =>
+          update({
+            header: next
+              ? {
+                  ...next,
+                  ...(header?.scaleMode === undefined ? {} : { scaleMode: header.scaleMode }),
+                }
+              : null,
+          })
+        }
         titleField={
           <div className="min-w-0 space-y-2">
             <SelectField
@@ -200,6 +212,12 @@ export function QuickActionHeaderSettings(props: AppearanceSettingsProps) {
         }
         faviconControls={<span />}
       />
+      {header && (
+        <WindowHeaderScaleField
+          value={header.scaleMode}
+          onChange={(scaleMode) => update({ header: { ...header, scaleMode } })}
+        />
+      )}
       {header?.kind === 'browser' ? <QuickActionFaviconSettings {...props} /> : null}
     </div>
   );

@@ -516,7 +516,13 @@ for (const viewport of [PRIMARY_BROWSER_VIEWPORTS[1]]) {
         .getByRole('button', { name: label('editor.scene.cameraFollowCursor'), exact: true });
       await expect(cursorChoice).toBeEnabled();
       await cursorChoice.click();
-      const scale = page.getByRole('textbox', {
+      await page
+        .getByRole('button', {
+          name: label('videoEditor.sidebar.motionScaleLabel'),
+          exact: true,
+        })
+        .click();
+      const scale = page.getByRole('spinbutton', {
         name: label('videoEditor.sidebar.motionScaleLabel'),
         exact: true,
       });
@@ -528,12 +534,8 @@ for (const viewport of [PRIMARY_BROWSER_VIEWPORTS[1]]) {
             (await readNativeVideoProject(page, fixture.project.id))?.motionRegions?.[0]?.scale
         )
         .toBe(2);
-      await chooseInspectorValue(
-        page,
-        page.locator('[data-ui="camera.composition"]'),
-        label('editor.scene.cameraComposition'),
-        label('editor.scene.cameraCompositionOff')
-      );
+      // A standard zoom follows the current camera policy; the composition selector belongs to 3D.
+      await expect(page.locator('[data-ui="camera.composition"]')).toHaveCount(0);
       await expect
         .poll(
           async () =>

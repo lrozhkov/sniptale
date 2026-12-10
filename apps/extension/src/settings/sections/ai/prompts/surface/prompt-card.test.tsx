@@ -80,9 +80,8 @@ it('renders prompt save failures inline and disables the save button while a pro
   expect(saveButton?.disabled).toBe(true);
 });
 
-it('forwards prompt edits, resize starts, and save requests', async () => {
+it('forwards prompt edits, reset, and save requests using SettingsDraftTextarea', async () => {
   const setValue = vi.fn();
-  const handleResizeStart = vi.fn();
   const handleSave = vi.fn().mockResolvedValue(undefined);
   const handleReset = vi.fn().mockResolvedValue(undefined);
   await renderUi(
@@ -94,27 +93,27 @@ it('forwards prompt edits, resize starts, and save requests', async () => {
         setValue,
         handleReset,
         handleSave,
-        handleResizeStart,
+        handleResizeStart: vi.fn(),
       }}
       descriptionKey="settings.aiProviders.globalPromptDescription"
       titleKey="settings.aiProviders.globalPromptTitle"
     />
   );
   const textarea = container?.querySelector('textarea');
-  const resizeHandle = container?.querySelector<HTMLElement>('.cursor-ns-resize');
+  expect(textarea?.rows).toBe(6);
+  expect(container?.querySelector('.settings-draft-textarea')).not.toBeNull();
+  expect(container?.querySelector('.cursor-ns-resize')).toBeNull();
   act(() => {
     if (textarea) {
       textarea.value = 'Changed';
       textarea.dispatchEvent(new Event('change', { bubbles: true }));
     }
-    resizeHandle?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     const buttons = Array.from(container?.querySelectorAll('button') ?? []);
     buttons
       .find((button) => button.title === translate('settings.aiProviders.globalPromptResetButton'))
       ?.click();
     buttons.find((button) => button.textContent === translate('common.actions.save'))?.click();
   });
-  expect(handleResizeStart).toHaveBeenCalledOnce();
   expect(handleReset).toHaveBeenCalledOnce();
   expect(handleSave).toHaveBeenCalledOnce();
 });

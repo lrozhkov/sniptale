@@ -42,6 +42,8 @@ class ElementMoveGesture {
       })
     | null = null;
   private suppressClick = false;
+  private moveFrame = 0;
+  private pendingPoint: Point | null = null;
   private readonly cursorClass = `sniptale-review-move-${crypto.randomUUID()}`;
   private cursorCleanup = () => {};
   cursor = (grabbing: boolean) => {
@@ -76,6 +78,7 @@ class ElementMoveGesture {
     const origin = this.gesture;
     if (!origin) return false;
     this.gesture = null;
+    this.clearPendingMove();
     this.cursor(false);
     this.suppressClick = origin.page;
     const owned = this.ownsTranslation(origin);
@@ -124,9 +127,14 @@ class ElementMoveGesture {
     event.preventDefault();
     event.stopImmediatePropagation();
   };
-  onPointermove = (event: PointerEvent, _view: Window, iframe?: HTMLIFrameElement) => {
+  private clearPendingMove() {
+    if (this.moveFrame) window.cancelAnimationFrame(this.moveFrame);
+    this.moveFrame = 0;
+    this.pendingPoint = null;
+  }
+  private applyMovePoint(point: Point) {
     const origin = this.gesture;
-    if (!origin || event.pointerId !== origin.pointer || !isTrustedPointerEvent(event)) return;
+    if (!origin) return;
     if (!this.args.target.isConnected) {
       this.cancel();
       return;
@@ -141,7 +149,6 @@ class ElementMoveGesture {
       this.cancel();
       return;
     }
-    const point = getViewportClientPoint(event.clientX, event.clientY, iframe);
     const delta = origin.coordinates.toLocal({
       x: point.x - origin.origin.x,
       y: point.y - origin.origin.y,
@@ -155,12 +162,42 @@ class ElementMoveGesture {
     this.apply({ value: `${position.x}px ${position.y}px`, priority: '' }, true);
     origin.ownedStyle = this.readInlineTranslation();
     this.args.onPosition(position);
+  }
+  private scheduleMoveFrame() {
+    if (this.moveFrame) return;
+    this.moveFrame = window.requestAnimationFrame(() => {
+      this.moveFrame = 0;
+      const point = this.pendingPoint;
+      this.pendingPoint = null;
+      if (point) {
+        // At most one canonical write in this display frame; subsequent events replace the sample.
+        this.applyMovePoint(point);
+        if (this.gesture) this.scheduleMoveFrame();
+      }
+    });
+  }
+  onPointermove = (event: PointerEvent, _view: Window, iframe?: HTMLIFrameElement) => {
+    const origin = this.gesture;
+    if (!origin || event.pointerId !== origin.pointer || !isTrustedPointerEvent(event)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    const point = getViewportClientPoint(event.clientX, event.clientY, iframe);
+    if (this.moveFrame) {
+      this.pendingPoint = point;
+    } else {
+      this.applyMovePoint(point);
+      if (this.gesture) this.scheduleMoveFrame();
+    }
   };
   onPointerup = (event: PointerEvent) => {
     if (!this.gesture || event.pointerId !== this.gesture.pointer || !isTrustedPointerEvent(event))
       return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const finalPoint = this.pendingPoint;
+    this.clearPendingMove();
+    if (finalPoint) this.applyMovePoint(finalPoint);
+    if (!this.gesture) return;
     if (
       !this.ownsTranslation(this.gesture) ||
       !this.gesture.coordinates.matches(readDesignReviewMoveCoordinates(this.args.target))
@@ -172,8 +209,6 @@ class ElementMoveGesture {
     this.gesture = null;
     this.cursor(false);
     this.args.finish();
-    event.preventDefault();
-    event.stopImmediatePropagation();
   };
   onPointercancel = (event: PointerEvent) => {
     if (event.pointerId === this.gesture?.pointer && isTrustedPointerEvent(event)) this.cancel();

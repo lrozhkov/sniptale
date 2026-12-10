@@ -83,6 +83,17 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
     ],
   },
   {
+    owner: 'gallery-trash-purge-admission',
+    productionFile: 'apps/extension/src/workflows/media-hub/trash.ts',
+    allowCrossOwner: true,
+    reason: 'Trash cleanup rechecks lifecycle after restore and source identity after replacement.',
+    testFiles: [
+      'apps/extension/src/workflows/media-hub/trash.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/trash.test.ts',
+      'apps/extension/src/composition/persistence/media-library/delete-cascade.test.ts',
+    ],
+  },
+  {
     owner: 'native-database-migrations',
     productionFile:
       'apps/extension/src/composition/persistence/infrastructure/indexed-db/database-migrations.ts',
@@ -142,6 +153,16 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
       'apps/extension/src/workflows/sync-transfer/native-residency.test.ts',
       'apps/extension/src/workflows/video-review/presentation-attachment.test.ts',
       'apps/extension/src/workflows/video-review/watermark-image.test.ts',
+    ],
+  },
+  {
+    owner: 'idle-orphan-maintenance',
+    productionFile:
+      'apps/extension/src/composition/persistence/asset-publication-recovery/audit.ts',
+    reason:
+      'Idle discovery requires proof for live writers, concurrent maintenance and pending intent replay.',
+    testFiles: [
+      'apps/extension/src/composition/persistence/asset-publication-recovery/maintenance.integration.test.ts',
     ],
   },
   {
@@ -314,6 +335,17 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
     ],
   },
   {
+    owner: 'shared-db-review-workspace-index-projection',
+    productionFile:
+      'apps/extension/src/composition/persistence/review-workspaces/index-projection.ts',
+    reason:
+      'Review workspace index projections run through the native indexed-row projection wrapper, ' +
+      'which enforces serialized write abort and queued-read refusal semantics.',
+    testFiles: [
+      'apps/extension/src/composition/persistence/infrastructure/indexed-db/indexed-row-projections.test.ts',
+    ],
+  },
+  {
     owner: 'shared-db-draft-candidate-selection',
     productionFile: 'apps/extension/src/composition/persistence/library-lifecycle/cleanup.ts',
     reason:
@@ -415,6 +447,18 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
       'apps/extension/src/composition/persistence/infrastructure/indexed-db/maintenance/provenance.ts',
     reason: 'Image workspace provenance maintenance is covered by focused maintenance tests.',
     testFiles: [
+      'apps/extension/src/composition/persistence/infrastructure/indexed-db/maintenance/provenance.test.ts',
+    ],
+  },
+  {
+    owner: 'shared-db-image-workspace-reads',
+    productionFile: 'apps/extension/src/composition/persistence/image-workspaces/read.ts',
+    reason: 'Compact cards and canonical per-original reads use the same Image source authority.',
+    testFiles: [
+      'apps/extension/src/composition/persistence/image-workspaces/catalogue.test.ts',
+      'apps/extension/src/composition/persistence/image-workspaces/index.test.ts',
+      'apps/extension/src/composition/persistence/image-aggregates/mutations.test.ts',
+      'apps/extension/src/composition/persistence/image-aggregates/mutations.history.integration.test.ts',
       'apps/extension/src/composition/persistence/infrastructure/indexed-db/maintenance/provenance.test.ts',
     ],
   },
@@ -541,8 +585,11 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
     owner: 'shared-db-media-library-provenance',
     productionFile: 'apps/extension/src/composition/persistence/media-library/index.library.ts',
     reason:
-      'Focused tests cover provenance, original visibility and synchronized source retention.',
+      'Focused tests cover provenance, original discovery, native backfill and stale deletion.',
     testFiles: [
+      'apps/extension/src/composition/persistence/infrastructure/indexed-db/source-style-admission.test.ts',
+      'apps/extension/src/composition/persistence/image-aggregates/mutations.history.integration.test.ts',
+      'apps/extension/src/composition/persistence/media-library/delete-cascade.test.ts',
       'apps/extension/src/composition/persistence/media-library/index.library.mutations.test.ts',
       'apps/extension/src/composition/persistence/media-library/index.library.provenance.test.ts',
       'apps/extension/src/composition/persistence/media-library/index.library.tags.test.ts',

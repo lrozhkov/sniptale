@@ -93,9 +93,13 @@ it('owns four compact linkable border groups without nested disclosures', () => 
   expect(root.textContent).toContain('Толщина');
   expect(root.textContent).toContain('Цвет рамки');
   const colorGroup = root.querySelector('[data-side-field-label="Цвет рамки"]');
-  expect(
-    colorGroup?.querySelector('[data-ui="content.design-review.side-values-compact"]')?.className
-  ).toContain('w-full');
+  const colorCompact = colorGroup?.querySelector(
+    '[data-ui="content.design-review.side-values-compact"]'
+  );
+  const colorLink = colorGroup?.querySelector('[data-side-link="all"]');
+  expect(colorCompact?.className).toContain('w-full');
+  expect(colorCompact?.parentElement?.parentElement).toBe(colorGroup);
+  expect(colorLink?.parentElement?.contains(colorCompact ?? null)).toBe(false);
   expect(colorGroup?.querySelector('[data-ui="shared.ui.color-selector.trigger"]')).not.toBeNull();
   expect(colorGroup?.querySelector('.basis-full')).toBeNull();
   expect(

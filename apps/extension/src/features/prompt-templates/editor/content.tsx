@@ -18,7 +18,12 @@ function renderPromptTemplateEditorFooter(args: {
 }) {
   return (
     <ProductModalFooter compact>
-      <ProductActionButton tone="secondary" onClick={args.onClose} disabled={args.isLoading}>
+      <ProductActionButton
+        tone="secondary"
+        compact
+        onClick={args.onClose}
+        disabled={args.isLoading}
+      >
         {translate('common.actions.cancel')}
       </ProductActionButton>
       <ProductActionButton
@@ -38,17 +43,63 @@ function renderPromptTemplateEditorFooter(args: {
 export function PromptTemplateEditorContent({
   isLoading = false,
   onClose,
+  renderContainer,
   submitError = null,
   template,
   state,
-}: Pick<PromptTemplateEditorProps, 'isLoading' | 'onClose' | 'submitError' | 'template'> & {
+}: Pick<
+  PromptTemplateEditorProps,
+  'isLoading' | 'onClose' | 'renderContainer' | 'submitError' | 'template'
+> & {
   state: ReturnType<typeof usePromptTemplateEditorState>;
 }) {
+  const title = template
+    ? translate('templates.editor.editTitle')
+    : translate('templates.editor.newTitle');
+  const closeTitle = translate('templates.editor.closeTitle');
+  const body = (
+    <ProductModalBody compact asForm onSubmit={state.actions.handleSubmit}>
+      <PromptTemplateEditorFields isLoading={isLoading} state={state} />
+      {submitError ? (
+        <div role="alert" className="sniptale-error-text">
+          {submitError}
+        </div>
+      ) : null}
+    </ProductModalBody>
+  );
+  const renderFooter = ({ requestClose }: { requestClose: () => void }) =>
+    renderPromptTemplateEditorFooter({
+      isLoading,
+      isSubmitDisabled: state.validation.isDisabled,
+      onClose: requestClose,
+      onSubmit: () => {
+        void state.actions.handleSubmit();
+      },
+    });
+
+  if (renderContainer) {
+    return (
+      <>
+        {renderContainer({
+          children: body,
+          closeTitle,
+          footer: renderFooter,
+          hasUnsavedChanges: state.hasUnsavedChanges,
+          isLoading,
+          onClose,
+          onKeyDown: state.actions.handleKeyDown,
+          title,
+        })}
+      </>
+    );
+  }
+
   return (
     <ProductModal
       width="480px"
       maxHeight="85vh"
       scrollable
+      closeOnBackdrop={!isLoading}
       backdropClassName="sniptale-ai-template-editor-backdrop"
       onClose={onClose}
       onKeyDown={state.actions.handleKeyDown}
@@ -56,28 +107,13 @@ export function PromptTemplateEditorContent({
     >
       <ProductModalHeader
         compact
-        title={
-          template
-            ? translate('templates.editor.editTitle')
-            : translate('templates.editor.newTitle')
-        }
+        title={title}
         onClose={onClose}
         disabled={isLoading}
-        closeTitle={translate('templates.editor.closeTitle')}
+        closeTitle={closeTitle}
       />
-
-      <ProductModalBody compact asForm onSubmit={state.actions.handleSubmit}>
-        <PromptTemplateEditorFields isLoading={isLoading} state={state} />
-        {submitError ? <div className="sniptale-error-text">{submitError}</div> : null}
-      </ProductModalBody>
-      {renderPromptTemplateEditorFooter({
-        isLoading,
-        isSubmitDisabled: state.validation.isDisabled,
-        onClose,
-        onSubmit: () => {
-          void state.actions.handleSubmit();
-        },
-      })}
+      {body}
+      {renderFooter({ requestClose: onClose })}
     </ProductModal>
   );
 }

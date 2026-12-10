@@ -9,6 +9,7 @@ vi.mock('../../../platform/i18n/catalog-transport', () => ({
 }));
 beforeAll(prepareScenarioTranslations);
 
+import { changeState } from '../test-support/guide-controls';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -120,8 +121,8 @@ it('edits one global music binding, preserves balances on replacement and remove
   });
   await fill('Volume', '45');
   await fill('Volume during narration', '15');
-  await click('Loop');
-  await click('Lower during narration');
+  await changeState(host, 'Music loop');
+  await changeState(host, 'Music ducking');
   expect(host.querySelector('input[aria-label="Volume during narration"]')).toBeNull();
   await click('From resources');
   await act(async () => host.querySelectorAll<HTMLButtonElement>('.tour-audio-name')[1]!.click());

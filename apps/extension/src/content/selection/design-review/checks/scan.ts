@@ -2,8 +2,9 @@ import { getComposedParent } from './composed-parent';
 import { isContentOwnedElement } from '../../../platform/dom-host';
 import { readCheckName } from './name';
 import { readCheckContrast } from './contrast';
+import type { AccessibilityCheckResult, AccessibilityOccurrence } from './accessibility';
+import { isReviewCheckRootAvailable, type ReviewCheckScope } from './scope';
 
-export type ReviewCheckScope = 'selected' | 'page';
 type ReviewCheckData =
   | { kind: 'missing-alt'; evidence: { attribute: 'alt' } }
   | { kind: 'missing-name' | 'missing-label'; evidence: { tag: string } }
@@ -18,8 +19,13 @@ type ReviewCheckData =
       kind: 'horizontal-overflow';
       evidence: { width: number; available: number; overflow: number };
     };
+export type ReviewCheckKind = ReviewCheckData['kind'];
 export type ReviewCheckFinding = ReviewCheckData & { id: string; target: Element; label: string };
+export type ReviewCheckActionFinding =
+  | ReviewCheckFinding
+  | (AccessibilityOccurrence & { target: Element });
 export interface ReviewCheckResult {
+  accessibility?: AccessibilityCheckResult;
   root: Element;
   scope: ReviewCheckScope;
   rootLabel: string;
@@ -29,6 +35,8 @@ export interface ReviewCheckResult {
   inspected: number;
   truncated: boolean;
   totalFindings: number;
+  /** Exact encountered counts, including occurrences beyond the retained-list cap. */
+  findingCounts?: Partial<Record<ReviewCheckKind, number>>;
   findings: ReviewCheckFinding[];
   skipped: {
     hidden: number;
@@ -44,41 +52,6 @@ const MAX_FINDINGS = 200;
 function reviewCheckTargetLabel(element: Element): string {
   const id = element.id.slice(0, 80);
   return `${element.localName}${id ? `#${id}` : ''}`;
-}
-export function isReviewCheckRootAvailable(root: Element): boolean {
-  try {
-    if (
-      isContentOwnedElement(root) ||
-      !root.isConnected ||
-      !root.ownerDocument.defaultView ||
-      root.ownerDocument.defaultView.document !== root.ownerDocument
-    )
-      return false;
-    let ancestor: Element | null = root;
-    for (let depth = 0; ancestor; depth += 1) {
-      if (
-        depth >= 128 ||
-        ancestor.hasAttribute('hidden') ||
-        ancestor.hasAttribute('inert') ||
-        ancestor.getAttribute('aria-hidden') === 'true'
-      )
-        return false;
-      const style = ancestor.ownerDocument.defaultView?.getComputedStyle(ancestor);
-      if (!style || style.display === 'none' || ['hidden', 'collapse'].includes(style.visibility))
-        return false;
-      ancestor = getComposedParent(ancestor);
-    }
-    let doc = root.ownerDocument;
-    for (let depth = 0; doc !== document; depth += 1) {
-      if (depth >= 10) return false;
-      const frame = doc.defaultView?.frameElement;
-      if (!frame?.isConnected || !doc.defaultView || doc.defaultView.document !== doc) return false;
-      doc = frame.ownerDocument;
-    }
-    return true;
-  } catch {
-    return false;
-  }
 }
 function nextElement(current: Element, root: Element, descend: boolean): Element | null {
   if (descend && current.firstElementChild) return current.firstElementChild;
@@ -207,6 +180,7 @@ function createScanResult(root: Element, scope: ReviewCheckScope, view: Window):
     inspected: 0,
     truncated: false,
     totalFindings: 0,
+    findingCounts: {},
     findings: [],
     skipped: { hidden: 0, owned: 0, boundaries: 0, unknownNames: 0, unknownContrast: 0 },
   };
@@ -215,6 +189,8 @@ function createScanResult(root: Element, scope: ReviewCheckScope, view: Window):
 function createScanContext(result: ReviewCheckResult): ScanContext {
   const add = (target: Element, finding: ReviewCheckData) => {
     result.totalFindings += 1;
+    const counts = (result.findingCounts ??= {});
+    counts[finding.kind] = (counts[finding.kind] ?? 0) + 1;
     if (result.findings.length < MAX_FINDINGS)
       result.findings.push({
         ...finding,

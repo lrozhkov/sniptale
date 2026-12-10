@@ -21,6 +21,7 @@ import {
   sceneBackgroundDriftRect,
 } from '../../features/video/project/scene/background-motion';
 import type { PreviewScene, PreviewSceneDimensions } from './preview-scene';
+import { prepareReviewMotionMaterial } from './prepared-motion-material';
 import type { createReviewBackgroundPainter } from './scene-background';
 import {
   reviewGpuContentLayers,
@@ -35,6 +36,18 @@ import {
 } from './gpu-preview-geometry';
 const identity: QuickEditHomography = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 const videoTopTextureEdge = { 0: 'top', 90: 'left', 180: 'bottom', 270: 'right' } as const;
+export const uniformBackgroundEdges = ['left', 'top', 'right', 'bottom'] as const;
+
+/** Transform sampled background pixels into the same window space in both scene executors. */
+export function reviewGpuBackgroundInverse(
+  layout: ReviewPresentedGeometry['layout'],
+  background: PreviewScene['background']
+): QuickEditHomography {
+  const motion = computeQuickEditSceneCamera(layout, background);
+  if (layout.spatial?.lockBackground || motion.backgroundScale === 1) return identity;
+  const scale = motion.backgroundScale;
+  return [1 / scale, 0, -motion.x / scale, 0, 1 / scale, -motion.y / scale, 0, 0, 1];
+}
 
 /** Admit a retained base only when drift is the sole time-dependent paint operation. */
 export function reviewGpuStaticBackgroundDrift(background: PreviewScene['background']) {
@@ -47,9 +60,91 @@ export function reviewGpuStaticBackgroundDrift(background: PreviewScene['backgro
     : null;
 }
 
+/** The wave changes sampling, not the static (possibly blurred) base artwork. */
+export function reviewGpuStaticBackgroundWave(background: PreviewScene['background']) {
+  return background.enabled &&
+    background.type !== 'solid' &&
+    background.motion?.mode === 'waves' &&
+    hasSceneBackgroundMotion(background.motion)
+    ? background.motion
+    : null;
+}
+
+export function reviewGpuBackgroundWaveSampling(
+  motion: NonNullable<ReturnType<typeof reviewGpuStaticBackgroundWave>>,
+  time: number,
+  rasterHeight: number
+) {
+  const frame = evaluateSceneBackgroundMotion(motion, time);
+  return { time: frame.time, amount: frame.amount, rasterHeight };
+}
+
+/** Keep the authored wave raster before applying the surrounding camera transform. */
+export function reviewGpuBackgroundWaveGroup(args: {
+  source: HTMLCanvasElement;
+  cache: NonNullable<GpuPreviewLayer['cache']>;
+  logical: PreviewSceneDimensions['canonical'];
+  raster: PreviewSceneDimensions['backing'];
+  motion: NonNullable<ReturnType<typeof reviewGpuStaticBackgroundWave>>;
+  time: number;
+}): GpuPreviewGroup {
+  return {
+    kind: 'group',
+    output: args.raster,
+    logical: args.logical,
+    layers: [
+      {
+        source: args.source,
+        cache: args.cache,
+        rect: { x: 0, y: 0, ...args.logical },
+        inverse: identity,
+        backgroundWave: reviewGpuBackgroundWaveSampling(args.motion, args.time, args.raster.height),
+      },
+    ],
+  };
+}
+
+/** Bind the original source plane and its adjacent header edge in both scene executors. */
+export function reviewGpuVideoFiltering({
+  scene,
+  geometry,
+  base,
+  header,
+  orientation,
+  sourceFilterReuseToken,
+  sourceFilterReuseMode,
+}: Pick<
+  Parameters<typeof buildReviewGpuScene>[0],
+  | 'scene'
+  | 'geometry'
+  | 'base'
+  | 'header'
+  | 'orientation'
+  | 'sourceFilterReuseToken'
+  | 'sourceFilterReuseMode'
+>): Pick<GpuPreviewLayer, 'imageFilters' | 'clampSourceEdges'> {
+  const stack = scene.sourceFilters;
+  if (!stack) return {};
+  const visibleVideo = base.visibleVideoRect ?? base.videoRect;
+  const clampTop = header && base.videoRect.y === visibleVideo.y && hasSourceImageFilters(stack);
+  return {
+    imageFilters: {
+      stack,
+      projectTime: geometry.resultTime,
+      logical: sourceImageFilterPlaneSize(scene.source, orientation?.rotation),
+      ...(sourceFilterReuseToken ? { reuseToken: sourceFilterReuseToken } : {}),
+      ...(sourceFilterReuseToken && sourceFilterReuseMode
+        ? { reuseMode: sourceFilterReuseMode }
+        : {}),
+    },
+    // The adjacent header owns the other side of this filtered texture edge.
+    ...(clampTop ? { clampSourceEdges: [videoTopTextureEdge[orientation?.rotation ?? 0]] } : {}),
+  };
+}
+
 /** Build one borrowed endpoint scene; the caller owns frames, primitives and GPU publication. */
 export async function buildReviewGpuScene(args: {
-  source: VideoFrame;
+  source: VideoFrame | GpuPreviewGroup;
   sampling?: ReviewExportSamplingFrame | null;
   scene: PreviewScene;
   geometry: ReviewPresentedGeometry;
@@ -58,7 +153,11 @@ export async function buildReviewGpuScene(args: {
   sourceFilterReuseToken?: object | undefined;
   sourceFilterReuseMode?: NonNullable<GpuPreviewLayer['imageFilters']>['reuseMode'];
   dimensions: PreviewSceneDimensions;
+  /** Announced annotation material raster, independent of the scalable draw target. */
+  annotationDimensions?: PreviewSceneDimensions;
   playback?: boolean;
+  prepareViewportText?: boolean;
+  shareMotionMaterial?: boolean;
   base: ReviewPresentedGeometry['layout'];
   radius: number;
   header: ImageBitmap | null;
@@ -67,10 +166,13 @@ export async function buildReviewGpuScene(args: {
     decoration: HTMLCanvasElement | null;
     rect: { x: number; y: number; width: number; height: number };
     backgroundRevision: number;
+    uniformBackground?: boolean;
     retainedDrift: boolean;
+    retainedWaveRaster?: PreviewSceneDimensions['backing'];
     backgroundSettings: PreviewScene['background'];
     backgroundImage?: ImageBitmap | null;
     decorationRevision: object;
+    sharedDecoration?: boolean;
   }>;
   painter: ReturnType<typeof createReviewBackgroundPainter>;
   image: ImageBitmap | null;
@@ -110,21 +212,7 @@ export async function buildReviewGpuScene(args: {
   } = args;
   const full = { x: 0, y: 0, ...dimensions.canonical };
 
-  const motion = computeQuickEditSceneCamera(currentGeometry.layout, currentScene.background);
-  const bgInverse: QuickEditHomography =
-    currentGeometry.layout.spatial?.lockBackground || motion.backgroundScale === 1
-      ? identity
-      : [
-          1 / motion.backgroundScale,
-          0,
-          -motion.x / motion.backgroundScale,
-          0,
-          1 / motion.backgroundScale,
-          -motion.y / motion.backgroundScale,
-          0,
-          0,
-          1,
-        ];
+  const bgInverse = reviewGpuBackgroundInverse(currentGeometry.layout, currentScene.background);
   const sameArtworkBackground =
     artwork.backgroundSettings === currentScene.background &&
     (artwork.backgroundImage === undefined || artwork.backgroundImage === image);
@@ -132,12 +220,19 @@ export async function buildReviewGpuScene(args: {
     artwork.retainedDrift && sameArtworkBackground
       ? reviewGpuStaticBackgroundDrift(currentScene.background)
       : null;
+  const wave =
+    artwork.retainedWaveRaster && sameArtworkBackground
+      ? reviewGpuStaticBackgroundWave(currentScene.background)
+      : null;
   const animatedEndpoint =
     currentScene.background.enabled &&
     hasSceneBackgroundMotion(currentScene.background.motion) &&
     currentGeometry.resultTime !== resultTime;
   const needsEndpointPaint =
-    !sameArtworkBackground || (!drift && (animatedEndpoint || artwork.retainedDrift));
+    !sameArtworkBackground ||
+    (!drift &&
+      !wave &&
+      (animatedEndpoint || artwork.retainedDrift || Boolean(artwork.retainedWaveRaster)));
   const endpointBackground = needsEndpointPaint
     ? primitives.raster('preview-gpu-transition-background', dimensions.backing, (context) => {
         const bgScale =
@@ -160,8 +255,19 @@ export async function buildReviewGpuScene(args: {
         });
       })
     : artwork.background;
+  const waveGroup =
+    wave && artwork.retainedWaveRaster
+      ? reviewGpuBackgroundWaveGroup({
+          source: artwork.background,
+          cache: { key: 'background', revision: artwork.backgroundRevision },
+          logical: dimensions.canonical,
+          raster: artwork.retainedWaveRaster,
+          motion: wave,
+          time: currentGeometry.resultTime,
+        })
+      : undefined;
   const bg: GpuPreviewLayer = {
-    source: endpointBackground,
+    source: waveGroup ?? endpointBackground,
     rect: drift
       ? sceneBackgroundDriftRect(
           evaluateSceneBackgroundMotion(drift, currentGeometry.resultTime),
@@ -170,8 +276,11 @@ export async function buildReviewGpuScene(args: {
         )
       : full,
     inverse: bgInverse,
+    ...(!needsEndpointPaint && artwork.uniformBackground
+      ? { clampSourceEdges: uniformBackgroundEdges }
+      : {}),
     ...(drift ? { clip: { rect: full, radius: 0, shape: 'hard-rect' as const } } : {}),
-    ...(needsEndpointPaint
+    ...(needsEndpointPaint || waveGroup
       ? {}
       : { cache: { key: 'background', revision: artwork.backgroundRevision } }),
   };
@@ -184,11 +293,6 @@ export async function buildReviewGpuScene(args: {
   });
   const cursor = projectCursorArtwork(resolvedCursor, base.videoRect, currentScene.source.height);
   const visibleVideo = base.visibleVideoRect ?? base.videoRect;
-  const clampVideoTop =
-    header &&
-    base.videoRect.y === visibleVideo.y &&
-    currentScene.sourceFilters &&
-    hasSourceImageFilters(currentScene.sourceFilters);
   const originalLayers: GpuPreviewLayer[] = [
     ...(artwork.decoration
       ? [
@@ -196,7 +300,11 @@ export async function buildReviewGpuScene(args: {
             source: artwork.decoration,
             rect: artwork.rect,
             inverse: identity,
-            cache: { key: 'decoration', revision: artwork.decorationRevision },
+            cache: {
+              key: 'decoration',
+              revision: artwork.decorationRevision,
+              ...(artwork.sharedDecoration ? { deviceShared: true as const } : {}),
+            },
           },
         ]
       : []),
@@ -219,30 +327,10 @@ export async function buildReviewGpuScene(args: {
       : []),
     {
       source,
-      ...(currentScene.sourceFilters
-        ? {
-            imageFilters: {
-              stack: currentScene.sourceFilters,
-              projectTime: currentGeometry.resultTime,
-              logical: sourceImageFilterPlaneSize(currentScene.source, orientation?.rotation),
-              ...(args.sourceFilterReuseToken
-                ? {
-                    reuseToken: args.sourceFilterReuseToken,
-                    ...(args.sourceFilterReuseMode
-                      ? { reuseMode: args.sourceFilterReuseMode }
-                      : {}),
-                  }
-                : {}),
-            },
-          }
-        : {}),
+      ...reviewGpuVideoFiltering(args),
       rect: base.videoRect,
       inverse: identity,
       ...(orientation ? { orientation } : {}),
-      // The adjacent header owns the other side of this filtered texture edge.
-      ...(clampVideoTop
-        ? { clampSourceEdges: [videoTopTextureEdge[orientation?.rotation ?? 0]] }
-        : {}),
       clip: { rect: base.windowRect, radius },
     },
   ];
@@ -342,7 +430,13 @@ export async function buildReviewGpuScene(args: {
     kind: 'group',
     output: dimensions.backing,
     logical: dimensions.canonical,
-    layers: exposure,
+    layers:
+      args.shareMotionMaterial &&
+      !args.sampling &&
+      !cameraOverride &&
+      !(currentScene.sourceFilters && hasSourceImageFilters(currentScene.sourceFilters))
+        ? prepareReviewMotionMaterial(exposure, dimensions)
+        : exposure,
   };
   const rawMain: GpuPreviewGroup = {
     kind: 'group',
@@ -420,10 +514,12 @@ export async function buildReviewGpuScene(args: {
   const overlays = await reviewGpuContentLayers({
     scene: currentScene,
     dimensions,
+    ...(args.annotationDimensions ? { annotationDimensions: args.annotationDimensions } : {}),
     base,
     geometry: currentGeometry,
     annotationTextTime: resultTime,
     includeAnnotationText: !args.omitAnnotationText,
+    prepareViewportText: args.prepareViewportText === true,
     sourceTime,
     fps: fps ?? 30,
     original,

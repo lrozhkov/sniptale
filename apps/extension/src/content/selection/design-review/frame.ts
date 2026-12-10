@@ -124,7 +124,8 @@ export function showDesignReviewFrame(
   element: Element,
   selected = false,
   immediate = false,
-  candidate: Element | null = null
+  candidate: Element | null = null,
+  hideSelected = false
 ): void {
   const frame = ensureDesignReviewFrame();
   frame.dataset['state'] = selected ? 'selected' : 'hover';
@@ -134,8 +135,8 @@ export function showDesignReviewFrame(
   frame.style.border = selected ? '2px solid #000000' : DESIGN_REVIEW_BORDER;
   frame.style.background = selected ? 'transparent' : DESIGN_REVIEW_FILL;
   const rect = applyDesignReviewFrameRect(frame, element);
-  frame.style.display = 'block';
-  positionSummary(frame, rect);
+  frame.style.display = selected && hideSelected ? 'none' : 'block';
+  if (!selected || !hideSelected) positionSummary(frame, rect);
   if (selected && candidate?.isConnected && candidate !== element) {
     if (!designReviewCandidateFrame?.isConnected) {
       designReviewCandidateFrame = createDesignReviewFrame();

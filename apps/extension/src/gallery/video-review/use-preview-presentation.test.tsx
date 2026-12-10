@@ -16,10 +16,16 @@ import {
 import { DEFAULT_QUICK_PREVIEW_PREFERENCES } from '../../features/video/preview/quick-preferences';
 import { createCanvasComment } from '../../features/video/review/comments';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { REVIEW_KEY_DEFAULT } from '../../features/video/project/action-feedback/key-animation';
 import { REVIEW_CLICK_DEFAULT } from '../../features/video/review/advanced/click-animation';
 import { createNeutralPresentationSettings } from '../../features/video/review/advanced/presentation';
 import { planReviewPresentationSequence } from '../../features/video/review/presentation-sequence';
+import { createQuickEditWatermark } from '../../features/video/project/scene/watermark';
+import {
+  createQuickEditBorder,
+  createQuickEditSpotlight,
+} from '../../features/video/project/scene/focus-appearance';
 import { ReviewStagePresentationFeedback } from './stage-presentation';
 
 const io = vi.hoisted(() => ({
@@ -39,7 +45,8 @@ const io = vi.hoisted(() => ({
 vi.mock('../../workflows/video-review/render-preview', () => ({
   createReviewPreviewRenderer: io.factory,
 }));
-vi.mock('../../workflows/video-review/preview-render-resources', () => ({
+vi.mock('../../workflows/video-review/preview-render-resources', async (original) => ({
+  ...(await original<typeof import('../../workflows/video-review/preview-render-resources')>()),
   createPreviewRenderResources: () => ({
     replaceLimits: io.limits,
     bytes: io.bytes,
@@ -78,6 +85,8 @@ const assets = {
 };
 
 beforeEach(() => {
+  // The mocked compositor exercises the fallback presentation contract.
+  vi.stubEnv('VITE_SNIPTALE_GALLERY_PREPARED_PREVIEW', '0');
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   time = 0;
@@ -170,6 +179,7 @@ afterEach(async () => {
   vi.resetAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 function Harness() {
   hookRenders++;
@@ -195,6 +205,50 @@ const step = async (value: number) => {
     await Promise.resolve();
   });
 };
+
+it('registers one visual start owner and releases it when the mounted presentation changes source', async () => {
+  const unregister = vi.fn();
+  const register = vi.fn(() => unregister);
+  props.registerVisualStart = register;
+  await render();
+  expect(register).toHaveBeenCalledOnce();
+  props = { ...props, preparingPlayback: true };
+  await render();
+  props = { ...props, preparingPlayback: false, playing: true };
+  await render();
+  expect(register).toHaveBeenCalledOnce();
+  expect(unregister).not.toHaveBeenCalled();
+  props = { ...props, sourceIdentity: 'replacement' };
+  await render();
+  expect(unregister).toHaveBeenCalledOnce();
+  expect(register).toHaveBeenCalledTimes(2);
+});
+
+it('uses one playing-quality scene generation across visual preparation and running clock', () => {
+  const input = {
+    ...props,
+    registerVisualStart: vi.fn(() => vi.fn()),
+    preferences: { ...props.preferences, pausedQuality: 'detailed' as const },
+  };
+  const paused = resolvePresentationDescription(input, {}, null, false, null);
+  const preparing = resolvePresentationDescription(
+    { ...input, preparingPlayback: true },
+    {},
+    null,
+    false,
+    paused
+  );
+  const playing = resolvePresentationDescription(
+    { ...input, playing: true },
+    {},
+    null,
+    false,
+    preparing
+  );
+  expect(preparing.generation).toBe(paused.generation + 1);
+  expect(playing).toBe(preparing);
+  expect(playing.description).toBe(preparing.description);
+});
 
 it('preserves Current mode and allocates no manual renderer for an FPS readout', async () => {
   props.preferences = { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, showFrameRate: true };
@@ -478,6 +532,64 @@ it('drains an in-flight frame without publishing it when inspector priority star
   expect(releases[0]).toHaveBeenCalledOnce();
 });
 
+it.each(['device-failed', 'unavailable'] as const)(
+  'reopens the GPU on the next Play only for a lost device (%s)',
+  async (fallback) => {
+    const draw = io.render.getMockImplementation()!;
+    let failed = fallback === 'unavailable';
+    io.render.mockImplementation((...args: unknown[]) => {
+      const completed = draw(...args);
+      return failed && io.factory.mock.calls.length === 1
+        ? { ...completed, renderer: { backend: 'legacy', fallback } }
+        : {
+            ...completed,
+            outputKind: 'gpu-surface',
+            renderer: { backend: 'gpu' },
+            isRetiredProvider: () => false,
+          };
+    });
+    const front = () => props.host.current!.querySelector('canvas[data-preview-front="true"]');
+    props.playing = true;
+    await render();
+    await step(0);
+    expect(result.status.renderer).toEqual(
+      failed ? { backend: 'legacy', fallback } : { backend: 'gpu' }
+    );
+
+    failed = true;
+    for (const now of [40, 80]) {
+      props.video.current!.currentTime += 0.04;
+      await step(now);
+    }
+    expect(result.status.renderer).toEqual({ backend: 'legacy', fallback });
+    expect(io.factory).toHaveBeenCalledOnce();
+
+    props = { ...props, playing: false, pausedSourceTime: 1.4, pausedResultTime: 1.15 };
+    props.video.current!.currentTime = 1.4;
+    await render();
+    await step(120);
+    const fallbackFront = front();
+    expect(fallbackFront).not.toBeNull();
+    expect(io.dispose).not.toHaveBeenCalled();
+
+    props = { ...props, playing: true };
+    await render();
+    expect(front()).toBe(fallbackFront);
+    props.video.current!.currentTime = 1.44;
+    await step(160);
+    expect(io.render.mock.lastCall![1].sourceTime).toBeCloseTo(1.44, 6);
+    if (fallback === 'device-failed') {
+      expect(io.factory).toHaveBeenCalledTimes(2);
+      expect(io.dispose).toHaveBeenCalledOnce();
+      expect(result.status.renderer).toEqual({ backend: 'gpu' });
+    } else {
+      expect(io.factory).toHaveBeenCalledOnce();
+      expect(io.dispose).not.toHaveBeenCalled();
+      expect(result.status.renderer).toEqual({ backend: 'legacy', fallback });
+    }
+  }
+);
+
 it('does not capture stale source pixels after asynchronous preparation finishes for a replaced source', async () => {
   let resolve!: (value: unknown) => void;
   io.prepare.mockImplementationOnce(
@@ -616,6 +728,73 @@ it('updates native FPS output without rendering the presentation owner', async (
   expect(result.frameStatistics).not.toBe(source);
   expect(source.read().nativeVideoFPS).toBeNull();
   expect(host.querySelector('output')?.textContent).toBe('— FPS');
+});
+
+it('keeps new camera frames out of React while the ready status stays the same', async () => {
+  const settings = createQuickEditWebcam('camera', { width: 2, height: 2 }, props.canonical);
+  const capture = vi.fn();
+  io.camera.mockImplementation((_video, _asset, _settings, events) => ({
+    captureFrame: capture.mockImplementation(async ({ resultTime }) => {
+      events.ready(true);
+      return {
+        status: 'ready',
+        frame: {
+          allocationBytes: 16,
+          representedMediaTime: resultTime,
+          generation: 1,
+          source: { width: 2, height: 2 },
+          placement: settings.placement,
+          drawable: { draw: vi.fn() },
+          release: vi.fn(),
+        },
+      };
+    }),
+    canOverlapCapture: false,
+    prepareHiddenFrame: vi.fn(),
+    cancelWarmFrame: vi.fn(),
+    dispose: vi.fn(),
+  }));
+  props.playing = true;
+  props.scene.webcam = settings;
+  props.webcam = {
+    settings,
+    disabled: false,
+    editor: {
+      selection: { kind: 'webcam' },
+      placement: settings.placement,
+      crop: { zoom: 1, panX: 0, panY: 0 },
+      resourceAttempt: 0,
+      place: vi.fn(),
+      retry: vi.fn(),
+      selectVisible: vi.fn(),
+      time: 1.25,
+      sourceTime: 1.25,
+    },
+  };
+  await render();
+  const events = io.camera.mock.lastCall![3];
+  await act(async () => events.loaded(10));
+  await step(0);
+  props.video.current!.currentTime = 1.274567;
+  await step(40);
+  expect(result.status.phase).toBe('ready');
+  expect(result.webcamManual.ready).toBe(true);
+  const ownerRenders = hookRenders;
+  const captureCount = capture.mock.calls.length;
+  const renderCount = io.render.mock.calls.length;
+  for (const now of [80, 120, 160]) {
+    props.video.current!.currentTime = 1.234567 + now / 1000;
+    await step(now);
+  }
+  expect(capture.mock.calls.length - captureCount).toBe(3);
+  expect(io.render.mock.calls.length - renderCount).toBe(3);
+  expect(io.render.mock.lastCall![1].camera.representedMediaTime).toBeCloseTo(1.144567, 6);
+  expect(hookRenders - ownerRenders).toBe(0);
+
+  await act(async () => events.ready(false));
+  expect(result.webcamManual.ready).toBe(false);
+  await act(async () => events.ready(true));
+  expect(result.webcamManual.ready).toBe(true);
 });
 
 it('reports native video cadence separately without a compositor when only the readout is enabled', async () => {
@@ -887,7 +1066,7 @@ it('waits for attached background publication and resumes the same paused frame 
   const front = props.host.current!.firstElementChild;
   props = {
     ...props,
-    backgroundPending: true,
+    assetsPending: true,
     scene: {
       ...props.scene,
       background: {
@@ -904,12 +1083,115 @@ it('waits for attached background publication and resumes the same paused frame 
   expect(io.prepare).toHaveBeenCalledOnce();
   expect(result.status.phase).toBe('pending');
   expect(props.host.current!.firstElementChild).toBe(front);
-  props = { ...props, backgroundPending: false };
+  props = { ...props, assetsPending: false };
   await render();
   await step(100);
   expect(io.prepare).toHaveBeenCalledTimes(2);
   expect(result.status.phase).toBe('ready');
   expect(props.video.current!.currentTime).toBe(1.234567);
+});
+
+it('keeps the paused frame until the watermark image is published and then renders it', async () => {
+  showReadout = true;
+  const phases: string[] = [];
+  let published = false;
+  const defaultPrepare = io.prepare.getMockImplementation()!;
+  io.prepare.mockImplementation((scene, dimensions, signal) => {
+    if (scene.watermark?.mode === 'image' && !published) {
+      return Promise.reject(new Error('asset-missing'));
+    }
+    return defaultPrepare(scene, dimensions, signal);
+  });
+  props = {
+    ...props,
+    onStatistics: (status) => phases.push(status.phase),
+  };
+  await render();
+  await step(0);
+  const front = props.host.current!.firstElementChild;
+  expect(result.status.phase).toBe('ready');
+
+  props = {
+    ...props,
+    assetsPending: true,
+    scene: {
+      ...props.scene,
+      watermark: {
+        ...createQuickEditWatermark(''),
+        mode: 'image',
+        image: {
+          assetId: 'project-asset:watermark-png',
+          width: 64,
+          height: 64,
+          size: 0.2,
+          opacity: 1,
+        },
+      },
+    },
+  };
+  await render();
+  await step(50);
+  expect(io.prepare).toHaveBeenCalledOnce();
+  expect(result.status.phase).toBe('pending');
+  expect(props.host.current!.firstElementChild).toBe(front);
+  expect(phases).not.toContain('failed');
+  expect(host.querySelector('[data-ui="gallery.videoReview.previewFailure"]')).toBeNull();
+
+  published = true;
+  props = { ...props, assetsPending: false };
+  await render();
+  await step(100);
+  expect(io.prepare).toHaveBeenCalledTimes(2);
+  expect(result.status.phase).toBe('ready');
+  expect(phases).not.toContain('failed');
+  expect(host.querySelector('[data-ui="gallery.videoReview.previewFailure"]')).toBeNull();
+  expect(props.video.current!.currentTime).toBe(1.234567);
+});
+
+it('surfaces terminal watermark asset unavailability when not pending and recovers on explicit retry', async () => {
+  showReadout = true;
+  let available = false;
+  const defaultPrepare = io.prepare.getMockImplementation()!;
+  io.prepare.mockImplementation((scene, dimensions, signal) => {
+    if (scene.watermark?.mode === 'image' && !available) {
+      return Promise.reject(new Error('asset-missing'));
+    }
+    return defaultPrepare(scene, dimensions, signal);
+  });
+  await render();
+  await step(0);
+  expect(result.status.phase).toBe('ready');
+
+  props = {
+    ...props,
+    assetsPending: false,
+    scene: {
+      ...props.scene,
+      watermark: {
+        ...createQuickEditWatermark(''),
+        mode: 'image',
+        image: {
+          assetId: 'project-asset:missing-watermark',
+          width: 64,
+          height: 64,
+          size: 0.2,
+          opacity: 1,
+        },
+      },
+    },
+  };
+  await render();
+  await step(50);
+  expect(io.prepare).toHaveBeenCalledTimes(2);
+  expect(result.status.phase).toBe('failed');
+  expect(host.querySelector('[data-ui="gallery.videoReview.previewFailure"]')).not.toBeNull();
+
+  available = true;
+  act(() => result.retry());
+  await step(100);
+  expect(io.prepare).toHaveBeenCalledTimes(3);
+  expect(result.status.phase).toBe('ready');
+  expect(host.querySelector('[data-ui="gallery.videoReview.previewFailure"]')).toBeNull();
 });
 
 it('does not publish again when persistence only reorders scene properties', async () => {
@@ -1076,6 +1358,103 @@ it('coalesces only one annotation draft while retaining every unrelated source a
   ).toBe(false);
 });
 
+it.each(['border', 'spotlight'] as const)(
+  'coalesces only the selected %s area during a paused gesture',
+  (kind) => {
+    const region = createQuickEditZoomRegion({ id: 'moving-area', at: 0, duration: 5 });
+    const area =
+      kind === 'border'
+        ? createQuickEditBorder()
+        : { ...createQuickEditSpotlight(), effect: 'magnify' as const };
+    const selected = { ...region, [kind]: area };
+    const other = { ...selected, id: 'other-area' };
+    const input = {
+      ...props,
+      scene: { ...props.scene, zoomRegions: [selected, other] },
+      focusAreaGesture: { id: selected.id, kind, sequence: 1 },
+    };
+    const describe = (value: ReviewPreviewPresentationInput, interacting = true) =>
+      resolvePresentationDescription(value, {}, null, interacting, null).description;
+    const first = describe(input);
+    const moved = { ...selected, [kind]: { ...area, area: { ...area.area, x: 0.4 } } };
+    const next = { ...input, scene: { ...input.scene, zoomRegions: [moved, other] } };
+    expect(canCoalescePresentationInteraction(first, describe(next))).toBe(true);
+    for (const changed of [
+      { ...next, seekRevision: 1 },
+      { ...next, pausedResultTime: 2 },
+      { ...next, sourceIdentity: 'different recording' },
+      { ...next, css: { width: 900, height: 600 } },
+      { ...next, focusAreaGesture: { id: other.id, kind, sequence: 1 } },
+      { ...next, focusAreaGesture: { id: selected.id, kind, sequence: 2 } },
+      { ...next, scene: { ...next.scene, zoomRegions: [{ ...moved, end: 6 }, other] } },
+      { ...next, scene: { ...next.scene, zoomRegions: [moved, { ...moved, id: other.id }] } },
+    ])
+      expect(canCoalescePresentationInteraction(first, describe(changed))).toBe(false);
+    expect(canCoalescePresentationInteraction(first, describe(next, false))).toBe(false);
+  }
+);
+
+it('coalesces the dragged border key across its projected cut slices', () => {
+  const border = createQuickEditBorder();
+  const base = createQuickEditZoomRegion({ id: 'authored', at: 0, duration: 5 });
+  const region = {
+    ...base,
+    border,
+    keys: [
+      { id: 'selected', family: 'border' as const, at: 0, border },
+      { id: 'following', family: 'border' as const, at: 1, border },
+    ],
+  };
+  const slice = { ...region, id: 'authored:slice:1', start: 2.5 };
+  const unrelated = { ...base, id: 'authored:slice:other', border };
+  const movedBorder = { ...border, area: { ...border.area, x: 0.4 } };
+  const movedKey = { ...region.keys[0]!, border: movedBorder };
+  const moved = { ...region, border: movedBorder, keys: [movedKey, region.keys[1]!] };
+  const movedSlice = { ...slice, border: movedBorder, keys: moved.keys };
+  const gesture = {
+    id: region.id,
+    projectedRegionIds: [region.id, slice.id],
+    keyId: movedKey.id,
+    kind: 'border' as const,
+    sequence: 1,
+  };
+  const describe = (
+    zoomRegions: ReviewPreviewPresentationInput['scene']['zoomRegions'],
+    focusAreaGesture = gesture
+  ) =>
+    resolvePresentationDescription(
+      {
+        ...props,
+        scene: { ...props.scene, zoomRegions },
+        focusAreaGesture,
+      },
+      {},
+      null,
+      true,
+      null
+    ).description;
+  const first = describe([region, slice, unrelated]);
+  expect(canCoalescePresentationInteraction(first, describe([moved, movedSlice, unrelated]))).toBe(
+    true
+  );
+  for (const changed of [
+    describe([moved, movedSlice, { ...unrelated, border: movedBorder }]),
+    describe([moved, { ...movedSlice, start: 2.75 }, unrelated]),
+    describe([
+      { ...moved, keys: [movedKey, { ...region.keys[1]!, border: movedBorder }] },
+      movedSlice,
+      unrelated,
+    ]),
+    describe([
+      { ...moved, border: { ...border, area: { ...border.area, x: 0.2 } } },
+      movedSlice,
+      unrelated,
+    ]),
+    describe([moved, movedSlice, unrelated], { ...gesture, keyId: 'following' }),
+  ])
+    expect(canCoalescePresentationInteraction(first, changed)).toBe(false);
+});
+
 it('refreshes a paused frame when only the transition scope changes', () => {
   const describe = resolvePresentationDescription;
   const range = { id: 'scope', start: 1, end: 3, requestedStart: 1, requestedEnd: 3 };
@@ -1200,3 +1579,332 @@ it('uses manual preview for separable cursor overrides and native preview for in
   });
   expect(result.active).toBe(true);
 });
+
+it('settles a paused frame stopped inside a cut instead of keeping preview updating indefinitely', async () => {
+  showReadout = true;
+  let position: ReturnType<NonNullable<ReviewPreviewPresentationInput['readPosition']>> = {
+    epoch: 1,
+    mapRevision: 1,
+    resultTime: props.pausedResultTime,
+    source: {
+      kind: 'video',
+      sourceTime: props.pausedSourceTime,
+      mediaTime: props.pausedSourceTime,
+      segmentId: 'video:0',
+    },
+    media: { sourceId: props.sourceIdentity, time: props.pausedSourceTime },
+  };
+  props.readPosition = () => position;
+
+  await render();
+  await step(0);
+  expect(result.status.phase).toBe('ready');
+  expect(io.render).toHaveBeenCalledOnce();
+  expect(host.querySelector('[data-ui="gallery.videoReview.previewWaiting"]')).toBeNull();
+
+  position = {
+    epoch: 2,
+    mapRevision: 1,
+    resultTime: null,
+    source: null,
+    media: { sourceId: props.sourceIdentity, time: 3 },
+  };
+  props.video.current!.currentTime = 3;
+  props = {
+    ...props,
+    playing: false,
+    pausedSourceTime: 3,
+    pausedResultTime: 2,
+    seekRevision: 1,
+    sourceToResult: () => null,
+    readPosition: () => position,
+  };
+  await render();
+  await step(50);
+  act(() => {
+    props.video.current!.dispatchEvent(new Event('seeked'));
+    props.video.current!.dispatchEvent(new Event('timeupdate'));
+  });
+  await step(100);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1100);
+  });
+
+  expect(result.status.phase).toBe('ready');
+  expect(io.render).toHaveBeenCalledTimes(2);
+  expect(io.render.mock.lastCall![1]).toMatchObject({ sourceTime: 3, resultTime: 2 });
+  expect(host.querySelector('[data-ui="gallery.videoReview.previewWaiting"]')).toBeNull();
+  expect(ticks.size).toBe(0);
+
+  act(() => {
+    props.video.current!.dispatchEvent(new Event('timeupdate'));
+  });
+  await step(1250);
+  expect(result.status.phase).toBe('ready');
+  expect(io.render).toHaveBeenCalledTimes(2);
+  expect(ticks.size).toBe(0);
+});
+
+it('coalesces paused radius gestures on the interactive raster and settles detailed on release', async () => {
+  const baseline: ReviewAnnotationEffect = {
+    id: 'radius-callout',
+    snapshotId: 'effect:callout',
+    enabled: true,
+    start: 0,
+    end: 4,
+    attachment: 'content',
+    order: 0,
+    transform: { x: 0.1, y: 0.1, width: 0.3, height: 0.2, rotation: 0 },
+    controls: { radius: 8 },
+  };
+  const withRadius = (radius: number) => ({
+    ...props.scene,
+    annotationEffects: {
+      lane: {
+        enabled: true,
+        instances: [{ ...baseline, controls: { radius } }],
+      },
+      snapshots: [],
+      segments: [],
+    },
+  });
+  const phases: string[] = [];
+  props = {
+    ...props,
+    preferences: { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, pausedQuality: 'detailed' },
+    css: { width: 100, height: 50 },
+    interacting: false,
+    scene: withRadius(8),
+    onStatistics: (status) => phases.push(status.phase),
+  };
+
+  await render();
+  await step(0);
+  expect(result.status.phase).toBe('ready');
+  expect(io.prepare).toHaveBeenCalledTimes(1);
+  expect(io.prepare.mock.calls[0]![1].backing).toEqual({ width: 200, height: 100 });
+  expect(io.prepare.mock.calls[0]![0].annotationEffects.lane.instances[0].controls.radius).toBe(8);
+  const initialFront = props.host.current!.querySelector('canvas[data-preview-front="true"]');
+  expect(initialFront).not.toBeNull();
+
+  props = {
+    ...props,
+    annotationGesture: baseline,
+    scene: withRadius(10),
+  };
+  await render();
+  await step(50);
+  expect(result.status.phase).toBe('ready');
+  expect(io.prepare).toHaveBeenCalledTimes(2);
+  expect(io.prepare.mock.calls[1]![1].backing).toEqual({ width: 100, height: 50 });
+  expect(io.prepare.mock.calls[1]![0].annotationEffects.lane.instances[0].controls.radius).toBe(10);
+  const gestureFront = props.host.current!.querySelector('canvas[data-preview-front="true"]');
+  expect(gestureFront).not.toBeNull();
+  expect(gestureFront).not.toBe(initialFront);
+  expect(releases[0]).toHaveBeenCalledOnce();
+  expect(releases[1]).not.toHaveBeenCalled();
+
+  const compose = io.render.getMockImplementation()!;
+  const firstStepGate = Promise.withResolvers<void>();
+  io.render.mockImplementationOnce(async (...args) => {
+    const completed = compose(...args);
+    await firstStepGate.promise;
+    return completed;
+  });
+
+  phases.length = 0;
+  const rendersBeforeSteps = hookRenders;
+
+  props = { ...props, scene: withRadius(12) };
+  await render();
+  expect(result.status.phase).toBe('ready');
+  expect(phases).not.toContain('pending');
+  expect(hookRenders).toBe(rendersBeforeSteps + 1);
+  expect(props.host.current!.querySelector('canvas[data-preview-front="true"]')).toBe(gestureFront);
+
+  await step(100);
+  expect(io.prepare).toHaveBeenCalledTimes(3);
+  expect(io.prepare.mock.calls[2]![1].backing).toEqual({ width: 100, height: 50 });
+  expect(io.prepare.mock.calls[2]![0].annotationEffects.lane.instances[0].controls.radius).toBe(12);
+  expect(io.render).toHaveBeenCalledTimes(3);
+  const inFlightSignal = io.render.mock.lastCall![2] as AbortSignal;
+  expect(inFlightSignal.aborted).toBe(false);
+
+  props = { ...props, scene: withRadius(16) };
+  await render();
+  expect(result.status.phase).toBe('ready');
+  expect(phases).not.toContain('pending');
+  expect(hookRenders).toBe(rendersBeforeSteps + 2);
+  expect(inFlightSignal.aborted).toBe(false);
+
+  props = { ...props, scene: withRadius(20) };
+  await render();
+  expect(result.status.phase).toBe('ready');
+  expect(phases).not.toContain('pending');
+  expect(hookRenders).toBe(rendersBeforeSteps + 3);
+  expect(inFlightSignal.aborted).toBe(false);
+
+  await act(async () => {
+    firstStepGate.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(releases[1]).toHaveBeenCalledOnce();
+  expect(releases[2]).not.toHaveBeenCalled();
+
+  const staleGestureGate = Promise.withResolvers<void>();
+  io.render.mockImplementationOnce(async (...args) => {
+    const completed = compose(...args);
+    await staleGestureGate.promise;
+    return completed;
+  });
+  await step(150);
+  expect(io.prepare).toHaveBeenCalledTimes(4);
+  expect(io.prepare.mock.calls[3]![1].backing).toEqual({ width: 100, height: 50 });
+  expect(io.prepare.mock.calls[3]![0].annotationEffects.lane.instances[0].controls.radius).toBe(20);
+  const preparedRadii = io.prepare.mock.calls.map(
+    ([scene]) => scene.annotationEffects.lane.instances[0].controls.radius
+  );
+  expect(preparedRadii).toEqual([8, 10, 12, 20]);
+  const staleSignal = io.render.mock.lastCall![2] as AbortSignal;
+  expect(staleSignal.aborted).toBe(false);
+  const staleRelease = releases.at(-1)!;
+  const frontBeforeRelease = props.host.current!.querySelector('canvas[data-preview-front="true"]');
+
+  props = { ...props, annotationGesture: undefined, scene: withRadius(20) };
+  await render();
+  expect(staleSignal.aborted).toBe(true);
+  await act(async () => {
+    staleGestureGate.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(staleRelease).toHaveBeenCalledOnce();
+  expect(props.host.current!.querySelector('canvas[data-preview-front="true"]')).toBe(
+    frontBeforeRelease
+  );
+
+  await step(200);
+  expect(io.prepare).toHaveBeenCalledTimes(5);
+  expect(io.prepare.mock.calls[4]![1].backing).toEqual({ width: 200, height: 100 });
+  expect(io.prepare.mock.calls[4]![0].annotationEffects.lane.instances[0].controls.radius).toBe(20);
+  expect(result.status.phase).toBe('ready');
+  expect(releases[2]).toHaveBeenCalledOnce();
+  expect(releases.at(-1)).not.toHaveBeenCalled();
+  expect(io.factory).toHaveBeenCalledOnce();
+  expect(io.dispose).not.toHaveBeenCalled();
+});
+
+it.each(['seek', 'play'] as const)(
+  'bypasses paused annotation gesture coalescing on %s and releases stale gesture work',
+  async (interrupt) => {
+    const baseline: ReviewAnnotationEffect = {
+      id: 'radius-callout',
+      snapshotId: 'effect:callout',
+      enabled: true,
+      start: 0,
+      end: 4,
+      attachment: 'content',
+      order: 0,
+      transform: { x: 0.1, y: 0.1, width: 0.3, height: 0.2, rotation: 0 },
+      controls: { radius: 8 },
+    };
+    const withRadius = (radius: number) => ({
+      ...props.scene,
+      annotationEffects: {
+        lane: {
+          enabled: true,
+          instances: [{ ...baseline, controls: { radius } }],
+        },
+        snapshots: [],
+        segments: [],
+      },
+    });
+    props = {
+      ...props,
+      preferences: { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, pausedQuality: 'detailed' },
+      css: { width: 100, height: 50 },
+      interacting: false,
+      scene: withRadius(8),
+    };
+
+    await render();
+    await step(0);
+    expect(result.status.phase).toBe('ready');
+
+    props = {
+      ...props,
+      annotationGesture: baseline,
+      scene: withRadius(10),
+    };
+    await render();
+    await step(50);
+    expect(result.status.phase).toBe('ready');
+    expect(io.prepare.mock.calls[1]![1].backing).toEqual({ width: 100, height: 50 });
+
+    const compose = io.render.getMockImplementation()!;
+    const staleGate = Promise.withResolvers<void>();
+    io.render.mockImplementationOnce(async (...args) => {
+      const completed = compose(...args);
+      await staleGate.promise;
+      return completed;
+    });
+    props = { ...props, scene: withRadius(12) };
+    await render();
+    await step(100);
+    const staleSignal = io.render.mock.lastCall![2] as AbortSignal;
+    const staleRelease = releases.at(-1)!;
+    const frontBeforeInterrupt = props.host.current!.querySelector(
+      'canvas[data-preview-front="true"]'
+    );
+    expect(staleSignal.aborted).toBe(false);
+
+    if (interrupt === 'seek') {
+      props = {
+        ...props,
+        seekRevision: 1,
+        pausedSourceTime: 2.25,
+        pausedResultTime: 2,
+        scene: withRadius(14),
+      };
+    } else {
+      props.video.current!.currentTime = 2.25;
+      props = {
+        ...props,
+        playing: true,
+        scene: withRadius(14),
+      };
+    }
+    await render();
+    expect(staleSignal.aborted).toBe(true);
+    expect(result.status.phase).toBe('pending');
+
+    await act(async () => {
+      staleGate.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(staleRelease).toHaveBeenCalledOnce();
+    expect(props.host.current!.querySelector('canvas[data-preview-front="true"]')).toBe(
+      frontBeforeInterrupt
+    );
+
+    await step(150);
+    expect(result.status.phase).toBe('ready');
+    expect(io.prepare.mock.lastCall![0].annotationEffects.lane.instances[0].controls.radius).toBe(
+      14
+    );
+    expect(io.render.mock.lastCall![1]).toMatchObject({ sourceTime: 2.25, resultTime: 2 });
+    expect(props.host.current!.querySelector('canvas[data-preview-front="true"]')).not.toBe(
+      frontBeforeInterrupt
+    );
+    expect(releases[1]).toHaveBeenCalledOnce();
+    expect(releases.at(-1)).not.toHaveBeenCalled();
+  }
+);

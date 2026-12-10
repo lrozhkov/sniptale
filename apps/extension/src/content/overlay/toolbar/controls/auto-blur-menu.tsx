@@ -1,4 +1,5 @@
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
+import { preventPointerFocusOnMouseDown } from '@sniptale/ui/floating-interactions/toolbar-navigation';
 import React, { useCallback, useRef } from 'react';
 import { Check, ScanSearch, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import type { ContentToolbarDisplayMode } from '../../../../contracts/settings';
@@ -32,11 +33,6 @@ type DropdownProps = {
   triggerRef: React.RefObject<HTMLButtonElement | null>;
 };
 
-function handleMenuClick(event: React.MouseEvent<HTMLButtonElement>) {
-  event.preventDefault();
-  event.stopPropagation();
-}
-
 function AutoBlurMenuItem(props: {
   disabled?: boolean;
   icon: React.ReactNode;
@@ -52,13 +48,13 @@ function AutoBlurMenuItem(props: {
       dataUi={props.dataUi}
       disabled={props.disabled ?? false}
       selected={props.selected ?? false}
-      onMouseDown={(event) => {
+      onMouseDown={preventPointerFocusOnMouseDown}
+      onClick={(event) => {
         if (props.disabled) return;
         event.preventDefault();
         event.stopPropagation();
         void props.onSelect();
       }}
-      onClick={handleMenuClick}
     >
       {props.icon}
       <ProductToolbarMenuItemCopy

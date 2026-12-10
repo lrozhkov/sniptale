@@ -85,17 +85,17 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type ReactNode,
 } from 'react';
 import { translate, useAppLocale } from '../../platform/i18n';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
-import type { LoadedReview } from './use-session';
+import type { LoadedReview, useReviewComposer } from './use-session';
 import type { ReviewAnchor, ReviewSelection } from '../../features/video/review/types';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import type { ReviewMediaIndex } from '../../workflows/video-review/media-index';
 import type { useReviewAdvanced } from './use-advanced';
-import type { useReviewComposer } from './use-session';
 import type { useReviewText } from './use-review-text';
 import type { ReviewInspectorEditCommands } from './selected-properties';
 import type { ReviewBeforeAction } from './note-transitions';
@@ -120,9 +120,8 @@ type ReviewInspectorModel = {
     sourceAssetId: string;
     effectSnapshots: SessionView['snapshot']['workspace']['effectSnapshots'];
   };
-  save: Pick<SessionView, 'pending' | 'error'> & {
-    saving?: boolean;
-    advancedPending: boolean;
+  save: {
+    error: SessionView['error'];
     advancedFailed: boolean;
   };
   advanced: QuickEditAdvancedState;
@@ -163,6 +162,15 @@ type ReviewInspectorEditors = {
   editing: {
     selected: import('../../features/video/review/types').ReviewEdit | null;
     commands: ReviewInspectorEditCommands;
+    cutTransitionPreview?:
+      | {
+          read(): {
+            editId: string;
+            transition: import('../../features/video/review/types').ReviewTransitionSettings;
+          } | null;
+          subscribe(listener: () => void): () => void;
+        }
+      | undefined;
   };
   zoom: ReturnType<typeof import('./zoom-editor').useReviewZoomEditor>;
   webcam: ReturnType<typeof import('./webcam-editor').useReviewWebcamEditor>;
@@ -218,6 +226,7 @@ type ReviewInspectorCommands = Pick<
   add(marker?: ReviewTelemetryMarker): void;
   leaveNewNote(): void;
   retryAdvanced(): Promise<void>;
+  drainAdvanced?: (() => Promise<void>) | undefined;
   flushAdvanced(): Promise<void>;
   registerSpeechFlush(owner: ReviewSpeechFlushRegistration): () => void;
   setVoiceoverSilent(value: boolean): void;
@@ -431,7 +440,6 @@ export function ReviewInspectorBinding({
   const selectedMarkers = pendingMarker
     ? [...model.projected.markers, pendingMarker]
     : model.projected.markers;
-  const [historySelection, setHistorySelection] = useState<typeof state.model.activeSelection>();
   const active = useRef(true);
   const live = useRef({ session: state.session, resource });
   live.current = { session: state.session, resource };
@@ -474,6 +482,7 @@ export function ReviewInspectorBinding({
         canStart: state.commands.canStart,
         run: state.commands.run,
         flushAnnotations: state.editors.annotationEffects.flush,
+        drainAdvanced: state.commands.drainAdvanced ?? state.commands.flushAdvanced,
         flushAdvanced: state.commands.flushAdvanced,
         setMessage: state.commands.setMessage,
       }}
@@ -483,11 +492,10 @@ export function ReviewInspectorBinding({
     />
   );
   const openHistorySelection = (
-    selection: ReviewInspectorModel['activeSelection'],
+    _selection: ReviewInspectorModel['activeSelection'],
     trigger?: HTMLElement,
     keyboard = false
   ) => {
-    setHistorySelection(selection);
     if (trigger && navigation.openFromList) navigation.openFromList(trigger, { keyboard });
     else navigation.setSection('selected');
   };
@@ -559,6 +567,7 @@ export function ReviewInspectorBinding({
     commands: {
       session: state.session,
       run: state.commands.run,
+      drainAdvanced: state.commands.drainAdvanced ?? state.commands.flushAdvanced,
       flushAdvanced: state.commands.flushAdvanced,
       canStart: state.commands.canStart,
       setMessage: state.commands.setMessage,
@@ -711,13 +720,7 @@ export function ReviewInspectorBinding({
               onJoinPreview={onJoinPreview}
             />
           }
-          saveStatus={
-            model.save.advancedFailed || model.save.error
-              ? 'failed'
-              : model.save.advancedPending || model.save.pending > 0 || model.save.saving
-                ? 'saving'
-                : 'saved'
-          }
+          saveStatus={model.save.advancedFailed || model.save.error ? 'failed' : 'saved'}
           onRetry={() => void run(state.commands.retryAdvanced)}
           message={model.save.error ? reviewErrorMessage(model.save.error) : null}
           onBack={() => leave(onBack)}
@@ -764,11 +767,6 @@ export function ReviewInspectorBinding({
                 {...timelineSelectionProps}
               >
                 <ReviewSelectionBinding
-                  onBackToHistory={
-                    state.model.activeSelection === historySelection
-                      ? () => navigation.setSection('history')
-                      : undefined
-                  }
                   selectedMarkers={selectedMarkers}
                   state={state}
                   resource={resource}
@@ -854,6 +852,7 @@ function recordedPresentation(state: ReviewInspectorAccess) {
     setClickAnimations: state.commands.setClickAnimations,
     setKeyAnimations: state.commands.setKeyAnimations,
     setActionAudio: state.commands.setActionAudio,
+    drainAdvanced: state.commands.drainAdvanced ?? state.commands.flushAdvanced,
     flushAdvanced: state.commands.flushAdvanced,
     performAction: state.commands.performAction,
     actionSoundPreview: state.commands.actionSoundPreview,
@@ -1178,9 +1177,11 @@ function ReviewScenePropertiesBinding({
   );
 }
 
+const readEmptyCutTransitionPreview = () => null;
+const subscribeEmptyCutTransitionPreview = () => () => {};
+
 /** Wires selected-object controls to the existing state writers and preview clock. */
 function ReviewSelectionBinding({
-  onBackToHistory,
   selectedMarkers,
   state,
   resource,
@@ -1192,8 +1193,21 @@ function ReviewSelectionBinding({
   resource: LoadedReview;
   audio: ReviewInspectorAudio;
   canvasComments: ReturnType<typeof useCanvasComments>;
-  onBackToHistory?: (() => void) | undefined;
 }) {
+  const cutTransitionPreview = useSyncExternalStore(
+    state.editors.editing.cutTransitionPreview?.subscribe ?? subscribeEmptyCutTransitionPreview,
+    state.editors.editing.cutTransitionPreview?.read ?? readEmptyCutTransitionPreview
+  );
+  const selectedEdit =
+    state.model.advanced.ui.mode === 'advanced' &&
+    cutTransitionPreview &&
+    state.model.activeSelection.kind === 'edit' &&
+    state.model.activeSelection.id === cutTransitionPreview.editId &&
+    state.editors.editing.selected?.kind === 'cut' &&
+    state.editors.editing.selected.id === cutTransitionPreview.editId &&
+    state.editors.editing.selected.transition
+      ? { ...state.editors.editing.selected, transition: cutTransitionPreview.transition }
+      : state.editors.editing.selected;
   const position = state.media.readPosition();
   const video = {
     get current() {
@@ -1315,7 +1329,7 @@ function ReviewSelectionBinding({
       }
       advanced={state.model.advanced}
       selection={state.model.activeSelection}
-      editing={{ ...state.editors.editing, exporter: state.output }}
+      editing={{ ...state.editors.editing, selected: selectedEdit, exporter: state.output }}
       zoom={state.editors.zoom}
       sourceStyles={state.editors.sourceStyles}
       busy={state.model.busy}
@@ -1331,7 +1345,6 @@ function ReviewSelectionBinding({
       onClickAnimation={(ids, patch) =>
         changeRecordedClicks(recordedPresentation(state), ids, patch)
       }
-      {...(onBackToHistory ? { onOpenHistory: onBackToHistory } : {})}
       markers={selectedMarkers}
       onFocus={(region) => focusRecordedAction(state, region)}
       onPreviewFrame={(time) => {

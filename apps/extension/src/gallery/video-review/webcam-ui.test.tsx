@@ -244,11 +244,18 @@ it('edits camera placement, appearance and signed timing through inspector contr
   await enter('videoEditor.sidebar.cameraRoundness', '35');
   await choose('videoEditor.sidebar.cameraShape', 'videoEditor.sidebar.cameraShapeRounded');
   section('webcam-appearance');
-  act(() =>
-    host
-      .querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label('webcamMirror')}"]`)!
-      .click()
-  );
+  const mirrorOption = (state: 'off' | 'on') =>
+    [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')]
+      .find(
+        (g) =>
+          host.querySelector(`[id="${g.getAttribute('aria-labelledby') ?? ''}"]`)?.textContent ===
+          label('webcamMirror')
+      )!
+      .querySelector<HTMLButtonElement>(
+        `[role="radio"][aria-label="shared.ui.stateChoice.${state}"]`
+      )!;
+  expect(mirrorOption('off').getAttribute('aria-checked')).toBe('true');
+  act(() => mirrorOption('on').click());
   await enter('videoEditor.sidebar.cameraCropZoom', '2');
   await enter(label('webcamCropX'), '25');
   await enter(label('webcamCropY'), '-30');
@@ -259,11 +266,8 @@ it('edits camera placement, appearance and signed timing through inspector contr
     appearance: { shape: 'rounded', roundness: 35, zoom: 2, panX: 0.25, panY: -0.3 },
   });
   section('webcam-appearance');
-  act(() =>
-    host
-      .querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label('webcamMirror')}"]`)!
-      .click()
-  );
+  expect(mirrorOption('on').getAttribute('aria-checked')).toBe('true');
+  act(() => mirrorOption('off').click());
   click('webcamHideRange');
   expect(editor.hide).toHaveBeenCalledWith({ start: 4, end: 6 });
   click('webcamDisable');

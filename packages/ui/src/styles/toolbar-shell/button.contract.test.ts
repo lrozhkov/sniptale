@@ -74,3 +74,19 @@ it('marks open menus on their indicator and gives menu triggers a compact keyboa
   expect(menuFocusRule).toContain('outline: 2px solid var(--sniptale-color-text-primary);');
   expect(menuFocusRule).toContain('box-shadow: none;');
 });
+
+it('uses neutral focus rings on toolbar buttons and suppresses rings in pointer modality', () => {
+  const focusPattern = new RegExp(
+    '(?:\\.sniptale-btn|\\.sniptale-dismiss-button)[^,{]*' +
+      ":focus-visible:not\\(\\[data-focus-restoration='pointer'\\]\\)[^{]*\\{[^}]*\\}",
+    'gu'
+  );
+  const focusBlocks = toolbarShellButtonStylesheet.match(focusPattern) ?? [];
+  expect(focusBlocks.length).toBeGreaterThanOrEqual(4);
+  for (const block of focusBlocks) {
+    expect(block).toContain('var(--sniptale-color-focus-ring)');
+    expect(block).not.toContain('var(--sniptale-color-accent)');
+  }
+  expect(toolbarShellButtonStylesheet).toContain("[data-sniptale-input-modality='pointer']");
+  expect(toolbarShellButtonStylesheet).toContain(":host([data-sniptale-input-modality='pointer'])");
+});

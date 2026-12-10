@@ -1,6 +1,7 @@
 import type React from 'react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { FloatingChromePanel, floatingChromeClassNames } from '@sniptale/ui/floating-chrome';
+import { FLOATING_INTERACTION_ROOT_ATTRIBUTE } from '@sniptale/ui/floating-interactions/target';
 import type { FloatingToolbarGroup } from './canvas-toolbar-model';
 import { useToolPropertiesPopoverLayout } from './tool-properties-popover-layout';
 
@@ -47,6 +48,7 @@ export function ToolPropertiesButton(props: {
         <FloatingChromePanel
           ref={popoverLayout.popoverRef}
           dataUi={`editor.floating.tool-properties.popover.${props.group.id}`}
+          {...{ [FLOATING_INTERACTION_ROOT_ATTRIBUTE]: 'true' }}
           className={[
             TOOL_PROPERTIES_POPOVER_CLASS_NAME,
             TOOL_PROPERTIES_POPOVER_WIDTH_CLASS_NAMES[props.group.width ?? 'style'],

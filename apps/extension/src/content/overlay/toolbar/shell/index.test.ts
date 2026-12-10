@@ -99,4 +99,71 @@ describe('resolveToolbarNavigationLockMode', () => {
       })
     ).toBeNull();
   });
+
+  it('unlocks Design Review during a history fence and restores lock by tool without affecting other modes', () => {
+    const base = {
+      aiPickMode: false,
+      designReviewMode: false,
+      drawingMode: false,
+      highlighterMode: false,
+      isCursorMode: false,
+      quickEditMode: false,
+      screenshotMode: true,
+    };
+    expect(
+      resolveToolbarNavigationLockMode({
+        ...base,
+        designReviewMode: true,
+        designReviewTool: 'comment',
+        designReviewHistoryFenced: true,
+      })
+    ).toBeNull();
+    expect(
+      resolveToolbarNavigationLockMode({
+        ...base,
+        designReviewMode: true,
+        designReviewTool: 'comment',
+        designReviewHistoryFenced: false,
+      })
+    ).toBe(false);
+    expect(
+      resolveToolbarNavigationLockMode({
+        ...base,
+        designReviewMode: true,
+        designReviewTool: 'navigate',
+        designReviewHistoryFenced: false,
+      })
+    ).toBeNull();
+    expect(
+      resolveToolbarNavigationLockMode({
+        ...base,
+        designReviewHistoryFenced: true,
+        aiPickMode: true,
+      })
+    ).toBe(true);
+    expect(
+      resolveToolbarNavigationLockMode({
+        ...base,
+        designReviewHistoryFenced: true,
+        highlighterMode: true,
+      })
+    ).toBe(false);
+    expect(
+      resolveToolbarNavigationLockMode({
+        ...base,
+        designReviewHistoryFenced: true,
+        quickEditMode: true,
+      })
+    ).toBe(false);
+    expect(resolveToolbarNavigationLockMode({ ...base, designReviewHistoryFenced: true })).toBe(
+      false
+    );
+    expect(
+      resolveToolbarNavigationLockMode({
+        ...base,
+        designReviewHistoryFenced: true,
+        isCursorMode: true,
+      })
+    ).toBeNull();
+  });
 });

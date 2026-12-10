@@ -2,7 +2,7 @@ import { useLayoutEffect, useState, type RefObject } from 'react';
 import { getAbsolutePosition } from '../../../platform/frame';
 import { resolveContentUiViewport } from '@sniptale/ui/floating-interactions/scale';
 
-const POPOVER_WIDTH = 480;
+const POPOVER_WIDTH = 420;
 export const DESIGN_REVIEW_POPOVER_VIEWPORT_GAP = 12;
 
 interface PopoverMetrics {
@@ -26,14 +26,15 @@ export function resolveDesignReviewPopoverPosition(
   anchor: { x: number; y: number },
   targetRect: PopoverTargetRect | null,
   expanded: boolean,
-  metrics: PopoverMetrics | null
+  metrics: PopoverMetrics | null,
+  preferredWidth = POPOVER_WIDTH
 ) {
   const gap = DESIGN_REVIEW_POPOVER_VIEWPORT_GAP;
   const viewportWidth = metrics?.viewportWidth ?? window.innerWidth;
   const viewportHeight = metrics?.viewportHeight ?? window.innerHeight;
   const maxHeight = Math.max(0, viewportHeight - gap * 2);
-  const width = Math.min(POPOVER_WIDTH, Math.max(0, viewportWidth - gap * 2));
-  const measuredHeight = metrics?.height ?? (expanded ? 620 : 310);
+  const width = Math.min(preferredWidth, Math.max(0, viewportWidth - gap * 2));
+  const measuredHeight = metrics?.height ?? (expanded ? 320 : 220);
   const height = Math.min(measuredHeight, maxHeight);
   const cursorLeft =
     anchor.x + gap + width <= viewportWidth - gap ? anchor.x + gap : anchor.x - width - gap;

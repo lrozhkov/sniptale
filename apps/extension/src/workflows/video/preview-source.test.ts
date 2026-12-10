@@ -41,6 +41,28 @@ it('selects the common rounded future packet and a negative first PTS without sh
   f.provider.dispose();
 });
 
+it('uses the nearest container tick for an admitted interval without crossing its end', async () => {
+  const f = fixture([4, 4.033, 4.067, 4.1], 5);
+  Object.assign(f.stream, { timeResolution: 1000 });
+  const target = 4.066674;
+  const selected = await f.provider.acquire(
+    [{ ...demand(target), sourceTimeGrid: { start: 4, end: 4.133 } }],
+    signal()
+  );
+  expect(binding(selected)).toMatchObject({ target, timestamp: 4.067, nextTimestamp: 4.1 });
+  selected?.release();
+  f.provider.dispose();
+  const bounded = fixture([4, 4.033, 4.067, 4.1], 5);
+  Object.assign(bounded.stream, { timeResolution: 1000 });
+  const retained = await bounded.provider.acquire(
+    [{ ...demand(target), sourceTimeGrid: { start: 4, end: 4.067 } }],
+    signal()
+  );
+  expect(binding(retained)).toMatchObject({ target, timestamp: 4.033, nextTimestamp: 4.067 });
+  retained?.release();
+  bounded.provider.dispose();
+});
+
 const signal = () => new AbortController().signal;
 const demand = (time: number, id = 'frame', url = 'blob:source'): PreviewSourceDemand => ({
   id,
@@ -125,6 +147,34 @@ it('acquires a finite sorted aperture and keeps distinct exposure bindings for o
   ]);
   expect(f.stream.samples).toHaveBeenCalledWith(0.02, 0.5);
   lease?.release();
+  f.provider.dispose();
+});
+
+it('keeps only selected predecoded frames for a later playback pass', async () => {
+  const f = fixture([0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9], 1);
+  const warm = await f.provider.acquire(
+    [demand(0.01, 'first'), demand(0.31, 'second'), demand(0.81, 'exit')],
+    signal(),
+    { retainSelectedSamples: true }
+  );
+  warm?.release();
+  expect(f.closed[0]).not.toHaveBeenCalled();
+  expect(f.closed[3]).not.toHaveBeenCalled();
+  expect(f.closed[2]).toHaveBeenCalledOnce();
+  expect(f.closed[7]).toHaveBeenCalledOnce();
+  const reads = f.next.mock.calls.length;
+  for (const [time, timestamp, nextTimestamp] of [
+    [0.01, 0, 0.1],
+    [0.31, 0.3, 0.4],
+    [0.81, 0.8, 0.9],
+  ] as const) {
+    const lease = await f.provider.acquire([demand(time)], signal());
+    expect(binding(lease)).toMatchObject({ timestamp, nextTimestamp });
+    lease?.release();
+  }
+  expect(f.next).toHaveBeenCalledTimes(reads);
+  expect(f.stream.samples).toHaveBeenCalledOnce();
+  expect(f.closed[0]).toHaveBeenCalledOnce();
   f.provider.dispose();
 });
 
@@ -357,6 +407,97 @@ it('restarts only the iterator for a backward seek outside retained storage and 
   expect(clones.map((clone) => vi.mocked(clone.close).mock.calls.length)).toEqual([1, 1]);
 });
 
+it('reuses a bounded decoded lookbehind while sampling repeatedly backwards', async () => {
+  const f = fixture([], 3);
+  vi.mocked(f.stream.samples).mockImplementation(async function* (start: number) {
+    for (let tick = Math.floor(start * 10); tick < 30; tick++) yield sample(tick / 10);
+  });
+  const provider = createPreviewSourceProvider({ open: f.open, bidirectional: true });
+  for (const time of [0.02, 0.52, 0.32]) {
+    const lease = await provider.acquire([demand(time)], signal(), {
+      discontinuity: time === 0.32,
+    });
+    expect(binding(lease).timestamp).toBeCloseTo(Math.floor(time * 10) / 10);
+    lease?.release();
+  }
+  expect(f.stream.samples).toHaveBeenCalledOnce();
+  const before = await provider.acquire([demand(1.52)], signal());
+  before?.release();
+  const distant = await provider.acquire([demand(0.82)], signal(), { discontinuity: true });
+  expect(binding(distant).timestamp).toBeCloseTo(0.8);
+  distant?.release();
+  // The new reverse window supplies earlier samples without another seek.
+  const reverse = await provider.acquire([demand(0.52)], signal(), { discontinuity: true });
+  expect(binding(reverse).timestamp).toBeCloseTo(0.5);
+  reverse?.release();
+  expect(f.stream.samples).toHaveBeenCalledTimes(2);
+  provider.dispose();
+});
+
+it('leaves native decoder surfaces available while skipping ahead with a lookbehind', async () => {
+  let live = 0;
+  const stream: PreviewSourceStream = {
+    end: 3,
+    async *samples(start) {
+      for (let tick = Math.floor(start * 60); tick < 180; tick++) {
+        // A decoder with a finite output pool cannot produce another surface
+        // while its consumer retains every previously decoded sample.
+        if (live >= 6) throw new Error('All decoder surfaces are retained');
+        const value = sample(tick / 60);
+        live++;
+        const close = value.close.bind(value);
+        vi.spyOn(value, 'close').mockImplementation(() => {
+          live--;
+          close();
+        });
+        yield value;
+      }
+    },
+    dispose: vi.fn(),
+  };
+  const provider = createPreviewSourceProvider({ open: async () => stream, bidirectional: true });
+  try {
+    const held = await provider.acquire([demand(0.02)], signal());
+    held?.release();
+    const next = await provider.acquire([demand(1.51)], signal());
+    expect(binding(next).timestamp).toBeCloseTo(1.5);
+    next?.release();
+    const reverse = await provider.acquire([demand(1.49)], signal(), { discontinuity: true });
+    expect(binding(reverse).timestamp).toBeCloseTo(89 / 60);
+    reverse?.release();
+  } finally {
+    provider.dispose();
+  }
+  expect(live).toBe(0);
+});
+
+it('decodes only the retained sample aperture on a distant reverse request', async () => {
+  const f = fixture([], 3);
+  let decoded = 0;
+  vi.mocked(f.stream.samples).mockImplementation(async function* (start: number) {
+    for (let tick = Math.floor(start * 60); tick < 180; tick++) {
+      decoded++;
+      yield sample(tick / 60);
+    }
+  });
+  const provider = createPreviewSourceProvider({ open: f.open, bidirectional: true });
+  try {
+    const forward = await provider.acquire([demand(1.51)], signal());
+    forward?.release();
+    decoded = 0;
+    const reverse = await provider.acquire([demand(0.75)], signal(), { discontinuity: true });
+    expect(binding(reverse).timestamp).toBeCloseTo(0.75);
+    reverse?.release();
+    expect(decoded).toBeLessThanOrEqual(7);
+    const previous = await provider.acquire([demand(0.72)], signal(), { discontinuity: true });
+    expect(binding(previous).timestamp).toBeCloseTo(43 / 60);
+    previous?.release();
+    expect(f.stream.samples).toHaveBeenCalledTimes(2);
+  } finally {
+    provider.dispose();
+  }
+});
+
 it('bounds the decoded ring by entry count while advancing one continuous iterator', async () => {
   const values: VideoSample[] = [];
   const closeCounts = new Map<VideoSample, number>();
@@ -491,6 +632,128 @@ it('rebases an explicit distant forward aperture once per URL without reopening 
   seek?.release();
   cached?.release();
   provider.dispose();
+});
+
+function forwardJumpFixture(keyframe: () => Promise<number | null>) {
+  const starts: number[] = [];
+  const decoded: number[] = [];
+  let retainedClone: VideoSample | undefined;
+  const findKeyframe = vi.fn(keyframe);
+  const provider = createPreviewSourceProvider({
+    async open() {
+      return {
+        end: 30,
+        keyframeAtOrBefore: findKeyframe,
+        async *samples(start) {
+          starts.push(start);
+          const firstIndex = Math.floor(start / 2) * 60;
+          for (let index = firstIndex; index < 900; index++) {
+            decoded.push(index / 30);
+            const frame = sample(index / 30);
+            if (index === 638) {
+              const clone = frame.clone.bind(frame);
+              vi.spyOn(frame, 'clone').mockImplementation(() => {
+                retainedClone = clone();
+                return retainedClone;
+              });
+            }
+            yield frame;
+          }
+        },
+        dispose: vi.fn(),
+      };
+    },
+  });
+  return {
+    provider,
+    starts,
+    decoded,
+    findKeyframe,
+    get retainedClone() {
+      return retainedClone;
+    },
+  };
+}
+
+it('skips superseded GOPs after a large forward jump and keeps an earlier borrowed frame', async () => {
+  const f = forwardJumpFixture(async () => 24);
+  const previous = await f.provider.acquire([demand(21.267)], signal());
+  const before = f.decoded.length;
+  const next = await f.provider.acquire([demand(25.067)], signal());
+  expect(f.findKeyframe).toHaveBeenCalledExactlyOnceWith(25.067);
+  expect(f.starts).toEqual([21.267, 24]);
+  expect(f.decoded[before]).toBe(24);
+  expect(f.decoded.length - before).toBe(34);
+  expect(binding(previous).timestamp).toBe(638 / 30);
+  expect(f.retainedClone?.allocationSize()).toBe(16);
+  expect(binding(next)).toMatchObject({ timestamp: 752 / 30, nextTimestamp: 25.1, target: 25.067 });
+  const nearby = await f.provider.acquire([demand(25.13)], signal());
+  expect(binding(nearby).timestamp).toBe(25.1);
+  expect(f.findKeyframe).toHaveBeenCalledOnce();
+  previous?.release();
+  expect(() => f.retainedClone?.allocationSize()).toThrow('VideoSample is closed.');
+  next?.release();
+  nearby?.release();
+  f.provider.dispose();
+});
+
+it.each([null, 21.3, 21.9, 26, 'failure'] as const)(
+  'continues exact sequential decode when keyframe metadata is %s',
+  async (anchor) => {
+    const f = forwardJumpFixture(async () => {
+      if (anchor === 'failure') throw new Error('Unusable keyframe index');
+      return anchor;
+    });
+    const previous = await f.provider.acquire([demand(21.267)], signal());
+    previous?.release();
+    const next = await f.provider.acquire([demand(25.067)], signal());
+    expect(f.findKeyframe).toHaveBeenCalledOnce();
+    expect(f.starts).toEqual([21.267]);
+    expect(binding(next)).toMatchObject({ timestamp: 752 / 30, nextTimestamp: 25.1 });
+    next?.release();
+    f.provider.dispose();
+  }
+);
+
+it('retains the strict left-hand endpoint and never skips it using the keyframe index', async () => {
+  const f = forwardJumpFixture(async () => 24);
+  const previous = await f.provider.acquire([demand(21.267)], signal());
+  previous?.release();
+  const retained = await f.provider.acquire(
+    [{ ...demand(25), rangeEnd: 25, endpoint: 'retained-end' }],
+    signal()
+  );
+  expect(f.findKeyframe).not.toHaveBeenCalled();
+  expect(binding(retained)).toMatchObject({
+    timestamp: 749 / 30,
+    nextTimestamp: 25,
+    heldAtRetainedEnd: true,
+  });
+  retained?.release();
+  f.provider.dispose();
+});
+
+it('does not replace the sequential stream after a keyframe lookup is cancelled', async () => {
+  const entered = Promise.withResolvers<void>();
+  const keyframe = Promise.withResolvers<number>();
+  const f = forwardJumpFixture(() => {
+    entered.resolve();
+    return keyframe.promise;
+  });
+  const previous = await f.provider.acquire([demand(21.267)], signal());
+  previous?.release();
+  const controller = new AbortController();
+  const superseded = f.provider.acquire([demand(25.067)], controller.signal);
+  const rejected = expect(superseded).rejects.toMatchObject({ name: 'AbortError' });
+  await entered.promise;
+  controller.abort();
+  keyframe.resolve(24);
+  await rejected;
+  const next = await f.provider.acquire([demand(21.404)], signal());
+  expect(binding(next).timestamp).toBe(21.4);
+  expect(f.starts).toEqual([21.267]);
+  next?.release();
+  f.provider.dispose();
 });
 
 it('retires consumed originals before a pending finite-output read while its GPU clone stays borrowed', async () => {
@@ -987,6 +1250,507 @@ it('shares an opaque identity per retained sample only on opt-in', async () => {
     expect(token4).not.toBe(token3);
     reopened?.release();
   } finally {
+    provider.dispose();
+  }
+});
+
+it('advances two clip read positions on one physical asset without reopening their iterators', async () => {
+  const starts: number[] = [];
+  const stream: PreviewSourceStream = {
+    end: 15,
+    timeResolution: 1000,
+    async *samples(start, end) {
+      starts.push(start);
+      for (let tick = Math.floor(start * 10); tick / 10 < end; tick++) yield sample(tick / 10);
+    },
+    dispose: vi.fn(),
+  };
+  const open = vi.fn(async () => stream);
+  const provider = createPreviewSourceProvider({ open });
+  try {
+    for (let index = 0; index < 8; index++) {
+      const first = 0.02 + index / 10;
+      const second = 10.02 + index / 10;
+      const lease = await provider.acquire(
+        [
+          { ...demand(first, 'left'), cursor: 'clip-left' },
+          { ...demand(second, 'right'), cursor: 'clip-right' },
+        ],
+        signal()
+      );
+      try {
+        expect(binding(lease, 'left').timestamp).toBe(index / 10);
+        expect(binding(lease, 'right').timestamp).toBe(10 + index / 10);
+      } finally {
+        lease?.release();
+      }
+    }
+    expect(open).toHaveBeenCalledOnce();
+    expect(starts).toEqual([0.02, 10.02]);
+    const seek = await provider.acquire([{ ...demand(0.02), cursor: 'clip-left' }], signal(), {
+      discontinuity: true,
+    });
+    expect(binding(seek).timestamp).toBe(0);
+    seek?.release();
+    const resume = await provider.acquire([{ ...demand(10.82), cursor: 'clip-right' }], signal());
+    expect(binding(resume).timestamp).toBe(10.8);
+    resume?.release();
+    expect(starts).toHaveLength(3);
+  } finally {
+    provider.dispose();
+  }
+  expect(stream.dispose).toHaveBeenCalledOnce();
+});
+
+it('recovers one failing iterator without disturbing the live second placement of the same file', async () => {
+  const starts: number[] = [];
+  let failSecond = true;
+  const stream: PreviewSourceStream = {
+    end: 15,
+    timeResolution: 1000,
+    async *samples(start, end) {
+      starts.push(start);
+      if (start > 8 && failSecond) {
+        failSecond = false;
+        throw new Error('one position failed');
+      }
+      for (let tick = Math.floor(start * 10); tick / 10 < end; tick++) yield sample(tick / 10);
+    },
+    dispose: vi.fn(),
+  };
+  const open = vi.fn(async () => stream);
+  const provider = createPreviewSourceProvider({ open });
+  const read = (time: number, cursor: string) =>
+    provider.acquire([{ ...demand(time), cursor }], signal());
+  try {
+    const first = await read(0.02, 'left');
+    try {
+      await expect(read(10.02, 'right')).rejects.toThrow('Preview source frame is unavailable');
+      expect(stream.dispose).not.toHaveBeenCalled();
+      expect(binding(first).timestamp).toBe(0);
+      const next = await read(0.12, 'left');
+      expect(binding(next).timestamp).toBe(0.1);
+      next?.release();
+      const retry = await read(10.02, 'right');
+      expect(binding(retry).timestamp).toBe(10);
+      retry?.release();
+      expect(open).toHaveBeenCalledOnce();
+      expect(starts).toEqual([0.02, 10.02, 10.02]);
+    } finally {
+      first?.release();
+    }
+  } finally {
+    provider.dispose();
+  }
+  expect(stream.dispose).toHaveBeenCalledOnce();
+});
+
+it('admits a named placement when previously opened unnamed assets have no decoded frames', async () => {
+  const f = fixture();
+  f.provider.dispose();
+  const provider = createPreviewSourceProvider({
+    open: async (url) => (url === 'blob:source' ? f.stream : null),
+  });
+  try {
+    for (let index = 0; index < 65; index++)
+      expect(
+        await provider.acquire([demand(0, 'probe', 'blob:absent-' + index)], signal())
+      ).toBeNull();
+    const available = await provider.acquire([{ ...demand(0.02), cursor: 'placement' }], signal());
+    expect(binding(available).timestamp).toBe(0);
+    available?.release();
+  } finally {
+    provider.dispose();
+  }
+});
+
+it('preserves both active read positions when their exact samples exceed the shared budget', async () => {
+  const secondRead = Promise.withResolvers<void>();
+  const originals: VideoSample[] = [];
+  let readingSuccessors = 0;
+  let sampleBytes = 34 * 1024 * 1024;
+  const provider = createPreviewSourceProvider({
+    open: async () => ({
+      end: 12,
+      async *samples(start) {
+        for (const offset of [0, 0.1]) {
+          if (offset > 0) {
+            if (++readingSuccessors === 2) secondRead.resolve();
+            await secondRead.promise;
+          }
+          const value = sample(Math.floor(start) + offset);
+          vi.spyOn(value, 'allocationSize').mockReturnValue(sampleBytes);
+          vi.spyOn(value, 'close');
+          originals.push(value);
+          yield value;
+        }
+      },
+      dispose() {},
+    }),
+  });
+  const demands = [
+    { ...demand(0.02, 'left'), cursor: 'left' },
+    { ...demand(10.02, 'right'), cursor: 'right' },
+  ];
+  try {
+    await expect(provider.acquire(demands, signal())).rejects.toMatchObject({
+      name: 'EffectRuntimeResourceError',
+    });
+    sampleBytes = 16;
+    const retry = await provider.acquire(demands, signal());
+    expect(binding(retry, 'left').timestamp).toBe(0);
+    expect(binding(retry, 'right').timestamp).toBe(10);
+    retry?.release();
+  } finally {
+    provider.dispose();
+  }
+  expect(originals.every((value) => vi.mocked(value.close).mock.calls.length === 1)).toBe(true);
+});
+
+it('shares a UHD sample across six equal placements and separates a placement when it moves', async () => {
+  const starts: number[] = [];
+  const originals: VideoSample[] = [];
+  const provider = createPreviewSourceProvider({
+    open: async () => ({
+      end: 5,
+      async *samples(start) {
+        starts.push(start);
+        for (const offset of [0, 0.1, 0.2]) {
+          const value = sample(Math.floor(start) + offset);
+          vi.spyOn(value, 'allocationSize').mockReturnValue((3840 * 2160 * 3) / 2);
+          vi.spyOn(value, 'close');
+          originals.push(value);
+          yield value;
+        }
+      },
+      dispose() {},
+    }),
+  });
+  const placements = Array.from({ length: 6 }, (_, index) => ({
+    ...demand(0.02, String(index)),
+    cursor: 'clip:' + index,
+  }));
+  try {
+    const shared = await provider.acquire(placements, signal(), { sampleIdentity: true });
+    try {
+      const first = binding(shared, '0');
+      for (const { id } of placements) {
+        expect(binding(shared, id).timestamp).toBe(0);
+        expect(binding(shared, id).sampleIdentity).toBe(first.sampleIdentity);
+      }
+      expect(starts).toEqual([0.02]);
+      const other = await provider.acquire(
+        [placements[0]!, { ...placements[1]!, time: 3.02 }],
+        signal(),
+        { sampleIdentity: true }
+      );
+      try {
+        expect(binding(other, '0').sampleIdentity).toBe(first.sampleIdentity);
+        expect(binding(other, '1').timestamp).toBe(3);
+        expect(starts).toEqual([0.02, 3.02]);
+      } finally {
+        other?.release();
+      }
+    } finally {
+      shared?.release();
+    }
+  } finally {
+    provider.dispose();
+  }
+  for (const value of originals) expect(value.close).toHaveBeenCalledOnce();
+});
+
+it.each(['use', 'seek', 'different-range'] as const)(
+  'delivers current sources while an upcoming position is blocked, then handles %s',
+  async (action) => {
+    const started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const starts: number[] = [];
+    const originals: VideoSample[] = [];
+    const stream: PreviewSourceStream = {
+      end: 15,
+      async *samples(start) {
+        starts.push(start);
+        if (starts.length === 1 && start === 10.02) {
+          started.resolve();
+          await gate.promise;
+        }
+        for (let tick = Math.floor(start * 10); tick < 150; tick++) {
+          const value = sample(tick / 10);
+          originals.push(value);
+          vi.spyOn(value, 'close');
+          yield value;
+        }
+      },
+      dispose: vi.fn(),
+    };
+    const open = vi.fn(async () => stream);
+    const provider = createPreviewSourceProvider({ open });
+    const scope = new AbortController();
+    const future = { ...demand(10.02, 'fixed'), cursor: 'right' };
+    expect(provider.prefetch).toEqual(expect.any(Function));
+    const preparation = provider.prefetch!([future], scope.signal).catch(() => undefined);
+    try {
+      await started.promise;
+      const now = await provider.acquire([{ ...demand(0.02), cursor: 'left' }], signal());
+      expect(binding(now).timestamp).toBe(0);
+      now?.release();
+      if (action === 'use') {
+        const required = provider.acquire([future], signal());
+        gate.resolve();
+        const ready = await required;
+        expect(binding(ready, 'fixed').timestamp).toBe(10);
+        ready?.release();
+        const next = await provider.acquire([{ ...future, time: 10.12 }], signal());
+        expect(binding(next, 'fixed').timestamp).toBe(10.1);
+        next?.release();
+        expect(starts).toEqual([10.02, 0.02]);
+      } else if (action === 'seek') {
+        scope.abort();
+        const sought = await provider.acquire([{ ...future, time: 5.02 }], signal());
+        expect(binding(sought, 'fixed').timestamp).toBe(5);
+        sought?.release();
+        expect(starts).toEqual([10.02, 0.02, 5.02]);
+      } else {
+        const acquired = provider.acquire([{ ...future, rangeStart: 10, rangeEnd: 11 }], signal());
+        try {
+          await vi.waitFor(() => expect(starts).toEqual([10.02, 0.02, 10.02]));
+        } finally {
+          gate.resolve();
+          const ready = await acquired;
+          expect(binding(ready, 'fixed').timestamp).toBe(10);
+          ready?.release();
+        }
+      }
+      expect(open).toHaveBeenCalledOnce();
+    } finally {
+      gate.resolve();
+      await preparation;
+      provider.dispose();
+    }
+    expect(stream.dispose).toHaveBeenCalledOnce();
+    expect(originals.every((value) => vi.mocked(value.close).mock.calls.length === 1)).toBe(true);
+  }
+);
+
+it.each(['complete', 'fail'] as const)(
+  'starts the independent position while the first decoder is blocked and drains on %s',
+  async (outcome) => {
+    const started: number[] = [];
+    const clones: VideoSample[] = [];
+    const hold = Promise.withResolvers<void>();
+    const stream: PreviewSourceStream = {
+      end: 15,
+      timeResolution: 1000,
+      async *samples(start, end) {
+        started.push(start);
+        if (start < 1) {
+          await hold.promise;
+          if (outcome === 'fail') throw new Error('left decoder failed');
+        }
+        for (let tick = Math.floor(start * 10); tick / 10 < end; tick++) {
+          const original = sample(tick / 10);
+          const clone = original.clone.bind(original);
+          vi.spyOn(original, 'clone').mockImplementation(() => {
+            const value = clone();
+            clones.push(value);
+            vi.spyOn(value, 'close');
+            return value;
+          });
+          yield original;
+        }
+      },
+      dispose: vi.fn(),
+    };
+    const open = vi.fn(async () => stream);
+    const provider = createPreviewSourceProvider({ open });
+    const result = provider
+      .acquire(
+        [
+          { ...demand(0.02, 'left'), cursor: 'left' },
+          { ...demand(10.02, 'right'), cursor: 'right' },
+          { ...demand(10.12, 'right-next'), cursor: 'right' },
+        ],
+        signal()
+      )
+      .then(
+        (lease) => ({ lease }),
+        (error: unknown) => ({ error })
+      );
+    try {
+      await vi.waitFor(() => expect(started).toEqual([0.02, 10.02]));
+      await vi.waitFor(() => expect(clones).toHaveLength(2));
+      hold.resolve();
+      const finished = await result;
+      if (outcome === 'complete') {
+        if (!('lease' in finished)) throw new Error('Missing complete frame');
+        expect(binding(finished.lease, 'left').timestamp).toBe(0);
+        expect(binding(finished.lease, 'right').timestamp).toBe(10);
+        expect(binding(finished.lease, 'right-next').timestamp).toBe(10.1);
+        expect([...finished.lease!.bindings.keys()]).toEqual(['left', 'right', 'right-next']);
+        finished.lease?.release();
+      } else {
+        expect(finished).toHaveProperty('error');
+      }
+      expect(open).toHaveBeenCalledOnce();
+      expect(clones.every((value) => vi.mocked(value.close).mock.calls.length === 1)).toBe(true);
+    } finally {
+      hold.resolve();
+      const value = await result;
+      if ('lease' in value) value.lease?.release();
+      provider.dispose();
+    }
+  }
+);
+
+it('retires departed placement decoders while borrowed frames and the next declared input survive', async () => {
+  const running = new Set<number>();
+  const starts: number[] = [];
+  const firstBorrowers: VideoSample[] = [];
+  const stream: PreviewSourceStream = {
+    end: 30,
+    async *samples(start) {
+      starts.push(start);
+      running.add(start);
+      try {
+        for (let tick = Math.floor(start * 10); tick < 300; tick++) {
+          const value = sample(tick / 10);
+          vi.spyOn(value, 'allocationSize').mockReturnValue(1920 * 1080 * 1.5);
+          if (tick === 0) {
+            const clone = value.clone.bind(value);
+            vi.spyOn(value, 'clone').mockImplementation(() => {
+              const borrowed = clone();
+              vi.spyOn(borrowed, 'close');
+              firstBorrowers.push(borrowed);
+              return borrowed;
+            });
+          }
+          yield value;
+        }
+      } finally {
+        running.delete(start);
+      }
+    },
+    dispose: vi.fn(),
+  };
+  const open = vi.fn(async () => stream);
+  const provider = createPreviewSourceProvider({ open });
+  const held: PreviewSourceLease[] = [];
+  const input = (index: number) => ({ ...demand(index + 0.02), cursor: 'clip-' + index });
+  try {
+    const first = await provider.acquire([input(0)], signal(), { outputTime: 0 });
+    expect(first).not.toBeNull();
+    held.push(first!);
+    await provider.prefetch!([input(12)], signal(), 12);
+    for (let index = 1; index <= 12; index++) {
+      const current = await provider.acquire([input(index)], signal(), { outputTime: index });
+      try {
+        expect(binding(current).timestamp).toBe(index);
+        expect([...running].sort((a, b) => a - b)).toEqual(
+          index === 12 ? [12.02] : [index + 0.02, 12.02]
+        );
+        expect(firstBorrowers).toHaveLength(1);
+        expect(firstBorrowers[0]!.close).not.toHaveBeenCalled();
+      } finally {
+        current?.release();
+      }
+    }
+    expect(starts.filter((time) => time === 12.02)).toHaveLength(1);
+    expect(open).toHaveBeenCalledOnce();
+  } finally {
+    for (const lease of held) lease.release();
+    provider.dispose();
+  }
+  await vi.waitFor(() => expect(running.size).toBe(0));
+  expect(firstBorrowers[0]!.close).toHaveBeenCalledOnce();
+});
+
+it.each(['deadline', 'cancel', 'use'] as const)(
+  'releases completed future decoder interest on %s and keeps a claimed position live',
+  async (finish) => {
+    const starts: number[] = [];
+    const returns: number[] = [];
+    const provider = createPreviewSourceProvider({
+      open: async () => ({
+        end: 10,
+        async *samples(start) {
+          starts.push(start);
+          try {
+            for (let i = Math.floor(start * 10); i < 100; i++) yield sample(i / 10);
+          } finally {
+            returns.push(start);
+          }
+        },
+        dispose() {},
+      }),
+    });
+    const scope = new AbortController();
+    const present = { ...demand(0.02), cursor: 'current' };
+    const future = { ...demand(8.02), cursor: 'upcoming' };
+    try {
+      await provider.prefetch!([future], scope.signal, 2);
+      (await provider.acquire([present], signal(), { outputTime: 1 }))?.release();
+      expect(returns).toEqual([]);
+      if (finish === 'use') {
+        (await provider.acquire([future], signal(), { outputTime: 2 }))?.release();
+        scope.abort();
+        (
+          await provider.acquire([{ ...future, time: 8.12 }], signal(), { outputTime: 2.1 })
+        )?.release();
+        expect(starts).toEqual([8.02, 0.02]);
+        expect(returns).toEqual([0.02]);
+      } else {
+        if (finish === 'cancel') scope.abort();
+        else (await provider.acquire([present], signal(), { outputTime: 2.1 }))?.release();
+        await vi.waitFor(() => expect(returns).toEqual([8.02]));
+      }
+    } finally {
+      provider.dispose();
+    }
+  }
+);
+
+it('retires departed readers on an unsupported complete output and can return to the original file', async () => {
+  const active = new Set<number>();
+  const open = vi.fn(async (url: string): Promise<PreviewSourceStream | null> => {
+    if (url === 'blob:unsupported') return null;
+    return {
+      end: 10,
+      async *samples(start) {
+        active.add(start);
+        try {
+          for (let tick = Math.floor(start * 10); tick < 100; tick++) yield sample(tick / 10);
+        } finally {
+          active.delete(start);
+        }
+      },
+      dispose() {},
+    };
+  });
+  const provider = createPreviewSourceProvider({ open });
+  provider.retainSources(new Set(['blob:source', 'blob:unsupported']));
+  const position = (time: number, id: string) => ({ ...demand(time, id), cursor: id });
+  const missing = { ...demand(0, 'missing', 'blob:unsupported'), cursor: 'missing' };
+  const first = await provider.acquire([position(0.02, 'a'), position(3.02, 'b')], signal(), {
+    outputTime: 0,
+  });
+  try {
+    expect(active.size).toBe(2);
+    await provider.prefetch!([position(7.02, 'next')], signal(), 3);
+    expect(await provider.acquire([missing], signal())).toBeNull();
+    expect(active.size).toBe(3);
+    expect(await provider.acquire([missing], signal(), { outputTime: 2 })).toBeNull();
+    await vi.waitFor(() => expect([...active]).toEqual([7.02]));
+    expect(binding(first, 'a').source.sourceWidth).toBe(2);
+    const returned = await provider.acquire([position(7.02, 'next')], signal(), { outputTime: 3 });
+    try {
+      expect(binding(returned, 'next').timestamp).toBe(7);
+      expect(open).toHaveBeenCalledTimes(2);
+    } finally {
+      returned?.release();
+    }
+  } finally {
+    first?.release();
     provider.dispose();
   }
 });

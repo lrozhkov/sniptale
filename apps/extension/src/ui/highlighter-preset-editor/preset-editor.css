@@ -1,0 +1,20 @@
+/* Scoped stable scrollbar gutter and layout rules for annotation preset editor dialogs only. */
+.sniptale-highlighter-preset-editor-dialog .sniptale-modal-body-sm:not(.overflow-hidden) {
+  scrollbar-gutter: stable;
+  overflow-x: hidden;
+}
+
+.sniptale-highlighter-preset-editor-dialog [role='tabpanel'] {
+  min-height: 296px;
+}
+
+.sniptale-highlighter-css-draft {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.sniptale-highlighter-css-draft textarea {
+  flex: 1 1 auto;
+  min-height: 112px;
+}

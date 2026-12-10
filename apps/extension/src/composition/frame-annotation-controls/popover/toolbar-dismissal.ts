@@ -1,37 +1,21 @@
 import type { RefObject } from 'react';
-
-import { usePopoverDistanceClose, usePopoverEscapeClose, usePopoverOutsideClose } from './hooks';
+import { useFloatingLayerDismissal } from '@sniptale/ui/floating-interactions/dismissal';
+import type { FloatingFocusOwner } from '@sniptale/ui/floating-interactions/focus-owner';
+import { useFloatingFocusOwner } from './hooks';
 
 export function useToolbarSettingsPopoverDismissal(args: {
   anchorEl: HTMLElement | null;
   enabled: boolean;
+  focusOwner?: FloatingFocusOwner | null;
   onClose: () => void;
   popoverRef: RefObject<HTMLDivElement | null>;
 }) {
-  const isAnchorEvent = (event: Event) => isEventWithinElement(event, args.anchorEl);
-  usePopoverOutsideClose({
-    isOpen: args.enabled,
-    onClose: args.onClose,
-    popoverRef: args.popoverRef,
-    shouldIgnoreOutsideEvent: isAnchorEvent,
-  });
-  usePopoverEscapeClose({
+  const contextFocusOwner = useFloatingFocusOwner();
+  useFloatingLayerDismissal({
     anchorEl: args.anchorEl,
+    focusOwner: args.focusOwner ?? contextFocusOwner,
     isOpen: args.enabled,
     onClose: args.onClose,
+    surfaceRef: args.popoverRef,
   });
-  usePopoverDistanceClose({
-    isOpen: args.enabled,
-    onClose: args.onClose,
-    popoverRef: args.popoverRef,
-    shouldIgnoreEvent: isAnchorEvent,
-  });
-}
-
-function isEventWithinElement(event: Event, element: Element | null): boolean {
-  if (!element) return false;
-  return (
-    event.composedPath().includes(element) ||
-    (event.target instanceof Node && element.contains(event.target))
-  );
 }

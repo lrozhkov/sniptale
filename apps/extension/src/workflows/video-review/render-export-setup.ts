@@ -19,9 +19,16 @@ export async function prepareReviewFrameDecorations(
   source: { dimensions: Dimensions; sourceSize: { width: number; height: number } },
   exportEnhancer?: ExportEnhancer
 ) {
+  const maximumLeasedFrames: 1 | 2 =
+    !args.frameProbe && !exportEnhancer && args.renderSettings?.frameRateMode !== 'adaptive'
+      ? 2
+      : 1;
   return {
     main: await createReviewPresentationMain({
       renderer: 'gpu',
+      preparedScene: !exportEnhancer,
+      maximumLeasedFrames,
+      ...(maximumLeasedFrames === 2 ? { maximumInFlight: 2 } : {}),
       transitionFrameRetention: 'transition',
       *plannedMainTimes() {
         for (const window of preparation.windows) yield* window.timestamps;

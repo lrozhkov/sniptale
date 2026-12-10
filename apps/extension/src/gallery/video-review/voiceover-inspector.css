@@ -214,6 +214,26 @@
   padding-block-start: 8px;
   border-block-start: 1px solid var(--sniptale-color-border-soft);
 }
+
+@layer utilities {
+  .review-command.review-text-footer-command {
+    height: auto !important;
+    min-height: 32px !important;
+    white-space: normal !important;
+  }
+}
+
+.review-text-footer-command {
+  max-inline-size: 100%;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.review-text-footer-command svg {
+  flex: none;
+}
+
 .review-text-voice-divider {
   margin: 4px 8px;
   border: 0;

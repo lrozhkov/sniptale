@@ -1,5 +1,5 @@
 import { resolveSourceVoiceoverNavigation } from '../../../features/video/project/source-voiceover-views';
-import { WorkspacePanelHeader } from '../floating/panel-header';
+import { WorkspacePanelHeader } from '../../../ui/workspace-panel-header';
 import type { ProjectAssetUse } from '../../../features/video/project/media-usage';
 import { VideoEditorWorkspaceHeaderActions } from '../floating/top-panels';
 import { useWorkspaceTrackPresentation } from './track-presentation';
@@ -27,6 +27,7 @@ import { placeMaterialWithTelemetry } from '../../runtime/commands/material-plac
 import {
   getCurrentVideoEditorProjectSnapshot,
   getCurrentVideoEditorCurrentTime,
+  subscribeVideoEditorPlaybackTime,
 } from '../../runtime/controller/store';
 import {
   VideoEditorWorkspaceHeader,
@@ -48,7 +49,6 @@ import {
 } from '../../runtime/controller/composition/hooks';
 import {
   useVideoEditorEffectEditingPort,
-  useVideoEditorPlaybackPort,
   useVideoEditorProjectLifecyclePort,
   useVideoEditorTimelineEditingPort,
 } from '../../runtime/controller/store';
@@ -365,11 +365,22 @@ function WorkspaceLibraryPanel(
   );
 }
 
-/** Keep high-frequency time updates inside the montage stage instead of its materials owner. */
+const noTimeSubscription = () => () => {};
+const readPlayingTime = () => null;
+
+/** Live frames receive the transport directly. Paused navigation uses the editor time store. */
 function WorkspacePreviewStage(
   props: Omit<React.ComponentProps<typeof PreviewStage>, 'currentTime'>
 ) {
-  const currentTime = useVideoEditorPlaybackPort((port) => port.currentTime);
+  const live = props.isPlaying;
+  const readTime = live ? readPlayingTime : getCurrentVideoEditorCurrentTime;
+  const pausedTime = React.useSyncExternalStore<number | null>(
+    live ? noTimeSubscription : subscribeVideoEditorPlaybackTime,
+    readTime,
+    readTime
+  );
+  const playStart = React.useMemo(getCurrentVideoEditorCurrentTime, [live, props.project.id]);
+  const currentTime = pausedTime ?? playStart;
   return <PreviewStage {...props} currentTime={currentTime} />;
 }
 
@@ -385,7 +396,6 @@ function createWorkspacePreviewProps(
     playbackRange: preview.transport.playbackRange,
     placementMode: preview.selection.placementMode,
     project: preview.project,
-    previewMode: preview.preferences.mode,
     previewRenderer: preview.preferences.renderer,
     previewPreferencesSaveFailed: preview.preferences.saveFailed,
     previewShowFrameRate: preview.preferences.showFrameRate,
@@ -465,7 +475,6 @@ function createWorkspacePreviewActions(
   React.ComponentProps<typeof PreviewStage>,
   | 'onClearPlacementMode'
   | 'onPausePlayback'
-  | 'onPreviewModeChange'
   | 'onPreviewRendererChange'
   | 'onPreviewPreferencesRetry'
   | 'onPreviewFrameRateChange'
@@ -484,7 +493,6 @@ function createWorkspacePreviewActions(
   return {
     onClearPlacementMode: preview.pointAuthoring.onClearPlacementMode,
     onPausePlayback: preview.transport.onPausePlayback,
-    onPreviewModeChange: preview.preferences.onModeChange,
     onPreviewRendererChange: preview.preferences.onRendererChange,
     onPreviewPreferencesRetry: preview.preferences.onRetrySave,
     onPreviewFrameRateChange: preview.preferences.onFrameRateChange,

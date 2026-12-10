@@ -11,7 +11,7 @@ const PREVIEW_FRAME = {
 
 function getPreviewMetrics(diameter: number, compact: boolean) {
   const scale = compact ? 0.75 : 1;
-  const maxDiameter = compact ? 32 : 42;
+  const maxDiameter = compact ? 28 : 42;
   const minDiameter = compact ? 16 : 20;
   const previewDiameter = Math.round(
     Math.max(minDiameter, Math.min(maxDiameter, diameter * scale))
@@ -19,12 +19,18 @@ function getPreviewMetrics(diameter: number, compact: boolean) {
   return {
     diameter: previewDiameter,
     fontSize: Math.max(10, Math.round(previewDiameter / 1.8)),
-    sceneSize: compact ? 36 : 46,
+    sceneSize: compact ? 28 : 46,
   };
 }
 
 export function StepBadgePresetPreview(props: {
   compact?: boolean;
+  frame?: {
+    borderColor: string;
+    borderWidth: number;
+    fillColor?: string;
+    fillOpacity?: number;
+  };
   settings: StepBadgeTemplateSettings;
 }) {
   const compact = props.compact === true;
@@ -34,7 +40,7 @@ export function StepBadgePresetPreview(props: {
       : props.settings.auto
         ? '1'
         : props.settings.value || '1';
-  const visualStyle = resolveStepBadgeVisualStyle(props.settings, PREVIEW_FRAME);
+  const visualStyle = resolveStepBadgeVisualStyle(props.settings, props.frame ?? PREVIEW_FRAME);
   const metrics = getPreviewMetrics(visualStyle.diameter, compact);
   const customStyles = resolveStepBadgeCustomCss(props.settings.style.customCss ?? '').styles;
   return (

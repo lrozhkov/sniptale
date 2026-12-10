@@ -6,18 +6,16 @@ import type {
 import { prepareEffectRuntimeGpuFramePlans } from '../../../features/video/composition/effect-runtime/runtime/gpu-driver';
 import { createEffectRuntimeGpuFrameLedger } from '../../../features/video/composition/effect-runtime/runtime/resource-limits';
 import type { EffectRuntimeGpuPreparedFrame } from '../../../features/video/composition/effect-runtime/runtime/types';
-import { resolvePreviewCompositionFrameSize } from './canvas';
-import { resolveUpcomingNativeEffect, resolveUpcomingNativeEffectOnset } from './frame-plan';
+import type { NativeAnnotationPreparation } from './frame-plan';
 import { buildNativeGpuEffectLayer } from './gpu-preview-layers';
 import type { PreviewSceneRenderInput } from './types';
 
 type Frames = ReadonlyMap<string, EffectRuntimeGpuPreparedFrame>;
-type Candidate = NonNullable<ReturnType<typeof resolveUpcomingNativeEffect>>;
+type Candidate = NativeAnnotationPreparation;
 type Flight = {
   controller: AbortController;
   executor: EffectRuntimeSandboxExecutor;
   frames: Frames | undefined;
-  onset: number;
   closed: boolean;
 };
 const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1] as const;
@@ -61,7 +59,8 @@ function prepareNativeEffectPipelines(
   }
 }
 
-function preloadNativeEffectTransport(
+/** Starts the mounted transport without reserving a GPU pixel slot. */
+export function preloadNativeEffectTransport(
   input: Pick<PreviewSceneRenderInput, 'effectRuntimeExecutor'>
 ): EffectRuntimeSandboxExecutor | undefined {
   try {
@@ -82,10 +81,6 @@ export function createNativeEffectPreparation(
 ) {
   let disposed = false;
   let flight: Flight | null = null;
-  let context: NonNullable<PreviewSceneRenderInput['effectPreparation']>['context'] | undefined;
-  let provider: GpuPreviewRenderer | undefined;
-  let dimensions = '';
-  const attempted = new Set<string>();
   const releaseFrames = (current: Flight) => {
     if (current.frames) for (const frame of current.frames.values()) frame.dispose();
     current.frames = undefined;
@@ -99,19 +94,17 @@ export function createNativeEffectPreparation(
   };
   const cancel = () => {
     const previous = flight;
-    flight = null;
     if (previous) {
       previous.controller.abort();
       close(previous);
     }
   };
   const run = async (
-    input: PreviewSceneRenderInput,
     gpu: GpuPreviewRenderer,
     candidate: Candidate,
-    current: Flight
+    current: Flight,
+    signal: AbortSignal
   ) => {
-    const signal = input.effectPreparation!.context.signal;
     const abort = () => {
       if (flight === current) cancel();
     };
@@ -148,77 +141,38 @@ export function createNativeEffectPreparation(
       if (flight === current) flight = null;
     }
   };
+  const start = (
+    input: PreviewSceneRenderInput,
+    gpu: GpuPreviewRenderer,
+    candidate: Candidate,
+    signal: AbortSignal
+  ) => {
+    if (
+      disposed ||
+      !createExecutor ||
+      !gpu.preparePipelines ||
+      signal.aborted ||
+      input.previewRenderer === 'legacy'
+    )
+      return false;
+    if (flight) return undefined;
+    const primary = preloadNativeEffectTransport(input);
+    const executor = primary?.createWarmExecutor?.() ?? createExecutor(input.canvas.ownerDocument);
+    const current: Flight = {
+      controller: new AbortController(),
+      executor,
+      frames: undefined,
+      closed: false,
+    };
+    flight = current;
+    return run(gpu, candidate, current, signal);
+  };
   return {
-    update(input: PreviewSceneRenderInput, gpu: GpuPreviewRenderer) {
-      const preparation = input.effectPreparation;
-      if (
-        disposed ||
-        !createExecutor ||
-        !gpu.preparePipelines ||
-        !preparation ||
-        preparation.context.signal.aborted ||
-        input.previewRenderer === 'legacy' ||
-        input.previewMode === 'cache'
-      ) {
-        cancel();
-        return;
-      }
-      const project = preparation.project;
-      const output =
-        input.previewRasterSize ?? resolvePreviewCompositionFrameSize({ ...input, project });
-      if (!output) {
-        cancel();
-        return;
-      }
-      const nextDimensions = JSON.stringify([
-        project.fps,
-        project.width,
-        project.height,
-        output.width,
-        output.height,
-      ]);
-      if (context !== preparation.context || provider !== gpu || dimensions !== nextDimensions) {
-        cancel();
-        attempted.clear();
-        context = preparation.context;
-        provider = gpu;
-        dimensions = nextDimensions;
-      }
-      if (flight && preparation.time >= flight.onset) cancel();
-      try {
-        const onset = resolveUpcomingNativeEffectOnset(project, preparation.time);
-        if (!onset) return;
-        const key = JSON.stringify([onset.clipId, onset.effectInstanceId, onset.onset, onset.time]);
-        if (attempted.has(key)) return;
-        attempted.add(key);
-        const candidate = resolveUpcomingNativeEffect({
-          ...input,
-          project,
-          currentTime: preparation.time,
-        });
-        if (!candidate) return;
-        const primary = preloadNativeEffectTransport(input);
-        cancel();
-        const executor =
-          primary?.createWarmExecutor?.() ?? createExecutor(input.canvas.ownerDocument);
-        const current: Flight = {
-          controller: new AbortController(),
-          executor,
-          frames: undefined,
-          onset: candidate.onset,
-          closed: false,
-        };
-        flight = current;
-        void run(input, gpu, candidate, current);
-      } catch {
-        cancel();
-      }
-    },
+    start,
     dispose() {
       if (disposed) return;
       disposed = true;
       cancel();
-      attempted.clear();
     },
   };
 }

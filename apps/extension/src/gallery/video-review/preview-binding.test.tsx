@@ -16,8 +16,18 @@ import type { ReviewStageBinding } from './stage-binding';
 import type { ReviewPreviewFrame } from './preview-frame';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import {
+  DEFAULT_QUICK_EDIT_CURSOR_STYLE,
+  resolveReviewCursorFrame,
+} from '../../features/video/review/advanced/cursor-appearance';
+import {
+  createQuickEditWebcam,
+  quickEditWebcamFrameAt,
+} from '../../features/video/review/advanced/webcam';
+import { createGlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
+import { createVideoProjectCursorTrack } from '../../features/video/project/defaults';
 import { createReviewTimeMap } from '../../features/video/review/timeline';
-import type { ReviewAnnotation, ReviewSource } from '../../features/video/review/types';
+import type { ReviewAnnotation, ReviewEdit, ReviewSource } from '../../features/video/review/types';
 import { createQuickEditWatermark } from '../../features/video/project/scene/watermark';
 import { createReviewCaptionSettings } from '../../features/video/review/text-document';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
@@ -45,6 +55,10 @@ const io = vi.hoisted(() => ({
   stage: vi.fn(),
   frame: vi.fn(),
   feedback: vi.fn(),
+  prepareRange:
+    vi.fn<
+      typeof import('../../workflows/video-review/preview-rendered-range').prepareReviewRenderedRange
+    >(),
   fullscreen: false,
 }));
 vi.mock('../../platform/i18n', () => ({ translate: (key: string) => key }));
@@ -65,6 +79,10 @@ vi.mock('./feedback', () => ({
     io.feedback(props);
     return null;
   },
+}));
+vi.mock('../../workflows/video-review/preview-rendered-range', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../workflows/video-review/preview-rendered-range')>()),
+  prepareReviewRenderedRange: io.prepareRange,
 }));
 function ReviewPreviewBinding({
   state,
@@ -98,7 +116,8 @@ const stage = () => io.stage.mock.lastCall![0] as ComponentProps<typeof ReviewSt
 const frame = () => io.frame.mock.lastCall![0] as ComponentProps<typeof ReviewPreviewFrame>;
 async function render(
   sceneActive = true,
-  previewPreferences?: ComponentProps<typeof ReviewPreviewBinding>['previewPreferences']
+  previewPreferences?: ComponentProps<typeof ReviewPreviewBinding>['previewPreferences'],
+  telemetry: LoadedReview['telemetry'] = null
 ) {
   await act(async () =>
     root.render(
@@ -106,11 +125,107 @@ async function render(
         state={state}
         sceneActive={sceneActive}
         previewPreferences={previewPreferences}
-        resource={{ file: mediaFile, url: 'blob:video', session }}
+        resource={{ file: mediaFile, url: 'blob:video', session, telemetry }}
       />
     )
   );
 }
+
+it('projects an anchored webcam and recorded cursor into prepared GL join frames', async () => {
+  vi.stubEnv('VITE_SNIPTALE_GALLERY_PREPARED_PREVIEW', '1');
+  try {
+    const cut: ReviewEdit = {
+      id: 'join',
+      kind: 'cut',
+      start: 4,
+      end: 5,
+      requestedStart: 4,
+      requestedEnd: 5,
+      transition: {
+        type: 'gl',
+        selection: createGlTransitionSelection('Accordion')!,
+        easing: 'LINEAR',
+        before: 0.6,
+        after: 0.6,
+      },
+    };
+    const webcam = createQuickEditWebcam('project-asset:camera', source, source);
+    const placement = { ...webcam.placement, x: 0.1 };
+    webcam.positions = [
+      {
+        id: 'position',
+        time: 5.1,
+        pointAnchor: { sourceTime: 5.1 },
+        placement,
+        transition: { type: 'none', duration: 0 },
+      },
+    ];
+    const captured = session.getSnapshot();
+    vi.spyOn(session, 'getSnapshot').mockReturnValue({
+      ...captured,
+      snapshot: {
+        ...captured.snapshot,
+        workspace: {
+          ...captured.snapshot.workspace,
+          advanced: { ...captured.snapshot.workspace.advanced, ui: state.advanced.ui },
+        },
+      },
+      document: {
+        ...captured.document,
+        edits: [cut],
+        advancedContent: {
+          ...captured.document.advancedContent,
+          webcam,
+          cursorAppearance: { ...DEFAULT_QUICK_EDIT_CURSOR_STYLE, mode: 'fixed', set: 'apple' },
+        },
+      },
+    });
+    await render(true, undefined, {
+      recordingId: 'original',
+      captureMode: 'TAB',
+      createdAt: 1,
+      updatedAt: 1,
+      viewport: null,
+      cursorTrack: {
+        ...createVideoProjectCursorTrack(),
+        samples: [
+          {
+            id: 'pointer',
+            time: 5.2,
+            x: 0.3,
+            y: 0.4,
+            visible: true,
+            recordingPoint: { x: 0.3, y: 0.4 },
+          },
+        ],
+      },
+      actionEvents: [],
+      signals: [],
+    });
+    const { request } = io.inputs.mock.lastCall![0] as ReviewPreviewInputs;
+    const size = { width: 1280, height: 720 };
+    await request.renderedRange!.prepare(
+      { start: 3.4, frames: 36, fps: 30, dimensions: { canonical: size, backing: size } },
+      new AbortController().signal,
+      () => undefined
+    );
+    const [, { effective }] = io.prepareRange.mock.lastCall!;
+    expect(effective.webcam).toBeDefined();
+    const frame = quickEditWebcamFrameAt(effective.webcam!, 5.2, source.duration, 4.2);
+    expect(frame?.time).toBeCloseTo(5.2);
+    expect(frame?.placement).toEqual(placement);
+    expect(
+      resolveReviewCursorFrame({
+        cursorAppearance: effective.cursorAppearance,
+        recordedFacts: effective.recordedCursor,
+        sourceTime: 5.2,
+        resultTime: 4.2,
+      })
+    ).toMatchObject({ origin: 'recorded', x: 0.3, y: 0.4, style: DEFAULT_QUICK_EDIT_CURSOR_STYLE });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 it('forwards immutable session annotation sources and full clocks, reading local bytes without Save', async () => {
   state.features.annotationEffects = {
@@ -804,19 +919,23 @@ it('shows a retryable history failure while keeping the existing video transport
   expect(host.querySelector('[role="alert"]')).toBeNull();
 });
 
-it('keeps background history refresh out of the stage layout', async () => {
-  state.history = {
-    telemetry: null,
-    pending: true,
-    initialLoading: false,
-    failed: false,
-    incomplete: false,
-    retry: vi.fn(),
-  };
-  await render();
-  expect(host.textContent).not.toContain('gallery.videoReview.recordingHistoryLoading');
-  expect(frame().disabled).toBe(false);
-});
+it.each([false, true])(
+  'keeps background history refresh out of stage feedback (fullscreen=%s)',
+  async (fullscreen) => {
+    io.fullscreen = fullscreen;
+    state.history = {
+      telemetry: null,
+      pending: true,
+      initialLoading: false,
+      failed: false,
+      incomplete: false,
+      retry: vi.fn(),
+    };
+    await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
+    expect(stage().preview?.waitingReason).toBeUndefined();
+    expect(frame().disabled).toBe(false);
+  }
+);
 
 it('keeps incomplete retained history silent without blocking video', async () => {
   state.history = {
@@ -889,15 +1008,23 @@ it.each([
   }
 );
 
-it('routes audio preparation to the FPS waiting reason without disabling cancellation', async () => {
+it('defers paused frames during audio preparation without disabling cancellation', async () => {
   state = { ...state, preparingPlayback: true };
   await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
   expect(stage().preview?.waitingReason).toContain('gallery.videoReview.audioPreparing');
+  expect(stage().preview?.preparingPlayback).toBe(true);
   expect(frame().disabled).toBe(false);
   expect(host.querySelector('[role="alert"]')).toBeNull();
   state = { ...state, preparingPlayback: false };
   await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
   expect(stage().preview?.waitingReason).toBeUndefined();
+  expect(stage().preview?.preparingPlayback).toBe(false);
+  state = { ...state, preparingPlayback: true };
+  await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
+  state = { ...state, preparingPlayback: false, playing: true };
+  await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
+  expect(stage().preview?.preparingPlayback).toBe(false);
+  expect(stage().preview?.playing).toBe(true);
 });
 
 function controlledPreviewClock(sourceTime: number, resultTime: number, playing: boolean) {

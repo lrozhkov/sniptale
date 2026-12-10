@@ -116,12 +116,34 @@ function classifyWorkspaceHistoryTransition(
   ) {
     return { baselineToken: previousBaseline, transition: null };
   }
-  const workspaceKey = workspaceHistoryKey(next);
-  const retainedIds = new Set(next.history.map((operation) => operation.id));
   const sameIdentity =
     previous.aggregateId === next.aggregateId &&
     previous.sourceAssetId === next.sourceAssetId &&
     previous.generation === next.generation;
+  if (
+    sameIdentity &&
+    previous.baseline === next.baseline &&
+    (previous.baseline !== undefined || previous.advanced === next.advanced)
+  ) {
+    // Pure cursor movement or prefix-preserving append on the same baseline cannot drop or compact history.
+    if (previous.history === next.history) {
+      return { baselineToken: previousBaseline, transition: null };
+    }
+    if (next.history.length >= previous.history.length) {
+      let prefixPreserved = true;
+      for (let index = 0; index < previous.history.length; index++) {
+        if (next.history[index]!.id !== previous.history[index]!.id) {
+          prefixPreserved = false;
+          break;
+        }
+      }
+      if (prefixPreserved) {
+        return { baselineToken: previousBaseline, transition: null };
+      }
+    }
+  }
+  const workspaceKey = workspaceHistoryKey(next);
+  const retainedIds = new Set(next.history.map((operation) => operation.id));
   if (!sameIdentity) {
     const toBaseline = allocateBaseline();
     return {
@@ -283,6 +305,7 @@ export function useReviewAdvancedContent(
   const commandGroup = useRef<string | null>(null);
   const generation = useRef(0);
   const nextRevision = useRef(0);
+  const drainUntilRevision = useRef(0);
   const nextCaptureId = useRef(0);
   const optimistic = useRef<PendingContent | null>(null);
   const mounted = useRef(true);
@@ -369,67 +392,106 @@ export function useReviewAdvancedContent(
     pending.current = [];
     optimistic.current = null;
     failedCapture.current = null;
+    drainUntilRevision.current = 0;
     for (const capture of abandoned) capture.settle({ status: 'abandoned' });
   }, []);
-  const schedule = useCallback(() => {
-    const first = pending.current[0];
-    if (!first) return;
-    const epoch = generation.current;
-    session.stageAutosave(
-      'content',
-      () => {
-        if (failedCapture.current) return failedCapture.current;
-        const sent = pending.current[0];
-        if (!sent) throw new Error('Review content buffer is unavailable.');
-        const captured = {
-          change: {
-            kind: 'content' as const,
-            content: sent.value,
-            ...(sent.action
-              ? {
-                  typing: {
-                    actionId: sent.action.id,
-                    target: sent.action.target,
-                    continuation: sent.action.continuation,
-                    writeId: crypto.randomUUID(),
-                  },
+  const schedule = useCallback(
+    (policy: Parameters<Session['stageAutosave']>[2] = EDITOR_AUTOSAVE_POLICY) => {
+      const first = pending.current[0];
+      if (!first) return;
+      const epoch = generation.current;
+      session.stageAutosave(
+        'content',
+        () => {
+          if (failedCapture.current) return failedCapture.current;
+          const sent = pending.current[0];
+          if (!sent) throw new Error('Review content buffer is unavailable.');
+          const tail = pending.current.at(-1);
+          if (tail && drainUntilRevision.current < sent.revision) {
+            drainUntilRevision.current = tail.revision;
+          }
+          const captured = {
+            change: {
+              kind: 'content' as const,
+              content: sent.value,
+              ...(sent.action
+                ? {
+                    typing: {
+                      actionId: sent.action.id,
+                      target: sent.action.target,
+                      continuation: sent.action.continuation,
+                      writeId: crypto.randomUUID(),
+                    },
+                  }
+                : {}),
+            },
+            acknowledge: () => {
+              if (epoch !== generation.current) return;
+              const current = pending.current[0];
+              if (!current) throw new Error('Review content capture is unavailable.');
+              const rest = pendingAfterAcknowledgement(current, sent);
+              pending.current = [...(rest ? [rest] : []), ...pending.current.slice(1)];
+              if (sent.action) sent.action.continuation = true;
+              failedCapture.current = null;
+              optimistic.current = pending.current.at(-1) ?? null;
+              const { checkpoint, baseline } = readAcceptedCheckpoint();
+              for (const item of current.captures) {
+                if (item.revision <= sent.revision) {
+                  item.capture.settle({ status: 'accepted', checkpoint }, baseline);
                 }
-              : {}),
-          },
-          acknowledge: () => {
-            if (epoch !== generation.current) return;
-            const current = pending.current[0];
-            if (!current) throw new Error('Review content capture is unavailable.');
-            const rest = pendingAfterAcknowledgement(current, sent);
-            pending.current = [...(rest ? [rest] : []), ...pending.current.slice(1)];
-            if (sent.action) sent.action.continuation = true;
-            failedCapture.current = null;
-            optimistic.current = pending.current.at(-1) ?? null;
-            const { checkpoint, baseline } = readAcceptedCheckpoint();
-            for (const item of current.captures) {
-              if (item.revision <= sent.revision) {
-                item.capture.settle({ status: 'accepted', checkpoint }, baseline);
               }
-            }
-            if (mounted.current) {
-              setSaveFailed(false);
-              setVersion((version) => version + 1);
-            }
-            if (pending.current.length) schedule();
-          },
-          fail: () => {
-            if (epoch === generation.current && mounted.current) setSaveFailed(true);
-          },
-        };
-        if (sent.action) failedCapture.current = captured;
-        return captured;
-      },
-      EDITOR_AUTOSAVE_POLICY
-    );
-  }, [session, readAcceptedCheckpoint]);
+              if (mounted.current) {
+                setSaveFailed(false);
+                setVersion((version) => version + 1);
+              }
+              const next = pending.current[0];
+              if (next) {
+                schedule(
+                  next.revision <= drainUntilRevision.current
+                    ? { delay: 0 }
+                    : EDITOR_AUTOSAVE_POLICY
+                );
+              } else {
+                drainUntilRevision.current = 0;
+              }
+            },
+            fail: () => {
+              if (epoch === generation.current) {
+                drainUntilRevision.current = 0;
+                if (mounted.current) setSaveFailed(true);
+              }
+            },
+          };
+          if (sent.action) failedCapture.current = captured;
+          return captured;
+        },
+        policy
+      );
+    },
+    [session, readAcceptedCheckpoint]
+  );
   const flush = useCallback(async (): Promise<void> => {
     while (pending.current.length) await session.flushAutosave(['content']);
   }, [session]);
+  const drainLocal = useCallback(async (): Promise<void> => {
+    while (pending.current.length) await session.drainAutosave(['content']);
+  }, [session]);
+  const flushLifecycle = useCallback(async (): Promise<void> => {
+    while (pending.current.length || session.getSnapshot().dirty) {
+      const before = pending.current[0];
+      const beforeRevision = before?.revision;
+      const beforeSnapshot = session.getSnapshot().snapshot;
+      await session.flush();
+      const after = session.getSnapshot();
+      if (
+        pending.current[0] === before &&
+        pending.current[0]?.revision === beforeRevision &&
+        (!after.dirty || after.snapshot === beforeSnapshot)
+      )
+        break;
+    }
+  }, [session]);
+  const hasPending = useCallback(() => pending.current.length > 0, []);
   const endTyping = useCallback(() => {
     action.current = null;
     checkpointEdit.current?.();
@@ -481,7 +543,7 @@ export function useReviewAdvancedContent(
     },
     [session, schedule, beforeEdit, readCurrentCapture]
   );
-  useRecoveryLifecycle(flush, mounted);
+  useRecoveryLifecycle(flushLifecycle, mounted);
   useEffect(
     () => () => {
       checkpointEdit.current?.();
@@ -490,8 +552,10 @@ export function useReviewAdvancedContent(
     [session]
   );
   useEffect(() => {
-    if (!pending.current.length) optimistic.current = null;
-    setVersion((version) => version + 1);
+    if (!pending.current.length && optimistic.current !== null) {
+      optimistic.current = null;
+      setVersion((version) => version + 1);
+    }
   }, [documentContent]);
   const reset = useCallback(() => {
     generation.current += 1;
@@ -515,7 +579,9 @@ export function useReviewAdvancedContent(
     readCurrent,
     saveFailed,
     pending: pending.current.length > 0,
+    hasPending,
     flush,
+    drainLocal,
     endTyping,
     reset,
     commands: reviewContentCommands(

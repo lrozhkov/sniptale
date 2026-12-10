@@ -8,6 +8,58 @@ import {
   persistedFocus,
 } from '../support/quick-editor-media-fixture';
 
+test('Gallery fullscreen skips rendering the editor panels behind the preview', async ({
+  page,
+}) => {
+  const host = await startHostServer();
+  try {
+    await applyHarnessBootstrap(page, { preserveMediaLibrary: true });
+    await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}`);
+    await page.locator('[data-ui="gallery.page.root"]').waitFor();
+    await seedReviewVideo(
+      page,
+      'review-vp8-opus.webm',
+      { width: 160, height: 90, duration: 12.01 },
+      false,
+      false,
+      undefined,
+      undefined,
+      { modeChoice: 'manual' }
+    );
+    await page.reload();
+    await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+    await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+    await page.locator('[data-ui="gallery.videoReview.modeChoice.advanced"]').click();
+
+    const workspace = page.locator('[data-ui="gallery.videoReview.workspace"]');
+    const frame = workspace.locator('[data-ui="gallery.videoReview.previewFrame"]');
+    const fullscreen = frame.locator('[data-ui="gallery.videoReview.fullscreen"]');
+    const backgroundPanels = workspace.locator(
+      ':scope > :not(:has([data-ui="gallery.videoReview.previewFrame"]))'
+    );
+    const backgroundVisibility = () =>
+      backgroundPanels.evaluateAll((elements) =>
+        elements.map((element) => getComputedStyle(element).contentVisibility)
+      );
+    await expect.poll(backgroundVisibility).toEqual(['visible', 'visible']);
+    await fullscreen.click();
+    await expect.poll(backgroundVisibility).toEqual(['hidden', 'hidden']);
+    await expect(
+      frame.locator('[data-ui="gallery.videoReview.fullscreenTransport"]')
+    ).toBeVisible();
+    await fullscreen.click();
+    await expect.poll(backgroundVisibility).toEqual(['visible', 'visible']);
+    await expect(fullscreen).toBeFocused();
+  } finally {
+    await page.evaluate(async () => {
+      if (document.fullscreenElement) await document.exitFullscreen();
+    });
+    await new Promise<void>((resolve, reject) =>
+      host.server.close((error) => (error ? reject(error) : resolve()))
+    );
+  }
+});
+
 for (const variant of [
   { locale: 'en', theme: 'light' },
   { locale: 'ru', theme: 'dark' },

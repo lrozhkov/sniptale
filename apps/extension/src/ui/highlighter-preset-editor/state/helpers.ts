@@ -11,6 +11,68 @@ import type { BorderPresetDraftSetters } from '../useBorderPresetEditorState/typ
 import { cloneBorderPresetEffects } from '@sniptale/runtime-contracts/highlighter/border-preset';
 import { clonePaint, serializePaintToCss, type Paint } from '@sniptale/foundation/paint';
 
+export function createBorderPresetDraftSnapshot(draft: {
+  color: string;
+  customCss: string;
+  effects: BorderPreset['effects'];
+  fillPaint: Paint;
+  inheritCustomCss: boolean;
+  name: string;
+  padding: BorderPreset['padding'];
+  radius: number;
+  shadow: number;
+  style: BorderPreset['style'];
+  width: number;
+}): string {
+  return JSON.stringify({
+    color: draft.color,
+    customCss: draft.customCss,
+    effects: draft.effects,
+    fillPaint: draft.fillPaint,
+    inheritCustomCss: draft.inheritCustomCss,
+    name: draft.name,
+    padding: draft.padding,
+    radius: draft.radius,
+    shadow: draft.shadow,
+    style: draft.style,
+    width: draft.width,
+  });
+}
+
+export function getInitialBorderPresetDraftSnapshot(
+  preset: BorderPreset | undefined,
+  locale?: AppLocale
+): string {
+  if (preset) {
+    return createBorderPresetDraftSnapshot({
+      color: preset.color,
+      customCss: preset.customCss,
+      effects: cloneBorderPresetEffects(preset.effects),
+      fillPaint: clonePaint(preset.fillPaint),
+      inheritCustomCss: Boolean(preset.customCss.trim()),
+      name: getBorderPresetDisplayName(preset, locale),
+      padding: { ...preset.padding },
+      radius: preset.radius,
+      shadow: preset.shadow,
+      style: preset.style,
+      width: preset.width,
+    });
+  }
+  return createBorderPresetDraftSnapshot({
+    color: DEFAULT_BORDER_PRESET.color,
+    customCss: '',
+    effects: cloneBorderPresetEffects(DEFAULT_BORDER_PRESET.effects),
+    fillPaint: clonePaint(DEFAULT_BORDER_PRESET.fillPaint),
+    inheritCustomCss: DEFAULT_BORDER_PRESET.inheritCustomCss,
+    name: '',
+    padding: { ...DEFAULT_BORDER_PRESET.padding },
+    radius: DEFAULT_BORDER_PRESET.radius,
+    shadow: DEFAULT_BORDER_PRESET.shadow,
+    style: DEFAULT_BORDER_PRESET.style,
+    width: DEFAULT_BORDER_PRESET.width,
+  });
+}
+
 export function applyBorderPresetDraftState(
   nextPreset: BorderPreset,
   setters: BorderPresetDraftSetters,

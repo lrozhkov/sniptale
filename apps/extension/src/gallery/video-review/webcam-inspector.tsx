@@ -27,6 +27,7 @@ import {
   SegmentedRow,
   ToggleField,
 } from '../../ui/compact-inspector-controls';
+import { TextWithOverflowHint } from '../../ui/compact-inspector-controls/overflow-hint';
 import { reviewInspectorActions, ReviewInspectorSections } from './inspector-sections';
 import { DraftNumericRow as ReviewNumberRow } from '../../ui/compact-inspector-controls/numeric-preview';
 import {
@@ -141,11 +142,8 @@ export function ReviewWebcamInspector({
       data-ui="gallery.videoReview.webcamInspector"
     >
       {editor.candidate && !renderSections ? (
-        <div
-          className="truncate text-xs text-[var(--sniptale-color-text-secondary)]"
-          title={editor.candidate.filename}
-        >
-          {editor.candidate.filename}
+        <div className="min-w-0 text-xs text-[var(--sniptale-color-text-secondary)]">
+          <TextWithOverflowHint className="block truncate" text={editor.candidate.filename} />
         </div>
       ) : null}
       {editor.hidden
@@ -173,11 +171,11 @@ export function ReviewWebcamInspector({
               content: (
                 <>
                   {editor.candidate && renderSections ? (
-                    <p
-                      className="truncate text-xs text-[var(--sniptale-color-text-secondary)]"
-                      title={editor.candidate.filename}
-                    >
-                      {editor.candidate.filename}
+                    <p className="min-w-0 text-xs text-[var(--sniptale-color-text-secondary)]">
+                      <TextWithOverflowHint
+                        className="block truncate"
+                        text={editor.candidate.filename}
+                      />
                     </p>
                   ) : null}
                   <WebcamLayout editor={editor} />
@@ -473,7 +471,7 @@ function WebcamAppearance({ editor }: { editor: Editor }) {
           />
         ) : null}
         <ToggleField
-          showStatus
+          presentation="segments"
           label={translate('gallery.videoReview.webcamMirror')}
           value={camera.mirrored}
           onChange={(mirrored) => editor.patch({ mirrored })}

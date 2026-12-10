@@ -2,11 +2,12 @@
 import { createEffectHostClip } from '../../features/video/project/factories/overlay-clip';
 import { resolveVideoCompositionFrame } from '../../features/video/composition/timeline/frame';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { VideoSample } from 'mediabunny';
+import { VideoSample, type InputVideoTrack } from 'mediabunny';
 import {
   createReviewDecodedSampleSink,
   createCompositionCutSampleSource,
   resolveReviewDecodedColorPatch,
+  reviewPlaybackDecoderTrack,
 } from './decoded-video-sample';
 import {
   createProject,
@@ -182,7 +183,8 @@ function setup(
   format: VideoPixelFormat = 'NV12',
   height = 16,
   config?: VideoDecoderConfig,
-  conversion?: 'canvas' | 'native'
+  conversion?: 'canvas' | 'native' | 'configured-native',
+  colorSpace?: VideoColorSpaceInit
 ) {
   const sample = new VideoSample(
     new VideoFrame(new Uint8Array(384), {
@@ -194,6 +196,7 @@ function setup(
       displayHeight: 10,
       timestamp: 1_000_000,
       duration: 40_000,
+      ...(colorSpace ? { colorSpace } : {}),
     }),
     { rotation: 90 }
   );
@@ -214,6 +217,43 @@ function setup(
   );
   return { sample, controller, sink };
 }
+
+it('configures missing VP8 matrix on the playback decoder and hands its native frame to the GPU', async () => {
+  const config = { codec: 'vp8', colorSpace: { fullRange: true } };
+  const track = {
+    getDecoderConfig: async () => config,
+    getRotation() {
+      expect(this).toBe(track);
+      return 90;
+    },
+  } as unknown as InputVideoTrack;
+  const view = reviewPlaybackDecoderTrack(track, config);
+  const decoded = await view.getDecoderConfig();
+  expect(decoded?.colorSpace).toEqual({
+    primaries: 'bt709',
+    transfer: 'bt709',
+    matrix: 'smpte170m',
+    fullRange: true,
+  });
+  expect(await track.getDecoderConfig()).toBe(config);
+  expect(await view.getRotation()).toBe(90);
+  expect(reviewPlaybackDecoderTrack(track, decoded)).toBe(track);
+  expect(reviewPlaybackDecoderTrack(track, { codec: 'avc1.42001e' })).toBe(track);
+  const { sample, sink } = setup('I420', 16, config, 'configured-native', decoded!.colorSpace);
+  expect(await sink.getSample(1)).toBe(sample);
+  expect(copy).not.toHaveBeenCalled();
+  sample.close();
+});
+
+it('corrects returned VP8 planes when a decoder ignores the requested matrix', async () => {
+  const { sample, sink } = setup('I420', 16, { codec: 'vp8' }, 'configured-native');
+  const corrected = await sink.getSample(1);
+  expect(corrected).not.toBe(sample);
+  expect(corrected?.colorSpace.matrix).toBe('smpte170m');
+  expect(corrected?.timestamp).toBe(sample.timestamp);
+  expect(copy).toHaveBeenCalledOnce();
+  corrected?.close();
+});
 
 it.each(['getSample', 'samples', 'samplesAtTimestamps'] as const)(
   'preserves the original padded texture for native GPU %s without a pixel copy',
@@ -636,3 +676,41 @@ it('includes an attached video owner absent from visual video and effect input l
   expect(close).toHaveBeenCalledOnce();
   source.dispose();
 });
+
+it.each([
+  [0, 24],
+  [1.1, 46],
+  [2.2, 68],
+])(
+  'uses the last retained export picture at the first tick of a retimed hold placed at %s',
+  async (startTime, frame) => {
+    const clip = createVideoClip({
+      id: 'retimed',
+      startTime,
+      sourceStart: 0,
+      duration: 3,
+      sourceDuration: 1.5,
+      playbackRate: 1.25,
+      playbackWindow: { offset: 0, holdAt: 1.5 * (1 / 1.25) },
+    });
+    cutDecode.getSample.mockImplementation(async () => cutFrame(1.5));
+    cutDecode.samples.mockImplementation(async function* () {
+      yield cutFrame(0);
+      yield cutFrame(1.4);
+      yield cutFrame(1.5);
+    });
+    const source = createCompositionCutSampleSource({
+      project: createProject([clip]),
+      sourceUrl: () => 'blob:retimed',
+    });
+    try {
+      const lease = await source.sample(frame / 20, new AbortController().signal, 'first');
+      expect([...lease.bindings.values()]).toContainEqual(
+        expect.objectContaining({ target: 1.5, timestamp: 1.4, endpoint: 'last' })
+      );
+      lease.release();
+    } finally {
+      source.dispose();
+    }
+  }
+);

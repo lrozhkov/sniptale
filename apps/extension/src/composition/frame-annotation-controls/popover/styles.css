@@ -1,5 +1,4 @@
-.sniptale-callout-preset-actions,
-.sniptale-frame-style-preset-actions {
+.sniptale-callout-preset-actions {
   position: absolute;
   top: 50%;
   right: 8px;
@@ -12,23 +11,19 @@
   transition: opacity 120ms ease;
 }
 
-.sniptale-callout-preset-row:hover .sniptale-callout-preset-actions,
-.sniptale-callout-preset-row:focus-within .sniptale-callout-preset-actions,
-.sniptale-frame-style-preset-row:hover .sniptale-frame-style-preset-actions,
-.sniptale-frame-style-preset-row:focus-within .sniptale-frame-style-preset-actions {
+.sniptale-callout-preset-row[data-has-actions='true']:hover .sniptale-callout-preset-actions,
+.sniptale-callout-preset-row[data-has-actions='true']:focus-within
+  .sniptale-callout-preset-actions {
   opacity: 1;
   pointer-events: auto;
 }
 
-.sniptale-callout-preset-row:hover .sniptale-glass-preset-check,
-.sniptale-callout-preset-row:focus-within .sniptale-glass-preset-check,
-.sniptale-frame-style-preset-row:hover .sniptale-glass-preset-check,
-.sniptale-frame-style-preset-row:focus-within .sniptale-glass-preset-check {
+.sniptale-callout-preset-row[data-has-actions='true']:hover .sniptale-glass-preset-check,
+.sniptale-callout-preset-row[data-has-actions='true']:focus-within .sniptale-glass-preset-check {
   opacity: 0;
 }
 
-.sniptale-callout-preset-action,
-.sniptale-frame-style-preset-action {
+.sniptale-callout-preset-action {
   width: 26px;
   height: 26px;
   display: inline-flex;
@@ -44,6 +39,7 @@
 
 .sniptale-settings-popover-header {
   display: flex;
+  flex: 0 0 auto;
   min-height: 32px;
   align-items: center;
   justify-content: space-between;
@@ -59,7 +55,122 @@
   flex: 1 1 auto;
   align-items: center;
   min-width: 0;
-  gap: 4px;
+  gap: 6px;
+}
+
+.sniptale-settings-popover-status-badge {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--sniptale-color-border-soft);
+  border-radius: 4px;
+  background: var(--sniptale-color-surface-hover);
+  color: var(--sniptale-color-text-secondary);
+  font: 500 11px / 14px var(--sniptale-font-interface);
+  white-space: nowrap;
+}
+
+.sniptale-settings-popover-header-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--sniptale-color-border-soft);
+}
+
+.sniptale-settings-popover-source-row {
+  flex: 0 0 auto;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--sniptale-color-border-soft);
+}
+
+.sniptale-popover-scroll-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.sniptale-popover-footer-bar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--sniptale-color-border-soft);
+}
+
+.sniptale-popover-footer-bar--single {
+  justify-content: stretch;
+}
+
+.sniptale-popover-footer-start,
+.sniptale-popover-footer-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sniptale-popover-footer-bar button[data-footer-tone='cta'] {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--sniptale-color-text-primary);
+  border-radius: var(--sniptale-radius-sm, 4px);
+  background: var(--sniptale-color-text-primary);
+  color: var(--sniptale-color-surface-canvas);
+}
+
+.sniptale-popover-footer-bar button[data-footer-tone='cta']:enabled:hover {
+  border-color: var(--sniptale-color-text-primary-strong);
+  background: color-mix(
+    in srgb,
+    var(--sniptale-color-text-primary) 88%,
+    var(--sniptale-color-surface-canvas) 12%
+  );
+  color: var(--sniptale-color-surface-canvas);
+}
+
+.sniptale-popover-footer-bar button[data-footer-tone='cta']:focus-visible {
+  outline: 1px solid var(--sniptale-color-focus-ring);
+  outline-offset: 1px;
+}
+
+@layer utilities {
+  .sniptale-popover-footer-bar button[data-footer-tone='cta'],
+  :is(
+      .sniptale-frame-settings-popover,
+      .sniptale-callout-settings-popover,
+      .sniptale-step-badge-popover
+    ).sniptale-content-appearance-surface
+    [data-ui='shared.highlighter-template-save-settings']
+    button[data-command-tone='primary'] {
+    border: 1px solid var(--sniptale-color-text-primary) !important;
+    background: var(--sniptale-color-text-primary) !important;
+    color: var(--sniptale-color-surface-canvas) !important;
+  }
+
+  .sniptale-popover-footer-bar button[data-footer-tone='cta']:enabled:hover,
+  :is(
+      .sniptale-frame-settings-popover,
+      .sniptale-callout-settings-popover,
+      .sniptale-step-badge-popover
+    ).sniptale-content-appearance-surface
+    [data-ui='shared.highlighter-template-save-settings']
+    button[data-command-tone='primary']:enabled:hover {
+    border-color: var(--sniptale-color-text-primary-strong) !important;
+    background: color-mix(
+      in srgb,
+      var(--sniptale-color-text-primary) 88%,
+      var(--sniptale-color-surface-canvas) 12%
+    ) !important;
+    color: var(--sniptale-color-surface-canvas) !important;
+  }
 }
 
 .sniptale-settings-popover-header[data-draggable='true'] {
@@ -135,15 +246,15 @@
 
 .sniptale-settings-popover-header
   .sniptale-settings-popover-icon-action:focus-visible:not([data-focus-restoration='pointer']) {
-  outline: 1px solid var(--sniptale-color-border-strong);
+  outline: 1px solid var(--sniptale-color-focus-ring);
   outline-offset: -1px;
 }
 
 /* Embedded annotation chrome opts in without changing the rendered page annotation. */
 .sniptale-content-popover.sniptale-content-appearance-surface.sniptale-compact-workspace {
   --sniptale-parameter-row-height: var(--sniptale-parameter-control-height);
-  --sniptale-parameter-label-width: 120px;
-  --sniptale-parameter-value-width: 184px;
+  --sniptale-parameter-label-width: 148px;
+  --sniptale-parameter-value-width: 236px;
   --sniptale-parameter-context-space: 0px;
 }
 
@@ -187,8 +298,12 @@
   min-height: 32px;
 }
 
+.sniptale-content-appearance-surface .sniptale-glass-preset-list--menu {
+  gap: 2px;
+}
+
 .sniptale-content-appearance-surface .sniptale-glass-preset-name {
-  font: 500 13px / 18px var(--sniptale-font-interface);
+  font: var(--sniptale-font-weight-interface, 400) 13px / 18px var(--sniptale-font-interface);
 }
 
 .sniptale-content-appearance-surface .sniptale-glass-preset-item--active,
@@ -239,18 +354,26 @@
   color: var(--sniptale-color-text-primary);
 }
 
-/* Main-toolbar no-fit menus keep their trigger outside the scrollable surface. */
-.sniptale-main-toolbar-popover.sniptale-content-appearance-surface {
+/* Main-toolbar and element annotation popovers keep header/footer outside the scrollable body. */
+:is(.sniptale-main-toolbar-popover, .sniptale-content-popover).sniptale-content-appearance-surface {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  max-height: var(--sniptale-main-toolbar-popover-max-height, none);
+  max-height: min(620px, var(--sniptale-main-toolbar-popover-max-height, calc(100vh - 32px)));
 }
 
-.sniptale-main-toolbar-popover.sniptale-content-appearance-surface
+:is(.sniptale-main-toolbar-popover, .sniptale-content-popover).sniptale-content-appearance-surface
   > .sniptale-content-popover-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
   overflow-y: auto;
+}
+
+:is(.sniptale-main-toolbar-popover, .sniptale-content-popover).sniptale-content-appearance-surface
+  > .sniptale-content-popover-body:has(.sniptale-popover-scroll-body) {
+  overflow: hidden;
 }
 
 /* Property-category focus stays neutral; the selected annotation owns the accent. */
@@ -265,13 +388,13 @@
   [data-ui='shared.highlighter-manual-inspector-surface']
   nav
   button:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--sniptale-color-border-strong);
+  box-shadow: inset 0 0 0 1px var(--sniptale-color-focus-ring);
 }
 
 /* The popover owns the material; manual categories do not add a nested card. */
 .sniptale-content-appearance-surface [data-ui='shared.highlighter-manual-inspector-surface'] {
-  --sniptale-parameter-label-width: 100px;
-  --sniptale-parameter-value-width: 188px;
+  --sniptale-parameter-label-width: 148px;
+  --sniptale-parameter-value-width: 236px;
   --sniptale-color-alpha-width: 44px;
   border: 0;
   background: transparent;
@@ -283,6 +406,283 @@
   [data-ui='shared.ui.color-selector.picker-trigger']:focus-visible:not(
     [data-focus-restoration='pointer']
   ) {
-  outline: 1px solid var(--sniptale-color-border-strong) !important;
+  outline: 1px solid var(--sniptale-color-focus-ring) !important;
   outline-offset: -1px;
+}
+
+/* Scoped compact geometry for Frame, Callout, Step Badge popovers and anchored sheets only. */
+:is(
+  .sniptale-frame-settings-popover,
+  .sniptale-callout-settings-popover,
+  .sniptale-step-badge-popover,
+  .sniptale-annotation-secondary-sheet
+).sniptale-content-appearance-surface {
+  --sniptale-parameter-control-height: 28px;
+  --sniptale-parameter-row-height: 32px;
+  --sniptale-parameter-label-width: 124px;
+  --sniptale-parameter-value-width: 240px;
+  --sniptale-parameter-context-space: 0px;
+  --sniptale-color-alpha-width: 42px;
+  max-height: min(
+    var(--sniptale-annotation-popover-max-height, 480px),
+    var(--sniptale-main-toolbar-popover-max-height, calc(100vh - 16px))
+  );
+  height: var(--sniptale-annotation-popover-height, auto);
+  padding: 8px 10px;
+  border-radius: 6px;
+}
+
+:is(
+    .sniptale-frame-settings-popover,
+    .sniptale-callout-settings-popover,
+    .sniptale-step-badge-popover
+  ).sniptale-content-appearance-surface:has(.sniptale-popover-scroll-body) {
+  overflow: hidden;
+}
+
+:is(
+    .sniptale-frame-settings-popover,
+    .sniptale-callout-settings-popover,
+    .sniptale-step-badge-popover,
+    .sniptale-annotation-secondary-sheet
+  ).sniptale-content-appearance-surface
+  .sniptale-popover-scroll-body {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  overflow-x: hidden;
+  min-width: 0;
+  padding-right: 0;
+}
+
+:is(
+    .sniptale-frame-settings-popover,
+    .sniptale-callout-settings-popover,
+    .sniptale-step-badge-popover,
+    .sniptale-annotation-secondary-sheet
+  ).sniptale-content-appearance-surface
+  :is(
+    .sniptale-workspace-inspector-tabs,
+    .sniptale-compact-spoiler,
+    .sniptale-compact-spoiler-body
+  ) {
+  min-width: 0;
+}
+
+:is(
+    .sniptale-frame-settings-popover,
+    .sniptale-callout-settings-popover,
+    .sniptale-step-badge-popover
+  ).sniptale-content-appearance-surface
+  .sniptale-popover-scroll-body {
+  &
+    > .sniptale-content-popover-section:has(
+      [data-ui='shared.highlighter-manual-inspector-surface']
+    ),
+  & [data-ui='shared.highlighter-manual-inspector-surface'],
+  & [role='tabpanel']:has(.sniptale-highlighter-css-section) {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  & [data-ui='shared.highlighter-manual-inspector-surface'] {
+    overflow: visible;
+  }
+
+  & [data-ui='shared.highlighter-manual-inspector-surface'] nav,
+  & [data-ui='shared.annotation-template-query.controls'] {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--sniptale-color-surface-panel);
+  }
+}
+
+:is(
+    .sniptale-frame-settings-popover,
+    .sniptale-callout-settings-popover,
+    .sniptale-step-badge-popover
+  ).sniptale-content-appearance-surface
+  .sniptale-popover-scroll-body
+  [data-ui='shared.annotation-template-query.results'] {
+  min-height: 96px;
+}
+
+:is(
+    .sniptale-frame-settings-popover,
+    .sniptale-callout-settings-popover,
+    .sniptale-step-badge-popover
+  ).sniptale-content-appearance-surface[data-popover-view-mode='picker']
+  .sniptale-glass-preset-list {
+  max-height: none;
+  overflow: visible;
+}
+
+.sniptale-settings-popover-header .sniptale-settings-popover-height-action[aria-pressed='true'] {
+  color: var(--sniptale-color-text-primary);
+  background: var(--sniptale-color-surface-hover);
+}
+
+:is(
+    .sniptale-frame-settings-popover,
+    .sniptale-callout-settings-popover,
+    .sniptale-step-badge-popover,
+    .sniptale-annotation-secondary-sheet
+  ).sniptale-content-appearance-surface
+  [data-ui='shared.highlighter-manual-inspector-surface'] {
+  --sniptale-parameter-control-height: 28px;
+  --sniptale-parameter-row-height: 32px;
+  --sniptale-parameter-label-width: 124px;
+  --sniptale-parameter-value-width: 240px;
+  --sniptale-color-alpha-width: 42px;
+}
+
+:is(
+    .sniptale-frame-settings-popover,
+    .sniptale-callout-settings-popover,
+    .sniptale-step-badge-popover
+  ).sniptale-content-appearance-surface
+  .sniptale-content-popover-body,
+:is(
+    .sniptale-frame-settings-popover,
+    .sniptale-callout-settings-popover,
+    .sniptale-step-badge-popover,
+    .sniptale-annotation-secondary-sheet
+  ).sniptale-content-appearance-surface
+  .sniptale-popover-scroll-body {
+  gap: 6px;
+}
+
+:is(
+    .sniptale-frame-settings-popover,
+    .sniptale-callout-settings-popover,
+    .sniptale-step-badge-popover
+  ).sniptale-content-appearance-surface
+  .sniptale-content-popover-section {
+  gap: 6px;
+  padding: 6px 0;
+}
+
+:is(
+    .sniptale-frame-settings-popover,
+    .sniptale-callout-settings-popover,
+    .sniptale-step-badge-popover,
+    .sniptale-annotation-secondary-sheet
+  ).sniptale-content-appearance-surface
+  .sniptale-settings-popover-header {
+  min-height: 30px;
+  gap: 6px;
+  padding-block: 0;
+
+  & .sniptale-toolbar-menu-title {
+    min-height: 28px;
+  }
+
+  & .sniptale-settings-popover-icon-action {
+    flex: 0 0 26px;
+    width: 26px;
+    min-width: 26px;
+    height: 26px;
+    min-height: 26px;
+  }
+}
+
+:is(
+    .sniptale-frame-settings-popover,
+    .sniptale-callout-settings-popover,
+    .sniptale-step-badge-popover
+  ).sniptale-content-appearance-surface
+  .sniptale-settings-popover-source-row {
+  padding-bottom: 4px;
+}
+
+:is(
+    .sniptale-frame-settings-popover,
+    .sniptale-callout-settings-popover,
+    .sniptale-step-badge-popover
+  ).sniptale-content-appearance-surface
+  .sniptale-popover-footer-bar {
+  gap: 6px;
+  padding-top: 6px;
+}
+
+:is(
+    .sniptale-frame-settings-popover,
+    .sniptale-callout-settings-popover,
+    .sniptale-step-badge-popover
+  ).sniptale-content-appearance-surface
+  .sniptale-popover-footer-bar
+  button {
+  height: 28px;
+  min-height: 28px;
+}
+
+@layer utilities {
+  :is(
+      .sniptale-frame-settings-popover,
+      .sniptale-callout-settings-popover,
+      .sniptale-step-badge-popover
+    ).sniptale-content-appearance-surface
+    .review-inspector-tabs[data-variant='track']
+    .review-inspector-tab.review-command {
+    height: 26px !important;
+    min-height: 26px !important;
+  }
+}
+
+/* In-place sliding secondary editor sheet inside the parent annotation popover surface. */
+.sniptale-annotation-secondary-sheet {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sniptale-annotation-secondary-sheet--inline {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  padding: 8px 10px;
+  border-radius: inherit;
+  background: rgb(from var(--sniptale-color-surface-panel) r g b / 1);
+  isolation: isolate;
+  overflow: hidden;
+  animation: sniptale-annotation-sheet-slide-in 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes sniptale-annotation-sheet-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.sniptale-annotation-secondary-sheet-header {
+  border-bottom: 1px solid var(--sniptale-color-border-soft);
+  padding-bottom: 4px;
+}
+
+.sniptale-annotation-secondary-sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  padding-top: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sniptale-callout-preset-actions {
+    transition: none;
+  }
+
+  .sniptale-annotation-secondary-sheet--inline {
+    animation: none;
+  }
 }

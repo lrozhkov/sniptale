@@ -1,6 +1,20 @@
-import { createGlTransitionSelection } from '../transition/gl-catalog';
+import { createGlTransitionSelection, glTransitionUniforms } from '../transition/gl-catalog';
 import { expect, it } from 'vitest';
 import { evaluateCompositionJoin, parseCompositionJoinSettings } from './composition-join';
+
+it.each(['LINEAR', 'EASE_IN_OUT'] as const)(
+  'packs the first frame of a fractional Gallery transition with %s easing',
+  (easing) => {
+    const selection = createGlTransitionSelection('Accordion')!;
+    const sample = (at: number) => evaluateCompositionJoin(at, 2, 0.6, 0.6, easing);
+    const first = sample(1.4)!;
+    expect(glTransitionUniforms(selection, first.incoming, 16 / 9)).not.toBeNull();
+    expect(first.incoming).toBe(0);
+    expect(sample(2)!.incoming).toBeCloseTo(0.5, 12);
+    expect(sample(2.6 - 1 / 30)!.incoming).toBeGreaterThan(0.9);
+    expect(sample(2.6)).toBeNull();
+  }
+);
 
 it.each([1, 1_000_000])('preserves the same seam profile on a clock scaled by %s', (unit) => {
   const sample = (time: number, before = 1, after = 2) =>

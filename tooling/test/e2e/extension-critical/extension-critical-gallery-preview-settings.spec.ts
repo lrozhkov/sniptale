@@ -2,8 +2,12 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { translate } from '../support/catalog-fixture';
 import { startHostServer } from '../support/host-server';
-import { seedReviewVideo } from '../support/quick-editor-media-fixture';
-import { readWebcamWorkspace } from '../support/quick-editor-webcam-proof';
+import {
+  addReviewFocus,
+  persistedFocus,
+  readFixtureReviewWorkspace,
+  seedReviewVideo,
+} from '../support/quick-editor-media-fixture';
 import { provisionQuickPreviewPerformanceFixture } from '../support/quick-preview-performance-fixture';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
@@ -18,11 +22,19 @@ test.use({ deviceScaleFactor: 1 });
 async function proveInspectorBreakpoints(page: Page, info: TestInfo) {
   const review = page.locator('[data-ui="gallery.videoReview.dialog"]');
   const inspector = review.locator('[data-ui="gallery.videoReview.inspector"]');
-  const navigation = inspector.locator('[data-ui="gallery.videoReview.inspectorNavigation"]');
-  const group = navigation.locator(':scope > [role="group"]');
   const handle = review.locator('[data-ui="gallery.videoReview.resizeInspector"]');
   const gear = review.locator('[data-ui="gallery.videoReview.previewSettings"]');
   const panel = review.locator('[data-ui="gallery.videoReview.previewInspector"]');
+  const source = review.locator('[data-review-header-track="source"] [data-review-track-select]');
+  const canvasTab = inspector.getByRole('tab', { name: 'Canvas', exact: true });
+  const resolution = panel.getByRole('button', { name: 'Resolution', exact: true });
+  const frameRate = panel.getByRole('button', { name: 'Frame rate', exact: true });
+  await panel.press('Escape');
+  await expect(gear).toBeFocused();
+  await source.click();
+  await canvasTab.click();
+  await expect(canvasTab).toHaveAttribute('aria-selected', 'true');
+  await gear.click();
   const width = () =>
     inspector.evaluate((node) => {
       const style = getComputedStyle(node);
@@ -46,63 +58,31 @@ async function proveInspectorBreakpoints(page: Page, info: TestInfo) {
       await page.mouse.up();
     }
     await expect.poll(async () => Math.abs((await width()) - target)).toBeLessThanOrEqual(0.5);
-    const groupBox = await group.boundingBox();
-    if (!groupBox) throw new Error('Missing inspector navigation group');
-    const measuredWidth = await width();
-    expect(groupBox.width).toBeCloseTo(
-      measuredWidth < 524 ? measuredWidth : (measuredWidth - 12) / 2,
-      0
-    );
-    const labels = await group.getByRole('button').evaluateAll((buttons) =>
-      buttons.map((button) => ({
-        text: button.textContent?.trim(),
-        width: button.clientWidth,
-        height: button.clientHeight,
-        scrollWidth: button.scrollWidth,
-        scrollHeight: button.scrollHeight,
-      }))
-    );
-    expect(labels.length).toBeGreaterThanOrEqual(3);
-    expect(
-      labels.every(
-        (label) =>
-          !!label.text &&
-          label.width > 0 &&
-          label.height >= 36 &&
-          label.scrollWidth <= label.width + 1 &&
-          label.scrollHeight <= label.height + 1
-      )
-    ).toBe(true);
-    // Every retained context tab remains reachable; returning through the gear preserves its context.
-    const otherTabs = (await group.getByRole('button').allTextContents())
-      .map((text) => text.trim())
-      .filter((text) => text !== 'Preview');
-    for (const name of otherTabs) {
-      await group.getByRole('button', { name, exact: true }).click();
-      await expect(group.getByRole('button', { name, exact: true })).toHaveAttribute(
-        'aria-pressed',
-        'true'
-      );
-      await gear.click();
-      await expect(panel).toBeVisible();
-    }
-    const resolution = panel.getByRole('button', { name: 'Resolution', exact: true });
+    await expect(resolution).toBeInViewport({ ratio: 1 });
+    await expect(frameRate).toBeInViewport({ ratio: 1 });
+    const [resolutionBox, frameRateBox] = await Promise.all([
+      resolution.boundingBox(),
+      frameRate.boundingBox(),
+    ]);
+    expect(resolutionBox!.width).toBeCloseTo(frameRateBox!.width, 0);
+    expect(resolutionBox!.height).toBeCloseTo(frameRateBox!.height, 0);
+    expect(resolutionBox!.x).toBeCloseTo(frameRateBox!.x, 0);
     await resolution.click();
     await expect(page.getByRole('option', { name: '360p', exact: true })).toBeVisible();
     await page.getByRole('option', { name: '360p', exact: true }).click();
     await panel.getByRole('button', { name: 'Reset', exact: true }).scrollIntoViewIfNeeded();
     await expect(panel.getByRole('button', { name: 'Reset', exact: true })).toBeInViewport();
-    await navigation.scrollIntoViewIfNeeded();
-    evidence.push({
-      target,
-      measuredContainerWidth: await width(),
-      groupWidth: groupBox.width,
-      labels,
-    });
+    evidence.push({ target, measuredContainerWidth: await width(), resolutionBox, frameRateBox });
     await page.screenshot({
       path: info.outputPath(`preview-container-${target}.png`),
       fullPage: false,
     });
+    await panel.press('Escape');
+    await expect(gear).toBeFocused();
+    await expect(canvasTab).toBeVisible();
+    await expect(canvasTab).toHaveAttribute('aria-selected', 'true');
+    await gear.click();
+    await expect(panel).toBeFocused();
   }
   await writeFile(
     info.outputPath('preview-container-breakpoints.json'),
@@ -239,9 +219,21 @@ for (const variant of variants) {
       await review
         .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
         .click();
+      await addReviewFocus(page, variant.locale);
+      await expect(page).toHaveURL(/mediaId=recording%3Aquick-project%3A/);
       await expect
-        .poll(async () => (await readWebcamWorkspace(page))?.advanced.ui.mode)
+        .poll(async () => (await readFixtureReviewWorkspace(page))?.advanced.ui.mode)
         .toBe('advanced');
+      await expect.poll(async () => (await persistedFocus(page))?.id).toBeTruthy();
+      const withFocus = await readFixtureReviewWorkspace(page);
+      if (!withFocus) throw new Error('Missing saved Gallery project after adding Focus');
+      await review
+        .getByRole('button', { name: label('gallery.videoReview.undo'), exact: true })
+        .click();
+      await expect(review.locator('[data-zoom-edge="start"]')).toHaveCount(0);
+      await expect
+        .poll(async () => (await readFixtureReviewWorkspace(page))?.cursor)
+        .toBe(withFocus.cursor - 1);
       // New projects fade in from black; sample preview pixels after that authored edge.
       await video.evaluate((node: HTMLVideoElement) => {
         node.currentTime = 1;
@@ -251,7 +243,8 @@ for (const variant of variants) {
           video.evaluate((node: HTMLVideoElement) => !node.seeking && node.currentTime === 1)
         )
         .toBe(true);
-      const baseline = await readWebcamWorkspace(page);
+      const baseline = await readFixtureReviewWorkspace(page);
+      expect(baseline).not.toBeNull();
       const pausedTime = await video.evaluate((node: HTMLVideoElement) => node.currentTime);
       await gear.click();
       await choose('gallery.videoReview.previewResolution', '360p');
@@ -312,7 +305,7 @@ for (const variant of variants) {
       );
       await expect.poll(async () => (await dimensions()).height).toBeGreaterThan(360);
       expect(await video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBe(stoppedAt);
-      expect(await readWebcamWorkspace(page)).toEqual(baseline);
+      expect(await readFixtureReviewWorkspace(page)).toEqual(baseline);
       if (variant.width < 1280) {
         const scroll = review.locator('[data-ui="gallery.videoReview.workspaceScroll"]');
         expect(await scroll.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
@@ -324,7 +317,7 @@ for (const variant of variants) {
       });
       if (variant.width === 1920) {
         await proveInspectorBreakpoints(page, info);
-        expect(await readWebcamWorkspace(page)).toEqual(baseline);
+        expect(await readFixtureReviewWorkspace(page)).toEqual(baseline);
         expect(await video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBe(stoppedAt);
       }
       const preferenceKey = 'sniptale_quick_preview_preferences';
@@ -383,7 +376,7 @@ for (const variant of variants) {
       expect(await video.evaluate((node: HTMLVideoElement) => node.currentTime)).toBe(beforeExit);
       await panel.press('Escape');
       await expect(gear).toBeFocused();
-      expect(await readWebcamWorkspace(page)).toEqual(baseline);
+      expect(await readFixtureReviewWorkspace(page)).toEqual(baseline);
       await page.screenshot({
         path: info.outputPath('preview-settings-restored.png'),
         fullPage: false,
@@ -433,9 +426,21 @@ for (const variant of [variants[0], variants[1]]) {
           .getByRole('button', { name: label(key), exact: true });
       const resolution = field('gallery.videoReview.previewResolution');
       const frameRate = field('gallery.videoReview.previewFrameRate');
-      const rateBounds = await frameRate.boundingBox();
-      const resolutionBounds = await resolution.boundingBox();
-      expect(resolutionBounds?.height).toBe(rateBounds?.height);
+      const fieldAlignmentError = async () => {
+        const [resolutionBox, frameRateBox] = await Promise.all([
+          resolution.boundingBox(),
+          frameRate.boundingBox(),
+        ]);
+        if (!resolutionBox || !frameRateBox) return Infinity;
+        const resolutionRight = resolutionBox.x + resolutionBox.width;
+        const frameRateRight = frameRateBox.x + frameRateBox.width;
+        return Math.max(
+          Math.abs(resolutionBox.height - frameRateBox.height),
+          Math.abs(resolutionBox.width - frameRateBox.width),
+          Math.abs(resolutionRight - frameRateRight)
+        );
+      };
+      await expect.poll(fieldAlignmentError).toBeLessThanOrEqual(0.5);
       await resolution.click();
       const choice = page.getByRole('option', { name: '360p', exact: true });
       await expect(choice).toBeVisible();
@@ -451,7 +456,6 @@ for (const variant of [variants[0], variants[1]]) {
         const handle = review.locator('[data-ui="gallery.videoReview.resizeInspector"]');
         const handleBox = (await handle.boundingBox())!;
         const initial = (await inspector.boundingBox())!;
-        const triggerWidth = (await resolution.boundingBox())!.width;
         const x = handleBox.x + handleBox.width / 2;
         const y = handleBox.y + 20;
         await page.mouse.move(x, y);
@@ -461,11 +465,11 @@ for (const variant of [variants[0], variants[1]]) {
         await expect
           .poll(async () => (await inspector.boundingBox())!.width)
           .toBeGreaterThan(initial.width + 180);
-        expect((await resolution.boundingBox())!.width).toBeCloseTo(triggerWidth, 0);
+        await expect.poll(fieldAlignmentError).toBeLessThanOrEqual(0.5);
         await page.screenshot({ path: info.outputPath('preview-wide-value.png'), fullPage: false });
       }
-      await resolution.click();
-      await expect(choice).toBeVisible();
+      await resolution.press('ArrowDown');
+      await expect(choice).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(choice).toBeHidden();
       await expect(resolution).toBeFocused();

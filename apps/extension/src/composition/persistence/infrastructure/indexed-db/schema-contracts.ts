@@ -16,6 +16,7 @@ import {
   FRAME_ANNOTATION_RASTER_JOBS_STORE,
   IMAGE_WORKSPACES_STORE,
   IMAGE_WORKSPACE_IDENTITIES_STORE,
+  IMAGE_WORKSPACE_SUMMARIES_STORE,
   VIDEO_WORKSPACES_STORE,
   VIDEO_REVIEW_IDENTITIES_STORE,
   VIDEO_WORKSPACE_HISTORY_STORE,
@@ -117,12 +118,13 @@ export const PERSISTENCE_DOMAIN_REGISTRY = [
   },
   {
     domainId: 'mediaLibrary',
-    schemaVersion: 62,
+    schemaVersion: 71,
     stores: [
       { storeName: MEDIA_LIBRARY_STORE, dataClass: 'durable-authority' },
       { storeName: THUMBNAILS_STORE, dataClass: 'derived-rebuildable' },
       { storeName: IMAGE_WORKSPACES_STORE, dataClass: 'durable-authority' },
       { storeName: IMAGE_WORKSPACE_IDENTITIES_STORE, dataClass: 'durable-authority' },
+      { storeName: IMAGE_WORKSPACE_SUMMARIES_STORE, dataClass: 'derived-rebuildable' },
       { storeName: VIDEO_WORKSPACES_STORE, dataClass: 'durable-authority' },
       { storeName: VIDEO_REVIEW_IDENTITIES_STORE, dataClass: 'durable-authority' },
       { storeName: VIDEO_WORKSPACE_HISTORY_STORE, dataClass: 'durable-authority' },
@@ -142,7 +144,7 @@ export const PERSISTENCE_DOMAIN_REGISTRY = [
   },
   {
     domainId: 'videoProjects',
-    schemaVersion: 20,
+    schemaVersion: 22,
     stores: [
       { storeName: VIDEO_PROJECTS_STORE, dataClass: 'durable-authority' },
       { storeName: VIDEO_PROJECT_REVISIONS_STORE, dataClass: 'durable-authority' },

@@ -6,6 +6,7 @@ import { renameVideoWorkspaceProject } from '../../composition/persistence/revie
 import {
   createVideoWorkspaceProject,
   saveVideoWorkspaceSnapshot,
+  saveVideoWorkspaceSnapshotWithProjection,
   commitVideoWorkspace,
   commitVideoWorkspaceWithProjection,
   moveVideoWorkspaceHistory,
@@ -13,6 +14,7 @@ import {
   saveVideoWorkspaceAdvanced,
   saveVideoWorkspaceDraft,
   saveVideoWorkspaceTyping,
+  publishVideoWorkspaceDelta,
 } from '../../composition/persistence/review-workspaces/store';
 
 import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
@@ -56,6 +58,7 @@ export const reviewSessionPersistence = {
     return created;
   },
   saveVideoWorkspaceSnapshot,
+  saveVideoWorkspaceSnapshotWithProjection,
   commitVideoWorkspace,
   commitVideoWorkspaceWithProjection,
   moveVideoWorkspaceHistory,
@@ -63,16 +66,45 @@ export const reviewSessionPersistence = {
   saveVideoWorkspaceAdvanced,
   saveVideoWorkspaceDraft,
   saveVideoWorkspaceTyping,
+  publishVideoWorkspaceDelta,
 };
+
+/** Uses delta publication only when explicitly provided or when the default full saver is intact. */
+export function resolveReviewDeltaPublisher(
+  deps: ReviewSessionPersistence
+): typeof publishVideoWorkspaceDelta | undefined {
+  const publish = deps.publishVideoWorkspaceDelta;
+  return publish &&
+    (publish !== publishVideoWorkspaceDelta ||
+      deps.saveVideoWorkspaceSnapshot === saveVideoWorkspaceSnapshot)
+    ? publish
+    : undefined;
+}
 
 /** Uses only the supplied adapter; a legacy injected adapter retains strict post-commit replay. */
 export function commitReviewWorkspace(
   deps: ReviewSessionPersistence,
   args: Parameters<typeof commitVideoWorkspace>[0]
 ): Promise<ReviewCommittedMutation> {
-  return deps.commitVideoWorkspaceWithProjection
-    ? deps.commitVideoWorkspaceWithProjection(args)
+  const projected = deps.commitVideoWorkspaceWithProjection;
+  return projected &&
+    (projected !== commitVideoWorkspaceWithProjection ||
+      deps.commitVideoWorkspace === commitVideoWorkspace)
+    ? projected(args)
     : deps.commitVideoWorkspace(args);
+}
+
+/** Uses only the supplied adapter; a legacy injected adapter retains strict post-save replay. */
+export function saveReviewWorkspaceSnapshot(
+  deps: ReviewSessionPersistence,
+  args: Parameters<typeof saveVideoWorkspaceSnapshot>[0]
+): Promise<ReviewCommittedMutation> {
+  const projected = deps.saveVideoWorkspaceSnapshotWithProjection;
+  return projected &&
+    (projected !== saveVideoWorkspaceSnapshotWithProjection ||
+      deps.saveVideoWorkspaceSnapshot === saveVideoWorkspaceSnapshot)
+    ? projected(args)
+    : deps.saveVideoWorkspaceSnapshot(args);
 }
 
 /** Read-only persisted history/byte/clip admission; it owns no session state, queue or writes. */

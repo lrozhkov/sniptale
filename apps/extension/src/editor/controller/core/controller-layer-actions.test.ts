@@ -9,7 +9,6 @@ import { DEFAULT_EDITOR_FRAME_SETTINGS } from '../../../features/editor/document
 import type { EditorDocument } from '../../../features/editor/document/types';
 import { CUSTOM_JSON_PROPS } from '../../document/model/custom-json-props';
 import { flushDeferredEditorHistory } from '../history';
-import type { EditorControllerInstance } from '../instance/types';
 import { createImageEditorController } from './controller';
 
 const canvases: Canvas[] = [];
@@ -30,7 +29,7 @@ function fixture() {
     return object;
   });
   canvas.add(...objects);
-  const controller: EditorControllerInstance = createImageEditorController();
+  const controller = createImageEditorController();
   controller.canvas = canvas;
   const snapshot = (): EditorDocument => ({
     version: 2,
@@ -110,6 +109,12 @@ it('refuses locked block moves and rasterization without changing accepted work 
   controller.reorderLayerBlock(['vector'], null);
   expect(await controller.rasterizeLayer('vector')).toBe(false);
   expect(await controller.rasterizeLayer('missing')).toBe(false);
+  await expect(controller.bakeLayerEffects('vector')).rejects.toMatchObject({
+    code: 'cancelled',
+  });
+  await expect(
+    controller.updateLayerEffect('missing', { id: 'sepia', enabled: true }, -1)
+  ).rejects.toMatchObject({ code: 'cancelled' });
   expect(canvas.getObjects()).toEqual(objects);
   expect(canvas.getActiveObject()).toBe(target);
   expect(commit).not.toHaveBeenCalled();

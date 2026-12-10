@@ -1,7 +1,8 @@
 import { projectReviewVisualAnchor } from './visual-anchor';
 import type { QuickEditCursorMotion } from './advanced/types';
 import type { ReviewTimeSegment } from './time-segment';
-import type { QuickEditWebcam } from './advanced/webcam';
+import { setProjectedWebcamMedia, type QuickEditWebcam } from './advanced/webcam';
+import { usesIndependentReviewCameraTime } from './timeline';
 import {
   anchorReviewWebcam,
   hasReviewWebcamAnchors,
@@ -112,22 +113,24 @@ export function projectReviewWebcam(
   const cached = projections?.get(segments);
   if (cached) return cached;
   const anchored = hasReviewWebcamAnchors(webcam);
-  const sourceWithFreeze =
+  const independent = usesIndependentReviewCameraTime(segments);
+  const sourceNeedsProjection =
     !anchored &&
     webcam.timeDomain !== 'result' &&
-    segments.some((segment) => segment.kind === 'freeze');
-  const authored = sourceWithFreeze ? anchorReviewWebcam(webcam, segments) : webcam;
+    (independent || segments.some((segment) => segment.kind === 'freeze'));
+  const authored = sourceNeedsProjection ? anchorReviewWebcam(webcam, segments) : webcam;
   if (
     !authored ||
-    ((anchored || sourceWithFreeze) && !reviewWebcamWorkFitsSegments(authored, segments))
+    ((anchored || sourceNeedsProjection) && !reviewWebcamWorkFitsSegments(authored, segments))
   )
     return undefined;
   const projected =
-    anchored || (sourceWithFreeze && hasReviewWebcamAnchors(authored))
+    anchored || (sourceNeedsProjection && hasReviewWebcamAnchors(authored))
       ? projectAnchoredReviewWebcam(authored, segments)
-      : sourceWithFreeze
+      : sourceNeedsProjection || independent
         ? { ...authored, timeDomain: 'result' as const }
         : authored;
+  if (independent) setProjectedWebcamMedia(projected, segments);
   if (!projections) {
     projections = new WeakMap();
     webcamProjections.set(webcam, projections);

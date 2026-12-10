@@ -3,6 +3,8 @@ import {
   type CursorMotion,
 } from '../../features/video/project/cursor-motion';
 import { projectReviewFocus } from '../../features/video/review/focus-edits';
+import { createGlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
+import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { createReviewFragment } from '../../features/video/review/fragment';
 import type { ReviewEdit } from '../../features/video/review/types';
@@ -21,13 +23,16 @@ import {
   paintReviewCutTransition,
   reviewCutTransitionResultTimes,
   reviewCutTransitionSides,
+  upcomingReviewCutAnnotationInputs,
+  planReviewCutAnnotationSamples,
+  planUpcomingReviewCutSideInputs,
   paintReviewCutDissolve,
   paintReviewCutBlackout,
   type ReviewTransitionSample,
 } from './cut-transition-frames';
 import type { ReviewCutTransitionPlan } from '../../features/video/review/cuts';
 
-const plan: ReviewCutTransitionPlan = {
+const plan = {
   id: 'cut',
   type: 'dissolve',
   seam: 2,
@@ -35,7 +40,53 @@ const plan: ReviewCutTransitionPlan = {
   after: 0.5,
   left: { start: 0, end: 2 },
   right: { start: 4, end: 6 },
-};
+} satisfies ReviewCutTransitionPlan;
+it('declares the same exact physical join inputs and deadlines with or without retained material', () => {
+  const gl: ReviewCutTransitionPlan = {
+    ...plan,
+    type: 'gl',
+    selection: createGlTransitionSelection('BowTie')!,
+    easing: 'LINEAR',
+  };
+  const frame = { resultTime: 1, fps: 30, cameraOverride: false, recordingHistory: false };
+  const [plain] = planUpcomingReviewCutSideInputs([gl], {}, frame, 1.25);
+  if (!plain) throw new Error('Expected the declared cut input.');
+  expect(plain.reusable).toBe(true);
+  expect(plain.sides).toEqual([
+    { phase: 'before', probeTime: 1.5 + 0.5 / 30, time: 2, source: gl.right, firstUse: 1.5 },
+    { phase: 'after', probeTime: 2, time: expect.any(Number), source: gl.left, firstUse: 2 },
+  ]);
+  expect(plain.sides[1]!.time).toBeLessThan(2);
+  expect(2 - plain.sides[1]!.time).toBeLessThan(1e-12);
+  expect(planReviewCutAnnotationSamples([gl])).toEqual(
+    plain.sides.map(({ time, firstUse }) => ({ time, firstUse }))
+  );
+  const size = { width: 1280, height: 720 };
+  const webcam = createQuickEditWebcam('camera', size, size);
+  const camera = planUpcomingReviewCutSideInputs([gl], { webcam }, frame, 1.25)[0];
+  const override = planUpcomingReviewCutSideInputs(
+    [gl],
+    {},
+    { ...frame, cameraOverride: true },
+    1.25
+  )[0];
+  const history = planUpcomingReviewCutSideInputs(
+    [gl],
+    {},
+    { ...frame, recordingHistory: true },
+    1.25
+  )[0];
+  for (const live of [camera, override, history]) {
+    if (!live) throw new Error('Expected the live cut input.');
+    expect(live.reusable).toBe(false);
+    expect(live.sides).toEqual(plain.sides);
+  }
+  expect(planUpcomingReviewCutSideInputs([plan], {}, frame, 1.25)[0]).toMatchObject({
+    reusable: false,
+    sides: plain.sides,
+  });
+});
+
 const frame = (timestamp: number): ReviewTransitionSample => ({
   timestamp,
   draw: vi.fn(),
@@ -109,6 +160,293 @@ it('rejects preceding excluded frames even when returned by the range decoder', 
   owner.dispose();
   expect(left.close).toHaveBeenCalledOnce();
   expect(right.close).toHaveBeenCalledOnce();
+});
+
+it('reads two compatible retained endpoint timestamps in one sparse decoder batch', async () => {
+  const left = frame(1.967);
+  const right = frame(4);
+  const sink = {
+    getSample: vi.fn(async () => left),
+    samples: vi.fn(async function* () {
+      yield right;
+    }),
+    samplesAtTimestamps: vi.fn(async function* (_times: readonly number[]) {
+      yield left;
+      yield right;
+    }),
+  };
+  const owner = createReviewTransitionFrames(sink, new AbortController().signal, 1000, {
+    batch: true,
+  });
+  expect(await owner.load(plan)).toEqual({ left, right });
+  expect(sink.samplesAtTimestamps).toHaveBeenCalledExactlyOnceWith([1.999, 4]);
+  expect(sink.getSample).not.toHaveBeenCalled();
+  expect(sink.samples).not.toHaveBeenCalled();
+  owner.dispose();
+  expect(left.close).toHaveBeenCalledOnce();
+  expect(right.close).toHaveBeenCalledOnce();
+});
+
+it.each([
+  [4.0005, 4.001],
+  [2.007, 2.007],
+])('uses the first admissible container tick at retained start %s', async (start, timestamp) => {
+  const left = frame(1.967);
+  const right = frame(timestamp);
+  const shifted = { ...plan, right: { ...plan.right, start } };
+  const sink = {
+    getSample: vi.fn(async () => left),
+    samples: vi.fn(async function* () {
+      yield right;
+    }),
+    samplesAtTimestamps: vi.fn(async function* () {
+      yield left;
+      yield right;
+    }),
+  };
+  const owner = createReviewTransitionFrames(sink, new AbortController().signal, 1000, {
+    batch: true,
+  });
+  expect(await owner.load(shifted)).toEqual({ left, right });
+  expect(sink.samplesAtTimestamps).toHaveBeenCalledExactlyOnceWith([1.999, timestamp]);
+  expect(sink.getSample).not.toHaveBeenCalled();
+  expect(sink.samples).not.toHaveBeenCalled();
+  owner.dispose();
+  expect(left.close).toHaveBeenCalledOnce();
+  expect(right.close).toHaveBeenCalledOnce();
+});
+
+it('resolves the first retained packet in presentation order before the sparse batch', async () => {
+  const shifted = { ...plan, right: { ...plan.right, start: 2.85 } };
+  const left = frame(1.967);
+  const right = frame(2.867);
+  const prior = { timestamp: 2.833, duration: 0.033 };
+  const packetAt = vi.fn(async (time: number) =>
+    time >= 2.867 ? { timestamp: 2.867, duration: 0.033 } : prior
+  );
+  const sink = {
+    getSample: vi.fn(async () => left),
+    samples: vi.fn(async function* () {
+      yield right;
+    }),
+    samplesAtTimestamps: vi.fn(async function* (times: readonly number[]) {
+      yield left;
+      yield times[1] === 2.867 ? right : frame(2.833);
+    }),
+    packetAt,
+  };
+  const owner = createReviewTransitionFrames(sink, new AbortController().signal, 1000, {
+    batch: true,
+  });
+  expect(await owner.load(shifted)).toEqual({ left, right });
+  expect(sink.samplesAtTimestamps).toHaveBeenCalledExactlyOnceWith([1.999, 2.867]);
+  expect(packetAt.mock.calls).toEqual([[2.85], [expect.closeTo(2.867, 7)], [2.866]]);
+  expect(sink.samples).not.toHaveBeenCalled();
+  owner.dispose();
+});
+
+it('does not use a suggested packet that skips another retained presentation timestamp', async () => {
+  const shifted = { ...plan, right: { ...plan.right, start: 2.85 } };
+  const left = frame(1.967);
+  const right = frame(2.867);
+  const excluded = frame(2.833);
+  const packetAt = vi.fn(async (time: number) => {
+    if (time >= 2.9) return { timestamp: 2.9, duration: 0.033 };
+    if (time >= 2.867) return { timestamp: 2.867, duration: 0.033 };
+    return { timestamp: 2.833, duration: 0.067 };
+  });
+  const sink = {
+    getSample: vi.fn(async () => left),
+    samples: vi.fn(async function* () {
+      yield right;
+    }),
+    samplesAtTimestamps: vi.fn(async function* () {
+      yield left;
+      yield excluded;
+    }),
+    packetAt,
+  };
+  const owner = createReviewTransitionFrames(sink, new AbortController().signal, 1000, {
+    batch: true,
+  });
+  expect(await owner.load(shifted)).toEqual({ left, right });
+  expect(sink.samplesAtTimestamps).toHaveBeenCalledExactlyOnceWith([1.999, 2.85]);
+  expect(packetAt).toHaveBeenCalledTimes(3);
+  expect(sink.samples).toHaveBeenCalledExactlyOnceWith(2.85, 6);
+  expect(excluded.close).toHaveBeenCalledOnce();
+  owner.dispose();
+});
+
+it('falls back to the same sparse boundary when advisory packet metadata fails', async () => {
+  const left = frame(1.967),
+    right = frame(4);
+  const sink = {
+    getSample: vi.fn(async () => left),
+    samples: vi.fn(async function* () {
+      yield right;
+    }),
+    samplesAtTimestamps: vi.fn(async function* () {
+      yield left;
+      yield right;
+    }),
+    packetAt: vi.fn(async () => {
+      throw new Error('metadata unavailable');
+    }),
+  };
+  const owner = createReviewTransitionFrames(sink, new AbortController().signal, 1000, {
+    batch: true,
+  });
+  expect(await owner.load(plan)).toEqual({ left, right });
+  expect(sink.samplesAtTimestamps).toHaveBeenCalledExactlyOnceWith([1.999, 4]);
+  expect(sink.samples).not.toHaveBeenCalled();
+  owner.dispose();
+});
+
+it('cancels a pending packet metadata lookup before starting its decoder batch', async () => {
+  const entered = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<{ timestamp: number; duration: number } | null>();
+  const sink = {
+    getSample: vi.fn(async () => frame(1.967)),
+    samples: vi.fn(async function* () {
+      yield frame(4);
+    }),
+    samplesAtTimestamps: vi.fn(async function* () {
+      yield frame(1.967);
+      yield frame(4);
+    }),
+    packetAt: vi.fn(() => {
+      entered.resolve();
+      return pending.promise;
+    }),
+  };
+  const owner = createReviewTransitionFrames(sink, new AbortController().signal, 1000, {
+    batch: true,
+  });
+  const loading = owner.load(plan);
+  await entered.promise;
+  owner.dispose();
+  pending.resolve(null);
+  await expect(loading).rejects.toMatchObject({ name: 'AbortError' });
+  expect(sink.samplesAtTimestamps).not.toHaveBeenCalled();
+  expect(sink.samples).not.toHaveBeenCalled();
+});
+
+it.each([3.967, 4.1])(
+  'rejects a non-exact first-right batch timestamp %s and preserves the original first retained sample',
+  async (timestamp) => {
+    const left = frame(1.967);
+    const wrong = frame(timestamp);
+    const excluded = frame(3.95);
+    const right = frame(4.033);
+    const sink = {
+      getSample: vi.fn(async () => left),
+      samples: vi.fn(async function* () {
+        yield excluded;
+        yield right;
+      }),
+      samplesAtTimestamps: vi.fn(async function* () {
+        yield left;
+        yield wrong;
+      }),
+    };
+    const owner = createReviewTransitionFrames(sink, new AbortController().signal, 1000, {
+      batch: true,
+    });
+    expect(await owner.load(plan)).toEqual({ left, right });
+    expect(sink.samplesAtTimestamps).toHaveBeenCalledOnce();
+    expect(sink.samples).toHaveBeenCalledExactlyOnceWith(4, 6);
+    expect(sink.getSample).not.toHaveBeenCalled();
+    expect(wrong.close).toHaveBeenCalledOnce();
+    expect(excluded.close).toHaveBeenCalledOnce();
+    owner.dispose();
+    expect(left.close).toHaveBeenCalledOnce();
+    expect(right.close).toHaveBeenCalledOnce();
+  }
+);
+
+it('retries an excluded left batch candidate with the last retained range sample', async () => {
+  const excluded = frame(2);
+  const earlier = frame(1.8);
+  const left = frame(1.967);
+  const right = frame(4.1);
+  const withRightTime = { ...plan, right: { ...plan.right, frameTime: 4.15 } };
+  const sink = {
+    getSample: vi.fn(async () => excluded),
+    samples: vi.fn(async function* () {
+      yield earlier;
+      yield left;
+    }),
+    samplesAtTimestamps: vi.fn(async function* () {
+      yield excluded;
+      yield right;
+    }),
+  };
+  const owner = createReviewTransitionFrames(sink, new AbortController().signal, 1000, {
+    batch: true,
+  });
+  expect(await owner.load(withRightTime)).toEqual({ left, right });
+  expect(sink.samplesAtTimestamps).toHaveBeenCalledExactlyOnceWith([1.999, 4.15]);
+  expect(sink.samples).toHaveBeenCalledExactlyOnceWith(0, 2);
+  expect(sink.getSample).not.toHaveBeenCalled();
+  expect(excluded.close).toHaveBeenCalledOnce();
+  expect(earlier.close).toHaveBeenCalledOnce();
+  owner.dispose();
+  expect(left.close).toHaveBeenCalledOnce();
+  expect(right.close).toHaveBeenCalledOnce();
+});
+
+it('closes both the accepted first batch sample and a late second sample after disposal', async () => {
+  const left = frame(1.967);
+  const right = frame(4);
+  const pending = Promise.withResolvers<ReviewTransitionSample>();
+  const entered = Promise.withResolvers<void>();
+  const sink = {
+    getSample: vi.fn(async () => left),
+    samples: vi.fn(async function* () {
+      yield right;
+    }),
+    samplesAtTimestamps: vi.fn(async function* () {
+      yield left;
+      entered.resolve();
+      yield await pending.promise;
+    }),
+  };
+  const owner = createReviewTransitionFrames(sink, new AbortController().signal, 1000, {
+    batch: true,
+  });
+  const loading = owner.load(plan);
+  await entered.promise;
+  owner.dispose();
+  pending.resolve(right);
+  await expect(loading).rejects.toMatchObject({ name: 'AbortError' });
+  expect(left.close).toHaveBeenCalledOnce();
+  expect(right.close).toHaveBeenCalledOnce();
+  expect(sink.getSample).not.toHaveBeenCalled();
+  expect(sink.samples).not.toHaveBeenCalled();
+});
+
+it('releases accepted sparse samples and propagates a subsequent decoder failure', async () => {
+  const left = frame(1.967);
+  const failure = new Error('decoder stopped');
+  const sink = {
+    getSample: vi.fn(async () => left),
+    samples: vi.fn(async function* () {
+      yield frame(4);
+    }),
+    samplesAtTimestamps: vi.fn(async function* () {
+      yield left;
+      throw failure;
+    }),
+  };
+  const owner = createReviewTransitionFrames(sink, new AbortController().signal, 1000, {
+    batch: true,
+  });
+  await expect(owner.load(plan)).rejects.toBe(failure);
+  expect(left.close).toHaveBeenCalledOnce();
+  expect(sink.getSample).not.toHaveBeenCalled();
+  expect(sink.samples).not.toHaveBeenCalled();
+  owner.dispose();
+  expect(left.close).toHaveBeenCalledOnce();
 });
 
 it('refuses empty or excluded intervals and releases partially acquired frames', async () => {
@@ -247,6 +585,33 @@ it('recovers the last retained VFR frame when packet lookup rounds onto the excl
   expect(last.close).toHaveBeenCalledOnce();
   expect(right.close).toHaveBeenCalledOnce();
 });
+
+it.each([1_000, 90_000, 1_000_000])(
+  'requests a retained endpoint tick without scanning its range at %s ticks per second',
+  async (resolution) => {
+    const excluded = frame(2),
+      last = frame(1.83),
+      right = frame(4.12);
+    const samples = vi.fn(async function* (start: number) {
+      yield start === 0 ? last : right;
+    });
+    const owner = createReviewTransitionFrames(
+      {
+        getSample: async (time) =>
+          Math.round(time * resolution) / resolution >= 2 ? excluded : last,
+        samples,
+      },
+      new AbortController().signal,
+      resolution
+    );
+    expect(await owner.load(plan)).toEqual({ left: last, right });
+    expect(samples.mock.calls).toEqual([[4, 6]]);
+    expect(excluded.close).not.toHaveBeenCalled();
+    owner.dispose();
+    expect(last.close).toHaveBeenCalledOnce();
+    expect(right.close).toHaveBeenCalledOnce();
+  }
+);
 
 it('releases a cached pair when another cut takes ownership and rejects aborted acquisition', async () => {
   const first = [frame(1.9), frame(4)];
@@ -499,10 +864,9 @@ it('keeps each CUT transition side on its authored visual phase', () => {
       expected,
       8
     );
-    expect(sampleReviewAnnotationEffect(annotation, 1, side.resultTime)?.progress).toBeCloseTo(
-      expected,
-      8
-    );
+    expect(
+      sampleReviewAnnotationEffect(annotation, range.end - range.start, side.resultTime)?.progress
+    ).toBeCloseTo(expected, 8);
   }
 });
 
@@ -530,6 +894,38 @@ it('projects canonical transition endpoint result times with resultOffset and re
   expect(
     reviewCutTransitionResultTimes({ ...after, plan: { ...plan, seam: 0 } }, 0.1, 0)
   ).toBeNull();
+});
+
+it('declares only the fixed annotation samples of an upcoming physical cut', () => {
+  const pending = upcomingReviewCutAnnotationInputs([plan], 0.6, 1)!;
+  expect(planReviewCutAnnotationSamples([plan])).toEqual(pending.samples);
+  expect(pending.cut).toBe(plan);
+  const before = reviewCutTransitionAt(1.75, [plan])!;
+  const after = reviewCutTransitionAt(2.1, [plan])!;
+  expect(pending.samples).toEqual([
+    { time: reviewCutTransitionResultTimes(before, 1.75)![1], firstUse: 2 - plan.before },
+    { time: reviewCutTransitionResultTimes(after, 2.1)![0], firstUse: 2 },
+  ]);
+  expect(upcomingReviewCutAnnotationInputs([plan], 2.1, 1)).toEqual(pending);
+  expect(upcomingReviewCutAnnotationInputs([plan], 0.4, 1)).toBeUndefined();
+  expect(upcomingReviewCutAnnotationInputs([plan], 2.5, 1)).toBeUndefined();
+  expect(upcomingReviewCutAnnotationInputs([{ ...plan, after: 0 }], 1, 1)?.samples).toEqual(
+    pending.samples.slice(0, 1)
+  );
+  expect(upcomingReviewCutAnnotationInputs([{ ...plan, before: 0 }], 1, 1)?.samples).toEqual(
+    pending.samples.slice(1)
+  );
+  expect(
+    upcomingReviewCutAnnotationInputs(
+      [
+        { ...plan, sourceSplit: 2 },
+        { ...plan, type: 'fade-black' },
+        { ...plan, scope: 'video' },
+      ],
+      1,
+      1
+    )
+  ).toBeUndefined();
 });
 
 it('uses the decoded frame covering a standalone split and keeps other layers on the live clock', async () => {

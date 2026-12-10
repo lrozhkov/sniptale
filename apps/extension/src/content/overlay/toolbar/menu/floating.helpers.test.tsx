@@ -239,7 +239,15 @@ function EscapeHarness(props: { onClose: () => void; onEscapeClose?: () => void 
 it('routes shared capture Escape separately from ordinary dismissal', () => {
   const onClose = vi.fn();
   const onEscapeClose = vi.fn();
-  const host = render(<EscapeHarness onClose={onClose} onEscapeClose={onEscapeClose} />);
+  const host = render(
+    <EscapeHarness
+      onClose={onClose}
+      onEscapeClose={() => {
+        onEscapeClose();
+        host.querySelector('button')?.click();
+      }}
+    />
+  );
   act(() => host.querySelector('button')?.click());
   act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
   expect(onEscapeClose).toHaveBeenCalledOnce();

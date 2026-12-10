@@ -13,7 +13,12 @@ import {
   type QuickEditWebcam,
 } from '../../features/video/review/advanced/webcam';
 import type { ReviewOperation, ReviewSelection } from '../../features/video/review/types';
-import { buildReviewTimeMap, createReviewDisplayMap } from '../../features/video/review/timeline';
+import {
+  buildReviewCameraTimeMap,
+  buildReviewTimeMap,
+  createReviewDisplayMap,
+} from '../../features/video/review/timeline';
+import { CANONICAL_REVIEW_EDIT_FLAGS } from '../../features/video/review/document';
 import { projectReviewWebcam } from '../../features/video/review/timeline-placement';
 import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
 import { parseReviewOperation } from '../../features/video/review/validation';
@@ -633,6 +638,54 @@ it('edits a covered camera point by identity without publishing its playback pro
   ]);
   expect(restored.positions.map(({ time }) => time)).toEqual([3, 3.5, 4]);
   expect(restored.positions.find(({ id }) => id === 'point-3')?.transition.duration).toBe(0.25);
+});
+
+it('saves camera edits at the displayed time when the main video freezes on another clock', async () => {
+  const camera = createQuickEditWebcam('project-asset:camera', source, source);
+  camera.positions = [
+    { id: 'key', time: 7, placement: camera.placement, transition: { type: 'none', duration: 0 } },
+  ];
+  camera.hiddenRanges = [{ id: 'hide', start: 6, end: 6.5 }];
+  const edit = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.98,
+    frameDuration: 0.04,
+    shiftCamera: false,
+  };
+  const { session } = setup(camera, true, true, false, true, false, 'recording:main', undefined, [
+    {
+      id: 'freeze',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: edit,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+  ]);
+  expect(editor.authoredPositions?.[0]?.time).toBe(7);
+  expect(editor.authoredHiddenRanges?.[0]).toMatchObject({ start: 6, end: 6.5 });
+  await act(async () => editor.movePosition('key', 7.5));
+  await act(async () => editor.setPositionTransition('key', { type: 'shrink', duration: 0.25 }));
+  await act(async () => editor.resizeHidden('hide', { start: 5.25, end: 5.75 }));
+  await act(async () => session.flushAutosave(['content']));
+
+  const saved = session.getSnapshot().document.advancedContent.webcam!;
+  expect(saved.positions[0]).toMatchObject({
+    pointAnchor: { sourceTime: 7.5 },
+    transitionAnchor: [{ start: 7.5, end: 7.75, offset: 0, rate: 1 }],
+  });
+  expect(saved.hiddenRanges[0]).toMatchObject({
+    visualAnchor: [{ start: 5.25, end: 5.75, offset: 0, rate: 1 }],
+  });
+  const projected = projectReviewWebcam(saved, buildReviewCameraTimeMap(12, [edit]))!;
+  expect(projected.positions[0]?.time).toBe(7.5);
+  expect(projected.hiddenRanges[0]).toMatchObject({ start: 5.25, end: 5.75 });
 });
 
 it('reveals a new attachment even when an earlier camera lane preference was hidden', async () => {

@@ -199,6 +199,18 @@ function syncObservedTargets(
   }
 }
 
+function setStylePropertyIfChanged(node: HTMLElement, property: string, value: string) {
+  if (node.style.getPropertyValue(property) !== value) node.style.setProperty(property, value);
+}
+
+function setInlineStyleIfChanged(
+  style: CSSStyleDeclaration,
+  property: 'height' | 'top' | 'scrollPaddingBlockStart' | 'position' | 'insetInline',
+  value: string
+) {
+  if (style[property] !== value) style[property] = value;
+}
+
 /** Measures actual row boxes and scrollbar budgets within one mounted pane lifetime. */
 function observeReviewPaneLayout(
   {
@@ -264,23 +276,35 @@ function observeReviewPaneLayout(
       ? Math.min(maxPaneWidth, Math.ceil(natural + scrollbar + 1))
       : Math.max(labelWidth, controlsFloor);
     // Read all row geometry before changing any row or pane layout.
-    fixed.style.height = `${rulerHeight}px`;
-    pinned.style.height = `${stack.height}px`;
-    pinned.style.top = `${stickyTop}px`;
-    left.style.scrollPaddingBlockStart = `${Math.max(rulerHeight, stickyTop + stack.height)}px`;
-    list.style.height = `${Math.max(0, planeRect.height - rulerHeight - stack.height)}px`;
-    root.style.setProperty('--review-scrollbar-height', `${scrollbarHeight}px`);
+    setInlineStyleIfChanged(fixed.style, 'height', `${rulerHeight}px`);
+    setInlineStyleIfChanged(pinned.style, 'height', `${stack.height}px`);
+    setInlineStyleIfChanged(pinned.style, 'top', `${stickyTop}px`);
+    setInlineStyleIfChanged(
+      left.style,
+      'scrollPaddingBlockStart',
+      `${Math.max(rulerHeight, stickyTop + stack.height)}px`
+    );
+    setInlineStyleIfChanged(
+      list.style,
+      'height',
+      `${Math.max(0, planeRect.height - rulerHeight - stack.height)}px`
+    );
+    setStylePropertyIfChanged(root, '--review-scrollbar-height', `${scrollbarHeight}px`);
     const focused = document.activeElement;
     for (const { row, parent, position, top, height, offset } of placements) {
       if (parent.children[position] !== row.header)
         parent.insertBefore(row.header, parent.children[position] ?? null);
-      row.header.style.position = 'absolute';
-      row.header.style.insetInline = '0';
-      row.header.style.top = `${top}px`;
-      row.header.style.height = `${height}px`;
+      setInlineStyleIfChanged(row.header.style, 'position', 'absolute');
+      setInlineStyleIfChanged(row.header.style, 'insetInline', '0');
+      setInlineStyleIfChanged(row.header.style, 'top', `${top}px`);
+      setInlineStyleIfChanged(row.header.style, 'height', `${height}px`);
       if (offset) {
-        row.body.style.setProperty('--review-pinned-track-top', `${stickyTop + offset.top}px`);
-        row.body.style.setProperty('--review-pinned-track-gap', `${offset.gap}px`);
+        setStylePropertyIfChanged(
+          row.body,
+          '--review-pinned-track-top',
+          `${stickyTop + offset.top}px`
+        );
+        setStylePropertyIfChanged(row.body, '--review-pinned-track-gap', `${offset.gap}px`);
       }
     }
     if (
@@ -290,7 +314,7 @@ function observeReviewPaneLayout(
     )
       focused.focus({ preventScroll: true });
     if (!compact) normalLabelWidth = labelWidth;
-    root.style.setProperty('--review-label-width', `${width}px`);
+    setStylePropertyIfChanged(root, '--review-label-width', `${width}px`);
     const top = Math.max(
       0,
       Math.min(

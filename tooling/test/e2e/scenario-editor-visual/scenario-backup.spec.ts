@@ -51,7 +51,9 @@ test('Gallery backup restores an editable guide with raster assets and saved und
   await title.fill('Restored editable step');
   await expect(page.getByRole('status').first()).toHaveText('Saved');
   await page.goto(`${hostOrigin}${GALLERY_HARNESS_PATH}`);
-  const card = page.getByRole('button', { name: id, exact: true }).first().locator('..');
+  const card = page.locator('article').filter({
+    has: page.getByRole('button', { name: id, exact: true }),
+  });
   await card.hover();
   await card.getByRole('button', { name: 'Select item', exact: true }).click();
   await page.getByRole('button', { name: 'Backup', exact: true }).click();
@@ -99,6 +101,6 @@ test('Gallery backup restores an editable guide with raster assets and saved und
   await page.getByRole('button', { name: 'Redo', exact: true }).click();
   await expect(title).toHaveValue('Restored editable step');
   await expect(page.getByRole('status').first()).toHaveText('Saved');
-  await page.reload();
+  await page.goto(url.toString());
   await expect(title).toHaveValue('Restored editable step');
 });

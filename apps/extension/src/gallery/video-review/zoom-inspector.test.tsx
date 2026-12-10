@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReviewZoomInspector, ReviewZoomLinkInspector } from './zoom-inspector';
 import { ReviewInspectorPresentation } from './inspector-sections';
 import { ReviewPresetDrawerHost } from './preset-drawer';
+import { OverflowHintScope } from '../../ui/compact-inspector-controls/overflow-hint';
 
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
 import type { QuickEditZoomRegionPatch } from '../../features/video/review/advanced/zoom';
@@ -698,21 +699,23 @@ it('allows camera copies and explains why unresolved placements cannot be copied
   for (const dormant of [false, true]) {
     act(() =>
       root.render(
-        <ReviewZoomInspector
-          region={{ ...region, dormant }}
-          onChange={vi.fn()}
-          onReset={vi.fn()}
-          onDelete={vi.fn()}
-          onDuplicate={duplicate}
-        />
+        <OverflowHintScope>
+          <ReviewZoomInspector
+            region={{ ...region, dormant }}
+            onChange={vi.fn()}
+            onReset={vi.fn()}
+            onDelete={vi.fn()}
+            onDuplicate={duplicate}
+          />
+        </OverflowHintScope>
       )
     );
     const button = host.querySelector<HTMLButtonElement>(
       '[aria-label="gallery.videoReview.focusDuplicate"]'
     )!;
     expect(button.disabled).toBe(dormant);
-    expect(button.title).toBe(
-      dormant ? 'gallery.videoReview.focusDuplicateDormant' : 'gallery.videoReview.focusDuplicate'
+    expect(button.getAttribute('title')).toBe(
+      dormant ? 'gallery.videoReview.focusDuplicateDormant' : null
     );
     act(() => button.click());
   }
@@ -728,7 +731,7 @@ it('configures entrance and exit blur separately, starts disabled and retains th
   );
   expect(host.querySelector('[aria-label="gallery.videoReview.motionBlurStrength"]')).toBeNull();
   const enter = host.querySelector<HTMLButtonElement>(
-    '[data-phase="enter"] [aria-label="gallery.videoReview.motionBlur"]'
+    '[data-phase="enter"] [role="radio"][aria-label="shared.ui.stateChoice.on"]'
   )!;
   await act(async () => enter.click());
   expect(change).toHaveBeenLastCalledWith({
@@ -752,7 +755,7 @@ it('configures entrance and exit blur separately, starts disabled and retains th
     )
   );
   const exit = host.querySelector<HTMLButtonElement>(
-    '[data-phase="exit"] [aria-label="gallery.videoReview.motionBlur"]'
+    '[data-phase="exit"] [role="radio"][aria-label="shared.ui.stateChoice.on"]'
   )!;
   await act(async () => exit.click());
   expect(change).toHaveBeenLastCalledWith({
@@ -779,7 +782,7 @@ it('edits only outgoing link exposure in the selected transition inspector', asy
     1
   );
   const toggle = host.querySelector<HTMLButtonElement>(
-    '[data-phase="link"] [aria-label="gallery.videoReview.motionBlur"]'
+    '[data-phase="link"] [role="radio"][aria-label="shared.ui.stateChoice.on"]'
   )!;
   await act(async () => toggle.click());
   expect(change).toHaveBeenLastCalledWith({

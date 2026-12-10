@@ -8,7 +8,8 @@ import {
 } from './spotlight';
 import type { RenderResources } from '../canvas/render-resources';
 
-vi.mock('./spotlight', () => ({
+vi.mock('./spotlight', async (original) => ({
+  ...(await original<typeof import('./spotlight')>()),
   createSceneSpotlightMasks: vi.fn(() => ({
     dim: document.createElement('canvas'),
     blur: document.createElement('canvas'),
@@ -23,7 +24,7 @@ vi.mock('./spotlight', () => ({
       height: 1072,
       aperture: document.createElement('canvas'),
       region: { x: 98, y: 78, width: 404, height: 204 },
-      table: new Uint32Array(68),
+      table: new Uint32Array(72),
       lutBytes: new Uint8ClampedArray(256),
       outside: 0.6,
     },
@@ -204,7 +205,8 @@ it('keeps stock and gpu-dim retained materials and cache keys distinct for ident
   const radiusZero: SceneSpotlightLayer = { ...frame, blur: 0 };
   const stock = owner.acquire(output, [radiusZero]);
   const concurrentGpu = owner.acquireGpuDim(output, [radiusZero]);
-  expect('kind' in concurrentGpu && concurrentGpu.kind).toBe('gpu-dim');
+  if (!('kind' in concurrentGpu) || concurrentGpu.kind !== 'gpu-dim')
+    throw new Error('Expected the single GPU dim mask.');
   expect(concurrentGpu.dim).not.toBe(stock.dim);
   expect(concurrentGpu.cache?.dim.key).toMatch(/:gpu-dim$/);
   expect(stock.cache?.dim.key).toMatch(/:dim$/);

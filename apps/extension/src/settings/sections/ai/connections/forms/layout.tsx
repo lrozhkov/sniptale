@@ -1,25 +1,17 @@
 import { translate } from '../../../../../platform/i18n';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { ProductModal, ProductModalFooter, ProductModalHeader } from '@sniptale/ui/product-modal';
-import { settingsModalClassName } from '../../../../section-surface';
+import { ProductModalFooter } from '@sniptale/ui/product-modal';
+import { SettingsEditorDialog } from '../../../../section-surface';
 
 type AiProvidersFormModalLayoutProps = {
   children: React.ReactNode;
+  hasUnsavedChanges?: boolean;
   isEditing: boolean;
   isSaving: boolean;
   mode: 'model' | 'provider';
   onClose: () => void;
   onSubmit: (event: React.FormEvent) => void;
 };
-
-function handleAiProvidersModalKeyDown(onClose: () => void) {
-  return (event: React.KeyboardEvent) => {
-    if (event.key === 'Escape' && !event.defaultPrevented) {
-      event.preventDefault();
-      onClose();
-    }
-  };
-}
 
 function resolveAiProvidersSubmitLabel(isEditing: boolean, isSaving: boolean) {
   if (isSaving) {
@@ -30,49 +22,47 @@ function resolveAiProvidersSubmitLabel(isEditing: boolean, isSaving: boolean) {
 }
 
 export function AiProvidersFormModalLayout(props: AiProvidersFormModalLayoutProps) {
+  const blockDismiss = props.isSaving;
   const close = () => {
-    if (props.mode !== 'provider' || !props.isSaving) props.onClose();
+    if (!blockDismiss) props.onClose();
   };
   return (
-    <ProductModal
-      width="440px"
-      maxWidth="calc(100vw - 32px)"
-      maxHeight="80vh"
-      scrollable
-      dialogClassName={settingsModalClassName}
+    <SettingsEditorDialog
+      width="460px"
+      maxWidth="calc(100vw - 24px)"
       onClose={close}
-      onKeyDown={handleAiProvidersModalKeyDown(close)}
+      closeDisabled={blockDismiss}
+      hasUnsavedChanges={props.hasUnsavedChanges ?? false}
+      headerCloseDisabled={props.isSaving}
+      title={resolveAiProvidersModalTitle(props.mode, props.isEditing)}
+      closeTitle={`${translate('common.actions.close')} (Escape)`}
     >
-      <ProductModalHeader
-        compact
-        title={resolveAiProvidersModalTitle(props.mode, props.isEditing)}
-        onClose={props.onClose}
-        disabled={props.isSaving}
-        closeTitle={`${translate('common.actions.close')} (Escape)`}
-      />
+      {({ requestClose }) => (
+        <>
+          {props.children}
 
-      {props.children}
-
-      <ProductModalFooter compact>
-        <ProductActionButton
-          compact
-          onClick={props.onClose}
-          tone="secondary"
-          disabled={props.isSaving}
-        >
-          {translate('common.actions.cancel')}
-        </ProductActionButton>
-        <ProductActionButton
-          type="submit"
-          compact
-          onClick={props.onSubmit}
-          tone="primary"
-          disabled={props.isSaving}
-        >
-          {resolveAiProvidersSubmitLabel(props.isEditing, props.isSaving)}
-        </ProductActionButton>
-      </ProductModalFooter>
-    </ProductModal>
+          <ProductModalFooter compact>
+            <ProductActionButton
+              compact
+              onClick={requestClose}
+              tone="secondary"
+              disabled={props.isSaving}
+            >
+              {translate('common.actions.cancel')}
+            </ProductActionButton>
+            <ProductActionButton
+              type="submit"
+              compact
+              onClick={props.onSubmit}
+              tone="primary"
+              disabled={props.isSaving}
+            >
+              {resolveAiProvidersSubmitLabel(props.isEditing, props.isSaving)}
+            </ProductActionButton>
+          </ProductModalFooter>
+        </>
+      )}
+    </SettingsEditorDialog>
   );
 }
 

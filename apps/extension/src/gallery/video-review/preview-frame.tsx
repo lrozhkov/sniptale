@@ -155,27 +155,37 @@ export function ReviewPreviewFrame(props: PreviewFrameProps) {
   );
 }
 
-/** Only the mounted fullscreen rail samples numeric transport time into React. */
+/** The fullscreen rail displays transport time without scheduling a React update. */
 function ReviewFullscreenTransport(
   props: Pick<
     PreviewFrameProps,
     'time' | 'duration' | 'playing' | 'disabled' | 'clock' | 'readPosition' | 'onPlay' | 'onSeek'
   > & { onExit(): void }
 ) {
-  const latest = useRef(props);
-  useLayoutEffect(() => {
-    latest.current = props;
-  });
-  const read = (previous: number) =>
-    latest.current.readPosition
-      ? (latest.current.readPosition().resultTime ?? previous)
-      : latest.current.time;
-  const [time, setTime] = useState(() => read(props.time));
+  const { clock, readPosition, time, duration, playing } = props;
+  const lastTime = useRef(time);
+  const seek = useRef<HTMLInputElement>(null);
+  const readout = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     let pending: ReturnType<typeof setTimeout> | undefined;
-    const publish = () => setTime((previous) => read(previous));
+    const publish = () => {
+      const current = readPosition ? (readPosition().resultTime ?? lastTime.current) : time;
+      lastTime.current = current;
+      if (seek.current) {
+        const clamped = Math.min(duration, Math.max(0, current));
+        const value = Math.min(duration, Math.round(clamped * 100) / 100);
+        // Keep React's input change tracking synchronized with the native slider.
+        if (seek.current.valueAsNumber !== value) seek.current.value = String(value);
+        const fill = `${duration > 0 ? Math.round((clamped / duration) * 1000) / 10 : 0}%`;
+        if (seek.current.style.getPropertyValue('--sniptale-range-fill-ratio') !== fill)
+          seek.current.style.setProperty('--sniptale-range-fill-ratio', fill);
+      }
+      const text = readout.current?.firstChild;
+      const label = `${reviewTimeLabel(current)} / ${reviewTimeLabel(duration)}`;
+      if (text instanceof Text && text.nodeValue !== label) text.nodeValue = label;
+    };
     const observe = () => {
-      if (!props.clock?.isPlaying()) {
+      if (!clock?.isPlaying()) {
         clearTimeout(pending);
         pending = undefined;
         publish();
@@ -186,13 +196,13 @@ function ReviewFullscreenTransport(
         }, REVIEW_PLAYBACK_UI_INTERVAL_MS);
       }
     };
-    const unsubscribe = props.clock?.subscribe(observe);
+    const unsubscribe = clock?.subscribe(observe);
     publish();
     return () => {
       clearTimeout(pending);
       unsubscribe?.();
     };
-  }, [props.clock, props.readPosition, props.time, props.playing]);
+  }, [clock, readPosition, time, duration, playing]);
   return (
     <div
       data-ui="gallery.videoReview.fullscreenTransport"
@@ -202,24 +212,26 @@ function ReviewFullscreenTransport(
       <ContentToolbarButton
         disabled={props.disabled}
         onClick={props.onPlay}
-        aria-label={translate(
-          props.playing ? 'gallery.videoReview.pause' : 'gallery.videoReview.play'
-        )}
+        aria-label={translate(playing ? 'gallery.videoReview.pause' : 'gallery.videoReview.play')}
       >
-        {props.playing ? <Pause size={16} aria-hidden /> : <Play size={16} aria-hidden />}
+        {playing ? <Pause size={16} aria-hidden /> : <Play size={16} aria-hidden />}
       </ContentToolbarButton>
       <ProductRange
+        ref={seek}
         className="min-w-12 flex-1"
         min={0}
-        max={props.duration}
+        max={duration}
         step={0.01}
-        value={Math.min(props.duration, Math.max(0, time))}
-        disabled={props.disabled || props.duration <= 0}
+        defaultValue={Math.min(duration, Math.max(0, time))}
+        disabled={props.disabled || duration <= 0}
         aria-label={translate('videoEditor.stage.fullscreenSeek')}
         onChange={(event) => props.onSeek(Number(event.currentTarget.value))}
       />
-      <span className="whitespace-nowrap text-xs tabular-nums text-[var(--sniptale-color-text-secondary)]">
-        {reviewTimeLabel(time)} / {reviewTimeLabel(props.duration)}
+      <span
+        ref={readout}
+        className="whitespace-nowrap text-xs tabular-nums text-[var(--sniptale-color-text-secondary)]"
+      >
+        {`${reviewTimeLabel(time)} / ${reviewTimeLabel(duration)}`}
       </span>
       <ContentToolbarButton
         tone="close"

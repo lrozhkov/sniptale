@@ -123,7 +123,7 @@ function mountMagnetGesture(
   );
   const node = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
   for (const element of host.querySelectorAll<HTMLElement>('[data-review-snap-start]')) {
-    const rect = new DOMRect(0, 40, 20, 20);
+    const rect = element === node('hidden') ? new DOMRect(0, 0, 0, 0) : new DOMRect(0, 40, 20, 20);
     vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(rect);
     vi.spyOn(element, 'getClientRects').mockReturnValue(
       Object.assign(element === node('hidden') ? [] : [rect], {
@@ -206,4 +206,28 @@ it('honors a consumer display clock and removes a selected target when unmounted
   expect(target.dataset['reviewMagnetEdge']).toBeUndefined();
   mounted?.host.remove();
   mounted = undefined;
+});
+
+it('reads snap target geometry without calling getClientRects while still skipping zero-size hidden targets', () => {
+  const view = mountMagnetGesture();
+  const hidden = view.node('hidden');
+  vi.spyOn(hidden, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 0, 0));
+
+  const authored = view.node('authored');
+  const point = view.node('point');
+  vi.spyOn(point, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 40, 0, 20));
+  const authoredRects = vi.spyOn(authored, 'getClientRects');
+  const pointRects = vi.spyOn(point, 'getClientRects');
+  const hiddenRects = vi.spyOn(hidden, 'getClientRects');
+  authoredRects.mockClear();
+  pointRects.mockClear();
+  hiddenRects.mockClear();
+
+  view.pointer('pointerdown');
+
+  expect(authoredRects).not.toHaveBeenCalled();
+  expect(pointRects).not.toHaveBeenCalled();
+  expect(hiddenRects).not.toHaveBeenCalled();
+  expect(view.snap(4.96, [], 0.1)).toEqual({ time: 5, candidate: 5 });
+  expect(view.snap(7.98, [], 0.1).time).toBe(8);
 });

@@ -1,9 +1,12 @@
 import { readImageDataUrlDimensions } from '@sniptale/runtime-contracts/validation/data-url';
 import { createSolidPaint, parsePaint, type Paint } from '@sniptale/foundation/paint';
-import { parseWindowHeader, type WindowHeader } from '@sniptale/runtime-contracts/window-header';
+import {
+  parseWindowHeaderPresentation,
+  type WindowHeaderPresentation,
+} from '@sniptale/runtime-contracts/window-header';
 
 export interface QuickActionAppearance {
-  header: WindowHeader | null;
+  header: WindowHeaderPresentation | null;
   titleSource: 'page' | 'static';
   addressSource: 'page' | 'static';
   faviconMode: 'page' | 'upload' | 'website';
@@ -72,7 +75,7 @@ function text(value: unknown, limit: number): value is string {
 /** Presets retain only bounded raster artwork; remote backgrounds are not admitted. */
 export function parseQuickActionAppearance(value: unknown): QuickActionAppearance | null {
   if (!record(value) || !record(value['background']) || !record(value['information'])) return null;
-  const header = value['header'] === null ? null : parseWindowHeader(value['header']);
+  const header = value['header'] === null ? null : parseWindowHeaderPresentation(value['header']);
   const background = value['background'];
   const information = value['information'];
   const paint = parsePaint(background['paint']);

@@ -14,6 +14,7 @@ import { authorizeContentText } from './authorization/content-text';
 import { resolveModelConfig } from './model-config';
 import { requestChatCompletion } from './transport/request';
 import { saveRequestHistory } from './service-history';
+import { AIProviderRequestError } from '../providers';
 
 interface Dependencies {
   authorize: typeof authorizeContentText;
@@ -113,6 +114,8 @@ async function runContentTextRequest(
         status: 'failure',
         errorCode: 'provider-failure',
       });
+    if (error instanceof AIProviderRequestError && error.requestFailureCode)
+      throw new Error(error.requestFailureCode, { cause: error });
     throw error;
   }
 }

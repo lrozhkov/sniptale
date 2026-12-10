@@ -32,6 +32,7 @@ function createState(
       setContent: vi.fn(),
       setName: vi.fn(),
     },
+    hasUnsavedChanges: false,
     validation: {
       errors: {},
       isDisabled: false,

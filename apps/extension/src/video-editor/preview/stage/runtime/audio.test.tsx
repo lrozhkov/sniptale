@@ -21,6 +21,7 @@ import {
   VideoProjectClipType,
 } from '../../../../features/video/project/types';
 import { usePreviewStageAudioSync } from './audio';
+import type { VideoEditorPlaybackTimeSource } from '../../../contracts/controller-store';
 import {
   flushPreviewAudioGraphTasks,
   installPreviewAudioContextHarness,
@@ -129,6 +130,7 @@ function createAudioElement(overrides: Partial<HTMLAudioElement> = {}) {
 
 function AudioSyncHarness(props: {
   audioRefs: PreviewStageAudioRefs;
+  playbackTime?: VideoEditorPlaybackTimeSource;
   currentTime: number;
   isPlaying: boolean;
   mutePreviewAudio?: boolean;
@@ -141,6 +143,7 @@ function AudioSyncHarness(props: {
 
 async function renderHarness(props: {
   audioRefs: PreviewStageAudioRefs;
+  playbackTime?: VideoEditorPlaybackTimeSource;
   currentTime: number;
   isPlaying: boolean;
   mutePreviewAudio?: boolean;
@@ -422,4 +425,43 @@ it('pauses unmuted transferred camera audio without seeking outside actual cover
   expect(audio.play).toHaveBeenCalledOnce();
   expect(audio.pause).toHaveBeenCalled();
   expect(graph.latestContext.gains.every((node) => node.gain.value === 0)).toBe(true);
+});
+
+it('starts the incoming original audio at its authored cut from transport ticks without another render', async () => {
+  const project = createProject([]);
+  const clip = createAudioClip(
+    project.tracks.find((track) => track.kind === VideoTrackKind.AUDIO)!.id,
+    { startTime: 2, sourceStart: 4, duration: 1 }
+  );
+  project.clips = [clip];
+  project.assets = [createAsset(clip.assetId, VideoProjectAssetType.AUDIO, true)];
+  project.duration = 3;
+  const audio = createAudioElement({ currentTime: 4 });
+  let currentTime = 1.9;
+  const listeners = new Set<() => void>();
+  const playbackTime = {
+    getSnapshot: () => currentTime,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+  await renderHarness({
+    audioRefs: { current: { [clip.id]: audio } },
+    currentTime,
+    playbackTime,
+    isPlaying: true,
+    project,
+    syncedClips: [clip],
+  });
+  expect(audio.play).not.toHaveBeenCalled();
+  currentTime = 2;
+  act(() => {
+    for (const listener of listeners) listener();
+  });
+  await flushPreviewAudioGraphTasks();
+  expect(audio.play).toHaveBeenCalledOnce();
+  expect(audio.currentTime).toBe(4);
 });

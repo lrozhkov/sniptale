@@ -9,7 +9,7 @@ vi.mock('../../platform/i18n/catalog-transport', () => ({
 }));
 beforeAll(prepareScenarioTranslations);
 
-import { act } from 'react';
+import { act, useRef, useState, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -37,7 +37,7 @@ vi.mock('../../workflows/ai-settings/query', () => ({
 vi.mock('../../features/prompt-templates/hooks/use-prompt-templates', () => ({
   usePromptTemplates: () => ({ templates: [], isLoading: false, isMutating: false, error: null }),
 }));
-import { GuideAiAssistant, GuideAiEntry } from './ai-assistant';
+import { GuideAiInspector, GuideAiEntry } from './ai-assistant';
 import { GuideAiStaleError, GuideAiProviderError } from './runtime/ai-request';
 const project = createGuideProject('Guide');
 const step = createGuideStep('Before title', 'step');
@@ -61,13 +61,74 @@ const proposal = {
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 const change = vi.fn();
+const inspectorSelector = '[data-ui="scenario-editor.ai-inspector"]';
+
 function button(text: string) {
   const match = [...document.querySelectorAll('button')].find(
-    (node) => node.textContent === text || node.title === text
+    (node) =>
+      node.textContent === text ||
+      node.title === text ||
+      node.getAttribute('aria-label') === text ||
+      (text === 'Apply selected' && node.textContent?.startsWith('Apply selected ('))
   );
   if (!match) throw new Error(`Missing button: ${text}`);
   return match;
 }
+
+async function chooseScope(name: string) {
+  await act(async () => button('Selection scope').click());
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (element) => element.textContent?.trim() === name
+  );
+  if (!option) throw new Error(`Missing scope: ${name}`);
+  await act(async () => option.click());
+}
+
+function InspectorFixture({
+  status = 'ready',
+  ...props
+}: Omit<ComponentProps<typeof GuideAiInspector>, 'open' | 'onBack' | 'onClose'> & {
+  status?: string;
+}) {
+  const [active, setActive] = useState(false);
+  const [visible, setVisible] = useState(true);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const exit = () => {
+    setActive(false);
+    trigger.current?.focus();
+  };
+  return (
+    <>
+      <GuideAiEntry
+        active={active && visible}
+        status={status}
+        triggerRef={trigger}
+        onToggle={() => {
+          if (active && visible) exit();
+          else {
+            setActive(true);
+            setVisible(true);
+          }
+        }}
+        disabled={false}
+        t={props.t}
+      />
+      <button type="button">Canvas</button>
+      {active && (
+        <GuideAiInspector
+          {...props}
+          open={visible}
+          onBack={exit}
+          onClose={() => {
+            setVisible(false);
+            trigger.current?.focus();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 async function open(
   guide = project,
   selectedBlockId: string | null = null,
@@ -75,21 +136,20 @@ async function open(
 ) {
   await act(async () =>
     root.render(
-      <GuideAiAssistant
+      <InspectorFixture
         prepareProject={prepareProject}
         project={guide}
         selectedStepId="step"
         selectedBlockId={selectedBlockId}
         disabled={false}
-        onOpen={() => {}}
         onChange={change}
         onReload={async () => {}}
         t={createTranslator('en')}
       />
     )
   );
-  button('AI assistance').focus();
-  await act(async () => button('AI assistance').click());
+  if (!document.querySelector(inspectorSelector))
+    await act(async () => button('AI assistance').click());
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -127,12 +187,12 @@ afterEach(async () => {
 it('requests only explicitly, previews and applies a selected subset once, then restores focus', async () => {
   await open();
   expect(io.request).not.toHaveBeenCalled();
-  expect(document.activeElement?.tagName).toBe('TEXTAREA');
+  expect(document.activeElement).toBe(document.querySelector(inspectorSelector));
   await act(async () => button('Get suggestions').click());
   expect(change).not.toHaveBeenCalled();
   expect(document.body.textContent).toContain('After title');
   await act(async () =>
-    document.querySelector<HTMLInputElement>('[aria-label="Accept change 1"]')!.click()
+    document.querySelector<HTMLInputElement>('[aria-label^="Include change 1:"]')!.click()
   );
   await act(async () => {
     button('Apply selected').click();
@@ -143,7 +203,7 @@ it('requests only explicitly, previews and applies a selected subset once, then 
     title: 'Before title',
     blocks: [{ paragraphs: createGuideParagraphs('After text') }],
   });
-  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.querySelector(inspectorSelector)).toBeNull();
   expect(document.activeElement).toBe(button('AI assistance'));
 });
 it('stops waiting and ignores late results without losing the request', async () => {
@@ -167,6 +227,26 @@ it('stops waiting and ignores late results without losing the request', async ()
   expect(document.body.textContent).not.toContain('After title');
   expect(change).not.toHaveBeenCalled();
 });
+
+it('keeps an active request when the panel is hidden and restores the proposal on reopen', async () => {
+  let release!: () => void;
+  io.request.mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = () => resolve(proposal);
+    })
+  );
+  await open();
+  await act(async () => button('Get suggestions').click());
+  await act(async () => button('Close').click());
+  expect(document.querySelector(inspectorSelector)?.hasAttribute('hidden')).toBe(true);
+  expect(io.request.mock.calls[0]![0].signal.aborted).toBe(false);
+  await act(async () => release());
+  expect(document.activeElement).toBe(button('AI assistance'));
+  await act(async () => button('AI assistance').click());
+  expect(document.querySelector(inspectorSelector)?.hasAttribute('hidden')).toBe(false);
+  expect(document.querySelector(inspectorSelector)?.textContent).toContain('After title');
+  expect(change).not.toHaveBeenCalled();
+});
 it('preserves proposals when the committed basis is stale and never applies them', async () => {
   await open();
   await act(async () => button('Get suggestions').click());
@@ -175,6 +255,25 @@ it('preserves proposals when the committed basis is stale and never applies them
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('changed');
   expect(change).not.toHaveBeenCalled();
   expect(document.body.textContent).toContain('After title');
+});
+
+it('disables applying a proposal immediately after the guide content changes', async () => {
+  await open();
+  await act(async () => button('Get suggestions').click());
+  await open({ ...project, name: 'Updated on the canvas' });
+  expect(button('Apply selected').disabled).toBe(true);
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Edit the request');
+  await act(async () => button('Edit request').click());
+  expect(document.querySelector('textarea')?.value).toContain('Make the selected text');
+  expect(change).not.toHaveBeenCalled();
+});
+
+it('keeps a removed block unsendable until another scope is explicitly chosen', async () => {
+  await open(project, 'text');
+  await open({ ...project, items: [{ ...step, blocks: [] }] }, 'text');
+  expect(button('Get suggestions').disabled).toBe(true);
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('original selection');
+  expect(io.request).not.toHaveBeenCalled();
 });
 it('retries configuration failure and reports request failure without discarding input', async () => {
   io.configuration.mockRejectedValueOnce(new Error('configuration'));
@@ -204,7 +303,7 @@ it('distinguishes a pending model catalog from an empty catalog before requestin
   );
 
   await open();
-  const dialog = document.querySelector('[role="dialog"]');
+  const dialog = document.querySelector(inspectorSelector);
   const modelField = dialog?.querySelector<HTMLButtonElement>('button[data-state="loading"]');
   expect(modelField?.disabled).toBe(true);
   expect(dialog?.textContent).not.toContain('Add a provider model');
@@ -221,7 +320,7 @@ it('distinguishes a pending model catalog from an empty catalog before requestin
 
 it('selects steps explicitly, keeps an empty selection unsendable, and edits the request after preview', async () => {
   await open();
-  await act(async () => button('Choose steps').click());
+  await chooseScope('Choose steps');
   const checkbox = document.querySelector<HTMLInputElement>(
     '.guide-ai-step-selection input[type="checkbox"]'
   )!;
@@ -249,45 +348,27 @@ it('selects steps explicitly, keeps an empty selection unsendable, and edits the
   expect(document.body.textContent).toContain('No changes proposed');
   expect(button('Apply selected').disabled).toBe(true);
 });
-it('traps keyboard focus and restores the trigger on Escape', async () => {
+it('leaves the canvas focusable and restores the trigger on Escape from the inspector header', async () => {
   await open();
-  const rects = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue({
-    length: 1,
-    item: () => null,
-    [Symbol.iterator]: () => [new DOMRect()][Symbol.iterator](),
-  });
-  try {
-    const first = document.querySelector<HTMLButtonElement>('[role="dialog"] button')!;
-    first.focus();
-    await act(async () =>
-      first.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: 'Tab',
-          shiftKey: true,
-          bubbles: true,
-          cancelable: true,
-        })
-      )
-    );
-    expect(document.activeElement).toBe(button('Get suggestions'));
-    await act(async () =>
-      button('Get suggestions').dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
-      )
-    );
-    expect(document.activeElement).toBe(first);
-    await act(async () =>
-      first.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
-      )
-    );
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(document.activeElement).toBe(button('AI assistance'));
-  } finally {
-    rects.mockRestore();
-  }
+  expect(document.querySelector('[aria-modal]')).toBeNull();
+  const back = button('Back to inspector');
+  back.focus();
+  const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  back.dispatchEvent(tab);
+  expect(tab.defaultPrevented).toBe(false);
+  button('Canvas').focus();
+  expect(document.activeElement).toBe(button('Canvas'));
+  expect(document.querySelector(inspectorSelector)).not.toBeNull();
+  back.focus();
+  await act(async () =>
+    back.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    )
+  );
+  expect(document.querySelector(inspectorSelector)).toBeNull();
+  expect(document.activeElement).toBe(button('AI assistance'));
 });
-it('aborts an outstanding request when the dialog closes and ignores its late completion', async () => {
+it('aborts an outstanding request when the inspector is left and ignores its late completion', async () => {
   let done: ((value: typeof proposal) => void) | undefined;
   io.request.mockImplementation(
     () =>
@@ -297,61 +378,79 @@ it('aborts an outstanding request when the dialog closes and ignores its late co
   );
   await open();
   await act(async () => button('Get suggestions').click());
-  await act(async () =>
-    document.querySelector<HTMLButtonElement>('[role="dialog"] button')!.click()
-  );
+  await act(async () => button('Back to inspector').click());
   expect(io.request.mock.calls[0]![0].signal.aborted).toBe(true);
   await act(async () => done?.(proposal));
   expect(change).not.toHaveBeenCalled();
-  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.querySelector(inspectorSelector)).toBeNull();
 });
-it('enables committed entry states and sends visible image frames only after explicit opt-in', async () => {
-  const image = createGuideImageBlock({
-    id: 'image',
-    assetId: 'asset',
-    width: 100,
-    height: 100,
-    source: { kind: 'import', filename: 'image.png' },
-  });
-  const withImage = { ...project, items: [{ ...step, blocks: [...step.blocks, image] }] };
-  const render = async (status: string) =>
-    act(async () =>
-      root.render(
-        <GuideAiEntry
-          prepareProject={async () => withImage}
-          project={withImage}
-          status={status}
-          selectedStepId="step"
-          selectedBlockId="image"
-          disabled={false}
-          onOpen={() => {}}
-          onChange={change}
-          onReload={async () => {}}
-          t={createTranslator('en')}
-        />
-      )
-    );
-  await render('dirty');
-  expect(button('AI assistance').disabled).toBe(false);
-  await render('saving');
-  expect(button('AI assistance').disabled).toBe(false);
-  await render('conflict');
-  expect(button('AI assistance').disabled).toBe(true);
-  await render('ready');
-  expect(button('AI assistance').disabled).toBe(false);
-  await act(async () => button('AI assistance').click());
-  const checkbox = document.querySelector<HTMLInputElement>('input.sniptale-parameter-check')!;
-  expect(checkbox.checked).toBe(false);
-  await act(async () => checkbox.click());
-  expect(document.querySelector('.guide-ai-disclosure')?.textContent).toContain(
-    'visible image frames'
-  );
-  await act(async () => button('Get suggestions').click());
-  expect(io.request.mock.calls[0]![0]).toMatchObject({
-    includeImages: true,
-    scope: { stepIds: ['step'], blockIds: ['image'] },
-  });
-});
+it.each(['supported', 'unsupported', 'withdrawn'] as const)(
+  'checks image input and explicit opt-in (%s)',
+  async (mode) => {
+    const catalog = await io.configuration();
+    const configureImages = (image: 'supported' | 'unsupported') => {
+      io.configuration.mockResolvedValue({
+        ...catalog,
+        models: catalog.models.map((model: object) => ({
+          ...model,
+          capabilities: {
+            operations: { text: 'supported' },
+            input: { image },
+            output: {},
+            features: {},
+          },
+        })),
+      });
+    };
+    configureImages(mode === 'unsupported' ? 'unsupported' : 'supported');
+    const image = createGuideImageBlock({
+      id: 'image',
+      assetId: 'asset',
+      width: 100,
+      height: 100,
+      source: { kind: 'import', filename: 'image.png' },
+    });
+    const withImage = { ...project, items: [{ ...step, blocks: [...step.blocks, image] }] };
+    const render = async (status: string) =>
+      act(async () =>
+        root.render(
+          <InspectorFixture
+            prepareProject={async () => withImage}
+            project={withImage}
+            status={status}
+            selectedStepId="step"
+            selectedBlockId="image"
+            disabled={false}
+            onChange={change}
+            onReload={async () => {}}
+            t={createTranslator('en')}
+          />
+        )
+      );
+    await render('dirty');
+    expect(button('AI assistance').disabled).toBe(false);
+    await render('saving');
+    expect(button('AI assistance').disabled).toBe(false);
+    await render('conflict');
+    expect(button('AI assistance').disabled).toBe(true);
+    await render('ready');
+    expect(button('AI assistance').disabled).toBe(false);
+    await act(async () => button('AI assistance').click());
+    const frames = button('Image frames (1)');
+    expect(frames.getAttribute('aria-pressed')).toBe('false');
+    expect(frames.disabled).toBe(mode === 'unsupported');
+    if (mode !== 'unsupported') {
+      await act(async () => frames.click());
+      expect(frames.getAttribute('aria-pressed')).toBe('true');
+    }
+    if (mode === 'withdrawn') configureImages('unsupported');
+    await act(async () => button('Get suggestions').click());
+    expect(io.request.mock.calls[0]![0]).toMatchObject({
+      includeImages: mode === 'supported',
+      scope: { stepIds: ['step'], blockIds: ['image'] },
+    });
+  }
+);
 
 it('previews presentation changes with inspector labels and explains layout width reset', async () => {
   io.request.mockResolvedValue({
@@ -379,7 +478,7 @@ it('previews presentation changes with inspector labels and explains layout widt
   await open();
   await act(async () => button('Get suggestions').click());
   expect(document.body.textContent).toContain('Step layout: Comparison');
-  expect(document.body.textContent).toContain('Show step number: Disabled');
+  expect(document.body.textContent).toContain('Step number: Disabled');
   expect(document.body.textContent).toContain('Font: Serif');
   expect(document.body.textContent).toContain('Layouts change block widths');
   expect(document.body.textContent).not.toContain('styleOverrides');
@@ -390,21 +489,21 @@ it('sends all steps in document order from a block selection and restores a cust
   const guide = { ...project, items: [step, second] };
   io.request.mockResolvedValue({ baseRevision: 1, changes: [] });
   await open(guide, 'text');
-  await act(async () => button('Choose steps').click());
+  await chooseScope('Choose steps');
   await act(async () => button('Clear selection').click());
   await act(async () =>
     document.querySelector<HTMLInputElement>('[aria-label="Second title"]')!.click()
   );
-  await act(async () => button('Entire guide').click());
+  await chooseScope('Entire guide');
   expect(document.body.textContent).toContain('Selected 2 of 2');
-  await act(async () => button('Choose steps').click());
+  await chooseScope('Choose steps');
   expect(document.querySelector<HTMLInputElement>('[aria-label="Before title"]')!.checked).toBe(
     false
   );
   expect(document.querySelector<HTMLInputElement>('[aria-label="Second title"]')!.checked).toBe(
     true
   );
-  await act(async () => button('Entire guide').click());
+  await chooseScope('Entire guide');
   await act(async () => button('Get suggestions').click());
   expect(io.request.mock.calls[0]![0]).toMatchObject({
     scope: { stepIds: ['step', 'second'], blockIds: [] },
@@ -416,7 +515,7 @@ it('searches the selection without changing it and adds only matching steps', as
   second.blocks = [{ kind: 'heading', id: 'heading', text: 'Unique content' }];
   io.request.mockResolvedValue({ baseRevision: 1, changes: [] });
   await open({ ...project, items: [step, second] });
-  await act(async () => button('Choose steps').click());
+  await chooseScope('Choose steps');
   await act(async () => {
     const field = document.querySelector<HTMLInputElement>(
       '[aria-label="Find a step or section"]'
@@ -444,7 +543,7 @@ it('keeps selected-only filtering reversible and freezes the picker during a req
       })
   );
   await open({ ...project, items: [step, createGuideStep('Second title', 'second')] });
-  await act(async () => button('Choose steps').click());
+  await chooseScope('Choose steps');
   await act(async () => button('Hide unselected items').click());
   expect(document.querySelector('[aria-label="Second title"]')).toBeNull();
   await act(async () => button('Clear selection').click());
@@ -461,7 +560,7 @@ it('keeps selected-only filtering reversible and freezes the picker during a req
       (input) => input.disabled
     )
   ).toBe(true);
-  expect(button('Entire guide').disabled).toBe(true);
+  expect(button('Selection scope').disabled).toBe(true);
   expect(button('Clear selection').disabled).toBe(true);
   await act(async () => button('Stop waiting').click());
   await act(async () => finish({ baseRevision: 1, changes: [] }));
@@ -597,7 +696,7 @@ it('shows the saved unavailable model name through the Scenario session without 
     },
   });
   await open();
-  const dialog = document.querySelector('[role="dialog"]');
+  const dialog = document.querySelector(inspectorSelector);
   expect(dialog?.textContent).toContain('Saved Scenario model');
   expect(button('Get suggestions').disabled).toBe(true);
   expect(io.request).not.toHaveBeenCalled();

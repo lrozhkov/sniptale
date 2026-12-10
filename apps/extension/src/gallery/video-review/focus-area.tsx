@@ -31,6 +31,8 @@ type FocusAreaProps = {
   aspectRatio?: number | undefined;
   /** Inspector framing stays visible; the stage retains interaction-only controls. */
   alwaysVisible?: boolean;
+  /** Submit the constrained scene pose at input time while the handle waits for paint. */
+  previewOnPointerMove?: boolean;
   /** Apply the editor's authored geometry limits before displaying or committing a gesture. */
   constrainArea?: ((area: QuickEditSpotlight['area']) => QuickEditSpotlight['area']) | undefined;
   onInteract?(): void;
@@ -114,14 +116,15 @@ function useSpotlightAreaGesture(props: FocusAreaProps) {
         )
       : { ...active.area, x: active.area.x + dx, y: active.area.y + dy };
     const area = props.constrainArea?.(candidate) ?? clampQuickEditSpotlightArea(candidate);
-    drag.current!.pending = area;
+    active.pending = area;
+    if (props.previewOnPointerMove) onPreview?.(area);
     if (previewFrame.current !== null) return;
     previewFrame.current = requestAnimationFrame(() => {
       previewFrame.current = null;
       if (drag.current !== active || !active.pending) return;
       // Commit the local handle before this paint; scene preview keeps its lower priority.
       flushSync(() => setDraft(active.pending));
-      if (drag.current === active) onPreview?.(active.pending);
+      if (drag.current === active && !props.previewOnPointerMove) onPreview?.(active.pending);
     });
   };
   const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {

@@ -68,6 +68,14 @@ function encodeCanvasHistoryValue(
   return JSON.stringify(value, (key, child: unknown) => {
     if (key === 'objects' && Array.isArray(child))
       return poolObjectVersions(child, encoding, visit);
+    if (key === 'sniptaleRasterTiles' && isRecord(child) && Array.isArray(child['tiles'])) {
+      return {
+        ...child,
+        tiles: child['tiles'].map((tile: unknown) =>
+          typeof tile === 'string' ? encoding.intern(tile, 'json') : tile
+        ),
+      };
+    }
     return encodeSharedValue(child, key, encoding);
   });
 }
@@ -183,7 +191,23 @@ function restoreSharedFields(
     }
     if (!isRecord(current)) continue;
     for (const [key, child] of Object.entries(current)) {
-      if (restoreObjects && key === 'objects' && Array.isArray(child)) {
+      if (
+        restoreObjects &&
+        key === 'sniptaleRasterTiles' &&
+        isRecord(child) &&
+        Array.isArray(child['tiles'])
+      ) {
+        child['tiles'] = child['tiles'].map((token: unknown) => {
+          if (typeof token !== 'string') throw new Error('Invalid raster tile history reference.');
+          if (token.startsWith(IMAGE_HISTORY_VALUE_TOKEN_PREFIX)) {
+            const tile = readObjectMetadata(token, decoding);
+            if (tile !== undefined) return tile;
+          }
+          if (decoding.requirePooledObjects)
+            throw new Error('Raster tile history resource must be pooled.');
+          return token;
+        });
+      } else if (restoreObjects && key === 'objects' && Array.isArray(child)) {
         const objects = restoreObjectVersions(child, decoding);
         current[key] = objects;
         pending.push({ value: objects, depth: depth + 1 });

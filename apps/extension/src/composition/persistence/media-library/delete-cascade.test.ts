@@ -26,6 +26,7 @@ import {
 import { workspaceStorageHead, workspaceStorageRows } from '../review-workspaces/storage-format';
 import { PrimaryMediaAssetDeleteError } from './deletion-errors';
 import { acquireAssetResourceSession } from '../assets/resource-sessions';
+import { listMediaAssetProjectUsageBatch } from './usage';
 
 it('atomically removes placements, library metadata and the last physical owner', async () => {
   const project = readCascadeVideoProject();
@@ -398,6 +399,40 @@ it('retains a primary source while its own quick-edit project exists', async () 
   const before = structuredClone(rows);
   await expect(deleteMediaAssetWithProjectCascade(mediaId, [])).rejects.toThrow('primary source');
   expect(rows).toEqual(before);
+});
+
+it('retains an active source when Quick Edit commits after delete confirmation was prepared', async () => {
+  const id = 'selected-recording';
+  const original = {
+    ...mediaEntry(),
+    id,
+    source: { kind: 'recording', recordingId: 'original-recording' },
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 20 },
+  };
+  rows.get('media_library')!.set(id, original);
+  expect((await listMediaAssetProjectUsageBatch([id])).get(id)).toEqual([]);
+
+  const review = parseVideoWorkspace({ ...createCascadeReviewWorkspace(), sourceMediaId: id });
+  if (!review) throw new Error('Invalid Quick Edit fixture');
+  const db = await harness.db();
+  const publication = db.transaction(['video_workspaces', 'video_workspace_history'], 'readwrite');
+  await publication.objectStore('video_workspaces').put(workspaceStorageHead(review, []));
+  for (const row of workspaceStorageRows(review)) {
+    await publication.objectStore('video_workspace_history').put(row);
+  }
+  await publication.done;
+
+  const before = structuredClone(rows);
+  const onCommitted = vi.fn();
+  await expect(
+    deleteMediaAssetWithProjectCascade(id, [], undefined, false, {
+      confirmedLibraryDeletion: true,
+      onCommitted,
+    })
+  ).rejects.toBeInstanceOf(PrimaryMediaAssetDeleteError);
+  expect(rows).toEqual(before);
+  expect(onCommitted).not.toHaveBeenCalled();
+  expect(harness.complete).not.toHaveBeenCalled();
 });
 
 it('ignores unrelated invalid scenario metadata with a known disjoint project identity', async () => {
@@ -1071,4 +1106,245 @@ it('deletes one source without enumerating unrelated project stores', async () =
   await expect(deleteMediaAssetWithProjectCascade(mediaId, [])).resolves.toBeUndefined();
   expect(rows.get('media_library')?.has(mediaId)).toBe(false);
   expect(harness.complete).toHaveBeenCalledTimes(1);
+});
+
+it('purges unrelated Trash and retains known retired Montage references', async () => {
+  const entry = createVideoProjectEntryWithMediaClip();
+  const retired = {
+    ...entry,
+    __sniptaleRetiredVideoProjectV1: true,
+    project: {
+      ...entry.project,
+      templateInstances: [{ id: 'opaque' }],
+      assets: [
+        ...entry.project.assets,
+        { source: { kind: 'project-asset', projectAssetId: 'legacy-source' } },
+        { source: { kind: 'unknown', mediaId: 'opaque-source' } },
+      ],
+    },
+    history: {
+      sources: [
+        { kind: 'library-asset', id: 'history-held' },
+        { kind: 'unknown', id: 'opaque-history' },
+        { kind: 'scenario-project', id: 'independent' },
+        { kind: 'scenario-project', id: 'manual-independent' },
+      ],
+    },
+  };
+  const makeScreenshot = (id: string, extra: Record<string, unknown> = {}) => ({
+    ...mediaEntry(),
+    id,
+    kind: 'screenshot',
+    source: { kind: 'screenshot' },
+    mimeType: 'image/png',
+    blob: new Blob(['image'], { type: 'image/png' }),
+    imageContentState: 'original',
+    workspaceRevision: 0,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 20, trashedAt: 20 },
+    ...extra,
+  });
+  const independent = makeScreenshot('independent');
+  const manualIndependent = makeScreenshot('manual-independent');
+  const collectable = makeScreenshot('collectable-original', {
+    savedIndependently: false,
+    lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
+  });
+  const legacyAlias = makeScreenshot('project-asset:legacy-source');
+  const historyHeld = makeScreenshot('history-held');
+  const opaqueSource = makeScreenshot('opaque-source');
+  const opaqueHistory = makeScreenshot('opaque-history');
+  rows.get('video_projects')!.clear();
+  rows.get('video_projects')!.set(entry.id, retired);
+  rows.get('media_library')!.set(independent.id, independent);
+  rows.get('media_library')!.set(manualIndependent.id, manualIndependent);
+  rows.get('media_library')!.set(collectable.id, collectable);
+  rows.get('media_library')!.set(legacyAlias.id, legacyAlias);
+  rows.get('media_library')!.set(historyHeld.id, historyHeld);
+  rows.get('media_library')!.set(opaqueSource.id, opaqueSource);
+  rows.get('media_library')!.set(opaqueHistory.id, opaqueHistory);
+  rows.get('media_library')!.set(mediaId, {
+    ...mediaEntry(),
+    lifecycle: independent.lifecycle,
+  });
+
+  await expect(deleteMediaAssetWithProjectCascade(independent.id, [])).rejects.toMatchObject({
+    reason: 'invalid-graph',
+    graphDomain: 'video-project',
+  });
+  expect(rows.get('media_library')?.has(independent.id)).toBe(true);
+
+  await expect(
+    deleteMediaAssetWithProjectCascade(collectable.id, [], undefined, true, {
+      automaticTrashAdmission: { trashedAt: 20, originalSaveId: undefined },
+    })
+  ).rejects.toMatchObject({
+    reason: 'invalid-graph',
+    graphDomain: 'video-project',
+  });
+  expect(rows.get('media_library')?.has(collectable.id)).toBe(true);
+
+  await deleteMediaAssetWithProjectCascade(independent.id, [], undefined, false, {
+    automaticTrashAdmission: { trashedAt: 20, originalSaveId: undefined },
+  });
+  expect(rows.get('media_library')?.has(independent.id)).toBe(false);
+  expect(rows.get('video_projects')?.get(entry.id)).toEqual(retired);
+
+  await deleteMediaAssetWithProjectCascade(manualIndependent.id, [], undefined, false, {
+    confirmedLibraryDeletion: true,
+  });
+  expect(rows.get('media_library')?.has(manualIndependent.id)).toBe(false);
+
+  for (const retainedId of [
+    mediaId,
+    legacyAlias.id,
+    historyHeld.id,
+    opaqueSource.id,
+    opaqueHistory.id,
+  ]) {
+    await expect(
+      deleteMediaAssetWithProjectCascade(retainedId, [], undefined, false, {
+        automaticTrashAdmission: { trashedAt: 20, originalSaveId: undefined },
+      })
+    ).rejects.toMatchObject({
+      reason: 'invalid-graph',
+      graphDomain: 'video-project',
+    });
+    expect(rows.get('media_library')?.has(retainedId)).toBe(true);
+    expect(rows.get('video_projects')?.get(entry.id)).toEqual(retired);
+  }
+});
+
+it.each([
+  { assets: [{ source: { kind: 'unknown', mediaId: 'unknown:media' } }] },
+  { templateInstances: [] },
+])(
+  'retains unrelated media during unattended Trash cleanup when a non-retired Montage is unverified: %j',
+  async (changes) => {
+    const entry = createVideoProjectEntryWithMediaClip();
+    const independent = {
+      ...mediaEntry(),
+      id: 'independent',
+      kind: 'screenshot',
+      source: { kind: 'screenshot' },
+      mimeType: 'image/png',
+      blob: new Blob(['image'], { type: 'image/png' }),
+      imageContentState: 'original',
+      workspaceRevision: 0,
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 20, trashedAt: 20 },
+    };
+    rows.get('video_projects')!.clear();
+    rows.get('video_projects')!.set(entry.id, {
+      ...entry,
+      project: { ...entry.project, ...changes },
+    });
+    rows.get('media_library')!.set(independent.id, independent);
+
+    await expect(
+      deleteMediaAssetWithProjectCascade(independent.id, [], undefined, false, {
+        automaticTrashAdmission: { trashedAt: 20, originalSaveId: undefined },
+      })
+    ).rejects.toMatchObject({
+      reason: 'invalid-graph',
+      graphDomain: 'video-project',
+    });
+    expect(rows.get('media_library')?.has(independent.id)).toBe(true);
+    expect(harness.complete).not.toHaveBeenCalled();
+  }
+);
+
+it.each([false, true])(
+  'retains a live Montage Library alias with invalid metadata=%s',
+  async (invalid) => {
+    const entry = createVideoProjectEntryWithMediaClip();
+    const projectAssetId = 'legacy-source-alias';
+    const id = `project-asset:${projectAssetId}`;
+    entry.project.assets[0]!.source = { kind: 'project-asset', projectAssetId };
+    const media = {
+      ...mediaEntry(),
+      id,
+      kind: 'screenshot',
+      source: { kind: 'screenshot' },
+      mimeType: 'image/png',
+      blob: new Blob(['image'], { type: 'image/png' }),
+      imageContentState: 'original',
+      workspaceRevision: 0,
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 20, trashedAt: 20 },
+    };
+    rows.get('video_projects')!.clear();
+    rows
+      .get('video_projects')!
+      .set(entry.id, invalid ? { ...entry, workspaceRevision: 'invalid' } : entry);
+    rows.get('media_library')!.set(id, media);
+    const before = structuredClone(rows);
+
+    await expect(
+      deleteMediaAssetWithProjectCascade(id, [], undefined, false, {
+        automaticTrashAdmission: { trashedAt: 20, originalSaveId: undefined },
+      })
+    ).rejects.toMatchObject(
+      invalid
+        ? { reason: 'invalid-graph', graphDomain: 'video-project' }
+        : { name: 'StaleMediaAssetDeletePreviewError' }
+    );
+    expect(rows).toEqual(before);
+    expect(harness.complete).not.toHaveBeenCalled();
+  }
+);
+
+it.each([undefined, 21, 20])(
+  'rejects stale automatic Trash admission after replacement at %s',
+  async (trashedAt) => {
+    rows.get('video_projects')!.clear();
+    const replacement = {
+      ...mediaEntry(),
+      originalSaveId: '22222222-2222-4222-8222-222222222222',
+      lifecycle: {
+        storageClass: 'library',
+        savedAt: 21,
+        updatedAt: 21,
+        ...(trashedAt === undefined ? {} : { trashedAt }),
+      },
+    };
+    rows.get('media_library')!.set(mediaId, replacement);
+    const onCommitted = vi.fn();
+
+    await expect(
+      deleteMediaAssetWithProjectCascade(mediaId, [], undefined, false, {
+        automaticTrashAdmission: {
+          trashedAt: 20,
+          originalSaveId: '11111111-1111-4111-8111-111111111111',
+        },
+        onCommitted,
+      })
+    ).rejects.toBeInstanceOf(StaleMediaAssetDeletePreviewError);
+    expect(rows.get('media_library')?.get(mediaId)).toEqual(replacement);
+    expect(rows.get('asset_refs')?.has(physicalId)).toBe(true);
+    expect(onCommitted).not.toHaveBeenCalled();
+    expect(harness.complete).not.toHaveBeenCalled();
+  }
+);
+
+it('reports logical commit only after IndexedDB commit, including when physical cleanup fails', async () => {
+  const onPreCommitFail = vi.fn();
+  rows.get('video_projects')!.set('invalid', { id: 'invalid' });
+  await expect(
+    deleteMediaAssetWithProjectCascade(mediaId, [], undefined, false, {
+      onCommitted: onPreCommitFail,
+    })
+  ).rejects.toMatchObject({ reason: 'invalid-graph', graphDomain: 'video-project' });
+  expect(onPreCommitFail).not.toHaveBeenCalled();
+  expect(rows.get('media_library')?.has(mediaId)).toBe(true);
+  expect(rows.get('asset_operations')?.size ?? 0).toBe(0);
+
+  rows.get('video_projects')!.clear();
+  const onPostCommitFail = vi.fn();
+  harness.complete.mockRejectedValueOnce(new Error('OPFS unavailable'));
+  await expect(
+    deleteMediaAssetWithProjectCascade(mediaId, [], undefined, false, {
+      onCommitted: onPostCommitFail,
+    })
+  ).rejects.toThrow('OPFS unavailable');
+  expect(onPostCommitFail).toHaveBeenCalledOnce();
+  expect(rows.get('media_library')?.has(mediaId)).toBe(false);
+  expect(rows.get('asset_operations')?.size).toBe(1);
 });

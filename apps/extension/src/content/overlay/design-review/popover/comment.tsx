@@ -1,20 +1,10 @@
 import { CornerDownLeft } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { translate } from '../../../../platform/i18n';
 import { useDesignReviewInputModality } from '../input-modality';
+import { getActiveContentFocusOwner } from '../../toolbar/state/menu-focus';
 import type { DesignReviewActions, DesignReviewViewState } from '../types';
 import { DesignReviewCommentVoiceButton } from './comment-voice-button';
-
-const COMMENT_FOCUS_CLASS_NAMES = {
-  keyboard: [
-    'has-[textarea:focus]:ring-1',
-    'has-[textarea:focus]:ring-[color:var(--sniptale-color-border-strong)]',
-  ].join(' '),
-  pointer: [
-    'has-[textarea:focus]:ring-1',
-    'has-[textarea:focus]:ring-[color:var(--sniptale-color-border-soft)]',
-  ].join(' '),
-} as const;
 
 export function PageStyleCommentField(props: {
   actions: DesignReviewActions['comment'] & {
@@ -39,7 +29,9 @@ export function PageStyleCommentField(props: {
     .filter(Boolean)
     .join(' ');
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const composingRef = useRef(false);
   const focusModality = useDesignReviewInputModality();
+  const [keyboardFocus, setKeyboardFocus] = useState(false);
 
   useLayoutEffect(() => {
     resizeCommentTextarea(textareaRef.current);
@@ -54,7 +46,10 @@ export function PageStyleCommentField(props: {
   }, [props.voice.caretPosition]);
 
   return (
-    <section className="grid cursor-default gap-1.5" data-ui="content.design-review.comment">
+    <section
+      className="grid min-w-0 grid-cols-[minmax(0,1fr)] cursor-default gap-1.5"
+      data-ui="content.design-review.comment"
+    >
       <div className="sr-only">
         <label
           className="text-[11px] font-bold text-[var(--sniptale-color-text-primary)]"
@@ -70,10 +65,11 @@ export function PageStyleCommentField(props: {
       </div>
       <div
         data-focus-modality={focusModality}
+        data-keyboard-focus={keyboardFocus || undefined}
         className={[
-          'overflow-visible rounded-[4px] border bg-[var(--sniptale-color-surface-input)]',
-          'border-[color:var(--sniptale-color-border-strong)]',
-          COMMENT_FOCUS_CLASS_NAMES[focusModality],
+          'sniptale-design-review-comment-field min-w-0 overflow-visible rounded-[6px] border transition-colors',
+          'bg-[var(--sniptale-color-field)]',
+          'border-[color:var(--sniptale-color-field-border)]',
         ].join(' ')}
       >
         <textarea
@@ -91,21 +87,47 @@ export function PageStyleCommentField(props: {
           disabled={props.disabled}
           autoFocus
           id={inputId}
-          onBlur={props.actions.commit}
+          onFocus={() =>
+            setKeyboardFocus(
+              getActiveContentFocusOwner()?.isKeyboardNavigation() ?? focusModality === 'keyboard'
+            )
+          }
+          onPointerDown={() => setKeyboardFocus(false)}
+          onBlur={() => {
+            setKeyboardFocus(false);
+            composingRef.current = false;
+            props.actions.commit();
+          }}
           onChange={(event) => {
             if (props.voice.active || props.voice.pending) props.actions.voice.cancel();
             resizeCommentTextarea(event.currentTarget);
             props.actions.updateDraft(event.currentTarget.value);
           }}
-          onCompositionEnd={(event) => props.actions.endComposition(event.currentTarget.value)}
-          onCompositionStart={props.actions.startComposition}
+          onCompositionEnd={(event) => {
+            composingRef.current = false;
+            props.actions.endComposition(event.currentTarget.value);
+          }}
+          onCompositionStart={() => {
+            composingRef.current = true;
+            props.actions.startComposition();
+          }}
           onKeyDown={(event) => {
+            const composing =
+              event.nativeEvent.isComposing || event.keyCode === 229 || composingRef.current;
             if (event.key === 'Escape') {
+              if (composing) {
+                return;
+              }
               event.preventDefault();
-              props.actions.close();
+              event.stopPropagation();
+              if (props.voice.active || props.voice.pending) {
+                props.actions.voice.cancel();
+              } else {
+                props.actions.close();
+              }
               return;
             }
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (event.key === 'Enter' && !event.shiftKey && !composing) {
               event.preventDefault();
               props.actions.close();
             }
@@ -116,7 +138,10 @@ export function PageStyleCommentField(props: {
         />
         {props.footer ? (
           <div
-            className="flex min-h-10 flex-wrap items-center gap-1 px-2 py-1"
+            className={[
+              'flex min-h-9 flex-wrap items-center gap-1 border-t',
+              'border-transparent px-2 py-1',
+            ].join(' ')}
             data-ui="content.design-review.comment-footer"
           >
             <div className="min-w-0 flex-[1_1_210px]">{props.footer}</div>

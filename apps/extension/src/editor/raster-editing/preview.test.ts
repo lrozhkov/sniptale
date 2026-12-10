@@ -173,7 +173,7 @@ it('patches the bound bitmap without reinstalling the image for each pointer upd
   await canvas.dispose();
 });
 
-it('refreshes correction filters once for the latest bitmap per native frame and cancels pending work', async () => {
+it('patches a filtered draft without recalculating the accepted projection', async () => {
   const image = new FabricImage(bitmap('red'), {
     left: 0,
     top: 0,
@@ -202,24 +202,61 @@ it('refreshes correction filters once for the latest bitmap per native frame and
       coverage: new Uint8Array(16),
       strokeBounds: { x: 0, y: 0, width: 4, height: 1 },
       dirtyBounds: { x, y: 0, width: 1, height: 1 },
-      pixels: new Uint8ClampedArray([0, 0, 255, 255]),
+      pixels: new Uint8ClampedArray(4),
     });
   update(0);
   update(3);
   expect(filters).not.toHaveBeenCalled();
   canvas.renderAll();
-  expect(filters).toHaveBeenCalledOnce();
-  expect([...canvas.getContext().getImageData(5, 5, 1, 1).data]).toEqual([255, 255, 0, 255]);
-  expect([...canvas.getContext().getImageData(35, 5, 1, 1).data]).toEqual([255, 255, 0, 255]);
+  expect(filters).not.toHaveBeenCalled();
+  expect([...canvas.getContext().getImageData(5, 5, 1, 1).data]).toEqual([0, 0, 0, 0]);
+  expect([...canvas.getContext().getImageData(35, 5, 1, 1).data]).toEqual([0, 0, 0, 0]);
   expect([...canvas.toCanvasElement().getContext('2d')!.getImageData(5, 5, 1, 1).data]).toEqual([
     0, 255, 255, 255,
   ]);
+  expect([...canvas.getContext().getImageData(15, 5, 1, 1).data]).toEqual([0, 255, 255, 255]);
   update(1);
   overlay.clear();
   canvas.renderAll();
-  expect(filters).toHaveBeenCalledOnce();
+  expect(filters).not.toHaveBeenCalled();
   overlay.dispose();
   filters.mockRestore();
+  await canvas.dispose();
+});
+
+it('preserves filtered alpha at unchanged transparent pixels inside the dirty rectangle', async () => {
+  const image = new FabricImage(bitmap('transparent'), {
+    originX: 'left',
+    originY: 'top',
+    scaleX: 10,
+    scaleY: 10,
+  });
+  image._element = bitmap('blue');
+  image.sniptaleEffects = [
+    { id: 'bloom', enabled: true, intensity: 1, threshold: 0.5, gain: 1, radius: 8 },
+  ];
+  const canvas = new Canvas(undefined, { width: 80, height: 80, renderOnAddRemove: false });
+  canvas.add(image);
+  const preview = createRasterPreview(canvas);
+  const before = {
+    width: 4,
+    height: 4,
+    color: new Uint8ClampedArray(64),
+    visibility: null,
+    key: null,
+  };
+  const bounds = { x: 0, y: 0, width: 2, height: 1 };
+  preview.pixels(target(image), before, {
+    planes: before,
+    coverage: new Uint8Array(16),
+    strokeBounds: bounds,
+    dirtyBounds: bounds,
+    pixels: new Uint8ClampedArray([255, 0, 0, 255, 0, 0, 0, 0]),
+  });
+  canvas.renderAll();
+  expect([...canvas.getContext().getImageData(5, 5, 1, 1).data]).toEqual([255, 0, 0, 255]);
+  expect([...canvas.getContext().getImageData(15, 5, 1, 1).data]).toEqual([0, 0, 255, 255]);
+  preview.dispose();
   await canvas.dispose();
 });
 

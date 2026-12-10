@@ -1,4 +1,5 @@
 import { createGlTransitionSelection } from '../../../../apps/extension/src/features/video/project/transition/gl-catalog';
+import { hydrateVideoProject } from '../../../../apps/extension/src/features/video/project/hydration';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { createSourceImageFilter } from '../../../../apps/extension/src/features/image-filters/contract';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -895,6 +896,26 @@ for (const format of ['WEBM', 'MP4'] as const) {
   });
 }
 
+/** Read the upper video's timecode and moving pattern at the same scale in both saved frames. */
+async function sourceClockTile(page: Page, png: string) {
+  return page.evaluate(async (png) => {
+    const bytes = Uint8Array.from(atob(png), (character) => character.charCodeAt(0));
+    const frame = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    try {
+      const tile = document.createElement('canvas');
+      tile.width = 20;
+      tile.height = 25;
+      const context = tile.getContext('2d')!;
+      const scale = frame.width / 640;
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(frame, 360 * scale, 100 * scale, 80 * scale, 100 * scale, 0, 0, 20, 25);
+      return [...context.getImageData(0, 0, 20, 25).data].filter((_, i) => i % 4 !== 3);
+    } finally {
+      frame.close();
+    }
+  }, png);
+}
+
 async function composeGestureFixture(project: VideoProject) {
   const main = project.clips.find((clip) => clip.type === 'VIDEO')!;
   if (main.type !== 'VIDEO') throw new Error('Missing gesture video.');
@@ -968,7 +989,9 @@ for (const format of ['WEBM', 'MP4'] as const) {
     const times = [0.5, 0.9, 2.8];
     const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
     try {
-      const initial = await acquire(page, host.origin, 'en', 'dark', false, true);
+      const initial = hydrateVideoProject(
+        await acquire(page, host.origin, 'en', 'dark', false, true)
+      );
       await page.locator('[data-ui="video-editor.timeline.history-event"]').first().click();
       const owner = page.locator('[data-ui="video-editor.inspector.history-event"]');
       await owner
@@ -984,6 +1007,7 @@ for (const format of ['WEBM', 'MP4'] as const) {
       });
       await expect(display).toHaveAttribute('aria-checked', 'false');
       const states = [];
+      const playhead = page.locator('[data-ui="video-editor.timeline.playhead-handle"]');
       for (const enabled of [false, true]) {
         if (enabled) await display.click();
         await expect
@@ -993,8 +1017,16 @@ for (const format of ['WEBM', 'MP4'] as const) {
           )
           .toBe(enabled ? 'press' : 'off');
         const frames = [];
+        await playhead.press('Home');
+        let frameIndex = 0;
         for (const time of times) {
-          await seek(page, time);
+          while (frameIndex < Math.round(time * initial.fps)) {
+            await playhead.press('ArrowRight');
+            frameIndex++;
+          }
+          await expect
+            .poll(async () => Number(await playhead.getAttribute('aria-valuenow')))
+            .toBeCloseTo(time, 6);
           if (enabled && time === 0.5)
             await expect
               .poll(async () => {
@@ -1089,12 +1121,20 @@ for (const format of ['WEBM', 'MP4'] as const) {
           )
         );
       verify(results[0]!.frames, results[1]!.frames, 32);
+      const clockErrors = [];
       for (const [index, result] of results.entries())
         for (const [frameIndex, frame] of result.frames.entries()) {
+          const live = states[index]!.frames[frameIndex]!;
           for (const key of ['visible', 'outside', 'header', 'occluded'])
-            expect(
-              difference(frame.samples[key]!, states[index]!.frames[frameIndex]!.samples[key]!)
-            ).toBeLessThanOrEqual(32);
+            expect(difference(frame.samples[key]!, live.samples[key]!)).toBeLessThanOrEqual(32);
+          const [a, b] = await Promise.all([
+            sourceClockTile(page, live.png),
+            sourceClockTile(page, frame.png),
+          ]);
+          const meanClockError =
+            a.reduce((sum, value, i) => sum + Math.abs(value - b[i]!), 0) / a.length;
+          clockErrors.push({ time: frame.time, enabled: states[index]!.enabled, meanClockError });
+          expect(meanClockError, `source clock at ${frame.time}s`).toBeLessThan(5);
           await writeFile(
             info.outputPath(`composition-${index}-${frame.time}.png`),
             Buffer.from(frame.png, 'base64')
@@ -1105,6 +1145,7 @@ for (const format of ['WEBM', 'MP4'] as const) {
         JSON.stringify(
           {
             times,
+            clockErrors,
             native: states.map((state) => ({
               enabled: state.enabled,
               frames: state.frames.map(({ png: _png, ...frame }) => frame),

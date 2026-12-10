@@ -15,6 +15,7 @@ import { FLOATING_INTERACTION_OWNED_BY_ATTRIBUTE } from '@sniptale/ui/floating-i
 import { useFloatingSurfaceWheelContainment } from '@sniptale/ui/floating-interactions/wheel';
 import { cx } from './shared';
 import { useInspectorLayout } from './layout';
+import { TextWithOverflowHint, useOverflowHintScope } from './overflow-hint';
 import type { CompactSelectOption } from '@sniptale/ui/compact-inspector-controls/select-types';
 
 interface CompactSelectMenuProps<T extends string> {
@@ -119,13 +120,14 @@ function CompactSelectMenuOption<T extends string>({
   optionRefs: MutableRefObject<Array<HTMLButtonElement | null>>;
   selected: boolean;
 }) {
+  const useOverflow = useOverflowHintScope();
   return (
     <button
       ref={(node) => {
         optionRefs.current[index] = node;
       }}
       data-selected={selected || undefined}
-      title={option.label}
+      title={useOverflow ? undefined : option.label}
       type="button"
       role="option"
       aria-selected={selected}
@@ -135,7 +137,11 @@ function CompactSelectMenuOption<T extends string>({
       onKeyDown={(event) => onOptionKeyDown(event, index)}
       className={getOptionClassName(selected, option.disabled === true)}
     >
-      <CompactSelectMenuOptionContent option={option} selected={selected} />
+      <CompactSelectMenuOptionContent
+        option={option}
+        selected={selected}
+        useOverflow={useOverflow}
+      />
     </button>
   );
 }
@@ -143,9 +149,11 @@ function CompactSelectMenuOption<T extends string>({
 function CompactSelectMenuOptionContent<T extends string>({
   option,
   selected,
+  useOverflow,
 }: {
   option: CompactSelectOption<T>;
   selected: boolean;
+  useOverflow: boolean;
 }) {
   return (
     <>
@@ -155,14 +163,28 @@ function CompactSelectMenuOptionContent<T extends string>({
         </span>
       ) : null}
       <span className="min-w-0 flex-1">
-        <span className="sniptale-interface-label block truncate">{option.label}</span>
+        {useOverflow ? (
+          <TextWithOverflowHint
+            className="sniptale-interface-label block truncate"
+            text={option.label}
+          />
+        ) : (
+          <span className="sniptale-interface-label block truncate">{option.label}</span>
+        )}
         {option.description ? (
-          <span
-            className="block truncate text-[11px] font-medium text-[color:var(--sniptale-color-text-muted)]"
-            title={option.description}
-          >
-            {option.description}
-          </span>
+          useOverflow ? (
+            <TextWithOverflowHint
+              className="block truncate text-[11px] font-normal text-[color:var(--sniptale-color-text-muted)]"
+              text={option.description}
+            />
+          ) : (
+            <span
+              className="block truncate text-[11px] font-normal text-[color:var(--sniptale-color-text-muted)]"
+              title={option.description}
+            >
+              {option.description}
+            </span>
+          )
         ) : null}
       </span>
       <span
@@ -197,8 +219,8 @@ function handleOptionClick<T extends string>(
 
 function getOptionClassName(selected: boolean, disabled: boolean): string {
   return cx(
-    'flex min-h-8 w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left',
-    'text-[12px] font-semibold text-[color:var(--sniptale-color-text-primary)]',
+    'flex min-h-7 w-full items-center gap-2 rounded-[4px] px-2 py-1 text-left',
+    'text-[13px] leading-[18px] font-normal text-[color:var(--sniptale-color-text-primary)]',
     'transition cursor-pointer',
     !selected &&
       'enabled:hover:bg-[color:color-mix(in_srgb,var(--sniptale-color-border-subtle)_52%,transparent)]',

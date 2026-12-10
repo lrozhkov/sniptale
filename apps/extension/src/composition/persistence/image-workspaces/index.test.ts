@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { createEditorDocumentFixture } from '../../../editor/document/page-session/document.test-support';
 import { createPersistedEditorDocumentFixture } from '../document-assets/test-support';
 import { createMediaLibraryEntry } from '../projects/index.storage.test-support';
-import { listImageProjectsForEditing } from './read';
+import { listImageProjectsForEditing, readStoredImageWorkspace } from './read';
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -79,6 +79,20 @@ beforeEach(() => {
   mocks.recover.mockResolvedValue(0);
 });
 
+it('does not start a point read after cancellation while admitting the database', async () => {
+  const controller = new AbortController();
+  const admission = Promise.withResolvers<{ get: typeof mocks.get }>();
+  mocks.initDB.mockReturnValueOnce(admission.promise);
+
+  const read = readStoredImageWorkspace('image-1', { signal: controller.signal });
+  expect(mocks.initDB).toHaveBeenCalledOnce();
+  controller.abort();
+  admission.resolve({ get: mocks.get });
+
+  await expect(read).rejects.toMatchObject({ name: 'AbortError' });
+  expect(mocks.get).not.toHaveBeenCalled();
+});
+
 it('lists the current original’s named works and the legacy edited work', async () => {
   const original = createMediaLibraryEntry({ id: 'original', imageContentState: 'edited' });
   const legacy = createWorkspace(original.id, 7);
@@ -134,6 +148,21 @@ it('fails closed and logs invalid persisted workspace rows', async () => {
 
   await expect(recoverAndGetImageWorkspace('image-1')).resolves.toBeUndefined();
   expect(mocks.warn).toHaveBeenCalledWith('Ignoring invalid image workspace entry', {
+    aggregateId: 'image-1',
+  });
+});
+
+it('lets advisory lookups skip repeated invalid workspace warnings', async () => {
+  mocks.get.mockResolvedValue({ aggregateId: 'image-1', revision: 0 });
+
+  await expect(
+    readStoredImageWorkspace('image-1', { reportInvalid: false })
+  ).resolves.toBeUndefined();
+  expect(mocks.warn).not.toHaveBeenCalled();
+  expect(mocks.recover).not.toHaveBeenCalled();
+
+  await expect(readStoredImageWorkspace('image-1')).resolves.toBeUndefined();
+  expect(mocks.warn).toHaveBeenCalledExactlyOnceWith('Ignoring invalid image workspace entry', {
     aggregateId: 'image-1',
   });
 });
@@ -213,6 +242,7 @@ it('filters invalid rows and sorts valid workspaces by latest mutation', async (
     expect.objectContaining({ ...newer, document: createEditorDocumentFixture() }),
     expect.objectContaining({ ...older, document: createEditorDocumentFixture() }),
   ]);
+  expect(mocks.getAll).toHaveBeenCalledExactlyOnceWith('image_workspaces');
 });
 
 it('replays a cold-runtime publication before the first workspace read', async () => {

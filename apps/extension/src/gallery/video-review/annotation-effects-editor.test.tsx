@@ -8,11 +8,13 @@ import { createQuickEditAdvancedState } from '../../features/video/review/advanc
 import type { ReviewSelection } from '../../features/video/review/types';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
+import { EDITOR_AUTOSAVE_POLICY } from '../../features/autosave/policy';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { useReviewAdvanced } from './use-advanced';
 import { useReviewSnapshot } from './use-session';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
 import { useReviewAnnotationEffects } from './annotation-effects-editor';
+import { AnnotationNumeric } from './annotation-effects-numeric';
 import { ReviewAnnotationInspector } from './annotation-effects-inspector';
 import { translate } from '../../platform/i18n';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
@@ -53,7 +55,12 @@ let advanced: ReturnType<typeof useReviewAdvanced>;
 let session: ReturnType<typeof createVideoReviewSession>;
 let blocked = false;
 let holdFlush: (() => Promise<void>) | null = null;
-function setup(inspect = false, withCommands = false, retainedSnapshot = snapshot) {
+function setup(
+  inspect = false,
+  withCommands = false,
+  retainedSnapshot = snapshot,
+  withDrainLocal = false
+) {
   const renders = vi.fn();
   const initial = createQuickEditAdvancedState();
   initial.ui.mode = 'advanced';
@@ -140,6 +147,14 @@ function setup(inspect = false, withCommands = false, retainedSnapshot = snapsho
           await holdFlush?.();
           await content.flush();
         },
+        ...(withDrainLocal
+          ? {
+              drainLocal: async () => {
+                await holdFlush?.();
+                await content.drainLocal();
+              },
+            }
+          : {}),
         allowed: () => !blocked && current.snapshot.workspace.advanced.ui.mode === 'advanced',
         pause,
         select,
@@ -725,14 +740,32 @@ it.each(['toggle', 'duplicate', 'delete'] as const)(
       );
       act(() => appearance?.click());
     }
-    const button = host.querySelector<HTMLButtonElement>(
+    const button =
       action === 'toggle'
-        ? `[role="switch"][aria-label="${translate('gallery.videoReview.annotationEnabled')}"]`
-        : `[data-selection-action="${action}"]`
-    )!;
+        ? (() => {
+            const labelText = translate('gallery.videoReview.annotationEnabled');
+            const group = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find(
+              (node) => {
+                const labelledBy = node.getAttribute('aria-labelledby');
+                const label = labelledBy
+                  ? [...host.querySelectorAll<HTMLElement>('[id]')].find(
+                      (element) => element.id === labelledBy
+                    )?.textContent
+                  : node.getAttribute('aria-label');
+                return label === labelText;
+              }
+            );
+            return (
+              group?.querySelector<HTMLButtonElement>(
+                `[role="radio"][aria-label="${translate('shared.ui.stateChoice.off')}"]`
+              ) ?? null
+            );
+          })()
+        : host.querySelector<HTMLButtonElement>(`[data-selection-action="${action}"]`);
     expect(button).not.toBeNull();
-    expect(button.disabled).toBe(false);
-    act(() => button.click());
+    if (action === 'toggle') expect(button!.getAttribute('aria-checked')).toBe('false');
+    expect(button!.disabled).toBe(false);
+    act(() => button!.click());
     expect(editor.lane?.instances).toHaveLength(1);
 
     await act(async () => {
@@ -1505,4 +1538,420 @@ it('forwards owner capture receipts on admitted text mutations and equality no-o
   const secondOpId = session.getSnapshot().snapshot.workspace.history[1]?.id;
   expect(secondOpId).toBeTruthy();
   expect(receipt?.readOutcome()).toEqual({ status: 'accepted', checkpoint: secondOpId });
+});
+
+it('keeps annotation timeline drag pointermove previews out of parent editor rerenders until commit', async () => {
+  const { renders } = setup();
+  const { ReviewAnnotationEffectsTrack } = await import('./annotation-effects-track');
+  const laneHost = document.createElement('div');
+  document.body.append(laneHost);
+  const laneRoot = createRoot(laneHost);
+  try {
+    act(() => {
+      laneRoot.render(
+        <ReviewAnnotationEffectsTrack
+          instances={editor.lane?.instances ?? []}
+          snapshots={[snapshot]}
+          duration={4}
+          time={0}
+          enabled={editor.lane?.enabled !== false}
+          busy={false}
+          selectedId="first"
+          snapTimes={[]}
+          onEnabled={editor.enabled}
+          onSelect={vi.fn()}
+          onBegin={editor.beginGesture}
+          onPreview={editor.previewGesture}
+          onCommit={() => {
+            void editor.commitGesture();
+          }}
+          onCancel={editor.cancelGesture}
+        />
+      );
+    });
+    const lane = laneHost.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.annotationEffectsLane"]'
+    )!;
+    const item = laneHost.querySelector<HTMLElement>('[data-annotation-effect-id="first"]')!;
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 36));
+    Object.assign(item, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    const pointer = (type: string, clientX: number) => {
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        clientX,
+        button: 0,
+        altKey: true,
+      });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      return event;
+    };
+
+    act(() => {
+      item.dispatchEvent(pointer('pointerdown', 100));
+    });
+    renders.mockClear();
+
+    // Baseline before fix: each pointermove calls onPreview -> editor.previewGesture({ start, end })
+    // which calls setGesture(next) in useReviewAnnotationEffects, triggering 1 parent editor render per move (6 total).
+    for (const x of [110, 120, 130, 140, 150, 160]) {
+      act(() => {
+        item.dispatchEvent(pointer('pointermove', x));
+      });
+    }
+    const moveRenders = renders.mock.calls.length;
+
+    await settle(() => {
+      item.dispatchEvent(pointer('pointerup', 160));
+    });
+    expect(editor.lane?.instances[0]?.start).toBeCloseTo(1.6);
+    expect(editor.lane?.instances[0]?.end).toBeCloseTo(3.6);
+    expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+    expect(moveRenders).toBe(0);
+  } finally {
+    await act(async () => laneRoot.unmount());
+    laneHost.remove();
+  }
+});
+
+it.each(['escape', 'pointercancel'] as const)(
+  'updates clip geometry live during annotation drag and cancels cleanly on %s without parent rerenders',
+  async (cancelKind) => {
+    const { renders } = setup();
+    const { ReviewAnnotationEffectsTrack } = await import('./annotation-effects-track');
+    const laneHost = document.createElement('div');
+    document.body.append(laneHost);
+    const laneRoot = createRoot(laneHost);
+    try {
+      act(() => {
+        laneRoot.render(
+          <ReviewAnnotationEffectsTrack
+            instances={editor.lane?.instances ?? []}
+            snapshots={[snapshot]}
+            duration={4}
+            time={0}
+            enabled={editor.lane?.enabled !== false}
+            busy={false}
+            selectedId="first"
+            snapTimes={[]}
+            onEnabled={editor.enabled}
+            onSelect={vi.fn()}
+            onBegin={editor.beginGesture}
+            onPreview={editor.previewGesture}
+            onCommit={() => {
+              void editor.commitGesture();
+            }}
+            onCancel={editor.cancelGesture}
+          />
+        );
+      });
+      const lane = laneHost.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.annotationEffectsLane"]'
+      )!;
+      const item = laneHost.querySelector<HTMLElement>('[data-annotation-effect-id="first"]')!;
+      vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 36));
+      const releasePointerCapture = vi.fn();
+      Object.assign(item, {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture,
+      });
+      const pointer = (type: string, clientX: number) => {
+        const event = new MouseEvent(type, {
+          bubbles: true,
+          clientX,
+          button: 0,
+          altKey: true,
+        });
+        Object.defineProperty(event, 'pointerId', { value: 1 });
+        return event;
+      };
+
+      expect(item.style.left).toBe('25%');
+      act(() => {
+        item.dispatchEvent(pointer('pointerdown', 100));
+      });
+      renders.mockClear();
+
+      for (const x of [120, 140, 160]) {
+        act(() => {
+          item.dispatchEvent(pointer('pointermove', x));
+        });
+      }
+      expect(item.style.left).toBe('40%');
+      expect(renders).not.toHaveBeenCalled();
+
+      act(() => {
+        if (cancelKind === 'escape') {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        } else {
+          item.dispatchEvent(pointer('pointercancel', 160));
+        }
+      });
+      expect(item.style.left).toBe('25%');
+      expect(editor.gestureId).toBeNull();
+      expect(editor.hasPending()).toBe(false);
+      expect(releasePointerCapture).toHaveBeenCalledWith(1);
+
+      await settle(() => {
+        item.dispatchEvent(pointer('pointerup', 160));
+      });
+      expect(editor.lane?.instances[0]?.start).toBe(1);
+      expect(editor.lane?.instances[0]?.end).toBe(3);
+      expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+    } finally {
+      await act(async () => laneRoot.unmount());
+      laneHost.remove();
+    }
+  }
+);
+
+it('handles phase tempo preview, cancel, history commit, undo/redo, and retry', async () => {
+  setup(true);
+  const openAnimationTab = () => {
+    const tab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((node) =>
+      node.getAttribute('aria-controls')?.endsWith('-sdk:animation')
+    );
+    if (tab) act(() => tab.click());
+  };
+  const phaseInput = (phase: 'enter' | 'hold' | 'exit') => {
+    openAnimationTab();
+    const row = host.querySelector<HTMLElement>(`[data-annotation-phase-tempo="${phase}"]`);
+    expect(row, `Missing phase tempo row for ${phase}`).not.toBeNull();
+    const field = row!.querySelector<HTMLInputElement>('input:not([type="range"])');
+    if (!field) throw new Error(`Missing numeric input for phase ${phase}`);
+    return field;
+  };
+  const setFieldValue = (field: HTMLInputElement, value: string) => {
+    act(() => {
+      field.focus();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      if (!setter) throw new Error('Missing native input value setter');
+      setter.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  const readCommittedPhaseTempo = () =>
+    (
+      session.getSnapshot().document.advancedContent.annotationEffects?.instances[0] as
+        | { phaseTempo?: { enter?: number; hold?: number; exit?: number } }
+        | undefined
+    )?.phaseTempo;
+  const readPreviewPhaseTempo = () =>
+    (
+      editor.previewLane?.instances[0] as
+        | { phaseTempo?: { enter?: number; hold?: number; exit?: number } }
+        | undefined
+    )?.phaseTempo;
+
+  // 1. Live stepper gesture preview + Escape cancel keeps history clean and restores baseline.
+  const enterField = phaseInput('enter');
+  const enterLabel = enterField.getAttribute('aria-label');
+  const enterIncrease = host.querySelector<HTMLButtonElement>(
+    `[data-annotation-phase-tempo="enter"] button[aria-label="${enterLabel} increase"]`
+  );
+  expect(enterIncrease).not.toBeNull();
+  act(() => {
+    enterIncrease!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+  });
+  expect(readPreviewPhaseTempo()).toEqual({ enter: 1.05 });
+  expect(readCommittedPhaseTempo()).toBeUndefined();
+  expect(editor.gestureId).toBe('first');
+  expect(editor.hasPending()).toBe(true);
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+  act(() => {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    );
+  });
+  expect(readPreviewPhaseTempo()).toBeUndefined();
+  expect(editor.gestureId).toBeNull();
+  expect(editor.hasPending()).toBe(false);
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+
+  // Draft text entry cancelled with Escape reverts locally without starting a gesture or history.
+  setFieldValue(enterField, '2');
+  expect(readPreviewPhaseTempo()).toBeUndefined();
+  act(() => {
+    enterField.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(enterField.value).toBe('1');
+  expect(readCommittedPhaseTempo()).toBeUndefined();
+  expect(editor.gestureId).toBeNull();
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+
+  // 2. Commit records one history entry without stretching clip bounds, and supports undo/redo.
+  setFieldValue(phaseInput('enter'), '2');
+  await settle(() => {
+    phaseInput('enter').dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+    );
+  });
+  expect(readCommittedPhaseTempo()).toEqual({ enter: 2 });
+  expect(editor.lane?.instances[0]?.start).toBe(1);
+  expect(editor.lane?.instances[0]?.end).toBe(3);
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+  await act(async () => session.history('undo'));
+  expect(readCommittedPhaseTempo()).toBeUndefined();
+  await act(async () => session.history('redo'));
+  expect(readCommittedPhaseTempo()).toEqual({ enter: 2 });
+
+  // 3. Returning to default 1 omits phaseTempo from committed state.
+  setFieldValue(phaseInput('enter'), '1');
+  await settle(() => {
+    phaseInput('enter').dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
+    );
+  });
+  expect(readCommittedPhaseTempo()).toBeUndefined();
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(2);
+
+  // 4. Publication failure retains optimistic draft and recovers on retry without duplicating history.
+  holdFlush = async () => {
+    throw new Error('Synthetic phase tempo publication failure');
+  };
+  setFieldValue(phaseInput('exit'), '0.5');
+  await settle(() => {
+    phaseInput('exit').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  expect(editor.failure).toBe('edit');
+  expect(editor.hasPending()).toBe(true);
+  expect(
+    (editor.lane?.instances[0] as { phaseTempo?: { exit?: number } } | undefined)?.phaseTempo
+  ).toEqual({ exit: 0.5 });
+  expect(readCommittedPhaseTempo()).toBeUndefined();
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(2);
+
+  holdFlush = null;
+  await settle(() => editor.retry());
+  expect(editor.failure).toBeNull();
+  expect(editor.hasPending()).toBe(false);
+  expect(readCommittedPhaseTempo()).toEqual({ exit: 0.5 });
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(3);
+
+  // 5. Invalid phaseTempo patches are refused before poisoning the content buffer or history.
+  for (const badTempo of [{ enter: 0.1 }, { hold: 5 }, { exit: Number.NaN }]) {
+    await settle(() =>
+      editor.change('first', { phaseTempo: badTempo } as Partial<ReviewAnnotationEffect>)
+    );
+    expect(editor.failure).toBe('invalid');
+  }
+  expect(advanced.pending).toBe(false);
+  expect(readCommittedPhaseTempo()).toEqual({ exit: 0.5 });
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(3);
+});
+
+it('coalesces addText, duplicate, and remove bursts until idle with separate undo', async () => {
+  const { commands, save } = setup(false, true, snapshot, true);
+  session.setAutosaveEnabled(true);
+  const context = commands!.capture();
+  if (!context) throw new Error('Text insertion command unavailable');
+
+  await act(async () => {
+    expect(await editor.addText({ start: 0.5, end: 2.5 }, 'Burst title', context)).toBe(true);
+  });
+  const addedTextId = editor.lane?.textClips?.[0]?.id;
+  if (!addedTextId) throw new Error('Added text clip is missing');
+  await act(async () => vi.advanceTimersByTimeAsync(200));
+
+  await settle(() => editor.duplicate('first'));
+  const duplicatedId = editor.lane?.instances[1]?.id;
+  if (!duplicatedId) throw new Error('Duplicated annotation is missing');
+  await act(async () => vi.advanceTimersByTimeAsync(200));
+
+  await settle(() => editor.remove(duplicatedId));
+
+  expect(save).toHaveBeenCalledTimes(0);
+  expect(session.getSnapshot().dirty).toBe(true);
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(3);
+  expect(editor.lane?.instances.map((item) => item.id)).toEqual(['first']);
+  expect(editor.lane?.textClips?.map((clip) => clip.id)).toEqual([addedTextId]);
+
+  await act(async () => vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay - 1));
+  expect(save).toHaveBeenCalledTimes(0);
+
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(session.getSnapshot()).toMatchObject({ dirty: false, error: null });
+  const published = parseVideoWorkspace(save.mock.lastCall?.[0].workspace);
+  expect(published?.history).toHaveLength(3);
+  expect(published?.cursor).toBe(3);
+
+  session.setAutosaveEnabled(false);
+  await act(async () => session.history('undo'));
+  expect(editor.lane?.instances.map((item) => item.id)).toEqual(['first', duplicatedId]);
+  expect(editor.lane?.textClips?.map((clip) => clip.id)).toEqual([addedTextId]);
+
+  await act(async () => session.history('undo'));
+  expect(editor.lane?.instances.map((item) => item.id)).toEqual(['first']);
+  expect(editor.lane?.textClips?.map((clip) => clip.id)).toEqual([addedTextId]);
+
+  await act(async () => session.history('undo'));
+  expect(editor.lane?.instances.map((item) => item.id)).toEqual(['first']);
+  expect(editor.lane?.textClips ?? []).toHaveLength(0);
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it('retains previewLane object identity across unrelated rerenders during an active field gesture', () => {
+  const { render } = setup();
+  act(() => {
+    expect(editor.beginGesture('first', 'field')).toBe(true);
+    editor.previewGesture({ phaseTempo: { enter: 1.5 } });
+  });
+  const activePreview = editor.previewLane;
+  expect(activePreview).not.toBe(editor.lane);
+  expect(
+    (activePreview?.instances[0] as { phaseTempo?: { enter?: number } } | undefined)?.phaseTempo
+  ).toEqual({ enter: 1.5 });
+  act(() => render());
+  expect(editor.previewLane).toBe(activePreview);
+});
+
+it('skips a duplicate previewGesture when committing a stepper click with the same previewed value', () => {
+  setup();
+  const mockEditor = {
+    beginGesture: vi.fn(() => true),
+    previewGesture: vi.fn(),
+    commitGesture: vi.fn(async () => true),
+    cancelGesture: vi.fn(),
+  } as unknown as ReturnType<typeof useReviewAnnotationEffects>;
+
+  act(() =>
+    root.render(
+      <AnnotationNumeric
+        editor={mockEditor}
+        id="first"
+        label="Radius"
+        value={10}
+        min={0}
+        max={100}
+        step={1}
+        stepperPlacement="sides"
+        patch={(next) => ({ controls: { radius: next } })}
+        disabled={false}
+      />
+    )
+  );
+
+  const increase = host.querySelector<HTMLButtonElement>('button[aria-label="Radius increase"]');
+  expect(increase).not.toBeNull();
+  const down = new MouseEvent('pointerdown', { bubbles: true, button: 0 });
+  Object.defineProperty(down, 'pointerId', { value: 1 });
+  act(() => {
+    increase!.dispatchEvent(down);
+  });
+  expect(mockEditor.beginGesture).toHaveBeenCalledTimes(1);
+  expect(mockEditor.previewGesture).toHaveBeenCalledTimes(1);
+  expect(mockEditor.previewGesture).toHaveBeenLastCalledWith({ controls: { radius: 11 } });
+
+  const up = new MouseEvent('pointerup', { bubbles: true, button: 0 });
+  Object.defineProperty(up, 'pointerId', { value: 1 });
+  act(() => {
+    window.dispatchEvent(up);
+  });
+  expect(mockEditor.previewGesture).toHaveBeenCalledTimes(1);
+  expect(mockEditor.commitGesture).toHaveBeenCalledTimes(1);
 });

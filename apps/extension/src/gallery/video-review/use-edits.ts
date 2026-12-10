@@ -1,5 +1,6 @@
 import {
   createReviewTransition,
+  parseReviewTransitionSettings,
   reviewTransitionEffect,
   validReviewTransitionSplit,
   sameReviewTransitionPlacement,
@@ -249,6 +250,36 @@ export function useReviewEdits(props: {
     return props.commit(edit, { ...edit, duration });
   };
 
+  const changeCutTransition = async (
+    edit: ReviewEdit,
+    transition: ReviewTransitionSettings,
+    context?: ReviewCommandContext
+  ) => {
+    const activeMode = context?.advanced.ui.mode ?? workspaceMode;
+    if (activeMode !== 'advanced' || pending.current) return false;
+    const rawEdits = context?.document.edits ?? props.edits;
+    const rawBefore = rawEdits.find((item) => item.id === edit.id) ?? edit;
+    if (rawBefore.kind !== 'cut' || !rawBefore.transition) return false;
+    const parsed = parseReviewTransitionSettings(transition);
+    if (!parsed) {
+      props.onInvalid?.();
+      return false;
+    }
+    if (
+      Math.abs(rawBefore.transition.before - parsed.before) < 1e-9 &&
+      Math.abs(rawBefore.transition.after - parsed.after) < 1e-9 &&
+      JSON.stringify(rawBefore.transition) === JSON.stringify(parsed)
+    )
+      return true;
+    if (!context) props.pause();
+    pending.current = true;
+    try {
+      return await props.commit(rawBefore, { ...rawBefore, transition: parsed }, context);
+    } finally {
+      pending.current = false;
+    }
+  };
+
   return {
     mode,
     cutting: mode !== null,
@@ -286,6 +317,13 @@ export function useReviewEdits(props: {
     changeFreezeDuration,
     changeSelectedFreezeDuration: (duration: number) =>
       selected ? changeFreezeDuration(selected, duration) : undefined,
+    changeSelectedFreezeShift: (lane: 'camera' | 'audio', enabled: boolean) => {
+      if (workspaceMode !== 'advanced' || selected?.kind !== 'freeze') return;
+      const field = lane === 'camera' ? 'shiftCamera' : 'shiftAudio';
+      if ((selected[field] !== false) === enabled) return;
+      props.pause();
+      return props.commit(selected, { ...selected, [field]: enabled });
+    },
     changeSelectedTransition: (transition: ReviewTransitionSettings | null) => {
       if (workspaceMode !== 'advanced') return undefined;
       if (selected?.kind === 'transition') {
@@ -309,6 +347,7 @@ export function useReviewEdits(props: {
       delete cut.transition;
       return props.commit(selected, transition ? { ...cut, transition } : cut);
     },
+    changeCutTransition,
     commitRange,
     apply: (kind: RangeEditKind, selection: ReviewAnchor) => commitRange(selection, null, kind),
     canApply: (kind: RangeEditKind, selection: ReviewAnchor) => !!candidate(kind, selection),

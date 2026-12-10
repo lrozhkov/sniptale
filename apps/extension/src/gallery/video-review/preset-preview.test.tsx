@@ -10,9 +10,12 @@ import type { EffectRuntimeSandboxExecutor } from '../../contracts/effect-runtim
 import { useEffectCatalogPreviewQueue } from '../../ui/effect-catalog-preview';
 import { renderReviewAnnotationReferenceFrame } from '../../workflows/video-review/annotation-body-bounds';
 import {
+  ReviewMediaPresetPreview,
+  resolveGlTransitionPreviewSample,
+} from '../../ui/preset-drawer/media-preview';
+import {
   ReviewAnnotationAppearancePreview,
   ReviewAnnotationPresetPreview,
-  ReviewMediaPresetPreview,
   ReviewTextPresetPreview,
 } from './preset-preview';
 
@@ -97,6 +100,15 @@ it('loads a reel only for an active built-in animation and leaves the fallback i
 });
 
 it('does not show a built-in reel for a retained document with different bytes', () => {
+  const legacyArrow = {
+    template: 'sniptale-arrow',
+    control: 'motionStyle',
+    value: 'draw',
+    sourceDigest: '79f181cc9688ba40a2c8f909ce676cf20720083d42dedc5879819b33367b4ed0',
+    playing: false,
+  };
+  act(() => root.render(<ReviewAnnotationPresetPreview {...legacyArrow} />));
+  expect(host.querySelector('img')?.src).toContain('posters/sniptale-arrow-draw.webp');
   const imported = {
     template: 'sniptale-arrow',
     control: 'motionStyle',
@@ -253,4 +265,11 @@ it('samples entrance and exit times on the Gallery canvas and cancels unfinished
   expect(frames.size).toBe(1);
   act(() => root.render(<ReviewTextPresetPreview phase="exit" preset="none" playing />));
   expect(frames.size).toBe(0);
+});
+
+it('resolves packaged preview samples only for bundled GL transition names', () => {
+  expect(resolveGlTransitionPreviewSample('Fade')).toBe('Fade');
+  expect(resolveGlTransitionPreviewSample('CrossZoom')).toBe('CrossZoom');
+  expect(resolveGlTransitionPreviewSample('UnknownTransition')).toBeUndefined();
+  expect(resolveGlTransitionPreviewSample(undefined)).toBeUndefined();
 });

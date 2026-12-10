@@ -202,9 +202,16 @@ it('offers factual hold appearance without inapplicable pulse timing or pointer 
   expect(host.querySelector('[aria-label="gallery.videoReview.gestureAppearance"]')).not.toBeNull();
   expect(host.querySelector('[aria-label="gallery.videoReview.clickBefore"]')).toBeNull();
   expect(host.querySelector('[aria-label="gallery.videoReview.clickX"]')).toBeNull();
-  const display = host.querySelector('[aria-label="gallery.videoReview.gestureFeedback"]');
-  expect(display?.getAttribute('role')).toBe('switch');
-  expect(display?.getAttribute('aria-checked')).toBe('true');
+  const display = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find(
+    (g) =>
+      host.querySelector(`[id="${g.getAttribute('aria-labelledby') ?? ''}"]`)?.textContent ===
+      'gallery.videoReview.gestureFeedback'
+  );
+  expect(
+    display
+      ?.querySelector('[role="radio"][aria-label="shared.ui.stateChoice.on"]')
+      ?.getAttribute('aria-checked')
+  ).toBe('true');
   expect(host.textContent).not.toContain('gallery.videoReview.click_magnify');
 });
 

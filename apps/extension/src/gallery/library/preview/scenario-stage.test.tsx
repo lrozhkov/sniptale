@@ -114,7 +114,8 @@ it('shows Trash scenario steps without guide or tour navigation links', async ()
 });
 
 it('keeps the active preview when a previous revision finishes reading later', async () => {
-  const item = createScenarioItem();
+  const saved = createScenarioItem();
+  const item = { ...saved, project: { ...saved.project, availability: 'pending' as const } };
   const oldStep = { id: 'step-1', position: 0, numberLabel: '1', images: [], title: 'Old step' };
   const oldRead = Promise.withResolvers<(typeof oldStep)[]>();
   readCommittedScenarioPreviewStepsMock
@@ -144,4 +145,35 @@ it('keeps the active preview when a previous revision finishes reading later', a
   });
   expect(container?.textContent).toContain('Current step');
   expect(container?.textContent).not.toContain('Old step');
+});
+
+it('re-reads preview steps when a restore or cross-tab update refreshes the same revision', async () => {
+  const saved = createScenarioItem();
+  const baseStep = { id: 'step-1', position: 0, numberLabel: '1', images: [], title: 'Before' };
+  readCommittedScenarioPreviewStepsMock
+    .mockResolvedValueOnce([baseStep])
+    .mockResolvedValueOnce([{ ...baseStep, title: 'Restored' }]);
+
+  const makeItem = (updatedAt: number) => ({
+    ...saved,
+    updatedAt,
+    project: {
+      ...saved.project,
+      availability: 'pending' as const,
+      workspaceRevision: 3,
+      updatedAt,
+      lifecycle: { savedAt: 1, storageClass: 'library' as const, updatedAt },
+    },
+  });
+
+  await act(async () => {
+    root?.render(<PreviewScenarioStage item={makeItem(10)} />);
+  });
+  expect(container?.textContent).toContain('Before');
+
+  await act(async () => {
+    root?.render(<PreviewScenarioStage item={makeItem(20)} />);
+  });
+  expect(readCommittedScenarioPreviewStepsMock).toHaveBeenCalledTimes(2);
+  expect(container?.textContent).toContain('Restored');
 });

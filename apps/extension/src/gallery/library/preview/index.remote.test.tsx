@@ -214,6 +214,42 @@ it('opens the committed native identity after selected preparation and snapshot 
   expect(openNativeEditorMock).not.toHaveBeenCalledWith(item);
 });
 
+it('reports a rejected editor launch and allows opening the remote project again', async () => {
+  const item = remoteItem();
+  const native = createMediaItem({ entityId: item.remote.selection.rootId });
+  const launch = Promise.withResolvers<void>();
+  const completion = {
+    kind: 'operation',
+    job: { state: 'ready' },
+    completion: { kind: 'replica', selection: item.remote.selection },
+  };
+  prepareReplicaMock
+    .mockResolvedValueOnce({ kind: 'accepted', requestId: 'replica-launch-failed' })
+    .mockResolvedValueOnce({ kind: 'accepted', requestId: 'replica-retry' });
+  waitReplicaMock.mockResolvedValueOnce(completion).mockResolvedValueOnce(completion);
+  loadNativeSnapshotMock
+    .mockResolvedValueOnce({ nextItems: [native] })
+    .mockResolvedValueOnce({ nextItems: [native] });
+  // Observe the deferred in the test too, so the baseline assertion can fail cleanly.
+  void launch.promise.catch(() => undefined);
+  openNativeEditorMock.mockReturnValueOnce(launch.promise);
+  render(createProps({ item }));
+
+  await act(async () => remoteButton('remoteDownloadOpen').click());
+  expect(openNativeEditorMock).toHaveBeenCalledWith(native);
+  expect(remoteButton('remoteDownloadOpen').disabled).toBe(true);
+  expect(container?.textContent).not.toContain('gallery.app.remoteCancel');
+
+  await act(async () => launch.reject(new Error('Editor tab refused')));
+  expect(container?.querySelector('[role="alert"]')?.textContent).toBe(
+    'gallery.preview.projectUnavailable'
+  );
+  expect(remoteButton('remoteDownloadOpen').disabled).toBe(false);
+  await act(async () => remoteButton('remoteDownloadOpen').click());
+  expect(openNativeEditorMock).toHaveBeenCalledTimes(2);
+  expect(container?.querySelector('[role="alert"]')).toBeNull();
+});
+
 it('keeps a failed remote preparation in the preview without opening an older local project', async () => {
   const item = remoteItem();
   prepareReplicaMock.mockResolvedValueOnce({ kind: 'accepted', requestId: 'replica-failed' });

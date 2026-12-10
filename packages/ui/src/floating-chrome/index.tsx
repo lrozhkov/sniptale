@@ -1,4 +1,8 @@
 import { forwardRef } from 'react';
+import {
+  useToolbarSurfaceKeyboardNavigation,
+  type ToolbarSurfaceKeyboardNavigationOptions,
+} from '../floating-interactions/toolbar-surface-navigation';
 import type { HTMLAttributes, ReactNode } from 'react';
 
 export function floatingChromeClassNames(
@@ -50,11 +54,37 @@ export function FloatingChromeRoot({
   );
 }
 
-export const FloatingChromeToolbar = forwardRef<HTMLDivElement, FloatingChromeSurfaceProps>(
-  function FloatingChromeToolbar({ children, className, dataUi, ...props }, ref) {
+export type FloatingChromeKeyboardNavigationOptions = ToolbarSurfaceKeyboardNavigationOptions;
+
+export interface FloatingChromeToolbarProps extends FloatingChromeSurfaceProps {
+  keyboardNavigation?: boolean | FloatingChromeKeyboardNavigationOptions;
+}
+
+export const FloatingChromeToolbar = forwardRef<HTMLDivElement, FloatingChromeToolbarProps>(
+  function FloatingChromeToolbar(
+    {
+      children,
+      className,
+      dataUi,
+      keyboardNavigation = false,
+      role,
+      'aria-orientation': ariaOrientation,
+      ...props
+    },
+    ref
+  ) {
+    const navigation = useToolbarSurfaceKeyboardNavigation({
+      ariaOrientation,
+      keyboardNavigation,
+      ref,
+      role,
+    });
+
     return (
       <div
-        ref={ref}
+        ref={navigation.setNode}
+        role={navigation.role}
+        aria-orientation={navigation.ariaOrientation}
         data-ui={dataUi ?? 'shared.ui.floating-chrome.toolbar'}
         className={floatingChromeClassNames(FLOATING_CHROME_TOOLBAR_CLASS_NAME, className)}
         {...props}

@@ -1,9 +1,34 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { applyLocalReviewChange, prepareReviewSpeechTranscriptChange } from './local-session';
-import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
-import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
+import type {
+  VideoWorkspace,
+  VideoWorkspaceSnapshot,
+} from '../../composition/persistence/review-workspaces/contracts';
+import {
+  getAdmittedVideoWorkspaceDocument,
+  getAdmittedVideoWorkspaceSnapshot,
+  parseAdmittedVideoWorkspace,
+  parseVideoWorkspace,
+} from '../../composition/persistence/review-workspaces/parser';
+import {
+  materializeAndInspectWorkspaceStorage,
+  workspaceStorageHead,
+  workspaceStorageRows,
+} from '../../composition/persistence/review-workspaces/storage-format';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
-import { replayReviewHistory, reviewDocumentBaseline } from '../../features/video/review/document';
+import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
+import {
+  applyReviewOperation,
+  createReviewEditDeleteOperation,
+  replayReviewHistory,
+  reviewAdvancedContentBaseline,
+  reviewDocumentBaseline,
+} from '../../features/video/review/document';
+import {
+  parseReviewOperation,
+  reviewOperationEncodedBytes,
+} from '../../features/video/review/validation';
+import { compactVideoWorkspaceHistory } from '../../composition/persistence/review-workspaces/history-retention';
 import {
   anchorReviewVoiceover,
   projectReviewVoiceover,
@@ -16,6 +41,32 @@ import { readReviewAnnotationEffectDocument } from '../../features/video/review/
 import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
 import { createHistoryRetentionWorkspace } from '../../composition/persistence/review-workspaces/history-retention.test-support';
 import { EDITOR_HISTORY_LIMITS } from '../../features/editor-history/policy';
+
+vi.mock('../../composition/persistence/review-workspaces/parser', async (original) => {
+  const actual =
+    await original<typeof import('../../composition/persistence/review-workspaces/parser')>();
+  return {
+    ...actual,
+    parseVideoWorkspace: vi.fn(actual.parseVideoWorkspace),
+  };
+});
+
+vi.mock('../../features/video/review/validation', async (original) => {
+  const actual = await original<typeof import('../../features/video/review/validation')>();
+  return {
+    ...actual,
+    parseReviewOperation: vi.fn(actual.parseReviewOperation),
+  };
+});
+
+vi.mock('../../features/video/review/document', async (original) => {
+  const actual = await original<typeof import('../../features/video/review/document')>();
+  return {
+    ...actual,
+    applyReviewOperation: vi.fn(actual.applyReviewOperation),
+    replayReviewHistory: vi.fn(actual.replayReviewHistory),
+  };
+});
 
 function initial(): VideoWorkspaceSnapshot {
   return {
@@ -48,6 +99,57 @@ function document(snapshot: VideoWorkspaceSnapshot) {
 function commit(snapshot: VideoWorkspaceSnapshot, operation: ReviewOperation) {
   return applyLocalReviewChange(snapshot, { kind: 'commit', operation, consumeDraft: false });
 }
+
+it('keeps the existing local edit timing policy for a Source deletion batch', () => {
+  const first: ReviewEdit = {
+    id: 'first-cut',
+    kind: 'cut',
+    start: 2,
+    end: 3,
+    requestedStart: 2,
+    requestedEnd: 3,
+  };
+  const second: ReviewEdit = {
+    ...first,
+    id: 'second-cut',
+    start: 5,
+    end: 6,
+    requestedStart: 5,
+    requestedEnd: 6,
+  };
+  const opened = commit(initial(), {
+    id: 'add-first',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: first,
+  });
+  const withCuts = commit(opened, {
+    id: 'add-second',
+    at: 2,
+    target: 'edit',
+    before: null,
+    after: second,
+  });
+  const singleDeletes = [first, second].reduce(
+    (snapshot, before, index) =>
+      commit(snapshot, {
+        id: `delete-${index}`,
+        at: 3 + index,
+        target: 'edit',
+        before,
+        after: null,
+      }),
+    withCuts
+  );
+  const batch = createReviewEditDeleteOperation({ id: 'batch', at: 3, edits: [first, second] })!;
+  const grouped = commit(withCuts, batch);
+  expect(singleDeletes.workspace.history.at(-1)).not.toHaveProperty('preserveResultText');
+  expect(grouped.workspace.history.at(-1)).not.toHaveProperty('preserveResultText');
+  expect(document(grouped)).toEqual(document(singleDeletes));
+  const undone = applyLocalReviewChange(grouped, { kind: 'history', direction: 'undo' });
+  expect(document(undone)).toEqual(document(withCuts));
+});
 
 it.each([600, 1190])(
   'bounds the paused local buffer after an admitted legacy history mutation at cursor %i',
@@ -730,4 +832,1231 @@ it('preserves keyboard, mouse and override placement across Cut, Undo/Redo and r
     start: 3.4,
     end: 3.6,
   });
+});
+
+it('keeps local edit timing policy for timelineDeleteBatch with exact undo/redo and reopen', async () => {
+  const { applyReviewOperation, CANONICAL_REVIEW_EDIT_FLAGS, createReviewTimelineDeleteOperation } =
+    await import('../../features/video/review/document');
+  const { createQuickEditZoomRegion } = await import('../../features/video/review/advanced/zoom');
+  const cut: ReviewEdit = {
+    id: 'mixed-cut',
+    kind: 'cut',
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+  };
+  let snapshot = commit(initial(), {
+    id: 'add-zoom',
+    at: 1,
+    target: 'advancedContent',
+    before: document(initial()).advancedContent,
+    after: {
+      ...document(initial()).advancedContent,
+      zoom: {
+        enabled: true,
+        regions: [
+          createQuickEditZoomRegion({ id: 'z-del', at: 5, duration: 1 }),
+          createQuickEditZoomRegion({ id: 'z-keep', at: 8, duration: 1 }),
+        ],
+      },
+    },
+  });
+  snapshot = commit(snapshot, { id: 'add-cut', at: 2, target: 'edit', before: null, after: cut });
+  const beforeMixedDoc = document(snapshot);
+  const admittedCut = beforeMixedDoc.edits[0]!;
+  const projected = applyReviewOperation(
+    beforeMixedDoc,
+    {
+      id: 'proj-cut',
+      at: 3,
+      target: 'edit',
+      before: admittedCut,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    snapshot.workspace.source
+  );
+  const mixedOp = createReviewTimelineDeleteOperation({
+    id: 'mixed-del',
+    at: 3,
+    edits: [admittedCut],
+    before: projected.advancedContent,
+    after: {
+      ...projected.advancedContent,
+      zoom: {
+        ...projected.advancedContent.zoom,
+        regions: projected.advancedContent.zoom.regions.filter((r) => r.id !== 'z-del'),
+      },
+    },
+  })!;
+  const afterMixed = commit(snapshot, mixedOp);
+  expect(afterMixed.workspace.history.at(-1)).not.toHaveProperty('preserveResultText');
+  expect(document(afterMixed).edits).toEqual([]);
+  expect(document(afterMixed).advancedContent.zoom.regions.map((r) => r.id)).toEqual(['z-keep']);
+  const undone = applyLocalReviewChange(afterMixed, { kind: 'history', direction: 'undo' });
+  expect(document(undone)).toEqual(beforeMixedDoc);
+  const redone = applyLocalReviewChange(undone, { kind: 'history', direction: 'redo' });
+  expect(document(redone)).toEqual(document(afterMixed));
+  const reopened = parseVideoWorkspace(JSON.parse(JSON.stringify(afterMixed.workspace)));
+  expect(reopened).toEqual(afterMixed.workspace);
+});
+
+function loadFrameEffectSnapshot(): ReviewAnnotationEffectSnapshot {
+  const source = readFileSync(
+    'apps/extension/public/video-effects/animations/frame.sniptale-animation.json',
+    'utf8'
+  );
+  const sha256 = createHash('sha256').update(source).digest('hex');
+  const effect = readReviewAnnotationEffectDocument(source)!;
+  return {
+    id: `effect:${sha256}`,
+    sha256,
+    source,
+    schemaVersion: 'sniptale.animation.v1',
+    kind: 'standalone',
+    documentId: effect.id,
+    retainedByteLength: new TextEncoder().encode(source).byteLength,
+    assets: [],
+  };
+}
+
+function withFrameRadius(
+  content: QuickEditAdvancedContent,
+  snapshotId: string,
+  radius: number
+): QuickEditAdvancedContent {
+  return {
+    ...content,
+    annotationEffects: {
+      enabled: true,
+      instances: [
+        {
+          id: 'frame-annotation-1',
+          snapshotId,
+          start: 1,
+          end: 3,
+          enabled: true,
+          attachment: 'content',
+          controls: { radius },
+          order: 0,
+          transform: { x: 0.1, y: 0.1, width: 0.5, height: 0.3, rotation: 0 },
+        },
+      ],
+    },
+  };
+}
+
+function buildAdmittedLongFrameRadiusSnapshot(operationCount = 520): {
+  opened: VideoWorkspaceSnapshot;
+  frameSnapshot: ReviewAnnotationEffectSnapshot;
+  currentRadius: number;
+} {
+  const base = initial();
+  const frameSnapshot = loadFrameEffectSnapshot();
+  let currentContent = document(base).advancedContent;
+  const history: ReviewOperation[] = [];
+  let currentRadius = 18;
+  const firstAfter = withFrameRadius(currentContent, frameSnapshot.id, currentRadius);
+  history.push({
+    id: 'frame-op-0',
+    at: 1,
+    target: 'advancedContent',
+    before: currentContent,
+    after: firstAfter,
+  });
+  currentContent = firstAfter;
+  for (let index = 1; index < operationCount; index++) {
+    const nextRadius = (index % 60) + 1;
+    const after = withFrameRadius(currentContent, frameSnapshot.id, nextRadius);
+    history.push({
+      id: `frame-op-${index}`,
+      at: index + 1,
+      target: 'advancedContent',
+      before: currentContent,
+      after,
+    });
+    currentContent = after;
+    currentRadius = nextRadius;
+  }
+  const admitted = parseAdmittedVideoWorkspace({
+    ...base.workspace,
+    effectSnapshots: [frameSnapshot],
+    history,
+    cursor: history.length,
+    updatedAt: history.length + 1,
+  });
+  expect(admitted).not.toBeNull();
+  return {
+    opened: { workspace: admitted!, draft: null },
+    frameSnapshot,
+    currentRadius,
+  };
+}
+
+it('avoids reparsing and replaying long history on an ordinary advancedContent frame-radius local append', () => {
+  const { opened, frameSnapshot, currentRadius } = buildAdmittedLongFrameRadiusSnapshot(520);
+  const beforeDoc = document(opened);
+  const originalHistory = structuredClone(opened.workspace.history);
+  const nextRadius = currentRadius === 24 ? 25 : 24;
+  const radiusOp: ReviewOperation = {
+    id: 'frame-radius-append',
+    at: 10_000,
+    target: 'advancedContent',
+    before: beforeDoc.advancedContent,
+    after: withFrameRadius(beforeDoc.advancedContent, frameSnapshot.id, nextRadius),
+  };
+
+  vi.mocked(parseVideoWorkspace).mockClear();
+  vi.mocked(parseReviewOperation).mockClear();
+  vi.mocked(applyReviewOperation).mockClear();
+  vi.mocked(replayReviewHistory).mockClear();
+
+  const updated = commit(opened, radiusOp);
+
+  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(vi.mocked(parseReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
+  expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
+  expect(replayReviewHistory).not.toHaveBeenCalled();
+
+  expect(updated.workspace.revision).toBe(opened.workspace.revision);
+  expect(updated.workspace.history).toHaveLength(521);
+  expect(updated.workspace.cursor).toBe(521);
+  expect(updated.workspace.history.slice(0, 520)).toEqual(originalHistory);
+  expect(updated.workspace.history[520]?.id).toBe(radiusOp.id);
+
+  const coldWorkspace = parseVideoWorkspace(JSON.parse(JSON.stringify(updated.workspace)));
+  expect(coldWorkspace).toEqual(updated.workspace);
+  const projected = document(updated);
+  const coldDocument = replayReviewHistory(
+    coldWorkspace!.history,
+    coldWorkspace!.cursor,
+    coldWorkspace!.source,
+    reviewDocumentBaseline(coldWorkspace!)
+  );
+  expect(projected).toEqual(coldDocument);
+  expect(projected.advancedContent.annotationEffects?.instances[0]?.controls).toEqual({
+    radius: nextRadius,
+  });
+
+  const undone = applyLocalReviewChange(updated, { kind: 'history', direction: 'undo' });
+  expect(document(undone)).toEqual(beforeDoc);
+  const redone = applyLocalReviewChange(undone, { kind: 'history', direction: 'redo' });
+  expect(document(redone)).toEqual(projected);
+});
+
+it('rejects malformed frame-radius ops and keeps retention and redo-branch semantics on long history', () => {
+  const { opened, frameSnapshot, currentRadius } = buildAdmittedLongFrameRadiusSnapshot(520);
+  const beforeDoc = document(opened);
+  const nextRadius = currentRadius === 24 ? 25 : 24;
+  const validOp: ReviewOperation = {
+    id: 'frame-radius-valid',
+    at: 10_000,
+    target: 'advancedContent',
+    before: beforeDoc.advancedContent,
+    after: withFrameRadius(beforeDoc.advancedContent, frameSnapshot.id, nextRadius),
+  };
+
+  expect(() => commit(opened, { ...validOp, at: -1 })).toThrow('Invalid review workspace');
+  expect(() =>
+    commit(opened, {
+      ...validOp,
+      id: 'frame-radius-out-of-range',
+      after: withFrameRadius(beforeDoc.advancedContent, frameSnapshot.id, 999),
+    })
+  ).toThrow('Invalid review workspace');
+  expect(() =>
+    commit(opened, {
+      ...validOp,
+      id: opened.workspace.history[0]!.id,
+    })
+  ).toThrow('Invalid review workspace');
+  const staleRadius = currentRadius === 10 ? 11 : 10;
+  expect(() =>
+    commit(opened, {
+      ...validOp,
+      id: 'frame-radius-stale-before',
+      before: withFrameRadius(beforeDoc.advancedContent, frameSnapshot.id, staleRadius),
+    })
+  ).toThrow('Invalid review workspace');
+
+  let rewound = opened;
+  for (let step = 0; step < 5; step++) {
+    rewound = applyLocalReviewChange(rewound, { kind: 'history', direction: 'undo' });
+  }
+  expect(rewound.workspace.cursor).toBe(515);
+  const rewoundDoc = document(rewound);
+  const branchRadius = 33;
+  const branched = commit(rewound, {
+    id: 'frame-radius-branch',
+    at: 10_001,
+    target: 'advancedContent',
+    before: rewoundDoc.advancedContent,
+    after: withFrameRadius(rewoundDoc.advancedContent, frameSnapshot.id, branchRadius),
+  });
+  expect(branched.workspace.history).toHaveLength(516);
+  expect(branched.workspace.cursor).toBe(516);
+  expect(parseVideoWorkspace(JSON.parse(JSON.stringify(branched.workspace)))).toEqual(
+    branched.workspace
+  );
+  expect(document(branched).advancedContent.annotationEffects?.instances[0]?.controls).toEqual({
+    radius: branchRadius,
+  });
+
+  const base = initial();
+  const max = EDITOR_HISTORY_LIMITS.maxActions;
+  const baseContent = document(base).advancedContent;
+  const fullHistory: ReviewOperation[] = [];
+  for (let index = 0; index < max - 1; index++) {
+    fullHistory.push({
+      id: `retention-note-${index}`,
+      at: index + 1,
+      target: 'annotation',
+      before: null,
+      after: {
+        id: `retention-note-${index}`,
+        text: `Note ${index}`,
+        anchor: { kind: 'point', time: 1 },
+      },
+    });
+  }
+  const initialFrameContent = withFrameRadius(baseContent, frameSnapshot.id, 18);
+  fullHistory.push({
+    id: 'retention-frame-init',
+    at: max,
+    target: 'advancedContent',
+    before: baseContent,
+    after: initialFrameContent,
+  });
+  const atLimitWorkspace = parseAdmittedVideoWorkspace({
+    ...base.workspace,
+    effectSnapshots: [frameSnapshot],
+    history: fullHistory,
+    cursor: fullHistory.length,
+    updatedAt: fullHistory.length + 1,
+  });
+  expect(atLimitWorkspace).not.toBeNull();
+  const atLimit: VideoWorkspaceSnapshot = { workspace: atLimitWorkspace!, draft: null };
+  const atLimitBefore = document(atLimit);
+  const compacted = commit(atLimit, {
+    id: 'retention-frame-radius-over-limit',
+    at: max + 1,
+    target: 'advancedContent',
+    before: atLimitBefore.advancedContent,
+    after: withFrameRadius(atLimitBefore.advancedContent, frameSnapshot.id, 29),
+  });
+  expect(compacted.workspace.history).toHaveLength(max);
+  expect(compacted.workspace.cursor).toBe(max);
+  expect(compacted.workspace.formatVersion).toBe(2);
+  expect(compacted.workspace.baseline?.annotations.map((entry) => entry.id)).toEqual([
+    'retention-note-0',
+  ]);
+  expect(parseVideoWorkspace(JSON.parse(JSON.stringify(compacted.workspace)))).toEqual(
+    compacted.workspace
+  );
+  expect(document(compacted).advancedContent.annotationEffects?.instances[0]?.controls).toEqual({
+    radius: 29,
+  });
+  const compactedUndone = applyLocalReviewChange(compacted, { kind: 'history', direction: 'undo' });
+  expect(document(compactedUndone)).toEqual(atLimitBefore);
+});
+
+it('keeps consecutive ordinary frame-radius local appends on the fast path while preserving active drafts', () => {
+  const { opened, frameSnapshot, currentRadius } = buildAdmittedLongFrameRadiusSnapshot(520);
+  const activeDraft = {
+    aggregateId: opened.workspace.aggregateId,
+    revision: 3,
+    annotation: {
+      id: 'draft-note',
+      text: 'Unsaved note',
+      anchor: { kind: 'point' as const, time: 2 },
+    },
+    before: null,
+    updatedAt: 500,
+  };
+  const withDraft: VideoWorkspaceSnapshot = { workspace: opened.workspace, draft: activeDraft };
+  const beforeDoc = document(withDraft);
+  const radius1 = currentRadius === 24 ? 25 : 24;
+  const radius2 = 30;
+  const afterContent1 = withFrameRadius(beforeDoc.advancedContent, frameSnapshot.id, radius1);
+  const afterContent2 = withFrameRadius(afterContent1, frameSnapshot.id, radius2);
+
+  vi.mocked(parseVideoWorkspace).mockClear();
+  vi.mocked(parseReviewOperation).mockClear();
+  vi.mocked(applyReviewOperation).mockClear();
+  vi.mocked(replayReviewHistory).mockClear();
+
+  const after1 = commit(withDraft, {
+    id: 'frame-radius-seq-1',
+    at: 10_000,
+    target: 'advancedContent',
+    before: beforeDoc.advancedContent,
+    after: afterContent1,
+  });
+  const after2 = commit(after1, {
+    id: 'frame-radius-seq-2',
+    at: 10_001,
+    target: 'advancedContent',
+    before: afterContent1,
+    after: afterContent2,
+  });
+
+  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(replayReviewHistory).not.toHaveBeenCalled();
+  expect(vi.mocked(parseReviewOperation).mock.calls.length).toBeLessThanOrEqual(4);
+  expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(4);
+  expect(after2.workspace.history).toHaveLength(522);
+  expect(after2.workspace.cursor).toBe(522);
+  expect(after2.draft).toEqual(activeDraft);
+
+  const coldWorkspace = parseVideoWorkspace(JSON.parse(JSON.stringify(after2.workspace)));
+  expect(coldWorkspace).toEqual(after2.workspace);
+  expect(document(after2)).toEqual(
+    replayReviewHistory(
+      coldWorkspace!.history,
+      coldWorkspace!.cursor,
+      coldWorkspace!.source,
+      reviewDocumentBaseline(coldWorkspace!)
+    )
+  );
+  expect(document(after2).advancedContent.annotationEffects?.instances[0]?.controls).toEqual({
+    radius: radius2,
+  });
+});
+
+it('falls back to full workspace parsing for untrusted, mutated, resource-adding, or unpruned-snapshot local appends', () => {
+  const { opened, frameSnapshot, currentRadius } = buildAdmittedLongFrameRadiusSnapshot(10);
+  const beforeDoc = document(opened);
+  const nextRadius = currentRadius === 24 ? 25 : 24;
+  const radiusOp: ReviewOperation = {
+    id: 'frame-radius-fallback-op',
+    at: 10_000,
+    target: 'advancedContent',
+    before: beforeDoc.advancedContent,
+    after: withFrameRadius(beforeDoc.advancedContent, frameSnapshot.id, nextRadius),
+  };
+
+  // Untrusted (plain cloned) workspace must fall back to full parse.
+  const untrusted = structuredClone(opened);
+  vi.mocked(parseVideoWorkspace).mockClear();
+  const untrustedUpdated = commit(untrusted, radiusOp);
+  expect(parseVideoWorkspace).toHaveBeenCalledTimes(1);
+  expect(parseVideoWorkspace(JSON.parse(JSON.stringify(untrustedUpdated.workspace)))).toEqual(
+    untrustedUpdated.workspace
+  );
+
+  // In-place mutated admitted workspace must fall back to full parse.
+  const { opened: mutated } = buildAdmittedLongFrameRadiusSnapshot(10);
+  mutated.workspace.updatedAt += 1;
+  vi.mocked(parseVideoWorkspace).mockClear();
+  commit(mutated, radiusOp);
+  expect(parseVideoWorkspace).toHaveBeenCalledTimes(1);
+
+  // Adding a project-asset resource binding must fall back to full parse.
+  const { opened: resourceBase } = buildAdmittedLongFrameRadiusSnapshot(10);
+  const resourceBefore = document(resourceBase).advancedContent;
+  const resourceOp: ReviewOperation = {
+    id: 'frame-radius-add-voiceover',
+    at: 10_002,
+    target: 'advancedContent',
+    before: resourceBefore,
+    after: {
+      ...resourceBefore,
+      audio: {
+        ...resourceBefore.audio,
+        voiceover: [
+          {
+            id: 'voice-1',
+            assetId: 'project-asset:voice-1',
+            timelineStart: 1,
+            sourceOffset: 0,
+            duration: 2,
+            volume: 1,
+            muted: false,
+            fadeIn: 0,
+            fadeOut: 0,
+          },
+        ],
+      },
+    },
+  };
+  vi.mocked(parseVideoWorkspace).mockClear();
+  const resourceUpdated = commit(resourceBase, resourceOp);
+  expect(parseVideoWorkspace).toHaveBeenCalledTimes(1);
+  expect(document(resourceUpdated).advancedContent.audio.voiceover).toHaveLength(1);
+
+  // Admitted workspace with an unreferenced effectSnapshot must fall back so pruning still runs.
+  const base = initial();
+  const unprunedAdmitted = parseAdmittedVideoWorkspace({
+    ...base.workspace,
+    effectSnapshots: [frameSnapshot],
+  });
+  expect(unprunedAdmitted).not.toBeNull();
+  const unprunedSnapshot: VideoWorkspaceSnapshot = { workspace: unprunedAdmitted!, draft: null };
+  const unprunedBefore = document(unprunedSnapshot).advancedContent;
+  vi.mocked(parseVideoWorkspace).mockClear();
+  const prunedResult = commit(unprunedSnapshot, {
+    id: 'prune-unused-snapshot-op',
+    at: 10_003,
+    target: 'advancedContent',
+    before: unprunedBefore,
+    after: {
+      ...unprunedBefore,
+      zoom: { ...unprunedBefore.zoom, enabled: true },
+    },
+  });
+  expect(parseVideoWorkspace).toHaveBeenCalledTimes(1);
+  expect(prunedResult.workspace.effectSnapshots).toEqual([]);
+
+  // Fast path strictly rejects no-op and missing effectSnapshot references.
+  expect(() =>
+    commit(opened, {
+      id: 'frame-radius-noop',
+      at: 10_004,
+      target: 'advancedContent',
+      before: beforeDoc.advancedContent,
+      after: beforeDoc.advancedContent,
+    })
+  ).toThrow('Invalid review workspace');
+  expect(() =>
+    commit(opened, {
+      id: 'frame-radius-missing-snapshot',
+      at: 10_005,
+      target: 'advancedContent',
+      before: beforeDoc.advancedContent,
+      after: withFrameRadius(beforeDoc.advancedContent, `effect:${'b'.repeat(64)}`, nextRadius),
+    })
+  ).toThrow('Invalid review workspace');
+});
+
+function buildColdFormat6FrameRadiusSnapshot(
+  operationCount = 520,
+  options: { seedText?: boolean } = {}
+): {
+  opened: VideoWorkspaceSnapshot;
+  frameSnapshot: ReviewAnnotationEffectSnapshot;
+  currentRadius: number;
+} {
+  const base = initial();
+  const frameSnapshot = loadFrameEffectSnapshot();
+  const advanced = createQuickEditAdvancedState();
+  if (options.seedText) {
+    advanced.text = {
+      version: 1,
+      fragments: [
+        {
+          id: 'phrase',
+          start: 0,
+          end: 2,
+          text: '',
+          originalText: '',
+          revision: 0,
+          timingRevision: 0,
+          alignment: 'manual',
+          timeDomain: 'result',
+          showInVideo: false,
+        },
+      ],
+    };
+  }
+  const baselineContent = reviewAdvancedContentBaseline(advanced);
+  let currentContent = baselineContent;
+  const history: ReviewOperation[] = [];
+  let currentRadius = 18;
+  const firstAfter = withFrameRadius(currentContent, frameSnapshot.id, currentRadius);
+  history.push({
+    id: 'cold-f6-frame-op-0',
+    at: 1,
+    target: 'advancedContent',
+    before: currentContent,
+    after: firstAfter,
+  });
+  currentContent = firstAfter;
+  for (let index = 1; index < operationCount; index++) {
+    const nextRadius = (index % 60) + 1;
+    const after = withFrameRadius(currentContent, frameSnapshot.id, nextRadius);
+    history.push({
+      id: `cold-f6-frame-op-${index}`,
+      at: index + 1,
+      target: 'advancedContent',
+      before: currentContent,
+      after,
+    });
+    currentContent = after;
+    currentRadius = nextRadius;
+  }
+  const raw: VideoWorkspace = {
+    ...base.workspace,
+    formatVersion: 4,
+    project: {
+      name: 'Cold Format 6 local project',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: history.length + 1 },
+    },
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: baselineContent,
+    },
+    advanced,
+    effectSnapshots: [frameSnapshot],
+    history,
+    cursor: history.length,
+    updatedAt: history.length + 1,
+  };
+  const head = structuredClone(workspaceStorageHead(raw, ['indexed:v1'], 0));
+  const rows = structuredClone(workspaceStorageRows(raw, 0));
+  const { inspected } = materializeAndInspectWorkspaceStorage(
+    head,
+    [...rows].reverse(),
+    'retained'
+  );
+  expect(inspected?.failure).toBeNull();
+  expect(inspected?.workspace).not.toBeNull();
+  return {
+    opened: { workspace: inspected!.workspace!, draft: null },
+    frameSnapshot,
+    currentRadius,
+  };
+}
+
+it('keeps Format 6 cold-inspected 520-op workspace on the local fast path for ordinary frame-radius appends', () => {
+  const { opened, frameSnapshot, currentRadius } = buildColdFormat6FrameRadiusSnapshot(520);
+  const beforeDoc = document(opened);
+  const originalHistory = structuredClone(opened.workspace.history);
+  const nextRadius = currentRadius === 24 ? 25 : 24;
+  const radiusOp: ReviewOperation = {
+    id: 'cold-f6-frame-radius-append',
+    at: 10_000,
+    target: 'advancedContent',
+    before: beforeDoc.advancedContent,
+    after: withFrameRadius(beforeDoc.advancedContent, frameSnapshot.id, nextRadius),
+  };
+
+  vi.mocked(parseVideoWorkspace).mockClear();
+  vi.mocked(parseReviewOperation).mockClear();
+  vi.mocked(applyReviewOperation).mockClear();
+  vi.mocked(replayReviewHistory).mockClear();
+
+  const updated = commit(opened, radiusOp);
+
+  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(replayReviewHistory).not.toHaveBeenCalled();
+  expect(vi.mocked(parseReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
+  expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
+  expect(updated.workspace.history).toHaveLength(521);
+  expect(updated.workspace.cursor).toBe(521);
+  expect(updated.workspace.history.slice(0, 520)).toEqual(originalHistory);
+  expect(updated.workspace.history[520]?.id).toBe(radiusOp.id);
+
+  const coldWorkspace = parseVideoWorkspace(JSON.parse(JSON.stringify(updated.workspace)));
+  expect(coldWorkspace).toEqual(updated.workspace);
+  expect(document(updated)).toEqual(
+    replayReviewHistory(
+      coldWorkspace!.history,
+      coldWorkspace!.cursor,
+      coldWorkspace!.source,
+      reviewDocumentBaseline(coldWorkspace!)
+    )
+  );
+  expect(document(updated).advancedContent.annotationEffects?.instances[0]?.controls).toEqual({
+    radius: nextRadius,
+  });
+
+  // Safety: invalid control values and duplicate ids remain rejected.
+  expect(() =>
+    commit(updated, {
+      id: 'cold-f6-invalid-radius',
+      at: 10_001,
+      target: 'advancedContent',
+      before: document(updated).advancedContent,
+      after: withFrameRadius(document(updated).advancedContent, frameSnapshot.id, 999),
+    })
+  ).toThrow('Invalid review workspace');
+  expect(() =>
+    commit(updated, {
+      id: updated.workspace.history[0]!.id,
+      at: 10_002,
+      target: 'advancedContent',
+      before: document(updated).advancedContent,
+      after: withFrameRadius(document(updated).advancedContent, frameSnapshot.id, nextRadius + 1),
+    })
+  ).toThrow('Invalid review workspace');
+});
+
+it('re-establishes fast-path provenance after undo-branch, typing, and compaction fallbacks', () => {
+  // 1. Undo + branch fallback -> subsequent tail append must stay on the fast path.
+  const { opened: branchBase, frameSnapshot } = buildColdFormat6FrameRadiusSnapshot(520);
+  let rewound = applyLocalReviewChange(branchBase, { kind: 'history', direction: 'undo' });
+  rewound = applyLocalReviewChange(rewound, { kind: 'history', direction: 'undo' });
+  const rewoundDoc = document(rewound);
+  const branched = commit(rewound, {
+    id: 'cold-f6-branch-op',
+    at: 10_000,
+    target: 'advancedContent',
+    before: rewoundDoc.advancedContent,
+    after: withFrameRadius(rewoundDoc.advancedContent, frameSnapshot.id, 33),
+  });
+  expect(branched.workspace.history).toHaveLength(519);
+  const branchedDoc = document(branched);
+
+  vi.mocked(parseVideoWorkspace).mockClear();
+  vi.mocked(parseReviewOperation).mockClear();
+  vi.mocked(applyReviewOperation).mockClear();
+  vi.mocked(replayReviewHistory).mockClear();
+
+  const afterBranchTail = commit(branched, {
+    id: 'cold-f6-after-branch-tail',
+    at: 10_001,
+    target: 'advancedContent',
+    before: branchedDoc.advancedContent,
+    after: withFrameRadius(branchedDoc.advancedContent, frameSnapshot.id, 34),
+  });
+  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(replayReviewHistory).not.toHaveBeenCalled();
+  expect(vi.mocked(parseReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
+  expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
+  expect(afterBranchTail.workspace.history).toHaveLength(520);
+  expect(parseVideoWorkspace(JSON.parse(JSON.stringify(afterBranchTail.workspace)))).toEqual(
+    afterBranchTail.workspace
+  );
+
+  // 2. Typing fallback -> clearing commit -> subsequent tail append must stay on the fast path.
+  const { opened: typingBase } = buildColdFormat6FrameRadiusSnapshot(520, { seedText: true });
+  const beforeTyping = document(typingBase).advancedContent;
+  const afterTypingContent: QuickEditAdvancedContent = {
+    ...beforeTyping,
+    text: {
+      version: 1,
+      fragments: beforeTyping.text!.fragments.map((fragment) => ({
+        ...fragment,
+        text: 'Typed',
+        revision: fragment.revision + 1,
+      })),
+    },
+  };
+  const typed = applyLocalReviewChange(typingBase, {
+    kind: 'typing',
+    change: {
+      actionId: crypto.randomUUID(),
+      writeId: crypto.randomUUID(),
+      continuation: false,
+      target: { kind: 'text', fragmentId: 'phrase', field: 'text' },
+      before: beforeTyping,
+      after: afterTypingContent,
+      at: 10_010,
+    },
+  });
+  const afterTypingClear = commit(typed, {
+    id: 'cold-f6-clear-typing',
+    at: 10_011,
+    target: 'advancedContent',
+    before: afterTypingContent,
+    after: withFrameRadius(afterTypingContent, frameSnapshot.id, 41),
+  });
+  const afterTypingClearDoc = document(afterTypingClear);
+
+  vi.mocked(parseVideoWorkspace).mockClear();
+  vi.mocked(parseReviewOperation).mockClear();
+  vi.mocked(applyReviewOperation).mockClear();
+  vi.mocked(replayReviewHistory).mockClear();
+
+  const afterTypingTail = commit(afterTypingClear, {
+    id: 'cold-f6-after-typing-tail',
+    at: 10_012,
+    target: 'advancedContent',
+    before: afterTypingClearDoc.advancedContent,
+    after: withFrameRadius(afterTypingClearDoc.advancedContent, frameSnapshot.id, 42),
+  });
+  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(replayReviewHistory).not.toHaveBeenCalled();
+  expect(vi.mocked(parseReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
+  expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
+  expect(parseVideoWorkspace(JSON.parse(JSON.stringify(afterTypingTail.workspace)))).toEqual(
+    afterTypingTail.workspace
+  );
+
+  // 3. Compaction fallback -> preserves provenance and allows subsequent non-compacting tail append on fast path.
+  const base = initial();
+  const max = EDITOR_HISTORY_LIMITS.maxActions;
+  const advanced = createQuickEditAdvancedState();
+  const baselineContent = reviewAdvancedContentBaseline(advanced);
+  const fullHistory: ReviewOperation[] = [];
+  for (let index = 0; index < max - 1; index++) {
+    fullHistory.push({
+      id: `cold-compact-note-${index}`,
+      at: index + 1,
+      target: 'annotation',
+      before: null,
+      after: {
+        id: `cold-compact-note-${index}`,
+        text: `Note ${index}`,
+        anchor: { kind: 'point', time: 1 },
+      },
+    });
+  }
+  const initialFrameContent = withFrameRadius(baselineContent, frameSnapshot.id, 18);
+  fullHistory.push({
+    id: 'cold-compact-frame-init',
+    at: max,
+    target: 'advancedContent',
+    before: baselineContent,
+    after: initialFrameContent,
+  });
+  const atLimitRaw: VideoWorkspace = {
+    ...base.workspace,
+    formatVersion: 4,
+    project: {
+      name: 'Cold Format 6 compaction project',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: max + 1 },
+    },
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: baselineContent,
+    },
+    advanced,
+    effectSnapshots: [frameSnapshot],
+    history: fullHistory,
+    cursor: fullHistory.length,
+    updatedAt: max + 1,
+  };
+  const atLimitInspect = materializeAndInspectWorkspaceStorage(
+    structuredClone(workspaceStorageHead(atLimitRaw, ['indexed:v1'], 0)),
+    structuredClone(workspaceStorageRows(atLimitRaw, 0)),
+    'retained'
+  );
+  expect(atLimitInspect.inspected?.failure).toBeNull();
+  const atLimit: VideoWorkspaceSnapshot = {
+    workspace: atLimitInspect.inspected!.workspace!,
+    draft: null,
+  };
+  const atLimitBefore = document(atLimit);
+  const compacted = commit(atLimit, {
+    id: 'cold-compact-over-limit',
+    at: max + 1,
+    target: 'advancedContent',
+    before: atLimitBefore.advancedContent,
+    after: withFrameRadius(atLimitBefore.advancedContent, frameSnapshot.id, 29),
+  });
+  expect(compacted.workspace.history).toHaveLength(max);
+  expect(compacted.workspace.baseline?.annotations.map((entry) => entry.id)).toEqual([
+    'cold-compact-note-0',
+  ]);
+  expect(getAdmittedVideoWorkspaceSnapshot(compacted.workspace)).not.toBeNull();
+  expect(getAdmittedVideoWorkspaceDocument(compacted.workspace)).toEqual(document(compacted));
+
+  let compactedRewound = applyLocalReviewChange(compacted, { kind: 'history', direction: 'undo' });
+  compactedRewound = applyLocalReviewChange(compactedRewound, {
+    kind: 'history',
+    direction: 'undo',
+  });
+  const compactedRewoundDoc = document(compactedRewound);
+  const compactedBranched = commit(compactedRewound, {
+    id: 'cold-compact-branch',
+    at: max + 2,
+    target: 'advancedContent',
+    before: compactedRewoundDoc.advancedContent,
+    after: withFrameRadius(compactedRewoundDoc.advancedContent, frameSnapshot.id, 35),
+  });
+  expect(compactedBranched.workspace.history).toHaveLength(max - 1);
+  const compactedBranchedDoc = document(compactedBranched);
+
+  vi.mocked(parseVideoWorkspace).mockClear();
+  vi.mocked(parseReviewOperation).mockClear();
+  vi.mocked(applyReviewOperation).mockClear();
+  vi.mocked(replayReviewHistory).mockClear();
+
+  const compactedTail = commit(compactedBranched, {
+    id: 'cold-compact-tail-append',
+    at: max + 3,
+    target: 'advancedContent',
+    before: compactedBranchedDoc.advancedContent,
+    after: withFrameRadius(compactedBranchedDoc.advancedContent, frameSnapshot.id, 36),
+  });
+  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(replayReviewHistory).not.toHaveBeenCalled();
+  expect(vi.mocked(parseReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
+  expect(vi.mocked(applyReviewOperation).mock.calls.length).toBeLessThanOrEqual(2);
+  expect(compactedTail.workspace.history).toHaveLength(max);
+  expect(parseVideoWorkspace(JSON.parse(JSON.stringify(compactedTail.workspace)))).toEqual(
+    compactedTail.workspace
+  );
+  const compactedUndone = applyLocalReviewChange(compactedTail, {
+    kind: 'history',
+    direction: 'undo',
+  });
+  expect(document(compactedUndone)).toEqual(compactedBranchedDoc);
+});
+
+it('retains immutable admitted metadata across Format 6 local appends with untrusted-input isolation', () => {
+  const { opened, frameSnapshot, currentRadius } = buildColdFormat6FrameRadiusSnapshot(520);
+  const admitted0 = getAdmittedVideoWorkspaceSnapshot(opened.workspace)!;
+  expect(admitted0).not.toBeNull();
+
+  const beforeDoc = document(opened);
+  const radius1 = currentRadius === 24 ? 25 : 24;
+  const radius2 = 30;
+  const afterContent1 = withFrameRadius(beforeDoc.advancedContent, frameSnapshot.id, radius1);
+  const afterContent2 = withFrameRadius(afterContent1, frameSnapshot.id, radius2);
+
+  vi.mocked(parseVideoWorkspace).mockClear();
+  vi.mocked(replayReviewHistory).mockClear();
+
+  const after1 = commit(opened, {
+    id: 'cold-f6-immutable-meta-1',
+    at: 10_000,
+    target: 'advancedContent',
+    before: beforeDoc.advancedContent,
+    after: afterContent1,
+  });
+  const after2 = commit(after1, {
+    id: 'cold-f6-immutable-meta-2',
+    at: 10_001,
+    target: 'advancedContent',
+    before: afterContent1,
+    after: afterContent2,
+  });
+
+  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(replayReviewHistory).not.toHaveBeenCalled();
+
+  // Stable immutable metadata references across consecutive local appends (no repeated structuredClone).
+  expect(after1.workspace.effectSnapshots).toBe(admitted0.effectSnapshots);
+  expect(after2.workspace.effectSnapshots).toBe(after1.workspace.effectSnapshots);
+  expect(after2.workspace.effectSnapshots?.[0]).toBe(after1.workspace.effectSnapshots?.[0]);
+  expect(after1.workspace.baseline).toBe(admitted0.baseline);
+  expect(after2.workspace.baseline).toBe(after1.workspace.baseline);
+  expect(after1.workspace.project).toBe(admitted0.project);
+  expect(after2.workspace.project).toBe(after1.workspace.project);
+  expect(after1.workspace.source).toBe(admitted0.source);
+  expect(after2.workspace.source).toBe(after1.workspace.source);
+  expect(after1.workspace.advanced).toBe(admitted0.advanced);
+  expect(after2.workspace.advanced).toBe(after1.workspace.advanced);
+
+  // Old/new snapshot isolation for workspace envelope and history array.
+  expect(after1.workspace).not.toBe(opened.workspace);
+  expect(after2.workspace).not.toBe(after1.workspace);
+  expect(after1.workspace.history).not.toBe(opened.workspace.history);
+  expect(after2.workspace.history).not.toBe(after1.workspace.history);
+  expect(opened.workspace.history).toHaveLength(520);
+  expect(after1.workspace.history).toHaveLength(521);
+  expect(after2.workspace.history).toHaveLength(522);
+
+  // Defensive immutability: callers cannot mutate accepted metadata references.
+  expect(Object.isFrozen(after2.workspace.effectSnapshots)).toBe(true);
+  expect(Object.isFrozen(after2.workspace.effectSnapshots?.[0])).toBe(true);
+  expect(Object.isFrozen(after2.workspace.baseline)).toBe(true);
+  expect(Object.isFrozen(after2.workspace.project)).toBe(true);
+  expect(() => {
+    after1.workspace.effectSnapshots![0]!.source = 'tampered';
+  }).toThrow(TypeError);
+  expect(() => {
+    after1.workspace.baseline!.edits.push({
+      id: 'tampered-cut',
+      kind: 'cut',
+      start: 0,
+      end: 1,
+      requestedStart: 0,
+      requestedEnd: 1,
+    });
+  }).toThrow(TypeError);
+  expect(() => {
+    after1.workspace.project!.name = 'Tampered';
+  }).toThrow(TypeError);
+  expect(after2.workspace.effectSnapshots?.[0]?.source).toBe(frameSnapshot.source);
+  expect(after2.workspace.baseline?.edits).toEqual([]);
+  expect(after2.workspace.project?.name).toBe('Cold Format 6 local project');
+
+  // Mutating the initial mutable parser output after local append cannot alter accepted snapshots.
+  opened.workspace.project!.name = 'Mutated opened';
+  opened.workspace.effectSnapshots![0]!.source = 'mutated-opened-source';
+  expect(after1.workspace.project?.name).toBe('Cold Format 6 local project');
+  expect(after2.workspace.project?.name).toBe('Cold Format 6 local project');
+  expect(after2.workspace.effectSnapshots?.[0]?.source).toBe(frameSnapshot.source);
+
+  // Mutable untrusted initial workspace must fall back and remain completely isolated.
+  const { opened: cleanOpened, currentRadius: untrustedRadius } =
+    buildColdFormat6FrameRadiusSnapshot(10);
+  const untrusted = structuredClone(cleanOpened);
+  const untrustedBefore = document(untrusted).advancedContent;
+  const untrustedNextRadius = untrustedRadius === 24 ? 25 : 24;
+  vi.mocked(parseVideoWorkspace).mockClear();
+  const untrustedAfter = commit(untrusted, {
+    id: 'cold-f6-untrusted-isolation',
+    at: 10_002,
+    target: 'advancedContent',
+    before: untrustedBefore,
+    after: withFrameRadius(untrustedBefore, frameSnapshot.id, untrustedNextRadius),
+  });
+  expect(parseVideoWorkspace).toHaveBeenCalledTimes(1);
+  untrusted.workspace.project!.name = 'Tampered untrusted';
+  untrusted.workspace.effectSnapshots![0]!.source = 'tampered-untrusted-source';
+  untrusted.workspace.baseline!.edits.push({
+    id: 'tampered-untrusted-cut',
+    kind: 'cut',
+    start: 0,
+    end: 1,
+    requestedStart: 0,
+    requestedEnd: 1,
+  });
+  untrusted.workspace.source.duration = 999;
+  untrusted.workspace.advanced.zoom.enabled = !untrusted.workspace.advanced.zoom.enabled;
+  expect(untrustedAfter.workspace.project?.name).toBe('Cold Format 6 local project');
+  expect(untrustedAfter.workspace.effectSnapshots?.[0]?.source).toBe(frameSnapshot.source);
+  expect(untrustedAfter.workspace.baseline?.edits).toEqual([]);
+  expect(untrustedAfter.workspace.source.duration).toBe(cleanOpened.workspace.source.duration);
+  expect(parseVideoWorkspace(JSON.parse(JSON.stringify(untrustedAfter.workspace)))).toEqual(
+    untrustedAfter.workspace
+  );
+});
+
+function openColdFormat6CapWorkspace(
+  history: ReviewOperation[],
+  frameSnapshot: ReviewAnnotationEffectSnapshot,
+  advanced = createQuickEditAdvancedState()
+): VideoWorkspaceSnapshot {
+  const base = initial();
+  const baselineContent = reviewAdvancedContentBaseline(advanced);
+  const raw: VideoWorkspace = {
+    ...base.workspace,
+    formatVersion: 4,
+    project: {
+      name: 'Cold Format 6 cap project',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: history.length + 1 },
+    },
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: baselineContent,
+    },
+    advanced,
+    effectSnapshots: [frameSnapshot],
+    history,
+    cursor: history.length,
+    updatedAt: history.length + 1,
+  };
+  const { inspected } = materializeAndInspectWorkspaceStorage(
+    workspaceStorageHead(raw, ['indexed:v1'], 0),
+    workspaceStorageRows(raw, 0),
+    'retained'
+  );
+  expect(inspected?.failure).toBeNull();
+  return { workspace: inspected!.workspace!, draft: null };
+}
+
+it('compacts cold Format 6 workspace incrementally at maxActions cap with retained effectSnapshots', () => {
+  const frameSnapshot = loadFrameEffectSnapshot();
+  const max = EDITOR_HISTORY_LIMITS.maxActions;
+  const maxAdvanced = createQuickEditAdvancedState();
+  const maxBaseContent = reviewAdvancedContentBaseline(maxAdvanced);
+  const maxHistory: ReviewOperation[] = Array.from({ length: max - 1 }, (_, index) => ({
+    id: `local-max-note-${index}`,
+    at: index + 1,
+    target: 'annotation' as const,
+    before: null,
+    after: {
+      id: `local-max-note-${index}`,
+      text: `Note ${index}`,
+      anchor: { kind: 'point' as const, time: 1 },
+    },
+  }));
+  maxHistory.push({
+    id: 'local-max-frame-init',
+    at: max,
+    target: 'advancedContent',
+    before: maxBaseContent,
+    after: withFrameRadius(maxBaseContent, frameSnapshot.id, 18),
+  });
+  const atLimit = openColdFormat6CapWorkspace(maxHistory, frameSnapshot, maxAdvanced);
+  const admitted0 = getAdmittedVideoWorkspaceSnapshot(atLimit.workspace)!;
+  expect(admitted0).not.toBeNull();
+  const beforeDoc = document(atLimit);
+  const overflowOp: ReviewOperation = {
+    id: 'local-max-radius-over',
+    at: max + 1,
+    target: 'advancedContent',
+    before: beforeDoc.advancedContent,
+    after: withFrameRadius(beforeDoc.advancedContent, frameSnapshot.id, 29),
+  };
+  const expectedMax = compactVideoWorkspaceHistory({
+    ...atLimit.workspace,
+    history: [...atLimit.workspace.history, overflowOp],
+    cursor: atLimit.workspace.cursor + 1,
+  }).workspace;
+
+  vi.mocked(parseVideoWorkspace).mockClear();
+  vi.mocked(replayReviewHistory).mockClear();
+
+  const compactedMax = commit(atLimit, overflowOp);
+
+  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(replayReviewHistory).not.toHaveBeenCalled();
+  expect(compactedMax.workspace).toEqual(expectedMax);
+  expect(Object.isFrozen(compactedMax.workspace.baseline)).toBe(true);
+  expect(compactedMax.workspace.effectSnapshots).toBe(admitted0.effectSnapshots);
+  expect(getAdmittedVideoWorkspaceDocument(compactedMax.workspace)).toEqual(document(compactedMax));
+  const undoneMax = applyLocalReviewChange(compactedMax, { kind: 'history', direction: 'undo' });
+  expect(document(undoneMax)).toEqual(beforeDoc);
+  const redoneMax = applyLocalReviewChange(undoneMax, { kind: 'history', direction: 'redo' });
+  expect(document(redoneMax)).toEqual(document(compactedMax));
+});
+
+it('compacts cold Format 6 workspace incrementally at byte cap with retained effectSnapshots', () => {
+  const frameSnapshot = loadFrameEffectSnapshot();
+  const max = EDITOR_HISTORY_LIMITS.maxActions;
+  const byteAdvanced = createQuickEditAdvancedState();
+  const byteBaseContent = reviewAdvancedContentBaseline(byteAdvanced);
+  const byteFrameInit: ReviewOperation = {
+    id: 'local-byte-frame-init',
+    at: 1000,
+    target: 'advancedContent',
+    before: byteBaseContent,
+    after: withFrameRadius(byteBaseContent, frameSnapshot.id, 20),
+  };
+  const byteFrameWeight = reviewOperationEncodedBytes(byteFrameInit) + 1;
+  const byteLimit = EDITOR_HISTORY_LIMITS.maxBytes - 1 - byteFrameWeight;
+  const noteA = {
+    id: 'local-byte-note-0',
+    text: 'a'.repeat(99_000),
+    anchor: { kind: 'point' as const, time: 1 },
+  };
+  const noteB = {
+    id: 'local-byte-note-0',
+    text: 'b'.repeat(99_000),
+    anchor: { kind: 'point' as const, time: 1 },
+  };
+  const firstOp: ReviewOperation = {
+    id: 'local-byte-note-0',
+    at: 1,
+    target: 'annotation',
+    before: null,
+    after: noteA,
+  };
+  const byteHistory: ReviewOperation[] = [firstOp];
+  let totalBytes = reviewOperationEncodedBytes(firstOp) + 1;
+  const baseUpdateWeight =
+    reviewOperationEncodedBytes({
+      id: 'local-byte-note-1',
+      at: 2,
+      target: 'annotation',
+      before: noteA,
+      after: noteB,
+    }) + 1;
+  let current = noteA;
+  let idx = 1;
+  while (true) {
+    const next = current === noteA ? noteB : noteA;
+    const weight = baseUpdateWeight + (String(idx).length - 1) + (String(idx + 1).length - 1);
+    if (totalBytes + weight > byteLimit) break;
+    byteHistory.push({
+      id: `local-byte-note-${idx}`,
+      at: idx + 1,
+      target: 'annotation',
+      before: current,
+      after: next,
+    });
+    totalBytes += weight;
+    current = next;
+    idx++;
+  }
+  while (byteLimit - totalBytes > 500) {
+    const padLength = Math.min(99_000, byteLimit - totalBytes - 300);
+    const padOp: ReviewOperation = {
+      id: `local-byte-note-${idx}`,
+      at: idx + 1,
+      target: 'annotation',
+      before: null,
+      after: {
+        id: `local-byte-note-${idx}`,
+        text: 'p'.repeat(padLength),
+        anchor: { kind: 'point', time: 1 },
+      },
+    };
+    const weight = reviewOperationEncodedBytes(padOp) + 1;
+    if (totalBytes + weight > byteLimit) break;
+    byteHistory.push(padOp);
+    totalBytes += weight;
+    idx++;
+  }
+  byteHistory.push({ ...byteFrameInit, at: byteHistory.length + 1 });
+  expect(byteHistory.length).toBeLessThan(max);
+
+  const atByteCap = openColdFormat6CapWorkspace(byteHistory, frameSnapshot, byteAdvanced);
+  const byteBeforeDoc = document(atByteCap);
+  const byteOverflowOp: ReviewOperation = {
+    id: 'local-byte-radius-over',
+    at: byteHistory.length + 5,
+    target: 'advancedContent',
+    before: byteBeforeDoc.advancedContent,
+    after: withFrameRadius(byteBeforeDoc.advancedContent, frameSnapshot.id, 31),
+  };
+  const expectedByte = compactVideoWorkspaceHistory({
+    ...atByteCap.workspace,
+    history: [...atByteCap.workspace.history, byteOverflowOp],
+    cursor: atByteCap.workspace.cursor + 1,
+  }).workspace;
+
+  vi.mocked(parseVideoWorkspace).mockClear();
+  vi.mocked(replayReviewHistory).mockClear();
+
+  const compactedByte = commit(atByteCap, byteOverflowOp);
+
+  expect(parseVideoWorkspace).not.toHaveBeenCalled();
+  expect(replayReviewHistory).not.toHaveBeenCalled();
+  expect(compactedByte.workspace).toEqual(expectedByte);
+  expect(compactedByte.workspace.history.length).toBeLessThan(byteHistory.length + 1);
+  expect(getAdmittedVideoWorkspaceSnapshot(compactedByte.workspace)).not.toBeNull();
+});
+
+it('falls back and prunes effectSnapshots when cold Format 6 compaction drops last reference', () => {
+  const frameSnapshot = loadFrameEffectSnapshot();
+  const max = EDITOR_HISTORY_LIMITS.maxActions;
+  const dropAdvanced = createQuickEditAdvancedState();
+  const dropBase = reviewAdvancedContentBaseline(dropAdvanced);
+  const dropWithFx = withFrameRadius(dropBase, frameSnapshot.id, 18);
+  const dropHistory: ReviewOperation[] = [
+    { id: 'local-drop-add', at: 1, target: 'advancedContent', before: dropBase, after: dropWithFx },
+    { id: 'local-drop-rem', at: 2, target: 'advancedContent', before: dropWithFx, after: dropBase },
+    ...Array.from({ length: max - 2 }, (_, index) => ({
+      id: `local-drop-tail-${index}`,
+      at: index + 3,
+      target: 'annotation' as const,
+      before: null,
+      after: {
+        id: `local-drop-tail-${index}`,
+        text: `Tail ${index}`,
+        anchor: { kind: 'point' as const, time: 1 },
+      },
+    })),
+  ];
+  let dropSnap = openColdFormat6CapWorkspace(dropHistory, frameSnapshot, dropAdvanced);
+  const zoomOn = { ...dropBase, zoom: { ...dropBase.zoom, enabled: true } };
+  const zoomOff = { ...dropBase, zoom: { ...dropBase.zoom, enabled: false } };
+  dropSnap = commit(dropSnap, {
+    id: 'local-drop-over-1',
+    at: max + 1,
+    target: 'advancedContent',
+    before: dropBase,
+    after: zoomOn,
+  });
+  dropSnap = commit(dropSnap, {
+    id: 'local-drop-over-2',
+    at: max + 2,
+    target: 'advancedContent',
+    before: zoomOn,
+    after: zoomOff,
+  });
+  vi.mocked(parseVideoWorkspace).mockClear();
+  const prunedSnap = commit(dropSnap, {
+    id: 'local-drop-over-3',
+    at: max + 3,
+    target: 'advancedContent',
+    before: zoomOff,
+    after: zoomOn,
+  });
+  expect(parseVideoWorkspace).toHaveBeenCalled();
+  expect(prunedSnap.workspace.effectSnapshots).toEqual([]);
 });

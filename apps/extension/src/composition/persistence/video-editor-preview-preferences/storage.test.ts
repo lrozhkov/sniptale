@@ -25,7 +25,7 @@ const firstPreferences = {
   renderer: 'legacy',
   showFrameRate: true,
   frameRate: '15',
-  mode: 'cache',
+  mode: 'live',
   rasterPreset: '1440p',
   zoom: '75%',
 } as const;
@@ -57,7 +57,7 @@ it('loads validated fields without write-on-read repair', async () => {
       renderer: 'gpu',
       showFrameRate: false,
       frameRate: 'project',
-      mode: 'cache',
+      mode: 'live',
       rasterPreset: '720p',
       zoom: '75%',
     },

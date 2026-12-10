@@ -76,6 +76,7 @@ export function TourHtmlExport({
           >
             <SelectField
               label={t('scenario.editor.tourHtmlPreview')}
+              hideLabel
               value={viewport}
               options={[
                 { value: 'desktop', label: t('scenario.editor.tourHtmlDesktop') },
@@ -175,6 +176,7 @@ function TourImageSettings({
     <>
       <SelectField
         label={t('scenario.editor.htmlImages')}
+        hideLabel
         value={options.optimize ? 'optimized' : 'original'}
         disabled={busy}
         options={[

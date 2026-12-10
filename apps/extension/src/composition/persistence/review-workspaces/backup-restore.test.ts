@@ -27,8 +27,10 @@ import {
 } from '../../../features/video/review/advanced/defaults';
 import {
   replayReviewHistory,
+  reviewDocumentBaseline,
   reviewAdvancedContentBaseline,
 } from '../../../features/video/review/document';
+import type { ReviewEdit } from '../../../features/video/review/types';
 
 const draft = {
   aggregateId: workspace.aggregateId,
@@ -81,6 +83,63 @@ it.each(['legacy', 'physical'] as const)(
   }
 );
 
+it('round trips a Source deletion batch and its redo tail through portable backup', async () => {
+  const first = {
+    id: 'first-cut',
+    kind: 'cut' as const,
+    start: 0.1,
+    end: 0.4,
+    requestedStart: 0.1,
+    requestedEnd: 0.4,
+  };
+  const second = {
+    ...first,
+    id: 'second-cut',
+    start: 0.8,
+    end: 1.1,
+    requestedStart: 0.8,
+    requestedEnd: 1.1,
+  };
+  const native: VideoWorkspace = {
+    ...workspace,
+    cursor: 2,
+    history: [
+      { id: 'add-first', at: 1, target: 'edit', before: null, after: first },
+      { id: 'add-second', at: 2, target: 'edit', before: null, after: second },
+      {
+        id: 'delete-cuts',
+        at: 3,
+        target: 'editBatch',
+        operations: [
+          { before: first, after: null },
+          { before: second, after: null },
+        ],
+      },
+    ],
+  };
+  const portable = await readVideoReviewForBackup({
+    aggregateId: native.aggregateId,
+    sourceAssetId: native.sourceAssetId,
+    db: snapshotDatabase(workspaceStorageHead(native, []), undefined, workspaceStorageRows(native)),
+  });
+  const review = parsePortableVideoReview(portable, native.aggregateId);
+  const { workspace: restored } = prepareVideoReviewRestore({
+    review,
+    sourceAggregateId: native.aggregateId,
+    targetAggregateId: 'recording:restored-batch',
+    sourceAssetId: 'restored-local',
+  });
+  expect(restored.history).toEqual(native.history);
+  expect(restored.cursor).toBe(native.cursor);
+  const baseline = reviewDocumentBaseline(restored);
+  expect(
+    replayReviewHistory(restored.history, restored.cursor, restored.source, baseline).edits
+  ).toEqual([first, second]);
+  expect(
+    replayReviewHistory(restored.history, restored.cursor + 1, restored.source, baseline).edits
+  ).toEqual([]);
+});
+
 it('refuses corrupt or stale source state instead of silently dropping it from backup', async () => {
   const db = snapshotDatabase(workspace, undefined);
   await expect(
@@ -122,6 +181,122 @@ it('refuses corrupt or stale source state instead of silently dropping it from b
       sourceAssetId: 'original-local',
     })
   ).resolves.toBeUndefined();
+});
+
+it.each([
+  'duplicate Freeze',
+  'excessive projection',
+  'noncanonical Speed',
+  'expanded timeline',
+] as const)('refuses a portable held audio map with %s before restore', (fault) => {
+  const { sourceAssetId: _local, ...portable } = workspace;
+  const advanced = createQuickEditAdvancedState();
+  const hold = {
+    kind: 'freeze' as const,
+    sourceStart: 0,
+    sourceEnd: 0,
+    resultStart: 0,
+    resultEnd: 1,
+    rate: 0,
+    freezeId: 'hold',
+    frameTime: 0,
+    frameDuration: 0.1,
+  };
+  const tail = {
+    kind: 'keep' as const,
+    sourceStart: 0,
+    sourceEnd: 2,
+    resultStart: 1,
+    resultEnd: 3,
+    rate: 1,
+  };
+  advanced.audio.voiceoverSegments = [hold, tail];
+  advanced.audio.music = [
+    {
+      id: 'take',
+      assetId: 'project-asset:music',
+      timeDomain: 'result',
+      timelineStart: 0,
+      sourceOffset: 0,
+      duration: 1,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      freezePlacement: [{ start: 0, end: 1, offset: 0, rate: 1, freezeId: 'hold', sourceTime: 0 }],
+    },
+  ];
+  let edits: ReviewEdit[] | undefined;
+  const shape = () =>
+    encodePortableReviewAssetRefs({
+      workspace: edits
+        ? {
+            ...portable,
+            formatVersion: 2,
+            advanced,
+            cursor: 0,
+            history: [],
+            baseline: {
+              edits,
+              annotations: [],
+              canvasComments: [],
+              advancedContent: reviewAdvancedContentBaseline(advanced),
+            },
+          }
+        : { ...portable, advanced },
+      draft: null,
+    });
+  expect(
+    parsePortableVideoReview(shape(), workspace.aggregateId).workspace.advanced.audio.music
+  ).toHaveLength(1);
+  if (fault === 'duplicate Freeze') {
+    advanced.audio.voiceoverSegments = [
+      hold,
+      { ...hold, resultStart: 1, resultEnd: 2 },
+      { ...tail, resultStart: 2, resultEnd: 4 },
+    ];
+  } else if (fault === 'noncanonical Speed') {
+    advanced.audio.voiceoverSegments = [
+      hold,
+      { ...tail, kind: 'speed', rate: 4.1, resultEnd: 1 + 2 / 4.1 },
+    ];
+  } else if (fault === 'excessive projection') {
+    advanced.audio.music = Array.from({ length: 10 }, (_, index) => ({
+      ...advanced.audio.music[0]!,
+      id: `take:${index}`,
+    }));
+    advanced.audio.voiceoverSegments = Array.from({ length: 7000 }, (_, index) => ({
+      ...hold,
+      freezeId: index ? `hold:${index}` : 'hold',
+      resultStart: index,
+      resultEnd: index + 1,
+    }));
+  } else {
+    const take = advanced.audio.music[0]!;
+    advanced.audio.music = Array.from({ length: 200 }, (_, index) => ({
+      ...take,
+      id: `take:${index}`,
+      duration: 2,
+      freezePlacement: [{ start: 0, end: 2, offset: 0, rate: 1 }],
+    }));
+    edits = [];
+    expect(
+      parsePortableVideoReview(shape(), workspace.aggregateId).workspace.baseline?.edits
+    ).toEqual([]);
+    edits = Array.from({ length: 200 }, (_, index) => {
+      const start = index / 100;
+      const end = start + 0.005;
+      return {
+        id: `cut:${index}`,
+        kind: 'cut',
+        start,
+        end,
+        requestedStart: start,
+        requestedEnd: end,
+      };
+    });
+  }
+  expect(() => parsePortableVideoReview(shape(), workspace.aggregateId)).toThrow('association');
 });
 
 it.each(['legacy', 'physical'] as const)(
@@ -801,4 +976,339 @@ it('restores attached native text and phases through portable redo history', asy
       reviewAdvancedContentBaseline(retained.advanced)
     ).advancedContent.annotationEffects
   ).toEqual(annotationEffects);
+});
+
+it('retains, remaps, and strips asset references inside timelineDeleteBatch including redo suffix', async () => {
+  const { stripReviewAssetReference } = await import('./strip-asset');
+  const {
+    assertPortableReviewAssetRefs,
+    collectReviewAssetReferences,
+    encodePortableReviewAssetRefs,
+  } = await import('./asset-refs');
+  const { applyReviewOperation, CANONICAL_REVIEW_EDIT_FLAGS, createReviewTimelineDeleteOperation } =
+    await import('../../../features/video/review/document');
+  const cut = {
+    id: 'cut-br',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const musicClip = {
+    id: 'music-br',
+    assetId: 'project-asset:music-old',
+    timelineStart: 3,
+    sourceOffset: 0,
+    duration: 1,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+  };
+  const base = reviewAdvancedContentBaseline(workspace.advanced);
+  const withMusic = {
+    ...base,
+    audio: { ...base.audio, music: [musicClip] },
+  };
+  const addMusic = {
+    id: 'op-music',
+    at: 1,
+    target: 'advancedContent' as const,
+    before: base,
+    after: withMusic,
+  };
+  const addCut = {
+    id: 'op-cut',
+    at: 2,
+    target: 'edit' as const,
+    before: null,
+    after: cut,
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+  };
+  const docBefore = replayReviewHistory([addMusic, addCut], 2, workspace.source, base);
+  const projected = applyReviewOperation(
+    docBefore,
+    { ...addCut, id: 'proj', before: cut, after: null },
+    workspace.source
+  );
+  const mixedOp = {
+    ...createReviewTimelineDeleteOperation({
+      id: 'op-mixed',
+      at: 3,
+      edits: [cut],
+      before: projected.advancedContent,
+      after: {
+        ...projected.advancedContent,
+        audio: { ...projected.advancedContent.audio, music: [] },
+      },
+    })!,
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+  };
+  const input: VideoWorkspace = {
+    ...workspace,
+    history: [addMusic, addCut, mixedOp],
+    cursor: 2,
+  };
+
+  expect(collectReviewAssetReferences(input)).toContain('project-asset:music-old');
+  const portable = await readVideoReviewForBackup({
+    aggregateId: input.aggregateId,
+    sourceAssetId: input.sourceAssetId,
+    db: snapshotDatabase(workspaceStorageHead(input, []), undefined, workspaceStorageRows(input)),
+  });
+  expect(portable).toBeDefined();
+  const encoded = encodePortableReviewAssetRefs(portable!);
+  expect(() => assertPortableReviewAssetRefs(encoded.workspace)).not.toThrow();
+
+  const restored = prepareVideoReviewRestore({
+    review: portable!,
+    sourceAggregateId: input.aggregateId,
+    targetAggregateId: 'recording:restored',
+    sourceAssetId: 'restored-source',
+    assetIdMap: new Map([['music-old', 'music-new']]),
+  });
+  expect(collectReviewAssetReferences(restored.workspace)).toEqual(
+    new Set(['project-asset:music-new'])
+  );
+  expect(restored.workspace.cursor).toBe(2);
+  const redone = replayReviewHistory(
+    restored.workspace.history,
+    3,
+    restored.workspace.source,
+    reviewAdvancedContentBaseline(restored.workspace.advanced)
+  );
+  expect(redone.edits).toEqual([]);
+  expect(redone.advancedContent.audio.music).toEqual([]);
+
+  // Stripping the only removed asset downgrades timelineDeleteBatch to edit so replay stays valid.
+  const stripped = stripReviewAssetReference(restored.workspace, 'project-asset:music-new', 10);
+  expect(collectReviewAssetReferences(stripped).size).toBe(0);
+  expect(stripped.history.map((op) => op.target)).toEqual(['edit', 'edit']);
+  const strippedRedone = replayReviewHistory(
+    stripped.history,
+    stripped.history.length,
+    stripped.source,
+    reviewAdvancedContentBaseline(stripped.advanced)
+  );
+  expect(strippedRedone.edits).toEqual([]);
+});
+
+it('exports physical format 6 with ordinal -1 and draft as logical format 4 portable backup', async () => {
+  const baseAdvanced = createQuickEditAdvancedState();
+  const advanced = {
+    ...baseAdvanced,
+    ui: {
+      ...baseAdvanced.ui,
+      mode: 'advanced' as const,
+      liveSeekEnabled: false,
+      tracks: { actions: true, zoom: true, audio: true },
+    },
+    recoveryV1: JSON.stringify({ note: 'portable-ui' }),
+  };
+  const input: VideoWorkspace = {
+    ...workspace,
+    generation: 'local-f6-gen',
+    sourceMediaId: 'media:original',
+    formatVersion: 4,
+    project: {
+      name: 'Format 6 portable',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2, trashedAt: 3 },
+    },
+    baseline: {
+      annotations: [{ id: 'base', text: 'Base note', anchor: { kind: 'point', time: 0.5 } }],
+      edits: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(advanced),
+    },
+    advanced,
+    cursor: 1,
+    history: [
+      {
+        id: 'op-applied',
+        at: 1,
+        target: 'annotation',
+        before: null,
+        after: { id: 'applied', text: 'Applied note', anchor: { kind: 'point', time: 1 } },
+      },
+      {
+        id: 'op-redo',
+        at: 2,
+        target: 'annotation',
+        before: null,
+        after: { id: 'redo', text: 'Redo note', anchor: { kind: 'point', time: 1.5 } },
+      },
+    ],
+  };
+  const head = workspaceStorageHead(input, ['indexed:v1'], 0);
+  const rows = workspaceStorageRows(input, 0);
+  expect(head.formatVersion).toBe(7);
+  expect(head.hasEffectSnapshotsRow).toBe(false);
+
+  const exported = await readVideoReviewForBackup({
+    aggregateId: input.aggregateId,
+    sourceAssetId: input.sourceAssetId,
+    db: snapshotDatabase(head, draft, rows),
+  });
+  expect(exported?.workspace.formatVersion).toBe(4);
+  expect(exported?.workspace).not.toHaveProperty('sourceAssetId');
+  expect(exported?.workspace).not.toHaveProperty('generation');
+  expect(exported?.workspace).not.toHaveProperty('sourceMediaId');
+  expect(exported?.workspace).not.toHaveProperty('historyLength');
+  expect(exported?.workspace).not.toHaveProperty('historyStart');
+  expect(exported?.workspace).not.toHaveProperty('hasEffectSnapshotsRow');
+  expect(exported?.workspace).not.toHaveProperty('document');
+  expect(exported?.workspace.project).toEqual(input.project);
+  expect(exported?.workspace.baseline).toEqual(input.baseline);
+  expect(exported?.workspace.advanced.ui).toEqual(advanced.ui);
+  expect(exported?.workspace.cursor).toBe(1);
+  expect(exported?.workspace.history).toEqual(input.history);
+  expect(exported?.draft).toEqual(draft);
+
+  const encoded = encodePortableReviewAssetRefs(exported!);
+  const parsed = parsePortableVideoReview(JSON.parse(JSON.stringify(encoded)), input.aggregateId);
+  const restored = prepareVideoReviewRestore({
+    review: parsed,
+    sourceAggregateId: input.aggregateId,
+    targetAggregateId: 'recording:restored-f6',
+    sourceAssetId: 'restored-local-f6',
+  });
+  expect(restored.workspace.formatVersion).toBe(4);
+  expect(restored.workspace.project).toEqual(input.project);
+  expect(restored.workspace.baseline).toEqual(input.baseline);
+  expect(restored.workspace.advanced.ui).toEqual(advanced.ui);
+  expect(restored.workspace.history).toEqual(input.history);
+  expect(restored.workspace.cursor).toBe(1);
+  expect(restored.draft).toEqual({ ...draft, aggregateId: 'recording:restored-f6' });
+
+  const workspaces = { put: vi.fn() };
+  const drafts = { put: vi.fn(), delete: vi.fn() };
+  await putVideoReviewRestore({ review: restored, workspaces, drafts });
+  expect(workspaces.put).toHaveBeenCalledWith(
+    expect.objectContaining({
+      aggregateId: 'recording:restored-f6',
+      formatVersion: 4,
+      project: input.project,
+    })
+  );
+  expect(drafts.put).toHaveBeenCalledWith(restored.draft);
+
+  // Corrupted physical format 6 missing ordinal -1 must refuse backup instead of dropping review.
+  await expect(
+    readVideoReviewForBackup({
+      aggregateId: input.aggregateId,
+      sourceAssetId: input.sourceAssetId,
+      db: snapshotDatabase(
+        head,
+        draft,
+        rows.filter((row) => row.ordinal !== -1)
+      ),
+    })
+  ).rejects.toThrow('source');
+});
+
+it('imports format 4 portable review into physical format 6 without storageFormatVersion leakage', async () => {
+  const { createReviewWorkspaceStoreFixture } = await import('./store.test-support');
+  const { createVideoWorkspaceStore } = await import('./storage');
+  const { WORKSPACE_CURRENT_DOCUMENT_ORDINAL, WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL } =
+    await import('./storage-format');
+  const advanced = createQuickEditAdvancedState();
+  const input: VideoWorkspace = {
+    ...workspace,
+    formatVersion: 4,
+    project: {
+      name: 'Imported Format 7',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+    },
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(advanced),
+    },
+    effectSnapshots: [],
+    advanced,
+    cursor: 0,
+    history: [
+      {
+        id: 'redo-step',
+        at: 2,
+        target: 'annotation',
+        before: null,
+        after: { id: 'note-1', text: 'Retained redo', anchor: { kind: 'point', time: 1 } },
+      },
+    ],
+  };
+  const inputHead = workspaceStorageHead(input, []);
+  const inputRows = workspaceStorageRows(input);
+  const exported = await readVideoReviewForBackup({
+    aggregateId: input.aggregateId,
+    sourceAssetId: input.sourceAssetId,
+    db: snapshotDatabase(inputHead, draft, inputRows),
+  });
+  expect(exported).not.toHaveProperty('storageFormatVersion');
+  expect(exported?.workspace).not.toHaveProperty('storageFormatVersion');
+  expect(exported?.workspace).not.toHaveProperty('hasEffectSnapshotsRow');
+  expect(exported?.workspace.effectSnapshots).toEqual([]);
+  expect(JSON.stringify(exported)).not.toContain('storageFormatVersion');
+
+  // Missing ordinal -2 when hasEffectSnapshotsRow is true must block backup export.
+  await expect(
+    readVideoReviewForBackup({
+      aggregateId: input.aggregateId,
+      sourceAssetId: input.sourceAssetId,
+      db: snapshotDatabase(
+        inputHead,
+        draft,
+        inputRows.filter((row) => row.ordinal !== WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL)
+      ),
+    })
+  ).rejects.toThrow('source');
+
+  const parsed = parsePortableVideoReview(
+    JSON.parse(JSON.stringify(encodePortableReviewAssetRefs(exported!))),
+    input.aggregateId
+  );
+  const restored = prepareVideoReviewRestore({
+    review: parsed,
+    sourceAggregateId: input.aggregateId,
+    targetAggregateId: 'recording:imported-f6',
+    sourceAssetId: 'imported-local',
+  });
+  const fixture = createReviewWorkspaceStoreFixture(() => false);
+  const tx = fixture.database.transaction(
+    ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'],
+    'readwrite'
+  );
+  await putVideoReviewRestore({
+    review: restored,
+    workspaces: createVideoWorkspaceStore(tx),
+    drafts: tx.objectStore('video_workspace_drafts'),
+  });
+  await tx.done;
+  const storedHead = fixture.rows.get('video_workspaces')!.get('recording:imported-f6');
+  expect(storedHead).toMatchObject({
+    formatVersion: 7,
+    hasEffectSnapshotsRow: true,
+    historyStart: 0,
+    historyLength: 1,
+  });
+  expect(storedHead).not.toHaveProperty('storageFormatVersion');
+  expect(
+    fixture.rows
+      .get('video_workspace_history')!
+      .has(JSON.stringify(['recording:imported-f6', WORKSPACE_CURRENT_DOCUMENT_ORDINAL]))
+  ).toBe(true);
+  expect(
+    fixture.rows
+      .get('video_workspace_history')!
+      .get(JSON.stringify(['recording:imported-f6', WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL]))
+  ).toEqual({
+    aggregateId: 'recording:imported-f6',
+    ordinal: WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
+    effectSnapshots: [],
+  });
+  expect(
+    fixture.rows.get('video_workspace_history')!.get(JSON.stringify(['recording:imported-f6', 0]))
+  ).not.toHaveProperty('effectSnapshots');
 });

@@ -95,6 +95,40 @@ function renderCursor() {
 function pointer(target: Element | Window, type: string, x = 45, y = 45) {
   act(() => target.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y })));
 }
+
+it('cancels a source key drag on leaving its clip and permits editing again on return', () => {
+  const { project, params } = renderCursor();
+  const clip = project.clips.find((item) => item.type === 'VIDEO')!;
+  const other = { ...clip, id: 'later', sourceInstanceId: 'another-instance', startTime: 3 };
+  const bound = applyVideoProjectMutationPatch(project, {
+    clips: [...project.clips, other],
+    duration: 6,
+  });
+  act(() => useVideoEditorStore.getState().setProject(bound));
+  act(() => useVideoEditorStore.getState().selectCursorSegment('recorded-0'));
+  const show = (currentTime: number) =>
+    act(() =>
+      root.render(
+        <PreviewCursorPathOverlay {...params} project={bound} currentTime={currentTime} />
+      )
+    );
+  show(0.3);
+  const key = () => host.querySelector('[data-cursor-focus-key="recorded-0"]');
+  const start = key()!;
+  expect(start).toBeTruthy();
+  pointer(start, 'pointerdown', Number(start.getAttribute('cx')), Number(start.getAttribute('cy')));
+  pointer(window, 'pointermove', 60, 60);
+  show(3.25);
+  expect(key()).toBeNull();
+  pointer(window, 'pointerup');
+  expect(useVideoEditorStore.getState().projectHistory.past).toHaveLength(0);
+  show(0.4);
+  expect(key()).toBeTruthy();
+  act(() =>
+    key()!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }))
+  );
+  expect(useVideoEditorStore.getState().projectHistory.past).toHaveLength(1);
+});
 it.each(['lock', 'replacement', 'path-change'] as const)(
   'a refused cursor drag never selects an uncommitted override (%s)',
   (reason) => {

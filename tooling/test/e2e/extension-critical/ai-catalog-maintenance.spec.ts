@@ -153,7 +153,7 @@ for (const surface of ['scenario', 'connections', 'voice'] as const) {
             hold = false;
             for (const response of pending) reply(response);
             pending.clear();
-            const option = page.getByTitle('Discovered text model', { exact: true });
+            const option = page.getByRole('option', { name: 'Discovered text model', exact: true });
             await expect(option).toBeVisible();
             await expect(search).toHaveValue('Discovered');
             await expect(prompt).toHaveValue('Instructions saved during catalog maintenance.');
@@ -192,7 +192,9 @@ for (const surface of ['scenario', 'connections', 'voice'] as const) {
         await picker.click();
         const search = page.getByPlaceholder('Search model...', { exact: true });
         await search.fill('Discovered');
-        await expect(page.getByTitle('Discovered text model', { exact: true })).toHaveCount(0);
+        await expect(
+          page.getByRole('option', { name: 'Discovered text model', exact: true })
+        ).toHaveCount(0);
         await page.screenshot({
           path: info.outputPath('cached-catalog-pending.png'),
           fullPage: false,
@@ -200,7 +202,7 @@ for (const surface of ['scenario', 'connections', 'voice'] as const) {
         hold = false;
         for (const response of pending) reply(response);
         pending.clear();
-        const option = page.getByTitle('Discovered text model', { exact: true });
+        const option = page.getByRole('option', { name: 'Discovered text model', exact: true });
         await expect(option).toBeVisible();
         await expect(search).toHaveValue('Discovered');
         await expect(picker).toContainText(TEXT_MODEL_NAME);

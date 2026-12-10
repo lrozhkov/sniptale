@@ -97,6 +97,49 @@ it.each(REVIEW_SPEED_RATES)('retains the exact Gallery rate %s in linked source 
   expect(planReviewProjectTimeline(input)).toEqual(plan);
 });
 
+it('transfers mixed Freeze source-audio clocks by separating the original audio clips', () => {
+  const input = fixture(12);
+  const freeze = {
+    id: 'independent',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.98,
+    frameDuration: 0.04,
+    shiftAudio: false,
+  };
+  input.edits = [
+    freeze,
+    {
+      ...freeze,
+      id: 'together',
+      start: 8,
+      end: 8,
+      requestedStart: 8,
+      requestedEnd: 8,
+      duration: 1,
+      frameTime: 7.98,
+      shiftAudio: true,
+    },
+  ];
+  const plan = planReviewProjectTimeline(input);
+  const active = (time: number) =>
+    plan.audioClips.find((clip) => clip.startTime <= time && time < clip.startTime + clip.duration);
+  expect(getMediaClipSourceTime(active(4.5)!, 4.5)).toBeCloseTo(4.5);
+  expect(active(10.5)).toBeUndefined();
+  expect(getMediaClipSourceTime(active(11.5)!, 11.5)).toBeCloseTo(10.5);
+  expect(active(13.5)).toBeUndefined();
+  expect(plan.audioClips.every((clip) => !clip.groupId && clip.linkMode === 'DETACHED')).toBe(true);
+  expect(
+    plan.audioClips.every((clip) => clip.sourceInstanceId === plan.audioSourceInstanceId)
+  ).toBe(true);
+  expect(plan.videoClips.every((clip) => !clip.groupId && clip.muted)).toBe(true);
+  expect(plan.duration).toBe(15);
+});
+
 it('keeps template styling independent and mutes only the affected original-audio interval', () => {
   const input = fixture();
   input.video.sourceCrop = { x: 0.1, y: 0.2, width: 0.7, height: 0.6 };

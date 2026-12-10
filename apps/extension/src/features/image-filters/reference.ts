@@ -1,6 +1,80 @@
 import { compileSourceImageFilters, type SourceFilterStep, type SourceFilterTexture } from './plan';
 import { SourceImageFilterError, type SourceImageFilterSize } from './contract';
 const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value));
+
+function prepareTapAxis(size: number, step: number, stride: number) {
+  const lower = new Uint32Array(size);
+  const upper = new Uint32Array(size);
+  const fraction = new Float64Array(size);
+  for (let i = 0; i < size; i++) {
+    const position = clamp(i + step, 0, size - 1);
+    const index = Math.floor(position);
+    lower[i] = index * stride;
+    upper[i] = Math.min(index + 1, size - 1) * stride;
+    fraction[i] = position - index;
+  }
+  return { lower, upper, fraction };
+}
+
+function interpolateTap(
+  input: Float32Array,
+  left: number,
+  right: number,
+  fx: number,
+  top: number,
+  bottom: number,
+  fy: number
+): number {
+  return (
+    (input[top + left]! * (1 - fx) + input[top + right]! * fx) * (1 - fy) +
+    (input[bottom + left]! * (1 - fx) + input[bottom + right]! * fx) * fy
+  );
+}
+
+function applyKawase(
+  input: Float32Array,
+  output: Float32Array,
+  size: SourceImageFilterSize,
+  dx: number,
+  dy: number
+): void {
+  const { width, height } = size;
+  // The interpolation coordinates are shared by all pixels on an axis and by all channels.
+  const left = prepareTapAxis(width, -dx, 4);
+  const right = prepareTapAxis(width, dx, 4);
+  const top = prepareTapAxis(height, -dy, width * 4);
+  const bottom = prepareTapAxis(height, dy, width * 4);
+  for (let y = 0; y < height; y++) {
+    const topLow = top.lower[y]!;
+    const topHigh = top.upper[y]!;
+    const topFraction = top.fraction[y]!;
+    const bottomLow = bottom.lower[y]!;
+    const bottomHigh = bottom.upper[y]!;
+    const bottomFraction = bottom.fraction[y]!;
+    for (let x = 0; x < width; x++) {
+      const offset = (y * width + x) * 4;
+      const leftLow = left.lower[x]!;
+      const leftHigh = left.upper[x]!;
+      const leftFraction = left.fraction[x]!;
+      const rightLow = right.lower[x]!;
+      const rightHigh = right.upper[x]!;
+      const rightFraction = right.fraction[x]!;
+      for (let c = 0; c < 4; c++) {
+        const l0 = leftLow + c;
+        const l1 = leftHigh + c;
+        const r0 = rightLow + c;
+        const r1 = rightHigh + c;
+        output[offset + c] =
+          (interpolateTap(input, l0, l1, leftFraction, topLow, topHigh, topFraction) +
+            interpolateTap(input, r0, r1, rightFraction, topLow, topHigh, topFraction) +
+            interpolateTap(input, l0, l1, leftFraction, bottomLow, bottomHigh, bottomFraction) +
+            interpolateTap(input, r0, r1, rightFraction, bottomLow, bottomHigh, bottomFraction)) /
+          4;
+      }
+    }
+  }
+}
+
 /** Independent straight-RGBA adapter for static images and conformance, with no browser or timeline clock. */
 export function applySourceImageFilters(
   data: Uint8ClampedArray,
@@ -55,20 +129,20 @@ export function applySourceImageFilters(
       base = texture(step.base),
       output = scratch[step.output]!,
       p = step.values;
+    if (step.kind === 'kawase') {
+      applyKawase(
+        input,
+        output,
+        { width, height },
+        (p[0]! * width) / logical.width,
+        (p[0]! * height) / logical.height
+      );
+      return;
+    }
     for (let y = 0; y < height; y++)
       for (let x = 0; x < width; x++) {
         const offset = (y * width + x) * 4;
-        if (step.kind === 'kawase') {
-          const dx = (p[0]! * width) / logical.width,
-            dy = (p[0]! * height) / logical.height;
-          for (let c = 0; c < 4; c++)
-            output[offset + c] =
-              (tap(input, x - dx, y - dy, c) +
-                tap(input, x + dx, y - dy, c) +
-                tap(input, x - dx, y + dy, c) +
-                tap(input, x + dx, y + dy, c)) /
-              4;
-        } else if (step.kind === 'monochrome' || step.kind === 'sepia') {
+        if (step.kind === 'monochrome' || step.kind === 'sepia') {
           const r = input[offset]!,
             g = input[offset + 1]!,
             b = input[offset + 2]!,
@@ -170,10 +244,13 @@ export function applySourceImageFilters(
           for (let c = 0; c < 4; c++)
             output[offset + c] = base[offset + c]! * (1 - p[0]!) + input[offset + c]! * p[0]!;
         else {
-          const color = [0, 1, 2].map((c) => clamp(base[offset + c]! + input[offset + c]! * p[0]!));
-          const alpha = Math.max(base[offset + 3]!, ...color);
-          for (let c = 0; c < 3; c++)
-            output[offset + c] = base[offset + c]! * (1 - p[1]!) + color[c]! * p[1]!;
+          const r = clamp(base[offset]! + input[offset]! * p[0]!);
+          const g = clamp(base[offset + 1]! + input[offset + 1]! * p[0]!);
+          const b = clamp(base[offset + 2]! + input[offset + 2]! * p[0]!);
+          const alpha = Math.max(base[offset + 3]!, r, g, b);
+          output[offset] = base[offset]! * (1 - p[1]!) + r * p[1]!;
+          output[offset + 1] = base[offset + 1]! * (1 - p[1]!) + g * p[1]!;
+          output[offset + 2] = base[offset + 2]! * (1 - p[1]!) + b * p[1]!;
           output[offset + 3] = base[offset + 3]! * (1 - p[1]!) + alpha * p[1]!;
         }
       }

@@ -1,9 +1,13 @@
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Search } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { forwardRef, useContext } from 'react';
 import { CommandPressScope } from '../control-language/press';
 import type { CSSProperties, Ref, ReactNode } from 'react';
 import { useFloatingSurfaceWheelContainment } from '../floating-interactions/wheel';
+import {
+  isFloatingCompositionKey,
+  setFloatingInputComposing,
+} from '../floating-interactions/dismissal';
 import { mergeFloatingInteractionLayerStyle } from '../floating-interactions/placement';
 import { mergeThemeScopedStyle, resolveThemeSafePortalTarget } from '../theme/safe-portal';
 import type { AppTheme } from '../theme/types';
@@ -22,6 +26,7 @@ import type {
   ProductSelectMenuProps,
   ProductSelectOption,
   ProductSelectProps,
+  ProductSelectTriggerDomProps,
   ProductSelectTriggerProps,
 } from './types';
 
@@ -30,7 +35,11 @@ export type { ProductSelectOption, ProductSelectProps } from './types';
 interface ProductSelectMenuLayerProps {
   controlSize: 'sm' | 'md';
   menuClassName: string;
-  options: readonly ProductSelectOption<string>[];
+  searchable: boolean;
+  searchAction: ProductSelectProps['searchAction'];
+  searchAriaLabel: string | undefined;
+  searchEmptyLabel: string | undefined;
+  searchPlaceholder: string | undefined;
   selectState: ReturnType<typeof useProductSelectController<ProductSelectOption<string>>>;
   value: string;
 }
@@ -43,23 +52,14 @@ interface ProductSelectShellProps {
   dataUi: string | undefined;
   disabled: boolean;
   menuClassName: string;
-  options: readonly ProductSelectOption<string>[];
   placeholder: string | undefined;
+  searchable: boolean;
+  searchAction: ProductSelectProps['searchAction'];
+  searchAriaLabel: string | undefined;
+  searchEmptyLabel: string | undefined;
+  searchPlaceholder: string | undefined;
   selectState: ReturnType<typeof useProductSelectController<ProductSelectOption<string>>>;
-  triggerProps: Omit<
-    ProductSelectProps<string>,
-    | 'containerClassName'
-    | 'controlSize'
-    | 'dataUi'
-    | 'menuClassName'
-    | 'menuPlacement'
-    | 'menuWidth'
-    | 'menuScrollable'
-    | 'onChange'
-    | 'options'
-    | 'placeholder'
-    | 'value'
-  >;
+  triggerProps: ProductSelectTriggerDomProps<string>;
   triggerRef: Ref<HTMLButtonElement>;
   value: string;
 }
@@ -128,18 +128,25 @@ function renderProductSelectMenuOption<T extends string = string>(
   index: number
 ) {
   const isSelected = option.value === props.value;
+  const isActive = props.searchable && props.activeIndex === index;
 
   return (
     <ProductSelectMenuOption
       key={`option:${option.value}`}
       className={getProductSelectOptionClassName({
         controlSize: props.controlSize,
+        isActive,
         isDisabled: Boolean(option.disabled),
         isSelected,
       })}
+      isActive={isActive}
       isSelected={isSelected}
       label={option.label}
       onSelect={() => props.onSelect(option)}
+      {...(props.searchable
+        ? { id: `${props.menuId}-option-${index}`, tabIndex: -1, preserveInputFocus: true }
+        : {})}
+      {...(option.renderMenuLabel ? { renderMenuLabel: option.renderMenuLabel } : {})}
       {...(typeof option.description === 'undefined' ? {} : { description: option.description })}
       {...(typeof option.disabled === 'undefined' ? {} : { disabled: option.disabled })}
       {...(typeof option.icon === 'undefined' ? {} : { icon: option.icon })}
@@ -190,6 +197,130 @@ function renderProductSelectMenuItems<T extends string>(props: ProductSelectMenu
   return items;
 }
 
+function ProductSelectSearchField<T extends string = string>(props: {
+  activeOptionId: string | undefined;
+  listboxId: string;
+  onSearchChange: ProductSelectMenuProps<T>['onSearchChange'];
+  onSearchKeyDown: ProductSelectMenuProps<T>['onSearchKeyDown'];
+  searchAriaLabel: string | undefined;
+  searchInputRef: ProductSelectMenuProps<T>['searchInputRef'];
+  searchPlaceholder: string | undefined;
+  searchQuery: string;
+}) {
+  const accessibleLabel = props.searchAriaLabel ?? props.searchPlaceholder;
+
+  return (
+    <div className="sniptale-select-search">
+      <Search className="sniptale-select-search-icon" aria-hidden="true" />
+      <input
+        ref={props.searchInputRef}
+        type="text"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={true}
+        aria-controls={props.listboxId}
+        {...(props.activeOptionId === undefined
+          ? {}
+          : { 'aria-activedescendant': props.activeOptionId })}
+        {...(accessibleLabel === undefined ? {} : { 'aria-label': accessibleLabel })}
+        {...(props.searchPlaceholder === undefined ? {} : { placeholder: props.searchPlaceholder })}
+        value={props.searchQuery}
+        onChange={(event) => props.onSearchChange(event.currentTarget.value)}
+        onKeyDown={props.onSearchKeyDown}
+        onCompositionStart={(event) => setFloatingInputComposing(event.currentTarget, true)}
+        onCompositionEnd={(event) => setFloatingInputComposing(event.currentTarget, false)}
+        onBlur={(event) => setFloatingInputComposing(event.currentTarget, false)}
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        className="sniptale-select-search-input"
+      />
+    </div>
+  );
+}
+
+function renderSearchableMenuContent<T extends string = string>(props: ProductSelectMenuProps<T>) {
+  const listboxId = `${props.menuId}-listbox`;
+  const activeOptionId =
+    props.activeIndex >= 0 && props.activeIndex < props.options.length
+      ? `${props.menuId}-option-${props.activeIndex}`
+      : undefined;
+
+  return (
+    <>
+      <div className="sniptale-select-search-row">
+        <ProductSelectSearchField
+          activeOptionId={activeOptionId}
+          listboxId={listboxId}
+          onSearchChange={props.onSearchChange}
+          onSearchKeyDown={(event) => {
+            if (
+              props.searchAction &&
+              event.key === 'Tab' &&
+              !event.shiftKey &&
+              !isFloatingCompositionKey(event.nativeEvent) &&
+              event.keyCode !== 229
+            ) {
+              event.preventDefault();
+              event.currentTarget
+                .closest('.sniptale-select-search-row')
+                ?.querySelector<HTMLButtonElement>('.sniptale-select-search-action')
+                ?.focus();
+              return;
+            }
+            props.onSearchKeyDown(event);
+          }}
+          searchAriaLabel={props.searchAriaLabel}
+          searchInputRef={props.searchInputRef}
+          searchPlaceholder={props.searchPlaceholder}
+          searchQuery={props.searchQuery}
+        />
+        {props.searchAction ? (
+          <button
+            type="button"
+            aria-label={props.searchAction.label}
+            title={props.searchAction.label}
+            className="sniptale-select-search-action sniptale-focus-ring"
+            onClick={(event) => {
+              props.searchAction?.onClick(event);
+              props.onClose(true);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                props.onClose(true);
+              } else if (event.key === 'Tab' && event.shiftKey) {
+                event.preventDefault();
+                props.searchInputRef.current?.focus({ preventScroll: true });
+              } else if (event.key === 'Tab') {
+                props.onClose('sequential');
+              }
+            }}
+          >
+            {props.searchAction.icon}
+          </button>
+        ) : null}
+      </div>
+      <div
+        id={listboxId}
+        role="listbox"
+        aria-label={props.searchAriaLabel}
+        className="sniptale-select-options"
+      >
+        {props.options.length > 0 ? (
+          renderProductSelectMenuItems(props)
+        ) : props.searchEmptyLabel ? (
+          <div className="sniptale-select-empty" role="status">
+            {props.searchEmptyLabel}
+          </div>
+        ) : null}
+      </div>
+    </>
+  );
+}
+
 function ProductSelectMenu<T extends string = string>(props: ProductSelectMenuProps<T>) {
   const compact = useContext(CommandPressScope);
   const menuRef = useFloatingSurfaceWheelContainment(props.menuRef);
@@ -197,7 +328,7 @@ function ProductSelectMenu<T extends string = string>(props: ProductSelectMenuPr
     <div
       id={props.menuId}
       ref={menuRef}
-      role="listbox"
+      {...(props.searchable ? {} : { role: 'listbox' })}
       data-floating-ui-root="true"
       data-theme={props.portalTheme ?? undefined}
       style={resolveProductSelectPortalStyle(props.portalStyle, props.portalTheme)}
@@ -205,11 +336,12 @@ function ProductSelectMenu<T extends string = string>(props: ProductSelectMenuPr
         getProductSelectMenuClassName({
           controlSize: props.controlSize,
           menuClassName: props.menuClassName,
+          searchable: props.searchable,
         }),
         compact && 'sniptale-compact-workspace'
       )}
     >
-      {renderProductSelectMenuItems(props)}
+      {props.searchable ? renderSearchableMenuContent(props) : renderProductSelectMenuItems(props)}
     </div>
   );
 }
@@ -234,17 +366,28 @@ function ProductSelectMenuLayer(props: ProductSelectMenuLayerProps) {
 
   const menu = (
     <ProductSelectMenu
+      activeIndex={props.selectState.state.activeIndex}
       controlSize={props.controlSize}
       menuClassName={props.menuClassName}
       menuId={props.selectState.state.menuId}
       menuRef={props.selectState.overlay.menuRef}
+      onClose={props.selectState.controls.closeMenu}
       onOptionKeyDown={props.selectState.controls.handleOptionKeyDown}
       onOptionMouseEnter={props.selectState.controls.setActiveIndex}
+      onSearchChange={props.selectState.controls.handleSearchChange}
+      onSearchKeyDown={props.selectState.controls.handleSearchKeyDown}
       onSelect={props.selectState.controls.handleSelect}
-      options={props.options}
+      options={props.selectState.state.visibleOptions}
       optionRefs={props.selectState.overlay.optionRefs}
       portalStyle={props.selectState.overlay.portalStyle}
       portalTheme={props.selectState.overlay.portalTheme}
+      searchable={props.searchable}
+      searchAction={props.searchAction}
+      searchAriaLabel={props.searchAriaLabel}
+      searchEmptyLabel={props.searchEmptyLabel}
+      searchInputRef={props.selectState.overlay.searchInputRef}
+      searchPlaceholder={props.searchPlaceholder}
+      searchQuery={props.selectState.state.searchQuery}
       value={props.value}
     />
   );
@@ -276,6 +419,12 @@ function useProductSelectShellProps(
     onChange,
     options,
     placeholder,
+    searchable = false,
+    searchAction,
+    restoreFocusOnSelect,
+    searchAriaLabel,
+    searchEmptyLabel,
+    searchPlaceholder,
     controlSize = 'md',
     value,
     ...triggerProps
@@ -286,6 +435,8 @@ function useProductSelectShellProps(
     ...(menuWidth === undefined ? {} : { menuWidth }),
     onChange,
     options,
+    ...(restoreFocusOnSelect === undefined ? {} : { restoreFocusOnSelect }),
+    searchable,
     value,
   });
   const handleTriggerKeyDown = createProductSelectTriggerKeyDown(
@@ -305,8 +456,20 @@ function useProductSelectShellProps(
       menuClassName,
       !menuScrollable && 'sniptale-select-menu-overflow-visible'
     ),
-    options,
     placeholder,
+    searchable,
+    searchAction,
+    searchAriaLabel: searchable
+      ? searchAriaLabel?.trim() ||
+        searchPlaceholder?.trim() ||
+        ariaLabel?.trim() ||
+        triggerProps.title?.trim() ||
+        placeholder?.trim() ||
+        selectState.state.selectedOption?.label.trim() ||
+        'Search options'
+      : searchAriaLabel,
+    searchEmptyLabel,
+    searchPlaceholder,
     selectState: {
       ...selectState,
       controls: {
@@ -329,7 +492,11 @@ function ProductSelectShell(props: ProductSelectShellProps) {
     >
       <ProductSelectTrigger
         ariaLabel={props.ariaLabel}
-        ariaControls={props.selectState.state.menuId}
+        ariaControls={
+          props.searchable
+            ? `${props.selectState.state.menuId}-listbox`
+            : props.selectState.state.menuId
+        }
         className={props.className}
         controlSize={props.controlSize}
         disabled={props.disabled}
@@ -344,7 +511,11 @@ function ProductSelectShell(props: ProductSelectShellProps) {
       <ProductSelectMenuLayer
         controlSize={props.controlSize}
         menuClassName={props.menuClassName}
-        options={props.options}
+        searchable={props.searchable}
+        searchAction={props.searchAction}
+        searchAriaLabel={props.searchAriaLabel}
+        searchEmptyLabel={props.searchEmptyLabel}
+        searchPlaceholder={props.searchPlaceholder}
         selectState={props.selectState}
         value={props.value}
       />

@@ -176,6 +176,7 @@
     position: absolute;
     width: 1px;
     height: 16px;
+    max-height: calc(100% - 4px);
     left: 50%;
     top: 50%;
     transform: translate(-50%, -50%);
@@ -389,4 +390,64 @@
 .review-timeline-item[data-drag-edge='split'] .review-transition-split {
   opacity: 1;
   pointer-events: auto;
+}
+
+.review-cut-transition-wing {
+  position: absolute;
+  z-index: 7;
+  pointer-events: none;
+  border: 0;
+  background: transparent;
+}
+
+.review-cut-transition-wing::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  inset-inline: 0;
+  height: 2px;
+  transform: translateY(-50%);
+  background: var(--sniptale-color-accent);
+  pointer-events: none;
+}
+
+.review-cut-transition-handle {
+  position: absolute;
+  z-index: 8;
+  width: 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.review-cut-transition-handle::before {
+  position: absolute;
+  top: 50%;
+  inset-inline-start: 50%;
+  width: 4px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+  border-radius: 2px;
+  background: var(--sniptale-color-accent);
+  content: '';
+  pointer-events: none;
+}
+
+.review-cut-transition-handle:enabled:hover::before,
+.review-cut-transition-handle[data-dragging='true']::before {
+  height: 18px;
+  background: var(--sniptale-color-accent-emphasis);
+}
+
+.review-cut-transition-handle:focus-visible {
+  outline: 2px solid var(--sniptale-color-field-focus);
+  outline-offset: -1px;
+  border-radius: 3px;
+}
+
+.review-cut-transition-handle:disabled {
+  cursor: default;
+  opacity: 0.4;
 }

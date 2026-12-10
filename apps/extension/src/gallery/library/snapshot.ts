@@ -6,7 +6,7 @@ import { runStorageStartupPhase } from '../../composition/persistence/infrastruc
 import { readMediaLibraryCatalog } from '../../composition/persistence/media-library/index.library.ts';
 import { listVideoProjects } from '../../composition/persistence/projects/index';
 import { listScenarioExportRecordsByProject } from '../../composition/persistence/scenario/store/project-records/exports';
-import { listScenarioProjectSummaries } from '../../composition/persistence/scenario/store/project-records/index';
+import { listCommittedScenarioCatalogue } from '../../composition/persistence/scenario/projects';
 import {
   getStorageEstimateInfo,
   type StorageEstimateInfo,
@@ -89,12 +89,12 @@ async function readGalleryLibrarySnapshot(options: GalleryLibrarySnapshotOptions
     runStorageStartupPhase('gallery-media-list', () =>
       readMediaLibraryCatalog({ includeProjectRetained: true })
     ),
-    runStorageStartupPhase('gallery-scenario-list', () =>
-      listScenarioProjectSummaries({ recoverPublications: false })
-    ),
+    runStorageStartupPhase('gallery-scenario-list', listCommittedScenarioCatalogue),
     runStorageStartupPhase('gallery-video-project-list', listVideoProjects),
     runStorageStartupPhase('gallery-presentations', listAggregatePresentations),
-    runStorageStartupPhase('gallery-image-project-list', listImageWorkspaceProjectSummaries),
+    runStorageStartupPhase('gallery-image-project-list', () =>
+      listImageWorkspaceProjectSummaries(options.signal ? { signal: options.signal } : undefined)
+    ),
     runStorageStartupPhase('gallery-quick-edit-project-list', listVideoWorkspaceSummaries),
     options.includeRemote === false
       ? { items: [], unavailable: false }

@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { withIndexedRowProjections } from './indexed-row-projections';
-import { ROW_REFERENCE_FIELD } from './row-index-contract';
+import { ROW_REFERENCE_FIELD, UNKNOWN_HISTORY_REFERENCES } from './row-index-contract';
 
 function databaseFixture() {
   const rows = new Map<string, unknown>();
@@ -428,6 +428,10 @@ it('routes workspace shortcut deletion and erasure through their scoped native s
 
 it('aborts a failed serialized workspace write and rejects queued reads without issuing requests', async () => {
   const f = nativeHandlesFixture();
+  const headsStore = { ...f.source, name: 'video_workspaces', get: vi.fn(async () => undefined) };
+  f.rawTx.objectStore.mockImplementation((name: string) =>
+    name === 'video_workspaces' ? headsStore : f.source
+  );
   const failed = Promise.withResolvers<string>();
   f.source.put.mockReturnValue(failed.promise);
   f.rawTx.abort.mockImplementation(() => {
@@ -443,6 +447,7 @@ it('aborts a failed serialized workspace write and rejects queued reads without 
   await expect(write).rejects.toBe(reason);
   await expect(read).rejects.toBe(reason);
   expect(f.rawTx.abort).toHaveBeenCalledOnce();
+  expect(headsStore.get).toHaveBeenCalledWith('review');
   expect(f.source.get).not.toHaveBeenCalled();
 });
 
@@ -454,4 +459,125 @@ it('refuses invalid native index and iterator handles before using them', () => 
   expect(() => store.index('retentionReferenceKeys')).toThrow('Invalid native index handle');
   expect(() => store.iterate()).toThrow('Invalid native iterator');
   expect(f.source.put).not.toHaveBeenCalled();
+});
+
+it('pairs Image write stores and preserves the single-store transaction handle', async () => {
+  const f = nativeHandlesFixture();
+  const rwTx = f.db.transaction('image_workspaces', 'readwrite');
+  expect(f.raw.transaction).toHaveBeenLastCalledWith(
+    ['image_workspaces', 'image_workspace_summaries'],
+    'readwrite',
+    undefined
+  );
+  expect(Reflect.get(rwTx, 'store')).toBe(rwTx.objectStore('image_workspaces'));
+
+  f.db.transaction(['image_workspaces', 'image_workspace_summaries'], 'readwrite');
+  expect(f.raw.transaction).toHaveBeenLastCalledWith(
+    ['image_workspaces', 'image_workspace_summaries'],
+    'readwrite',
+    undefined
+  );
+
+  const roTx = f.db.transaction('image_workspaces');
+  expect(f.raw.transaction).toHaveBeenLastCalledWith(['image_workspaces'], 'readonly', undefined);
+  expect(Reflect.get(roTx, 'store')).toBe(roTx.objectStore('image_workspaces'));
+
+  await f.db.delete('image_workspaces', 'project-1');
+  expect(f.raw.transaction).toHaveBeenLastCalledWith(
+    ['image_workspaces', 'image_workspace_summaries'],
+    'readwrite'
+  );
+  expect(f.source.delete).toHaveBeenCalledTimes(2);
+
+  await f.db.clear('image_workspaces');
+  expect(f.raw.transaction).toHaveBeenLastCalledWith(
+    ['image_workspaces', 'image_workspace_summaries'],
+    'readwrite'
+  );
+  expect(f.source.clear).toHaveBeenCalledTimes(2);
+});
+
+it('refuses direct mutations on image_workspace_summaries through shortcuts, transactions, and cursors', async () => {
+  const f = nativeHandlesFixture();
+  const summary = { aggregateId: 'forged' };
+  await expect(f.db.put('image_workspace_summaries', summary)).rejects.toThrow(
+    'canonical image workspace writer'
+  );
+  await expect(f.db.add('image_workspace_summaries', summary)).rejects.toThrow(
+    'canonical image workspace writer'
+  );
+  await expect(f.db.delete('image_workspace_summaries', 'forged')).rejects.toThrow(
+    'canonical image workspace writer'
+  );
+  await expect(f.db.clear('image_workspace_summaries')).rejects.toThrow(
+    'canonical image workspace writer'
+  );
+  expect(f.raw.transaction).not.toHaveBeenCalled();
+
+  const tx = f.db.transaction('image_workspace_summaries', 'readwrite');
+  const store = tx.objectStore('image_workspace_summaries');
+  expect(() => store.put(summary)).toThrow('canonical image workspace writer');
+  expect(() => store.add(summary)).toThrow('canonical image workspace writer');
+  expect(() => store.delete('forged')).toThrow('canonical image workspace writer');
+  expect(() => store.clear()).toThrow('canonical image workspace writer');
+
+  const cursor = await store.openCursor();
+  expect(() => cursor?.update(summary)).toThrow('canonical image workspace writer');
+  expect(() => cursor?.delete()).toThrow('canonical image workspace writer');
+  expect(f.source.put).not.toHaveBeenCalled();
+  expect(f.source.add).not.toHaveBeenCalled();
+  expect(f.source.delete).not.toHaveBeenCalled();
+  expect(f.source.clear).not.toHaveBeenCalled();
+});
+
+it('keeps untrusted direct workspace writes conservative with unknown history references', async () => {
+  const tables = new Map<string, Map<string, unknown>>([
+    ['video_workspaces', new Map()],
+    ['video_workspace_history', new Map()],
+  ]);
+  const db = withIndexedRowProjections({
+    transaction: () => ({
+      done: Promise.resolve(),
+      abort: () => undefined,
+      objectStore: (name: string) => ({
+        get: async (key: IDBValidKey) => structuredClone(tables.get(name)!.get(String(key))),
+        index: () => ({
+          getAll: async (id: IDBValidKey) =>
+            structuredClone(
+              [...tables.get(name)!.values()].filter((r) => isRecord(r) && r['aggregateId'] === id)
+            ),
+        }),
+        put: async (value: unknown) => {
+          if (!isRecord(value) || typeof value['aggregateId'] !== 'string')
+            throw new Error('Bad row');
+          const key =
+            name === 'video_workspace_history'
+              ? JSON.stringify([value['aggregateId'], value['ordinal']])
+              : value['aggregateId'];
+          tables.get(name)!.set(key, structuredClone(value));
+          return key;
+        },
+        openCursor: async () => null,
+      }),
+    }),
+    put: async (_name: string, _value: unknown) => '',
+    get: async (name: string, key: string): Promise<unknown> =>
+      structuredClone(tables.get(name)!.get(key)),
+  });
+  await db.put('video_workspace_history', { aggregateId: 'review', ordinal: 0, advanced: {} });
+  expect(tables.get('video_workspace_history')!.get('["review",0]')).toHaveProperty(
+    ROW_REFERENCE_FIELD,
+    [UNKNOWN_HISTORY_REFERENCES]
+  );
+  await db.put('video_workspaces', {
+    aggregateId: 'review',
+    formatVersion: 5,
+    historyStart: 0,
+    historyLength: 1,
+    [ROW_REFERENCE_FIELD]: ['media:forged'],
+  });
+  expect(tables.get('video_workspaces')!.get('review')).toHaveProperty(ROW_REFERENCE_FIELD, [
+    UNKNOWN_HISTORY_REFERENCES,
+  ]);
+  expect(await db.get('video_workspaces', 'review')).not.toHaveProperty(ROW_REFERENCE_FIELD);
 });

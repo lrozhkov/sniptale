@@ -139,7 +139,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 
 | Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
 | --- | --- | --- | --- |
-| `apps/extension/public/video-effects/animations/frame.sniptale-animation.json` | https://github.com/googlefonts/golos-text | `17bb58fb69aec2dfb047a2ebf52534023e9b688c97a6b7ac795b0a72912c2063` | `d4a52d535d3fc657ca5387b8ec97bcfdde6e8dae2b8e0e8f29871477c18a42a3` |
+| `apps/extension/public/video-effects/animations/frame.sniptale-animation.json` | https://github.com/googlefonts/golos-text | `17bb58fb69aec2dfb047a2ebf52534023e9b688c97a6b7ac795b0a72912c2063` | `9a429d98472d0f19a8e1e4a05d67fda88afb8c45c858fc384ad2a0e71bc0b860` |
 | `apps/extension/src/features/video/project/effect-bundle/fixtures/retained/callout.sniptale-animation.json` | https://github.com/googlefonts/golos-text | `17bb58fb69aec2dfb047a2ebf52534023e9b688c97a6b7ac795b0a72912c2063` | `7638aac7a193c14792950668081a780685c2995a12206e4b446c5c600ef17cce` |
 
 ## Klecks raster algorithms
@@ -150,15 +150,14 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text: [`apps/extension/src/editor/raster-editing/vendor/LICENSE`](apps/extension/src/editor/raster-editing/vendor/LICENSE)
 - License SHA-256: `0234a0861b38c1f3c9198b0f048a1b713bf3b1b198b5cced343acc7335b90785`
 - Notice text: [`apps/extension/src/editor/raster-editing/vendor/NOTICE.txt`](apps/extension/src/editor/raster-editing/vendor/NOTICE.txt)
-- Notice SHA-256: `180a6efecad16728850abc3a2c9e630eb445b16137e0e6ed8cee29673aed8a03`
+- Notice SHA-256: `ba515908e666c7cd27a228cfdbcdf71fba24d3a8ca81bde735316cb1ce148ac4`
 - Provenance record: [`apps/extension/src/editor/raster-editing/vendor/provenance.json`](apps/extension/src/editor/raster-editing/vendor/provenance.json)
-- Provenance SHA-256: `9c26643f25e139be15f954e8200cde51cfd036b1e97601ff797b9acc8b8f45cc`
-- Local changes: Sniptale extracts flood-fill, Bezier, and stamp-spacing algorithms with their required helpers. It adds typed source geometry, bounded reads, and row-safe growth. It adds immutable retained planes, independent hardness, Restore mode, selection clipping, and crop clipping. It removes upstream UI, Canvas, pressure, and history dependencies. It adds source-over paint with explicit color and opacity, and incremental preview patches.
+- Provenance SHA-256: `b0f3ec6950dbf90d2864d2b9f1d27edab3ad560c107cff3a29aa2fd8246e8a1d`
+- Local changes: Sniptale adapts flood fill for typed source geometry, bounded reads, and row-safe growth. The brush uses immutable source planes, independent hardness, Restore mode, selection and crop clipping, and source-over paint with color alpha. It sweeps a circle between pointer samples and updates the affected preview region.
 
 | Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
 | --- | --- | --- | --- |
-| `apps/extension/src/editor/raster-editing/brush.ts` | https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/klecks/brushes/eraser-brush.ts | `9aa231d02d555a3a13976a22ad74ce0f2f24c0e98e8e741c3f78971206dbb007` | `9e44f82752bfcdc8ef3dc0783194b116c7cb8c7831c8757c00ca13579954ed93` |
-| `apps/extension/src/editor/raster-editing/vendor/bezier-line.ts` | https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/bb/math/line.ts | `6336d91fcc70507bb67765310b7bbb3d6e77bbb316e0c0ff9fb443444c6815d0` | `52cf50f07c10807a44b8b3b36a1738f0e5ee9b96a9bc1e1a4e7fe21efa7b6568` |
+| `apps/extension/src/editor/raster-editing/brush.ts` | https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/klecks/brushes/eraser-brush.ts | `9aa231d02d555a3a13976a22ad74ce0f2f24c0e98e8e741c3f78971206dbb007` | `006cff216f6b04b4653345ccb066c06975fb08b7c14876953ac5400b5f55fa75` |
 | `apps/extension/src/editor/raster-editing/vendor/flood-fill.ts` | https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/klecks/image-operations/flood-fill.ts | `c571c4fbc0ff4f4f1df1aedd01af02aadabc7226af187d1001fd26487875a5c0` | `c6ddb53f4aaee036d8395d948db7f66ad1d0b12c614270aa2fc625dceaa8941c` |
 
 ## cormorantgaramond renamed static Lottie fonts
@@ -176,7 +175,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 
 | Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
 | --- | --- | --- | --- |
-| `apps/extension/public/video-effects/animations/interview-center.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/cormorantgaramond | `b20b7d9626dd956b2c5e558692ad328b1f19e3275e2782db4fa07670d83f35e0` | `4a5cbfe04c12fab3543faa7a7d5cc9720d72957e28b0f6cad73fc4cdea92a7be` |
+| `apps/extension/public/video-effects/animations/interview-center.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/cormorantgaramond | `b20b7d9626dd956b2c5e558692ad328b1f19e3275e2782db4fa07670d83f35e0` | `0535a83e3cca5bceae52f19f1405c9611c19a8ef921e49e19b60fc5b0c5418fe` |
 
 ## inter renamed static Lottie fonts
 
@@ -193,14 +192,14 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 
 | Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
 | --- | --- | --- | --- |
-| `apps/extension/public/video-effects/animations/arrow.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `79f181cc9688ba40a2c8f909ce676cf20720083d42dedc5879819b33367b4ed0` |
-| `apps/extension/public/video-effects/animations/chapters.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `5dd4bdd697fa9448c61c29a2644991ba4206932f7b20ab7871fcaf900ba5f156` |
-| `apps/extension/public/video-effects/animations/interview-center.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `4a5cbfe04c12fab3543faa7a7d5cc9720d72957e28b0f6cad73fc4cdea92a7be` |
-| `apps/extension/public/video-effects/animations/interview-rule.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `e2451fec7f6b7b4e045ff89f7f6eed80cf5fa28884254c281f1d6e883a90bec5` |
-| `apps/extension/public/video-effects/animations/interview-tag.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `7b91ef1e0b0bb3d21852ef0b11277a21398afd577d758382d4995eab0383114d` |
-| `apps/extension/public/video-effects/animations/leader-labels.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `d0dce7cc72a7200002e8f1e707228af11e5f8062fb42bd17e80769a0e50073c1` |
-| `apps/extension/public/video-effects/animations/lower-third.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `b17b459cf113a64724ffe4eda1dfb8c8b5c2c7a5595dde6bafff81244d6b96bb` |
-| `apps/extension/public/video-effects/animations/title.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `b36c7f557c72d4d2329f85b86a91ce0d959a1432476a0f64b20377104636e3d5` |
+| `apps/extension/public/video-effects/animations/arrow.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `55c560185fb272fbd369fdd505815e05afd1e21433a94635cd74cfd8f43f93cf` |
+| `apps/extension/public/video-effects/animations/chapters.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `b3fb9b223800b9893cdc053548359d4b710e411af37ac03a99b944ebc0fa705a` |
+| `apps/extension/public/video-effects/animations/interview-center.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `0535a83e3cca5bceae52f19f1405c9611c19a8ef921e49e19b60fc5b0c5418fe` |
+| `apps/extension/public/video-effects/animations/interview-rule.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `741e564042342da9ca271672c59cb67c333418edc6bb3958a124cd320873c8d2` |
+| `apps/extension/public/video-effects/animations/interview-tag.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `abaa0a9fd3f33566653b9e0604bd6eeb2f1608f6e8fa2515e8a1e75f5591def8` |
+| `apps/extension/public/video-effects/animations/leader-labels.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `11b6d0979ff9896ba0a91d6693ecea5bdb5a2d03ef2232b44e93ed289fd86bd8` |
+| `apps/extension/public/video-effects/animations/lower-third.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `9c2215ed8eab46cd74122a7fef78c1c8d48900999cb090e86b9023197dca763e` |
+| `apps/extension/public/video-effects/animations/title.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `90a8adc9f0509dbafc5fe8c92049ef0fc29d3e553aba1a085516f674fbfefa0d` |
 
 ## Opus Motion animation adaptations
 
@@ -217,14 +216,14 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 
 | Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
 | --- | --- | --- | --- |
-| `apps/extension/public/video-effects/animations/arrow.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `c2cb9e7c430c51666be1bdb15e0afed1a5be8fd6085dbf3ca5d9a50f847ae4a6` | `79f181cc9688ba40a2c8f909ce676cf20720083d42dedc5879819b33367b4ed0` |
-| `apps/extension/public/video-effects/animations/chapters.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `5dd4bdd697fa9448c61c29a2644991ba4206932f7b20ab7871fcaf900ba5f156` |
-| `apps/extension/public/video-effects/animations/interview-center.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `4a5cbfe04c12fab3543faa7a7d5cc9720d72957e28b0f6cad73fc4cdea92a7be` |
-| `apps/extension/public/video-effects/animations/interview-rule.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `e2451fec7f6b7b4e045ff89f7f6eed80cf5fa28884254c281f1d6e883a90bec5` |
-| `apps/extension/public/video-effects/animations/interview-tag.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `7b91ef1e0b0bb3d21852ef0b11277a21398afd577d758382d4995eab0383114d` |
-| `apps/extension/public/video-effects/animations/leader-labels.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `e09eee6432facf8f5cfa08719a4acb36e0abe807624ec1a810658ade0718f9fd` | `d0dce7cc72a7200002e8f1e707228af11e5f8062fb42bd17e80769a0e50073c1` |
-| `apps/extension/public/video-effects/animations/lower-third.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `b17b459cf113a64724ffe4eda1dfb8c8b5c2c7a5595dde6bafff81244d6b96bb` |
-| `apps/extension/public/video-effects/animations/title.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `b36c7f557c72d4d2329f85b86a91ce0d959a1432476a0f64b20377104636e3d5` |
+| `apps/extension/public/video-effects/animations/arrow.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `c2cb9e7c430c51666be1bdb15e0afed1a5be8fd6085dbf3ca5d9a50f847ae4a6` | `55c560185fb272fbd369fdd505815e05afd1e21433a94635cd74cfd8f43f93cf` |
+| `apps/extension/public/video-effects/animations/chapters.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `b3fb9b223800b9893cdc053548359d4b710e411af37ac03a99b944ebc0fa705a` |
+| `apps/extension/public/video-effects/animations/interview-center.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `0535a83e3cca5bceae52f19f1405c9611c19a8ef921e49e19b60fc5b0c5418fe` |
+| `apps/extension/public/video-effects/animations/interview-rule.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `741e564042342da9ca271672c59cb67c333418edc6bb3958a124cd320873c8d2` |
+| `apps/extension/public/video-effects/animations/interview-tag.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `abaa0a9fd3f33566653b9e0604bd6eeb2f1608f6e8fa2515e8a1e75f5591def8` |
+| `apps/extension/public/video-effects/animations/leader-labels.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `e09eee6432facf8f5cfa08719a4acb36e0abe807624ec1a810658ade0718f9fd` | `11b6d0979ff9896ba0a91d6693ecea5bdb5a2d03ef2232b44e93ed289fd86bd8` |
+| `apps/extension/public/video-effects/animations/lower-third.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `9c2215ed8eab46cd74122a7fef78c1c8d48900999cb090e86b9023197dca763e` |
+| `apps/extension/public/video-effects/animations/title.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `90a8adc9f0509dbafc5fe8c92049ef0fc29d3e553aba1a085516f674fbfefa0d` |
 
 ## Pixi Filters source image kernels v6.1.5
 
@@ -237,11 +236,11 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - Notice SHA-256: `7035cbca1a28d7ce44138d9e672106d35854bb8ef7a6b566f34ea434eead220c`
 - Provenance record: [`apps/extension/src/features/image-filters/vendor/pixi-filters/identity.json`](apps/extension/src/features/image-filters/vendor/pixi-filters/identity.json)
 - Provenance SHA-256: `0978ccc5143e059d0b17b93bcaeede34f5c881ecae0113c9301e598f598bd25d`
-- Local changes: Adapt adjustment, clamped Kawase blur and bloom for the existing compositor device. Add Sniptale monochrome, sepia, sharpen, pixelate, vignette and deterministic grain. Reconstruct canonical source texels before interpolation. Use explicit logical coordinates, project time and valid premultiplied alpha. Provide an independent CPU image reference.
+- Local changes: Adapt adjustment, clamped Kawase blur and bloom for the existing compositor device. Add Sniptale monochrome, sepia, sharpen, pixelate, vignette and deterministic grain. Reconstruct canonical source texels before interpolation. Use explicit logical coordinates, project time and valid premultiplied alpha. Provide an independent CPU image reference with cached Kawase interpolation coordinates.
 
 | Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
 | --- | --- | --- | --- |
-| `apps/extension/src/features/image-filters/reference.ts` | https://codeload.github.com/pixijs/filters/tar.gz/e9d1ca987864f121680bb0d7e9612c05b37748de | `35a9c08c1a245f97181f62ed89e7ebe06b8559f4973f34abe47dd910a9fcc0b9` | `450a1a4383b8472e4be3fca49ad42c266f0694647d236ce316640a16a7597186` |
+| `apps/extension/src/features/image-filters/reference.ts` | https://codeload.github.com/pixijs/filters/tar.gz/e9d1ca987864f121680bb0d7e9612c05b37748de | `35a9c08c1a245f97181f62ed89e7ebe06b8559f4973f34abe47dd910a9fcc0b9` | `1a461677e27d7b21aba69283177dfa3479fa0c640ebbff45c4d656cb9b13f643` |
 | `apps/extension/src/features/image-filters/shader.ts` | https://codeload.github.com/pixijs/filters/tar.gz/e9d1ca987864f121680bb0d7e9612c05b37748de | `35a9c08c1a245f97181f62ed89e7ebe06b8559f4973f34abe47dd910a9fcc0b9` | `dfce4d19182b2868ecc847067ae72d9b3bbf48333fcf24e1b9936f34c92d2205` |
 
 ## Production dependency licenses
@@ -648,6 +647,19 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `b4f9adb7c568904834d0dd6cc98d16c390d21ca32fc17ae7a267715269bd5529`
 - Repository/source: https://github.com/vercel/ai
 
+### `axe-core` 4.14.1
+
+- Installed path: `node_modules/axe-core`
+- Declared license expression: `MPL-2.0`
+- Selected license: `MPL-2.0`
+- License source class: `installed-file`
+- License source: `node_modules/axe-core/LICENSE`
+- License storage: `generated-copy`
+- Redistributed license text: [`LICENSES/dependencies/axe-core-4.14.1.txt`](LICENSES/dependencies/axe-core-4.14.1.txt)
+- License text SHA-256: `af175b9d96ee93c21a036152e1b905b0b95304d4ae8c2c921c7609100ba8df7e`
+- Repository/source: https://github.com/dequelabs/axe-core.git
+- MPL-2.0 corresponding source: https://registry.npmjs.org/axe-core/-/axe-core-4.14.1.tgz
+
 ### `color-name` 1.1.4
 
 - Installed path: `node_modules/color-name`
@@ -696,7 +708,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `3a61c6c96caf5c1d9b623fb9b04c822b783dfcb78aa7e49c76a3f643e6ed7f95`
 - Repository/source: https://github.com/debug-js/debug.git
 
-### `dompurify` 3.4.17
+### `dompurify` 3.5.1
 
 - Installed path: `node_modules/dompurify`
 - Declared license expression: `(MPL-2.0 OR Apache-2.0)`
@@ -704,7 +716,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/dompurify/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/dompurify-3.4.17.txt`](LICENSES/dependencies/dompurify-3.4.17.txt)
+- Redistributed license text: [`LICENSES/dependencies/dompurify-3.5.1.txt`](LICENSES/dependencies/dompurify-3.5.1.txt)
 - License text SHA-256: `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`
 - Repository/source: https://github.com/cure53/DOMPurify.git
 

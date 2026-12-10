@@ -22,12 +22,6 @@ import {
 import { VIDEO_EDITOR_PAUSE_LABEL, VIDEO_EDITOR_PLAY_LABEL } from '../extension-critical.helpers';
 import { translate } from '../support/catalog-fixture';
 
-const VIDEO_EDITOR_PREVIEW_CACHE_LABEL = translate('videoEditor.stage.previewModeCache', 'ru');
-const VIDEO_EDITOR_PREVIEW_CACHE_READY_LABEL = translate(
-  'videoEditor.stage.previewCacheReady',
-  'ru'
-);
-
 test('Lottie catalog enable toggle stays live in Chromium IndexedDB', async ({
   page,
   extensionId,
@@ -99,32 +93,6 @@ test('Lottie playback keeps the video editor responsive', async ({ page, hostOri
 
   await page.getByRole('button', { name: VIDEO_EDITOR_PAUSE_LABEL, exact: true }).click();
   expect(pageErrors.filter((message) => /EffectV1|effect runtime/iu.test(message))).toEqual([]);
-});
-
-test('cached Lottie preview prepares beyond the first frame and starts playback', async ({
-  page,
-  hostOrigin,
-}) => {
-  await openEffectVideoEditorHarness(page, hostOrigin);
-  await importVideoInput(page);
-  await importAndApplyEffect(page, {
-    documentId: 'e2e-title',
-    fixturePath: LOTTIE_ANNOTATION_FIXTURE,
-  });
-  await page.locator('[data-ui="video.preview.display-settings"]').click();
-  await page.getByRole('radio', { name: '720p', exact: true }).check();
-  await page.getByRole('radio', { name: VIDEO_EDITOR_PREVIEW_CACHE_LABEL, exact: true }).check();
-  await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: VIDEO_EDITOR_PLAY_LABEL, exact: true }).click();
-
-  await expect(
-    page.getByRole('status', { name: VIDEO_EDITOR_PREVIEW_CACHE_READY_LABEL, exact: true })
-  ).toBeVisible({
-    timeout: 30_000,
-  });
-  await expect(
-    page.getByRole('button', { name: VIDEO_EDITOR_PAUSE_LABEL, exact: true })
-  ).toBeVisible();
 });
 
 test('source-filter playback keeps video input rendering responsive', async ({

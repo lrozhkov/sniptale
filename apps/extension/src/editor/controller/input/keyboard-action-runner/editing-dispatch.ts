@@ -1,4 +1,5 @@
 import { cancelTextboxEditing, enterSelectedTextEditing, exitTextboxEditing } from './text-editing';
+import { selectAllLayerObjects } from '../../layer-actions';
 import type { EditorKeyboardAction, EditorKeyboardActionOptions } from './types';
 
 export function applyEditorEditingKeyboardAction(
@@ -6,6 +7,11 @@ export function applyEditorEditingKeyboardAction(
   options: EditorKeyboardActionOptions
 ): { preventDefault: boolean } {
   switch (action) {
+    case 'select-all-layers':
+      if (options.canvas) selectAllLayerObjects(options.canvas);
+      return { preventDefault: true };
+    case 'suppress-select-all':
+      return { preventDefault: true };
     case 'exit-text-edit':
       exitTextboxEditing(options);
       return { preventDefault: true };

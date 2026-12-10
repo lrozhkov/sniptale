@@ -165,6 +165,8 @@ export function resolveQuickEditEffectiveState(
   const advanced = state.ui.mode === 'advanced';
   const features = resolveQuickEditEffectiveFeatures(state);
   const segments = state.audio.voiceoverSegments;
+  const focusTimeline = state.focusTimeline ?? segments;
+  const audioTimeline = state.audioTimeline ?? segments;
   const webcam = state.webcam;
   const anchoredCamera = webcam && hasReviewWebcamAnchors(webcam);
   const cameraTimeline = state.cameraTimeline ?? (anchoredCamera ? undefined : segments);
@@ -199,7 +201,7 @@ export function resolveQuickEditEffectiveState(
       : {}),
     cursorMotions: cursorTrackActive
       ? usesResultCursorClock(state)
-        ? projectReviewCursorMotions(state.cursorMotions, state.audio.voiceoverSegments)
+        ? projectReviewCursorMotions(state.cursorMotions, focusTimeline)
         : state.cursorMotions
       : undefined,
     ...(cursorTrackActive && cursorFacts?.facts ? { recordedCursor: cursorFacts.facts } : {}),
@@ -220,12 +222,12 @@ export function resolveQuickEditEffectiveState(
         ? resolvePresentationSettings(state.presentation)
         : undefined,
     originalAudio: {
-      ...resolveOriginalSourceAudio(state.audio, features.voiceoverApplied),
+      ...resolveOriginalSourceAudio(state.audio, features.voiceoverApplied, audioTimeline),
       ...(!features.originalAudioApplied ? { muted: true } : {}),
     },
     voiceover: projectReviewVoiceover(
       features.voiceoverApplied ? state.audio.voiceover : [],
-      state.audio.voiceoverSegments
+      audioTimeline
     )
       .filter((clip) => !clip.dormant)
       .map((clip) => ({
@@ -234,7 +236,7 @@ export function resolveQuickEditEffectiveState(
       })),
     music: projectReviewVoiceover(
       features.musicApplied ? state.audio.music : [],
-      state.audio.voiceoverSegments,
+      audioTimeline,
       'fill'
     )
       .filter((clip) => !clip.dormant)
@@ -249,7 +251,9 @@ export function resolveQuickEditEffectiveState(
 /** Legacy source clocks remain unchanged until inserted time or authored result motion needs projection. */
 function usesResultCursorClock(state: QuickEditAdvancedState) {
   return (
-    !!state.audio.voiceoverSegments?.some((segment) => segment.kind === 'freeze') ||
+    !!(state.focusTimeline ?? state.audio.voiceoverSegments)?.some(
+      (segment) => segment.kind === 'freeze'
+    ) ||
     !!(
       state.cursorMotionEnabled !== false &&
       state.ui.tracks.cursorMotion !== false &&
@@ -264,6 +268,7 @@ function resolveCursorRegions(
   cursorFacts: CursorFactsInput | undefined
 ) {
   const advanced = state.ui.mode === 'advanced';
+  const focusTimeline = state.focusTimeline ?? state.audio.voiceoverSegments;
   const needsCursor =
     features.zoomApplied &&
     state.zoom.regions.some((region) =>
@@ -281,7 +286,7 @@ function resolveCursorRegions(
     defaults: state.cameraFollowDefaults,
     applied: features.zoomApplied,
     path: state.cursorFocusPath,
-    timeMap: state.audio.voiceoverSegments,
+    timeMap: focusTimeline,
     source: cursorFacts?.source,
     background: advanced
       ? {
@@ -309,7 +314,7 @@ function resolveCursorRegions(
   const cached = cursorRegions.get(owner) ?? [];
   const previous = cached.find((entry) => entry.key === key && entry.facts === cursorFacts?.facts);
   const pathKey = JSON.stringify({
-    timeMap: usesResultCursorClock(state) ? state.audio.voiceoverSegments : undefined,
+    timeMap: usesResultCursorClock(state) ? focusTimeline : undefined,
     needsCursor,
     source: cursorFacts?.source,
     segments: state.cursorFocusPath?.segments,
@@ -326,10 +331,9 @@ function resolveCursorRegions(
     if (cached.length > 4) cached.shift();
     cursorRegions.set(owner, cached);
   }
-  return projectReviewFocus(
-    features.zoomApplied ? state.zoom.regions : [],
-    state.audio.voiceoverSegments
-  ).map(project);
+  return projectReviewFocus(features.zoomApplied ? state.zoom.regions : [], focusTimeline).map(
+    project
+  );
 }
 
 /** Source-clock observations do not depend on scene geometry, policy or the edit clock. */
@@ -345,6 +349,7 @@ function createCursorPaths(
       : state.cursorFocusPath
     : undefined;
   const resultClock = usesResultCursorClock(state);
+  const focusTimeline = state.focusTimeline ?? state.audio.voiceoverSegments;
   // Inherited-path Gallery clips follow recorded observations; dormant manual points must not override camera follow.
   const manualPathMotions =
     needsCursor && state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
@@ -352,11 +357,11 @@ function createCursorPaths(
       : undefined;
   const motions = manualPathMotions
     ? resultClock
-      ? projectReviewCursorMotions(manualPathMotions, state.audio.voiceoverSegments)
+      ? projectReviewCursorMotions(manualPathMotions, focusTimeline)
       : manualPathMotions
     : undefined;
   const cursorPath = withCursorMotionPath(
-    resultClock ? projectReviewCursorPath(basePath, state.audio.voiceoverSegments) : basePath,
+    resultClock ? projectReviewCursorPath(basePath, focusTimeline) : basePath,
     motions
   );
   const observed =
@@ -367,7 +372,7 @@ function createCursorPaths(
     key,
     cursorPath,
     observed: withCursorMotionPath(
-      resultClock ? projectReviewCursorPath(observed, state.audio.voiceoverSegments) : observed,
+      resultClock ? projectReviewCursorPath(observed, focusTimeline) : observed,
       motions
     ),
   };
@@ -384,7 +389,8 @@ function createCursorRegionProjection(
     retainedPath && state.cursorFocusPath
       ? { ...state.cursorFocusPath, segments: retainedPath.segments }
       : retainedPath;
-  const timeMap = state.audio.voiceoverSegments
+  const focusTimeline = state.focusTimeline ?? state.audio.voiceoverSegments;
+  const timeMap = focusTimeline
     ? usesResultCursorClock(state)
       ? [
           {
@@ -392,11 +398,11 @@ function createCursorRegionProjection(
             rate: 1,
             sourceStart: 0,
             resultStart: 0,
-            sourceEnd: state.audio.voiceoverSegments.at(-1)?.resultEnd ?? 0,
-            resultEnd: state.audio.voiceoverSegments.at(-1)?.resultEnd ?? 0,
+            sourceEnd: focusTimeline.at(-1)?.resultEnd ?? 0,
+            resultEnd: focusTimeline.at(-1)?.resultEnd ?? 0,
           },
         ]
-      : state.audio.voiceoverSegments
+      : focusTimeline
     : undefined;
   const projected = new Map<string, QuickEditZoomRegion>();
   return (input) => {
@@ -709,6 +715,9 @@ export function resolveQuickEditExportPlan(args: {
   advanced: QuickEditAdvancedState;
   /** Capability hint; undefined defers the authoritative check to the exporter. */
   audioProcessingAvailable?: boolean;
+  originalAudioPresent?: boolean;
+  /** Full-source alternate audio clock can also affect a fragment without a Freeze. */
+  originalAudioTimelineIndependent?: boolean;
   /** Actual composed audio presence; undefined defers bookend track discovery to the writer. */
   presentationAudioPresent?: boolean;
   /** Actual retained main-time cues, resolved from immutable normalized telemetry. */
@@ -757,6 +766,16 @@ export function resolveQuickEditExportPlan(args: {
   if (features.musicApplied && effective.music.length > 0) audio.push('music');
   if (features.actionsApplied && args.actionAudioPresent) audio.push('action-audio');
   if (
+    (args.originalAudioPresent !== false &&
+      (args.originalAudioTimelineIndependent ??
+        effectiveEdits.some(
+          (edit) =>
+            edit.kind === 'freeze' &&
+            edit.shiftAudio === false &&
+            !effectiveEdits.some(
+              (cut) => cut.kind === 'cut' && cut.start < edit.start && edit.start < cut.end
+            )
+        ))) ||
     (effective.originalAudio.audioProcessing !== undefined &&
       !effective.originalAudio.audioProcessing.bypassed &&
       (effective.originalAudio.audioProcessing.denoise?.enabled ||

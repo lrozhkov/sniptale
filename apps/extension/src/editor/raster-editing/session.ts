@@ -13,6 +13,12 @@ import {
 import type { PixelBounds, SelectionMask, SourcePoint } from './contracts';
 import { rasterCropBounds } from './coordinates';
 import { fitRasterCropRatio, transformRasterCrop, type RasterCropAction } from './crop';
+import {
+  captureRasterPixelChange,
+  hasRasterPixelChange,
+  RasterTileBudgetError,
+  updateRasterTiles,
+} from './pixel-history';
 import { composeRasterPixels, composeRasterRegion, type RasterPixelData } from './pixels';
 import {
   combineSelection,
@@ -42,7 +48,6 @@ interface RasterSettings {
   grow: number;
   brushSize: number;
   hardness: number;
-  opacity: number;
   color: string;
 }
 /** Stable UI value: no accepted resources, pixels, masks or Fabric objects enter React. */
@@ -104,6 +109,7 @@ function matchesPublication(
 ): boolean {
   return (
     object.sniptaleRasterState === candidate.metadata.sniptaleRasterState &&
+    object.sniptaleRasterTiles === candidate.metadata.sniptaleRasterTiles &&
     EDITOR_RASTER_BINARY_FIELDS.every((field) => object[field] === candidate.metadata[field])
   );
 }
@@ -113,6 +119,7 @@ export function createRasterSession(options: {
   compute: RasterComputeClient;
   presentation: RasterPresentation;
   onModeChange?: (active: boolean) => void;
+  onPixelDraftExit?: (target: RasterTarget, pixels: RasterPixelData | null) => void;
   initialColor?: string;
 }) {
   const { adapter, compute, presentation } = options;
@@ -149,7 +156,6 @@ export function createRasterSession(options: {
       grow: 0,
       brushSize: 32,
       hardness: 100,
-      opacity: 100,
       color: options.initialColor ?? '#000000',
     },
   };
@@ -182,6 +188,7 @@ export function createRasterSession(options: {
   }
   function cancel() {
     if (historyRestore) return;
+    if (gesture?.tool === 'select' && gesture.mode === 'new') selected = gesture.selection;
     cancelWork();
     if (target && adapter.isCurrent(target)) presentation.selection(target, selected);
     emit({ busy: false });
@@ -196,6 +203,8 @@ export function createRasterSession(options: {
       target.identity === next.identity &&
       target.id === next.id &&
       next.permission === 'allowed';
+    if (!retainMode && snapshot.editing && target?.metadata.sniptaleRasterTiles)
+      options.onPixelDraftExit?.(target, pixels);
     cancelWork();
     target = next;
     pixels = null;
@@ -220,7 +229,12 @@ export function createRasterSession(options: {
     gesture = null;
     emit({
       busy: false,
-      error: rasterComputeFailure(error) === 'cancelled' ? null : rasterComputeFailure(error),
+      error:
+        error instanceof RasterTileBudgetError
+          ? 'resource-limit'
+          : rasterComputeFailure(error) === 'cancelled'
+            ? null
+            : rasterComputeFailure(error),
     });
   }
   function start(expected: RasterTarget) {
@@ -272,14 +286,14 @@ export function createRasterSession(options: {
     expected: RasterTarget,
     revision: number,
     accepted: boolean,
-    receipt: { target: RasterTarget | null }
+    receipt: { target: RasterTarget | null },
+    committedStroke?: { candidate: RasterPublication; planes: RasterPixelData }
   ) {
     if (disposed || generation !== revision || target !== expected) return;
     if (accepted) {
       presentation.clear();
       const next = adapter.resolve();
       target = next;
-      pixels = null;
       const replacement = receipt.target;
       const own =
         replacement !== null &&
@@ -290,6 +304,23 @@ export function createRasterSession(options: {
         next.metadata.sniptaleRasterOriginalData === expected.metadata.sniptaleRasterOriginalData &&
         next.geometry.width === expected.geometry.width &&
         next.geometry.height === expected.geometry.height;
+      pixels =
+        committedStroke &&
+        next &&
+        (next.identity === expected.identity || own) &&
+        matchesPublication(next.identity, committedStroke.candidate)
+          ? {
+              ...committedStroke.planes,
+              visibility:
+                next.metadata.sniptaleRasterTiles || next.metadata.sniptaleRasterVisibilityData
+                  ? committedStroke.planes.visibility
+                  : null,
+              key:
+                next.metadata.sniptaleRasterTiles || next.metadata.sniptaleRasterKeyData
+                  ? committedStroke.planes.key
+                  : null,
+            }
+          : null;
       if (next?.identity !== expected.identity && !own) selected = null;
       if (next) presentation.selection(next, selected);
       const retainEditing =
@@ -313,9 +344,14 @@ export function createRasterSession(options: {
     expected: RasterTarget,
     revision: number,
     signal: AbortSignal,
-    value: RasterComputeValue
+    value: RasterComputeValue | { kind: 'pixel-candidate'; candidate: RasterPublication },
+    strokePlanes?: RasterPixelData
   ) {
-    if (!retainCurrentTarget(expected, revision) || value.kind !== 'encoded') return;
+    if (
+      !retainCurrentTarget(expected, revision) ||
+      (value.kind !== 'encoded' && value.kind !== 'pixel-candidate')
+    )
+      return;
     const receipt: { target: RasterTarget | null } = { target: null };
     let accepted: boolean;
     try {
@@ -323,7 +359,8 @@ export function createRasterSession(options: {
         expected,
         value.candidate,
         signal,
-        observePublicationReplacement(expected, revision, value.candidate, receipt)
+        observePublicationReplacement(expected, revision, value.candidate, receipt),
+        strokePlanes
       );
     } catch (error) {
       if (!disposed && generation === revision && target === expected) {
@@ -332,8 +369,46 @@ export function createRasterSession(options: {
       }
       return;
     }
-    completePublication(expected, revision, accepted, receipt);
+    completePublication(
+      expected,
+      revision,
+      accepted,
+      receipt,
+      strokePlanes ? { candidate: value.candidate, planes: strokePlanes } : undefined
+    );
     return accepted;
+  }
+  async function publishPixelEdit(
+    expected: RasterTarget,
+    revision: number,
+    signal: AbortSignal,
+    before: RasterPixelData,
+    after: RasterPixelData,
+    bounds: PixelBounds
+  ) {
+    if (!expected.pixelSource || !retainCurrentTarget(expected, revision)) return false;
+    const change = captureRasterPixelChange(before, after, bounds);
+    if (!change) {
+      presentation.clear();
+      presentation.selection(expected, selected);
+      emit({ busy: false });
+      return false;
+    }
+    const { sniptaleRasterTiles: prior, ...base } = expected.metadata;
+    const tiles = updateRasterTiles(prior, change);
+    return publish(
+      expected,
+      revision,
+      signal,
+      {
+        kind: 'pixel-candidate',
+        candidate: {
+          metadata: { ...base, ...(tiles ? { sniptaleRasterTiles: tiles } : {}) },
+          visibleFullDataUrl: expected.pixelSource,
+        },
+      },
+      after
+    );
   }
   async function publishCorrection(
     expected: RasterTarget,
@@ -378,6 +453,19 @@ export function createRasterSession(options: {
     const source = new Color(value).getSource();
     return [source[0], source[1], source[2], Math.round(source[3] * 255)];
   }
+  async function publishRegionEdit(
+    expected: RasterTarget,
+    revision: number,
+    signal: AbortSignal,
+    source: RasterPixelData,
+    value: RasterComputeValue,
+    region: Uint8Array
+  ) {
+    if (value.kind !== 'edited') return publish(expected, revision, signal, value);
+    const bounds = selectionBounds(expected.geometry, region);
+    if (bounds) return publishPixelEdit(expected, revision, signal, source, value.pixels, bounds);
+    if (retainCurrentTarget(expected, revision)) emit({ busy: false });
+  }
   async function editSelected(action: 'fill' | 'hide') {
     refresh();
     if (!target || target.permission !== 'allowed' || snapshot.busy) return;
@@ -389,23 +477,20 @@ export function createRasterSession(options: {
     try {
       const source = await decoded(expected, revision, signal);
       if (!source || !retainCurrentTarget(expected, revision)) return;
-      await publish(
-        expected,
-        revision,
-        signal,
-        await compute.run(
-          {
-            kind: 'edit',
-            metadata: expected.metadata,
-            pixels: source,
-            region,
-            selection: region,
-            action,
-            color: color(settings.color),
-          },
-          signal
-        )
+      const value = await compute.run(
+        {
+          kind: 'edit',
+          metadata: expected.metadata,
+          pixels: source,
+          region,
+          selection: region,
+          action,
+          color: color(settings.color),
+          ...(expected.pixelSource ? { pixelResult: true } : {}),
+        },
+        signal
       );
+      await publishRegionEdit(expected, revision, signal, source, value, region);
     } catch (error) {
       fail(error, expected, revision);
     }
@@ -461,6 +546,7 @@ export function createRasterSession(options: {
     )
       return;
     if (!isRasterSourcePointVisible(expected.geometry, point)) return;
+    if (tool === 'select' && mode === 'new') selected = null;
     const restriction = workingSelectionMask(
         expected.geometry,
         tool === 'select' ? null : selected
@@ -500,10 +586,11 @@ export function createRasterSession(options: {
           selection: restriction,
           action: tool === 'fill' ? 'fill' : 'remove',
           color: key,
+          ...(expected.pixelSource ? { pixelResult: true } : {}),
         },
         signal
       );
-      await publish(expected, revision, signal, value);
+      await publishRegionEdit(expected, revision, signal, source, value, result.mask);
     } catch (error) {
       fail(error, expected, revision);
     }
@@ -594,8 +681,9 @@ export function createRasterSession(options: {
               ratio: cropRatioValue(),
               pending: crop !== null,
             }
-          : null,
-      { revision, signal } = start(expected);
+          : null;
+    if (tool === 'select' && selectionMode === 'new') selected = null;
+    const { revision, signal } = start(expected);
     const draft: Gesture = {
       target: expected,
       generation: revision,
@@ -624,11 +712,7 @@ export function createRasterSession(options: {
             diameter: draft.settings.brushSize,
             hardness: draft.settings.hardness / 100,
             ...(draft.tool === 'brush'
-              ? {
-                  mode: 'paint',
-                  color: color(draft.settings.color),
-                  opacity: draft.settings.opacity / 100,
-                }
+              ? { mode: 'paint', color: color(draft.settings.color) }
               : { mode: draft.tool === 'restore' ? 'restore' : 'erase' }),
             selection: prior,
           });
@@ -672,6 +756,20 @@ export function createRasterSession(options: {
       fail(error, draft.target, draft.generation);
     }
   }
+  function finishSelection(draft: Gesture) {
+    const { target: expected, points, mode, selection } = draft;
+    const first = points[0]!;
+    if (!points.some((point) => point.x !== first.x || point.y !== first.y)) return;
+    const geometry = expected.geometry;
+    const incoming = gestureSelectionMask(
+      geometry,
+      points,
+      draft.method === 'lasso' ? 'lasso' : 'rectangle'
+    );
+    const bounds = workingSelectionMask(geometry, null);
+    for (let i = 0; i < incoming.length; i++) if (!bounds[i]) incoming[i] = 0;
+    if (incoming.some(Boolean)) selected = combineSelection(geometry, selection, incoming, mode);
+  }
   async function endGesture(point: SourcePoint) {
     const draft = gesture;
     if (!draft || draft.released) return;
@@ -683,7 +781,10 @@ export function createRasterSession(options: {
     try {
       if (draft.stroke && draft.pixels && abort) {
         const preview = draft.stroke.finish();
-        if (!preview.strokeBounds) {
+        if (
+          !preview.strokeBounds ||
+          !hasRasterPixelChange(draft.pixels, preview.planes, preview.strokeBounds)
+        ) {
           presentation.clear();
           presentation.selection(draft.target, selected);
           emit({ busy: false });
@@ -691,6 +792,17 @@ export function createRasterSession(options: {
         }
         presentation.pixels(draft.target, draft.pixels, preview);
         emit({ busy: true });
+        if (draft.target.pixelSource) {
+          await publishPixelEdit(
+            draft.target,
+            draft.generation,
+            abort.signal,
+            draft.pixels,
+            preview.planes,
+            preview.strokeBounds
+          );
+          return;
+        }
         const value = await compute.run(
           {
             kind: 'encode',
@@ -700,20 +812,13 @@ export function createRasterSession(options: {
           },
           abort.signal
         );
-        await publish(draft.target, draft.generation, abort.signal, value);
+        await publish(draft.target, draft.generation, abort.signal, value, preview.planes);
       } else if (draft.tool === 'crop') {
         crop = draftCropBounds(draft) ?? (draft.cropStart?.pending ? draft.cropStart.bounds : null);
         presentation.crop(draft.target, crop ?? draft.target.geometry.crop);
         emit({ busy: false });
       } else {
-        const incoming = gestureSelectionMask(
-            draft.target.geometry,
-            draft.points,
-            draft.method === 'lasso' ? 'lasso' : 'rectangle'
-          ),
-          bounds = workingSelectionMask(draft.target.geometry, null);
-        for (let i = 0; i < incoming.length; i++) if (!bounds[i]) incoming[i] = 0;
-        selected = combineSelection(draft.target.geometry, draft.selection, incoming, draft.mode);
+        finishSelection(draft);
         presentation.selection(draft.target, selected);
         emit({ busy: false });
       }
@@ -729,16 +834,40 @@ export function createRasterSession(options: {
     try {
       const source = await decoded(expected, revision, signal);
       if (!source || !retainCurrentTarget(expected, revision)) return;
-      const value = await compute.run(
-        { kind: 'encode', metadata: expected.metadata, before: source, after: source },
-        signal
-      );
-      if (value.kind !== 'encoded' || !retainCurrentTarget(expected, revision)) return;
+      const value = expected.pixelSource
+        ? {
+            kind: 'pixel-candidate' as const,
+            candidate: { metadata: expected.metadata, visibleFullDataUrl: expected.pixelSource },
+          }
+        : await compute.run(
+            { kind: 'encode', metadata: expected.metadata, before: source, after: source },
+            signal
+          );
+      if (
+        (value.kind !== 'encoded' && value.kind !== 'pixel-candidate') ||
+        !retainCurrentTarget(expected, revision)
+      )
+        return;
       value.candidate.metadata = {
         ...value.candidate.metadata,
+        ...(expected.kind === 'background' && value.kind === 'pixel-candidate'
+          ? {
+              sniptaleRasterTiles: {
+                version: 1,
+                tiles: value.candidate.metadata.sniptaleRasterTiles?.tiles ?? [],
+                derivedBackground: true,
+              },
+            }
+          : {}),
         sniptaleRasterState: { ...value.candidate.metadata.sniptaleRasterState, crop: nextCrop },
       };
-      const accepted = await publish(expected, revision, signal, value);
+      const accepted = await publish(
+        expected,
+        revision,
+        signal,
+        value,
+        expected.pixelSource ? source : undefined
+      );
       if (
         accepted &&
         generation === revision &&
@@ -859,9 +988,12 @@ export function createRasterSession(options: {
       options.onModeChange?.(true);
     },
     exitEditing() {
+      if (snapshot.editing && target?.metadata.sniptaleRasterTiles)
+        options.onPixelDraftExit?.(target, pixels);
       historyRestore = null;
       cancel();
       selected = null;
+      pixels = null;
       presentation.clear();
       emit({ editing: false, tool: null });
       options.onModeChange?.(false);
@@ -907,9 +1039,6 @@ export function createRasterSession(options: {
         !Number.isFinite(next.hardness) ||
         next.hardness < 0 ||
         next.hardness > 100 ||
-        !Number.isFinite(next.opacity) ||
-        next.opacity < 0 ||
-        next.opacity > 100 ||
         typeof next.contiguous !== 'boolean' ||
         new Color(next.color).isUnrecognised
       )
@@ -1027,7 +1156,8 @@ export function createRasterSession(options: {
     publishCorrection,
     async runCorrectionPreparation(
       targetId: string,
-      work: (signal: AbortSignal, isCurrent: () => boolean) => Promise<void>
+      work: (signal: AbortSignal, isCurrent: () => boolean) => Promise<void>,
+      mode: 'preview' | 'commit' = 'preview'
     ) {
       cancel();
       if (disposed) return;
@@ -1043,8 +1173,9 @@ export function createRasterSession(options: {
           !disposed && generation === revision && !signal.aborted && adapter.isCurrent(expected);
         await work(signal, admitted);
       } catch (error) {
-        if (!disposed && generation === revision && !signal.aborted)
-          emit({ error: rasterComputeFailure(error) });
+        if (disposed || generation !== revision || signal.aborted) return;
+        if (mode === 'commit') throw error;
+        emit({ error: rasterComputeFailure(error) });
       }
     },
     reportError(error: unknown) {
@@ -1055,11 +1186,16 @@ export function createRasterSession(options: {
     endGesture,
     cancel,
     handlesDelete() {
-      return !!snapshot.tool && !!target && target.permission === 'allowed';
+      return (
+        snapshot.editing &&
+        target?.permission === 'allowed' &&
+        (snapshot.tool !== null || selected !== null)
+      );
     },
     dispose() {
       if (disposed) return;
       cancelWork();
+      pixels = null;
       disposed = true;
       compute.dispose();
       listeners.clear();

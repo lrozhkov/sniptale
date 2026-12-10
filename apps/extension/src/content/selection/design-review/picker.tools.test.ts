@@ -6,6 +6,7 @@ import {
   FLOATING_INTERACTION_OWNED_BY_ATTRIBUTE,
   FLOATING_INTERACTION_OWNER_ID_ATTRIBUTE,
 } from '@sniptale/ui/floating-interactions/ownership';
+import { getDocumentFloatingEscapeStack } from '@sniptale/ui/floating-interactions/dismissal';
 
 vi.mock('../../platform/trusted-events', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../platform/trusted-events')>()),
@@ -177,6 +178,59 @@ it('keeps selection A while previewing B and clears the candidate on exit and re
   expect(candidate?.isConnected).toBe(false);
 });
 
+it('retains the comparison preview when leaving a descendant for owned inspector chrome', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = host.attachShadow({ mode: 'open' });
+  initializeContentUiRoots(root);
+  const panel = document.createElement('aside');
+  panel.dataset['ui'] = 'content.design-review.tool-panel';
+  const control = document.createElement('button');
+  panel.append(control);
+  root.append(panel);
+  const first = makeVisible(document.createElement('button'));
+  const second = makeVisible(document.createElement('p'));
+  document.body.append(first, second);
+  const onHover = vi.fn();
+  const picker = startPicker({ onHover, trackHover: () => true });
+  picker.selectElement(first);
+
+  second.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+  expect(onHover).toHaveBeenLastCalledWith(second);
+  const previewUpdates = onHover.mock.calls.length;
+
+  // Native mouseleave does not bubble, but a document capture listener sees it.
+  second.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: host }));
+  control.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, composed: true }));
+  expect(onHover).toHaveBeenCalledTimes(previewUpdates);
+  expect(onHover).toHaveBeenLastCalledWith(second);
+
+  document.dispatchEvent(new MouseEvent('mouseleave'));
+  expect(onHover).toHaveBeenLastCalledWith(null);
+});
+
+it('clears comparison hover on an actual accessible frame document exit, not its descendants', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  initializeContentUiRoots(host.attachShadow({ mode: 'open' }));
+  const iframe = makeVisible(document.createElement('iframe'));
+  document.body.append(iframe);
+  const frameDocument = iframe.contentDocument!;
+  const target = makeVisible(frameDocument.createElement('button'));
+  frameDocument.body.append(target);
+  const onHover = vi.fn();
+  startPicker({ onHover, trackHover: () => true });
+
+  target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+  expect(onHover).toHaveBeenLastCalledWith(target);
+  const previewUpdates = onHover.mock.calls.length;
+  target.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: frameDocument.body }));
+  expect(onHover).toHaveBeenCalledTimes(previewUpdates);
+
+  frameDocument.dispatchEvent(new MouseEvent('mouseleave'));
+  expect(onHover).toHaveBeenLastCalledWith(null);
+});
+
 it('clears the candidate during inspector interaction, suppression, and editing', () => {
   const host = document.createElement('div');
   document.body.append(host);
@@ -253,4 +307,246 @@ it('releases native page interaction, cursor, hover, and frames while navigation
   target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
   expect(onHover).toHaveBeenLastCalledWith(target);
   expectFrameSummary('a');
+});
+
+it('pops Escape in strict layer order: alertdialog -> active selection -> feedback panel -> mode exit', () => {
+  const host = document.createElement('div');
+  const shadow = host.attachShadow({ mode: 'open' });
+  initializeContentUiRoots(shadow);
+  document.body.append(host);
+
+  const feedbackPanel = document.createElement('aside');
+  feedbackPanel.dataset['ui'] = 'content.design-review.feedback-panel';
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'alertdialog');
+  shadow.append(feedbackPanel, dialog);
+
+  const target = makeVisible(document.createElement('button'));
+  document.body.append(target);
+  const onDisableRequested = vi.fn();
+  const onInspectorDismissRequested = vi.fn(() => true);
+  const picker = startPicker({ onDisableRequested, onInspectorDismissRequested });
+  picker.selectElement(target);
+
+  const laterPanelListener = vi.fn();
+  window.addEventListener('keydown', laterPanelListener, true);
+  try {
+    // 1. Confirm dialog owns Escape first; picker yields without dismissing selection.
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })
+    );
+    expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+    expect(onDisableRequested).not.toHaveBeenCalled();
+
+    // A non-modal inline confirmation also owns Escape before the selected page target.
+    dialog.removeAttribute('role');
+    dialog.dataset['ui'] = 'content.design-review.inline-delete-confirmation';
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })
+    );
+    expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+    expect(onDisableRequested).not.toHaveBeenCalled();
+
+    // 2. With dialog closed, active selection owns Escape above feedback panel and stops propagation.
+    dialog.remove();
+    laterPanelListener.mockClear();
+    const secondEscape = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      key: 'Escape',
+    });
+    document.dispatchEvent(secondEscape);
+    expect(onInspectorDismissRequested).toHaveBeenCalledOnce();
+    expect(secondEscape.defaultPrevented).toBe(true);
+    expect(laterPanelListener).not.toHaveBeenCalled();
+    expect(onDisableRequested).not.toHaveBeenCalled();
+
+    // 3. After selection dismisses, Escape defers to feedback panel instead of disabling mode.
+    picker.dismissSelection();
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })
+    );
+    expect(laterPanelListener).toHaveBeenCalledOnce();
+    expect(onDisableRequested).not.toHaveBeenCalled();
+
+    // 4. With feedback panel closed, Escape disables Design Review mode.
+    feedbackPanel.remove();
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })
+    );
+    expect(onDisableRequested).toHaveBeenCalledOnce();
+  } finally {
+    window.removeEventListener('keydown', laterPanelListener, true);
+  }
+});
+
+it('does not intercept host page Escape in Navigate mode unless Checks is open', () => {
+  const target = makeVisible(document.createElement('button'));
+  document.body.append(target);
+  let checkOpen = false;
+  const onDisableRequested = vi.fn();
+  const onInspectorDismissRequested = vi.fn(() => true);
+  const picker = startPicker({
+    onDisableRequested,
+    onInspectorDismissRequested,
+    hasInspector: () => checkOpen,
+    isPageInteractionEnabled: () => false,
+  });
+  picker.selectElement(target);
+
+  const pageEscape = new KeyboardEvent('keydown', {
+    bubbles: true,
+    cancelable: true,
+    key: 'Escape',
+  });
+  document.dispatchEvent(pageEscape);
+  expect(pageEscape.defaultPrevented).toBe(false);
+  expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+  expect(onDisableRequested).not.toHaveBeenCalled();
+
+  checkOpen = true;
+  const checkEscape = new KeyboardEvent('keydown', {
+    bubbles: true,
+    cancelable: true,
+    key: 'Escape',
+  });
+  document.dispatchEvent(checkEscape);
+  expect(checkEscape.defaultPrevented).toBe(true);
+  expect(onInspectorDismissRequested).toHaveBeenCalledOnce();
+  expect(onDisableRequested).not.toHaveBeenCalled();
+});
+
+it('yields Escape to a visible Feedback filter menu before dismissing active inspector', () => {
+  const host = document.createElement('div');
+  const shadow = host.attachShadow({ mode: 'open' });
+  initializeContentUiRoots(shadow);
+  document.body.append(host);
+
+  const feedbackPanel = document.createElement('aside');
+  feedbackPanel.dataset['ui'] = 'content.design-review.feedback-panel';
+  const filterMenu = document.createElement('div');
+  filterMenu.dataset['ui'] = 'content.design-review.feedback-filter-menu';
+  filterMenu.setAttribute('role', 'menu');
+  feedbackPanel.append(filterMenu);
+  shadow.append(feedbackPanel);
+
+  const target = makeVisible(document.createElement('button'));
+  document.body.append(target);
+  const onDisableRequested = vi.fn();
+  const onInspectorDismissRequested = vi.fn(() => true);
+  const picker = startPicker({ onDisableRequested, onInspectorDismissRequested });
+  picker.selectElement(target);
+
+  const closeFilter = vi.fn(() => {
+    filterMenu.remove();
+    return true;
+  });
+  const popFilterLayer = getDocumentFloatingEscapeStack(document).push({
+    onEscape: closeFilter,
+  });
+
+  try {
+    // 1. Open inline Feedback filter menu owns Escape above active inspector.
+    const firstEscape = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      key: 'Escape',
+    });
+    document.dispatchEvent(firstEscape);
+    expect(closeFilter).toHaveBeenCalledOnce();
+    expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+    expect(onDisableRequested).not.toHaveBeenCalled();
+    popFilterLayer();
+
+    // 2. Hidden menu elements do not block inspector dismissal on the next Escape.
+    const hiddenMenu = document.createElement('div');
+    hiddenMenu.setAttribute('role', 'menu');
+    hiddenMenu.hidden = true;
+    feedbackPanel.append(hiddenMenu);
+
+    const secondEscape = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      key: 'Escape',
+    });
+    document.dispatchEvent(secondEscape);
+    expect(onInspectorDismissRequested).toHaveBeenCalledOnce();
+    expect(secondEscape.defaultPrevented).toBe(true);
+    expect(onDisableRequested).not.toHaveBeenCalled();
+
+    // 3. Portaled filter menu also owns Escape and pointer clicks without dismissing selection.
+    const portaledMenu = makeVisible(document.createElement('div'));
+    portaledMenu.dataset['ui'] = 'content.design-review.feedback-filter-menu';
+    portaledMenu.setAttribute('role', 'menu');
+    shadow.append(portaledMenu);
+    onInspectorDismissRequested.mockClear();
+
+    portaledMenu.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, composed: true, cancelable: true })
+    );
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })
+    );
+    expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+  } finally {
+    popFilterLayer();
+  }
+});
+
+it('ignores Escape during IME composition so composing drafts are not dismissed', () => {
+  const target = makeVisible(document.createElement('button'));
+  document.body.append(target);
+  const onDisableRequested = vi.fn();
+  const onInspectorDismissRequested = vi.fn(() => true);
+  const picker = startPicker({ onDisableRequested, onInspectorDismissRequested });
+  picker.selectElement(target);
+
+  const composingEscape = new KeyboardEvent('keydown', {
+    bubbles: true,
+    cancelable: true,
+    isComposing: true,
+    key: 'Escape',
+  });
+  document.dispatchEvent(composingEscape);
+  expect(composingEscape.defaultPrevented).toBe(false);
+  expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+  expect(onDisableRequested).not.toHaveBeenCalled();
+
+  const legacyImeEscape = new KeyboardEvent('keydown', {
+    bubbles: true,
+    cancelable: true,
+    key: 'Escape',
+  });
+  Object.defineProperty(legacyImeEscape, 'keyCode', { value: 229 });
+  document.dispatchEvent(legacyImeEscape);
+  expect(legacyImeEscape.defaultPrevented).toBe(false);
+  expect(onInspectorDismissRequested).not.toHaveBeenCalled();
+  expect(onDisableRequested).not.toHaveBeenCalled();
+});
+
+it('keeps the selection and hover candidate while only the selected outline is toggled', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  initializeContentUiRoots(host.attachShadow({ mode: 'open' }));
+  const selected = makeVisible(document.createElement('button'));
+  const candidate = makeVisible(document.createElement('p'));
+  document.body.append(selected, candidate);
+  let hidden = false;
+  const onSelection = vi.fn();
+  const picker = startPicker({ onSelection, isSelectedFrameHidden: () => hidden });
+  expect(picker.selectElement(selected)).toBe(true);
+  candidate.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+  const selectedFrame = queryContentUiElement<HTMLElement>('.sniptale-design-review-frame');
+  const hoverFrame = queryContentUiElement<HTMLElement>('.sniptale-design-review-candidate-frame');
+  expect(selectedFrame?.style.display).toBe('block');
+  expect(hoverFrame?.style.display).toBe('block');
+  hidden = true;
+  picker.refreshFrame();
+  expect(selectedFrame?.style.display).toBe('none');
+  expect(hoverFrame?.style.display).toBe('block');
+  expect(onSelection).toHaveBeenCalledOnce();
+  hidden = false;
+  picker.refreshFrame();
+  expect(selectedFrame?.style.display).toBe('block');
+  expect(onSelection).toHaveBeenCalledOnce();
 });

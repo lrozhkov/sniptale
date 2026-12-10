@@ -73,6 +73,7 @@ export function useStorageDraftsState() {
   return {
     ...policyState,
     busy: policyState.busy || cleanupBusy,
+    refreshUsage,
     runCleanup,
     usage,
   };

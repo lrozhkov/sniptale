@@ -1,3 +1,4 @@
+import type { VideoEditorPlaybackTimeSource } from '../../../contracts/controller-store';
 import { useNativePreviewSourceRuntime } from './source-runtime';
 import type { VideoPreviewRenderer } from '../../../contracts/preview-runtime';
 import { useRef, type MutableRefObject } from 'react';
@@ -16,22 +17,19 @@ import { usePreviewStagePlaybackPreviewRuntime } from '../runtime/playback/prepa
 import { usePreviewStageVideoBankClips, usePreviewStageVideoSync } from '../runtime/index';
 import type { PlaybackPreviewRuntime } from '../../../interaction/playback/types';
 import type { PreviewEffectRuntimeFeedback } from '../types';
-import type { VideoEditorPreviewMode } from '../../../contracts/preview-runtime';
 import type { VideoEditorPreviewRasterSize } from '../sizing/raster';
-import type { VideoPreviewExactFrameCache } from '../../cache/exact-frame-cache';
 import type { VideoEditorPlaybackRange } from '../../../interaction/playback/range';
 
 interface PreviewStageMediaRuntimeParams {
   activeClips: VideoProjectClip[];
   assetUrls: Record<string, string>;
   currentTime: number;
+  playbackTime?: VideoEditorPlaybackTimeSource | undefined;
   effectRuntimeFeedback: PreviewEffectRuntimeFeedback;
   isPlaying: boolean;
   mutePreviewAudio?: boolean;
-  onPresentationTime: (time: number) => void;
+  onPresentationTime: (time: number, transportTime?: number, transportEnd?: number) => void;
   playbackRange: VideoEditorPlaybackRange | null;
-  previewExactFrameCache: VideoPreviewExactFrameCache;
-  previewMode: VideoEditorPreviewMode;
   previewRenderer?: VideoPreviewRenderer;
   previewRasterSize: VideoEditorPreviewRasterSize;
   project: VideoProject;
@@ -48,7 +46,7 @@ export function usePreviewStageMediaRuntime(params: PreviewStageMediaRuntimePara
   const sourceRuntime = useNativePreviewSourceRuntime({
     project: params.sourceProject ?? params.project,
     assetUrls: params.assetUrls,
-    enabled: params.previewMode !== 'cache',
+    enabled: true,
     retryVersion: params.effectRuntimeFeedback.retryVersion,
   });
   const bankedVideos = usePreviewStageVideoBankClips(
@@ -64,7 +62,7 @@ export function usePreviewStageMediaRuntime(params: PreviewStageMediaRuntimePara
     params.currentTime,
     activeAudioClips
   );
-  const prepareSourceVoiceover = usePreviewMediaSynchronization(params, {
+  const { prepareSourceVoiceover, readOutputDelay } = usePreviewMediaSynchronization(params, {
     audioBankClips,
     audioRefs,
     videoBankClips,
@@ -75,8 +73,6 @@ export function usePreviewStageMediaRuntime(params: PreviewStageMediaRuntimePara
     assetUrls: params.assetUrls,
     audioBankClips,
     audioRefs,
-    previewExactFrameCache: params.previewExactFrameCache,
-    previewMode: params.previewMode,
     previewRenderer: params.previewRenderer ?? 'gpu',
     playbackRange: params.playbackRange,
     onPresentationTime: params.onPresentationTime,
@@ -89,7 +85,15 @@ export function usePreviewStageMediaRuntime(params: PreviewStageMediaRuntimePara
     sourceRuntime,
   });
 
-  return { audioBankClips, audioRefs, ...previewRuntime, videoBankClips, videoRefs, sourceRuntime };
+  return {
+    audioBankClips,
+    audioRefs,
+    ...previewRuntime,
+    videoBankClips,
+    videoRefs,
+    sourceRuntime,
+    readOutputDelay,
+  };
 }
 
 function usePreviewMediaSynchronization(
@@ -102,9 +106,11 @@ function usePreviewMediaSynchronization(
   }
 ) {
   usePreviewStageVideoSync({
+    project: params.project,
     assetUrls: params.assetUrls,
     activeClips: params.activeClips,
     currentTime: params.currentTime,
+    playbackTime: params.playbackTime,
     isPlaying: params.isPlaying,
     syncedClips: media.videoBankClips,
     videoRefs: media.videoRefs,
@@ -114,6 +120,7 @@ function usePreviewMediaSynchronization(
     assetUrls: params.assetUrls,
     retryVersion: params.effectRuntimeFeedback.retryVersion,
     currentTime: params.currentTime,
+    playbackTime: params.playbackTime,
     isPlaying: params.isPlaying,
     mutePreviewAudio: params.mutePreviewAudio ?? false,
     project: params.project,
@@ -123,6 +130,7 @@ function usePreviewMediaSynchronization(
     processedAudio,
     assetUrls: params.assetUrls,
     currentTime: params.currentTime,
+    playbackTime: params.playbackTime,
     feedback: params.effectRuntimeFeedback,
     isPlaying: params.isPlaying && !params.mutePreviewAudio,
     project: params.project,

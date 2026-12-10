@@ -16,9 +16,10 @@ import type {
   SeekableAssetObjectWriter,
   AssetReadyJournal,
   AssetRef,
+  PhysicalDeleteRefusalReason,
   PreparedAssetObject,
 } from './contracts';
-import { parseAssetReadyJournal } from './guards';
+import { classifyPhysicalDeleteRefusal, parseAssetReadyJournal } from './guards';
 import {
   acquirePersistenceMutationTransition,
   runWithDurableAssetLifecycleLock,
@@ -52,6 +53,17 @@ type RequestExclusiveAssetLock = (
 const activeWriterLockReleases = new Map<string, () => Promise<void>>();
 const activePublicationTransitionLeases = new Map<string, PersistenceMutationTransitionLease>();
 const readyProtectedAssetIds = new Set<string>();
+const targetedObjectFailureProvenance = new WeakSet<object>();
+
+function markTargetedObjectFailure<T>(error: T): T {
+  if (typeof error === 'object' && error !== null) targetedObjectFailureProvenance.add(error);
+  return error;
+}
+
+/** True only when an error came from a per-object OPFS lookup/removal, never shared directory open. */
+export function isTargetedObjectFailure(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && targetedObjectFailureProvenance.has(error);
+}
 
 export class MissingAssetObjectError extends Error {
   override name = 'MissingAssetObjectError';
@@ -590,7 +602,7 @@ export function readAssetReadyPublicationClaims(
 async function readExistingFileIds(
   directory: FileSystemDirectoryHandle | null,
   assetIds: Iterable<string>,
-  markUnavailable?: (assetId: string) => void
+  markUnavailable?: (assetId: string, error: unknown) => void
 ): Promise<string[]> {
   if (!directory) return [];
   const present: string[] = [];
@@ -601,7 +613,7 @@ async function readExistingFileIds(
     } catch (error) {
       if (readErrorName(error) === 'NotFoundError') continue;
       if (!markUnavailable) throw error;
-      markUnavailable(assetId);
+      markUnavailable(assetId, error);
     }
   }
   return present;
@@ -622,14 +634,23 @@ export async function readWritingAssetIds(
 export async function probeAssetObjectIds(
   assetIds: Iterable<string>,
   options: AssetOpfsOptions = {}
-): Promise<{ present: string[]; unavailable: string[] }> {
+): Promise<{
+  present: string[];
+  unavailable: string[];
+  refusals: Record<string, PhysicalDeleteRefusalReason>;
+}> {
   const unavailable: string[] = [];
+  const refusals: Record<string, PhysicalDeleteRefusalReason> = {};
   const present = await readExistingFileIds(
     await getAssetDirectory(options, OBJECTS_DIRECTORY_NAME, false),
     assetIds,
-    (assetId) => unavailable.push(assetId)
+    (assetId, error) => {
+      unavailable.push(assetId);
+      const reason = classifyPhysicalDeleteRefusal(error);
+      if (reason) refusals[assetId] = reason;
+    }
   );
-  return { present, unavailable };
+  return { present, unavailable, refusals };
 }
 
 export async function listReadyJournals(
@@ -717,12 +738,34 @@ export async function readAssetFile(
   return new File([source], filename, { lastModified: source.lastModified, type: ref.mimeType });
 }
 
+/** Confirm an admitted target is a regular file before removal; confirmed absence returns false. */
+export async function confirmAssetObjectFilePresent(
+  assetId: string,
+  options: AssetOpfsOptions = {}
+): Promise<boolean> {
+  const objects = await getAssetDirectory(options, OBJECTS_DIRECTORY_NAME, false);
+  if (!objects) return false;
+  try {
+    await objects.getFileHandle(assetId);
+    return true;
+  } catch (error) {
+    if (readErrorName(error) === 'NotFoundError') return false;
+    throw markTargetedObjectFailure(error);
+  }
+}
+
 export async function deleteAssetObject(
   assetId: string,
   options: AssetOpfsOptions = {}
 ): Promise<void> {
   const objects = await getAssetDirectory(options, OBJECTS_DIRECTORY_NAME, false);
-  if (objects) await removeIfPresent(objects, assetId);
+  if (objects) {
+    try {
+      await removeIfPresent(objects, assetId);
+    } catch (error) {
+      throw markTargetedObjectFailure(error);
+    }
+  }
   readyProtectedAssetIds.delete(assetId);
 }
 
@@ -834,6 +877,12 @@ export async function discardPreparedAsset(
   }
 }
 
+interface QuiescentWritingCleanupHooks {
+  beforeRetentionCheck?: (assetId: string) => Promise<'continue' | 'retire-marker' | 'keep-marker'>;
+  settleUnownedObject?: (assetId: string) => Promise<'deleted' | 'retire-marker' | 'keep-marker'>;
+  signal?: AbortSignal;
+}
+
 /**
  * With a lifecycle permit, reuse one ready-claim snapshot for this cleanup pass.
  * Without a permit, read current ready claims for each available writing marker.
@@ -841,7 +890,8 @@ export async function discardPreparedAsset(
 export async function collectQuiescentWritingObjects(
   options: AssetOpfsOptions = {},
   isRetained: (assetId: string) => Promise<boolean | null> = async () => false,
-  lifecyclePermit?: DurableAssetLifecyclePermit
+  lifecyclePermit?: DurableAssetLifecyclePermit,
+  hooks?: QuiescentWritingCleanupHooks
 ): Promise<number> {
   const readReadyAssetIds = async () =>
     new Set(
@@ -849,20 +899,26 @@ export async function collectQuiescentWritingObjects(
         journal.assetRefs.map((ref) => ref.assetId)
       )
     );
-  if (!lifecyclePermit) return collectWritingObjects(options, isRetained, readReadyAssetIds);
+  if (!lifecyclePermit) return collectWritingObjects(options, isRetained, readReadyAssetIds, hooks);
   return runWithDurableAssetLifecycleLock(() => {
     let readyAssetIds: ReturnType<typeof readReadyAssetIds> | undefined;
-    return collectWritingObjects(options, isRetained, () => {
-      readyAssetIds ??= readReadyAssetIds();
-      return readyAssetIds;
-    });
+    return collectWritingObjects(
+      options,
+      isRetained,
+      () => {
+        readyAssetIds ??= readReadyAssetIds();
+        return readyAssetIds;
+      },
+      hooks
+    );
   }, lifecyclePermit);
 }
 
 async function collectWritingObjects(
   options: AssetOpfsOptions,
   isRetained: (assetId: string) => Promise<boolean | null>,
-  readReadyAssetIds: () => Promise<ReadonlySet<string>>
+  readReadyAssetIds: () => Promise<ReadonlySet<string>>,
+  hooks?: QuiescentWritingCleanupHooks
 ): Promise<number> {
   const writing = await getAssetDirectory(options, WRITING_DIRECTORY_NAME, false);
   if (!writing) return 0;
@@ -872,9 +928,10 @@ async function collectWritingObjects(
   const requestLock = options.requestExclusiveLock ?? defaultRequestExclusiveLock;
   let removed = 0;
   for await (const [assetId, handle] of writing.entries()) {
+    if (hooks?.signal?.aborted) break;
     if (handle.kind !== 'file') continue;
     await requestLock(assetLockName(assetId), { ifAvailable: true }, async (locked) => {
-      if (!locked) return;
+      if (!locked || hooks?.signal?.aborted) return;
       // Enumeration can outlive publication. Only a current marker can authorize abandoned cleanup.
       try {
         await writing.getFileHandle(assetId);
@@ -882,19 +939,38 @@ async function collectWritingObjects(
         if (readErrorName(error) === 'NotFoundError') return;
         throw error;
       }
+      if (hooks?.signal?.aborted) return;
+      if (hooks?.beforeRetentionCheck) {
+        const precheck = await hooks.beforeRetentionCheck(assetId);
+        if (hooks.signal?.aborted || precheck === 'keep-marker') return;
+        if (precheck === 'retire-marker') {
+          await removeIfPresent(writing, assetId);
+          return;
+        }
+      }
       const readyAssetIds = await readReadyAssetIds();
+      if (hooks?.signal?.aborted) return;
       if (readyAssetIds.has(assetId)) {
         await removeIfPresent(writing, assetId);
         return;
       }
       // Marker unlink can fail after a ready journal commits; native claims remain authoritative.
       const retained = await isRetained(assetId);
-      if (retained === null) return;
+      if (hooks?.signal?.aborted || retained === null) return;
       if (retained) {
         await removeIfPresent(writing, assetId);
         return;
       }
-      await deleteAssetObject(assetId, options);
+      if (hooks?.settleUnownedObject) {
+        const outcome = await hooks.settleUnownedObject(assetId);
+        if (hooks.signal?.aborted || outcome === 'keep-marker') return;
+        await removeIfPresent(writing, assetId);
+        if (outcome === 'deleted') removed += 1;
+        return;
+      }
+      if (await confirmAssetObjectFilePresent(assetId, options)) {
+        await deleteAssetObject(assetId, options);
+      }
       await removeIfPresent(writing, assetId);
       removed += 1;
     });

@@ -1,4 +1,4 @@
-import type { ScenarioProjectSummary } from '../../../features/scenario/contracts/types/project';
+import type { ScenarioCatalogueSummary } from '../../../features/scenario/contracts/types/project';
 import type { ScenarioExportEntry } from '@sniptale/runtime-contracts/scenario/types/session';
 import type {
   GalleryItem,
@@ -100,9 +100,9 @@ export function createImageProjectItem(): GalleryImageProjectItem {
   };
 }
 
-function createScenarioProjectSummary(
-  overrides: Partial<ScenarioProjectSummary> = {}
-): ScenarioProjectSummary {
+function createScenarioCatalogueSummary(
+  overrides: Partial<ScenarioCatalogueSummary> = {}
+): ScenarioCatalogueSummary {
   return {
     availability: overrides.availability ?? 'available',
     id: overrides.id ?? 'project-1',
@@ -116,7 +116,7 @@ function createScenarioProjectSummary(
 export function createScenarioItem(
   overrides: Partial<GalleryScenarioItem> = {}
 ): GalleryScenarioItem {
-  const project = createScenarioProjectSummary(overrides.project);
+  const project = createScenarioCatalogueSummary(overrides.project);
 
   return {
     id: overrides.id ?? `scenario:${project.id}`,
@@ -158,7 +158,7 @@ function createScenarioExportEntry(
 export function createScenarioExportItem(
   overrides: Partial<GalleryScenarioExportItem> = {}
 ): GalleryScenarioExportItem {
-  const project = createScenarioProjectSummary(overrides.project);
+  const project = createScenarioCatalogueSummary(overrides.project);
   const exportEntry = createScenarioExportEntry({
     projectId: project.id,
     ...(overrides.format ? { format: overrides.format } : {}),

@@ -1,10 +1,10 @@
-const geometry = `
-struct Params {
-  inverse: mat3x4f,
-  output: vec4f,
-  rect: vec4f,
-  clip: vec4f,
-  options: vec4f,
+import {
+  borderUniformFields,
+  gpuPreviewBorderFragment,
+  gpuPreviewBorderVertex,
+} from './gpu-preview-border';
+
+const samplingFields = `
   lensRect: vec4f,
   lensOptions: vec4f,
   inversePlane: mat3x4f,
@@ -13,14 +13,26 @@ struct Params {
   focusB: vec4f,
   blurSettings: vec4f,
   depthOptions: vec4f,
-  orientation: vec4f,
-};
-@group(0) @binding(0) var<uniform> u: Params;
-@group(0) @binding(1) var linearSampler: sampler;
+`;
+const triangleVertex = `
 @vertex fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
   let positions = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
   return vec4f(positions[index], 0, 1);
 }
+`;
+const projection = (fields: string, vertex = triangleVertex) => `
+struct Params {
+  inverse: mat3x4f,
+  output: vec4f,
+  rect: vec4f,
+  clip: vec4f,
+  options: vec4f,
+${fields}
+  orientation: vec4f,
+};
+@group(0) @binding(0) var<uniform> u: Params;
+@group(0) @binding(1) var linearSampler: sampler;
+${vertex}
 fn sourcePoint(position: vec2f) -> vec3f {
   let point = vec3f(position / u.output.xy * u.output.zw, 1);
   return vec3f(dot(u.inverse[0].xyz, point), dot(u.inverse[1].xyz, point), dot(u.inverse[2].xyz, point));
@@ -55,6 +67,37 @@ fn samplingCoverage(uv: vec2f, size: vec2f) -> f32 {
   let y = select(low.y, 1.0, (flags & 2u) != 0u)
     * select(high.y, 1.0, (flags & 8u) != 0u);
   return x * y;
+}
+`;
+const geometry = projection(samplingFields);
+
+// One pass samples the same 96 source strips as the Canvas background owner.
+// The last overlapping strip wins, with one destination raster pixel of overlap.
+const backgroundWaveShader =
+  projection(samplingFields.replace('lensRect: vec4f', 'waveOptions: vec4f')) +
+  `
+@group(0) @binding(2) var pixels: texture_2d<f32>;
+@fragment fn fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {
+  let projected = sourcePoint(position.xy);
+  let point = projected.xy / projected.z;
+  let uv = (point - u.rect.xy) / u.rect.zw;
+  let alpha = coverage(point) * u.options.y;
+  if (projected.z <= 0 || alpha == 0 || any(uv < vec2f(0)) || any(uv > vec2f(1))) {
+    return vec4f(0);
+  }
+  let time = u.waveOptions.x;
+  let amount = u.waveOptions.y;
+  let zoom = 1 + .08 * amount;
+  let y = (uv.y - (1 - zoom) * .5) / zoom;
+  let strip = clamp(floor(y * 96), 0, 95);
+  let v = (strip + .5) / 96;
+  let phase = 6.28318530718;
+  let shift = sin(phase * (3 * v + .04 * sin(phase * (v * 1.5 + time / 10)) - time / 6))
+    * .012 * amount;
+  let x = (uv.x - (1 - zoom) * .5 - shift) / zoom;
+  let localY = (y * 96 - strip) / (1 + 96 / (zoom * u.waveOptions.z));
+  let sampleAt = vec2f(x, (strip + localY) / 96);
+  return textureSampleLevel(pixels, linearSampler, sampleAt, 0) * alpha;
 }
 `;
 
@@ -251,8 +294,14 @@ export function gpuPreviewShader(
   external: boolean,
   effects = true,
   masked = false,
-  operation: { clip: boolean; tint: boolean } = { clip: false, tint: false }
+  operation: { clip: boolean; tint: boolean; border?: boolean; backgroundWave?: boolean } = {
+    clip: false,
+    tint: false,
+  }
 ): string {
+  if (operation.border)
+    return projection(borderUniformFields, gpuPreviewBorderVertex) + gpuPreviewBorderFragment;
+  if (operation.backgroundWave) return backgroundWaveShader;
   const base = baseGpuPreviewShader(external, effects, masked);
   if (!operation.clip && !operation.tint) return base;
   const fields = `${masked ? '' : '  alphaMaskRect: vec4f,\n'}  tint: vec4f,\n  operationOptions: vec4f,\n`;

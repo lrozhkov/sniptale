@@ -227,3 +227,28 @@ it('keeps a pending freeze intent through a durable acknowledgement without temp
   expect(probe.commit).toHaveBeenCalledOnce();
   expect(probe.document.edits[0]).toMatchObject({ kind: 'freeze', start: 4 });
 });
+
+it('drains advanced state locally for Cut, Speed and Freeze edits', async () => {
+  const probe = mount();
+  const drainLocal = vi.fn(async () => undefined);
+  const flush = vi.fn(async () => undefined);
+  probe.change({
+    advancedState: {
+      advanced: { ui: { mode: 'advanced' } },
+      readCurrent: () => ({ ui: { mode: 'advanced' } }),
+      setZoom: vi.fn(),
+      drainLocal,
+      flush,
+    } as unknown as Parameters<typeof useReviewEditingTools>[0]['advancedState'],
+  });
+  probe.clock(() => 6);
+  await act(async () => probe.get().cuts.toggle('cut'));
+  await act(async () =>
+    probe.get().cuts.commitRange({ kind: 'range', start: 0, end: 2 }, null, 'speed')
+  );
+  probe.clock(() => 4);
+  await act(async () => probe.get().cuts.addFreeze());
+  expect(drainLocal).toHaveBeenCalledTimes(3);
+  expect(flush).not.toHaveBeenCalled();
+  expect(probe.document.edits.map((edit) => edit.kind)).toEqual(['cut', 'speed', 'freeze']);
+});

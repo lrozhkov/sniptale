@@ -19,26 +19,61 @@ export function getProductSelectTriggerClassName(args: {
   );
 }
 
+function normalizeProductSelectQuery(query: string): string {
+  return query.trim().toLocaleLowerCase();
+}
+
+function matchesProductSelectOption(
+  option: { label: string; description?: string },
+  normalizedQuery: string
+): boolean {
+  if (!normalizedQuery) {
+    return true;
+  }
+
+  if (option.label.toLocaleLowerCase().includes(normalizedQuery)) {
+    return true;
+  }
+
+  return option.description?.toLocaleLowerCase().includes(normalizedQuery) ?? false;
+}
+
+export function filterProductSelectOptions<T extends { label: string; description?: string }>(
+  options: readonly T[],
+  query: string
+): readonly T[] {
+  const normalizedQuery = normalizeProductSelectQuery(query);
+  if (!normalizedQuery) {
+    return options;
+  }
+
+  return options.filter((option) => matchesProductSelectOption(option, normalizedQuery));
+}
+
 export function getProductSelectMenuClassName(args: {
   controlSize: 'sm' | 'md';
   menuClassName: string;
+  searchable?: boolean;
 }) {
   return joinClassNames(
     'sniptale-select-menu',
     'sniptale-select-menu-portal',
     args.controlSize === 'sm' && 'sniptale-select-menu-sm',
+    args.searchable && 'sniptale-select-menu-searchable',
     args.menuClassName
   );
 }
 
 export function getProductSelectOptionClassName(args: {
   controlSize: 'sm' | 'md';
+  isActive?: boolean;
   isDisabled: boolean;
   isSelected: boolean;
 }) {
   return joinClassNames(
     'sniptale-select-option',
     args.controlSize === 'sm' && 'sniptale-select-option-sm',
+    args.isActive && 'sniptale-select-option-active',
     args.isSelected && 'sniptale-select-option-selected',
     args.isDisabled && 'sniptale-select-option-disabled'
   );

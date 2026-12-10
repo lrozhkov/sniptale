@@ -26,24 +26,18 @@ export function drawReviewComments(
   }
 }
 
-function drawReviewComment(
+/** Paint one author-visible bubble and its marker. A prepared layer can own its pulse separately. */
+export function drawReviewComment(
   context: CanvasRenderingContext2D,
   comment: CanvasCommentExport,
-  args: ReviewCommentPaintArgs
+  args: ReviewCommentPaintArgs,
+  includePulse = true
 ): void {
   const { point, pointRadius, box } = measureReviewComment(context, comment, args);
   const phase = overlayPulsePhase(args.sourceTime ?? 0, comment.start);
   context.save();
   try {
-    if (phase > 0 && phase < 1) {
-      const ringRadius = pointRadius * (1 + 1.4 * phase);
-      context.globalAlpha = 0.35 * (1 - phase);
-      context.fillStyle = DEFAULT_COLOR_ACCENT;
-      context.beginPath();
-      context.arc(point.x, point.y, ringRadius, 0, Math.PI * 2);
-      context.fill();
-      context.globalAlpha = 1;
-    }
+    if (includePulse) drawReviewCommentPulse(context, point, pointRadius, phase);
     context.fillStyle = DEFAULT_COLOR_ACCENT;
     context.strokeStyle = '#ffffff';
     context.lineWidth = 2 * args.scale;
@@ -55,6 +49,22 @@ function drawReviewComment(
   } finally {
     context.restore();
   }
+}
+
+/** Paint the animated ring behind its immutable bubble artwork. */
+export function drawReviewCommentPulse(
+  context: CanvasRenderingContext2D,
+  point: { x: number; y: number },
+  pointRadius: number,
+  phase: number
+) {
+  if (phase <= 0 || phase >= 1) return;
+  context.globalAlpha = 0.35 * (1 - phase);
+  context.fillStyle = DEFAULT_COLOR_ACCENT;
+  context.beginPath();
+  context.arc(point.x, point.y, pointRadius * (1 + 1.4 * phase), 0, Math.PI * 2);
+  context.fill();
+  context.globalAlpha = 1;
 }
 
 /** The painter and caption reservations share the exact bounded bubble layout. */

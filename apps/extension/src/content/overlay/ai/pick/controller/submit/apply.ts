@@ -3,18 +3,20 @@ import { translate } from '../../../../../../platform/i18n';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import type { AIEditChange, ParsedDOMTree } from '@sniptale/runtime-contracts/dom-tree';
 import { showToast } from '@sniptale/ui/product-feedback/toast-service';
-import { findAIChangeTargets } from '../../runtime/target-resolution/change-targets';
 import { flashAppliedAiTargets } from '../../runtime/dom-apply/highlight';
-import { parsePageSnapshotAfterIframePreflight } from '../../../../../parser/dom-tree-parser/snapshot';
+import type { ResolvedAiChange } from '../../runtime/dom-apply/apply/resolved';
 import { applyAiChangesWithHistory } from './history';
-import type { AiPickControllerContext } from '../types';
+import type { AiPickControllerContext, AiPickFailure } from '../types';
 
 const logger = createLogger({ namespace: 'ContentAiPickSubmit' });
 
 type AiPickApplyContext = Pick<
   AiPickControllerContext,
-  'requestGate' | 'resumeAiPickMode' | 'setIsAIModalOpen' | 'setTreeData'
->;
+  'completeAiPickApply' | 'requestGate' | 'setIsAIModalOpen' | 'setTreeData'
+> &
+  Partial<Pick<AiPickControllerContext, 'invalidateAiPickEnableSession' | 'setAiPickMode'>> & {
+    setFailure?: (failure: AiPickFailure) => void;
+  };
 
 function showAiParseErrors(errors: string[]) {
   if (errors.length === 0) {
@@ -58,42 +60,14 @@ function collectConnectedTargets(targets: Element[]) {
   });
 }
 
-async function resolveAppliedHighlightTargets(args: {
-  changes: AIEditChange[];
-  historyTargets: Element[];
-  treeData: ParsedDOMTree;
-}) {
-  const connectedTargets = collectConnectedTargets(args.historyTargets);
-  const currentTargets = collectConnectedTargets([
-    ...connectedTargets,
-    ...findAIChangeTargets(args.treeData, args.changes),
-  ]);
-  logger.debug('AI pick resolve highlight targets', {
-    changeCount: args.changes.length,
-    connectedHistoryTargetsCount: connectedTargets.length,
-    currentTargetsCount: currentTargets.length,
-  });
-  if (currentTargets.length > 0) {
-    return currentTargets;
-  }
-
-  const refreshedTree = await parsePageSnapshotAfterIframePreflight('ai-pick-apply-highlight');
-  const refreshedTargets = collectConnectedTargets([
-    ...currentTargets,
-    ...findAIChangeTargets(refreshedTree, args.changes),
-  ]);
-  logger.debug('AI pick refreshed highlight targets', {
-    refreshedTargetsCount: refreshedTargets.length,
-  });
-  return refreshedTargets;
-}
-
-export async function applyAiResponseChanges(
+export function applyAiResponseChanges(
   parsedResponse: { changes: AIEditChange[]; errors: string[] },
   treeData: ParsedDOMTree,
   context: AiPickApplyContext,
-  requestId: number
+  requestId: number,
+  boundTargets?: Array<ResolvedAiChange | null>
 ) {
+  if (!context.requestGate.isCurrent(requestId)) return false;
   const { changes, errors } = parsedResponse;
   logger.debug('Parsed AI response', {
     changeCount: changes.length,
@@ -108,33 +82,38 @@ export async function applyAiResponseChanges(
   }
   if (changes.length === 0) {
     showAiNoChangesInfo();
-    return;
+    return false;
   }
 
-  const { appliedCount, notFoundCount, targets } = applyAiChangesWithHistory(treeData, changes);
+  const { appliedCount, notFoundCount, targets } = boundTargets
+    ? applyAiChangesWithHistory(treeData, changes, boundTargets)
+    : applyAiChangesWithHistory(treeData, changes);
   logger.debug('AI pick apply history result', {
     appliedCount,
     historyTargetsCount: targets.length,
     notFoundCount,
   });
-  const highlightTargets = await resolveAppliedHighlightTargets({
-    changes,
-    historyTargets: targets,
-    treeData,
-  });
-  if (!context.requestGate.isCurrent(requestId)) {
-    logger.debug('AI pick apply aborted after stale highlight resolution', {
-      requestId,
-    });
-    return;
+  if (appliedCount === 0) {
+    if (!context.setFailure) showAiApplyToast(appliedCount, notFoundCount);
+    return false;
   }
-  logger.debug('AI pick final highlight targets', {
-    highlightTargetsCount: highlightTargets.length,
-  });
+  const highlightTargets = collectConnectedTargets(targets);
   clearAllSniptaleIds();
-  context.setIsAIModalOpen(false);
-  context.setTreeData(null);
-  flashAppliedAiTargets(highlightTargets);
-  context.resumeAiPickMode?.();
+  if (context.completeAiPickApply) {
+    context.completeAiPickApply();
+  } else {
+    context.invalidateAiPickEnableSession?.();
+    context.setIsAIModalOpen(false);
+    context.setTreeData(null);
+    context.setAiPickMode?.(false);
+  }
   showAiApplyToast(appliedCount, notFoundCount);
+  if (highlightTargets.length > 0) {
+    try {
+      flashAppliedAiTargets(highlightTargets);
+    } catch {
+      logger.warn('Could not highlight applied AI changes');
+    }
+  }
+  return true;
 }

@@ -42,13 +42,27 @@ export interface AssetOperation {
   obsoleteAssetIds: string[];
 }
 
+type PhysicalDeleteOperationStatus = 'pending' | 'deferred';
+
+export type PhysicalDeleteRefusalReason =
+  | 'access-denied'
+  | 'invalid-target'
+  | 'modification-refused';
+
+export interface PhysicalDeleteRefusal {
+  reason: PhysicalDeleteRefusalReason;
+  recordedAt: number;
+}
+
 export interface PhysicalDeleteAssetOperation {
   operationId: string;
   kind: 'physical-delete';
-  status: 'pending';
+  status: PhysicalDeleteOperationStatus;
   createdAt: number;
   updatedAt: number;
   assetIds: string[];
+  /** Sanitized local terminal refusal metadata when automatic replay isolated this intent. */
+  refusal?: PhysicalDeleteRefusal;
   /** Causal detached private sources; logical release precedes physical deletion. */
   privateSources?: { projectAssetId: string; expectedAssetId: string }[];
   /** Exact immutable vector binding to retire after all readers and owners release it. */
@@ -84,6 +98,7 @@ export interface AssetRetentionSnapshot {
   expectedOwners: AssetOwner[];
   owners: AssetOwner[];
   operationIds: Set<string>;
+  deferredPhysicalDeleteAssetIds?: ReadonlySet<string>;
   protectedRollbackAssetIds: Set<string>;
   protectedSyncCaptureAssetIds: Set<string>;
   publishedProjectAssetIds: Set<string>;

@@ -1,4 +1,5 @@
 import type React from 'react';
+import { projectQuickEditPoint } from '../../../../features/video/composition/motion/spatial-geometry';
 import type {
   VideoProject,
   VideoProjectClip,
@@ -6,7 +7,6 @@ import type {
 import {
   getCompositionRectStageStyle,
   resolvePreviewEffectSourceProjection,
-  mapPreviewEffectPoint,
   getCompositionPointStageStyle,
   mapClientPointToCompositionPoint,
   shouldLockPreviewClipToViewport,
@@ -28,41 +28,6 @@ const PREVIEW_SELECTION_HANDLE_SURFACE_CLASS_NAME =
 
 const PREVIEW_SELECTION_HANDLE_SHADOW_CLASS_NAME =
   'shadow-[0_0_0_3px_var(--sniptale-color-surface-panel)]';
-
-function getSelectionOverlayStyle(
-  project: VideoProject,
-  selectedClip: VideoProjectClip,
-  camera: PreviewStageCanvasProps['camera'],
-  stage: HTMLDivElement,
-  currentTime: number
-): React.CSSProperties {
-  const transform = resolvePreviewClipTransform(project, selectedClip);
-  const sourceProjection = resolvePreviewEffectSourceProjection(
-    project,
-    selectedClip,
-    camera,
-    currentTime
-  );
-  if (
-    selectedClip.type === 'EFFECT' &&
-    selectedClip.attachment?.kind === 'source' &&
-    !sourceProjection
-  )
-    return { display: 'none' };
-  const stageStyle = getCompositionRectStageStyle(
-    project,
-    transform,
-    camera,
-    shouldLockPreviewClipToViewport(selectedClip, camera, project),
-    stage,
-    sourceProjection ?? undefined
-  );
-  return {
-    ...stageStyle,
-    transform: stageStyle.transform ?? `rotate(${transform.rotation}deg)`,
-    transformOrigin: stageStyle.transformOrigin ?? 'center center',
-  };
-}
 
 function getSelectionHandleStyle(
   handle: PreviewTransformResizeHandle,
@@ -160,53 +125,52 @@ export function PreviewStageSelectionOverlay(
   > & { currentTime?: number }
 ) {
   const stage = params.stageRef.current;
-  if (!params.selectedClip || !stage) {
-    return null;
-  }
-  const transform = resolvePreviewClipTransform(params.project, params.selectedClip);
-  const projected =
-    (params.selectedClip.type === 'EFFECT' && params.selectedClip.attachment?.kind === 'source') ||
-    (params.camera.spatial &&
-      !shouldLockPreviewClipToViewport(params.selectedClip, params.camera, params.project));
+  const { project, selectedClip, camera } = params;
+  if (!selectedClip || !stage) return null;
+  const attached = selectedClip.type === 'EFFECT' && selectedClip.attachment?.kind === 'source';
+  const projection = attached
+    ? resolvePreviewEffectSourceProjection(project, selectedClip, camera, params.currentTime ?? 0)
+    : null;
+  if (attached && !projection) return null;
+  const transform = resolvePreviewClipTransform(project, selectedClip);
+  const lockToViewport = shouldLockPreviewClipToViewport(selectedClip, camera, project);
+  const projected = !!projection || (camera.spatial && !lockToViewport);
+  const outline = getCompositionRectStageStyle(
+    project,
+    transform,
+    camera,
+    lockToViewport,
+    stage,
+    projection ?? undefined
+  );
   const handles = params.selectedClipLocked
     ? null
-    : (['nw', 'ne', 'sw', 'se'] as const satisfies PreviewStageInteractionMode[]).map((handle) => (
-        <button
-          key={handle}
-          type="button"
-          data-preview-selection-handle={handle}
-          className={[
-            PREVIEW_SELECTION_HANDLE_CLASS_NAME,
-            PREVIEW_SELECTION_HANDLE_SURFACE_CLASS_NAME,
-            PREVIEW_SELECTION_HANDLE_SHADOW_CLASS_NAME,
-          ].join(' ')}
-          style={
-            projected
-              ? {
-                  ...getCompositionPointStageStyle(
-                    params.project,
-                    mapPreviewEffectPoint(
-                      params.project,
-                      params.selectedClip!,
-                      params.camera,
-                      params.currentTime ?? 0,
-                      getPreviewTransformHandlePoint(transform, handle)
-                    ) ?? { x: NaN, y: NaN },
-                    params.camera,
-                    shouldLockPreviewClipToViewport(
-                      params.selectedClip!,
-                      params.camera,
-                      params.project
-                    ),
-                    stage
-                  ),
-                  cursor: getPreviewTransformResizeCursor(handle, transform.rotation),
-                }
-              : getSelectionHandleStyle(handle, transform.rotation)
-          }
-          onPointerDown={(event) => params.beginInteraction(event, params.selectedClip!, handle)}
-        />
-      ));
+    : (['nw', 'ne', 'sw', 'se'] as const satisfies PreviewStageInteractionMode[]).map((handle) => {
+        let style = getSelectionHandleStyle(handle, transform.rotation);
+        if (projected) {
+          const corner = getPreviewTransformHandlePoint(transform, handle);
+          const point = projection ? projectQuickEditPoint(projection, corner) : corner;
+          if (!point || outline.display === 'none') return null;
+          style = {
+            ...getCompositionPointStageStyle(project, point, camera, lockToViewport, stage),
+            cursor: style.cursor,
+          };
+        }
+        return (
+          <button
+            key={handle}
+            type="button"
+            data-preview-selection-handle={handle}
+            className={[
+              PREVIEW_SELECTION_HANDLE_CLASS_NAME,
+              PREVIEW_SELECTION_HANDLE_SURFACE_CLASS_NAME,
+              PREVIEW_SELECTION_HANDLE_SHADOW_CLASS_NAME,
+            ].join(' ')}
+            style={style}
+            onPointerDown={(event) => params.beginInteraction(event, selectedClip, handle)}
+          />
+        );
+      });
 
   return (
     <>
@@ -218,13 +182,11 @@ export function PreviewStageSelectionOverlay(
             : 'border-dashed border-[color:var(--sniptale-color-border-accent-strong)]',
         ].join(' ')}
         data-preview-selection-state={params.selectedClipLocked ? 'locked' : 'editable'}
-        style={getSelectionOverlayStyle(
-          params.project,
-          params.selectedClip,
-          params.camera,
-          stage,
-          params.currentTime ?? 0
-        )}
+        style={{
+          ...outline,
+          transform: outline.transform ?? `rotate(${transform.rotation}deg)`,
+          transformOrigin: outline.transformOrigin ?? 'center center',
+        }}
       >
         {projected ? null : handles}
       </div>

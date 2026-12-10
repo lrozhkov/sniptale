@@ -58,11 +58,15 @@ function useContentScenarioController(modeState: ContentAppModeStateValue) {
 
 function useContentAiController(
   modeState: ContentAppModeStateValue,
-  dependencies: ContentAppControllerDependencies
+  dependencies: ContentAppControllerDependencies,
+  restoreQuickEditSubmode: (submode: 'block-selection' | 'direct-text') => void
 ) {
   return useAiPickController({
     aiPickMode: modeState.aiPickMode,
     preloadAIModal: dependencies.preloadAIModal,
+    quickEditDocumentMode: modeState.quickEditDocumentMode,
+    quickEditMode: modeState.quickEditMode,
+    restoreQuickEditSubmode,
     setAiPickMode: modeState.setAiPickMode,
     setHighlighterMode: modeState.setHighlighterMode,
     setQuickEditDocumentMode: modeState.setQuickEditDocumentMode,
@@ -235,8 +239,13 @@ export function useContentAppControllers(
     simplifyDependencies
   );
   const scenarioController = useContentScenarioController(modeState);
-  const baseAiController = useContentAiController(modeState, dependencies);
   const baseModeController = useContentToolbarModeController(modeState);
+  const baseAiController = useContentAiController(modeState, dependencies, (submode) => {
+    baseModeController.handleToggleQuickEditMode(true);
+    if (submode === 'direct-text') {
+      baseModeController.handleToggleQuickEditDocumentMode(true);
+    }
+  });
   const { disableDrawing, modeController } = useDrawingModeIntegration({
     baseModeController,
     controller: drawingController,

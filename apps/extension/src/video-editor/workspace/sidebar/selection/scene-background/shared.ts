@@ -18,15 +18,4 @@ export interface SceneBackgroundFieldProps {
   sceneBackground: SceneBackground;
 }
 
-export const SCENE_BACKGROUND_PALETTE = [
-  '#18181b',
-  '#27272a',
-  '#09090b',
-  '#334155',
-  '#2563eb',
-  '#0f766e',
-  '#14b8a6',
-  '#f97316',
-  '#e11d48',
-  '#fafafa',
-] as const;
+export { SCENE_BACKGROUND_PALETTE } from '../../../../../ui/workspace-color-palettes';

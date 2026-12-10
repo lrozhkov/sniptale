@@ -1112,9 +1112,13 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
       context.fillRect(0, 0, canvas.width, canvas.height);
       return canvas.toDataURL('image/png');
     });
+    await page.locator('[data-ui="editor.layers.add-image"]').click();
     const chooser = page.waitForEvent('filechooser');
     await page
-      .getByRole('button', { name: translate('editor.toolbar.insertImage', 'en'), exact: true })
+      .getByRole('button', {
+        name: translate('editor.imageLayerLibrary.fromComputer', 'en'),
+        exact: true,
+      })
       .click();
     await (
       await chooser

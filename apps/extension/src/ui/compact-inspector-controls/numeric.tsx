@@ -14,7 +14,7 @@ import { COMPACT_INLINE_VALUE_INPUT_CLASS_NAME } from './interactive-control-sty
 import { cx, type CompactInspectorNumericScrub, type CompactInspectorUnit } from './shared';
 import { NumericRangeScrub } from './numeric-range-scrub';
 import { OpacityField } from './inspector-numeric-fields';
-import { NumericStepper } from './stepper';
+import { NumericStepper, type NumericStepperLabels } from './stepper';
 import { useNumericValueFieldState } from './numeric-value-state';
 import { TextWithOverflowHint } from './overflow-hint';
 import { useInspectorLayout } from './layout';
@@ -29,6 +29,8 @@ export interface NumericValueFieldProps {
   invalid?: boolean | undefined;
   /** Let unmodified Up and Down apply the field's existing exact step. */
   keyboardStep?: boolean | undefined;
+  /** Localized accessible names for the decrement and increment buttons. */
+  stepperLabels?: NumericStepperLabels | undefined;
   stepperPlacement?: 'sides' | 'none' | undefined;
   label: string;
   max?: number | undefined;
@@ -155,6 +157,7 @@ function NumericValueFieldView({
         <NumericStepper
           disabled={props.disabled}
           label={props.label}
+          labels={props.stepperLabels}
           onStep={state.previewStep}
           onFinish={state.finishStep}
           onCancel={state.cancelStep}
@@ -417,6 +420,12 @@ function NumericRowLabel({
   label: string;
 }) {
   const inspector = useInspectorLayout();
+  if (inspector)
+    return (
+      <span className="sniptale-parameter-name sniptale-interface-label">
+        <TextWithOverflowHint text={label} />
+      </span>
+    );
   return (
     <TextWithOverflowHint
       className={cx(
@@ -424,8 +433,7 @@ function NumericRowLabel({
         'min-w-0 truncate font-semibold text-[color:var(--sniptale-color-text-secondary)]',
         appearance === 'plain'
           ? 'text-[length:var(--sniptale-compact-font-size,11px)]'
-          : 'flex-1 text-[length:var(--sniptale-compact-font-size,12px)]',
-        inspector && 'sniptale-parameter-name'
+          : 'flex-1 text-[length:var(--sniptale-compact-font-size,12px)]'
       )}
       text={label}
     />

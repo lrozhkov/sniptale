@@ -50,6 +50,8 @@ export interface EditorInspectorContentSurfaceSectionsProps extends Omit<
   setLayerEffectsState: EditorInspectorContentProps['setLayerEffectsState'];
   onOpenLayerEffects: EditorInspectorContentProps['onOpenLayerEffects'];
   applyLayerEffect: EditorInspectorContentProps['applyLayerEffect'];
+  bakeLayerEffects?: EditorInspectorContentProps['bakeLayerEffects'];
+  canBakeLayerEffects?: EditorInspectorContentProps['canBakeLayerEffects'];
   updateLayerEffect: EditorInspectorContentProps['updateLayerEffect'];
   previewLayerEffect: EditorInspectorContentProps['previewLayerEffect'];
   resetLayerEffectPreview: EditorInspectorContentProps['resetLayerEffectPreview'];

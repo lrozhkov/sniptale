@@ -35,7 +35,7 @@ afterEach(() => {
 });
 
 it('admits every closed profile and encodes page identity without changing its production route', () => {
-  expect(Object.keys(SURFACE_PROFILES)).toHaveLength(10);
+  expect(Object.keys(SURFACE_PROFILES)).toHaveLength(11);
   for (const profile of Object.keys(SURFACE_PROFILES)) {
     expect(parseSurfaceArguments([profile]).profile).toBe(profile);
     const url = new URL(surfaceUrl('http://127.0.0.1:4188', { profile, id: 'a?b&c' }));

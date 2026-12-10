@@ -13,6 +13,7 @@ import { collectReviewAssetReferences } from '../review-workspaces/asset-refs';
 import { parsePersistedVideoProjectHistory } from '../projects/history-contracts';
 import {
   collectVideoProjectHistorySources,
+  VIDEO_PROJECT_HISTORY_SOURCE_KINDS,
   type VideoProjectHistorySourceReference,
 } from '../../../features/video/project/history-capture';
 import { isHydratableVideoProjectMetadata } from '../../../features/video/project/validation';
@@ -357,23 +358,41 @@ export function videoEntryRelation(
   return videoEnvelopeUsesMedia(envelope, media, scenarioChildIds) ? 'linked' : 'unrelated';
 }
 
+/** Older Library rows can carry the project asset identity only in their Library key. */
+export function mediaProjectAssetKeyAlias(media: MediaDependencyTarget): string | undefined {
+  const prefix = createProjectAssetMediaId('');
+  return media.id.startsWith(prefix) ? media.id.slice(prefix.length) || undefined : undefined;
+}
+
+/** Add the legacy alias to a read-only Montage dependency target. */
+export function withProjectAssetKeyAlias(media: MediaDependencyTarget): MediaDependencyTarget {
+  const projectAssetId = mediaProjectAssetKeyAlias(media);
+  return projectAssetId
+    ? {
+        ...media,
+        privateProjectAssetIds: new Set([...(media.privateProjectAssetIds ?? []), projectAssetId]),
+      }
+    : media;
+}
+
+/** Check only already-retired Montage rows during unattended Trash cleanup. */
+export function videoProjectIsUnrelatedForAutomaticTrashCleanup(
+  value: unknown,
+  media: MediaDependencyTarget,
+  scenarioChildIds: ReadonlySet<string>
+): boolean {
+  if (isRetiredVideoProjectRow(value) && isRecord(value))
+    return !retiredVideoProjectUsesMedia(value, media, scenarioChildIds);
+  return videoEntryIsUnrelated(value, media, scenarioChildIds);
+}
+
 /** Check native project rows that cannot be opened during confirmed Library deletion. */
 export function videoProjectIsUnrelatedForMediaDeletion(
   value: unknown,
   media: MediaDependencyTarget,
   scenarioChildIds: ReadonlySet<string>
 ): boolean {
-  // Some older Library rows carry the project asset identity only in the Library key.
-  const projectAssetPrefix = createProjectAssetMediaId('');
-  const projectAssetId = media.id.startsWith(projectAssetPrefix)
-    ? media.id.slice(projectAssetPrefix.length)
-    : '';
-  const target = projectAssetId
-    ? {
-        ...media,
-        privateProjectAssetIds: new Set([...(media.privateProjectAssetIds ?? []), projectAssetId]),
-      }
-    : media;
+  const target = withProjectAssetKeyAlias(media);
   if (isRetiredVideoProjectRow(value) && isRecord(value))
     return !retiredVideoProjectUsesMedia(value, target, scenarioChildIds);
 
@@ -417,9 +436,13 @@ function retiredVideoProjectUsesMedia(
     id.length > 0 &&
     sourceReferenceUsesMedia({ kind, id }, media, scenarioChildIds);
   if (
-    someRecord(field(value['history'], 'sources'), (source) =>
-      matches(source['kind'], source['id'])
-    )
+    someRecord(field(value['history'], 'sources'), (source) => {
+      const kind = source['kind'];
+      const id = source['id'];
+      if (VIDEO_PROJECT_HISTORY_SOURCE_KINDS.some((knownKind) => knownKind === kind))
+        return matches(kind, id);
+      return VIDEO_PROJECT_HISTORY_SOURCE_KINDS.some((knownKind) => matches(knownKind, id));
+    })
   )
     return true;
 
@@ -429,23 +452,21 @@ function retiredVideoProjectUsesMedia(
   if (
     (media.source.kind === 'recording' &&
       project['baseRecordingId'] === media.source.recordingId) ||
-    (field(origin, 'kind') === 'recording' && matches('recording', field(origin, 'recordingId')))
+    matches('recording', field(origin, 'recordingId'))
   )
     return true;
 
   if (
     someRecord(project['assets'], (asset) => {
       const source = asset['source'];
-      const kind = field(source, 'kind');
       return (
         matches('recording', field(asset['recordingPart'], 'recordingId')) ||
-        (kind === 'library-asset' && matches(kind, field(source, 'mediaId'))) ||
-        (kind === 'recording' && matches(kind, field(source, 'recordingId'))) ||
-        (kind === 'scenario-asset' && matches(kind, field(source, 'scenarioAssetId'))) ||
-        (kind === 'project-asset' &&
-          (matches(kind, field(source, 'projectAssetId')) ||
-            matches('library-asset', field(source, 'originMediaId')) ||
-            matches('recording', field(source, 'originRecordingId'))))
+        matches('library-asset', field(source, 'mediaId')) ||
+        matches('recording', field(source, 'recordingId')) ||
+        matches('scenario-asset', field(source, 'scenarioAssetId')) ||
+        matches('project-asset', field(source, 'projectAssetId')) ||
+        matches('library-asset', field(source, 'originMediaId')) ||
+        matches('recording', field(source, 'originRecordingId'))
       );
     })
   )

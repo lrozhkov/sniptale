@@ -246,7 +246,7 @@ function AutosaveSwitch({ props }: { props: AutosaveControlProps }) {
         className={[
           'relative h-7 w-10 shrink-0 border-0 bg-transparent',
           'peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2',
-          'peer-focus-visible:outline-[var(--sniptale-color-accent)]',
+          'peer-focus-visible:outline-[var(--sniptale-color-focus-ring)]',
           'before:absolute before:inset-x-3 before:top-[13px] before:h-0.5 before:rounded-sm',
           'before:bg-[var(--sniptale-color-text-dim)] peer-checked:before:bg-[var(--sniptale-color-accent)]',
           'after:absolute after:left-1 after:top-1.5 after:size-4 after:rounded-full after:border',

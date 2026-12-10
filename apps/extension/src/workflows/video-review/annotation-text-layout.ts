@@ -8,24 +8,29 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 type Line = { text: string; x: number; width: number };
 type TextUnit = Line & { row: number };
 type Bounds = { x: number; y: number; width: number; height: number };
+type RevealUnit = 'word' | 'grapheme';
+type RevealLayout = { parts: TextUnit[]; ink: Bounds | null };
 type Layout = {
   lines: Line[];
   width: number;
   lineHeight: number;
   ink: Bounds | null;
-  units(unit: 'word' | 'grapheme', context: CanvasRenderingContext2D): TextUnit[];
+  reveal(unit: RevealUnit, context: CanvasRenderingContext2D): RevealLayout;
 };
 const layouts = new WeakMap<
   ReviewAnnotationTextClip,
   { text: string; key: string; layout: Layout }
 >();
 
-function textUnits(
+function layoutTextReveal(
   lines: readonly Line[],
-  unit: 'word' | 'grapheme',
-  measure: (text: string) => number
-): TextUnit[] {
-  const units: TextUnit[] = [];
+  unit: RevealUnit,
+  lineHeight: number,
+  fontSize: number,
+  context: CanvasRenderingContext2D
+): RevealLayout {
+  const parts: TextUnit[] = [];
+  let ink: Bounds | null = null;
   for (const [row, line] of lines.entries()) {
     const pieces =
       unit === 'word'
@@ -35,15 +40,20 @@ function textUnits(
     let previousWidth = 0;
     let x = line.x;
     for (const text of pieces) {
-      const width = measure(text);
-      if (previous) x += measure(previous + text) - previousWidth - width;
-      if (text.trim()) units.push({ text, row, x, width });
+      const metrics = context.measureText(text);
+      const { width } = metrics;
+      if (previous) x += context.measureText(previous + text).width - previousWidth - width;
+      if (text.trim()) {
+        parts.push({ text, row, x, width });
+        const y = (row - (lines.length - 1) / 2) * lineHeight;
+        ink = union(ink, measuredTextInk(metrics, x, y, fontSize));
+      }
       x += width;
       previous = text;
       previousWidth = width;
     }
   }
-  return units;
+  return { parts, ink };
 }
 
 function lineStart(lineWidth: number, blockWidth: number, align: ReviewTextAppearance['align']) {
@@ -62,6 +72,14 @@ function union(bounds: Bounds | null, other: Bounds): Bounds {
     width: Math.max(bounds.x + bounds.width, other.x + other.width) - x,
     height: Math.max(bounds.y + bounds.height, other.y + other.height) - y,
   };
+}
+
+function measuredTextInk(metrics: TextMetrics, x: number, y: number, fontSize: number): Bounds {
+  const left = metrics.actualBoundingBoxLeft ?? 0;
+  const right = metrics.actualBoundingBoxRight ?? metrics.width;
+  const ascent = metrics.actualBoundingBoxAscent ?? fontSize / 2;
+  const descent = metrics.actualBoundingBoxDescent ?? fontSize / 2;
+  return { x: x - left, y: y - ascent, width: left + right, height: ascent + descent };
 }
 
 /** Paint and the selection overlay measure on the same font, baseline, and wrap plane. */
@@ -101,45 +119,32 @@ export function layoutReviewAnnotationText(
   const blockWidth = Math.max(0, ...metrics.map(({ width }) => width));
   let ink: Bounds | null = null;
   const lines = wrapped.map((text, row) => {
-    const {
-      width,
-      actualBoundingBoxLeft,
-      actualBoundingBoxRight,
-      actualBoundingBoxAscent,
-      actualBoundingBoxDescent,
-    } = metrics[row]!;
+    const metric = metrics[row]!;
+    const { width } = metric;
     const x = lineStart(width, blockWidth, appearance.align);
     if (text.trim()) {
-      const left = actualBoundingBoxLeft ?? 0;
-      const right = actualBoundingBoxRight ?? width;
-      const ascent = actualBoundingBoxAscent ?? fontSize / 2;
-      const descent = actualBoundingBoxDescent ?? fontSize / 2;
-      ink = union(ink, {
-        x: x - left,
-        y: (row - (wrapped.length - 1) / 2) * lineHeight - ascent,
-        width: left + right,
-        height: ascent + descent,
-      });
+      const y = (row - (wrapped.length - 1) / 2) * lineHeight;
+      ink = union(ink, measuredTextInk(metric, x, y, fontSize));
     }
     return { text, width, x };
   });
-  const cachedUnits: Partial<Record<'word' | 'grapheme', TextUnit[]>> = {};
+  const reveals: Partial<Record<RevealUnit, RevealLayout>> = {};
   const layout = {
     lines,
     width: blockWidth,
     lineHeight,
     ink,
-    units(unit: 'word' | 'grapheme', context: CanvasRenderingContext2D) {
+    reveal(unit: RevealUnit, context: CanvasRenderingContext2D) {
       // A later render can request a different unit after measuring another frame.
-      const cached = cachedUnits[unit];
+      const cached = reveals[unit];
       if (cached) return cached;
       context.save();
       try {
         context.font = font;
         context.letterSpacing = `${spacing}px`;
-        const units = textUnits(lines, unit, (text) => context.measureText(text).width);
-        cachedUnits[unit] = units;
-        return units;
+        const revealed = layoutTextReveal(lines, unit, lineHeight, fontSize, context);
+        reveals[unit] = revealed;
+        return revealed;
       } finally {
         context.restore();
       }
@@ -174,9 +179,9 @@ export function reviewAnnotationTextBackgroundRect(
 export function reviewAnnotationTextSelectionBounds(
   layout: Layout,
   appearance: ReviewTextAppearance,
-  fontSize: number
+  fontSize: number,
+  ink: Bounds | null = layout.ink
 ): Bounds | null {
-  const { ink } = layout;
   if (!ink) return null;
   const { outline, background } = appearance;
   const stroke = outline.enabled && outline.opacity > 0 ? (outline.width * fontSize) / 2 : 0;

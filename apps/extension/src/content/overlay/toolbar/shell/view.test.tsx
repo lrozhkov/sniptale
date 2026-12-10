@@ -559,9 +559,9 @@ it('retargets mode geometry from the painted size and origin and releases its an
   let originX = 700;
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(() => width);
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(50);
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
-    () => new DOMRect(originX, 16, width * 2, 100)
-  );
+  const readOrigin = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(() => new DOMRect(originX, 16, width * 2, 100));
   const cancel = vi.fn(() => {
     width = naturalWidth;
   });
@@ -588,10 +588,15 @@ it('retargets mode geometry from the painted size and origin and releases its an
   const root = createRoot(host);
   try {
     act(() => root.render(<Geometry mode="cursor" />));
+    readOrigin.mockClear();
+    width = 350;
+    act(() => root.render(<Geometry mode="cursor" />));
+    expect(readOrigin).not.toHaveBeenCalled();
+    expect(animate).not.toHaveBeenCalled();
     width = 600;
     act(() => root.render(<Geometry mode="drawing" />));
     expect(animate.mock.calls[0]?.[0]).toEqual([
-      { inlineSize: '300px', blockSize: '50px', translate: '150px 0px' },
+      { inlineSize: '350px', blockSize: '50px', translate: '150px 0px' },
       { inlineSize: '600px', blockSize: '50px', translate: '0px 0px' },
     ]);
     width = 450;

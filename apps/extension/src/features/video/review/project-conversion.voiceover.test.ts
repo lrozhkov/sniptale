@@ -11,11 +11,12 @@ import {
 } from './advanced/effective';
 import { createQuickEditAdvancedState } from './advanced/defaults';
 import { planProjectSourceVoiceoverPlayback } from '../project/source-voiceover-playback';
+import { projectSourceVoiceoverViews } from '../project/source-voiceover-views';
 import { getProjectOriginalAudioRanges } from '../project/timeline/original-audio';
 import { reviewSpeechTextSignature } from './speech-transcript';
 import { expect, it } from 'vitest';
 import { isExportReadyVideoProject } from '../project/validation/root';
-import { buildReviewTimeMap } from './timeline';
+import { buildReviewAudioTimeMap, buildReviewTimeMap } from './timeline';
 import { parseHydratableVideoProject } from '../project/validation/root';
 import { planReviewProjectConversion } from './project-conversion';
 
@@ -249,6 +250,141 @@ it.each(['dormant', 'cut-hidden'] as const)(
       result.project.assets.some((asset) => asset.id === 'project-asset:native-replacement')
     ).toBe(true);
     expect(input).toEqual(before);
+  }
+);
+
+it.each([
+  { start: 3, end: 4, hold: 6, hasOriginalSound: true },
+  { start: 2.5, end: 4.5, hold: 6, hasOriginalSound: true },
+  { start: 3, end: 4, hold: 2, hasOriginalSound: true },
+  { start: 2.5, end: 4.5, hold: 2, hasOriginalSound: true },
+  { start: 2.5, end: 4.5, hold: 2, hasOriginalSound: false },
+  { start: 2.5, end: 5.75, hold: 2, hasOriginalSound: true, followingHold: 4.25 },
+  { start: 1.5, end: 4.5, hold: 2, hasOriginalSound: true },
+  { start: 2.5, end: 4.5, hold: 2, hasOriginalSound: true, music: true },
+  { start: 3, end: 4, hold: 2, hasOriginalSound: true, music: true },
+  { start: 2.5, end: 5.75, hold: 2, hasOriginalSound: true, followingHold: 4.25, music: true },
+])(
+  'retains the take at $start–$end with opted-out Freeze at $hold, source sound $hasOriginalSound and music=$music',
+  async ({ start, end, hold, hasOriginalSound, followingHold, music }) => {
+    const input = wholeAudioFixture();
+    if (!hasOriginalSound) {
+      input.seed.clips = input.seed.clips.filter((clip) => clip.type !== 'AUDIO');
+      input.seed.assets[0]!.metadata.hasAudio = false;
+    }
+    const audio = input.document.advancedContent.audio;
+    const take = audio.voiceover[0]!;
+    if (music) {
+      audio.voiceover = [];
+      audio.music = [take];
+      delete take.tempo;
+      delete audio.original.mutes;
+      input.externalAudio.assets[0]!.asset.metadata.duration = 8;
+    }
+    audio.voiceoverSegments = buildReviewTimeMap(input.source.duration, []);
+    take.timelineStart = start;
+    take.duration = end - start;
+    take.sourceAnchor = [{ start, end, offset: 0, duration: take.duration }];
+    input.document.edits.push({
+      id: 'opted-out-hold',
+      kind: 'freeze',
+      start: hold,
+      end: hold,
+      requestedStart: hold,
+      requestedEnd: hold,
+      duration: 1,
+      frameTime: hold - 0.04,
+      frameDuration: 0.04,
+      shiftAudio: false,
+    });
+    if (followingHold !== undefined) {
+      input.document.edits.push({
+        id: 'opted-in-hold',
+        kind: 'freeze',
+        start: followingHold,
+        end: followingHold,
+        requestedStart: followingHold,
+        requestedEnd: followingHold,
+        duration: 1,
+        frameTime: followingHold - 0.04,
+        frameDuration: 0.04,
+      });
+    }
+    const audioClock = buildReviewAudioTimeMap(input.source.duration, input.document.edits);
+    const voiceSnapshots = await prepareReviewProjectVoiceSnapshots(
+      input.seed.id,
+      audio,
+      audioClock
+    );
+    const result = planReviewProjectConversion({
+      ...input,
+      externalAudio: { ...input.externalAudio, voiceSnapshots },
+    });
+    if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
+    const reopened = parseHydratableVideoProject(JSON.parse(JSON.stringify(result.project)));
+    expect(reopened).not.toBeNull();
+    expect(reopened!.version).toBe(60);
+    expect(parseHydratableVideoProject({ ...reopened!, version: 59 })).toBeNull();
+    expect(reopened!.sourceVoiceoverDocuments).toHaveLength(1);
+    const nativeTake = reopened!.sourceVoiceoverDocuments![0]!;
+    expect(nativeTake.take).toMatchObject({
+      duration: take.duration,
+      sourceOffset: take.sourceOffset,
+      sourceAnchor: take.sourceAnchor,
+      textSnapshot: take.textSnapshot,
+    });
+    expect(reopened!.assets.map(({ id }) => id)).toEqual(
+      expect.arrayContaining(['new-audio', 'project-asset:native-replacement'])
+    );
+    expect(reopened!.clips.filter((clip) => clip.trackId === nativeTake.trackId)).toEqual([]);
+    const galleryViews = projectReviewVoiceover([take], audioClock, music ? 'fill' : 'continue');
+    const audiblePlacement = (entry: {
+      timelineStart: number;
+      sourceOffset: number;
+      duration: number;
+      playbackRate?: number;
+      fadePhase?: { offset: number; duration: number };
+    }) => [
+      entry.timelineStart,
+      entry.sourceOffset,
+      entry.duration,
+      entry.playbackRate,
+      entry.fadePhase,
+    ];
+    expect(
+      planProjectSourceVoiceoverPlayback(reopened!).map(({ entry }) => audiblePlacement(entry))
+    ).toEqual(
+      buildQuickEditAudioPlan({ voiceover: galleryViews, music: [] }).map(audiblePlacement)
+    );
+
+    const beforeCut = reopened!.clips.find(
+      (clip) =>
+        clip.type === 'VIDEO' &&
+        clip.sourceStart < 3 &&
+        clip.sourceStart + clip.sourceDuration === 3
+    );
+    if (!beforeCut || beforeCut.type !== 'VIDEO') throw new Error('Missing pre-Cut occurrence');
+    const restored = {
+      ...reopened!,
+      clips: reopened!.clips.map((clip) =>
+        clip.id === beforeCut.id
+          ? {
+              ...beforeCut,
+              sourceDuration: beforeCut.sourceDuration + 1,
+              duration: beforeCut.duration + 1,
+            }
+          : clip
+      ),
+    };
+    const phaseAtCutStart = take.sourceOffset + 3 - start - Math.max(0, 2 - start) / 2;
+    const restoredViews = projectSourceVoiceoverViews(restored, nativeTake).filter(
+      (view) => view.sourceClipId === beforeCut.id
+    );
+    expect(restoredViews).toHaveLength(1);
+    expect(restoredViews[0]!.clip.timelineStart).toBeCloseTo(Math.max(2, start) - 1);
+    expect(restoredViews[0]!.clip.sourceOffset + restoredViews[0]!.clip.duration).toBeCloseTo(
+      phaseAtCutStart + 1
+    );
   }
 );
 

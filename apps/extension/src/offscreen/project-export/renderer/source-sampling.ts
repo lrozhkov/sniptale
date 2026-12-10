@@ -13,8 +13,7 @@ import {
   createPreviewHtmlSourceProvider,
   type PreparedPreviewSourceLease,
 } from '../../../workflows/video/preview-html-source';
-import { getVideoClipSourceTime } from '../../../features/video/project/timeline';
-import { getClipPlaybackOffset } from '../../../features/video/project/timeline/rate';
+import { createNativePreviewSourceDemand } from '../../../workflows/video/native-composition/source-frames';
 import type {
   RenderResources,
   RenderCanvasLease,
@@ -286,23 +285,18 @@ export function createProjectExportSourceSampling(args: {
       const clip = layer.clip;
       const url = args.sourceUrl(clip);
       if (!url) throw new Error('Original export source is unavailable.');
-      const time = getVideoClipSourceTime(clip, input.time);
-      const offset = clip.cameraTiming?.offsetSeconds ?? 0;
-      const rangeEnd = clip.sourceStart + clip.sourceDuration - offset;
-      const held =
-        clip.playbackWindow?.holdAt !== undefined &&
-        getClipPlaybackOffset(clip, input.time) >= clip.playbackWindow.holdAt &&
-        time === rangeEnd;
       const id = String(demands.length);
       ids.set(layer.clipId, id);
-      demands.push({
+      // Enhanced sampling owns individual exposures, not the complete output lifetime.
+      const { cursor: _cursor, ...demand } = createNativePreviewSourceDemand(
+        clip,
+        input.time,
         id,
         url,
-        time,
-        rangeStart: clip.sourceStart - offset,
-        rangeEnd,
-        ...(held ? { endpoint: 'retained-end' as const } : {}),
-      });
+        undefined,
+        input.project.fps
+      );
+      demands.push(demand);
     }
     if (!demands.length) return { media: input.media, release() {} };
     provider ??= (args.createSourceProvider ?? createPreviewSourceProvider)();

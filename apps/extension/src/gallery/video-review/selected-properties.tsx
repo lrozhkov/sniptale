@@ -44,7 +44,7 @@ import {
   resolveQuickEditSourceAppearanceAtTime,
 } from '../../features/video/review/advanced/source-style';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
-import { NumericRow, SelectField } from '../../ui/compact-inspector-controls';
+import { NumericRow, SelectField, ToggleField } from '../../ui/compact-inspector-controls';
 import type {
   ReviewEdit,
   ReviewSelection,
@@ -123,6 +123,7 @@ type EditController = Pick<
   | 'changeSelectedRate'
   | 'changeSelectedAudio'
   | 'changeSelectedFreezeDuration'
+  | 'changeSelectedFreezeShift'
   | 'changeSelectedTransition'
 >;
 
@@ -142,6 +143,10 @@ export function createReviewInspectorEditCommands(read: () => EditController) {
       selected(id)?.changeSelectedAudio(value),
     changeFreezeDuration: (id: string, value: number) =>
       selected(id)?.changeSelectedFreezeDuration(value),
+    changeFreezeShift: (
+      id: string,
+      ...args: Parameters<EditController['changeSelectedFreezeShift']>
+    ) => selected(id)?.changeSelectedFreezeShift(...args),
     changeTransition: (id: string, value: ReviewTransitionSettings | null) =>
       selected(id)?.changeSelectedTransition(value),
   };
@@ -454,7 +459,7 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
             zoomPreview={(region, previewing = false) => {
               const target = resolveEditableFocusTarget(region, selectedKeyId, segments);
               const previewTarget = resolveEditableFocusTarget(
-                zoom.previewRegion(region),
+                previewing ? zoom.previewRegion(region) : region,
                 selectedKeyId,
                 segments
               );
@@ -503,7 +508,11 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
                     },
                   }}
                   focus={{
-                    regions: selectedReviewCameraRegions(props, selectedHistory.telemetry),
+                    regions: selectedReviewCameraRegions(
+                      props,
+                      selectedHistory.telemetry,
+                      previewing
+                    ),
                     time: sampleTime,
                   }}
                   background={appearance.background}
@@ -545,23 +554,21 @@ function selectedPreviewComposition(region: QuickEditZoomRegion, hasCursor: bool
 /** The selected preview consumes the source/time-mapped camera policy shared with export. */
 function selectedReviewCameraRegions(
   props: SelectedPropertiesProps,
-  facts: LoadedReview['telemetry']
+  facts: LoadedReview['telemetry'],
+  previewing: boolean
 ) {
   const { advanced, resource, zoom } = props;
+  const regions = previewing
+    ? advanced.zoom.regions.map((region) => zoom.previewRegion(region))
+    : advanced.zoom.regions;
+  const focusTimeline =
+    advanced.focusTimeline ??
+    buildReviewTimeMap(resource.source.duration, resource.session.getSnapshot().document.edits);
   return resolveQuickEditEffectiveState(
     {
       ...advanced,
-      zoom: {
-        ...advanced.zoom,
-        regions: advanced.zoom.regions.map((region) => zoom.previewRegion(region)),
-      },
-      audio: {
-        ...advanced.audio,
-        voiceoverSegments: buildReviewTimeMap(
-          resource.source.duration,
-          resource.session.getSnapshot().document.edits
-        ),
-      },
+      zoom: { ...advanced.zoom, regions },
+      focusTimeline,
     },
     { facts, source: resource.source }
   ).zoomRegions;
@@ -690,20 +697,40 @@ function SelectedEdit(props: Pick<SelectedPropertiesProps, 'editing' | 'advanced
   if (selected.kind === 'freeze')
     return (
       <div className="space-y-3">
-        <ReviewFreezeDuration
-          duration={selected.duration}
-          disabled={busy}
-          onChange={(value) => {
-            void editing.commands.changeFreezeDuration(selected.id, value);
-          }}
-        />
+        <div className="sniptale-parameter-stack">
+          <ReviewFreezeDuration
+            duration={selected.duration}
+            disabled={busy}
+            onChange={(value) => {
+              void editing.commands.changeFreezeDuration(selected.id, value);
+            }}
+          />
+          <ToggleField
+            presentation="segments"
+            label={translate('gallery.videoReview.freezeShiftCamera')}
+            value={selected.shiftCamera !== false}
+            disabled={busy}
+            onChange={(value) =>
+              void editing.commands.changeFreezeShift(selected.id, 'camera', value)
+            }
+          />
+          <ToggleField
+            presentation="segments"
+            label={translate('gallery.videoReview.freezeShiftAudio')}
+            value={selected.shiftAudio !== false}
+            disabled={busy}
+            onChange={(value) =>
+              void editing.commands.changeFreezeShift(selected.id, 'audio', value)
+            }
+          />
+        </div>
         <ReviewInspectorSections
           sections={[
             reviewInspectorActions(
               <ReviewButton
                 selectionAction="delete"
                 label={translate('gallery.videoReview.deleteSelected')}
-                className={reviewDeleteButtonClassName}
+                className={`${reviewDeleteButtonClassName} !w-full justify-start`}
                 disabled={busy}
                 onClick={() => void editing.commands.remove(selected.id)}
               >

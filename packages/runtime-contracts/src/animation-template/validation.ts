@@ -146,6 +146,12 @@ const templateSchema = z.strictObject({
   label,
   description: label.optional(),
   tags: z.array(z.string().min(1).max(128)).max(64).optional(),
+  phases: z
+    .strictObject({
+      enterEnd: z.number().finite(),
+      exitStart: z.number().finite(),
+    })
+    .optional(),
   animation: z
     .object({
       w: positive,
@@ -341,6 +347,27 @@ function inspectProfile(template: AnimationTemplate, diagnostics: AnimationDiagn
       '$.animation',
       'Use bounded dimensions, frame rate and a positive frame interval.'
     );
+  if (template.phases) {
+    const { enterEnd, exitStart } = template.phases;
+    const segments =
+      Number(typeof ip === 'number' && enterEnd > ip) +
+      Number(exitStart > enterEnd) +
+      Number(typeof op === 'number' && op > exitStart);
+    if (
+      typeof ip !== 'number' ||
+      typeof op !== 'number' ||
+      enterEnd < ip ||
+      exitStart < enterEnd ||
+      exitStart > op ||
+      segments < 2
+    )
+      error(
+        'ANIMATION_PHASES',
+        '$.phases',
+        'Animation phases must stay within [ip, op], remain ordered, ' +
+          'and divide the timeline into at least two non-empty phases.'
+      );
+  }
   const resources = new Map(template.resources.map((entry) => [entry.path, entry]));
   if (
     resources.size !== template.resources.length ||

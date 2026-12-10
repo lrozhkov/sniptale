@@ -11,7 +11,11 @@ import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { projectReviewTelemetry } from '../../features/video/review/telemetry';
 import { scheduleReviewClicks } from '../../features/video/review/click-animation';
 import { scheduleReviewKeys } from '../../features/video/review/key-animation';
-import { createReviewRecordingHistorySource } from './recording-review';
+import {
+  canRetainReviewPreviewHistory,
+  createReviewRecordingHistorySource,
+  reviewPreviewHistoryRange,
+} from './recording-review';
 import { QuickEditExportUnavailable } from './export-unavailable';
 
 /** One frame job retains two source windows, including independently prepared transition endpoints. */
@@ -22,6 +26,8 @@ export function createReviewRecordingRenderSource(
     source: ReviewSource;
     advanced: QuickEditAdvancedState;
     edits: readonly ReviewEdit[];
+    /** Interactive sampling uses the same bounded archive coverage as mounted playback. */
+    previewRetention?: boolean;
   },
   dependencies = { createReader: createReviewRecordingHistorySource }
 ) {
@@ -39,7 +45,35 @@ export function createReviewRecordingRenderSource(
     interactionTimeline: advanced.interactionTimeline,
   });
   type Prepared = Awaited<ReturnType<typeof reader.read>>;
-  const views: { center: number; prepared: Prepared }[] = [];
+  const retainHistory =
+    args.previewRetention && canRetainReviewPreviewHistory(args.telemetry, true);
+  const derive = (prepared: Prepared) => {
+    const telemetry = prepared.telemetry;
+    const effective = resolveQuickEditEffectiveState(advanced, { facts: telemetry, source });
+    const markers = projectReviewTelemetry(
+      telemetry,
+      source.duration,
+      false,
+      advanced.interactionTimeline,
+      advanced.ui.tracks
+    ).markers;
+    return {
+      telemetry,
+      effective,
+      keyCues: scheduleReviewKeys(markers, applied ? (advanced.keyAnimations ?? []) : [], segments),
+      clickCues: scheduleReviewClicks(
+        markers,
+        applied ? (advanced.clickAnimations ?? []) : [],
+        segments
+      ),
+    };
+  };
+  const views: {
+    center: number;
+    range: { start: number; end: number };
+    prepared: Prepared;
+    derived: ReturnType<typeof derive>;
+  }[] = [];
   let reading = false;
   let disposed = false;
   return {
@@ -56,35 +90,29 @@ export function createReviewRecordingRenderSource(
       reading = true;
       try {
         signal?.throwIfAborted();
+        const requested = {
+          start: Math.max(0, sourceTime - reach),
+          end: Math.min(source.duration, sourceTime + reach),
+        };
         let view = views.find(
           (view) =>
-            Math.abs(view.center - sourceTime) <= 0.5 &&
+            (args.previewRetention
+              ? view.range.start <= requested.start && view.range.end >= requested.end
+              : Math.abs(view.center - sourceTime) <= 0.5) &&
             reader.covers(view.prepared.project, sourceTime)
         );
         if (!view) {
-          const prepared = await reader.read(
-            sourceTime,
-            {
-              start: Math.max(0, sourceTime - reach),
-              end: Math.min(source.duration, sourceTime + reach),
-            },
-            signal
-          );
+          const range = args.previewRetention
+            ? reviewPreviewHistoryRange(sourceTime, reach, source.duration, retainHistory === true)
+            : requested;
+          const prepared = await reader.read(sourceTime, range, signal);
           signal?.throwIfAborted();
           if (disposed) throw new Error('Recording render history source is disposed.');
-          view = { center: sourceTime, prepared };
+          view = { center: sourceTime, range, prepared, derived: derive(prepared) };
           views.unshift(view);
           if (views.length > 2) views.pop();
         }
-        const telemetry = view.prepared.telemetry;
-        const effective = resolveQuickEditEffectiveState(advanced, { facts: telemetry, source });
-        const markers = projectReviewTelemetry(
-          telemetry,
-          source.duration,
-          false,
-          advanced.interactionTimeline,
-          advanced.ui.tracks
-        ).markers;
+        const { effective } = view.derived;
         const conflicts = resolveReviewCameraConflicts(
           effective.zoomRegions,
           {
@@ -104,20 +132,7 @@ export function createReviewRecordingRenderSource(
         );
         if (conflicts.length)
           throw new QuickEditExportUnavailable(['camera-follow'], [], conflicts);
-        return {
-          telemetry,
-          effective,
-          keyCues: scheduleReviewKeys(
-            markers,
-            applied ? (advanced.keyAnimations ?? []) : [],
-            segments
-          ),
-          clickCues: scheduleReviewClicks(
-            markers,
-            applied ? (advanced.clickAnimations ?? []) : [],
-            segments
-          ),
-        };
+        return view.derived;
       } finally {
         reading = false;
       }

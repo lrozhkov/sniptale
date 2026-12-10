@@ -26,6 +26,7 @@ import {
   applyReviewOperation,
   CANONICAL_REVIEW_EDIT_FLAGS,
   createReviewAdvancedContentOperation,
+  equalAdvancedContentValue,
   replayReviewHistory,
   ReviewHistoryError,
 } from './document';
@@ -418,7 +419,7 @@ describe('video review history', () => {
   });
 
   it('rejects overlapping edits and a fully removed output, but permits adjacent edits', () => {
-    const cut: ReviewOperation = {
+    const cut: Extract<ReviewOperation, { target: 'edit' }> = {
       id: 'cut',
       at: 1,
       target: 'edit',
@@ -451,7 +452,14 @@ describe('video review history', () => {
         document,
         {
           ...cut,
-          after: { id: 'd', kind: 'cut', start: 4, end: 12, requestedStart: 4, requestedEnd: 12 },
+          after: {
+            id: 'd',
+            kind: 'cut' as const,
+            start: 4,
+            end: 12,
+            requestedStart: 4,
+            requestedEnd: 12,
+          },
         },
         source
       )
@@ -957,6 +965,155 @@ it('preserves repeated immutable no-change and before-mismatch refusals', () => 
   }
 });
 
+function nestedAdmittedContentTransition() {
+  const before = createQuickEditAdvancedContent();
+  before.interactionTimeline = {
+    presses: Array.from({ length: 24 }, (_, index) => ({
+      id: `synthetic-press-${index}`,
+      family: 'mouse' as const,
+      start: index * 0.4,
+      end: index * 0.4 + 0.2,
+      button: 0,
+      x: 0.5,
+      y: 0.5,
+      label: 'Click',
+    })),
+    overrides: [],
+  };
+  before.annotationEffects = {
+    enabled: true,
+    instances: [
+      {
+        id: 'synthetic-frame',
+        snapshotId: `effect:${'a'.repeat(64)}`,
+        enabled: true,
+        start: 1,
+        end: 5,
+        attachment: 'content',
+        transform: { x: 0.1, y: 0.1, width: 0.4, height: 0.4, rotation: 0 },
+        controls: { radius: 8 },
+        order: 0,
+      },
+    ],
+  };
+  const after: QuickEditAdvancedContent = {
+    ...before,
+    annotationEffects: {
+      ...before.annotationEffects,
+      instances: [
+        {
+          ...before.annotationEffects.instances[0]!,
+          controls: { radius: 9 },
+        },
+      ],
+    },
+  };
+  const operation = parseReviewOperation(
+    { id: 'admitted-nested-op', at: 1, target: 'advancedContent', before, after },
+    source.duration
+  );
+  const twin = parseReviewOperation(
+    { id: 'admitted-nested-twin', at: 1, target: 'advancedContent', before, after },
+    source.duration
+  );
+  const noop = parseReviewOperation(
+    {
+      id: 'admitted-nested-noop',
+      at: 2,
+      target: 'advancedContent',
+      before: structuredClone(before),
+      after: structuredClone(before),
+    },
+    source.duration
+  );
+  if (
+    operation?.target !== 'advancedContent' ||
+    twin?.target !== 'advancedContent' ||
+    noop?.target !== 'advancedContent'
+  )
+    throw new Error('Invalid nested admitted proof');
+  const document = { ...replayReviewHistory([], 0, source), advancedContent: twin.before };
+  return { operation, noop, document };
+}
+
+it('avoids descriptor recursion on first equality of parser-admitted deeply frozen advancedContent operations', () => {
+  const { operation, noop, document } = nestedAdmittedContentTransition();
+  expect(operation.before).not.toBe(document.advancedContent);
+  expect(noop.before).not.toBe(noop.after);
+  const descriptors = vi.spyOn(Object, 'getOwnPropertyDescriptor');
+  try {
+    expect(
+      createReviewAdvancedContentOperation({
+        id: 'first-op',
+        at: 3,
+        before: operation.before,
+        after: operation.after,
+      })
+    ).toEqual({
+      id: 'first-op',
+      at: 3,
+      target: 'advancedContent',
+      before: operation.before,
+      after: operation.after,
+    });
+    expect(applyReviewOperation(document, operation, source).advancedContent).toBe(operation.after);
+    expect(
+      createReviewAdvancedContentOperation({
+        id: 'noop-op',
+        at: 4,
+        before: noop.before,
+        after: noop.after,
+      })
+    ).toBeNull();
+    expect(() =>
+      applyReviewOperation(document, { ...operation, after: operation.before }, source)
+    ).toThrowError('Review operation has no change.');
+    expect(() =>
+      applyReviewOperation({ ...document, advancedContent: operation.after }, operation, source)
+    ).toThrowError('Review operation does not match the current document.');
+    expect(descriptors).not.toHaveBeenCalled();
+  } finally {
+    descriptors.mockRestore();
+  }
+});
+
+it.each(['mutable', 'shallow-frozen', 'accessor'] as const)(
+  'rechecks %s content on repeated equalAdvancedContentValue and createReviewAdvancedContentOperation calls',
+  (kind) => {
+    const { operation } = nestedAdmittedContentTransition();
+    const content = structuredClone(operation.before);
+    let audio = content.audio;
+    const candidate =
+      kind === 'accessor'
+        ? Object.freeze(
+            Object.defineProperty({ ...content }, 'audio', { enumerable: true, get: () => audio })
+          )
+        : kind === 'shallow-frozen'
+          ? Object.freeze(content)
+          : content;
+    expect(equalAdvancedContentValue(candidate, operation.before)).toBe(true);
+    expect(
+      createReviewAdvancedContentOperation({
+        id: 'before-mutation',
+        at: 1,
+        before: candidate,
+        after: operation.before,
+      })
+    ).toBeNull();
+    if (kind === 'accessor') audio = { ...audio, original: { ...audio.original, volume: 0.25 } };
+    else content.audio.original.volume = 0.25;
+    expect(equalAdvancedContentValue(candidate, operation.before)).toBe(false);
+    expect(
+      createReviewAdvancedContentOperation({
+        id: 'after-mutation',
+        at: 2,
+        before: candidate,
+        after: operation.before,
+      })?.target
+    ).toBe('sourceAudio');
+  }
+);
+
 it.each(['source', 'result'] as const)(
   'keeps %s visual elements intact when a CUT is moved or removed',
   (domain) => {
@@ -1035,7 +1192,7 @@ it.each(['source', 'result'] as const)(
       9
     );
     const effect = projectReviewAnnotationEffect(partial.annotationEffects!.instances[0]!, map);
-    expect(sampleReviewAnnotationEffect(effect, 1, 3.5)?.progress).toBeCloseTo(0.25, 9);
+    expect(sampleReviewAnnotationEffect(effect, 1, 3.5)?.progress).toBeCloseTo(0.5, 9);
     for (const cursor of [2, 3]) {
       const state = replay(cursor);
       expect(state.zoom.regions).toEqual(hidden.zoom.regions);
@@ -1088,7 +1245,7 @@ it.each(['source', 'result'] as const)(
         restored.annotationEffects!.instances[0]!,
         restoredMap
       );
-      expect(sampleReviewAnnotationEffect(restoredEffect, 1, 4)?.progress).toBeCloseTo(0.5, 9);
+      expect(sampleReviewAnnotationEffect(restoredEffect, 1, 4)?.progress).toBeCloseTo(1, 9);
     }
   }
 );
@@ -1799,6 +1956,135 @@ it('refuses zero-width generated text anchors while keeping unflagged v42 cut re
   const legacy = replayReviewHistory([unflaggedCut], 1, source, baseDoc);
   expect(legacy.advancedContent.annotationEffects?.textClips?.[0]).toEqual(tinyClip);
 });
+
+it.each(['music', 'voiceover'] as const)(
+  'retains the authored $0 interval and asset phase when Cut starts inside it before a freeze',
+  (lane) => {
+    const clip = {
+      id: 'held-audio',
+      assetId: 'project-asset:held-audio',
+      timeDomain: 'result' as const,
+      timelineStart: 2.4,
+      duration: 8.5,
+      sourceOffset: 0.25,
+      volume: 0.8,
+      muted: false,
+      fadeIn: 0.2,
+      fadeOut: 0.3,
+    };
+    const content = createQuickEditAdvancedContent();
+    content.audio[lane] = [clip];
+    const freeze = {
+      id: 'hold',
+      kind: 'freeze' as const,
+      start: 6,
+      end: 6,
+      requestedStart: 6,
+      requestedEnd: 6,
+      duration: 2,
+      frameTime: 6,
+      frameDuration: 0.1,
+    };
+    const baseline = {
+      edits: [freeze],
+      annotations: [],
+      canvasComments: [],
+      advancedContent: content,
+    };
+    const cut = {
+      id: 'cut',
+      kind: 'cut' as const,
+      start: 2,
+      end: 4,
+      requestedStart: 2,
+      requestedEnd: 4,
+    };
+    const legacy = {
+      id: 'legacy',
+      at: 1,
+      target: 'edit' as const,
+      before: null,
+      after: cut,
+      preserveVoiceoverAnchors: true as const,
+      preserveAudioAnchors: true as const,
+    };
+    const operation = { ...legacy, id: 'anchoring-cut', preserveHeldAudioAnchors: true as const };
+    const after = replayReviewHistory([operation], 1, source, baseline);
+    expect(after.advancedContent.audio[lane]).toEqual([expect.objectContaining(clip)]);
+    const project = (doc: typeof after) =>
+      projectReviewVoiceover(
+        doc.advancedContent.audio[lane],
+        doc.advancedContent.audio.voiceoverSegments,
+        lane === 'music' ? 'fill' : 'continue'
+      );
+    const slices = project(after);
+    expect(slices).toHaveLength(1);
+    expect(slices[0]).toMatchObject({
+      id: clip.id,
+      timelineStart: 2,
+      sourceOffset: expect.closeTo(1.85, 8),
+      duration: expect.closeTo(6.9, 8),
+      playbackRate: 1,
+      fadePhase: { offset: expect.closeTo(1.6, 8), duration: 8.5 },
+    });
+    const speed = {
+      id: 'later-speed',
+      kind: 'speed' as const,
+      start: 4,
+      end: 5.5,
+      requestedStart: 4,
+      requestedEnd: 5.5,
+      rate: 16 as const,
+      audio: 'mute' as const,
+    };
+    const refitted = applyReviewOperation(
+      after,
+      {
+        ...operation,
+        id: 'add-speed',
+        before: null,
+        after: speed,
+      },
+      source
+    );
+    expect(project(refitted).every((slice) => slice.playbackRate === 1)).toBe(true);
+    expect(refitted.advancedContent.audio[lane][0]).toMatchObject({
+      id: clip.id,
+      duration: clip.duration,
+      sourceOffset: clip.sourceOffset,
+    });
+    const newHold = {
+      ...freeze,
+      id: 'new-hold',
+      start: 5,
+      end: 5,
+      requestedStart: 5,
+      requestedEnd: 5,
+      frameTime: 5,
+      duration: 0.5,
+    };
+    const afterHold = applyReviewOperation(
+      after,
+      {
+        ...operation,
+        id: 'add-hold',
+        before: null,
+        after: newHold,
+      },
+      source
+    );
+    expect(afterHold.advancedContent.audio[lane][0]?.freezePlacement).toEqual(
+      expect.arrayContaining([expect.objectContaining({ freezeId: newHold.id })])
+    );
+    const deleteCut = { ...operation, id: 'remove-cut', before: cut, after: null };
+    const restored = replayReviewHistory([operation, deleteCut], 2, source, baseline);
+    expect(project(restored)).toEqual([
+      expect.objectContaining({ ...clip, duration: expect.closeTo(clip.duration, 8) }),
+    ]);
+    const old = replayReviewHistory([legacy], 1, source, baseline);
+    expect(project(old)).toEqual([{ ...clip, timelineStart: 2 }]);
+  }
+);
 
 it('anchors non-hold music and voiceover across Cut apply/move/delete/undo while preserving legacy Cut', async () => {
   const { CANONICAL_REVIEW_EDIT_FLAGS } = await import('./document');
@@ -3329,4 +3615,313 @@ describe('webcam history through Cut', () => {
     expect(quickEditWebcamFrameAt(camera, 3, 12, 3)).toBeNull();
     expect(quickEditWebcamFrameAt(camera, 3.4, 12, 3.4)).not.toBeNull();
   });
+});
+
+it('replays editBatch atomically with one undo/redo and rolls back on mid-batch before-mismatch', () => {
+  const cut = {
+    id: 'cut-b',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const speed = {
+    id: 'speed-b',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const freeze = {
+    id: 'freeze-b',
+    kind: 'freeze' as const,
+    start: 8,
+    end: 8,
+    requestedStart: 8,
+    requestedEnd: 8,
+    duration: 1.5,
+    frameTime: 7.96,
+    frameDuration: 0.04,
+  };
+  const keepCut = {
+    id: 'cut-keep',
+    kind: 'cut' as const,
+    start: 10,
+    end: 11,
+    requestedStart: 10,
+    requestedEnd: 11,
+  };
+  const base = createQuickEditAdvancedContent();
+  base.zoom.enabled = true;
+  base.zoom.regions = [createQuickEditZoomRegion({ id: 'z1', at: 5, duration: 1 })];
+  const flags = {
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+    preserveResultText: true as const,
+  };
+  const addOps: ReviewOperation[] = [
+    { id: 'add-1', at: 1, target: 'edit', before: null, after: cut, ...flags },
+    { id: 'add-2', at: 2, target: 'edit', before: null, after: speed, ...flags },
+    { id: 'add-3', at: 3, target: 'edit', before: null, after: freeze, ...flags },
+    { id: 'add-4', at: 4, target: 'edit', before: null, after: keepCut, ...flags },
+  ];
+  const beforeBatch = replayReviewHistory(addOps, 4, source, base);
+  expect(beforeBatch.edits.map((edit) => edit.id)).toEqual([
+    'cut-b',
+    'cut-keep',
+    'freeze-b',
+    'speed-b',
+  ]);
+
+  const batchOp: ReviewOperation = {
+    id: 'batch-del',
+    at: 5,
+    target: 'editBatch',
+    operations: [
+      { before: cut, after: null },
+      { before: speed, after: null },
+      { before: freeze, after: null },
+    ],
+    ...flags,
+  };
+  const sequentialOps: ReviewOperation[] = [
+    { id: 'seq-1', at: 5, target: 'edit', before: cut, after: null, ...flags },
+    { id: 'seq-2', at: 6, target: 'edit', before: speed, after: null, ...flags },
+    { id: 'seq-3', at: 7, target: 'edit', before: freeze, after: null, ...flags },
+  ];
+
+  const afterBatch = replayReviewHistory([...addOps, batchOp], 5, source, base);
+  const afterSequential = replayReviewHistory([...addOps, ...sequentialOps], 7, source, base);
+  expect(afterBatch.edits).toEqual([keepCut]);
+  expect(afterBatch).toEqual(afterSequential);
+
+  // Single undo restores all 3 edits and consistent advancedContent; single redo removes all 3 again.
+  const afterUndo = replayReviewHistory([...addOps, batchOp], 4, source, base);
+  expect(afterUndo).toEqual(beforeBatch);
+  const afterRedo = replayReviewHistory([...addOps, batchOp], 5, source, base);
+  expect(afterRedo).toEqual(afterBatch);
+
+  // Mid-batch before-mismatch throws ReviewHistoryError and leaves input document untouched.
+  const snapshotBeforeFailure = structuredClone(beforeBatch);
+  const failingBatch: ReviewOperation = {
+    id: 'batch-bad',
+    at: 6,
+    target: 'editBatch',
+    operations: [
+      { before: cut, after: null },
+      { before: { ...speed, rate: 4 as const }, after: null },
+    ],
+    ...flags,
+  };
+  expect(() => applyReviewOperation(beforeBatch, failingBatch, source)).toThrow(ReviewHistoryError);
+  expect(beforeBatch).toEqual(snapshotBeforeFailure);
+});
+
+it('replays mixed Cut+text and Speed+focus with atomic undo/redo and rollback', async () => {
+  const { createReviewAnnotationTextClip } = await import('./annotation-effects/text-animation');
+  const { createReviewTimelineDeleteOperation } = await import('./document');
+  const cut = {
+    id: 'cut-m',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const speed = {
+    id: 'speed-m',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const clipRemoved = createReviewAnnotationTextClip('text-del', 'Delete me', 3, 5, 0);
+  const clipKept = createReviewAnnotationTextClip('text-keep', 'Keep me', 7, 9, 1);
+  const zoomRemoved = createQuickEditZoomRegion({ id: 'z-del', at: 4.5, duration: 1 });
+  const zoomKept = createQuickEditZoomRegion({ id: 'z-keep', at: 8, duration: 1 });
+  const base = createQuickEditAdvancedContent();
+  base.zoom.enabled = true;
+  base.zoom.regions = [zoomRemoved, zoomKept];
+  base.annotationEffects = {
+    enabled: true,
+    instances: [],
+    textClips: [clipRemoved, clipKept],
+  };
+  const flags = {
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+    preserveResultText: true as const,
+  };
+  const seedOps: ReviewOperation[] = [
+    { id: 'add-cut', at: 1, target: 'edit', before: null, after: cut, ...flags },
+    { id: 'add-speed', at: 2, target: 'edit', before: null, after: speed, ...flags },
+  ];
+  const beforeMixed = replayReviewHistory(seedOps, 2, source, base);
+
+  // 1. Cut + text annotation mixed delete: project Cut removal first, then remove selected textClip.
+  const projectedCut = applyReviewOperation(
+    beforeMixed,
+    { id: 'proj-cut', at: 3, target: 'edit', before: cut, after: null, ...flags },
+    source
+  );
+  const afterCutText = {
+    ...projectedCut.advancedContent,
+    annotationEffects: {
+      ...projectedCut.advancedContent.annotationEffects!,
+      textClips: projectedCut.advancedContent.annotationEffects!.textClips!.filter(
+        (clip) => clip.id !== 'text-del'
+      ),
+    },
+  };
+  const cutTextOp: ReviewOperation = {
+    ...createReviewTimelineDeleteOperation({
+      id: 'mixed-cut-text',
+      at: 3,
+      edits: [cut],
+      before: projectedCut.advancedContent,
+      after: afterCutText,
+    })!,
+    ...flags,
+  };
+  const afterMixed1 = replayReviewHistory([...seedOps, cutTextOp], 3, source, base);
+  expect(afterMixed1.edits).toEqual([speed]);
+  expect(afterMixed1.advancedContent.annotationEffects?.textClips?.map((c) => c.id)).toEqual([
+    'text-keep',
+  ]);
+  expect(afterMixed1.advancedContent.zoom.regions.map((r) => r.id)).toEqual(['z-del', 'z-keep']);
+  expect(replayReviewHistory([...seedOps, cutTextOp], 2, source, base)).toEqual(beforeMixed);
+  expect(replayReviewHistory([...seedOps, cutTextOp], 3, source, base)).toEqual(afterMixed1);
+
+  // 2. Speed + focus mixed delete: project Speed removal first, then remove selected zoom region.
+  const projectedSpeed = applyReviewOperation(
+    afterMixed1,
+    { id: 'proj-speed', at: 4, target: 'edit', before: speed, after: null, ...flags },
+    source
+  );
+  const afterSpeedZoom = {
+    ...projectedSpeed.advancedContent,
+    zoom: {
+      ...projectedSpeed.advancedContent.zoom,
+      regions: projectedSpeed.advancedContent.zoom.regions.filter((r) => r.id !== 'z-del'),
+    },
+  };
+  const speedZoomOp: ReviewOperation = {
+    ...createReviewTimelineDeleteOperation({
+      id: 'mixed-speed-zoom',
+      at: 4,
+      edits: [speed],
+      before: projectedSpeed.advancedContent,
+      after: afterSpeedZoom,
+    })!,
+    ...flags,
+  };
+  const history = [...seedOps, cutTextOp, speedZoomOp];
+  const afterMixed2 = replayReviewHistory(history, 4, source, base);
+  expect(afterMixed2.edits).toEqual([]);
+  expect(afterMixed2.advancedContent.zoom.regions.map((r) => r.id)).toEqual(['z-keep']);
+  expect(afterMixed2.advancedContent.annotationEffects?.textClips?.map((c) => c.id)).toEqual([
+    'text-keep',
+  ]);
+  expect(replayReviewHistory(history, 3, source, base)).toEqual(afterMixed1);
+  expect(replayReviewHistory(history, 4, source, base)).toEqual(afterMixed2);
+
+  // 3. Atomic rollback on before-mismatch in advancedContent after edit deletion.
+  const snapshotBefore = structuredClone(beforeMixed);
+  const badMixed: ReviewOperation = {
+    ...cutTextOp,
+    id: 'bad-mixed',
+    before: base,
+  };
+  expect(() => applyReviewOperation(beforeMixed, badMixed, source)).toThrow(ReviewHistoryError);
+  expect(beforeMixed).toEqual(snapshotBefore);
+});
+
+it('avoids redundant immutability and equality walks on ordinary non-audio advancedContent changes', () => {
+  const before = createQuickEditAdvancedContent();
+  before.zoom = {
+    enabled: true,
+    regions: [createQuickEditZoomRegion({ id: 'z1', at: 1, duration: 2, endMax: 12 })],
+  };
+  const after: QuickEditAdvancedContent = {
+    ...before,
+    zoom: {
+      ...before.zoom,
+      regions: [
+        {
+          ...before.zoom.regions[0]!,
+          transform: { ...before.zoom.regions[0]!.transform, scale: 2.5 },
+        },
+      ],
+    },
+  };
+
+  const isFrozenSpy = vi.spyOn(Object, 'isFrozen');
+  const keysSpy = vi.spyOn(Object, 'keys');
+  try {
+    const operation = createReviewAdvancedContentOperation({
+      id: 'non-audio-zoom-scale',
+      at: 1,
+      before,
+      after,
+    });
+    expect(operation).toEqual({
+      id: 'non-audio-zoom-scale',
+      at: 1,
+      target: 'advancedContent',
+      before,
+      after,
+    });
+    expect(isFrozenSpy.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(keysSpy.mock.calls.filter(([target]) => target === after).length).toBeLessThanOrEqual(1);
+  } finally {
+    isFrozenSpy.mockRestore();
+    keysSpy.mockRestore();
+  }
+
+  // Parity: pure sourceAudio gain/mute compacts, compound stays advancedContent, no-op returns null.
+  const gainOnlyAfter: QuickEditAdvancedContent = {
+    ...before,
+    audio: { ...before.audio, original: { ...before.audio.original, muted: true, volume: 0.4 } },
+  };
+  expect(
+    createReviewAdvancedContentOperation({
+      id: 'gain-only',
+      at: 2,
+      before,
+      after: gainOnlyAfter,
+    })
+  ).toEqual({
+    id: 'gain-only',
+    at: 2,
+    target: 'sourceAudio',
+    before: { muted: false, volume: 1 },
+    after: { muted: true, volume: 0.4 },
+  });
+  expect(
+    createReviewAdvancedContentOperation({
+      id: 'compound',
+      at: 3,
+      before,
+      after: { ...gainOnlyAfter, zoom: after.zoom },
+    })
+  ).toEqual({
+    id: 'compound',
+    at: 3,
+    target: 'advancedContent',
+    before,
+    after: { ...gainOnlyAfter, zoom: after.zoom },
+  });
+  expect(
+    createReviewAdvancedContentOperation({
+      id: 'noop',
+      at: 4,
+      before,
+      after: structuredClone(before),
+    })
+  ).toBeNull();
 });

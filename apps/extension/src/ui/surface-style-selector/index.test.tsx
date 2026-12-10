@@ -9,6 +9,7 @@ import {
   prepareUiTranslations,
 } from '../test-support/translations.test-support';
 import { translate } from '../../platform/i18n';
+import { InspectorLayout } from '../compact-inspector-controls/layout';
 
 const paintSelectorProps = vi.hoisted(() => vi.fn());
 
@@ -92,6 +93,38 @@ const actions = {
 beforeEach(() => {
   vi.clearAllMocks();
   document.body.innerHTML = '<div id="root"></div>';
+});
+
+it('anchors the compact popup outside the inspector and restores focus on Escape', async () => {
+  const host = document.querySelector<HTMLElement>('#root')!;
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <InspectorLayout>
+        <SurfaceStyleSelector
+          actions={actions}
+          fieldLabel="Surface style"
+          presentation="selection"
+          presets={presets}
+          value={style('#fff')}
+          onChange={vi.fn()}
+        />
+      </InspectorLayout>
+    )
+  );
+  const anchor = host.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!;
+  vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(new DOMRect(220, 100, 140, 32));
+  await act(async () => anchor.click());
+  const popup = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(host.contains(popup)).toBe(false);
+  expect(popup.style.top).toBe('137px');
+  expect(document.activeElement).toBe(popup);
+  await act(async () =>
+    popup.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }))
+  );
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(anchor);
+  await act(async () => root.unmount());
 });
 
 it('renders the field label and selector on one compact row', async () => {
@@ -212,11 +245,9 @@ it('previews the complete surface and exposes the selected preset state', async 
     (button) => button.textContent?.includes('Glass')
   );
   expect(selected).not.toBeUndefined();
-  expect(selected?.className).toContain('focus-visible:shadow-');
-  expect(selected?.querySelector('span')?.className).toContain('h-6 w-9');
-  expect(selected?.querySelector('.lucide-check')?.parentElement?.className).toContain(
-    'text-[var(--sniptale-color-accent-emphasis)]'
-  );
+  expect(selected?.className).toContain('focus-visible:outline');
+  expect(selected?.querySelector('span span')?.getAttribute('style')).toContain('backdrop-filter');
+  expect(selected?.querySelector('.lucide-check')?.getAttribute('aria-hidden')).toBe('true');
   expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain(
     translate('content.callout.surfaceStyle.backgroundType')
   );
@@ -420,14 +451,98 @@ it('selects a surface immediately without management or favorite actions', async
     document.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click()
   );
   expect(document.querySelector('[aria-label="Favorite"], [aria-label="В избранное"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Duplicate"], [aria-label="Дублировать"]')).toBeNull();
   expect(document.querySelector('[data-ui="surface-style.apply"]')).toBeNull();
-  await act(async () =>
-    [...document.querySelectorAll('button')]
-      .find((button) => button.textContent?.includes('Glass'))!
-      .click()
-  );
+  const glass = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) =>
+    button.textContent?.includes('Glass')
+  )!;
+  expect(glass.textContent).not.toContain('★');
+  expect(glass.className).toContain('font-normal');
+  expect(glass.className).toContain('min-h-7');
+  expect(glass.className).toContain('py-1');
+  expect(glass.querySelector('span:nth-of-type(2)')?.className).toContain('font-normal');
+  expect(glass.querySelector('span:nth-of-type(2)')?.className).not.toContain('font-medium');
+  await act(async () => glass.click());
   expect(onChange).toHaveBeenCalledWith(style('#ffffff80', 'backdrop-filter: blur(16px);'));
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  await act(async () => root.unmount());
+});
+
+it('keeps compact portaled selection clickable and supports keyboard navigation', async () => {
+  const host = document.querySelector<HTMLElement>('#root')!;
+  const onChange = vi.fn();
+  const onOpenChange = vi.fn();
+  const parentClick = vi.fn();
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <div onClick={parentClick}>
+        <InspectorLayout>
+          <SurfaceStyleSelector
+            actions={actions}
+            fieldLabel="Surface style"
+            presentation="selection"
+            presets={presets}
+            value={style('#fff')}
+            onChange={onChange}
+            onOpenChange={onOpenChange}
+          />
+        </InspectorLayout>
+      </div>
+    )
+  );
+  const trigger = host.querySelector<HTMLButtonElement>(
+    '[data-ui="shared.ui.surface-style-selector.trigger"]'
+  )!;
+  const owner = host.querySelector<HTMLElement>('[data-ui="shared.ui.surface-style-selector"]')!;
+  await act(async () => trigger.click());
+  parentClick.mockClear();
+  const popup = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(popup.style.pointerEvents).toBe('auto');
+  expect(popup.className).toContain('pointer-events-auto');
+  expect(popup.className).toContain('sniptale-inspector-surface');
+  expect(popup.getAttribute('data-sniptale-activation-bridge')).toBe('defer');
+  expect(popup.getAttribute('data-floating-ui-capture-transient')).toBe('true');
+  expect(popup.getAttribute('data-floating-ui-owned-by')).toBe(
+    owner.getAttribute('data-floating-ui-owner-id')
+  );
+
+  const optionButtons = [
+    ...popup.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'),
+  ].filter(
+    (button) => button.textContent?.includes('Plain') || button.textContent?.includes('Glass')
+  );
+  expect(optionButtons).toHaveLength(2);
+  const [plainButton, glassButton] = optionButtons;
+
+  await act(async () => {
+    glassButton!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true }));
+    glassButton!.click();
+  });
+  expect(onChange).toHaveBeenLastCalledWith(style('#ffffff80', 'backdrop-filter: blur(16px);'));
+  expect(onOpenChange).toHaveBeenLastCalledWith(true);
+  expect(document.querySelector('[role="dialog"]')).toBe(popup);
+  expect(parentClick).not.toHaveBeenCalled();
+
+  plainButton!.focus();
+  await act(async () => {
+    plainButton!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }));
+  });
+  expect(document.activeElement).toBe(glassButton);
+  await act(async () => {
+    glassButton!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Home' }));
+  });
+  expect(document.activeElement).toBe(plainButton);
+  await act(async () => {
+    plainButton!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'End' }));
+  });
+  expect(document.activeElement).toBe(glassButton);
+  await act(async () => {
+    glassButton!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowUp' }));
+  });
+  expect(document.activeElement).toBe(plainButton);
+
+  await act(async () => root.unmount());
 });
 
 vi.mock('../../platform/i18n/catalog-transport', () => ({

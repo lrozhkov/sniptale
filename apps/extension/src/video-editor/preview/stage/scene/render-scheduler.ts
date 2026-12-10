@@ -1,4 +1,11 @@
+import {
+  createReviewPreviewPresentation,
+  createReviewPresentationPaintClock,
+  resolveBufferedSurfaceCapacity,
+  ReviewObsoletePresentation,
+} from '../../../../workflows/video/preview-presentation';
 import { isPreviewFrameGpuIsolated } from '../../../../workflows/video/native-composition/source-frames';
+import { createReviewFramePreparationScheduler } from '../../../../workflows/video/preview-frame-preparation';
 import { arePreviewImageResourcesCurrent } from '../../../../workflows/video/native-composition/image-resources';
 import type { GpuPreviewFramePresenter } from '../../../../features/video/composition/canvas/preview-presentation';
 import type {
@@ -7,17 +14,27 @@ import type {
   PreviewSceneImageResources,
 } from './types';
 import { resolvePreviewCompositionFrameSize } from '../../../../workflows/video/native-composition/canvas';
-import type { renderPreviewScene } from './render-preview';
+import { PreviewGpuSerialFallback, type renderPreviewScene } from './render-preview';
 import type { VideoCompositionCameraState } from '../../../../features/video/composition/types';
 
 export type PreviewSceneRenderJob = Parameters<typeof renderPreviewScene>[0] & {
   controller: AbortController;
+  /** Continuous transport position sampled with this playback request. */
+  transportTime?: number | undefined;
+  transportEnd?: number | undefined;
+  readAudioOutputDelay?: (() => number | undefined) | undefined;
   effectPreparationProject?: Parameters<typeof renderPreviewScene>[0]['project'] | undefined;
   /** Same frozen-time gesture permits ordered intermediate poses; hard context changes still abort. */
   transformInteraction?: { readonly clipId: string } | undefined;
   /** The mounted frontend receives the completed output; the producer receives only acquisition. */
   framePresenter?: GpuPreviewFramePresenter;
-  onCameraPresented?: ((camera: VideoCompositionCameraState, time: number) => void) | undefined;
+  onCameraPresented?:
+    | ((
+        camera: VideoCompositionCameraState,
+        time: number,
+        facts?: PreviewScenePresentation['facts']
+      ) => void)
+    | undefined;
   isEffectRuntimeFrame: boolean;
   isPlaybackFrame: boolean;
   renderGeneration: number;
@@ -32,46 +49,27 @@ interface PreviewSceneRenderScheduler {
   enqueue(job: PreviewSceneRenderJob): () => void;
 }
 
-type Preparation =
-  | {
-      job: PreviewSceneRenderJob;
-      kind: 'ready';
-      frame: PreviewScenePreparedFrame | undefined;
-      imageResources?: PreviewSceneImageResources | undefined;
-    }
-  | { job: PreviewSceneRenderJob; kind: 'failed'; error: unknown };
-
-type ActiveRender = {
-  job: PreviewSceneRenderJob;
-  independent: boolean;
-  submitted: boolean;
-  finished: boolean;
-  presentation?: Awaited<ReturnType<typeof renderPreviewScene>>;
-  imageResources?: PreviewSceneImageResources | undefined;
+type EffectPreparation = {
+  context: NonNullable<PreviewSceneRenderJob['effectPreparation']>['context'];
+  controller: AbortController;
+  dimensions: string;
+  ownerDocument: Document;
 };
 
-interface PreviewSceneRenderSchedulerState {
-  disposed: boolean;
-  preparingJob: PreviewSceneRenderJob | null;
-  preparingImages: { job: PreviewSceneRenderJob; resources: PreviewSceneImageResources } | null;
-  prepared: Preparation | null;
-  active: ActiveRender[];
-  latestJob: PreviewSceneRenderJob | null;
-  failure: { error: unknown; retry: boolean } | null;
-  effectPreparation: {
-    context: NonNullable<PreviewSceneRenderJob['effectPreparation']>['context'];
-    controller: AbortController;
-    dimensions: string;
-    ownerDocument: Document;
-  } | null;
-  lastPlaybackRenderStartedAt: number | null;
-  pendingJob: PreviewSceneRenderJob | null;
-  scheduledStartTimeout: ReturnType<typeof setTimeout> | null;
-  scheduledStartFrame: number | null;
-}
+type DemandInterest = { withdrawn: boolean };
+type JobResources = {
+  interest: DemandInterest;
+  images?: PreviewSceneImageResources;
+  accepted: boolean;
+  sourceInputsRetained: boolean;
+  drawing: boolean;
+  submitted: boolean;
+  prepareAhead: boolean;
+};
 
 interface PreviewSceneRenderSchedulerOptions {
   maximumInFlight?: 1 | 2;
+  canBuffer?(): boolean;
   /** Recognized GPU failure defers fallback until all admitted jobs drain. */
   retrySerial?: (error: unknown) => boolean;
   /** Undefined retains serial admission. A promise owns at most one reserved playback frame. */
@@ -86,142 +84,391 @@ interface PreviewSceneRenderSchedulerOptions {
   render: (job: Parameters<typeof renderPreviewScene>[0]) => ReturnType<typeof renderPreviewScene>;
 }
 
+/** Maps exact Native transport requests to the shared frame owner. */
 export function createPreviewSceneRenderScheduler(
   args: PreviewSceneRenderSchedulerOptions
 ): PreviewSceneRenderScheduler {
-  const state: PreviewSceneRenderSchedulerState = {
-    disposed: false,
-    preparingJob: null,
-    preparingImages: null,
-    prepared: null,
-    active: [],
-    latestJob: null,
-    failure: null,
-    effectPreparation: null,
-    lastPlaybackRenderStartedAt: null,
-    pendingJob: null,
-    scheduledStartTimeout: null,
-    scheduledStartFrame: null,
+  let disposed = false;
+  let latestJob: PreviewSceneRenderJob | undefined;
+  let bufferEpoch = 0;
+  let buffer:
+    | { epoch: number; time: number; at: number; lastSample: number; end: number; capacity: number }
+    | undefined;
+  const liveTime = () =>
+    buffer && Math.min(buffer.end, buffer.time + Math.max(0, performance.now() - buffer.at) / 1000);
+  const bufferCapacity = (job: PreviewSceneRenderJob) => {
+    const raster = job.previewRasterSize ?? resolvePreviewCompositionFrameSize(job);
+    return raster
+      ? resolveBufferedSurfaceCapacity(raster, job.framePresenter?.maximumPendingFrames ?? 0)
+      : 0;
+  };
+  const canBuffer = (job: PreviewSceneRenderJob) =>
+    Boolean(
+      job.isPlaybackFrame &&
+      job.transportTime !== undefined &&
+      job.sourceRuntime?.selected &&
+      bufferCapacity(job) >= 2 &&
+      job.previewRenderer === 'gpu' &&
+      args.canBuffer?.()
+    );
+  let effectPreparation: EffectPreparation | null = null;
+  const preparationQueue = createReviewFramePreparationScheduler(undefined, undefined, () => true);
+  const resources = new WeakMap<PreviewSceneRenderJob, JobResources>();
+  const resource = (job: PreviewSceneRenderJob) => {
+    let existing = resources.get(job);
+    if (!existing) {
+      existing = {
+        interest: { withdrawn: false },
+        accepted: false,
+        sourceInputsRetained: false,
+        drawing: false,
+        submitted: false,
+        prepareAhead: false,
+      };
+      resources.set(job, existing);
+    }
+    return existing;
+  };
+  const recordImages = (job: PreviewSceneRenderJob, images: PreviewSceneImageResources) => {
+    if (disposed || job.controller.signal.aborted) return;
+    resource(job).images = images;
+    if (latestJob && !sameRenderingContext(job, latestJob, images)) job.controller.abort();
+  };
+  const input = (job: PreviewSceneRenderJob) =>
+    renderInput(job, (images) => recordImages(job, images));
+  const prepareEffectContext = (job: PreviewSceneRenderJob) => {
+    const eligible =
+      !!job.effectPreparationProject && job.isPlaybackFrame && job.previewRenderer === 'gpu';
+    const output = eligible
+      ? (job.previewRasterSize ?? resolvePreviewCompositionFrameSize(job))
+      : null;
+    const dimensions = JSON.stringify([
+      job.project.fps,
+      job.project.width,
+      job.project.height,
+      output?.width,
+      output?.height,
+      job.renderGeneration,
+      job.runtimeVersion,
+      job.previewRenderer,
+      job.previewInteractionActive,
+    ]);
+    const preparation = effectPreparation;
+    if (
+      !eligible ||
+      !output ||
+      !preparation ||
+      preparation.context.project !== job.effectPreparationProject ||
+      preparation.dimensions !== dimensions ||
+      preparation.ownerDocument !== job.canvas.ownerDocument
+    ) {
+      effectPreparation?.controller.abort();
+      effectPreparation = null;
+    }
+    if (eligible && output) {
+      preparationQueue.observe(job.currentTime);
+      if (!effectPreparation) {
+        const controller = new AbortController();
+        effectPreparation = {
+          controller,
+          context: {
+            project: job.effectPreparationProject!,
+            signal: controller.signal,
+            queue: preparationQueue,
+          },
+          dimensions,
+          ownerDocument: job.canvas.ownerDocument,
+        };
+      }
+      job.effectPreparation = {
+        context: effectPreparation.context,
+        project: job.project,
+        time: job.currentTime,
+      };
+    } else delete job.effectPreparation;
+  };
+
+  type Completed = {
+    presentation: Awaited<ReturnType<typeof renderPreviewScene>>;
+    transferred: boolean;
+  };
+  const scheduler = createReviewPreviewPresentation<
+    PreviewSceneRenderJob,
+    PreviewSceneRenderJob,
+    PreviewScenePreparedFrame | undefined,
+    Completed
+  >({
+    ...createReviewPresentationPaintClock(),
+    requestDriven: true,
+    allowImmediateCapture: (job) => job.sourceRuntime?.selected === true,
+    allowPreparedPlayingFrames: true,
+    maximumInFlight: () => (args.maximumInFlight === 2 ? 3 : 2),
+    maximumQueuedFrames: () => buffer?.capacity,
+    canBufferPlayback: () => (buffer && latestJob && canBuffer(latestJob) ? true : undefined),
+    bufferedDisplayClock: () => {
+      const time = liveTime();
+      return buffer && latestJob && time !== undefined
+        ? {
+            epoch: buffer.epoch,
+            mapRevision: latestJob.renderGeneration,
+            time: Math.max(0, time - (latestJob.readAudioOutputDelay?.() ?? 0)),
+            fps: latestJob.project.fps,
+          }
+        : undefined;
+    },
+    createBufferedSample: () => {
+      const time = liveTime();
+      const latest = latestJob;
+      const session = buffer;
+      if (!latest || !session || time === undefined || !canBuffer(latest)) return undefined;
+      const fps = latest.project.fps;
+      const next = Math.max(Math.round(session.lastSample * fps) + 1, Math.floor(time * fps)) / fps;
+      if (next >= session.end || next > time + session.capacity / fps) return undefined;
+      session.lastSample = next;
+      const controller = new AbortController();
+      const job = {
+        ...latest,
+        currentTime: next,
+        controller,
+        signal: controller.signal,
+        ...(latest.effectPreparation
+          ? { effectPreparation: { ...latest.effectPreparation, time: next } }
+          : {}),
+      };
+      return { scene: job, time: next };
+    },
+    now: () => performance.now(),
+    sampleTime: (request) => request!.scene.currentTime,
+    publicationReady: () => true,
+    canCoalesceRequests(previous, next, active) {
+      const compatible = (job: PreviewSceneRenderJob) =>
+        sameRenderingContext(job, next, resource(job).images) &&
+        ((job.isPlaybackFrame && next.isPlaybackFrame) || sameTransformInteraction(job, next));
+      return active.length ? active.every(({ scene }) => compatible(scene)) : compatible(previous);
+    },
+    requestObsolete({ scene }, next) {
+      return (
+        resource(scene).prepareAhead &&
+        !resource(scene).drawing &&
+        scene.isPlaybackFrame &&
+        !canRetainPreparation(scene, next, resource(scene).images)
+      );
+    },
+    canReuseAdmittedInput({ scene }, next) {
+      return (
+        resource(scene).prepareAhead &&
+        !resource(scene).drawing &&
+        canRetainPreparation(scene, next, resource(scene).images)
+      );
+    },
+    captureAheadOfCadence(job, active) {
+      return !!args.prepare && active.length > 0 && resource(job).prepareAhead;
+    },
+    canAdmitRequest(job, active, draining) {
+      if (
+        job.sourceRuntime?.selected &&
+        draining.some(
+          ({ scene }) => scene.sourceRuntime === job.sourceRuntime && !resource(scene).drawing
+        )
+      )
+        return false;
+      const last = active.at(-1)?.scene;
+      if (!last) return true;
+      const previous = resource(last);
+      if (
+        !job.isPlaybackFrame ||
+        (!previous.submitted && !(job.sourceRuntime?.selected && previous.sourceInputsRetained))
+      )
+        return false;
+      if (!previous.drawing) return false;
+      resource(job).prepareAhead = true;
+      return true;
+    },
+    requireDrawSubmission: true,
+    canShareDraw(job, frame) {
+      return !!(
+        args.maximumInFlight === 2 &&
+        job.isPlaybackFrame &&
+        job.acquireGpuOutput &&
+        frame &&
+        isPreviewFrameGpuIsolated(frame.input)
+      );
+    },
+    onDiscardPending: (job) => job.controller.abort(),
+    deferErrorsUntilDrain: true,
+    async prepare({ scene: job }, signal) {
+      resource(job).accepted = true;
+      const cancelJob = () => job.controller.abort(signal.reason);
+      const cancelRequest = () => scheduler.withdraw(job, true);
+      signal.addEventListener('abort', cancelJob, { once: true });
+      job.controller.signal.addEventListener('abort', cancelRequest, { once: true });
+      if (job.controller.signal.aborted) cancelRequest();
+      return {
+        value: job,
+        release() {
+          signal.removeEventListener('abort', cancelJob);
+          job.controller.signal.removeEventListener('abort', cancelRequest);
+        },
+      };
+    },
+    async capture(job) {
+      const frame =
+        job.sourceRuntime?.selected || resource(job).prepareAhead
+          ? await args.prepare?.(input(job))
+          : undefined;
+      if (frame?.input.preparedFrame?.imageResources)
+        resource(job).images = frame.input.preparedFrame.imageResources;
+      if (job.sourceRuntime?.selected && args.prepare && !frame) {
+        job.controller.abort();
+        throw new ReviewObsoletePresentation();
+      }
+      return { value: frame, release: () => frame?.release() };
+    },
+    async render(job, frame, _request, _signal, _retainCapture, onSubmitted) {
+      job.controller.signal.throwIfAborted();
+      const current = resource(job);
+      current.drawing = true;
+      // A newer capture may replace a queued decoder request. Overlap only once this
+      // draw owns all source leases, or after it submits the completed output.
+      current.sourceInputsRetained = Boolean(
+        frame?.input.preparedFrame?.sourceFrames || frame?.input.preparedMaterialization
+      );
+      const renderJob = frame?.input ?? input(job);
+      const presentation = await args.render({
+        ...renderJob,
+        ...(job.previewRenderer === 'gpu'
+          ? {
+              onImageResourcesPrepared: (images: PreviewSceneImageResources) =>
+                recordImages(job, images),
+            }
+          : {}),
+        onGpuSubmitted() {
+          if (job.controller.signal.aborted || disposed) return;
+          renderJob.onGpuSubmitted?.();
+          resource(job).submitted = true;
+          onSubmitted?.();
+          scheduler.wake();
+        },
+      });
+      if (buffer && canBuffer(job) && presentation && !presentation.output)
+        throw new PreviewGpuSerialFallback();
+      const result: Completed = { presentation, transferred: false };
+      return {
+        value: result,
+        release: () => {
+          if (result.presentation && !result.transferred) result.presentation.output?.release();
+        },
+      };
+    },
+    publish(result, { scene: job }) {
+      if (
+        job.controller.signal.aborted ||
+        result.presentation === false ||
+        (latestJob && !sameRenderingContext(job, latestJob, resource(job).images))
+      )
+        return false;
+      result.transferred = args.onSuccess?.(job, result.presentation || undefined) === true;
+    },
+    onError(error) {
+      effectPreparation?.controller.abort();
+      effectPreparation = null;
+      const latest = latestJob;
+      const retry = args.retrySerial?.(error) === true;
+      if (!retry) args.onError(error);
+      if (!disposed && latest && latestJob === latest) {
+        const { interest, accepted } = resource(latest);
+        if (!interest.withdrawn && (retry || !accepted)) {
+          const controller = new AbortController();
+          const replacement = { ...latest, controller, signal: controller.signal };
+          resource(replacement).interest = interest;
+          submit(replacement);
+        }
+      }
+    },
+  });
+
+  const submit = (job: PreviewSceneRenderJob) => {
+    prepareEffectContext(job);
+    const previous = latestJob;
+    latestJob = job;
+    if (canBuffer(job)) {
+      if (
+        buffer &&
+        previous &&
+        job.transportTime! >= buffer.time &&
+        buffer.end === Math.min(job.transportEnd ?? job.project.duration, job.project.duration) &&
+        sameRenderingContext(previous, job)
+      ) {
+        if (job.transportTime! > buffer.time) {
+          buffer.time = job.transportTime!;
+          buffer.at = performance.now();
+        }
+        scheduler.wake();
+        return;
+      }
+      buffer = {
+        epoch: ++bufferEpoch,
+        time: job.transportTime!,
+        at: performance.now(),
+        lastSample: job.currentTime,
+        capacity: bufferCapacity(job),
+        end: Math.min(job.transportEnd ?? job.project.duration, job.project.duration),
+      };
+    } else buffer = undefined;
+    scheduler.update({
+      scene: job,
+      generation: JSON.stringify([
+        job.renderGeneration,
+        job.runtimeVersion,
+        job.layoutVersion,
+        buffer?.epoch,
+      ]),
+      visible: true,
+      playing: job.isPlaybackFrame,
+      interacting: isTransformInteractionJob(job),
+      frameRate: job.isPlaybackFrame ? job.project.fps : null,
+      detailedPaused: false,
+      pausedTime: job.currentTime,
+    });
   };
 
   return {
     dispose() {
-      state.disposed = true;
-      state.effectPreparation?.controller.abort();
-      state.effectPreparation = null;
-      clearScheduledStart(state);
-      for (const active of state.active) active.job.controller.abort();
-      state.preparingJob?.controller.abort();
-      discardPendingFrame(state);
-      flushCompleted(state, args);
+      disposed = true;
+      effectPreparation?.controller.abort();
+      effectPreparation = null;
+      scheduler.dispose();
     },
     enqueue(job) {
-      if (state.disposed) {
+      if (disposed) {
         job.controller.abort();
         return () => undefined;
       }
-      const eligible =
-        !!job.effectPreparationProject &&
-        job.isPlaybackFrame &&
-        job.previewRenderer === 'gpu' &&
-        job.previewMode !== 'cache';
-      const output = eligible
-        ? (job.previewRasterSize ?? resolvePreviewCompositionFrameSize(job))
-        : null;
-      const dimensions = JSON.stringify([
-        job.project.fps,
-        job.project.width,
-        job.project.height,
-        output?.width,
-        output?.height,
-        job.renderGeneration,
-        job.runtimeVersion,
-        job.previewRenderer,
-        job.previewMode,
-        job.previewCacheBypass,
-      ]);
-      const preparation = state.effectPreparation;
-      if (
-        !eligible ||
-        !output ||
-        !preparation ||
-        preparation.context.project !== job.effectPreparationProject ||
-        preparation.dimensions !== dimensions ||
-        preparation.ownerDocument !== job.canvas.ownerDocument
-      ) {
-        state.effectPreparation?.controller.abort();
-        state.effectPreparation = null;
-      }
-      if (eligible && output) {
-        if (!state.effectPreparation) {
-          const controller = new AbortController();
-          state.effectPreparation = {
-            controller,
-            context: { project: job.effectPreparationProject!, signal: controller.signal },
-            dimensions,
-            ownerDocument: job.canvas.ownerDocument,
-          };
-        }
-        job.effectPreparation = {
-          context: state.effectPreparation.context,
-          project: job.project,
-          time: job.currentTime,
-        };
-      } else delete job.effectPreparation;
-      state.latestJob = job;
-      const reserved = state.prepared?.job ?? state.preparingJob;
-      if (
-        reserved &&
-        state.pendingJob === reserved &&
-        canRetainPreparation(
-          reserved,
-          job,
-          state.prepared?.kind === 'ready'
-            ? state.prepared.imageResources
-            : state.preparingImages?.job === reserved
-              ? state.preparingImages.resources
-              : undefined
-        )
-      ) {
-        if (reserved !== job) job.controller.abort();
-        return () => undefined;
-      }
-      for (const active of state.active) {
-        if (
-          active.job !== job &&
-          shouldAbortActivePreviewJob(active.job, job, active.imageResources)
-        )
-          active.job.controller.abort();
-      }
-      if (state.pendingJob && state.pendingJob !== job) discardPendingFrame(state);
-      state.pendingJob = job;
-      if (!job.isPlaybackFrame) {
-        clearScheduledStart(state);
-      }
-      preparePendingFrame(state, args);
-      scheduleNextPreviewSceneRender(state, args);
+      const interest = resource(job).interest;
+      submit(job);
       return () => {
-        // Withdrawing the latest request also withdraws the active pose it retained.
-        if (state.latestJob === job && isTransformInteractionJob(job)) {
-          for (const active of state.active) {
-            if (active.job.transformInteraction === job.transformInteraction)
-              active.job.controller.abort();
-          }
-        }
-        if (
-          state.active.some((active) => active.job === job) &&
-          !job.isPlaybackFrame &&
-          !(
-            state.latestJob &&
-            state.latestJob !== job &&
-            sameTransformInteraction(job, state.latestJob) &&
-            sameRenderingContext(job, state.latestJob)
-          )
-        ) {
-          job.controller.abort();
-        }
-        if (state.pendingJob === job) {
-          discardPendingFrame(state);
+        interest.withdrawn = true;
+        // A physical retry has its own controller but still belongs to this caller's request.
+        const withdrawnJob =
+          latestJob && resource(latestJob).interest === interest ? latestJob : job;
+        if (latestJob === withdrawnJob && isTransformInteractionJob(withdrawnJob)) {
+          scheduler.update({
+            scene: withdrawnJob,
+            generation: String(withdrawnJob.renderGeneration),
+            visible: false,
+            playing: false,
+            interacting: false,
+            frameRate: null,
+            detailedPaused: false,
+            pausedTime: withdrawnJob.currentTime,
+          });
+        } else {
+          const retainsPose =
+            latestJob &&
+            latestJob !== withdrawnJob &&
+            sameTransformInteraction(withdrawnJob, latestJob) &&
+            sameRenderingContext(withdrawnJob, latestJob);
+          scheduler.withdraw(withdrawnJob, !withdrawnJob.isPlaybackFrame && !retainsPose);
         }
       };
     },
@@ -239,14 +486,15 @@ function renderInput(
     runtimeVersion: _runtime,
     layoutVersion: _layout,
     effectPreparationProject: _provenance,
+    transportTime: _transportTime,
+    transportEnd: _transportEnd,
+    readAudioOutputDelay: _audioClock,
     ...input
   } = job;
   return {
     ...input,
     signal: job.controller.signal,
-    ...(job.previewRenderer === 'gpu' && job.previewMode !== 'cache' && onImages
-      ? { onImageResourcesPrepared: onImages }
-      : {}),
+    ...(job.previewRenderer === 'gpu' && onImages ? { onImageResourcesPrepared: onImages } : {}),
   };
 }
 
@@ -255,7 +503,7 @@ function isTransformInteractionJob(job: PreviewSceneRenderJob) {
     !!job.transformInteraction &&
     !job.isPlaybackFrame &&
     job.previewRenderer === 'gpu' &&
-    job.previewCacheBypass === true
+    job.previewInteractionActive === true
   );
 }
 
@@ -311,17 +559,16 @@ function sameRenderingContext(
     previous.runtimeVersion === next.runtimeVersion &&
     previous.layoutVersion === next.layoutVersion &&
     (interaction || previous.project === next.project) &&
-    (interaction || previous.renderRevision === next.renderRevision) &&
     previous.previewRenderer === next.previewRenderer &&
-    previous.previewMode === next.previewMode &&
     (previous.previewRasterSize === next.previewRasterSize ||
       (interaction &&
         previous.previewRasterSize?.width === next.previewRasterSize?.width &&
         previous.previewRasterSize?.height === next.previewRasterSize?.height)) &&
-    previous.previewCacheBypass === next.previewCacheBypass &&
+    previous.previewInteractionActive === next.previewInteractionActive &&
     previous.canvas === next.canvas &&
     previous.stage === next.stage &&
     previous.framePresenter === next.framePresenter &&
+    previous.readAudioOutputDelay === next.readAudioOutputDelay &&
     previous.acquireGpuOutput === next.acquireGpuOutput &&
     (interaction || previous.onCameraPresented === next.onCameraPresented) &&
     previous.videoRefs === next.videoRefs &&
@@ -344,302 +591,4 @@ function canRetainPreparation(
     next.currentTime - previous.currentTime <= 2 / previous.project.fps &&
     sameRenderingContext(previous, next, images)
   );
-}
-
-function discardPendingFrame(state: PreviewSceneRenderSchedulerState) {
-  state.pendingJob?.controller.abort();
-  state.pendingJob = null;
-  const prepared = state.prepared;
-  state.prepared = null;
-  if (prepared?.kind === 'ready') prepared.frame?.release();
-}
-
-function preparePendingFrame(
-  state: PreviewSceneRenderSchedulerState,
-  args: PreviewSceneRenderSchedulerOptions
-) {
-  const job = state.pendingJob;
-  if (
-    state.disposed ||
-    state.failure ||
-    (!job?.sourceRuntime?.selected && (!state.active.at(-1)?.submitted || !job?.isPlaybackFrame)) ||
-    !job ||
-    state.preparingJob ||
-    state.prepared ||
-    !args.prepare
-  )
-    return;
-  let preparation: ReturnType<NonNullable<typeof args.prepare>>;
-  try {
-    preparation = args.prepare(
-      renderInput(job, (resources) => {
-        if (!state.disposed && state.pendingJob === job) {
-          state.preparingImages = { job, resources };
-          if (state.latestJob && !sameRenderingContext(job, state.latestJob, resources))
-            job.controller.abort();
-        }
-      })
-    );
-  } catch (error) {
-    state.prepared = { job, kind: 'failed', error };
-    return;
-  }
-  if (!preparation) {
-    if (job.sourceRuntime?.selected) state.prepared = { job, kind: 'ready', frame: undefined };
-    return;
-  }
-  state.preparingJob = job;
-  void preparation
-    .then(
-      (frame) => {
-        if (state.disposed || state.pendingJob !== job || job.controller.signal.aborted)
-          frame?.release();
-        else
-          state.prepared = {
-            job,
-            kind: 'ready',
-            frame,
-            imageResources:
-              frame?.input.preparedFrame?.imageResources ??
-              (state.preparingImages?.job === job ? state.preparingImages.resources : undefined),
-          };
-      },
-      (error: unknown) => {
-        if (!state.disposed && state.pendingJob === job && !job.controller.signal.aborted)
-          state.prepared = { job, kind: 'failed', error };
-      }
-    )
-    .finally(() => {
-      if (state.preparingJob === job) state.preparingJob = null;
-      if (state.preparingImages?.job === job) state.preparingImages = null;
-      flushCompleted(state, args);
-      preparePendingFrame(state, args);
-      scheduleNextPreviewSceneRender(state, args);
-    });
-}
-
-function shouldAbortActivePreviewJob(
-  active: PreviewSceneRenderJob,
-  next: PreviewSceneRenderJob,
-  images?: PreviewSceneImageResources
-) {
-  return (
-    !sameRenderingContext(active, next, images) ||
-    (!(active.isPlaybackFrame && next.isPlaybackFrame) && !sameTransformInteraction(active, next))
-  );
-}
-
-function canStart(
-  state: PreviewSceneRenderSchedulerState,
-  args: PreviewSceneRenderSchedulerOptions
-) {
-  const job = state.pendingJob;
-  if (state.disposed || state.failure || !job || state.preparingJob === job) return false;
-  // A replacement seek must wait for its own decoded sources while canceled preparation drains.
-  if (job.sourceRuntime?.selected && args.prepare && state.prepared?.job !== job) return false;
-  if (!state.active.length) return true;
-  const preparation = state.prepared;
-  return (
-    state.active.length < (args.maximumInFlight ?? 1) &&
-    preparation?.kind === 'ready' &&
-    Boolean(preparation.frame && isPreviewFrameGpuIsolated(preparation.frame.input)) &&
-    Boolean(job.acquireGpuOutput) &&
-    job.isPlaybackFrame &&
-    state.active.every(
-      (active) =>
-        active.independent &&
-        active.submitted &&
-        !active.job.controller.signal.aborted &&
-        sameRenderingContext(active.job, job, active.imageResources)
-    )
-  );
-}
-
-function failRender(
-  state: PreviewSceneRenderSchedulerState,
-  args: PreviewSceneRenderSchedulerOptions,
-  error: unknown
-) {
-  if (state.failure || state.disposed) return;
-  state.failure = { error, retry: args.retrySerial?.(error) === true };
-  state.effectPreparation?.controller.abort();
-  state.effectPreparation = null;
-  clearScheduledStart(state);
-  for (const active of state.active) active.job.controller.abort();
-  if (state.preparingJob) {
-    state.preparingJob.controller.abort();
-    if (state.pendingJob === state.preparingJob) discardPendingFrame(state);
-  }
-}
-
-function flushCompleted(
-  state: PreviewSceneRenderSchedulerState,
-  args: PreviewSceneRenderSchedulerOptions
-) {
-  while (state.active[0]?.finished) {
-    const active = state.active.shift()!;
-    const presented = active.presentation;
-    let transferred = false;
-    try {
-      if (
-        !state.disposed &&
-        !state.failure &&
-        !active.job.controller.signal.aborted &&
-        (!state.latestJob ||
-          sameRenderingContext(active.job, state.latestJob, active.imageResources)) &&
-        presented !== false
-      )
-        transferred = args.onSuccess?.(active.job, presented || undefined) === true;
-    } catch (error) {
-      failRender(state, args, error);
-    } finally {
-      if (presented && !transferred) presented.output?.release();
-    }
-  }
-  if (state.active.length || state.preparingJob || !state.failure) return;
-  const failure = state.failure;
-  state.failure = null;
-  if (state.disposed) return;
-  if (failure.retry) {
-    const latest = state.latestJob;
-    discardPendingFrame(state);
-    if (latest) {
-      const controller = new AbortController();
-      state.pendingJob = { ...latest, controller, signal: controller.signal };
-    }
-  } else args.onError(failure.error);
-}
-
-function startNextPreviewSceneRender(
-  state: PreviewSceneRenderSchedulerState,
-  args: PreviewSceneRenderSchedulerOptions
-): void {
-  if (!canStart(state, args)) return;
-  const job = state.pendingJob!;
-  state.pendingJob = null;
-  const prepared = state.prepared?.job === job ? state.prepared : null;
-  state.prepared = null;
-  if (prepared?.kind === 'failed') {
-    if (!job.controller.signal.aborted) failRender(state, args, prepared.error);
-    flushCompleted(state, args);
-    scheduleNextPreviewSceneRender(state, args);
-    return;
-  }
-  if (job.sourceRuntime?.selected && prepared?.kind === 'ready' && !prepared.frame) {
-    job.controller.abort();
-    scheduleNextPreviewSceneRender(state, args);
-    return;
-  }
-  const active: ActiveRender = {
-    job,
-    imageResources: prepared?.kind === 'ready' ? prepared.imageResources : undefined,
-    submitted: false,
-    finished: false,
-    independent: Boolean(
-      prepared?.frame &&
-      isPreviewFrameGpuIsolated(prepared.frame.input) &&
-      job.acquireGpuOutput &&
-      job.isPlaybackFrame
-    ),
-  };
-  state.active.push(active);
-  if (job.isPlaybackFrame) state.lastPlaybackRenderStartedAt = Date.now();
-  const renderJob = prepared?.frame?.input ?? renderInput(job);
-  const finish = () => {
-    try {
-      prepared?.frame?.release();
-    } finally {
-      active.finished = true;
-      flushCompleted(state, args);
-      preparePendingFrame(state, args);
-      scheduleNextPreviewSceneRender(state, args);
-    }
-  };
-  let render: ReturnType<typeof args.render>;
-  try {
-    render = args.render({
-      ...renderJob,
-      ...(job.previewRenderer === 'gpu' && job.previewMode !== 'cache'
-        ? {
-            onImageResourcesPrepared(resources: PreviewSceneImageResources) {
-              if (state.disposed || job.controller.signal.aborted) return;
-              active.imageResources = resources;
-              if (state.latestJob && !sameRenderingContext(job, state.latestJob, resources))
-                job.controller.abort();
-            },
-          }
-        : {}),
-      onGpuSubmitted() {
-        if (job.controller.signal.aborted || state.disposed) return;
-        renderJob.onGpuSubmitted?.();
-        active.submitted = true;
-        preparePendingFrame(state, args);
-        scheduleNextPreviewSceneRender(state, args);
-      },
-    });
-  } catch (error) {
-    failRender(state, args, error);
-    finish();
-    return;
-  }
-  void render
-    .then(
-      (presented) => {
-        active.presentation = presented;
-      },
-      (error: unknown) => {
-        if (!job.controller.signal.aborted) failRender(state, args, error);
-      }
-    )
-    .finally(finish);
-}
-
-function scheduleNextPreviewSceneRender(
-  state: PreviewSceneRenderSchedulerState,
-  args: PreviewSceneRenderSchedulerOptions
-): void {
-  if (
-    !canStart(state, args) ||
-    state.scheduledStartTimeout !== null ||
-    state.scheduledStartFrame !== null
-  )
-    return;
-  const waitMs = resolveNextPreviewRenderDelay(state);
-  if (!state.pendingJob!.isPlaybackFrame) {
-    state.scheduledStartFrame = requestAnimationFrame(() => {
-      state.scheduledStartFrame = null;
-      state.scheduledStartTimeout = setTimeout(() => {
-        state.scheduledStartTimeout = null;
-        startNextPreviewSceneRender(state, args);
-      }, 0);
-    });
-    return;
-  }
-  if (waitMs <= 0) {
-    startNextPreviewSceneRender(state, args);
-    return;
-  }
-  state.scheduledStartTimeout = setTimeout(() => {
-    state.scheduledStartTimeout = null;
-    startNextPreviewSceneRender(state, args);
-  }, waitMs);
-}
-
-function resolveNextPreviewRenderDelay(state: PreviewSceneRenderSchedulerState): number {
-  if (!state.pendingJob?.isPlaybackFrame || state.lastPlaybackRenderStartedAt === null) {
-    return 0;
-  }
-  const minimumInterval = 1000 / state.pendingJob.project.fps;
-  return Math.max(0, minimumInterval - (Date.now() - state.lastPlaybackRenderStartedAt));
-}
-
-function clearScheduledStart(state: PreviewSceneRenderSchedulerState): void {
-  if (state.scheduledStartFrame !== null) {
-    cancelAnimationFrame(state.scheduledStartFrame);
-    state.scheduledStartFrame = null;
-  }
-  if (state.scheduledStartTimeout !== null) {
-    clearTimeout(state.scheduledStartTimeout);
-    state.scheduledStartTimeout = null;
-  }
 }

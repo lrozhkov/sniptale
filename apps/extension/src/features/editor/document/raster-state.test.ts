@@ -20,6 +20,18 @@ const metadata = {
   ...Object.fromEntries(EDITOR_RASTER_BINARY_FIELDS.map((field) => [field, image])),
 };
 
+it('admits a mixed raster effect stack and rejects invalid or duplicate passes', () => {
+  const bloom = { id: 'bloom', enabled: true, intensity: 1, threshold: 0.5, gain: 1, radius: 8 };
+  const sepia = { id: 'sepia', enabled: true };
+  const inspect = (sniptaleEffects: unknown) =>
+    inspectEditorRasterCanvas({ objects: [{ objects: [{ sniptaleEffects }] }] }, resource).valid;
+  expect(inspect([sepia, bloom])).toBe(true);
+  expect(inspect([bloom, sepia, bloom])).toBe(false);
+  expect(inspect([{ ...bloom, intensity: undefined }])).toBe(false);
+  expect(inspect([{ ...bloom, gain: 10 }])).toBe(false);
+  expect(inspect([bloom, { id: 'pixelate', enabled: true, blocksize: 0 }])).toBe(false);
+});
+
 it('accepts all retained resources and copies bounded source pixel crop state', () => {
   expect(parseEditorRasterMetadata(metadata, resource)).toEqual(metadata);
   expect(parseEditorRasterMetadata(metadata, resource)?.sniptaleRasterState).not.toBe(

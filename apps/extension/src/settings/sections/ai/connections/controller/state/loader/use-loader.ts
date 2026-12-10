@@ -10,6 +10,7 @@ async function reloadAiProvidersRuntimeData(
   props: {
     setChromeAiEnabled: AiProvidersDataState['setChromeAiEnabled'];
     setIsLoading: AiProvidersDataState['setIsLoading'];
+    setLoadError?: AiProvidersDataState['setLoadError'];
     setModels: AiProvidersDataState['setModels'];
     setProviders: AiProvidersDataState['setProviders'];
     setSelectionState: AiProvidersDataState['setSelectionState'];
@@ -17,12 +18,16 @@ async function reloadAiProvidersRuntimeData(
   isCurrent: () => boolean
 ) {
   props.setIsLoading(true);
+  props.setLoadError?.(null);
 
   try {
     const loaded = await loadAiProvidersRuntimeData();
     if (isCurrent()) applyLoadedAiProvidersRuntimeData(props, loaded);
   } catch (error) {
-    if (isCurrent()) reportAiProvidersLoaderError(error);
+    if (isCurrent()) {
+      const message = reportAiProvidersLoaderError(error);
+      props.setLoadError?.(message);
+    }
     throw error;
   } finally {
     if (isCurrent()) props.setIsLoading(false);
@@ -30,7 +35,14 @@ async function reloadAiProvidersRuntimeData(
 }
 
 export function useAiProvidersLoader(props: AiProvidersDataState) {
-  const { setChromeAiEnabled, setIsLoading, setModels, setProviders, setSelectionState } = props;
+  const {
+    setChromeAiEnabled,
+    setIsLoading,
+    setLoadError,
+    setModels,
+    setProviders,
+    setSelectionState,
+  } = props;
 
   const generation = useRef(0);
   const reloadData = useCallback(async () => {
@@ -39,13 +51,14 @@ export function useAiProvidersLoader(props: AiProvidersDataState) {
       {
         setChromeAiEnabled,
         setIsLoading,
+        ...(setLoadError === undefined ? {} : { setLoadError }),
         setModels,
         setProviders,
         setSelectionState,
       },
       () => current === generation.current
     );
-  }, [setIsLoading, setModels, setProviders, setChromeAiEnabled, setSelectionState]);
+  }, [setIsLoading, setLoadError, setModels, setProviders, setChromeAiEnabled, setSelectionState]);
 
   useEffect(() => {
     let active = true;

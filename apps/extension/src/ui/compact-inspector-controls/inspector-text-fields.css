@@ -62,6 +62,17 @@
     var(--font-control-size, 13px)/var(--font-control-line, 18px)
     var(--font-ui, var(--sniptale-font-interface));
 }
+:is(.sniptale-text-value[data-framed], .sniptale-modal .sniptale-text-value)
+  > :is(input, textarea)::placeholder {
+  color: var(--sniptale-color-text-muted-strong);
+  opacity: 1;
+  font-style: italic;
+}
+:is(.sniptale-text-value[data-framed], .sniptale-modal .sniptale-text-value)
+  > :is(input, textarea):focus::placeholder {
+  color: transparent;
+  opacity: 0;
+}
 
 .sniptale-text-value[data-framed] > input.sniptale-input-compact {
   box-sizing: border-box;

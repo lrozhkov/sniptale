@@ -1,8 +1,8 @@
 {
   "schemaVersion": 2,
   "controlId": "qa.rule.policy-state-descriptor",
-  "findingCount": 328,
-  "findingDigest": "sha256:8a8b0679ce66e63ebf177d4b1314a0a3e9b351a51ef553c20144d9dfe31d28be",
+  "findingCount": 333,
+  "findingDigest": "sha256:cab9c01efb52d79c26c59d555e05d4d0fbc8fe4c26dcb68686ce1574bbcb0a39",
   "rationales": [
     {
       "id": "noise.policy-state-descriptor.non-authority-signals",
@@ -15,13 +15,6 @@
       "id": "noise.policy-state-descriptor.composition.persistence.library-lifecycle.trash",
       "owner": "apps/extension/src/composition/persistence/library-lifecycle/trash.ts",
       "reason": "The mutation-queue signal is the non-extension fallback scheduler. Trash decisions re-read parsed persistent lifecycle rows inside the existing admitted database owner; the queue grants no authorization or capability.",
-      "removalCondition": "Remove when this exact signal disappears or the owner acquires policy-state authority requiring a registered descriptor.",
-      "classification": "tool-noise"
-    },
-    {
-      "id": "noise.policy-state-descriptor.composition.persistence.media-library.usage",
-      "owner": "apps/extension/src/composition/persistence/media-library/usage.ts",
-      "reason": "The top-level listener set invalidates an advisory usage cache. Destructive decisions use uncached persistent owner reads; listeners cannot grant persistence or deletion authority.",
       "removalCondition": "Remove when this exact signal disappears or the owner acquires policy-state authority requiring a registered descriptor.",
       "classification": "tool-noise"
     },
@@ -43,13 +36,6 @@
       "id": "noise.policy-state-descriptor.content.selection.interactive-frame.controller.reset-finalization",
       "owner": "apps/extension/src/content/selection/interactive-frame/controller/reset-finalization.ts",
       "reason": "The set holds synchronous UI cleanup callbacks ordered for Reset. It neither changes session admission nor grants runtime privileges.",
-      "removalCondition": "Remove when this exact signal disappears or the owner acquires policy-state authority requiring a registered descriptor.",
-      "classification": "tool-noise"
-    },
-    {
-      "id": "noise.policy-state-descriptor.editor.controller.history.index",
-      "owner": "apps/extension/src/editor/controller/history/index.ts",
-      "reason": "The sets are fixed binary-field allowlists; the WeakMap interns document-local large data URLs for undo snapshots. Policy state and cross-runtime authority are absent.",
       "removalCondition": "Remove when this exact signal disappears or the owner acquires policy-state authority requiring a registered descriptor.",
       "classification": "tool-noise"
     },
@@ -87,13 +73,6 @@
       "reason": "The set is an immutable passive image MIME allowlist, not mutable authority state. SVG bytes still pass through the canonical sanitizer and unknown types become plain text.",
       "removalCondition": "Remove when this exact signal disappears or the owner acquires policy-state authority requiring a registered descriptor.",
       "classification": "tool-noise"
-    },
-    {
-      "classification": "tool-noise",
-      "id": "editor-freehand-preview-render-scheduling",
-      "owner": "apps/extension/src/editor/controller/events/runtime.render.ts",
-      "reason": "pendingPreviews is a Canvas-keyed WeakMap of requestAnimationFrame handles used solely to coalesce and cancel disposable presentation work. The callback deletes the entry and rejects disposed/replaced canvas and session instances. Drawing session metadata remains authoritative; no capability or mutation queue is stored.",
-      "removalCondition": "Remove if this map controls authoritative mutations or privileged operations, its lifetime expands beyond canvas presentation, or the detector distinguishes animation-frame scheduling."
     },
     {
       "classification": "tool-noise",
@@ -257,13 +236,6 @@
       "classification": "tool-noise"
     },
     {
-      "id": "noise.policy-state-descriptor.effect-control-group-key-membership",
-      "owner": "effect-v1-contract-validation",
-      "reason": "The private GROUP_KEYS set supplies fixed field membership to rejectUnknownKeys. Parent maps and cycle sets are invocation-local validation data. They create no runtime authority or stored group state.",
-      "removalCondition": "Remove this exact entry when the triggering declaration disappears or this file acquires policy or capability state authority.",
-      "classification": "tool-noise"
-    },
-    {
       "id": "noise.policy-state-descriptor.export-enhancement.clark-x2.gpu-probe",
       "owner": "export-enhancement:clark-x2",
       "reason": "This exact capability-path signal names a GPU availability probe and its advisory cache. Source review found no authorization, identity, permission, or privileged admission state.",
@@ -345,6 +317,104 @@
       "owner": "packages/runtime-contracts/src/effect-controls/presets.ts",
       "reason": "The top-level set contains fixed visual control group names. Validation creates its control lookup and protected handle IDs per call. It validates values without storing permissions or mutable policy-state authority.",
       "removalCondition": "Remove when this exact finding disappears or the module starts to retain authoritative permissions, capabilities, or runtime admission decisions.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.composition.frame-annotation-controls.popover.use-popover-height",
+      "owner": "apps/extension/src/composition/frame-annotation-controls/popover/use-popover-height.ts",
+      "reason": "sessionHeightModes is a document-session UI preference Map storing per-tool annotation popover stretch/restore mode, cleared on unload or via resetAnnotationPopoverHeightSession in tests. It stores no permissions, identities, tokens, or persistence admission decisions.",
+      "removalCondition": "Remove when this exact signal disappears or this module acquires policy, capability, or persistence authority requiring a registered descriptor.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.content.overlay.ai.modal.shell.resize",
+      "owner": "apps/extension/src/content/overlay/ai/modal/shell/resize.ts",
+      "reason": "resetAIDrawerWidthForTests resets the document-session UI layout variable rememberedDrawerWidth for the AI drawer panel. It grants no capabilities, permissions, tokens, or privileged runtime admission.",
+      "removalCondition": "Remove when this exact signal disappears or this module acquires policy, capability, or persistence authority requiring a registered descriptor.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.content.overlay.annotation-markers.position",
+      "owner": "apps/extension/src/content/overlay/annotation-markers/position.ts",
+      "reason": "CLIP_OVERFLOW_VALUES and NON_LAYOUT_EXTERNAL_TRANSITION_PROPERTIES are private immutable CSS lookup sets queried only with has() for marker positioning. They are never mutated after construction and hold no policy or capability state.",
+      "removalCondition": "Remove when this exact signal disappears, either set becomes mutable authority, or the detector distinguishes immutable membership tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.content.overlay.design-review.settings.text.metrics",
+      "owner": "apps/extension/src/content/overlay/design-review/settings/text/metrics.ts",
+      "reason": "CSS_LENGTH_UNITS is a private fixed CSS unit allowlist queried only with has() by pure typography metric stepping. It is never mutated and holds no session, permission, or capability state.",
+      "removalCondition": "Remove when this exact signal disappears, the set becomes mutable authority, or the detector distinguishes immutable membership tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.content.overlay.toolbar.controls.modes",
+      "owner": "apps/extension/src/content/overlay/toolbar/controls/modes.tsx",
+      "reason": "CLEAR_FENCED_AUTHORING_MODES is a private ReadonlySet of three toolbar mode ids used to disable UI controls while clearPending is active. Mutation fencing remains owned by session and history owners; this constant grants no authority.",
+      "removalCondition": "Remove when this exact signal disappears, the set becomes mutable authority, or the detector distinguishes immutable membership tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.content.selection.quick-edit-runtime.text-rewrite",
+      "owner": "apps/extension/src/content/selection/quick-edit-runtime/text-rewrite.ts",
+      "reason": "INLINE_FORMATTING_TAGS is a private fixed HTML inline tag allowlist queried only with has() to check whether text replacement flattens ordinary inline markup. Actual DOM edits still commit through the canonical QuickEdit history tracker.",
+      "removalCondition": "Remove when this exact signal disappears, the set becomes mutable authority, or the detector distinguishes immutable membership tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.editor.controller.layer-effects.raster-mutations.effects",
+      "owner": "apps/extension/src/editor/controller/layer-effects/raster-mutations/effects.ts",
+      "reason": "filterIds is a private immutable Set of filter effect ids derived once from the static layer-effects registry for ordering checks in moveRasterFilter. Layer mutation admission remains owned by transition-queue and controller tokens.",
+      "removalCondition": "Remove when this exact signal disappears, the set becomes mutable authority, or the detector distinguishes immutable membership tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.editor.inspector.layer-effects.catalog",
+      "owner": "apps/extension/src/editor/inspector/layer-effects/catalog.tsx",
+      "reason": "titles and configurable are private immutable lookup tables of filter i18n keys and configurable filter ids derived from the static layer-effects registry. Pure inspector presentation lookup grants no mutation or policy authority.",
+      "removalCondition": "Remove when this exact signal disappears, either collection becomes mutable authority, or the detector distinguishes immutable lookup tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.features.image-filters.render-for-editor",
+      "owner": "apps/extension/src/features/image-filters/render-for-editor.ts",
+      "reason": "pointwiseFilters is a private fixed Set of five filter kinds used solely to select CPU vs GPU pixel rendering for small workloads. It is never mutated and holds no policy, permission, or capability state.",
+      "removalCondition": "Remove when this exact signal disappears, the set becomes mutable authority, or the detector distinguishes immutable membership tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.features.video.composition.canvas.gpu-preview-bounds",
+      "owner": "apps/extension/src/features/video/composition/canvas/gpu-preview-bounds.ts",
+      "reason": "KNOWN_OPAQUE_VIDEO_FORMATS is a private fixed Set of six opaque VideoFrame pixel format strings queried only with has() for conservative render-bounds geometry. It is never mutated and holds no policy or capability state.",
+      "removalCondition": "Remove when this exact signal disappears, the set becomes mutable authority, or the detector distinguishes immutable membership tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.features.video.review.annotation-effects.timing",
+      "owner": "apps/extension/src/features/video/review/annotation-effects/timing.ts",
+      "reason": "LEGACY_BUNDLED_PHASE_IDS is a private fixed Set derived from static bundled template phase metadata, and verifiedAnnotationSourceDigests is a GC-bound WeakMap memoizing verified template digests by object identity. Neither grants permissions, capabilities, or mutation authority.",
+      "removalCondition": "Remove when this exact signal disappears, either collection becomes mutable authority, or the detector distinguishes immutable membership tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.gallery.library.items.scenario-document",
+      "owner": "apps/extension/src/gallery/library/items/scenario-document.ts",
+      "reason": "pendingReads is an ephemeral read-only promise coalescing Map keyed by scenario id, revision, and freshness timestamps that deletes each entry in finally(). Despite matching mutation-queue-name on pending, it performs zero writes and persistence authority remains in composition/persistence/scenario/projects.",
+      "removalCondition": "Remove when these exact signals disappear or this module acquires write, cache-authority, or policy-state ownership.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.ui.preset-drawer.media-preview",
+      "owner": "apps/extension/src/ui/preset-drawer/media-preview.tsx",
+      "reason": "bundledGlTransitionSamples is a private fixed Set of bundled GL transition names derived from GL_TRANSITIONS for decorative poster/reel preview lookup. It is never mutated and holds no policy or capability state.",
+      "removalCondition": "Remove when this exact signal disappears, the set becomes mutable authority, or the detector distinguishes immutable membership tables.",
+      "classification": "tool-noise"
+    },
+    {
+      "id": "noise.policy-state-descriptor.packages.ui.floating-interactions.focus-owner",
+      "owner": "packages/ui/src/floating-interactions/focus-owner.ts",
+      "reason": "MODIFIER_KEYS is a private fixed keyboard modifier key catalog queried only with has(event.key) for pointer-vs-keyboard modality tracking. It is never mutated and holds no policy, permission, or capability state.",
+      "removalCondition": "Remove when this exact signal disappears, the set becomes mutable authority, or the detector distinguishes immutable membership tables.",
       "classification": "tool-noise"
     }
   ],
@@ -800,6 +870,12 @@
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
     },
     {
+      "file": "apps/extension/src/composition/frame-annotation-controls/popover/use-popover-height.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.composition.frame-annotation-controls.popover.use-popover-height"
+    },
+    {
       "file": "apps/extension/src/composition/persistence/ai-settings/constants.ts",
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: mutation-queue-name.",
       "rule": "policy-state-descriptor-required",
@@ -862,12 +938,6 @@
     {
       "file": "apps/extension/src/composition/persistence/document-assets/parser.ts",
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.non-authority-signals"
-    },
-    {
-      "file": "apps/extension/src/composition/persistence/drawing-palette/index.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: mutation-queue-name.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
     },
@@ -966,12 +1036,6 @@
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
-    },
-    {
-      "file": "apps/extension/src/composition/persistence/media-library/usage.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.composition.persistence.media-library.usage"
     },
     {
       "file": "apps/extension/src/composition/persistence/privacy-erasure/page-local-storage.ts",
@@ -1118,10 +1182,22 @@
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
     },
     {
+      "file": "apps/extension/src/content/overlay/ai/modal/shell/resize.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: reset-for-tests.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.content.overlay.ai.modal.shell.resize"
+    },
+    {
       "file": "apps/extension/src/content/overlay/ai/pick/runtime/interaction-target/shadow.ts",
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
+    },
+    {
+      "file": "apps/extension/src/content/overlay/annotation-markers/position.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.content.overlay.annotation-markers.position"
     },
     {
       "file": "apps/extension/src/content/overlay/app/message-bridge/guards.ts",
@@ -1152,6 +1228,18 @@
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: mutation-queue-name, top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.content.overlay.design-review.session.comment-draft-finalization"
+    },
+    {
+      "file": "apps/extension/src/content/overlay/design-review/settings/text/metrics.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.content.overlay.design-review.settings.text.metrics"
+    },
+    {
+      "file": "apps/extension/src/content/overlay/toolbar/controls/modes.tsx",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.content.overlay.toolbar.controls.modes"
     },
     {
       "file": "apps/extension/src/content/overlay/toolbar/shell/drag-position.effects.ts",
@@ -1316,6 +1404,12 @@
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
     },
     {
+      "file": "apps/extension/src/content/selection/quick-edit-runtime/text-rewrite.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.content.selection.quick-edit-runtime.text-rewrite"
+    },
+    {
       "file": "apps/extension/src/contracts/ai/payload-limits.ts",
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
@@ -1472,24 +1566,6 @@
       "noiseId": "noise.policy-state-descriptor.event-observation-queue-budget"
     },
     {
-      "file": "apps/extension/src/editor/controller/document/lifecycle/open/image/favicon.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.non-authority-signals"
-    },
-    {
-      "file": "apps/extension/src/editor/controller/events/runtime.render.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: mutation-queue-name.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "editor-freehand-preview-render-scheduling"
-    },
-    {
-      "file": "apps/extension/src/editor/controller/history/index.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.editor.controller.history.index"
-    },
-    {
       "file": "apps/extension/src/editor/controller/history/transition-queue.ts",
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: mutation-queue-name.",
       "rule": "policy-state-descriptor-required",
@@ -1500,6 +1576,12 @@
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.editor.controller.layer-actions.group"
+    },
+    {
+      "file": "apps/extension/src/editor/controller/layer-effects/raster-mutations/effects.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.editor.controller.layer-effects.raster-mutations.effects"
     },
     {
       "file": "apps/extension/src/editor/controller/layer-effects/registry.ts",
@@ -1554,6 +1636,12 @@
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
+    },
+    {
+      "file": "apps/extension/src/editor/inspector/layer-effects/catalog.tsx",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.editor.inspector.layer-effects.catalog"
     },
     {
       "file": "apps/extension/src/editor/inspector/layers/helpers.ts",
@@ -1664,6 +1752,12 @@
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
     },
     {
+      "file": "apps/extension/src/features/image-filters/render-for-editor.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.features.image-filters.render-for-editor"
+    },
+    {
       "file": "apps/extension/src/features/keyboard-shortcuts/hotkeys.ts",
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
@@ -1718,6 +1812,12 @@
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
     },
     {
+      "file": "apps/extension/src/features/video/composition/canvas/gpu-preview-bounds.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.features.video.composition.canvas.gpu-preview-bounds"
+    },
+    {
       "file": "apps/extension/src/features/video/composition/effect-runtime/media/audio-container/wav.ts",
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
@@ -1766,18 +1866,6 @@
       "noiseId": "noise.policy-state-descriptor.features.video.project.cursor-motion.paint"
     },
     {
-      "file": "apps/extension/src/features/video/project/effect-bundle/manifest/entries.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.non-authority-signals"
-    },
-    {
-      "file": "apps/extension/src/features/video/project/effect-bundle/manifest/index.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.non-authority-signals"
-    },
-    {
       "file": "apps/extension/src/features/video/project/effect-bundle/presentation-document.ts",
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
@@ -1806,6 +1894,12 @@
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.features.video.project.transition.gl-catalog"
+    },
+    {
+      "file": "apps/extension/src/features/video/review/annotation-effects/timing.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.features.video.review.annotation-effects.timing"
     },
     {
       "file": "apps/extension/src/features/viewport-presets/parser.ts",
@@ -1854,6 +1948,12 @@
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set, mutation-queue-name.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
+    },
+    {
+      "file": "apps/extension/src/gallery/library/items/scenario-document.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set, mutation-queue-name.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.gallery.library.items.scenario-document"
     },
     {
       "file": "apps/extension/src/gallery/library/sidebar/disclosure-preferences.ts",
@@ -1936,12 +2036,6 @@
     {
       "file": "apps/extension/src/offscreen/recording/finalization-replay.ts",
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.non-authority-signals"
-    },
-    {
-      "file": "apps/extension/src/offscreen/recording/post-record-publication.ts",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: mutation-queue-name.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
     },
@@ -2060,12 +2154,6 @@
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
     },
     {
-      "file": "apps/extension/src/settings/sections/system/native-app/commands/hotkey-recorder.tsx",
-      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
-      "rule": "policy-state-descriptor-required",
-      "noiseId": "noise.policy-state-descriptor.non-authority-signals"
-    },
-    {
       "file": "apps/extension/src/settings/sections/system/voice-input/use-local-voice-capability.ts",
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: capability-path.",
       "rule": "policy-state-descriptor-required",
@@ -2088,6 +2176,12 @@
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
+    },
+    {
+      "file": "apps/extension/src/ui/preset-drawer/media-preview.tsx",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.ui.preset-drawer.media-preview"
     },
     {
       "file": "apps/extension/src/video-editor/application/export/use-case.ts",
@@ -2316,6 +2410,12 @@
       "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: mutation-queue-name.",
       "rule": "policy-state-descriptor-required",
       "noiseId": "noise.policy-state-descriptor.non-authority-signals"
+    },
+    {
+      "file": "packages/ui/src/floating-interactions/focus-owner.ts",
+      "message": "Authority/capability state must reference policyStateId or policyStateIds. Signals: top-level-map-or-set.",
+      "rule": "policy-state-descriptor-required",
+      "noiseId": "noise.policy-state-descriptor.packages.ui.floating-interactions.focus-owner"
     }
   ]
 }

@@ -224,7 +224,7 @@ const modes = {
 };
 type SourceImageFilterEntryPoint = 'fragment' | 'fragmentKawaseBloom';
 export type SourceImageFilterGpuPrograms = {
-  get(entryPoint: SourceImageFilterEntryPoint): Promise<GPURenderPipeline>;
+  get(entryPoint: SourceImageFilterEntryPoint, advisory?: boolean): Promise<GPURenderPipeline>;
 };
 /** Lazily compiles and validates source-filter pipelines once per GPUDevice lifetime. */
 export function createSourceImageFilterGpuPrograms(
@@ -233,11 +233,18 @@ export function createSourceImageFilterGpuPrograms(
     new Error(error.message, { cause: error })
 ): SourceImageFilterGpuPrograms {
   let validatedModule: GPUShaderModule | null = null;
-  const pipelines = new Map<SourceImageFilterEntryPoint, Promise<GPURenderPipeline>>();
-  return {
-    get(entryPoint) {
+  const pipelines = new Map<
+    SourceImageFilterEntryPoint,
+    { promise: Promise<GPURenderPipeline>; advisory: boolean }
+  >();
+  const programs: SourceImageFilterGpuPrograms = {
+    get(entryPoint, advisory = false) {
       const existing = pipelines.get(entryPoint);
-      if (existing) return existing;
+      if (existing) {
+        return existing.advisory && !advisory
+          ? existing.promise.catch(() => programs.get(entryPoint))
+          : existing.promise;
+      }
       device.pushErrorScope('validation');
       let activeModule: GPUShaderModule | null = null;
       let compiling: Promise<GPURenderPipeline>;
@@ -267,13 +274,20 @@ export function createSourceImageFilterGpuPrograms(
         validatedModule ??= activeModule;
         return program.value;
       });
-      pipelines.set(entryPoint, pending);
-      void pending.catch(() => {
-        if (pipelines.get(entryPoint) === pending) pipelines.delete(entryPoint);
-      });
+      const entry = { promise: pending, advisory };
+      pipelines.set(entryPoint, entry);
+      void pending.then(
+        () => {
+          entry.advisory = false;
+        },
+        () => {
+          if (pipelines.get(entryPoint) === entry) pipelines.delete(entryPoint);
+        }
+      );
       return pending;
     },
   };
+  return programs;
 }
 /** Borrows the existing compositor device. endFrame follows GPU completion, including aborted work. */
 export async function createSourceImageFilterGpu(

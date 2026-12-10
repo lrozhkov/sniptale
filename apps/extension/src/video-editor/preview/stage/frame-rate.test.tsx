@@ -29,7 +29,7 @@ function RecordFrame() {
   return <button data-record onClick={() => rate?.record()} />;
 }
 
-it('shows live FPS, preserves the disabled Cache preference, and cleans up its timer', () => {
+it('shows live FPS, preserves the preference across pause and cleans up its timer', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.useFakeTimers();
   const host = document.createElement('div');
@@ -45,10 +45,8 @@ it('shows live FPS, preserves the disabled Cache preference, and cleans up its t
         onChange={setEnabled}
       >
         <PreviewDisplaySettings
-          mode={live ? 'live' : 'cache'}
           rasterPreset="720p"
           zoom="fit"
-          onModeChange={vi.fn()}
           onRasterPresetChange={vi.fn()}
           onZoomChange={vi.fn()}
         />
@@ -69,11 +67,6 @@ it('shows live FPS, preserves the disabled Cache preference, and cleans up its t
     expect(host.querySelector('[data-ui="video.preview.actual-fps"]')?.textContent).toBe('20 FPS');
     act(() => root.render(<Harness live playing={false} />));
     expect(host.querySelector('[data-ui="video.preview.actual-fps"]')?.textContent).toBe('— FPS');
-    act(() => root.render(<Harness live={false} playing />));
-    expect(checkbox().disabled).toBe(true);
-    act(() => checkbox().click());
-    expect(checkbox().checked).toBe(true);
-    expect(host.querySelector('[data-ui="video.preview.actual-fps"]')).toBeNull();
     act(() => root.render(<Harness live playing />));
     expect(checkbox().checked).toBe(true);
     act(() => vi.advanceTimersByTime(500));

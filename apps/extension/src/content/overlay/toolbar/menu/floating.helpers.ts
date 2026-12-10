@@ -7,7 +7,8 @@ import {
   readContentUiScaleCompensation,
   resolveContentUiViewport,
 } from '@sniptale/ui/floating-interactions/scale';
-import { registerToolbarMenuEscapeOwner } from '../state/menu';
+import { useFloatingEscapeLayer } from '@sniptale/ui/floating-interactions/dismissal';
+import { getActiveContentFocusOwner } from '../state/menu-focus';
 import { getOwnedFloatingInteractionLayers } from '@sniptale/ui/floating-interactions/ownership';
 import {
   resolveToolbarSurfacePlacement,
@@ -338,6 +339,29 @@ export function useToolbarFloatingMenuDismissal(params: {
     onFarPointerClose,
   } = params;
 
+  useFloatingEscapeLayer({
+    enabled: open,
+    ownerDocument: menuRef.current?.ownerDocument ?? triggerRef.current?.ownerDocument ?? null,
+    onEscape: () => {
+      if (getMenuOwnedLayers(menuRef).length > 0) {
+        return 'defer';
+      }
+      const focusOwner = getActiveContentFocusOwner();
+      const snapshot = focusOwner?.snapshot() ?? null;
+      (onEscapeClose ?? onClose)();
+      if (snapshot && focusOwner) {
+        focusOwner.restore(snapshot);
+      } else if (!onEscapeClose && triggerRef.current instanceof HTMLButtonElement) {
+        if (focusOwner) {
+          focusOwner.restoreFocus(triggerRef.current);
+        } else if (triggerRef.current.isConnected && !triggerRef.current.disabled) {
+          triggerRef.current.focus({ preventScroll: true });
+        }
+      }
+      return true;
+    },
+  });
+
   useEffect(() => {
     if (!open) {
       return;
@@ -375,19 +399,11 @@ export function useToolbarFloatingMenuDismissal(params: {
         }
       : undefined;
 
-    const unregisterEscapeOwner = registerToolbarMenuEscapeOwner(
-      onEscapeClose ?? onClose,
-      () => getMenuOwnedLayers(menuRef).length > 0
-    );
-    const unbindHandlers = bindToolbarFloatingMenuDismissalHandlers({
+    return bindToolbarFloatingMenuDismissalHandlers({
       handleFocusIn,
       handlePointerDown,
       handlePointerMove,
       handleViewportChange,
     });
-    return () => {
-      unregisterEscapeOwner();
-      unbindHandlers();
-    };
-  }, [closeOnFarPointer, menuRef, onClose, onEscapeClose, onFarPointerClose, open, triggerRef]);
+  }, [closeOnFarPointer, menuRef, onClose, onFarPointerClose, open, triggerRef]);
 }

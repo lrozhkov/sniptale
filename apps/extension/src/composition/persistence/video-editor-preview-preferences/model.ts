@@ -67,8 +67,9 @@ export function parseVideoEditorPreviewPreferences(
   if (includesValue(VIDEO_PREVIEW_RENDERERS, value['renderer']))
     preferences.renderer = value['renderer'];
   else if (value['renderer'] !== undefined) invalidFieldCount += 1;
-  if (includesValue(VIDEO_EDITOR_PREVIEW_MODES, value['mode'])) preferences.mode = value['mode'];
-  else if (value['mode'] !== undefined) invalidFieldCount += 1;
+  // Cache was a disposable preview strategy. Saved selections reopen in Live.
+  if (value['mode'] !== undefined && value['mode'] !== 'live' && value['mode'] !== 'cache')
+    invalidFieldCount += 1;
   if (includesValue(VIDEO_EDITOR_PREVIEW_RASTER_PRESETS, value['rasterPreset'])) {
     preferences.rasterPreset = value['rasterPreset'];
   } else if (value['rasterPreset'] !== undefined) invalidFieldCount += 1;
@@ -90,7 +91,7 @@ export function parseCompleteVideoEditorPreviewPreferences(
 ): VideoEditorPreviewPreferences | null {
   if (!isRecord(value) || Object.keys(value).some((key) => !PREFERENCE_KEYS.has(key))) return null;
   if (!includesValue(VIDEO_PREVIEW_RENDERERS, value['renderer'])) return null;
-  if (!includesValue(VIDEO_EDITOR_PREVIEW_MODES, value['mode'])) return null;
+  if (value['mode'] !== 'live') return null;
   if (!includesValue(VIDEO_EDITOR_PREVIEW_RASTER_PRESETS, value['rasterPreset'])) return null;
   if (!includesValue(VIDEO_EDITOR_PREVIEW_ZOOM_LEVELS, value['zoom'])) return null;
   if (!includesValue(VIDEO_EDITOR_PREVIEW_FRAME_RATES, value['frameRate'])) return null;

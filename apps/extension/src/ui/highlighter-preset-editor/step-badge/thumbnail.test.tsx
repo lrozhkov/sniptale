@@ -7,9 +7,11 @@ import {
 import { StepBadgePresetPreview } from './thumbnail';
 
 it('renders compact numeric and letter template previews', () => {
-  expect(
-    renderToStaticMarkup(<StepBadgePresetPreview compact settings={DEFAULT_STEP_BADGE_TEMPLATE} />)
-  ).toContain('>1</span>');
+  const compactMarkup = renderToStaticMarkup(
+    <StepBadgePresetPreview compact settings={DEFAULT_STEP_BADGE_TEMPLATE} />
+  );
+  expect(compactMarkup).toContain('>1</span>');
+  expect(compactMarkup).toContain('flex:0 0 28px;height:28px;width:28px');
   expect(
     renderToStaticMarkup(
       <StepBadgePresetPreview settings={{ ...DEFAULT_STEP_BADGE_TEMPLATE, type: 'letter' }} />

@@ -1,6 +1,9 @@
 import type { EditorVectorDefinition } from './vector-element';
 import type { LinearGradient } from '@sniptale/foundation/paint';
-import type { WindowHeader } from '@sniptale/runtime-contracts/window-header';
+import type {
+  WindowHeader,
+  WindowHeaderScaleMode,
+} from '@sniptale/runtime-contracts/window-header';
 import type { BorderPreset } from '../../highlighter/contracts';
 import type { EditorRasterEffect } from './effects';
 import type { EditorRichShapeDocumentObject } from './rich-shape/types';
@@ -74,6 +77,7 @@ export interface BrowserFrameState extends Partial<
   faviconSource?: WindowHeader['faviconSource'] | null;
   canvasMode: BrowserFrameCanvasMode;
   contentMode: BrowserFrameContentMode;
+  scaleMode?: WindowHeaderScaleMode;
   /** Legacy header-only baseline. New documents use EditorDocument.compositionBase. */
   compositionBase?: EditorCompositionBase;
 }
@@ -169,6 +173,7 @@ export interface EditorLayerItem {
   previewDataUrl: string | null;
   previewTransparent: boolean;
   raster: boolean;
+  rasterizable?: boolean;
   name: string;
   locked: boolean;
   selected: boolean;

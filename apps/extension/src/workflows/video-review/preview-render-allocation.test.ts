@@ -116,6 +116,40 @@ it('charges direct GPU front and two staging canvases at eight bytes per pixel',
   expect(plan.maximumCanvases).toBe(4);
 });
 
+it('reserves ready GPU surfaces independently of the overlapping capture limit', () => {
+  const graph = input();
+  graph.publication.outputKind = 'gpu-surface';
+  graph.publication.maximumInFlight = 4;
+  graph.publication.maximumQueuedFrames = 7;
+  const plan = calculatePreviewRenderAllocation(graph);
+  const staging = phase(plan, 'scene').allocations.filter(
+    (value) => value.role === 'publication-staging'
+  );
+  expect(staging).toHaveLength(7);
+  expect(staging.every((value) => value.bytes === 800 && value.canvases === 1)).toBe(true);
+});
+
+it('accounts for ready images separately from the work and display canvases', () => {
+  const graph = input();
+  graph.publication.outputKind = 'gpu-surface';
+  graph.publication.maximumInFlight = 4;
+  graph.publication.maximumQueuedFrames = 12;
+  graph.publication.queuedOutput = 'image';
+  const plan = calculatePreviewRenderAllocation(graph);
+  const allocations = phase(plan, 'scene').allocations;
+  expect(allocations.filter((value) => value.role === 'publication-work')).toEqual([
+    { role: 'publication-work', bytes: 800, canvases: 1 },
+    { role: 'publication-work', bytes: 800, canvases: 1 },
+  ]);
+  expect(allocations.filter((value) => value.role === 'publication-ready-image')).toEqual([
+    { role: 'publication-ready-image', bytes: 4800, canvases: 0 },
+  ]);
+  expect(allocations.filter((value) => value.role === 'publication-display')).toEqual([
+    { role: 'publication-display', bytes: 400, canvases: 1 },
+    { role: 'publication-display', bytes: 400, canvases: 1 },
+  ]);
+});
+
 it('keeps the actual old GPU front and adds retired provider storage exactly once', () => {
   const graph = input();
   graph.publication.previousFront = { width: 5, height: 5 };
@@ -381,6 +415,21 @@ it('retains GPU front and retired provider during discovery without a second fro
   expect(() => calculatePreviewPreparationAllocation(preparing)).toThrow(
     'Invalid preview allocation'
   );
+});
+
+it('retains a bitmap front separately from all retired GPU provider bytes', () => {
+  const input = {
+    ...discovery(),
+    previousFront: { width: 5, height: 5 },
+    previousFrontKind: 'bitmap' as const,
+    previousProviderBytes: 1100,
+  };
+  const plan = calculatePreviewPreparationAllocation(input);
+  expect(plan.maximumManagedBytes).toBe(1200);
+  expect(plan.phases[0]?.allocations).toEqual([
+    { role: 'publication-front', bytes: 100, canvases: 1 },
+    { role: 'publication-retired-provider', bytes: 1100, canvases: 0 },
+  ]);
 });
 
 it('reports zero actual storage for empty discovery despite constructor control minimums', () => {

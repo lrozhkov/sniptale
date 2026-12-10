@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, type PointerEvent } from 'react';
+import { act, Profiler, type PointerEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { useReviewTimelinePlaneDrag } from './timeline-drag';
@@ -94,6 +94,203 @@ it('retains source drawing across pending note completion and pointerup', async 
       admit();
     });
     expect(commit).toHaveBeenCalledOnce();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('does not commit or publish parent selection on every pointermove during a timeline range drag', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const commits = vi.fn();
+  const seek = vi.fn();
+  const select = vi.fn();
+  const commit = vi.fn();
+  const clear = vi.fn();
+  let handlers!: ReturnType<typeof useReviewTimelinePlaneDrag>;
+  function Harness() {
+    handlers = useReviewTimelinePlaneDrag({
+      busy: false,
+      duration: 10,
+      time: 0,
+      selection: { kind: 'point', time: 0 },
+      onSeek: seek,
+      onSelect: select,
+      onRangeCommit: commit,
+      sourceRangeTool: true,
+      onClearSelection: clear,
+    });
+    return (
+      <div ref={handlers.plane}>
+        <div data-ui="gallery.videoReview.sourceLane" />
+      </div>
+    );
+  }
+  try {
+    act(() =>
+      root.render(
+        <Profiler id="timeline-range-drag" onRender={commits}>
+          <Harness />
+        </Profiler>
+      )
+    );
+    const plane = host.firstElementChild! as HTMLDivElement;
+    Object.assign(plane, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+      getBoundingClientRect: () => new DOMRect(0, 0, 100, 40),
+    });
+    const event = (x: number) =>
+      ({
+        button: 0,
+        pointerId: 1,
+        clientX: x,
+        target: plane.firstElementChild,
+        currentTarget: plane,
+      }) as unknown as PointerEvent<HTMLDivElement>;
+
+    act(() => {
+      handlers.onPointerDown(event(20));
+    });
+    commits.mockClear();
+    select.mockClear();
+
+    // Baseline before fix: each pointermove calls setSourcePreview (+1 commit)
+    // and props.onSelect (+1 parent selection update).
+    for (const x of [30, 40, 50, 60, 70, 80]) {
+      act(() => {
+        handlers.onPointerMove(event(x));
+      });
+    }
+    const moveCommits = commits.mock.calls.length;
+    const moveSelectCalls = select.mock.calls.length;
+
+    act(() => {
+      handlers.onPointerUp(event(80));
+    });
+    expect(commit).toHaveBeenCalledExactlyOnceWith({ kind: 'range', start: 2, end: 8 });
+    expect(moveSelectCalls).toBe(0);
+    expect(moveCommits).toBeLessThanOrEqual(1);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('publishes live source range preview imperatively and restores cleanly on Escape and pointercancel', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const commits = vi.fn();
+  const seek = vi.fn();
+  const select = vi.fn();
+  const commit = vi.fn();
+  const clear = vi.fn();
+  const initialSelection = { kind: 'point' as const, time: 1 };
+  let handlers!: ReturnType<typeof useReviewTimelinePlaneDrag>;
+  function Harness() {
+    handlers = useReviewTimelinePlaneDrag({
+      busy: false,
+      duration: 10,
+      time: 1,
+      selection: initialSelection,
+      onSeek: seek,
+      onSelect: select,
+      onRangeCommit: commit,
+      sourceRangeTool: true,
+      onClearSelection: clear,
+    });
+    return (
+      <div ref={handlers.plane}>
+        <div data-ui="gallery.videoReview.sourceLane" />
+      </div>
+    );
+  }
+  try {
+    act(() =>
+      root.render(
+        <Profiler id="timeline-range-cancel" onRender={commits}>
+          <Harness />
+        </Profiler>
+      )
+    );
+    const plane = host.firstElementChild! as HTMLDivElement;
+    const releasePointerCapture = vi.fn();
+    Object.assign(plane, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture,
+      getBoundingClientRect: () => new DOMRect(0, 0, 100, 40),
+    });
+    const event = (x: number) =>
+      ({
+        button: 0,
+        pointerId: 1,
+        clientX: x,
+        target: plane.firstElementChild,
+        currentTarget: plane,
+      }) as unknown as PointerEvent<HTMLDivElement>;
+
+    const previewNotifications = vi.fn();
+    const unsubscribe = handlers.previewSource.subscribe(previewNotifications);
+
+    for (const cancelKind of ['escape', 'pointercancel'] as const) {
+      commit.mockClear();
+      select.mockClear();
+      seek.mockClear();
+      releasePointerCapture.mockClear();
+      previewNotifications.mockClear();
+
+      act(() => {
+        handlers.onPointerDown(event(20));
+      });
+      commits.mockClear();
+      select.mockClear();
+
+      act(() => {
+        handlers.onPointerMove(event(40));
+        handlers.onPointerMove(event(60));
+      });
+      expect(handlers.previewSource.readSource()).toEqual({ kind: 'range', start: 2, end: 6 });
+      expect(previewNotifications).toHaveBeenCalledTimes(2);
+      expect(commits).not.toHaveBeenCalled();
+      expect(select).not.toHaveBeenCalled();
+
+      act(() => {
+        if (cancelKind === 'escape') {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        } else {
+          handlers.onPointerCancel();
+        }
+      });
+      expect(handlers.previewSource.readSource()).toBeNull();
+      expect(releasePointerCapture).toHaveBeenCalledWith(1);
+      expect(seek).toHaveBeenLastCalledWith(1, false);
+      expect(select).toHaveBeenLastCalledWith(initialSelection);
+
+      act(() => {
+        handlers.onPointerUp(event(60));
+      });
+      expect(commit).not.toHaveBeenCalled();
+    }
+
+    select.mockClear();
+    commit.mockClear();
+    act(() => {
+      handlers.onPointerDown(event(20));
+      handlers.onPointerMove(event(70));
+    });
+    expect(handlers.previewSource.readSource()).toEqual({ kind: 'range', start: 2, end: 7 });
+    act(() => {
+      handlers.onPointerUp(event(70));
+    });
+    expect(handlers.previewSource.readSource()).toBeNull();
+    expect(select).toHaveBeenLastCalledWith({ kind: 'range', start: 2, end: 7 });
+    expect(commit).toHaveBeenCalledExactlyOnceWith({ kind: 'range', start: 2, end: 7 });
+    unsubscribe();
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

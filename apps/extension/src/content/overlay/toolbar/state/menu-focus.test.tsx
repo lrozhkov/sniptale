@@ -3,12 +3,8 @@ import { act } from 'react';
 import * as domHost from '../../../platform/dom-host';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import {
-  registerToolbarMenuEscapeOwner,
-  useToolbarMenuState,
-  type ToolbarMenuState,
-  type ToolbarPopoverMenu,
-} from './menu';
+import { getDocumentFloatingEscapeStack } from '@sniptale/ui/floating-interactions/dismissal';
+import { useToolbarMenuState, type ToolbarMenuState, type ToolbarPopoverMenu } from './menu';
 
 const menus: readonly ToolbarPopoverMenu[] = [
   'auto-blur',
@@ -121,13 +117,16 @@ it('preserves viewport opening across deferred and repeated synchronization', ()
   expect(document.activeElement).toBe(button);
   expect(button.getAttribute('data-focus-restoration')).toBe('pointer');
 });
-it('does not restore an old opening when its Escape callback opens a different menu', () => {
+it('does not restore an old opening when a top escape layer opens a different menu', () => {
   const old = open('auto-blur', true);
   const next = trigger('settings');
-  const unregister = registerToolbarMenuEscapeOwner(() => {
-    state.closeMenu('auto-blur');
-    state.setActiveMenuType('settings');
-    next.focus();
+  const unregister = getDocumentFloatingEscapeStack(document).push({
+    onEscape: () => {
+      state.closeMenu('auto-blur');
+      state.setActiveMenuType('settings');
+      next.focus();
+      return true;
+    },
   });
   try {
     key(old, 'Escape');
@@ -140,28 +139,25 @@ it('does not restore an old opening when its Escape callback opens a different m
 it('does not restore a disabled or disconnected trigger after dismissal', () => {
   for (const remove of [false, true]) {
     const button = open('auto-blur', false);
-    const unregister = registerToolbarMenuEscapeOwner(() => {
-      state.closeMenu('auto-blur');
-      if (remove) button.remove();
-      else button.disabled = true;
-    });
+    if (remove) button.remove();
+    else button.disabled = true;
     try {
       key(document.body, 'Escape');
       expect(document.activeElement).not.toBe(button);
     } finally {
-      unregister();
       button.disabled = false;
     }
   }
 });
 
-it('captures the non-composed activation bridge within the owned Shadow Root', () => {
+it('captures the non-composed activation bridge within the owned Shadow Root and tracks host modality', () => {
   act(() => root.unmount());
   const shadow = host.attachShadow({ mode: 'open' });
   vi.spyOn(domHost, 'resolveContentShadowRoot').mockReturnValue(shadow);
   root = createRoot(shadow);
   act(() => root.render(<Harness />));
   const button = shadow.querySelector<HTMLButtonElement>('[data-menu="auto-blur"]')!;
+  expect(host.getAttribute('data-sniptale-input-modality')).toBe('pointer');
   act(() => {
     button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: false }));
     button.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: false }));
@@ -170,4 +166,100 @@ it('captures the non-composed activation bridge within the owned Shadow Root', (
   key(button, 'Escape');
   expect(shadow.activeElement).toBe(button);
   expect(button.getAttribute('data-focus-restoration')).toBe('pointer');
+  expect(host.getAttribute('data-sniptale-input-modality')).toBe('pointer');
+  key(button, 'Tab');
+  expect(host.getAttribute('data-sniptale-input-modality')).toBe('keyboard');
+  expect(button.hasAttribute('data-focus-restoration')).toBe(false);
+});
+
+it('focuses first visible control on keyboard open, lets Tab enter, and stays ring-free on pointer open', () => {
+  act(() => root.unmount());
+  const shadow = host.attachShadow({ mode: 'open' });
+  vi.spyOn(domHost, 'resolveContentShadowRoot').mockReturnValue(shadow);
+  root = createRoot(shadow);
+
+  function PortalHarness() {
+    state = useToolbarMenuState();
+    return (
+      <>
+        <div className="sniptale-toolbar-root">
+          <button
+            className="sniptale-btn"
+            aria-haspopup="menu"
+            aria-expanded={state.activeMenuType === 'mode'}
+            data-menu="mode"
+            onClick={() => state.toggleMenu('mode')}
+          >
+            Mode
+          </button>
+          <button
+            className="sniptale-btn"
+            aria-haspopup="dialog"
+            aria-expanded={state.activeMenuType === 'frame-style'}
+            data-menu="frame-style"
+            onClick={() => state.toggleMenu('frame-style')}
+          >
+            Frame
+          </button>
+          {state.activeMenuType === 'mode' ? (
+            <div className="sniptale-toolbar-menu-list" role="menu">
+              <button disabled role="menuitemradio" aria-checked={false}>
+                Disabled
+              </button>
+              <button role="menuitemradio" aria-checked={true} data-ui="test.mode-first">
+                First Mode
+              </button>
+            </div>
+          ) : null}
+        </div>
+        {state.activeMenuType === 'frame-style' ? (
+          <div className="sniptale-main-toolbar-popover">
+            <button hidden>Hidden</button>
+            <button data-ui="test.frame-first">Frame Control</button>
+          </div>
+        ) : null}
+      </>
+    );
+  }
+
+  act(() => root.render(<PortalHarness />));
+  const modeButton = shadow.querySelector<HTMLButtonElement>('[data-menu="mode"]')!;
+  const frameButton = shadow.querySelector<HTMLButtonElement>('[data-menu="frame-style"]')!;
+
+  // Keyboard Enter on mode trigger focuses first visible menu item and Escape restores neutrally.
+  modeButton.focus();
+  key(modeButton, 'Enter');
+  act(() =>
+    modeButton.dispatchEvent(new MouseEvent('click', { detail: 0, bubbles: true, composed: true }))
+  );
+  const firstMode = shadow.querySelector<HTMLButtonElement>('[data-ui="test.mode-first"]')!;
+  expect(shadow.activeElement).toBe(firstMode);
+  key(firstMode, 'Escape');
+  expect(state.activeMenuType).toBeNull();
+  expect(shadow.activeElement).toBe(modeButton);
+  expect(modeButton.hasAttribute('data-focus-restoration')).toBe(false);
+
+  // Pointer open on frame portal stays ring-free, Tab enters portal, Escape restores pointer-marked.
+  act(() => {
+    frameButton.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: false }));
+    frameButton.dispatchEvent(
+      new MouseEvent('click', { detail: 1, bubbles: true, composed: false })
+    );
+  });
+  const firstFrame = shadow.querySelector<HTMLButtonElement>('[data-ui="test.frame-first"]')!;
+  expect(shadow.activeElement).not.toBe(firstFrame);
+  frameButton.focus();
+  const tabEvent = new KeyboardEvent('keydown', {
+    key: 'Tab',
+    bubbles: true,
+    composed: true,
+    cancelable: true,
+  });
+  act(() => frameButton.dispatchEvent(tabEvent));
+  expect(tabEvent.defaultPrevented).toBe(true);
+  expect(shadow.activeElement).toBe(firstFrame);
+  key(firstFrame, 'Escape');
+  expect(state.activeMenuType).toBeNull();
+  expect(shadow.activeElement).toBe(frameButton);
+  expect(frameButton.getAttribute('data-focus-restoration')).toBe('pointer');
 });

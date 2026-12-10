@@ -1,7 +1,8 @@
+import { EDITOR_HISTORY_LIMITS } from '../../../features/editor-history/policy';
 import { parseWorkspaceProject } from './project-metadata';
 import { isDiscardedHeaderChange, replayStoredReviewHistory } from './legacy-header-history';
 import { parseVideoWorkspaceTyping, withoutVideoWorkspaceTyping } from './typing';
-import { pruneReviewAnnotationEffectSnapshots } from './asset-refs';
+import { hasAddedContentResourceBinding, pruneReviewAnnotationEffectSnapshots } from './asset-refs';
 import {
   parseReviewAnnotationEffectSnapshots,
   readReviewAnnotationEffectDocument,
@@ -11,6 +12,7 @@ import {
 import type { ReviewAnnotationEffectSnapshot } from '../../../features/video/review/annotation-effects/types';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import {
+  applyReviewOperation,
   ReviewHistoryError,
   createReviewAdvancedContentOperation,
   reviewAdvancedContentBaseline,
@@ -18,8 +20,10 @@ import {
 import { createQuickEditAdvancedContent } from '../../../features/video/review/advanced/defaults';
 import { buildReviewTimeMap } from '../../../features/video/review/timeline';
 import {
+  getAdmittedReviewOperation,
   parseReviewAnnotation,
   parseReviewOperation,
+  reviewOperationEncodedBytes,
   type ReviewOperationLifetime,
   parseReviewSource,
   parseReviewDocumentBaseline,
@@ -30,31 +34,147 @@ import {
 } from '../../../features/video/review/advanced/validation';
 import type {
   ReviewDocument,
+  ReviewEdit,
   ReviewOperation,
   ReviewSource,
 } from '../../../features/video/review/types';
 import type { QuickEditAdvancedState } from '../../../features/video/review/advanced/types';
-import type { VideoWorkspace, VideoWorkspaceDraft } from './contracts';
+import type {
+  VideoWorkspace,
+  VideoWorkspaceDiagnostic,
+  VideoWorkspaceDraft,
+  VideoWorkspaceProject,
+} from './contracts';
+import { sameReviewWorkspaceValue } from './history-retention';
 
-/** Safe parser location and invariant codes; no retained document values. */
-export type VideoWorkspaceDiagnostic = {
-  check:
-    | 'workspace-envelope'
-    | 'project-metadata'
-    | 'source-metadata'
-    | 'history-operation'
-    | 'history-replay'
-    | 'advanced-state'
-    | 'effect-snapshots'
-    | 'timeline'
-    | 'workspace-identity'
-    | 'draft';
-  reason: 'invalid' | 'duplicate-operation' | ReviewHistoryError['reason'];
-  operationIndex?: number | undefined;
-  target?: ReviewOperation['target'] | undefined;
-  cursor?: number | undefined;
-  historyLength?: number | undefined;
-};
+const admittedWorkspaces = new WeakMap<object, VideoWorkspace>();
+const admittedDocuments = new WeakMap<object, ReviewDocument>();
+const admittedEffectSnapshotsReferenced = new WeakMap<object, boolean>();
+const admittedHistoryBytes = new WeakMap<object, number>();
+const MAX_LOCAL_NARROW_COMPACT_OPS = 16;
+
+function getAdmittedHistoryBytes(admitted: VideoWorkspace): number {
+  const cached = admittedHistoryBytes.get(admitted);
+  if (cached !== undefined) return cached;
+  let bytes = 0;
+  for (const entry of admitted.history) bytes += reviewOperationEncodedBytes(entry) + 1;
+  admittedHistoryBytes.set(admitted, bytes);
+  return bytes;
+}
+
+function deepFreeze<T>(value: T, seen = new Set<object>()): T {
+  if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value) || seen.has(value))
+    return value;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) deepFreeze(item, seen);
+  } else {
+    for (const key of Object.keys(value)) {
+      deepFreeze((value as Record<string, unknown>)[key], seen);
+    }
+  }
+  return Object.freeze(value);
+}
+export { deepFreeze as deepFreezeReviewWorkspaceValue };
+
+function createAdmittedWorkspaceSnapshot(workspace: VideoWorkspace): VideoWorkspace {
+  const snapshot: VideoWorkspace = {
+    aggregateId: workspace.aggregateId,
+    ...(workspace.generation !== undefined ? { generation: workspace.generation } : {}),
+    ...(workspace.sourceMediaId !== undefined ? { sourceMediaId: workspace.sourceMediaId } : {}),
+    formatVersion: workspace.formatVersion,
+    ...(workspace.project !== undefined
+      ? { project: deepFreeze(structuredClone(workspace.project)) }
+      : {}),
+    ...(workspace.baseline !== undefined
+      ? { baseline: deepFreeze(structuredClone(workspace.baseline)) }
+      : {}),
+    source: deepFreeze(structuredClone(workspace.source)),
+    sourceAssetId: workspace.sourceAssetId,
+    ...(workspace.effectSnapshots !== undefined
+      ? { effectSnapshots: deepFreeze(structuredClone(workspace.effectSnapshots)) }
+      : {}),
+    revision: workspace.revision,
+    // Retained operations are already detached and deeply frozen by parseReviewOperation.
+    history: Object.freeze([...workspace.history]) as ReviewOperation[],
+    cursor: workspace.cursor,
+    advanced: deepFreeze(structuredClone(workspace.advanced)),
+    createdAt: workspace.createdAt,
+    updatedAt: workspace.updatedAt,
+    ...(workspace.typing !== undefined
+      ? { typing: deepFreeze(structuredClone(workspace.typing)) }
+      : {}),
+  };
+  return Object.freeze(snapshot);
+}
+
+function hasIndependentFreezeSettings(edit: ReviewEdit | null): boolean {
+  return (
+    edit?.kind === 'freeze' && (edit.shiftCamera !== undefined || edit.shiftAudio !== undefined)
+  );
+}
+
+function usesIndependentFreezeSettings(operation: ReviewOperation): boolean {
+  switch (operation.target) {
+    case 'edit':
+      return (
+        hasIndependentFreezeSettings(operation.before) ||
+        hasIndependentFreezeSettings(operation.after)
+      );
+    case 'editBatch':
+      return operation.operations.some(({ before }) => hasIndependentFreezeSettings(before));
+    case 'timelineDeleteBatch':
+      return operation.edits.some(({ before }) => hasIndependentFreezeSettings(before));
+    case 'advancedContent':
+    case 'annotation':
+    case 'canvasComment':
+    case 'sourceAudio':
+      return false;
+  }
+}
+
+/** Exact legacy behavior-flag schema thresholds shared by full and Format 6 narrow admission. */
+export function reviewOperationSupportsBaselineSchema(
+  operation: ReviewOperation,
+  baselineSchemaVersion: unknown
+): boolean {
+  if (
+    operation.target !== 'edit' &&
+    operation.target !== 'editBatch' &&
+    operation.target !== 'timelineDeleteBatch'
+  )
+    return true;
+  if (
+    operation.preserveAnnotationTextAnchors === true &&
+    !supportsAdvancedSchema(baselineSchemaVersion, 43)
+  )
+    return false;
+  if (operation.preserveAudioAnchors === true && !supportsAdvancedSchema(baselineSchemaVersion, 44))
+    return false;
+  if (
+    operation.preserveInteractionAnchors === true &&
+    !supportsAdvancedSchema(baselineSchemaVersion, 45)
+  )
+    return false;
+  if (
+    operation.preserveWebcamAnchors === true &&
+    !supportsAdvancedSchema(baselineSchemaVersion, 46)
+  )
+    return false;
+  if (
+    operation.preserveHeldAudioAnchors === true &&
+    !supportsAdvancedSchema(baselineSchemaVersion, 48)
+  )
+    return false;
+  if (
+    usesIndependentFreezeSettings(operation) &&
+    !supportsAdvancedSchema(baselineSchemaVersion, 49)
+  )
+    return false;
+  return true;
+}
+
+export type { VideoWorkspaceDiagnostic };
 type Report = (failure: VideoWorkspaceDiagnostic) => void;
 const replayFailure = (error: unknown): VideoWorkspaceDiagnostic =>
   error instanceof ReviewHistoryError
@@ -73,17 +193,81 @@ const timestamp = (value: unknown): value is number =>
 const aggregateId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 256;
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype
+  );
+}
+
+/** Exact raw-to-admitted equality for pre-parse reuse; any prototype/sparsity/key mismatch falls back. */
+function matchesAdmittedOperationValue(raw: unknown, admitted: unknown): boolean {
+  if (Object.is(raw, admitted)) return true;
+  if (
+    typeof raw !== 'object' ||
+    raw === null ||
+    typeof admitted !== 'object' ||
+    admitted === null
+  ) {
+    return false;
+  }
+  if (Array.isArray(raw)) {
+    if (
+      !Array.isArray(admitted) ||
+      Object.getPrototypeOf(raw) !== Array.prototype ||
+      Object.getPrototypeOf(admitted) !== Array.prototype ||
+      raw.length !== admitted.length
+    ) {
+      return false;
+    }
+    for (let index = 0; index < raw.length; index++) {
+      if (
+        !Object.hasOwn(raw, index) ||
+        !Object.hasOwn(admitted, index) ||
+        !matchesAdmittedOperationValue(raw[index], admitted[index])
+      ) {
+        return false;
+      }
+    }
+    return Object.keys(raw).length === raw.length;
+  }
+  if (!isPlainObject(raw) || !isPlainObject(admitted)) {
+    return false;
+  }
+  const rawKeys = Object.keys(raw);
+  const admittedKeys = Object.keys(admitted);
+  if (rawKeys.length !== admittedKeys.length) return false;
+  for (let index = 0; index < rawKeys.length; index++) {
+    const key = rawKeys[index]!;
+    if (!Object.hasOwn(admitted, key) || !matchesAdmittedOperationValue(raw[key], admitted[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function parseWorkspaceHistory(
   raw: unknown[],
   source: ReviewSource,
   report: Report,
-  operationLifetime: ReviewOperationLifetime
+  operationLifetime: ReviewOperationLifetime,
+  alignedHistory?: readonly ReviewOperation[]
 ): { history: ReviewOperation[]; discardedHeaderChanges: Set<number> } | null {
   const history: ReviewOperation[] = [];
   const ids = new Set<string>();
   const discardedHeaderChanges = new Set<number>();
+  const alignedById =
+    alignedHistory && alignedHistory.length > 0
+      ? new Map(alignedHistory.map((operation) => [operation.id, operation]))
+      : null;
   for (const [index, value] of raw.entries()) {
-    const operation = parseReviewOperation(value, source.duration, operationLifetime);
+    const candidate =
+      alignedById && isPlainObject(value) && typeof value['id'] === 'string'
+        ? alignedById.get(value['id'])
+        : undefined;
+    const matched = candidate !== undefined && matchesAdmittedOperationValue(value, candidate);
+    const operation = matched
+      ? candidate
+      : parseReviewOperation(value, source.duration, operationLifetime);
     if (!operation || ids.has(operation.id)) {
       report({
         check: 'history-operation',
@@ -93,7 +277,8 @@ function parseWorkspaceHistory(
       return null;
     }
     ids.add(operation.id);
-    if (isDiscardedHeaderChange(value, operation)) discardedHeaderChanges.add(index);
+    if (!matched && operation !== value && isDiscardedHeaderChange(value, operation))
+      discardedHeaderChanges.add(index);
     history.push(operation);
   }
   return { history, discardedHeaderChanges };
@@ -163,7 +348,8 @@ function validEffectSnapshotClosure(
   snapshots: readonly ReviewAnnotationEffectSnapshot[],
   advanced: QuickEditAdvancedState,
   history: readonly ReviewOperation[],
-  duration: number
+  duration: number,
+  referencedIds?: Set<string>
 ): boolean {
   const documents = new Map(
     snapshots.map((snapshot) => [
@@ -174,18 +360,24 @@ function validEffectSnapshotClosure(
   const content = [
     advanced,
     ...history.flatMap((operation) =>
-      operation.target === 'advancedContent' ? [operation.before, operation.after] : []
+      operation.target === 'advancedContent' || operation.target === 'timelineDeleteBatch'
+        ? [operation.before, operation.after]
+        : []
     ),
   ];
   return content.every((state) =>
     (state.annotationEffects?.instances ?? []).every((instance) => {
       const document = documents.get(instance.snapshotId);
-      return (
-        document !== undefined &&
-        document !== null &&
-        (instance.timeDomain === 'result' || instance.end <= duration) &&
-        reviewAnnotationEffectMatchesDocument(instance, document)
-      );
+      if (
+        document === undefined ||
+        document === null ||
+        (instance.timeDomain !== 'result' && instance.end > duration) ||
+        !reviewAnnotationEffectMatchesDocument(instance, document)
+      ) {
+        return false;
+      }
+      referencedIds?.add(instance.snapshotId);
+      return true;
     })
   );
 }
@@ -194,7 +386,9 @@ function validEffectSnapshotClosure(
 function parseWorkspace(
   value: unknown,
   report: Report,
-  operationLifetime: ReviewOperationLifetime
+  operationLifetime: ReviewOperationLifetime,
+  retainAdmittedSnapshot = false,
+  alignWith?: unknown
 ): { workspace: VideoWorkspace; document: ReviewDocument } | null {
   if (
     !isRecord(value) ||
@@ -235,11 +429,39 @@ function parseWorkspace(
     ? parseReviewDocumentBaseline(value['baseline'], source.duration)
     : undefined;
   if (completeBaseline === null || (!complete && 'baseline' in value)) return null;
-  const admitted = parseWorkspaceHistory(value['history'], source, report, operationLifetime);
+  const alignedReference =
+    operationLifetime === 'transient' &&
+    value['formatVersion'] === 4 &&
+    completeBaseline !== undefined
+      ? getAdmittedVideoWorkspaceSnapshot(alignWith)
+      : null;
+  const alignedHistory =
+    alignedReference &&
+    alignedReference.formatVersion === 4 &&
+    alignedReference.baseline !== undefined &&
+    alignedReference.source.duration === source.duration
+      ? alignedReference.history
+      : undefined;
+  const admitted = parseWorkspaceHistory(
+    value['history'],
+    source,
+    report,
+    operationLifetime,
+    alignedHistory
+  );
   if (!admitted) return null;
+  const isEditOperation = (
+    operation: ReviewOperation
+  ): operation is Extract<
+    ReviewOperation,
+    { target: 'edit' | 'editBatch' | 'timelineDeleteBatch' }
+  > =>
+    operation.target === 'edit' ||
+    operation.target === 'editBatch' ||
+    operation.target === 'timelineDeleteBatch';
   if (
     admitted.history.some(
-      (operation) => operation.target === 'edit' && operation.preserveAnnotationTextAnchors === true
+      (operation) => isEditOperation(operation) && operation.preserveAnnotationTextAnchors === true
     ) &&
     (!isRecord(value['advanced']) ||
       !supportsAdvancedSchema(value['advanced']['schemaVersion'], 43) ||
@@ -253,7 +475,7 @@ function parseWorkspace(
   }
   if (
     admitted.history.some(
-      (operation) => operation.target === 'edit' && operation.preserveAudioAnchors === true
+      (operation) => isEditOperation(operation) && operation.preserveAudioAnchors === true
     ) &&
     (!isRecord(value['advanced']) ||
       !supportsAdvancedSchema(value['advanced']['schemaVersion'], 44) ||
@@ -267,7 +489,7 @@ function parseWorkspace(
   }
   if (
     admitted.history.some(
-      (operation) => operation.target === 'edit' && operation.preserveInteractionAnchors === true
+      (operation) => isEditOperation(operation) && operation.preserveInteractionAnchors === true
     ) &&
     (!isRecord(value['advanced']) ||
       !supportsAdvancedSchema(value['advanced']['schemaVersion'], 45) ||
@@ -281,7 +503,7 @@ function parseWorkspace(
   }
   if (
     admitted.history.some(
-      (operation) => operation.target === 'edit' && operation.preserveWebcamAnchors === true
+      (operation) => isEditOperation(operation) && operation.preserveWebcamAnchors === true
     ) &&
     (!isRecord(value['advanced']) ||
       !supportsAdvancedSchema(value['advanced']['schemaVersion'], 46) ||
@@ -289,6 +511,28 @@ function parseWorkspace(
         (!isRecord(value['baseline']) ||
           !isRecord(value['baseline']['advancedContent']) ||
           !supportsAdvancedSchema(value['baseline']['advancedContent']['schemaVersion'], 46))))
+  ) {
+    report({ check: 'advanced-state', reason: 'invalid' });
+    return null;
+  }
+  const companionClock =
+    completeBaseline?.edits.some(hasIndependentFreezeSettings) ||
+    admitted.history.some(usesIndependentFreezeSettings);
+  const heldAudio = admitted.history.some(
+    (operation) => isEditOperation(operation) && operation.preserveHeldAudioAnchors === true
+  );
+  const freezeSchema = companionClock ? 49 : 48;
+  if (
+    (companionClock || heldAudio) &&
+    (!isRecord(value['advanced']) ||
+      !supportsAdvancedSchema(value['advanced']['schemaVersion'], freezeSchema) ||
+      (complete &&
+        (!isRecord(value['baseline']) ||
+          !isRecord(value['baseline']['advancedContent']) ||
+          !supportsAdvancedSchema(
+            value['baseline']['advancedContent']['schemaVersion'],
+            freezeSchema
+          ))))
   ) {
     report({ check: 'advanced-state', reason: 'invalid' });
     return null;
@@ -307,9 +551,17 @@ function parseWorkspace(
     value['effectSnapshots'] === undefined
       ? undefined
       : parseReviewAnnotationEffectSnapshots(value['effectSnapshots']);
+  const referencedEffectSnapshotIds =
+    retainAdmittedSnapshot && operationLifetime === 'retained' ? new Set<string>() : undefined;
   if (
     effectSnapshots === null ||
-    !validEffectSnapshotClosure(effectSnapshots ?? [], advanced, history, source.duration)
+    !validEffectSnapshotClosure(
+      effectSnapshots ?? [],
+      advanced,
+      history,
+      source.duration,
+      referencedEffectSnapshotIds
+    )
   ) {
     report({ check: 'effect-snapshots', reason: 'invalid' });
     return null;
@@ -338,13 +590,24 @@ function parseWorkspace(
     if (!typing) return null;
     workspace.typing = typing;
   }
+  if (retainAdmittedSnapshot && operationLifetime === 'retained') {
+    const snapshot = createAdmittedWorkspaceSnapshot(workspace);
+    const allEffectSnapshotsReferenced = (effectSnapshots ?? []).every((entry) =>
+      referencedEffectSnapshotIds!.has(entry.id)
+    );
+    admittedWorkspaces.set(workspace, snapshot);
+    admittedDocuments.set(workspace, parsed.document);
+    admittedDocuments.set(snapshot, parsed.document);
+    admittedEffectSnapshotsReferenced.set(snapshot, allEffectSnapshotsReferenced);
+  }
   return { workspace, document: parsed.document };
 }
 
 /** Admits complete history and its selected document without storage writes; rejected values retain only a bounded diagnostic. */
 export function inspectVideoWorkspace(
   value: unknown,
-  operationLifetime: ReviewOperationLifetime = 'retained'
+  operationLifetime: ReviewOperationLifetime = 'retained',
+  alignWith?: unknown
 ) {
   let failure: VideoWorkspaceDiagnostic = { check: 'workspace-envelope', reason: 'invalid' };
   const admitted = parseWorkspace(
@@ -352,7 +615,9 @@ export function inspectVideoWorkspace(
     (detail) => {
       failure = detail;
     },
-    operationLifetime
+    operationLifetime,
+    operationLifetime === 'retained',
+    alignWith
   );
   if (admitted) return { ...admitted, failure: null };
   const count = (value: unknown) =>
@@ -375,7 +640,12 @@ export function inspectVideoWorkspace(
 
 /** Compatibility parser for callers that only need strict admission. */
 export function parseVideoWorkspace(value: unknown): VideoWorkspace | null {
-  return inspectVideoWorkspace(value).workspace;
+  return inspectVideoWorkspace(value, 'retained').workspace;
+}
+
+/** Full parser admission that retains a private immutable snapshot for warm save reuse. */
+export function parseAdmittedVideoWorkspace(value: unknown): VideoWorkspace | null {
+  return parseWorkspace(value, () => {}, 'retained', true)?.workspace ?? null;
 }
 
 /** Parses field recovery without promoting its text into committed annotation content. */
@@ -451,7 +721,9 @@ export function prepareCanonicalVideoWorkspaceAppend(
     !validEffectSnapshotClosure(
       candidate.effectSnapshots ?? [],
       candidate.advanced,
-      operation.target === 'advancedContent' ? [operation] : [],
+      operation.target === 'advancedContent' || operation.target === 'timelineDeleteBatch'
+        ? [operation]
+        : [],
       previous.source.duration
     )
   )
@@ -460,4 +732,443 @@ export function prepareCanonicalVideoWorkspaceAppend(
     candidate.history[candidate.history.length - 1] =
       createReviewAdvancedContentOperation(operation) ?? operation;
   return candidate;
+}
+
+/** Returns the immutable parser-admitted snapshot if this workspace was admitted by this parser. */
+export function getAdmittedVideoWorkspaceSnapshot(workspace: unknown): VideoWorkspace | null {
+  if (!isRecord(workspace)) return null;
+  return admittedWorkspaces.get(workspace) ?? null;
+}
+
+/** Consumes the admitted document built by `parseAdmittedVideoWorkspace` without re-replaying. */
+export function takeAdmittedVideoWorkspaceDocument(workspace: unknown): ReviewDocument | null {
+  if (!isRecord(workspace)) return null;
+  const document = admittedDocuments.get(workspace) ?? null;
+  if (document) admittedDocuments.delete(workspace);
+  return document;
+}
+
+/** Returns the parser-admitted document for an admitted workspace or internal snapshot. */
+export function getAdmittedVideoWorkspaceDocument(workspace: unknown): ReviewDocument | null {
+  if (!isRecord(workspace)) return null;
+  return admittedDocuments.get(workspace) ?? null;
+}
+
+/** Aligns freshly parsed transient operations with an immutable parser-admitted workspace. */
+export function alignWorkspaceHistoryOperations(
+  workspace: VideoWorkspace,
+  reference: unknown
+): ReadonlyMap<number, ReviewOperation> | null {
+  const admitted = getAdmittedVideoWorkspaceSnapshot(reference);
+  if (
+    !admitted ||
+    admitted.formatVersion !== 4 ||
+    admitted.baseline === undefined ||
+    workspace.formatVersion !== 4 ||
+    workspace.baseline === undefined ||
+    workspace.source.duration !== admitted.source.duration
+  )
+    return null;
+  const admittedById = new Map(admitted.history.map((operation) => [operation.id, operation]));
+  const alignedByIndex = new Map<number, ReviewOperation>();
+  for (let index = 0; index < workspace.history.length; index++) {
+    const operation = workspace.history[index];
+    if (!operation) continue;
+    const candidate = admittedById.get(operation.id);
+    if (candidate && sameReviewWorkspaceValue(operation, candidate)) {
+      workspace.history[index] = candidate;
+      alignedByIndex.set(index, candidate);
+    }
+  }
+  return alignedByIndex;
+}
+
+/** Prepares an immutable canonical warm format4 save from fresh parser-admitted values. */
+export function prepareCanonicalWarmVideoWorkspaceSave(args: {
+  previous: VideoWorkspace;
+  captured: VideoWorkspace;
+  updatedAt: number;
+  project: VideoWorkspaceProject;
+}): ((allocatedRevision: number) => VideoWorkspace | null) | null {
+  const base = admittedWorkspaces.get(args.captured);
+  if (
+    !base ||
+    base.formatVersion !== 4 ||
+    base.baseline === undefined ||
+    args.previous.aggregateId !== base.aggregateId ||
+    args.previous.generation !== base.generation ||
+    args.previous.sourceAssetId !== base.sourceAssetId ||
+    args.previous.sourceMediaId !== base.sourceMediaId ||
+    !sameReviewWorkspaceValue(args.previous.source, base.source) ||
+    args.previous.formatVersion !== 4 ||
+    args.previous.baseline === undefined ||
+    !timestamp(args.previous.createdAt) ||
+    !timestamp(args.updatedAt) ||
+    args.updatedAt < args.previous.createdAt
+  )
+    return null;
+  const project = parseWorkspaceProject(args.project);
+  if (!project) return null;
+  const unchanged = new Map(args.previous.history.map((operation) => [operation.id, operation]));
+  const encodedHistory: ReviewOperation[] = [];
+  for (const operation of base.history) {
+    if (operation.target !== 'advancedContent') {
+      encodedHistory.push(operation);
+      continue;
+    }
+    const existing = unchanged.get(operation.id);
+    if (existing && sameReviewWorkspaceValue(existing, operation)) {
+      encodedHistory.push(operation);
+      continue;
+    }
+    const compact = createReviewAdvancedContentOperation(operation);
+    if (compact?.target !== 'sourceAudio') {
+      encodedHistory.push(operation);
+      continue;
+    }
+    const parsed = parseReviewOperation(compact, base.source.duration);
+    if (!parsed) return null;
+    encodedHistory.push(parsed);
+  }
+  const frozenProject = deepFreeze(project);
+  const frozenHistory = Object.freeze([...encodedHistory]) as ReviewOperation[];
+  const pruned = pruneReviewAnnotationEffectSnapshots({
+    ...base,
+    project: frozenProject,
+    createdAt: args.previous.createdAt,
+    updatedAt: args.updatedAt,
+    history: encodedHistory,
+  });
+  const frozenSnapshots =
+    pruned.effectSnapshots === undefined
+      ? undefined
+      : (Object.freeze([...pruned.effectSnapshots]) as ReviewAnnotationEffectSnapshot[]);
+  const baseDocument = admittedDocuments.get(base) ?? null;
+  const { effectSnapshots: _previousSnapshots, ...baseWithoutSnapshots } = base;
+  return (allocatedRevision: number): VideoWorkspace | null => {
+    if (!revision(allocatedRevision)) return null;
+    const nextSnapshot: VideoWorkspace = Object.freeze({
+      ...baseWithoutSnapshots,
+      project: frozenProject,
+      ...(frozenSnapshots === undefined ? {} : { effectSnapshots: frozenSnapshots }),
+      revision: allocatedRevision,
+      createdAt: args.previous.createdAt,
+      updatedAt: args.updatedAt,
+      history: frozenHistory,
+    });
+    const next: VideoWorkspace = {
+      ...nextSnapshot,
+      history: [...encodedHistory],
+      ...(frozenSnapshots === undefined ? {} : { effectSnapshots: [...frozenSnapshots] }),
+    };
+    admittedWorkspaces.set(next, nextSnapshot);
+    admittedEffectSnapshotsReferenced.set(nextSnapshot, true);
+    if (baseDocument) {
+      admittedDocuments.set(nextSnapshot, baseDocument);
+      admittedDocuments.set(next, baseDocument);
+    }
+    return next;
+  };
+}
+
+function matchesAdmittedWorkspace(
+  workspace: VideoWorkspace,
+  admitted: VideoWorkspace,
+  requireNoTyping: boolean
+): boolean {
+  if (
+    'historyLength' in workspace ||
+    'historyStart' in workspace ||
+    workspace.aggregateId !== admitted.aggregateId ||
+    workspace.generation !== admitted.generation ||
+    workspace.sourceMediaId !== admitted.sourceMediaId ||
+    workspace.formatVersion !== admitted.formatVersion ||
+    workspace.sourceAssetId !== admitted.sourceAssetId ||
+    workspace.revision !== admitted.revision ||
+    workspace.cursor !== admitted.cursor ||
+    workspace.createdAt !== admitted.createdAt ||
+    workspace.updatedAt !== admitted.updatedAt
+  ) {
+    return false;
+  }
+  const hasProject = admitted.formatVersion === 3 || admitted.formatVersion === 4;
+  if (
+    hasProject
+      ? !sameReviewWorkspaceValue(workspace.project, admitted.project)
+      : 'project' in workspace
+  ) {
+    return false;
+  }
+  const complete = admitted.formatVersion === 2 || admitted.formatVersion === 4;
+  if (
+    complete
+      ? !sameReviewWorkspaceValue(workspace.baseline, admitted.baseline)
+      : 'baseline' in workspace
+  ) {
+    return false;
+  }
+  if (requireNoTyping) {
+    if (workspace.typing !== undefined || admitted.typing !== undefined) return false;
+  } else if (
+    admitted.typing === undefined
+      ? workspace.typing !== undefined
+      : !sameReviewWorkspaceValue(workspace.typing, admitted.typing)
+  ) {
+    return false;
+  }
+  if (
+    !sameReviewWorkspaceValue(workspace.source, admitted.source) ||
+    !sameReviewWorkspaceValue(workspace.advanced, admitted.advanced) ||
+    (admitted.effectSnapshots === undefined
+      ? workspace.effectSnapshots !== undefined
+      : !sameReviewWorkspaceValue(workspace.effectSnapshots, admitted.effectSnapshots))
+  ) {
+    return false;
+  }
+  if (!Array.isArray(workspace.history) || workspace.history.length !== admitted.history.length) {
+    return false;
+  }
+  for (let index = 0; index < admitted.history.length; index++) {
+    if (workspace.history[index] !== admitted.history[index]) return false;
+  }
+  return true;
+}
+
+/**
+ * Materializes a fresh workspace envelope and history array while reusing already-detached,
+ * deeply frozen metadata (`project`, `baseline`, `source`, `effectSnapshots`, `advanced`,
+ * `typing`) owned by the admitted snapshot.
+ */
+function materializeWorkspaceEnvelopeFromAdmitted(
+  admitted: VideoWorkspace,
+  history: ReviewOperation[],
+  cursor: number,
+  revisionValue = admitted.revision,
+  updatedAtValue = admitted.updatedAt
+): VideoWorkspace {
+  return {
+    aggregateId: admitted.aggregateId,
+    ...(admitted.generation !== undefined ? { generation: admitted.generation } : {}),
+    ...(admitted.sourceMediaId !== undefined ? { sourceMediaId: admitted.sourceMediaId } : {}),
+    formatVersion: admitted.formatVersion,
+    ...(admitted.project !== undefined ? { project: admitted.project } : {}),
+    ...(admitted.baseline !== undefined ? { baseline: admitted.baseline } : {}),
+    source: admitted.source,
+    sourceAssetId: admitted.sourceAssetId,
+    ...(admitted.effectSnapshots !== undefined
+      ? { effectSnapshots: admitted.effectSnapshots }
+      : {}),
+    revision: revisionValue,
+    history,
+    cursor,
+    advanced: admitted.advanced,
+    createdAt: admitted.createdAt,
+    updatedAt: updatedAtValue,
+    ...(admitted.typing !== undefined ? { typing: admitted.typing } : {}),
+  };
+}
+
+/** Clones an unmodified parser-admitted workspace envelope and history while retaining its deeply frozen metadata, local provenance, and document. */
+export function cloneAdmittedVideoWorkspace(workspace: VideoWorkspace): VideoWorkspace | null {
+  const admitted = admittedWorkspaces.get(workspace);
+  const document = admitted ? admittedDocuments.get(admitted) : undefined;
+  if (!admitted || !document || !matchesAdmittedWorkspace(workspace, admitted, false)) {
+    return null;
+  }
+  const cloned = materializeWorkspaceEnvelopeFromAdmitted(
+    admitted,
+    [...admitted.history],
+    admitted.cursor
+  );
+  admittedWorkspaces.set(cloned, admitted);
+  admittedDocuments.set(cloned, document);
+  return cloned;
+}
+
+/** Preserves local admitted provenance and deeply frozen admitted metadata when only durable revision and updatedAt advance. */
+export function advanceAdmittedVideoWorkspaceMetadata(
+  previous: VideoWorkspace,
+  revisionValue: number,
+  updatedAtValue: number
+): VideoWorkspace | null {
+  const admitted = admittedWorkspaces.get(previous);
+  const document = admitted ? admittedDocuments.get(admitted) : undefined;
+  if (
+    !admitted ||
+    !document ||
+    !matchesAdmittedWorkspace(previous, admitted, true) ||
+    !revision(revisionValue) ||
+    !timestamp(updatedAtValue) ||
+    updatedAtValue < admitted.createdAt
+  ) {
+    return null;
+  }
+  const nextSnapshot: VideoWorkspace = Object.freeze({
+    ...admitted,
+    revision: revisionValue,
+    updatedAt: updatedAtValue,
+  });
+  const next = materializeWorkspaceEnvelopeFromAdmitted(
+    admitted,
+    [...admitted.history],
+    admitted.cursor,
+    revisionValue,
+    updatedAtValue
+  );
+  admittedWorkspaces.set(next, nextSnapshot);
+  admittedDocuments.set(next, document);
+  admittedDocuments.set(nextSnapshot, document);
+  if (admittedEffectSnapshotsReferenced.has(admitted)) {
+    admittedEffectSnapshotsReferenced.set(
+      nextSnapshot,
+      admittedEffectSnapshotsReferenced.get(admitted)!
+    );
+  }
+  if (admittedHistoryBytes.has(admitted)) {
+    admittedHistoryBytes.set(nextSnapshot, admittedHistoryBytes.get(admitted)!);
+  }
+  return next;
+}
+
+export type LocalAdvancedContentAppendAdmission =
+  | { status: 'admitted'; workspace: VideoWorkspace }
+  | { status: 'invalid' }
+  | { status: 'fallback' };
+
+/**
+ * Narrow local fast path for a single ordinary `advancedContent` append on an unmodified
+ * parser-admitted workspace at the end of history. Returns a fresh workspace envelope and
+ * history array retaining deeply frozen admitted metadata; when history hits retention limits
+ * on a format 4 workspace with a complete baseline, folds up to 16 oldest prefix operations
+ * incrementally without full replay. Any untrusted, branched, resource-adding, legacy-header,
+ * typing, unpruned-snapshot, or large-compaction case falls back to full admission.
+ */
+export function tryAdmitLocalAdvancedContentAppend(args: {
+  workspace: VideoWorkspace;
+  rawOperation: unknown;
+  operation: Extract<ReviewOperation, { target: 'advancedContent' }>;
+}): LocalAdvancedContentAppendAdmission {
+  const { workspace, rawOperation, operation } = args;
+  const admitted = admittedWorkspaces.get(workspace);
+  const currentDocument = admitted ? admittedDocuments.get(admitted) : undefined;
+  if (
+    !admitted ||
+    !currentDocument ||
+    admittedEffectSnapshotsReferenced.get(admitted) !== true ||
+    !matchesAdmittedWorkspace(workspace, admitted, true) ||
+    admitted.cursor !== admitted.history.length ||
+    getAdmittedReviewOperation(operation, admitted.source.duration) !== operation ||
+    isDiscardedHeaderChange(rawOperation, operation) ||
+    hasAddedContentResourceBinding(operation.before, operation.after)
+  ) {
+    return { status: 'fallback' };
+  }
+  if (admitted.history.some((entry) => entry.id === operation.id)) {
+    return { status: 'invalid' };
+  }
+  let nextDocument: ReviewDocument;
+  try {
+    nextDocument = applyReviewOperation(currentDocument, operation, admitted.source);
+  } catch {
+    return { status: 'invalid' };
+  }
+  if (
+    !validEffectSnapshotClosure(
+      admitted.effectSnapshots ?? [],
+      admitted.advanced,
+      [operation],
+      admitted.source.duration
+    )
+  ) {
+    return { status: 'invalid' };
+  }
+  const nextHistory = [...admitted.history, operation];
+  const nextCursor = admitted.cursor + 1;
+  const nextBytes = getAdmittedHistoryBytes(admitted) + reviewOperationEncodedBytes(operation) + 1;
+  const maxBytes = EDITOR_HISTORY_LIMITS.maxBytes - 1;
+  if (nextHistory.length <= EDITOR_HISTORY_LIMITS.maxActions && nextBytes <= maxBytes) {
+    const nextSnapshot: VideoWorkspace = Object.freeze({
+      ...admitted,
+      history: Object.freeze([...nextHistory]) as ReviewOperation[],
+      cursor: nextCursor,
+    });
+    const nextWorkspace = materializeWorkspaceEnvelopeFromAdmitted(
+      admitted,
+      nextHistory,
+      nextCursor
+    );
+    admittedWorkspaces.set(nextWorkspace, nextSnapshot);
+    admittedDocuments.set(nextWorkspace, nextDocument);
+    admittedDocuments.set(nextSnapshot, nextDocument);
+    admittedEffectSnapshotsReferenced.set(nextSnapshot, true);
+    admittedHistoryBytes.set(nextSnapshot, nextBytes);
+    return { status: 'admitted', workspace: nextWorkspace };
+  }
+  if (admitted.formatVersion !== 4 || admitted.baseline === undefined) {
+    return { status: 'fallback' };
+  }
+  let foldedBaseline: ReviewDocument = admitted.baseline;
+  let remainingLength = nextHistory.length;
+  let remainingBytes = nextBytes;
+  let foldedCount = 0;
+  while (remainingLength > EDITOR_HISTORY_LIMITS.maxActions || remainingBytes > maxBytes) {
+    if (foldedCount >= MAX_LOCAL_NARROW_COMPACT_OPS || foldedCount >= nextHistory.length - 1) {
+      return { status: 'fallback' };
+    }
+    const oldestOp = nextHistory[foldedCount]!;
+    try {
+      foldedBaseline = applyReviewOperation(foldedBaseline, oldestOp, admitted.source);
+    } catch {
+      return { status: 'invalid' };
+    }
+    remainingLength -= 1;
+    remainingBytes -= reviewOperationEncodedBytes(oldestOp) + 1;
+    foldedCount += 1;
+  }
+  if (
+    foldedBaseline.advancedContent.schemaVersion <
+      admitted.baseline.advancedContent.schemaVersion ||
+    !supportsAdvancedSchema(foldedBaseline.advancedContent.schemaVersion, 2)
+  ) {
+    return { status: 'fallback' };
+  }
+  const frozenBaseline = deepFreeze(foldedBaseline);
+  const frozenAdvanced = deepFreeze({
+    ...foldedBaseline.advancedContent,
+    ui: admitted.advanced.ui,
+    ...(admitted.advanced.recoveryV1 ? { recoveryV1: admitted.advanced.recoveryV1 } : {}),
+  });
+  let allEffectSnapshotsReferenced = true;
+  if (admitted.effectSnapshots?.length) {
+    const provenIds = new Set<string>();
+    for (const instance of frozenBaseline.advancedContent.annotationEffects?.instances ?? []) {
+      provenIds.add(instance.snapshotId);
+    }
+    for (const instance of nextDocument.advancedContent.annotationEffects?.instances ?? []) {
+      provenIds.add(instance.snapshotId);
+    }
+    allEffectSnapshotsReferenced = admitted.effectSnapshots.every((snapshot) =>
+      provenIds.has(snapshot.id)
+    );
+  }
+  const remainingHistory = nextHistory.slice(foldedCount);
+  const remainingCursor = nextCursor - foldedCount;
+  const nextSnapshot: VideoWorkspace = Object.freeze({
+    ...admitted,
+    baseline: frozenBaseline,
+    advanced: frozenAdvanced,
+    history: Object.freeze([...remainingHistory]) as ReviewOperation[],
+    cursor: remainingCursor,
+  });
+  const nextWorkspace = materializeWorkspaceEnvelopeFromAdmitted(
+    nextSnapshot,
+    remainingHistory,
+    remainingCursor
+  );
+  admittedWorkspaces.set(nextWorkspace, nextSnapshot);
+  admittedDocuments.set(nextWorkspace, nextDocument);
+  admittedDocuments.set(nextSnapshot, nextDocument);
+  admittedEffectSnapshotsReferenced.set(nextSnapshot, allEffectSnapshotsReferenced);
+  admittedHistoryBytes.set(nextSnapshot, remainingBytes);
+  return { status: 'admitted', workspace: nextWorkspace };
 }

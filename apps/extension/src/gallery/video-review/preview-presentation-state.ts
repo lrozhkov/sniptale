@@ -1,5 +1,6 @@
 import type { ReviewAnnotationMovement } from './annotation-effects-editor';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
+import { areQuickEditSpotlightAreasEqual } from '../../features/video/project/scene/focus-appearance';
 import type {
   PreviewRendererStatus,
   VideoPreviewRenderer,
@@ -11,7 +12,11 @@ import {
   type PreviewSceneKey,
 } from '../../workflows/video-review/preview-scene';
 import type { RefObject } from 'react';
-import type { ReviewTransportDecodedSurfaceOwnership, ReviewTransportPosition } from './transport';
+import type {
+  ReviewTransportDecodedSurfaceOwnership,
+  ReviewTransportPosition,
+  ReviewTransportVisualStart,
+} from './transport';
 import type { QuickPreviewPreferences } from '../../features/video/preview/quick-preferences';
 import { resolveQuickPreviewRasterSize } from '../../features/video/preview/raster';
 import type { createReviewPreviewRenderer } from '../../workflows/video-review/render-preview';
@@ -28,6 +33,13 @@ export type RenderFrame = Parameters<Renderer['render']>[1];
 type Size = { width: number; height: number };
 
 export type DecodedGpuSurfaceOwnership = ReviewTransportDecodedSurfaceOwnership;
+type FocusAreaGesture = {
+  id: string;
+  projectedRegionIds?: readonly string[] | undefined;
+  keyId?: string | undefined;
+  kind: 'border' | 'spotlight';
+  sequence: number;
+};
 
 /** Stage geometry and transport remain caller-owned; scene regions already include editor drafts. */
 export interface PresentationInput {
@@ -39,16 +51,21 @@ export interface PresentationInput {
   /** Originating session resources are read within the existing prepare transaction. */
   readAsset?: (reference: string, signal: AbortSignal) => Promise<Blob | null>;
   sourceFrameRate?: number | undefined;
-  backgroundPending?: boolean | undefined;
+  /** Attached scene assets (background or watermark) are still publishing. */
+  assetsPending?: boolean | undefined;
   scene: Scene;
   canonical: Size;
   css: Size;
   preferences: QuickPreviewPreferences;
   playing: boolean;
+  /** Transport has accepted Play intent but has not started the result clock. */
+  preparingPlayback?: boolean;
+  registerVisualStart?: ((prepare: ReviewTransportVisualStart) => () => void) | undefined;
   interacting?: boolean;
   /** Committed baseline of the one annotation being edited by the active pointer gesture. */
   annotationGesture?: ReviewAnnotationEffect | undefined;
   annotationMovement?: ReviewAnnotationMovement | undefined;
+  focusAreaGesture?: FocusAreaGesture | undefined;
   /** A paused inspector draft retains the displayed frame while its smaller preview renders. */
   deferFrames?: boolean;
   visible?: boolean;
@@ -163,10 +180,12 @@ export function resolvePresentationDescription(
       position: comments[comment.id] ?? comment.position,
     })),
   };
+  const playingIntent = input.playing || (!!input.registerVisualStart && !!input.preparingPlayback);
   const position = input.readPosition?.();
   const context = [
     input.sourceIdentity,
     input.annotationGesture,
+    input.focusAreaGesture,
     input.canonical,
     input.css,
     input.preferences,
@@ -177,13 +196,14 @@ export function resolvePresentationDescription(
     input.cut?.edits.filter(
       (edit) => edit.kind === 'transition' || (edit.kind === 'cut' && edit.transition)
     ),
-    input.backgroundPending,
-    input.playing,
+    Boolean(input.assetsPending),
+    playingIntent,
+    !input.registerVisualStart && input.preparingPlayback,
     input.deferFrames,
     interacting,
-    !input.playing && input.cameraTransform,
-    !input.playing && input.pausedSourceTime,
-    !input.playing && input.pausedResultTime,
+    !playingIntent && input.cameraTransform,
+    !playingIntent && input.pausedSourceTime,
+    !playingIntent && input.pausedResultTime,
     placement,
     input.webcam?.editor.crop,
     input.webcam?.editor.placement,
@@ -196,21 +216,22 @@ export function resolvePresentationDescription(
       dpr: window.devicePixelRatio || 1,
       rasterPreset: input.preferences.rasterPreset,
       pausedQuality: input.preferences.pausedQuality,
-      paused: !input.playing && !interacting,
+      paused: !playingIntent && !interacting,
     });
     return {
       key,
       generation: (previous?.generation ?? 0) + 1,
       description: {
         interactionKey:
-          interacting && !input.playing
-            ? annotationInteractionKey(scene, input.annotationGesture, context)
+          interacting && !playingIntent
+            ? (annotationInteractionKey(scene, input.annotationGesture, context) ??
+              focusAreaInteractionKey(scene, input.focusAreaGesture, context))
             : undefined,
         sceneKey: key,
         renderer: input.preferences.renderer,
         scene,
         dimensions: { canonical: input.canonical, backing },
-        cameraTransform: !input.playing ? input.cameraTransform : undefined,
+        cameraTransform: !playingIntent ? input.cameraTransform : undefined,
         sourceTime: input.pausedSourceTime,
         fps:
           input.preferences.frameRate === 'current'
@@ -260,6 +281,46 @@ function annotationInteractionKey(
     },
     context
   );
+}
+
+/** An area draft can change its bounds while the paused source and the rest of the scene stay fixed. */
+function focusAreaInteractionKey(
+  scene: Scene,
+  gesture: FocusAreaGesture | undefined,
+  context: unknown
+): PreviewSceneKey | undefined {
+  if (!gesture) return;
+  const { id, projectedRegionIds = [id], keyId, kind } = gesture;
+  const area = { x: 0, y: 0, width: 1, height: 1 };
+  let affected = false;
+  const zoomRegions = scene.zoomRegions.map((region) => {
+    if (!projectedRegionIds.includes(region.id)) return region;
+    const effect = region[kind];
+    if (!effect || (kind === 'spotlight' && region.spotlight?.effect !== 'magnify')) return region;
+    if (!region.keys?.length && keyId === undefined) {
+      affected = true;
+      return { ...region, [kind]: { ...effect, area } };
+    }
+    const keys = region.keys;
+    const selected = keys?.find((key) => key.id === keyId);
+    if (!keys || (selected?.family !== 'border' && selected?.family !== 'lens')) return region;
+    if ((kind === 'border') !== (selected.family === 'border')) return region;
+    const payload = selected.family === 'border' ? selected.border : selected.spotlight;
+    const key =
+      selected.family === 'border'
+        ? { ...selected, border: { ...selected.border, area } }
+        : { ...selected, spotlight: { ...selected.spotlight, area } };
+    affected = true;
+    return {
+      ...region,
+      // The stage can materialize the selected key into the region's base pose.
+      [kind]: areQuickEditSpotlightAreasEqual(effect.area, payload.area)
+        ? { ...effect, area }
+        : effect,
+      keys: keys.map((entry) => (entry === selected ? key : entry)),
+    };
+  });
+  if (affected) return reviewPreviewSceneKey({ ...scene, zoomRegions }, context);
 }
 
 /** Complete source, camera, raster and unrelated layers must match before retaining an older gesture frame. */

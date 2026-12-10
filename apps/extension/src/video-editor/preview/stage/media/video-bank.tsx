@@ -243,14 +243,15 @@ function activeImageKeys(project: VideoProject, clips: VideoProjectClip[]) {
 export function usePreviewStageImageBank(
   project: VideoProject,
   activeClips: VideoProjectClip[],
-  assetUrls: Record<string, string>
+  assetUrls: Record<string, string>,
+  enabled = true
 ) {
   const [images, setImages] = useState<Record<string, HTMLImageElement>>({});
   const cacheRef = useRef<Record<string, HTMLImageElement>>({});
   const demand = useFrameImageDemand(project, assetUrls, () => setImages({ ...cacheRef.current }));
   const required = demand.owner.plan;
   const activeKeys = useRef(new Set<string>());
-  activeKeys.current = activeImageKeys(project, activeClips);
+  activeKeys.current = enabled ? activeImageKeys(project, activeClips) : new Set();
   // Animated camera geometry does not supply image assets or window headers.
   const imageClips = mergeDemandClips(
     activeClips.filter(
@@ -268,6 +269,7 @@ export function usePreviewStageImageBank(
     retainedClips.current = imageClips;
   const clips = retainedClips.current;
   const nextPlan = useMemo(() => {
+    if (!enabled) return [];
     const headerImages = projectWindowHeaderImages(project, clips);
     const sources = {
       ...assetUrls,
@@ -281,7 +283,7 @@ export function usePreviewStageImageBank(
       src: sources[assetId] ?? '',
       header: headerImages.some(({ key }) => key === assetId),
     }));
-  }, [project, clips, assetUrls, required]);
+  }, [project, clips, assetUrls, required, enabled]);
   const planRef = useRef(nextPlan);
   if (
     planRef.current.length !== nextPlan.length ||

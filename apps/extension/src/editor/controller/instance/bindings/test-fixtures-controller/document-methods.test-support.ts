@@ -30,7 +30,7 @@ export function createMockControllerDocumentMethods() {
     toggleLayerLock: vi.fn(),
     resizeLayer: vi.fn(),
     rasterizeLayer: vi.fn(async () => false),
-    insertImage: vi.fn(async () => undefined),
+    insertImage: vi.fn(async () => true),
     insertTechnicalData: vi.fn(),
     resizeCanvas: vi.fn(),
     resizeImage: vi.fn(),

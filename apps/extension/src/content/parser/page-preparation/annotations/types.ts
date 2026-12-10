@@ -123,6 +123,12 @@ export interface BrowserAnnotationFailedMutationRollbackPoint {
   readonly snapshot: BrowserAnnotationSessionSnapshot;
 }
 
+/** Capability token fencing authored design-review mutations while a destructive clear is pending. */
+export interface BrowserAnnotationMutationFence {
+  readonly scope: 'design-review';
+  release(): void;
+}
+
 export interface BrowserAnnotationPropertyChangesInput {
   changes: BrowserAnnotationPropertyChange[];
   evidence: BrowserAnnotationTargetEvidence;

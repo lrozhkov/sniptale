@@ -18,6 +18,9 @@ export function TableSection({
     <div style={{ marginBottom: '8px' }}>
       <TableSectionControls
         expanded={state.expanded}
+        coverage={treeRenderProps.coverage?.get(table.id)}
+        disabled={treeRenderProps.disabled}
+        toggleSelected={treeRenderProps.toggleSelected}
         table={table}
         tableExcludedColumns={tableExcludedColumns}
         toggleColumnExclusion={treeRenderProps.toggleColumnExclusion}

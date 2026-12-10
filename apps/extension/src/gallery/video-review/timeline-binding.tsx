@@ -65,7 +65,8 @@ import {
 import type { TrackMenuCommand } from './track-controls-menu';
 import { ReviewButton, reviewTextButtonClassName } from './controls';
 import { createTrackProjection, type ReviewTrackProjection } from './track-projection';
-import { ReviewTimeline } from './timeline';
+import { ReviewTimeline, type ReviewTimelineZoomAnchor } from './timeline';
+import type { ReviewAuthoredSelectionDisplay } from './use-review-selection';
 import type { ReviewWaveform } from '../../workflows/video-review/waveform';
 import {
   ReviewTimelineToolbar,
@@ -85,7 +86,12 @@ import type {
   QuickEditAdvancedState,
   QuickEditAudioState,
 } from '../../features/video/review/advanced/types';
-import type { ReviewAnchor, ReviewAnnotation, ReviewEdit } from '../../features/video/review/types';
+import type {
+  ReviewAnchor,
+  ReviewAnnotation,
+  ReviewEdit,
+  ReviewTransitionSettings,
+} from '../../features/video/review/types';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 import type { RecordingTelemetryCapabilities } from '../../features/video/project/types';
 import type { useReviewAudio, ReviewAudioLane } from './use-review-audio';
@@ -126,7 +132,8 @@ type TimelineBindingProps = {
   fillHeight?: boolean;
   playbackRange?: ReviewPlaybackRange | null | undefined;
   onPlaybackRange?: ((range: ReviewPlaybackRange | null) => void) | undefined;
-  zoomAnchor?: number | null | undefined;
+  zoomAnchor?: ReviewTimelineZoomAnchor | undefined;
+  authoredSelectionDisplay?: ReviewAuthoredSelectionDisplay | undefined;
   beforeAction?: ReviewBeforeAction | undefined;
   editing: Omit<Editing, 'cutting' | 'exporter'> & {
     addFreeze?(): void;
@@ -135,6 +142,9 @@ type TimelineBindingProps = {
     exporter: Exporter;
   };
   sourceStyles?: ReviewSourceStyleEditor | undefined;
+  onPreviewCutTransition?:
+    | ((preview: { editId: string; transition: ReviewTransitionSettings } | null) => void)
+    | undefined;
   edits: readonly ReviewEdit[];
   source: { duration: number; width?: number; height?: number };
   resultDuration: number;
@@ -376,6 +386,32 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
   const collapsed = features.mode === 'advanced' && showPinnedOnly;
   const compactTrackList = features.mode === 'advanced' && compactWidth;
   const configurationVisible = features.mode === 'advanced' && configuring && !collapsed;
+  const playbackStart = props.playbackRange?.start;
+  const playbackEnd = props.playbackRange?.end;
+  const loopSnapTimes = useMemo<readonly number[]>(
+    () =>
+      playbackStart !== undefined && playbackEnd !== undefined
+        ? [playbackStart, playbackEnd]
+        : EMPTY_SNAP_TIMES,
+    [playbackStart, playbackEnd]
+  );
+  const annotationSnapTimes = useMemo<readonly number[]>(
+    () =>
+      effectiveEdits.length || loopSnapTimes.length
+        ? [...effectiveEdits.flatMap((edit) => [edit.start, edit.end]), ...loopSnapTimes]
+        : EMPTY_SNAP_TIMES,
+    [effectiveEdits, loopSnapTimes]
+  );
+  const previousAudioSnapTimes = useRef<readonly number[]>(EMPTY_SNAP_TIMES);
+  const nextAudioSnapTimes = reviewAudioSnapTimes(effectiveProps);
+  const audioSnapTimes =
+    previousAudioSnapTimes.current.length === nextAudioSnapTimes.length &&
+    previousAudioSnapTimes.current.every((value, index) =>
+      Object.is(value, nextAudioSnapTimes[index])
+    )
+      ? previousAudioSnapTimes.current
+      : nextAudioSnapTimes;
+  previousAudioSnapTimes.current = audioSnapTimes;
   const trackOrder = useReviewTrackOrder(configurationVisible && !blocked);
   useOriginalAudioPlacement(effectiveProps);
   const focus = useFocusPlacement(effectiveProps, projection);
@@ -477,7 +513,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           }
           actionsTrackVisible={configurationVisible || features.actionsTrackVisible}
           sourceId={props.annotationSourceId}
-          snapTimes={reviewLoopSnapTimes(props)}
+          snapTimes={loopSnapTimes}
           annotationTool={annotation.tool.active}
           annotationEffectsTrack={
             features.mode === 'advanced' && props.annotationEffects ? (
@@ -493,10 +529,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
                 compact={compact}
                 projection={projection}
                 selectedId={props.selectedAnnotationEffectId ?? null}
-                snapTimes={[
-                  ...effectiveEdits.flatMap((edit) => [edit.start, edit.end]),
-                  ...reviewLoopSnapTimes(props),
-                ]}
+                snapTimes={annotationSnapTimes}
                 beforeAction={props.beforeAction}
                 onSelect={props.onSelectAnnotationEffect}
               />
@@ -524,6 +557,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           sourceRangeKind={props.editing.mode ?? undefined}
           placementHints={reviewCursorPlacementHints(effectiveProps, focus.tool.hint)}
           zoomAnchor={props.zoomAnchor}
+          authoredSelectionDisplay={props.authoredSelectionDisplay}
           beforeAction={props.beforeAction}
           onOpenExport={() => (props.beforeAction ?? ((action) => action()))(props.onOpenExport)}
           exportActive={props.exportActive}
@@ -693,7 +727,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
                 resultDuration={props.resultDuration}
                 outputTime={props.outputTime}
                 edits={effectiveEdits}
-                snapTimes={reviewLoopSnapTimes(props)}
+                snapTimes={loopSnapTimes}
                 zoom={props.zoom}
                 toOutputTime={props.toOutputTime}
               />
@@ -702,7 +736,13 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           {...(props.advanced.ui.mode !== 'advanced' && props.editing.exporter.index
             ? { boundaries: props.editing.exporter.index.boundaries }
             : {})}
-          {...reviewTimelineAudioTrack(effectiveProps, features, projection, compact)}
+          {...reviewTimelineAudioTrack(
+            effectiveProps,
+            features,
+            projection,
+            compact,
+            audioSnapTimes
+          )}
           onTrackRangeCommit={(range) => {
             props.onPlaybackRange?.(range);
             props.onSeek(range.start);
@@ -713,6 +753,8 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           onChangeEdit={async (edit, range, placement) => {
             await props.editing.commitRange(range, edit, undefined, undefined, placement);
           }}
+          onChangeCutTransition={props.editing.changeCutTransition}
+          onPreviewCutTransition={props.onPreviewCutTransition}
           time={props.time}
           playing={props.playing}
           navigationRevision={props.navigationRevision}
@@ -1000,9 +1042,15 @@ function useOriginalAudioPlacement(props: TimelineBindingProps) {
   }, [audioCodec, enabled, setOriginalTool]);
 }
 
+const EMPTY_SNAP_TIMES: readonly number[] = [];
+
 /** Disposable playback boundaries stay in source time until a lane projects them. */
-function reviewLoopSnapTimes(props: Pick<TimelineBindingProps, 'playbackRange'>): number[] {
-  return props.playbackRange ? [props.playbackRange.start, props.playbackRange.end] : [];
+function reviewLoopSnapTimes(
+  props: Pick<TimelineBindingProps, 'playbackRange'>
+): readonly number[] {
+  return props.playbackRange
+    ? [props.playbackRange.start, props.playbackRange.end]
+    : EMPTY_SNAP_TIMES;
 }
 
 /** Projects the existing audio lane snap targets onto its result clock. */
@@ -1220,7 +1268,8 @@ function reviewTimelineAudioTrack(
   props: TimelineBindingProps,
   features: ReturnType<typeof resolveQuickEditEffectiveFeatures>,
   projection: ReviewTrackProjection,
-  compact: boolean
+  compact: boolean,
+  snapTimes: readonly number[]
 ) {
   return features.mode === 'advanced' ||
     features.audioTrackVisible ||
@@ -1248,7 +1297,7 @@ function reviewTimelineAudioTrack(
                 props.editing.exporter.index === null || !!props.editing.exporter.index.audioCodec
               }
               projection={projection}
-              snapTimes={reviewAudioSnapTimes(props)}
+              snapTimes={snapTimes}
               audioState={props.audioState}
               waveforms={props.waveforms}
               resultDuration={props.resultDuration}

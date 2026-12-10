@@ -1,13 +1,16 @@
-import { ImageSettingsSectionFormat } from './format';
-import { ImageSettingsSectionQuality } from './quality';
-import { SettingsSwitch } from '../../../../section-surface/panel-controls';
-import { CompactSegmentedSelector } from '../../../../../ui/compact-inspector-controls/control-renderers';
-import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
+import type { CSSProperties } from 'react';
 import { FULL_PAGE_QUALITY_ABSOLUTE_LIMITS } from '../../../../../contracts/full-page-capture';
 import { translate } from '../../../../../platform/i18n';
 import { NumericRow } from '../../../../../ui/compact-inspector-controls';
-import { SettingsControlRow } from '../../../../section-surface';
+import { CompactSegmentedSelector } from '../../../../../ui/compact-inspector-controls/control-renderers';
+import {
+  SettingsControlRow,
+  SettingsGroup,
+  SettingsStateChoice,
+} from '../../../../section-surface';
 import type { useImageSettingsSection } from './controller';
+import { ImageSettingsSectionFormat } from './format';
+import { ImageSettingsSectionQuality } from './quality';
 
 type State = ReturnType<typeof useImageSettingsSection>;
 
@@ -18,45 +21,6 @@ const PROFILE_OPTIONS = [
   { labelKey: 'imageSettings.section.fullPageProfileCustom', value: 'custom' },
 ] as const;
 
-function ProfileSelector({ state }: { state: State }) {
-  return (
-    <div
-      className="inline-flex gap-0.5 rounded-[4px] bg-[var(--sniptale-color-surface-hover)]"
-      role="radiogroup"
-      aria-label={translate('imageSettings.section.fullPageProfileLabel')}
-    >
-      {PROFILE_OPTIONS.map((option) => {
-        const selected = state.fullPage.policy.profile === option.value;
-        return (
-          <ProductActionButton
-            compact
-            tone="toggle"
-            key={option.value}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            active={selected}
-            className={[
-              'h-8 rounded-[4px] px-2.5 text-[13px] font-medium transition-colors',
-              'focus-visible:outline-none focus-visible:ring-2',
-              'focus-visible:ring-[var(--sniptale-color-focus-ring)]',
-              selected
-                ? [
-                    'bg-[var(--sniptale-color-surface-panel)]',
-                    'text-[var(--sniptale-color-text-primary)]',
-                  ].join(' ')
-                : 'text-[var(--sniptale-color-text-muted)] hover:text-[var(--sniptale-color-text-primary)]',
-            ].join(' ')}
-            onClick={() => state.fullPage.handleProfileChange(option.value)}
-          >
-            {translate(option.labelKey)}
-          </ProductActionButton>
-        );
-      })}
-    </div>
-  );
-}
-
 function PolicyNumber({
   field,
   labelKey,
@@ -64,6 +28,7 @@ function PolicyNumber({
   min,
   state,
   unit,
+  unitSuffix,
 }: {
   field: 'maxFileSizeMiB' | 'maxMegapixels' | 'minScalePercent';
   labelKey: Parameters<typeof translate>[0];
@@ -71,14 +36,24 @@ function PolicyNumber({
   min: number;
   state: State;
   unit: '' | '%';
+  unitSuffix?: string;
 }) {
+  const unitStyle = unitSuffix
+    ? ({ '--settings-numeric-unit': `"\\00a0${unitSuffix}"` } as CSSProperties)
+    : undefined;
   return (
-    <SettingsControlRow label={translate(labelKey)} className="!max-w-[480px]">
+    <div
+      data-ui="settings.control-row"
+      className={['w-full min-w-0', unitSuffix ? 'settings-numeric-with-unit' : '']
+        .filter(Boolean)
+        .join(' ')}
+      style={unitStyle}
+    >
       <NumericRow
         appearance="plain"
+        rangePresentation="field"
         className="w-full"
         label={translate(labelKey)}
-        labelVisible={false}
         min={min}
         max={max}
         step={1}
@@ -88,7 +63,7 @@ function PolicyNumber({
         onPreviewValue={(value) => state.fullPage.handleValuePreview(field, value)}
         onCommitValue={(value) => state.fullPage.handleValueCommit(field, value)}
       />
-    </SettingsControlRow>
+    </div>
   );
 }
 
@@ -103,90 +78,87 @@ export function FullPageQualitySettings({ state }: { state: State }) {
     handleQualityPreview: state.fullImage.handleQualityPreview,
     handleQualityCommit: state.fullImage.handleQualityCommit,
   };
+
   return (
-    <div
-      data-ui="settings.image.full-page"
-      className="mt-2 space-y-1 border-t border-[var(--sniptale-color-border-subtle)] pt-3"
-    >
-      <div className="px-1">
-        <div>
-          <div className="text-sm font-semibold text-[var(--sniptale-color-text-primary)]">
-            {translate('imageSettings.section.fullPageTitle')}
-          </div>
-          <p className="mt-0.5 max-w-2xl text-xs leading-5 text-[var(--sniptale-color-text-muted)]">
-            {translate('imageSettings.section.fullPageDescription')}
-          </p>
-        </div>
-      </div>
-      <ImageSettingsSectionFormat state={imageState} />
-      <ImageSettingsSectionQuality state={imageState} />
-      {(
-        [
-          ['preloadLazyContent', 'content.toolbar.fullPageLazyContent'],
-          ['freezeMotion', 'content.toolbar.fullPageFreezeMotion'],
-        ] as const
-      ).map(([key, label]) => (
-        <SettingsControlRow key={key} label={translate(label)}>
-          <SettingsSwitch
-            size="sm"
-            checked={state.fullCapture.preferences[key]}
-            aria-label={translate(label)}
-            onClick={() =>
-              void state.fullCapture.update({ [key]: !state.fullCapture.preferences[key] })
-            }
+    <div data-ui="settings.image.full-page" className="space-y-5">
+      <SettingsGroup title={translate('imageSettings.section.fullPageTitle')}>
+        <ImageSettingsSectionFormat state={imageState} />
+        <ImageSettingsSectionQuality state={imageState} />
+      </SettingsGroup>
+
+      <SettingsGroup title={translate('imageSettings.section.fullPageCaptureTitle')}>
+        <SettingsStateChoice
+          label={translate('imageSettings.section.fullPagePreloadContent')}
+          value={state.fullCapture.preferences.preloadLazyContent}
+          onChange={(preloadLazyContent) => void state.fullCapture.update({ preloadLazyContent })}
+        />
+        <SettingsStateChoice
+          label={translate('imageSettings.section.fullPagePauseMotion')}
+          value={state.fullCapture.preferences.freezeMotion}
+          onChange={(freezeMotion) => void state.fullCapture.update({ freezeMotion })}
+        />
+        <SettingsControlRow label={translate('imageSettings.section.fullPageFloatingLabel')}>
+          <CompactSegmentedSelector
+            columns={3}
+            ariaLabel={translate('imageSettings.section.fullPageFloatingLabel')}
+            value={state.fullCapture.preferences.floatingElements}
+            options={(
+              [
+                ['once', 'content.toolbar.fullPageFloatingOnce'],
+                ['hide', 'content.toolbar.fullPageFloatingHide'],
+                ['repeat', 'content.toolbar.fullPageFloatingRepeat'],
+              ] as const
+            ).map(([value, label]) => ({ value, label: translate(label) }))}
+            onChange={(floatingElements) => void state.fullCapture.update({ floatingElements })}
           />
         </SettingsControlRow>
-      ))}
-      <SettingsControlRow label={translate('content.toolbar.fullPageFloatingTitle')}>
-        <CompactSegmentedSelector
-          columns={3}
-          ariaLabel={translate('content.toolbar.fullPageFloatingTitle')}
-          value={state.fullCapture.preferences.floatingElements}
-          options={(
-            [
-              ['once', 'content.toolbar.fullPageFloatingOnce'],
-              ['hide', 'content.toolbar.fullPageFloatingHide'],
-              ['repeat', 'content.toolbar.fullPageFloatingRepeat'],
-            ] as const
-          ).map(([value, label]) => ({ value, label: translate(label) }))}
-          onChange={(floatingElements) => void state.fullCapture.update({ floatingElements })}
+      </SettingsGroup>
+
+      <SettingsGroup title={translate('imageSettings.section.fullPageLimitsTitle')}>
+        <SettingsControlRow label={translate('imageSettings.section.fullPageProfileLabel')}>
+          <CompactSegmentedSelector
+            ariaLabel={translate('imageSettings.section.fullPageProfileLabel')}
+            columns={4}
+            value={state.fullPage.policy.profile}
+            options={PROFILE_OPTIONS.map((option) => ({
+              value: option.value,
+              label: translate(option.labelKey),
+            }))}
+            onChange={(profile) => state.fullPage.handleProfileChange(profile)}
+          />
+        </SettingsControlRow>
+        <PolicyNumber
+          field="maxMegapixels"
+          labelKey="imageSettings.section.fullPageMaxSize"
+          min={limits.minMegapixels}
+          max={limits.maxMegapixels}
+          state={state}
+          unit=""
+          unitSuffix={translate('imageSettings.section.fullPageUnitMp')}
         />
-      </SettingsControlRow>
-      <SettingsControlRow
-        label={translate('imageSettings.section.fullPageProfileLabel')}
-        className="settings-profile-choice !max-w-[560px]"
-      >
-        <ProfileSelector state={state} />
-      </SettingsControlRow>
-      <PolicyNumber
-        field="maxMegapixels"
-        labelKey="imageSettings.section.fullPageMaxSize"
-        min={limits.minMegapixels}
-        max={limits.maxMegapixels}
-        state={state}
-        unit=""
-      />
-      <PolicyNumber
-        field="minScalePercent"
-        labelKey="imageSettings.section.fullPageMinScale"
-        min={limits.minScalePercent}
-        max={100}
-        state={state}
-        unit="%"
-      />
-      <PolicyNumber
-        field="maxFileSizeMiB"
-        labelKey="imageSettings.section.fullPageMaxFileSize"
-        min={limits.minFileSizeMiB}
-        max={limits.maxFileSizeMiB}
-        state={state}
-        unit=""
-      />
-      {state.fullPage.error ? (
-        <p role="alert" className="px-1 text-xs text-[var(--sniptale-color-danger)]">
-          {translate(state.fullPage.error)}
-        </p>
-      ) : null}
+        <PolicyNumber
+          field="minScalePercent"
+          labelKey="imageSettings.section.fullPageMinScale"
+          min={limits.minScalePercent}
+          max={100}
+          state={state}
+          unit="%"
+        />
+        <PolicyNumber
+          field="maxFileSizeMiB"
+          labelKey="imageSettings.section.fullPageMaxFileSize"
+          min={limits.minFileSizeMiB}
+          max={limits.maxFileSizeMiB}
+          state={state}
+          unit=""
+          unitSuffix={translate('imageSettings.section.fullPageUnitMib')}
+        />
+        {state.fullPage.error ? (
+          <p role="alert" className="px-2 text-xs text-[var(--sniptale-color-danger)]">
+            {translate(state.fullPage.error)}
+          </p>
+        ) : null}
+      </SettingsGroup>
     </div>
   );
 }

@@ -83,9 +83,16 @@ export function useFeedbackPanelResize(
       setAriaHeight(panelRef.current?.offsetHeight || heightRef.current);
     };
     const panel = panelRef.current;
+    let lastTop = panel?.style.top ?? '';
+    const measurePlacement = () => {
+      const nextTop = panel?.style.top ?? '';
+      if (nextTop === lastTop) return;
+      lastTop = nextTop;
+      measure();
+    };
     const resizeObserver =
       typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    const placementObserver = new MutationObserver(measure);
+    const placementObserver = new MutationObserver(measurePlacement);
     if (panel) {
       resizeObserver?.observe(panel);
       placementObserver.observe(panel, { attributes: true, attributeFilter: ['style'] });

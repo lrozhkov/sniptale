@@ -12,6 +12,7 @@ import type {
 import { inspectVideoWorkspace, parseVideoWorkspace } from './parser';
 import {
   collectReviewAssetReferences,
+  collectExplicitlyRemovedReviewEffectAssets,
   encodePortableReviewAssetRefs,
   decodePortableReviewAssetRefs,
   assertPortableReviewAssetRefs,
@@ -188,6 +189,70 @@ it('prunes only unreferenced snapshots when a redo branch is discarded', () => {
   expect(value.effectSnapshots).toHaveLength(1);
   expect(value.history).toHaveLength(1);
 });
+
+it.each([0, 1])(
+  'retains annotation resources only while a mixed deletion is in history (%i)',
+  (cursor) => {
+    const value = workspace(cursor);
+    const insertion = value.history[0]!;
+    if (insertion.target !== 'advancedContent') throw new Error('Missing annotation fixture');
+    const retained = value.effectSnapshots![0]!;
+    const asset = {
+      id: 'legacy-mark',
+      assetId: 'project-asset:mark',
+      kind: 'svg' as const,
+      mimeType: 'image/svg+xml',
+      byteLength: 358,
+      sha256: 'a'.repeat(64),
+    };
+    const claim = {
+      sourceAssetId: value.sourceAssetId,
+      snapshotId: retained.id,
+      resourceId: asset.id,
+      sha256: asset.sha256,
+    };
+    const { id, at } = insertion;
+    const mixed: VideoWorkspace = {
+      ...value,
+      effectSnapshots: [{ ...retained, assets: [asset] }],
+      history: [
+        {
+          id,
+          at,
+          target: 'timelineDeleteBatch',
+          edits: [
+            {
+              before: {
+                id: 'cut',
+                kind: 'cut',
+                start: 5,
+                end: 6,
+                requestedStart: 5,
+                requestedEnd: 6,
+              },
+              after: null,
+            },
+          ],
+          before: insertion.after,
+          after: insertion.before,
+        },
+      ],
+    };
+    const withoutHistory = { ...mixed, history: [], cursor: 0 };
+    expect(pruneReviewAnnotationEffectSnapshots(mixed).effectSnapshots).toEqual(
+      mixed.effectSnapshots
+    );
+    expect(reviewWorkspaceHasAnnotationEffectResource(mixed, claim, asset)).toBe(true);
+    expect(
+      reviewWorkspaceHasAnnotationEffectResource(mixed, claim, { ...asset, byteLength: 0 })
+    ).toBe(false);
+    expect(reviewWorkspaceHasAnnotationEffectResource(withoutHistory, claim, asset)).toBe(false);
+    expect(collectExplicitlyRemovedReviewEffectAssets(mixed, withoutHistory)).toEqual(
+      new Set([asset.assetId])
+    );
+    expect(pruneReviewAnnotationEffectSnapshots(withoutHistory).effectSnapshots).toEqual([]);
+  }
+);
 
 it('requires exact verified source admission without external prepared resource claims', async () => {
   const next = workspace(),

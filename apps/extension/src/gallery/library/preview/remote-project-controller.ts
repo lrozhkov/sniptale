@@ -13,6 +13,8 @@ export type RemoteProjectPhase =
   | 'queued'
   | 'idle'
   | 'running'
+  | 'opening'
+  | 'open-failed'
   | 'failed'
   | 'cancelled'
   | 'cancel-refused'
@@ -242,8 +244,14 @@ class RemoteProjectController {
     });
     if (!native) throw new Error('Committed native project unavailable.');
     this.request = null;
-    this.ports.onPhase('idle');
-    this.ports.openEditor(native);
+    this.ports.onPhase('opening');
+    let phase: RemoteProjectPhase = 'idle';
+    try {
+      await this.ports.openEditor(native);
+    } catch {
+      phase = 'open-failed';
+    }
+    if (this.isActive(generation) && this.waiter === waiter) this.ports.onPhase(phase);
   }
 }
 

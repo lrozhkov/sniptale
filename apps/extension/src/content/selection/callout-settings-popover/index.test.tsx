@@ -252,6 +252,12 @@ describe('CalloutSettingsPopover', () => {
       );
     });
 
+    const textTab = document.querySelector<HTMLButtonElement>(
+      'button[role="tab"][aria-label="Текст"]'
+    );
+    expect(textTab).not.toBeNull();
+    act(() => textTab?.click());
+
     const serifOption = document.querySelector<HTMLButtonElement>(
       '[role="group"][aria-label="Шрифт"] button[title="Serif"]'
     );
@@ -281,11 +287,10 @@ describe('CalloutSettingsPopover', () => {
       await Promise.resolve();
     });
 
-    const backgroundSection = document.querySelector<HTMLButtonElement>(
-      '[aria-label="Фон и тень"]'
+    const cardTab = document.querySelector<HTMLButtonElement>(
+      'button[role="tab"][aria-label="Карточка"]'
     );
-    expect(backgroundSection).not.toBeNull();
-    await act(async () => backgroundSection?.click());
+    expect(cardTab?.getAttribute('aria-selected')).toBe('true');
     const surfaceTrigger = document.querySelector<HTMLButtonElement>(
       '[data-ui="shared.ui.surface-style-selector.trigger"]'
     );
@@ -297,7 +302,7 @@ describe('CalloutSettingsPopover', () => {
     expect(currentSurfaceTrigger).toBe(surfaceTrigger);
     expect(currentSurfaceTrigger?.getAttribute('aria-expanded')).toBe('true');
     const surfaceDialog = document.querySelector<HTMLElement>(
-      '[data-ui="shared.ui.surface-style-selector"] [role="dialog"]'
+      '[role="dialog"][aria-label="Стиль поверхности"]'
     );
     expect(surfaceDialog).not.toBeNull();
     await act(async () =>
@@ -337,9 +342,9 @@ describe('CalloutSettingsPopover', () => {
     });
 
     expect(document.querySelector('[data-ui="shared.ui.paint-selector.popup"]')).toBe(paintPopup);
-    expect(
-      document.querySelector('[data-ui="shared.ui.surface-style-selector"] [role="dialog"]')
-    ).toBe(surfaceDialog);
+    expect(document.querySelector('[role="dialog"][aria-label="Стиль поверхности"]')).toBe(
+      surfaceDialog
+    );
     expect(document.querySelector('[data-ui="content.callout-settings.popover"]')).not.toBeNull();
   });
 });

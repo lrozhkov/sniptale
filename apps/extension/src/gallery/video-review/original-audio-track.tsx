@@ -32,7 +32,13 @@ import type {
 } from '../../features/video/review/advanced/types';
 import { originalAudioGainAt } from '../../features/video/review/advanced/original-audio';
 import type { ReviewWaveform } from '../../workflows/video-review/waveform';
-import { reviewAudioClipRows, type ReviewTrackProjection } from './track-projection';
+import {
+  reviewAudioClipRows,
+  reviewOriginalAudioDisplayRange,
+  reviewOriginalAudioResultRange,
+  reviewOriginalAudioSourceTime,
+  type ReviewTrackProjection,
+} from './track-projection';
 import type { useReviewAudio } from './use-review-audio';
 import { ReviewAudioWaveform } from './audio-waveform';
 import { reviewTrackStatusButtonClassName } from './controls';
@@ -44,6 +50,7 @@ type Drag = {
   from: number;
   to: number;
   at: number;
+  authoredOnly: boolean;
   x: number;
   moved: boolean;
   start: number;
@@ -171,10 +178,22 @@ const ReviewOriginalAudioPresentation = memo(function ReviewOriginalAudioPresent
     (time: number) => originalAudioGainAt(playback, time, props.edits),
     [playback, props.edits]
   );
+  const projection = props.projection;
+  const hasFreeze = projection?.display.parts.some(({ segment }) => segment.kind === 'freeze');
+  const sampleTime = useCallback(
+    (fraction: number) =>
+      projection
+        ? reviewOriginalAudioSourceTime(projection, fraction * projection.display.duration)
+        : fraction * duration,
+    [projection, duration]
+  );
   const rectStyle = (start: number, end: number) => {
-    const left = props.projection?.focus.position(start) ?? start / duration;
-    const right = props.projection?.focus.position(end, 'end') ?? end / duration;
-    return { left: `${left * 100}%`, width: `${(right - left) * 100}%` };
+    const range = reviewOriginalAudioDisplayRange(projection, { start, end });
+    const width = projection?.display.duration ?? duration;
+    return {
+      left: `${(range.start / width) * 100}%`,
+      width: `${((range.end - range.start) / width) * 100}%`,
+    };
   };
   return (
     <ReviewTrackRow
@@ -214,6 +233,7 @@ const ReviewOriginalAudioPresentation = memo(function ReviewOriginalAudioPresent
             volume={1}
             muted={muted}
             gainAt={gainAt}
+            sampleTime={hasFreeze ? sampleTime : undefined}
           />
           {ranges.map((range) => (
             <ReviewOriginalGainBlock
@@ -322,8 +342,9 @@ function ReviewOriginalGainBlock(props: {
   const { range, preview } = props;
   const start = preview?.id === range.id ? preview.from : range.start;
   const end = preview?.id === range.id ? preview.to : range.end;
-  const left = props.projection?.focus.position(start) ?? start / props.duration;
-  const right = props.projection?.focus.position(end, 'end') ?? end / props.duration;
+  const displayRange = reviewOriginalAudioDisplayRange(props.projection, { start, end });
+  const duration = props.projection?.display.duration ?? props.duration;
+  const independent = !!props.projection?.audioTimeline;
   return (
     <button
       type="button"
@@ -340,8 +361,9 @@ function ReviewOriginalGainBlock(props: {
       data-ui="gallery.videoReview.originalAudioRange"
       data-audio-id={range.id}
       data-review-removal-key={`original-audio:${range.id}`}
-      data-review-snap-start={start}
-      data-review-snap-end={end}
+      data-review-snap-domain={independent ? 'display' : undefined}
+      data-review-snap-start={independent ? displayRange.start : start}
+      data-review-snap-end={independent ? displayRange.end : end}
       className={`absolute z-10 flex cursor-grab items-center justify-center disabled:cursor-not-allowed
         rounded border ${reviewTimelineItemTone(props.selected, range.volume === 0 ? 'cut' : 'neutral')}`}
       style={{
@@ -349,8 +371,8 @@ function ReviewOriginalGainBlock(props: {
           props.row * reviewTrackMetrics(props.compact).step +
           reviewTrackMetrics(props.compact).inset,
         height: reviewTrackMetrics(props.compact).body,
-        left: `${left * 100}%`,
-        width: `${(right - left) * 100}%`,
+        left: `${(displayRange.start / duration) * 100}%`,
+        width: `${((displayRange.end - displayRange.start) / duration) * 100}%`,
       }}
       onClick={(event) => {
         event.stopPropagation();
@@ -381,16 +403,20 @@ function originalAudioPointerTime(
   duration: number,
   props: OriginalAudioPresentationProps,
   drag: Drag | null,
-  snap: ReviewTimelineSnap = snapTimelineTime
+  snap: ReviewTimelineSnap = snapTimelineTime,
+  authoredOnly = false
 ) {
   const rect = event.currentTarget.getBoundingClientRect();
   const displayTime =
     ((event.clientX - rect.left) / Math.max(1, rect.width)) *
     (props.projection?.display.duration ?? duration);
-  const time = Math.max(
-    0,
-    Math.min(duration, props.projection?.display.displayToSource(displayTime) ?? displayTime)
-  );
+  const projection = props.projection;
+  const sourceTime = projection
+    ? authoredOnly
+      ? projection.display.displayToSource(displayTime)
+      : reviewOriginalAudioSourceTime(projection, displayTime)
+    : displayTime;
+  const time = Math.max(0, Math.min(duration, sourceTime));
   if (event.altKey || drag?.edge === 'move') return time;
   const candidates = [
     0,
@@ -405,21 +431,33 @@ function originalAudioPointerTime(
 
 /** One pointer transaction for range drawing/resize, with Escape and capture-loss cancellation. */
 function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration: number) {
-  const snap = useReviewTimelineSnap();
+  const projection = props.projection;
+  const snap = useReviewTimelineSnap(
+    projection?.audioTimeline
+      ? {
+          fromDisplay: (time) => reviewOriginalAudioSourceTime(projection, time),
+          fromSource: (time, edge) =>
+            reviewOriginalAudioSourceTime(
+              projection,
+              projection.display.sourceToDisplay(time, edge)
+            ),
+        }
+      : undefined
+  );
   const drag = useRef<Drag | null>(null);
   const [preview, setPreview] = useState<Drag | null>(null);
   const boundary = preview;
+  const resizeRange =
+    boundary?.edge &&
+    boundary.edge !== 'move' &&
+    (props.editor?.originalRanges ?? props.original.ranges ?? []).some(
+      (range) => range.id === boundary.id
+    )
+      ? reviewOriginalAudioDisplayRange(projection, { start: boundary.from, end: boundary.to })
+      : null;
   useReviewResizeBoundary(
     boundary?.admission ?? null,
-    boundary?.edge &&
-      boundary.edge !== 'move' &&
-      (props.editor?.originalRanges ?? props.original.ranges ?? []).some(
-        (range) => range.id === boundary.id
-      )
-      ? boundary.edge === 'start'
-        ? boundary.from
-        : boundary.to
-      : null,
+    resizeRange ? (boundary?.edge === 'start' ? resizeRange.start : resizeRange.end) : null,
     boundary,
     boundary ? { start: boundary.from, end: boundary.to } : null
   );
@@ -439,12 +477,17 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
         if (!item && !props.editor.originalTool) return;
         event.stopPropagation();
         event.preventDefault();
-        const at = originalAudioPointerTime(event, duration, props, drag.current, snap);
         const id = item?.dataset['audioId'];
         const edge = item?.dataset['audioEdge'];
         const range =
           props.editor.originalRanges?.find((item) => item.id === id) ??
           props.original.ranges?.find((item) => item.id === id);
+        const authoredOnly = !!(
+          projection?.audioTimeline &&
+          range &&
+          !reviewOriginalAudioResultRange(projection.audioTimeline, range)
+        );
+        const at = originalAudioPointerTime(event, duration, props, null, snap, authoredOnly);
         const overlay = range && 'origin' in range && range.origin !== 'manual';
         const neighbors = overlay
           ? []
@@ -462,6 +505,7 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
           x: event.clientX,
           moved: false,
           at,
+          authoredOnly,
           start: range?.start ?? at,
           end: range?.end ?? at,
           min: Math.max(
@@ -486,8 +530,15 @@ function useOriginalAudioGesture(props: OriginalAudioPresentationProps, duration
       },
       onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
         if (!drag.current || event.pointerId !== drag.current.pointerId) return;
-        const at = originalAudioPointerTime(event, duration, props, drag.current, snap);
         const current = drag.current;
+        const at = originalAudioPointerTime(
+          event,
+          duration,
+          props,
+          current,
+          snap,
+          current.authoredOnly
+        );
         current.moved ||= Math.abs(event.clientX - current.x) > 3;
         if (!current.moved) return;
         const length = current.end - current.start;

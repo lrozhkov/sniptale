@@ -153,6 +153,7 @@ export function ModelProperties(props: {
                 min={0}
                 step={1}
                 aria-label={label}
+                className="tabular-nums"
                 placeholder={translate('settings.aiProviders.modelSupportUnknown')}
                 value={value ?? ''}
                 onChange={(event) => {

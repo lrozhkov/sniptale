@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { resolveContentShadowRoot } from '../../platform/dom-host';
 
 /** Tracks input intent across the inspector and its owned portaled controls. */
 export function useDesignReviewInputModality(): 'keyboard' | 'pointer' {
@@ -6,13 +7,19 @@ export function useDesignReviewInputModality(): 'keyboard' | 'pointer' {
   useEffect(() => {
     const useKeyboard = () => setModality('keyboard');
     const usePointer = () => setModality('pointer');
-    document.addEventListener('keydown', useKeyboard, true);
-    document.addEventListener('pointerdown', usePointer, true);
-    document.addEventListener('mousedown', usePointer, true);
+    const shadowRoot = resolveContentShadowRoot();
+    const targets = shadowRoot ? [document, shadowRoot] : [document];
+    for (const target of targets) {
+      target.addEventListener('keydown', useKeyboard, true);
+      target.addEventListener('pointerdown', usePointer, true);
+      target.addEventListener('mousedown', usePointer, true);
+    }
     return () => {
-      document.removeEventListener('keydown', useKeyboard, true);
-      document.removeEventListener('pointerdown', usePointer, true);
-      document.removeEventListener('mousedown', usePointer, true);
+      for (const target of targets) {
+        target.removeEventListener('keydown', useKeyboard, true);
+        target.removeEventListener('pointerdown', usePointer, true);
+        target.removeEventListener('mousedown', usePointer, true);
+      }
     };
   }, []);
   return modality;

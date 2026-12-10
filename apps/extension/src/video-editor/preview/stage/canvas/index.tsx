@@ -7,6 +7,8 @@ import {
   PreviewStageRoot,
 } from './root';
 import type { PreviewStageCanvasProps } from '../types';
+import { resolveActivePreviewClips } from '../runtime/index';
+import { getPreviewStageSelection } from '../runtime/surface-state';
 
 export function PreviewStageCanvas(params: PreviewStageCanvasProps) {
   const mode = params.mode ?? 'editor';
@@ -34,31 +36,49 @@ function createPreviewStageCanvasOverlays(
   params: PreviewStageCanvasProps,
   mode: PreviewStageCanvasProps['mode']
 ) {
-  if (params.cameraInteractionEnabled === false)
+  if (mode === 'player' || params.cameraInteractionEnabled === false)
     return { selectionOverlay: null, targetOverlay: null };
+  let selectionTime = params.currentTime;
+  let selection = {
+    selectedClip: params.selectedClip,
+    selectedClipLocked: params.selectedClipLocked,
+  };
+  const select = (time: number) => {
+    if (params.isPlaying && time !== selectionTime) {
+      selectionTime = time;
+      selection = getPreviewStageSelection({
+        activeClips: resolveActivePreviewClips(params.project, time),
+        project: params.project,
+        selectedClipId: params.selectedClipId,
+        selectedEffectInstanceId: params.selectedEffectInstanceId,
+      });
+    }
+    return selection;
+  };
   return {
-    selectionOverlay: createPreviewStageSelectionOverlay({
-      onUpdateEffectInstance: params.onUpdateEffectInstance,
-      onPreviewEffectAnchors: params.onPreviewEffectAnchors,
-      onPreviewEffectControls: params.onPreviewEffectControls,
-      selectedEffectInstanceId: params.selectedEffectInstanceId,
-      currentTime: params.currentTime,
-      beginInteraction: params.beginInteraction,
-      camera: params.camera,
-      mode,
-      project: params.project,
-      selectedClip: params.selectedClip,
-      selectedClipLocked: params.selectedClipLocked,
-      stageRef: params.stageRef,
-    }),
-    targetOverlay: createPreviewStageAnnotationTargetOverlay({
-      camera: params.camera,
-      mode,
-      onUpdateAnnotationClipTemplate: params.onUpdateAnnotationClipTemplate,
-      project: params.project,
-      selectedClip: params.selectedClip,
-      selectedClipLocked: params.selectedClipLocked,
-      stageRef: params.stageRef,
-    }),
+    selectionOverlay: (camera: PreviewStageCanvasProps['camera'], time: number) =>
+      createPreviewStageSelectionOverlay({
+        onUpdateEffectInstance: params.onUpdateEffectInstance,
+        onBeginEffectAnchorDrag: params.onBeginEffectAnchorDrag,
+        onPreviewEffectAnchors: params.onPreviewEffectAnchors,
+        onPreviewEffectControls: params.onPreviewEffectControls,
+        selectedEffectInstanceId: params.selectedEffectInstanceId,
+        currentTime: time,
+        beginInteraction: params.beginInteraction,
+        camera,
+        mode,
+        project: params.project,
+        ...select(time),
+        stageRef: params.stageRef,
+      }),
+    targetOverlay: (camera: PreviewStageCanvasProps['camera'], time: number) =>
+      createPreviewStageAnnotationTargetOverlay({
+        camera,
+        mode,
+        onUpdateAnnotationClipTemplate: params.onUpdateAnnotationClipTemplate,
+        project: params.project,
+        ...select(time),
+        stageRef: params.stageRef,
+      }),
   };
 }

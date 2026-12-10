@@ -9,6 +9,18 @@ export interface ReviewAnnotationEffectTransform {
   rotation: number;
 }
 
+const REVIEW_ANNOTATION_PHASE_KEYS = ['enter', 'hold', 'exit'] as const;
+export type ReviewAnnotationPhaseKey = (typeof REVIEW_ANNOTATION_PHASE_KEYS)[number];
+export const REVIEW_ANNOTATION_PHASE_TEMPO_MIN = 0.25;
+export const REVIEW_ANNOTATION_PHASE_TEMPO_MAX = 4;
+
+/** Optional per-phase playback tempo multipliers; omitted or 1 means 1x. */
+export interface ReviewAnnotationPhaseTempo {
+  enter?: number | undefined;
+  hold?: number | undefined;
+  exit?: number | undefined;
+}
+
 /** Source-time annotation independent from the catalog and disposable timeline rows. */
 export interface ReviewAnnotationEffect extends ReviewVisualPlacement {
   id: string;
@@ -22,6 +34,7 @@ export interface ReviewAnnotationEffect extends ReviewVisualPlacement {
   controls: Record<string, string | number>;
   /** Canonical scene anchors; whole-object transforms carry them, while handle edits remain independent. */
   anchors?: Record<string, { x: number; y: number }>;
+  phaseTempo?: ReviewAnnotationPhaseTempo | undefined;
   order: number;
 }
 

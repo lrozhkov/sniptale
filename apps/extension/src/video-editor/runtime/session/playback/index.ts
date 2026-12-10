@@ -28,7 +28,7 @@ interface PlaybackHookState {
 }
 
 export interface VideoEditorPlaybackController {
-  pausePlayback: () => number;
+  pausePlayback: (presentedTime?: number) => number;
   isPreparingPlayback?: boolean | undefined;
   registerPreviewRuntime: (runtime: PlaybackPreviewRuntime | null) => void;
   seekTo: (time: number) => void;
@@ -131,8 +131,7 @@ function usePlaybackSeek(
     latestStateRef,
     handlersRef,
     project,
-    playback.isPlaying &&
-      (phase === 'live' || phase === 'cached-frame-playback' || phase === 'cached-video-playback')
+    playback.isPlaying && phase === 'live'
   );
   usePlaybackShortcuts(
     latestStateRef,

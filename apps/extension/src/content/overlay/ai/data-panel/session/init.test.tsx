@@ -37,7 +37,6 @@ function createProps(overrides: Partial<Parameters<typeof useTreeDataInitializat
   return {
     onSelectedDataChange: vi.fn(),
     setExcludedColumns: vi.fn(),
-    setIsDataSpoilerOpen: vi.fn(),
     setTreeState: vi.fn(),
     treeData: sampleTreeData,
     ...overrides,
@@ -88,7 +87,6 @@ describe('useTreeDataInitialization', () => {
       ])
     );
     expect(props.setExcludedColumns).toHaveBeenCalledWith(new Map());
-    expect(props.setIsDataSpoilerOpen).toHaveBeenCalledWith(true);
   });
 
   it('clears tree-bound state and selected data when tree data is missing', async () => {

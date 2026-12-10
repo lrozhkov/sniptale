@@ -5,17 +5,41 @@ import {
   VIDEO_WORKSPACE_HISTORY_STORE,
 } from '../infrastructure/indexed-db/core.stores';
 import { withReviewWorkspaceUsage } from '../media-library/usage-index-keys';
-import type { VideoWorkspace } from './contracts';
+import type {
+  VideoWorkspace,
+  VideoWorkspaceLastDeltaReceipt,
+  VideoWorkspaceStorageFormatVersion,
+} from './contracts';
+import type { ReviewDocument } from '../../../features/video/review/types';
+import type { ReviewOperationLifetime } from '../../../features/video/review/validation';
 import { parseVideoWorkspace } from './parser';
 import { parseReviewAnnotationEffectSnapshots } from '../../../features/video/review/annotation-effects/validation';
 import type { ReviewAnnotationEffectSnapshot } from '../../../features/video/review/annotation-effects/types';
 import {
+  WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+  WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
+  materializeAndInspectWorkspaceStorage,
   materializeWorkspaceStorage,
   workspaceStorageHead,
   workspaceStorageRows,
   workspaceStorageBaselineRow,
+  workspaceStorageCurrentDocumentRow,
+  workspaceStorageEffectSnapshotsRow,
   workspaceStorageOperationRow,
+  type VideoWorkspaceHistoryRow,
 } from './storage-format';
+import {
+  commitAdmittedWorkspaceDelta,
+  commitAdmittedWorkspacePointDelta,
+  readAdmittedWorkspacePointHead,
+  readAdmittedWorkspacePointRow,
+  readAdmittedWorkspaceSnapshot,
+  readAdmittedWorkspaceStorage,
+  type AdmittedWorkspacePointHead,
+  type AdmittedWorkspaceSnapshotRead,
+  type WorkspacePointDelta,
+  type WorkspaceStorageDelta,
+} from './index-projection';
 
 /** Physical reads participate in the caller's existing head/history snapshot. */
 export interface WorkspaceStorageReadTransaction {
@@ -71,13 +95,39 @@ export async function readWorkspaceEffectSnapshots(
     const version = head['formatVersion'];
     const length = head['historyLength'];
     if (
-      (version !== 2 && version !== 3 && version !== 4 && version !== 5) ||
+      (version !== 2 &&
+        version !== 3 &&
+        version !== 4 &&
+        version !== 5 &&
+        version !== 6 &&
+        version !== 7) ||
       typeof length !== 'number' ||
       !Number.isSafeInteger(length) ||
       length < 0 ||
       'effectSnapshots' in head
     )
       return null;
+    if (version === 7) {
+      if (typeof head['hasEffectSnapshotsRow'] !== 'boolean') return null;
+      if (!head['hasEffectSnapshotsRow']) {
+        if (Array.isArray(head['effectSchemas']) && head['effectSchemas'].length > 0) return null;
+        return [];
+      }
+      const row = await tx
+        .objectStore(VIDEO_WORKSPACE_HISTORY_STORE)
+        .get([aggregateId, WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL]);
+      if (
+        !isRecord(row) ||
+        row['aggregateId'] !== aggregateId ||
+        row['ordinal'] !== WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL ||
+        !Array.isArray(row['effectSnapshots']) ||
+        !Object.keys(row).every(
+          (key) => key === 'aggregateId' || key === 'ordinal' || key === 'effectSnapshots'
+        )
+      )
+        return null;
+      return parseReviewAnnotationEffectSnapshots(row['effectSnapshots']);
+    }
     const baseline = await tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE).get([aggregateId, 0]);
     if (!isRecord(baseline) || baseline['aggregateId'] !== aggregateId || baseline['ordinal'] !== 0)
       return null;
@@ -104,11 +154,80 @@ export async function readWorkspaceStorage(
   tx: WorkspaceStorageReadTransaction,
   aggregateId: string
 ): Promise<WorkspaceStorageRead> {
+  const admitted = readAdmittedWorkspaceStorage(tx, aggregateId);
+  if (admitted) return admitted;
   const [head, rows] = await Promise.all([
     tx.objectStore(VIDEO_WORKSPACES_STORE).get(aggregateId),
     tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE).index('aggregateId').getAll(aggregateId),
   ]);
   return { head, rows, logical: materializeWorkspaceStorage(head, rows) };
+}
+
+/** Reads and inspects workspace storage through the confined transaction admission when present. */
+export async function readWorkspaceStorageWithInspection(
+  tx: WorkspaceStorageReadTransaction,
+  aggregateId: string,
+  operationLifetime: ReviewOperationLifetime,
+  alignWith?: unknown
+): Promise<AdmittedWorkspaceSnapshotRead> {
+  const admitted = readAdmittedWorkspaceSnapshot(tx, aggregateId, operationLifetime, alignWith);
+  if (admitted) return admitted;
+  const [head, rows] = await Promise.all([
+    tx.objectStore(VIDEO_WORKSPACES_STORE).get(aggregateId),
+    tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE).index('aggregateId').getAll(aggregateId),
+  ]);
+  const { logical, inspected } = materializeAndInspectWorkspaceStorage(
+    head,
+    rows,
+    operationLifetime,
+    alignWith
+  );
+  return { storage: { head, rows, logical }, inspected };
+}
+
+interface WorkspacePointTransaction {
+  objectStore(name: string): {
+    get(key: string | [string, number]): Promise<unknown>;
+    put(value: unknown): Promise<unknown>;
+    delete(key: IDBValidKey): Promise<unknown>;
+  };
+}
+
+/** Point-reads a Format 6 head bound to the transaction's index projection authority when present. */
+export async function readWorkspacePointHead(
+  tx: WorkspacePointTransaction,
+  aggregateId: string
+): Promise<AdmittedWorkspacePointHead> {
+  const admitted = readAdmittedWorkspacePointHead(tx, aggregateId);
+  if (admitted) return admitted;
+  return { head: await tx.objectStore(VIDEO_WORKSPACES_STORE).get(aggregateId) };
+}
+
+/** Point-reads one Format 6 history row bound to the active point-head handle. */
+export async function readWorkspacePointRow(
+  tx: WorkspacePointTransaction,
+  handle: AdmittedWorkspacePointHead,
+  aggregateId: string,
+  ordinal: number
+): Promise<unknown> {
+  const admitted = readAdmittedWorkspacePointRow(tx, handle, ordinal);
+  if (admitted) return admitted;
+  return tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE).get([aggregateId, ordinal]);
+}
+
+/** Commits a Format 6 point delta directly through the confined transaction authority. */
+export async function commitWorkspacePointDelta(
+  tx: WorkspacePointTransaction,
+  handle: AdmittedWorkspacePointHead,
+  delta: WorkspacePointDelta
+): Promise<boolean> {
+  const committed = commitAdmittedWorkspacePointDelta(tx, handle, delta);
+  if (committed) return committed;
+  const store = tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE);
+  for (const ordinal of delta.deleteOrdinals) await store.delete([delta.aggregateId, ordinal]);
+  for (const row of delta.putRows) await store.put(row);
+  await tx.objectStore(VIDEO_WORKSPACES_STORE).put(delta.head);
+  return true;
 }
 
 async function deleteWorkspaceRows(tx: WorkspaceStorageWriteTransaction, aggregateId: string) {
@@ -121,14 +240,22 @@ async function deleteWorkspaceRows(tx: WorkspaceStorageWriteTransaction, aggrega
 export async function replaceWorkspaceStorage(
   tx: WorkspaceStorageWriteTransaction,
   workspace: VideoWorkspace,
-  usageReferenceKeys: string[]
-): Promise<void> {
+  usageReferenceKeys: string[],
+  currentDocument?: ReviewDocument,
+  lastDelta?: VideoWorkspaceLastDeltaReceipt
+): Promise<VideoWorkspaceStorageFormatVersion> {
   await deleteWorkspaceRows(tx, workspace.aggregateId);
   const store = tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE);
-  for (const row of workspaceStorageRows(workspace)) await store.put(row);
-  await tx
-    .objectStore(VIDEO_WORKSPACES_STORE)
-    .put(workspaceStorageHead(workspace, usageReferenceKeys));
+  const rows = workspaceStorageRows(workspace, 0, currentDocument);
+  for (const row of rows) await store.put(row);
+  const currentRow = rows.find((row) => row.ordinal === WORKSPACE_CURRENT_DOCUMENT_ORDINAL);
+  const resolvedCurrent =
+    currentDocument ?? (currentRow && 'document' in currentRow ? currentRow.document : undefined);
+  const head = workspaceStorageHead(workspace, usageReferenceKeys, 0, resolvedCurrent);
+  const storedHead =
+    lastDelta !== undefined && head.formatVersion === 7 ? { ...head, lastDelta } : head;
+  await tx.objectStore(VIDEO_WORKSPACES_STORE).put(storedHead);
+  return head.formatVersion;
 }
 
 function unchangedStoredHistory(storage: WorkspaceStorageRead, previous: VideoWorkspace) {
@@ -144,20 +271,39 @@ function unchangedStoredHistory(storage: WorkspaceStorageRead, previous: VideoWo
   );
 }
 
+async function applyWorkspaceDelta(
+  tx: WorkspaceStorageWriteTransaction,
+  storage: WorkspaceStorageRead,
+  delta: WorkspaceStorageDelta
+): Promise<void> {
+  const committed = commitAdmittedWorkspaceDelta(tx, storage, delta);
+  if (committed && (await committed)) return;
+  const store = tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE);
+  const putOrdinals = new Set(delta.putRows.map((row) => row.ordinal));
+  for (const ordinal of delta.deleteOrdinals) {
+    if (!putOrdinals.has(ordinal)) await store.delete([delta.aggregateId, ordinal]);
+  }
+  for (const row of delta.putRows) await store.put(row);
+  await tx.objectStore(VIDEO_WORKSPACES_STORE).put(delta.head);
+}
+
 async function writeCompleteWorkspaceDelta(
   tx: WorkspaceStorageWriteTransaction,
   args: Parameters<typeof writeWorkspaceStorage>[1]
-): Promise<boolean> {
+): Promise<VideoWorkspaceStorageFormatVersion | null> {
   const { storage, previous, workspace, mode, usageReferenceKeys } = args;
+  const isFormat7 =
+    isRecord(storage.head) && storage.head['formatVersion'] === 7 && workspace.formatVersion === 4;
+  const isFormat3 =
+    isRecord(storage.head) && storage.head['formatVersion'] === 3 && workspace.formatVersion === 2;
   if (
     !isRecord(storage.head) ||
-    (storage.head['formatVersion'] !== 3 && storage.head['formatVersion'] !== 5) ||
-    (workspace.formatVersion !== 2 && workspace.formatVersion !== 4) ||
+    (!isFormat7 && !isFormat3) ||
     (mode === 'replace' && args.retentionStart === undefined)
   )
-    return false;
+    return null;
   const start = storage.head['historyStart'];
-  if (typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0) return false;
+  if (typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0) return null;
   const removedPrefix = args.retentionStart ?? 0;
   const nextStart = start + removedPrefix;
   if (!Number.isSafeInteger(nextStart) || removedPrefix < 0)
@@ -171,9 +317,9 @@ async function writeCompleteWorkspaceDelta(
       continue;
     }
     if (mode === 'append' && oldIndex === previous.cursor) continue;
-    if (!storageValueEqual(operation, previous.history[oldIndex])) return false;
+    if (!storageValueEqual(operation, previous.history[oldIndex])) return null;
   }
-  const store = tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE);
+  const deleteOrdinals: number[] = [];
   const end = nextStart + workspace.history.length;
   for (let ordinal = start + 1; ordinal <= start + previous.history.length; ordinal++) {
     if (
@@ -181,28 +327,57 @@ async function writeCompleteWorkspaceDelta(
       ordinal > end ||
       (mode === 'replace' && ordinal > nextStart + sharedPrefix)
     )
-      await store.delete([workspace.aggregateId, ordinal]);
+      deleteOrdinals.push(ordinal);
+  }
+  const putRows: VideoWorkspaceHistoryRow[] = [];
+  let resolvedCurrentDocument = args.currentDocument;
+  if (isFormat7) {
+    const previousEffectSnapshots = storage.rows.find(
+      (row) => isRecord(row) && row['ordinal'] === WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL
+    );
+    const nextEffectSnapshots = workspaceStorageEffectSnapshotsRow(workspace);
+    if (nextEffectSnapshots) {
+      if (!storageValueEqual(previousEffectSnapshots, nextEffectSnapshots)) {
+        putRows.push(nextEffectSnapshots);
+      }
+    } else if (previousEffectSnapshots !== undefined) {
+      deleteOrdinals.push(WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL);
+    }
+    const previousCurrent = storage.rows.find(
+      (row) => isRecord(row) && row['ordinal'] === WORKSPACE_CURRENT_DOCUMENT_ORDINAL
+    );
+    const current = workspaceStorageCurrentDocumentRow(workspace, args.currentDocument);
+    resolvedCurrentDocument = current.document;
+    if (!storageValueEqual(previousCurrent, current)) putRows.push(current);
   }
   const previousBaseline = storage.rows.find((row) => isRecord(row) && row['ordinal'] === 0);
   const baseline = workspaceStorageBaselineRow(workspace);
-  if (!storageValueEqual(previousBaseline, baseline)) await store.put(baseline);
+  if (!storageValueEqual(previousBaseline, baseline)) putRows.push(baseline);
   if (mode === 'replace') {
     for (let index = sharedPrefix; index < workspace.history.length; index++) {
-      const row = workspaceStorageOperationRow(workspace, index, nextStart);
-      await store.put(row);
+      putRows.push(workspaceStorageOperationRow(workspace, index, nextStart));
     }
   }
   if (mode === 'append') {
     const newIndex = previous.cursor - removedPrefix;
     if (newIndex >= 0 && newIndex < workspace.history.length) {
-      const row = workspaceStorageOperationRow(workspace, newIndex, nextStart);
-      await store.put(row);
+      putRows.push(workspaceStorageOperationRow(workspace, newIndex, nextStart));
     }
   }
-  await tx
-    .objectStore(VIDEO_WORKSPACES_STORE)
-    .put(workspaceStorageHead(workspace, usageReferenceKeys, nextStart));
-  return true;
+  const head = workspaceStorageHead(
+    workspace,
+    usageReferenceKeys,
+    nextStart,
+    resolvedCurrentDocument
+  );
+  await applyWorkspaceDelta(tx, storage, {
+    aggregateId: workspace.aggregateId,
+    deleteOrdinals,
+    putRows,
+    head,
+    admittedWorkspace: workspace,
+  });
+  return head.formatVersion;
 }
 
 /** Applies an owner-selected delta only after complete before/candidate/redo admission. */
@@ -215,8 +390,9 @@ export async function writeWorkspaceStorage(
     usageReferenceKeys: string[];
     mode: 'append' | 'cursor' | 'replace';
     retentionStart?: number | undefined;
+    currentDocument?: ReviewDocument | undefined;
   }
-): Promise<void> {
+): Promise<VideoWorkspaceStorageFormatVersion> {
   const { storage, previous, workspace, usageReferenceKeys, mode } = args;
   if (mode === 'cursor' && !storageValueEqual(previous.effectSnapshots, workspace.effectSnapshots))
     throw new Error('Invalid workspace cursor registry change.');
@@ -230,7 +406,8 @@ export async function writeWorkspaceStorage(
         throw new Error('Immutable workspace effect snapshot changed.');
     }
   }
-  if (await writeCompleteWorkspaceDelta(tx, args)) return;
+  const completeFormat = await writeCompleteWorkspaceDelta(tx, args);
+  if (completeFormat !== null) return completeFormat;
   const retained = mode === 'append' ? previous.cursor : previous.history.length;
   const unchanged =
     unchangedStoredHistory(storage, previous) &&
@@ -238,33 +415,44 @@ export async function writeWorkspaceStorage(
     previous.history
       .slice(0, retained)
       .every((operation, index) => storageValueEqual(operation, workspace.history[index]));
-  if (mode === 'replace' || !unchanged) {
-    await replaceWorkspaceStorage(tx, workspace, usageReferenceKeys);
-    return;
+  if (
+    mode === 'replace' ||
+    !unchanged ||
+    workspace.formatVersion === 2 ||
+    workspace.formatVersion === 4
+  ) {
+    return replaceWorkspaceStorage(tx, workspace, usageReferenceKeys, args.currentDocument);
   }
+  const deleteOrdinals: number[] = [];
+  const putRows: VideoWorkspaceHistoryRow[] = [];
   if (mode === 'append') {
     const operation = workspace.history[retained];
     if (!operation || workspace.history.length !== retained + 1)
       throw new Error('Invalid workspace append.');
-    const store = tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE);
     for (let ordinal = retained + 1; ordinal <= previous.history.length; ordinal++)
-      await store.delete([workspace.aggregateId, ordinal]);
-    await store.put({ aggregateId: workspace.aggregateId, ordinal: retained + 1, operation });
+      deleteOrdinals.push(ordinal);
+    putRows.push({ aggregateId: workspace.aggregateId, ordinal: retained + 1, operation });
   } else if (workspace.history.length !== previous.history.length) {
     throw new Error('Invalid workspace cursor update.');
   }
   if (!storageValueEqual(previous.effectSnapshots, workspace.effectSnapshots)) {
     if (mode !== 'append') throw new Error('Invalid workspace cursor registry change.');
-    await tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE).put({
+    putRows.push({
       aggregateId: workspace.aggregateId,
       ordinal: 0,
       advanced: workspace.advanced,
       ...(workspace.effectSnapshots ? { effectSnapshots: workspace.effectSnapshots } : {}),
     });
   }
-  await tx
-    .objectStore(VIDEO_WORKSPACES_STORE)
-    .put(workspaceStorageHead(workspace, usageReferenceKeys));
+  const head = workspaceStorageHead(workspace, usageReferenceKeys);
+  await applyWorkspaceDelta(tx, storage, {
+    aggregateId: workspace.aggregateId,
+    deleteOrdinals,
+    putRows,
+    head,
+    admittedWorkspace: workspace,
+  });
+  return head.formatVersion;
 }
 
 /** Enumerates full logical history, including opaque orphan evidence for conservative cleanup. */

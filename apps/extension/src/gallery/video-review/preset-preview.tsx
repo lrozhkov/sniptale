@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { Film, Shapes } from 'lucide-react';
+import { Shapes } from 'lucide-react';
 import type { AnimationTemplate } from '@sniptale/runtime-contracts/animation-template';
 import {
   applyEffectControlPreset,
@@ -19,50 +19,11 @@ import {
   renderReviewAnnotationReferenceFrame,
 } from '../../workflows/video-review/annotation-body-bounds';
 import { useEffectCatalogPreviewQueue } from '../../ui/effect-catalog-preview';
+import { ReviewMediaPresetPreview } from '../../ui/preset-drawer/media-preview';
+import '../../ui/preset-drawer/preset-drawer.css';
 
 const size = { width: 192, height: 108 };
 const runMs = 900;
-const media = '/gallery-preset-previews/';
-
-/** Packaged reference frames are decorative. A missing frame leaves a recognizable choice. */
-export function ReviewMediaPresetPreview({
-  sample,
-  playing,
-}: {
-  sample?: string | undefined;
-  playing: boolean;
-}) {
-  return (
-    <span className="review-preset-sample" aria-hidden>
-      <Film size={22} />
-      {sample ? (
-        <>
-          <img
-            className="review-preset-poster"
-            src={media + 'posters/' + sample + '.webp'}
-            loading="lazy"
-            decoding="async"
-            alt=""
-            onError={(event) => {
-              event.currentTarget.hidden = true;
-            }}
-          />
-          {playing ? (
-            <img
-              className="review-preset-reel"
-              src={media + 'reels/' + sample + '.webp'}
-              decoding="async"
-              alt=""
-              onLoad={(event) => {
-                event.currentTarget.dataset['ready'] = '';
-              }}
-            />
-          ) : null}
-        </>
-      ) : null}
-    </span>
-  );
-}
 
 type ReviewTextPresetPreviewProps =
   | {
@@ -225,10 +186,19 @@ export function ReviewAnnotationAppearancePreview({
   );
 }
 
-// Source digests of the verified documents used to render the packaged samples.
-const annotationSampleDigests = {
-  'sniptale-arrow': '79f181cc9688ba40a2c8f909ce676cf20720083d42dedc5879819b33367b4ed0',
-  'sniptale-leader-labels': 'd0dce7cc72a7200002e8f1e707228af11e5f8062fb42bd17e80769a0e50073c1',
+// Source digests of the verified documents (current and pre-phases) matching packaged samples.
+const annotationSampleDigests: Record<
+  'sniptale-arrow' | 'sniptale-leader-labels',
+  readonly string[]
+> = {
+  'sniptale-arrow': [
+    '55c560185fb272fbd369fdd505815e05afd1e21433a94635cd74cfd8f43f93cf',
+    '79f181cc9688ba40a2c8f909ce676cf20720083d42dedc5879819b33367b4ed0',
+  ],
+  'sniptale-leader-labels': [
+    '11b6d0979ff9896ba0a91d6693ecea5bdb5a2d03ef2232b44e93ed289fd86bd8',
+    'd0dce7cc72a7200002e8f1e707228af11e5f8062fb42bd17e80769a0e50073c1',
+  ],
 };
 
 export function ReviewAnnotationPresetPreview({
@@ -246,7 +216,8 @@ export function ReviewAnnotationPresetPreview({
 }) {
   if (
     (template === 'sniptale-arrow' || template === 'sniptale-leader-labels') &&
-    sourceDigest === annotationSampleDigests[template] &&
+    sourceDigest !== undefined &&
+    annotationSampleDigests[template].includes(sourceDigest) &&
     control === 'motionStyle' &&
     (value === 'draw' || value === 'fade')
   ) {

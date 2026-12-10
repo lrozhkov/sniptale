@@ -20,6 +20,8 @@ import {
 import { requiresExtendedBorderSchema } from '../scene/focus-appearance';
 import { mapProjectTimeToSourcePoint } from '../timeline/source-time';
 import { hasValidVideoProjectCursorSourceObservations } from '../cursor-source-observations';
+import { SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION } from '../types/model';
+import { sourceVoiceoverProjectionFits } from '../source-voiceover-projection';
 import {
   parseVideoProjectSourceVoiceoverDocuments,
   hasValidVideoProjectSourceVoiceoverReferences,
@@ -260,8 +262,13 @@ function isProjectSchemaCompatible(
   }
   return (
     hasOrigins &&
-    isBoundedNumber(version, 2, CAMERA_SPLIT_FRAMING_PROJECT_VERSION) &&
+    isBoundedNumber(version, 2, SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION) &&
     Number.isInteger(version) &&
+    (version >= SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION ||
+      !Array.isArray(value['sourceVoiceoverDocuments']) ||
+      value['sourceVoiceoverDocuments'].every(
+        (document: unknown) => !isRecord(document) || document['playbackClock'] === undefined
+      )) &&
     (version >= 54 || value['sourceInteractionDocuments'] === undefined) &&
     (version >= 56 || !(interactions ?? []).some(hasResultSourceInteractionContent)) &&
     (version >= 57 || !(interactions ?? []).some(hasAnchoredSourceInteractionContent)) &&
@@ -446,6 +453,11 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
   if (!isProjectSchemaCompatible(value, sourceInteractions) || sourceInteractions === null) {
     return false;
   }
+  const sourceVoiceover =
+    value['sourceVoiceoverDocuments'] === undefined
+      ? []
+      : parseVideoProjectSourceVoiceoverDocuments(value['sourceVoiceoverDocuments']);
+  if (!sourceVoiceover) return false;
   return (
     (value['cameraFollowDefaults'] === undefined ||
       parseCameraFollowSettings(value['cameraFollowDefaults']) !== null) &&
@@ -456,8 +468,6 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
       parseVideoProjectCommentDocuments(value['commentDocuments']) !== null) &&
     (value['sourceAudioDocuments'] === undefined ||
       parseVideoProjectSourceAudioDocuments(value['sourceAudioDocuments']) !== null) &&
-    (value['sourceVoiceoverDocuments'] === undefined ||
-      parseVideoProjectSourceVoiceoverDocuments(value['sourceVoiceoverDocuments']) !== null) &&
     isString(value['name']) &&
     isProjectSource(value['source']) &&
     isNullable(value['baseRecordingId'], isString) &&
@@ -492,6 +502,7 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
       sourceInteractions,
       value['clips'] as readonly VideoProjectClip[]
     ) &&
+    sourceVoiceoverProjectionFits(sourceVoiceover, value['clips'] as readonly VideoProjectClip[]) &&
     isNullable(value['cursorTrack'], isCursorTrack) &&
     parseVideoProjectActionFeedback(value['actionFeedback']) !== null &&
     (value['cursorFocusPath'] === undefined ||

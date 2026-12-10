@@ -8,6 +8,7 @@ import {
 import { materializeWorkspaceHead } from '../review-workspaces/storage';
 import {
   mediaDependencyTarget,
+  reviewReferencesForMedia,
   scenarioChildUsesMedia,
   type MediaDependencyTarget,
 } from './dependencies';
@@ -17,7 +18,10 @@ import { IMAGE_WORKSPACES_STORE } from '../infrastructure/indexed-db/core.stores
 interface DependencyReadTransaction {
   objectStore(name: string): {
     get(key: IDBValidKey): Promise<unknown>;
-    index(name: string): { getAll(key: IDBValidKey, count?: number): Promise<unknown[]> };
+    index(name: string): {
+      getAll(key: IDBValidKey, count?: number): Promise<unknown[]>;
+      getAllKeys?(key: IDBValidKey): Promise<IDBValidKey[]>;
+    };
   };
 }
 
@@ -81,17 +85,57 @@ function targetKeys(media: MediaDependencyTarget, childIds: Iterable<string> = [
   ];
 }
 
+function hasDisjointPhysicalPrimary(head: Record<string, unknown>, mediaId: string): boolean {
+  const version = head['formatVersion'];
+  // Only these physical formats preserve source identity even when materialization fails.
+  if (
+    version !== 2 &&
+    version !== 3 &&
+    version !== 4 &&
+    version !== 5 &&
+    version !== 6 &&
+    version !== 7
+  )
+    return false;
+  const aggregateId = head['aggregateId'];
+  if (typeof aggregateId !== 'string' || !aggregateId) return false;
+  const sourceId = head['sourceMediaId'] === undefined ? aggregateId : head['sourceMediaId'];
+  return (
+    typeof sourceId === 'string' &&
+    sourceId.length > 0 &&
+    sourceId.length <= 256 &&
+    sourceId !== mediaId
+  );
+}
+
+async function primaryHistoryEvidence(tx: DependencyReadTransaction): Promise<unknown[]> {
+  const store = tx.objectStore('video_workspace_history');
+  const index = store.index(ROW_REFERENCE_INDEX);
+  if (!index.getAllKeys) return index.getAll(UNKNOWN_HISTORY_REFERENCES);
+  const keys = await index.getAllKeys(UNKNOWN_HISTORY_REFERENCES);
+  const ids = new Set<string>();
+  const opaque: Promise<unknown>[] = [];
+  for (const key of keys) {
+    // The native key path is [aggregateId, ordinal]. Unrecognized identities keep full evidence.
+    if (Array.isArray(key) && typeof key[0] === 'string') ids.add(key[0]);
+    else opaque.push(store.get(key));
+  }
+  return [...[...ids].map((aggregateId) => ({ aggregateId })), ...(await Promise.all(opaque))];
+}
+
 /** Include unknown heads and orphan history rather than treating missing locators as absence. */
 async function matchingReviews(
   keys: readonly string[],
   lookup: IndexLookup,
   readHead: (id: string) => Promise<unknown>,
-  materialize: (id: string, head: unknown, shared: boolean) => Promise<unknown>
+  materialize: (id: string, head: unknown, shared: boolean) => Promise<unknown>,
+  readHistoryEvidence: () => Promise<unknown[]>,
+  primaryMediaId?: string
 ): Promise<unknown[]> {
   const [heads, sharedHeads, pendingHistory] = await Promise.all([
     matchingRows(lookup, 'video_workspaces', [...keys, UNKNOWN_HISTORY_REFERENCES]),
     lookup('video_workspaces', UNKNOWN_HISTORY_REFERENCES),
-    lookup('video_workspace_history', UNKNOWN_HISTORY_REFERENCES),
+    readHistoryEvidence(),
   ]);
   const sharedIds = new Set<string>();
   for (const head of sharedHeads)
@@ -119,15 +163,28 @@ async function matchingReviews(
   }
   return [
     ...opaque,
-    ...(await Promise.all([...byId].map(([id, head]) => materialize(id, head, sharedIds.has(id))))),
+    ...(await Promise.all(
+      [...byId]
+        .filter(
+          ([, head]) =>
+            primaryMediaId === undefined ||
+            !isRecord(head) ||
+            !hasDisjointPhysicalPrimary(head, primaryMediaId)
+        )
+        .map(([id, head]) => materialize(id, head, sharedIds.has(id)))
+    )),
   ];
 }
 
 /** Reuse evidence only within this transaction while its dependency stores stay unchanged. */
-export function createDeletionDependencyReader(tx: DependencyReadTransaction) {
+export function createDeletionDependencyReader(
+  tx: DependencyReadTransaction,
+  options?: { scopeReviewHistoryToPrimary: true }
+) {
   const unknownRows = new Map<string, Promise<unknown[]>>();
   const heads = new Map<string, Promise<unknown>>();
   const sharedReviews = new Map<string, Promise<unknown>>();
+  let primaryHistory: Promise<unknown[]> | undefined;
   const lookup = lookupIndex(tx);
   const readIndex: IndexLookup = (store, key) =>
     key === UNKNOWN_MEDIA_REFERENCES || key === UNKNOWN_HISTORY_REFERENCES
@@ -135,6 +192,10 @@ export function createDeletionDependencyReader(tx: DependencyReadTransaction) {
       : lookup(store, key);
   const readHead = (id: string) =>
     readOnce(heads, id, () => tx.objectStore('video_workspaces').get(id));
+  const readPrimaryHistory = () => {
+    primaryHistory ??= primaryHistoryEvidence(tx);
+    return primaryHistory;
+  };
   // Exact-only matches may contain large histories unique to one selected root.
   const materialize = (id: string, head: unknown, shared: boolean) =>
     shared
@@ -158,9 +219,20 @@ export function createDeletionDependencyReader(tx: DependencyReadTransaction) {
     const keys = targetKeys(target, childIds);
     const videoKeys = [...keys, UNKNOWN_MEDIA_REFERENCES];
     if (videoProjectAssetId) videoKeys.push(rowReferenceKey('project-asset', videoProjectAssetId));
+    const primaryOnly =
+      options?.scopeReviewHistoryToPrimary && !reviewReferencesForMedia(target).size;
     const [videos, reviews] = await Promise.all([
       matchingRows(readIndex, 'video_projects', videoKeys),
-      matchingReviews(keys, readIndex, readHead, materialize),
+      matchingReviews(
+        keys,
+        readIndex,
+        readHead,
+        materialize,
+        primaryOnly
+          ? readPrimaryHistory
+          : () => readIndex('video_workspace_history', UNKNOWN_HISTORY_REFERENCES),
+        primaryOnly ? target.id : undefined
+      ),
     ]);
     return { target, projectAssets, children, videos, reviews };
   };

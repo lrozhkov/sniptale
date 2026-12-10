@@ -27,6 +27,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useSyncExternalStore,
 } from 'react';
 import { REVIEW_TRACK_ORDER } from './track-order';
 import type { QuickEditTrack } from '../../features/video/review/advanced/types';
@@ -40,7 +41,12 @@ import { ReviewTrackRow, ReviewTrackCuts, reviewTrackMetrics } from './track-row
 import { createTrackProjection } from './track-projection';
 import { ReviewPlayhead, ReviewRulerRow, ReviewToolbar } from './timeline-chrome';
 import { ReviewSourceLane, type ReviewSourceLaneContentProps } from './timeline-selection';
-import type { ReactNode, CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
+import type {
+  ComponentProps,
+  ReactNode,
+  CSSProperties,
+  PointerEvent as ReactPointerEvent,
+} from 'react';
 import { translate, useAppLocale } from '../../platform/i18n';
 import type {
   ReviewAnchor,
@@ -50,10 +56,15 @@ import type {
 } from '../../features/video/review/types';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 import { ReviewTelemetryStrip, type ReviewCursorTimelineInteractions } from './timeline-telemetry';
-import { planeTimeFromBounds, useReviewTimelinePlaneDrag } from './timeline-drag';
+import {
+  planeTimeFromBounds,
+  useReviewTimelinePlaneDrag,
+  type ReviewTimelinePlanePreviewSource,
+} from './timeline-drag';
 import {
   ReviewTimelinePointerCaptureContext,
   type ReviewTimelinePointerCapture,
+  type ReviewAuthoredSelectionDisplay,
 } from './use-review-selection';
 import { useReviewTimelineHover, type ReviewPlacementHints } from './timeline-hover';
 import {
@@ -63,6 +74,15 @@ import {
 } from './timeline-geometry';
 import { reviewTimeLabel } from './controls';
 import { createReviewTimeMap } from '../../features/video/review/timeline';
+import { heldAudioDisplayRange } from '../../features/video/review/held-audio-edit';
+
+export type ReviewTimelineZoomAnchor =
+  | number
+  | {
+      heldAudio: Parameters<typeof heldAudioDisplayRange>[0];
+    }
+  | { result: number }
+  | null;
 
 type TimelineProps = ReviewCursorTimelineInteractions &
   ReviewSourceLaneContentProps & {
@@ -105,7 +125,8 @@ type TimelineProps = ReviewCursorTimelineInteractions &
     time: number;
     playing: boolean;
     navigationRevision?: number | undefined;
-    zoomAnchor?: number | null | undefined;
+    zoomAnchor?: ReviewTimelineZoomAnchor | undefined;
+    authoredSelectionDisplay?: ReviewAuthoredSelectionDisplay | undefined;
     historyControls?: ReactNode;
     utilityControls?: ReactNode;
     navigationControls?: ReactNode;
@@ -203,7 +224,9 @@ function captureTimelinePointer(
 }
 
 /** One source lane, with an independent ruler/playhead rather than browser slider chrome. */
-function ReviewTimelineSurface(props: TimelineProps) {
+function ReviewTimelineSurface(
+  props: Omit<TimelineProps, 'zoomAnchor'> & { zoomAnchor?: number | null | undefined }
+) {
   const { viewport, gutter, width } = useReviewTimelineGeometry();
   const { zoom, navigation, navigate, onZoom, wheelTarget, follow } = useReviewTimelineNavigation(
     props,
@@ -252,6 +275,7 @@ function ReviewTimelineSurface(props: TimelineProps) {
   const plane = useReviewTimelinePlaneDrag({ ...props, gutter });
   const timelinePointer = useContext(ReviewTimelinePointerCaptureContext);
   const hover = useReviewTimelineHover({
+    plane: plane.plane,
     onPreview: props.onHoverTime,
     placementHints: props.placementHints,
     busy: !!props.busy,
@@ -282,14 +306,37 @@ function ReviewTimelineSurface(props: TimelineProps) {
     keyboard: <ReviewTimelineEvents {...props} family="keyboard" width={width} zoom={zoom} />,
     mouse: <ReviewTimelineEvents {...props} family="mouse" width={width} zoom={zoom} />,
     source: (
-      <ReviewSourceLane
-        {...props}
-        drawingRange={plane.sourcePreview}
-        drawingKind={props.sourceRangeKind}
+      <ReviewPlaneSourceLane
+        previewSource={plane.previewSource}
+        selection={props.selection}
+        annotations={props.annotations}
+        edits={props.sourceLaneEdits ?? props.edits ?? EMPTY_EDITS}
+        selectedEditId={props.selectedEditId}
+        sourceStyles={props.sourceStyles}
+        sourceDisplay={props.sourceDisplay}
+        sourceDuration={props.sourceDuration}
+        sourceEdits={props.sourceEdits}
+        selectedSourceStyleId={props.selectedSourceStyleId}
+        sourceCompact={props.sourceCompact}
         rangeEnabled={!props.onFocusRangeCommit && !props.originalRangeTool}
+        drawingKind={props.sourceRangeKind}
         freezeRangeEnabled={!props.busy}
-        edits={props.sourceLaneEdits ?? props.edits ?? []}
+        snapClock={props.snapClock}
+        duration={props.duration}
+        time={props.time}
+        {...(props.boundaries !== undefined ? { boundaries: props.boundaries } : {})}
+        snapTimes={props.snapTimes}
         snapToKeyframes={!!props.boundaries}
+        beforeAction={props.beforeAction}
+        {...(props.onEdit !== undefined ? { onEdit: props.onEdit } : {})}
+        {...(props.onChangeEdit !== undefined ? { onChangeEdit: props.onChangeEdit } : {})}
+        onSeek={props.onSeek}
+        onSelect={props.onSelect}
+        onComment={props.onComment}
+        onSelectSourceStyle={props.onSelectSourceStyle}
+        onChangeSourceStyle={props.onChangeSourceStyle}
+        onChangeCutTransition={props.onChangeCutTransition}
+        onPreviewCutTransition={props.onPreviewCutTransition}
       />
     ),
     webcam: props.webcamTrack,
@@ -344,7 +391,6 @@ function ReviewTimelineSurface(props: TimelineProps) {
             ref={plane.plane}
             data-ui="gallery.videoReview.timePlane"
             data-active-tool-lane={activeLane ?? undefined}
-            title={hover.reason}
             role="slider"
             tabIndex={0}
             aria-label={translate('gallery.videoReview.position')}
@@ -359,7 +405,6 @@ function ReviewTimelineSurface(props: TimelineProps) {
                 // CSS follows the resized viewport before ResizeObserver can update ruler measurements.
                 width: zoom === 1 ? '100%' : `calc(${zoom * 100}% - ${gutter * (zoom - 1)}px)`,
                 '--review-track-gutter': `${gutter}px`,
-                cursor: hover.cursor,
               } as CSSProperties
             }
             onPointerDownCapture={(event) => {
@@ -429,29 +474,33 @@ function ReviewTimelineSurface(props: TimelineProps) {
             }}
             onPointerLeave={hover.clear}
           >
-            <ReviewPlaybackRangeOverlay
-              range={plane.trackPreview ?? ruler.range}
+            <ReviewPlanePlaybackRangeOverlay
+              previewSource={plane.previewSource}
+              fallbackRange={
+                ruler.range ??
+                (props.selection.kind === 'range' ? props.authoredSelectionDisplay?.range : null) ??
+                null
+              }
               duration={props.duration}
               gutter={gutter}
               width={Math.max(1, width * zoom)}
               edgeInteraction={
-                props.playbackRange && !plane.trackPreview && props.onPlaybackRange
-                  ? ruler.edgeInteraction
-                  : undefined
+                props.playbackRange && props.onPlaybackRange ? ruler.edgeInteraction : undefined
               }
             />
             <ReviewTimelineResizeGuide
               key={props.sourceId}
-              hover={hover.hover}
+              hoverSource={hover.source}
               viewport={viewport}
               gutter={gutter}
               width={Math.max(1, width * zoom)}
               duration={props.duration}
             >
-              <ReviewRulerRow
+              <ReviewPlaneRulerRow
+                previewSource={plane.previewSource}
                 controls={props.trackControls}
                 interaction={ruler.interaction}
-                range={plane.trackPreview ?? ruler.range}
+                range={ruler.range}
                 time={props.time}
                 duration={props.duration}
                 gutter={gutter}
@@ -474,6 +523,166 @@ function ReviewTimelineSurface(props: TimelineProps) {
       </ReviewTimelinePanes>
     </section>
   );
+}
+
+const EMPTY_EDITS: readonly ReviewEdit[] = [];
+
+type SourceLaneProps = Omit<ComponentProps<typeof ReviewSourceLane>, 'drawingRange'>;
+type SourceLaneCommands = Pick<
+  SourceLaneProps,
+  | 'beforeAction'
+  | 'onEdit'
+  | 'onChangeEdit'
+  | 'onSeek'
+  | 'onSelect'
+  | 'onComment'
+  | 'onSelectSourceStyle'
+  | 'onChangeSourceStyle'
+  | 'onChangeCutTransition'
+  | 'onPreviewCutTransition'
+>;
+type SourceLaneVisualProps = Omit<SourceLaneProps, keyof SourceLaneCommands>;
+
+/** Subscribes only the source lane to imperative range-drag preview updates. */
+function ReviewPlaneSourceLane(
+  props: SourceLaneProps & {
+    previewSource: ReviewTimelinePlanePreviewSource;
+  }
+) {
+  const {
+    previewSource,
+    beforeAction,
+    onEdit,
+    onChangeEdit,
+    onSeek,
+    onSelect,
+    onComment,
+    onSelectSourceStyle,
+    onChangeSourceStyle,
+    onChangeCutTransition,
+    onPreviewCutTransition,
+    ...visualProps
+  } = props;
+  const receivers = {
+    beforeAction,
+    onEdit,
+    onChangeEdit,
+    onSeek,
+    onSelect,
+    onComment,
+    onSelectSourceStyle,
+    onChangeSourceStyle,
+    onChangeCutTransition,
+    onPreviewCutTransition,
+  };
+  const committed = useRef(receivers);
+  useLayoutEffect(() => {
+    committed.current = receivers;
+  });
+  const hasBeforeAction = beforeAction !== undefined;
+  const hasOnEdit = onEdit !== undefined;
+  const hasOnChangeEdit = onChangeEdit !== undefined;
+  const hasOnSelectSourceStyle = onSelectSourceStyle !== undefined;
+  const hasOnChangeSourceStyle = onChangeSourceStyle !== undefined;
+  const hasOnChangeCutTransition = onChangeCutTransition !== undefined;
+  const hasOnPreviewCutTransition = onPreviewCutTransition !== undefined;
+  const commands = useMemo<SourceLaneCommands>(
+    () => ({
+      ...(hasBeforeAction
+        ? { beforeAction: (action) => committed.current.beforeAction?.(action) }
+        : {}),
+      ...(hasOnEdit ? { onEdit: (edit) => committed.current.onEdit?.(edit) } : {}),
+      ...(hasOnChangeEdit
+        ? { onChangeEdit: (edit, range) => committed.current.onChangeEdit?.(edit, range) }
+        : {}),
+      onSeek: (time) => committed.current.onSeek(time),
+      onSelect: (value) => committed.current.onSelect(value),
+      onComment: (annotation) => committed.current.onComment(annotation),
+      ...(hasOnSelectSourceStyle
+        ? { onSelectSourceStyle: (id) => committed.current.onSelectSourceStyle?.(id) }
+        : {}),
+      ...(hasOnChangeSourceStyle
+        ? {
+            onChangeSourceStyle: (id, range, edge) =>
+              committed.current.onChangeSourceStyle?.(id, range, edge),
+          }
+        : {}),
+      ...(hasOnChangeCutTransition
+        ? {
+            onChangeCutTransition: (edit, transition) =>
+              committed.current.onChangeCutTransition?.(edit, transition),
+          }
+        : {}),
+      ...(hasOnPreviewCutTransition
+        ? {
+            onPreviewCutTransition: (preview) =>
+              committed.current.onPreviewCutTransition?.(preview),
+          }
+        : {}),
+    }),
+    [
+      hasBeforeAction,
+      hasOnEdit,
+      hasOnChangeEdit,
+      hasOnSelectSourceStyle,
+      hasOnChangeSourceStyle,
+      hasOnChangeCutTransition,
+      hasOnPreviewCutTransition,
+    ]
+  );
+  return (
+    <ReviewPlaneSourceLanePresentation
+      {...visualProps}
+      previewSource={previewSource}
+      commands={commands}
+    />
+  );
+}
+
+const ReviewPlaneSourceLanePresentation = memo(function ReviewPlaneSourceLanePresentation(
+  props: SourceLaneVisualProps & {
+    previewSource: ReviewTimelinePlanePreviewSource;
+    commands: SourceLaneCommands;
+  }
+) {
+  const { previewSource, commands, ...laneProps } = props;
+  const drawingRange = useSyncExternalStore(previewSource.subscribe, previewSource.readSource);
+  return <ReviewSourceLane {...laneProps} {...commands} drawingRange={drawingRange} />;
+});
+
+/** Subscribes only the range overlay to imperative track range-drag preview updates. */
+function ReviewPlanePlaybackRangeOverlay(props: {
+  previewSource: ReviewTimelinePlanePreviewSource;
+  fallbackRange: ReviewPlaybackRange | null;
+  duration: number;
+  gutter: number;
+  width: number;
+  edgeInteraction?: ReturnType<typeof useReviewRulerRange>['edgeInteraction'] | undefined;
+}) {
+  const trackPreview = useSyncExternalStore(
+    props.previewSource.subscribe,
+    props.previewSource.readTrack
+  );
+  return (
+    <ReviewPlaybackRangeOverlay
+      range={trackPreview ?? props.fallbackRange}
+      duration={props.duration}
+      gutter={props.gutter}
+      width={props.width}
+      edgeInteraction={trackPreview ? undefined : props.edgeInteraction}
+    />
+  );
+}
+
+/** Subscribes only the ruler row to imperative track range-drag preview updates. */
+function ReviewPlaneRulerRow(
+  props: ComponentProps<typeof ReviewRulerRow> & {
+    previewSource: ReviewTimelinePlanePreviewSource;
+  }
+) {
+  const { previewSource, range, ...rulerProps } = props;
+  const trackPreview = useSyncExternalStore(previewSource.subscribe, previewSource.readTrack);
+  return <ReviewRulerRow {...rulerProps} range={trackPreview ?? range} />;
 }
 
 const REVIEW_TIMELINE_ACTIONS_MAX_HEIGHT =
@@ -653,6 +862,17 @@ export function ReviewTimeline(props: TimelineProps) {
     () => createReviewDisplayMap(props.duration, props.edits ?? []),
     [props.duration, props.edits]
   );
+  const heldZoomRange =
+    props.zoomAnchor && typeof props.zoomAnchor === 'object' && 'heldAudio' in props.zoomAnchor
+      ? heldAudioDisplayRange(props.zoomAnchor.heldAudio, display)
+      : undefined;
+  const zoomAnchor = heldZoomRange
+    ? (heldZoomRange.start + heldZoomRange.end) / 2
+    : typeof props.zoomAnchor === 'number'
+      ? display.sourceToDisplay(props.zoomAnchor)
+      : props.zoomAnchor && 'result' in props.zoomAnchor
+        ? display.resultToDisplay(props.zoomAnchor.result)
+        : null;
   const hasFreeze = display.parts.some((part) => part.segment.kind === 'freeze');
   const hasCutOrSpeed = display.parts.some(
     (part) => part.segment.kind === 'cut' || part.segment.rate !== 1
@@ -808,6 +1028,18 @@ export function ReviewTimeline(props: TimelineProps) {
     () => props.markers.some((marker) => reviewMarkerVisualAnchor(marker) !== undefined),
     [props.markers]
   );
+  const snapClock = useMemo(
+    () => ({ output: display.sourceToDisplay, fromDisplay: (time: number) => time }),
+    [display]
+  );
+  const mappedBoundaries = useMemo(
+    () => props.boundaries?.map((time) => display.sourceToDisplay(time)),
+    [props.boundaries, display]
+  );
+  const mappedSnapTimes = useMemo(
+    () => props.snapTimes?.map((time) => display.sourceToDisplay(time)),
+    [props.snapTimes, display]
+  );
   const needsMappedMarkers = hasCutOrSpeed || hasAnchoredMarkers;
   if (!hasFreeze)
     return (
@@ -815,6 +1047,7 @@ export function ReviewTimeline(props: TimelineProps) {
         <ReviewTimelineSurface
           {...props}
           sourceDisplay={display}
+          zoomAnchor={zoomAnchor}
           {...(needsMappedMarkers
             ? {
                 markers: mappedMarkers,
@@ -845,9 +1078,10 @@ export function ReviewTimeline(props: TimelineProps) {
   const originalEdit = (edit: ReviewEdit) =>
     props.edits?.find((item) => item.id === edit.id) ?? edit;
   const current =
-    props.resultTime == null
+    props.authoredSelectionDisplay?.time ??
+    (props.resultTime == null
       ? display.sourceToDisplay(props.time)
-      : display.resultToDisplay(props.resultTime);
+      : display.resultToDisplay(props.resultTime));
   const changeEdit = async (view: ReviewEdit, value: ReviewAnchor) => {
     const edit = originalEdit(view);
     if (edit.kind === 'freeze' && value.kind === 'range') {
@@ -899,13 +1133,19 @@ export function ReviewTimeline(props: TimelineProps) {
       <ReviewTimelineSurface
         {...props}
         sourceDisplay={display}
+        sourceDuration={props.duration}
+        sourceEdits={props.edits ?? EMPTY_EDITS}
         interactionEditor={mappedInteractionEditor}
         duration={display.duration}
-        snapClock={{ output: display.sourceToDisplay, fromDisplay: (time) => time }}
+        snapClock={snapClock}
         time={current}
         edits={mappedSourceEdits}
         sourceLaneEdits={mappedEdits}
-        selection={range(props.selection)}
+        selection={
+          props.selection.kind === 'range' && props.authoredSelectionDisplay?.range
+            ? { kind: 'range', ...props.authoredSelectionDisplay.range }
+            : range(props.selection)
+        }
         playbackRange={
           props.playbackRange
             ? {
@@ -918,13 +1158,9 @@ export function ReviewTimeline(props: TimelineProps) {
               }
             : props.playbackRange
         }
-        {...(props.boundaries
-          ? { boundaries: props.boundaries.map((time) => display.sourceToDisplay(time)) }
-          : {})}
-        snapTimes={props.snapTimes?.map((time) => display.sourceToDisplay(time))}
-        zoomAnchor={
-          props.zoomAnchor == null ? props.zoomAnchor : display.sourceToDisplay(props.zoomAnchor)
-        }
+        {...(mappedBoundaries ? { boundaries: mappedBoundaries } : {})}
+        snapTimes={mappedSnapTimes}
+        zoomAnchor={zoomAnchor}
         markers={mappedMarkers}
         annotations={mappedAnnotations}
         onSeek={seek}
@@ -933,6 +1169,12 @@ export function ReviewTimeline(props: TimelineProps) {
           ? { onEdit: (edit: ReviewEdit) => props.onEdit!(originalEdit(edit)) }
           : {})}
         onChangeEdit={changeEdit}
+        {...(props.onChangeCutTransition
+          ? {
+              onChangeCutTransition: (view, transition) =>
+                props.onChangeCutTransition!(originalEdit(view), transition),
+            }
+          : {})}
         {...(props.onRangeCommit
           ? { onRangeCommit: (value: ReviewAnchor) => props.onRangeCommit!(range(value, true)) }
           : {})}

@@ -2,7 +2,9 @@ import {
   ReviewSessionContext,
   useCreateReviewSessionRuntime,
 } from '../../application/design-review-session/use-session';
-import { Suspense } from 'react';
+import { Suspense, useMemo } from 'react';
+import { browserAnnotationSession } from '../../parser/page-preparation/annotations';
+import { pagePreparationHistory } from '../../parser/page-preparation/history';
 import { ContentDialogStack } from './dialogs';
 import { DesignReviewSurface, useDesignReviewController } from '../design-review/view';
 import { LazyContentScenarioRecorderSidebar } from './sidebar-lazy';
@@ -120,25 +122,71 @@ export function ContentAppLayout(props: ContentAppLayoutProps) {
     enabled: props.toolbar.modes.designReviewMode,
     session: reviewSession,
   });
+  const toolbar = useMemo(() => {
+    if (!designReview.clearPending) return props.toolbar;
+    const isClearFenced = () =>
+      Boolean(
+        reviewSession.isDestructiveMutationPending?.() ||
+        reviewSession.getSnapshot().destructiveMutationPending ||
+        browserAnnotationSession.isDesignReviewMutationFenced?.() ||
+        pagePreparationHistory.isTransactionFenced?.('design-review')
+      );
+    const { modeController, aiController } = props.toolbar;
+    return {
+      ...props.toolbar,
+      aiController: {
+        ...aiController,
+        handleAiPickContentStart: (
+          ...args: Parameters<typeof aiController.handleAiPickContentStart>
+        ) => {
+          if (isClearFenced()) return;
+          return aiController.handleAiPickContentStart(...args);
+        },
+      },
+      modeController: {
+        ...modeController,
+        handleToggleHighlighterMode: (enabled: boolean) => {
+          if (enabled && isClearFenced()) return;
+          modeController.handleToggleHighlighterMode(enabled);
+        },
+        handleToggleQuickEditMode: (enabled: boolean) => {
+          if (enabled && isClearFenced()) return;
+          modeController.handleToggleQuickEditMode(enabled);
+        },
+        handleToggleQuickEditDocumentMode: (enabled: boolean) => {
+          if (enabled && isClearFenced()) return;
+          modeController.handleToggleQuickEditDocumentMode(enabled);
+        },
+        ...(modeController.handleToggleDrawingMode === undefined
+          ? {}
+          : {
+              handleToggleDrawingMode: (enabled: boolean) => {
+                if (enabled && isClearFenced()) return;
+                modeController.handleToggleDrawingMode?.(enabled);
+              },
+            }),
+      },
+    };
+  }, [designReview.clearPending, props.toolbar, reviewSession]);
 
   return (
     <ReviewSessionContext.Provider value={reviewSession}>
-      <VideoRecordingSurfaceSlot chromeHidden={isCaptureUiHidden} toolbar={props.toolbar} />
-      {props.toolbar.modes.screenshotMode && props.toolbar.drawingController ? (
+      <VideoRecordingSurfaceSlot chromeHidden={isCaptureUiHidden} toolbar={toolbar} />
+      {toolbar.modes.screenshotMode && toolbar.drawingController ? (
         <DrawingSurface
           alignMovesToPage
-          active={props.toolbar.modes.drawingMode === true}
+          active={toolbar.modes.drawingMode === true}
           chromeHidden={isCaptureUiHidden}
-          controller={props.toolbar.drawingController}
-          {...(props.toolbar.modeController.handleToggleDrawingMode === undefined
+          controller={toolbar.drawingController}
+          {...(toolbar.modeController.handleToggleDrawingMode === undefined
             ? {}
-            : { onExit: () => props.toolbar.modeController.handleToggleDrawingMode?.(false) })}
+            : { onExit: () => toolbar.modeController.handleToggleDrawingMode?.(false) })}
         />
       ) : null}
       <ContentToolbarShell
         designReview={designReview}
         scenario={props.scenario}
-        toolbar={props.toolbar}
+        toolbar={toolbar}
       />
       {props.toolbar.modes.screenshotMode && props.toolbar.modes.drawingMode !== true ? (
         <DesignReviewSurface controller={designReview} showChrome={!isCaptureUiHidden} />

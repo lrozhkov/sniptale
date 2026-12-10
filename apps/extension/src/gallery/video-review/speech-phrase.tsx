@@ -2,6 +2,7 @@ import { HistoryCheckbox } from './action-history-list';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, LocateFixed, Merge, Palette, Scissors, Trash2, Type } from 'lucide-react';
 import { TextareaField } from '../../ui/compact-inspector-controls';
+import { TextWithOverflowHint } from '../../ui/compact-inspector-controls/overflow-hint';
 import type { ReviewSpeechPhrase } from '../../features/video/review/speech-transcript';
 import {
   ReviewButton,
@@ -59,9 +60,10 @@ function PhraseSummary({
         />
       )}
       {!expanded && (
-        <span className="min-w-0 flex-1 truncate" title={phrase.text}>
-          {phrase.text || translate('gallery.videoReview.speechText')}
-        </span>
+        <TextWithOverflowHint
+          className="min-w-0 flex-1 truncate"
+          text={phrase.text || translate('gallery.videoReview.speechText')}
+        />
       )}
       {!onJump && (
         <>

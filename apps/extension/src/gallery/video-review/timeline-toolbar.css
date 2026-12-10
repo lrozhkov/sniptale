@@ -139,6 +139,13 @@
     height: var(--review-toolbar-icon) !important;
     stroke-width: var(--sniptale-control-icon-stroke);
   }
+  .review-timeline-toolbar
+    button.review-command:is(
+      [data-ui='gallery.videoReview.annotationMagnetToggle'],
+      [data-ui='gallery.videoReview.liveSeekToggle']
+    ) {
+    --review-toolbar-icon: 14px;
+  }
   .review-timeline-toolbar button.review-command:enabled:hover,
   .review-timeline-toolbar [data-toolbar-side] button.sniptale-btn:enabled:hover {
     color: var(--sniptale-color-text-primary-strong) !important;
@@ -388,6 +395,29 @@
 
   .review-timeline-toolbar:not([data-autosave-divider='shown']) [data-compact-only],
   .review-timeline-toolbar[data-viewport-folded='true'] [data-compact-only] {
+    display: none;
+  }
+
+  /* Relax exact centering if the compact balanced row still cannot fit. */
+  .review-timeline-toolbar[data-layout='single-row'] {
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr) minmax(0, auto);
+  }
+  .review-timeline-toolbar[data-layout='single-row'] [data-toolbar-side='leading'] {
+    justify-content: flex-start;
+  }
+  .review-timeline-toolbar[data-layout='single-row'] [data-toolbar-transport] {
+    gap: 4px;
+  }
+  .review-timeline-toolbar[data-transport='compact'] [data-toolbar-transport] {
+    gap: 2px;
+  }
+  .review-timeline-toolbar[data-transport='compact'] button[data-transport-nav] {
+    width: var(--review-toolbar-size) !important;
+    padding-inline: 0 !important;
+  }
+  .review-timeline-toolbar[data-transport='minimal'] [data-transport-nav],
+  .review-timeline-toolbar[data-transport='compact'] [data-transport-clock],
+  .review-timeline-toolbar[data-transport='minimal'] [data-transport-clock] {
     display: none;
   }
 

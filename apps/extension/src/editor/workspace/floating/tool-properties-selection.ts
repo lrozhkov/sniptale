@@ -1,8 +1,12 @@
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import type { EditorTool } from '../../../features/editor/document/types';
 import type { EditorToolbarSelectionState } from '../toolbar/types';
 import { useEditorController } from '../../application/controller-context';
 import { useEditorStore } from '../../state/useEditorStore';
+import {
+  getEditorDrawingSelectionContinuityTool,
+  subscribeEditorDrawingSelectionContinuity,
+} from '../../controller/draw-workflow/selection-actions-continuity';
 import type { EditorFloatingDocumentController } from './document-bar';
 import type { FloatingToolbarGroup } from './canvas-toolbar-model';
 import { useRasterToolPropertiesDisclosure } from './raster-tools';
@@ -205,6 +209,26 @@ export function useToolPropertiesSelection({
     selection,
     canvas: controller.canvas,
   });
+  const subscribeSelectionContinuity = useCallback(
+    (listener: () => void) =>
+      subscribeEditorDrawingSelectionContinuity(controller.canvas, listener),
+    [controller.canvas]
+  );
+  const getSelectionContinuitySnapshot = useCallback(
+    () => getEditorDrawingSelectionContinuityTool(controller.canvas),
+    [controller.canvas]
+  );
+  const retainedSelectionActionsTool = useSyncExternalStore(
+    subscribeSelectionContinuity,
+    getSelectionContinuitySnapshot,
+    getSelectionContinuitySnapshot
+  );
+  const retainSelectionActions = Boolean(
+    drawingPropertiesEnabled &&
+    !selection.hasSelection &&
+    retainedSelectionActionsTool !== null &&
+    retainedSelectionActionsTool === activeTool
+  );
   const enabled =
     vectorEnabled ||
     standardPropertiesEnabled ||
@@ -212,7 +236,8 @@ export function useToolPropertiesSelection({
     rasterEnabled ||
     rasterActionsEnabled;
   const showSelectionActions =
-    (drawingPropertiesEnabled || vectorEnabled) && selection.hasSelection;
+    ((drawingPropertiesEnabled || vectorEnabled) && selection.hasSelection) ||
+    retainSelectionActions;
   return {
     controller,
     layers,
@@ -221,11 +246,11 @@ export function useToolPropertiesSelection({
     drawingOptionsTool,
     selectedDrawingTool,
     rasterRuntime,
-    rasterSnapshot,
     rasterEnabled,
     rasterActionsEnabled,
     vectorEnabled,
     enabled,
+    retainSelectionActions,
     showSelectionActions,
   };
 }

@@ -52,6 +52,7 @@ vi.mock('../../runtime/controller/store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../runtime/controller/store')>();
   return {
     ...actual,
+    getCurrentVideoEditorCurrentTime: () => 8,
     useVideoEditorPlaybackPort: (
       selector: Parameters<typeof actual.useVideoEditorPlaybackPort>[0]
     ) => actual.useVideoEditorPlaybackPort((port) => selector({ ...port, currentTime: 8 })),

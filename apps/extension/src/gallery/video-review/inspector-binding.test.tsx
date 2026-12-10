@@ -69,6 +69,7 @@ vi.mock('./inspector', () => ({
     onOpenVideoEditor(): void;
     onBack(): void;
     onClose(): void;
+    onProject?(): void;
     message: string | null;
     scene: ReactNode;
     speech: ReactNode;
@@ -79,6 +80,7 @@ vi.mock('./inspector', () => ({
     <div>
       <button onClick={props.onBack}>Back</button>
       <button onClick={props.onClose}>Close</button>
+      <button onClick={props.onProject}>Inspector back</button>
       <button onClick={props.onOpenVideoEditor}>Continue in full editor</button>
       <p role="status">{props.message}</p>
       {sceneProbe.enabled ? props.scene : null}
@@ -195,9 +197,7 @@ function ReviewInspectorBinding(props: FixtureProps) {
           effectSnapshots: state.snapshot.snapshot.workspace.effectSnapshots,
         },
         save: {
-          pending: state.snapshot.pending,
           error: state.snapshot.error,
-          advancedPending: state.advancedPending,
           advancedFailed: state.advancedFailed,
         },
         advanced: state.advanced,
@@ -277,6 +277,7 @@ function ReviewInspectorBinding(props: FixtureProps) {
         add: state.add,
         leaveNewNote: state.leaveNewNote,
         retryAdvanced: state.retryAdvanced,
+        drainAdvanced: state.drainAdvanced,
         flushAdvanced: state.flushAdvanced,
         registerSpeechFlush: state.registerSpeechFlush,
         setVoiceoverSilent: state.setVoiceoverSilent,
@@ -490,7 +491,7 @@ it('joins every editor buffer for either recognition source and guards related-t
           ...props.state.session,
           saveBuffered: save,
           getCheckpointExitReceipt: () => null,
-          getSnapshot: () => ({ ...props.state.snapshot, snapshot: expectedReview }),
+          getSnapshot: () => ({ ...props.state.snapshot, pending: 0, snapshot: expectedReview }),
         },
         run: async (action: () => Promise<unknown>) => {
           try {
@@ -940,12 +941,14 @@ async function checkHistoryPlaybackIsolation(
   const seek = vi.fn(),
     pause = vi.fn(),
     select = vi.fn(),
-    section = vi.fn();
+    section = vi.fn(),
+    onProject = vi.fn();
   const beforeAction = vi.fn((action: () => void) => action());
   const video = document.createElement('video');
   vi.spyOn(video, 'pause').mockImplementation(pause);
   const current: ComponentProps<typeof ReviewInspectorBinding> = {
     ...props,
+    onProject,
     navigation: { ...props.navigation, setSection: section },
     state: {
       ...props.state,
@@ -977,8 +980,12 @@ async function checkHistoryPlaybackIsolation(
       />
     )
   );
-  await act(async () => selectedProbe.mock.lastCall![0].onOpenHistory());
-  expect(section).toHaveBeenLastCalledWith('history');
+  expect(selectedProbe.mock.lastCall![0].onOpenHistory).toBeUndefined();
+  const inspectorBack = [...host.querySelectorAll('button')].find(
+    (node) => node.textContent === 'Inspector back'
+  )!;
+  await act(async () => inspectorBack.click());
+  expect(onProject).toHaveBeenCalledOnce();
   expect(pause).toHaveBeenCalledOnce();
   expect(seek).not.toHaveBeenCalled();
   const blocked = { ...current, state: { ...current.state, beforeAction: vi.fn() } };
@@ -1410,6 +1417,63 @@ it('retains the selected decoder lifetime while same-family fields target the cu
     else Reflect.deleteProperty(URL, 'createObjectURL');
     if (previousRevoke) Object.defineProperty(URL, 'revokeObjectURL', previousRevoke);
     else Reflect.deleteProperty(URL, 'revokeObjectURL');
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('routes action audio via drainAdvanced and keeps flushAdvanced durable', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const drainAdvanced = vi.fn(async () => undefined);
+  const flushAdvanced = vi.fn(async () => undefined);
+  const setActionAudio = vi.fn();
+  const setMessage = vi.fn();
+  const base = inspectorFixture(
+    createQuickEditAdvancedState(),
+    [],
+    vi.fn(),
+    vi.fn(),
+    vi.fn(),
+    (action) => action()
+  );
+  const props: ComponentProps<typeof ReviewInspectorBinding> = {
+    ...base,
+    state: {
+      ...base.state,
+      drainAdvanced,
+      flushAdvanced,
+      setActionAudio,
+      setMessage,
+      performAction: async (action: () => Promise<boolean>) => await action(),
+    },
+  };
+  try {
+    await act(async () => root.render(<ReviewInspectorBinding {...props} />));
+    const historyProps = historyProbe.receive.mock.lastCall![0] as ComponentProps<
+      typeof ReviewActionHistory
+    >;
+    await act(async () => {
+      historyProps.onAudioChange?.([{ ref: { kind: 'action', id: 'recorded' }, family: 'mouse' }], {
+        presetId: 'mouse-soft-v1',
+      });
+      await Promise.resolve();
+    });
+    expect(drainAdvanced).toHaveBeenCalledOnce();
+    expect(setActionAudio).toHaveBeenCalledOnce();
+    expect(flushAdvanced).not.toHaveBeenCalled();
+    expect(setMessage).not.toHaveBeenCalled();
+
+    const flushSource = Array.from(host.querySelectorAll('button')).find(
+      (node) => node.textContent === 'Flush source buffers'
+    )!;
+    await act(async () => flushSource.click());
+    expect(flushAdvanced).toHaveBeenCalledOnce();
+    expect(drainAdvanced).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
     host.remove();
     vi.unstubAllGlobals();
   }

@@ -1,4 +1,8 @@
 import { persistedReviewContent } from './voiceover-speech-fixture';
+import { DEFAULT_VIDEO_EDITOR_PREVIEW_PREFERENCES } from '../../../../apps/extension/src/composition/persistence/video-editor-preview-preferences/model';
+import { resolvePreviewRasterSize } from '../../../../apps/extension/src/features/video/preview/raster';
+import { resolveVideoEditorPreviewFrameRate } from '../../../../apps/extension/src/features/video/preview/preferences';
+import { captureVisiblePreview, measureVisibleDragSteps } from './preview-visible-frames';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { translate } from './catalog-fixture';
@@ -6,6 +10,23 @@ import { VIDEO_EDITOR_HARNESS_PATH } from '../extension-critical.helpers';
 import { readNativeVideoProject } from './native-video-project';
 import { captureQuickPreviewPerformanceEnvironment } from './quick-preview-performance-probe';
 import { performancePercentiles, validPerformanceDrag } from './preview-performance-report';
+import { installGalleryPublicationObserver } from './gallery-preview-publication';
+
+export const performanceModes = [
+  'native',
+  'manual720p30',
+  'manual1080p30',
+  'manual1080pCurrent',
+] as const;
+type PerformanceMode = (typeof performanceModes)[number];
+export function nativePerformancePreferences(mode: PerformanceMode) {
+  if (mode === 'native') return DEFAULT_VIDEO_EDITOR_PREVIEW_PREFERENCES;
+  return {
+    ...DEFAULT_VIDEO_EDITOR_PREVIEW_PREFERENCES,
+    rasterPreset: mode === 'manual720p30' ? ('720p' as const) : ('1080p' as const),
+    frameRate: mode === 'manual1080pCurrent' ? ('project' as const) : ('30' as const),
+  };
+}
 
 /** Transfer through the product command so both editors measure the same authored scene. */
 export async function openFullPerformanceEditor(page: Page, origin: string) {
@@ -28,6 +49,7 @@ export async function openFullPerformanceEditor(page: Page, origin: string) {
   return {
     width: project.width,
     height: project.height,
+    fps: project.fps,
     regions: project.motionRegions?.length ?? 0,
     clips: project.clips.length,
   };
@@ -45,7 +67,8 @@ export async function measureFullEditorPlayback(
     sourceProfile: { width: number; height: number; fps: number; name: string };
     fixtureManifest: unknown;
     composition: { width: number; height: number };
-    mode: 'native' | 'manual720p30' | 'manual1080p30';
+    projectFps: number;
+    mode: PerformanceMode;
     runtimeErrors: () => {
       consoleErrorCount: number;
       pageErrorNames: string[];
@@ -54,8 +77,17 @@ export async function measureFullEditorPlayback(
   }
 ) {
   const environment = await captureQuickPreviewPerformanceEnvironment(page);
+  const preferences = nativePerformancePreferences(options.mode);
+  const expectedRaster = resolvePreviewRasterSize(options.composition, preferences.rasterPreset);
   const toolbar = page.locator('[data-ui="video-editor.timeline.toolbar"]');
-  const playhead = page.locator('[data-ui="video-editor.timeline.playhead-handle"]');
+  // The timeline can scroll past the paused playhead. Its toolbar clock remains visible.
+  const readTime = async () => {
+    const text = await toolbar.locator('[data-playback-counter] > span').last().innerText();
+    const time = text.split(' / ')[0];
+    if (!time || !/^\d+(?::\d\d){1,2}\.\d{3}$/.test(time))
+      throw new Error('Invalid Native playback clock');
+    return time.split(':').reduce((seconds, field) => seconds * 60 + Number(field), 0);
+  };
   const control = (key: 'videoEditor.timeline.play' | 'videoEditor.timeline.pause') =>
     toolbar.getByRole('button', { name: translate(key, 'en'), exact: true });
   await expect
@@ -68,184 +100,198 @@ export async function measureFullEditorPlayback(
     )
     .toBe(true);
   for (let repeat = 0; repeat < options.repetitions; repeat++) {
-    if (repeat > 0) {
-      await page.reload();
-      await page.locator('[data-ui="video-editor.timeline.surface"]').waitFor();
-      await expect(page.locator('[data-preview-stage-canvas]')).toBeVisible();
-    }
     await toolbar
       .getByRole('button', {
         name: translate('videoEditor.timeline.seekToStart', 'en'),
         exact: true,
       })
       .click();
-    await expect
-      .poll(async () => Number(await playhead.getAttribute('aria-valuenow')))
-      .toBeLessThan(0.05);
-    await control('videoEditor.timeline.play').click();
-    await page.waitForTimeout(options.warmupMs);
-    const started = Number(await playhead.getAttribute('aria-valuenow'));
-    const handle = await page.evaluateHandle(() => {
-      const canvas = document.querySelector('[data-preview-stage-canvas]');
-      if (!(canvas instanceof HTMLCanvasElement)) throw new Error('Missing native preview canvas');
-      const samples: { now: number; width: number; height: number }[] = [];
-      const rafIntervals: number[] = [];
-      const start = performance.now();
-      let previous = start,
-        overflow = false,
-        stopped = false,
-        expired = false;
-      const publication = () => {
-        if (samples.length < 10000)
-          samples.push({ now: performance.now(), width: canvas.width, height: canvas.height });
-        else overflow = true;
-      };
-      canvas.addEventListener('sniptale-preview-frame', publication);
-      let frame = 0;
-      const raf = (now: number) => {
-        if (stopped) return;
-        if (rafIntervals.length < 10000) rafIntervals.push(now - previous);
-        else overflow = true;
-        previous = now;
-        frame = requestAnimationFrame(raf);
-      };
-      frame = requestAnimationFrame(raf);
-      const sources = [...document.querySelectorAll('video')].slice(0, 8).map((video) => {
-        const frames: { now: number; mediaTime: number; presented: number }[] = [];
-        let callback = 0;
-        const onFrame: VideoFrameRequestCallback = (now, metadata) => {
-          if (stopped) return;
-          if (frames.length < 10000)
-            frames.push({
-              now,
-              mediaTime: metadata.mediaTime,
-              presented: metadata.presentedFrames,
-            });
-          else overflow = true;
-          callback = video.requestVideoFrameCallback(onFrame);
-        };
-        callback = video.requestVideoFrameCallback(onFrame);
-        return { video, frames, cancel: () => video.cancelVideoFrameCallback(callback) };
-      });
-      const finish = () => {
-        stopped = true;
-        canvas.removeEventListener('sniptale-preview-frame', publication);
-        cancelAnimationFrame(frame);
-        clearTimeout(timeout);
-        for (const source of sources) source.cancel();
-        return {
-          expired,
-          sourceFrames: sources.map(({ video, frames }) => ({
-            width: video.videoWidth,
-            height: video.videoHeight,
-            frames,
-          })),
-          start,
-          stop: performance.now(),
-          durationMs: performance.now() - start,
-          overflow,
-          samples,
-          rafIntervals,
-          valid:
-            canvas.isConnected && canvas === document.querySelector('[data-preview-stage-canvas]'),
-          visibility: document.visibilityState,
-          sourceDimensions: [...document.querySelectorAll('video')].map((video) => ({
-            width: video.videoWidth,
-            height: video.videoHeight,
-          })),
-          backing: { width: canvas.width, height: canvas.height },
-        };
-      };
-      const timeout = setTimeout(() => {
-        expired = true;
-        finish();
-      }, 120000);
-      return { stop: finish };
-    });
+    await expect.poll(readTime).toBeLessThan(0.05);
+    const visibleCapture =
+      process.env['SNIPTALE_PREVIEW_PERFORMANCE_VISIBLE'] === '1'
+        ? await captureVisiblePreview(page, page.locator('[data-preview-stage-canvas]'))
+        : undefined;
     try {
-      await page.waitForTimeout(options.sampleMs);
-      const metrics = await handle.evaluate((probe) => probe.stop());
-      const ended = Number(await playhead.getAttribute('aria-valuenow'));
-      const playingAtEnd = await control('videoEditor.timeline.pause').isVisible();
-      if (playingAtEnd) await control('videoEditor.timeline.pause').click();
-      const errors = options.runtimeErrors();
-      const runtimeFailure =
-        (await page.locator('[data-ui="video.preview.effect-runtime-error"]').count()) > 0;
-      const samples = metrics.samples;
-      const first = samples[0],
-        last = samples.at(-1);
-      const expectedHeight = options.mode === 'manual720p30' ? 720 : 1080;
-      const rasterValid = [metrics.backing, ...samples].every(
-        (surface) => surface.width > 0 && surface.height === expectedHeight
-      );
-      const summary = {
-        editor: 'native',
-        recipe: options.recipe,
-        repeat: repeat + 1,
-        environment,
-        errors,
-        runtimeFailure,
-        requestedPreview: {
-          rasterPreset: options.mode === 'manual720p30' ? '720p' : '1080p',
-          fps: 30,
-          mode: 'live',
-        },
-        sourceProfile: options.sourceProfile,
-        composition: options.composition,
-        fixture: options.fixtureManifest,
-        protocol: {
-          repetitions: options.repetitions,
-          warmupMs: options.warmupMs,
-          sampleMs: options.sampleMs,
-          purpose: options.sampleMs < 30000 ? 'qualification' : 'measurement',
-        },
-        repeatIsolation: 'Fresh editor lifecycle before each repeat',
-        compositionFps: (1000 * samples.length) / metrics.durationMs,
-        activePublicationFps:
-          first && last && last.now > first.now
-            ? (1000 * (samples.length - 1)) / (last.now - first.now)
-            : null,
-        trailingPublicationGapMs: metrics.stop - (last?.now ?? metrics.start),
-        compositionIntervalMs: performancePercentiles(
-          samples.slice(1).map((sample, index) => sample.now - samples[index]!.now)
-        ),
-        rafIntervalMs: performancePercentiles(metrics.rafIntervals),
-        valid:
-          rasterValid &&
-          !runtimeFailure &&
-          metrics.valid &&
-          !metrics.overflow &&
-          !metrics.expired &&
-          playingAtEnd &&
-          ended > started &&
-          metrics.visibility === 'visible' &&
-          !errors.pageErrorOverflow &&
-          errors.pageErrorNames.length === 0,
-        durationMs: metrics.durationMs,
-        backing: metrics.backing,
-        interpretation:
-          'Completed native canvas publication, not GPU scanout. RAF measures jank. ' +
-          'No performance threshold is enforced.',
-      };
-      await writeFile(
-        info.outputPath(`native-sample-${repeat + 1}.json`),
-        JSON.stringify({ summary, metrics, started, ended }, null, 2)
-      );
-      await info.attach('preview-performance-sample', {
-        contentType: 'application/json',
-        body: Buffer.from(JSON.stringify(summary)),
+      await control('videoEditor.timeline.play').click();
+      if (options.warmupMs) await page.waitForTimeout(options.warmupMs);
+      const started = await readTime();
+      const handle = await page.evaluateHandle(() => {
+        const stage = document.querySelector('[data-ui="video.preview.stage.root"]');
+        if (!stage) throw new Error('Missing native preview stage');
+        const front = () =>
+          stage.querySelector<HTMLCanvasElement>('canvas[data-preview-stage-canvas]');
+        const samples: { now: number; width: number; height: number }[] = [];
+        const rafIntervals: number[] = [];
+        const start = performance.now();
+        let previous = start,
+          overflow = false,
+          stopped = false,
+          expired = false;
+        const publication = (event: Event) => {
+          const canvas = front();
+          if (!canvas || event.target !== canvas) return;
+          if (samples.length < 10000)
+            samples.push({ now: performance.now(), width: canvas.width, height: canvas.height });
+          else overflow = true;
+        };
+        stage.addEventListener('sniptale-preview-frame', publication);
+        let frame = 0;
+        const raf = (now: number) => {
+          if (stopped) return;
+          if (rafIntervals.length < 10000) rafIntervals.push(now - previous);
+          else overflow = true;
+          previous = now;
+          frame = requestAnimationFrame(raf);
+        };
+        frame = requestAnimationFrame(raf);
+        const sources = [...document.querySelectorAll('video')].slice(0, 8).map((video) => {
+          const frames: { now: number; mediaTime: number; presented: number }[] = [];
+          let callback = 0;
+          const onFrame: VideoFrameRequestCallback = (now, metadata) => {
+            if (stopped) return;
+            if (frames.length < 10000)
+              frames.push({
+                now,
+                mediaTime: metadata.mediaTime,
+                presented: metadata.presentedFrames,
+              });
+            else overflow = true;
+            callback = video.requestVideoFrameCallback(onFrame);
+          };
+          callback = video.requestVideoFrameCallback(onFrame);
+          return { video, frames, cancel: () => video.cancelVideoFrameCallback(callback) };
+        });
+        const finish = () => {
+          stopped = true;
+          stage.removeEventListener('sniptale-preview-frame', publication);
+          cancelAnimationFrame(frame);
+          clearTimeout(timeout);
+          for (const source of sources) source.cancel();
+          const canvas = front();
+          return {
+            expired,
+            sourceFrames: sources.map(({ video, frames }) => ({
+              width: video.videoWidth,
+              height: video.videoHeight,
+              frames,
+            })),
+            start,
+            timeOrigin: performance.timeOrigin,
+            stop: performance.now(),
+            durationMs: performance.now() - start,
+            overflow,
+            samples,
+            rafIntervals,
+            valid: stage.isConnected && !!canvas?.isConnected,
+            visibility: document.visibilityState,
+            sourceDimensions: [...document.querySelectorAll('video')].map((video) => ({
+              width: video.videoWidth,
+              height: video.videoHeight,
+            })),
+            backing: { width: canvas?.width ?? 0, height: canvas?.height ?? 0 },
+          };
+        };
+        const timeout = setTimeout(() => {
+          expired = true;
+          finish();
+        }, 120000);
+        return { stop: finish };
       });
-      expect(
-        summary.valid,
-        'Full editor measurement identity, transport or visibility is invalid'
-      ).toBe(true);
-      await page.screenshot({
-        path: info.outputPath(`native-sample-${repeat + 1}.png`),
-        fullPage: false,
-      });
+      try {
+        await page.waitForTimeout(options.sampleMs);
+        const metrics = await handle.evaluate((probe) => probe.stop());
+        const ended = await readTime();
+        const playingAtEnd = await control('videoEditor.timeline.pause').isVisible();
+        if (playingAtEnd) await control('videoEditor.timeline.pause').click();
+        const visibleFrames = await visibleCapture?.finish({
+          start: metrics.timeOrigin + metrics.start,
+          end: metrics.timeOrigin + metrics.stop,
+        });
+        const errors = options.runtimeErrors();
+        const runtimeFailure =
+          (await page.locator('[data-ui="video.preview.effect-runtime-error"]').count()) > 0;
+        const samples = metrics.samples;
+        const first = samples[0],
+          last = samples.at(-1);
+        const rasterValid = [metrics.backing, ...samples].every(
+          (surface) =>
+            surface.width === expectedRaster.width && surface.height === expectedRaster.height
+        );
+        const summary = {
+          editor: 'native',
+          recipe: options.recipe,
+          repeat: repeat + 1,
+          environment,
+          errors,
+          runtimeFailure,
+          requestedPreview: {
+            rasterPreset: preferences.rasterPreset,
+            frameRate: preferences.frameRate,
+            fps: resolveVideoEditorPreviewFrameRate(options.projectFps, preferences.frameRate),
+            projectFps: options.projectFps,
+            mode: preferences.mode,
+          },
+          sourceProfile: options.sourceProfile,
+          composition: options.composition,
+          fixture: options.fixtureManifest,
+          protocol: {
+            repetitions: options.repetitions,
+            warmupMs: options.warmupMs,
+            sampleMs: options.sampleMs,
+            purpose: options.sampleMs < 30000 ? 'qualification' : 'measurement',
+          },
+          repeatIsolation: 'Seek to start in the same editor session',
+          compositionFps: (1000 * samples.length) / metrics.durationMs,
+          ...(visibleFrames ? { visibleFrames } : {}),
+          activePublicationFps:
+            first && last && last.now > first.now
+              ? (1000 * (samples.length - 1)) / (last.now - first.now)
+              : null,
+          trailingPublicationGapMs: metrics.stop - (last?.now ?? metrics.start),
+          compositionIntervalMs: performancePercentiles(
+            samples.slice(1).map((sample, index) => sample.now - samples[index]!.now)
+          ),
+          rafIntervalMs: performancePercentiles(metrics.rafIntervals),
+          valid:
+            rasterValid &&
+            (visibleFrames?.valid ?? true) &&
+            !runtimeFailure &&
+            metrics.valid &&
+            !metrics.overflow &&
+            !metrics.expired &&
+            playingAtEnd &&
+            ended > started &&
+            metrics.visibility === 'visible' &&
+            !errors.pageErrorOverflow &&
+            errors.pageErrorNames.length === 0,
+          durationMs: metrics.durationMs,
+          backing: metrics.backing,
+          interpretation:
+            'Completed native canvas publication, not GPU scanout. RAF measures jank. ' +
+            'No performance threshold is enforced.',
+        };
+        await writeFile(
+          info.outputPath(`native-sample-${repeat + 1}.json`),
+          JSON.stringify({ summary, metrics, started, ended }, null, 2)
+        );
+        await info.attach('preview-performance-sample', {
+          contentType: 'application/json',
+          body: Buffer.from(JSON.stringify(summary)),
+        });
+        expect(
+          summary.valid,
+          'Full editor measurement identity, transport or visibility is invalid'
+        ).toBe(true);
+        await page.screenshot({
+          path: info.outputPath(`native-sample-${repeat + 1}.png`),
+          fullPage: false,
+        });
+      } finally {
+        await handle.evaluate((probe) => probe.stop()).catch(() => undefined);
+        await handle.dispose();
+      }
     } finally {
-      await handle.evaluate((probe) => probe.stop()).catch(() => undefined);
-      await handle.dispose();
+      await visibleCapture?.dispose();
     }
   }
 }
@@ -372,23 +418,33 @@ export async function measurePerformanceDrag(
     options.editor === 'native'
       ? '[data-preview-stage-canvas]'
       : '[data-ui="gallery.videoReview.manualPreview"] canvas[data-preview-front="true"]';
-  const visibleFixture = () =>
-    page.locator(previewSelector).evaluate((canvas: HTMLCanvasElement) => {
-      const context = canvas.getContext('2d');
-      if (!context || !canvas.width || !canvas.height) return false;
-      let colored = 0;
-      for (let row = 1; row < 5; row++)
-        for (let column = 1; column < 7; column++) {
-          const pixel = context.getImageData(
-            Math.floor((column * canvas.width) / 8),
-            Math.floor((row * canvas.height) / 6),
-            1,
-            1
-          ).data;
-          if (pixel[0]! + pixel[1]! + pixel[2]! > 80) colored++;
-        }
-      return colored >= 4;
-    });
+  const previewSurface = page.locator(previewSelector);
+  const readRaster = (width: number, height: number) =>
+    previewSurface.evaluate(
+      (canvas: HTMLCanvasElement, { width, height }) => {
+        if (!canvas.width || !canvas.height) return [];
+        const sample = document.createElement('canvas');
+        sample.width = width;
+        sample.height = height;
+        const context = sample.getContext('2d', { willReadFrequently: true });
+        if (!context) return [];
+        context.drawImage(canvas, 0, 0, width, height);
+        return [...context.getImageData(0, 0, width, height).data];
+      },
+      { width, height }
+    );
+  const visibleFixture = async () => {
+    const width = 8;
+    const pixels = await readRaster(width, 6);
+    if (!pixels.length) return false;
+    let colored = 0;
+    for (let row = 1; row < 5; row++)
+      for (let column = 1; column < 7; column++) {
+        const pixel = (row * width + column) * 4;
+        if (pixels[pixel]! + pixels[pixel + 1]! + pixels[pixel + 2]! > 80) colored++;
+      }
+    return colored >= 4;
+  };
   await expect
     .poll(visibleFixture, {
       message: 'Decoded performance fixture must be visible on the canvas before drag timing',
@@ -409,6 +465,7 @@ export async function measurePerformanceDrag(
       })),
     };
   }, previewSelector);
+  if (options.editor === 'gallery') await installGalleryPublicationObserver(page);
   const probe = await page.evaluateHandle(
     ({ selector, editor }) => {
       const target = document.querySelector(selector);
@@ -479,23 +536,15 @@ export async function measurePerformanceDrag(
         }
       };
       canvas?.addEventListener('sniptale-preview-frame', publish, { signal: controller.signal });
-      const fronts = new MutationObserver((records) => {
-        if (records.some((record) => record.type === 'childList' || record.oldValue !== 'true'))
-          publish();
-      });
-      if (host)
-        fronts.observe(host, {
-          subtree: true,
-          childList: true,
-          attributes: true,
-          attributeOldValue: true,
-          attributeFilter: ['data-preview-front'],
-        });
+      const stopPublications = host
+        ? window.sniptaleTestWatchGalleryPublications!(host, publish)
+        : undefined;
       const started = performance.now();
       const stop = () => {
+        const stopped = performance.now();
         controller.abort();
         geometry.disconnect();
-        fronts.disconnect();
+        stopPublications?.();
         clearTimeout(timeout);
         return {
           inputs,
@@ -503,7 +552,12 @@ export async function measurePerformanceDrag(
           publicationLatency,
           publications,
           releasedAt,
-          durationMs: performance.now() - started,
+          clockWindow: {
+            start: performance.timeOrigin + started,
+            end: performance.timeOrigin + stopped,
+          },
+          timeOrigin: performance.timeOrigin,
+          durationMs: stopped - started,
           valid:
             stage.isConnected &&
             stage === document.querySelector(stageSelector) &&
@@ -523,18 +577,57 @@ export async function measurePerformanceDrag(
     },
     { selector, editor: options.editor }
   );
+  const observeVisible = process.env['SNIPTALE_PREVIEW_PERFORMANCE_VISIBLE'] === '1';
+  const movements = observeVisible ? 12 : 60;
+  const pacingMs = observeVisible ? 140 : 16;
+  let visibleCapture: Awaited<ReturnType<typeof captureVisiblePreview>> | undefined;
   try {
     const x = before.x + before.width * 0.5,
       y = before.y + before.height * 0.5;
     await page.mouse.move(x, y);
     await page.mouse.down();
-    for (let step = 1; step <= 60; step++) {
-      await page.mouse.move(x + (70 * step) / 60, y + (35 * step) / 60);
-      await page.waitForTimeout(16);
+    const materialChanged: boolean[] = [];
+    const readInk = () =>
+      previewSurface.evaluate(async (canvas: HTMLCanvasElement) => {
+        // Keep enough detail for a short move of a thin border and return only its fingerprint.
+        const sample = new OffscreenCanvas(256, 144);
+        const context = sample.getContext('2d', { willReadFrequently: true });
+        if (!context) throw new Error('Drag preview pixels are unavailable.');
+        context.drawImage(canvas, 0, 0, sample.width, sample.height);
+        const pixels = context.getImageData(0, 0, sample.width, sample.height).data;
+        const digest = await crypto.subtle.digest('SHA-256', new Uint8Array(pixels));
+        return new Uint8Array(digest).join(',');
+      });
+    let previousInk: string | undefined;
+    if (observeVisible) {
+      visibleCapture = await captureVisiblePreview(page, previewSurface);
+      await page.waitForTimeout(150);
+      previousInk = await readInk();
+    }
+    for (let step = 1; step <= movements; step++) {
+      await page.mouse.move(x + (70 * step) / movements, y + (35 * step) / movements);
+      await page.waitForTimeout(pacingMs);
+      if (observeVisible) {
+        const ink = await readInk();
+        materialChanged.push(ink !== previousInk);
+        previousInk = ink;
+      }
     }
     await page.mouse.up();
     await page.waitForTimeout(1000);
     const metrics = await probe.evaluate((handle) => handle.stop());
+    const screen = await visibleCapture?.finish(metrics.clockWindow, undefined, {
+      includeFrameDigests: true,
+    });
+    const visibleDrag =
+      screen?.valid && screen.frameDigests && metrics.releasedAt !== null
+        ? measureVisibleDragSteps(
+            screen.frameDigests,
+            metrics.inputs.map((time) => metrics.timeOrigin + time),
+            metrics.timeOrigin + metrics.releasedAt,
+            materialChanged
+          )
+        : undefined;
     const after = await target.boundingBox();
     const authoredCommitted = await expect
       .poll(authoredGeometry, { message: 'Drag must commit authored geometry' })
@@ -569,8 +662,8 @@ export async function measurePerformanceDrag(
       protocol: {
         purpose: options.purpose,
         warmupMs: 2000,
-        movements: 60,
-        pacingMs: 16,
+        movements,
+        pacingMs,
         settlementMs: 1000,
       },
       environment,
@@ -585,6 +678,7 @@ export async function measurePerformanceDrag(
       ),
       geometryLatencyMs: performancePercentiles(metrics.geometryLatency),
       publicationLatencyMs: performancePercentiles(metrics.publicationLatency),
+      ...(observeVisible ? { visibleDrag: visibleDrag ?? { status: 'inconclusive' } } : {}),
       before,
       after,
       publicationObservedAfterLatestInput: metrics.publicationObservedAfterLatestInput,
@@ -603,5 +697,6 @@ export async function measurePerformanceDrag(
     await page.mouse.up().catch(() => undefined);
     await probe.evaluate((handle) => handle.stop()).catch(() => undefined);
     await probe.dispose();
+    await visibleCapture?.dispose();
   }
 }

@@ -5,7 +5,7 @@ import {
   createVideoClip,
 } from '../../../../features/video/project/timeline/project-meta.test.helpers';
 import { resolveVideoCompositionFrame } from '../../../../features/video/composition/timeline/frame';
-import { createVideoPreviewCompositionJoinRenderer } from './joins';
+import { createNativePreviewCompositionSession } from './joins';
 import type { PreviewSceneRenderInput } from './types';
 const materializer = vi.hoisted(() => ({ create: vi.fn() }));
 vi.mock('../../cache/materializer', () => ({
@@ -30,15 +30,17 @@ it('keeps retained windows on their existing materialized endpoint owner during 
   const dispose = vi.fn();
   materializer.create.mockReturnValue({
     canvas: sampled,
+    prepareFrame: vi.fn(async (input: PreviewSceneRenderInput) => ({
+      draw: () => sample(input.currentTime),
+      release: vi.fn(),
+    })),
     renderFrameWithPresentation: sample,
     renderFrame: vi.fn(),
     updateProject: vi.fn(() => true),
     dispose,
   });
   const acquire = vi.fn(async () => null);
-  const raw = vi.fn(async () => undefined);
-  const prepare = vi.fn(async (input: PreviewSceneRenderInput) => ({ input, release: vi.fn() }));
-  const owner = createVideoPreviewCompositionJoinRenderer(raw, prepare);
+  const owner = createNativePreviewCompositionSession();
   const input: PreviewSceneRenderInput = {
     project,
     currentTime: 1.5,
@@ -50,12 +52,10 @@ it('keeps retained windows on their existing materialized endpoint owner during 
     sourceRuntime: { selected: true, acquire },
   };
   const admission = await owner.prepare(input);
-  expect(admission?.input).toBe(input);
+  expect(admission?.input.preparedMaterialization).toBeDefined();
   expect(admission?.input.preparedFrame).toBeUndefined();
-  await owner.render(input);
-  expect(prepare).not.toHaveBeenCalled();
+  await owner.render(admission!.input);
   expect(acquire).not.toHaveBeenCalled();
-  expect(raw).not.toHaveBeenCalled();
   expect(sample.mock.calls[0]?.[0]).toBe(1.5);
   admission?.release();
   owner.dispose();

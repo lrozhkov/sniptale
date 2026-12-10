@@ -444,4 +444,115 @@ describe('pagePreparationHistory store', () => {
     'keeps undo state stable when DOM history targets are missing',
     verifyUndoSkipsMissingDomTargets
   );
+  it('stages a transaction snapshot before later mutations and preserves prior undo on cancel', () => {
+    const createDesignReviewSnapshot = (
+      comment: string | null
+    ): PagePreparationSessionSnapshot => ({
+      annotations: {
+        domRecords:
+          comment === null
+            ? []
+            : [
+                {
+                  annotationId: 1,
+                  creationOrder: 1,
+                  comment,
+                  markerNumber: 1,
+                  propertyChanges: [],
+                  evidence: {
+                    fileLabel: 'browser:button',
+                    frame: { kind: 'top-document' },
+                    locator: '#review-target',
+                    nodePosition: { x: 10, y: 20 },
+                    pageUrl: 'https://example.test/review',
+                    targetPath: 'button#review-target',
+                    targetSelector: 'button#review-target',
+                    targetText: 'Continue',
+                    viewport: { width: 1280, height: 720 },
+                  },
+                },
+              ],
+        frameOrders: [],
+        nextAnnotationId: comment === null ? 1 : 2,
+        nextMarkerNumber: comment === null ? 1 : 2,
+        nextCreationOrder: comment === null ? 1 : 2,
+        schemaVersion: 1,
+      },
+      frameSession: createFrameSnapshot('a'),
+    });
+
+    const snapshotA = createDesignReviewSnapshot('Comment A');
+    const snapshotB = createDesignReviewSnapshot('Comment B');
+    const snapshotC = createDesignReviewSnapshot(null);
+    const snapshotD = createDesignReviewSnapshot('Comment D');
+    const bridge = createSnapshotBridge(snapshotA);
+
+    bridge.setCurrentSnapshot(snapshotB);
+    expect(
+      bridge.store.commitEntry({ after: snapshotB, before: snapshotA, scope: 'design-review' })
+    ).toBe(true);
+    expect(bridge.store.getState('page-editing')).toMatchObject({ canUndo: true, canRedo: false });
+
+    // Cancel after staging leaves prior undo entry intact without adding a spurious entry.
+    expect(bridge.store.beginTransaction('clear-cancel', null, 'design-review')).toBe(true);
+    bridge.setCurrentSnapshot(snapshotC);
+    expect(bridge.store.stageTransaction('clear-cancel')).toBe(true);
+    bridge.store.cancelTransaction('clear-cancel');
+    bridge.setCurrentSnapshot(snapshotB);
+    expect(bridge.store.getState('page-editing')).toMatchObject({ canUndo: true, canRedo: false });
+    bridge.store.undo('page-editing');
+    expect(bridge.getCurrentSnapshot().annotations.domRecords[0]?.comment).toBe('Comment A');
+    bridge.store.redo('page-editing');
+    expect(bridge.getCurrentSnapshot().annotations.domRecords[0]?.comment).toBe('Comment B');
+
+    // Commit after staging uses the staged snapshot rather than a later intervening mutation.
+    expect(bridge.store.beginTransaction('clear-commit', null, 'design-review')).toBe(true);
+    bridge.setCurrentSnapshot(snapshotC);
+    expect(bridge.store.stageTransaction('clear-commit')).toBe(true);
+    bridge.setCurrentSnapshot(snapshotD);
+    expect(bridge.store.commitTransaction('clear-commit')).toBe(true);
+
+    bridge.store.undo('page-editing');
+    expect(bridge.getCurrentSnapshot().annotations.domRecords[0]?.comment).toBe('Comment B');
+    bridge.store.redo('page-editing');
+    expect(bridge.getCurrentSnapshot().annotations.domRecords).toEqual([]);
+  });
+
+  it('fences concurrent history mutations during exclusive transactions until settle/clear', () => {
+    const bridge = createSnapshotBridge();
+    const snapshotA = cloneSnapshot(bridge.getCurrentSnapshot());
+    const snapshotB = createSnapshot('b');
+
+    expect(
+      bridge.store.beginTransaction('exclusive-clear', null, 'design-review', { exclusive: true })
+    ).toBe(true);
+    expect(bridge.store.isTransactionFenced()).toBe(true);
+    expect(bridge.store.isTransactionFenced('design-review')).toBe(true);
+    expect(bridge.store.isTransactionFenced('annotation')).toBe(false);
+
+    // Concurrent transactions, deferred commits, and direct entries are blocked while fenced.
+    expect(bridge.store.beginTransaction('concurrent', null, 'design-review')).toBe(false);
+    expect(bridge.store.beginTransaction('concurrent-frame', null, 'annotation')).toBe(false);
+    expect(bridge.store.beginDeferredCommit('annotation')).toBeNull();
+    expect(bridge.store.commitEntry({ after: snapshotB, before: snapshotA })).toBe(false);
+    expect(bridge.store.resetScope('design-review')).toBe(false);
+
+    // Cancelling releases the fence.
+    bridge.store.cancelTransaction('exclusive-clear');
+    expect(bridge.store.isTransactionFenced()).toBe(false);
+    expect(bridge.store.beginTransaction('after-cancel', null, 'design-review')).toBe(true);
+    bridge.store.cancelTransaction('after-cancel');
+
+    // Clear (e.g. SPA navigation reset) also releases an active exclusive fence.
+    expect(
+      bridge.store.beginTransaction('exclusive-nav', null, 'design-review', { exclusive: true })
+    ).toBe(true);
+    expect(bridge.store.isTransactionFenced()).toBe(true);
+    bridge.store.clear();
+    expect(bridge.store.isTransactionFenced()).toBe(false);
+    expect(bridge.store.stageTransaction('exclusive-nav')).toBe(false);
+    expect(bridge.store.commitTransaction('exclusive-nav')).toBe(false);
+    expect(bridge.store.beginTransaction('post-nav', null, 'design-review')).toBe(true);
+    bridge.store.cancelTransaction('post-nav');
+  });
 });

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createManualPresentationOwner } from './preview-presentation-session';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
@@ -37,7 +37,10 @@ const io = vi.hoisted(() => ({
   decodedFrame:
     vi.fn<typeof import('./preview-presentation-frame').captureDecodedReviewPreviewFrame>(),
   dispose: vi.fn(),
-  presentation: vi.fn<typeof import('./preview-presentation').createReviewPreviewPresentation>(),
+  presentation:
+    vi.fn<
+      typeof import('../../workflows/video/preview-presentation').createReviewPreviewPresentation
+    >(),
 }));
 vi.mock('../../workflows/video-review/render-preview', () => ({
   createReviewPreviewRenderer: io.renderer,
@@ -72,14 +75,22 @@ vi.mock('./preview-presentation-frame', async (original) => {
         : actual.captureDecodedReviewPreviewFrame(...args),
   };
 });
-vi.mock('./preview-presentation', () => ({
+vi.mock('../../workflows/video/preview-presentation', () => ({
   createReviewPresentationPaintClock: () => ({}),
   createReviewPreviewPresentation: io.presentation.mockImplementation(() => ({
     dispose: vi.fn(),
     invalidate: vi.fn(),
     update: vi.fn(),
+    readyFrameCount: vi.fn(() => 12),
+    wake: vi.fn(),
+    withdraw: vi.fn(),
   })),
 }));
+
+beforeEach(() => {
+  // These partial renderer and source fixtures exercise the fallback owner.
+  vi.stubEnv('VITE_SNIPTALE_GALLERY_PREPARED_PREVIEW', '0');
+});
 
 afterEach(() => {
   io.renderer.mockClear();
@@ -404,6 +415,38 @@ it.each([true, false])('respects primary warm refusal without unowned fallback (
   owner.dispose();
 });
 
+it('preserves exact annotation inputs on playback refreshes and clears them on pause', () => {
+  const cancelWarmAnnotations = vi.fn();
+  io.renderer.mockReturnValue({
+    dispose: vi.fn(),
+    maximumInFlight: () => 2,
+    cancelWarmAnnotations,
+  });
+  const input = {
+    video: { current: null },
+    playing: true,
+    preferences: { renderer: 'gpu', frameRate: 'current', pausedQuality: 'same' },
+    pausedResultTime: 0,
+  };
+  const owner = createManualPresentationOwner(
+    (() => ({ input, placement: null })) as unknown as Parameters<
+      typeof createManualPresentationOwner
+    >[0],
+    vi.fn(),
+    vi.fn(),
+    vi.fn()
+  );
+  const description = {} as Parameters<typeof owner.update>[0];
+  owner.update(description, 1, false);
+  owner.update({ ...description }, 2, false);
+  expect(cancelWarmAnnotations).toHaveBeenLastCalledWith({ preserveCutInputs: true });
+
+  input.playing = false;
+  owner.update(description, 3, false);
+  expect(cancelWarmAnnotations).toHaveBeenLastCalledWith();
+  owner.dispose();
+});
+
 it('cancels annotation preparation on seek and resumes the source clock only after readiness', () => {
   const cancelWarm = vi.fn(),
     invalidate = vi.fn(),
@@ -414,7 +457,14 @@ it('cancels annotation preparation on seek and resumes the source clock only aft
     maximumInFlight: () => 2,
     cancelWarmAnnotations: cancelWarm,
   });
-  io.presentation.mockReturnValueOnce({ dispose: vi.fn(), invalidate, update: vi.fn() });
+  io.presentation.mockReturnValueOnce({
+    dispose: vi.fn(),
+    invalidate,
+    update: vi.fn(),
+    readyFrameCount: vi.fn(() => 12),
+    wake: vi.fn(),
+    withdraw: vi.fn(),
+  });
   const video = document.createElement('video');
   const input = {
     video: { current: video },
@@ -807,6 +857,9 @@ it('requires exact pose equality for recorded camera updates during GPU playback
     return {
       dispose: vi.fn(),
       invalidate: vi.fn(),
+      readyFrameCount: vi.fn(() => 12),
+      wake: vi.fn(),
+      withdraw: vi.fn(),
       update: vi.fn((next: { scene: unknown }) => {
         const scene = next.scene as Description;
         const adopted = lastScene
@@ -1160,10 +1213,12 @@ function isCapturedCursorFrame(value: unknown): value is Pick<RenderFrame, 'reco
 }
 
 async function captureCursorFrame(
-  hooks: Parameters<typeof import('./preview-presentation').createReviewPreviewPresentation>[0],
+  hooks: Parameters<
+    typeof import('../../workflows/video/preview-presentation').createReviewPreviewPresentation
+  >[0],
   ...args: Parameters<
     Parameters<
-      typeof import('./preview-presentation').createReviewPreviewPresentation
+      typeof import('../../workflows/video/preview-presentation').createReviewPreviewPresentation
     >[0]['capture']
   >
 ): Promise<{ value: Pick<RenderFrame, 'recordedCursorAt'>; release(): void }> {
@@ -1401,4 +1456,127 @@ it('supplies gated transition recordedCursorAt only for active two-sided recorde
 
   prep.release();
   owner.dispose();
+});
+
+it('publishes paused frames inside a cut without stalling while keeping playback cut positions pending', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const video = document.createElement('video');
+  Object.defineProperty(video, 'readyState', { configurable: true, value: 2 });
+  Object.defineProperty(video, 'videoWidth', { configurable: true, value: 160 });
+  Object.defineProperty(video, 'videoHeight', { configurable: true, value: 90 });
+  video.currentTime = 3;
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    drawImage: vi.fn(),
+  } as unknown as CanvasRenderingContext2D);
+
+  const renderPresentation = vi.fn(async (_prepared: unknown, frame: RenderFrame) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 160;
+    canvas.height = 90;
+    return {
+      canvas,
+      outputKind: 'canvas2d' as const,
+      release: vi.fn(),
+      generation: frame.generation,
+      sourceTime: frame.sourceTime,
+      resultTime: frame.resultTime,
+      captionConflicts: [],
+      geometry: null,
+      renderer: { backend: 'legacy' as const },
+    };
+  });
+  io.renderer.mockReturnValue({
+    dispose: vi.fn(),
+    maximumInFlight: () => 1,
+    prepare: vi.fn(async () => ({
+      generation: 1,
+      watermarkBounds: null,
+      allocationAssets: {
+        backgroundBitmap: null,
+        headerBitmap: null,
+        watermark: null,
+        previousWatermarkCache: null,
+      },
+      captionConflicts: [],
+      release: vi.fn(),
+    })),
+    renderPresentation,
+  } as unknown as ReturnType<typeof io.renderer>);
+
+  const cutPosition = {
+    epoch: 2,
+    mapRevision: 1,
+    resultTime: null,
+    source: null,
+    media: { sourceId: 'cut-source', time: 3 },
+  };
+  const input = {
+    sourceIdentity: 'cut-source',
+    video: { current: video },
+    host: { current: host },
+    playing: false,
+    preferences: { renderer: 'legacy', frameRate: 'current', pausedQuality: 'same' },
+    pausedSourceTime: 3,
+    pausedResultTime: 2,
+    readPosition: () => cutPosition,
+    sourceToResult: () => null,
+  };
+  const cut = { plans: [], blend: null, current: null, retry: vi.fn(), read: vi.fn(() => null) };
+  const report = vi.fn();
+  const owner = createManualPresentationOwner(
+    (() => ({ input, cut, placement: null })) as unknown as Parameters<
+      typeof createManualPresentationOwner
+    >[0],
+    report,
+    vi.fn(),
+    vi.fn()
+  );
+  const hooks = io.presentation.mock.lastCall![0];
+  const description: Description = {
+    renderer: 'legacy',
+    dimensions: { canonical: { width: 160, height: 90 }, backing: { width: 160, height: 90 } },
+    cameraTransform: undefined,
+    sourceTime: 3,
+    fps: 30,
+    scene: {
+      source: { width: 160, height: 90 },
+      background: { enabled: false },
+      zoomRegions: [],
+      comments: [],
+      keys: [],
+      clicks: [],
+    },
+  };
+  const signal = new AbortController().signal;
+  const request = { scene: description, generation: '1', quality: 'selected' as const, time: 2 };
+  try {
+    owner.update(description, 1, false);
+    const prepared = await hooks.prepare(request, signal);
+    try {
+      const captured = await hooks.capture(prepared.value, request.time, signal, request);
+      try {
+        const rendered = await hooks.render(prepared.value, captured.value, request, signal);
+        try {
+          hooks.publish(rendered.value, request);
+        } finally {
+          rendered.release();
+        }
+      } finally {
+        captured.release();
+      }
+    } finally {
+      prepared.release();
+    }
+    expect(renderPresentation).toHaveBeenCalledOnce();
+    expect(renderPresentation.mock.calls[0]![1]).toMatchObject({ sourceTime: 3, resultTime: 2 });
+    expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'ready' }));
+
+    input.playing = true;
+    owner.update(description, 2, false);
+    await expect(hooks.prepare({ ...request, generation: '2' }, signal)).rejects.toThrow();
+  } finally {
+    owner.dispose();
+    host.remove();
+  }
 });

@@ -41,6 +41,9 @@ interface Allocation extends Cost {
 
 /** Selects the managed backing cost of a publication canvas. */
 export type PreviewPublicationOutputKind = 'gpu-surface' | 'canvas2d';
+type PreviewRetainedPublicationKind = PreviewPublicationOutputKind | 'bitmap';
+export type PreviewQueuedFrames = 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
+export type PreviewQueuedOutput = 'surface' | 'image';
 
 /** Concrete dimensions come from preparation/admission, never from a quality multiplier. */
 export interface PreviewRenderAllocationInput {
@@ -48,9 +51,11 @@ export interface PreviewRenderAllocationInput {
     backing: Size;
     previousFront: Size | null;
     maximumInFlight?: 1 | 2 | 3 | 4;
+    maximumQueuedFrames?: PreviewQueuedFrames;
+    queuedOutput?: PreviewQueuedOutput;
     outputKind?: PreviewPublicationOutputKind;
-    previousFrontKind?: PreviewPublicationOutputKind;
-    /** Total retired GPU provider storage, including its front; zero excludes the current provider. */
+    previousFrontKind?: PreviewRetainedPublicationKind;
+    /** Retired provider storage includes a GPU surface front. A bitmap front is separate. */
     previousProviderBytes?: number;
   };
   admission: {
@@ -123,13 +128,13 @@ function canvas(role: string, size: Size): Allocation {
 function publicationCanvas(
   role: string,
   size: Size,
-  kind: PreviewPublicationOutputKind = 'canvas2d'
+  kind: PreviewRetainedPublicationKind = 'canvas2d'
 ): Allocation {
   return { role, bytes: integer(pixels(size) * (kind === 'gpu-surface' ? 8 : 4)), canvases: 1 };
 }
 function retainedPublication(
   previousFront: Size | null,
-  previousFrontKind: PreviewPublicationOutputKind = 'canvas2d',
+  previousFrontKind: PreviewRetainedPublicationKind = 'canvas2d',
   previousProviderBytes = 0
 ): Allocation[] {
   integer(previousProviderBytes, true);
@@ -139,6 +144,8 @@ function retainedPublication(
   }
   const front = publicationCanvas('publication-front', previousFront, previousFrontKind);
   if (!previousProviderBytes) return [front];
+  if (previousFrontKind === 'bitmap')
+    return [front, bytes('publication-retired-provider', previousProviderBytes)];
   if (previousFrontKind !== 'gpu-surface' || previousProviderBytes < front.bytes)
     throw new Error('Invalid preview allocation graph');
   const extra = previousProviderBytes - front.bytes;
@@ -322,15 +329,23 @@ export function calculatePreviewRenderAllocation(input: PreviewRenderAllocationI
     ...optionalCanvas('watermark-cache', input.assets.watermark?.cache ?? null),
     ...annotationSources(input.assets.annotationSourceBytes),
   ];
+  const capacity = input.publication.maximumQueuedFrames ?? input.publication.maximumInFlight ?? 1;
+  const backing = input.publication.backing;
+  const staging =
+    input.publication.queuedOutput === 'image'
+      ? [
+          bytes('publication-ready-image', pixels(backing) * 4 * capacity),
+          ...Array.from({ length: 2 }, () =>
+            publicationCanvas('publication-work', backing, 'gpu-surface')
+          ),
+          ...Array.from({ length: 2 }, () => canvas('publication-display', backing)),
+        ]
+      : Array.from({ length: capacity }, () =>
+          publicationCanvas('publication-staging', backing, input.publication.outputKind)
+        );
   const retained = [
     ...front,
-    ...Array.from({ length: input.publication.maximumInFlight ?? 1 }, () =>
-      publicationCanvas(
-        'publication-staging',
-        input.publication.backing,
-        input.publication.outputKind
-      )
-    ),
+    ...staging,
     ...admitted,
     ...assets,
     ...optionalCanvas('preview-transition-source', input.scene.transitionRaster),
@@ -426,8 +441,8 @@ export function calculatePreviewRenderAllocation(input: PreviewRenderAllocationI
 /** Discovery describes only resources whose dimensions or storage size are already known. */
 export interface PreviewPreparationAllocationInput {
   previousFront: Size | null;
-  previousFrontKind?: PreviewPublicationOutputKind;
-  /** Total retired GPU provider storage, including the previous front. */
+  previousFrontKind?: PreviewRetainedPublicationKind;
+  /** Total retired GPU provider storage, separate from a bitmap front. */
   previousProviderBytes?: number;
   retainedCamera: Capture | null;
   retainedTransition?: readonly [Capture, Capture] | null;
@@ -480,13 +495,15 @@ export interface PreviewRuntimeAllocationInput {
   sourceTime: number;
   cameraTransform?: QuickEditCameraTransform;
   maximumInFlight?: 1 | 2 | 3 | 4;
+  maximumQueuedFrames?: PreviewQueuedFrames;
+  queuedOutput?: PreviewQueuedOutput;
   sourceAllocationBytes: number | null;
   sourceBacking: Size;
   camera: { retainedBytes: number | null; activeBytes: number | null };
   transitionBytes: readonly [number, number] | null;
   previousFront: Size | null;
   outputKind?: PreviewPublicationOutputKind;
-  previousFrontKind?: PreviewPublicationOutputKind;
+  previousFrontKind?: PreviewRetainedPublicationKind;
   /** Total retired GPU provider storage; omit storage already counted for the current provider. */
   previousProviderBytes?: number;
   assets: PreviewRenderAllocationInput['assets'];
@@ -698,6 +715,8 @@ export function resolvePreviewRenderAllocation(
         ? {}
         : { previousProviderBytes: input.previousProviderBytes }),
       ...(input.maximumInFlight ? { maximumInFlight: input.maximumInFlight } : {}),
+      ...(input.maximumQueuedFrames ? { maximumQueuedFrames: input.maximumQueuedFrames } : {}),
+      ...(input.queuedOutput ? { queuedOutput: input.queuedOutput } : {}),
     },
     admission: {
       source: frameCapture(input.sourceAllocationBytes),

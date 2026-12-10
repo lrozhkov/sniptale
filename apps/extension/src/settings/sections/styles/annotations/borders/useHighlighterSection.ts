@@ -13,16 +13,20 @@ type HighlighterSectionStatus = Pick<
 type HighlighterPresetViewState = {
   editingPreset: BorderPreset | undefined;
   isEditorOpen: boolean;
+  isSaving?: boolean;
 };
 type HighlighterSectionActions = ReturnType<typeof createHighlighterCrudActions> &
   ReturnType<typeof createHighlighterOrderingActions>;
 type HighlighterSettingsActions = ReturnType<typeof createHighlighterSettingsActions>;
 type HighlighterSectionPublicActions = HighlighterSectionActions &
-  Pick<HighlighterSettingsActions, 'handleSetDefaultPreset' | 'handleTogglePresetEnabled'>;
+  Pick<
+    HighlighterSettingsActions,
+    'handleSetDefaultPreset' | 'handleTogglePresetEnabled' | 'handleUpdateDefaultEffectMode'
+  >;
 
 export type HighlighterPresetController = HighlighterPresetViewState &
   HighlighterSectionPublicActions;
-export type HighlighterEffectActions = Pick<
+type HighlighterEffectActions = Pick<
   HighlighterSettingsActions,
   'handleUpdateBlurSettings' | 'handleUpdateFocusSettings'
 >;
@@ -36,11 +40,13 @@ export function useHighlighterSection(): HighlighterSectionController {
   const persistenceState = useHighlighterSectionState();
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [editingPreset, setEditingPreset] = useState<BorderPreset | undefined>(undefined);
+  const [isSaving, setIsSaving] = useState(false);
 
   const crudActions = createHighlighterCrudActions({
     ...persistenceState,
     setEditingPreset,
     setIsEditorOpen,
+    setIsSaving,
   });
   const orderingActions = createHighlighterOrderingActions({
     ...persistenceState,
@@ -50,10 +56,12 @@ export function useHighlighterSection(): HighlighterSectionController {
   const presets = {
     editingPreset,
     isEditorOpen,
+    isSaving,
     ...crudActions,
     ...orderingActions,
     handleSetDefaultPreset: settingsActions.handleSetDefaultPreset,
     handleTogglePresetEnabled: settingsActions.handleTogglePresetEnabled,
+    handleUpdateDefaultEffectMode: settingsActions.handleUpdateDefaultEffectMode,
   };
 
   return {

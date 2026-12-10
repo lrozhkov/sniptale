@@ -4,6 +4,14 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, expect, it, vi } from 'vitest';
+import {
+  createFloatingFocusOwner,
+  type FloatingFocusOwner,
+} from '@sniptale/ui/floating-interactions/focus-owner';
+import {
+  FloatingFocusOwnerProvider,
+  useFloatingFocusOwner,
+} from '../../../composition/frame-annotation-controls/popover/hooks';
 import { useEditorVectorLibrarySession } from '../../application/vector-elements/context';
 
 type FloatingToolRailProps = {
@@ -339,5 +347,30 @@ it('retains one library session across surface changes and disposes it only with
   await act(async () => reopened.render(<EditorFloatingWorkspace hasImage />));
   expect(sessions.at(-1)).not.toBe(session);
   await act(async () => reopened.unmount());
+  container.remove();
+});
+
+it('inherits the ancestor floating focus owner provided by the editor shell', async () => {
+  const focusOwner = createFloatingFocusOwner({
+    getModalityRoot: () => document.documentElement,
+  });
+  let observedOwner: FloatingFocusOwner | null = null;
+  function FocusProbe() {
+    observedOwner = useFloatingFocusOwner();
+    return <div data-ui="mock.focus-probe" />;
+  }
+  mocks.toolRail.mockImplementation(() => <FocusProbe />);
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <FloatingFocusOwnerProvider focusOwner={focusOwner}>
+        <EditorFloatingWorkspace hasImage />
+      </FloatingFocusOwnerProvider>
+    )
+  );
+  expect(observedOwner).toBe(focusOwner);
+  await act(async () => root.unmount());
   container.remove();
 });

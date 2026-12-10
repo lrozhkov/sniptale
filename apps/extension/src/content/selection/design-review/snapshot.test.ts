@@ -161,3 +161,16 @@ it('keeps computed visual values for original variables and overridden original 
   expect(values.find((item) => item.property === 'font-family')?.value).toBe('Arial');
   expect(values.find((item) => item.property === 'width')?.value).toBe('400px');
 });
+
+it('retains authored inline text metric units before any inspector edit', () => {
+  const element = appendVisible(document.createElement('p'));
+  element.style.lineHeight = '1.5';
+  element.style.letterSpacing = '-0.025em';
+  const snapshot = readPageStyleSelectionSnapshot(element);
+  expect(snapshot?.patch.declarations).toEqual(
+    expect.arrayContaining([
+      { property: 'line-height', value: '1.5' },
+      { property: 'letter-spacing', value: '-0.025em' },
+    ])
+  );
+});

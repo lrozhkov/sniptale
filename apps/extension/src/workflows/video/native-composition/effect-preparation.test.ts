@@ -15,11 +15,7 @@ import {
   createVideoClip,
 } from '../../../features/video/project/timeline/project-meta.test.helpers';
 import { resolveVideoCompositionFrame } from '../../../features/video/composition/timeline/frame';
-const io = vi.hoisted(() => ({ next: vi.fn(), resolve: vi.fn(), wrap: vi.fn() }));
-vi.mock('./frame-plan', () => ({
-  resolveUpcomingNativeEffectOnset: io.next,
-  resolveUpcomingNativeEffect: io.resolve,
-}));
+const io = vi.hoisted(() => ({ wrap: vi.fn() }));
 vi.mock('./gpu-preview-layers', () => ({ buildNativeGpuEffectLayer: io.wrap }));
 class Bitmap implements ImageBitmap {
   close = vi.fn();
@@ -103,13 +99,6 @@ function fixture() {
     logical: { width: 8, height: 4 },
     output: { width: 8, height: 4 },
   };
-  io.next.mockReturnValue({
-    clipId: 'annotation',
-    effectInstanceId: 'annotation',
-    onset: 2,
-    time: candidate.time,
-  });
-  io.resolve.mockReturnValue(candidate);
   io.wrap.mockImplementation(({ frame }) => ({
     source: frame.source,
     rect: { x: 0, y: 0, width: 8, height: 4 },
@@ -160,6 +149,9 @@ function fixture() {
     preparePipelines,
   };
   const owner = createNativeEffectPreparation(create);
+  const declared = { ...candidate, startupBatch: [candidate] };
+  const start = (request = input, signal = contextController.signal, plan = declared) =>
+    owner.start(request, provider, plan, signal);
   return {
     owner,
     primary,
@@ -173,82 +165,68 @@ function fixture() {
     packet,
     provider,
     preparePipelines,
-    candidate,
+    candidate: declared,
+    start,
   };
 }
-it('prepares on the actual provider once and releases packet pixels before compilation settles', async () => {
+
+it('executes the declared sample once and releases packet pixels before compilation settles', async () => {
   const f = fixture();
   const compile = Promise.withResolvers<void>();
   f.preparePipelines.mockImplementation(() => compile.promise);
-  f.owner.update(f.input, f.provider);
+  const execution = f.start();
   await vi.waitFor(() => expect(f.preparePipelines).toHaveBeenCalledOnce());
   expect(f.bitmap.close).toHaveBeenCalledOnce();
-  f.owner.update(
-    { ...f.input, effectPreparation: { context: f.context, project: f.input.project, time: 1.1 } },
-    f.provider
-  );
-  expect(io.resolve).toHaveBeenCalledOnce();
-  expect(io.resolve.mock.calls[0]![0].project).toBe(f.input.effectPreparation!.project);
+  expect(f.start()).toBeUndefined();
   expect(f.create).toHaveBeenCalledExactlyOnceWith(document);
-  expect(f.input.effectRuntimeExecutor).toHaveBeenCalledOnce();
   expect(f.primary.preload).toHaveBeenCalledOnce();
   f.frameController.abort();
   expect(f.executor.dispose).not.toHaveBeenCalled();
   compile.resolve();
-  await vi.waitFor(() => expect(f.executor.dispose).toHaveBeenCalledOnce());
+  await execution;
+  expect(f.executor.dispose).toHaveBeenCalledOnce();
   f.owner.dispose();
 });
-it.each(['context', 'onset', 'dispose'] as const)(
-  'closes late isolated output after %s retirement without compiling it',
+
+it.each(['deadline', 'dispose'] as const)(
+  'closes late isolated output after %s without compiling it',
   async (reason) => {
     const f = fixture();
     const response = Promise.withResolvers<EffectRuntimeGpuPlanResult>();
     f.executor.prepareGpuFrame.mockReturnValue(response.promise);
-    f.owner.update(f.input, f.provider);
+    const execution = f.start();
     await vi.waitFor(() => expect(f.executor.prepareGpuFrame).toHaveBeenCalledOnce());
-    if (reason === 'context') f.contextController.abort();
-    if (reason === 'dispose') f.owner.dispose();
-    if (reason === 'onset') {
-      io.next.mockReturnValue(null);
-      f.owner.update(
-        {
-          ...f.input,
-          effectPreparation: { context: f.context, project: f.input.project, time: 2 },
-        },
-        f.provider
-      );
-    }
+    if (reason === 'deadline') f.contextController.abort();
+    else f.owner.dispose();
     expect(f.executor.dispose).toHaveBeenCalledOnce();
     response.resolve(f.packet(f.executor.prepareGpuFrame.mock.calls[0]![0]));
-    await vi.waitFor(() => expect(f.bitmap.close).toHaveBeenCalledOnce());
+    await execution;
+    expect(f.bitmap.close).toHaveBeenCalledOnce();
     expect(f.preparePipelines).not.toHaveBeenCalled();
     f.owner.dispose();
   }
 );
-it('does not retry a failed event and refuses a packet above the existing 128 MiB bound', async () => {
+
+it('rejects a packet above the existing 128 MiB bound', async () => {
   const f = fixture();
   const bitmaps = Array.from({ length: 17 }, () => new Bitmap(1904, 1072));
   f.executor.prepareGpuFrame.mockImplementation(async (request) => f.packet(request, bitmaps));
-  f.owner.update(f.input, f.provider);
-  await vi.waitFor(() => expect(f.executor.dispose).toHaveBeenCalledOnce());
-  f.owner.update(f.input, f.provider);
-  expect(io.resolve).toHaveBeenCalledOnce();
-  expect(f.create).toHaveBeenCalledOnce();
+  await f.start();
+  expect(f.executor.dispose).toHaveBeenCalledOnce();
   expect(f.preparePipelines).not.toHaveBeenCalled();
   for (const bitmap of bitmaps) expect(bitmap.close).toHaveBeenCalledOnce();
   f.owner.dispose();
 });
-it.each(['untrusted', 'paused', 'cache', 'legacy'] as const)(
-  'does not evaluate a prospective graph for %s consumers',
+
+it.each(['untrusted', 'expired', 'legacy'] as const)(
+  'does not start an executor for %s requests',
   (kind) => {
     const f = fixture();
     const owner = kind === 'untrusted' ? createNativeEffectPreparation() : f.owner;
     const input = { ...f.input };
-    if (kind === 'paused') delete input.effectPreparation;
-    if (kind === 'cache') input.previewMode = 'cache';
+    if (kind === 'expired') f.contextController.abort();
     if (kind === 'legacy') input.previewRenderer = 'legacy';
-    owner.update(input, f.provider);
-    expect(io.next).not.toHaveBeenCalled();
+    expect(owner.start(input, f.provider, f.candidate, f.contextController.signal)).toBe(false);
     expect(f.create).not.toHaveBeenCalled();
     expect(f.input.effectRuntimeExecutor).not.toHaveBeenCalled();
     owner.dispose();
@@ -256,68 +234,21 @@ it.each(['untrusted', 'paused', 'cache', 'legacy'] as const)(
   }
 );
 
-it('retires an outstanding compilation without retaining pixels or awaiting its settlement', async () => {
+it('retains the physical executor slot until a cancelled compilation settles', async () => {
   const f = fixture();
   const compile = Promise.withResolvers<void>();
-  f.preparePipelines.mockReturnValue(compile.promise);
-  f.owner.update(f.input, f.provider);
+  f.preparePipelines.mockReturnValueOnce(compile.promise);
+  const execution = f.start();
   await vi.waitFor(() => expect(f.preparePipelines).toHaveBeenCalledOnce());
   const signal = f.preparePipelines.mock.calls[0]![0].signal;
   expect(f.bitmap.close).toHaveBeenCalledOnce();
   f.contextController.abort();
   expect(signal.aborted).toBe(true);
   expect(f.executor.dispose).toHaveBeenCalledOnce();
+  expect(f.start(f.input, new AbortController().signal)).toBeUndefined();
   compile.reject(new Error('retired compilation'));
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(f.input.effectRuntimeExecutor).toHaveBeenCalledOnce();
+  await execution;
   expect(f.primary.dispose).not.toHaveBeenCalled();
-  f.owner.dispose();
-});
-
-it('keeps one flight when publication-anchor and CSS sizes change under a fixed semantic raster', async () => {
-  const f = fixture();
-  const gate = Promise.withResolvers<void>();
-  f.input.previewRasterSize = { width: 1904, height: 1072 };
-  f.executor.prepareGpuFrame.mockImplementation(async (request) => {
-    await gate.promise;
-    return f.packet(request, [new Bitmap()]);
-  });
-  f.owner.update(f.input, f.provider);
-  await vi.waitFor(() => expect(f.executor.prepareGpuFrame).toHaveBeenCalledOnce());
-  try {
-    f.input.canvas.width = 1904;
-    f.input.canvas.height = 1072;
-    f.input.stage = document.createElement('div');
-    Object.defineProperties(f.input.stage, {
-      clientWidth: { value: 782 },
-      clientHeight: { value: 440 },
-    });
-    f.owner.update(f.input, f.provider);
-    expect(f.executor.dispose).not.toHaveBeenCalled();
-    expect(f.create).toHaveBeenCalledOnce();
-    expect(io.resolve).toHaveBeenCalledOnce();
-  } finally {
-    f.owner.dispose();
-    gate.resolve();
-  }
-});
-
-it('uses hydrated data with stable authored identity and one attempt per event', async () => {
-  const f = fixture();
-  const hydrated = { ...f.input.project, fps: 24 };
-  const preparation = { context: f.context, project: hydrated, time: 1.1 };
-  f.owner.update({ ...f.input, effectPreparation: preparation }, f.provider);
-  await vi.waitFor(() => expect(f.preparePipelines).toHaveBeenCalledOnce());
-  expect(io.resolve.mock.calls[0]![0].project).toBe(hydrated);
-  expect(io.next.mock.calls[0]![0]).toBe(hydrated);
-  expect(f.context.project).not.toBe(hydrated);
-  f.owner.update(
-    { ...f.input, effectPreparation: { ...preparation, project: { ...hydrated }, time: 1.2 } },
-    f.provider
-  );
-  expect(io.resolve).toHaveBeenCalledOnce();
-  expect(f.create).toHaveBeenCalledOnce();
   f.owner.dispose();
 });
 
@@ -330,12 +261,10 @@ it.each(['getter', 'object'] as const)(
       expect(f.primary.preload).toHaveBeenCalledOnce();
       return f.executor;
     });
-    f.owner.update(f.input, f.provider);
-    await vi.waitFor(() => expect(f.preparePipelines).toHaveBeenCalledOnce());
-    f.owner.update(f.input, f.provider);
+    await f.start();
+    expect(f.preparePipelines).toHaveBeenCalledOnce();
     expect(f.primary.preload).toHaveBeenCalledOnce();
     expect(f.primary.renderFrame).not.toHaveBeenCalled();
-    f.contextController.abort();
     f.owner.dispose();
     expect(f.primary.dispose).not.toHaveBeenCalled();
   }
@@ -355,38 +284,12 @@ it.each(['getter', 'preload', 'missing'] as const)(
       });
     if (kind === 'missing')
       f.input.effectRuntimeExecutor = { dispose: vi.fn(), renderFrame: vi.fn() };
-    expect(() => f.owner.update(f.input, f.provider)).not.toThrow();
-    await vi.waitFor(() => expect(f.preparePipelines).toHaveBeenCalledOnce());
+    await f.start();
+    expect(f.preparePipelines).toHaveBeenCalledOnce();
     expect(f.primary.dispose).not.toHaveBeenCalled();
     f.owner.dispose();
   }
 );
-
-it('preloads only accepted candidates and permits a new context to retry readiness', async () => {
-  const f = fixture();
-  io.resolve.mockReturnValueOnce(null);
-  f.owner.update(f.input, f.provider);
-  expect(f.primary.preload).not.toHaveBeenCalled();
-  f.owner.update(f.input, f.provider);
-  expect(f.primary.preload).not.toHaveBeenCalled();
-  const controller = new AbortController();
-  const input = {
-    ...f.input,
-    effectPreparation: {
-      context: { project: f.input.project, signal: controller.signal },
-      project: f.input.project,
-      time: 1.1,
-    },
-  };
-  f.owner.update(input, f.provider);
-  await vi.waitFor(() => expect(f.primary.preload).toHaveBeenCalledOnce());
-  controller.abort();
-  f.owner.update(input, f.provider);
-  expect(f.primary.preload).toHaveBeenCalledOnce();
-  f.owner.dispose();
-  f.owner.update(f.input, f.provider);
-  expect(f.primary.preload).toHaveBeenCalledOnce();
-});
 
 it('prepares four startup bitmap frames through the primary capability', async () => {
   const f = fixture();
@@ -394,7 +297,6 @@ it('prepares four startup bitmap frames through the primary capability', async (
     ...f.candidate,
     plan: { ...f.candidate.plan, effectInstanceId: index ? 'startup-' + index : 'annotation' },
   }));
-  io.resolve.mockReturnValue({ ...f.candidate, startupBatch: entries });
   const bitmaps: Bitmap[] = [];
   const warm: EffectRuntimeSandboxExecutor = {
     maximumWarmFrames: 4,
@@ -424,13 +326,17 @@ it('prepares four startup bitmap frames through the primary capability', async (
   Object.assign(f.primary, { createWarmExecutor: vi.fn(() => warm) });
   const compilation = Promise.withResolvers<void>();
   f.preparePipelines.mockImplementation(() => compilation.promise);
-  f.owner.update(f.input, f.provider);
+  const execution = f.start(f.input, f.contextController.signal, {
+    ...f.candidate,
+    startupBatch: entries,
+  });
   await vi.waitFor(() => expect(f.preparePipelines).toHaveBeenCalledTimes(4));
   expect(f.create).not.toHaveBeenCalled();
   expect(warm.prepareGpuFrame).toHaveBeenCalledTimes(4);
   expect(bitmaps).toHaveLength(4);
   for (const bitmap of bitmaps) expect(bitmap.close).toHaveBeenCalledOnce();
   compilation.resolve();
+  await execution;
   f.owner.dispose();
   expect(warm.dispose).toHaveBeenCalledOnce();
 });

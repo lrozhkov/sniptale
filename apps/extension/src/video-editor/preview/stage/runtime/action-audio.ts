@@ -1,3 +1,4 @@
+import { readAudioContextOutputDelay } from '../../../../workflows/video-review/audio-playback-engine';
 import type { RecordingProjectActionAudioSource } from '../../../../workflows/video-review/recording-action-audio';
 import { browserRuntime } from '@sniptale/platform/browser/runtime';
 import {
@@ -18,6 +19,7 @@ export function createProjectActionAudioRuntime() {
     audition: runtime.audition.bind(runtime),
     close: runtime.close.bind(runtime),
     reset: runtime.reset.bind(runtime),
+    readOutputDelay: runtime.readOutputDelay.bind(runtime),
   };
 }
 
@@ -391,6 +393,10 @@ class ProjectActionAudioRuntime {
       await this.close();
     }
   }
+  readOutputDelay() {
+    return this.playing ? readAudioContextOutputDelay(this.context) : undefined;
+  }
+
   async close() {
     this.disposed = true;
     this.playing = false;

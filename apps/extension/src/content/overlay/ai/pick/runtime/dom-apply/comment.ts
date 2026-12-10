@@ -65,6 +65,27 @@ function resolveCommentTarget(rowElement: HTMLElement, codeAttribute: 'author' |
   return rowElement.querySelector(`[__code="${codeAttribute}"], ${modernSelector}`);
 }
 
+export function resolveCommentHistoryTarget(rowElement: HTMLElement, columnName: string) {
+  const code = resolveCommentCodeAttribute(columnName);
+  if (!code) return null;
+  const target = resolveCommentTarget(rowElement, code);
+  if (!target) return null;
+  if (code === 'text') {
+    const iframe = target.querySelector('iframe');
+    if (iframe) {
+      try {
+        const body = iframe.contentDocument?.body;
+        if (body) return body;
+      } catch {
+        // An inaccessible frame may still have a local editable fallback.
+      }
+      const editable = rowElement.querySelector<HTMLElement>('[contenteditable="true"]');
+      if (editable) return editable;
+    }
+  }
+  return target as HTMLElement;
+}
+
 export function applyCommentEdit(
   rowElement: HTMLElement,
   columnName: string,

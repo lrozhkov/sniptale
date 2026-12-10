@@ -16,6 +16,7 @@ import {
   SelectField,
   TextareaField,
 } from '../../ui/compact-inspector-controls';
+import { TextWithOverflowHint } from '../../ui/compact-inspector-controls/overflow-hint';
 import { ReviewInspectorSections, type ReviewInspectorSection } from './inspector-sections';
 import { SpeechTranscriptionModelField } from './speech-profile';
 import { ReviewTextPhrase } from './speech-phrase';
@@ -239,9 +240,7 @@ function RecognitionRelatedText(props: {
           disabled={props.disabled}
           onClick={() => props.onSelect(fragment.id)}
         >
-          <span className="block truncate" title={fragment.text}>
-            {fragment.text}
-          </span>
+          <TextWithOverflowHint className="block truncate" text={fragment.text} />
         </ReviewButton>
       ))}
       {props.fragments.length > limit && (

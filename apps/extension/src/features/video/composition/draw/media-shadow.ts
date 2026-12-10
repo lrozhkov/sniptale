@@ -13,7 +13,7 @@ interface VideoMediaShadowFrame {
   y: number;
 }
 
-/** Direction is camera-local; this painter retains the receiver viewport/raster transform. */
+/** Direction is camera-local. A false result means no shadow was painted. */
 export function drawMediaFrameShadow(
   context: CanvasRenderingContext2D,
   shadowIntensity: number | undefined,
@@ -25,10 +25,10 @@ export function drawMediaFrameShadow(
   color?: string,
   cornerRadius = 0,
   localDirection?: CameraShadowVector
-) {
+): boolean {
   const shadow = resolveVideoMediaShadowParams(shadowIntensity, displayScale, shadowMode, camera);
   if (!shadow) {
-    return;
+    return false;
   }
 
   if (localDirection) {
@@ -42,23 +42,24 @@ export function drawMediaFrameShadow(
       frame.width + bleed * 2 > MAX_VIDEO_PROJECT_DIMENSION ||
       frame.height + bleed * 2 > MAX_VIDEO_PROJECT_DIMENSION
     )
-      return;
+      return false;
   }
   context.save();
-  if (color !== undefined) {
-    shadow.color = color;
-    context.globalAlpha *= Math.max(0, Math.min(100, shadowIntensity ?? 0)) / 100;
-  }
-  if (shadow.paint.kind === 'outer-shadow') {
-    drawOuterMediaFrameShadow(
-      context,
-      shadow,
-      frame,
-      appearance,
-      cornerRadius,
-      localDirection !== undefined
-    );
-  } else {
+  try {
+    if (color !== undefined) {
+      shadow.color = color;
+      context.globalAlpha *= Math.max(0, Math.min(100, shadowIntensity ?? 0)) / 100;
+    }
+    if (shadow.paint.kind === 'outer-shadow') {
+      return drawOuterMediaFrameShadow(
+        context,
+        shadow,
+        frame,
+        appearance,
+        cornerRadius,
+        localDirection !== undefined
+      );
+    }
     context.shadowBlur = shadow.blur;
     context.shadowColor = shadow.color;
     context.shadowOffsetX = shadow.offsetX;
@@ -69,8 +70,10 @@ export function drawMediaFrameShadow(
       context.roundRect(frame.x, frame.y, frame.width, frame.height, cornerRadius);
       context.fill();
     } else context.fillRect(frame.x, frame.y, frame.width, frame.height);
+    return true;
+  } finally {
+    context.restore();
   }
-  context.restore();
 }
 
 function drawOuterMediaFrameShadow(
@@ -80,7 +83,7 @@ function drawOuterMediaFrameShadow(
   appearance?: CameraAppearance,
   cornerRadius = 0,
   optionalDirectional = false
-): void {
+): boolean {
   const bleed = Math.ceil(shadow.blur + Math.abs(shadow.offsetX) + Math.abs(shadow.offsetY) + 2);
   let lease: ReturnType<typeof acquireVideoCompositionBuffer>;
   try {
@@ -91,13 +94,13 @@ function drawOuterMediaFrameShadow(
     );
   } catch (error) {
     if (!optionalDirectional) throw error;
-    return;
+    return false;
   }
   const maskCanvas = lease?.canvas;
   const maskContext = maskCanvas?.getContext('2d');
   if (!maskCanvas || !maskContext) {
     lease?.release();
-    return;
+    return false;
   }
 
   const fillMaskFrame = () => {
@@ -136,6 +139,7 @@ function drawOuterMediaFrameShadow(
     maskContext.fillStyle = 'rgba(0, 0, 0, 1)';
     fillMaskFrame();
     context.drawImage(maskCanvas, frame.x - bleed, frame.y - bleed);
+    return true;
   } finally {
     maskContext.restore();
     lease!.release();

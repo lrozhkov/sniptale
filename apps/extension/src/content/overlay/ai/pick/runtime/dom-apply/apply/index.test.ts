@@ -82,6 +82,23 @@ function appendCommentFixture() {
 }
 
 describe('ai-pick dom-apply apply flow', () => {
+  it('counts absent field and table targets without editing other elements', () => {
+    const unrelated = document.createElement('p');
+    unrelated.textContent = 'Unchanged';
+    document.body.append(unrelated);
+    const result = applyAIChanges(buildTree(), [
+      {
+        type: 'field',
+        fieldId: 'field-row-dynamic-field',
+        fieldName: 'Стоимость',
+        newValue: 'New',
+      },
+      { type: 'tableRow', rowId: 'comment-comment$104306031', columnEdits: { Текст: 'New' } },
+    ]);
+    expect(result).toEqual({ appliedCount: 0, notFoundCount: 2 });
+    expect(unrelated.textContent).toBe('Unchanged');
+  });
+
   it('updates field and table-row targets while preserving structure', () => {
     const { field, link } = appendDynamicFieldFixture();
     const { fieldText } = appendCommentFixture();

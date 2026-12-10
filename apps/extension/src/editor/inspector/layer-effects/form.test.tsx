@@ -11,9 +11,6 @@ const mockUi = vi.hoisted(() => ({
     if (props['value'] === 0.1) return 0.3;
     return 0.5;
   },
-  nextRangeValue(props: Record<string, unknown>) {
-    return String(mockUi.nextNumericValue(props));
-  },
 }));
 
 vi.mock('../../../platform/i18n', async (importOriginal) => ({
@@ -32,32 +29,22 @@ vi.mock('../../chrome/ui', async (importOriginal) => ({
       {String(props['label'])}
     </button>
   ),
-  CompactRange: (props: Record<string, unknown>) => (
+}));
+
+vi.mock('../../../ui/compact-inspector-controls/numeric-preview', () => ({
+  PreviewNumericRow: (props: {
+    value: number;
+    min: number;
+    max: number;
+    label: string;
+    onChange(value: number): void;
+  }) => (
     <button
       type="button"
       data-kind="range"
-      onClick={() =>
-        (
-          props['onChange'] as ((event: { currentTarget: { value: string } }) => void) | undefined
-        )?.({
-          currentTarget: { value: mockUi.nextRangeValue(props) },
-        })
-      }
+      onClick={() => props.onChange(mockUi.nextNumericValue(props))}
     >
-      range
-    </button>
-  ),
-  NumericRow: (props: Record<string, unknown>) => (
-    <button
-      type="button"
-      data-kind="range"
-      onClick={() =>
-        (props['onCommitValue'] as ((value: number) => void) | undefined)?.(
-          mockUi.nextNumericValue(props)
-        )
-      }
-    >
-      {String(props['label'])}
+      {props.label}
     </button>
   ),
 }));
@@ -68,13 +55,17 @@ let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 
 function renderForm(
-  draftEffect: React.ComponentProps<typeof EditorRasterEffectForm>['draftEffect'],
+  draftEffect: React.ComponentProps<typeof EditorRasterEffectForm>['effect'],
   onChange = vi.fn()
 ) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  act(() => root?.render(<EditorRasterEffectForm draftEffect={draftEffect} onChange={onChange} />));
+  act(() =>
+    root?.render(
+      <EditorRasterEffectForm effect={draftEffect} onChange={onChange} onPreview={vi.fn()} />
+    )
+  );
   return onChange;
 }
 
@@ -89,7 +80,7 @@ it('renders amount-based adjustments and forwards range changes', () => {
   const onChange = renderForm({ amount: 0.2, enabled: true, id: 'brightness' });
   const slider = container?.querySelector('[data-kind="range"]') as HTMLButtonElement | null;
 
-  expect(container?.textContent).toContain('editor.toolbar.layerEffectsAmount');
+  expect(container?.textContent).toContain('editor.layerEffects.brightness');
   expect(slider).toBeTruthy();
 
   act(() => slider?.click());
@@ -140,13 +131,13 @@ it('renders gamma and colorize controls with their dedicated fields', () => {
   });
 });
 
-it('renders filter-specific controls and ready-only messages', () => {
+it('renders filter-specific controls and omits parameters for preset-only filters', () => {
   const blurChange = renderForm({ blur: 0.1, enabled: true, id: 'blur' });
   act(() => (container?.querySelector('[data-kind="range"]') as HTMLButtonElement)?.click());
   expect(blurChange).toHaveBeenCalledWith({ blur: 0.3, enabled: true, id: 'blur' });
 
   renderForm({ enabled: true, id: 'sepia' });
-  expect(container?.textContent).toContain('editor.toolbar.layerEffectsReadyToApply');
+  expect(container?.querySelector('[data-kind="range"]')).toBeNull();
 });
 
 it('renders hue, noise, and pixelate controls through their dedicated form branches', () => {

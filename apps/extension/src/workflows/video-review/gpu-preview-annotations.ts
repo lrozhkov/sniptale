@@ -1,4 +1,13 @@
 import type { GpuPreviewLayer } from '../../features/video/composition/canvas/gpu-preview';
+import type { reviewCutTransitionAt } from '../../features/video/review/cuts';
+import type { QuickEditCameraTransform } from '../../features/video/review/advanced/types';
+import type { PreviewScene, PreviewSceneDimensions } from './preview-scene';
+import { reviewPresentedGeometry } from './gpu-preview-geometry';
+import {
+  resolveReviewPreviewSceneAtTime,
+  resolveReviewPreviewSceneForSlice,
+  resolveReviewPreviewStyleTransitionAtTime,
+} from './preview-source-style';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 
 /** A raw EffectV1 frame retains its physical density and complete external logical bounds. */
@@ -79,4 +88,130 @@ export function reviewGpuAnnotationDensity(
       height: dimensions.backing.height / dimensions.canonical.height,
     },
   };
+}
+
+export interface ReviewGpuAnnotationInputDemand {
+  readonly time: number;
+  readonly firstUse: number;
+  readonly density: ReturnType<typeof reviewGpuAnnotationDensity>;
+  readonly fps: number;
+  readonly instances?: readonly ReviewAnnotationEffect[];
+}
+
+/** Style endpoints and their physical annotation density use the same pose as composition. */
+export function reviewGpuStyleAnnotationGeometry(
+  scene: PreviewScene,
+  dimensions: PreviewSceneDimensions,
+  annotationDimensions: PreviewSceneDimensions,
+  time: number,
+  style: NonNullable<ReturnType<typeof resolveReviewPreviewStyleTransitionAtTime>>,
+  cameraOverride?: QuickEditCameraTransform
+) {
+  const sideScenes = [
+    resolveReviewPreviewSceneForSlice(scene, style.fromSlice),
+    resolveReviewPreviewSceneForSlice(scene, style.toSlice),
+  ] as const;
+  const sidePoses = [
+    reviewPresentedGeometry(sideScenes[0], dimensions, time, cameraOverride),
+    reviewPresentedGeometry(sideScenes[1], dimensions, time, cameraOverride),
+  ] as const;
+  const densities = [
+    reviewGpuAnnotationDensity(
+      sideScenes[0].source,
+      annotationDimensions,
+      sidePoses[0].layout.videoTransform
+    ),
+    reviewGpuAnnotationDensity(
+      sideScenes[1].source,
+      annotationDimensions,
+      sidePoses[1].layout.videoTransform
+    ),
+  ] as const;
+  const sameDensity =
+    densities[0].content.width === densities[1].content.width &&
+    densities[0].content.height === densities[1].content.height &&
+    densities[0].viewport.width === densities[1].viewport.width &&
+    densities[0].viewport.height === densities[1].viewport.height;
+  return { sideScenes, sidePoses, densities, sameDensity };
+}
+
+export function reviewGpuStyleAnnotationInstances(scene: PreviewScene) {
+  const lane = scene.annotationEffects?.lane;
+  const instances = lane?.enabled ? lane.instances : [];
+  return {
+    viewport: instances.filter(
+      (instance) => instance.enabled && instance.attachment === 'viewport'
+    ),
+    content: instances.filter((instance) => instance.enabled && instance.attachment === 'content'),
+  };
+}
+
+/** The accepted frame owns its moving package inputs; retained fixed cut samples have a separate lifetime. */
+export function planReviewGpuAnnotationInputs(args: {
+  scene: PreviewScene;
+  dimensions: PreviewSceneDimensions;
+  transitionDimensions: PreviewSceneDimensions;
+  resultTime: number;
+  firstUse: number;
+  fps: number;
+  transition: ReturnType<typeof reviewCutTransitionAt>;
+  cameraOverride?: QuickEditCameraTransform;
+}): ReviewGpuAnnotationInputDemand[] {
+  const {
+    scene,
+    dimensions,
+    transitionDimensions,
+    resultTime,
+    firstUse,
+    fps,
+    transition,
+    cameraOverride,
+  } = args;
+  const lane = scene.annotationEffects?.lane;
+  if (!lane?.enabled || !lane.instances.some((instance) => instance.enabled)) return [];
+  const style = transition ? null : resolveReviewPreviewStyleTransitionAtTime(scene, resultTime);
+  const current =
+    style?.transition.type === 'fade-black'
+      ? resolveReviewPreviewSceneForSlice(
+          scene,
+          style.beforeMidpoint ? style.fromSlice : style.toSlice
+        )
+      : resolveReviewPreviewSceneAtTime(scene, resultTime);
+  const geometry = reviewPresentedGeometry(current, dimensions, resultTime, cameraOverride);
+  const demand = (
+    density: ReviewGpuAnnotationInputDemand['density'],
+    instances: readonly ReviewAnnotationEffect[] = lane.instances
+  ): ReviewGpuAnnotationInputDemand => ({ time: resultTime, firstUse, fps, density, instances });
+  const currentDensity = reviewGpuAnnotationDensity(
+    current.source,
+    dimensions,
+    geometry.layout.videoTransform
+  );
+  if (!style) {
+    const raster =
+      transition && transition.plan.scope !== 'video' && transition.plan.type !== 'fade-black'
+        ? transitionDimensions
+        : dimensions;
+    return [
+      demand(reviewGpuAnnotationDensity(current.source, raster, geometry.layout.videoTransform)),
+    ];
+  }
+  const { viewport, content } = reviewGpuStyleAnnotationInstances(scene);
+  if (style.transition.type === 'fade-black')
+    return [demand(currentDensity, viewport.length && !content.length ? viewport : lane.instances)];
+  const { densities, sameDensity } = reviewGpuStyleAnnotationGeometry(
+    scene,
+    dimensions,
+    transitionDimensions,
+    resultTime,
+    style,
+    cameraOverride
+  );
+  if (viewport.length && !content.length) return [demand(currentDensity, viewport)];
+  if (sameDensity) return [demand(densities[0])];
+  const instances = viewport.length ? content : lane.instances;
+  return [
+    ...densities.map((density) => demand(density, instances)),
+    ...(viewport.length ? [demand(currentDensity, viewport)] : []),
+  ];
 }

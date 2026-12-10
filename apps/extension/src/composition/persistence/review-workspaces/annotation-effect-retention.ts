@@ -11,7 +11,8 @@ export function collectReviewAnnotationEffectSnapshotIds(
   };
   collect(workspace.advanced);
   for (const operation of workspace.history) {
-    if (operation.target !== 'advancedContent') continue;
+    if (operation.target !== 'advancedContent' && operation.target !== 'timelineDeleteBatch')
+      continue;
     collect(operation.before);
     collect(operation.after);
   }

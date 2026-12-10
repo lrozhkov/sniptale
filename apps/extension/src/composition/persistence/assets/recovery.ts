@@ -5,7 +5,11 @@ import {
   UnresolvedAssetPublicationError,
   cancelAssetPublication,
 } from './publication';
-import type { AssetPublicationAdapter, AssetReadyJournal } from './contracts';
+import type {
+  AssetPublicationAdapter,
+  AssetReadyJournal,
+  PhysicalDeleteAssetOperation,
+} from './contracts';
 import {
   deleteReadyJournal,
   prepareReadyJournalReplay,
@@ -19,19 +23,28 @@ import {
   type DurableAssetLifecyclePermit,
 } from '../infrastructure/mutation-barrier';
 
+interface StandaloneAssetRecoveryOptions {
+  completePhysicalDelete?: (
+    operation: PhysicalDeleteAssetOperation,
+    permit: DurableAssetLifecyclePermit
+  ) => Promise<void>;
+}
+
 export function recoverStandaloneAssetPublications(
   adapters: readonly AssetPublicationAdapter[],
   transitionPermit?: PersistenceMutationTransitionPermit,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: StandaloneAssetRecoveryOptions
 ): Promise<number> {
-  return recoverStandaloneAssetPublicationGroups([adapters], transitionPermit, signal);
+  return recoverStandaloneAssetPublicationGroups([adapters], transitionPermit, signal, options);
 }
 
 /** Replay ordered groups from one ready snapshot under the same lifecycle permit. */
 export async function recoverStandaloneAssetPublicationGroups(
   groups: readonly (readonly AssetPublicationAdapter[])[],
   transitionPermit?: PersistenceMutationTransitionPermit,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: StandaloneAssetRecoveryOptions
 ): Promise<number> {
   // Cold database admission reserves the exclusive transition gate; it must settle before
   // this recovery holds the shared transition gate and the durable asset lifecycle lock,
@@ -54,7 +67,8 @@ export async function recoverStandaloneAssetPublicationGroups(
               journals,
               permit,
               activeTransition,
-              notifications
+              notifications,
+              options
             );
           }
           return recovered;
@@ -72,7 +86,8 @@ async function recoverStandaloneJournals(
   journals: readonly AssetReadyJournal[],
   lifecyclePermit: DurableAssetLifecyclePermit,
   transitionPermit: PersistenceMutationTransitionPermit,
-  notifications?: Set<() => void>
+  notifications?: Set<() => void>,
+  options?: StandaloneAssetRecoveryOptions
 ): Promise<number> {
   const byDomain = new Map(adapters.map((adapter) => [adapter.domain, adapter]));
   let recovered = 0;
@@ -86,7 +101,16 @@ async function recoverStandaloneJournals(
     } catch (error) {
       if (error instanceof UnresolvedAssetPublicationError) continue;
       if (!(error instanceof SupersededAssetPublicationError)) throw error;
-      await cancelAssetPublication(journal, lifecyclePermit);
+      await cancelAssetPublication(
+        journal,
+        lifecyclePermit,
+        options?.completePhysicalDelete
+          ? {
+              completePhysicalDelete: options.completePhysicalDelete,
+              reusePendingPhysicalDelete: true,
+            }
+          : undefined
+      );
       recovered += 1;
       continue;
     }

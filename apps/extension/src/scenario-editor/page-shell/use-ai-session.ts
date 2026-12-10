@@ -1,5 +1,5 @@
 import { parseGuideProject } from '@sniptale/runtime-contracts/scenario/guide-parser';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAIScenarioModelSelection } from '../../workflows/ai-settings/use-scenario-model-selection';
 import type { GuideProject, GuideStep } from '@sniptale/runtime-contracts/scenario/types/guide';
 import { applyGuideAiProposal, type GuideAiScope } from '../../features/scenario/project/public';
@@ -22,6 +22,7 @@ type GuideAiSessionInput = {
   project: GuideProject;
   selectedStepId: string | null;
   selectedBlockId: string | null;
+  disabled?: boolean;
   onChange: (project: GuideProject) => void;
   prepareProject: () => Promise<GuideProject | null>;
   onClose: () => void;
@@ -33,6 +34,8 @@ export function useGuideAiSession(input: GuideAiSessionInput) {
   const { project, selectedStepId, selectedBlockId, onChange, prepareProject, onClose, t } = input;
   const latest = useRef(project);
   latest.current = project;
+  const blocked = useRef(input.disabled);
+  blocked.current = input.disabled;
   const job = useRef<AbortController | null>(null);
   const modelSelection = useAIScenarioModelSelection('scenario-edit');
   const {
@@ -55,12 +58,23 @@ export function useGuideAiSession(input: GuideAiSessionInput) {
     isLocked: () => job.current !== null,
   });
   const { scope, imageCount } = selection;
-  const [includeImages, setIncludeImages] = useState(false);
-  const [pending, setPending] = useState(false);
+  const [imageModelId, setImageModelId] = useState<string | null>(null);
+  const modelAcceptsImages =
+    configuration?.models.find((model) => model.id === modelId)?.capabilities?.input.image ===
+    'supported';
+  const includeImages = modelAcceptsImages && modelId !== null && imageModelId === modelId;
+  const [phase, setPhase] = useState<'request' | 'apply' | null>(null);
   const [failure, setFailure] = useState<TranslationKey | null>(null);
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [accepted, setAccepted] = useState<Set<number>>(new Set());
-  useEffect(
+  const proposalChanged = useMemo(
+    () =>
+      Boolean(
+        proposal && guideAiContentIdentity(project) !== guideAiContentIdentity(proposal.project)
+      ),
+    [project, proposal]
+  );
+  useLayoutEffect(
     () => () => {
       job.current?.abort();
       job.current = null;
@@ -68,10 +82,16 @@ export function useGuideAiSession(input: GuideAiSessionInput) {
     []
   );
   const run = async (apply: boolean) => {
-    if (job.current || selectionPending) return;
+    if (job.current || selectionPending || blocked.current) return;
+    if (
+      apply
+        ? !proposal || proposalChanged || !accepted.size
+        : !modelId || !instruction.trim() || (!scope.document && !scope.stepIds.length)
+    )
+      return;
     const controller = new AbortController();
     job.current = controller;
-    setPending(true);
+    setPhase(apply ? 'apply' : 'request');
     setFailure(null);
     try {
       const basis = apply && proposal ? proposal.project : await prepareProject();
@@ -82,6 +102,7 @@ export function useGuideAiSession(input: GuideAiSessionInput) {
         await verifyGuideAiBasis(basis, controller.signal, proposal.baseRevision);
         controller.signal.throwIfAborted();
         if (job.current !== controller) return;
+        if (blocked.current) throw new GuideAiStaleError();
         if (guideAiContentIdentity(latest.current) !== guideAiContentIdentity(basis))
           throw new GuideAiStaleError();
         const next = applyGuideAiProposal(
@@ -94,7 +115,6 @@ export function useGuideAiSession(input: GuideAiSessionInput) {
         onChange(next);
         onClose();
       } else {
-        if (!modelId || !instruction.trim()) return;
         const selected = await prepareModelSelection(controller.signal);
         controller.signal.throwIfAborted();
         const result = await requestGuideAiProposal({
@@ -102,7 +122,11 @@ export function useGuideAiSession(input: GuideAiSessionInput) {
           scope,
           instruction,
           modelId: selected.modelId,
-          includeImages: includeImages && imageCount > 0,
+          includeImages:
+            includeImages &&
+            imageCount > 0 &&
+            selected.catalog.models.find((model) => model.id === selected.modelId)?.capabilities
+              ?.input.image === 'supported',
           signal: controller.signal,
         });
         if (job.current !== controller) return;
@@ -124,14 +148,14 @@ export function useGuideAiSession(input: GuideAiSessionInput) {
     } finally {
       if (job.current === controller) {
         job.current = null;
-        setPending(false);
+        setPhase(null);
       }
     }
   };
   const cancel = () => {
     job.current?.abort();
     job.current = null;
-    setPending(false);
+    setPhase(null);
   };
   const chooseChange = (index: number, checked: boolean) => {
     if (job.current) return;
@@ -141,6 +165,10 @@ export function useGuideAiSession(input: GuideAiSessionInput) {
       else next.delete(index);
       return next;
     });
+  };
+  const chooseAllChanges = (checked: boolean) => {
+    if (!job.current && proposal)
+      setAccepted(checked ? new Set(proposal.changes.keys()) : new Set());
   };
   const editRequest = () => {
     setProposal(null);
@@ -153,7 +181,10 @@ export function useGuideAiSession(input: GuideAiSessionInput) {
     modelId,
     instruction,
     includeImages,
-    pending: pending || selectionPending,
+    modelAcceptsImages,
+    phase,
+    pending: phase !== null || selectionPending,
+    proposalChanged,
     selectionUnavailable,
     unavailableModelName,
     selectionFailed,
@@ -163,11 +194,15 @@ export function useGuideAiSession(input: GuideAiSessionInput) {
     run,
     cancel,
     chooseChange,
+    chooseAllChanges,
     editRequest,
     retryConfiguration,
-    chooseModel,
+    chooseModel: (id: string | null) => {
+      if (id !== modelId) setImageModelId(null);
+      chooseModel(id);
+    },
     writeInstruction: (value: string) => setInstruction(value),
-    chooseImages: (value: boolean) => setIncludeImages(value),
+    chooseImages: (value: boolean) => setImageModelId(value && modelAcceptsImages ? modelId : null),
   };
 }
 
@@ -198,8 +233,11 @@ function resolveScope({
       stepIds: steps.filter((step) => stepIds.includes(step.id)).map((step) => step.id),
       blockIds: [],
     };
+  const step = steps.find((candidate) => candidate.id === selectedStepId);
+  if (!step || (mode === 'block' && !step.blocks.some((block) => block.id === selectedBlockId)))
+    return { stepIds: [], blockIds: [] };
   return {
-    stepIds: selectedStepId ? [selectedStepId] : [],
+    stepIds: [step.id],
     blockIds: mode === 'block' && selectedBlockId ? [selectedBlockId] : [],
   };
 }

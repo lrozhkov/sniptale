@@ -1,4 +1,4 @@
-import { Rect } from 'fabric';
+import { FabricImage, Rect } from 'fabric';
 import { expect, it, vi } from 'vitest';
 import type { EditorFrameSettings } from '../../../features/editor/document/types';
 import { DEFAULT_EDITOR_FRAME_SETTINGS } from '../../../features/editor/document/constants';
@@ -81,6 +81,26 @@ it('converts duplicate backgrounds into annotations without background metadata'
   expect(duplicate.sniptaleBackgroundMode).toBeUndefined();
   expect(duplicate.sniptaleBackgroundBlurAmount).toBeUndefined();
   expect(duplicate.sniptaleBackgroundColor).toBeUndefined();
+});
+
+it('retains the corrected bitmap as the baseline of a duplicated image background', () => {
+  const corrected: HTMLImageElement = Object.create(null);
+  const duplicate: FabricImage = Object.assign(Object.create(FabricImage.prototype), {
+    sniptaleRole: 'background',
+    sniptaleType: 'background',
+    sniptaleBackgroundMode: 'image',
+    sniptaleRasterOriginalData: 'data:image/png;base64,QUJDRA==',
+    sniptaleEffects: [
+      { id: 'bloom', enabled: true, intensity: 1, threshold: 0.5, gain: 1, radius: 8 },
+    ],
+    _element: corrected,
+    _originalElement: corrected,
+  });
+  convertBackgroundDuplicateToAnnotation(duplicate);
+  expect(duplicate.sniptaleType).toBe('image');
+  expect(duplicate.getElement()).toBe(corrected);
+  expect(duplicate.sniptaleEffects).toBeUndefined();
+  expect(duplicate.sniptaleRasterOriginalData).toBeUndefined();
 });
 
 it('retains validated source crop only for the same managed image source', () => {

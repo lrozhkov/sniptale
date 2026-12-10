@@ -61,8 +61,10 @@ export function evaluateCompositionJoin(
   after: number,
   easing: 'LINEAR' | 'EASE_IN_OUT' = 'LINEAR'
 ) {
-  if (!(time >= seam - before && time < seam + after) || before + after <= 0) return null;
-  const raw = (time - seam + before) / (before + after);
+  const start = seam - before;
+  if (!(time >= start && time < seam + after) || before + after <= 0) return null;
+  // Use the admitted boundary so a decimal start maps to exactly zero on both editor clocks.
+  const raw = Math.min(1, (time - start) / (before + after));
   const incoming =
     easing === 'LINEAR' ? raw : raw < 0.5 ? 4 * raw ** 3 : 1 - (-2 * raw + 2) ** 3 / 2;
   const beforeSeam = time < seam;

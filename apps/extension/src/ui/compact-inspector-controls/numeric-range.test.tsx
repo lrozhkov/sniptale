@@ -104,7 +104,7 @@ function getRow() {
 }
 
 function getRange() {
-  const range = container?.querySelector<HTMLInputElement>('input[aria-label="Opacity range"]');
+  const range = container?.querySelector<HTMLInputElement>('input[aria-label="Шкала «Opacity»"]');
   if (!range) {
     throw new Error('range input missing');
   }
@@ -178,7 +178,7 @@ it('keeps range pointer interaction inside the numeric row', () => {
 it('omits range scrub controls when the numeric row is disabled', () => {
   renderNumericRow({ disabled: true });
 
-  expect(container?.querySelector('input[aria-label="Opacity range"]')).toBeNull();
+  expect(container?.querySelector('input[type="range"]')).toBeNull();
 });
 
 it('falls back to the scrub minimum for mixed range values', () => {

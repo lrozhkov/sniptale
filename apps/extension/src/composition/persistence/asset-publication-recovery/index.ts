@@ -1,7 +1,12 @@
 import { recoverNativeRecordingHistories } from '../recordings/native-history/recovery';
 import { retireJournalRecordingEventStages } from '../recordings/recording-events/staging';
 import { publishMediaHubLibraryChanged } from '../../../features/media-hub/events';
-import { prepareAssetReadyClaimIndex, probeAssetObjectIds } from '../assets/opfs-store';
+import {
+  confirmAssetObjectFilePresent,
+  deleteAssetObject,
+  prepareAssetReadyClaimIndex,
+  probeAssetObjectIds,
+} from '../assets/opfs-store';
 import { syncReplicaPublicationAdapter } from '../sync-capture/replica-publication';
 import { recordingCursorTrajectoryPublicationAdapter } from '../recordings/telemetry';
 import { retireJournalCursorTrajectoryStages } from '../recordings/cursor-trajectory/staging';
@@ -9,7 +14,9 @@ import { readAllWorkspaceStorage } from '../review-workspaces/storage';
 import { createMaintenanceLog } from '../library-lifecycle/maintenance-log';
 import {
   completePhysicalDeleteOperations,
+  createPhysicalDeleteAssetOwnershipReader,
   readPhysicalDeleteAuthority,
+  type PhysicalDeleteReplayOptions,
   type PhysicalDeleteReplayResult,
 } from '../assets/operations';
 import {
@@ -24,7 +31,6 @@ import {
   cancelAssetPublication,
   deleteReadyJournal,
   listReadyJournals,
-  listAssetObjectIds,
   parseBackupAssetOperation,
   parseArchiveRestoreSession,
   parsePhysicalDeleteAssetOperation,
@@ -251,7 +257,10 @@ async function compensationIsStillExclusive(
 
 async function compensateRestoreOperation(
   operation: AssetOperation,
-  lifecyclePermit: DurableAssetLifecyclePermit
+  lifecyclePermit: DurableAssetLifecyclePermit,
+  automatic: boolean,
+  signal?: AbortSignal,
+  snapshotsQuarantined = false
 ): Promise<boolean> {
   const compensated: AssetOperationCompensation[] = [];
   const physicalDelete = buildPhysicalDeleteOperation([]);
@@ -378,9 +387,121 @@ async function compensateRestoreOperation(
   for (const compensation of compensated) {
     await deleteReadyJournal(compensation.journalId);
   }
-  if (physicalDelete.assetIds.length)
-    await completePhysicalDeleteOperation(physicalDelete, lifecyclePermit);
+  if (physicalDelete.assetIds.length) {
+    await replayRecoveryPhysicalDelete(
+      physicalDelete,
+      lifecyclePermit,
+      automatic,
+      signal,
+      snapshotsQuarantined
+    );
+  }
   return admitted;
+}
+
+async function replayRecoveryPhysicalDelete(
+  operation: PhysicalDeleteAssetOperation,
+  lifecyclePermit: DurableAssetLifecyclePermit,
+  automatic: boolean,
+  signal?: AbortSignal,
+  snapshotsQuarantined = false
+): Promise<void> {
+  if (!operation.assetIds.length || snapshotsQuarantined) return;
+  if (!automatic) {
+    await completePhysicalDeleteOperation(operation, lifecyclePermit, {
+      verifyObjectTypeBeforeDelete: true,
+    });
+    return;
+  }
+  if (signal?.aborted) return;
+  const diagnostics = createPhysicalDeleteReplayDiagnostics(performance.now());
+  let failed = true;
+  try {
+    await replayPendingPhysicalDeletes([operation], lifecyclePermit, diagnostics, {
+      isolateRefusals: true,
+      ...(signal ? { signal } : {}),
+    });
+    failed = false;
+  } finally {
+    const summary = diagnostics.summary(failed);
+    if (summary) void maintenanceLog.append(summary);
+    diagnostics.appendDetails(maintenanceLog.append);
+  }
+}
+
+async function precheckWritingAsset(
+  assetId: string,
+  readOwnership: ReturnType<typeof createPhysicalDeleteAssetOwnershipReader>,
+  signal?: AbortSignal
+): Promise<'continue' | 'retire-marker' | 'keep-marker'> {
+  if (signal?.aborted) return 'keep-marker';
+  const ownership = await runWithIndexedDbMutation((db) => readOwnership(db, assetId, signal));
+  if (signal?.aborted) return 'keep-marker';
+  if (ownership === 'deferred') return 'retire-marker';
+  if (ownership === 'pending') return 'keep-marker';
+  return 'continue';
+}
+
+async function settleUnownedWritingAsset(
+  assetId: string,
+  lifecyclePermit: DurableAssetLifecyclePermit,
+  automatic: boolean,
+  signal?: AbortSignal
+): Promise<'deleted' | 'retire-marker' | 'keep-marker'> {
+  if (signal?.aborted) return 'keep-marker';
+  if (!automatic) {
+    if (await confirmAssetObjectFilePresent(assetId)) await deleteAssetObject(assetId);
+    return 'deleted';
+  }
+  const diagnostics = createPhysicalDeleteReplayDiagnostics(performance.now());
+  let failed = true;
+  try {
+    const inventory = await diagnostics.measure('opfsMs', () => probeAssetObjectIds([assetId]));
+    if (signal?.aborted) {
+      failed = false;
+      return 'keep-marker';
+    }
+    if (!inventory.present.length && !inventory.unavailable.length) {
+      failed = false;
+      return 'deleted';
+    }
+    const refusal = inventory.refusals[assetId];
+    if (inventory.unavailable.length && !refusal) {
+      failed = false;
+      return 'keep-marker';
+    }
+    const operation = buildPhysicalDeleteOperation([assetId]);
+    diagnostics.inventory([operation]);
+    await diagnostics.measure('idbMs', () =>
+      runWithIndexedDbMutation((db) => db.put(ASSET_OPERATIONS_STORE, operation))
+    );
+    const unavailable = inventory.unavailable.length ? new Set(inventory.unavailable) : undefined;
+    const replayOptions: PhysicalDeleteReplayOptions = {
+      isolateRefusals: true,
+      ...(signal ? { signal } : {}),
+      ...(refusal ? { unavailableRefusals: new Map([[assetId, refusal]]) } : {}),
+    };
+    await runStorageStartupPhase('asset-physical-delete-replay', () =>
+      completePhysicalDeleteOperations(
+        [operation],
+        lifecyclePermit,
+        diagnostics,
+        unavailable,
+        replayOptions
+      )
+    );
+    const remaining: unknown = await runWithIndexedDbMutation((db) =>
+      db.get(ASSET_OPERATIONS_STORE, operation.operationId)
+    );
+    failed = false;
+    if (remaining === undefined) return 'deleted';
+    const parsed = parsePhysicalDeleteAssetOperation(remaining);
+    return parsed?.status === 'deferred' ? 'retire-marker' : 'keep-marker';
+  } finally {
+    const summary = diagnostics.summary(failed);
+    if (summary) void maintenanceLog.append(summary);
+    diagnostics.appendDetails(maintenanceLog.append);
+  }
 }
 
 async function deleteOperation(operationId: string): Promise<void> {
@@ -392,23 +513,22 @@ async function replayPendingPhysicalDeletes(
   physicalDeletes: readonly PhysicalDeleteAssetOperation[],
   lifecyclePermit: DurableAssetLifecyclePermit,
   diagnostics: PhysicalDeleteReplayDiagnostics,
-  probeSelectedObjects = false
+  options?: PhysicalDeleteReplayOptions
 ): Promise<PhysicalDeleteReplayResult> {
   if (!physicalDeletes.length) return 'checked';
   diagnostics.inventory(physicalDeletes);
-  const inventory = await diagnostics.measure('opfsMs', async () =>
-    probeSelectedObjects
-      ? probeAssetObjectIds(
-          physicalDeletes.flatMap((operation) => [
-            ...operation.assetIds,
-            ...(operation.privateSources ?? []).map((source) => source.expectedAssetId),
-            ...(operation.vectorDefinitions ?? []).map((source) => source.expectedAssetId),
-          ])
-        )
-      : { present: await listAssetObjectIds(), unavailable: [] }
+  const inventory = await diagnostics.measure('opfsMs', () =>
+    probeAssetObjectIds(
+      physicalDeletes.flatMap((operation) => [
+        ...operation.assetIds,
+        ...(operation.privateSources ?? []).map((source) => source.expectedAssetId),
+        ...(operation.vectorDefinitions ?? []).map((source) => source.expectedAssetId),
+      ])
+    )
   );
   const objects = new Set(inventory.present);
   const unavailable = new Set(inventory.unavailable);
+  const unavailableRefusals = new Map(Object.entries(inventory.refusals ?? {}));
   for (const id of unavailable) diagnostics.outcome(id, 'failed');
   if (unavailable.size)
     diagnostics.detail({
@@ -417,15 +537,26 @@ async function replayPendingPhysicalDeletes(
       counts: { failed: unavailable.size },
     });
   const pending: PhysicalDeleteAssetOperation[] = [];
+  const absentAssetIdsByOperation = new Map<string, string[]>();
   for (const operation of physicalDeletes) {
+    const absentForOperation: string[] = [];
     const assetIds = operation.assetIds.filter((id) => {
       const present = objects.has(id) || unavailable.has(id);
-      if (!present) diagnostics.outcome(id, 'absent');
+      if (!present) {
+        diagnostics.outcome(id, 'absent');
+        absentForOperation.push(id);
+      }
       return present;
     });
-    if (assetIds.length || operation.privateSources?.length || operation.vectorDefinitions?.length)
+    if (
+      assetIds.length ||
+      operation.privateSources?.length ||
+      operation.vectorDefinitions?.length
+    ) {
+      if (absentForOperation.length)
+        absentAssetIdsByOperation.set(operation.operationId, absentForOperation);
       pending.push({ ...operation, assetIds });
-    else {
+    } else {
       await diagnostics.measure('idbMs', () => deleteOperation(operation.operationId));
       diagnostics.detail({
         operation: 'physical-delete',
@@ -436,12 +567,21 @@ async function replayPendingPhysicalDeletes(
   }
   // No snapshot escapes this batch or crosses compensation/publication graph mutations.
   if (!pending.length) return 'checked';
+  const replayOptions: PhysicalDeleteReplayOptions | undefined =
+    unavailableRefusals.size || absentAssetIdsByOperation.size
+      ? {
+          ...options,
+          ...(unavailableRefusals.size ? { unavailableRefusals } : {}),
+          ...(absentAssetIdsByOperation.size ? { absentAssetIdsByOperation } : {}),
+        }
+      : options;
   return runStorageStartupPhase('asset-physical-delete-replay', () =>
     completePhysicalDeleteOperations(
       pending,
       lifecyclePermit,
       diagnostics,
-      unavailable.size ? unavailable : undefined
+      unavailable.size ? unavailable : undefined,
+      replayOptions
     )
   );
 }
@@ -466,9 +606,13 @@ async function partitionOversizedDeleteOperation(
     try {
       const raw: unknown = await store.get(operationId);
       const current = parsePhysicalDeleteAssetOperation(raw);
-      if (!current || deleteCandidateCount(raw) <= MAX_DELETE_PORTION_CANDIDATES) {
+      if (
+        !current ||
+        current.status !== 'pending' ||
+        deleteCandidateCount(raw) <= MAX_DELETE_PORTION_CANDIDATES
+      ) {
         await tx.done;
-        return current ? [operationId] : [];
+        return current && current.status === 'pending' ? [operationId] : [];
       }
 
       const operationIds: string[] = [];
@@ -533,7 +677,7 @@ async function readGalleryDeletePortion(
         }
         remaining -= count;
         const operation = parsePhysicalDeleteAssetOperation(raw);
-        if (operation) operations.push(operation);
+        if (operation && operation.status === 'pending') operations.push(operation);
         next++;
       }
       return { operations, next };
@@ -596,7 +740,10 @@ async function replayGalleryPhysicalDeletes(signal: AbortSignal): Promise<void> 
         oversized = portion.oversized;
         const outcome = signal.aborted
           ? 'busy'
-          : await replayPendingPhysicalDeletes(portion.operations, permit, diagnostics, true);
+          : await replayPendingPhysicalDeletes(portion.operations, permit, diagnostics, {
+              isolateRefusals: true,
+              signal,
+            });
         failed = false;
         return outcome;
       } finally {
@@ -621,7 +768,9 @@ async function recoverBackupRestoreOperations(
   lifecyclePermit: DurableAssetLifecyclePermit,
   lockRequestedAt: number,
   automatic: boolean,
-  deferDeleteReplay: boolean
+  deferDeleteReplay: boolean,
+  signal?: AbortSignal,
+  snapshotsQuarantined = false
 ): Promise<void> {
   const diagnostics = createPhysicalDeleteReplayDiagnostics(lockRequestedAt);
   let operations: unknown[];
@@ -629,18 +778,38 @@ async function recoverBackupRestoreOperations(
   try {
     operations = await diagnostics.measure('idbMs', () =>
       runStorageStartupPhase('asset-operation-list', () =>
-        runWithIndexedDbMutation(async (db) => db.getAll(ASSET_OPERATIONS_STORE))
+        runWithIndexedDbMutation(async (db) => {
+          // A deferred physical intent is not recovery input. Keep the original primary-key order.
+          const transaction = db.transaction(ASSET_OPERATIONS_STORE, 'readonly');
+          const index = transaction.objectStore(ASSET_OPERATIONS_STORE).index('status');
+          const statusRows = Promise.all(
+            ['aborted', 'committed', 'completed', 'pending'].map((status) => index.getAll(status))
+          );
+          const [recoverable] = await Promise.all([statusRows, transaction.done]);
+          const rows: unknown[] = recoverable.flat();
+          return rows.sort((left, right) => {
+            const leftId =
+              isRecord(left) && typeof left['operationId'] === 'string' ? left['operationId'] : '';
+            const rightId =
+              isRecord(right) && typeof right['operationId'] === 'string'
+                ? right['operationId']
+                : '';
+            return leftId < rightId ? -1 : Number(leftId > rightId);
+          });
+        })
       )
     );
     if (!deferDeleteReplay && (!automatic || physicalDeleteRetryIsDue())) {
       const physicalDeletes = operations.flatMap((raw) => {
         const operation = parsePhysicalDeleteAssetOperation(raw);
-        return operation ? [operation] : [];
+        if (!operation || operation.status !== 'pending') return [];
+        return [operation];
       });
       const result = await replayPendingPhysicalDeletes(
         physicalDeletes,
         lifecyclePermit,
-        diagnostics
+        diagnostics,
+        { isolateRefusals: automatic }
       );
       rememberPhysicalDeleteResult(result, automatic);
     }
@@ -678,10 +847,31 @@ async function recoverBackupRestoreOperations(
     }
     byId.set(operation.operationId, operation);
     if (operation.status === 'aborted' && operation.compensations.length > 0) {
-      if (!(await compensateRestoreOperation(operation, lifecyclePermit)))
+      if (
+        !(await compensateRestoreOperation(
+          operation,
+          lifecyclePermit,
+          automatic,
+          signal,
+          snapshotsQuarantined
+        ))
+      )
         blockedCompensations.add(operation.operationId);
     }
   }
+  const cancelRecoveredJournal = async (
+    journal: Awaited<ReturnType<typeof listReadyJournals>>[number]
+  ): Promise<void> => {
+    if (journal.domain === 'archive-restore-root') {
+      await retireJournalCursorTrajectoryStages(journal.journalId);
+      await retireJournalRecordingEventStages(journal.journalId);
+    }
+    await cancelAssetPublication(journal, lifecyclePermit, {
+      reusePendingPhysicalDelete: automatic,
+      completePhysicalDelete: (op, activePermit) =>
+        replayRecoveryPhysicalDelete(op, activePermit, automatic, signal, snapshotsQuarantined),
+    });
+  };
   for (const journal of await runStorageStartupPhase(
     'asset-ready-journal-list',
     listReadyJournals
@@ -718,11 +908,7 @@ async function recoverBackupRestoreOperations(
         archiveSessionsWithAmbiguousJournals.add(archiveSession.operationId);
         continue;
       }
-      if (journal.domain === 'archive-restore-root') {
-        await retireJournalCursorTrajectoryStages(journal.journalId);
-        await retireJournalRecordingEventStages(journal.journalId);
-      }
-      await cancelAssetPublication(journal, lifecyclePermit);
+      await cancelRecoveredJournal(journal);
       continue;
     }
     const referenced = await runWithIndexedDbMutation(async (db) => {
@@ -738,11 +924,7 @@ async function recoverBackupRestoreOperations(
       return false;
     });
     if (!referenced) {
-      if (journal.domain === 'archive-restore-root') {
-        await retireJournalCursorTrajectoryStages(journal.journalId);
-        await retireJournalRecordingEventStages(journal.journalId);
-      }
-      await cancelAssetPublication(journal, lifecyclePermit);
+      await cancelRecoveredJournal(journal);
     }
   }
   for (const session of archiveSessions.values()) {
@@ -773,7 +955,15 @@ async function recoverBackupRestoreOperations(
           throw error;
         }
       });
-      if (cleanup.assetIds.length) await completePhysicalDeleteOperation(cleanup, lifecyclePermit);
+      if (cleanup.assetIds.length) {
+        await replayRecoveryPhysicalDelete(
+          cleanup,
+          lifecyclePermit,
+          automatic,
+          signal,
+          snapshotsQuarantined
+        );
+      }
       continue;
     }
     const remaining = await runWithIndexedDbMutation<unknown>(async (db) =>
@@ -804,37 +994,52 @@ async function recoverPublications(
   return runStorageStartupPhase('asset-recovery', () =>
     runWithDurableAssetOperationRecovery(permit, async () => {
       if (gallerySignal?.aborted) return 0;
-      await runStorageStartupPhase('asset-writing-cleanup', () =>
-        runWithDurableAssetLifecycleLock(async (lifecyclePermit) => {
-          if (gallerySignal?.aborted) return;
-          await prepareAssetReadyClaimIndex(lifecyclePermit);
-          if (snapshotsQuarantined) return;
-          return collectQuiescentWritingObjects(
-            {},
-            async (assetId) => {
-              const authority = await readPhysicalDeleteAuthority(
-                [assetId],
-                undefined,
-                lifecyclePermit
-              );
-              const state = authority?.(assetId) ?? 'invalid';
-              return state === 'invalid' || state === 'mismatch' ? null : state !== 'unowned';
-            },
-            lifecyclePermit
-          );
-        })
-      );
+      await runWithDurableAssetLifecycleLock(async (lifecyclePermit) => {
+        if (gallerySignal?.aborted) return;
+        await prepareAssetReadyClaimIndex(lifecyclePermit);
+      });
       if (gallerySignal && !snapshotsQuarantined) await replayGalleryPhysicalDeletes(gallerySignal);
       if (gallerySignal?.aborted) return 0;
       await runStorageStartupPhase('asset-backup-recovery', () => {
         const lockRequestedAt = performance.now();
-        return runWithDurableAssetLifecycleLock((permit) => {
+        return runWithDurableAssetLifecycleLock(async (lifecyclePermit) => {
           if (gallerySignal?.aborted) return;
-          return recoverBackupRestoreOperations(
-            permit,
+          await recoverBackupRestoreOperations(
+            lifecyclePermit,
             lockRequestedAt,
             !collectOrphans,
-            !!gallerySignal || snapshotsQuarantined
+            !!gallerySignal || snapshotsQuarantined,
+            gallerySignal,
+            snapshotsQuarantined
+          );
+          if (gallerySignal?.aborted || snapshotsQuarantined) return;
+          const readWritingOwnership = createPhysicalDeleteAssetOwnershipReader();
+          await runStorageStartupPhase('asset-writing-cleanup', () =>
+            collectQuiescentWritingObjects(
+              {},
+              async (assetId) => {
+                const authority = await readPhysicalDeleteAuthority(
+                  [assetId],
+                  gallerySignal,
+                  lifecyclePermit
+                );
+                const state = authority?.(assetId) ?? 'invalid';
+                return state === 'invalid' || state === 'mismatch' ? null : state !== 'unowned';
+              },
+              lifecyclePermit,
+              {
+                beforeRetentionCheck: (assetId) =>
+                  precheckWritingAsset(assetId, readWritingOwnership, gallerySignal),
+                settleUnownedObject: (assetId) =>
+                  settleUnownedWritingAsset(
+                    assetId,
+                    lifecyclePermit,
+                    !collectOrphans,
+                    gallerySignal
+                  ),
+                ...(gallerySignal ? { signal: gallerySignal } : {}),
+              }
+            )
           );
         });
       });
@@ -863,7 +1068,19 @@ async function recoverPublications(
               ? adapters.map((adapter) => ({ ...adapter, onRecovered: markGalleryChanged }))
               : adapters,
             transitionPermit,
-            gallerySignal
+            gallerySignal,
+            !collectOrphans
+              ? {
+                  completePhysicalDelete: (op, activePermit) =>
+                    replayRecoveryPhysicalDelete(
+                      op,
+                      activePermit,
+                      true,
+                      gallerySignal,
+                      snapshotsQuarantined
+                    ),
+                }
+              : undefined
           )
         );
         if (gallerySignal?.aborted) return recovered;

@@ -251,19 +251,31 @@ for (const variant of [
         await expect(fullscreen).toHaveCSS('width', '32px');
         await expect(fullscreen).toHaveCSS('height', '32px');
         await expect(fullscreen.locator('svg')).toHaveClass(/lucide-maximize$/);
-        const transport = dialog.locator('[data-toolbar-transport]');
+        const toolbar = dialog.locator('[data-ui="gallery.videoReview.toolbar"]');
+        const transport = toolbar.locator('[data-toolbar-transport]');
         expect(
           await transport.evaluate((node) => node.scrollWidth - node.clientWidth)
         ).toBeLessThanOrEqual(1);
+        const play = transport.locator('[data-play-toggle]');
+        await expect(play).toBeInViewport({ ratio: 1 });
         const clock = transport.locator('.review-playback-clock-value');
-        expect(
-          await clock.evaluate((node) => {
-            const box = node.getBoundingClientRect();
-            return node
-              .closest('[data-toolbar-transport]')!
-              .contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-          })
-        ).toBe(true);
+        if (await toolbar.getAttribute('data-transport')) {
+          await expect(clock).toBeHidden();
+          await play.hover();
+          await expect(page.getByRole('tooltip')).toContainText(
+            /\d+:\d{2}\.\d{2} \/ \d+:\d{2}\.\d{2}/u
+          );
+        } else {
+          await expect(clock).toBeVisible();
+          expect(
+            await clock.evaluate((node) => {
+              const box = node.getBoundingClientRect();
+              return node
+                .closest('[data-toolbar-transport]')!
+                .contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+            })
+          ).toBe(true);
+        }
         await page.screenshot({ path: info.outputPath('wide-focus.png'), fullPage: false });
         await dialog
           .locator('[data-review-header-track="source"] [data-review-track-select]')
@@ -366,9 +378,9 @@ for (const variant of [
           })
         ).toBeInViewport({ ratio: 1 });
         expect((await preview.boundingBox())!.height).toBeGreaterThanOrEqual(219);
-        await strip
-          .getByRole('button', { name: label('common.actions.close'), exact: true })
-          .click();
+        const back = inspector.locator('[data-ui="gallery.videoReview.inspectorBack"]');
+        await expect(back).toBeVisible();
+        await back.click();
         await expect(strip).toHaveCount(0);
         await button('videoEditor.app.panelFullHeight').click();
         await button('gallery.videoReview.comments').click();
@@ -864,3 +876,517 @@ nativeScrollbarTest(
     }
   }
 );
+
+for (const variant of [
+  { locale: 'ru' as const, theme: 'light' as const, viewport: { width: 1280, height: 560 } },
+  { locale: 'en' as const, theme: 'dark' as const, viewport: { width: 1920, height: 900 } },
+]) {
+  test(
+    `selected cut transition handles drag independently, sync inspector, undo, and settle paused preview ` +
+      `(${variant.locale}, ${variant.viewport.width}×${variant.viewport.height})`,
+    async ({ page }, info) => {
+      await page.setViewportSize(variant.viewport);
+      const host = await startHostServer();
+      const label = (key: Parameters<typeof translate>[0]) => translate(key, variant.locale);
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      const button = (key: Parameters<typeof translate>[0]) =>
+        dialog.getByRole('button', { name: label(key), exact: true });
+      try {
+        await applyHarnessBootstrap(page, {
+          preserveMediaLibrary: true,
+          storage: {
+            'sniptale-locale-preference': variant.locale,
+            'sniptale-theme-preference': variant.theme,
+          },
+        });
+        await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${variant.theme}`);
+        await page.locator('[data-ui="gallery.page.root"]').waitFor();
+        await seedReviewVideo(
+          page,
+          'review-vp8-opus.webm',
+          { width: 160, height: 90, duration: 12 },
+          false,
+          false,
+          undefined,
+          undefined,
+          { modeChoice: 'advanced' }
+        );
+        await page.reload();
+        await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+        await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+
+        const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+        const plane = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');
+        const ruler = plane.locator('[data-ui="gallery.videoReview.ruler"]');
+
+        await dialog
+          .locator('[data-review-header-track="source"] [data-review-track-select]')
+          .click();
+        const rulerBox = (await ruler.boundingBox())!;
+        const duration = Number(await plane.getAttribute('aria-valuemax'));
+        const rulerX = (time: number) => rulerBox.x + (rulerBox.width * time) / duration;
+        await page.mouse.move(rulerX(4), rulerBox.y + 12);
+        await page.mouse.down();
+        await page.mouse.move(rulerX(6), rulerBox.y + 12, { steps: 6 });
+        await page.mouse.up();
+        await button('gallery.videoReview.cutMode').first().click();
+        if (await button('gallery.videoReview.clearPlaybackRange').count())
+          await button('gallery.videoReview.clearPlaybackRange').click();
+
+        const cutBlock = dialog.locator(
+          '[data-ui="gallery.videoReview.sourceLane"] [data-ui="gallery.videoReview.editBlock"]'
+        );
+        await expect(cutBlock).toHaveCount(1);
+        const cutTransition = inspector.locator('[data-ui="gallery.videoReview.cutTransition"]');
+        await expect(cutTransition).toBeVisible();
+        await cutTransition
+          .getByRole('button', { name: label('gallery.videoReview.cutTransition'), exact: true })
+          .click();
+        const drawer = inspector.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+        await drawer
+          .getByRole('button', { name: label('gallery.videoReview.cutDissolve'), exact: true })
+          .dblclick();
+        await expect(drawer).toHaveCount(0);
+
+        const beforeHandle = dialog.locator(
+          '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="before"]'
+        );
+        const afterHandle = dialog.locator(
+          '[data-ui="gallery.videoReview.cutTransitionHandle"][data-cut-transition-side="after"]'
+        );
+        await expect(beforeHandle).toBeVisible();
+        await expect(afterHandle).toBeVisible();
+        const before0 = Number(await beforeHandle.getAttribute('aria-valuenow'));
+        const after0 = Number(await afterHandle.getAttribute('aria-valuenow'));
+        expect(before0).toBeCloseTo(0.25, 2);
+        expect(after0).toBeCloseTo(0.25, 2);
+
+        const dragHandle = async (handle: typeof beforeHandle, deltaX: number) => {
+          await handle.scrollIntoViewIfNeeded();
+          const box = (await handle.boundingBox())!;
+          const cx = box.x + box.width / 2;
+          const cy = box.y + box.height / 2;
+          await page.mouse.move(cx, cy);
+          await page.mouse.down();
+          await page.mouse.move(cx + deltaX, cy, { steps: 6 });
+          await page.mouse.up();
+        };
+
+        await dragHandle(beforeHandle, -48);
+        await expect
+          .poll(async () => Number(await beforeHandle.getAttribute('aria-valuenow')))
+          .toBeGreaterThan(before0 + 0.1);
+        const beforeDragged = Number(await beforeHandle.getAttribute('aria-valuenow'));
+        expect(Number(await afterHandle.getAttribute('aria-valuenow'))).toBeCloseTo(after0, 3);
+
+        await dragHandle(afterHandle, 48);
+        await expect
+          .poll(async () => Number(await afterHandle.getAttribute('aria-valuenow')))
+          .toBeGreaterThan(after0 + 0.1);
+        const afterDragged = Number(await afterHandle.getAttribute('aria-valuenow'));
+        expect(Number(await beforeHandle.getAttribute('aria-valuenow'))).toBeCloseTo(
+          beforeDragged,
+          3
+        );
+
+        const timingDetails = cutTransition.locator('details').filter({
+          hasText: label('gallery.videoReview.presentationJoinTiming'),
+        });
+        await timingDetails.scrollIntoViewIfNeeded();
+        if ((await timingDetails.getAttribute('open')) === null) {
+          await timingDetails.locator(':scope > summary').click();
+        }
+        const beforeInput = cutTransition.getByRole('textbox', {
+          name: label('gallery.videoReview.cutTransitionBefore'),
+          exact: true,
+        });
+        const afterInput = cutTransition.getByRole('textbox', {
+          name: label('gallery.videoReview.cutTransitionAfter'),
+          exact: true,
+        });
+        await beforeInput.scrollIntoViewIfNeeded();
+        expect(Number((await beforeInput.inputValue()).replace(',', '.'))).toBeCloseTo(
+          beforeDragged,
+          2
+        );
+        expect(Number((await afterInput.inputValue()).replace(',', '.'))).toBeCloseTo(
+          afterDragged,
+          2
+        );
+
+        await beforeInput.click();
+        await beforeInput.fill('0.6');
+        await beforeInput.press('Enter');
+        await expect
+          .poll(async () => Number(await beforeHandle.getAttribute('aria-valuenow')))
+          .toBeCloseTo(0.6, 2);
+        expect(Number(await afterHandle.getAttribute('aria-valuenow'))).toBeCloseTo(
+          afterDragged,
+          2
+        );
+
+        // Cut transition wings render as a thin orange horizontal line to the handle without box fill or border.
+        for (const [side, handle] of [
+          ['before', beforeHandle],
+          ['after', afterHandle],
+        ] as const) {
+          const wing = dialog.locator(
+            `[data-ui="gallery.videoReview.cutTransitionWing"][data-cut-transition-side="${side}"]`
+          );
+          await expect(wing).toBeVisible();
+          const [cutBox, handleBox] = await Promise.all([
+            cutBlock.boundingBox(),
+            handle.boundingBox(),
+          ]);
+          expect(cutBox).not.toBeNull();
+          expect(handleBox).not.toBeNull();
+          const wingGeometry = await wing.evaluate((node) => {
+            const parseColor = (value: string) => {
+              const normalized = value
+                .replaceAll('\t', ' ')
+                .replaceAll('\n', ' ')
+                .replaceAll('\r', ' ')
+                .trim()
+                .toLowerCase();
+              const parseChannels = (body: string, scale: number) => {
+                const parts = body
+                  .replaceAll(',', ' ')
+                  .replaceAll('/', ' ')
+                  .split(' ')
+                  .filter(Boolean);
+                if (parts.length !== 3 && parts.length !== 4) {
+                  return null;
+                }
+                const [r, g, b, a = 1] = parts.map((part) => Number(part));
+                if (
+                  r === undefined ||
+                  g === undefined ||
+                  b === undefined ||
+                  !Number.isFinite(r) ||
+                  !Number.isFinite(g) ||
+                  !Number.isFinite(b) ||
+                  !Number.isFinite(a)
+                ) {
+                  return null;
+                }
+                return {
+                  r: r * scale,
+                  g: g * scale,
+                  b: b * scale,
+                  a,
+                };
+              };
+              if (
+                (normalized.startsWith('rgb(') || normalized.startsWith('rgba(')) &&
+                normalized.endsWith(')')
+              ) {
+                const openParen = normalized.indexOf('(');
+                return parseChannels(normalized.slice(openParen + 1, -1), 1);
+              }
+              if (normalized.startsWith('color(') && normalized.endsWith(')')) {
+                const inner = normalized.slice('color('.length, -1).trim();
+                const firstSpace = inner.indexOf(' ');
+                if (firstSpace !== -1 && inner.slice(0, firstSpace) === 'srgb') {
+                  return parseChannels(inner.slice(firstSpace + 1), 255);
+                }
+              }
+              return null;
+            };
+            const isOrange = (value: string) => {
+              const color = parseColor(value);
+              return !!color && color.a > 0 && color.r > color.g && color.r > color.b;
+            };
+            const style = getComputedStyle(node);
+            const rect = node.getBoundingClientRect();
+            const borderWidths = [
+              parseFloat(style.borderTopWidth) || 0,
+              parseFloat(style.borderRightWidth) || 0,
+              parseFloat(style.borderBottomWidth) || 0,
+              parseFloat(style.borderLeftWidth) || 0,
+            ];
+            const bg = parseColor(style.backgroundColor);
+            const hasBoxFill = rect.height > 4 && !!bg && bg.a > 0;
+            let lineHeight = 0;
+            let lineOrange = false;
+            let lineCenterY: number | null = null;
+            if (rect.height <= 4) {
+              lineHeight = rect.height;
+              lineOrange = isOrange(style.backgroundColor);
+              lineCenterY = rect.top + rect.height / 2;
+            } else {
+              for (const pseudo of ['::before', '::after'] as const) {
+                const ps = getComputedStyle(node, pseudo);
+                if (ps.content === 'none' || ps.content === 'normal') continue;
+                const h = parseFloat(ps.height) || 0;
+                if (h > 0) {
+                  lineHeight = h;
+                  lineOrange = isOrange(ps.backgroundColor);
+                  const top = parseFloat(ps.top);
+                  lineCenterY = Number.isFinite(top) ? rect.top + top : rect.top + rect.height / 2;
+                  break;
+                }
+              }
+              if (!lineHeight && node.firstElementChild) {
+                const cs = getComputedStyle(node.firstElementChild);
+                const cr = node.firstElementChild.getBoundingClientRect();
+                lineHeight = cr.height;
+                lineOrange = isOrange(cs.backgroundColor);
+                lineCenterY = cr.top + cr.height / 2;
+              }
+            }
+            return {
+              left: rect.left,
+              right: rect.right,
+              maxBorderWidth: Math.max(...borderWidths),
+              hasBoxFill,
+              lineHeight,
+              lineOrange,
+              lineCenterY,
+            };
+          });
+          expect(wingGeometry.maxBorderWidth, `${side} wing border`).toBe(0);
+          expect(wingGeometry.hasBoxFill, `${side} wing fill`).toBe(false);
+          expect(wingGeometry.lineHeight, `${side} wing line thickness`).toBeGreaterThanOrEqual(1);
+          expect(wingGeometry.lineHeight, `${side} wing line thickness`).toBeLessThanOrEqual(3);
+          expect(wingGeometry.lineOrange, `${side} wing orange line`).toBe(true);
+          const handleCenterX = handleBox!.x + handleBox!.width / 2;
+          const handleCenterY = handleBox!.y + handleBox!.height / 2;
+          expect(
+            Math.abs((wingGeometry.lineCenterY ?? -999) - handleCenterY),
+            `${side} wing vertical alignment`
+          ).toBeLessThanOrEqual(2);
+          if (side === 'before') {
+            expect(
+              Math.abs(wingGeometry.left - handleCenterX),
+              'before wing reaches handle'
+            ).toBeLessThanOrEqual(2);
+            expect(
+              Math.abs(wingGeometry.right - cutBox!.x),
+              'before wing reaches cut start'
+            ).toBeLessThanOrEqual(2);
+          } else {
+            expect(
+              Math.abs(wingGeometry.left - (cutBox!.x + cutBox!.width)),
+              'after wing reaches cut end'
+            ).toBeLessThanOrEqual(2);
+            expect(
+              Math.abs(wingGeometry.right - handleCenterX),
+              'after wing reaches handle'
+            ).toBeLessThanOrEqual(2);
+          }
+        }
+
+        // Magnet and hover preview toolbar toggles use 14px icons inside their unchanged hit area
+        // (32x32px inline in the toolbar, or full-width >=32px rows when folded into the viewport popover).
+        const toolbar = dialog.locator('[data-ui="gallery.videoReview.toolbar"]');
+        const viewportTrigger = toolbar.locator(
+          '[data-ui="gallery.videoReview.viewportMenuTrigger"]'
+        );
+        const viewportPopover = page.locator('[data-ui="gallery.videoReview.viewportPopover"]');
+        const inlineMagnet = toolbar.locator(
+          '[data-ui="gallery.videoReview.annotationMagnetToggle"]'
+        );
+        const viewportFolded = !(await inlineMagnet.isVisible());
+        let popoverActionsBox: { x: number; y: number; width: number; height: number } | null =
+          null;
+        if (viewportFolded) {
+          await expect(toolbar).toHaveAttribute('data-viewport-folded', 'true');
+          await expect(viewportTrigger).toBeVisible();
+          await viewportTrigger.click();
+          await expect(viewportTrigger).toHaveAttribute('aria-expanded', 'true');
+          await expect(viewportPopover).toBeVisible();
+          popoverActionsBox = await viewportPopover
+            .locator('.review-viewport-popover-actions')
+            .boundingBox();
+          expect(popoverActionsBox).not.toBeNull();
+        }
+        const viewportControls = viewportFolded ? viewportPopover : toolbar;
+        for (const toggleId of [
+          'gallery.videoReview.annotationMagnetToggle',
+          'gallery.videoReview.liveSeekToggle',
+        ] as const) {
+          const toggle = viewportControls.locator(`[data-ui="${toggleId}"]`);
+          await expect(toggle).toBeVisible();
+          const toggleBox = (await toggle.boundingBox())!;
+          const svg = toggle.locator('svg').first();
+          await expect(svg).toBeVisible();
+          const svgBox = (await svg.boundingBox())!;
+          const svgCss = await svg.evaluate((node) => {
+            const style = getComputedStyle(node);
+            return { width: parseFloat(style.width), height: parseFloat(style.height) };
+          });
+          if (viewportFolded) {
+            expect(toggleBox.width, `${toggleId} popover hit width`).toBeGreaterThanOrEqual(32);
+            expect(
+              Math.abs(toggleBox.width - popoverActionsBox!.width),
+              `${toggleId} popover row width`
+            ).toBeLessThanOrEqual(1);
+            expect(toggleBox.height, `${toggleId} popover hit height`).toBeGreaterThanOrEqual(31.5);
+            expect(svgBox.x, `${toggleId} icon inside left bound`).toBeGreaterThanOrEqual(
+              toggleBox.x
+            );
+            expect(
+              svgBox.x + svgBox.width,
+              `${toggleId} icon inside right bound`
+            ).toBeLessThanOrEqual(toggleBox.x + toggleBox.width);
+          } else {
+            expect(Math.abs(toggleBox.width - 32), `${toggleId} hit width`).toBeLessThanOrEqual(
+              0.5
+            );
+            expect(Math.abs(toggleBox.height - 32), `${toggleId} hit height`).toBeLessThanOrEqual(
+              0.5
+            );
+            expect(
+              Math.abs(svgBox.x + svgBox.width / 2 - (toggleBox.x + toggleBox.width / 2)),
+              `${toggleId} icon horizontal center`
+            ).toBeLessThanOrEqual(1);
+          }
+          expect(Math.abs(svgBox.width - 14), `${toggleId} icon width`).toBeLessThanOrEqual(0.5);
+          expect(Math.abs(svgBox.height - 14), `${toggleId} icon height`).toBeLessThanOrEqual(0.5);
+          expect(Math.abs(svgCss.width - 14), `${toggleId} computed width`).toBeLessThanOrEqual(
+            0.5
+          );
+          expect(Math.abs(svgCss.height - 14), `${toggleId} computed height`).toBeLessThanOrEqual(
+            0.5
+          );
+          expect(
+            Math.abs(svgBox.y + svgBox.height / 2 - (toggleBox.y + toggleBox.height / 2)),
+            `${toggleId} icon vertical center`
+          ).toBeLessThanOrEqual(1);
+        }
+        const fitSvgBox = (await viewportControls
+          .getByRole('button', { name: label('gallery.videoReview.fit'), exact: true })
+          .locator('svg')
+          .first()
+          .boundingBox())!;
+        expect(Math.abs(fitSvgBox.width - 16), 'fit icon width stays 16px').toBeLessThanOrEqual(
+          0.5
+        );
+        expect(Math.abs(fitSvgBox.height - 16), 'fit icon height stays 16px').toBeLessThanOrEqual(
+          0.5
+        );
+        if (viewportFolded) {
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+            await new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+            );
+          });
+          await page.screenshot({
+            path: info.outputPath('toolbar-viewport-popover.png'),
+            fullPage: false,
+          });
+          await page.keyboard.press('Escape');
+          await expect(viewportPopover).toHaveCount(0);
+          await expect(viewportTrigger).toHaveAttribute('aria-expanded', 'false');
+        }
+
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+          );
+        });
+        await page.screenshot({
+          path: info.outputPath('cut-transition-handles.png'),
+          fullPage: false,
+        });
+
+        await button('gallery.videoReview.undo').click();
+        await expect
+          .poll(async () => Number(await beforeHandle.getAttribute('aria-valuenow')))
+          .toBeCloseTo(beforeDragged, 2);
+        expect(Number(await afterHandle.getAttribute('aria-valuenow'))).toBeCloseTo(
+          afterDragged,
+          2
+        );
+
+        await button('gallery.videoReview.undo').click();
+        await expect
+          .poll(async () => Number(await afterHandle.getAttribute('aria-valuenow')))
+          .toBeCloseTo(after0, 2);
+        expect(Number(await beforeHandle.getAttribute('aria-valuenow'))).toBeCloseTo(
+          beforeDragged,
+          2
+        );
+
+        await button('gallery.videoReview.undo').click();
+        await expect
+          .poll(async () => Number(await beforeHandle.getAttribute('aria-valuenow')))
+          .toBeCloseTo(before0, 2);
+        expect(Number(await afterHandle.getAttribute('aria-valuenow'))).toBeCloseTo(after0, 2);
+
+        const video = dialog.locator('video').first();
+        const main = dialog.locator('main');
+        const activeCanvas = main
+          .locator(
+            '[data-ui="gallery.videoReview.cutTransitionCanvas"], ' +
+              '[data-ui="gallery.videoReview.manualPreview"] canvas[data-preview-front="true"]'
+          )
+          .first();
+        const expectPausedPreviewSettled = async (seekTime: number) => {
+          const settledRuler = (await ruler.boundingBox())!;
+          await page.mouse.click(
+            settledRuler.x + (settledRuler.width * seekTime) / duration,
+            settledRuler.y + 12
+          );
+          await expect
+            .poll(() =>
+              video.evaluate(
+                (node) => node instanceof HTMLVideoElement && node.paused && !node.seeking
+              )
+            )
+            .toBe(true);
+          await expect(main).toHaveAttribute('aria-busy', 'false');
+          await expect(
+            main.locator('[data-ui="gallery.videoReview.previewLoadingOverlay"]')
+          ).toHaveCount(0);
+          await expect(main.locator('[role="status"]')).toHaveCount(0);
+          await expect(main.locator('[role="alert"]')).toHaveCount(0);
+          await expect(activeCanvas).toBeVisible();
+          await expect
+            .poll(() =>
+              activeCanvas.evaluate(
+                (node) => node instanceof HTMLCanvasElement && node.width > 0 && node.height > 0
+              )
+            )
+            .toBe(true);
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+            await new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+            );
+          });
+          await expect(main).toHaveAttribute('aria-busy', 'false');
+          await expect(
+            main.locator('[data-ui="gallery.videoReview.previewLoadingOverlay"]')
+          ).toHaveCount(0);
+          await expect(main.locator('[role="status"]')).toHaveCount(0);
+          await expect(main.locator('[role="alert"]')).toHaveCount(0);
+        };
+
+        await expectPausedPreviewSettled(3.9);
+        await page.screenshot({
+          path: info.outputPath('cut-transition-paused-preview.png'),
+          fullPage: false,
+        });
+
+        await expectPausedPreviewSettled(5.0);
+        await page.screenshot({
+          path: info.outputPath('cut-inside-paused-preview.png'),
+          fullPage: false,
+        });
+
+        await expectPausedPreviewSettled(7.0);
+        await expect
+          .poll(() =>
+            video.evaluate((node) => (node instanceof HTMLVideoElement ? node.currentTime : 0))
+          )
+          .toBeGreaterThan(6);
+      } finally {
+        host.server.closeAllConnections();
+        await new Promise<void>((resolve) => host.server.close(() => resolve()));
+      }
+    }
+  );
+}

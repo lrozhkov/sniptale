@@ -11,10 +11,16 @@ import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import { reviewVisualAnchorSourceRange } from '../../features/video/review/visual-anchor';
 import {
+  anchorReviewWebcam,
   hasReviewWebcamAnchors,
+  reviewWebcamAuthoringDisplay,
   reviewWebcamDisplayHiddenRanges,
   reviewWebcamDisplayPositions,
 } from '../../features/video/review/webcam-anchors';
+import {
+  buildReviewCameraTimeMap,
+  type ReviewTimeSegment,
+} from '../../features/video/review/timeline';
 import {
   resolveQuickEditActiveFocusRegions,
   quickEditFocusType,
@@ -23,7 +29,10 @@ import {
   originalAudioRangeViews,
   changeOriginalAudioMute,
 } from '../../features/video/review/advanced/original-audio-mutes';
-import { reviewVoiceoverRange } from '../../features/video/review/voiceover-edits';
+import {
+  reviewAudioClipResultRange,
+  reviewVoiceoverRange,
+} from '../../features/video/review/voiceover-edits';
 import {
   DEFAULT_QUICK_EDIT_CURSOR_STYLE,
   isQuickEditCursorMotionAppearanceInherited,
@@ -33,7 +42,7 @@ import {
   resolveQuickEditEffectiveEdits,
   resolveQuickEditSimpleEditConflict,
 } from '../../features/video/review/advanced/effective';
-import { createTrackProjection } from './track-projection';
+import { createTrackProjection, reviewOriginalAudioDisplayRange } from './track-projection';
 import { translate, formatNumber, type AppLocale } from '../../platform/i18n';
 import type { ReviewAudioAsset } from './use-review-audio';
 
@@ -283,12 +292,21 @@ export function reviewTrackItems(args: {
   }
   if (track === 'voiceover' || track === 'music')
     rows = content.audio[track].map((clip) => {
-      const range = clip.sourceAnchor
-        ? reviewVoiceoverRange(clip)
-        : {
-            start: axis.source(clip.timelineStart),
-            end: axis.source(clip.timelineStart + clip.duration / (clip.tempo ?? 1), 'end'),
-          };
+      const audible =
+        axis.audioTimeline && reviewAudioClipResultRange(clip, axis.audioTimeline, track);
+      const range = audible
+        ? {
+            start: axis.display.resultToDisplay(audible.start),
+            end: axis.display.resultToDisplay(audible.end, 'end'),
+          }
+        : clip.freezePlacement
+          ? reviewVisualAnchorSourceRange(clip.freezePlacement)
+          : clip.sourceAnchor
+            ? reviewVoiceoverRange(clip)
+            : {
+                start: axis.source(clip.timelineStart),
+                end: axis.source(clip.timelineStart + clip.duration / (clip.tempo ?? 1), 'end'),
+              };
       return {
         id: clip.id,
         ...range,
@@ -305,10 +323,11 @@ export function reviewTrackItems(args: {
   if (track === 'originalAudio')
     rows = [
       base({ kind: 'none' }),
-      ...originalAudioRangeViews(content.audio).map((range) => ({
+      ...originalAudioRangeViews(content.audio, true, axis.audioTimeline).map((range) => ({
         id: range.id,
-        start: range.start,
-        end: range.end,
+        ...(axis.audioTimeline
+          ? reviewOriginalAudioDisplayRange(axis, range)
+          : { start: range.start, end: range.end }),
         label: translate('gallery.videoReview.audioClipVolume'),
         detail: `${number(range.volume * 100)}%`,
         selection: { kind: 'original-audio' as const, id: range.id },
@@ -317,13 +336,15 @@ export function reviewTrackItems(args: {
       })),
     ];
   if (track === 'webcam' && content.webcam) {
-    const camera = content.webcam;
+    const segments = buildReviewCameraTimeMap(source.duration, effectiveEdits);
+    const display = reviewWebcamAuthoringDisplay(axis.display, segments);
+    const camera = display.cameraTimeline
+      ? (anchorReviewWebcam(content.webcam, segments) ?? content.webcam)
+      : content.webcam;
     const anchored = hasReviewWebcamAnchors(camera);
-    const positions = anchored
-      ? reviewWebcamDisplayPositions(camera, axis.display)
-      : camera.positions;
+    const positions = anchored ? reviewWebcamDisplayPositions(camera, display) : camera.positions;
     const hiddenRanges = anchored
-      ? reviewWebcamDisplayHiddenRanges(camera, axis.display)
+      ? reviewWebcamDisplayHiddenRanges(camera, display)
       : camera.hiddenRanges;
     rows = [
       { ...base({ kind: 'webcam' }), label: title },
@@ -360,7 +381,8 @@ export function removeReviewTrackItems(
   content: QuickEditAdvancedContent,
   track: QuickEditTrack,
   ids: ReadonlySet<string>,
-  duration: number
+  duration: number,
+  audioTimeline?: readonly ReviewTimeSegment[]
 ): QuickEditAdvancedContent {
   if ((track === 'keyboard' || track === 'mouse') && content.interactionTimeline) {
     const presses = content.interactionTimeline.presses;
@@ -430,7 +452,13 @@ export function removeReviewTrackItems(
   if (track === 'originalAudio') {
     let audio = content.audio;
     for (const id of ids) {
-      audio = changeOriginalAudioMute({ audio, id, patch: null, duration }) ?? {
+      audio = changeOriginalAudioMute({
+        audio,
+        id,
+        patch: null,
+        duration,
+        segments: audioTimeline,
+      }) ?? {
         ...audio,
         original: {
           ...audio.original,

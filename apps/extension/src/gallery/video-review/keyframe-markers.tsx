@@ -184,7 +184,7 @@ export function ReviewKeyframeMarkers({
   dataAttr,
   markers,
   onSelect,
-  suppressClickRef,
+  suppressClickIdRef,
   verticalBand = 'center',
   disabled = false,
 }: {
@@ -192,7 +192,7 @@ export function ReviewKeyframeMarkers({
   dataAttr: 'focus-key' | 'motion-point';
   markers: readonly ReviewKeyframeMarkerItem[];
   onSelect(id: string): void;
-  suppressClickRef?: RefObject<boolean>;
+  suppressClickIdRef?: RefObject<string | null>;
   verticalBand?: 'center' | 'top' | undefined;
   disabled?: boolean | undefined;
 }) {
@@ -225,13 +225,16 @@ export function ReviewKeyframeMarkers({
         const useSeparateGlyph = isBoundary || verticalBand === 'top';
         const buttonGeometry = isBoundary
           ? [
-              'top-0 z-30 flex h-[5px] w-3 -translate-x-1/2 items-center justify-center bg-transparent p-0',
-              isEndBoundary ? '@max-[12px]/keyframes:top-auto @max-[12px]/keyframes:bottom-0' : '',
+              'top-0 z-30 flex h-[5px] w-3 -translate-x-1/2 -translate-y-1/2',
+              'items-center justify-center bg-transparent p-0',
+              isEndBoundary
+                ? '@max-[12px]/keyframes:top-auto @max-[12px]/keyframes:bottom-0 @max-[12px]/keyframes:translate-y-1/2'
+                : '',
             ]
               .filter(Boolean)
               .join(' ')
           : verticalBand === 'top'
-            ? 'top-[5px] z-20 flex h-[5px] w-3 -translate-x-1/2 items-center justify-center bg-transparent p-0'
+            ? 'top-[4px] z-20 flex h-[5px] w-3 -translate-x-1/2 items-center justify-center bg-transparent p-0'
             : [
                 'top-1/2 z-20 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rotate-45 border',
                 marker.unreachable ? 'border-dashed' : '',
@@ -262,13 +265,14 @@ export function ReviewKeyframeMarkers({
             onPointerDown={(event) => {
               if (!isBoundary && marker.draggable !== false) return;
               event.stopPropagation();
-              if (suppressClickRef) suppressClickRef.current = false;
+              if (suppressClickIdRef) suppressClickIdRef.current = null;
             }}
             onClick={(event) => {
               event.stopPropagation();
               if (disabled) return;
-              if (!suppressClickRef?.current) onSelect(marker.id);
-              if (suppressClickRef) suppressClickRef.current = false;
+              const suppressed = suppressClickIdRef?.current === marker.id;
+              if (suppressClickIdRef) suppressClickIdRef.current = null;
+              if (!suppressed) onSelect(marker.id);
             }}
             onDoubleClick={(event) => {
               event.stopPropagation();
@@ -285,10 +289,8 @@ export function ReviewKeyframeMarkers({
               <span
                 aria-hidden="true"
                 className={[
-                  'pointer-events-none block shrink-0 rotate-45 border',
-                  isBoundary
-                    ? 'h-2.5 w-2.5 @max-[12px]/keyframes:h-1.5 @max-[12px]/keyframes:w-1.5'
-                    : 'h-3 w-3 @max-[12px]/keyframes:h-2 @max-[12px]/keyframes:w-2',
+                  'block shrink-0 rotate-45 border',
+                  'h-2 w-2 @max-[12px]/keyframes:h-1.5 @max-[12px]/keyframes:w-1.5',
                   marker.unreachable ? 'border-dashed' : '',
                   tone,
                 ].join(' ')}

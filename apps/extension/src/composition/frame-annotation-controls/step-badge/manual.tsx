@@ -1,26 +1,16 @@
-import { useInspectorLayout } from '../../../ui/compact-inspector-controls/layout';
 import type {
   StepBadgeAnchor,
-  StepBadgePreset,
   StepBadgeSettings,
-  StepBadgeTemplateSettings,
 } from '@sniptale/runtime-contracts/highlighter/step-badge';
-import { ContentPopoverSection } from '@sniptale/ui/content-popover-adapter';
-import { CategorizedInspector } from '@sniptale/ui/categorized-inspector';
-import { Save } from 'lucide-react';
 import { translate } from '../../../platform/i18n';
+import { WorkspaceInspectorTabs } from '../../../ui/workspace-inspector-categories';
 import {
   getStepBadgeInspectorSections,
-  StepBadgeColorSection,
-  StepBadgeSizeSection,
+  StepBadgeAppearanceSection,
+  type StepBadgeInspectorSection,
 } from '../../../ui/highlighter-preset-editor/step-badge/inspector';
 import { StepBadgeCssSection } from '../../../ui/highlighter-preset-editor/step-badge/inspector-css';
-import { HighlighterManualInspectorSurface } from '../../../ui/highlighter-preset-editor/manual-inspector-surface';
-import { ApplyToFutureFramesSetting } from '../popover/apply-future';
-import { StepBadgeSaveSection } from './save-section';
 import { StepBadgeAutoSection, StepBadgePositionSection, StepBadgeValueSection } from './views';
-
-type ManualSection = 'numbering' | 'position' | 'size' | 'colors' | 'css' | 'save';
 
 type StepBadgeManualSettingsProps = {
   frameId: string;
@@ -33,135 +23,74 @@ type StepBadgeManualSettingsProps = {
   onAlphabetChange: (alphabet: 'cyrillic' | 'latin') => void;
   onAnchorChange: (anchor: StepBadgeAnchor) => void;
   onAutoModeChange: (auto: boolean) => void;
-  onCreatePreset: (
-    name: string,
-    settings: StepBadgeTemplateSettings,
-    tagIds?: readonly string[]
-  ) => Promise<{ id?: string; outcome: string }>;
-  onTemplateCreated?: (templateId: string) => void;
   onOffsetToggle: (direction: 'up' | 'down' | 'left' | 'right') => void;
-  onUseForNewFrames?: () => void;
   onFloatingInteractionChange?: (open: boolean) => void;
   onSettingsChange: (patch: Partial<StepBadgeSettings>) => void;
   onTypeChange: (type: 'number' | 'letter') => void;
-  onUpdatePreset: (
-    preset: StepBadgePreset,
-    settings: StepBadgeTemplateSettings
-  ) => Promise<{ outcome: string }>;
   onValueChange: (value: string) => void;
-  presets: StepBadgePreset[];
   settings: StepBadgeSettings;
-  saveSectionRequest?: number;
-  saveSectionStatus?: string;
-  templateSettings: StepBadgeTemplateSettings;
-  createTagIds?: readonly string[];
   onReorder?: (direction: 'up' | 'down', frameId: string) => void;
 };
 
 export function StepBadgeManualSettings(props: StepBadgeManualSettingsProps) {
-  const inspector = useInspectorLayout();
   const selectedAnchor = props.settings.anchor ?? 'top-left';
   const selectedOffsets = props.settings.offsetDirections ?? [];
-  const sections = [
-    ...getStepBadgeInspectorSections(),
-    {
-      icon: Save,
-      id: 'save',
-      label: translate('content.stepBadge.saveSection'),
-      ...(props.saveSectionStatus ? { status: props.saveSectionStatus } : {}),
-    },
-  ] as const;
-  const renderSection = (section: ManualSection) => {
+  const sections = [...getStepBadgeInspectorSections()];
+  const renderSection = (section: StepBadgeInspectorSection) => {
     if (section === 'numbering') {
+      const showValueOrOrder = !props.isAuto || Boolean(props.onReorder);
       return (
-        <div className={inspector ? 'sniptale-parameter-stack' : 'grid gap-3'}>
-          <StepBadgeAutoSection {...props} embedded settings={props.settings} />
-          {!props.isAuto ? (
-            <StepBadgeValueSection
+        <div className="grid gap-2">
+          <div className="sniptale-parameter-stack">
+            <StepBadgeAutoSection {...props} embedded settings={props.settings} />
+            {showValueOrOrder ? (
+              <StepBadgeValueSection
+                embedded
+                frameId={props.frameId}
+                isAuto={props.isAuto}
+                onValueChange={props.onValueChange}
+                value={props.settings.value}
+                {...(props.onReorder ? { onReorder: props.onReorder } : {})}
+              />
+            ) : null}
+          </div>
+          <div className="border-t border-solid border-[var(--sniptale-color-border-soft)] pt-2">
+            <StepBadgePositionSection
               embedded
-              frameId={props.frameId}
-              isAuto={false}
-              onValueChange={props.onValueChange}
-              value={props.settings.value}
-              {...(props.onReorder ? { onReorder: props.onReorder } : {})}
+              onAnchorChange={props.onAnchorChange}
+              onOffsetToggle={props.onOffsetToggle}
+              selectedAnchor={selectedAnchor}
+              selectedOffsets={selectedOffsets}
             />
-          ) : null}
+          </div>
         </div>
       );
     }
-    if (section === 'position') {
+    if (section === 'appearance') {
       return (
-        <StepBadgePositionSection
-          embedded
-          onAnchorChange={props.onAnchorChange}
-          onOffsetToggle={props.onOffsetToggle}
-          selectedAnchor={selectedAnchor}
-          selectedOffsets={selectedOffsets}
-        />
-      );
-    }
-    if (section === 'size') {
-      return (
-        <StepBadgeSizeSection
+        <StepBadgeAppearanceSection
           embedded
           frame={props.frameVisuals}
           onChange={props.onSettingsChange}
-          settings={props.settings}
-        />
-      );
-    }
-    if (section === 'colors') {
-      return (
-        <StepBadgeColorSection
           onFloatingInteractionChange={props.onFloatingInteractionChange}
-          embedded
-          frame={props.frameVisuals}
-          onChange={props.onSettingsChange}
           settings={props.settings}
         />
       );
     }
-    if (section === 'css') {
-      return <StepBadgeCssSection onChange={props.onSettingsChange} settings={props.settings} />;
-    }
-    return (
-      <StepBadgeSaveSection
-        embedded
-        {...(props.onUseForNewFrames
-          ? {
-              leadingContent: <ApplyToFutureFramesSetting onClick={props.onUseForNewFrames} />,
-            }
-          : {})}
-        {...(props.createTagIds ? { createTagIds: props.createTagIds } : {})}
-        onCreate={props.onCreatePreset}
-        {...(props.onTemplateCreated ? { onCreated: props.onTemplateCreated } : {})}
-        {...(props.onFloatingInteractionChange
-          ? { onFloatingInteractionChange: props.onFloatingInteractionChange }
-          : {})}
-        onUpdate={props.onUpdatePreset}
-        presets={props.presets}
-        settings={props.templateSettings}
-      />
-    );
+    return <StepBadgeCssSection onChange={props.onSettingsChange} settings={props.settings} />;
   };
 
   return (
-    <ContentPopoverSection
-      className="!p-0 overflow-hidden"
-      dataUi="content.step-badge.manual-section"
-    >
-      <HighlighterManualInspectorSurface>
-        <CategorizedInspector
-          {...(props.saveSectionRequest === undefined
-            ? {}
-            : { activeSectionRequest: { id: 'save' as const, token: props.saveSectionRequest } })}
-          ariaLabel={translate('content.stepBadge.manualNavigation')}
-          initialSection="numbering"
-          renderSection={renderSection}
-          sections={sections}
-          showSectionHeading
-        />
-      </HighlighterManualInspectorSurface>
-    </ContentPopoverSection>
+    <div className="min-w-0" data-ui="content.step-badge.manual-section">
+      <WorkspaceInspectorTabs
+        ariaLabel={translate('content.stepBadge.manualNavigation')}
+        dataUi="shared.step-badge-style-inspector"
+        hideSectionHeading
+        initialSection="numbering"
+        renderSection={renderSection}
+        sectionFamily="annotation-step-badge-popover"
+        sections={sections}
+      />
+    </div>
   );
 }

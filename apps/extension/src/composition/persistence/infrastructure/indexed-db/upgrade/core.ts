@@ -20,6 +20,7 @@ import {
   FRAME_ANNOTATION_RASTER_JOBS_STORE,
   IMAGE_WORKSPACES_STORE,
   IMAGE_WORKSPACE_IDENTITIES_STORE,
+  IMAGE_WORKSPACE_SUMMARIES_STORE,
   VIDEO_WORKSPACES_STORE,
   VIDEO_REVIEW_IDENTITIES_STORE,
   VIDEO_WORKSPACE_HISTORY_STORE,
@@ -28,6 +29,8 @@ import {
   MEDIA_SOURCE_INDEX_KEY_PATHS,
   RETENTION_CLASS_INDEX,
   REVIEW_WORKSPACE_FORMAT_INDEX,
+  TRASHED_AT_INDEX,
+  TRASHED_AT_INDEX_KEY_PATHS,
   RETENTION_CLASS_KEY_PATH,
   RETENTION_CLASS_STORES,
   NATIVE_TRANSFER_CHUNKS_STORE,
@@ -89,6 +92,12 @@ function createStore(
     store.createIndex(RETENTION_CLASS_INDEX, RETENTION_CLASS_KEY_PATH);
   if (REFERENCE_INDEX_STORES.some((indexed) => indexed === name))
     store.createIndex(ROW_REFERENCE_INDEX, ROW_REFERENCE_FIELD, { multiEntry: true });
+  if (Object.hasOwn(TRASHED_AT_INDEX_KEY_PATHS, name)) {
+    store.createIndex(
+      TRASHED_AT_INDEX,
+      TRASHED_AT_INDEX_KEY_PATHS[name as keyof typeof TRASHED_AT_INDEX_KEY_PATHS]
+    );
+  }
   for (const index of indexes) {
     if (index === 'usageReferenceKeys') store.createIndex(index, index, { multiEntry: true });
     else store.createIndex(index, index);
@@ -198,6 +207,7 @@ function createBetaBaseline(db: UpgradeDatabase): void {
   createStore(db, THUMBNAILS_STORE, 'assetId');
   createStore(db, IMAGE_WORKSPACES_STORE, 'aggregateId', ['updatedAt']);
   createStore(db, IMAGE_WORKSPACE_IDENTITIES_STORE, 'aggregateId');
+  createStore(db, IMAGE_WORKSPACE_SUMMARIES_STORE, 'aggregateId');
   createStore(db, VIDEO_WORKSPACES_STORE, 'aggregateId', [
     'updatedAt',
     'usageReferenceKeys',

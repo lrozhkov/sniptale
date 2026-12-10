@@ -14,6 +14,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
 import { createQuickEditSourceStyle } from '../../features/video/review/advanced/source-style';
 import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
@@ -24,6 +25,7 @@ import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { useReviewAdvanced } from './use-advanced';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { createQuickEditWatermark } from '../../features/video/project/scene/watermark';
+import { createQuickEditBorder } from '../../features/video/project/scene/focus-appearance';
 import { createReviewCaptionSettings } from '../../features/video/review/text-document';
 import { useReviewSnapshot } from './use-session';
 
@@ -32,10 +34,10 @@ let host: HTMLDivElement;
 let advanced: ReturnType<typeof useReviewAdvanced>;
 let view: ReturnType<typeof useReviewSnapshot>;
 
-function setup(initial = createQuickEditAdvancedState()) {
+function setup(initial = createQuickEditAdvancedState(), initialHistory: ReviewOperation[] = []) {
   let workspaceAdvanced = initial;
   let revision = 1;
-  let history: ReviewOperation[] = [];
+  let history = initialHistory.slice();
   const build = (): VideoWorkspaceSnapshot => ({
     workspace: {
       aggregateId: 'recording:r',
@@ -108,6 +110,42 @@ beforeEach(() => {
   vi.useFakeTimers();
   host = document.createElement('div');
   root = createRoot(host);
+});
+
+it('projects both parts of an authored border when opening a saved cut without an audio map', () => {
+  const initial = createQuickEditAdvancedState();
+  initial.ui.mode = 'advanced';
+  initial.ui.tracks.zoom = true;
+  initial.zoom = {
+    enabled: true,
+    regions: [
+      {
+        ...createQuickEditZoomRegion({ id: 'framing', at: 0, duration: 4 }),
+        sourceAnchor: { start: 0, end: 4 },
+        border: createQuickEditBorder(),
+      },
+    ],
+  };
+  const { session, deps } = setup(initial, [
+    {
+      id: 'legacy-cut',
+      at: 2,
+      target: 'edit',
+      before: null,
+      after: { id: 'cut', kind: 'cut', start: 1, end: 2, requestedStart: 1, requestedEnd: 2 },
+    },
+  ]);
+  expect(resolveQuickEditEffectiveState(advanced.advanced).zoomRegions).toMatchObject([
+    { id: 'framing', start: 0, end: 1, borderClock: { offset: 0 } },
+    { id: 'framing:slice:1', start: 1, end: 3, borderClock: { offset: 2 } },
+  ]);
+  const snapshot = session.getSnapshot();
+  expect(snapshot.document.advancedContent.audio.voiceoverSegments).toBeUndefined();
+  expect(snapshot.document.advancedContent.zoom.regions[0]?.sourceAnchor).toEqual({
+    start: 0,
+    end: 4,
+  });
+  expect(deps.commitVideoWorkspace).not.toHaveBeenCalled();
 });
 
 it.each(['basic', 'advanced'] as const)(
@@ -1024,4 +1062,128 @@ it('persists sourceStyles through reopen, deletes the last style, and undoes/red
 
   await act(async () => session.history('redo'));
   expect(advanced.advanced.sourceStyles).toEqual([firstStyle]);
+});
+
+it.each(['single-cut', 'mixed-cut-text'] as const)(
+  'retries a QuotaExceeded buffered %s delete via advanced.retry once, clears error, and persists on reopen',
+  async (scenario) => {
+    const { createReviewAnnotationTextClip } =
+      await import('../../features/video/review/annotation-effects/text-animation');
+    const {
+      applyReviewOperation,
+      CANONICAL_REVIEW_EDIT_FLAGS,
+      createReviewTimelineDeleteOperation,
+    } = await import('../../features/video/review/document');
+    const initial = createQuickEditAdvancedState();
+    initial.ui.mode = 'advanced';
+    initial.annotationEffects = {
+      enabled: true,
+      instances: [],
+      textClips: [createReviewAnnotationTextClip('text-1', 'Caption', 2, 3, 0)],
+    };
+    const { session, deps, build } = setup(initial);
+    const cut: ReviewEdit = {
+      id: 'cut-1',
+      kind: 'cut',
+      start: 0.5,
+      end: 1.5,
+      requestedStart: 0.5,
+      requestedEnd: 1.5,
+    };
+    await act(async () => {
+      await session.commit({ id: 'add-cut', at: 1, target: 'edit', before: null, after: cut });
+      await session.saveBuffered();
+    });
+    deps.saveVideoWorkspaceSnapshot.mockClear();
+
+    const currentDoc = session.getSnapshot().document;
+    const admittedCut = currentDoc.edits[0]!;
+    const deleteOp: ReviewOperation =
+      scenario === 'single-cut'
+        ? { id: 'del-cut', at: 2, target: 'edit', before: admittedCut, after: null }
+        : (() => {
+            const projected = applyReviewOperation(
+              currentDoc,
+              {
+                id: 'proj-del',
+                at: 2,
+                target: 'edit',
+                before: admittedCut,
+                after: null,
+                ...CANONICAL_REVIEW_EDIT_FLAGS,
+              },
+              session.getSnapshot().snapshot.workspace.source
+            );
+            const before = projected.advancedContent;
+            const after = {
+              ...before,
+              annotationEffects: { ...before.annotationEffects!, textClips: [] },
+            };
+            return createReviewTimelineDeleteOperation({
+              id: 'del-mixed',
+              at: 2,
+              edits: [admittedCut],
+              before,
+              after,
+            })!;
+          })();
+
+    deps.saveVideoWorkspaceSnapshot.mockRejectedValueOnce(
+      new DOMException('Quota exceeded', 'QuotaExceededError')
+    );
+    await act(async () => {
+      await session.commit(deleteOp);
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay + 1));
+    expect(deps.saveVideoWorkspaceSnapshot).toHaveBeenCalledTimes(1);
+    expect(session.getSnapshot()).toMatchObject({ error: 'storage', dirty: true });
+    expect(build().workspace.history.map((op) => op.id)).toEqual(['add-cut']);
+
+    // Fault cleared: inspector Retry persists the accepted buffer once, clears error, and survives reopen.
+    await act(async () => advanced.retry());
+    expect(deps.saveVideoWorkspaceSnapshot).toHaveBeenCalledTimes(2);
+    expect(session.getSnapshot()).toMatchObject({ error: null, dirty: false });
+    const reopened = createVideoReviewSession(build(), deps);
+    expect(reopened.getSnapshot().document.edits).toEqual([]);
+    if (scenario === 'mixed-cut-text') {
+      expect(
+        reopened.getSnapshot().document.advancedContent.annotationEffects?.textClips ?? []
+      ).toEqual([]);
+    }
+    await reopened.dispose();
+  }
+);
+
+it('does not resume conflicting writes or bypass disabled autosave on advanced.retry', async () => {
+  const { session, deps } = setup();
+  const cut: ReviewEdit = {
+    id: 'cut-c',
+    kind: 'cut',
+    start: 0.5,
+    end: 1.5,
+    requestedStart: 0.5,
+    requestedEnd: 1.5,
+  };
+
+  // 1. Intentionally disabled autosave without error must not write on retry.
+  session.setAutosaveEnabled(false);
+  await act(async () => {
+    await session.commit({ id: 'add-local', at: 1, target: 'edit', before: null, after: cut });
+  });
+  await act(async () => advanced.retry());
+  expect(deps.saveVideoWorkspaceSnapshot).not.toHaveBeenCalled();
+  expect(session.getSnapshot()).toMatchObject({ dirty: true, error: null });
+
+  // 2. Conflict error must not resume potentially stale buffered writes on retry.
+  deps.saveVideoWorkspaceSnapshot.mockRejectedValueOnce(
+    Object.assign(new Error('Revision conflict'), { code: 'conflict' })
+  );
+  await act(async () => {
+    await expect(session.saveBuffered()).rejects.toThrow('Revision conflict');
+  });
+  expect(session.getSnapshot()).toMatchObject({ dirty: true, error: 'conflict' });
+  deps.saveVideoWorkspaceSnapshot.mockClear();
+  await act(async () => advanced.retry());
+  expect(deps.saveVideoWorkspaceSnapshot).not.toHaveBeenCalled();
+  expect(session.getSnapshot()).toMatchObject({ dirty: true, error: 'conflict' });
 });

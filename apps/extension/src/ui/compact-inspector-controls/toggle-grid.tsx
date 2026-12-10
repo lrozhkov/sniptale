@@ -11,6 +11,7 @@ export function ToggleGrid(props: {
   ariaLabel: string;
   columns?: 1 | 2 | 3 | 4 | 5;
   optionClassName?: string | undefined;
+  showLabelsWithIcons?: boolean | undefined;
   options: Array<{
     active: boolean;
     icon?: React.ReactNode | undefined;
@@ -28,7 +29,12 @@ export function ToggleGrid(props: {
       className={cx('grid gap-1.5', resolveCompactGridClassName(columns))}
     >
       {props.options.map((option) => (
-        <ToggleGridOption key={option.label} option={option} className={props.optionClassName} />
+        <ToggleGridOption
+          key={option.label}
+          option={option}
+          className={props.optionClassName}
+          showLabelWithIcon={props.showLabelsWithIcons}
+        />
       ))}
     </div>
   );
@@ -37,8 +43,10 @@ export function ToggleGrid(props: {
 function ToggleGridOption({
   className,
   option,
+  showLabelWithIcon,
 }: {
   className?: string | undefined;
+  showLabelWithIcon?: boolean | undefined;
   option: {
     active: boolean;
     icon?: React.ReactNode | undefined;
@@ -67,11 +75,14 @@ function ToggleGridOption({
               'in_srgb,var(--sniptale-color-accent)_72%,var(--sniptale-color-border-soft)_28%)]',
             'hover:bg-transparent hover:text-[color:var(--sniptale-color-accent-emphasis)]',
           ].join(' '),
+        showLabelWithIcon && 'gap-1',
         className
       )}
     >
       {option.icon ? <ToggleGridIcon>{option.icon}</ToggleGridIcon> : null}
-      {option.icon ? null : <span className={TOGGLE_GRID_TEXT_CLASS_NAME}>{option.label}</span>}
+      {!option.icon || showLabelWithIcon ? (
+        <span className={TOGGLE_GRID_TEXT_CLASS_NAME}>{option.label}</span>
+      ) : null}
     </button>
   );
 }
@@ -80,7 +91,7 @@ function ToggleGridIcon({ children }: { children: React.ReactNode }) {
   return (
     <span
       aria-hidden="true"
-      className="flex items-center justify-center [&_svg]:!h-[17px] [&_svg]:!w-[17px]"
+      className="flex shrink-0 items-center justify-center [&_svg]:!h-[17px] [&_svg]:!w-[17px]"
     >
       {children}
     </span>

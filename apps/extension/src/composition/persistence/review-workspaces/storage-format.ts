@@ -1,20 +1,386 @@
-import { createReviewAdvancedContentOperation } from '../../../features/video/review/document';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+import {
+  createReviewAdvancedContentOperation,
+  replayReviewHistory,
+} from '../../../features/video/review/document';
+import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
+import {
+  loadQuickEditAdvancedState,
+  supportsAdvancedSchema,
+} from '../../../features/video/review/advanced/validation';
+import {
+  deriveReviewAnnotationEffectSchemaDescriptor,
+  parseReviewAnnotationEffectSchemaDescriptors,
+  type ReviewAnnotationEffectSchemaDescriptor,
+} from '../../../features/video/review/annotation-effects/validation';
+import {
+  reviewOperationEncodedBytes,
+  type ReviewOperationLifetime,
+} from '../../../features/video/review/validation';
+import type { ReviewDocument, ReviewOperation } from '../../../features/video/review/types';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
-import type { VideoWorkspace } from './contracts';
+import { rowReferenceKey } from '../infrastructure/indexed-db/row-index-contract';
+import { collectReviewAssetReferences } from './asset-refs';
+import type {
+  VideoWorkspace,
+  VideoWorkspaceLastDeltaReceipt,
+  VideoWorkspaceTyping,
+} from './contracts';
+import { sameReviewWorkspaceValue } from './history-retention';
+import { getAdmittedVideoWorkspaceDocument, inspectVideoWorkspace } from './parser';
 
-/** Physical 2/3 stores logical 1/2. Physical 4/5 stores logical 3/4 with project metadata. */
+const EMPTY_ADVANCED_FOR_REFS = createQuickEditAdvancedState();
+
+/** Strictly validates mutable UI metadata using the existing advanced-state owner. */
+export function parseWorkspaceUiState(value: unknown): VideoWorkspace['advanced']['ui'] | null {
+  return loadQuickEditAdvancedState({ ...EMPTY_ADVANCED_FOR_REFS, ui: value })?.ui ?? null;
+}
+
+export function projectAssetRowKeys(refs: ReadonlySet<string>): string[] {
+  const keys = new Set<string>();
+  for (const ref of refs) {
+    if (ref.startsWith('project-asset:'))
+      keys.add(rowReferenceKey('project-asset', ref.slice('project-asset:'.length)));
+  }
+  return [...keys];
+}
+
+/** Exact encoded history byte sum matching retention compaction policy. */
+export function computeWorkspaceHistoryBytes(history: readonly ReviewOperation[]): number {
+  let bytes = 0;
+  for (const operation of history) bytes += reviewOperationEncodedBytes(operation) + 1;
+  return bytes;
+}
+
+/** Per-row project-asset reference counts across ordinal -2 (format 7), baseline (ordinal 0), and positive op rows. */
+export function computeWorkspaceReferenceCounts(
+  workspace: Pick<VideoWorkspace, 'advanced' | 'baseline' | 'history' | 'effectSnapshots'>,
+  separateEffectSnapshotsRow = true
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  const addKeys = (keys: readonly string[]) => {
+    for (const key of keys) counts[key] = (counts[key] ?? 0) + 1;
+  };
+  const recoveryV1 = workspace.advanced.recoveryV1;
+  addKeys(
+    projectAssetRowKeys(
+      collectReviewAssetReferences({
+        advanced:
+          recoveryV1 === undefined
+            ? EMPTY_ADVANCED_FOR_REFS
+            : { ...EMPTY_ADVANCED_FOR_REFS, recoveryV1 },
+        ...(workspace.baseline ? { baseline: workspace.baseline } : {}),
+        history: [],
+        ...(!separateEffectSnapshotsRow && workspace.effectSnapshots !== undefined
+          ? { effectSnapshots: workspace.effectSnapshots }
+          : {}),
+      })
+    )
+  );
+  if (separateEffectSnapshotsRow && workspace.effectSnapshots !== undefined) {
+    addKeys(
+      projectAssetRowKeys(
+        collectReviewAssetReferences({
+          advanced: EMPTY_ADVANCED_FOR_REFS,
+          history: [],
+          effectSnapshots: workspace.effectSnapshots,
+        })
+      )
+    );
+  }
+  for (const operation of workspace.history) {
+    if (operation.target !== 'advancedContent' && operation.target !== 'timelineDeleteBatch')
+      continue;
+    addKeys(
+      projectAssetRowKeys(
+        collectReviewAssetReferences({
+          advanced: EMPTY_ADVANCED_FOR_REFS,
+          history: [operation],
+        })
+      )
+    );
+  }
+  return counts;
+}
+
+/** Per-row annotation effect snapshot reference counts across baseline (ordinal 0) and positive op rows. */
+export function computeWorkspaceEffectSnapshotReferenceCounts(
+  workspace: Pick<VideoWorkspace, 'advanced' | 'baseline' | 'history'>
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  const addIds = (ids: ReadonlySet<string>) => {
+    for (const id of ids) counts[id] = (counts[id] ?? 0) + 1;
+  };
+  const baselineIds = new Set<string>();
+  for (const instance of (workspace.baseline?.advancedContent ?? workspace.advanced)
+    .annotationEffects?.instances ?? []) {
+    baselineIds.add(instance.snapshotId);
+  }
+  addIds(baselineIds);
+  for (const operation of workspace.history) {
+    if (operation.target !== 'advancedContent' && operation.target !== 'timelineDeleteBatch')
+      continue;
+    const rowIds = new Set<string>();
+    for (const instance of operation.before.annotationEffects?.instances ?? []) {
+      rowIds.add(instance.snapshotId);
+    }
+    for (const instance of operation.after.annotationEffects?.instances ?? []) {
+      rowIds.add(instance.snapshotId);
+    }
+    addIds(rowIds);
+  }
+  return counts;
+}
+
+const TYPING_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+function canonicalReviewJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => (item === undefined ? 'null' : canonicalReviewJson(item))).join(',')}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, entry]) => entry !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalReviewJson(v)}`).join(',')}}`;
+}
+
+/** Sync deterministic canonical SHA-256 digest binding the Format 6 ordinal -1 row to its head. */
+export function computeReviewDocumentDigest(document: unknown): string {
+  return bytesToHex(sha256(new TextEncoder().encode(canonicalReviewJson(document))));
+}
+
+/** Structural guard for Format 6 currentDocumentDigest. */
+export function isValidCurrentDocumentDigest(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+}
+
+/** Structural guard for Format 6 ordered unique historyOperationIds. */
+export function isValidHistoryOperationIds(
+  value: unknown,
+  expectedLength: number
+): value is string[] {
+  if (!Array.isArray(value) || value.length !== expectedLength) return false;
+  const seen = new Set<string>();
+  for (const id of value) {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 256 || seen.has(id)) return false;
+    seen.add(id);
+  }
+  return true;
+}
+
+/** Structural guard for Format 6 baselineSchemaVersion. */
+export function isValidBaselineSchemaVersion(value: unknown): value is number {
+  return typeof value === 'number' && supportsAdvancedSchema(value, 2);
+}
+
+/** Compact per-head effect schema descriptors derived from admitted effect snapshots. */
+export function computeWorkspaceEffectSchemas(
+  effectSnapshots: VideoWorkspace['effectSnapshots']
+): ReviewAnnotationEffectSchemaDescriptor[] {
+  if (!effectSnapshots?.length) return [];
+  const descriptors: ReviewAnnotationEffectSchemaDescriptor[] = [];
+  for (const snapshot of effectSnapshots) {
+    const descriptor = deriveReviewAnnotationEffectSchemaDescriptor(snapshot);
+    if (!descriptor) throw new Error('Invalid admitted annotation effect snapshot.');
+    descriptors.push(descriptor);
+  }
+  return descriptors.sort((a, b) => a.snapshotId.localeCompare(b.snapshotId));
+}
+
+/** Strict Format 6 head typing shape and operationId constraint guard. */
+export function parseFormat6HeadTyping(
+  value: unknown,
+  cursor: number,
+  historyLength: number,
+  historyOperationIds: readonly string[]
+): VideoWorkspaceTyping | null {
+  if (
+    !isRecord(value) ||
+    Object.keys(value).length !== 4 ||
+    typeof value['actionId'] !== 'string' ||
+    !TYPING_UUID_RE.test(value['actionId']) ||
+    typeof value['writeId'] !== 'string' ||
+    !TYPING_UUID_RE.test(value['writeId']) ||
+    cursor !== historyLength
+  )
+    return null;
+  const target = value['target'];
+  if (
+    !isRecord(target) ||
+    Object.keys(target).length !== 3 ||
+    target['kind'] !== 'text' ||
+    target['field'] !== 'text' ||
+    typeof target['fragmentId'] !== 'string' ||
+    target['fragmentId'].length === 0 ||
+    target['fragmentId'].length > 256
+  )
+    return null;
+  const operationId = value['operationId'];
+  if (operationId === null) {
+    if (historyLength !== 0) return null;
+  } else if (
+    operationId !== value['actionId'] ||
+    historyLength <= 0 ||
+    historyOperationIds[historyLength - 1] !== operationId
+  ) {
+    return null;
+  }
+  return {
+    actionId: value['actionId'],
+    writeId: value['writeId'],
+    target: { kind: 'text', fragmentId: target['fragmentId'], field: 'text' },
+    operationId,
+  };
+}
+
+/** Structural guard for Format 6 per-resource reference counts. */
+export function isValidReferenceCounts(value: unknown): value is Record<string, number> {
+  if (!isRecord(value)) return false;
+  for (const [key, count] of Object.entries(value)) {
+    if (
+      !key.startsWith('project-asset:') ||
+      key.length <= 'project-asset:'.length ||
+      typeof count !== 'number' ||
+      !Number.isSafeInteger(count) ||
+      count <= 0
+    )
+      return false;
+  }
+  return true;
+}
+
+/** Structural guard for optional Format 6 per-row effect snapshot reference counts. */
+export function isValidEffectSnapshotReferenceCounts(
+  value: unknown,
+  effectSchemas?: readonly ReviewAnnotationEffectSchemaDescriptor[]
+): value is Record<string, number> {
+  if (!isRecord(value)) return false;
+  const allowedIds = effectSchemas
+    ? new Set(effectSchemas.map((schema) => schema.snapshotId))
+    : null;
+  for (const [key, count] of Object.entries(value)) {
+    if (
+      key.length === 0 ||
+      key.length > 256 ||
+      key.trim() !== key ||
+      key === '__proto__' ||
+      key === 'constructor' ||
+      key === 'prototype' ||
+      (allowedIds !== null && !allowedIds.has(key)) ||
+      typeof count !== 'number' ||
+      !Number.isSafeInteger(count) ||
+      count <= 0
+    )
+      return false;
+  }
+  return true;
+}
+
+/** Structural guard for persisted Format 6 idempotency receipt. */
+export function isValidLastDeltaReceipt(
+  value: unknown,
+  aggregateId: string,
+  expectedHead?: {
+    revision: number;
+    cursor: number;
+    historyLength: number;
+    historyStart: number;
+    updatedAt: number;
+  }
+): value is VideoWorkspaceLastDeltaReceipt {
+  if (!isRecord(value) || !isRecord(value['ack'])) return false;
+  const ack = value['ack'];
+  const validShape =
+    typeof value['requestToken'] === 'string' &&
+    value['requestToken'].length > 0 &&
+    value['requestToken'].length <= 256 &&
+    typeof value['requestDigest'] === 'string' &&
+    /^[0-9a-f]{64}$/.test(value['requestDigest']) &&
+    ack['aggregateId'] === aggregateId &&
+    ack['requestToken'] === value['requestToken'] &&
+    typeof ack['revision'] === 'number' &&
+    Number.isSafeInteger(ack['revision']) &&
+    ack['revision'] >= 1 &&
+    (ack['draftRevision'] === null ||
+      (typeof ack['draftRevision'] === 'number' &&
+        Number.isSafeInteger(ack['draftRevision']) &&
+        ack['draftRevision'] >= 1)) &&
+    typeof ack['cursor'] === 'number' &&
+    Number.isSafeInteger(ack['cursor']) &&
+    ack['cursor'] >= 0 &&
+    typeof ack['historyLength'] === 'number' &&
+    Number.isSafeInteger(ack['historyLength']) &&
+    ack['historyLength'] >= 0 &&
+    typeof ack['historyStart'] === 'number' &&
+    Number.isSafeInteger(ack['historyStart']) &&
+    ack['historyStart'] >= 0 &&
+    typeof ack['updatedAt'] === 'number' &&
+    Number.isFinite(ack['updatedAt']) &&
+    ack['updatedAt'] >= 0;
+  if (!validShape) return false;
+  if (!expectedHead) return true;
+  return (
+    ack['revision'] === expectedHead.revision &&
+    ack['cursor'] === expectedHead.cursor &&
+    ack['historyLength'] === expectedHead.historyLength &&
+    ack['historyStart'] === expectedHead.historyStart &&
+    ack['updatedAt'] === expectedHead.updatedAt
+  );
+}
+
+/** Reserved history ordinal storing immutable effectSnapshots in physical format 7. */
+export const WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL = -2;
+
+/** Reserved history ordinal storing the materialized current ReviewDocument in physical formats 6 and 7. */
+export const WORKSPACE_CURRENT_DOCUMENT_ORDINAL = -1;
+
+/**
+ * Physical 2/3 stores logical 1/2. Physical 4/5 stores logical 3/4.
+ * Physical 6 stores logical 4 with an ordinal -1 materialized current document.
+ * Physical 7 splits immutable effectSnapshots into an optional ordinal -2 row.
+ */
 export type VideoWorkspaceHead = Omit<
   VideoWorkspace,
   'formatVersion' | 'history' | 'advanced' | 'effectSnapshots' | 'baseline'
 > & {
-  formatVersion: 2 | 3 | 4 | 5;
+  formatVersion: 2 | 3 | 4 | 5 | 6 | 7;
+  ui?: VideoWorkspace['advanced']['ui'];
+  hasEffectSnapshotsRow?: boolean;
   historyStart?: number;
   historyLength: number;
+  historyBytes?: number;
+  historyOperationIds?: string[];
+  effectSchemas?: ReviewAnnotationEffectSchemaDescriptor[];
+  baselineSchemaVersion?: number;
+  currentDocumentDigest?: string;
+  referenceCounts?: Record<string, number>;
+  effectSnapshotReferenceCounts?: Record<string, number>;
+  lastDelta?: VideoWorkspaceLastDeltaReceipt;
   usageReferenceKeys: string[];
 };
 
-/** Ordinal zero retains the advanced baseline; positive ordinals retain immutable operations. */
+export type VideoWorkspaceEffectSnapshotsRow = {
+  aggregateId: string;
+  ordinal: typeof WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL;
+  effectSnapshots: NonNullable<VideoWorkspace['effectSnapshots']>;
+};
+
+export type VideoWorkspaceCurrentDocumentRow = {
+  aggregateId: string;
+  ordinal: typeof WORKSPACE_CURRENT_DOCUMENT_ORDINAL;
+  document: ReviewDocument;
+};
+
+/**
+ * Ordinal -2 retains immutable effectSnapshots (format 7); ordinal -1 retains the
+ * materialized current document (formats 6 and 7); ordinal 0 retains the baseline;
+ * positive ordinals retain immutable operations.
+ */
 export type VideoWorkspaceHistoryRow =
+  | VideoWorkspaceEffectSnapshotsRow
+  | VideoWorkspaceCurrentDocumentRow
   | {
       aggregateId: string;
       ordinal: 0;
@@ -25,27 +391,48 @@ export type VideoWorkspaceHistoryRow =
       aggregateId: string;
       ordinal: 0;
       baseline: NonNullable<VideoWorkspace['baseline']>;
-      ui: VideoWorkspace['advanced']['ui'];
+      ui?: VideoWorkspace['advanced']['ui'];
       recoveryV1?: VideoWorkspace['advanced']['recoveryV1'];
       effectSnapshots?: VideoWorkspace['effectSnapshots'];
     }
   | { aggregateId: string; ordinal: number; operation: VideoWorkspace['history'][number] };
 
-/** Reconstructs unknown logical input without admitting history or repairing stored evidence. */
-export function materializeWorkspaceStorage(head: unknown, rows: readonly unknown[]): unknown {
+/** Materializes storage and reuses the single Format 6/7 inspection without double admission. */
+export function materializeAndInspectWorkspaceStorage(
+  head: unknown,
+  rows: readonly unknown[],
+  operationLifetime: ReviewOperationLifetime = 'retained',
+  alignWith?: unknown
+): {
+  logical: unknown;
+  inspected: ReturnType<typeof inspectVideoWorkspace> | null;
+} {
   if (
     !isRecord(head) ||
     (head['formatVersion'] !== 2 &&
       head['formatVersion'] !== 3 &&
       head['formatVersion'] !== 4 &&
-      head['formatVersion'] !== 5)
+      head['formatVersion'] !== 5 &&
+      head['formatVersion'] !== 6 &&
+      head['formatVersion'] !== 7)
   ) {
-    return rows.length ? { aggregateId: isRecord(head) ? head['aggregateId'] : undefined } : head;
+    const logical = rows.length
+      ? { aggregateId: isRecord(head) ? head['aggregateId'] : undefined }
+      : head;
+    return { logical, inspected: null };
   }
+  const version = head['formatVersion'];
   const count = head['historyLength'];
-  const complete = head['formatVersion'] === 3 || head['formatVersion'] === 5;
-  const hasProject = head['formatVersion'] === 4 || head['formatVersion'] === 5;
+  const isFormat7 = version === 7;
+  const hasCurrentDocument = version === 6 || version === 7;
+  const complete = version === 3 || version === 5 || version === 6 || version === 7;
+  const hasProject = version === 4 || version === 5 || version === 6 || version === 7;
   const start = complete ? head['historyStart'] : 0;
+  if (
+    isFormat7 ? typeof head['hasEffectSnapshotsRow'] !== 'boolean' : 'hasEffectSnapshotsRow' in head
+  )
+    return { logical: head, inspected: null };
+  const hasEffectSnapshotsRow = isFormat7 && head['hasEffectSnapshotsRow'] === true;
   if (
     typeof head['aggregateId'] !== 'string' ||
     typeof count !== 'number' ||
@@ -55,14 +442,15 @@ export function materializeWorkspaceStorage(head: unknown, rows: readonly unknow
     !Number.isSafeInteger(start) ||
     start < 0 ||
     !Number.isSafeInteger(start + count) ||
-    rows.length !== count + 1 ||
+    rows.length !== count + (hasCurrentDocument ? 2 : 1) + (hasEffectSnapshotsRow ? 1 : 0) ||
     'history' in head ||
     'advanced' in head ||
     'effectSnapshots' in head ||
     'baseline' in head ||
-    'ui' in head
+    (hasCurrentDocument ? !('ui' in head) : 'ui' in head) ||
+    'document' in head
   )
-    return head;
+    return { logical: head, inspected: null };
   const ordered = new Map<number, Record<string, unknown>>();
   for (const row of rows) {
     if (
@@ -70,60 +458,193 @@ export function materializeWorkspaceStorage(head: unknown, rows: readonly unknow
       row['aggregateId'] !== head['aggregateId'] ||
       typeof row['ordinal'] !== 'number' ||
       !Number.isSafeInteger(row['ordinal']) ||
-      row['ordinal'] < 0 ||
-      (row['ordinal'] !== 0 && (row['ordinal'] <= start || row['ordinal'] > start + count)) ||
       ordered.has(row['ordinal'])
     )
-      return head;
-    if (
-      row['ordinal'] === 0
+      return { logical: head, inspected: null };
+    const ordinal = row['ordinal'];
+    if (ordinal === WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL) {
+      if (
+        !hasEffectSnapshotsRow ||
+        !Array.isArray(row['effectSnapshots']) ||
+        !Object.keys(row).every(
+          (key) => key === 'aggregateId' || key === 'ordinal' || key === 'effectSnapshots'
+        )
+      )
+        return { logical: head, inspected: null };
+    } else if (ordinal === WORKSPACE_CURRENT_DOCUMENT_ORDINAL) {
+      if (
+        !hasCurrentDocument ||
+        !isRecord(row['document']) ||
+        !Object.keys(row).every(
+          (key) => key === 'aggregateId' || key === 'ordinal' || key === 'document'
+        )
+      )
+        return { logical: head, inspected: null };
+    } else if (ordinal < 0 || (ordinal !== 0 && (ordinal <= start || ordinal > start + count))) {
+      return { logical: head, inspected: null };
+    } else if (
+      ordinal === 0
         ? (complete
-            ? !('baseline' in row) || !('ui' in row) || 'advanced' in row
-            : !('advanced' in row) || 'baseline' in row || 'ui' in row) || 'operation' in row
+            ? !('baseline' in row) ||
+              (hasCurrentDocument ? 'ui' in row : !('ui' in row)) ||
+              (isFormat7 && 'effectSnapshots' in row) ||
+              'advanced' in row
+            : !('advanced' in row) || 'baseline' in row || 'ui' in row) ||
+          'operation' in row ||
+          'document' in row
         : !('operation' in row) ||
           'advanced' in row ||
           'effectSnapshots' in row ||
           'baseline' in row ||
-          'ui' in row
-    )
-      return head;
-    ordered.set(row['ordinal'], row);
+          'ui' in row ||
+          'document' in row
+    ) {
+      return { logical: head, inspected: null };
+    }
+    ordered.set(ordinal, row);
   }
   const history: unknown[] = [];
   for (let ordinal = start + 1; ordinal <= start + count; ordinal++) {
     const row = ordered.get(ordinal);
-    if (!row) return head;
+    if (!row) return { logical: head, inspected: null };
     history.push(row['operation']);
   }
   const baseline = ordered.get(0);
-  if (!baseline) return head;
-  const { historyLength: _count, historyStart: _start, ...envelope } = head;
+  if (!baseline) return { logical: head, inspected: null };
+  const currentRow = hasCurrentDocument
+    ? ordered.get(WORKSPACE_CURRENT_DOCUMENT_ORDINAL)
+    : undefined;
+  if (hasCurrentDocument && !currentRow) return { logical: head, inspected: null };
+  const effectSnapshotsRow = hasEffectSnapshotsRow
+    ? ordered.get(WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL)
+    : undefined;
+  if (hasEffectSnapshotsRow && !effectSnapshotsRow) return { logical: head, inspected: null };
+  const {
+    historyLength: _count,
+    historyStart: _start,
+    historyBytes: _bytes,
+    historyOperationIds: _opIds,
+    effectSchemas: _effectSchemas,
+    hasEffectSnapshotsRow: _hasEffectSnapshotsRow,
+    baselineSchemaVersion: _baselineSchemaVersion,
+    currentDocumentDigest: _currentDocumentDigest,
+    referenceCounts: _refCounts,
+    effectSnapshotReferenceCounts: _effectSnapshotReferenceCounts,
+    lastDelta: _lastDelta,
+    ui: headUi,
+    ...envelope
+  } = head;
   const document = baseline['baseline'];
-  if (complete && (!isRecord(document) || !isRecord(document['advancedContent']))) return head;
-  return {
+  if (complete && (!isRecord(document) || !isRecord(document['advancedContent'])))
+    return { logical: head, inspected: null };
+  const assembledEffectSnapshots = isFormat7
+    ? effectSnapshotsRow?.['effectSnapshots']
+    : baseline['effectSnapshots'];
+  const assembled = {
     ...envelope,
     formatVersion: hasProject ? (complete ? 4 : 3) : complete ? 2 : 1,
     advanced:
       complete && isRecord(document) && isRecord(document['advancedContent'])
         ? {
             ...document['advancedContent'],
-            ui: baseline['ui'],
+            ui: hasCurrentDocument ? headUi : baseline['ui'],
             ...(baseline['recoveryV1'] === undefined ? {} : { recoveryV1: baseline['recoveryV1'] }),
           }
         : baseline['advanced'],
     ...(complete ? { baseline: document } : {}),
-    ...(baseline['effectSnapshots'] === undefined
+    ...(assembledEffectSnapshots === undefined
       ? {}
-      : { effectSnapshots: baseline['effectSnapshots'] }),
+      : { effectSnapshots: assembledEffectSnapshots }),
     history,
   };
+  if (hasCurrentDocument && currentRow) {
+    const headRev = head['revision'];
+    const headCursor = head['cursor'];
+    const headUpdatedAt = head['updatedAt'];
+    const headOpIds = head['historyOperationIds'];
+    const headEffectSchemas = head['effectSchemas'];
+    const headBaselineSchema = head['baselineSchemaVersion'];
+    const headCurrentDigest = head['currentDocumentDigest'];
+    const parsedEffectSchemas = parseReviewAnnotationEffectSchemaDescriptors(headEffectSchemas);
+    if (
+      typeof head['historyBytes'] !== 'number' ||
+      !Number.isSafeInteger(head['historyBytes']) ||
+      head['historyBytes'] < 0 ||
+      !isValidHistoryOperationIds(headOpIds, count) ||
+      !parsedEffectSchemas ||
+      (isFormat7 && parsedEffectSchemas.length > 0 && !hasEffectSnapshotsRow) ||
+      !isValidBaselineSchemaVersion(headBaselineSchema) ||
+      !isValidCurrentDocumentDigest(headCurrentDigest) ||
+      !parseWorkspaceUiState(headUi) ||
+      !isValidReferenceCounts(head['referenceCounts']) ||
+      (head['effectSnapshotReferenceCounts'] !== undefined &&
+        !isValidEffectSnapshotReferenceCounts(
+          head['effectSnapshotReferenceCounts'],
+          parsedEffectSchemas
+        )) ||
+      typeof headRev !== 'number' ||
+      typeof headCursor !== 'number' ||
+      typeof headUpdatedAt !== 'number' ||
+      (head['typing'] !== undefined &&
+        !parseFormat6HeadTyping(head['typing'], headCursor, count, headOpIds)) ||
+      (head['lastDelta'] !== undefined &&
+        !isValidLastDeltaReceipt(head['lastDelta'], head['aggregateId'], {
+          revision: headRev,
+          cursor: headCursor,
+          historyLength: count,
+          historyStart: start,
+          updatedAt: headUpdatedAt,
+        }))
+    ) {
+      return { logical: head, inspected: null };
+    }
+    const inspected = inspectVideoWorkspace(assembled, operationLifetime, alignWith);
+    if (
+      !inspected.workspace ||
+      !inspected.document ||
+      (isFormat7 &&
+        hasEffectSnapshotsRow !== (inspected.workspace.effectSnapshots !== undefined)) ||
+      !sameReviewWorkspaceValue(currentRow['document'], inspected.document) ||
+      headCurrentDigest !== computeReviewDocumentDigest(currentRow['document']) ||
+      headCurrentDigest !== computeReviewDocumentDigest(inspected.document) ||
+      head['historyBytes'] !== computeWorkspaceHistoryBytes(inspected.workspace.history) ||
+      !sameReviewWorkspaceValue(
+        headOpIds,
+        inspected.workspace.history.map((operation) => operation.id)
+      ) ||
+      !sameReviewWorkspaceValue(
+        headEffectSchemas,
+        computeWorkspaceEffectSchemas(inspected.workspace.effectSnapshots)
+      ) ||
+      headBaselineSchema !== inspected.workspace.baseline?.advancedContent.schemaVersion ||
+      !sameReviewWorkspaceValue(
+        head['referenceCounts'],
+        computeWorkspaceReferenceCounts(inspected.workspace, isFormat7)
+      ) ||
+      (head['effectSnapshotReferenceCounts'] !== undefined &&
+        !sameReviewWorkspaceValue(
+          head['effectSnapshotReferenceCounts'],
+          computeWorkspaceEffectSnapshotReferenceCounts(inspected.workspace)
+        ))
+    ) {
+      return { logical: head, inspected: null };
+    }
+    return { logical: assembled, inspected };
+  }
+  return { logical: assembled, inspected: null };
+}
+
+/** Reconstructs unknown logical input without admitting history or repairing stored evidence. */
+export function materializeWorkspaceStorage(head: unknown, rows: readonly unknown[]): unknown {
+  return materializeAndInspectWorkspaceStorage(head, rows, 'transient').logical;
 }
 
 /** Encodes already admitted state; reference keys are derived by the existing logical owner. */
 export function workspaceStorageHead(
   workspace: VideoWorkspace,
   usageReferenceKeys: string[],
-  historyStart = 0
+  historyStart = 0,
+  currentDocument?: ReviewDocument
 ): VideoWorkspaceHead {
   const {
     history,
@@ -133,28 +654,96 @@ export function workspaceStorageHead(
     baseline: _document,
     ...envelope
   } = workspace;
+  const isFormat7 = workspace.formatVersion === 4;
+  const resolvedCurrent = isFormat7
+    ? (currentDocument ??
+      getAdmittedVideoWorkspaceDocument(workspace) ??
+      (workspace.baseline
+        ? replayReviewHistory(
+            workspace.history,
+            workspace.cursor,
+            workspace.source,
+            workspace.baseline
+          )
+        : undefined))
+    : undefined;
   return {
     ...envelope,
-    formatVersion:
-      workspace.formatVersion === 4
-        ? 5
-        : workspace.formatVersion === 3
-          ? 4
-          : workspace.formatVersion === 2
-            ? 3
-            : 2,
-    ...(workspace.formatVersion === 2 || workspace.formatVersion === 4 ? { historyStart } : {}),
+    formatVersion: isFormat7
+      ? 7
+      : workspace.formatVersion === 3
+        ? 4
+        : workspace.formatVersion === 2
+          ? 3
+          : 2,
+    ...(workspace.formatVersion === 2 || isFormat7 ? { historyStart } : {}),
     historyLength: history.length,
+    ...(isFormat7
+      ? {
+          ui: workspace.advanced.ui,
+          hasEffectSnapshotsRow: workspace.effectSnapshots !== undefined,
+          historyBytes: computeWorkspaceHistoryBytes(history),
+          historyOperationIds: history.map((operation) => operation.id),
+          effectSchemas: computeWorkspaceEffectSchemas(workspace.effectSnapshots),
+          baselineSchemaVersion:
+            workspace.baseline?.advancedContent.schemaVersion ?? workspace.advanced.schemaVersion,
+          ...(resolvedCurrent
+            ? { currentDocumentDigest: computeReviewDocumentDigest(resolvedCurrent) }
+            : {}),
+          referenceCounts: computeWorkspaceReferenceCounts(workspace, true),
+          effectSnapshotReferenceCounts: computeWorkspaceEffectSnapshotReferenceCounts(workspace),
+        }
+      : {}),
     usageReferenceKeys,
   };
 }
 
-/** Explicit replacement writes a baseline and every admitted retained operation. */
+/** Encodes immutable effectSnapshots at reserved ordinal -2 for physical format 7. */
+export function workspaceStorageEffectSnapshotsRow(
+  workspace: VideoWorkspace
+): VideoWorkspaceEffectSnapshotsRow | null {
+  if (workspace.formatVersion !== 4 || workspace.effectSnapshots === undefined) return null;
+  return {
+    aggregateId: workspace.aggregateId,
+    ordinal: WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL,
+    effectSnapshots: workspace.effectSnapshots,
+  };
+}
+
+/** Encodes the materialized current document at reserved ordinal -1 for physical format 7. */
+export function workspaceStorageCurrentDocumentRow(
+  workspace: VideoWorkspace,
+  document?: ReviewDocument
+): VideoWorkspaceCurrentDocumentRow {
+  if (workspace.formatVersion !== 4 || !workspace.baseline) {
+    throw new Error('Physical format 7 current document requires logical format 4 baseline.');
+  }
+  return {
+    aggregateId: workspace.aggregateId,
+    ordinal: WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+    document:
+      document ??
+      replayReviewHistory(
+        workspace.history,
+        workspace.cursor,
+        workspace.source,
+        workspace.baseline
+      ),
+  };
+}
+
+/** Explicit replacement writes effectSnapshots (format 7), current state (format 7), baseline, and every retained operation. */
 export function workspaceStorageRows(
   workspace: VideoWorkspace,
-  historyStart = 0
+  historyStart = 0,
+  currentDocument?: ReviewDocument
 ): VideoWorkspaceHistoryRow[] {
+  const effectSnapshotsRow = workspaceStorageEffectSnapshotsRow(workspace);
   return [
+    ...(effectSnapshotsRow ? [effectSnapshotsRow] : []),
+    ...(workspace.formatVersion === 4
+      ? [workspaceStorageCurrentDocumentRow(workspace, currentDocument)]
+      : []),
     workspaceStorageBaselineRow(workspace),
     ...workspace.history.map((_operation, index) =>
       workspaceStorageOperationRow(workspace, index, historyStart)
@@ -170,13 +759,15 @@ export function workspaceStorageBaselineRow(workspace: VideoWorkspace): VideoWor
     ...((workspace.formatVersion === 2 || workspace.formatVersion === 4) && workspace.baseline
       ? {
           baseline: workspace.baseline,
-          ui: workspace.advanced.ui,
+          ...(workspace.formatVersion === 2 ? { ui: workspace.advanced.ui } : {}),
           ...(workspace.advanced.recoveryV1 === undefined
             ? {}
             : { recoveryV1: workspace.advanced.recoveryV1 }),
         }
       : { advanced: workspace.advanced }),
-    ...(workspace.effectSnapshots ? { effectSnapshots: workspace.effectSnapshots } : {}),
+    ...(workspace.formatVersion !== 4 && workspace.effectSnapshots !== undefined
+      ? { effectSnapshots: workspace.effectSnapshots }
+      : {}),
   };
 }
 

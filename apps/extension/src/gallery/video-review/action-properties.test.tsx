@@ -56,10 +56,23 @@ it('offers press feedback rather than a fabricated click ripple for an incomplet
     act(() =>
       host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-animation"]')!.click()
     );
-    const control = host.querySelector<HTMLButtonElement>(
-      `[aria-label="${translate('gallery.videoReview.gestureFeedback')}"]`
-    )!;
-    expect(control.getAttribute('role')).toBe('switch');
+    const label = translate('gallery.videoReview.gestureFeedback');
+    const control = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find((group) => {
+      const labelledBy = group.getAttribute('aria-labelledby');
+      return (
+        labelledBy !== null && host.querySelector(`[id="${labelledBy}"]`)?.textContent === label
+      );
+    });
+    expect(control).toBeDefined();
+    expect(control!.querySelectorAll('[role="radio"]')).toHaveLength(2);
+    const off = control!.querySelector<HTMLElement>(
+      `[role="radio"][aria-label="${translate('shared.ui.stateChoice.off')}"]`
+    );
+    const on = control!.querySelector<HTMLElement>(
+      `[role="radio"][aria-label="${translate('shared.ui.stateChoice.on')}"]`
+    );
+    expect(off?.getAttribute('aria-checked')).toBe('true');
+    expect(on?.getAttribute('aria-checked')).toBe('false');
     expect(host.textContent).not.toContain(translate('gallery.videoReview.click_ripple'));
     expect(host.textContent).not.toContain(translate('gallery.videoReview.click_magnify'));
   } finally {
@@ -92,7 +105,11 @@ it('shows recorded target metadata as text and tolerates a disappearing selectio
       )
     );
     expect(host.textContent).toContain('<button>Save</button>');
-    const target = host.querySelector('[title="<button>Save</button>"]')!;
+    const target = [...host.querySelectorAll('.review-action-info-row')]
+      .find(
+        (r) => r.querySelector('dt')?.textContent === translate('gallery.videoReview.clickTarget')
+      )!
+      .querySelector('dd')!;
     expect(target.textContent).toBe('<button>Save</button>');
     expect(target.parentElement?.textContent).toContain(
       translate('gallery.videoReview.clickTarget')
@@ -192,7 +209,13 @@ it('keeps interval metadata and editing actions unchanged for non-click events',
       )
     );
     expect(host.textContent).not.toContain(translate('gallery.videoReview.clickTarget'));
-    expect(host.querySelector(`dd[title="${interval.target}"]`)?.textContent).toBe(interval.target);
+    const actionTarget = [...host.querySelectorAll('.review-action-info-row')]
+      .find(
+        (row) =>
+          row.querySelector('dt')?.textContent === translate('gallery.videoReview.actionTarget')
+      )
+      ?.querySelector('dd');
+    expect(actionTarget?.textContent).toBe(interval.target);
     for (const key of ['actionCut', 'actionSpeed', 'actionFocus'] as const) {
       const button = host.querySelector<HTMLButtonElement>(
         `[aria-label="${translate(`gallery.videoReview.${key}`)}"]`
@@ -227,9 +250,13 @@ it('presents immutable recorded facts in an information section before animation
     const information = host.querySelector('[data-section="information"]');
     expect(information).not.toBeNull();
     expect(information!.querySelector('dl')?.textContent).toContain(marker.target);
-    expect(information!.querySelector(`dd[title="${marker.target}"]`)?.textContent).toBe(
-      marker.target
-    );
+    const clickTarget = [...information!.querySelectorAll('.review-action-info-row')]
+      .find(
+        (row) =>
+          row.querySelector('dt')?.textContent === translate('gallery.videoReview.clickTarget')
+      )
+      ?.querySelector('dd');
+    expect(clickTarget?.textContent).toBe(marker.target);
     expect(information!.querySelectorAll('input,select,textarea')).toHaveLength(0);
     expect(host.querySelector('[data-section]')?.getAttribute('data-section')).toBe('information');
   } finally {
@@ -413,9 +440,13 @@ it('renders Mouse and Keyboard Information rows, omits empty target, and keeps l
     const clickList = host.querySelector('dl.review-action-info');
     expect(clickList).not.toBeNull();
     expect(clickList!.querySelectorAll('.review-action-info-row')).toHaveLength(4);
-    expect(clickList!.querySelector(`dd[title="${marker.target}"]`)?.textContent).toBe(
-      marker.target
-    );
+    const clickTarget = [...clickList!.querySelectorAll('.review-action-info-row')]
+      .find(
+        (row) =>
+          row.querySelector('dt')?.textContent === translate('gallery.videoReview.clickTarget')
+      )
+      ?.querySelector('dd');
+    expect(clickTarget?.textContent).toBe(marker.target);
 
     const { target: _omitted, ...clickWithoutTarget } = marker;
     act(() =>
@@ -451,7 +482,13 @@ it('renders Mouse and Keyboard Information rows, omits empty target, and keeps l
     const keyList = host.querySelector('dl.review-action-info');
     expect(keyList).not.toBeNull();
     expect(keyList!.classList.contains('text-xs')).toBe(false);
-    expect(keyList!.querySelector(`dd[title="${longChord}"]`)?.textContent).toBe(longChord);
+    const keyValue = [...keyList!.querySelectorAll('.review-action-info-row')]
+      .find(
+        (row) => row.querySelector('dt')?.textContent === translate('gallery.videoReview.actionKey')
+      )
+      ?.querySelector('dd');
+    expect(keyValue?.textContent).toBe(longChord);
+    expect(keyValue?.getAttribute('title')).toBeNull();
   } finally {
     act(() => root.unmount());
     host.remove();

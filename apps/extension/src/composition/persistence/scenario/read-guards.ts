@@ -1,6 +1,9 @@
 import { parseScenarioEditingHistory } from './editing-history';
 import { parseScenarioSavedVersions, isScenarioHistoryActionId } from './history-model';
-import type { ScenarioProjectSummary } from '../../../features/scenario/contracts/types/project';
+import type {
+  ScenarioCatalogueSummary,
+  ScenarioProjectSummary,
+} from '../../../features/scenario/contracts/types/project';
 import type {
   PendingScenarioAssetEntry,
   ScenarioAssetEntry,
@@ -256,8 +259,7 @@ export function parseScenarioProjectEntry(
   };
 }
 
-/** Reads display metadata independently of unsupported document bodies. */
-export function parseScenarioProjectSummary(value: unknown): ScenarioProjectSummary | null {
+function readScenarioSummaryFields(value: unknown) {
   if (!isRecord(value) || !isRecord(value['project'])) return null;
   const body = value['project'];
   if (
@@ -283,11 +285,10 @@ export function parseScenarioProjectSummary(value: unknown): ScenarioProjectSumm
       !tags.every((tag: unknown) => typeof tag === 'string' && tag.length <= 160))
   )
     return null;
-  const parsed = parseGuideProject(body);
   const revision = value['workspaceRevision'];
   const validRevision =
     typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0;
-  return {
+  const fields: Omit<ScenarioProjectSummary, 'availability'> = {
     id: value['id'],
     name: body['name'],
     ...(body['purpose'] === 'step-template' ? { purpose: 'step-template' as const } : {}),
@@ -296,6 +297,18 @@ export function parseScenarioProjectSummary(value: unknown): ScenarioProjectSumm
     tags: Array.isArray(tags) ? tags.filter((tag): tag is string => typeof tag === 'string') : [],
     ...(lifecycle ? { lifecycle } : {}),
     ...(validRevision ? { workspaceRevision: revision } : {}),
+  };
+  return { fields, body, validRevision, format: value['historyFormatVersion'] };
+}
+
+/** Reads display metadata independently of unsupported document bodies. */
+export function parseScenarioProjectSummary(value: unknown): ScenarioProjectSummary | null {
+  const projection = readScenarioSummaryFields(value);
+  if (!projection) return null;
+  const { fields, body, validRevision } = projection;
+  const parsed = parseGuideProject(body);
+  return {
+    ...fields,
     availability:
       parsed.status === 'unsupported'
         ? 'unsupported'
@@ -303,4 +316,13 @@ export function parseScenarioProjectSummary(value: unknown): ScenarioProjectSumm
           ? 'available'
           : 'invalid',
   };
+}
+
+/** Projects only physical head metadata. Document availability still requires a read. */
+export function parseScenarioCatalogueHead(value: unknown): ScenarioCatalogueSummary | null {
+  const projection = readScenarioSummaryFields(value);
+  if (!projection) return null;
+  const { fields, format, validRevision } = projection;
+  const knownFormat = format === undefined || format === 1 || format === 2 || format === 3;
+  return { ...fields, availability: validRevision && knownFormat ? 'pending' : 'invalid' };
 }

@@ -7,7 +7,7 @@ This file projects changeable values and inventories from their existing machine
 | --- | --- | --- |
 | Product version | `0.5.3` | `package.json#/version` |
 | Minimum Chrome version | `148` | `apps/extension/manifest.json#/minimum_chrome_version` |
-| Persistence database version | `90` | `apps/extension/src/composition/persistence/infrastructure/indexed-db/core.stores.ts#DB_VERSION` |
+| Persistence database version | `99` | `apps/extension/src/composition/persistence/infrastructure/indexed-db/core.stores.ts#DB_VERSION` |
 | Security reporting | .github/SECURITY.md and GitHub private vulnerability reporting | `tooling/configs/ci/github-policy.json#/security/privateVulnerabilityReporting` |
 | Immutable GitHub Releases | `true` | `tooling/configs/ci/github-policy.json#/security/immutableReleases` |
 | Required GitHub checks | `pr-gate` | `tooling/configs/ci/github-policy.json#/ruleset` |
@@ -195,6 +195,9 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/glass-select`
 - `apps/extension/src/ui/gradient-preset-grid`
 - `apps/extension/src/ui/highlighter-preset-editor`
+- `apps/extension/src/ui/inspector-section-tabs.css`
+- `apps/extension/src/ui/inspector-section-tabs.test.tsx`
+- `apps/extension/src/ui/inspector-section-tabs.tsx`
 - `apps/extension/src/ui/keyboard`
 - `apps/extension/src/ui/keyboard-feedback`
 - `apps/extension/src/ui/media-library-header.test.tsx`
@@ -211,6 +214,7 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/presentation-join-fields.tsx`
 - `apps/extension/src/ui/presentation-media-fields.test.tsx`
 - `apps/extension/src/ui/presentation-media-fields.tsx`
+- `apps/extension/src/ui/preset-drawer`
 - `apps/extension/src/ui/recording-camera-controls.test.tsx`
 - `apps/extension/src/ui/recording-camera-controls.tsx`
 - `apps/extension/src/ui/recording-icon.test.tsx`
@@ -226,6 +230,17 @@ This inventory is projected from the live source tree. It is navigation data, no
 - `apps/extension/src/ui/video-export`
 - `apps/extension/src/ui/video-text`
 - `apps/extension/src/ui/watermark`
+- `apps/extension/src/ui/workspace-color-field.tsx`
+- `apps/extension/src/ui/workspace-color-palettes.ts`
+- `apps/extension/src/ui/workspace-inspector-action.css`
+- `apps/extension/src/ui/workspace-inspector-action.tsx`
+- `apps/extension/src/ui/workspace-inspector-categories.css`
+- `apps/extension/src/ui/workspace-inspector-categories.test.tsx`
+- `apps/extension/src/ui/workspace-inspector-categories.tsx`
+- `apps/extension/src/ui/workspace-inspector-memory.tsx`
+- `apps/extension/src/ui/workspace-panel-dimensions.ts`
+- `apps/extension/src/ui/workspace-panel-header.css`
+- `apps/extension/src/ui/workspace-panel-header.tsx`
 - `apps/extension/src/workflows/aggregate-editor-presence`
 - `apps/extension/src/workflows/ai-session`
 - `apps/extension/src/workflows/ai-settings`

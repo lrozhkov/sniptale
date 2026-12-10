@@ -1,7 +1,9 @@
 import { preparePreviewSourceFrames } from './source-frames';
 import { capturePreviewImageResources, arePreviewImageResourcesReady } from './image-resources';
-import type { EffectRuntimeFramePlan } from '../../../features/video/composition/effect-runtime/runtime/types';
-import type { VideoCompositionVisualLayer } from '../../../features/video/composition/types';
+import type {
+  VideoCompositionCameraState,
+  VideoCompositionVisualLayer,
+} from '../../../features/video/composition/types';
 import { scaleEffectRuntimeFramePlan } from '../../../features/video/composition/effect-runtime/render/wave';
 import type { EffectRuntimeSandboxExecutor } from '../../../contracts/effect-runtime/types';
 import {
@@ -18,9 +20,23 @@ import {
   resolvePreviewEffectRuntimeRasterScale,
   resolvePreviewCompositionFrameSize,
 } from './canvas';
-import type { PreviewSceneRenderInput, PreviewScenePreparedFrame } from './types';
+import type {
+  PreviewSceneRenderInput,
+  PreviewScenePreparedFrame,
+  UpcomingNativeEffectFrame,
+} from './types';
+export type { NativeAnnotationPreparation, UpcomingNativeEffectFrame } from './types';
 
 type Passes = ReturnType<typeof resolveVideoCompositionRenderPasses>;
+
+/** The raster program is needed only when the resolved camera actually samples depth. */
+export function nativeCameraUsesDepth(camera: VideoCompositionCameraState): boolean {
+  return (
+    camera.spatial?.focus.some(
+      ({ settings, weight }) => settings.enabled && settings.strength > 0 && weight > 0
+    ) === true
+  );
+}
 
 /** Source acquisition and drawing resolve the same output-specific camera and text rules. */
 export function resolveNativeSceneRenderPasses(input: PreviewSceneRenderInput) {
@@ -197,10 +213,32 @@ export function prepareNativePreviewGpuComposition(
   });
 }
 
+/** The same isolation check governs a single scene and each leaf of a composed output. */
+export function nativeSceneGpuSupport(
+  input: PreviewSceneRenderInput,
+  frames: readonly Passes['overlayFrame'][]
+) {
+  const gpuIsolated =
+    input.previewRenderer !== 'legacy' && canPrepareEffectRuntimeGpuComposition(frames);
+  const hasPlans = frames.some((frame) => (frame.effectRuntimePlans ?? []).length > 0);
+  const executor =
+    hasPlans && gpuIsolated
+      ? typeof input.effectRuntimeExecutor === 'function'
+        ? input.effectRuntimeExecutor()
+        : input.effectRuntimeExecutor
+      : undefined;
+  return {
+    gpuIsolated,
+    hasPlans,
+    executor,
+    independent: gpuIsolated && (!hasPlans || Boolean(executor?.prepareGpuFrame)),
+  };
+}
+
 /** Prepare CPU-side scene work without acquiring an output or changing GPU materials. */
 export function prepareNativePreviewSceneFrame(
   input: PreviewSceneRenderInput,
-  options: { deferEffectRendering?: boolean } = {}
+  options: { deferEffectRendering?: boolean; passes?: Passes } = {}
 ): Promise<PreviewScenePreparedFrame | undefined> | undefined {
   if (
     (input.previewRenderer === 'legacy' &&
@@ -210,23 +248,16 @@ export function prepareNativePreviewSceneFrame(
   )
     return undefined;
   input.signal?.throwIfAborted();
-  const passes = input.preparedFrame?.passes ?? resolveNativeSceneRenderPasses(input);
+  const passes =
+    options.passes ?? input.preparedFrame?.passes ?? resolveNativeSceneRenderPasses(input);
   if (input.cameraOverride) {
     passes.overlayFrame.camera = input.cameraOverride;
     for (const pass of passes.visualPasses) pass.frame.camera = input.cameraOverride;
   }
   const frames = [passes.overlayFrame, ...passes.visualPasses.map((pass) => pass.frame)];
-  const gpuIsolated =
-    input.previewRenderer !== 'legacy' && canPrepareEffectRuntimeGpuComposition(frames);
+  const { gpuIsolated, hasPlans, executor, independent } = nativeSceneGpuSupport(input, frames);
   if (!gpuIsolated && !input.sourceRuntime?.selected && !input.prepareSourceFrames)
     return undefined;
-  const hasPlans = frames.some((frame) => (frame.effectRuntimePlans ?? []).length > 0);
-  const executor =
-    hasPlans && input.previewRenderer !== 'legacy'
-      ? typeof input.effectRuntimeExecutor === 'function'
-        ? input.effectRuntimeExecutor()
-        : input.effectRuntimeExecutor
-      : undefined;
   if (
     hasPlans &&
     !executor?.prepareGpuFrame &&
@@ -258,7 +289,7 @@ export function prepareNativePreviewSceneFrame(
         preparedFrame: {
           passes,
           sourceFrames,
-          gpuIsolated: gpuIsolated && (!hasPlans || Boolean(executor?.prepareGpuFrame)),
+          gpuIsolated: independent,
           rasterScale,
           compositionTime: input.currentTime,
           sourcePresentation: new Map(),
@@ -329,7 +360,7 @@ export function prepareNativePreviewSceneFrame(
             ...(sourceFrames
               ? {
                   sourceFrames,
-                  gpuIsolated: gpuIsolated && (!hasPlans || Boolean(executor?.prepareGpuFrame)),
+                  gpuIsolated: independent,
                 }
               : {}),
             imageResources,
@@ -348,113 +379,37 @@ export function prepareNativePreviewSceneFrame(
   })();
 }
 
-interface UpcomingNativeEffectOnset {
-  clipId: string;
-  effectInstanceId: string;
-  onset: number;
-  time: number;
-}
-
-/** Select eligibility and one positive tick before resolving future composition geometry. */
-export function resolveUpcomingNativeEffectOnset(
-  project: PreviewSceneRenderInput['project'],
-  currentTime: number
-): UpcomingNativeEffectOnset | null {
-  if (!Number.isFinite(currentTime) || !Number.isFinite(project.fps) || project.fps <= 0)
-    return null;
-  const hosts = project.clips
-    .filter(
-      (clip) =>
-        clip.type === 'EFFECT' &&
-        clip.startTime > currentTime &&
-        clip.startTime <= currentTime + 1 &&
-        clip.duration > 0 &&
-        project.tracks.some((track) => track.id === clip.trackId && track.visible) &&
-        project.effectInstances?.some(
-          (instance) =>
-            instance.id === clip.effectInstanceId &&
-            instance.kind === 'standalone' &&
-            instance.enabled
-        )
-    )
-    .sort((a, b) => a.startTime - b.startTime);
-  const host = hosts[0];
-  if (!host || host.type !== 'EFFECT') return null;
-  const first = Math.ceil(host.startTime * project.fps) / project.fps;
-  const end = host.startTime + host.duration;
-  const time = first + 1 / project.fps < end ? first + 1 / project.fps : first;
-  return time < end
-    ? { clipId: host.id, effectInstanceId: host.effectInstanceId, onset: host.startTime, time }
-    : null;
-}
-
-type UpcomingNativeEffectFrame = {
-  onset: number;
-  time: number;
-  plan: EffectRuntimeFramePlan;
-  layer: VideoCompositionVisualLayer;
-  fullFrame: false;
-  logical: { width: number; height: number };
-  output: { width: number; height: number };
-};
-
-/** Resolve a bounded future onset cohort from one composition sample without reading media. */
-export function resolveUpcomingNativeEffect(
+/** A warm sample uses the same scaled drawing plan already resolved by the output graph. */
+export function describeNativeAnnotationFrames(
   input: Pick<
     PreviewSceneRenderInput,
     'project' | 'currentTime' | 'canvas' | 'stage' | 'previewRasterSize'
-  >
-): (UpcomingNativeEffectFrame & { startupBatch: readonly UpcomingNativeEffectFrame[] }) | null {
-  const { project, currentTime } = input;
-  const next = resolveUpcomingNativeEffectOnset(project, currentTime);
-  if (!next) return null;
-  const passes = resolveVideoCompositionRenderPasses(project, next.time);
-  const plan = passes.overlayFrame.effectRuntimePlans?.find(
-    (plan) =>
-      plan.effectInstanceId === next.effectInstanceId &&
-      plan.kind === 'standalone' &&
-      plan.target.kind === 'scene' &&
-      plan.target.clipId === next.clipId
-  );
-  const layer = passes.overlayFrame.visualLayers.find(
-    (layer) => layer.clipId === next.clipId && layer.kind === 'effect'
-  );
-  if (!plan || !layer) return null;
-  const logical = { width: project.width, height: project.height };
-  const first: UpcomingNativeEffectFrame = {
-    onset: next.onset,
-    time: next.time,
-    fullFrame: false,
-    layer,
-    logical,
-    output: resolvePreviewCompositionFrameSize(input) ?? logical,
-    plan: scaleEffectRuntimeFramePlan(plan, resolvePreviewEffectRuntimeRasterScale(input)),
-  };
-  const startupBatch = [first];
-  const seen = new Set([first.plan.effectInstanceId]);
+  >,
+  frame: Passes['overlayFrame'],
+  time: number,
+  firstUse: number
+): UpcomingNativeEffectFrame[] {
+  const logical = { width: input.project.width, height: input.project.height };
+  const output = resolvePreviewCompositionFrameSize(input) ?? logical;
   const scale = resolvePreviewEffectRuntimeRasterScale(input);
-  for (const companion of passes.overlayFrame.effectRuntimePlans ?? []) {
-    if (startupBatch.length === 4) break;
-    if (
-      seen.has(companion.effectInstanceId) ||
-      companion.kind !== 'standalone' ||
-      companion.target.kind !== 'scene'
-    )
-      continue;
-    const clipId = companion.target.clipId;
-    const host = project.clips.find((clip) => clip.id === clipId && clip.type === 'EFFECT');
-    if (!host || host.startTime < next.onset || host.startTime > next.time) continue;
-    const companionLayer = passes.overlayFrame.visualLayers.find(
+  return (frame.effectRuntimePlans ?? []).flatMap((plan) => {
+    if (plan.kind !== 'standalone' || plan.target.kind !== 'scene') return [];
+    const clipId = plan.target.clipId;
+    const layer = frame.visualLayers.find(
       (candidate) => candidate.clipId === clipId && candidate.kind === 'effect'
     );
-    if (!companionLayer) continue;
-    seen.add(companion.effectInstanceId);
-    startupBatch.push({
-      ...first,
-      onset: host.startTime,
-      layer: companionLayer,
-      plan: scaleEffectRuntimeFramePlan(companion, scale),
-    });
-  }
-  return { ...first, startupBatch };
+    return layer
+      ? [
+          {
+            onset: firstUse,
+            time,
+            fullFrame: false as const,
+            layer,
+            logical,
+            output,
+            plan: scaleEffectRuntimeFramePlan(plan, scale),
+          },
+        ]
+      : [];
+  });
 }

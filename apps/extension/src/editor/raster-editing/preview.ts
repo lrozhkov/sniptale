@@ -1,9 +1,8 @@
 import { FabricImage, Point, util, type Canvas, type FabricObject, type TMat2D } from 'fabric';
-import { applyEditorRasterEffects } from '../controller/layer-effects/raster-effects';
 import type { RasterTarget, RasterTargetAdapter } from './adapters';
 import type { RasterBrushPreview } from './brush';
 import type { PixelBounds } from './contracts';
-import { composeRasterPixels, type RasterPixelData } from './pixels';
+import { composeRasterPixels, composeRasterRegion, type RasterPixelData } from './pixels';
 
 /** A prepared display resource. Disposal never changes the accepted target. */
 interface PreparedRasterPreview {
@@ -44,25 +43,76 @@ function positionPreview(image: FabricImage, target: RasterTarget, bounds: Pixel
   image.set({ cropX: bounds.x, cropY: bounds.y, width: bounds.width, height: bounds.height });
   image.setCoords();
 }
-function createBitmap(canvas: Canvas, before: RasterPixelData): HTMLCanvasElement {
+function createBitmap(
+  canvas: Canvas,
+  before: RasterPixelData,
+  accepted: FabricImage['_element'] | null
+): HTMLCanvasElement {
   const bitmap = canvas.getElement().ownerDocument.createElement('canvas');
   bitmap.width = before.width;
   bitmap.height = before.height;
-  const context = bitmap.getContext('2d');
+  const context = bitmap.getContext('2d', { willReadFrequently: accepted !== null });
   if (!context) throw new Error('Raster preview context is unavailable');
+  if (accepted) {
+    context.drawImage(accepted, 0, 0, before.width, before.height);
+    return bitmap;
+  }
   const data = context.createImageData(before.width, before.height);
   data.data.set(composeRasterPixels(before));
   context.putImageData(data, 0, 0);
   return bitmap;
 }
-function patchBitmap(bitmap: HTMLCanvasElement, draft: RasterBrushPreview): boolean {
-  if (!draft.dirtyBounds || !draft.pixels) return false;
+function patchBitmap(
+  bitmap: HTMLCanvasElement,
+  draft: RasterBrushPreview,
+  before: RasterPixelData,
+  accepted: FabricImage['_element'] | null
+): boolean {
+  const bounds = draft.dirtyBounds;
+  if (!bounds || !draft.pixels) return false;
   const context = bitmap.getContext('2d');
   if (!context) return false;
-  const bounds = draft.dirtyBounds,
-    data = context.createImageData(bounds.width, bounds.height);
-  data.data.set(draft.pixels);
-  context.putImageData(data, bounds.x, bounds.y);
+  const { x, y, width, height } = bounds;
+  if (!accepted) {
+    const data = context.createImageData(width, height);
+    data.data.set(draft.pixels);
+    context.putImageData(data, x, y);
+    return true;
+  }
+  if (!draft.strokeBounds) return true;
+  const sourceWidth = ('naturalWidth' in accepted && accepted.naturalWidth) || accepted.width;
+  const sourceHeight = ('naturalHeight' in accepted && accepted.naturalHeight) || accepted.height;
+  const sx = sourceWidth / bitmap.width;
+  const sy = sourceHeight / bitmap.height;
+  context.clearRect(x, y, width, height);
+  context.drawImage(accepted, x * sx, y * sy, width * sx, height * sy, x, y, width, height);
+  const projected = context.getImageData(x, y, width, height);
+  const raw = composeRasterRegion(before, bounds);
+  const next = draft.pixels;
+  // Approximate just the stroke on the accepted projection. The commit renders the exact stack.
+  for (let i = 0; i < next.length; i += 4) {
+    const a = i + 3;
+    if (
+      next[i] === raw[i] &&
+      next[i + 1] === raw[i + 1] &&
+      next[i + 2] === raw[i + 2] &&
+      next[a] === raw[a]
+    )
+      continue;
+    const alpha = next[a]!;
+    if (alpha === 0) {
+      projected.data.fill(0, i, i + 4);
+      continue;
+    }
+    const baseAlpha = raw[a]!;
+    const projectedAlpha = projected.data[a]!;
+    const correctedAlpha = Math.min(255, Math.max(0, alpha + projectedAlpha - baseAlpha));
+    for (let c = i; c < a; c++) {
+      projected.data[c] = next[c]! + (baseAlpha ? projected.data[c]! - raw[c]! : 0);
+    }
+    projected.data[a] = correctedAlpha;
+  }
+  context.putImageData(projected, x, y);
   return true;
 }
 /** Own native interception, draft resources and cancellation for one Canvas. Other render contexts use accepted pixels. */
@@ -72,7 +122,11 @@ export function createRasterPreview(canvas: Canvas, options: RasterPreviewOption
     value: PreparedRasterPreview;
     render: FabricObject['render'];
   } | null = null;
-  let source: { target: RasterTarget; bitmap: HTMLCanvasElement } | null = null;
+  let source: {
+    target: RasterTarget;
+    bitmap: HTMLCanvasElement;
+    accepted: FabricImage['_element'] | null;
+  } | null = null;
   let pendingRefresh: { target: RasterTarget; bitmap: HTMLCanvasElement } | null = null;
   let native = false,
     disposed = false,
@@ -135,23 +189,30 @@ export function createRasterPreview(canvas: Canvas, options: RasterPreviewOption
     dirtyAncestors(accepted);
     canvas.requestRenderAll();
   }
-  function ensureBitmap(target: RasterTarget, before: RasterPixelData): HTMLCanvasElement {
-    if (source?.target === target) return source.bitmap;
-    const bitmap = createBitmap(canvas, before);
+  function ensureBitmap(target: RasterTarget, before: RasterPixelData) {
+    if (source?.target === target) return source;
+    const identity = target.identity;
+    const accepted =
+      target.kind !== 'background' &&
+      isImage(identity) &&
+      identity.sniptaleEffects?.some((effect) => effect.enabled)
+        ? identity.getElement()
+        : null;
+    const bitmap = createBitmap(canvas, before, accepted);
     if (target.kind === 'background' && options.adapter) {
       clear();
-      source = { target, bitmap };
-      return bitmap;
+    } else {
+      const image = new FabricImage(bitmap, {
+        objectCaching: false,
+        opacity: identity.opacity,
+        selectable: false,
+        evented: false,
+      });
+      positionPreview(image, target, target.geometry.crop);
+      install(target, { object: image, dispose: () => image.dispose() });
     }
-    const image = new FabricImage(bitmap, {
-      objectCaching: false,
-      selectable: false,
-      evented: false,
-    });
-    positionPreview(image, target, target.geometry.crop);
-    install(target, { object: image, dispose: () => image.dispose() });
-    source = { target, bitmap };
-    return bitmap;
+    source = { target, bitmap, accepted };
+    return source;
   }
   function prepareBackground(target: RasterTarget, bitmap: HTMLCanvasElement) {
     const adapter = options.adapter;
@@ -160,7 +221,7 @@ export function createRasterPreview(canvas: Canvas, options: RasterPreviewOption
     abort?.abort();
     abort = new AbortController();
     const signal = abort.signal;
-    void adapter.preparePreview(target, bitmap.toDataURL('image/png'), signal).then(
+    void adapter.preparePreview(target, bitmap, signal).then(
       (value) => {
         if (!value) return;
         if (
@@ -174,7 +235,7 @@ export function createRasterPreview(canvas: Canvas, options: RasterPreviewOption
           return;
         }
         install(target, value);
-        source = { target, bitmap };
+        source = { target, bitmap, accepted: null };
       },
       (error) => {
         if (!signal.aborted && revision === sequence) options.onError?.(error);
@@ -186,37 +247,21 @@ export function createRasterPreview(canvas: Canvas, options: RasterPreviewOption
     const pending = pendingRefresh;
     pendingRefresh = null;
     if (source?.target !== pending.target) return;
-    if (pending.target.kind === 'background' && options.adapter) {
-      prepareBackground(pending.target, pending.bitmap);
-    } else if (
-      binding?.target === pending.target &&
-      isImage(binding.value.object) &&
-      pending.target.identity.sniptaleEffects?.length
-    ) {
-      try {
-        const image = binding.value.object;
-        image.removeTexture(image.cacheKey);
-        image.removeTexture(`${image.cacheKey}_filtered`);
-        applyEditorRasterEffects(image, [...pending.target.identity.sniptaleEffects]);
-      } catch (error) {
-        options.onError?.(error);
-      }
-    }
+    if (pending.target.kind === 'background') prepareBackground(pending.target, pending.bitmap);
   });
   return {
     install,
     clear,
     pixels(target: RasterTarget, before: RasterPixelData, draft: RasterBrushPreview) {
       if (disposed || !draft.dirtyBounds || !draft.pixels) return;
-      const bitmap = ensureBitmap(target, before);
-      if (!patchBitmap(bitmap, draft)) return;
+      const { bitmap, accepted } = ensureBitmap(target, before);
+      if (!patchBitmap(bitmap, draft, before, accepted)) return;
       if (target.kind === 'background' && options.adapter) {
-        // Refuse older projections before the next frame can consume this patch.
         sequence++;
         abort?.abort();
         abort = null;
+        pendingRefresh = { target, bitmap };
       }
-      pendingRefresh = { target, bitmap };
       dirtyAncestors(target.identity);
       canvas.requestRenderAll();
     },

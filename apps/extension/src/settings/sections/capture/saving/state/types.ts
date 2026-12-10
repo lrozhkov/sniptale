@@ -1,6 +1,11 @@
 import type { Settings, SettingsPatch } from '../../../../../contracts/settings';
 import type { CaptureActionType, SavePreset } from '../../../../../contracts/settings';
 
+export type SavePresetDefaultField =
+  | 'defaultImagePresetId'
+  | 'defaultVideoPresetId'
+  | 'defaultExportPresetId';
+
 export interface SavePresetsSyncState {
   captureAction: CaptureActionType;
   defaultExportPresetId: string | null;
@@ -28,11 +33,13 @@ export interface SavePresetsDialogState {
   closeEditor: () => void;
   confirmDelete: SavePreset | null;
   editingPreset?: SavePreset;
+  targetDefaultField?: SavePresetDefaultField;
 }
 
 export interface SavePresetsDialogsState extends SavePresetsDialogState {
   isEditorOpen: boolean;
   openEditor: (preset?: SavePreset) => void;
+  openEditorForDefaultField: (field: SavePresetDefaultField) => void;
   setConfirmDelete: (preset: SavePreset | null) => void;
   setEditingPreset: (preset: SavePreset | undefined) => void;
   setIsEditorOpen: (value: boolean) => void;

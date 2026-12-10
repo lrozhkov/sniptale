@@ -2,6 +2,7 @@ import { translate } from '../support/catalog-fixture';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../support/extension-fixture';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
+import { expectImageEditorToolbarGeometry } from '../support/image-editor-toolbar-geometry';
 import { applyHarnessBootstrap, EDITOR_HARNESS_PATH } from '../extension-critical.helpers';
 
 test.use({ actionTimeout: 10000 });
@@ -80,26 +81,45 @@ for (const locale of ['en', 'ru'] as const) {
       const menu = page.locator('[data-ui="editor.floating.view-controls.popover.workspace"]');
       const viewport = page.locator('[data-ui="editor.canvas.viewport"]');
       const before = await viewport.evaluate((element) => element.scrollLeft);
-      const snap = menu.getByRole('button', {
+      const snapGroup = menu.getByRole('radiogroup', {
         name: translate('editor.compact.enableGridSnap', locale),
         exact: true,
       });
-      await expect(snap).toBeVisible();
-      const sizeField = menu.getByRole('textbox', {
+      const snapOff = snapGroup.getByRole('radio', {
+        name: translate('shared.ui.stateChoice.off', locale),
+        exact: true,
+      });
+      const snapOn = snapGroup.getByRole('radio', {
+        name: translate('shared.ui.stateChoice.on', locale),
+        exact: true,
+      });
+      await expect(snapGroup).toBeVisible();
+      await expect(snapOff).toHaveAttribute('aria-checked', 'true');
+      const sizeField = menu.getByRole('slider', {
         name: translate('editor.compact.gridSize', locale),
         exact: true,
       });
       await expect(sizeField).toHaveCount(0);
-      await snap.click();
+      await snapOn.click();
+      await expect(snapOn).toHaveAttribute('aria-checked', 'true');
       await expect(sizeField).toBeVisible();
-      await snap.click();
+      await snapOff.click();
+      await expect(snapOff).toHaveAttribute('aria-checked', 'true');
       await expect(sizeField).toHaveCount(0);
-      const toggle = menu.getByRole('button', {
+      const gridGroup = menu.getByRole('radiogroup', {
         name: translate('editor.compact.showGrid', locale),
         exact: true,
       });
-      await toggle.click();
-      await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+      const gridOff = gridGroup.getByRole('radio', {
+        name: translate('shared.ui.stateChoice.off', locale),
+        exact: true,
+      });
+      const gridOn = gridGroup.getByRole('radio', {
+        name: translate('shared.ui.stateChoice.on', locale),
+        exact: true,
+      });
+      await gridOn.click();
+      await expect(gridOn).toHaveAttribute('aria-checked', 'true');
       await expect(page.locator('[data-ui="editor.canvas.document-grid"]')).toBeVisible();
       const overflow = await menu.evaluate((element) =>
         [element, ...element.querySelectorAll('*')]
@@ -122,7 +142,8 @@ for (const locale of ['en', 'ru'] as const) {
       });
       expect.soft(alpha).toBe(255);
       await page.screenshot({ path: info.outputPath('workspace-menu.png'), fullPage: false });
-      await toggle.click();
+      await gridOff.click();
+      await expect(gridOff).toHaveAttribute('aria-checked', 'true');
       await expect(page.locator('[data-ui="editor.canvas.document-grid"]')).toHaveCount(0);
     });
   }
@@ -276,20 +297,18 @@ test('image refinements toolbar breakpoints and narrow outer scroll', async ({
       )
       .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
     expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(1);
+    await expectImageEditorToolbarGeometry(page);
     const pencil = page.locator('[data-ui="editor.floating.tool-rail.pencil"]');
     await pencil.click();
     await expect(pencil).toHaveAttribute('aria-pressed', 'true');
     await page.locator('[data-ui="editor.floating.tool-rail.select"]').click();
   }
-  await page.setViewportSize({ width: 1100, height: 560 });
-  const outer = page.locator('.sniptale-image-page');
-  expect(
-    await outer.evaluate((element) => element.scrollWidth - element.clientWidth)
-  ).toBeGreaterThanOrEqual(180);
-  await outer.evaluate((element) => {
-    element.scrollLeft = 180;
-  });
-  expect(await outer.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  for (const width of [1100, 1024]) {
+    await page.setViewportSize({ width, height: 560 });
+    const outer = page.locator('.sniptale-image-page');
+    expect(await outer.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+    await expectImageEditorToolbarGeometry(page);
+  }
   await page.screenshot({ path: info.outputPath('narrow-outer-scroll.png'), fullPage: false });
 });
 

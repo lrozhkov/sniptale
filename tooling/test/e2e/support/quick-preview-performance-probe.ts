@@ -1,10 +1,18 @@
 import type { Page } from '@playwright/test';
 import { arch, cpus, platform, release } from 'node:os';
+import { installGalleryPublicationObserver } from './gallery-preview-publication';
 
 type QuickPreviewProbeOptions = {
   sampleId: string;
   detailed?: boolean;
-  labels: { loading: string; failed: string; retry: string };
+  labels: {
+    pause: string;
+    loading: string;
+    failed: string;
+    retry: string;
+    gpuFailed?: string;
+    gpuUnavailable?: string;
+  };
 };
 
 /** Timing the native layer does not measure publication of independently painted effects. */
@@ -12,6 +20,7 @@ export async function startQuickPreviewPerformanceProbe(
   page: Page,
   options: QuickPreviewProbeOptions
 ) {
+  await installGalleryPublicationObserver(page);
   const handle = await page.evaluateHandle(installQuickPreviewPerformanceProbe, options);
   return {
     async end() {
@@ -31,8 +40,31 @@ function installQuickPreviewPerformanceProbe({
 }: QuickPreviewProbeOptions) {
   const stage = document.querySelector('[data-ui="gallery.videoReview.stage"]');
   const video = stage?.querySelector('video');
-  if (!(video instanceof HTMLVideoElement) || video.readyState < 2 || video.paused)
-    throw new Error('Performance sample requires a playing, decoded stage video');
+  if (!(video instanceof HTMLVideoElement) || video.readyState < 2)
+    throw new Error('Performance sample requires a decoded stage video');
+  const toolbar = document.querySelector('[data-ui="gallery.videoReview.toolbar"]');
+  const toggle = toolbar?.querySelector<HTMLElement>('[data-play-toggle]');
+  const fullscreen = document.fullscreenElement;
+  const fullscreenTransport = fullscreen?.contains(stage)
+    ? fullscreen.querySelector('[data-ui="gallery.videoReview.fullscreenTransport"]')
+    : null;
+  const fullscreenToggle = fullscreenTransport?.querySelector('button');
+  const playing = () => {
+    if (fullscreenToggle) return fullscreenToggle.getAttribute('aria-label') === labels.pause;
+    return toggle ? toggle.dataset['playing'] === 'true' : !video.paused;
+  };
+  const readout = fullscreenTransport
+    ? fullscreenTransport.querySelector(':scope > span')
+    : toolbar?.querySelector('.review-playback-clock-value');
+  const displayTime = () => {
+    const text = readout?.textContent;
+    const timecode = text?.match(/^(\d+):(\d{2}\.\d+)\s*\//);
+    if (timecode) return Number(timecode[1]) * 60 + Number(timecode[2]);
+    const seconds = text?.match(/^(\d{1,2}\.\d)\s*\//);
+    return seconds ? Number(seconds[1]) : null;
+  };
+  const playbackTime = () => displayTime() ?? video.currentTime;
+  if (!playing()) throw new Error('Performance sample requires a playing editor transport');
   const limit = 10_000;
   const frames: Array<{ now: number; mediaTime: number; presented: number; processing: number }> =
     [];
@@ -44,6 +76,8 @@ function installQuickPreviewPerformanceProbe({
     transportTime: number;
   }> = [];
   const publicationHost = stage?.querySelector('[data-ui="gallery.videoReview.manualPreview"]');
+  const graphics = window.sniptaleTestPreviewGraphics;
+  const surfaceContexts: Record<string, number> = {};
   const identity = () => {
     const currentStage = document.querySelector('[data-ui="gallery.videoReview.stage"]');
     const currentVideo = currentStage?.querySelector('video');
@@ -70,8 +104,22 @@ function installQuickPreviewPerformanceProbe({
     const pending = statuses.some(
       (node) => node.querySelector('span')?.textContent === labels.loading
     );
+    const notice = document
+      .querySelector(
+        '[data-ui="gallery.videoReview.previewInspector"] .review-inspector-notice[role="status"]'
+      )
+      ?.textContent?.trim();
+    const rendererFallback =
+      notice && notice === labels.gpuFailed
+        ? 'device-failed'
+        : notice && notice === labels.gpuUnavailable
+          ? 'unavailable'
+          : null;
     return {
       phase: failed ? 'failed' : pending ? 'pending' : 'no-status',
+      rendererFallback,
+      surfaceContext:
+        canvas instanceof HTMLCanvasElement ? (graphics?.context(canvas) ?? null) : null,
       retry: alerts.some((node) =>
         [...node.querySelectorAll('button')].some(
           (button) =>
@@ -101,8 +149,11 @@ function installQuickPreviewPerformanceProbe({
     return value;
   };
   let coalescedPublications = 0;
-  const recordPublication = (canvas: HTMLCanvasElement) => {
+  const recordPublication = (canvas: HTMLCanvasElement, coalesced: number) => {
     if (stopped) return;
+    coalescedPublications += coalesced;
+    const context = graphics?.context(canvas);
+    if (context) surfaceContexts[context] = (surfaceContexts[context] ?? 0) + 1;
     if (publications.length < limit)
       publications.push({
         now: performance.now(),
@@ -112,36 +163,9 @@ function installQuickPreviewPerformanceProbe({
       });
     else overflow = true;
   };
-  const publicationObserver = new MutationObserver((records) => {
-    const announcements = records.filter(
-      (record) => record.type === 'attributes' && record.oldValue !== 'true'
-    );
-    const additions = records
-      .flatMap((record) => [...record.addedNodes])
-      .filter(
-        (node) => node instanceof HTMLCanvasElement && node.dataset['previewFront'] === 'true'
-      );
-    const announced = announcements.length || additions.length;
-    if (!announced || stopped) return;
-    const canvas = publicationHost?.querySelector('canvas[data-preview-front="true"]');
-    if (
-      !(canvas instanceof HTMLCanvasElement) ||
-      !canvas.isConnected ||
-      canvas.width <= 0 ||
-      canvas.height <= 0
-    )
-      return;
-    coalescedPublications += Math.max(0, announced - 1);
-    recordPublication(canvas);
-  });
-  if (publicationHost)
-    publicationObserver.observe(publicationHost, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['data-preview-front'],
-      attributeOldValue: true,
-    });
+  const stopPublications = publicationHost
+    ? window.sniptaleTestWatchGalleryPublications!(publicationHost, recordPublication)
+    : undefined;
 
   const surfaces = () =>
     [...document.querySelectorAll('canvas')].map((canvas) => ({
@@ -153,11 +177,24 @@ function installQuickPreviewPerformanceProbe({
     }));
   const initial = {
     time: performance.now(),
+    playbackTime: playbackTime(),
     mediaTime: video.currentTime,
     quality: video.getVideoPlaybackQuality(),
     surfaces: surfaces(),
   };
+  const displayClock: { elapsedMs: number; time: number }[] = [];
+  const sampleClock = () => {
+    const time = displayTime();
+    if (time === null || time === displayClock.at(-1)?.time) return;
+    if (displayClock.length < limit)
+      displayClock.push({ elapsedMs: performance.now() - initial.time, time });
+    else overflow = true;
+  };
+  const clockObserver = new MutationObserver(sampleClock);
+  if (readout)
+    clockObserver.observe(readout, { characterData: true, childList: true, subtree: true });
   let overflow = false;
+  sampleClock();
   let stopped = false;
   let frameId = 0;
   let rafId = 0;
@@ -204,7 +241,8 @@ function installQuickPreviewPerformanceProbe({
   rafId = requestAnimationFrame(onRaf);
   const cleanup = () => {
     stopped = true;
-    publicationObserver.disconnect();
+    clockObserver.disconnect();
+    stopPublications?.();
     video.cancelVideoFrameCallback(frameId);
     cancelAnimationFrame(rafId);
     if (CanvasRenderingContext2D.prototype.drawImage === observedDraw)
@@ -222,6 +260,12 @@ function installQuickPreviewPerformanceProbe({
       const quality = video.getVideoPlaybackQuality();
       const first = frames[0];
       const last = frames.at(-1);
+      const deviceEvents =
+        graphics?.events.filter((event) => event.now >= initial.time && event.now <= time) ?? [];
+      const failedDevice =
+        statusAtStart.rendererFallback === 'device-failed' ||
+        statusAtEnd.rendererFallback === 'device-failed' ||
+        deviceEvents.some((event) => event.kind === 'device-lost' && event.reason !== 'destroyed');
       const nativePresentedFps =
         first && last && last.now > first.now
           ? (1000 * (last.presented - first.presented)) / (last.now - first.now)
@@ -235,11 +279,20 @@ function installQuickPreviewPerformanceProbe({
           changes: identityChanges,
         },
         previewStatus: { start: statusAtStart, end: statusAtEnd },
+        graphicsOutput: { observed: !!graphics, surfaceContexts, deviceEvents, failedDevice },
         expired,
         overflow,
         durationMs: time - initial.time,
+        clockWindow: {
+          start: performance.timeOrigin + initial.time,
+          end: performance.timeOrigin + time,
+        },
+        displayClock,
         mediaStart: initial.mediaTime,
         mediaEnd: video.currentTime,
+        playbackStart: initial.playbackTime,
+        playbackEnd: playbackTime(),
+        playing: playing(),
         paused: video.paused,
         ended: video.ended,
         visibility: document.visibilityState,

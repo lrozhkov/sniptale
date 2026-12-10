@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from 'react';
+import { WORKSPACE_INSPECTOR_MIN_WIDTH } from '../../ui/workspace-panel-dimensions';
 import { translate } from '../../platform/i18n';
 
 type Panel = 'inspector' | 'timeline';
@@ -90,7 +91,10 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
         frame.scrollbar
       : BASE_TIMELINE_MIN;
   const bounds = {
-    inspector: { min: 320, max: Math.max(320, Math.min(800, frame.width - 512)) },
+    inspector: {
+      min: WORKSPACE_INSPECTOR_MIN_WIDTH,
+      max: Math.max(WORKSPACE_INSPECTOR_MIN_WIDTH, Math.min(800, frame.width - 512)),
+    },
     timeline: {
       min: Math.min(timelineMax, Math.max(BASE_TIMELINE_MIN, timelineFloor)),
       max: timelineMax,

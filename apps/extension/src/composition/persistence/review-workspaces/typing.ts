@@ -7,19 +7,10 @@ import {
   reviewDocumentBaseline,
 } from '../../../features/video/review/document';
 import type { ReviewTextTypingTarget } from '../../../features/video/review/text-types';
-import type { VideoWorkspace, VideoWorkspaceTyping } from './contracts';
+import type { VideoWorkspace, VideoWorkspaceTyping, VideoWorkspaceTypingChange } from './contracts';
 import { sameReviewWorkspaceValue } from './history-retention';
 
-/** An immutable write capture belongs to one page-issued field-edit action. */
-export interface VideoWorkspaceTypingChange {
-  actionId: string;
-  target: ReviewTextTypingTarget;
-  writeId: string;
-  continuation: boolean;
-  before: QuickEditAdvancedContent;
-  after: QuickEditAdvancedContent;
-  at: number;
-}
+export type { VideoWorkspaceTypingChange };
 
 const identity = (value: unknown): value is string =>
   typeof value === 'string' &&

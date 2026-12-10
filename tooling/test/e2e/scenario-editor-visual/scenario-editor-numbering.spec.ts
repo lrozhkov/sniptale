@@ -1,7 +1,11 @@
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
-import { openVisualHarness, SCENARIO_VISUAL_THEMES } from './scenario-editor-visual.helpers';
+import {
+  stateOption,
+  openVisualHarness,
+  SCENARIO_VISUAL_THEMES,
+} from './scenario-editor-visual.helpers';
 
 for (const theme of SCENARIO_VISUAL_THEMES) {
   test(`guide numbering stays consistent through custom labels, undo and reload in ${theme}`, async ({
@@ -21,14 +25,14 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     const secondNumber = second.locator('header > span:not(.guide-voice-field)');
     const outline = page.locator('.guide-outline-number');
     await expect(firstNumber).toHaveText('1');
-    await page.getByRole('switch', { name: 'Show step number', exact: true }).uncheck();
+    await stateOption(page, 'Step number', false).click();
     await expect(firstNumber).toHaveCount(0);
     await expect(secondNumber).toHaveText('1');
     await expect(outline.nth(1)).toHaveText('');
     await expect(outline.nth(2)).toHaveText('1');
-    await page.getByRole('switch', { name: 'Show step number', exact: true }).check();
+    await stateOption(page, 'Step number', true).click();
     await second.getByRole('textbox', { name: 'Step title', exact: true }).focus();
-    await page.getByRole('switch', { name: 'Restart numbering', exact: true }).check();
+    await stateOption(page, 'Numbering reset', true).click();
     await expect(secondNumber).toHaveText('1');
     await page.getByRole('textbox', { name: 'Start at', exact: true }).fill('7');
     await page.getByRole('textbox', { name: 'Start at', exact: true }).press('Enter');
@@ -46,7 +50,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       contentType: 'image/png',
     });
     await page.getByRole('link', { name: 'Introduction', exact: true }).click();
-    await page.getByRole('switch', { name: 'Restart numbering', exact: true }).check();
+    await stateOption(page, 'Numbering reset', true).click();
     await page.getByRole('textbox', { name: 'Start at', exact: true }).fill('3');
     await page.getByRole('textbox', { name: 'Start at', exact: true }).press('Enter');
     await expect(firstNumber).toHaveText('3');
@@ -68,12 +72,12 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     await page.getByRole('textbox', { name: 'Custom number', exact: true }).fill('');
     await expect(firstNumber).toHaveText('3');
     await second.getByRole('textbox', { name: 'Step title', exact: true }).focus();
-    await page.getByRole('switch', { name: 'Restart numbering', exact: true }).uncheck();
+    await stateOption(page, 'Numbering reset', false).click();
     await expect(secondNumber).toHaveText('A.1');
     await page.getByRole('textbox', { name: 'Custom number', exact: true }).fill('');
     await expect(secondNumber).toHaveText('4');
     await page.getByRole('link', { name: 'Introduction', exact: true }).click();
-    await page.getByRole('switch', { name: 'Restart numbering', exact: true }).uncheck();
+    await stateOption(page, 'Numbering reset', false).click();
     await expect(firstNumber).toHaveText('1');
     await expect(secondNumber).toHaveText('2');
     await expect(page.getByRole('status').first()).toHaveText('Saved');

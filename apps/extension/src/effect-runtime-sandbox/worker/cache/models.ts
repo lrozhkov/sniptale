@@ -1,3 +1,5 @@
+import { EFFECT_RUNTIME_MODEL_CACHE_ENTRIES } from '../../../contracts/effect-runtime/types';
+
 interface EffectRuntimePreparedModelCache<T> {
   clear(): void;
   get(id: string): T | null;
@@ -53,7 +55,7 @@ export function createEffectRuntimePreparedModelCache<T>(
       if (!Number.isSafeInteger(weight) || weight < 0 || weight > maximum) return false;
       const previous = entries.get(id);
       remove(id, previous?.model !== model);
-      while (entries.size >= 8 || total + weight > maximum) {
+      while (entries.size >= EFFECT_RUNTIME_MODEL_CACHE_ENTRIES || total + weight > maximum) {
         const oldest = entries.keys().next().value;
         if (typeof oldest !== 'string') return false;
         remove(oldest);

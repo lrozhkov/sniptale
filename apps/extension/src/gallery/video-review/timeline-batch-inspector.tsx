@@ -3,12 +3,18 @@ import { Copy, Trash2, Volume2, VolumeX, X } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import type { ReviewSelection } from '../../features/video/review/types';
 import type { ReviewDocument } from '../../features/video/review/types';
+import { buildReviewAudioTimeMap } from '../../features/video/review/timeline';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
-import type { LoadedReview } from './use-session';
 import {
   resolveQuickEditEffectiveEdits,
   resolveQuickEditSimpleEditPlanConflict,
 } from '../../features/video/review/advanced/effective';
+import {
+  applyReviewOperation,
+  CANONICAL_REVIEW_EDIT_FLAGS,
+  createReviewEditDeleteOperation,
+  createReviewTimelineDeleteOperation,
+} from '../../features/video/review/document';
 import { simpleEditConflictMessageKey } from './use-edits';
 import { ReviewTimelineMultiSelectionContext } from './selection-actions';
 import {
@@ -16,7 +22,10 @@ import {
   removeReviewTimelineSelection,
 } from './timeline-batch-selection';
 import { canCloneReviewSelection } from './timeline-clone';
-import { tryCloneReviewTimelineSelection } from './timeline-clone-commit';
+import {
+  tryCloneReviewTimelineSelection,
+  type ReviewTimelineMutationCommands,
+} from './timeline-clone-commit';
 import { reviewSelectionExists } from './use-review-selection';
 import {
   ReviewInspectorActionTrayContext,
@@ -24,14 +33,6 @@ import {
   reviewInspectorActions,
 } from './inspector-sections';
 import { ReviewButton, reviewDeleteButtonClassName, reviewTextButtonClassName } from './controls';
-
-type MutationCommands = {
-  session: LoadedReview['session'];
-  run(action: () => Promise<unknown>): Promise<unknown>;
-  flushAdvanced(): Promise<void>;
-  canStart(): boolean;
-  setMessage(message: string): void;
-};
 
 /** Only the intersection of supported commands is offered for a mixed timeline selection. */
 export function ReviewTimelineBatchInspector({
@@ -50,7 +51,7 @@ export function ReviewTimelineBatchInspector({
   cursorFocusPath: import('../../features/video/project/cursor-focus-path/types').CursorFocusPath;
   cursorFocusKeys: readonly import('../../features/video/project/cursor-focus-path/timeline').CursorFocusTimelineKey[];
   busy: boolean;
-  commands: MutationCommands;
+  commands: ReviewTimelineMutationCommands;
   duration: number;
 }) {
   const group = useContext(ReviewTimelineMultiSelectionContext);
@@ -101,7 +102,7 @@ export function ReviewTimelineBatchInspector({
     let completed = false;
     try {
       await commands.run(async () => {
-        await commands.flushAdvanced();
+        await (commands.drainAdvanced ? commands.drainAdvanced() : commands.flushAdvanced());
         if (operation === 'clone') {
           completed = await tryCloneReviewTimelineSelection(
             commands,
@@ -111,10 +112,17 @@ export function ReviewTimelineBatchInspector({
           );
           return;
         }
+        const snapshot = commands.session.getSnapshot();
+        const currentDocument = snapshot.document;
+        const activeMode = snapshot.snapshot?.workspace.advanced.ui.mode ?? advanced.ui.mode;
+        const audioTimeline =
+          operation === 'remove' && selections.some((item) => item.kind === 'original-audio')
+            ? buildReviewAudioTimeMap(
+                duration,
+                resolveQuickEditEffectiveEdits(currentDocument.edits, activeMode)
+              )
+            : undefined;
         if (operation === 'remove') {
-          const snapshot = commands.session.getSnapshot();
-          const currentDocument = snapshot.document;
-          const activeMode = snapshot.snapshot?.workspace.advanced.ui.mode ?? advanced.ui.mode;
           const source = snapshot.snapshot?.workspace.source ?? {
             duration,
             width: 1,
@@ -122,13 +130,13 @@ export function ReviewTimelineBatchInspector({
             mimeType: 'video/webm',
             size: 1,
           };
-          const removeOps = selections
+          const selectedEdits = selections
             .filter(
               (item): item is Extract<ReviewSelection, { kind: 'edit' }> => item.kind === 'edit'
             )
             .map((item) => currentDocument.edits.find((edit) => edit.id === item.id))
-            .filter((edit): edit is NonNullable<typeof edit> => !!edit)
-            .map((before) => ({ before, after: null }));
+            .filter((edit): edit is NonNullable<typeof edit> => !!edit);
+          const removeOps = selectedEdits.map((before) => ({ before, after: null }));
           const conflict = resolveQuickEditSimpleEditPlanConflict({
             mode: activeMode,
             document: currentDocument,
@@ -139,25 +147,48 @@ export function ReviewTimelineBatchInspector({
             commands.setMessage(translate(simpleEditConflictMessageKey(conflict)));
             return;
           }
-          for (const item of selections) {
-            if (item.kind !== 'edit') continue;
-            const before = commands.session
-              .getSnapshot()
-              .document.edits.find((edit) => edit.id === item.id);
-            if (before)
-              await commands.session.commit({
-                id: crypto.randomUUID(),
-                at: Date.now(),
-                target: 'edit',
-                before,
-                after: null,
-              });
+          const editOperation = createReviewEditDeleteOperation({
+            id: crypto.randomUUID(),
+            at: Date.now(),
+            edits: selectedEdits,
+          });
+          if (selections.every((item) => item.kind === 'edit')) {
+            if (editOperation) await commands.session.commit(editOperation);
+            completed = true;
+            return;
+          }
+          if (editOperation) {
+            const projected = applyReviewOperation(
+              currentDocument,
+              { ...editOperation, ...CANONICAL_REVIEW_EDIT_FLAGS },
+              source
+            );
+            const before = projected.advancedContent;
+            const after = removeReviewTimelineSelection(
+              before,
+              selections,
+              duration,
+              audioTimeline
+            );
+            const mixedOperation =
+              after !== before
+                ? createReviewTimelineDeleteOperation({
+                    id: editOperation.id,
+                    at: editOperation.at,
+                    edits: selectedEdits,
+                    before,
+                    after,
+                  })
+                : null;
+            await commands.session.commit(mixedOperation ?? editOperation);
+            completed = true;
+            return;
           }
         }
-        const before = commands.session.getSnapshot().document.advancedContent;
+        const before = currentDocument.advancedContent;
         const after =
           operation === 'remove'
-            ? removeReviewTimelineSelection(before, selections, duration)
+            ? removeReviewTimelineSelection(before, selections, duration, audioTimeline)
             : {
                 ...before,
                 audio: {

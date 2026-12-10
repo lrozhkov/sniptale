@@ -33,6 +33,7 @@ import { sameHistoryArray, sameHistoryRecord } from '@sniptale/foundation/histor
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
 import {
   anchorReviewAudioClipBounded,
+  anchorReviewAudioTail,
   anchorReviewVoiceover,
   anchorReviewVoiceoverBounded,
   captureReviewAudioCutPhase,
@@ -40,15 +41,30 @@ import {
   type AudioAnchorConversionBudget,
 } from './voiceover-edits';
 import {
+  heldAudioProjectionFits,
   MAX_AUDIO_ANCHOR_CONVERSION_STEPS,
   MAX_TOTAL_AUDIO_ANCHOR_SPANS,
 } from './voiceover-validation';
-import { buildReviewCameraTimeMap, buildReviewTimeMap } from './timeline';
+import {
+  buildReviewAudioTimeMap,
+  buildReviewCameraTimeMap,
+  buildReviewTimeMap,
+  createReviewDisplayMap,
+  type ReviewTimeSegment,
+} from './timeline';
+import { independentReviewAudioDisplay, refitHeldAudioPlacement } from './held-audio-edit';
 import { reconcileReviewFocus } from './focus-edits';
-import type { ReviewDocument, ReviewOperation, ReviewSource } from './types';
+import type {
+  ReviewDocument,
+  ReviewEdit,
+  ReviewEditPolicyFlags,
+  ReviewOperation,
+  ReviewSource,
+} from './types';
 import { createQuickEditAdvancedContent } from './advanced/defaults';
 import type { QuickEditAdvancedContent, QuickEditCursorMotion } from './advanced/types';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import { isAdmittedImmutableReviewValue } from './validation';
 
 const historyMessages = {
   'identity-invalid': 'Review operation identity is invalid.',
@@ -166,30 +182,14 @@ function replaceAdvancedContent(
   return after;
 }
 
-const immutableContentValues = new WeakSet<object>();
 const immutableContentComparisons = new WeakMap<object, WeakMap<object, boolean>>();
-
-function isImmutableContentValue(value: object): boolean {
-  if (immutableContentValues.has(value)) return true;
-  if (!Object.isFrozen(value)) return false;
-  for (const key of Object.keys(value)) {
-    const field = Object.getOwnPropertyDescriptor(value, key);
-    // Frozen accessors can still return changing content.
-    if (!field || !('value' in field)) return false;
-    const child: unknown = field.value;
-    if (child !== null && typeof child === 'object' && !isImmutableContentValue(child))
-      return false;
-  }
-  immutableContentValues.add(value);
-  return true;
-}
 
 /** Compares validated advanced history values, including properties absent in older entries. */
 export function equalAdvancedContentValue(left: unknown, right: unknown): boolean {
   if (left === right) return true;
   if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object')
     return sameAdvancedContentValue(left, right);
-  const immutable = isImmutableContentValue(left) && isImmutableContentValue(right);
+  const immutable = isAdmittedImmutableReviewValue(left) && isAdmittedImmutableReviewValue(right);
   const previous = immutable ? immutableContentComparisons.get(left)?.get(right) : undefined;
   if (previous !== undefined) return previous;
   const equal = sameAdvancedContentValue(left, right);
@@ -221,22 +221,30 @@ export function createReviewAdvancedContentOperation(args: {
   after: QuickEditAdvancedContent;
 }): ReviewOperation | null {
   if (equalAdvancedContentValue(args.before, args.after)) return null;
-  const { muted, volume } = args.after.audio.original;
+  const beforeOriginal = args.before.audio.original;
+  const afterOriginal = args.after.audio.original;
+  if (
+    beforeOriginal.muted === afterOriginal.muted &&
+    beforeOriginal.volume === afterOriginal.volume
+  ) {
+    return { ...args, target: 'advancedContent' };
+  }
+  const { muted, volume } = afterOriginal;
   const gainOnly = {
     ...args.before,
     audio: {
       ...args.before.audio,
-      original: { ...args.before.audio.original, muted, volume },
+      original: { ...beforeOriginal, muted, volume },
     },
   };
-  if (equalAdvancedContentValue(gainOnly, args.after)) {
+  if (sameAdvancedContentValue(gainOnly, args.after)) {
     return {
       id: args.id,
       at: args.at,
       target: 'sourceAudio',
       before: {
-        muted: args.before.audio.original.muted,
-        volume: args.before.audio.original.volume,
+        muted: beforeOriginal.muted,
+        volume: beforeOriginal.volume,
       },
       after: { muted, volume },
     };
@@ -258,6 +266,113 @@ function admitWebcamProjection(
     throw new ReviewHistoryError('webcam-invalid');
 }
 
+function admitAdvancedContentProjection(
+  advancedContent: QuickEditAdvancedContent,
+  source: ReviewSource,
+  edits: ReviewDocument['edits']
+) {
+  if (
+    advancedContent.annotationEffects?.textClips?.some((clip) => clip.visualAnchor) &&
+    !reviewAnnotationTextWorkFitsSegments(
+      advancedContent.annotationEffects.textClips,
+      buildReviewTimeMap(source.duration, edits)
+    )
+  ) {
+    throw new ReviewHistoryError('text-invalid');
+  }
+  if (
+    advancedContent.interactionTimeline &&
+    !reviewInteractionWorkFitsSegments(
+      advancedContent.interactionTimeline,
+      buildReviewTimeMap(source.duration, edits)
+    )
+  ) {
+    throw new ReviewHistoryError('interaction-invalid');
+  }
+  admitWebcamProjection(advancedContent, source, edits);
+  admitHeldAudioProjection(
+    advancedContent.audio,
+    () => buildReviewTimeMap(source.duration, edits),
+    () => buildReviewAudioTimeMap(source.duration, edits)
+  );
+}
+
+function admitHeldAudioProjection(
+  audio: QuickEditAdvancedContent['audio'],
+  map: () => readonly ReviewTimeSegment[],
+  independent?: () => readonly ReviewTimeSegment[] | undefined
+) {
+  const { music, voiceover } = audio;
+  if (
+    !music.some((clip) => clip.freezePlacement) &&
+    !voiceover.some((clip) => clip.freezePlacement)
+  )
+    return;
+  const clips = [...music, ...voiceover];
+  const separate = independent?.();
+  if (
+    !heldAudioProjectionFits(clips, map()) ||
+    (separate && !heldAudioProjectionFits(clips, separate))
+  )
+    throw new ReviewHistoryError('voiceover-invalid');
+}
+
+function deduplicateReviewEdits(edits: readonly ReviewEdit[]): ReviewEdit[] {
+  const unique: ReviewEdit[] = [];
+  const seen = new Set<string>();
+  for (const edit of edits) {
+    if (seen.has(edit.id)) continue;
+    seen.add(edit.id);
+    unique.push(edit);
+  }
+  return unique;
+}
+
+/** Builds one canonical delete operation: single edit stays `edit`, 2+ unique edits become `editBatch`. */
+export function createReviewEditDeleteOperation(args: {
+  id: string;
+  at: number;
+  edits: readonly ReviewEdit[];
+}): Extract<ReviewOperation, { target: 'edit' | 'editBatch' }> | null {
+  const unique = deduplicateReviewEdits(args.edits);
+  if (unique.length === 0) return null;
+  if (unique.length === 1) {
+    return {
+      id: args.id,
+      at: args.at,
+      target: 'edit',
+      before: unique[0]!,
+      after: null,
+    };
+  }
+  return {
+    id: args.id,
+    at: args.at,
+    target: 'editBatch',
+    operations: unique.map((before) => ({ before, after: null })),
+  };
+}
+
+/** Builds one atomic mixed delete operation: 1+ distinct source edits followed by an advanced change. */
+export function createReviewTimelineDeleteOperation(args: {
+  id: string;
+  at: number;
+  edits: readonly ReviewEdit[];
+  before: QuickEditAdvancedContent;
+  after: QuickEditAdvancedContent;
+}): Extract<ReviewOperation, { target: 'timelineDeleteBatch' }> | null {
+  const unique = deduplicateReviewEdits(args.edits);
+  if (unique.length === 0 || equalAdvancedContentValue(args.before, args.after)) return null;
+  return {
+    id: args.id,
+    at: args.at,
+    target: 'timelineDeleteBatch',
+    edits: unique.map((before) => ({ before, after: null })),
+    before: args.before,
+    after: args.after,
+  };
+}
+
 /** Canonical preservation flags attached by the session when committing an edit. */
 export const CANONICAL_REVIEW_EDIT_FLAGS = {
   preserveFocusAnchors: true,
@@ -268,6 +383,7 @@ export const CANONICAL_REVIEW_EDIT_FLAGS = {
   preserveWebcamAnchors: true,
   preserveVoiceoverAnchors: true,
   preserveAudioAnchors: true,
+  preserveHeldAudioAnchors: true,
   preserveTextAnchors: true,
   normalizeVoiceoverTempo: true,
 } as const;
@@ -317,31 +433,54 @@ export function applyReviewOperation(
       operation.before,
       operation.after
     );
-    if (
-      advancedContent.annotationEffects?.textClips?.some((clip) => clip.visualAnchor) &&
-      !reviewAnnotationTextWorkFitsSegments(
-        advancedContent.annotationEffects.textClips,
-        buildReviewTimeMap(source.duration, document.edits)
-      )
-    ) {
-      throw new ReviewHistoryError('text-invalid');
-    }
-    if (
-      advancedContent.interactionTimeline &&
-      !reviewInteractionWorkFitsSegments(
-        advancedContent.interactionTimeline,
-        buildReviewTimeMap(source.duration, document.edits)
-      )
-    ) {
-      throw new ReviewHistoryError('interaction-invalid');
-    }
-    admitWebcamProjection(advancedContent, source, document.edits);
+    admitAdvancedContentProjection(advancedContent, source, document.edits);
     return {
       ...document,
       advancedContent,
     };
   }
-  const edits = replaceItem(document.edits, operation.before, operation.after);
+  if (operation.target === 'editBatch') {
+    if (operation.operations.length < 2) throw new ReviewHistoryError('identity-invalid');
+    const seen = new Set<string>();
+    let current = document;
+    for (const step of operation.operations) {
+      if (seen.has(step.before.id)) throw new ReviewHistoryError('identity-invalid');
+      seen.add(step.before.id);
+      current = applyReviewEditStep(current, step.before, step.after, operation, source);
+    }
+    return current;
+  }
+  if (operation.target === 'timelineDeleteBatch') {
+    if (operation.edits.length < 1) throw new ReviewHistoryError('identity-invalid');
+    const seen = new Set<string>();
+    let current = document;
+    for (const step of operation.edits) {
+      if (seen.has(step.before.id)) throw new ReviewHistoryError('identity-invalid');
+      seen.add(step.before.id);
+      current = applyReviewEditStep(current, step.before, step.after, operation, source);
+    }
+    const advancedContent = replaceAdvancedContent(
+      current.advancedContent,
+      operation.before,
+      operation.after
+    );
+    admitAdvancedContentProjection(advancedContent, source, current.edits);
+    return {
+      ...current,
+      advancedContent,
+    };
+  }
+  return applyReviewEditStep(document, operation.before, operation.after, operation, source);
+}
+
+function applyReviewEditStep(
+  document: ReviewDocument,
+  before: ReviewEdit | null,
+  after: ReviewEdit | null,
+  flags: ReviewEditPolicyFlags,
+  source: ReviewSource
+): ReviewDocument {
+  const edits = replaceItem(document.edits, before, after);
   const ordered = [...edits].sort((a, b) => a.start - b.start);
   const previousEnd = { cut: 0, speed: 0 };
   let removed = 0;
@@ -352,7 +491,6 @@ export function applyReviewOperation(
     if (edit.kind === 'cut') removed += edit.end - edit.start;
   }
   if (removed >= source.duration) throw new ReviewHistoryError('entire-video-cut');
-  const { before, after } = operation;
   if (
     after?.kind === 'transition' &&
     (before?.kind !== 'transition' || !sameReviewTransitionPlacement(before, after)) &&
@@ -360,13 +498,12 @@ export function applyReviewOperation(
   )
     throw new ReviewHistoryError('edit-overlap');
   if (
-    (operation.before === null || operation.before.kind === 'transition') &&
-    (operation.after === null || operation.after.kind === 'transition')
+    (before === null || before.kind === 'transition') &&
+    (after === null || after.kind === 'transition')
   )
     return { ...document, edits };
   const preserveVisuals =
-    operation.preserveVisualAnchors &&
-    (operation.before?.kind === 'cut' || operation.after?.kind === 'cut');
+    flags.preserveVisualAnchors && (before?.kind === 'cut' || after?.kind === 'cut');
   const visualMap = preserveVisuals
     ? buildReviewTimeMap(source.duration, document.edits)
     : undefined;
@@ -381,7 +518,7 @@ export function applyReviewOperation(
         document.edits.filter((edit) => edit.kind !== 'cut')
       )
     : visualMap;
-  let advancedContent = operation.preserveFocusAnchors
+  let advancedContent = flags.preserveFocusAnchors
     ? {
         ...document.advancedContent,
         zoom: {
@@ -391,9 +528,9 @@ export function applyReviewOperation(
             duration: source.duration,
             before: document.edits,
             after: edits,
-            edit: operation.after,
+            edit: after,
             ...(visualMap ? { preserveVisualAnchors: true as const } : {}),
-            ...(operation.preserveUnderCuts ? { preserveUnderCuts: true as const } : {}),
+            ...(flags.preserveUnderCuts ? { preserveUnderCuts: true as const } : {}),
           }),
         },
       }
@@ -402,7 +539,7 @@ export function applyReviewOperation(
     const previous = buildReviewTimeMap(source.duration, document.edits);
     const next = buildReviewTimeMap(source.duration, edits);
     let textClips = advancedContent.annotationEffects.textClips;
-    if (operation.preserveAnnotationTextAnchors && visualMap && textClips) {
+    if (flags.preserveAnnotationTextAnchors && visualMap && textClips) {
       let remainingSpans = MAX_TOTAL_TEXT_ANCHOR_SPANS;
       const anchoredClips: typeof textClips = [];
       for (const clip of textClips) {
@@ -488,8 +625,8 @@ export function applyReviewOperation(
     };
   }
   const camera = advancedContent.webcam;
-  const editsFreeze = operation.before?.kind === 'freeze' || operation.after?.kind === 'freeze';
-  if (camera && operation.preserveWebcamAnchors && (visualMap || editsFreeze)) {
+  const editsFreeze = before?.kind === 'freeze' || after?.kind === 'freeze';
+  if (camera && flags.preserveWebcamAnchors && (visualMap || editsFreeze)) {
     const cameraMap =
       visualMap ??
       (camera.timeDomain === 'result' && !hasReviewWebcamAnchors(camera)
@@ -539,7 +676,7 @@ export function applyReviewOperation(
     };
   }
   if (advancedContent.interactionTimeline) {
-    if (operation.preserveInteractionAnchors && visualMap) {
+    if (flags.preserveInteractionAnchors && visualMap) {
       const anchored = anchorReviewInteractionTimelineBounded(
         advancedContent.interactionTimeline,
         visualMap,
@@ -594,16 +731,16 @@ export function applyReviewOperation(
       throw new ReviewHistoryError('interaction-invalid');
     }
   }
-  if (operation.preserveTextAnchors && advancedContent.text) {
+  if (flags.preserveTextAnchors && advancedContent.text) {
     advancedContent = {
       ...advancedContent,
       text: retimeReviewTextDocument(
         advancedContent.text,
         buildReviewTimeMap(source.duration, document.edits),
         buildReviewTimeMap(source.duration, edits),
-        operation.before,
-        operation.after,
-        operation.preserveResultText === true
+        before,
+        after,
+        flags.preserveResultText === true
       ),
     };
     const admitted = loadQuickEditAdvancedContentState(advancedContent);
@@ -611,37 +748,113 @@ export function applyReviewOperation(
     advancedContent = admitted;
   }
   const preserveCutAudio =
-    operation.preserveAudioAnchors === true &&
-    (operation.before?.kind === 'cut' || operation.after?.kind === 'cut');
+    flags.preserveAudioAnchors === true && (before?.kind === 'cut' || after?.kind === 'cut');
   const next = buildReviewTimeMap(source.duration, edits);
+  const previous = buildReviewTimeMap(source.duration, document.edits);
+  const previousAudio =
+    buildReviewAudioTimeMap(source.duration, document.edits, previous) ?? previous;
+  const nextAudio = buildReviewAudioTimeMap(source.duration, edits, next) ?? next;
+  const independentAudio = previousAudio !== previous || nextAudio !== next;
+  const independentAudioClockChanged =
+    independentAudio && !sameAdvancedContentValue(previousAudio, nextAudio);
+  const previousAudioEnd = previousAudio.at(-1)?.resultEnd ?? 0;
   const audioBudget: AudioAnchorConversionBudget = {
     remainingSpans: MAX_TOTAL_AUDIO_ANCHOR_SPANS,
     remainingSteps: MAX_AUDIO_ANCHOR_CONVERSION_STEPS,
   };
   {
-    const previous = buildReviewTimeMap(source.duration, document.edits);
     admitWebcamProjection(advancedContent, source, edits);
+    const sameFreezeInterval =
+      before?.kind === 'freeze' &&
+      after?.kind === 'freeze' &&
+      before.id === after.id &&
+      before.start === after.start &&
+      before.duration === after.duration;
+    const clockChanges = sameFreezeInterval
+      ? []
+      : [before, after].filter(
+          (edit): edit is Extract<ReviewEdit, { kind: 'speed' | 'freeze' }> =>
+            edit?.kind === 'speed' || (edit?.kind === 'freeze' && edit.shiftAudio !== false)
+        );
+    let display: ReturnType<typeof createReviewDisplayMap> | undefined;
     const retime = (clips: QuickEditAdvancedContent['audio']['music']) => {
       const nextClips: QuickEditAdvancedContent['audio']['music'] = [];
       for (const raw of clips) {
+        // A result-clock tail has no physical source positions past the independent audio end.
+        if (
+          independentAudio &&
+          raw.timeDomain === 'result' &&
+          !raw.freezePlacement &&
+          !raw.sourceAnchor &&
+          raw.timelineStart + raw.duration / (raw.tempo ?? 1) > previousAudioEnd
+        ) {
+          if (preserveCutAudio && raw.timelineStart < previousAudioEnd) {
+            const anchored = anchorReviewAudioTail(raw, previousAudio, audioBudget);
+            if (!anchored) throw new ReviewHistoryError('voiceover-invalid');
+            nextClips.push(anchored);
+            continue;
+          }
+          const timelineStart = independentAudioClockChanged
+            ? retimeReviewResultRange(
+                { start: raw.timelineStart, end: raw.timelineStart },
+                previousAudio,
+                nextAudio
+              ).start
+            : raw.timelineStart;
+          nextClips.push(timelineStart === raw.timelineStart ? raw : { ...raw, timelineStart });
+          continue;
+        }
         let clip = raw;
-        if (preserveCutAudio) {
-          const anchored = anchorReviewAudioClipBounded(raw, previous, audioBudget);
+        const placement = raw.freezePlacement;
+        if (placement && clockChanges.length) {
+          const first = placement[0]!;
+          const last = placement.at(-1)!;
+          const start = first.sourceTime ?? first.start;
+          const end = last.sourceTime ?? last.end;
+          const affected = clockChanges.some((edit) =>
+            edit.kind === 'freeze'
+              ? (edit.start > start && edit.start < end) ||
+                placement.some((span) => span.freezeId === edit.id)
+              : edit.start < end && edit.end > start
+          );
+          if (affected) {
+            display ??=
+              independentReviewAudioDisplay(nextAudio) ??
+              createReviewDisplayMap(
+                source.duration,
+                edits.filter((edit) => edit.kind !== 'cut')
+              );
+            audioBudget.remainingSteps -= display.parts.length * 2;
+            if (audioBudget.remainingSteps < 0) throw new ReviewHistoryError('voiceover-invalid');
+            clip = refitHeldAudioPlacement(raw, display) ?? raw;
+            audioBudget.remainingSpans -= clip.freezePlacement!.length;
+            if (audioBudget.remainingSpans < 0) throw new ReviewHistoryError('voiceover-invalid');
+          }
+        }
+        if (preserveCutAudio || (independentAudioClockChanged && clip.timeDomain === 'result')) {
+          const anchored = anchorReviewAudioClipBounded(
+            clip,
+            previousAudio,
+            audioBudget,
+            independentAudioClockChanged || flags.preserveHeldAudioAnchors === true
+          );
           if (!anchored) throw new ReviewHistoryError('voiceover-invalid');
-          const phased = captureReviewAudioCutPhase(anchored, previous, next, audioBudget);
+          const phased = preserveCutAudio
+            ? captureReviewAudioCutPhase(anchored, previousAudio, nextAudio, audioBudget)
+            : anchored;
           if (!phased) throw new ReviewHistoryError('voiceover-invalid');
           clip = phased;
         }
-        if (clip.timeDomain !== 'result') {
+        if (clip.freezePlacement || clip.timeDomain !== 'result') {
           nextClips.push(clip);
           continue;
         }
         const range = retimeReviewResultRange(
           { start: clip.timelineStart, end: clip.timelineStart + clip.duration },
-          previous,
-          next
+          previousAudio,
+          nextAudio
         );
-        const limit = next.at(-1)?.resultEnd ?? 0;
+        const limit = nextAudio.at(-1)?.resultEnd ?? 0;
         if (range.start >= limit || range.end <= range.start) continue;
         nextClips.push({
           ...clip,
@@ -660,8 +873,7 @@ export function applyReviewOperation(
       },
     };
   }
-  if (operation.preserveVoiceoverAnchors) {
-    const previous = buildReviewTimeMap(source.duration, document.edits);
+  if (flags.preserveVoiceoverAnchors) {
     const anchorLane = (
       clips: QuickEditAdvancedContent['audio']['music'],
       shouldAnchor: (clip: QuickEditAdvancedContent['audio']['music'][number]) => boolean,
@@ -671,13 +883,13 @@ export function applyReviewOperation(
       for (const clip of clips) {
         const anchored = shouldAnchor(clip)
           ? preserveCutAudio
-            ? anchorReviewVoiceoverBounded(clip, previous, audioBudget)
-            : anchorReviewVoiceover(clip, previous)
+            ? anchorReviewVoiceoverBounded(clip, previousAudio, audioBudget)
+            : anchorReviewVoiceover(clip, previousAudio)
           : clip;
         if (!anchored) throw new ReviewHistoryError('voiceover-invalid');
         nextClips.push(
-          normalize && operation.normalizeVoiceoverTempo
-            ? normalizeReviewVoiceoverTempo(anchored, operation.before, operation.after)
+          normalize && flags.normalizeVoiceoverTempo
+            ? normalizeReviewVoiceoverTempo(anchored, before, after)
             : anchored
         );
       }
@@ -693,16 +905,22 @@ export function applyReviewOperation(
           (clip) =>
             Boolean(clip.sourceAnchor) ||
             preserveCutAudio ||
-            operation.before?.kind === 'freeze' ||
-            operation.after?.kind === 'freeze',
+            before?.kind === 'freeze' ||
+            after?.kind === 'freeze',
           false
         ),
         voiceover: anchorLane(advancedContent.audio.voiceover, () => true, true),
       },
     });
     if (!content) throw new ReviewHistoryError('voiceover-invalid');
+    if (nextAudio !== next) admitHeldAudioProjection(content.audio, () => nextAudio);
     return { ...document, edits, advancedContent: content };
   }
+  admitHeldAudioProjection(
+    advancedContent.audio,
+    () => next,
+    () => (nextAudio === next ? undefined : nextAudio)
+  );
   return { ...document, edits, advancedContent };
 }
 
@@ -725,25 +943,7 @@ export function replayReviewHistory(
           canvasComments: [],
           advancedContent: advancedBaseline ?? createQuickEditAdvancedContent(),
         };
-  if (
-    document.advancedContent.annotationEffects?.textClips?.some((clip) => clip.visualAnchor) &&
-    !reviewAnnotationTextWorkFitsSegments(
-      document.advancedContent.annotationEffects.textClips,
-      buildReviewTimeMap(source.duration, document.edits)
-    )
-  ) {
-    throw new ReviewHistoryError('text-invalid');
-  }
-  if (
-    document.advancedContent.interactionTimeline &&
-    !reviewInteractionWorkFitsSegments(
-      document.advancedContent.interactionTimeline,
-      buildReviewTimeMap(source.duration, document.edits)
-    )
-  ) {
-    throw new ReviewHistoryError('interaction-invalid');
-  }
-  admitWebcamProjection(document.advancedContent, source, document.edits);
+  admitAdvancedContentProjection(document.advancedContent, source, document.edits);
   for (const [index, operation] of history.slice(0, cursor).entries()) {
     try {
       document = applyReviewOperation(document, operation, source);

@@ -74,6 +74,90 @@ it('waits for publication admission before native save without blocking interact
   expect(release).toHaveBeenCalledOnce();
   autosave.dispose();
 });
+it.each([false, true])(
+  'retains a capture waiting for admission when raster editing starts (newer edit: %s)',
+  async (newer) => {
+    const grant = deferred<{ release: typeof release }>();
+    acquire.mockReturnValueOnce(grant.promise);
+    const autosave = await session();
+    const queued = createDocument('queued');
+    autosave.setInteractionActive(true);
+    autosave.scheduleAutosave(queued);
+    await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay);
+    autosave.setRasterActivity(true, false);
+    const latest = newer ? createDocument('latest') : queued;
+    if (newer) autosave.scheduleAutosave(latest);
+    grant.resolve({ release });
+    autosave.setInteractionActive(false);
+    await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.maxWait * 2);
+    expect(commitWorkspaceMock).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
+    autosave.setRasterActivity(false, false);
+    await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay);
+    expect(commitWorkspaceMock).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ document: latest, expectedRevision: 0 })
+    );
+    expect(acquire).toHaveBeenCalledTimes(2);
+    expect(release).toHaveBeenCalledTimes(2);
+    autosave.dispose();
+  }
+);
+
+it.each(['exit mode', 'explicit save'] as const)(
+  'releases checkpoint admission between held strokes and reacquires for %s',
+  async (finish) => {
+    const autosave = await session();
+    autosave.setRasterActivity(true, true);
+    const latest = createDocument('buffered raster');
+    autosave.scheduleAutosave(latest);
+    autosave.setRasterActivity(true, false);
+    await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.maxWait * 2);
+    expect(autosave.hasUnsavedChanges()).toBe(true);
+    expect(commitWorkspaceMock).not.toHaveBeenCalled();
+    expect(acquire).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
+
+    const granted = deferred<{ release: typeof release }>();
+    acquire.mockReturnValueOnce(granted.promise);
+    const save = finish === 'explicit save' ? autosave.saveNow(() => latest) : null;
+    if (!save) autosave.setRasterActivity(false, false);
+    await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay);
+    expect(acquire).toHaveBeenCalledTimes(2);
+    expect(commitWorkspaceMock).not.toHaveBeenCalled();
+    granted.resolve({ release });
+    await save;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(commitWorkspaceMock).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ document: latest, expectedRevision: 0 })
+    );
+    expect(release).toHaveBeenCalledTimes(2);
+    expect(wakeCheckpoints).toHaveBeenCalledOnce();
+    autosave.dispose();
+  }
+);
+
+it('releases an ended interaction lease when entering raster mode without another gesture', async () => {
+  const autosave = await session();
+  const latest = createDocument('queued before opening raster mode');
+  autosave.setInteractionActive(true);
+  autosave.scheduleAutosave(latest);
+  autosave.setInteractionActive(false);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(release).not.toHaveBeenCalled();
+
+  autosave.setRasterActivity(true, false);
+  await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.maxWait * 2);
+  expect(commitWorkspaceMock).not.toHaveBeenCalled();
+  expect(release).toHaveBeenCalledOnce();
+
+  autosave.setRasterActivity(false, false);
+  await vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay);
+  expect(commitWorkspaceMock).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ document: latest, expectedRevision: 0 })
+  );
+  expect(release).toHaveBeenCalledTimes(2);
+  autosave.dispose();
+});
 it('keeps pointerup capture admission through document history commit and its latest ACK', async () => {
   const autosave = await session();
   autosave.setInteractionActive(true);
@@ -379,3 +463,32 @@ it('keeps an accepted image save successful after advisory wake rejection', asyn
   expect(release).toHaveBeenCalledOnce();
   autosave.dispose();
 });
+
+it.each(['save', 'copy'] as const)(
+  'materializes the raster before capturing explicit %s',
+  async (kind) => {
+    const { createEditorSessionAutosaveService } = await import('./');
+    const materialized = deferred<void>();
+    let current = createDocument('retained tiles');
+    const beforeExplicitCapture = vi.fn(async () => {
+      await materialized.promise;
+      current = createDocument('materialized pixels');
+    });
+    const autosave = createEditorSessionAutosaveService({ beforeExplicitCapture });
+    activate(autosave);
+    const read = vi.fn(() => current);
+    const pending = kind === 'save' ? autosave.saveNow(read) : autosave.captureSnapshot(read);
+    expect(beforeExplicitCapture).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
+    expect(commitWorkspaceMock).not.toHaveBeenCalled();
+    materialized.resolve();
+    const result = await pending;
+    expect(read).toHaveReturnedWith(current);
+    if (kind === 'save')
+      expect(commitWorkspaceMock).toHaveBeenCalledWith(
+        expect.objectContaining({ document: current })
+      );
+    else expect(result).toMatchObject({ document: current });
+    autosave.dispose();
+  }
+);

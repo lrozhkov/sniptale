@@ -5,6 +5,7 @@ import {
 import type { AudioTrimRange } from '../../composition/audio-recording/session-types';
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 import {
+  anchorIndependentAudioClip,
   anchorReviewVoiceover,
   anchorReviewVoiceoverAtSource,
 } from '../../features/video/review/voiceover-edits';
@@ -32,6 +33,7 @@ export async function saveReviewVoiceoverTake(args: {
   resultStart?: number;
   resultEnd?: number;
   segments: readonly ReviewTimeSegment[];
+  audioTimeline?: readonly ReviewTimeSegment[];
   audio: Pick<ReturnType<typeof useReviewAudio>, 'markImported'>;
   session: ReviewSession;
   takeIds: WeakMap<Blob, string>;
@@ -95,7 +97,7 @@ export async function saveReviewVoiceoverTake(args: {
         assetId,
         duration,
         args.sourceStart,
-        args.segments,
+        args,
         args.trim.trimStart,
         args.onRetained,
         args.sourceEnd,
@@ -116,13 +118,14 @@ async function commitRecordedClip(
   assetId: string,
   duration: number,
   placement: number,
-  segments: readonly ReviewTimeSegment[],
+  time: { segments: readonly ReviewTimeSegment[]; audioTimeline?: readonly ReviewTimeSegment[] },
   trimOffset: number,
   onRetained?: () => void,
   sourceEnd?: number,
   resultStart?: number,
   resultEnd?: number
 ): Promise<void> {
+  const { segments, audioTimeline } = time;
   const before = session.getSnapshot().document.advancedContent;
   if (before.audio.voiceover.some((clip) => clip.id === clipId && clip.assetId === assetId)) {
     if (onRetained && (await session.hasDurableVoiceoverClip(clipId, assetId))) onRetained();
@@ -139,10 +142,11 @@ async function commitRecordedClip(
       : Math.min(at + duration, resultEnd ?? segments.at(-1)?.resultEnd ?? at + duration);
   if (limit <= at) throw new Error('Recording is outside the insertion interval');
   const clip = { ...importedAudioClip(assetId, duration, at, limit), id: clipId };
-  const anchored =
+  const authored =
     resultStart === undefined
       ? anchorReviewVoiceoverAtSource(clip, segments, trimOffset)
       : { ...clip, timeDomain: 'result' as const };
+  const anchored = audioTimeline ? anchorIndependentAudioClip(authored, audioTimeline) : authored;
   const voiceoverSegments = before.audio.voiceoverSegments ?? [...segments];
   try {
     await session.commitDurable({
@@ -156,7 +160,9 @@ async function commitRecordedClip(
           ...before.audio,
           voiceoverSegments,
           voiceover: [
-            ...before.audio.voiceover.map((item) => anchorReviewVoiceover(item, voiceoverSegments)),
+            ...before.audio.voiceover.map((item) =>
+              anchorReviewVoiceover(item, audioTimeline ?? voiceoverSegments)
+            ),
             anchored,
           ],
         },

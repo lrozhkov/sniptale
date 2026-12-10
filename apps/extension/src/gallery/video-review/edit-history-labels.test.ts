@@ -516,3 +516,85 @@ it('labels Entry and Exit style transition selection, duration, and parameters d
     ].join(' · ')
   );
 });
+
+it('formats homogeneous and mixed editBatch removal titles in EN and RU', () => {
+  const cutA: ReviewEdit = {
+    id: 'cut-a',
+    kind: 'cut',
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const cutB: ReviewEdit = {
+    id: 'cut-b',
+    kind: 'cut',
+    start: 3,
+    end: 4,
+    requestedStart: 3,
+    requestedEnd: 4,
+  };
+  const speed: ReviewEdit = {
+    id: 'speed-a',
+    kind: 'speed',
+    start: 5,
+    end: 6,
+    requestedStart: 5,
+    requestedEnd: 6,
+    rate: 2,
+    audio: 'speed',
+  };
+  const sameKindBatch: ReviewOperation = {
+    id: 'batch-cuts',
+    at: 1,
+    target: 'editBatch',
+    operations: [
+      { before: cutA, after: null },
+      { before: cutB, after: null },
+    ],
+  };
+  expect(reviewEditHistoryTitle(sameKindBatch, 'en')).toBe('Cut removed');
+  expect(reviewEditHistoryTitle(sameKindBatch, 'ru')).not.toBe('Cut removed');
+
+  const mixedBatch: ReviewOperation = {
+    id: 'batch-mixed',
+    at: 2,
+    target: 'editBatch',
+    operations: [
+      { before: speed, after: null },
+      { before: cutA, after: null },
+      { before: cutB, after: null },
+    ],
+  };
+  expect(reviewEditHistoryTitle(mixedBatch, 'en')).toBe('Speed removed · Cut removed');
+  expect(reviewEditHistoryTitle(mixedBatch, 'ru')).not.toBe('Speed removed · Cut removed');
+  expect(reviewEditHistoryTitle(mixedBatch, 'ru').split(' · ')).toHaveLength(2);
+});
+
+it('formats timelineDeleteBatch mixed removal titles in EN and RU', () => {
+  const cut: ReviewEdit = {
+    id: 'cut-a',
+    kind: 'cut',
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const before = createQuickEditAdvancedContent();
+  before.zoom.regions = [createQuickEditZoomRegion({ id: 'focus', at: 4, duration: 2 })];
+  const after = structuredClone(before);
+  after.zoom.regions = [];
+  const mixed: ReviewOperation = {
+    id: 'mixed-delete',
+    at: 3,
+    target: 'timelineDeleteBatch',
+    edits: [{ before: cut, after: null }],
+    before,
+    after,
+  };
+  expect(reviewEditHistoryTitle(mixed, 'en')).toBe('Cut removed · Focus region (0:04.000) removed');
+  expect(reviewEditHistoryTitle(mixed, 'ru')).not.toBe(
+    'Cut removed · Focus region (0:04.000) removed'
+  );
+  expect(reviewEditHistoryTitle(mixed, 'ru').split(' · ')).toHaveLength(2);
+});

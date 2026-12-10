@@ -1,5 +1,6 @@
 import {
   captureHistorySnapshot,
+  hasExclusiveTransaction,
   normalizeHistoryDomBatch,
   normalizeHistoryDomEffect,
   notifyHistoryCleared,
@@ -49,7 +50,7 @@ function beginDeferredCommitBoundary(
   state: HistoryStoreRuntimeState,
   scope: PagePreparationChangeScope
 ): number | null {
-  if (state.isApplying) {
+  if (state.isApplying || hasExclusiveTransaction(state)) {
     return null;
   }
 
@@ -77,7 +78,7 @@ function commitTransactionEntry(args: {
   state: HistoryStoreRuntimeState;
 }): PagePreparationHistoryEntry | null {
   const transaction = args.state.transactions.get(args.key);
-  const after = captureHistorySnapshot(args.state);
+  const after = transaction?.stagedAfter ?? captureHistorySnapshot(args.state);
   args.state.transactions.delete(args.key);
 
   if (!transaction || !after) {
@@ -125,9 +126,10 @@ function beginHistoryTransaction(
   state: HistoryStoreRuntimeState,
   key: string,
   domBatch: PageDomMutationBatch | null = null,
-  scope: PagePreparationChangeScope = 'annotation'
+  scope: PagePreparationChangeScope = 'annotation',
+  options?: { exclusive?: boolean }
 ): boolean {
-  if (state.isApplying || state.transactions.has(key)) {
+  if (state.isApplying || state.transactions.has(key) || hasExclusiveTransaction(state)) {
     return false;
   }
 
@@ -136,7 +138,12 @@ function beginHistoryTransaction(
     return false;
   }
 
-  state.transactions.set(key, { before, domBatch, scope });
+  state.transactions.set(key, {
+    before,
+    domBatch,
+    scope,
+    ...(options?.exclusive ? { exclusive: true } : {}),
+  });
   notifyHistoryReachabilityChanged(state);
   publishHistoryState(state);
   return true;
@@ -150,6 +157,25 @@ function cancelHistoryTransaction(state: HistoryStoreRuntimeState, key: string):
   state.transactions.delete(key);
   notifyHistoryReachabilityChanged(state);
   publishHistoryState(state);
+}
+
+function stageHistoryTransaction(state: HistoryStoreRuntimeState, key: string): boolean {
+  if (state.isApplying) {
+    return false;
+  }
+
+  const transaction = state.transactions.get(key);
+  if (!transaction) {
+    return false;
+  }
+
+  const after = captureHistorySnapshot(state);
+  if (!after) {
+    return false;
+  }
+
+  transaction.stagedAfter = after;
+  return true;
 }
 
 function commitHistoryTransaction(
@@ -218,9 +244,10 @@ function createTransactionCommitApi(state: HistoryStoreRuntimeState) {
     beginTransaction(
       key: string,
       domBatch: PageDomMutationBatch | null = null,
-      scope: PagePreparationChangeScope = 'annotation'
+      scope: PagePreparationChangeScope = 'annotation',
+      options?: { exclusive?: boolean }
     ): boolean {
-      return beginHistoryTransaction(state, key, domBatch, scope);
+      return beginHistoryTransaction(state, key, domBatch, scope, options);
     },
     cancelTransaction(key: string): void {
       cancelHistoryTransaction(state, key);
@@ -238,7 +265,7 @@ function createTransactionCommitApi(state: HistoryStoreRuntimeState) {
       publishHistoryState(state);
     },
     commitEntry(args: HistoryEntryArgs): boolean {
-      if (state.isApplying) {
+      if (state.isApplying || hasExclusiveTransaction(state)) {
         return false;
       }
 
@@ -256,6 +283,9 @@ function createTransactionCommitApi(state: HistoryStoreRuntimeState) {
       domEffect: PagePreparationHistoryDomEffect | null = null
     ): boolean {
       return commitHistoryTransaction(state, key, domBatch, domEffect);
+    },
+    stageTransaction(key: string): boolean {
+      return stageHistoryTransaction(state, key);
     },
   };
 }

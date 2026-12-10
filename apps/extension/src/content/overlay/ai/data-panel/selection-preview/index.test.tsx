@@ -42,11 +42,9 @@ function createProps() {
     filterQuery: '',
     getSummaryToneClass: () => 'tone-ok',
     handleDataResizeStart: vi.fn(),
-    handleToggleSpoiler: vi.fn(),
     isAnyExpanded: false,
     isAnySelected: false,
     isDataResizing: false,
-    isDataSpoilerOpen: true,
     isLoading: false,
     setFilterQuery: vi.fn(),
     setShowSelectedOnly: vi.fn(),
@@ -96,19 +94,17 @@ afterEach(() => {
 });
 
 describe('DataSelectionPreview', () => {
-  it('passes preview props to the header and open-state body owners', async () => {
+  it('passes preview props to the header and always-visible body owners', async () => {
     const props = createProps();
 
     await renderNode(<DataSelectionPreview {...props} />);
 
-    expect(container?.querySelector('.sniptale-soft-divider')).toBeTruthy();
+    expect(container?.querySelector('.sniptale-ai-data-section')).toBeTruthy();
     expect(headerMock).toHaveBeenCalledWith({
       getSummaryToneClass: props.getSummaryToneClass,
-      handleToggleSpoiler: props.handleToggleSpoiler,
       filterQuery: props.filterQuery,
       isAnyExpanded: props.isAnyExpanded,
       isAnySelected: props.isAnySelected,
-      isDataSpoilerOpen: props.isDataSpoilerOpen,
       isLoading: props.isLoading,
       setFilterQuery: props.setFilterQuery,
       setShowSelectedOnly: props.setShowSelectedOnly,
@@ -119,21 +115,10 @@ describe('DataSelectionPreview', () => {
     });
     expect(bodyMock).toHaveBeenCalledWith({
       dataContainerRef: props.dataContainerRef,
-      handleDataResizeStart: props.handleDataResizeStart,
-      isDataResizing: props.isDataResizing,
+      hasActiveFilters: false,
+      onResetFilters: expect.any(Function),
       treeData: props.treeData,
       treeRenderProps: props.treeRenderProps,
     });
-  });
-
-  it('skips body rendering when the spoiler is closed', async () => {
-    const props = createProps();
-    props.isDataSpoilerOpen = false;
-
-    await renderNode(<DataSelectionPreview {...props} />);
-
-    expect(headerMock).toHaveBeenCalledOnce();
-    expect(bodyMock).not.toHaveBeenCalled();
-    expect(container?.querySelector('.closed')).toBeTruthy();
   });
 });

@@ -10,6 +10,6 @@ const playheadIcon = {
 /** Keep Iconify's SVG DOM independent of the playback clock and toolbar measurement. */
 export const ReviewLiveSeekIcon = memo(function ReviewLiveSeekIcon() {
   return (
-    <Icon className="shrink-0" icon={playheadIcon} width={16} height={16} aria-hidden="true" />
+    <Icon className="shrink-0" icon={playheadIcon} width={14} height={14} aria-hidden="true" />
   );
 });

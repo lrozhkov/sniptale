@@ -2,7 +2,7 @@ import { build } from 'esbuild';
 import { expect, test } from '@playwright/test';
 import { startHostServer } from '../support/host-server';
 
-test('Gallery orphan maintenance skips idle scans and validates a batch once with cooperative parsing', async ({
+test('Gallery orphan maintenance skips empty scans and removes only unowned objects', async ({
   page,
 }) => {
   const host = await startHostServer();
@@ -25,12 +25,11 @@ test('Gallery orphan maintenance skips idle scans and validates a batch once wit
       }
     }, bundle.outputFiles[0]!.text);
     expect(result).toMatchObject({
-      idleReads: 0,
-      batchReads: 12,
+      idle: { fullStoreReads: 0, writingReads: 0, readyReads: 0 },
+      batchFullStoreReads: 0,
       remaining: ['retained'],
       intents: 0,
     });
-    expect(result.ticks).toBeGreaterThan(20);
   } finally {
     await new Promise<void>((resolve) => host.server.close(() => resolve()));
   }

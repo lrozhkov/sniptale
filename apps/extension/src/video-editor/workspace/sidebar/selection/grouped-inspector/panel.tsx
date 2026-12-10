@@ -31,7 +31,7 @@ import {
   Blend,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { CategorizedInspector } from '@sniptale/ui/categorized-inspector';
+import { WorkspaceInspectorCategories } from '../../../../../ui/workspace-inspector-categories';
 import { translate } from '../../../../../platform/i18n';
 import { InspectorGroupSection } from './section';
 import { useInspectorGroupFocusIntent } from './focus';
@@ -158,14 +158,13 @@ export function InspectorGroupedPanel<TId extends string>(props: {
     );
   return (
     <div ref={surface} className="-mx-3" data-ui="video-editor.inspector.sections">
-      <CategorizedInspector
+      <WorkspaceInspectorCategories
         dataUi="video-editor.inspector.categories"
         key={memory.family}
         onSectionChange={memory.remember}
         ariaLabel={translate('videoEditor.sidebar.projectInspector')}
         initialSection={defaultId}
         {...(request ? { activeSectionRequest: request } : {})}
-        showSectionHeading
         sections={groups.map((group) => ({
           id: group.id,
           label: group.label,

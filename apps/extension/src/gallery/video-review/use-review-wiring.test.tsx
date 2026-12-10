@@ -334,3 +334,115 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
     vi.unstubAllGlobals();
   }
 });
+
+it('drains locally for edit removal and undo while keeping flush', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const canvas = { flushTexts: vi.fn(async () => undefined), onDelete: vi.fn() };
+  mocks.comments.mockReturnValue({ add: vi.fn(), select: vi.fn() });
+  mocks.canvas.mockReturnValue(canvas);
+  mocks.audio.mockReturnValue({
+    removeClip: vi.fn(),
+    removeOriginal: vi.fn(),
+    setOriginalTool: vi.fn(),
+    setOriginalRangeSelected: vi.fn(),
+  });
+  mocks.lifecycle.mockReturnValue(vi.fn());
+  mocks.prepare.mockReturnValue({ prepared: true });
+  const advanced = createQuickEditAdvancedState();
+  const reviewDocument: ReviewDocument = {
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const session = {
+    drainAutosave: vi.fn(async () => undefined),
+    flushAutosave: vi.fn(async () => undefined),
+    flush: vi.fn(async () => undefined),
+    history: vi.fn(async () => undefined),
+    reset: vi.fn(async () => undefined),
+    commit: vi.fn(),
+    getSnapshot: () => ({
+      document: reviewDocument,
+      snapshot: { workspace: { source: { duration: 4, width: 320, height: 180 } } },
+    }),
+  };
+  const advancedState = {
+    drainLocal: vi.fn(async () => undefined),
+    flush: vi.fn(async () => undefined),
+    reset: vi.fn(),
+    readCurrent: () => advanced,
+    setAudio: vi.fn(),
+  };
+  const root = createRoot(document.createElement('div'));
+  let result!: ReturnType<typeof useReviewEditorWiring>;
+  const args = {
+    session,
+    document: reviewDocument,
+    advanced,
+    advancedState,
+    annotationEffects: { remove: vi.fn() },
+    exporter: { phase: 'idle', index: { boundaries: [0, 1] } },
+    zoom: { remove: vi.fn(), setDrawing: vi.fn(), change: vi.fn() },
+    activeSelection: { kind: 'none' } satisfies ReviewSelection,
+    setActiveSelection: vi.fn(),
+    clearAnnotation: vi.fn(),
+    time: 1,
+    playbackRange: null,
+    timelineDuration: 4,
+    busy: false,
+    canStart: () => true,
+    run: async (action: () => Promise<unknown>) => action(),
+    composer: { annotation: null, before: null },
+    video: { current: null },
+    seek: vi.fn(),
+    setTimelineSelection: vi.fn(),
+    setCutting: vi.fn(),
+    telemetry: null,
+    sourceDuration: 4,
+    actionsVisible: true,
+    play: vi.fn(),
+    timelineSelection: { kind: 'point', time: 1 },
+    cuts: { cutting: false, setCutting: vi.fn(), remove: vi.fn(), toggle: vi.fn() },
+  } as unknown as WiringArgs;
+  args.commands = createReviewCommandFixture(() => ({
+    duration: args.sourceDuration,
+    time: args.time,
+    document: args.document,
+    advanced: args.advanced,
+    selection: args.activeSelection,
+    timelineSelection: args.timelineSelection,
+    range: args.playbackRange,
+    session: args.session,
+  }));
+  function Harness() {
+    result = useReviewEditorWiring(args);
+    return null;
+  }
+  try {
+    await act(async () => root.render(<Harness />));
+    const prepareEditRemoval = mocks.lifecycle.mock.lastCall?.[0]
+      .prepareEditRemoval as () => Promise<unknown>;
+    await prepareEditRemoval();
+    expect(advancedState.drainLocal).toHaveBeenCalledTimes(1);
+    expect(advancedState.flush).not.toHaveBeenCalled();
+
+    expect(await result.moveHistory('undo')).toBe(true);
+    expect(advancedState.drainLocal).toHaveBeenCalledTimes(2);
+    expect(session.drainAutosave).toHaveBeenCalledTimes(1);
+    expect(advancedState.flush).not.toHaveBeenCalled();
+    expect(session.flushAutosave).not.toHaveBeenCalled();
+    expect(session.flush).not.toHaveBeenCalled();
+
+    await result.flushPendingContent();
+    expect(advancedState.flush).toHaveBeenCalledTimes(1);
+    expect(session.flush).toHaveBeenCalledTimes(1);
+
+    expect(await result.moveHistory('reset')).toBe(true);
+    expect(advancedState.flush).toHaveBeenCalledTimes(2);
+    expect(session.reset).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

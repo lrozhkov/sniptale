@@ -1,18 +1,27 @@
 // @vitest-environment jsdom
-import { act, useState, type ReactNode } from 'react';
+import { act, useLayoutEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { Info, Shapes, Type } from 'lucide-react';
 import { ReviewButton } from './controls';
 import { ReviewInspector as Inspector } from './inspector';
 import { ReviewInspectorSectionNavigationVariantContext } from './inspector-section-navigation';
-import { useReviewInspectorNavigation } from './inspector-navigation';
+import {
+  createReviewInspectorTrackView,
+  useReviewInspectorNavigation,
+} from './inspector-navigation';
 import { ReviewInspectorDetailDrawer } from './preset-drawer';
 import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
 import { reviewSelectionIcon, reviewSelectionLabel } from './selected-properties';
+import { ReviewTrackWorkspace, ReviewTrackWorkspaceHeading } from './track-workspace';
+import { ReviewVoiceoverRecording } from './voiceover-panel';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import type { ReviewSelection } from '../../features/video/review/types';
+import { CompactSegmentedSelector } from '../../ui/compact-inspector-controls/control-renderers';
+import { ToggleField } from '../../ui/compact-inspector-controls';
+import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
 import { NumericValueField } from '../../ui/compact-inspector-controls/numeric';
+import { PresetDrawerField } from '../../ui/preset-drawer/drawer';
 
 let ownerRenders = 0;
 let currentNavigation: ReturnType<typeof useReviewInspectorNavigation>;
@@ -1941,4 +1950,531 @@ it('distinguishes native Text clips from localized SDK graphic annotations in he
     'gallery.videoReview.annotationName'
   );
   expect(reviewSelectionIcon({ ...base, annotation: { isTextClip: false } })).toBe(Shapes);
+});
+
+it('shows the lane icon only on track roots and omits heading icons beside Back', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const render = (props: {
+    contextKey: string;
+    selectionLabel?: string;
+    selectionIcon?: typeof Shapes;
+    recording?: ReactNode;
+  }) =>
+    root.render(
+      <ReviewInspector
+        filename="clip.webm"
+        annotations={[]}
+        selectedId={null}
+        busy={false}
+        message={null}
+        settingsAvailable
+        trackHeader={<ReviewTrackWorkspaceHeading id="lane" track="source" />}
+        trackWorkspace={<div>Track list</div>}
+        contextKey={props.contextKey}
+        selectionLabel={props.selectionLabel}
+        selectionIcon={props.selectionIcon}
+        recording={props.recording}
+        onProject={vi.fn()}
+        onBack={vi.fn()}
+        onAdd={vi.fn()}
+        onSelect={vi.fn()}
+        onHover={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onReport={vi.fn()}
+      >
+        <div>Selected body</div>
+      </ReviewInspector>
+    );
+  try {
+    await act(async () => render({ contextKey: 'settings:none:' }));
+    expect(host.querySelector('[data-ui="gallery.videoReview.inspectorBack"]')).toBeNull();
+    expect(host.querySelector('header h2 svg.lucide-film')).not.toBeNull();
+
+    await act(async () =>
+      render({
+        contextKey: 'edit:1',
+        selectionLabel: 'Annotation',
+        selectionIcon: Shapes,
+      })
+    );
+    expect(host.querySelector('[data-ui="gallery.videoReview.inspectorBack"]')).not.toBeNull();
+    expect(host.querySelector('header h2')?.textContent).toBe('Annotation');
+    expect(host.querySelector('header h2 svg')).toBeNull();
+
+    await act(async () =>
+      render({
+        contextKey: 'settings:none:',
+        recording: (
+          <ReviewVoiceoverRecording
+            isOpen
+            playhead={2}
+            onClose={vi.fn()}
+            onSyncStart={vi.fn(async () => undefined)}
+            onSyncStop={vi.fn()}
+            onSave={vi.fn(async () => undefined)}
+          />
+        ),
+      })
+    );
+    expect(host.querySelector('[data-ui="gallery.videoReview.inspectorBack"]')).not.toBeNull();
+    expect(host.querySelector('header h2 svg')).toBeNull();
+    // Voiceover panel does not render a duplicate Close button inside the inspector.
+    expect(
+      host.querySelector(
+        '[data-ui="gallery.videoReview.voiceoverInspector"] [aria-label="common.actions.close"]'
+      )
+    ).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('restores pointer/keyboard focus on list open, drops tabpanel Tab stop, and closes menu on Tab', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const outside = document.createElement('button');
+  outside.textContent = 'Outside';
+  document.body.append(host, outside);
+  const root = createRoot(host);
+  let navigation!: ReturnType<typeof useReviewInspectorNavigation>;
+
+  function Harness() {
+    const [item, setItem] = useState<string | null>(null);
+    const [trackView] = useState(createReviewInspectorTrackView);
+    navigation = useReviewInspectorNavigation({
+      contextKey: item ? `edit:${item}` : 'settings:none:',
+      contextSelection: item ? { kind: 'edit', id: item } : { kind: 'none' },
+      selectionLabel: item ? `Item ${item}` : undefined,
+      settingsAvailable: true,
+      exportAvailable: true,
+    });
+    return (
+      <Inspector
+        filename="clip.webm"
+        annotations={[]}
+        selectedId={null}
+        busy={false}
+        message={null}
+        settingsAvailable
+        navigation={navigation}
+        selectionLabel={item ? `Item ${item}` : undefined}
+        listScope="video:source"
+        selectionScopeKey={`video:source:${item ?? 'none'}`}
+        trackHeader={<ReviewTrackWorkspaceHeading id="lane" track="source" />}
+        onProject={() => {
+          setItem(null);
+          navigation.setSection('track');
+        }}
+        trackWorkspace={
+          <ReviewTrackWorkspace
+            id="lane"
+            track="source"
+            view={trackView}
+            list={
+              <button
+                type="button"
+                data-row="item-1"
+                onClick={(event) => {
+                  const trigger = event.currentTarget;
+                  setItem('item-1');
+                  navigation.openFromList(trigger, { keyboard: event.detail === 0 });
+                }}
+              >
+                Open item
+              </button>
+            }
+            sections={[
+              {
+                id: 'canvas',
+                label: 'Canvas',
+                icon: Info,
+                content: <button type="button">Canvas control</button>,
+              },
+            ]}
+          />
+        }
+        onBack={vi.fn()}
+        onAdd={vi.fn()}
+        onSelect={vi.fn()}
+        onHover={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onReport={vi.fn()}
+      >
+        <ReviewInspectorSections
+          sections={[
+            reviewInspectorActions(
+              <>
+                <ReviewButton label="Duplicate" onClick={vi.fn()}>
+                  Duplicate
+                </ReviewButton>
+                <ReviewButton label="Delete" onClick={vi.fn()}>
+                  Delete
+                </ReviewButton>
+              </>
+            ),
+          ]}
+        />
+      </Inspector>
+    );
+  }
+
+  try {
+    await act(async () => root.render(<Harness />));
+
+    // Settings tabpanel does not introduce an extra Tab stop.
+    const canvasTab = host.querySelector<HTMLButtonElement>(
+      '[role="tab"][aria-controls="lane-canvas"]'
+    )!;
+    await act(async () => canvasTab.click());
+    const canvasPanel = host.querySelector<HTMLElement>('#lane-canvas')!;
+    expect(canvasPanel.getAttribute('tabindex')).toBeNull();
+
+    // Return to list tab and open via pointer: Back receives pointer-marked focus.
+    const listTab = host.querySelector<HTMLButtonElement>(
+      '[role="tab"][aria-controls="lane-list"]'
+    )!;
+    await act(async () => listTab.click());
+    const row = host.querySelector<HTMLButtonElement>('[data-row="item-1"]')!;
+    row.focus();
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    });
+    const back = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    expect(document.activeElement).toBe(back);
+    expect(back.getAttribute('data-focus-restoration')).toBe('pointer');
+
+    // Open via keyboard: Back receives keyboard focus without pointer restoration suppression.
+    await act(async () => back.click());
+    row.focus();
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }));
+    });
+    const backKeyboard = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    expect(document.activeElement).toBe(backKeyboard);
+    expect(backKeyboard.getAttribute('data-focus-restoration')).toBeNull();
+
+    // ReviewButton does not carry the legacy 2px orange focus-visible ring.
+    const menuTrigger = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorActionMenuTrigger"]'
+    )!;
+    await act(async () => menuTrigger.click());
+    const menuHost = host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.inspectorActionMenu"]'
+    )!;
+    const menuPanelWrapper = menuHost.closest<HTMLElement>('[role="menu"]')?.parentElement ?? null;
+    expect(menuPanelWrapper).not.toBeNull();
+    if (!menuPanelWrapper) {
+      throw new Error('Expected inspector action menu wrapper');
+    }
+    const firstMenuButton = menuHost.querySelector<HTMLButtonElement>('button')!;
+    expect(firstMenuButton.className).not.toContain('focus-visible:ring-2');
+    expect(firstMenuButton.className).not.toContain(
+      'focus-visible:ring-[var(--sniptale-color-accent)]'
+    );
+
+    // Pressing Tab hides the menu synchronously so browser Tab does not land inside closing menu items.
+    const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    let hiddenDuringKeydown = false;
+    const checkSync = () => {
+      hiddenDuringKeydown = menuPanelWrapper.hidden && menuPanelWrapper.style.display === 'none';
+    };
+    document.addEventListener('keydown', checkSync);
+    await act(async () => {
+      firstMenuButton.dispatchEvent(tabEvent);
+    });
+    document.removeEventListener('keydown', checkSync);
+    expect(hiddenDuringKeydown).toBe(true);
+    expect(tabEvent.defaultPrevented).toBe(false);
+    expect(menuTrigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(menuTrigger);
+
+    // Moving focus outside the menu closes it without stealing focus back.
+    await act(async () => menuTrigger.click());
+    expect(menuTrigger.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => {
+      outside.focus();
+    });
+    expect(menuTrigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(outside);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    outside.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('limits inspector tooltips to overflow or additional context via OverflowHintScope and NativeHints', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <ReviewInspector
+          filename="clip.webm"
+          annotations={[]}
+          selectedId={null}
+          busy={false}
+          message={null}
+          settingsAvailable
+          selectionLabel="Zoom"
+          contextKey="zoom:1"
+          onBack={vi.fn()}
+          onAdd={vi.fn()}
+          onSelect={vi.fn()}
+          onHover={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onReport={vi.fn()}
+        >
+          <InspectorParameterRow label="Padding">
+            <CompactSegmentedSelector
+              ariaLabel="Mode"
+              columns={2}
+              value="auto"
+              onChange={vi.fn()}
+              options={[
+                { value: 'auto', label: 'Auto', description: 'Auto' },
+                { value: 'manual', label: 'Manual', description: 'Set coordinates manually' },
+              ]}
+            />
+          </InspectorParameterRow>
+          <PresetDrawerField
+            label="Style"
+            value="clean"
+            options={[{ value: 'clean', label: 'Clean preset' }]}
+            onChange={vi.fn()}
+            renderPreview={() => null}
+          />
+          <ToggleField
+            presentation="segments"
+            label="Motion blur"
+            value={false}
+            onChange={vi.fn()}
+          />
+          <ReviewButton label="Reset position" onClick={vi.fn()}>
+            <Info size={14} aria-hidden="true" />
+            <span>Reset position</span>
+          </ReviewButton>
+          <ReviewButton label="Icon only" onClick={vi.fn()}>
+            <Info size={14} aria-hidden="true" />
+          </ReviewButton>
+          <ReviewButton label="Hidden" title="Select a range first" onClick={vi.fn()}>
+            <span>Hidden</span>
+          </ReviewButton>
+          <ReviewInspectorDetailDrawer title="Start" parentTitle="Zoom" onBack={vi.fn()}>
+            <div>Detail</div>
+          </ReviewInspectorDetailDrawer>
+        </ReviewInspector>
+      )
+    );
+
+    // Non-clipped parameter label has no redundant title inside OverflowHintScope.
+    const paramName = host.querySelector<HTMLElement>('.sniptale-parameter-name')!;
+    expect(paramName.getAttribute('title')).toBeNull();
+    expect(paramName.querySelector('span')?.getAttribute('title')).toBeNull();
+
+    // Segment whose description merely repeats its label has no unconditional title;
+    // segment with distinct additional context retains its description title.
+    const autoSegment = host.querySelector<HTMLButtonElement>('button[aria-label="Auto"]')!;
+    const manualSegment = host.querySelector<HTMLButtonElement>('button[aria-label="Manual"]')!;
+    expect(autoSegment.getAttribute('title')).toBeNull();
+    expect(manualSegment.getAttribute('title')).toBe('Set coordinates manually');
+
+    // Preset trigger inside OverflowHintScope has no unconditional button title.
+    const presetTrigger = host.querySelector<HTMLButtonElement>('.review-preset-trigger')!;
+    expect(presetTrigger.getAttribute('title')).toBeNull();
+
+    // Immediate boolean parameter renders segmented radiogroup; ReviewButton omits redundant title
+    // on visible text while preserving titles on icon-only buttons and explicit context hints.
+    const motionBlurGroup = host.querySelector<HTMLElement>(
+      '[data-ui="shared.ui.compact-inspector.state-choice"] [role="radiogroup"]'
+    );
+    expect(motionBlurGroup).not.toBeNull();
+    expect(motionBlurGroup?.querySelectorAll('[role="radio"]')).toHaveLength(2);
+    expect(
+      host
+        .querySelector<HTMLButtonElement>('button[aria-label="Reset position"]')
+        ?.getAttribute('title')
+    ).toBeNull();
+    expect(
+      host.querySelector<HTMLButtonElement>('button[aria-label="Icon only"]')?.getAttribute('title')
+    ).toBe('Icon only');
+    expect(
+      host.querySelector<HTMLButtonElement>('button[aria-label="Hidden"]')?.getAttribute('title')
+    ).toBe('Select a range first');
+
+    // Detail drawer puts data-popup-hint only on h2, not on child spans.
+    const detailHeading = host.querySelector<HTMLElement>('.review-detail-title')!;
+    expect(detailHeading.getAttribute('data-popup-hint')).toBe('Zoom · Start');
+    expect(
+      detailHeading.querySelector('.review-detail-title-parent')?.getAttribute('data-popup-hint')
+    ).toBeNull();
+    expect(
+      detailHeading.querySelector('.review-detail-title-point')?.getAttribute('data-popup-hint')
+    ).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('defers pointer list-open focus past layout without stealing or losing focus', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const outside = document.createElement('button');
+  outside.textContent = 'Outside';
+  document.body.append(host, outside);
+  const root = createRoot(host);
+  let navigation!: ReturnType<typeof useReviewInspectorNavigation>;
+  let layoutCommitted = false;
+  let pointerFocusCalledInLayoutEffect = false;
+
+  const originalFocus = HTMLElement.prototype.focus;
+  const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (
+    this: HTMLElement,
+    options?: FocusOptions
+  ) {
+    if (this.getAttribute('data-ui') === 'gallery.videoReview.inspectorBack' && !layoutCommitted) {
+      pointerFocusCalledInLayoutEffect = true;
+    }
+    return originalFocus.call(this, options);
+  });
+
+  function Harness() {
+    const [item, setItem] = useState<string | null>(null);
+    const [trackView] = useState(createReviewInspectorTrackView);
+    navigation = useReviewInspectorNavigation({
+      contextKey: item ? `edit:${item}` : 'settings:none:',
+      contextSelection: item ? { kind: 'edit', id: item } : { kind: 'none' },
+      selectionLabel: item ? `Item ${item}` : undefined,
+      settingsAvailable: true,
+      exportAvailable: true,
+    });
+    useLayoutEffect(() => {
+      layoutCommitted = true;
+    });
+    return (
+      <Inspector
+        filename="clip.webm"
+        annotations={[]}
+        selectedId={null}
+        busy={false}
+        message={null}
+        settingsAvailable
+        navigation={navigation}
+        selectionLabel={item ? `Item ${item}` : undefined}
+        listScope="video:source"
+        selectionScopeKey={`video:source:${item ?? 'none'}`}
+        trackHeader={<ReviewTrackWorkspaceHeading id="lane" track="source" />}
+        onProject={() => {
+          setItem(null);
+          navigation.setSection('track');
+        }}
+        trackWorkspace={
+          <ReviewTrackWorkspace
+            id="lane"
+            track="source"
+            view={trackView}
+            list={
+              <button
+                type="button"
+                data-row="item-1"
+                onClick={(event) => {
+                  const trigger = event.currentTarget;
+                  setItem('item-1');
+                  navigation.openFromList(trigger, { keyboard: event.detail === 0 });
+                }}
+              >
+                Open item
+              </button>
+            }
+            sections={[]}
+          />
+        }
+        onBack={vi.fn()}
+        onAdd={vi.fn()}
+        onSelect={vi.fn()}
+        onHover={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onReport={vi.fn()}
+      >
+        <div>Selected body</div>
+      </Inspector>
+    );
+  }
+
+  try {
+    await act(async () => root.render(<Harness />));
+    const row = host.querySelector<HTMLButtonElement>('[data-row="item-1"]')!;
+
+    // Pointer open defers Back focus past useLayoutEffect while keeping pointer restoration.
+    row.focus();
+    layoutCommitted = false;
+    pointerFocusCalledInLayoutEffect = false;
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    });
+    const back = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    expect(pointerFocusCalledInLayoutEffect).toBe(false);
+    expect(document.activeElement).toBe(back);
+    expect(back.getAttribute('data-focus-restoration')).toBe('pointer');
+
+    // Back returns focus to originating row; external focus is never stolen on pointer open.
+    await act(async () => back.click());
+    expect(document.activeElement).toBe(row);
+    outside.focus();
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    });
+    expect(document.activeElement).toBe(outside);
+
+    // Returning to list while focus is outside does not steal external focus.
+    const backWhileOutside = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    await act(async () => backWhileOutside.click());
+    expect(document.activeElement).toBe(outside);
+
+    // Keyboard open focuses Back without pointer suppression and Escape restores row focus.
+    row.focus();
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }));
+    });
+    const backKeyboard = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    expect(document.activeElement).toBe(backKeyboard);
+    expect(backKeyboard.getAttribute('data-focus-restoration')).toBeNull();
+    await act(async () => {
+      backKeyboard.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(navigation.shown).toBe('track');
+    expect(document.activeElement).toBe(row);
+  } finally {
+    focusSpy.mockRestore();
+    await act(async () => root.unmount());
+    host.remove();
+    outside.remove();
+    vi.unstubAllGlobals();
+  }
 });

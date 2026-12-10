@@ -1,8 +1,3 @@
-.sniptale-callout-settings-popover,
-.sniptale-step-badge-popover {
-  --sniptale-preset-list-max-height: min(296px, max(96px, calc(100vh - 330px)));
-}
-
 .sniptale-callout-settings-popover {
   cursor: default !important;
 }
@@ -40,16 +35,20 @@
   flex: 0 0 auto;
   min-width: 0;
   align-items: center;
-  min-height: 50px;
+  min-height: 42px;
 }
 
 .sniptale-callout-preset-row .sniptale-glass-preset-item {
   position: relative;
   gap: 8px;
-  min-height: 50px;
-  padding: 6px 66px 6px 8px;
+  min-height: 42px;
+  padding: 4px 34px 4px 8px;
   box-sizing: border-box;
   overflow: hidden;
+}
+
+.sniptale-callout-preset-row[data-has-actions='true'] .sniptale-glass-preset-item {
+  padding-right: 40px;
 }
 
 .sniptale-callout-preset-row[data-disabled='true'] {
@@ -67,8 +66,12 @@
 
 .sniptale-callout-preset-action:hover:not(:disabled),
 .sniptale-callout-preset-action:focus-visible {
-  color: var(--sniptale-color-accent);
+  color: var(--sniptale-color-text-primary);
   outline: none;
+}
+
+.sniptale-callout-preset-action:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--sniptale-color-focus-ring);
 }
 
 .sniptale-callout-preset-action:disabled {
@@ -77,20 +80,38 @@
 }
 
 .sniptale-content-appearance-surface .sniptale-callout-preset-list {
-  gap: 4px;
+  gap: 2px;
+}
+
+.sniptale-content-appearance-surface .sniptale-callout-preset-row {
+  min-height: 34px;
 }
 
 .sniptale-content-appearance-surface .sniptale-callout-preset-row .sniptale-glass-preset-item {
-  padding-right: 120px;
+  min-height: 34px;
+  padding: 2px 34px 2px 8px;
+}
+
+.sniptale-content-appearance-surface
+  .sniptale-callout-preset-row[data-has-actions='true']
+  .sniptale-glass-preset-item {
+  padding-right: 40px;
+}
+
+.sniptale-content-appearance-surface.sniptale-step-badge-popover .sniptale-callout-preset-row,
+.sniptale-content-appearance-surface.sniptale-step-badge-popover
+  .sniptale-callout-preset-row
+  .sniptale-glass-preset-item {
+  min-height: 34px;
 }
 
 .sniptale-content-appearance-surface .sniptale-callout-preset-actions {
-  gap: 4px;
+  gap: 2px;
 }
 
 .sniptale-content-appearance-surface .sniptale-callout-preset-action {
-  width: 32px;
-  height: 32px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border-radius: 4px;
 }

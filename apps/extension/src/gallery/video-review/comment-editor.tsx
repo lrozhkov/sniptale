@@ -498,12 +498,14 @@ function ReviewOverlayFlagRow(props: {
   return (
     <div className="sniptale-parameter-stack">
       <ToggleField
+        presentation="segments"
         label={translate('gallery.videoReview.overlayVisible')}
         value={props.comment.visible}
         disabled={props.busy}
         onChange={(visible) => props.onPatch({ visible })}
       />
       <ToggleField
+        presentation="segments"
         label={translate('gallery.videoReview.overlayRenderToVideo')}
         value={props.comment.renderToVideo}
         disabled={props.busy}

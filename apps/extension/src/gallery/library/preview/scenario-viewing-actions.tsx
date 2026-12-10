@@ -93,12 +93,12 @@ export function ScenarioViewingActions({
   projectId: string;
   exportEntry?: ScenarioExportEntry;
   revision?: number;
-  availability?: 'available' | 'unsupported' | 'invalid' | 'unavailable';
+  availability?: 'available' | 'pending' | 'unsupported' | 'invalid' | 'unavailable';
   sourceInTrash?: boolean;
   sourceLifecycleUpdatedAt?: number | undefined;
   layout?: 'inline' | 'inspector';
 }) {
-  const canRead = !sourceInTrash && availability === 'available';
+  const canRead = !sourceInTrash && (availability === 'available' || availability === 'pending');
   const exactSourceRevision = exportEntry !== undefined;
   const t = createTranslator(useAppLocale());
   const [result, setResult] = useState<{

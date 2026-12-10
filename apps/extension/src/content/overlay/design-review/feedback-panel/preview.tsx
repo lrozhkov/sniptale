@@ -115,26 +115,28 @@ export function FeedbackPreview(props: {
     const layer = ref.current;
     if (!layer) return;
     const update = () => positionPreview(props.anchor, layer, scale);
+    update();
     const unbind = bindFloatingInteractionPositionListeners(props.anchor, update);
     const observer = new ResizeObserver(update);
     observer.observe(props.anchor);
     observer.observe(layer);
+    const panel = props.anchor.closest<HTMLElement>(
+      '[data-ui="content.design-review.feedback-panel"]'
+    );
+    const panelObserver =
+      panel && typeof MutationObserver !== 'undefined' ? new MutationObserver(update) : null;
+    if (panel && panelObserver) {
+      panelObserver.observe(panel, { attributes: true, attributeFilter: ['style'] });
+    }
     const viewport = window.visualViewport;
     viewport?.addEventListener('resize', update);
     viewport?.addEventListener('scroll', update);
-    // Panel dragging and host layout shifts do not necessarily resize the anchor.
-    let frame = 0;
-    const track = () => {
-      update();
-      frame = requestAnimationFrame(track);
-    };
-    frame = requestAnimationFrame(track);
     return () => {
       unbind?.();
       observer.disconnect();
+      panelObserver?.disconnect();
       viewport?.removeEventListener('resize', update);
       viewport?.removeEventListener('scroll', update);
-      cancelAnimationFrame(frame);
     };
   }, [props.anchor, scale]);
   return createPortal(
@@ -144,7 +146,7 @@ export function FeedbackPreview(props: {
       data-floating-ui-capture-transient="true"
       className={[
         'sniptale-design-review-chrome sniptale-compact-workspace',
-        'pointer-events-none fixed z-[2147483647] rounded-[4px] border p-4 shadow-2xl',
+        'pointer-events-none fixed z-[2147483647] rounded-[8px] border p-3',
         'border-[color:var(--sniptale-color-border-soft)]',
         'bg-[rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_1)] text-[var(--sniptale-color-text-primary)]',
       ].join(' ')}
@@ -152,10 +154,18 @@ export function FeedbackPreview(props: {
       style={{ scale, transformOrigin: 'top left', overflow: 'hidden' }}
     >
       <div
-        className={`flex items-center gap-2 text-[14px] leading-5 font-semibold ${getDesignReviewActionTone(action)}`}
+        className={[
+          'flex items-center gap-1.5 text-[13px] leading-5 font-medium',
+          'text-[var(--sniptale-color-text-primary)]',
+        ].join(' ')}
       >
-        <Icon size={18} />
-        {translate(option.labelKey)}
+        <Icon className={getDesignReviewActionTone(action)} size={15} />
+        {props.record.markerNumber !== undefined ? (
+          <span className="tabular-nums text-[var(--sniptale-color-text-dim)]">
+            #{props.record.markerNumber}
+          </span>
+        ) : null}
+        <span>{translate(option.labelKey)}</span>
       </div>
       <div className="mt-2 text-xs text-[var(--sniptale-color-text-secondary)]">
         <FeedbackEvidenceText record={props.record} text={props.label} />
@@ -175,7 +185,7 @@ export function FeedbackPreview(props: {
           {translate('content.designReview.targetUnavailable')}
         </p>
       ) : null}
-      <div className="my-3 border-t border-solid border-[color:var(--sniptale-color-border-soft)]" />
+      <div aria-hidden="true" className="my-3 border-t border-solid border-transparent" />
       <p className="sniptale-design-review-authored-text whitespace-pre-wrap break-words text-xs leading-5">
         <FeedbackEvidenceText record={props.record} text={props.summary} />
       </p>

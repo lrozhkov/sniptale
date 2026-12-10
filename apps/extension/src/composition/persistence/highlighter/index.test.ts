@@ -256,11 +256,13 @@ describe('highlighter persistence owner', () => {
     const module = await loadHighlighterStorage();
 
     await module.saveDefaultBlurSettings({ amount: 18, blurType: 'solid', showBorder: true });
+    await module.saveDefaultEffectMode('focus');
     await module.saveDefaultFocusSettings({ opacity: 0.8, showBorder: true });
 
     expect(storageState.value).toMatchObject({
       catalogCustomized: false,
       defaultBlurSettings: { amount: 18, blurType: 'solid', showBorder: true },
+      defaultEffectMode: 'focus',
       defaultFocusSettings: { opacity: 0.8, showBorder: true },
     });
   });

@@ -1,6 +1,6 @@
 import { reviewSpeechTextSignature } from './speech-transcript';
 import { parseVideoProjectSourceVoiceoverDocuments } from '../project/source-voiceover';
-import { buildReviewTimeMap } from './timeline';
+import { buildReviewAudioTimeMap, buildReviewTimeMap } from './timeline';
 import { expect, it } from 'vitest';
 import { createVideoProjectFromRecording } from '../project/factories/creation';
 import { getClipCompositeAudioGain } from '../project/timeline/presentation.gain';
@@ -9,8 +9,10 @@ import type { VideoProject, VideoProjectAsset } from '../project/types/model';
 import type { VideoProjectTrack } from '../project/types/layout';
 import { createQuickEditAdvancedContent } from './advanced/defaults';
 import { buildQuickEditAudioPlan, buildQuickEditClipEnvelope } from './advanced/audio-plan';
-import { projectReviewVoiceover } from './voiceover-edits';
+import { anchorReviewVoiceover, projectReviewVoiceover } from './voiceover-edits';
+import { anchorReviewVisual, type ReviewVisualPlacement } from './visual-anchor';
 import { planReviewProjectAudio, prepareReviewProjectVoiceSnapshots } from './project-audio';
+import type { ReviewEdit } from './types';
 
 function fixture() {
   const asset: VideoProjectAsset = {
@@ -65,6 +67,113 @@ function fixture() {
   };
 }
 
+it('transfers independently timed music and held speech with their native offsets', () => {
+  const input = fixture();
+  const raw = { ...input.audio.voiceover[0]!, duration: 1, fadeIn: 0.25, fadeOut: 0.25 };
+  const hold = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.98,
+    frameDuration: 0.04,
+    shiftAudio: false,
+  };
+  const scene = buildReviewTimeMap(12, [hold]);
+  input.audio.voiceoverSegments = scene;
+  input.audio.voiceover = [
+    {
+      ...raw,
+      timeDomain: 'result',
+      timelineStart: 4.5,
+      freezePlacement: anchorReviewVisual<ReviewVisualPlacement>({ start: 4.5, end: 5.5 }, scene)
+        .visualAnchor!,
+    },
+  ];
+  input.audio.music = [
+    anchorReviewVoiceover({ ...raw, id: 'music', timelineStart: 7 }, buildReviewTimeMap(12, [])),
+  ];
+  input.audio.original.mutes = [{ id: 'mute', kind: 'take', clipId: raw.id }];
+  const target = { assetId: 'original-asset', sourceInstanceId: 'independent-original' };
+  const result = planReviewProjectAudio({
+    ...input,
+    audioTimeline: buildReviewAudioTimeMap(12, [hold], scene)!,
+    originalAudioTarget: target,
+  });
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result.issues));
+  expect(result.sourceVoiceoverDocuments).toEqual([]);
+  expect(result.clips).toMatchObject([
+    {
+      trackId: input.resources.tracks.voiceover.id,
+      startTime: 4.5,
+      duration: 1,
+      sourceStart: 2,
+      fadeInMs: 250,
+      originalAudioMute: { volume: 0, targets: [target] },
+    },
+    {
+      trackId: input.resources.tracks.music.id,
+      startTime: 7,
+      duration: 1,
+      sourceStart: 2,
+    },
+  ]);
+});
+
+it('transfers audible Freeze-spanning music with its retained native sample and fade phase', () => {
+  const input = fixture();
+  const original = input.audio.voiceover[0]!;
+  const freeze = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 6,
+    end: 6,
+    requestedStart: 6,
+    requestedEnd: 6,
+    duration: 2,
+    frameTime: 6,
+    frameDuration: 0.1,
+  };
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+  };
+  const placement = anchorReviewVisual<ReviewVisualPlacement>(
+    { start: 2.4, end: 10.9 },
+    buildReviewTimeMap(12, [freeze])
+  ).visualAnchor!;
+  input.audio.voiceover = [];
+  input.audio.music = [
+    {
+      ...original,
+      timeDomain: 'result',
+      timelineStart: 2.4,
+      duration: 8.5,
+      sourceOffset: 0.25,
+      freezePlacement: placement,
+    },
+  ];
+  input.audio.voiceoverSegments = buildReviewTimeMap(12, [freeze, cut]);
+  const result = planReviewProjectAudio(input);
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result.issues));
+  expect(result.clips).toHaveLength(1);
+  expect(result.clips[0]).toMatchObject({
+    startTime: 2,
+    duration: expect.closeTo(6.9, 8),
+    sourceStart: expect.closeTo(1.85, 8),
+    sourceDuration: expect.closeTo(6.9, 8),
+    playbackRate: 1,
+    playbackWindow: { offset: 0, fadePhase: { offset: expect.closeTo(1.6, 8), duration: 8.5 } },
+  });
+});
+
 it('admits result-only takes while retaining passive transcript data', () => {
   const input = fixture();
   const transcript = {
@@ -97,6 +206,65 @@ it('admits result-only takes while retaining passive transcript data', () => {
     expect(result.sourceVoiceoverDocuments).toEqual([]);
   }
   expect(input).toEqual(before);
+});
+
+it('retains normal sliced transcripts and refuses excessive duplicate transfer metadata', () => {
+  const input = fixture();
+  const speed: ReviewEdit[] = Array.from({ length: 256 }, (_, index) => {
+    const start = index / 32;
+    const end = (index + 1) / 32;
+    return {
+      id: `speed:${index}`,
+      kind: 'speed',
+      start,
+      end,
+      requestedStart: start,
+      requestedEnd: end,
+      rate: index % 2 ? 2 : 0.5,
+      audio: 'speed',
+    };
+  });
+  const phrase = {
+    id: 'phrase',
+    start: 0,
+    end: 8,
+    originalText: 'Recorded',
+    text: 'Edited',
+    revision: 1,
+    alignment: 'manual' as const,
+  };
+  const transcript = { version: 1 as const, phrases: [phrase], replacements: [] };
+  input.audio.voiceover = [
+    {
+      ...input.audio.voiceover[0]!,
+      timeDomain: 'result',
+      timelineStart: 0,
+      sourceOffset: 0,
+      duration: 8,
+      fadeIn: 0,
+      fadeOut: 0,
+      transcript,
+      freezePlacement: [{ start: 0, end: 8, offset: 0, rate: 1 }],
+    },
+  ];
+  input.audio.voiceoverSegments = buildReviewTimeMap(8, speed);
+  const normal = planReviewProjectAudio(input);
+  if (normal.status !== 'prepared') throw new Error(JSON.stringify(normal.issues));
+  expect(normal.clips).toHaveLength(256);
+  expect(normal.clips[255]?.transcript).toEqual(transcript);
+  phrase.text = 'a'.repeat(16_000);
+  phrase.originalText = 'b'.repeat(16_000);
+  expect(planReviewProjectAudio(input)).toMatchObject({
+    status: 'blocked',
+    issues: [
+      {
+        kind: 'audio-content',
+        lane: 'voiceover',
+        clipId: 'take',
+        field: 'held-placement-metadata',
+      },
+    ],
+  });
 });
 
 it.each([0.25, 1, 4])(

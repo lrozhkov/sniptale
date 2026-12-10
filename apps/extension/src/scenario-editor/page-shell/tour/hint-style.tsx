@@ -1,3 +1,4 @@
+import { WORKSPACE_COLOR_PALETTE } from '../../../ui/workspace-color-palettes';
 import { InspectorDisclosureView } from '../../../ui/compact-inspector-controls/disclosure';
 import { useInspectorDisclosure } from '../../../composition/inspector-disclosures/state';
 import {
@@ -6,7 +7,7 @@ import {
 } from '@sniptale/runtime-contracts/scenario/types/tour';
 import { SurfaceStyleSelector } from '../../../ui/surface-style-selector';
 import { useSurfaceStylePresetCatalog } from '../../../composition/surface-style-preset-resources/use-surface-style-preset-catalog';
-import { ColorField } from '../../../ui/compact-inspector-controls/controls';
+import { WorkspaceColorField } from '../../../ui/workspace-color-field';
 import { TourInspectorNumericRow } from './numeric-row';
 import type { Translate } from '../../../platform/i18n';
 
@@ -32,18 +33,16 @@ export function TourHintStyle({
         disabled={disabled}
         fieldLabel={t('scenario.editor.tourHintStyle')}
         onChange={(style) => onChange({ ...value, surface: { ...surface, ...style } })}
-        palette={['#ffffff', '#111827', '#f97316', '#2563eb', '#16a34a', '#8b5cf6']}
+        palette={WORKSPACE_COLOR_PALETTE}
         presentation="selection"
         presets={resources.presets.filter((preset) => preset.enabled)}
         value={{ fillPaint: surface.fillPaint, surfaceCss: surface.surfaceCss }}
       />
-      <ColorField
-        triggerVariant="swatch"
-        floatingPlacement="side"
+      <WorkspaceColorField
         label={t('scenario.editor.tourTextColor')}
         title={t('scenario.editor.tourTextColor')}
         value={surface.textColor}
-        palette={['#111827', '#ffffff', '#334155', '#f97316']}
+
         disabled={disabled}
         allowAlpha={false}
         allowTransparent={false}

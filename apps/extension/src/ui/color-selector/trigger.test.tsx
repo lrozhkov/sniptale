@@ -221,6 +221,25 @@ it('keeps a single HEX and alpha control when a framed picker opens and closes',
   }
 });
 
+it('locks both framed HEX and opacity while the picker is expanded', () => {
+  const swatch = () =>
+    container!.querySelector<HTMLButtonElement>(
+      '[data-ui="shared.ui.color-selector.picker-trigger"]'
+    )!;
+  const alpha = () => container!.querySelector<HTMLButtonElement>('.alpha-value > button')!;
+  const hex = () => container!.querySelector<HTMLButtonElement>('.inspector-hex-trigger')!;
+  for (const active of [false, true, false]) {
+    renderTrigger({ active, value: '#12345681' }, true);
+    expect(swatch().getAttribute('aria-expanded')).toBe(String(active));
+    expect(swatch().disabled).toBe(false);
+    expect(alpha().disabled).toBe(active);
+    expect(hex().disabled).toBe(active);
+    expect(container!.querySelector('.alpha-value .numeric-editor .field-unit')?.textContent).toBe(
+      '%'
+    );
+  }
+});
+
 it('ignores synthetic copy events before calling either clipboard writer', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   const legacyCopy = vi.fn().mockReturnValue(true);
@@ -361,4 +380,61 @@ it('commits valid input on blur and discards an edit when the consumer value cha
   expect(container?.querySelector('input')).toBeNull();
   expect(getButton('Grid color')?.textContent).toBe('#111111');
   expect(onCommit).toHaveBeenCalledTimes(1);
+});
+
+it('opts into native hex pointer editing without select-all, while keyboard activation still selects', () => {
+  renderTrigger({ nativeValuePointerEditing: true }, true);
+  const editor = container!.querySelector<HTMLElement>('.inspector-hex-editor')!;
+  const input = editor.querySelector<HTMLInputElement>('input')!;
+  expect(editor.dataset['nativePointerEditing']).toBe('true');
+  expect(input.readOnly).toBe(true);
+  const select = vi.spyOn(input, 'select');
+  input.setSelectionRange(2, 2);
+  const direct = new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
+  act(() => input.dispatchEvent(direct));
+  expect(direct.defaultPrevented).toBe(false);
+  expect(input.readOnly).toBe(false);
+  expect(editor.querySelector('.inspector-hex-trigger')).toBeNull();
+  expect(select).not.toHaveBeenCalled();
+  expect([input.selectionStart, input.selectionEnd]).toEqual([2, 2]);
+  act(() => input.focus());
+  const blank = new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 });
+  act(() => editor.dispatchEvent(blank));
+  expect(blank.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(input);
+  expect([input.selectionStart, input.selectionEnd]).toEqual([
+    input.value.length,
+    input.value.length,
+  ]);
+  act(() => input.blur());
+  const keyboardTrigger = editor.querySelector<HTMLButtonElement>('.inspector-hex-trigger')!;
+  act(() => keyboardTrigger.click());
+  expect(document.activeElement).toBe(input);
+  expect(select).toHaveBeenCalledOnce();
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length]);
+});
+
+it('promotes native hex editing when the pointer bridge focuses before React pointerdown', () => {
+  renderTrigger({ nativeValuePointerEditing: true }, true);
+  const input = container!.querySelector<HTMLInputElement>('.inspector-hex-editor input')!;
+  const select = vi.spyOn(input, 'select');
+  expect(input.readOnly).toBe(true);
+  // The native bridge calls focus synchronously at window capture, then assigns the caret.
+  act(() => {
+    input.focus();
+    input.setSelectionRange(4, 4);
+  });
+  expect(input.readOnly).toBe(false);
+  expect(input.hasAttribute('aria-hidden')).toBe(false);
+  expect(document.activeElement).toBe(input);
+  expect(select).not.toHaveBeenCalled();
+  expect([input.selectionStart, input.selectionEnd]).toEqual([4, 4]);
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      input,
+      '#ABCDEF'
+    );
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(input.value).toBe('#ABCDEF');
 });

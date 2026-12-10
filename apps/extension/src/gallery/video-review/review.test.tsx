@@ -10,6 +10,7 @@ import * as audioPlayback from '../../workflows/video-review/audio-playback-engi
 import { parseReviewOperation } from '../../features/video/review/validation';
 import type { ReviewAnchor } from '../../features/video/review/types';
 import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
+import type { saveVideoWorkspaceSnapshotWithProjection } from '../../composition/persistence/review-workspaces/store';
 vi.mock('../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../platform/i18n')>()),
   translate: (key: string) => key,
@@ -54,6 +55,9 @@ vi.mock('../../composition/persistence/review-workspaces/store', async (importOr
   saveVideoWorkspaceDraft: integration.draft,
   saveVideoWorkspaceAdvanced: integration.advanced,
   saveVideoWorkspaceSnapshot: integration.snapshot,
+  saveVideoWorkspaceSnapshotWithProjection: async (
+    args: Parameters<typeof saveVideoWorkspaceSnapshotWithProjection>[0]
+  ) => committedEditorFixtureProjection(await integration.snapshot(args)),
   commitVideoWorkspace: integration.commit,
   commitVideoWorkspaceWithProjection: async (
     args: Parameters<
@@ -363,6 +367,7 @@ it('selects a range with an explicit source tool and clears it outside', async (
     await act(async () => root.render(<Harness />));
     await dragTimePlane(host, 100, 200);
     expect(selected).toEqual({ kind: 'range', start: 1, end: 2 });
+    expect(host.querySelector('[data-ui="gallery.videoReview.sourceDrawPreview"]')).toBeNull();
     await dragTimePlane(host, 150);
     expect(selected).toEqual({ kind: 'range', start: 1, end: 2 });
     await dragTimePlane(host, 350);
@@ -379,13 +384,19 @@ it('selects a range with an explicit source tool and clears it outside', async (
           : plane
         ).dispatchEvent(new MouseEvent(kind, { bubbles: true, clientX: x }))
       );
-    expect(selected).toEqual({ kind: 'range', start: 1, end: 2 });
+    expect(selected).toEqual({ kind: 'point', time: 1 });
+    const preview = host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.sourceDrawPreview"]'
+    );
+    expect([preview?.style.left, preview?.style.width]).toEqual(['25%', '25%']);
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    expect(host.querySelector('[data-ui="gallery.videoReview.sourceDrawPreview"]')).toBeNull();
     for (const kind of ['pointermove', 'pointerup'])
       await act(async () =>
         plane.dispatchEvent(new MouseEvent(kind, { bubbles: true, clientX: 300 }))
       );
     expect(selected).toEqual({ kind: 'point', time: 3.5 });
+    expect(host.querySelector('[data-ui="gallery.videoReview.sourceDrawPreview"]')).toBeNull();
     expect(host.querySelector('[title="First · Second"]')?.textContent).toContain('2');
     expect(host.querySelector('input[type="number"]')).toBeNull();
   } finally {
@@ -811,7 +822,16 @@ it('connects Scene presentation controls to the real session and suppresses them
       expect(option).toBeDefined();
       await act(async () => option!.click());
     }
-    await fixture.click('presentationAudioFade');
+    const fadeAudioRow = [
+      ...inspector()!.querySelectorAll<HTMLElement>(
+        '[data-ui="shared.ui.compact-inspector.state-choice"]'
+      ),
+    ].find((node) => node.textContent?.includes('gallery.videoReview.presentationAudioFade'));
+    expect(fadeAudioRow).toBeDefined();
+    const [fadeAudioOff, fadeAudioOn] =
+      fadeAudioRow!.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+    expect(fadeAudioOff?.getAttribute('aria-checked')).toBe('true');
+    await act(async () => fadeAudioOn!.click());
     await act(async () => vi.waitFor(() => expect(audioFade()).toBe(true), { timeout: 2500 }));
     await fixture.click('advancedEditing');
     expect(inspector()).toBeNull();

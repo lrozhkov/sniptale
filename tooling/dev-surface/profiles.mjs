@@ -35,6 +35,10 @@ export const SURFACE_PROFILES = Object.freeze({
     toolSelector: '[data-ui="editor.floating.tool-rail"]',
     inspectorSelector: '[data-ui="editor.inspector.sidebar-panel"]',
   },
+  'content-preparation': {
+    route: '/tooling/test/harness/content-preparation.html',
+    readySelector: '#sniptale-root',
+  },
   'audio-preview': {
     route: '/tooling/test/harness/preview-audio-diagnostic.html',
     readySelector: '#root > *',

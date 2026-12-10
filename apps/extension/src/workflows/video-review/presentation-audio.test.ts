@@ -16,7 +16,10 @@ import {
 } from './presentation-audio';
 
 const mock = vi.hoisted(() => ({ render: vi.fn(), encode: vi.fn() }));
-vi.mock('./audio-render', () => ({ renderReviewAudio: mock.render }));
+vi.mock('./audio-render', async (original) => ({
+  ...(await original<typeof import('./audio-render')>()),
+  renderReviewAudio: mock.render,
+}));
 vi.mock('mediabunny', async (original) => ({
   ...(await original<typeof import('mediabunny')>()),
   canEncodeAudio: mock.encode,
@@ -431,6 +434,28 @@ it('probes stereo codec independently when only a bookend is audible', async () 
   expect(mock.encode).toHaveBeenCalledWith('aac', { numberOfChannels: 2, sampleRate: 48000 });
   mock.encode.mockResolvedValue(false);
   expect((await probePresentationAudio(args, 'webm')).codec).toBeNull();
+});
+
+it('probes continuing original audio in a fragment composed entirely from held video', async () => {
+  const args = request();
+  const duration = args.main.segments[0]!.resultEnd;
+  args.main.segments = [
+    { kind: 'freeze', sourceStart: 2, sourceEnd: 2, resultStart: 0, resultEnd: duration, rate: 0 },
+  ];
+  args.main.isOriginalMuted = () => true;
+  args.main.exportAudio = {
+    entries: [],
+    buffers: new Map(),
+    originalMuted: false,
+    originalVolume: 1,
+    originalTimeline: { segments: buildReviewTimeMap(7 + duration, []), offset: 7, edits: [] },
+  };
+  vi.spyOn(track, 'canDecode').mockResolvedValue(true);
+  expect(await probePresentationAudio(args, 'webm')).toMatchObject({
+    audible: true,
+    codec: 'opus',
+  });
+  expect(mock.encode).toHaveBeenCalledOnce();
 });
 
 it('omits capability work for an explicitly silent sequence and rejects unsupported active input', async () => {

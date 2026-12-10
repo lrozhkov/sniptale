@@ -775,6 +775,20 @@ rebasing, reset generations and the existing autosave session boundary.',
     ],
   },
   {
+    owner: 'native-project-state-mutations',
+    productionFile: 'apps/extension/src/video-editor/project/state/helpers.ts',
+    reason:
+      'Preserves selection and history on projection refusal and existing clip, asset and guarded root editing flows.',
+    testFiles: [
+      'apps/extension/src/video-editor/project/state/actions.test.ts',
+      'apps/extension/src/video-editor/project/state/actions.guards.test.ts',
+      'apps/extension/src/video-editor/project/state/actions.playback-rate.test.ts',
+      'apps/extension/src/video-editor/project/state/asset-actions.annotation.test.ts',
+      'apps/extension/src/video-editor/project/state/bookend-presets.test.ts',
+      'apps/extension/src/video-editor/project/state/clip-timeline/split-source-voiceover.test.ts',
+    ],
+  },
+  {
     owner: 'review-project-conversion-branches',
     productionFile: 'apps/extension/src/features/video/review/project-conversion.ts',
     allowCrossOwner: true,
@@ -1466,11 +1480,14 @@ unchanged project admission.',
   {
     owner: 'review-workspace-concurrency',
     productionFile: 'apps/extension/src/composition/persistence/review-workspaces/store.ts',
-    reason: 'Real writer tests prevent deleted content from returning after purge and recreation.',
+    reason:
+      'Real writer and session tests prove purge/recreation, failed save retry and late ACKs.',
     testFiles: [
       'apps/extension/src/composition/persistence/review-workspaces/sync-capture.test.ts',
       'apps/extension/src/composition/persistence/review-workspaces/store-history-retention.test.ts',
       'apps/extension/src/composition/persistence/review-workspaces/store.history-start.test.ts',
+      'apps/extension/src/workflows/video-review/session-buffer-autosave.test.ts',
+      'apps/extension/src/workflows/video-review/session.autosave.test.ts',
       'apps/extension/src/workflows/video-review/session.project-purge.test.ts',
       'apps/extension/src/gallery/video-review/use-session.purge.test.tsx',
     ],
@@ -1581,12 +1598,65 @@ unchanged project admission.',
     testFiles: ['apps/extension/src/content/overlay/scenario/runtime/transport.test.ts'],
   },
   {
+    owner: 'video-stage-point-overlay',
+    productionFile: 'apps/extension/src/video-editor/preview/stage/point-overlay/helpers.ts',
+    reason:
+      'Mounted point, drag and stage tests exercise placement, projection and displayed-frame visibility.',
+    testFiles: [
+      'apps/extension/src/video-editor/preview/stage/point-overlay/index.test.tsx',
+      'apps/extension/src/video-editor/preview/stage/point-overlay/motion-focus-drag.test.tsx',
+      'apps/extension/src/video-editor/preview/stage/canvas/root.test.tsx',
+    ],
+  },
+  {
+    owner: 'video-project-source-clocks',
+    productionFile: 'apps/extension/src/features/video/project/timeline/rate.ts',
+    allowCrossOwner: true,
+    reason:
+      'Clip edits, camera layout and the Native preview and export readers exercise the same retained clocks.',
+    testFiles: [
+      'apps/extension/src/features/video/project/camera/animation.test.ts',
+      'apps/extension/src/features/video/project/camera/split.test.ts',
+      'apps/extension/src/features/video/project/action-occurrences.test.ts',
+      'apps/extension/src/video-editor/project/operations/source-timed-clips.test.ts',
+      'apps/extension/src/video-editor/project/state/clip-timeline/playback-window.test.ts',
+      'apps/extension/src/video-editor/project/state/clip-property/timing.test.ts',
+      'apps/extension/src/workflows/video/native-composition/source-frames.test.ts',
+      'apps/extension/src/workflows/video-review/decoded-video-sample.test.ts',
+    ],
+  },
+  {
     owner: 'video-editor-playback-shortcuts',
     productionFile: 'apps/extension/src/video-editor/runtime/session/playback/shortcuts.ts',
     reason: 'Shortcut suites cover effect deletion and the complete keyboard routing surface.',
     testFiles: [
       'apps/extension/src/video-editor/runtime/session/playback.effect-instance-delete.test.tsx',
       'apps/extension/src/video-editor/runtime/session/playback.space-intercept.test.tsx',
+    ],
+  },
+  {
+    owner: 'video-editor-playback-preparation',
+    productionFile: 'apps/extension/src/video-editor/runtime/session/playback/prepare.ts',
+    reason:
+      'Mounted transport and stage tests exercise pause, pending preparation and displayed-frame edits.',
+    testFiles: [
+      'apps/extension/src/video-editor/runtime/session/playback/index.test.tsx',
+      'apps/extension/src/video-editor/runtime/session/playback.prepare-rejection.test.tsx',
+      'apps/extension/src/video-editor/runtime/session/playback.rerender.test.tsx',
+      'apps/extension/src/video-editor/preview/stage/runtime/controller.test.tsx',
+    ],
+  },
+  {
+    owner: 'video-editor-playback-preparation',
+    productionFile:
+      'apps/extension/src/video-editor/runtime/session/playback/preparation-runtime.ts',
+    reason:
+      'Transport tests cover clock settlement, cancellation and seek. Stage tests commit the displayed pose.',
+    testFiles: [
+      'apps/extension/src/video-editor/runtime/session/playback/index.test.tsx',
+      'apps/extension/src/video-editor/runtime/session/playback.prepare-rejection.test.tsx',
+      'apps/extension/src/video-editor/runtime/session/playback.rerender.test.tsx',
+      'apps/extension/src/video-editor/preview/stage/runtime/controller.test.tsx',
     ],
   },
   {

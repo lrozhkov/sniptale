@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   cancelText: vi.fn(),
   enterText: vi.fn(),
   exitText: vi.fn(),
+  selectAllLayers: vi.fn(),
 }));
 
 vi.mock('./text-editing', () => ({
@@ -11,6 +12,7 @@ vi.mock('./text-editing', () => ({
   enterSelectedTextEditing: mocks.enterText,
   exitTextboxEditing: mocks.exitText,
 }));
+vi.mock('../../layer-actions', () => ({ selectAllLayerObjects: mocks.selectAllLayers }));
 
 import { applyEditorEditingKeyboardAction } from './editing-dispatch';
 
@@ -72,6 +74,24 @@ it('dispatches transient, selection, crop, and draw completion commands', () => 
   expect(applyEditorEditingKeyboardAction('complete-draw', withoutComplete)).toEqual({
     preventDefault: false,
   });
+});
+
+it('consumes select all in a transient tool and delegates layer selection otherwise', () => {
+  const options = createOptions();
+  const canvas = {} as NonNullable<
+    Parameters<typeof applyEditorEditingKeyboardAction>[1]['canvas']
+  >;
+  expect(applyEditorEditingKeyboardAction('suppress-select-all', { ...options, canvas })).toEqual({
+    preventDefault: true,
+  });
+  expect(applyEditorEditingKeyboardAction('select-all-layers', options)).toEqual({
+    preventDefault: true,
+  });
+  expect(mocks.selectAllLayers).not.toHaveBeenCalled();
+  expect(applyEditorEditingKeyboardAction('select-all-layers', { ...options, canvas })).toEqual({
+    preventDefault: true,
+  });
+  expect(mocks.selectAllLayers).toHaveBeenCalledWith(canvas);
 });
 
 it('ignores commands owned by the outer dispatcher', () => {

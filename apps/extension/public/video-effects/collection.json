@@ -10,62 +10,62 @@
     {
       "id": "sniptale-lower-third",
       "path": "animations/lower-third.sniptale-animation.json",
-      "byteLength": 1130751,
-      "sha256": "b17b459cf113a64724ffe4eda1dfb8c8b5c2c7a5595dde6bafff81244d6b96bb"
+      "byteLength": 1130811,
+      "sha256": "9c2215ed8eab46cd74122a7fef78c1c8d48900999cb090e86b9023197dca763e"
     },
     {
       "id": "sniptale-chapters",
       "path": "animations/chapters.sniptale-animation.json",
-      "byteLength": 1193145,
-      "sha256": "5dd4bdd697fa9448c61c29a2644991ba4206932f7b20ab7871fcaf900ba5f156"
+      "byteLength": 1193205,
+      "sha256": "b3fb9b223800b9893cdc053548359d4b710e411af37ac03a99b944ebc0fa705a"
     },
     {
       "id": "sniptale-title",
       "path": "animations/title.sniptale-animation.json",
-      "byteLength": 1123105,
-      "sha256": "b36c7f557c72d4d2329f85b86a91ce0d959a1432476a0f64b20377104636e3d5"
+      "byteLength": 1123165,
+      "sha256": "90a8adc9f0509dbafc5fe8c92049ef0fc29d3e553aba1a085516f674fbfefa0d"
     },
     {
       "id": "sniptale-frame",
       "path": "animations/frame.sniptale-animation.json",
-      "byteLength": 255769,
-      "sha256": "d4a52d535d3fc657ca5387b8ec97bcfdde6e8dae2b8e0e8f29871477c18a42a3"
+      "byteLength": 255827,
+      "sha256": "9a429d98472d0f19a8e1e4a05d67fda88afb8c45c858fc384ad2a0e71bc0b860"
     },
     {
       "id": "sniptale-corners",
       "path": "animations/corners.sniptale-animation.json",
-      "byteLength": 8155,
-      "sha256": "a1f6826d445fe2cdf0031da694da11a79d625ef294f0c66242f832fbc0cc02b4"
+      "byteLength": 8213,
+      "sha256": "b1f2f9e28eb9fd21e7dd9332035b74d8a21081693e3fdb48c954641f74ea6512"
     },
     {
       "id": "sniptale-arrow",
       "path": "animations/arrow.sniptale-animation.json",
-      "byteLength": 562026,
-      "sha256": "79f181cc9688ba40a2c8f909ce676cf20720083d42dedc5879819b33367b4ed0"
+      "byteLength": 562086,
+      "sha256": "55c560185fb272fbd369fdd505815e05afd1e21433a94635cd74cfd8f43f93cf"
     },
     {
       "id": "interview-tag",
       "path": "animations/interview-tag.sniptale-animation.json",
-      "byteLength": 1098811,
-      "sha256": "7b91ef1e0b0bb3d21852ef0b11277a21398afd577d758382d4995eab0383114d"
+      "byteLength": 1098871,
+      "sha256": "abaa0a9fd3f33566653b9e0604bd6eeb2f1608f6e8fa2515e8a1e75f5591def8"
     },
     {
       "id": "interview-rule",
       "path": "animations/interview-rule.sniptale-animation.json",
-      "byteLength": 1115781,
-      "sha256": "e2451fec7f6b7b4e045ff89f7f6eed80cf5fa28884254c281f1d6e883a90bec5"
+      "byteLength": 1115841,
+      "sha256": "741e564042342da9ca271672c59cb67c333418edc6bb3958a124cd320873c8d2"
     },
     {
       "id": "interview-center",
       "path": "animations/interview-center.sniptale-animation.json",
-      "byteLength": 1607327,
-      "sha256": "4a5cbfe04c12fab3543faa7a7d5cc9720d72957e28b0f6cad73fc4cdea92a7be"
+      "byteLength": 1607387,
+      "sha256": "0535a83e3cca5bceae52f19f1405c9611c19a8ef921e49e19b60fc5b0c5418fe"
     },
     {
       "id": "sniptale-leader-labels",
       "path": "animations/leader-labels.sniptale-animation.json",
-      "byteLength": 1210697,
-      "sha256": "d0dce7cc72a7200002e8f1e707228af11e5f8062fb42bd17e80769a0e50073c1"
+      "byteLength": 1210757,
+      "sha256": "11b6d0979ff9896ba0a91d6693ecea5bdb5a2d03ef2232b44e93ed289fd86bd8"
     }
   ],
   "notices": [

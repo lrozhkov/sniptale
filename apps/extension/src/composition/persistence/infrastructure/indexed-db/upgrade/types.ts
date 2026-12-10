@@ -11,10 +11,11 @@ interface UpgradeCursor {
 
 type UpgradeObjectStore = {
   readonly indexNames?: { contains(name: string): boolean };
-  openCursor?(): Promise<UpgradeCursor | null>;
+  openCursor?(query?: IDBValidKey | IDBKeyRange): Promise<UpgradeCursor | null>;
   index?(name: string): {
     getAll(query: IDBValidKey): Promise<unknown[]>;
     getKey?(query: IDBValidKey): Promise<IDBValidKey | undefined>;
+    openCursor?(query?: IDBValidKey | IDBKeyRange): Promise<UpgradeCursor | null>;
   };
   createIndex?: (name: string, keyPath: string | string[], options?: IDBIndexParameters) => unknown;
   clear(): unknown;
@@ -42,14 +43,19 @@ export type UpgradeDatabase = {
 
 /** Read-only source capability supplied by admission during migration quota estimation. */
 export interface DatabaseMigrationSource {
+  readonly version?: number;
   transaction(
     name: string,
     mode: 'readonly'
   ): {
     store: {
       openCursor(): Promise<DatabaseMigrationCursor | null>;
+      getAllKeys?(query?: IDBKeyRange, count?: number): Promise<IDBValidKey[]>;
       count?(query?: IDBValidKey | IDBKeyRange): Promise<number>;
-      index?(name: string): { count?(query?: IDBValidKey | IDBKeyRange): Promise<number> };
+      index?(name: string): {
+        count?(query?: IDBValidKey | IDBKeyRange): Promise<number>;
+        openCursor?(query?: IDBValidKey | IDBKeyRange): Promise<DatabaseMigrationCursor | null>;
+      };
     };
   };
 }

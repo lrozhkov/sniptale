@@ -2,7 +2,10 @@ import type { Locator, Page, TestInfo } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { translate } from '../support/catalog-fixture';
 import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
+import { expectImageEditorToolbarGeometry } from '../support/image-editor-toolbar-geometry';
 import { test, expect } from '../support/extension-fixture';
+import { createDefaultHighlighterSettings } from '../../../../apps/extension/src/features/highlighter/style/defaults';
+import { serializeHighlighterSettings } from '../../../../apps/extension/src/composition/persistence/highlighter/mutation-write';
 
 type Locale = 'ru' | 'en';
 type Theme = 'light' | 'dark';
@@ -10,7 +13,13 @@ const ui = (page: Page, name: string) => page.locator(`[data-ui="${name}"]`);
 
 test.use({ actionTimeout: 10_000 });
 
-async function openImage(page: Page, extensionId: string, locale: Locale, theme: Theme) {
+async function openImage(
+  page: Page,
+  extensionId: string,
+  locale: Locale,
+  theme: Theme,
+  highlighterSettings?: unknown
+) {
   const base = `chrome-extension://${extensionId}/apps/extension/src`;
   await page.goto(`${base}/gallery/index.html`);
   await expect(ui(page, 'gallery.page.root')).toBeVisible();
@@ -25,14 +34,16 @@ async function openImage(page: Page, extensionId: string, locale: Locale, theme:
     )
     .toMatch(/^(ru|en)$/);
   await page.evaluate(
-    async ({ locale, theme }) => {
+    async ({ locale, theme, highlighterSettings }) => {
       localStorage.setItem('sniptale-locale-preference', locale);
       await chrome.storage.local.set({
         'sniptale-locale-preference': locale,
         'sniptale-theme-preference': theme,
       });
+      if (highlighterSettings)
+        await chrome.storage.sync.set({ sniptale_highlighter_settings: highlighterSettings });
     },
-    { locale, theme }
+    { locale, theme, highlighterSettings }
   );
   const bytes = await page.evaluate(() => {
     const canvas = document.createElement('canvas');
@@ -65,6 +76,107 @@ async function openImage(page: Page, extensionId: string, locale: Locale, theme:
   await page.evaluate(() => document.fonts.ready);
   return bytes;
 }
+
+test('rasterizes a blurred highlighter frame as transparent decoration and restores its blur on Undo', async ({
+  page,
+  extensionId,
+}, info) => {
+  test.setTimeout(100_000);
+  await page.setViewportSize({ width: 1920, height: 900 });
+  const highlighter = createDefaultHighlighterSettings();
+  highlighter.catalogCustomized = true;
+  highlighter.borderPresets[0] = {
+    ...highlighter.borderPresets[0]!,
+    customized: true,
+    customCss: 'box-shadow: 100px 0 0 #ff0000;',
+    inheritCustomCss: true,
+  };
+  await openImage(page, extensionId, 'en', 'dark', serializeHighlighterSettings(highlighter));
+  await ui(page, 'editor.floating.view-controls.show-outside-canvas').click();
+  await ui(page, 'content.toolbar.future-frame-style.menu').click();
+  const mode = ui(page, 'content.toolbar.future-frame-effects-group').locator(
+    '[data-frame-effect="blur"]'
+  );
+  await mode.click();
+  await expect(mode).toHaveAttribute('aria-pressed', 'true');
+  const popover = page.locator('.sniptale-frame-settings-popover');
+  const showBorder = popover.getByRole('switch', {
+    name: translate('content.overlayControls.showBorderTitle', 'en'),
+  });
+  if ((await showBorder.count()) && (await showBorder.getAttribute('aria-checked')) === 'false')
+    await showBorder.click();
+  await page.keyboard.press('Escape');
+  if ((await mode.getAttribute('aria-pressed')) !== 'true') await mode.click();
+  await expect(mode).toHaveAttribute('aria-pressed', 'true');
+  const bounds = (await ui(page, 'editor.canvas.document-boundary').boundingBox())!;
+  const left = bounds.x + 8;
+  const top = bounds.y + bounds.height * 0.25;
+  const right = left + bounds.width * 0.3;
+  const bottom = top + bounds.height * 0.42;
+  const canvas = ui(page, 'editor.canvas.layer').locator('canvas.lower-canvas');
+  const readPixel = (x: number, y: number) =>
+    canvas.evaluate(
+      (element, point) => {
+        if (!(element instanceof HTMLCanvasElement)) throw new Error('Expected editor canvas');
+        const rect = element.getBoundingClientRect();
+        const px = Math.floor(((point.x - rect.left) * element.width) / rect.width);
+        const py = Math.floor(((point.y - rect.top) * element.height) / rect.height);
+        return [...element.getContext('2d')!.getImageData(px, py, 1, 1).data];
+      },
+      { x, y }
+    );
+  const sampleY = (top + bottom) / 2;
+  const sampleX = (left + right) / 2;
+  const interiorY = [186, 194].map((y) => bounds.y + (bounds.height * y) / 540);
+  const interior = await Promise.all(interiorY.map((y) => readPixel(sampleX, y)));
+  await page.mouse.move(left, top);
+  await page.mouse.down();
+  await page.mouse.move(right, bottom, { steps: 4 });
+  await page.mouse.up();
+  const projection = page.locator('[data-ui="editor.frame-annotation-scene"] > [data-frame-id]');
+  await expect(projection).toBeVisible();
+  const blurVisible = () =>
+    projection.evaluate((node) =>
+      [...node.querySelectorAll('div')].some((element) => {
+        const filter = getComputedStyle(element).backdropFilter;
+        return filter && filter !== 'none';
+      })
+    );
+  await expect.poll(blurVisible).toBe(true);
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('Shift+ArrowLeft');
+  const frame = (await projection.boundingBox())!;
+  const paintedEdgeX = frame.x + 1;
+  const shadowX = frame.x + frame.width + 85;
+  expect(paintedEdgeX).toBeLessThan(bounds.x);
+  const edge = await readPixel(paintedEdgeX, sampleY);
+  const id = await projection.getAttribute('data-frame-id');
+  expect(id).toBeTruthy();
+  const row = page.locator(`[data-editor-layer-id="${id}"]`);
+  await row.hover();
+  await row
+    .getByRole('button', {
+      name: translate('editor.toolbar.layerRasterizeFrameWithoutBackdrop', 'en'),
+    })
+    .click();
+  await expect(ui(page, 'editor.floating.layer-effects-panel')).toBeVisible({ timeout: 45_000 });
+  await expect(projection).toHaveCount(0);
+  await expect.poll(() => readPixel(paintedEdgeX, sampleY)).not.toEqual(edge);
+  expect(await readPixel(shadowX, sampleY)).toEqual([255, 0, 0, 255]);
+  const tint = [249, 115, 22];
+  for (const [index, y] of interiorY.entries()) {
+    const color = await readPixel(sampleX, y);
+    for (const [channel, fill] of tint.entries()) {
+      const base = interior[index]![channel]!;
+      expect(Math.abs(color[channel]! - (base + ((fill - base) * 13) / 255))).toBeLessThanOrEqual(
+        2
+      );
+    }
+  }
+  await screenshot(page, info, 'frame-raster-without-blur');
+  await ui(page, 'editor.floating.tool-rail.history.undo').click();
+  await expect.poll(blurVisible).toBe(true);
+});
 
 async function screenshot(page: Page, info: TestInfo, name: string) {
   const switches = await page.locator('.sniptale-glass-switch:visible').evaluateAll((nodes) =>
@@ -99,6 +211,39 @@ async function chooseMode(page: Page, mode: string) {
   const target = ui(page, `editor.floating.layers.mode.${mode}`);
   await target.click();
   await expect(target).toHaveAttribute('aria-pressed', 'true');
+}
+
+for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`image raster filter catalog stays visible ${viewport.name}`, async ({
+    page,
+    extensionId,
+  }, info) => {
+    await page.setViewportSize(viewport.size);
+    await openImage(page, extensionId, 'en', 'light');
+    await chooseMode(page, 'layers');
+    const layers = ui(page, 'editor.layers.panel-frame');
+    await layers.getByRole('button', { name: 'Unlock layer', exact: true }).click();
+    await layers.getByRole('button', { name: 'Image design proof.png', exact: true }).hover();
+    await ui(page, 'editor.layers.image-settings').click();
+
+    const effects = ui(page, 'editor.floating.layer-effects-panel');
+    await effects.getByRole('button', { name: 'Filters', exact: true }).click();
+    const addFilter = effects.getByRole('button', { name: 'Add filter', exact: true });
+    await addFilter.click();
+    const catalog = ui(page, 'gallery.videoReview.presetDrawer');
+    const search = catalog.getByRole('searchbox');
+    await inViewport(search);
+    await search.fill('Sepia');
+    const option = catalog.getByRole('button', { name: 'Sepia', exact: true });
+    await inViewport(option);
+    await option.click();
+    const apply = catalog.locator('footer').getByRole('button', { name: 'Add', exact: true });
+    await inViewport(apply);
+    await screenshot(page, info, 'raster-filter-catalog');
+    await apply.click();
+    await expect(effects.locator('[data-layer-filter="sepia"]')).toBeVisible();
+    await expect(catalog).toHaveCount(0);
+  });
 }
 
 async function chooseProperty(page: Page, scope: Locator, name: string) {
@@ -261,31 +406,15 @@ async function inspectLayers(page: Page, locale: Locale, info: TestInfo) {
     .click();
   const effects = ui(page, 'editor.floating.layer-effects-panel');
   await expect(effects).toBeVisible();
-  const status = effects.locator('[data-ui="shared.ui.compact-inspector.status-row"]');
-  await expect(status).toBeVisible();
-  const geometry = await status.evaluate((row) => {
-    const parent = row.closest('.sniptale-inspector-surface');
-    if (!parent) throw new Error('Layer status has no inspector surface');
-    return { row: row.getBoundingClientRect().width, parent: parent.clientWidth };
-  });
-  // One CSS pixel permits fractional layout rounding, not overflow into the scrollbar.
-  expect(geometry.row).toBeLessThanOrEqual(geometry.parent + 1);
-  const parameterName = status.locator('.sniptale-parameter-name');
-  await expect(parameterName).toHaveCSS('font-size', '13px');
-  await expect(parameterName).toHaveCSS('line-height', '18px');
-  await expect(parameterName).toHaveCSS('font-weight', '400');
-  const firstLines = await status.evaluate((row) => {
-    const name = row.querySelector('.sniptale-parameter-name');
-    const value = row.querySelector('.sniptale-parameter-value > span');
-    if (!name || !value) throw new Error('Layer status is missing its name or value');
-    const firstLineTop = (element: Element) => {
-      const range = document.createRange();
-      range.selectNodeContents(element);
-      return range.getClientRects()[0]?.top ?? element.getBoundingClientRect().top;
-    };
-    return Math.abs(firstLineTop(name) - firstLineTop(value));
-  });
-  expect.soft(firstLines).toBeLessThanOrEqual(1);
+  const heading = ui(page, 'editor.floating.layer-effects-panel.name');
+  await expect(heading).toBeVisible();
+  await expect(heading).toHaveText(name);
+  await expect(heading).toHaveAttribute('title', name);
+  const [titleBox, panelBox] = await Promise.all([heading.boundingBox(), effects.boundingBox()]);
+  expect(titleBox!.x + titleBox!.width).toBeLessThanOrEqual(panelBox!.x + panelBox!.width);
+  await expect(
+    effects.getByText(label('editor.layerEffects.selectedLayer'), { exact: true })
+  ).toBeHidden();
   await screenshot(page, info, 'layer-effects');
   await ui(page, 'editor.floating.layer-effects-panel.back').click();
   await expect(ui(page, 'editor.floating.layer-effects-panel')).toHaveCount(0);
@@ -380,6 +509,7 @@ async function inspectCommands(page: Page, locale: Locale, info: TestInfo) {
   await expect(width).not.toHaveClass(/sniptale-glass-toolbar-button--active/);
   await screenshot(page, info, 'pencil-properties');
   await ui(page, 'editor.floating.tool-rail.select').click();
+  await ui(page, 'editor.floating.document-bar.menu-button').click();
   await ui(page, 'editor.floating.document-bar.close-file-button').click();
   const confirm = ui(page, 'editor.floating.document-bar.close-confirm');
   await expect(confirm).toBeVisible();
@@ -454,16 +584,24 @@ test('image floating chrome preserves breakpoint reachability and desktop overfl
     ]) {
       await inViewport(ui(page, name));
     }
+    await expectImageEditorToolbarGeometry(page);
     await screenshot(page, info, `breakpoint-${width}`);
   }
-  await page.setViewportSize({ width: 1100, height: 560 });
-  const overflow = await page.locator('.sniptale-image-page').evaluate((owner) => {
-    owner.scrollLeft = owner.scrollWidth;
-    return { width: owner.scrollWidth, viewport: window.innerWidth, left: owner.scrollLeft };
-  });
-  expect(overflow.width).toBeGreaterThan(overflow.viewport);
-  expect(overflow.left).toBeGreaterThan(0);
-  await inViewport(ui(page, 'editor.floating.view-controls.stack'));
+  await page.setViewportSize({ width: 1024, height: 560 });
+  for (const name of [
+    'editor.floating.tool-rail',
+    'editor.floating.document-bar',
+    'editor.floating.view-controls.stack',
+  ]) {
+    await inViewport(ui(page, name));
+  }
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth))
+    .toBeLessThanOrEqual(0);
+  await expectImageEditorToolbarGeometry(page);
+  await ui(page, 'editor.floating.document-bar.menu-button').click();
+  await expect(ui(page, 'editor.floating.document-bar.menu.save-button')).toBeVisible();
+  await page.keyboard.press('Escape');
   await screenshot(page, info, 'below-desktop-minimum');
 });
 
@@ -558,24 +696,40 @@ for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize(viewport.size);
       await openImage(page, extensionId, 'ru', theme);
       await ui(page, 'editor.floating.view-controls.workspace').click();
+      const popover = ui(page, 'editor.floating.view-controls.popover.workspace');
+      await expect(popover).toBeVisible();
       const row = ui(page, 'editor.workspace.background-default-row');
-      const saveDefault = row.getByRole('button', {
-        name: translate('editor.compact.workspaceResetColor', 'ru'),
-        exact: true,
-      });
-      await expect(saveDefault).toHaveText('');
-      const field = ui(page, 'shared.ui.compact-inspector.color-field');
+      await expect(
+        row.getByRole('button', {
+          name: translate('editor.compact.workspaceResetColor', 'ru'),
+          exact: true,
+        })
+      ).toHaveCount(0);
+      const field = row.locator('[data-ui="shared.ui.compact-inspector.color-field"]');
       await expect(field).toHaveCSS('border-width', '0px');
       const value = row.locator('[data-ui="shared.ui.color-selector.value-trigger"]');
       const swatch = row.locator('[data-ui="shared.ui.color-selector.picker-trigger"]');
-      const boxes = await Promise.all(
-        [field, value, swatch, saveDefault].map((node) => node.boundingBox())
-      );
+      const boxes = await Promise.all([field, value, swatch].map((node) => node.boundingBox()));
       const center = (box: NonNullable<(typeof boxes)[number]>) => box.y + box.height / 2;
       for (const box of boxes)
         expect(Math.abs(center(box!) - center(boxes[0]!))).toBeLessThanOrEqual(1);
       expect(boxes[1]!.x + boxes[1]!.width).toBeLessThanOrEqual(boxes[2]!.x + 1);
-      expect(boxes[2]!.x + boxes[2]!.width).toBeLessThanOrEqual(boxes[3]!.x + 1);
+      const truncatedLabels = await popover.evaluate((panel) =>
+        [...panel.querySelectorAll<HTMLElement>('.sniptale-parameter-name > span:first-child')]
+          .filter((node) => node.scrollWidth > node.clientWidth + 1)
+          .map((node) => node.textContent)
+      );
+      expect(truncatedLabels).toEqual([]);
+      await swatch.click();
+      const pickerLayer = ui(page, 'shared.ui.color-selector.picker-layer');
+      await inViewport(pickerLayer);
+      await expect(pickerLayer.locator('[data-ui="shared.ui.color-selector.reset"]')).toBeVisible();
+      const pickerBox = (await pickerLayer.boundingBox())!;
+      const swatchBox = boxes[2]!;
+      expect(
+        Math.abs(pickerBox.x + pickerBox.width - (swatchBox.x + swatchBox.width))
+      ).toBeLessThanOrEqual(24);
+      await page.keyboard.press('Escape');
       await screenshot(page, info, 'workspace-background-row');
     });
 
@@ -609,6 +763,26 @@ for (const theme of ['light', 'dark'] as const) {
         }
         await screenshot(page, info, `color-sample-${tool}`);
       }
+    });
+
+    test(`image layer spacing survives stylesheet bundling ${theme} ${viewport.name}`, async ({
+      page,
+      extensionId,
+    }, info) => {
+      await page.setViewportSize(viewport.size);
+      await openImage(page, extensionId, 'ru', theme);
+      const list = ui(page, 'editor.layers.list-viewport');
+      const firstStylesheet = page.locator('head > :is(style, link[rel="stylesheet"])').first();
+      expect(await firstStylesheet.textContent()).toMatch(
+        /^\s*@layer\s+theme,\s*base,\s*components,\s*utilities;\s*$/u
+      );
+      await expect(list).toHaveCSS('padding-inline-start', '12px');
+      await expect(list).toHaveCSS('padding-inline-end', '12px');
+      const layer = list.getByRole('button', { name: 'Image design proof.png', exact: true });
+      await expect(layer).toBeInViewport({ ratio: 1 });
+      await layer.focus();
+      await expect(layer).toBeFocused();
+      await screenshot(page, info, 'layer-spacing');
     });
 
     test(`image layer miniature commands ${theme} ${viewport.name}`, async ({

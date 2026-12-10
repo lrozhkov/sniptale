@@ -20,6 +20,7 @@ export function createDbHarness(
   refusePartitionUpdate: (value: Record<string, unknown>) => boolean = () => false
 ) {
   const stores = new Map<string, Map<string, unknown>>();
+  const readOperationStatus = vi.fn();
   const key = (value: unknown) => JSON.stringify(value);
   const put = (storeName: string, entryKey: unknown, value: unknown, target = stores) => {
     let store = target.get(storeName);
@@ -46,11 +47,27 @@ export function createDbHarness(
       put(storeName, entryKey, value, target);
     },
     getAll: async () => [...(target.get(storeName)?.values() ?? [])],
-    index: () => ({
-      getAll: async (query: string, count?: number) =>
-        [...(target.get(storeName)?.values() ?? [])]
-          .filter((row) => projectRowReferenceKeys(storeName, row).includes(query))
-          .slice(0, count),
+    index: (indexName?: string) => ({
+      getAll: async (query: string, count?: number) => {
+        if (storeName === 'asset_operations' && indexName === 'status') readOperationStatus(query);
+        return [...(target.get(storeName)?.values() ?? [])]
+          .filter((row) =>
+            indexName === 'status'
+              ? typeof row === 'object' && row !== null && Reflect.get(row, 'status') === query
+              : projectRowReferenceKeys(storeName, row).includes(query)
+          )
+          .slice(0, count);
+      },
+      getKey: async (query: string) => {
+        const match = [...(target.get(storeName)?.values() ?? [])].find((row) =>
+          indexName === 'status'
+            ? typeof row === 'object' && row !== null && Reflect.get(row, 'status') === query
+            : projectRowReferenceKeys(storeName, row).includes(query)
+        );
+        return match && typeof match === 'object'
+          ? deriveKey(storeName, match as Record<string, unknown>)
+          : undefined;
+      },
     }),
     delete: async (entryKey: unknown) => target.get(storeName)?.delete(key(entryKey)),
     get: async (entryKey: unknown) => target.get(storeName)?.get(key(entryKey)),
@@ -70,8 +87,14 @@ export function createDbHarness(
     delete(storeName: string, entryKey: unknown): Promise<boolean | undefined>;
     get(storeName: string, entryKey: unknown): Promise<unknown>;
     getAll(storeName: string): Promise<unknown[]>;
+    getAllKeys(storeName: string): Promise<unknown[]>;
     getAllFromIndex(storeName: string, index: string, query: IDBValidKey): Promise<unknown[]>;
     getAllKeysFromIndex(storeName: string, index: string, query: IDBValidKey): Promise<unknown[]>;
+    getKeyFromIndex(
+      storeName: string,
+      index: string,
+      query: IDBValidKey
+    ): Promise<unknown | undefined>;
     transaction: Mock<(names: string | string[], mode: string) => HarnessTransaction>;
   } = {
     put: async (storeName: string, value: Record<string, unknown>) =>
@@ -80,6 +103,10 @@ export function createDbHarness(
       stores.get(storeName)?.delete(key(entryKey)),
     get: async (storeName: string, entryKey: unknown) => stores.get(storeName)?.get(key(entryKey)),
     getAll: readRows,
+    getAllKeys: async (storeName: string) =>
+      (await readRows(storeName)).map((row) =>
+        row && typeof row === 'object' ? deriveKey(storeName, row as Record<string, unknown>) : row
+      ),
     getAllFromIndex: async (storeName, index, query) =>
       (await readRows(storeName)).filter(
         (row) => typeof row === 'object' && row !== null && Reflect.get(row, index) === query
@@ -88,6 +115,22 @@ export function createDbHarness(
       (await db.getAllFromIndex(storeName, index, query)).flatMap((row) =>
         row && typeof row === 'object' && 'operationId' in row ? [row.operationId] : []
       ),
+    getKeyFromIndex: async (storeName, index, query) => {
+      if (index === 'retentionReferenceKeys' && typeof query === 'string') {
+        const match = (await readRows(storeName)).find((row) =>
+          projectRowReferenceKeys(storeName, row).includes(query)
+        );
+        return match && typeof match === 'object'
+          ? deriveKey(storeName, match as Record<string, unknown>)
+          : undefined;
+      }
+      const match = (await readRows(storeName)).find(
+        (row) => typeof row === 'object' && row !== null && Reflect.get(row, index) === query
+      );
+      return match && typeof match === 'object'
+        ? deriveKey(storeName, match as Record<string, unknown>)
+        : undefined;
+    },
     transaction: vi.fn<(names: string | string[], mode: string) => HarnessTransaction>(
       (names, mode) => {
         if (mode === 'readwrite' && names === 'asset_operations') {
@@ -118,12 +161,21 @@ export function createDbHarness(
         const scope = typeof names === 'string' ? [names] : names;
         if (scope.length > 1)
           return createTargetAssetDatabaseFixture(db.getAll).transaction(scope, 'readonly');
-        return createRetentionDatabaseFixture(db.getAll).transaction(scope);
+        const retention = createRetentionDatabaseFixture(db.getAll).transaction(scope);
+        return {
+          ...retention,
+          objectStore: (name: string) => ({
+            ...objectStore(name),
+            ...retention.objectStore(),
+            get: (entryKey: unknown) => db.get(name, entryKey),
+          }),
+        };
       }
     ),
   };
   return {
     db,
+    readOperationStatus,
     get: (storeName: string, entryKey: unknown) => stores.get(storeName)?.get(key(entryKey)),
     put,
   };
@@ -165,6 +217,7 @@ const mocks = vi.hoisted(() => ({
   physicalAuthority: vi.fn(),
   prepareReadyIndex: vi.fn(),
   readyClaims: vi.fn(),
+  confirmObjectFile: vi.fn(),
   deleteObject: vi.fn(),
   deleteJournal: vi.fn(),
   journals: vi.fn(),
@@ -195,6 +248,7 @@ vi.mock('../assets/operations', async (importOriginal) => ({
 }));
 vi.mock('../assets/opfs-store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../assets/opfs-store')>()),
+  confirmAssetObjectFilePresent: mocks.confirmObjectFile,
   deleteReadyJournal: mocks.deleteJournal,
   deleteAssetObject: mocks.deleteObject,
   listReadyJournals: mocks.journals,
@@ -251,6 +305,7 @@ beforeEach(() => {
   mocks.collectWriting.mockResolvedValue(0);
   mocks.prepareReadyIndex.mockResolvedValue(undefined);
   mocks.readyClaims.mockResolvedValue({ valid: true, assetIds: new Set(), journals: [] });
+  mocks.confirmObjectFile.mockResolvedValue(true);
   mocks.deleteObject.mockResolvedValue(undefined);
   mocks.deleteJournal.mockResolvedValue(undefined);
   mocks.journals.mockResolvedValue([]);
@@ -258,6 +313,7 @@ beforeEach(() => {
   mocks.selectedObjects.mockImplementation(async (ids: Iterable<string>) => ({
     present: [...ids],
     unavailable: [],
+    refusals: {},
   }));
   mocks.writing.mockResolvedValue([]);
   mocks.recoverStandalone.mockResolvedValue(0);

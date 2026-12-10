@@ -17,28 +17,37 @@ afterEach(() => {
   patchDefaults.mockReset();
 });
 
-it('persists the visibility switch and restores it if storage rejects the change', async () => {
+it('persists the visibility choice and restores it if storage rejects the change', async () => {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
   useEditorStore.getState().updateWorkspace({ hideSelectionWhileDragging: true });
   await act(async () => root.render(<SelectionVisibilitySetting />));
-  const toggle = host.querySelector(
-    '[data-ui="editor.workspace.selection-visibility"] button'
-  ) as HTMLButtonElement;
-  expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  const group = host.querySelector(
+    '[data-ui="editor.workspace.selection-visibility"] [role="radiogroup"]'
+  );
+  const [off, on] = Array.from(
+    group?.querySelectorAll<HTMLButtonElement>('button[role="radio"]') ?? []
+  );
+  if (!off || !on) throw new Error('Expected both visibility choices');
+  expect(off.getAttribute('aria-checked')).toBe('false');
+  expect(on.getAttribute('aria-checked')).toBe('true');
+  await act(async () => on.click());
+  expect(patchDefaults).not.toHaveBeenCalled();
 
   patchDefaults.mockResolvedValueOnce({
     backgroundColor: '#ffffff',
     hideSelectionWhileDragging: false,
   });
-  await act(async () => toggle.click());
+  await act(async () => off.click());
   expect(patchDefaults).toHaveBeenCalledWith({ hideSelectionWhileDragging: false });
-  expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  expect(off.getAttribute('aria-checked')).toBe('true');
+  expect(on.getAttribute('aria-checked')).toBe('false');
 
   patchDefaults.mockRejectedValueOnce(new Error('storage unavailable'));
-  await act(async () => toggle.click());
-  expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  await act(async () => on.click());
+  expect(off.getAttribute('aria-checked')).toBe('true');
+  expect(on.getAttribute('aria-checked')).toBe('false');
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
 
   await act(async () => root.unmount());

@@ -281,7 +281,7 @@ describe('browser annotation session live identity', () => {
 });
 
 describe('Design Review annotation state', () => {
-  it('reuses the element marker after repeated net-zero property changes without exporting empty records', () => {
+  it('restarts markers at 1 after net-zero edits without reserving deleted nodes', () => {
     const session = createBrowserAnnotationSession();
     const target = createTarget();
     const evidence = createEvidence();
@@ -299,8 +299,131 @@ describe('Design Review annotation state', () => {
       });
       expect(session.captureSnapshot().domRecords).toEqual([]);
     }
-    expect(session.setComment({ target: createTarget(), evidence, comment: 'Other' })).toBe(2);
-    expect(session.setComment({ target, evidence, comment: 'Same element' })).toBe(1);
+    expect(session.setComment({ target: createTarget(), evidence, comment: 'Other' })).toBe(1);
+    expect(session.setComment({ target, evidence, comment: 'Same element' })).toBe(2);
+  });
+
+  it('keeps markers stable on delete, does not reserve nodes, and resets at 1 when empty', () => {
+    const session = createBrowserAnnotationSession();
+    const targets = Array.from({ length: 50 }, () => createTarget());
+    targets.forEach((target, index) => {
+      const marker = session.setComment({
+        target,
+        evidence: createEvidence(`#item-${index + 1}`),
+        comment: `Comment ${index + 1}`,
+      });
+      expect(marker).toBe(index + 1);
+    });
+
+    // Delete #25 from the middle: all other numbers remain stable.
+    session.clearDesignReview(targets[24]!);
+    const afterDelete = session.captureSnapshot().domRecords.map((record) => record.markerNumber);
+    expect(afterDelete).toHaveLength(49);
+    expect(afterDelete).not.toContain(25);
+    expect(afterDelete[0]).toBe(1);
+    expect(afterDelete[23]).toBe(24);
+    expect(afterDelete[24]).toBe(26);
+    expect(afterDelete[48]).toBe(50);
+
+    // Re-commenting on the deleted DOM node allocates #51 instead of reclaiming #25.
+    expect(
+      session.setComment({
+        target: targets[24]!,
+        evidence: createEvidence('#item-25'),
+        comment: 'Re-commented',
+      })
+    ).toBe(51);
+
+    // Deleting every review record one by one resets numbering to 1 when empty.
+    for (const target of targets) {
+      session.clearDesignReview(target);
+    }
+    expect(session.captureSnapshot().domRecords).toEqual([]);
+    expect(session.captureSnapshot().nextMarkerNumber).toBe(1);
+    expect(
+      session.setComment({
+        target: targets[0]!,
+        evidence: createEvidence('#item-1'),
+        comment: 'Fresh start',
+      })
+    ).toBe(1);
+  });
+
+  it('respects multi-page marker floor when the current page becomes empty', () => {
+    const session = createBrowserAnnotationSession();
+    const target = createTarget();
+    session.setMarkerNumberFloor(4);
+    expect(session.setComment({ target, evidence: createEvidence('#b1'), comment: 'Page B' })).toBe(
+      4
+    );
+    session.clearDesignReview(target);
+    expect(session.captureSnapshot().nextMarkerNumber).toBe(4);
+    expect(
+      session.setComment({ target, evidence: createEvidence('#b1'), comment: 'Page B again' })
+    ).toBe(4);
+  });
+
+  it('clears 50 review records in one atomic publish while preserving frames, non-review text, and rollback', () => {
+    const session = createBrowserAnnotationSession();
+    const sharedTarget = createTarget();
+    const pureTextTarget = createTarget();
+    const targets = Array.from({ length: 49 }, () => createTarget());
+
+    session.syncFrames([createFrameInput('frame-keep')]);
+    session.recordTextChange({
+      target: pureTextTarget,
+      evidence: createEvidence('#pure-text'),
+      before: 'Original',
+      after: 'Edited',
+    });
+    session.recordTextChange({
+      target: sharedTarget,
+      evidence: createEvidence('#shared'),
+      before: 'Before',
+      after: 'After',
+    });
+    session.setComment({
+      target: sharedTarget,
+      evidence: createEvidence('#shared'),
+      comment: 'Shared comment',
+    });
+    targets.forEach((target, index) => {
+      session.setComment({
+        target,
+        evidence: createEvidence(`#review-${index + 2}`),
+        comment: `Review ${index + 2}`,
+      });
+    });
+
+    const beforeClear = session.captureSnapshot();
+    const rollbackPoint = session.captureFailedMutationRollbackPoint();
+    const listener = vi.fn();
+    session.subscribe(listener);
+
+    expect(session.clearAllDesignReview()).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    const afterClear = session.captureSnapshot();
+    expect(afterClear.nextMarkerNumber).toBe(1);
+    expect(afterClear.nextAnnotationId).toBe(beforeClear.nextAnnotationId);
+    expect(afterClear.frameOrders).toHaveLength(1);
+    expect(afterClear.frameOrders[0]?.frameId).toBe('frame-keep');
+    expect(afterClear.domRecords).toHaveLength(2);
+    expect(afterClear.domRecords.every((record) => record.comment === undefined)).toBe(true);
+    expect(afterClear.domRecords.every((record) => record.markerNumber === undefined)).toBe(true);
+    expect(afterClear.domRecords.map((record) => record.textChange?.after)).toEqual([
+      'Edited',
+      'After',
+    ]);
+
+    // Calling clearAllDesignReview again when already clean is a no-op with 0 publishes.
+    expect(session.clearAllDesignReview()).toBe(false);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // Failed-mutation rollback restores all 50 review records and marker counter atomically.
+    expect(session.rollbackFailedMutation(rollbackPoint)).toBe(true);
+    expect(session.captureSnapshot().domRecords).toHaveLength(51);
+    expect(session.captureSnapshot().nextMarkerNumber).toBe(51);
   });
 
   it('keeps markers through Undo/Redo and review removal, but resets them for a new document', () => {
@@ -384,6 +507,34 @@ describe('Design Review annotation state', () => {
       expect.objectContaining({ designReview: { action: 'verify' }, markerNumber: 1 }),
       expect.objectContaining({ markerNumber: 2, propertyChanges: [expect.any(Object)] }),
     ]);
+  });
+
+  it('notifies fence listeners only on boolean fence transitions without bumping revision or DOM listeners', () => {
+    const session = createBrowserAnnotationSession();
+    const domListener = vi.fn();
+    const fenceListener = vi.fn();
+    session.subscribe(domListener);
+    const unsubscribe = session.subscribeDesignReviewMutationFence(fenceListener);
+    const firstFence = session.acquireDesignReviewMutationFence();
+    expect(firstFence).not.toBeNull();
+    expect(session.acquireDesignReviewMutationFence()).toBeNull();
+    expect(fenceListener).toHaveBeenCalledTimes(1);
+    firstFence?.release();
+    firstFence?.release();
+    const secondFence = session.acquireDesignReviewMutationFence();
+    firstFence?.release();
+    expect(session.isDesignReviewMutationFenced()).toBe(true);
+    expect(fenceListener).toHaveBeenCalledTimes(3);
+    expect(domListener).not.toHaveBeenCalled();
+    expect(session.getState().revision).toBe(0);
+    session.resetForDocument();
+    session.resetForDocument();
+    secondFence?.release();
+    expect(session.isDesignReviewMutationFenced()).toBe(false);
+    expect(fenceListener).toHaveBeenCalledTimes(4);
+    unsubscribe();
+    session.acquireDesignReviewMutationFence()?.release();
+    expect(fenceListener).toHaveBeenCalledTimes(4);
   });
 });
 

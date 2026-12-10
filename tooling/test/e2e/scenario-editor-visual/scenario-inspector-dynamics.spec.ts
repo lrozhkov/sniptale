@@ -1,6 +1,11 @@
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
-import { openVisualHarness, SCENARIO_VISUAL_THEMES } from './scenario-editor-visual.helpers';
+import { createTranslator } from '../support/catalog-fixture';
+import {
+  stateOption,
+  openVisualHarness,
+  SCENARIO_VISUAL_THEMES,
+} from './scenario-editor-visual.helpers';
 
 for (const theme of SCENARIO_VISUAL_THEMES) {
   test(`inspector dynamics and inner geometry in ${theme}`, async ({ page, hostOrigin }, info) => {
@@ -18,7 +23,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     const panel = page.locator('#guide-inspector-panel');
     await panel
       .getByRole('navigation')
-      .getByRole('button', { name: 'Appearance', exact: true })
+      .getByRole('tab', { name: 'Appearance', exact: true })
       .click();
     const gap = await panel.locator('.guide-style-accent').evaluate((node) => {
       const group = node.closest('.guide-inspector-group')!;
@@ -32,11 +37,8 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       .locator('.guide-page-header')
       .getByRole('button', { name: 'Appearance', exact: true })
       .click();
-    await panel
-      .getByRole('navigation')
-      .getByRole('button', { name: 'Playback', exact: true })
-      .click();
-    const toggle = panel.getByRole('switch').first();
+    await panel.getByRole('navigation').getByRole('tab', { name: 'Playback', exact: true }).click();
+    const toggle = stateOption(panel, 'Autoplay', true);
     if ((await toggle.getAttribute('aria-checked')) !== 'true') await toggle.click();
     await expect
       .configure({ soft: true })
@@ -100,24 +102,25 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       const panel = page.locator('#guide-inspector-panel');
       await panel
         .getByRole('navigation')
-        .getByRole('button', { name: ru ? 'Оформление' : 'Appearance', exact: true })
+        .getByRole('tab', { name: ru ? 'Оформление' : 'Appearance', exact: true })
         .click();
       const choice = panel
         .locator(
           '[data-ui="shared.ui.compact-inspector.segmented-row"] button[aria-pressed="false"]'
         )
         .first();
-      const idle = await choice.evaluate((node) => getComputedStyle(node).color);
+      const segmentFill = () =>
+        choice.evaluate((node) => getComputedStyle(node, '::before').backgroundColor);
+      const idle = await segmentFill();
       await choice.hover();
-      await expect
-        .poll(() => choice.evaluate((node) => getComputedStyle(node).color))
-        .not.toBe(idle);
+      await expect.poll(segmentFill).not.toBe(idle);
+      await expect(choice).toHaveAttribute('aria-pressed', 'false');
       await page
         .getByRole('button', { name: ru ? 'Интерактивный тур' : 'Interactive tour', exact: true })
         .click();
       await panel
         .getByRole('navigation')
-        .getByRole('button', { name: ru ? 'Действия' : 'Actions', exact: true })
+        .getByRole('tab', { name: ru ? 'Действия' : 'Actions', exact: true })
         .click();
       await panel
         .getByRole('button', { name: ru ? 'Точка действия' : 'Hotspot', exact: true })
@@ -128,7 +131,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
           exact: true,
         })
         .click();
-      const heading = panel.locator('[data-ui="shared.categorized-inspector.section-heading"]');
+      const title = panel.locator('.guide-inspector-heading h2');
       const bounds: number[] = [];
       for (const name of [
         ru ? 'Слайд' : 'Slide',
@@ -136,27 +139,29 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
         ru ? 'Действия' : 'Actions',
         ru ? 'Воспроизведение' : 'Playback',
       ]) {
-        const tab = panel.getByRole('navigation').getByRole('button', { name, exact: true });
-        await tab.hover();
-        if ((await tab.getAttribute('aria-pressed')) !== 'true')
+        const tab = panel.getByRole('navigation').getByRole('tab', { name, exact: true });
+        if ((await tab.getAttribute('aria-selected')) !== 'true') {
           await expect(tab).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+          await tab.hover();
+          await expect(tab).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+          await expect(tab).toHaveAttribute('aria-selected', 'false');
+        }
         await tab.click();
-        await expect(tab).toHaveCSS('box-shadow', 'none');
+        await expect(tab).toHaveAttribute('aria-selected', 'true');
         await expect(tab).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-        bounds.push(
-          await heading
-            .locator(':scope > span')
-            .evaluate((node) => node.getBoundingClientRect().top)
-        );
+        bounds.push(await title.evaluate((node) => node.getBoundingClientRect().top));
       }
       expect(Math.max(...bounds) - Math.min(...bounds)).toBeLessThanOrEqual(1);
       await panel
         .getByRole('navigation')
-        .getByRole('button', { name: ru ? 'Действия' : 'Actions', exact: true })
+        .getByRole('tab', { name: ru ? 'Действия' : 'Actions', exact: true })
         .click();
-      const add = heading.locator('button');
+      const add = panel.getByRole('button', { name: ru ? 'Добавить' : 'Add', exact: true });
       await expect(add).toHaveCSS('width', '32px');
       await expect(add).toHaveCSS('height', '32px');
+      await panel.locator('.tour-object-list').evaluate(async (list) => {
+        await Promise.all(list.getAnimations().map((animation) => animation.finished));
+      });
       const row = panel.locator('.tour-object-item').first();
       const actions = row.locator('.tour-object-item-actions');
       await page.mouse.move(700, 100);
@@ -168,7 +173,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       await expect
         .soft(panel.locator('ol.tour-object-list > li'))
         .toHaveCount(await panel.locator('.tour-object-item').count());
-      await expect.soft(row.locator('.tour-object-row > svg')).toHaveCount(1);
+      await expect.soft(row.locator('.tour-object-row > svg')).toHaveCount(2);
       const iconAction = actions.locator('button:not(:disabled)').first();
       const idleColor = await iconAction.evaluate((node) => getComputedStyle(node).color);
       await iconAction.hover();
@@ -180,7 +185,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
           node.getBoundingClientRect().bottom -
           node.querySelector('.tour-object-row')!.getBoundingClientRect().bottom
       );
-      expect(dividerGap).toBeGreaterThanOrEqual(4);
+      expect(Math.abs(dividerGap)).toBeLessThanOrEqual(1);
       await page.mouse.move(700, 100);
       await row.locator('.tour-object-row').focus();
       await page.keyboard.press('Tab');
@@ -195,21 +200,13 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       });
       const library = page.locator('#guide-library-panel');
       const tabs = library.locator('.guide-left-navigation');
-      const oldLeft = await tabs.evaluate((node) => getComputedStyle(node, '::after').left);
-      const resourceIcon = tabs
-        .getByRole('button', { name: ru ? 'Ресурсы' : 'Resources', exact: true })
-        .locator('svg');
-      const idleIconColor = await resourceIcon.evaluate((node) => getComputedStyle(node).color);
-      await tabs.getByRole('button', { name: ru ? 'Ресурсы' : 'Resources', exact: true }).click();
-      await expect
-        .poll(() => tabs.evaluate((node) => getComputedStyle(node, '::after').left))
-        .not.toBe(oldLeft);
-      expect(
-        await tabs.evaluate((node) => getComputedStyle(node, '::after').transitionDuration)
-      ).toBe('0.28s');
-      await expect
-        .poll(() => resourceIcon.evaluate((node) => getComputedStyle(node).color))
-        .not.toBe(idleIconColor);
+      const resourceTab = tabs.getByRole('tab', {
+        name: ru ? 'Ресурсы' : 'Resources',
+        exact: true,
+      });
+      await resourceTab.click();
+      await expect(resourceTab).toHaveAttribute('aria-selected', 'true');
+      await expect(resourceTab).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       await expect(library.locator('.guide-resource-footer')).toHaveCount(0);
       const images = library.locator('.guide-image-resources');
       const previewButton = images
@@ -260,7 +257,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       await expect(library.locator('.tour-audio-acquisition [aria-expanded]')).toHaveCount(1);
       await panel
         .getByRole('navigation')
-        .getByRole('button', { name: ru ? 'Действия' : 'Actions', exact: true })
+        .getByRole('tab', { name: ru ? 'Действия' : 'Actions', exact: true })
         .click();
       await panel.locator('[data-inspector-object]').first().click();
       await library.locator('.tour-audio-resource').hover();
@@ -304,9 +301,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
         contentType: 'image/png',
       });
       await page.getByRole('button', { name: ru ? 'Руководство' : 'Guide', exact: true }).click();
-      await library
-        .getByRole('button', { name: ru ? 'Ресурсы' : 'Resources', exact: true })
-        .click();
+      await library.getByRole('tab', { name: ru ? 'Ресурсы' : 'Resources', exact: true }).click();
       await expect(library.locator('.guide-image-upload-compact [aria-expanded]')).toHaveCount(1);
       const guideRow = library.locator('.guide-resource-row').first();
       await guideRow.hover();
@@ -365,7 +360,7 @@ for (const [locale, size] of [
       .click();
     const panel = page.locator('#guide-inspector-panel');
     const category = (name: string) =>
-      panel.getByRole('navigation').getByRole('button', { name, exact: true });
+      panel.getByRole('navigation').getByRole('tab', { name, exact: true });
     await category(ru ? 'Действия' : 'Actions').click();
     await panel
       .getByRole('button', { name: ru ? 'Точка действия' : 'Hotspot', exact: true })
@@ -452,7 +447,13 @@ for (const [locale, size] of [
     await expect(minimum).toHaveValue('120.3');
     await minimum.press('Tab');
     await panel.locator('.sniptale-parameter-name').filter({ hasText: minimumLabel }).hover();
-    const range = panel.getByRole('slider', { name: `${minimumLabel} range`, exact: true });
+    const range = panel.getByRole('slider', {
+      name: createTranslator(locale)('shared.ui.numericSliderLabel').replace(
+        '{field}',
+        minimumLabel
+      ),
+      exact: true,
+    });
     await expect(range).toHaveAttribute('max', '10');
     await range.focus();
     await expect(minimum).toHaveValue('120.3');

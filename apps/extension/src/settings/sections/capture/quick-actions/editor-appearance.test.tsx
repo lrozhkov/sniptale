@@ -223,6 +223,22 @@ async function uploadIcon(file: File) {
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
 }
+it('saves the chosen original scale while editing other header fields', async () => {
+  await click('settings.quickActions.appearanceHeader');
+  expect(
+    container.querySelector<HTMLSelectElement>('[aria-label="windowHeader.scale"]')?.value
+  ).toBe('auto');
+  await field('windowHeader.scale', 'original');
+  await click('windowHeader.application');
+  await click('windowHeader.dark');
+  await click('common.actions.save');
+  const saved = mocks.persist.mock.calls[0]?.[0] as QuickAction[];
+  expect(saved[0]?.appearance?.header).toMatchObject({
+    kind: 'application',
+    theme: 'dark',
+    scaleMode: 'original',
+  });
+});
 it('edits explicit header sources and a local icon without losing the accepted draft', async () => {
   await click('settings.quickActions.appearanceHeader');
   await field('settings.quickActions.appearanceTitleSource', 'static');
@@ -249,7 +265,14 @@ it('edits explicit header sources and a local icon without losing the accepted d
     'windowHeader.fileUnavailable'
   );
   expect(draft.appearance?.header?.faviconDataUrl).toBe('data:image/png;base64,aWNvbg==');
-  await click('settings.quickActions.appearanceIconEnabled');
+  await act(async () => {
+    const group = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        '[data-ui="shared.ui.compact-inspector.state-choice"]'
+      )
+    ).find((node) => node.textContent?.includes('settings.quickActions.appearanceIconEnabled'));
+    group?.querySelector<HTMLButtonElement>('button[aria-checked="false"]')?.click();
+  });
   expect(draft.appearance?.header?.faviconEnabled).toBe(false);
   expect(draft.appearance?.header?.faviconDataUrl).toBeUndefined();
   expect(mocks.persist).not.toHaveBeenCalled();
@@ -318,7 +341,16 @@ it('retains background controls and the previous image after intake refusal', as
 });
 it('edits caption placement, selected metadata and style without saving on navigation', async () => {
   await click('settings.quickActions.appearanceInformation');
-  await click('settings.quickActions.appearanceInformationEnabled');
+  await act(async () => {
+    const group = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        '[data-ui="shared.ui.compact-inspector.state-choice"]'
+      )
+    ).find((node) =>
+      node.textContent?.includes('settings.quickActions.appearanceInformationEnabled')
+    );
+    group?.querySelector<HTMLButtonElement>('button[aria-checked="false"]')?.click();
+  });
   await field('settings.quickActions.appearancePosition', 'above');
   for (const input of Array.from(
     container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')

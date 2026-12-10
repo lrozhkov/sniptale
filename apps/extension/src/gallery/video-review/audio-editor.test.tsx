@@ -8,10 +8,12 @@ import { ReviewSceneAudio } from './scene-inspector';
 import { ReviewAudioClipEditor, ReviewAudioInspectorSection } from './audio-editor';
 import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 import type { QuickEditAudioClip } from '../../features/video/review/advanced/types';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { ReviewIntervalMap } from './interval-timing';
 
 vi.mock('../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../platform/i18n')>()),
-  translate: (key: string) => key,
+  translate: (key: string) => (key === 'gallery.videoReview.intervalSeconds' ? '{value} s' : key),
 }));
 
 let root: Root;
@@ -51,6 +53,41 @@ const renderEditor = (clip: QuickEditAudioClip) => {
     host.querySelector<HTMLInputElement>(`[aria-label="gallery.videoReview.${key}"]`)!;
   return { field };
 };
+
+it('shows held Music source placement and its audible duration after Cut', async () => {
+  const map = buildReviewTimeMap(10, [
+    { id: 'cut', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+  ]);
+  const clip: QuickEditAudioClip = {
+    ...createQuickEditAudioClip({
+      id: 'held',
+      assetId: 'asset',
+      timelineStart: 3,
+      duration: 4,
+      endMax: 10,
+    }),
+    timeDomain: 'result',
+    freezePlacement: [{ start: 3, end: 7, offset: 0, rate: 1 }],
+  };
+  await act(async () =>
+    root.render(
+      <ReviewIntervalMap value={map}>
+        <ReviewAudioClipEditor
+          clip={clip}
+          lane="music"
+          busy={false}
+          onPatch={onPatch}
+          onDelete={onDelete}
+        />
+      </ReviewIntervalMap>
+    )
+  );
+  const range = host.querySelector('[data-ui="gallery.videoReview.intervalRange"]')!;
+  expect(range.getAttribute('title')).toBe('gallery.videoReview.sourceInterval: 3.0 – 7.0');
+  expect(
+    host.querySelector('[data-ui="gallery.videoReview.intervalResult"]')?.textContent
+  ).toContain('3 s');
+});
 
 it('patches volume and fades from numeric fields', () => {
   const clip = createQuickEditAudioClip({

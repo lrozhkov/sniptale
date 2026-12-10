@@ -1,3 +1,6 @@
+import { createVideoClip } from '../../features/video/project/timeline/project-meta.test.helpers';
+import { scaleClipPlaybackWindow } from '../../features/video/project/timeline/rate';
+import { createNativePreviewSourceDemand } from './native-composition/source-frames';
 import { expect, it, vi } from 'vitest';
 import { VideoSample } from 'mediabunny';
 import {
@@ -465,4 +468,246 @@ it('starts a cold strict endpoint before a keyframe that SDK timestamp rounding 
   expect(starts).toEqual([2.099]);
   lease?.release();
   provider.dispose();
+});
+
+it.each([
+  ['first', 0.3],
+  ['last', 0.9],
+] as const)(
+  'selects the %s retained PTS when the nominal floor precedes an authored range',
+  async (fallback, expected) => {
+    const f = fixture();
+    const body = await f.provider.acquire([demand(0.12)], signal());
+    const lease = await f.provider.acquire(
+      [
+        {
+          id: 'terminal',
+          url: 'blob:source',
+          time: 0.2,
+          rangeStart: 0.15,
+          rangeEnd: 0.95,
+          rangeFallback: fallback,
+        },
+      ],
+      signal()
+    );
+    expect(binding(lease)).toMatchObject({ timestamp: expected, target: 0.2 });
+    expect(binding(body)).toMatchObject({ timestamp: 0.1 });
+    expect(f.open).toHaveBeenCalledOnce();
+    f.provider.dispose();
+    expect(f.clones.map((s) => vi.mocked(s.close).mock.calls.length)).toEqual([0, 0]);
+    body?.release();
+    lease?.release();
+    expect(f.clones.map((s) => vi.mocked(s.close).mock.calls.length)).toEqual([1, 1]);
+  }
+);
+
+it.each(['first', 'last'] as const)(
+  'retains a legal nominal PTS instead of forcing the %s endpoint',
+  async (fallback) => {
+    const f = fixture();
+    const lease = await f.provider.acquire(
+      [
+        {
+          id: 'terminal',
+          url: 'blob:source',
+          time: 0.45,
+          rangeStart: 0.15,
+          rangeEnd: 0.95,
+          rangeFallback: fallback,
+        },
+      ],
+      signal()
+    );
+    expect(binding(lease)).toMatchObject({ timestamp: 0.3, target: 0.45 });
+    lease?.release();
+    f.provider.dispose();
+  }
+);
+
+it.each(['first', 'last'] as const)(
+  'refuses a retained range with no actual PTS (%s)',
+  async (fallback) => {
+    const f = fixture();
+    await expect(
+      f.provider.acquire(
+        [
+          {
+            id: 'terminal',
+            url: 'blob:source',
+            time: 0.2,
+            rangeStart: 0.15,
+            rangeEnd: 0.25,
+            rangeFallback: fallback,
+          },
+        ],
+        signal()
+      )
+    ).rejects.toThrow('Preview source frame is unavailable.');
+    f.provider.dispose();
+  }
+);
+
+it('retains the last authored PTS at an exact interior or physical endpoint', async () => {
+  const f = fixture();
+  for (const bound of [0.9, 1]) {
+    const lease = await f.provider.acquire(
+      [
+        {
+          id: 'terminal',
+          url: 'blob:source',
+          time: bound,
+          rangeStart: 0.15,
+          rangeEnd: bound,
+          rangeFallback: 'last',
+        },
+      ],
+      signal()
+    );
+    expect(binding(lease)).toMatchObject({ timestamp: bound === 0.9 ? 0.3 : 0.9, target: bound });
+    lease?.release();
+  }
+  expect(f.open).toHaveBeenCalledOnce();
+  f.provider.dispose();
+});
+
+it.each([
+  { time: 0.299999, start: 0.15, end: 0.95, fallback: 'last', expected: 0.9 },
+  { time: 0.299999, start: 0, end: 0.95, fallback: 'first', expected: 0.1 },
+  { time: 0.3 - Number.EPSILON / 4, start: 0.15, end: 0.95, fallback: 'last', expected: 0.3 },
+  { time: 1, start: 0, end: 1.5, fallback: 'first', expected: 0.9 },
+  { time: 1.2, start: 0, end: 1.5, fallback: 'first', expected: 0.9 },
+] as const)('uses the export packet floor for a retained cut at $time ($fallback)', async (row) => {
+  const f = fixture();
+  Object.assign(f.stream, { timeResolution: 1000 });
+  try {
+    const lease = await f.provider.acquire(
+      [
+        {
+          id: 'terminal',
+          url: 'blob:source',
+          time: row.time,
+          rangeStart: row.start,
+          rangeEnd: row.end,
+          rangeFallback: row.fallback,
+        },
+      ],
+      signal()
+    );
+    try {
+      expect(binding(lease)).toMatchObject({ timestamp: row.expected, target: row.time });
+    } finally {
+      lease?.release();
+    }
+  } finally {
+    f.provider.dispose();
+  }
+});
+
+it.each([undefined, 'first'] as const)(
+  'uses the last retained picture after retiming a 1.5-second hold to 1.25x (%s)',
+  async (fallback) => {
+    const clip = createVideoClip({
+      startTime: 0,
+      sourceStart: 0,
+      sourceDuration: 1.5,
+      duration: 3,
+      playbackRate: 1.25,
+      playbackWindow: scaleClipPlaybackWindow({ offset: 0, holdAt: 1.5 }, 1 / 1.25),
+    });
+    const request = createNativePreviewSourceDemand(clip, 2, 'terminal', 'blob:source', fallback);
+    const { provider } = fixture([0, 0.9, 1.4, 1.5, 1.9], 2);
+    try {
+      const lease = await provider.acquire([request], signal());
+      expect(binding(lease)).toMatchObject({ timestamp: 1.4, target: 1.5 });
+      lease?.release();
+    } finally {
+      provider.dispose();
+    }
+  }
+);
+
+it.each([undefined, 'first', 'last'] as const)(
+  'holds the original exclusive trim end for a transferred bookend (%s)',
+  async (fallback) => {
+    const trim = { start: 0.58, end: 1.7 };
+    const duration = trim.end - trim.start;
+    const clip = createVideoClip({
+      sourceStart: trim.start,
+      sourceDuration: duration,
+      duration: 34 / 30,
+      playbackWindow: { offset: 0, holdAt: duration },
+    });
+    const f = fixture([0, 0.5, 0.6, 1.5, 1.6, 1.7, 1.8], 2);
+    Object.assign(f.stream, { timeResolution: 1000 });
+    try {
+      const input = createNativePreviewSourceDemand(
+        clip,
+        27 / 24,
+        'terminal',
+        'blob:source',
+        fallback,
+        30
+      );
+      const lease = await f.provider.acquire([input], signal());
+      try {
+        expect(binding(lease)).toMatchObject({ timestamp: 1.6, nextTimestamp: trim.end });
+        expect(input.rangeEnd).toBe(trim.end);
+      } finally {
+        lease?.release();
+      }
+    } finally {
+      f.provider.dispose();
+    }
+  }
+);
+
+it('retains a genuinely off-clock exclusive edge and corrects a camera-offset trim on the media clock', async () => {
+  const f = fixture([1.5, 1.6, 1.7, 1.8], 2);
+  Object.assign(f.stream, { timeResolution: 1000 });
+  for (const [sourceStart, duration, cameraOffset, expected] of [
+    [0.58, 1.7000001 - 0.58, 0, 1.7],
+    [0, 1.7000000000000002, 0, 1.7],
+    [0.78, 1.12, 0.2, 1.6],
+  ] as const) {
+    const clip = createVideoClip({
+      sourceStart,
+      sourceDuration: duration,
+      duration: 3,
+      playbackWindow: { offset: 0, holdAt: duration },
+      cameraTiming: { offsetSeconds: cameraOffset, transitions: 'bounded' },
+    });
+    const input = createNativePreviewSourceDemand(clip, 2, 'terminal', 'blob:source', 'last', 30);
+    const lease = await f.provider.acquire([input], signal());
+    try {
+      expect(binding(lease).timestamp).toBe(expected);
+    } finally {
+      lease?.release();
+    }
+  }
+  f.provider.dispose();
+});
+
+it('reuses the exclusive last picture on the container grid when the nominal cut rounds up', async () => {
+  const f = fixture([0, 2.8, 2.9, 3, 3.1], 4);
+  Object.assign(f.stream, { timeResolution: 1000 });
+  const args = {
+    id: 'terminal',
+    url: 'blob:source',
+    cursor: 'clip:left',
+    time: 2.9999999999999996,
+    rangeStart: 0,
+    rangeEnd: 3,
+    rangeFallback: 'last' as const,
+  };
+  try {
+    for (let i = 0; i < 5; i++) {
+      const lease = await f.provider.acquire([args], signal());
+      expect(binding(lease)).toMatchObject({ timestamp: 2.9, nextTimestamp: 3 });
+      lease?.release();
+    }
+    expect(f.starts).toHaveLength(1);
+  } finally {
+    f.provider.dispose();
+  }
 });

@@ -41,12 +41,14 @@ export function GuideResources({
   project,
   images,
   onSelect,
+  selectedStepId,
   disabled,
   t,
 }: {
   project: GuideProject;
   images: Record<string, string | null>;
   onSelect: (id: string) => void;
+  selectedStepId?: string | null;
   disabled: boolean;
   t: Translate;
 }) {
@@ -72,7 +74,12 @@ export function GuideResources({
         <p className="guide-inspector-hint">{t('scenario.editor.guideNoResources')}</p>
       )}
       {groups.map(({ assetId, first, uses }) => (
-        <div key={assetId} className="guide-resource-row" data-resource-id={assetId}>
+        <div
+          key={assetId}
+          className="guide-resource-row"
+          data-resource-id={assetId}
+          data-resource-in-use={uses.some(({ item }) => item.id === selectedStepId) || undefined}
+        >
           <GuideResourceTarget
             type="button"
             className="guide-resource-main"

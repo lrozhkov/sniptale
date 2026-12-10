@@ -57,7 +57,11 @@ import {
   createReviewFragment,
   type ReviewFragmentSelection,
 } from '../../features/video/review/fragment';
-import { buildReviewCameraTimeMap, buildReviewTimeMap } from '../../features/video/review/timeline';
+import {
+  buildReviewAudioTimeMap,
+  buildReviewCameraTimeMap,
+  buildReviewTimeMap,
+} from '../../features/video/review/timeline';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import {
   buildQuickEditAudioPlan,
@@ -134,6 +138,7 @@ export async function buildReviewExportClipPlan(
     advanced: QuickEditAdvancedState;
     fragmentOffset: number;
     sourceMap?: ReturnType<typeof buildReviewTimeMap>;
+    originalTimeline?: Omit<NonNullable<ReviewExportClipPlan['originalTimeline']>, 'offset'>;
     signal: AbortSignal;
     readProjectAsset: (assetId: string) => Promise<Blob | null>;
     /** Main-output interval required by an unpublished preview; null excludes all main clips. */
@@ -150,7 +155,8 @@ export async function buildReviewExportClipPlan(
   }
 ): Promise<ReviewExportClipPlan> {
   const effective = resolveQuickEditEffectiveState(args.advanced);
-  if (hasReviewAudioProcessing(effective.originalAudio.audioProcessing) && !args.sourceMap)
+  const originalSegments = args.originalTimeline?.segments ?? args.sourceMap;
+  if (hasReviewAudioProcessing(effective.originalAudio.audioProcessing) && !originalSegments)
     throw new Error('Processed original audio requires its full source map.');
   const entries = buildQuickEditAudioPlan(effective)
     .map((entry) => ({
@@ -223,13 +229,16 @@ export async function buildReviewExportClipPlan(
       ...(recordingAction ? { recordingAction } : {}),
       ...(hasReviewAudioProcessing(effective.originalAudio.audioProcessing) &&
       effective.originalAudio.audioProcessing &&
-      args.sourceMap
+      originalSegments
         ? {
             originalProcessing: {
               configuration: structuredClone(effective.originalAudio.audioProcessing),
-              segments: structuredClone(args.sourceMap),
+              segments: structuredClone(originalSegments),
             },
           }
+        : {}),
+      ...(args.originalTimeline
+        ? { originalTimeline: { ...args.originalTimeline, offset: args.fragmentOffset } }
         : {}),
       originalVolume: effective.originalAudio.volume,
       ...(effective.originalAudio.ranges ? { originalRanges: effective.originalAudio.ranges } : {}),
@@ -329,14 +338,18 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
     reviewDocumentBaseline(workspace)
   );
   // Content flows through history ops; ui chrome stays with the whole-state record.
+  const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, workspace.advanced.ui.mode);
+  const fullMap = buildReviewTimeMap(index.duration, effectiveEdits);
+  const audioMap = buildReviewAudioTimeMap(index.duration, effectiveEdits, fullMap);
   const advanced = {
     ui: workspace.advanced.ui,
     ...document.advancedContent,
+    focusTimeline: fullMap,
     ...(document.advancedContent.webcam
       ? { cameraTimeline: buildReviewCameraTimeMap(index.duration, document.edits) }
       : {}),
+    ...(audioMap ? { audioTimeline: audioMap } : {}),
   };
-  const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, advanced.ui.mode);
   const fragment = args.selection
     ? createReviewFragment({
         selection: args.selection,
@@ -354,7 +367,8 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
   const includeBookends = !fragment;
   const edits = [...(fragment?.edits ?? effectiveEdits)];
   const renderSettings = advanced.ui.mode === 'advanced' ? args.renderSettings : undefined;
-  const fullMap = buildReviewTimeMap(index.duration, effectiveEdits);
+  const originalTimeline =
+    audioMap && index.audioCodec ? { segments: audioMap, edits: effectiveEdits } : undefined;
   const actionPlan = buildReviewActionAudioPlan({
     markers: projectReviewTelemetry(
       original.telemetry ?? { actionEvents: [], signals: [], cursorTrack: null },
@@ -412,6 +426,7 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
     renderSettings,
     document: { ...document, edits },
     advanced,
+    originalAudioTimelineIndependent: originalTimeline !== undefined,
     videoCopyBoundaries: index.boundaries,
     actionAudioPresent,
   });
@@ -460,6 +475,7 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
     plan,
     fragmentOffset,
     fullMap,
+    originalTimeline,
     action: actionAudioPresent && !recordingAudioRequest ? action : undefined,
     recordingAudioRequest,
     actionBounds: action.bounds,
@@ -545,6 +561,7 @@ async function exportWithRetainedResources(
             advanced,
             fragmentOffset,
             sourceMap: prepared.fullMap,
+            ...(prepared.originalTimeline ? { originalTimeline: prepared.originalTimeline } : {}),
             signal,
             readProjectAsset: deps.readProjectAsset,
             ...(prepared.action ? { action: prepared.action } : {}),

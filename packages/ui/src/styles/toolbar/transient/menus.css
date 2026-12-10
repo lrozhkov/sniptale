@@ -109,8 +109,23 @@
 .sniptale-toolbar-root
   .sniptale-full-page-wrapper
   .sniptale-btn:focus-visible:not([data-focus-restoration='pointer']) {
-  outline: 2px solid var(--sniptale-color-text-primary);
+  outline: 2px solid var(--sniptale-color-focus-ring);
   outline-offset: 1px;
+}
+
+[data-sniptale-input-modality='pointer']
+  .sniptale-toolbar-root
+  .sniptale-full-page-wrapper
+  .sniptale-btn:focus-visible,
+:host([data-sniptale-input-modality='pointer'])
+  .sniptale-toolbar-root
+  .sniptale-full-page-wrapper
+  .sniptale-btn:focus-visible,
+.sniptale-toolbar-root
+  .sniptale-full-page-wrapper
+  .sniptale-btn[data-focus-restoration='pointer']:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 .sniptale-toolbar-root .sniptale-full-page-chevron[aria-expanded='true'] svg {

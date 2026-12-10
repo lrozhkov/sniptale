@@ -1,8 +1,29 @@
-import { ActiveSelection, Group, util, type Canvas, type FabricObject } from 'fabric';
+import {
+  ActiveSelection,
+  Group,
+  util,
+  type Canvas,
+  type FabricImage,
+  type FabricObject,
+} from 'fabric';
 
 import { convertBackgroundDuplicateToAnnotation } from '../../../background';
-import { createObjectLabel, CUSTOM_JSON_PROPS, isSourceObject } from '../../../../document/model';
+import {
+  createObjectLabel,
+  CUSTOM_JSON_PROPS,
+  isBackgroundObject,
+  isSourceObject,
+} from '../../../../document/model';
 import { parseScenarioBlurMetadata } from '../../../../document/scenario-blur-metadata';
+import {
+  createRasterEffectProjectionBudget,
+  isEditorRasterObject,
+  prepareStoredRasterEffects,
+} from '../../../layer-effects/raster-effects';
+import {
+  restoreRasterPixelProjection,
+  setRasterPixelSource,
+} from '../../../../raster-editing/pixel-projection';
 import { getMutableEditorSelection } from './active-selection';
 import { bindClonedVectorResources, collectSelectionVectorDefinitions } from './vector-resources';
 import {
@@ -49,10 +70,25 @@ async function cloneEditorSelectionObject(args: {
   nextLabelIndex: (type: string) => number;
   prepareObject: (object: FabricObject) => void;
   frameOrdering: number;
+  reserve: (image: FabricImage) => void;
 }): Promise<FabricObject> {
-  const clone = await args.object.clone([...CUSTOM_JSON_PROPS]);
-  if (args.object.group || args.object.parent)
+  const rasterizedBackground =
+    isBackgroundObject(args.object) &&
+    (args.object.sniptaleRasterTiles || (args.object.sniptaleBackgroundBlurAmount ?? 0) > 0);
+  const clone = rasterizedBackground
+    ? args.object.cloneAsImage({})
+    : await args.object.clone([...CUSTOM_JSON_PROPS]);
+  if (rasterizedBackground && isEditorRasterObject(clone)) {
+    setRasterPixelSource(clone, clone.getSrc());
+    // The duplicate is an independent annotation of the accepted background projection.
+    const { left, top } = args.object.getBoundingRect();
+    clone.set({ originX: 'left', originY: 'top', left, top });
+    clone.sniptaleType = 'image';
+    clone.sniptaleRole = 'annotation';
+    clone.sniptaleContentLocked = false;
+  } else if (args.object.group || args.object.parent) {
     util.applyTransformToObject(clone, args.object.calcTransformMatrix());
+  }
   clone.set({
     left: (clone.left ?? 0) + 24,
     top: (clone.top ?? 0) + 24,
@@ -90,8 +126,15 @@ async function cloneEditorSelectionObject(args: {
     clone.sniptaleType ?? 'image',
     args.nextLabelIndex(clone.sniptaleType ?? 'image')
   );
-  args.prepareObject(clone);
-  return clone;
+  try {
+    await restoreRasterPixelProjection(clone, new Map());
+    await prepareStoredRasterEffects(clone, args.reserve);
+    args.prepareObject(clone);
+    return clone;
+  } catch (error) {
+    clone.dispose();
+    throw error;
+  }
 }
 
 export async function duplicateEditorSelection(options: {
@@ -111,6 +154,7 @@ export async function duplicateEditorSelection(options: {
 
   const parent = activeObjects[0]?.parent;
   const clones: FabricObject[] = [];
+  const reserve = createRasterEffectProjectionBudget(canvas.getObjects?.() ?? activeObjects);
   let frameOrdering =
     Math.max(
       -1,
@@ -118,15 +162,21 @@ export async function duplicateEditorSelection(options: {
         (object) => readFrameAnnotationSnapshot(object)?.ordering ?? -1
       )
     ) + 1;
-  for (const object of activeObjects) {
-    const clone = await cloneEditorSelectionObject({
-      nextLabelIndex,
-      object,
-      prepareObject,
-      frameOrdering,
-    });
-    if (readFrameAnnotationSnapshot(clone)) frameOrdering += 1;
-    clones.push(clone);
+  try {
+    for (const object of activeObjects) {
+      const clone = await cloneEditorSelectionObject({
+        nextLabelIndex,
+        object,
+        prepareObject,
+        frameOrdering,
+        reserve,
+      });
+      if (readFrameAnnotationSnapshot(clone)) frameOrdering += 1;
+      clones.push(clone);
+    }
+  } catch (error) {
+    clones.forEach((clone) => clone.dispose());
+    throw error;
   }
   await bindClonedVectorResources(clones, definitions);
   if (
@@ -151,6 +201,12 @@ export async function duplicateEditorSelection(options: {
       activeObjects.some((object) => object.parent !== parent)
     )
       return;
+  }
+  try {
+    createRasterEffectProjectionBudget([...(canvas.getObjects?.() ?? activeObjects), ...clones]);
+  } catch (error) {
+    clones.forEach((clone) => clone.dispose());
+    throw error;
   }
   clones.forEach((clone) => (parent ?? canvas).add(clone));
   const [singleClone] = clones;

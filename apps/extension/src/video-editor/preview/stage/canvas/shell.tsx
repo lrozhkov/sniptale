@@ -1,3 +1,4 @@
+import type { VideoEditorPlaybackTimeSource } from '../../../contracts/controller-store';
 import React from 'react';
 import type { PreviewStageAlternateView } from '../types';
 import { Expand, Minimize2 } from 'lucide-react';
@@ -6,7 +7,6 @@ import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import type { VideoEditorPlaybackRange } from '../../../interaction/playback/range';
 import { PreviewStageFullscreenTransport, useFullscreenPreviewPan } from './fullscreen';
 import type {
-  VideoEditorPreviewMode,
   VideoPreviewRenderer,
   VideoEditorPreviewFrameRate,
   VideoEditorPreviewRasterPreset,
@@ -30,13 +30,13 @@ export interface PreviewStageShellLayoutProps {
   headerActions?: React.ReactNode;
   children: React.ReactNode;
   currentTime: number;
+  playbackTime?: VideoEditorPlaybackTimeSource | undefined;
   duration: number;
   isFullscreen: boolean;
   isPlaying: boolean;
   playbackRange: VideoEditorPlaybackRange | null;
   onCloseFullscreen?: () => void;
   onOpenFullscreen?: () => void;
-  onPreviewModeChange?: (mode: VideoEditorPreviewMode) => void;
   onPreviewRendererChange?: ((renderer: VideoPreviewRenderer) => void) | undefined;
   onPreviewPreferencesRetry?: () => void;
   onPreviewFrameRateChange?: ((frameRate: VideoEditorPreviewFrameRate) => void) | undefined;
@@ -44,7 +44,6 @@ export interface PreviewStageShellLayoutProps {
   onPreviewZoomChange?: (zoom: VideoEditorPreviewZoom) => void;
   onSeek?: (time: number) => void;
   onTogglePlay?: () => void;
-  previewMode?: VideoEditorPreviewMode;
   previewRenderer?: VideoPreviewRenderer | undefined;
   previewPreferencesSaveFailed?: boolean;
   previewFrameRate?: VideoEditorPreviewFrameRate | undefined;
@@ -55,13 +54,11 @@ export interface PreviewStageShellLayoutProps {
 
 type PreviewStageControlSource = Pick<
   PreviewStageShellLayoutProps,
-  | 'onPreviewModeChange'
   | 'onPreviewRendererChange'
   | 'onPreviewPreferencesRetry'
   | 'onPreviewFrameRateChange'
   | 'onPreviewRasterPresetChange'
   | 'onPreviewZoomChange'
-  | 'previewMode'
   | 'previewRenderer'
   | 'previewPreferencesSaveFailed'
   | 'previewFrameRate'
@@ -71,13 +68,11 @@ type PreviewStageControlSource = Pick<
 >;
 
 interface ResolvedPreviewStageControls {
-  onPreviewModeChange: (mode: VideoEditorPreviewMode) => void;
   onPreviewRendererChange: (renderer: VideoPreviewRenderer) => void;
   onPreviewPreferencesRetry: () => void;
   onPreviewFrameRateChange?: ((frameRate: VideoEditorPreviewFrameRate) => void) | undefined;
   onPreviewRasterPresetChange: (preset: VideoEditorPreviewRasterPreset) => void;
   onPreviewZoomChange: (zoom: VideoEditorPreviewZoom) => void;
-  previewMode: VideoEditorPreviewMode;
   previewRenderer: VideoPreviewRenderer;
   previewPreferencesSaveFailed: boolean;
   previewFrameRate?: VideoEditorPreviewFrameRate | undefined;
@@ -90,13 +85,11 @@ export function resolvePreviewStageControls(
   props: PreviewStageControlSource
 ): ResolvedPreviewStageControls {
   return {
-    onPreviewModeChange: props.onPreviewModeChange ?? (() => undefined),
     onPreviewRendererChange: props.onPreviewRendererChange ?? (() => undefined),
     onPreviewPreferencesRetry: props.onPreviewPreferencesRetry ?? (() => undefined),
     onPreviewFrameRateChange: props.onPreviewFrameRateChange ?? (() => undefined),
     onPreviewRasterPresetChange: props.onPreviewRasterPresetChange ?? (() => undefined),
     onPreviewZoomChange: props.onPreviewZoomChange ?? (() => undefined),
-    previewMode: props.previewMode ?? 'live',
     previewRenderer: props.previewRenderer ?? 'gpu',
     previewPreferencesSaveFailed: props.previewPreferencesSaveFailed ?? false,
     previewFrameRate: props.previewFrameRate ?? 'project',
@@ -104,7 +97,7 @@ export function resolvePreviewStageControls(
     previewZoom: props.previewZoom ?? 'fit',
     previewStatus: props.previewStatus ?? {
       completedFrames: 0,
-      mode: props.previewMode ?? 'live',
+      mode: 'live',
       phase: 'idle',
       totalFrames: 0,
     },
@@ -180,10 +173,8 @@ function PreviewStageShellControls(
       </div>
       <div hidden={props.alternateActive}>
         <PreviewStageControls
-          mode={props.previewMode}
           renderer={props.previewRenderer}
           onRendererChange={props.onPreviewRendererChange}
-          onModeChange={props.onPreviewModeChange}
           onPreferencesRetry={props.onPreviewPreferencesRetry}
           onRasterPresetChange={props.onPreviewRasterPresetChange}
           onZoomChange={props.onPreviewZoomChange}
@@ -192,7 +183,6 @@ function PreviewStageShellControls(
           rasterPreset={props.previewRasterPreset}
           preferencesSaveFailed={props.previewPreferencesSaveFailed}
           zoom={props.previewZoom}
-          status={props.previewStatus}
         />
       </div>
       {!props.isFullscreen && props.headerActions}
@@ -210,13 +200,13 @@ type StageShellMainPaneProps = Pick<
   | 'headerActions'
   | 'alternateView'
   | 'currentTime'
+  | 'playbackTime'
   | 'duration'
   | 'isFullscreen'
   | 'isPlaying'
   | 'playbackRange'
   | 'onCloseFullscreen'
   | 'onOpenFullscreen'
-  | 'onPreviewModeChange'
   | 'onPreviewRendererChange'
   | 'onPreviewPreferencesRetry'
   | 'onPreviewFrameRateChange'
@@ -224,7 +214,6 @@ type StageShellMainPaneProps = Pick<
   | 'onPreviewZoomChange'
   | 'onSeek'
   | 'onTogglePlay'
-  | 'previewMode'
   | 'previewRenderer'
   | 'previewPreferencesSaveFailed'
   | 'previewFrameRate'
@@ -320,11 +309,9 @@ function StageShellFullscreenTransport(props: PreviewStageShellLayoutProps) {
     <PreviewStageFullscreenTransport
       zoom={props.previewZoom ?? 'fit'}
       onZoomChange={props.onPreviewZoomChange}
-      isPreparing={
-        props.previewStatus?.phase === 'preparing-frame-cache' ||
-        props.previewStatus?.phase === 'preparing-video-cache'
-      }
+      isPreparing={props.previewStatus?.phase === 'starting'}
       currentTime={props.currentTime}
+      playbackTime={props.playbackTime}
       duration={props.duration}
       isPlaying={props.isPlaying}
       playbackRange={props.playbackRange}

@@ -1,21 +1,27 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  VideoEditorPreviewMode,
   type VideoEditorPreviewPrepareOutcome,
   type VideoEditorPreviewPrepareRequest,
   type VideoEditorPreviewStatus,
 } from '../../../../contracts/preview-runtime';
 import type { PlaybackPreviewRuntime } from '../../../../interaction/playback/types';
-import type { PreparedCachedVideoPreview } from '../../../../preview/cache/types';
-import { createVideoPreviewRenderIdentity } from '../../../../preview/cache/revision';
 import type {
   PreviewAttemptOutcome,
   PreviewRuntimeAuthority,
   UsePreviewStagePlaybackPreviewRuntimeParams,
 } from './authority';
-import { buildPreviewCacheAttempt, resolvePreviewAttemptFreshness } from './cache-attempt';
 import { preparePreviewStagePlayback } from './prime';
+
+function resolvePreviewAttemptFreshness(
+  authority: PreviewRuntimeAuthority,
+  request: VideoEditorPreviewPrepareRequest,
+  revision: number
+): 'cancelled' | 'retry' | null {
+  if (request.signal.aborted || authority.generationRef.current !== request.generation)
+    return 'cancelled';
+  return authority.configurationRevisionRef.current === revision ? null : 'retry';
+}
 
 async function prepareRuntimeAttempt(
   authority: PreviewRuntimeAuthority,
@@ -70,13 +76,9 @@ async function prepareRuntimeAttempt(
     return 'retry';
   const stale = resolvePreviewAttemptFreshness(authority, request, revision);
   if (stale) return stale;
-  if (latest.previewMode === VideoEditorPreviewMode.CACHE) {
-    return buildPreviewCacheAttempt({ authority, request, revision });
-  }
-  authority.setCachedVideo(null);
   authority.publishStatus({
     completedFrames: 0,
-    mode: VideoEditorPreviewMode.LIVE,
+    mode: 'live',
     phase: request.isPlaying ? 'live' : 'idle',
     totalFrames: 0,
   });
@@ -105,22 +107,16 @@ function createPlaybackPreviewRuntime(authority: PreviewRuntimeAuthority): Playb
       authority.generationRef.current = Math.max(authority.generationRef.current, generation + 1);
       authority.activePreparationRef.current?.abort();
       authority.activePreparationRef.current = null;
-      const phase = authority.previewStatusRef.current.phase;
       authority.publishStatus({
-        completedFrames: authority.previewStatusRef.current.completedFrames,
-        mode: authority.latestStateRef.current.previewMode,
-        phase: phase.startsWith('preparing-')
-          ? 'paused-preparation'
-          : authority.completedCacheRef.current === 'video-cache-ready'
-            ? 'cached-video-playback'
-            : authority.completedCacheRef.current === 'frame-cache-ready'
-              ? 'cached-frame-playback'
-              : 'idle',
-        totalFrames: authority.previewStatusRef.current.totalFrames,
+        completedFrames: 0,
+        mode: 'live',
+        phase: 'idle',
+        totalFrames: 0,
       });
     },
     prepare: (request) => prepareRuntimeRequest(authority, request),
-    present: (time) => authority.latestStateRef.current.onPresentationTime(time),
+    present: (time, transportTime, transportEnd) =>
+      authority.latestStateRef.current.onPresentationTime(time, transportTime, transportEnd),
     settle: (time) => authority.latestStateRef.current.onPresentationTime(time),
     subscribe(listener) {
       authority.listenersRef.current.add(listener);
@@ -131,11 +127,9 @@ function createPlaybackPreviewRuntime(authority: PreviewRuntimeAuthority): Playb
 }
 
 function usePreviewRuntimeAuthority(params: UsePreviewStagePlaybackPreviewRuntimeParams) {
-  const completedCacheRef = useRef<'video-cache-ready' | 'frame-cache-ready' | null>(null);
-  const [cachedVideo, setCachedVideo] = useState<PreparedCachedVideoPreview | null>(null);
   const [previewStatus, setPreviewStatus] = useState<VideoEditorPreviewStatus>({
     completedFrames: 0,
-    mode: params.previewMode,
+    mode: 'live',
     phase: 'idle',
     totalFrames: 0,
   });
@@ -154,7 +148,6 @@ function usePreviewRuntimeAuthority(params: UsePreviewStagePlaybackPreviewRuntim
   }, []);
   const authority = useMemo<PreviewRuntimeAuthority>(
     () => ({
-      completedCacheRef,
       activePreparationRef,
       configurationRevisionRef,
       generationRef,
@@ -162,33 +155,22 @@ function usePreviewRuntimeAuthority(params: UsePreviewStagePlaybackPreviewRuntim
       listenersRef,
       previewStatusRef,
       publishStatus,
-      setCachedVideo,
     }),
     [publishStatus]
   );
-  return { authority, cachedVideo, previewStatus, setCachedVideo };
+  return { authority, previewStatus };
 }
 
 function usePreviewRuntimeConfigurationReset(
   authority: PreviewRuntimeAuthority,
   params: UsePreviewStagePlaybackPreviewRuntimeParams
 ): void {
-  const projectRenderIdentity = useMemo(
-    // Live gestures need conservative invalidation without serializing recorded telemetry.
-    () =>
-      params.previewMode === VideoEditorPreviewMode.CACHE
-        ? createVideoPreviewRenderIdentity(params.project, params.previewRenderer)
-        : params.project,
-    [params.project, params.previewMode, params.previewRenderer]
-  );
   useLayoutEffect(() => {
-    authority.completedCacheRef.current = null;
     authority.configurationRevisionRef.current += 1;
     authority.activePreparationRef.current?.abort();
     authority.activePreparationRef.current = null;
-    authority.setCachedVideo(null);
     authority.publishStatus({
-      mode: params.previewMode,
+      mode: 'live',
       phase: 'idle',
       completedFrames: 0,
       totalFrames: 0,
@@ -197,11 +179,10 @@ function usePreviewRuntimeConfigurationReset(
     authority,
     params.playbackRange?.end,
     params.playbackRange?.start,
-    params.previewMode,
     params.previewRenderer,
     params.previewRasterSize.height,
     params.previewRasterSize.width,
-    projectRenderIdentity,
+    params.project,
   ]);
 }
 
@@ -222,9 +203,9 @@ function usePreviewRuntimeRegistration(
 
 export function usePreviewStagePlaybackPreviewRuntime(
   params: UsePreviewStagePlaybackPreviewRuntimeParams
-): { cachedVideo: PreparedCachedVideoPreview | null; previewStatus: VideoEditorPreviewStatus } {
+): { previewStatus: VideoEditorPreviewStatus } {
   const runtime = usePreviewRuntimeAuthority(params);
   usePreviewRuntimeConfigurationReset(runtime.authority, params);
   usePreviewRuntimeRegistration(runtime.authority, params.registerPreviewRuntime);
-  return { cachedVideo: runtime.cachedVideo, previewStatus: runtime.previewStatus };
+  return { previewStatus: runtime.previewStatus };
 }

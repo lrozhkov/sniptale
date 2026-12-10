@@ -1,4 +1,4 @@
-import { useReviewPresetDrawerGrid } from './preset-drawer-grid';
+import { useReviewPresetDrawerGrid } from '../../ui/preset-drawer/grid';
 import {
   useEffect,
   useId,
@@ -26,7 +26,7 @@ import { formatDurationLabel } from '../../composition/audio-recording/format';
 import { useAudioLibraryState } from '../../composition/audio-library/state';
 import type { AudioLibraryPickerProps } from '../../composition/audio-library/picker';
 import { ReviewPresetDrawerOverlay } from './preset-drawer';
-import './preset-drawer.css';
+import '../../ui/preset-drawer/preset-drawer.css';
 
 function activeElementFor(element: HTMLElement | null): Element | null {
   if (!element) return null;
@@ -167,6 +167,21 @@ function ReviewAudioLibraryDrawerContent(
   };
 
   const alertMessage = props.error || failure || (busy === 'retry' ? retryingAlert : null);
+  let emptyMessage: string | null = null;
+  switch (state.emptyReason) {
+    case 'library':
+      emptyMessage = translate('gallery.videoReview.musicLibraryEmpty');
+      break;
+    case 'search':
+      emptyMessage = translate('gallery.videoReview.musicSearchEmpty');
+      break;
+    case 'view':
+      emptyMessage = translate('gallery.videoReview.musicViewEmpty').replace(
+        '{all}',
+        translate('gallery.videoReview.musicAll')
+      );
+      break;
+  }
   const uploadLabel = translate(
     busy === 'upload' ? 'gallery.videoReview.musicAdding' : 'gallery.videoReview.musicUpload'
   );
@@ -340,11 +355,7 @@ function ReviewAudioLibraryDrawerContent(
               </ContentToolbarButton>
             </div>
           ) : null}
-          {state.status === 'ready' && state.visible.length === 0 ? (
-            <p className="review-audio-library-empty">
-              {translate('gallery.videoReview.musicEmpty')}
-            </p>
-          ) : null}
+          {emptyMessage ? <p className="review-audio-library-empty">{emptyMessage}</p> : null}
           {state.status === 'ready' && visible.length > 0 ? (
             <div
               className="review-preset-grid"

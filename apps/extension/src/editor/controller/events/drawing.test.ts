@@ -273,7 +273,10 @@ describe('shared drawing event orchestration', () => {
     };
     mocks.createDrawing.mockReturnValueOnce(pencilDrawing);
     const pencil = createBindings('pencil');
-    pencil.canvas.getActiveObjects.mockReturnValueOnce([{}]);
+    pencil.canvas.getActiveObjects.mockReturnValue([{ sniptaleType: 'pencil' }]);
+    pencil.canvas.discardActiveObject.mockImplementation(() => {
+      pencil.canvas.getActiveObjects.mockReturnValue([]);
+    });
     pencil.handlers.handleMouseDown(pointerEvent() as never);
     expect(pencil.canvas.discardActiveObject).toHaveBeenCalledOnce();
     expect(mocks.createFabric).toHaveBeenCalledWith(pencilDrawing, 1);

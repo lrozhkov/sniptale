@@ -55,8 +55,10 @@ function createDuplicateClipAction(
       if (!state.project) return {};
       const result = duplicateProjectClipsWithResult(state.project, clipId);
       if (!result) return {};
+      const patch = applyProjectUpdate(state, () => result.project);
+      if (!patch.project) return patch;
       return {
-        ...applyProjectUpdate(state, () => result.project),
+        ...patch,
         selection: { kind: VideoEditorSelectionKind.CLIP, clipId: result.duplicateClipId },
         selectedTrackId: result.duplicateTrackId,
       };
@@ -74,7 +76,8 @@ function createSplitClipAction(set: VideoEditorStoreSet): VideoEditorProjectStat
         () => result.project,
         result.trailingClipIdsBySourceId
       );
-      if (state.selection.kind === VideoEditorSelectionKind.ACTION_OCCURRENCE) return patch;
+      if (!patch.project || state.selection.kind === VideoEditorSelectionKind.ACTION_OCCURRENCE)
+        return patch;
       return {
         ...patch,
         selection: { kind: VideoEditorSelectionKind.CLIP, clipId: result.trailingClipId },

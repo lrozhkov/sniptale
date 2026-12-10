@@ -5,7 +5,18 @@ import {
   createBrowserAnnotationTargetEvidence,
 } from '../../parser/page-preparation/annotations';
 import { createRecoveryLocator } from '../../parser/page-preparation/history/recovery-locators';
-import { createDocumentReviewSession, resolveReviewTarget } from './dom';
+import {
+  beginLocalDesignReviewClear,
+  clearLocalDesignReviewFeedback,
+  createDocumentReviewSession,
+  resolveReviewTarget,
+} from './dom';
+import {
+  pagePreparationHistory,
+  type FrameSessionSnapshot,
+  type PagePreparationHistoryBridge,
+} from '../../parser/page-preparation/history';
+import { DEFAULT_BORDER_PRESET } from '../../../features/highlighter/style/defaults';
 import { createReviewSessionRuntime } from './runtime';
 import { emptyReviewSessionDocument } from './controller';
 import {
@@ -31,9 +42,14 @@ vi.mock('../../selection/design-review', () => ({
   dismissDesignReviewSelection: vi.fn(),
 }));
 vi.mock('../../selection/locker', () => ({ disableNavigationLock: vi.fn() }));
-vi.mock('../../overlay/design-review/runtime/record', () => ({
-  deleteDesignReviewRecord: vi.fn(),
-}));
+vi.mock('../../overlay/design-review/runtime/record', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../overlay/design-review/runtime/record')>();
+  return {
+    ...actual,
+    deleteDesignReviewRecord: vi.fn(),
+  };
+});
 vi.mock('../../overlay/design-review/session/comment-draft-finalization', () => ({
   finalizeDesignReviewCommentDraft: vi.fn(),
 }));
@@ -218,7 +234,7 @@ it('opens feedback only after selecting the comment tool and restores navigation
   expect(enable).toHaveBeenLastCalledWith(false);
   expect(disableNavigationLock).toHaveBeenCalledTimes(1);
 });
-it('removes only eligible live targets and finalizes pending edits before clearing', async () => {
+it('removes only eligible live targets and finalizes pending edits before atomic clearing', async () => {
   const element = target('live', 'Live');
   const detached = target('detached', 'Detached');
   browserAnnotationSession.setComment({
@@ -239,15 +255,442 @@ it('removes only eligible live targets and finalizes pending edits before cleari
   ports.removeTarget(element);
   expect(deleteDesignReviewRecord).toHaveBeenCalledWith(element);
   vi.mocked(deleteDesignReviewRecord).mockClear();
-  await ports.clearTargets();
-  expect(deleteDesignReviewRecord).toHaveBeenCalledExactlyOnceWith(element);
+
+  const published = vi.fn();
+  const unsubscribe = browserAnnotationSession.subscribe(published);
+  try {
+    await ports.clearTargets();
+  } finally {
+    unsubscribe();
+  }
+
+  expect(deleteDesignReviewRecord).not.toHaveBeenCalled();
+  expect(published).toHaveBeenCalledTimes(1);
+  expect(browserAnnotationSession.captureSnapshot().domRecords).toEqual([]);
+  expect(browserAnnotationSession.captureSnapshot().nextMarkerNumber).toBe(1);
   expect(finalizeDesignReviewCommentDraft).toHaveBeenCalledTimes(1);
   expect(flushPendingPageStyleHistory).toHaveBeenCalledTimes(1);
   expect(vi.mocked(finalizeDesignReviewCommentDraft).mock.invocationCallOrder[0]).toBeLessThan(
-    vi.mocked(deleteDesignReviewRecord).mock.invocationCallOrder[0]!
+    published.mock.invocationCallOrder[0]!
   );
   expect(vi.mocked(flushPendingPageStyleHistory).mock.invocationCallOrder[0]).toBeLessThan(
-    vi.mocked(deleteDesignReviewRecord).mock.invocationCallOrder[0]!
+    published.mock.invocationCallOrder[0]!
   );
   expect(dismissDesignReviewSelection).toHaveBeenCalledTimes(3);
+});
+
+it('clears 50 local review comments in 1 publish, restores CSS, and preserves frames and non-review text', () => {
+  const styledTargets = Array.from({ length: 50 }, (_, index) => {
+    const element = target(`review-${index + 1}`, `Item ${index + 1}`);
+    element.style.setProperty('color', 'blue', '');
+    const evidence = record(element).evidence;
+    browserAnnotationSession.recordPropertyChanges({
+      target: element,
+      evidence,
+      changes: [
+        {
+          property: 'color',
+          order: 1,
+          before: { value: 'red', priority: '' },
+          after: { value: 'blue', priority: '' },
+        },
+      ],
+    });
+    browserAnnotationSession.setComment({
+      target: element,
+      evidence,
+      comment: `Feedback ${index + 1}`,
+    });
+    return element;
+  });
+  const textOnly = target('text-only', 'Edited');
+  browserAnnotationSession.recordTextChange({
+    target: textOnly,
+    evidence: record(textOnly).evidence,
+    before: 'Original',
+    after: 'Edited',
+  });
+  browserAnnotationSession.syncFrames([
+    {
+      frameId: 'frame-1',
+      kind: 'free',
+      pageUrl: location.href,
+      rect: { x: 10, y: 20, width: 100, height: 60 },
+      viewport: { width: 1280, height: 720 },
+    },
+  ]);
+
+  const listener = vi.fn();
+  const unsubscribe = browserAnnotationSession.subscribe(listener);
+  try {
+    clearLocalDesignReviewFeedback();
+  } finally {
+    unsubscribe();
+  }
+
+  expect(listener).toHaveBeenCalledTimes(1);
+  expect(styledTargets.every((element) => element.style.color === 'red')).toBe(true);
+  const snapshot = browserAnnotationSession.captureSnapshot();
+  expect(snapshot.nextMarkerNumber).toBe(1);
+  expect(snapshot.frameOrders).toHaveLength(1);
+  expect(snapshot.frameOrders[0]?.frameId).toBe('frame-1');
+  expect(snapshot.domRecords).toHaveLength(1);
+  expect(snapshot.domRecords[0]?.textChange).toEqual({ before: 'Original', after: 'Edited' });
+});
+
+it('rolls back all CSS and session state without partial loss when local clear fails mid-batch', () => {
+  const first = target('first', 'First');
+  const second = target('second', 'Second');
+  first.style.setProperty('color', 'blue', '');
+  second.style.setProperty('color', 'green', '');
+  browserAnnotationSession.recordPropertyChanges({
+    target: first,
+    evidence: record(first).evidence,
+    changes: [
+      {
+        property: 'color',
+        order: 1,
+        before: { value: 'red', priority: '' },
+        after: { value: 'blue', priority: '' },
+      },
+    ],
+  });
+  browserAnnotationSession.recordPropertyChanges({
+    target: second,
+    evidence: record(second).evidence,
+    changes: [
+      {
+        property: 'color',
+        order: 1,
+        before: { value: 'red', priority: '' },
+        after: { value: 'blue', priority: '' },
+      },
+    ],
+  });
+
+  const listener = vi.fn();
+  const unsubscribe = browserAnnotationSession.subscribe(listener);
+  try {
+    expect(() => clearLocalDesignReviewFeedback()).toThrow('stale-target-state');
+  } finally {
+    unsubscribe();
+  }
+
+  expect(first.style.color).toBe('blue');
+  expect(second.style.color).toBe('green');
+  expect(listener).not.toHaveBeenCalled();
+  expect(
+    browserAnnotationSession.captureSnapshot().domRecords.map((item) => item.markerNumber)
+  ).toEqual([1, 2]);
+});
+
+function createEmptyFrameSession(): FrameSessionSnapshot {
+  return {
+    frames: [],
+    globalEffectMode: 'border',
+    globalStepBadgeSettings: { autoMode: true },
+    sessionBorderPreset: DEFAULT_BORDER_PRESET,
+    sessionBlurSettings: { amount: 8, blurType: 'gaussian', showBorder: true },
+    sessionCalloutStyle: null,
+    sessionFocusSettings: { opacity: 0.5, showBorder: false },
+    sessionStepBadgeTemplate: null,
+    stepBadgeOrder: [],
+  };
+}
+
+function registerAnnotationHistoryBridge(): PagePreparationHistoryBridge {
+  const frameSession = createEmptyFrameSession();
+  const bridge: PagePreparationHistoryBridge = {
+    applySnapshot: (snapshot) => browserAnnotationSession.applySnapshot(snapshot.annotations),
+    captureSnapshot: () => ({
+      annotations: browserAnnotationSession.captureSnapshot(),
+      frameSession,
+    }),
+  };
+  pagePreparationHistory.registerBridge(bridge);
+  return bridge;
+}
+
+it('keeps local clear history uncommitted until commit and preserves prior undo on rollback', () => {
+  const bridge = registerAnnotationHistoryBridge();
+  try {
+    const element = target('atomic', 'Atomic');
+    element.style.setProperty('color', 'red', '');
+
+    pagePreparationHistory.beginTransaction('prior-edit', null, 'design-review');
+    element.style.setProperty('color', 'blue', '');
+    browserAnnotationSession.recordPropertyChanges({
+      target: element,
+      evidence: record(element).evidence,
+      changes: [
+        {
+          property: 'color',
+          order: 1,
+          before: { value: 'red', priority: '' },
+          after: { value: 'blue', priority: '' },
+        },
+      ],
+    });
+    browserAnnotationSession.setComment({
+      target: element,
+      evidence: record(element).evidence,
+      comment: 'Prior comment',
+    });
+    pagePreparationHistory.commitTransaction('prior-edit');
+    expect(pagePreparationHistory.getState('page-editing').canUndo).toBe(true);
+
+    // Begin clear transaction: local CSS and annotations are cleared, but history is still open.
+    const tx = beginLocalDesignReviewClear();
+    expect(element.style.color).toBe('red');
+    expect(browserAnnotationSession.captureSnapshot().domRecords).toEqual([]);
+    expect(pagePreparationHistory.hasOpenTransactions('design-review')).toBe(true);
+
+    // Rollback (simulating persistence refusal): restores CSS + annotations and preserves prior Undo.
+    const rollback = tx.rollback();
+    expect(rollback).toEqual({ cssFailures: [], sessionRolledBack: true });
+    expect(element.style.color).toBe('blue');
+    expect(browserAnnotationSession.captureSnapshot().domRecords).toHaveLength(1);
+    expect(pagePreparationHistory.hasOpenTransactions('design-review')).toBe(false);
+    expect(pagePreparationHistory.getState('page-editing').canUndo).toBe(true);
+
+    // Prior Undo entry still cleanly undoes the prior edit (not a spurious clear).
+    pagePreparationHistory.undo('page-editing');
+    expect(browserAnnotationSession.captureSnapshot().domRecords).toEqual([]);
+    pagePreparationHistory.redo('page-editing');
+    expect(browserAnnotationSession.captureSnapshot().domRecords).toHaveLength(1);
+
+    // Now begin and commit clear (simulating persistence ack): Undo restores both CSS and comment.
+    const committed = beginLocalDesignReviewClear();
+    committed.commit();
+    expect(element.style.color).toBe('red');
+    expect(browserAnnotationSession.captureSnapshot().domRecords).toEqual([]);
+    pagePreparationHistory.undo('page-editing');
+    expect(element.style.color).toBe('blue');
+    expect(browserAnnotationSession.captureSnapshot().domRecords).toHaveLength(1);
+  } finally {
+    pagePreparationHistory.clear();
+    pagePreparationHistory.unregisterBridge(bridge);
+  }
+});
+
+it('retains factual recovery metadata when multi-target CSS undo compensation fails', () => {
+  const bridge = registerAnnotationHistoryBridge();
+  try {
+    const first = target('agg-first', 'First');
+    const second = target('agg-second', 'Second');
+    first.style.setProperty('color', 'blue', '');
+    second.style.setProperty('color', 'blue', '');
+    browserAnnotationSession.recordPropertyChanges({
+      target: first,
+      evidence: record(first).evidence,
+      changes: [
+        {
+          property: 'color',
+          order: 1,
+          before: { value: 'red', priority: '' },
+          after: { value: 'blue', priority: '' },
+        },
+      ],
+    });
+    browserAnnotationSession.recordPropertyChanges({
+      target: second,
+      evidence: record(second).evidence,
+      changes: [
+        {
+          property: 'color',
+          order: 1,
+          before: { value: 'red', priority: '' },
+          after: { value: 'blue', priority: '' },
+        },
+      ],
+    });
+
+    clearLocalDesignReviewFeedback();
+    expect(first.style.color).toBe('red');
+    expect(second.style.color).toBe('red');
+
+    // Make first target stale so undo fails after second target has already been undone to 'blue'.
+    first.style.setProperty('color', 'green', '');
+    // Intercept second target's style.setProperty during compensation (redo back to 'red')
+    // to force compensation failure.
+    const originalSetProperty = second.style.setProperty.bind(second.style);
+    const spy = vi
+      .spyOn(second.style, 'setProperty')
+      .mockImplementation((prop, value, priority) => {
+        if (value === 'red') {
+          throw new Error('compensation blocked');
+        }
+        return originalSetProperty(prop, value, priority);
+      });
+
+    pagePreparationHistory.undo('page-editing');
+    spy.mockRestore();
+
+    // Second target remains at 'blue' (factual residual) and history records a recovery-only entry (redo blocked).
+    expect(second.style.color).toBe('blue');
+    expect(pagePreparationHistory.getState('page-editing')).toMatchObject({
+      canUndo: true,
+      canRedo: false,
+    });
+
+    // Undoing the factual recovery entry restores second target back to 'red'.
+    pagePreparationHistory.undo('page-editing');
+    expect(second.style.color).toBe('red');
+  } finally {
+    pagePreparationHistory.clear();
+    pagePreparationHistory.unregisterBridge(bridge);
+  }
+});
+
+it('retains recoveryOnly effects on failed local clear compensation without overwriting host CSS', () => {
+  const bridge = registerAnnotationHistoryBridge();
+  try {
+    const first = target('comp-first', 'First');
+    const second = target('comp-second', 'Second');
+    first.style.setProperty('color', 'blue', '');
+    second.style.setProperty('color', 'blue', '');
+    browserAnnotationSession.recordPropertyChanges({
+      target: first,
+      evidence: record(first).evidence,
+      changes: [
+        {
+          property: 'color',
+          order: 1,
+          before: { value: 'red', priority: '' },
+          after: { value: 'blue', priority: '' },
+        },
+      ],
+    });
+    browserAnnotationSession.recordPropertyChanges({
+      target: second,
+      evidence: record(second).evidence,
+      changes: [
+        {
+          property: 'color',
+          order: 1,
+          before: { value: 'red', priority: '' },
+          after: { value: 'blue', priority: '' },
+        },
+      ],
+    });
+
+    const tx = beginLocalDesignReviewClear();
+    expect(first.style.color).toBe('red');
+    expect(second.style.color).toBe('red');
+
+    // Host page overwrites second target's CSS while clear is pending; first target's compensation throws.
+    second.style.setProperty('color', 'green', '');
+    const originalSetProperty = first.style.setProperty.bind(first.style);
+    const spy = vi.spyOn(first.style, 'setProperty').mockImplementation((prop, value, priority) => {
+      if (value === 'blue') {
+        throw new Error('compensation blocked');
+      }
+      return originalSetProperty(prop, value, priority);
+    });
+
+    const rollback = tx.rollback();
+    spy.mockRestore();
+
+    expect(rollback.sessionRolledBack).toBe(true);
+    expect(rollback.cssFailures).toContain('CSS compensation: mutation-failed');
+    expect(rollback.cssFailures).toContain('CSS compensation: stale-target-state');
+    expect(first.style.color).toBe('red');
+    expect(second.style.color).toBe('green');
+    expect(browserAnnotationSession.captureSnapshot().domRecords).toHaveLength(2);
+    expect(pagePreparationHistory.getState('page-editing')).toMatchObject({
+      canUndo: true,
+      canRedo: false,
+    });
+
+    // Undoing the retained recoveryOnly entry restores first target to 'blue'
+    // and never overwrites host CSS on second target.
+    pagePreparationHistory.undo('page-editing');
+    expect(first.style.color).toBe('blue');
+    expect(second.style.color).toBe('green');
+  } finally {
+    pagePreparationHistory.clear();
+    pagePreparationHistory.unregisterBridge(bridge);
+  }
+});
+
+it('rolls back pre-request when stageTransaction fails and fences mutations until settle or nav reset', () => {
+  const bridge = registerAnnotationHistoryBridge();
+  try {
+    const element = target('fenced', 'Fenced');
+    element.style.setProperty('color', 'blue', '');
+    browserAnnotationSession.recordPropertyChanges({
+      target: element,
+      evidence: record(element).evidence,
+      changes: [
+        {
+          property: 'color',
+          order: 1,
+          before: { value: 'red', priority: '' },
+          after: { value: 'blue', priority: '' },
+        },
+      ],
+    });
+    browserAnnotationSession.setComment({
+      target: element,
+      evidence: record(element).evidence,
+      comment: 'Initial note',
+    });
+
+    // Pre-request stageTransaction failure rolls back CSS, annotations, and releases fences.
+    const stageSpy = vi
+      .spyOn(pagePreparationHistory, 'stageTransaction')
+      .mockReturnValueOnce(false);
+    expect(() => beginLocalDesignReviewClear()).toThrow(
+      'Design Review clear history transaction could not be staged'
+    );
+    stageSpy.mockRestore();
+    expect(element.style.color).toBe('blue');
+    expect(browserAnnotationSession.captureSnapshot().domRecords).toHaveLength(1);
+    expect(browserAnnotationSession.isDesignReviewMutationFenced()).toBe(false);
+    expect(pagePreparationHistory.isTransactionFenced()).toBe(false);
+
+    // While clear transaction is pending, design-review mutations and new history transactions are fenced.
+    const tx = beginLocalDesignReviewClear();
+    expect(browserAnnotationSession.isDesignReviewMutationFenced()).toBe(true);
+    expect(pagePreparationHistory.isTransactionFenced('design-review')).toBe(true);
+    expect(() =>
+      browserAnnotationSession.setComment({
+        target: element,
+        evidence: record(element).evidence,
+        comment: 'Blocked during clear',
+      })
+    ).toThrow('Design Review mutations are fenced while a destructive clear is pending');
+    expect(() =>
+      browserAnnotationSession.recordPropertyChanges({
+        target: element,
+        evidence: record(element).evidence,
+        changes: [
+          {
+            property: 'color',
+            order: 1,
+            before: { value: 'red', priority: '' },
+            after: { value: 'purple', priority: '' },
+          },
+        ],
+      })
+    ).toThrow('Design Review mutations are fenced while a destructive clear is pending');
+    expect(pagePreparationHistory.beginTransaction('concurrent', null, 'design-review')).toBe(
+      false
+    );
+
+    // SPA navigation reset (history.clear + resetForDocument) releases fences
+    // and lets post-ack commit abandon gracefully.
+    pagePreparationHistory.clear();
+    browserAnnotationSession.resetForDocument();
+    expect(browserAnnotationSession.isDesignReviewMutationFenced()).toBe(false);
+    expect(pagePreparationHistory.isTransactionFenced()).toBe(false);
+    expect(() => tx.commit()).not.toThrow();
+    expect(pagePreparationHistory.getState('page-editing')).toMatchObject({
+      canUndo: false,
+      canRedo: false,
+    });
+  } finally {
+    pagePreparationHistory.clear();
+    pagePreparationHistory.unregisterBridge(bridge);
+  }
 });

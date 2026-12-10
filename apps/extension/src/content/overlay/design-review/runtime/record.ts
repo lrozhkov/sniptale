@@ -1,4 +1,7 @@
-import type { PageStyleProperty } from '@sniptale/runtime-contracts/page-style';
+import {
+  isPageStyleProperty,
+  type PageStyleProperty,
+} from '@sniptale/runtime-contracts/page-style';
 import {
   browserAnnotationSession,
   createBrowserAnnotationTargetEvidence,
@@ -71,10 +74,14 @@ function normalizeDeclarationPriority(priority: string): CssDeclarationPriority 
 
 export function createDesignReviewResetBatch(
   record: BrowserDomAnnotationRecord,
-  target: PageStyleMutationElement
+  target: PageStyleMutationElement,
+  options?: { filterSupportedProperties?: boolean }
 ): PageStyleMutationBatch {
+  const changes = options?.filterSupportedProperties
+    ? record.propertyChanges.filter((change) => isPageStyleProperty(change.property))
+    : record.propertyChanges;
   return {
-    declarations: record.propertyChanges.map((change) => ({
+    declarations: changes.map((change) => ({
       after: {
         priority: normalizeDeclarationPriority(change.before.priority),
         value: change.before.value,

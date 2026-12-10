@@ -4,7 +4,8 @@ import { LibraryNavigation } from '../../composition/library-preview/navigation'
 import { LibraryMediaPlayer } from '../../composition/library-preview/player';
 import { GUIDE_LIBRARY_IMAGE_DRAG_TYPE } from './image-drop';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Image, Film } from 'lucide-react';
+import { ArrowLeft, Image, Film } from 'lucide-react';
+import { WorkspacePanelButton, WorkspacePanelHeader } from '../../ui/workspace-panel-header';
 import { SearchField } from '../../ui/compact-inspector-controls/row-controls';
 import { subscribeToMediaHubEvents } from '../../features/media-hub/events';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
@@ -347,19 +348,23 @@ function LibraryPreview({
       className="guide-library-preview flex-1"
       aria-label={t('scenario.editor.guideLibraryPreview')}
     >
-      <div className="guide-library-preview-header">
-        <ProductActionButton compact tone="secondary" onClick={onReturn}>
-          {t('scenario.editor.guideLibraryBack')}
-        </ProductActionButton>
-        {image && (
-          <>
-            <strong title={item.filename}>{item.filename}</strong>
+      <WorkspacePanelHeader
+        className="guide-library-preview-header"
+        actions={
+          image && (
             <span>
               {item.width} × {item.height}
             </span>
-          </>
-        )}
-      </div>
+          )
+        }
+      >
+        <div className="guide-inspector-heading">
+          <WorkspacePanelButton title={t('scenario.editor.guideLibraryBack')} onClick={onReturn}>
+            <ArrowLeft size={16} aria-hidden="true" />
+          </WorkspacePanelButton>
+          <h2 title={item.filename}>{item.filename}</h2>
+        </div>
+      </WorkspacePanelHeader>
       {image ? <LibraryRaster item={item} full t={t} /> : videoContent}
     </aside>
   );

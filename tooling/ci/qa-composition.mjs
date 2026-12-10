@@ -293,7 +293,16 @@ export function collectFreshProductionBuildStep({ commandRunner = runNpm } = {})
         workerId: `process-${process.pid}`,
       },
     },
-    () => createProcessStep('Production build', commandRunner(['run', 'build:release']))
+    () => {
+      const build = commandRunner(['run', 'build:release']);
+      if (build.status !== 0) return createProcessStep('Production build', build);
+      const ui = commandRunner(['run', 'qa:ui:release'], {
+        env: { SNIPTALE_EXTENSION_BUILD_DIR: 'dist', PLAYWRIGHT_HEADLESS: '1' },
+      });
+      return ui.status === 0
+        ? createOkStep('Production build', 'release UI browser proof passed')
+        : createProcessStep('Production build', ui, { summary: 'release UI browser proof failed' });
+    }
   );
 }
 

@@ -16,12 +16,10 @@ vi.mock('../../../platform/i18n', async (importOriginal) => ({
 }));
 
 import { EditorInspectorLayerEffectsPanel } from './';
-import { getAppliedRasterEffect, isAppliedRasterEffect } from './shared';
-import {
-  getLayerEffectCategoryLabel,
-  getLayerEffectDefinitions,
-  resolveLayerEffectsActiveLayer,
-} from './helpers';
+import { getAppliedRasterEffect } from './shared';
+import { getLayerEffectCategoryLabel, resolveLayerEffectsActiveLayer } from './helpers';
+import { pickLayerEffectControlProps } from './props';
+import { createDefaultEditorRasterEffect } from '../../controller/layer-effects/registry';
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -125,9 +123,7 @@ afterEach(() => {
 function expectLayerEffectsHelperFallbacks() {
   expect(container?.textContent).toContain('editor.toolbar.layerEffectsSelectLayer');
   expect(getLayerEffectCategoryLabel('adjustments')).toBe('editor.toolbar.layerEffectsAdjustments');
-  expect(getLayerEffectDefinitions('filters', 'blur').length).toBeGreaterThan(0);
   expect(resolveLayerEffectsActiveLayer([], DEFAULT_SELECTION, null)).toBeNull();
-  expect(isAppliedRasterEffect(null, 'brightness')).toBe(false);
   expect(getAppliedRasterEffect(null, 'brightness')).toBeNull();
 }
 
@@ -152,84 +148,136 @@ it('renders empty state and layer effect helper fallbacks', () => {
   expectLayerEffectsHelperFallbacks();
 });
 
-it('opens selected effect entries and updates an applied raster effect', () => {
+it('renders accepted brightness and neutral contrast sliders without opening a catalog', () => {
   const props = renderPanel();
-
-  const effectButtons = Array.from(container?.querySelectorAll('button') ?? []);
-  const brightnessButton = effectButtons.find((button) =>
-    button.textContent?.includes('editor.layerEffects.brightness')
-  );
-  const applyButton = effectButtons.find((button) =>
-    button.textContent?.includes('editor.toolbar.layerEffectsUpdate')
-  );
-  const amountInput = queryNumericInput('editor.toolbar.layerEffectsAmount');
-
-  expect(brightnessButton).toBeTruthy();
-  expect(applyButton).toBeTruthy();
-  expect(amountInput).toBeTruthy();
-  expect(container?.querySelector('input[type="range"]')).not.toBeNull();
-  expect(container?.textContent).toContain('editor.layerEffects.selectedLayer');
+  const brightness = queryNumericInput('editor.layerEffects.brightness');
+  const contrast = queryNumericInput('editor.layerEffects.contrast');
+  expect(brightness?.value).toBe('0.25');
+  expect(contrast?.value).toBe('0');
   expect(
-    container?.querySelector('[aria-label="editor.layerEffects.availableEffects"]')
+    container?.querySelector('[data-section="adjustments"] input[type="range"]')
   ).not.toBeNull();
-  expect(applyButton?.className).toContain(INSPECTOR_PRIMARY_BUTTON_CLASS_NAME);
-  expect(applyButton?.className).toContain('bg-transparent');
-  expect(applyButton?.className).not.toContain('text-white');
+  expect(container?.querySelector('.review-preset-drawer')).toBeNull();
+  expect(props.previewLayerEffect).not.toHaveBeenCalled();
+});
 
-  act(() => applyButton?.click());
-
-  expect(props.onOpenLayerEffects).not.toHaveBeenCalled();
-  expect(props.updateLayerEffect).toHaveBeenCalledWith(
-    'layer-1',
-    expect.objectContaining({ amount: ACTIVE_EFFECT.amount, id: 'brightness' })
+it('shows a real poster in the catalogue and forwards Bake from the image inspector', async () => {
+  const bake = vi.fn(async () => {});
+  const props = renderPanel({
+    bakeLayerEffects: bake,
+    layerEffectsState: { activeEffectId: null, category: 'filters', layerId: 'layer-1', query: '' },
+  });
+  expect(pickLayerEffectControlProps(props).bakeLayerEffects).toBe(bake);
+  const add = container?.querySelector<HTMLButtonElement>('.review-preset-field button');
+  await act(async () => add?.click());
+  expect(container?.querySelector('img[src$="review-filter-invert.webp"]')).not.toBeNull();
+  expect(container?.querySelector('img[src$="review-filter-monochrome.webp"]')).not.toBeNull();
+  await act(async () => {
+    container
+      ?.querySelector('.review-preset-drawer input')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  const button = container?.querySelector<HTMLButtonElement>(
+    'button[title="editor.layerEffects.bakeEffectsHint"]'
   );
+  await act(async () => button?.click());
+  expect(bake).toHaveBeenCalledWith('layer-1');
 });
 
-it('restores applied custom gamma values when reopening the effect editor', () => {
-  renderPanel({
-    layerEffectsState: {
-      activeEffectId: 'gamma',
-      category: 'adjustments',
-      layerId: 'layer-1',
-      query: '',
-    },
-    layers: [
-      createLayer({
-        effectCount: 1,
-        effects: [{ blue: 1.7, enabled: true, green: 0.95, id: 'gamma', red: 1.4 }],
-      }),
-    ],
+it('hides Bake when the raster permission owner rejects the target', () => {
+  const canBakeLayerEffects = vi.fn(() => false);
+  const props = renderPanel({
+    bakeLayerEffects: vi.fn(async () => {}),
+    canBakeLayerEffects,
+    layerEffectsState: { activeEffectId: null, category: 'filters', layerId: 'layer-1', query: '' },
   });
-
-  const inputs = [
-    queryNumericInput('editor.toolbar.layerEffectsRed'),
-    queryNumericInput('editor.toolbar.layerEffectsGreen'),
-    queryNumericInput('editor.toolbar.layerEffectsBlue'),
-  ];
-
-  expect(inputs.map((input) => input?.value)).toEqual(['1.4', '0.95', '1.7']);
+  expect(pickLayerEffectControlProps(props).canBakeLayerEffects).toBe(canBakeLayerEffects);
+  expect(canBakeLayerEffects).toHaveBeenCalledWith('layer-1');
+  expect(
+    container?.querySelector('button[title="editor.layerEffects.bakeEffectsHint"]')
+  ).toBeNull();
 });
 
-it('keeps the draft numeric value for unapplied effects instead of resetting on rerender', () => {
-  renderPanel({
-    layerEffectsState: {
-      activeEffectId: 'contrast',
-      category: 'adjustments',
-      layerId: 'layer-1',
-      query: '',
-    },
-    layers: [createLayer({ effectCount: 0, effects: [] })],
+it('edits the retained filter rows and can add a filter from the illustrated catalog', async () => {
+  const vignette = createDefaultEditorRasterEffect('vignette');
+  const sepia = createDefaultEditorRasterEffect('sepia');
+  const props = renderPanel({
+    layers: [createLayer({ effects: [vignette, sepia] })],
+    layerEffectsState: { activeEffectId: null, category: 'filters', layerId: 'layer-1', query: '' },
   });
+  const featured = container?.querySelector('[data-layer-filter="vignette"]');
+  const secondary = container?.querySelector('[data-layer-filter="sepia"]');
+  const click = async (container: ParentNode | null | undefined, selector: string) => {
+    const button = container?.querySelector<HTMLButtonElement>(selector);
+    if (!button) throw new Error('Expected enabled layer effect action');
+    await act(async () => button.click());
+  };
+  await click(featured, '.sniptale-disclosure-trigger');
+  expect(featured?.querySelector('fieldset')).not.toBeNull();
+  await click(featured, '.sniptale-disclosure-trigger');
+  expect(featured?.querySelector('fieldset')).toBeNull();
+  await click(featured, '[role="switch"]');
+  await click(featured, 'button[title="videoEditor.sidebar.sourceFiltersDown"]');
+  await click(secondary, 'button[title="videoEditor.sidebar.sourceFiltersUp"]');
+  await click(featured, '.sniptale-disclosure-trigger');
+  await click(featured, 'button[title="editor.toolbar.layerEffectsRemove"]');
+  expect(featured?.querySelector('fieldset')).toBeNull();
+  expect(props.updateLayerEffect).toHaveBeenCalledWith('layer-1', { ...vignette, enabled: false });
+  expect(props.updateLayerEffect).toHaveBeenCalledWith('layer-1', vignette, 1);
+  expect(props.updateLayerEffect).toHaveBeenCalledWith('layer-1', sepia, -1);
+  expect(props.removeLayerEffect).toHaveBeenCalledWith('layer-1', 'vignette');
+  await click(container, '.review-preset-field button');
+  const poster = container?.querySelector('img[src$="review-filter-invert.webp"]');
+  const choice = poster?.closest('button');
+  await act(async () => choice?.click());
+  const footer = container?.querySelector('.review-preset-drawer footer');
+  const add = Array.from(footer?.querySelectorAll('button') ?? []).find((button) =>
+    button.textContent?.includes('common.actions.add')
+  );
+  await act(async () => add?.click());
+  expect(props.applyLayerEffect).toHaveBeenCalledWith('layer-1', { id: 'invert', enabled: true });
+});
 
-  const amountInput = queryNumericInput('editor.toolbar.layerEffectsAmount');
-  expect(amountInput).toBeTruthy();
-  if (!amountInput) {
-    throw new Error('Expected contrast numeric field');
+it.each([
+  { type: 'background', effects: [ACTIVE_EFFECT] },
+  { type: 'image', effects: [{ ...ACTIVE_EFFECT, enabled: false }] },
+] satisfies Array<Partial<EditorLayerItem>>)(
+  'hides Bake for $type without a bakeable stack',
+  (layer) => {
+    renderPanel({
+      bakeLayerEffects: vi.fn(async () => {}),
+      layers: [createLayer(layer)],
+      layerEffectsState: {
+        activeEffectId: null,
+        category: 'filters',
+        layerId: 'layer-1',
+        query: '',
+      },
+    });
+    expect(
+      container?.querySelector('button[title="editor.layerEffects.bakeEffectsHint"]')
+    ).toBeNull();
   }
+);
 
-  changeInput(amountInput, '0.55');
-
-  expect(amountInput.value).toBe('0.55');
+it('restores the accepted slider value when the correction command rejects', async () => {
+  const updateLayerEffect = vi.fn(async () => {
+    throw new Error('Correction refused');
+  });
+  renderPanel({ updateLayerEffect });
+  const label = 'editor.layerEffects.brightness';
+  await act(async () => {
+    const input = queryNumericInput(label);
+    input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    input?.dispatchEvent(new KeyboardEvent('keyup', { key: 'End', bubbles: true }));
+  });
+  expect(updateLayerEffect).toHaveBeenCalledWith('layer-1', {
+    id: 'brightness',
+    enabled: true,
+    amount: 1,
+  });
+  expect(queryNumericInput(label)?.value).toBe('0.25');
+  expect(queryNumericInput(label)?.disabled).toBe(false);
 });
 
 it('renders compact transformation actions and forwards immediate actions plus resize', () => {
@@ -319,50 +367,7 @@ it('does not offer Resize Apply while the inspected layer has no valid single se
   expect(props.onResizeLayer).toHaveBeenCalledWith('layer-1', 320, 180);
 });
 
-it('sorts catalog entries with applied effects first inside compact lists', () => {
-  renderPanel({
-    layerEffectsState: {
-      activeEffectId: null,
-      category: 'filters',
-      layerId: 'layer-1',
-      query: '',
-    },
-    layers: [
-      createLayer({
-        effectCount: 1,
-        effects: [{ blur: 0.2, enabled: true, id: 'blur' }],
-      }),
-    ],
-  });
-
-  const catalogButtons = Array.from(container?.querySelectorAll('button') ?? []).filter((button) =>
-    button.textContent?.includes('editor.layerEffects.')
-  );
-
-  expect(catalogButtons[0]?.textContent).toContain('editor.layerEffects.blur');
-  expect(container?.textContent).toContain('Layer 1');
-  expect(
-    container?.querySelector('button[aria-label="editor.toolbar.layerEffectsFilters"]')
-  ).not.toBeNull();
-});
-
-it('keeps the catalog and selected parameters together without another navigation level', () => {
-  const props = renderPanel();
-  expect(
-    container?.querySelector('[data-section="effects"] [data-section="effect"]')
-  ).not.toBeNull();
-  expect(container?.querySelector('[data-section="effect"] details')).toBeNull();
-  expect(container?.querySelector('[data-ui="editor.effects.back"]')).toBeNull();
-  const contrast = Array.from(container?.querySelectorAll('button') ?? []).find((button) =>
-    button.textContent?.includes('editor.layerEffects.contrast')
-  );
-  act(() => contrast?.click());
-  expect(props.onOpenLayerEffects).toHaveBeenCalledWith('layer-1', 'adjustments', 'contrast', {
-    focusViewport: false,
-  });
-});
-
-it('switches categories directly and clears preview when the selected editor unmounts', () => {
+it('switches directly to the filter category', () => {
   const props = renderPanel();
   const filters = container?.querySelector<HTMLButtonElement>(
     'button[aria-label="editor.toolbar.layerEffectsFilters"]'
@@ -371,35 +376,6 @@ it('switches categories directly and clears preview when the selected editor unm
   expect(props.onOpenLayerEffects).toHaveBeenCalledWith('layer-1', 'filters', null, {
     focusViewport: false,
   });
-  vi.mocked(props.resetLayerEffectPreview).mockClear();
-  act(() =>
-    root?.render(
-      <EditorInspectorLayerEffectsPanel
-        {...props}
-        layerEffectsState={{
-          ...props.layerEffectsState,
-          category: 'filters',
-          activeEffectId: null,
-        }}
-      />
-    )
-  );
-  expect(props.resetLayerEffectPreview).toHaveBeenCalledWith('layer-1');
-});
-
-it('moves keyboard focus between the catalog and effect form on selection changes', () => {
-  const props = renderPanel();
-  act(() =>
-    root?.render(
-      <EditorInspectorLayerEffectsPanel
-        {...props}
-        layerEffectsState={{ ...props.layerEffectsState, activeEffectId: null }}
-      />
-    )
-  );
-  expect(document.activeElement).toBe(container?.querySelector('[data-section="effects"]'));
-  act(() => root?.render(<EditorInspectorLayerEffectsPanel {...props} />));
-  expect(document.activeElement).toBe(container?.querySelector('[data-section="effect"]'));
 });
 
 it('opens the selected nested image current effect and updates the exact child identity', () => {
@@ -435,13 +411,8 @@ it('opens the selected nested image current effect and updates the exact child i
       query: '',
     },
   });
-  expect(queryNumericInput('editor.toolbar.layerEffectsAmount')?.value).toBe('0.6');
-  expect(props.previewLayerEffect).toHaveBeenCalledWith(child.id, child.effects[0]);
-  const update = [...container!.querySelectorAll<HTMLButtonElement>('button')].find(
-    (button) => button.textContent === 'editor.toolbar.layerEffectsUpdate'
-  );
-  act(() => update?.click());
-  expect(props.updateLayerEffect).toHaveBeenCalledWith(child.id, child.effects[0]);
+  expect(queryNumericInput('editor.layerEffects.brightness')?.value).toBe('0.6');
+  expect(props.previewLayerEffect).not.toHaveBeenCalled();
   act(() =>
     root?.render(
       <EditorInspectorLayerEffectsPanel
@@ -458,8 +429,7 @@ it('opens the selected nested image current effect and updates the exact child i
     )
   );
   expect(container?.textContent).toContain('editor.toolbar.layerEffectsSelectLayer');
-  expect(queryNumericInput('editor.toolbar.layerEffectsAmount')).toBeNull();
-  expect(props.resetLayerEffectPreview).toHaveBeenCalledWith(child.id);
+  expect(queryNumericInput('editor.layerEffects.brightness')).toBeNull();
 });
 
 it('keeps root vector effects supported without admitting nested vector or group targets', () => {
@@ -487,6 +457,7 @@ it('keeps root vector effects supported without admitting nested vector or group
   expect(resolveLayerEffectsActiveLayer([vector, parent], selected(vector.id), vector.id)).toEqual({
     id: vector.id,
     name: vector.name,
+    type: vector.type,
     effects: vector.effects,
   });
   expect(
@@ -515,6 +486,7 @@ it('resolves source-image descendants already admitted by the raster toolbar and
   expect(resolveLayerEffectsActiveLayer([parent], selection, child.id)).toEqual({
     id: child.id,
     name: child.name,
+    type: child.type,
     effects: child.effects,
   });
 });

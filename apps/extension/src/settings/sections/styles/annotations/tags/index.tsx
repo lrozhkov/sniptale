@@ -46,15 +46,37 @@ export function AnnotationTemplateTagsSettings() {
     if (deleted) setDeleteTagId(null);
   };
 
+  const systemTagCount = controller.state.tags.filter((tag) => tag.origin === 'system').length;
+  const customTagCount = controller.state.tags.length - systemTagCount;
+  const maxCustomTags = Math.max(0, ANNOTATION_TEMPLATE_TAG_LIMITS.maximumTags - systemTagCount);
+  const isAtLimit = controller.state.tags.length >= ANNOTATION_TEMPLATE_TAG_LIMITS.maximumTags;
+  const countLabel = translate('highlighter.templateTags.count')
+    .replace('{count}', String(customTagCount))
+    .replace('{max}', String(maxCustomTags));
+
   return (
-    <section className={settingsSectionClassName}>
+    <section className={settingsSectionClassName} data-ui="settings.annotations.tags">
       <SettingsCollection
         addAction={{
-          disabled: controller.state.tags.length >= ANNOTATION_TEMPLATE_TAG_LIMITS.maximumTags,
+          disabled: isAtLimit,
           label: translate('highlighter.templateTags.add'),
           onInvoke: () => setEditor({ mode: 'create' }),
         }}
         ariaLabel={translate('highlighter.templateTags.title')}
+        toolbarControls={
+          <span
+            role="status"
+            title={countLabel}
+            className={[
+              'text-[12px] leading-4 font-normal tabular-nums',
+              isAtLimit
+                ? 'text-[var(--sniptale-color-text-warning)]'
+                : 'text-[var(--sniptale-color-text-secondary)]',
+            ].join(' ')}
+          >
+            {countLabel}
+          </span>
+        }
         emptyState={translate('highlighter.templateTags.assignmentEmpty')}
         errorState={translate('highlighter.templateTags.loadError')}
         items={items}

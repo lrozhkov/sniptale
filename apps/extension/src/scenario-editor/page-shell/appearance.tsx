@@ -6,7 +6,7 @@ import type {
   GuideStyleOverrides,
 } from '@sniptale/runtime-contracts/scenario/types/guide';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { CategorizedInspector } from '@sniptale/ui/categorized-inspector';
+import { WorkspaceInspectorTabs } from '../../ui/workspace-inspector-categories';
 import { useState } from 'react';
 import { RotateCcw, LayoutTemplate, ListOrdered, Palette } from 'lucide-react';
 import { resolveGuideStyle, applyGuideLayout } from '../../features/scenario/project/public';
@@ -151,13 +151,13 @@ export function GuideAppearance({
       ) : presentation === 'all' ? (
         sections.map(({ id }) => <div key={id}>{renderSection(id)}</div>)
       ) : (
-        <CategorizedInspector
+        <WorkspaceInspectorTabs
+          sectionFamily="guide:step"
           dataUi="scenario-editor.inspector-categories"
           ariaLabel={t('scenario.editor.guideStepSettings')}
           initialSection={activeSection}
           onSectionChange={setActiveSection}
           sections={sections}
-          showSectionHeading
           renderSectionHeadingControl={(section) =>
             section === 'appearance' ? resetControl : null
           }

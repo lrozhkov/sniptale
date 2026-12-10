@@ -117,7 +117,7 @@ it('keeps playback preparation stable while render-only windows change and waits
   const root = createRoot(container);
   try {
     await act(async () => root.render(<Harness preview={{ ...project, fps: 24 }} />));
-    const authority = latest!;
+    const authority = latest!.prepareSourceVoiceover;
     let completed = false;
     const request = { time: 0, isPlaying: true, signal: new AbortController().signal };
     const pending = authority(request).then(() => {
@@ -127,7 +127,7 @@ it('keeps playback preparation stable while render-only windows change and waits
     expect(source.admit).toHaveBeenCalledOnce();
     expect(completed).toBe(false);
     await act(async () => root.render(<Harness preview={{ ...project, fps: 30 }} />));
-    expect(latest).toBe(authority);
+    expect(latest?.prepareSourceVoiceover).toBe(authority);
     expect(mocks.createSource).toHaveBeenCalledOnce();
     expect(completed).toBe(false);
     admitted.resolve({ maxVoices: 0, busGain: 1, sampleIds: [], firstCueTime: null });

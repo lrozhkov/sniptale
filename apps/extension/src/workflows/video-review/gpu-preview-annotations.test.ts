@@ -1,5 +1,25 @@
+import { projectInteriorGpuLayer } from '../../features/video/composition/canvas/gpu-preview-bounds';
 import { expect, it } from 'vitest';
-import { reviewGpuAnnotationLayer } from './gpu-preview-annotations';
+import {
+  planReviewGpuAnnotationInputs,
+  reviewGpuAnnotationDensity,
+  reviewGpuAnnotationLayer,
+} from './gpu-preview-annotations';
+import { reviewPresentedGeometry } from './gpu-preview-geometry';
+import {
+  createQuickEditSourceStyle,
+  projectQuickEditSourceStyles,
+} from '../../features/video/review/advanced/source-style';
+import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
+import { createGlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import {
+  reviewCutTransitionAt,
+  type ReviewCutTransitionPlan,
+} from '../../features/video/review/cuts';
+import type { PreviewScene } from './preview-scene';
+import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
+import { resolveReviewPreviewSceneForSlice } from './preview-source-style';
 import {
   invertQuickEditProjection,
   projectQuickEditPoint,
@@ -35,6 +55,32 @@ it.each([0, 0.7, -0.5, Math.PI / 2])(
     }
   }
 );
+it('projects interior ink through the camera and keeps the original pass at a crop or rounded edge', () => {
+  const plane = { x: 0, y: 0, width: 200, height: 100 };
+  const rotation = Math.PI / 6;
+  const layer = reviewGpuAnnotationLayer(
+    {
+      instance: { transform: { x: 0.4, y: 0.4, width: 0.2, height: 0.2, rotation } },
+      bitmap: { width: 40, height: 20 } as ImageBitmap,
+      bitmapBounds: { x: 0, y: 0, width: 1, height: 1 },
+    },
+    plane
+  );
+  const camera = [0.5, 0, 3, 0, 0.5, 4, 0, 0, 1] as const;
+  const interior = projectInteriorGpuLayer(layer, camera, [{ rect: plane, radius: 4 }]);
+  expect(interior?.source).toBe(layer.source);
+  const point = projectQuickEditPoint(invertQuickEditProjection(interior!.inverse)!, {
+    x: 10,
+    y: 0,
+  });
+  expect(point?.x).toBeCloseTo((100 + 10 * Math.cos(rotation) - 3) * 2);
+  expect(point?.y).toBeCloseTo((50 + 10 * Math.sin(rotation) - 4) * 2);
+  const cropped = { x: 80, y: 20, width: 70, height: 60 };
+  expect(projectInteriorGpuLayer(layer, camera, [{ rect: cropped, radius: 0 }])).toBeNull();
+  expect(
+    projectInteriorGpuLayer(layer, camera, [{ rect: { ...cropped, x: 68 }, radius: 12 }])
+  ).toBeNull();
+});
 it('uses the selected content or viewport plane without refitting a non-square raster', () => {
   const entry = {
     instance: { transform: { x: 0.1, y: 0.2, width: 0.5, height: 0.4, rotation: 0 } },
@@ -80,5 +126,131 @@ it('shares the content wrapper and applies coverage to each annotation draw', as
       ...reviewGpuAnnotationLayer(entry, { x: 0, y: 0, width: 100, height: 80 }, source),
       operationClip: coverage,
     },
+  ]);
+});
+
+const inputDimensions = {
+  canonical: { width: 1920, height: 1080 },
+  backing: { width: 839, height: 472 },
+};
+const transitionDimensions = { ...inputDimensions, backing: { width: 512, height: 288 } };
+const segments = buildReviewTimeMap(10, []);
+const annotation = (
+  id: string,
+  attachment: ReviewAnnotationEffect['attachment']
+): ReviewAnnotationEffect => ({
+  id,
+  snapshotId: id,
+  enabled: true,
+  start: 0,
+  end: 10,
+  attachment,
+  transform: { x: 0.1, y: 0.1, width: 0.2, height: 0.2, rotation: 0 },
+  controls: {},
+  order: 0,
+});
+const content = annotation('content', 'content'),
+  viewport = annotation('viewport', 'viewport');
+const annotated: PreviewScene = {
+  source: { width: 1920, height: 1080 },
+  background: { enabled: false },
+  zoomRegions: [],
+  comments: [],
+  keys: [],
+  clicks: [],
+  annotationEffects: {
+    lane: { enabled: true, instances: [content, viewport] },
+    segments,
+    snapshots: [],
+  },
+};
+
+it('declares the actual moving annotation use of a physical join at the baseline input raster', () => {
+  const plan = {
+    id: 'cut',
+    type: 'gl',
+    easing: 'LINEAR',
+    selection: createGlTransitionSelection('BowTie')!,
+    seam: 5,
+    before: 0.5,
+    after: 0.5,
+    left: { start: 0, end: 5 },
+    right: { start: 7, end: 10 },
+  } satisfies ReviewCutTransitionPlan;
+  const time = 4.75;
+  const demands = planReviewGpuAnnotationInputs({
+    scene: annotated,
+    dimensions: inputDimensions,
+    transitionDimensions,
+    resultTime: time,
+    firstUse: time,
+    fps: 30,
+    transition: reviewCutTransitionAt(time, [plan]),
+  });
+  const geometry = reviewPresentedGeometry(annotated, inputDimensions, time);
+  expect(demands).toEqual([
+    {
+      time,
+      firstUse: time,
+      fps: 30,
+      instances: [content, viewport],
+      density: reviewGpuAnnotationDensity(
+        annotated.source,
+        transitionDimensions,
+        geometry.layout.videoTransform
+      ),
+    },
+  ]);
+});
+
+it('declares both distinct content densities and the full-raster viewport of a style join', () => {
+  const style = createQuickEditSourceStyle({
+    id: 'styled',
+    placement: { start: 2, end: 5, visualAnchor: anchorReviewVisualSource({ start: 2, end: 5 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#123456',
+        layout: { padding: 150, cornerRadius: 12 },
+      },
+    },
+    enter: {
+      type: 'gl',
+      duration: 1,
+      selection: createGlTransitionSelection('BowTie')!,
+      easing: 'LINEAR',
+    },
+  })!;
+  const slices = projectQuickEditSourceStyles([style], segments);
+  const scene = { ...annotated, sourceStyles: slices };
+  const time = 2.5;
+  const demands = planReviewGpuAnnotationInputs({
+    scene,
+    dimensions: inputDimensions,
+    transitionDimensions,
+    resultTime: time,
+    firstUse: time,
+    fps: 30,
+    transition: null,
+  });
+  expect(demands).toHaveLength(3);
+  expect(demands.map((x) => x.instances)).toEqual([[content], [content], [viewport]]);
+  const poses = [null, slices[0]!].map((slice) =>
+    reviewPresentedGeometry(resolveReviewPreviewSceneForSlice(scene, slice), inputDimensions, time)
+  );
+  expect(demands.slice(0, 2).map((x) => x.density)).toEqual(
+    poses.map((pose) =>
+      reviewGpuAnnotationDensity(scene.source, transitionDimensions, pose.layout.videoTransform)
+    )
+  );
+  expect(demands[2]!.density.viewport).toEqual({
+    width: inputDimensions.backing.width / inputDimensions.canonical.width,
+    height: inputDimensions.backing.height / inputDimensions.canonical.height,
+  });
+  expect(demands.map((x) => [x.time, x.firstUse])).toEqual([
+    [time, time],
+    [time, time],
+    [time, time],
   ]);
 });

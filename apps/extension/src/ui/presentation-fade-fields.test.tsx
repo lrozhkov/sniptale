@@ -52,9 +52,13 @@ it('keeps inherited audio and color omitted when committing only duration', () =
     field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   });
   expect(onChange).toHaveBeenCalledExactlyOnceWith({ duration: 2 });
-  const audio = host.querySelector<HTMLButtonElement>('[role="switch"]')!;
-  expect(audio.getAttribute('aria-checked')).toBe('true');
-  act(() => audio.click());
+  const audio = host.querySelector<HTMLElement>('[role="radiogroup"]')!;
+  expect(host.querySelector(`[id="${audio.getAttribute('aria-labelledby')}"]`)?.textContent).toBe(
+    'gallery.videoReview.presentationAudioFade'
+  );
+  const [audioOff, audioOn] = audio.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+  expect(audioOn!.getAttribute('aria-checked')).toBe('true');
+  act(() => audioOff!.click());
   expect(onChange).toHaveBeenLastCalledWith({ audioFade: false });
 });
 
@@ -76,8 +80,13 @@ it('keeps media-disabled fields dormant and leaves enablement with the caller', 
   );
   expect(host.querySelector('input')).toBeNull();
   expect(host.textContent).not.toContain('Preview');
-  const toggle = host.querySelector<HTMLButtonElement>('[role="switch"]')!;
-  act(() => toggle.click());
+  const toggle = host.querySelector<HTMLElement>('[role="radiogroup"]')!;
+  expect(host.querySelector(`[id="${toggle.getAttribute('aria-labelledby')}"]`)?.textContent).toBe(
+    'Media fade'
+  );
+  const [off, on] = toggle.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+  expect(off!.getAttribute('aria-checked')).toBe('true');
+  act(() => on!.click());
   expect(onChange).toHaveBeenCalledExactlyOnceWith({ enabled: true });
   expect(host.querySelector('input')).toBeNull();
 });

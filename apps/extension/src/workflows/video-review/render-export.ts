@@ -39,6 +39,7 @@ import { createReviewAudioClipRenderer, type ReviewAudioClipRenderer } from './a
 import { createReviewExportSampling } from './export-source-sampling';
 import { reviewExportPhase, cleanupReviewExportFailure } from './export-diagnostics';
 import { prepareReviewFrameDecorations, createReviewFrameOutput } from './render-export-setup';
+import { drainOrderedExportFrames } from './ordered-export-frames';
 
 type Segment = ReturnType<typeof buildReviewTimeMap>[number];
 type ReviewAudioOut = ReturnType<typeof createReviewMediaOutput>['audio'];
@@ -145,13 +146,19 @@ export async function writeReviewFrames(
         });
       timeTracking?.finishAudio(segment);
       const composedMain = main;
+      const adaptive = !args.frameProbe && args.renderSettings?.frameRateMode === 'adaptive';
+      const overlap = !adaptive && !args.frameProbe && !enhancement;
+      const allowDirectGpuOutput = !adaptive && !enhancement;
       receipt.videoPackets += await reviewExportPhase(args.signal, 'compose', () =>
         renderSharedCompositionWindow({
           window,
           main: composedMain,
           videoOut,
           fps: preparation.fps,
-          adaptive: !args.frameProbe && args.renderSettings?.frameRateMode === 'adaptive',
+          adaptive,
+          overlap,
+          allowDirectGpuOutput,
+          ...(overlap && allowDirectGpuOutput ? { maximumInFlightCompose: 2 as const } : {}),
           adaptiveBudget,
           resultDuration: receipt.resultDuration,
           onProgress: timeTracking?.renderProgress ?? args.onProgress,
@@ -352,6 +359,11 @@ export async function drainSegmentAudio(args: {
   }
 }
 
+type ReviewComposedFrame = {
+  canvas: HTMLCanvasElement;
+  context?: CanvasRenderingContext2D | undefined;
+};
+
 /** One window's frames: draws the scene and encodes at the fps lattice; returns the count. */
 /** Shared scene output preserves ordinary window timestamps and audio draining. */
 export async function renderSharedCompositionWindow(args: {
@@ -360,23 +372,40 @@ export async function renderSharedCompositionWindow(args: {
   videoOut: { add(sample: VideoSample): Promise<void> };
   fps: number;
   adaptive: boolean;
+  overlap?: boolean;
+  allowDirectGpuOutput?: boolean;
+  maximumInFlightCompose?: 1 | 2;
   adaptiveBudget: ReturnType<typeof createAdaptiveComparisonBudget>;
   resultDuration: number;
   onProgress: ((fraction: number) => void) | undefined;
   signal: AbortSignal;
 }) {
+  const directGpu = !!args.allowDirectGpuOutput && !args.adaptive;
+  const overlap = (args.overlap ?? true) && !args.adaptive;
+  const maximumInFlightCompose: 1 | 2 =
+    overlap && directGpu && args.maximumInFlightCompose === 2 ? 2 : 1;
   let writer: ReturnType<typeof createReviewFrameWriter> | undefined;
   try {
-    for (const [index, timestamp] of args.window.timestamps.entries()) {
-      args.signal.throwIfAborted();
-      const frame = await reviewExportPhase(args.signal, 'compose', () =>
-        args.main.renderAtTime(timestamp)
-      );
-      try {
-        args.signal.throwIfAborted();
+    await drainOrderedExportFrames({
+      items: args.window.timestamps.entries(),
+      signal: args.signal,
+      overlap,
+      maximumInFlightCompose,
+      render: ([, timestamp], renderSignal) =>
+        reviewExportPhase(renderSignal, 'compose', () =>
+          directGpu
+            ? args.main.renderAtTime(timestamp, overlap ? renderSignal : undefined, {
+                output: 'gpu-surface',
+              })
+            : overlap
+              ? args.main.renderAtTime(timestamp, renderSignal)
+              : args.main.renderAtTime(timestamp)
+        ),
+      consume: async ([index, timestamp], frame) => {
+        const frameContext = 'context' in frame ? frame.context : undefined;
         writer ??= createReviewFrameWriter({
           canvas: frame.canvas,
-          context: frame.context,
+          context: frameContext,
           videoOut: args.videoOut,
           signal: args.signal,
           adaptive: args.adaptive,
@@ -389,13 +418,13 @@ export async function renderSharedCompositionWindow(args: {
             args.window.timestamps[index + 1] ?? timestamp + 1 / args.fps
           ),
           Math.min(1 / args.fps, args.window.segment.resultEnd - timestamp),
-          frame
+          { canvas: frame.canvas, context: frameContext }
         );
-      } finally {
-        frame.release();
-      }
-      args.onProgress?.(Math.min(1, (timestamp + 1 / args.fps) / args.resultDuration));
-    }
+      },
+      onConsumed: ([, timestamp]) => {
+        args.onProgress?.(Math.min(1, (timestamp + 1 / args.fps) / args.resultDuration));
+      },
+    });
     await writer?.flush();
     return writer?.count() ?? 0;
   } finally {
@@ -406,7 +435,7 @@ export async function renderSharedCompositionWindow(args: {
 /** Owns sample lifetime and optional VFR retention after scene composition is complete. */
 function createReviewFrameWriter(args: {
   canvas: HTMLCanvasElement;
-  context: CanvasRenderingContext2D;
+  context?: CanvasRenderingContext2D | undefined;
   videoOut: { add(sample: VideoSample): Promise<void> };
   signal: AbortSignal;
   adaptive: boolean | undefined;
@@ -426,16 +455,16 @@ function createReviewFrameWriter(args: {
       sample.close();
     }
   };
-  const createAdaptive = (context: CanvasRenderingContext2D) =>
-    args.adaptive
-      ? createAdaptiveFrameWriter(
-          context,
-          (frame, timestampUs, durationUs) =>
-            emit(frame.clone(), timestampUs / 1e6, durationUs / 1e6),
-          args.signal,
-          args.adaptiveBudget
-        )
-      : null;
+  const createAdaptive = (context: CanvasRenderingContext2D | undefined) => {
+    if (!args.adaptive) return null;
+    if (!context) throw new Error('Adaptive frame export requires a 2D canvas context.');
+    return createAdaptiveFrameWriter(
+      context,
+      (frame, timestampUs, durationUs) => emit(frame.clone(), timestampUs / 1e6, durationUs / 1e6),
+      args.signal,
+      args.adaptiveBudget
+    );
+  };
   let context = args.context;
   let adaptive = createAdaptive(context);
   return {
@@ -443,9 +472,9 @@ function createReviewFrameWriter(args: {
       timestamp: number,
       end: number,
       constantDuration: number,
-      frame: { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D } = args
+      frame: ReviewComposedFrame = args
     ) {
-      if (frame.context !== context) {
+      if (args.adaptive && frame.context !== context) {
         await adaptive?.flush();
         adaptive?.dispose();
         context = frame.context;

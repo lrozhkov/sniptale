@@ -660,7 +660,7 @@ export async function listVideoProjectReadResults(): Promise<VideoProjectReadRes
   return verified;
 }
 
-export { listVideoProjectEntries } from './queries';
+export { listTrashedVideoProjectEntries, listVideoProjectEntries } from './queries';
 
 export interface PreparedProjectAsset {
   id: string;

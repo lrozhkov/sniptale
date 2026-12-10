@@ -1,5 +1,7 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createSourceImageFilter } from '../../features/image-filters/contract';
+import { REVIEW_KEY_DEFAULT } from '../../features/video/project/action-feedback/key-animation';
+import { REVIEW_CLICK_DEFAULT } from '../../features/video/review/advanced/click-animation';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import {
   createQuickEditSourceStyle,
@@ -11,6 +13,13 @@ import type {
 } from '../../features/video/review/advanced/types';
 import { loadQuickEditAdvancedState } from '../../features/video/review/advanced/validation';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import { createCanvasComment } from '../../features/video/review/comments';
+import {
+  addReviewTextFragment,
+  createReviewCaptionSettings,
+  createReviewTextDocument,
+} from '../../features/video/review/text-document';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
 import {
@@ -803,4 +812,494 @@ it('tracks recordedCursor by reference without serializing raw samples or invali
   expect(captured.recordedCursor).toBe(firstFacts);
   expect(captured.cursorAppearance).toEqual(base.cursorAppearance);
   expect(captured.cursorAppearance).not.toBe(base.cursorAppearance);
+});
+
+it('reuses unchanged snapshots and collections across control-only captures with caller isolation', () => {
+  const segments = buildReviewTimeMap(10, []);
+  const added = addReviewTextFragment(createReviewTextDocument(), {
+    id: 'caption-1',
+    start: 0,
+    end: 4,
+    text: 'Captured caption line',
+  });
+  if (!added.ok) throw new Error('Expected valid review text document.');
+  const style = createQuickEditSourceStyle({
+    id: 'style-capture',
+    placement: { start: 0, end: 5, visualAnchor: anchorReviewVisualSource({ start: 0, end: 5 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#112233ff',
+        layout: { padding: 16, cornerRadius: 8 },
+      },
+    },
+  })!;
+  const sourceStyles = projectQuickEditSourceStyles([style], segments);
+  const captions: NonNullable<PreviewScene['captions']> = {
+    document: added.document,
+    settings: { ...createReviewCaptionSettings(), enabled: true },
+    segments,
+  };
+  const keys: PreviewScene['keys'] = [
+    { label: 'Cmd+K', settings: { ...REVIEW_KEY_DEFAULT, enabled: true }, start: 1, end: 2.2 },
+  ];
+  const clicks: PreviewScene['clicks'] = [
+    {
+      settings: { ...REVIEW_CLICK_DEFAULT },
+      point: { x: 0.5, y: 0.5 },
+      anchor: 1.5,
+      start: 1.2,
+      end: 1.8,
+    },
+  ];
+  const comment = {
+    ...createCanvasComment({ id: 'comment-1', start: 0, end: 5, position: { x: 0.4, y: 0.3 } }),
+    text: 'Initial note',
+    resolvedText: 'Initial note',
+    renderToVideo: true,
+  };
+  const largeSource = JSON.stringify({ resource: 'sdk-payload'.repeat(8192) });
+  const snapshot: NonNullable<PreviewScene['annotationEffects']>['snapshots'][number] = {
+    id: 'effect:retained',
+    schemaVersion: 'sniptale.animation.v1',
+    kind: 'standalone',
+    documentId: 'sniptale-title',
+    sha256: 'a'.repeat(64),
+    source: largeSource,
+    retainedByteLength: largeSource.length,
+    assets: [],
+  };
+  const baseInstance = {
+    id: 'annotation-1',
+    snapshotId: snapshot.id,
+    start: 0,
+    end: 10,
+    enabled: true,
+    attachment: 'content' as const,
+    order: 0,
+    transform: { x: 0.2, y: 0.3, width: 0.4, height: 0.15, rotation: 0 },
+    controls: { radius: 8, title: 'Initial' },
+  };
+  const input: PreviewScene = {
+    ...scene(),
+    sourceStyles,
+    captions,
+    comments: [comment],
+    keys,
+    clicks,
+    annotationEffects: {
+      lane: { enabled: true, instances: [baseInstance] },
+      segments,
+      snapshots: [snapshot],
+    },
+  };
+
+  const capture = createReviewPreviewSceneCapture();
+  const cloneSpy = vi.spyOn(globalThis, 'structuredClone');
+  let first: PreviewScene;
+  let next: PreviewScene;
+  let second: PreviewScene;
+  try {
+    first = capture(input);
+    expect(cloneSpy.mock.calls.some(([arg]) => arg === snapshot)).toBe(true);
+    cloneSpy.mockClear();
+
+    // Mirror activeReviewPreviewScene: new annotationEffects/lane/snapshots arrays referencing the same snapshot object.
+    next = {
+      ...input,
+      annotationEffects: {
+        lane: {
+          enabled: true,
+          instances: [{ ...baseInstance, controls: { ...baseInstance.controls, radius: 16 } }],
+        },
+        segments,
+        snapshots: [...input.annotationEffects!.snapshots],
+      },
+    };
+    second = capture(next);
+
+    expect(cloneSpy.mock.calls.some(([arg]) => arg === snapshot)).toBe(false);
+    expect(
+      cloneSpy.mock.calls.some(
+        ([arg]) =>
+          arg === sourceStyles ||
+          arg === captions ||
+          arg === keys ||
+          arg === clicks ||
+          arg === segments
+      )
+    ).toBe(false);
+  } finally {
+    cloneSpy.mockRestore();
+  }
+  expect(second.annotationEffects!.snapshots[0]).toBe(first.annotationEffects!.snapshots[0]);
+  expect(second.annotationEffects!.segments).toBe(first.annotationEffects!.segments);
+  expect(second.sourceStyles).toBe(first.sourceStyles);
+  expect(second.captions).toBe(first.captions);
+  expect(second.keys).toBe(first.keys);
+  expect(second.clicks).toBe(first.clicks);
+  expect(first.annotationEffects!.lane.instances[0]!.controls['radius']).toBe(8);
+  expect(second.annotationEffects!.lane.instances[0]!.controls['radius']).toBe(16);
+
+  // Post-capture caller mutations must remain isolated from captured scenes.
+  next.annotationEffects!.lane.instances[0]!.controls['radius'] = 99;
+  next.annotationEffects!.lane.instances[0]!.transform.x = 0.9;
+  comment.text = 'Mutated note';
+  input.source.width = 10;
+  snapshot.assets.push({
+    id: 'late-asset',
+    assetId: 'late-asset-id',
+    kind: 'image',
+    mimeType: 'image/png',
+    byteLength: 16,
+    sha256: 'b'.repeat(64),
+  });
+
+  expect(first.annotationEffects!.lane.instances[0]!.controls['radius']).toBe(8);
+  expect(second.annotationEffects!.lane.instances[0]!.controls['radius']).toBe(16);
+  expect(second.annotationEffects!.lane.instances[0]!.transform.x).toBe(0.2);
+  expect(first.comments[0]!.text).toBe('Initial note');
+  expect(second.comments[0]!.text).toBe('Initial note');
+  expect(first.source.width).toBe(1904);
+  expect(first.annotationEffects!.snapshots[0]!.assets).toEqual([]);
+  expect(second.annotationEffects!.snapshots[0]!.assets).toEqual([]);
+});
+
+it('re-clones getter-backed snapshot source and collections instead of reusing stale cached values', () => {
+  const segments = buildReviewTimeMap(10, []);
+  const initialSource = JSON.stringify({ version: 1, payload: 'getter-v1' });
+  const updatedSource = JSON.stringify({ version: 2, payload: 'getter-v2' });
+  let currentSource = initialSource;
+  const snapshot: NonNullable<PreviewScene['annotationEffects']>['snapshots'][number] = {
+    id: 'effect:getter',
+    schemaVersion: 'sniptale.animation.v1',
+    kind: 'standalone',
+    documentId: 'sniptale-title',
+    sha256: 'a'.repeat(64),
+    source: initialSource,
+    retainedByteLength: initialSource.length,
+    assets: [],
+  };
+  Object.defineProperty(snapshot, 'source', {
+    enumerable: true,
+    configurable: true,
+    get: () => currentSource,
+  });
+  let currentCommentText = 'Initial getter comment';
+  const comment = {
+    ...createCanvasComment({
+      id: 'comment-getter',
+      start: 0,
+      end: 5,
+      position: { x: 0.4, y: 0.3 },
+    }),
+    text: 'Initial getter comment',
+    resolvedText: 'Initial getter comment',
+    renderToVideo: true,
+  };
+  Object.defineProperty(comment, 'resolvedText', {
+    enumerable: true,
+    configurable: true,
+    get: () => currentCommentText,
+  });
+  const comments = [comment];
+  const input: PreviewScene = {
+    ...scene(),
+    comments,
+    annotationEffects: {
+      lane: { enabled: true, instances: [] },
+      segments,
+      snapshots: [snapshot],
+    },
+  };
+
+  const capture = createReviewPreviewSceneCapture();
+  const first = capture(input);
+  expect(first.annotationEffects!.snapshots[0]!.source).toBe(initialSource);
+  expect(first.comments[0]!.resolvedText).toBe('Initial getter comment');
+
+  currentSource = updatedSource;
+  currentCommentText = 'Updated getter comment';
+  const second = capture(input);
+
+  expect(second.annotationEffects!.snapshots[0]).not.toBe(first.annotationEffects!.snapshots[0]);
+  expect(second.annotationEffects!.snapshots[0]!.source).toBe(updatedSource);
+  expect(first.annotationEffects!.snapshots[0]!.source).toBe(initialSource);
+  expect(second.comments).not.toBe(first.comments);
+  expect(second.comments[0]!.resolvedText).toBe('Updated getter comment');
+  expect(first.comments[0]!.resolvedText).toBe('Initial getter comment');
+});
+
+it('captures replacement snapshots and collections on input changes without mutating earlier captures', () => {
+  const segments = buildReviewTimeMap(10, []);
+  const firstDoc = addReviewTextFragment(createReviewTextDocument(), {
+    id: 'caption-1',
+    start: 0,
+    end: 4,
+    text: 'Before update',
+  });
+  const nextDoc = addReviewTextFragment(createReviewTextDocument(), {
+    id: 'caption-1',
+    start: 0,
+    end: 4,
+    text: 'After update',
+  });
+  if (!firstDoc.ok || !nextDoc.ok) throw new Error('Expected valid review text documents.');
+  const firstStyle = createQuickEditSourceStyle({
+    id: 'style-1',
+    placement: { start: 0, end: 5, visualAnchor: anchorReviewVisualSource({ start: 0, end: 5 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#112233ff',
+        layout: { padding: 12, cornerRadius: 4 },
+      },
+    },
+  })!;
+  const nextStyle = createQuickEditSourceStyle({
+    id: 'style-1',
+    placement: { start: 0, end: 5, visualAnchor: anchorReviewVisualSource({ start: 0, end: 5 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#445566ff',
+        layout: { padding: 24, cornerRadius: 12 },
+      },
+    },
+  })!;
+  const initialSource = JSON.stringify({ version: 1, payload: 'initial'.repeat(1024) });
+  const updatedSource = JSON.stringify({ version: 2, payload: 'updated'.repeat(1024) });
+  const initialSnapshot: NonNullable<PreviewScene['annotationEffects']>['snapshots'][number] = {
+    id: 'effect:v1',
+    schemaVersion: 'sniptale.animation.v1',
+    kind: 'standalone',
+    documentId: 'sniptale-title',
+    sha256: 'a'.repeat(64),
+    source: initialSource,
+    retainedByteLength: initialSource.length,
+    assets: [],
+  };
+  const updatedSnapshot: NonNullable<PreviewScene['annotationEffects']>['snapshots'][number] = {
+    ...initialSnapshot,
+    id: 'effect:v2',
+    sha256: 'c'.repeat(64),
+    source: updatedSource,
+    retainedByteLength: updatedSource.length,
+  };
+  const initialScene: PreviewScene = {
+    ...scene(),
+    sourceStyles: projectQuickEditSourceStyles([firstStyle], segments),
+    captions: {
+      document: firstDoc.document,
+      settings: { ...createReviewCaptionSettings(), enabled: true },
+      segments,
+    },
+    keys: [
+      { label: 'Cmd+1', settings: { ...REVIEW_KEY_DEFAULT, enabled: true }, start: 1, end: 2 },
+    ],
+    clicks: [
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT },
+        point: { x: 0.25, y: 0.25 },
+        anchor: 1,
+        start: 0.8,
+        end: 1.2,
+      },
+    ],
+    annotationEffects: {
+      lane: { enabled: true, instances: [] },
+      segments,
+      snapshots: [initialSnapshot],
+    },
+  };
+  const updatedScene: PreviewScene = {
+    ...initialScene,
+    sourceStyles: projectQuickEditSourceStyles([nextStyle], segments),
+    captions: {
+      document: nextDoc.document,
+      settings: { ...createReviewCaptionSettings(), enabled: true },
+      segments,
+    },
+    keys: [
+      { label: 'Cmd+2', settings: { ...REVIEW_KEY_DEFAULT, enabled: true }, start: 2, end: 3 },
+    ],
+    clicks: [
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT },
+        point: { x: 0.75, y: 0.75 },
+        anchor: 2,
+        start: 1.8,
+        end: 2.2,
+      },
+    ],
+    annotationEffects: {
+      lane: { enabled: true, instances: [] },
+      segments,
+      snapshots: [updatedSnapshot],
+    },
+  };
+
+  const capture = createReviewPreviewSceneCapture();
+  const first = capture(initialScene);
+  const replaced = capture(updatedScene);
+  const reused = capture({
+    ...updatedScene,
+    annotationEffects: {
+      ...updatedScene.annotationEffects!,
+      snapshots: [...updatedScene.annotationEffects!.snapshots],
+    },
+  });
+
+  expect(first.annotationEffects!.snapshots[0]!.source).toBe(initialSource);
+  expect(replaced.annotationEffects!.snapshots[0]!.source).toBe(updatedSource);
+  expect(first.sourceStyles![0]!.appearance.background).toMatchObject({ color: '#112233ff' });
+  expect(replaced.sourceStyles![0]!.appearance.background).toMatchObject({ color: '#445566ff' });
+  expect(first.captions!.document!.fragments[0]!.text).toBe('Before update');
+  expect(replaced.captions!.document!.fragments[0]!.text).toBe('After update');
+  expect(first.keys[0]!.label).toBe('Cmd+1');
+  expect(replaced.keys[0]!.label).toBe('Cmd+2');
+  expect(first.clicks[0]!.point).toEqual({ x: 0.25, y: 0.25 });
+  expect(replaced.clicks[0]!.point).toEqual({ x: 0.75, y: 0.75 });
+  expect(reused.annotationEffects!.snapshots[0]).toBe(replaced.annotationEffects!.snapshots[0]);
+  expect(reused.sourceStyles).toBe(replaced.sourceStyles);
+  expect(reused.captions).toBe(replaced.captions);
+  expect(reused.keys).toBe(replaced.keys);
+  expect(reused.clicks).toBe(replaced.clicks);
+});
+
+it('detects in-place caller mutations before a subsequent capture without altering earlier captures', () => {
+  const segments = buildReviewTimeMap(10, []);
+  const added = addReviewTextFragment(createReviewTextDocument(), {
+    id: 'caption-1',
+    start: 0,
+    end: 4,
+    text: 'Before mutation',
+  });
+  if (!added.ok) throw new Error('Expected valid review text document.');
+  const style = createQuickEditSourceStyle({
+    id: 'style-mutable',
+    placement: { start: 0, end: 5, visualAnchor: anchorReviewVisualSource({ start: 0, end: 5 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#112233ff',
+        layout: { padding: 12, cornerRadius: 8 },
+      },
+    },
+  })!;
+  const sourceStyles = projectQuickEditSourceStyles([style], segments);
+  const captions: NonNullable<PreviewScene['captions']> = {
+    document: added.document,
+    settings: { ...createReviewCaptionSettings(), enabled: true },
+    segments,
+  };
+  const keys = [
+    { label: 'Cmd+K', settings: { ...REVIEW_KEY_DEFAULT, enabled: true }, start: 1, end: 2.2 },
+  ];
+  const clicks = [
+    {
+      settings: { ...REVIEW_CLICK_DEFAULT },
+      point: { x: 0.25, y: 0.25 },
+      anchor: 1.5,
+      start: 1.2,
+      end: 1.8,
+    },
+  ];
+  const comment = {
+    ...createCanvasComment({ id: 'comment-1', start: 0, end: 5, position: { x: 0.4, y: 0.3 } }),
+    text: 'Original comment',
+    resolvedText: 'Original comment',
+    renderToVideo: true,
+  };
+  const comments = [comment];
+  const textClips = [createReviewAnnotationTextClip('text-1', 'Initial text', 0, 5, 0)];
+  const initialSource = JSON.stringify({ version: 1, payload: 'source-v1' });
+  const mutatedSource = JSON.stringify({ version: 2, payload: 'source-v2' });
+  const snapshot: NonNullable<PreviewScene['annotationEffects']>['snapshots'][number] = {
+    id: 'effect:mutable',
+    schemaVersion: 'sniptale.animation.v1',
+    kind: 'standalone',
+    documentId: 'sniptale-title',
+    sha256: 'a'.repeat(64),
+    source: initialSource,
+    retainedByteLength: initialSource.length,
+    assets: [],
+  };
+  const input: PreviewScene = {
+    ...scene(),
+    sourceStyles,
+    captions,
+    comments,
+    keys,
+    clicks,
+    annotationEffects: {
+      lane: { enabled: true, instances: [], textClips },
+      segments,
+      snapshots: [snapshot],
+    },
+  };
+
+  const capture = createReviewPreviewSceneCapture();
+  const first = capture(input);
+
+  // Mutate every cached collection/object in place while keeping the same object identities.
+  snapshot.assets.push({
+    id: 'asset-1',
+    assetId: 'asset-id-1',
+    kind: 'image',
+    mimeType: 'image/png',
+    byteLength: 32,
+    sha256: 'b'.repeat(64),
+  });
+  snapshot.source = mutatedSource;
+  if (
+    sourceStyles[0]!.appearance.background?.enabled &&
+    sourceStyles[0]!.appearance.background.type === 'solid'
+  ) {
+    sourceStyles[0]!.appearance.background.color = '#998877ff';
+  }
+  captions.document!.fragments[0]!.text = 'After mutation';
+  keys[0]!.label = 'Cmd+Shift+P';
+  clicks[0]!.point.x = 0.85;
+  comments[0]!.resolvedText = 'Mutated comment';
+  segments[0]!.rate = 2;
+  textClips[0]!.text = 'Mutated text';
+
+  const second = capture(input);
+
+  // Earlier capture remains isolated from all mutations.
+  expect(first.annotationEffects!.snapshots[0]!.assets).toEqual([]);
+  expect(first.annotationEffects!.snapshots[0]!.source).toBe(initialSource);
+  expect(first.sourceStyles![0]!.appearance.background).toMatchObject({ color: '#112233ff' });
+  expect(first.captions!.document!.fragments[0]!.text).toBe('Before mutation');
+  expect(first.keys[0]!.label).toBe('Cmd+K');
+  expect(first.clicks[0]!.point.x).toBe(0.25);
+  expect(first.comments[0]!.resolvedText).toBe('Original comment');
+  expect(first.annotationEffects!.segments[0]!.rate).toBe(1);
+  expect(first.annotationEffects!.lane.textClips![0]!.text).toBe('Initial text');
+
+  // Subsequent capture detects every in-place mutation and re-clones.
+  expect(second.annotationEffects!.snapshots[0]).not.toBe(first.annotationEffects!.snapshots[0]);
+  expect(second.annotationEffects!.snapshots[0]!.assets).toHaveLength(1);
+  expect(second.annotationEffects!.snapshots[0]!.source).toBe(mutatedSource);
+  expect(second.sourceStyles).not.toBe(first.sourceStyles);
+  expect(second.sourceStyles![0]!.appearance.background).toMatchObject({ color: '#998877ff' });
+  expect(second.captions).not.toBe(first.captions);
+  expect(second.captions!.document!.fragments[0]!.text).toBe('After mutation');
+  expect(second.keys).not.toBe(first.keys);
+  expect(second.keys[0]!.label).toBe('Cmd+Shift+P');
+  expect(second.clicks).not.toBe(first.clicks);
+  expect(second.clicks[0]!.point.x).toBe(0.85);
+  expect(second.comments).not.toBe(first.comments);
+  expect(second.comments[0]!.resolvedText).toBe('Mutated comment');
+  expect(second.annotationEffects!.segments).not.toBe(first.annotationEffects!.segments);
+  expect(second.annotationEffects!.segments[0]!.rate).toBe(2);
+  expect(second.annotationEffects!.lane.textClips).not.toBe(
+    first.annotationEffects!.lane.textClips
+  );
+  expect(second.annotationEffects!.lane.textClips![0]!.text).toBe('Mutated text');
 });

@@ -76,7 +76,6 @@ describe('useSelectedDataState', () => {
     });
 
     expect(latestState?.selectedData).toContain('"n":"Status"');
-    expect(latestState?.formattedJSON).toContain('"n": "Status"');
     expect(latestState?.isAnySelected).toBe(true);
     expect(latestState?.isAnyExpanded).toBe(true);
     expect(latestState?.spoilerSummary).not.toBe('');
@@ -90,9 +89,10 @@ describe('useSelectedDataState', () => {
     });
 
     expect(latestState).toEqual({
-      formattedJSON: '',
+      allCounts: new Map(),
       isAnyExpanded: false,
       isAnySelected: false,
+      selectedCounts: new Map(),
       selectedData: '',
       spoilerSummary: '',
     });

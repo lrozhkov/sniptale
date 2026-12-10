@@ -16,7 +16,10 @@ import { FloatingChromeToolbar, floatingChromeClassNames } from '@sniptale/ui/fl
 import { translate } from '../../../platform/i18n';
 import { useEditorStore } from '../../state/useEditorStore';
 import { useDocumentBarLayout } from './document-bar-layout';
-import { EditorFloatingDocumentQuickActions } from './document-bar-quick-actions';
+import {
+  EditorFloatingDocumentQuickActions,
+  useDocumentQuickActionsController,
+} from './document-bar-quick-actions';
 import type { EditorFloatingDocumentBarProps } from './document-bar-types';
 import { getMediaLibraryEntry } from '../../../composition/persistence/media-library';
 import { saveStaleEditorImageCopy } from '../../workflows/save-stale-image-copy';
@@ -28,6 +31,7 @@ import { promoteEditorImageToLibrary } from '../../workflows/promote-image-to-li
 import { EditorRecentImagesButton } from './recent-images';
 import { EditorDocumentTitleEditor } from './document-title';
 import { EditorAnchoredAlert } from './anchored-feedback';
+import { useOverflowTitle } from '../../../ui/compact-inspector-controls/overflow-hint';
 export type { EditorFloatingDocumentController } from './document-bar-types';
 
 const DOCUMENT_BAR_CLASS_NAME = floatingChromeClassNames(
@@ -376,6 +380,16 @@ function EditorDocumentRenameCommand(props: {
     disabled: props.disabled,
     onClick: props.onEdit,
   });
+  const titleOverflow = useOverflowTitle<HTMLSpanElement>(props.title);
+  const label = (
+    <span
+      ref={titleOverflow.ref}
+      data-ui="editor.floating.document-bar.title-text"
+      className="block min-w-0 max-w-full truncate"
+    >
+      {props.title}
+    </span>
+  );
   return (
     <div className={DOCUMENT_TITLE_CLASS_NAME}>
       <button
@@ -387,17 +401,20 @@ function EditorDocumentRenameCommand(props: {
         data-command-press={scoped ? '' : undefined}
         data-command-chrome={scoped ? 'true' : undefined}
         data-pressing={press.pressed ? 'true' : undefined}
-        title={props.title}
+        aria-label={props.title}
+        title={titleOverflow.title}
         className={[
-          'min-h-8 truncate rounded-[4px] text-left text-[13px] font-medium leading-[18px]',
-          'text-[var(--sniptale-color-text-primary)] hover:underline focus-visible:outline',
-          'focus-visible:outline-1 focus-visible:outline-[var(--sniptale-color-border-strong)]',
+          'inline-flex min-h-8 max-w-full min-w-0 items-center rounded-[4px] text-left',
+          'text-[13px] font-medium leading-[18px]',
+          'text-[var(--sniptale-color-text-primary)] hover:underline',
           'disabled:no-underline data-[focus-restoration=pointer]:!outline-none',
         ].join(' ')}
       >
-        <span className={scoped ? 'sniptale-command-content min-w-0 truncate' : undefined}>
-          {props.title}
-        </span>
+        {scoped ? (
+          <span className="sniptale-command-content max-w-full min-w-0">{label}</span>
+        ) : (
+          label
+        )}
       </button>
     </div>
   );
@@ -471,12 +488,27 @@ export function EditorFloatingDocumentBar(props: EditorFloatingDocumentBarProps)
   const documentState = useDocumentBarState();
   const embed = useEditorEmbedContext();
   const standalone = embed.mode !== 'scenario';
-  const layout = useDocumentBarLayout(standalone && props.hasImage);
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
+  const { compactActions, rootRef } = useDocumentBarLayout(standalone && props.hasImage);
+  const quickActions = useDocumentQuickActionsController({
+    documentController: props.documentController,
+    hasImage: props.hasImage,
+    menuTriggerRef,
+  });
 
   return (
-    <div ref={layout} data-ui="editor.floating.document-bar" className={DOCUMENT_BAR_CLASS_NAME}>
-      <FloatingChromeToolbar dataUi="editor.floating.document-bar.surface">
-        {standalone && props.hasImage ? <EditorRecentImagesButton /> : null}
+    <div ref={rootRef} data-ui="editor.floating.document-bar" className={DOCUMENT_BAR_CLASS_NAME}>
+      <FloatingChromeToolbar
+        dataUi="editor.floating.document-bar.surface"
+        className="min-w-0 max-w-full"
+        keyboardNavigation
+      >
+        {standalone ? (
+          <EditorRecentImagesButton
+            triggerRef={menuTriggerRef}
+            menuActions={quickActions.getMenuActions(compactActions)}
+          />
+        ) : null}
         <EditorDocumentTitleEditor
           hasImage={props.hasImage}
           title={documentState.pageTitle}
@@ -493,6 +525,8 @@ export function EditorFloatingDocumentBar(props: EditorFloatingDocumentBarProps)
                 />
               )}
               <EditorFloatingDocumentQuickActions
+                actions={quickActions}
+                compactActions={standalone && compactActions}
                 documentController={props.documentController}
                 hasImage={props.hasImage}
                 onBeforeSelectionAwareAction={props.onBeforeSelectionAwareAction}

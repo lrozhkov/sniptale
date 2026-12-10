@@ -87,10 +87,15 @@
 }
 
 .sniptale-product-toggle:focus-visible {
+  outline: 2px solid var(--sniptale-color-focus-ring);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+[data-sniptale-input-modality='pointer'] .sniptale-product-toggle:focus-visible,
+:host([data-sniptale-input-modality='pointer']) .sniptale-product-toggle:focus-visible {
   outline: none;
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--sniptale-color-accent) 10%, transparent),
-    0 0 0 3px color-mix(in srgb, var(--sniptale-color-accent) 8%, transparent);
+  box-shadow: none;
 }
 
 .sniptale-product-toggle:disabled {

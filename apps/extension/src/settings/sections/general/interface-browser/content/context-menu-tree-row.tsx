@@ -40,12 +40,17 @@ type RowActions = {
   remove(key: string): void;
 };
 
+const focusRingClasses = [
+  'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset',
+  'focus-visible:ring-[var(--sniptale-color-focus-ring)]',
+].join(' ');
+
 const treeIconButton = [
   'inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[4px]',
   'text-[var(--sniptale-color-text-muted)]',
   'hover:bg-[var(--sniptale-color-surface-hover)]',
   'hover:text-[var(--sniptale-color-text-primary)]',
-  'focus-visible:outline-none',
+  focusRingClasses,
   'disabled:cursor-not-allowed disabled:opacity-40',
 ].join(' ');
 
@@ -66,7 +71,7 @@ function CommandIcon({ command }: { command: string }) {
 function rowClass(selected: boolean, dropEdge?: DropEdge): string {
   return [
     'context-menu-tree-row relative min-w-0 rounded-[4px] border pr-1 transition-colors',
-    'focus-visible:outline-none',
+    focusRingClasses,
     selected
       ? 'border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-input)]'
       : 'border-transparent hover:bg-[var(--sniptale-color-surface-hover)]',

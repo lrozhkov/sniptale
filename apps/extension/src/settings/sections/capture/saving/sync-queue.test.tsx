@@ -94,13 +94,13 @@ async function render(filter?: SettingsQueueFilter) {
   };
   return { node, button, rerenderFilter };
 }
-it('renders source names as text and explains cancellation and unknown outcomes', async () => {
+it('renders source names as text, preserves unknown outcomes, and omits the queue help disclosure', async () => {
   const f = await render();
   expect(f.node.textContent).toContain(ready.sources[0]!.label);
   expect(f.node.querySelector('img')).toBeNull();
   expect(f.node.textContent).toContain(translate('settings.syncQueue.unknown'));
-  expect(f.node.querySelector('a')?.getAttribute('href')).toBe('?section=events-logs');
-  expect(f.node.textContent).toContain(translate('settings.syncQueue.cancelHint'));
+  expect(f.node.textContent).not.toContain(translate('settings.syncQueue.help'));
+  expect(f.node.textContent).not.toContain(translate('settings.syncQueue.cancelHint'));
 });
 it('sends exact native command revisions and refreshes after an applied command', async () => {
   const f = await render();

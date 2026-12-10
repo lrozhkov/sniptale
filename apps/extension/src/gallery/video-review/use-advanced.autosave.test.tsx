@@ -110,3 +110,130 @@ it('does not transfer content acknowledgement through a UI-only barrier', async 
   act(() => writer.reset());
   expect(writer.pending).toBe(false);
 });
+
+it('coalesces rapid separate content groups into one durable save while preserving separate undo steps', async () => {
+  const { session, save } = setup();
+  act(() =>
+    writer.setAudio((audio) => ({ ...audio, original: { ...audio.original, volume: 1.25 } }), true)
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(250));
+  act(() =>
+    writer.setAudio((audio) => ({ ...audio, original: { ...audio.original, volume: 1.5 } }), true)
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(250));
+  act(() =>
+    writer.setAudio((audio) => ({ ...audio, original: { ...audio.original, volume: 1.75 } }), true)
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay - 1));
+  expect(save).toHaveBeenCalledTimes(0);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(writer.pending).toBe(false);
+  expect(session.getSnapshot()).toMatchObject({ dirty: false, error: null });
+  const published = parseVideoWorkspace(save.mock.lastCall?.[0].workspace);
+  expect(published?.history).toHaveLength(3);
+  expect(published?.cursor).toBe(3);
+  expect(session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1.75);
+
+  session.setAutosaveEnabled(false);
+  await act(async () => {
+    await session.history('undo');
+  });
+  expect(session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1.5);
+  await act(async () => {
+    await session.history('undo');
+  });
+  expect(session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1.25);
+  await act(async () => {
+    await session.history('undo');
+  });
+  expect(session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1);
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it('coalesces rapid content groups and UI edits into one durable save on pagehide', async () => {
+  const { session, save } = setup();
+  act(() => {
+    writer.setAudio((audio) => ({ ...audio, original: { ...audio.original, volume: 1.25 } }), true);
+    writer.setAudio((audio) => ({ ...audio, original: { ...audio.original, volume: 1.5 } }), true);
+    writer.setOverlaysVisible(false);
+  });
+  expect(save).toHaveBeenCalledTimes(0);
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(writer.pending).toBe(false);
+  expect(session.getSnapshot()).toMatchObject({ dirty: false, error: null });
+  const published = parseVideoWorkspace(save.mock.lastCall?.[0].workspace);
+  expect(published?.history).toHaveLength(2);
+  expect(published?.advanced.ui.overlaysVisible).toBe(false);
+  expect(session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1.5);
+});
+
+it('coalesces drainLocal edits and UI-only track visibility toggles until idle with distinct undo', async () => {
+  const { session, save } = setup();
+  act(() =>
+    writer.setAudio((audio) => ({ ...audio, original: { ...audio.original, volume: 1.25 } }), true)
+  );
+  await act(async () => writer.drainLocal());
+  expect(save).toHaveBeenCalledTimes(0);
+  expect(writer.pending).toBe(false);
+  expect(session.getSnapshot().dirty).toBe(true);
+
+  await act(async () => vi.advanceTimersByTimeAsync(250));
+  act(() =>
+    writer.setAudio((audio) => ({ ...audio, original: { ...audio.original, volume: 1.5 } }), true)
+  );
+  await act(async () => writer.drainLocal());
+  expect(save).toHaveBeenCalledTimes(0);
+
+  await act(async () => vi.advanceTimersByTimeAsync(250));
+  await act(async () => writer.setTrackVisibility('annotationEffects', false));
+  expect(save).toHaveBeenCalledTimes(0);
+
+  await act(async () => vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay - 1));
+  expect(save).toHaveBeenCalledTimes(0);
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(session.getSnapshot()).toMatchObject({ dirty: false, error: null });
+  const published = parseVideoWorkspace(save.mock.lastCall?.[0].workspace);
+  expect(published?.history).toHaveLength(2);
+  expect(published?.cursor).toBe(2);
+  expect(published?.advanced.ui.tracks.annotationEffects).toBe(false);
+
+  session.setAutosaveEnabled(false);
+  await act(async () => {
+    await session.history('undo');
+  });
+  expect(session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1.25);
+  expect(session.getSnapshot().snapshot.workspace.advanced.ui.tracks.annotationEffects).toBe(false);
+  await act(async () => {
+    await session.history('undo');
+  });
+  expect(session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1);
+  expect(session.getSnapshot().snapshot.workspace.advanced.ui.tracks.annotationEffects).toBe(false);
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it('publishes locally drained edits durably on pagehide before the idle timer expires', async () => {
+  const { session, save } = setup();
+  act(() =>
+    writer.setAudio((audio) => ({ ...audio, original: { ...audio.original, volume: 1.25 } }), true)
+  );
+  await act(async () => writer.drainLocal());
+  expect(writer.pending).toBe(false);
+  expect(save).toHaveBeenCalledTimes(0);
+  expect(session.getSnapshot().dirty).toBe(true);
+
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'));
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(session.getSnapshot()).toMatchObject({ dirty: false, error: null });
+  const published = parseVideoWorkspace(save.mock.lastCall?.[0].workspace);
+  expect(published?.history).toHaveLength(1);
+  expect(session.getSnapshot().document.advancedContent.audio.original.volume).toBe(1.25);
+});

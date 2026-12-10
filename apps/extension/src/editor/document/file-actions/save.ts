@@ -93,6 +93,7 @@ export async function saveEditorRenderedImage(
   controller: SaveEditorRenderedImageController,
   options: SaveEditorRenderedImageOptions = {}
 ): Promise<void> {
+  await controller.getRasterRuntime?.()?.prepareRasterSave();
   const [settings, exportSettings] = await Promise.all([
     loadSettings(),
     loadEditorExportSettings(),
@@ -120,6 +121,7 @@ export async function applyEditorRenderedImageToScenario(
   ) {
     throw new Error(translate('editor.runtime.saveImageFailed'));
   }
+  await controller.getRasterRuntime?.()?.prepareRasterSave();
   const settings = await loadEditorExportSettings();
   const options = { format: settings.imageFormat, quality: settings.imageQuality } as const;
   const dataUrl = controller.renderForExport

@@ -33,7 +33,7 @@ function createHarness() {
   const callbacks = {
     onActivate: vi.fn(),
     onBegin: vi.fn(),
-    onCacheBypassChange: vi.fn(),
+    onInteractionActiveChange: vi.fn(),
     onCommit: vi.fn(),
     onPreviewTransform: vi.fn(),
     onRestore: vi.fn(),
@@ -91,7 +91,7 @@ it('coalesces moves into one RAF preview and commits the latest patch once', () 
     'clip-1',
     expect.objectContaining({ x: 18, y: 29 })
   );
-  expect(callbacks.onCacheBypassChange.mock.calls).toEqual([[true], [false]]);
+  expect(callbacks.onInteractionActiveChange.mock.calls).toEqual([[true], [false]]);
   expect(callbacks.onSettle).toHaveBeenCalledWith('commit');
 });
 
@@ -145,7 +145,7 @@ it.each([false, true])(
       expect(callbacks.onCommit).not.toHaveBeenCalled();
       expect(callbacks.onRestore).toHaveBeenCalledExactlyOnceWith('clip-1');
       expect(callbacks.onSettle).toHaveBeenCalledExactlyOnceWith('cancel');
-      expect(callbacks.onCacheBypassChange.mock.calls).toEqual([[true], [false]]);
+      expect(callbacks.onInteractionActiveChange.mock.calls).toEqual([[true], [false]]);
       const idleEscape = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
       window.dispatchEvent(idleEscape);
       expect(idleEscape.defaultPrevented).toBe(false);

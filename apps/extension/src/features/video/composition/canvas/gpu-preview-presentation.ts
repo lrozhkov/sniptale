@@ -129,7 +129,11 @@ export function createGpuPreviewPresentationOwner(options: {
       throw error;
     }
   };
-  const present = async (entry: SurfaceEntry, request: Request) => {
+  const present = async (
+    entry: SurfaceEntry,
+    request: Request,
+    receive?: (image: ImageBitmap) => void
+  ) => {
     if (disposed || entry.retired) throw new Error('GPU presentation surface is disposed.');
     if (entry.pending) throw new Error('GPU presentation surface already has a frame in flight.');
     options.check(request.signal);
@@ -175,13 +179,19 @@ export function createGpuPreviewPresentationOwner(options: {
       if (entry.ownedBacking && entry.imageContext) {
         // Moving a standalone GPU backing avoids asynchronous placeholder publication.
         const bitmap = entry.ownedBacking.transferToImageBitmap();
+        let transferred = false;
         try {
           checkTarget();
-          entry.imageContext.transferFromImageBitmap(bitmap);
-          entry.imageHeld = true;
-          entry.imageLeased = true;
+          if (receive) {
+            receive(bitmap);
+            transferred = true;
+          } else {
+            entry.imageContext.transferFromImageBitmap(bitmap);
+            entry.imageHeld = true;
+            entry.imageLeased = true;
+          }
         } finally {
-          bitmap.close();
+          if (!transferred) bitmap.close();
         }
       }
     } finally {
@@ -192,6 +202,19 @@ export function createGpuPreviewPresentationOwner(options: {
       } finally {
         if (pending === 0) options.onIdle();
       }
+    }
+  };
+  const capture = async (entry: SurfaceEntry, request: Request) => {
+    let captured: ImageBitmap | undefined;
+    try {
+      await present(entry, request, (image) => {
+        captured = image;
+      });
+      if (!captured) throw new Error('GPU presentation image is unavailable.');
+      return captured;
+    } catch (error) {
+      captured?.close();
+      throw error;
     }
   };
   return {
@@ -262,7 +285,12 @@ export function createGpuPreviewPresentationOwner(options: {
       return {
         canvas,
         present: (request) => present(entry, request),
-        ...(imageContext ? { releaseImage: () => releaseImage(entry) } : {}),
+        ...(imageContext
+          ? {
+              capture: (request: Request) => capture(entry, request),
+              releaseImage: () => releaseImage(entry),
+            }
+          : {}),
         dispose: () => {
           entry.frontendRetired = true;
           try {

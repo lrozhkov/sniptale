@@ -7,6 +7,7 @@ import { useSurfaceStylePresetCatalog } from '../../../../../composition/surface
 import type { ManagedSurfaceStylePreset } from '../../../../../composition/persistence/surface-style-presets';
 import {
   SettingsCollection,
+  settingsSectionClassName,
   type SettingsCollectionAction,
   type SettingsCollectionItem,
   type SettingsCollectionMoveIntent,
@@ -24,6 +25,7 @@ export function SurfaceStylePresetsSettings() {
     meta: preset.style.surfaceCss
       ? translate('settings.editor.surfaceStyles.cssEnabled')
       : translate('settings.editor.surfaceStyles.paintOnly'),
+    previewVariant: 'image' as const,
     preview: (
       <span
         className="h-full w-full"
@@ -38,7 +40,7 @@ export function SurfaceStylePresetsSettings() {
   const onAction = (action: SettingsCollectionAction) =>
     dispatchPresetCollectionAction(presets, action, setEditor, resources.actions);
   return (
-    <section>
+    <section className={settingsSectionClassName} data-ui="settings.editor-resources.surfaces">
       <SettingsCollection
         addAction={{
           label: translate('settings.editor.surfaceStyles.add'),

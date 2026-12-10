@@ -38,6 +38,35 @@ const phrase: ReviewTextFragment = {
   timingRevision: 0,
   showInVideo: true,
 };
+function stateChoiceName(group: Element): string {
+  const labelledBy = group.getAttribute('aria-labelledby');
+  if (labelledBy) {
+    return labelledBy
+      .split(/\s+/)
+      .map((id) => group.ownerDocument.getElementById(id)?.textContent ?? '')
+      .join(' ')
+      .trim();
+  }
+  return group.getAttribute('aria-label')?.trim() ?? '';
+}
+function stateChoice(key: Parameters<typeof translate>[0]): HTMLElement {
+  const label = translate(key);
+  const group = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find(
+    (node) => stateChoiceName(node) === label
+  );
+  expect(group).toBeDefined();
+  return group!;
+}
+function stateChoiceOption(group: HTMLElement, state: 'off' | 'on'): HTMLButtonElement {
+  const label = translate(
+    state === 'on' ? 'shared.ui.stateChoice.on' : 'shared.ui.stateChoice.off'
+  );
+  const radio = [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+    (node) => node.getAttribute('aria-label') === label
+  );
+  expect(radio).toBeDefined();
+  return radio!;
+}
 function Scene() {
   const [settings, setSettings] = useState(createReviewCaptionSettings());
   return (
@@ -49,11 +78,15 @@ function Scene() {
 }
 it('starts globally disabled and preserves the configured appearance across disable/enable', async () => {
   await act(async () => root.render(<Scene />));
-  const toggle = host.querySelector<HTMLButtonElement>('[role="switch"]')!;
-  expect(toggle.getAttribute('aria-checked')).toBe('false');
-  expect(toggle.closest('.sniptale-switch-with-status')).not.toBeNull();
+  const enabled = stateChoice('gallery.videoReview.captionsEnabled');
+  const off = stateChoiceOption(enabled, 'off');
+  const on = stateChoiceOption(enabled, 'on');
+  expect(off.getAttribute('aria-checked')).toBe('true');
+  expect(on.getAttribute('aria-checked')).toBe('false');
   expect(host.querySelector('fieldset')).toBeNull();
-  act(() => toggle.click());
+  act(() => on.click());
+  expect(on.getAttribute('aria-checked')).toBe('true');
+  expect(off.getAttribute('aria-checked')).toBe('false');
   expect(host.querySelector('fieldset')).not.toBeNull();
   const size = host.querySelector<HTMLInputElement>('.opacity-field input[type="range"]');
   expect(size?.min).toBe('1.5');
@@ -61,8 +94,11 @@ it('starts globally disabled and preserves the configured appearance across disa
   const top = host.querySelectorAll<HTMLButtonElement>('fieldset button[aria-pressed]')[1]!;
   act(() => top.click());
   expect(JSON.parse(host.querySelector('output')!.textContent!).style.position).toBe('top');
-  act(() => toggle.click());
-  act(() => toggle.click());
+  act(() => off.click());
+  expect(off.getAttribute('aria-checked')).toBe('true');
+  expect(host.querySelector('fieldset')).toBeNull();
+  act(() => on.click());
+  expect(on.getAttribute('aria-checked')).toBe('true');
   expect(JSON.parse(host.querySelector('output')!.textContent!).style.position).toBe('top');
 });
 it('disables scene captions only for a busy editor and restores editing', async () => {
@@ -71,9 +107,13 @@ it('disables scene captions only for a busy editor and restores editing', async 
   await act(async () =>
     root.render(<ReviewCaptionSceneControls settings={settings} disabled onChange={change} />)
   );
-  const toggle = host.querySelector<HTMLButtonElement>('[role="switch"]')!;
-  expect(toggle.disabled).toBe(true);
-  act(() => toggle.click());
+  const enabled = stateChoice('gallery.videoReview.captionsEnabled');
+  const off = stateChoiceOption(enabled, 'off');
+  const on = stateChoiceOption(enabled, 'on');
+  expect(on.getAttribute('aria-checked')).toBe('true');
+  expect(off.disabled).toBe(true);
+  expect(on.disabled).toBe(true);
+  act(() => off.click());
   expect(change).not.toHaveBeenCalled();
   expect(host.querySelector<HTMLFieldSetElement>('fieldset')!.disabled).toBe(true);
   await act(async () =>
@@ -81,7 +121,9 @@ it('disables scene captions only for a busy editor and restores editing', async 
       <ReviewCaptionSceneControls settings={settings} disabled={false} onChange={change} />
     )
   );
-  act(() => toggle.click());
+  expect(off.disabled).toBe(false);
+  expect(on.disabled).toBe(false);
+  act(() => off.click());
   expect(change).toHaveBeenCalledExactlyOnceWith({ ...settings, enabled: false });
 });
 it('shows inherited/local style compactly and never stales retained voice by appearance changes', async () => {
@@ -125,9 +167,13 @@ it('shows inherited/local style compactly and never stales retained voice by app
   const group = host.querySelector<HTMLDetailsElement>('details')!;
   const groups = host.querySelectorAll('details').length;
   expect(group).not.toBeNull();
-  const switches = () => [...host.querySelectorAll<HTMLButtonElement>('[role="switch"]')];
-  expect(switches()).toHaveLength(2);
-  act(() => switches()[1]!.click());
+  expect(host.querySelectorAll('[role="radiogroup"]')).toHaveLength(2);
+  const shown = () => stateChoice('gallery.videoReview.textFragmentShown');
+  const inherit = () => stateChoice('gallery.videoReview.captionInherit');
+  expect(stateChoiceOption(shown(), 'on').getAttribute('aria-checked')).toBe('true');
+  expect(stateChoiceOption(inherit(), 'on').getAttribute('aria-checked')).toBe('true');
+  act(() => stateChoiceOption(inherit(), 'off').click());
+  expect(stateChoiceOption(inherit(), 'off').getAttribute('aria-checked')).toBe('true');
   let fragment = JSON.parse(host.querySelector('output')!.textContent!) as ReviewTextFragment;
   expect(fragment.style?.position).toBe('top');
   const size = host.querySelector('fieldset .opacity-field')!;
@@ -143,10 +189,12 @@ it('shows inherited/local style compactly and never stales retained voice by app
   fragment = JSON.parse(host.querySelector('output')!.textContent!) as ReviewTextFragment;
   expect(fragment.style?.fontSize).toBe(0.08);
   expect(reviewVoiceTextStatus(fragment, snapshot)).toBe('current');
-  act(() => switches()[1]!.click());
+  act(() => stateChoiceOption(inherit(), 'on').click());
+  expect(stateChoiceOption(inherit(), 'on').getAttribute('aria-checked')).toBe('true');
   fragment = JSON.parse(host.querySelector('output')!.textContent!) as ReviewTextFragment;
   expect(fragment.style).toBeUndefined();
-  act(() => switches()[0]!.click());
+  act(() => stateChoiceOption(shown(), 'off').click());
+  expect(stateChoiceOption(shown(), 'off').getAttribute('aria-checked')).toBe('true');
   fragment = JSON.parse(host.querySelector('output')!.textContent!) as ReviewTextFragment;
   expect(fragment.showInVideo).toBe(false);
   expect(host.querySelectorAll('details')).toHaveLength(groups - 1);
@@ -245,8 +293,14 @@ it('uses Text then Appearance without interval or nested style disclosure', asyn
   ).toBeNull();
   act(() => tabs[1]!.click());
   expect(host.querySelector('details')).toBeNull();
-  const switches = host.querySelectorAll<HTMLButtonElement>('[role="switch"]');
-  expect(switches).toHaveLength(2);
-  act(() => switches[1]!.click());
+  expect(host.querySelectorAll('[role="radiogroup"]')).toHaveLength(2);
+  expect(
+    stateChoiceOption(stateChoice('gallery.videoReview.textFragmentShown'), 'on').getAttribute(
+      'aria-checked'
+    )
+  ).toBe('true');
+  const inherit = stateChoice('gallery.videoReview.captionInherit');
+  expect(stateChoiceOption(inherit, 'on').getAttribute('aria-checked')).toBe('true');
+  act(() => stateChoiceOption(inherit, 'off').click());
   expect(change).toHaveBeenCalledWith(phrase.id, { style: createReviewCaptionSettings().style });
 });

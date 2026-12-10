@@ -5,19 +5,13 @@ import { translate } from '../../platform/i18n';
 import type { ReviewDocument } from '../../features/video/review/types';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import { resolveQuickEditEffectiveEdits } from '../../features/video/review/advanced/effective';
-import type { LoadedReview } from './use-session';
 import { ReviewButton, reviewTextButtonClassName } from './controls';
 import { ReviewInspectorCloneContext } from './inspector-sections';
 import { canCloneReviewSelection } from './timeline-clone';
-import { tryCloneReviewTimelineSelection } from './timeline-clone-commit';
-
-type MutationCommands = {
-  session: LoadedReview['session'];
-  run(action: () => Promise<unknown>): Promise<unknown>;
-  flushAdvanced(): Promise<void>;
-  canStart(): boolean;
-  setMessage(message: string): void;
-};
+import {
+  tryCloneReviewTimelineSelection,
+  type ReviewTimelineMutationCommands,
+} from './timeline-clone-commit';
 
 /** Single and multi-selection use the same copy planner and durable history owners. */
 export function ReviewTimelineCloneScope({
@@ -33,7 +27,7 @@ export function ReviewTimelineCloneScope({
   advanced: QuickEditAdvancedState;
   selection: ReviewSelection;
   busy: boolean;
-  commands: MutationCommands;
+  commands: ReviewTimelineMutationCommands;
   duration: number;
   children: ReactNode;
 }) {
@@ -51,7 +45,7 @@ export function ReviewTimelineCloneScope({
     setPending(true);
     try {
       await commands.run(async () => {
-        await commands.flushAdvanced();
+        await (commands.drainAdvanced ? commands.drainAdvanced() : commands.flushAdvanced());
         await tryCloneReviewTimelineSelection(commands, [selection], advanced.ui.mode, duration);
       });
     } finally {

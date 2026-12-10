@@ -89,8 +89,8 @@ export function CursorStyleFields({
         }}
       />
       <ToggleField
+        presentation="segments"
         label={translate('gallery.videoReview.cursorMotionShadow')}
-        showStatus
         value={value.shadow}
         disabled={disabled}
         onChange={(shadow) => {

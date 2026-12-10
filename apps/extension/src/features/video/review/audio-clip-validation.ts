@@ -5,6 +5,8 @@ import { MAX_AUDIO_FADE_SECONDS } from '../audio/fades';
 import { parseVoiceoverAnchors } from './voiceover-validation';
 import { parseReviewSpeechTranscript } from './speech-validation';
 import { parseReviewVoiceTextSnapshot } from './text-validation';
+import { isCanonicalReviewVisualAnchor, parseReviewVisualAnchor } from './visual-anchor';
+import { isReviewSpeedRate } from './speed';
 import type { QuickEditAudioClip } from './advanced/types';
 
 const MAX_QUICK_EDIT_TIME = 86_400;
@@ -15,7 +17,7 @@ const identity = (value: unknown): value is string =>
 /** Admits a whole audio take; derived playback slices never become saved content. */
 export function parseReviewAudioClip(
   value: unknown,
-  options?: { allowRate?: boolean }
+  options?: { allowRate?: boolean; maxFreezePlacementSpans?: number }
 ): QuickEditAudioClip | null {
   if (
     !isRecord(value) ||
@@ -55,11 +57,29 @@ export function parseReviewAudioClip(
       ? undefined
       : parseReviewVoiceTextSnapshot(value['textSnapshot']);
   if (sourceAnchor === null || transcript === null || textSnapshot === null) return null;
+  const rawPlacement = value['freezePlacement'];
+  if (
+    rawPlacement !== undefined &&
+    (!Array.isArray(rawPlacement) || rawPlacement.length > (options?.maxFreezePlacementSpans ?? 0))
+  )
+    return null;
+  const tempo = typeof value['tempo'] === 'number' ? value['tempo'] : 1;
+  const freezePlacement = parseReviewVisualAnchor(rawPlacement, value['duration'] / tempo);
+  if (
+    freezePlacement === null ||
+    (freezePlacement &&
+      (sourceAnchor ||
+        value['timeDomain'] !== 'result' ||
+        !isCanonicalReviewVisualAnchor(freezePlacement) ||
+        freezePlacement.some((span) => span.rate !== 1 && !isReviewSpeedRate(span.rate))))
+  )
+    return null;
   return {
     ...(value['timeDomain'] === 'result' ? { timeDomain: 'result' as const } : {}),
     ...(audioProcessing ? { audioProcessing } : {}),
     ...(textSnapshot ? { textSnapshot } : {}),
     ...(sourceAnchor ? { sourceAnchor } : {}),
+    ...(freezePlacement ? { freezePlacement } : {}),
     ...(transcript ? { transcript } : {}),
     ...(typeof value['tempo'] === 'number' ? { tempo: value['tempo'] } : {}),
     id: value['id'],

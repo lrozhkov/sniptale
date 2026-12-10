@@ -39,6 +39,7 @@ function ReviewTrackItemsInspector(
         canStart: state.canStart,
         run: state.run,
         flushAnnotations: state.annotationEffects.flush,
+        drainAdvanced: state.drainAdvanced,
         flushAdvanced: state.flushAdvanced,
       }}
     />
@@ -259,6 +260,314 @@ it('renders inside chevrons on actionable rows, omits static actions, and forwar
     expect(setActiveSelection).toHaveBeenCalledWith({ kind: 'webcam' });
     expect(openFromList).toHaveBeenCalledWith(webcamButton, { keyboard: true });
     expect(setSection).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('commits source batch delete as one editBatch, keeps single edit, and clears checkmarks on undo', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.zoom.regions = [
+    createQuickEditZoomRegion({ id: 'z1', at: 1, duration: 0.5 }),
+    createQuickEditZoomRegion({ id: 'z2', at: 3, duration: 0.5 }),
+  ];
+  const makeEdits = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      id: `cut-${index}`,
+      kind: 'cut' as const,
+      start: index * 2,
+      end: index * 2 + 1,
+      requestedStart: index * 2,
+      requestedEnd: index * 2 + 1,
+    }));
+  const initialEdits = makeEdits(20);
+  const documentState = {
+    advancedContent: advanced,
+    edits: [...initialEdits],
+    annotations: [],
+    canvasComments: [],
+  };
+  const committedOps: unknown[] = [];
+  const commit = vi.fn(async (operation) => {
+    committedOps.push(operation);
+    if (operation.target === 'advancedContent') {
+      documentState.advancedContent = operation.after;
+    } else if (operation.target === 'editBatch') {
+      const removed = new Set(
+        operation.operations.map((step: { before: { id: string } }) => step.before.id)
+      );
+      documentState.edits = documentState.edits.filter((item) => !removed.has(item.id));
+    } else if (operation.target === 'edit') {
+      documentState.edits = documentState.edits.filter((item) => item.id !== operation.before.id);
+    }
+  });
+  const baseProps = {
+    state: {
+      advanced,
+      activeSelection: { kind: 'none' },
+      snapshot: { document: documentState, snapshot: { workspace: {} } },
+      video: { current: { pause: vi.fn() } },
+      seek: vi.fn(),
+      setActiveSelection: vi.fn(),
+      beforeAction: (action: () => void) => action(),
+      canStart: () => true,
+      editing: { exporter: { phase: 'idle' } },
+      annotationEffects: { pending: false, flush: vi.fn() },
+      flushAdvanced: vi.fn(),
+      run: async (action: () => Promise<void>) => action(),
+      session: { getSnapshot: () => ({ document: documentState }), commit },
+    },
+    resource: {
+      source: { duration: 120, width: 1280, height: 720, mimeType: 'video/mp4', size: 1 },
+      filename: 'capture.mp4',
+    },
+    audio: { assets: new Map() },
+    navigation: { shown: 'track', setSection: vi.fn() },
+  } as unknown as Omit<Parameters<typeof ReviewTrackItemsInspector>[0], 'track'>;
+  const render = (track: QuickEditTrack) =>
+    act(() => root.render(<ReviewTrackItemsInspector {...baseProps} key={track} track={track} />));
+  const toggle = (index: number) =>
+    act(() => host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[index]!.click());
+  const clickDelete = () =>
+    act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.trackItemsDeleteSelected"]'
+        )!
+        .click()
+    );
+  try {
+    // 1. Deleting 3 selected source items commits one editBatch and clears checkmarks on Undo.
+    render('source');
+    toggle(1);
+    toggle(2);
+    toggle(3);
+    expect(host.querySelectorAll('[data-selected]')).toHaveLength(3);
+    await clickDelete();
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(committedOps[0]).toMatchObject({ target: 'editBatch' });
+    expect((committedOps[0] as { operations: unknown[] }).operations).toHaveLength(3);
+    expect(documentState.edits).toHaveLength(17);
+
+    // Simulate Undo restoring all 20 edits: restored rows must NOT regain checkmarks.
+    documentState.edits = [...initialEdits];
+    render('source');
+    expect(host.querySelectorAll('[data-selected]')).toHaveLength(0);
+
+    // 2. Deleting 20 selected source items commits one editBatch of 20.
+    commit.mockClear();
+    committedOps.length = 0;
+    toggle(0); // Select all 20
+    expect(host.querySelectorAll('[data-selected]')).toHaveLength(20);
+    await clickDelete();
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(committedOps[0]).toMatchObject({ target: 'editBatch' });
+    expect((committedOps[0] as { operations: unknown[] }).operations).toHaveLength(20);
+    expect(documentState.edits).toHaveLength(0);
+
+    // Undo restores all 20 without checkmarks.
+    documentState.edits = [...initialEdits];
+    render('source');
+    expect(host.querySelectorAll('[data-selected]')).toHaveLength(0);
+
+    // 3. Deleting 1 selected source item keeps single target: 'edit'.
+    commit.mockClear();
+    committedOps.length = 0;
+    toggle(1);
+    await clickDelete();
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(committedOps[0]).toMatchObject({ target: 'edit', after: null });
+
+    // 4. Non-source track (zoom) also clears deleted checkmarks so Undo leaves 0 checked.
+    commit.mockClear();
+    render('zoom');
+    toggle(1);
+    toggle(2);
+    expect(host.querySelectorAll('[data-selected]')).toHaveLength(2);
+    await clickDelete();
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(documentState.advancedContent.zoom.regions).toHaveLength(0);
+    documentState.advancedContent = advanced;
+    render('zoom');
+    expect(host.querySelectorAll('[data-selected]')).toHaveLength(0);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('preserves selection on commit failure or refusal and succeeds on retry', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  const edits = [
+    { id: 'cut-1', kind: 'cut' as const, start: 1, end: 2, requestedStart: 1, requestedEnd: 2 },
+    { id: 'cut-2', kind: 'cut' as const, start: 3, end: 4, requestedStart: 3, requestedEnd: 4 },
+  ];
+  const documentState = {
+    advancedContent: advanced,
+    edits: [...edits],
+    annotations: [],
+    canvasComments: [],
+  };
+  let failCommit = true;
+  const commit = vi.fn(async (operation) => {
+    if (failCommit) throw new Error('durable conflict');
+    if (operation.target === 'editBatch') {
+      const removed = new Set(
+        operation.operations.map((step: { before: { id: string } }) => step.before.id)
+      );
+      documentState.edits = documentState.edits.filter((item) => !removed.has(item.id));
+    }
+  });
+  let admitRun = true;
+  const baseProps = {
+    state: {
+      advanced,
+      activeSelection: { kind: 'none' },
+      snapshot: { document: documentState, snapshot: { workspace: {} } },
+      video: { current: { pause: vi.fn() } },
+      seek: vi.fn(),
+      setActiveSelection: vi.fn(),
+      beforeAction: (action: () => void) => action(),
+      canStart: () => true,
+      editing: { exporter: { phase: 'idle' } },
+      annotationEffects: { pending: false, flush: vi.fn() },
+      flushAdvanced: vi.fn(),
+      run: async (action: () => Promise<void>) => {
+        if (!admitRun) return false;
+        try {
+          await action();
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      session: { getSnapshot: () => ({ document: documentState }), commit },
+    },
+    resource: {
+      source: { duration: 30, width: 1280, height: 720, mimeType: 'video/mp4', size: 1 },
+      filename: 'demo.mp4',
+    },
+    audio: { assets: new Map() },
+    navigation: { shown: 'track', setSection: vi.fn() },
+  } as unknown as Omit<Parameters<typeof ReviewTrackItemsInspector>[0], 'track'>;
+  const render = () =>
+    act(() =>
+      root.render(<ReviewTrackItemsInspector {...baseProps} key="source" track="source" />)
+    );
+  const toggle = (index: number) =>
+    act(() => host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[index]!.click());
+  const clickDelete = () =>
+    act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.trackItemsDeleteSelected"]'
+        )!
+        .click()
+    );
+  try {
+    render();
+    toggle(1);
+    toggle(2);
+    expect(host.querySelectorAll('[data-selected]')).toHaveLength(2);
+
+    // 1. Refusal by commands.run preserves selection and state.
+    admitRun = false;
+    await clickDelete();
+    expect(commit).not.toHaveBeenCalled();
+    expect(host.querySelectorAll('[data-selected]')).toHaveLength(2);
+    expect(documentState.edits).toHaveLength(2);
+
+    // 2. Session commit rejection preserves selection and state.
+    admitRun = true;
+    await clickDelete();
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(host.querySelectorAll('[data-selected]')).toHaveLength(2);
+    expect(documentState.edits).toHaveLength(2);
+
+    // 3. Retry after error clears succeeds with one editBatch and clears selection.
+    failCommit = false;
+    await clickDelete();
+    expect(commit).toHaveBeenCalledTimes(2);
+    expect(documentState.edits).toEqual([]);
+    render();
+    expect(host.querySelectorAll('[data-selected]')).toHaveLength(0);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('uses drainAdvanced for track item removal without durable flush', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.zoom.regions = [createQuickEditZoomRegion({ id: 'z1', at: 1, duration: 0.5 })];
+  const documentState = {
+    advancedContent: advanced,
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+  };
+  const drainAdvanced = vi.fn(async () => undefined);
+  const flushAdvanced = vi.fn(async () => undefined);
+  const commit = vi.fn(async (operation) => {
+    if (operation.target === 'advancedContent') documentState.advancedContent = operation.after;
+  });
+  const props = {
+    track: 'zoom',
+    state: {
+      advanced,
+      activeSelection: { kind: 'none' },
+      snapshot: { document: documentState, snapshot: { workspace: {} } },
+      video: { current: { pause: vi.fn() } },
+      seek: vi.fn(),
+      setActiveSelection: vi.fn(),
+      beforeAction: (action: () => void) => action(),
+      canStart: () => true,
+      editing: { exporter: { phase: 'idle' } },
+      annotationEffects: { pending: false, flush: vi.fn(async () => undefined) },
+      drainAdvanced,
+      flushAdvanced,
+      run: async (action: () => Promise<void>) => action(),
+      session: { getSnapshot: () => ({ document: documentState }), commit },
+    },
+    resource: {
+      source: { duration: 30, width: 1280, height: 720, mimeType: 'video/mp4', size: 1 },
+      filename: 'demo.mp4',
+    },
+    audio: { assets: new Map() },
+    navigation: { shown: 'track', setSection: vi.fn() },
+  } as unknown as Parameters<typeof ReviewTrackItemsInspector>[0];
+  try {
+    act(() => root.render(<ReviewTrackItemsInspector {...props} />));
+    act(() => host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1]!.click());
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.trackItemsDeleteSelected"]'
+        )!
+        .click()
+    );
+    expect(drainAdvanced).toHaveBeenCalledOnce();
+    expect(flushAdvanced).not.toHaveBeenCalled();
+    expect(documentState.advancedContent.zoom.regions).toEqual([]);
   } finally {
     act(() => root.unmount());
     host.remove();

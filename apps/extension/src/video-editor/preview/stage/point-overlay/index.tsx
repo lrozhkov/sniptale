@@ -74,20 +74,27 @@ export function handleStagePointPlacement(
   return true;
 }
 
+/** Placement instructions remain visible while their source geometry is out of frame. */
+export function PreviewStagePlacementHint({
+  placementMode,
+}: Pick<PointOverlayParams, 'placementMode'>) {
+  const hint = getPlacementHint(placementMode);
+  return hint ? <div className={POINT_HINT_CLASS_NAME}>{hint}</div> : null;
+}
+
 export function PreviewStagePointOverlay(params: PointOverlayParams) {
   const motionDrag = useMotionFocusDrag(params);
   const point = motionDrag.point ?? getSelectedPoint(params);
   const pointTarget = getSelectedPointTarget(params);
-  const placementHint = getPlacementHint(params.placementMode);
   const stage = params.stageRef.current;
-  if ((!canRenderSelectedPoint(params) || !stage) && !placementHint) {
+  if ((!canRenderSelectedPoint(params) || !stage) && !params.placementMode) {
     return <PreviewCursorPathOverlay {...params} />;
   }
 
   return (
     <>
       <PreviewCursorPathOverlay {...params} />
-      {placementHint ? <div className={POINT_HINT_CLASS_NAME}>{placementHint}</div> : null}
+      <PreviewStagePlacementHint placementMode={params.placementMode} />
       {point && stage ? (
         <PointHandle
           camera={params.camera}

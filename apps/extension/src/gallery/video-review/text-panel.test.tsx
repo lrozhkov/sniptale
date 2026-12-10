@@ -356,14 +356,21 @@ it('edits, hides and removes canonical text without changing timing or mounting 
     timeDomain: 'result',
     showInVideo: true,
   });
-  act(() => button('textFragmentShown').click());
+  const shown = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find(
+    (g) =>
+      host.querySelector(`[id="${g.getAttribute('aria-labelledby') ?? ''}"]`)?.textContent ===
+      'gallery.videoReview.textFragmentShown'
+  )!;
+  const [shownOff, shownOn] = shown.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+  expect(shownOn!.getAttribute('aria-checked')).toBe('true');
+  act(() => shownOff!.click());
   expect(current.fragments[0]).toMatchObject({
     text: 'Updated narration',
     start: 0,
     end: 3,
     showInVideo: false,
   });
-  expect(button('textFragmentShown').getAttribute('aria-checked')).toBe('false');
+  expect(shownOn!.getAttribute('aria-checked')).toBe('false');
   act(() => button('textFragmentDelete').click());
   expect(current.fragments).toHaveLength(0);
 });
@@ -562,12 +569,14 @@ it('steps filtered phrases via prev/next without remounting and keeps non-duplic
   expect(drawer.querySelector('h2')?.textContent).toContain('gallery.videoReview.trackTab');
   expect(drawer.querySelector('h2')?.textContent).toContain('gallery.videoReview.textFragment 2');
 
-  act(() => button('focusKeyNext').click());
+  expect(button('textFragmentNext')?.title).toBe('gallery.videoReview.textFragmentNext');
+  act(() => button('textFragmentNext').click());
   expect(detail()).toBe(drawer);
   expect(drawer.querySelector('textarea')?.value).toBe('Phrase 2');
   expect(drawer.querySelector('h2')?.textContent).toContain('gallery.videoReview.textFragment 3');
 
-  act(() => button('focusKeyPrev').click());
+  expect(button('textFragmentPrevious')?.title).toBe('gallery.videoReview.textFragmentPrevious');
+  act(() => button('textFragmentPrevious').click());
   expect(detail()).toBe(drawer);
   expect(drawer.querySelector('textarea')?.value).toBe('Phrase 1');
 
@@ -875,6 +884,8 @@ it('retains Split caret position across 523/524/525 for the same fragment withou
     expect(wideTextarea.selectionStart).toBe(6);
     expect(wideTextarea.selectionEnd).toBe(6);
     expect(button('textFragmentSplit').disabled).toBe(false);
+    expect(button('textFragmentNext')?.title).toBe('gallery.videoReview.textFragmentNext');
+    expect(button('textFragmentPrevious')?.title).toBe('gallery.videoReview.textFragmentPrevious');
 
     width.resizeTo(525);
     expect(host.querySelector('textarea')?.selectionStart).toBe(6);
@@ -886,7 +897,7 @@ it('retains Split caret position across 523/524/525 for the same fragment withou
     expect(returnedTextarea.selectionEnd).toBe(6);
     expect(button('textFragmentSplit').disabled).toBe(false);
 
-    act(() => button('focusKeyNext').click());
+    act(() => button('textFragmentNext').click());
     expect(detail()?.querySelector('textarea')?.value).toBe('Phrase 2');
     expect(button('textFragmentSplit').disabled).toBe(true);
   } finally {

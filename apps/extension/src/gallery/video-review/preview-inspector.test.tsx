@@ -88,13 +88,27 @@ it('shows current defaults and actual raster, commits local settings and offers 
     expect(onChange).toHaveBeenLastCalledWith({ frameRate: '15' });
     await choose(3, 'gallery.videoReview.previewPausedDetailed');
     expect(onChange).toHaveBeenLastCalledWith({ pausedQuality: 'detailed' });
-    act(() =>
-      host
-        .querySelector<HTMLButtonElement>(
-          '[role="switch"][aria-label="gallery.videoReview.previewShowFrameRate"]'
-        )!
-        .click()
+    const showFrameRate = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find(
+      (group) => {
+        const labelledBy = group.getAttribute('aria-labelledby');
+        return (
+          (labelledBy
+            ? document.getElementById(labelledBy)?.textContent?.trim()
+            : group.getAttribute('aria-label')?.trim()) ===
+          'gallery.videoReview.previewShowFrameRate'
+        );
+      }
     );
+    expect(showFrameRate).toBeDefined();
+    const showFrameRateOff = showFrameRate!.querySelector<HTMLButtonElement>(
+      '[role="radio"][aria-label="shared.ui.stateChoice.off"]'
+    )!;
+    const showFrameRateOn = showFrameRate!.querySelector<HTMLButtonElement>(
+      '[role="radio"][aria-label="shared.ui.stateChoice.on"]'
+    )!;
+    expect(showFrameRateOff.getAttribute('aria-checked')).toBe('true');
+    expect(showFrameRateOn.getAttribute('aria-checked')).toBe('false');
+    act(() => showFrameRateOn.click());
     expect(onChange).toHaveBeenLastCalledWith({ showFrameRate: true });
 
     const button = (key: string) =>

@@ -1,0 +1,7 @@
+/* Scoped layout adjustments for the gradient editor drawer with ProductModalHeader. */
+.sniptale-modal.sniptale-settings-editor-dialog.sniptale-settings-gradient-drawer
+  [data-ui='shared.ui.paint-selector.popup'] {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+}

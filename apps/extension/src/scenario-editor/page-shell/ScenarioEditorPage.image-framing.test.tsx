@@ -284,7 +284,7 @@ it('selects text and note settings from focus, preserves edits and returns to st
   const text = container.querySelector<HTMLTextAreaElement>('[data-block-id="text"] textarea')!;
   await act(async () => text.focus());
   expect(inspector.querySelector('[aria-label="Block width"]')).not.toBeNull();
-  expect(inspector.textContent).not.toContain('Restart numbering');
+  expect(inspector.textContent).not.toContain('Numbering reset');
   await click('Half width', inspector);
   expect(container.querySelector('[data-block-id="text"]')?.getAttribute('data-width')).toBe('50');
   await click('Undo');
@@ -588,7 +588,7 @@ it('opens standalone tour export and returns to the selected slide', async () =>
   io.load.mockResolvedValue(project);
   await render();
   await click('Interactive tour');
-  await click('Export');
+  await click('Export HTML');
   expect(container.querySelector('.tour-export')).not.toBeNull();
   expect(container.textContent).toContain('Prepare and preview');
   await act(async () =>
@@ -751,9 +751,9 @@ it('keeps a framing session out of autosave and commits all geometry once on Don
   await settleAutosave();
   expect(io.save).not.toHaveBeenCalled();
   expect(image.querySelector('img')?.style.scale).toBe('3');
-  await click('Show all settings', inspector);
-  expect(image.querySelector('img')?.style.scale).toBe('3');
-  await click('Show settings sections', inspector);
+  expect(inspector.querySelector('[aria-label="Show all settings"]')).toBeNull();
+  expect(inspector.querySelector('[aria-label="Show settings sections"]')).toBeNull();
+  expect(inspector.querySelector('[role="tablist"]')).toBeNull();
   expect(inspector.querySelector<HTMLInputElement>('input[aria-label="Zoom"]')?.value).toBe('300');
   await settleAutosave();
   expect(io.save).not.toHaveBeenCalled();

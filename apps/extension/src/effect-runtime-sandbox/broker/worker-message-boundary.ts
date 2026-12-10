@@ -1,8 +1,12 @@
 import { closeEffectRuntimeGpuPlanResources } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
 import { closeEffectRuntimeBitmaps } from '../../contracts/effect-runtime/bitmap-lifetime';
 import { hasExactKeys, isRecord } from '../../contracts/effect-runtime/identity';
-import { parseEffectRuntimeFrameResult } from '../../contracts/effect-runtime/result-boundary';
 import {
+  parseEffectRuntimeFrameResult,
+  parseEffectRuntimeModelPreparationResult,
+} from '../../contracts/effect-runtime/result-boundary';
+import {
+  EFFECT_RUNTIME_WORKER_MODEL_REQUEST,
   EFFECT_RUNTIME_WORKER_RESPONSE,
   type EffectRuntimeFrameResult,
   type EffectRuntimeWorkerResult,
@@ -28,11 +32,13 @@ export function parseEffectRuntimeWorkerResponse(
 ): EffectRuntimeWorkerResult | null;
 export function parseEffectRuntimeWorkerResponse(
   value: unknown,
-  _expected?: EffectRuntimeWorkerMessage
+  expected?: EffectRuntimeWorkerMessage
 ): EffectRuntimeWorkerResult | null {
   if (!isRecord(value) || !hasExactKeys(value, ['result', 'type'])) return null;
   if (value['type'] !== EFFECT_RUNTIME_WORKER_RESPONSE || !isRecord(value['result'])) return null;
-  return parseEffectRuntimeFrameResult(value['result']);
+  return expected?.type === EFFECT_RUNTIME_WORKER_MODEL_REQUEST
+    ? parseEffectRuntimeModelPreparationResult(value['result'])
+    : parseEffectRuntimeFrameResult(value['result']);
 }
 
 export function closeEffectRuntimeWorkerRequestBitmaps(request: EffectRuntimeWorkerMessage): void {

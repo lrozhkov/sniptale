@@ -283,8 +283,8 @@ it('preserves the narration category and returns focus after closing the AI form
   });
   expect(
     host
-      .querySelector('#guide-inspector-panel button[aria-label="Narration"]')
-      ?.getAttribute('aria-pressed')
+      .querySelector('#guide-inspector-panel [role="tab"][aria-label="Narration"]')
+      ?.getAttribute('aria-selected')
   ).toBe('true');
   expect(host.querySelector('[data-ai-single]')).toBe(document.activeElement);
 });
@@ -530,10 +530,10 @@ it('persists explicit model choices while a failed choice preserves the accepted
   const chooseOther = async () => {
     await act(async () => button('.sniptale-ai-model-selector-trigger').click());
     const option = [
-      ...host.querySelectorAll<HTMLButtonElement>('.sniptale-dropdown-menu button'),
+      ...document.querySelectorAll<HTMLButtonElement>('.sniptale-dropdown-menu button'),
     ].find((node) => node.textContent?.includes('Other speech'));
     if (!option) throw new Error('Missing model option');
-    await act(async () => option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+    await act(async () => option.click());
   };
   io.remember.mockRejectedValueOnce(new Error('refused'));
   await chooseOther();
@@ -629,10 +629,10 @@ it('initializes the updated profile only after explicit replacement under the sa
   const choose = async () => {
     await act(async () => button('.sniptale-ai-model-selector-trigger').click());
     const option = [
-      ...host.querySelectorAll<HTMLButtonElement>('.sniptale-dropdown-menu button'),
+      ...document.querySelectorAll<HTMLButtonElement>('.sniptale-dropdown-menu button'),
     ].find((node) => node.textContent?.includes('Updated speech'));
     if (!option) throw new Error('Missing updated model');
-    await act(async () => option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+    await act(async () => option.click());
   };
   io.remember.mockRejectedValueOnce(new Error('refused'));
   await choose();

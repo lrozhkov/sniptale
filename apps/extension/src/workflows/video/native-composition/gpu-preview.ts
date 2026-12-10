@@ -12,6 +12,7 @@ import { createNativeEffectPreparation } from './effect-preparation';
 import type { EffectRuntimeSandboxExecutor } from '../../../contracts/effect-runtime/types';
 import { prepareEffectRuntimeGpuScene } from '../../../features/video/composition/effect-runtime/render/gpu-plan';
 import { createNativeGpuPreviewMaterials } from './gpu-preview-materials';
+import { nativeGpuBorderLayer } from './gpu-preview-video';
 import type { PreviewRendererStatus } from '../../../features/video/preview/preferences';
 import {
   createGpuPreviewRenderer,
@@ -20,7 +21,7 @@ import {
   type GpuPreviewLayer,
 } from '../../../features/video/composition/canvas/gpu-preview';
 
-import { captureNativePreviewSources } from './frame-plan';
+import { captureNativePreviewSources, nativeCameraUsesDepth } from './frame-plan';
 
 import { buildNativeGpuPreviewLayers } from './gpu-preview-layers';
 import {
@@ -83,10 +84,7 @@ function admittedLayer(input: Input, passes: Passes, depth = false): VideoLayer 
     (frame.camera.sourceClipId && frame.camera.sourceClipId !== layer.clipId)
   )
     return null;
-  const activeDepth =
-    frame.camera.spatial?.focus.some(
-      ({ settings, weight }) => settings.enabled && settings.strength > 0 && weight > 0
-    ) === true;
+  const activeDepth = nativeCameraUsesDepth(frame.camera);
   if (depth ? !activeDepth || layer.rotation !== 0 : activeDepth) return null;
   const orientation = input.decodedVideoFrames?.get(layer.clipId)?.orientation;
   if (orientation && (orientation.rotation !== 0 || orientation.flip)) return null;
@@ -140,6 +138,7 @@ export function createNativeGpuPreviewRenderer(
   createBackend: typeof createGpuPreviewRenderer = createGpuPreviewRenderer,
   options: {
     maximumInFlight?: 1 | 2;
+    preparedScene?: boolean;
     /** Optional retained destination limit; does not change frame concurrency. */
     maximumPresentationSurfaces?: number;
     /** Optional retained destination storage limit; does not change the texture budget. */
@@ -174,13 +173,88 @@ export function createNativeGpuPreviewRenderer(
       effectFrameReuse.dispose();
       for (const slot of slots) slot.materials.dispose();
     }
-    if (disposed && !publicationHolds) {
+    if ((disposed || unavailable) && !publicationHolds) {
       const provider = backend;
       backend = null;
       provider?.dispose();
     }
   };
+  const prepareBackend = () => {
+    if (!preparation) {
+      const opening =
+        options.maximumPresentationSurfaces !== undefined ||
+        options.maximumPresentationBytes !== undefined
+          ? createBackend({
+              maximumInFlight,
+              ...(options.maximumPresentationSurfaces === undefined
+                ? {}
+                : { maximumPresentationSurfaces: options.maximumPresentationSurfaces }),
+              ...(options.maximumPresentationBytes === undefined
+                ? {}
+                : { maximumPresentationBytes: options.maximumPresentationBytes }),
+            })
+          : maximumInFlight === 1
+            ? createBackend()
+            : createBackend({ maximumInFlight });
+      preparation = opening.then((provider) => {
+        backend = provider;
+        if (!provider) {
+          unavailable = true;
+          fallbackReason = 'unavailable';
+        }
+        settleRetirement();
+        return provider;
+      });
+    }
+    return preparation;
+  };
+  const reportDeviceFailure = () => {
+    unavailable = true;
+    effectPreparation.dispose();
+    fallbackReason = 'device-failed';
+    settleRetirement();
+  };
   return {
+    prepareAnnotation: effectPreparation.start,
+    async acquireCompositionBackend(signal) {
+      signal.throwIfAborted();
+      lifetime.signal.throwIfAborted();
+      if (unavailable || typeof VideoFrame === 'undefined') return null;
+      let renderer: GpuPreviewRenderer | null;
+      try {
+        if (backend) renderer = backend;
+        else {
+          const interest = AbortSignal.any([signal, lifetime.signal]);
+          const cancelled = Promise.withResolvers<never>();
+          const cancel = () => cancelled.reject(interest.reason);
+          interest.addEventListener('abort', cancel, { once: true });
+          try {
+            renderer = await Promise.race([prepareBackend(), cancelled.promise]);
+          } finally {
+            interest.removeEventListener('abort', cancel);
+          }
+        }
+      } catch (error) {
+        if (!(error instanceof GpuPreviewDeviceError)) throw error;
+        reportDeviceFailure();
+        return null;
+      }
+      signal.throwIfAborted();
+      lifetime.signal.throwIfAborted();
+      if (!renderer || unavailable) return null;
+      publicationHolds++;
+      let released = false;
+      return {
+        renderer,
+        reportDeviceFailure,
+        release() {
+          if (released) return;
+          released = true;
+          publicationHolds--;
+          settleRetirement();
+        },
+      };
+    },
     get prepareEffectFrames() {
       return unavailable ? undefined : effectFrameReuse.prepare;
     },
@@ -201,7 +275,9 @@ export function createNativeGpuPreviewRenderer(
       const layer = admittedLayer(input, passes);
       const depthLayer = admittedLayer(input, passes, true);
       if (disposed || unavailable || typeof VideoFrame === 'undefined') return undefined;
-      const exclusive = Boolean(isPreviewFrameGpuIsolated(input) && input.acquireGpuOutput);
+      const exclusive = Boolean(
+        isPreviewFrameGpuIsolated(input) && (input.acquireGpuOutput || input.consumeGpuFrame)
+      );
       if (
         active &&
         (!exclusive || slots.some((slot) => slot.busy && (!slot.exclusive || !slot.submitted)))
@@ -224,38 +300,29 @@ export function createNativeGpuPreviewRenderer(
       let capturedSources: ReturnType<typeof captureNativePreviewSources> = null;
       let inputDeviceFailure: GpuPreviewDeviceError | undefined;
       let plan: Awaited<ReturnType<typeof buildNativeGpuPreviewLayers>> | undefined;
+      let decoration: ReturnType<typeof materials.decoration> | undefined;
       let artwork: HTMLCanvasElement | undefined;
       let bordersArtwork: HTMLCanvasElement | undefined;
+      const inks = new Map<string, ReturnType<typeof materials.borderInk>>();
+      const borderInk = options.preparedScene
+        ? (color: string) => {
+            let ink = inks.get(color);
+            if (!ink) {
+              ink = materials.borderInk(input.canvas.ownerDocument, color);
+              inks.set(color, ink);
+            }
+            return ink.layer;
+          }
+        : undefined;
       let bitmap: ImageBitmap | undefined;
       let staging: HTMLCanvasElement | undefined;
       let acquiredOutput: GpuPreviewTarget | undefined;
+      let consuming = false;
       let preparedEffects: Awaited<ReturnType<typeof prepareEffectRuntimeGpuScene>> | undefined;
       try {
-        preparation ??=
-          options.maximumPresentationSurfaces !== undefined ||
-          options.maximumPresentationBytes !== undefined
-            ? createBackend({
-                maximumInFlight,
-                ...(options.maximumPresentationSurfaces !== undefined
-                  ? { maximumPresentationSurfaces: options.maximumPresentationSurfaces }
-                  : {}),
-                ...(options.maximumPresentationBytes !== undefined
-                  ? { maximumPresentationBytes: options.maximumPresentationBytes }
-                  : {}),
-              })
-            : maximumInFlight === 1
-              ? createBackend()
-              : createBackend({ maximumInFlight });
-        const resolved = await preparation;
-        if (unavailable) return false;
-        backend = resolved;
+        const provider = await prepareBackend();
         if (disposed) return false;
-        const provider = resolved;
-        if (!provider) {
-          unavailable = true;
-          fallbackReason = 'unavailable';
-          return undefined;
-        }
+        if (!provider || unavailable) return undefined;
         if (input.acquireGpuOutput && !provider.createSurface) {
           unavailable = true;
           fallbackReason = 'unavailable';
@@ -311,7 +378,17 @@ export function createNativeGpuPreviewRenderer(
           );
           return canvas;
         };
-        if (passes.overlayFrame.viewportBorders?.length) bordersArtwork = createArtwork('borders');
+        let viewportBorders: GpuPreviewLayer[] = [];
+        if (passes.overlayFrame.viewportBorders?.length) {
+          const size = { width: input.project.width, height: input.project.height };
+          const rect = { x: 0, y: 0, ...size };
+          const stroke =
+            borderInk && nativeGpuBorderLayer(borderInk, passes.overlayFrame.viewportBorders, rect);
+          if (!stroke) {
+            bordersArtwork = createArtwork('borders');
+            viewportBorders = [{ source: bordersArtwork, rect, inverse: IDENTITY }];
+          } else viewportBorders = [stroke];
+        }
         let layers: GpuPreviewLayer[];
         const selectedLayer = layer ?? depthLayer;
         const source = selectedLayer && captured.get(selectedLayer.clipId);
@@ -331,9 +408,10 @@ export function createNativeGpuPreviewRenderer(
             ...admittedVisualWindowHeader(layer.clip, input.imageBank, false),
           };
           const window = getFittedMediaWindowFrame(fitted);
+          decoration = materials.decoration(input, layer, source, inverse);
           layers = [
             ...(backdrop ? [backdrop] : []),
-            ...materials.decoration(input, layer, source, inverse),
+            ...decoration.layers,
             {
               source,
               rect: getFittedMediaContentFrame(fitted),
@@ -367,9 +445,12 @@ export function createNativeGpuPreviewRenderer(
           layers = retained;
         } else {
           plan = await buildNativeGpuPreviewLayers({
+            preparedScene: options.preparedScene === true,
+            ...(borderInk ? { borderInk } : {}),
             spotlightMaterial: spotlightMaterials.acquire,
             sourceMask: materials.sourceMask,
             sourceDecoration: materials.sourceDecoration,
+            sourceHeader: materials.sourceHeader,
             annotationMask: materials.annotationMask,
             input,
             passes,
@@ -391,29 +472,11 @@ export function createNativeGpuPreviewRenderer(
             },
             ...(effects ? { effects } : {}),
             background: backdrop,
-            ...(bordersArtwork
-              ? {
-                  viewportBorders: {
-                    source: bordersArtwork,
-                    rect: {
-                      x: 0,
-                      y: 0,
-                      width: bordersArtwork.width,
-                      height: bordersArtwork.height,
-                    },
-                    inverse: IDENTITY,
-                  },
-                }
-              : {}),
+            viewportBorders,
           });
           layers = plan.layers;
         }
-        if ((layer || depthLayer) && bordersArtwork)
-          layers.push({
-            source: bordersArtwork,
-            rect: { x: 0, y: 0, width: bordersArtwork.width, height: bordersArtwork.height },
-            inverse: IDENTITY,
-          });
+        if (layer || depthLayer) layers.push(...viewportBorders);
         if (finalArtworkRequired) {
           artwork = createArtwork('final');
           if (!input.sceneOutput)
@@ -425,7 +488,7 @@ export function createNativeGpuPreviewRenderer(
         }
         let prepared: ReturnType<typeof resolvePreparedPreviewSceneCanvas> = null;
         let layout: ReturnType<typeof resolvePreviewSceneCanvasLayout>;
-        if (input.acquireGpuOutput) {
+        if (input.acquireGpuOutput || input.consumeGpuFrame) {
           layout = resolvePreviewSceneCanvasLayout(input);
           if (
             layout.bounds.width <= 0 ||
@@ -495,12 +558,29 @@ export function createNativeGpuPreviewRenderer(
           output: layout.backing,
           logical,
           layers: preparedEffects.layers,
+          ...(options.preparedScene ? { retainDraws: true as const } : {}),
           signal: input.signal ?? new AbortController().signal,
           onSubmitted() {
             slot.submitted = true;
             input.onGpuSubmitted?.();
           },
         };
+        if (input.consumeGpuFrame) {
+          consuming = true;
+          await input.consumeGpuFrame(
+            provider,
+            {
+              kind: 'group',
+              output: request.output,
+              logical: request.logical,
+              layers: request.layers,
+            },
+            request.onSubmitted
+          );
+          consuming = false;
+          if (input.signal?.aborted || disposed || isInvalidated()) return false;
+          return true;
+        }
         if (input.acquireGpuOutput) {
           const target = input.acquireGpuOutput(layout.backing, provider);
           acquiredOutput = target;
@@ -508,7 +588,6 @@ export function createNativeGpuPreviewRenderer(
           if (input.signal?.aborted || disposed || isInvalidated()) return false;
           publicationHolds++;
           acquiredOutput = undefined;
-          effectPreparation.update(input, provider);
           let released = false;
           return {
             canvas: target.canvas,
@@ -541,20 +620,15 @@ export function createNativeGpuPreviewRenderer(
           prepared.context.drawImage(bitmap, 0, 0, staging.width, staging.height);
           if (input.signal?.aborted || disposed || isInvalidated()) return false;
           publishCompletedPreviewFrame(input.canvas, staging, !input.deferFrameEvent);
-          effectPreparation.update(input, provider);
           return true;
         } finally {
           prepared.context.restore();
         }
       } catch (error) {
+        if (consuming) throw error;
         if (input.signal?.aborted || disposed || isInvalidated()) return false;
         if (error instanceof GpuPreviewDeviceError || inputDeviceFailure) {
-          unavailable = true;
-          effectPreparation.dispose();
-          fallbackReason = 'device-failed';
-          const failed = backend;
-          backend = null;
-          failed?.dispose();
+          reportDeviceFailure();
           return undefined;
         }
         throw error;
@@ -567,6 +641,8 @@ export function createNativeGpuPreviewRenderer(
             capturedSources?.release();
             preparedEffects?.release();
             plan?.release();
+            decoration?.release();
+            for (const ink of inks.values()) ink.release();
             if (artwork) artwork.width = artwork.height = 0;
             if (bordersArtwork) bordersArtwork.width = bordersArtwork.height = 0;
             if (staging && !input.stagingCanvas) staging.width = staging.height = 0;
@@ -633,6 +709,7 @@ async function composeNativeGpuEffectInput(args: {
       spotlightMaterial: args.spotlightMaterial,
       sourceMask: materials.sourceMask,
       sourceDecoration: materials.sourceDecoration,
+      sourceHeader: materials.sourceHeader,
       annotationMask: materials.annotationMask,
       input: { ...input, currentTime: request.time ?? input.currentTime },
       passes: {

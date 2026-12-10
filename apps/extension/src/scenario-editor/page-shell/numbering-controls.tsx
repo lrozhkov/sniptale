@@ -36,30 +36,31 @@ export function GuideNumberingControls({
       >
         {item.kind === 'step' && (
           <ToggleField
+            presentation="segments"
             label={t('scenario.editor.guideShowNumber')}
             value={item.showNumber}
             onChange={(showNumber) => onChange({ ...item, showNumber }, null)}
           />
         )}
         <ToggleField
+          presentation="segments"
           label={t('scenario.editor.guideRestartNumbering')}
           value={restartAt !== undefined}
           onChange={(enabled) => restart(enabled ? 1 : undefined)}
         />
-        {restartAt !== undefined && (
-          <GuideInspectorNumber
-            label={t('scenario.editor.guideStartAt')}
-            min={1}
-            max={GUIDE_LIMITS.maxRestartNumber}
-            value={restartAt}
-            disabled={disabled}
-            onChange={(value) => restart(value, `number-start:${item.id}`)}
-          />
-        )}
-        {item.kind === 'step' && item.showNumber && (
+        <GuideInspectorNumber
+          label={t('scenario.editor.guideStartAt')}
+          min={1}
+          max={GUIDE_LIMITS.maxRestartNumber}
+          value={restartAt ?? 1}
+          disabled={disabled || restartAt === undefined}
+          onChange={(value) => restart(value, `number-start:${item.id}`)}
+        />
+        {item.kind === 'step' && (
           <TextField
             label={t('scenario.editor.guideCustomNumber')}
             value={item.numbering?.label ?? ''}
+            disabled={disabled || !item.showNumber}
             maxLength={GUIDE_LIMITS.maxNumberLabelLength}
             placeholder={t('scenario.editor.guideAutomaticNumber')}
             onChange={(event) =>

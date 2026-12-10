@@ -152,6 +152,7 @@ export function getSelectedPoint(params: PointOverlayParams): StagePoint | null 
   }
 
   if (params.selectedActionOccurrence) {
+    if (params.selectedActionPoint !== undefined) return params.selectedActionPoint;
     return mapActionOccurrencePointToScene(
       params.project,
       params.selectedActionOccurrence,
@@ -201,7 +202,9 @@ export function getPlacementHint(placementMode: VideoEditorPlacementMode | null)
   }
 }
 
-export function canRenderSelectedPoint(params: PointOverlayParams): boolean {
+export function canRenderSelectedPoint(
+  params: Pick<PointOverlayParams, 'selectedMotionRegion' | 'selectedActionOccurrence'>
+): boolean {
   if (params.selectedMotionRegion) {
     return (
       isCameraMotionRegion(params.selectedMotionRegion) &&

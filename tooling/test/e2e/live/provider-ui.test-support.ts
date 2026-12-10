@@ -301,8 +301,8 @@ export async function configureLiveModel(
     const existing = await findModel(page, connection.providerId, entry.modelId);
     if (!existing) throw new Error('The selected live model is absent from this provider catalog.');
     await dialog.locator('.sniptale-ai-model-selector-trigger').click();
-    await dialog.locator('.sniptale-dropdown-menu').getByRole('textbox').fill(entry.modelId);
-    await dialog.getByRole('button', { name: existing.displayName, exact: true }).click();
+    await dialog.locator('.sniptale-dropdown-menu').getByRole('combobox').fill(entry.modelId);
+    await dialog.getByRole('option', { name: existing.displayName, exact: true }).click();
   } else {
     await dialog
       .getByRole('button', { name: label('settings.aiProviders.modelManualEntry'), exact: true })

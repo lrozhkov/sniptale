@@ -13,6 +13,15 @@ export interface WindowHeader {
   faviconDataUrl?: string | undefined;
 }
 
+export type WindowHeaderScaleMode = 'auto' | 'original';
+
+/** Canvas-specific sizing can accompany a header without changing the shared stored project model. */
+export interface WindowHeaderPresentation extends WindowHeader {
+  scaleMode?: WindowHeaderScaleMode;
+}
+
+export const MIN_AUTO_WINDOW_HEADER_LAYOUT_WIDTH = 480;
+
 export const DEFAULT_WINDOW_HEADER: WindowHeader = {
   kind: 'browser',
   style: 'windows',
@@ -79,12 +88,28 @@ export function parseWindowHeader(value: unknown): WindowHeader | null {
   };
 }
 
-/** Resolution follows source height; width changes reflow free space, except below the 480-unit layout minimum. */
+/** Image presentation settings share artwork admission and add a bounded sizing choice. */
+export function parseWindowHeaderPresentation(value: unknown): WindowHeaderPresentation | null {
+  if (!isRecord(value)) return null;
+  const header = parseWindowHeader(value);
+  const { scaleMode } = value;
+  if (!header || (scaleMode !== undefined && scaleMode !== 'auto' && scaleMode !== 'original'))
+    return null;
+  return scaleMode === undefined ? header : { ...header, scaleMode };
+}
+
+/** In original mode, one unit of the template occupies one output pixel. */
 export function windowHeaderGeometry(
-  header: Pick<WindowHeader, 'kind' | 'style'>,
+  header: Pick<WindowHeaderPresentation, 'kind' | 'style' | 'scaleMode'>,
   source: { width: number; height: number }
 ) {
-  const scale = Math.max(0.001, Math.min(source.width / 480, source.height / 900));
+  const scale =
+    header.scaleMode === 'original'
+      ? 1
+      : Math.max(
+          0.001,
+          Math.min(source.width / MIN_AUTO_WINDOW_HEADER_LAYOUT_WIDTH, source.height / 900)
+        );
   const baseHeight =
     header.kind === 'browser'
       ? 86

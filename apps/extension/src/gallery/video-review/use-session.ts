@@ -153,17 +153,16 @@ export function useLoadedReview(aggregateId: string, sourceMediaId?: string) {
   return { resource, failed, retry: () => setAttempt((value) => value + 1) };
 }
 
-/** React view of the serialized workflow snapshot. */
-export function useReviewSnapshot(session: Session) {
-  const snapshot = useSyncExternalStore(
-    session.subscribe,
-    session.getSnapshot,
-    session.getSnapshot
-  );
+type ReviewSessionSnapshot = ReturnType<Session['getSnapshot']>;
+
+function useStabilizedReviewSnapshot<TSnapshot extends Pick<ReviewSessionSnapshot, 'document'>>(
+  session: Session,
+  snapshot: TSnapshot
+): TSnapshot {
   const previousEdits = useRef<{
     session: Session;
     key: string;
-    edits: typeof snapshot.document.edits;
+    edits: TSnapshot['document']['edits'];
   } | null>(null);
   const edits = useMemo(() => {
     const key = JSON.stringify(snapshot.document.edits);
@@ -173,7 +172,7 @@ export function useReviewSnapshot(session: Session) {
     return snapshot.document.edits;
   }, [session, snapshot.document.edits]);
   // A content-only save must not rebuild every timeline map or restart recording-history readers.
-  const view = useMemo(
+  const view = useMemo<TSnapshot>(
     () =>
       edits === snapshot.document.edits
         ? snapshot
@@ -193,6 +192,95 @@ export function useReviewSnapshot(session: Session) {
     return () => window.removeEventListener('beforeunload', protect);
   }, [session]);
   return view;
+}
+
+/** React view of the serialized workflow snapshot. */
+export function useReviewSnapshot(session: Session) {
+  const snapshot = useSyncExternalStore(
+    session.subscribe,
+    session.getSnapshot,
+    session.getSnapshot
+  );
+  return useStabilizedReviewSnapshot(session, snapshot);
+}
+
+/** Root editor projection excluding transient pending/saving status transitions. */
+export type ReviewEditorSnapshot = Omit<ReviewSessionSnapshot, 'pending' | 'saving'>;
+
+/** Save-status projection subscribed independently by toolbar and inspector feedback chrome. */
+export type ReviewSessionSaveStatus = Pick<
+  ReviewSessionSnapshot,
+  'autosaveEnabled' | 'dirty' | 'error' | 'pending'
+> & {
+  saving: boolean;
+};
+
+/** Root editor subscription that ignores pending-only and saving-only session emits. */
+export function useReviewEditorSnapshot(session: Session): ReviewEditorSnapshot {
+  const cached = useRef<{
+    session: Session;
+    projected: ReviewEditorSnapshot;
+  } | null>(null);
+  const getSnapshot = useCallback((): ReviewEditorSnapshot => {
+    const current = session.getSnapshot();
+    const previous = cached.current;
+    if (
+      previous &&
+      previous.session === session &&
+      Object.is(previous.projected.snapshot, current.snapshot) &&
+      Object.is(previous.projected.document, current.document) &&
+      Object.is(previous.projected.autosaveEnabled, current.autosaveEnabled) &&
+      Object.is(previous.projected.dirty, current.dirty) &&
+      Object.is(previous.projected.error, current.error)
+    ) {
+      return previous.projected;
+    }
+    const projected: ReviewEditorSnapshot = {
+      snapshot: current.snapshot,
+      document: current.document,
+      autosaveEnabled: current.autosaveEnabled,
+      dirty: current.dirty,
+      error: current.error,
+    };
+    cached.current = { session, projected };
+    return projected;
+  }, [session]);
+  const snapshot = useSyncExternalStore(session.subscribe, getSnapshot, getSnapshot);
+  return useStabilizedReviewSnapshot(session, snapshot);
+}
+
+/** Independent reactive save-status subscription for toolbar and inspector feedback chrome. */
+export function useReviewSessionSaveStatus(session: Session): ReviewSessionSaveStatus {
+  const cached = useRef<{
+    session: Session;
+    status: ReviewSessionSaveStatus;
+  } | null>(null);
+  const getSnapshot = useCallback((): ReviewSessionSaveStatus => {
+    const current = session.getSnapshot();
+    const saving = current.saving === true;
+    const previous = cached.current;
+    if (
+      previous &&
+      previous.session === session &&
+      Object.is(previous.status.autosaveEnabled, current.autosaveEnabled) &&
+      Object.is(previous.status.dirty, current.dirty) &&
+      Object.is(previous.status.error, current.error) &&
+      Object.is(previous.status.pending, current.pending) &&
+      Object.is(previous.status.saving, saving)
+    ) {
+      return previous.status;
+    }
+    const status: ReviewSessionSaveStatus = {
+      autosaveEnabled: current.autosaveEnabled,
+      dirty: current.dirty,
+      error: current.error,
+      pending: current.pending,
+      saving,
+    };
+    cached.current = { session, status };
+    return status;
+  }, [session]);
+  return useSyncExternalStore(session.subscribe, getSnapshot, getSnapshot);
 }
 
 function useComposerUnloadProtection(latest: RefObject<{ dirty: boolean }>) {
@@ -238,6 +326,22 @@ export function useReviewComposer(session: Session) {
   const flush = useCallback(async (): Promise<void> => {
     while (latest.current.dirty) await session.flushAutosave(['draft']);
   }, [session]);
+  const drainLocal = useCallback(async (): Promise<void> => {
+    while (latest.current.dirty) await session.drainAutosave(['draft']);
+  }, [session]);
+  const flushLifecycle = useCallback(async (): Promise<void> => {
+    while (latest.current.dirty || session.getSnapshot().dirty) {
+      const beforeVersion = latest.current.version;
+      const beforeSnapshot = session.getSnapshot().snapshot;
+      await session.flush();
+      const after = session.getSnapshot();
+      if (
+        latest.current.version === beforeVersion &&
+        (!after.dirty || after.snapshot === beforeSnapshot)
+      )
+        break;
+    }
+  }, [session]);
   const change = useCallback(
     (value: ReviewAnnotation | null, previous = latest.current.before) => {
       if (committing.current) return;
@@ -272,7 +376,7 @@ export function useReviewComposer(session: Session) {
     },
     [session]
   );
-  useRecoveryLifecycle(flush, mounted);
+  useRecoveryLifecycle(flushLifecycle, mounted);
   const clearLocal = () => {
     session.cancelAutosave('draft');
     checkpointEdit.current?.();
@@ -301,7 +405,7 @@ export function useReviewComposer(session: Session) {
   };
   const completion = createComposerCompletion({
     session,
-    flush,
+    flush: drainLocal,
     getCurrent: () => latest.current,
     commitField,
     clearLocal,

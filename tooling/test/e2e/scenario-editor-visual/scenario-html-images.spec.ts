@@ -2,7 +2,9 @@ import { expect, type Page, type Locator } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { test } from '../support/extension-fixture';
-import { openVisualHarness } from './scenario-editor-visual.helpers';
+import { chooseInspectorValue } from '../support/inspector-utilities';
+import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
+import { stateOption, openVisualHarness } from './scenario-editor-visual.helpers';
 import { insertGuideBlock } from './scenario-editor-visual.state-steps';
 
 test('exports framed pixels with guide defaults, independent overrides and local inheritance reset', async ({
@@ -19,7 +21,7 @@ test('exports framed pixels with guide defaults, independent overrides and local
   for (const [name, value] of [
     ['Frame width', '200'],
     ['Frame height', '200'],
-    ['Zoom, %', '50'],
+    ['Zoom', '50'],
   ]) {
     const input = page.getByRole('textbox', { name, exact: true });
     await input.fill(value!);
@@ -36,20 +38,15 @@ test('exports framed pixels with guide defaults, independent overrides and local
     .getByRole('button', { name: 'Appearance', exact: true })
     .click();
   const defaults = page.locator('.guide-default-appearance .guide-html-fields');
-  await defaults.getByRole('button', { name: 'Saved content', exact: true }).click();
-  await page.getByRole('option', { name: 'Visible frame', exact: true }).click();
-  await expect(defaults.getByRole('switch', { name: 'Click to view', exact: true })).toBeDisabled();
-  await expect(
-    defaults.getByRole('switch', { name: 'Click to view', exact: true })
-  ).not.toBeChecked();
+  await chooseInspectorValue(page, defaults, 'Saved content', 'Visible frame');
+  await expect(stateOption(defaults, 'Click viewer', true)).toBeDisabled();
+  await expect(stateOption(defaults, 'Click viewer', true)).not.toBeChecked();
   await page.locator('[data-block-id="after"] img').click();
   const inspector = page.locator('.guide-image-inspector');
-  await inspector.locator('nav').getByRole('button', { name: 'HTML images', exact: true }).click();
-  const inherit = inspector.getByRole('switch', { name: 'Guide defaults', exact: true });
-  await inherit.uncheck();
-  await inspector.getByRole('button', { name: 'Saved content', exact: true }).click();
-  await page.getByRole('option', { name: 'Full image', exact: true }).click();
-  await expect(inspector.getByRole('switch', { name: 'Click to view', exact: true })).toBeChecked();
+  await inspector.getByRole('tab', { name: 'HTML images', exact: true }).click();
+  await stateOption(inspector, 'HTML settings', 'Custom').click();
+  await chooseInspectorValue(page, inspector, 'Saved content', 'Full image');
+  await expect(stateOption(inspector, 'Click viewer', true)).toBeChecked();
   await testInfo.attach('html-overrides', {
     body: await page.screenshot(),
     contentType: 'image/png',
@@ -65,14 +62,20 @@ test('exports framed pixels with guide defaults, independent overrides and local
   });
   await page.getByRole('button', { name: 'Back to editing', exact: true }).click();
   await page.locator('[data-block-id="after"] img').click();
-  await inspector.locator('nav').getByRole('button', { name: 'HTML images', exact: true }).click();
-  await inherit.check();
-  await expect(inspector.getByRole('button', { name: 'Saved content', exact: true })).toContainText(
-    'Visible frame'
-  );
-  await expect(
-    inspector.getByRole('switch', { name: 'Click to view', exact: true })
-  ).toBeDisabled();
+  await inspector.getByRole('tab', { name: 'HTML images', exact: true }).click();
+  await stateOption(inspector, 'HTML settings', 'From guide').click();
+  const savedContent = inspector.getByRole('group', { name: 'Saved content', exact: true });
+  if (await savedContent.count()) {
+    await expect(savedContent.getByRole('button', { name: 'Visible frame' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+  } else {
+    await expect(
+      inspector.getByRole('button', { name: 'Saved content', exact: true })
+    ).toContainText('Visible frame');
+  }
+  await expect(stateOption(inspector, 'Click viewer', true)).toBeDisabled();
   const file = testInfo.outputPath('cropped.html');
   await writeFile(file, html);
   await page.context().setOffline(true);
@@ -162,7 +165,7 @@ for (const theme of ['light', 'dark'] as const) {
       .getByRole('button', { name: 'Оформление', exact: true })
       .click();
     const fields = page.locator('.guide-default-appearance .guide-html-fields');
-    await fields.getByRole('switch', { name: 'Оптимизировать размер', exact: true }).check();
+    await stateOption(fields, 'Оптимизация изображений', true).click();
     await fields.getByRole('button', { name: 'Качество WebP', exact: true }).click();
     await page.keyboard.press('Escape');
     await expect(
@@ -189,14 +192,15 @@ for (const theme of ['light', 'dark'] as const) {
     hostOrigin,
   }, testInfo) => {
     await openVisualHarness(page, hostOrigin, theme, 'en', { width: 1280, height: 800 });
+    const guideUrl = new URL(page.url());
+    guideUrl.pathname = SCENARIO_EDITOR_VISUAL_HARNESS_PATH;
+    guideUrl.searchParams.set('theme', theme);
+    guideUrl.searchParams.set('locale', 'en');
     const image = page.locator('[data-block-id="before"]');
     const caption = image.locator('figcaption');
     await image.locator('img').click();
     const inspector = page.locator('.guide-image-inspector');
-    await inspector
-      .locator('nav')
-      .getByRole('button', { name: 'Description', exact: true })
-      .click();
+    await inspector.getByRole('tab', { name: 'Description', exact: true }).click();
     const alignment = inspector.getByRole('group', { name: 'Caption alignment', exact: true });
     await expect(caption).toHaveCSS('text-align', 'center');
     const width = (await image.boundingBox())!.width;
@@ -221,7 +225,7 @@ for (const theme of ['light', 'dark'] as const) {
       'aria-label',
       /Saved|Сохранено/u
     );
-    await page.reload();
+    await page.goto(guideUrl.href);
     await expect(caption).toHaveCSS('text-align', 'end');
     await page.getByRole('button', { name: 'Export', exact: true }).click();
     await expect(page.locator('.guide-reader figcaption').first()).toHaveCSS('text-align', 'end');
@@ -286,6 +290,10 @@ for (const theme of ['light', 'dark'] as const) {
     hostOrigin,
   }) => {
     await openVisualHarness(page, hostOrigin, theme, 'en', { width: 1280, height: 560 });
+    const guideUrl = new URL(page.url());
+    guideUrl.pathname = SCENARIO_EDITOR_VISUAL_HARNESS_PATH;
+    guideUrl.searchParams.set('theme', theme);
+    guideUrl.searchParams.set('locale', 'en');
     const step = page.locator('article#compare');
     for (const label of ['Heading', 'Note', 'Image']) {
       await step.focus();
@@ -332,7 +340,7 @@ for (const theme of ['light', 'dark'] as const) {
     const html = await page.evaluate(() => Reflect.get(window, 'savedGuideHtml'));
     expect(typeof html).toBe('string');
     expect(html).not.toContain('data-show-boundaries');
-    await page.reload();
+    await page.goto(guideUrl.href);
     await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   });
 }

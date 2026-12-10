@@ -5,6 +5,9 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import type { Plugin } from 'vite';
+import { bloomEndpointMix } from './gl-transition-bloom-mix.ts';
+import { lightningRowGeometry } from './gl-transition-row-geometry.ts';
+import { shatterTileGeometry } from './gl-transition-shard-geometry.ts';
 
 const require = createRequire(import.meta.url);
 const ROOT = dirname(require.resolve('gl-transitions'));
@@ -99,6 +102,20 @@ export async function buildGlTransitionCatalog() {
     const glsl3Path = `video-effects/transitions/glsl3/${item.name}.glsl`;
     assets.set(wgslPath, wgsl);
     assets.set(glsl3Path, glsl3);
+    const wgslSha = digest(wgsl);
+    const lightning = item.name === 'LightningFlash' ? lightningRowGeometry(wgsl, wgslSha) : null;
+    const stages = lightning
+      ? { ...lightning, layout: { kind: 'scanlines' } as const }
+      : item.name === 'Shatter'
+        ? shatterTileGeometry(wgsl, wgslSha)
+        : item.name === 'BloomDissolve'
+          ? bloomEndpointMix(wgsl, wgslSha)
+          : null;
+    const geometryAsset = (stage: string, code: string) => {
+      const path = `video-effects/transitions/wgsl/${item.name}-${stage}.wgsl`;
+      assets.set(path, code);
+      return { path, sha256: digest(code) };
+    };
     for (const uniform of uniforms.uniforms) {
       if (uniform.name === 'progress' || uniform.name === 'ratio') continue;
       if (item.params[uniform.name]?.type !== uniform.type)
@@ -107,11 +124,27 @@ export async function buildGlTransitionCatalog() {
     shaders.push({
       ...item,
       layout: uniforms,
+      ...(stages
+        ? {
+            geometry: {
+              layout: stages.layout,
+              compute: geometryAsset(
+                stages.layout.kind === 'scanlines'
+                  ? 'rows'
+                  : stages.layout.kind === 'shard-tiles'
+                    ? 'tiles'
+                    : 'mix',
+                stages.compute
+              ),
+              fragment: geometryAsset('project', stages.fragment),
+            },
+          }
+        : {}),
       implementation: {
         package: 'gl-transitions',
         version: metadata.version,
         adapter: 1,
-        wgsl: { path: wgslPath, sha256: digest(wgsl) },
+        wgsl: { path: wgslPath, sha256: wgslSha },
         glsl3: { path: glsl3Path, sha256: digest(glsl3) },
       },
     });

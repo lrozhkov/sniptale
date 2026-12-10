@@ -120,7 +120,9 @@ async function verifyContextMenuControls(): Promise<void> {
   await renderWithState(state);
 
   expect(container?.querySelector('section:not([hidden])')?.className).toContain('max-w-[720px]');
-  expect(container?.textContent).toContain(translate('settings.appearance.themeModeLabel', 'ru'));
+  expect(container?.textContent).toContain(
+    translate('settings.appearance.themePreferenceLabel', 'ru')
+  );
   expect(container?.textContent).toContain(
     translate('settings.appearance.languagePreferenceLabel', 'ru')
   );
@@ -140,7 +142,12 @@ async function verifyContextMenuControls(): Promise<void> {
 }
 
 function expectContextMenuButtons(): void {
-  expect(container?.querySelector('button[aria-label="Показывать меню Sniptale"]')).toBeTruthy();
+  const label = Array.from(
+    container?.querySelectorAll('section:not([hidden]) .sniptale-parameter-name') ?? []
+  ).find((element) => element.textContent === 'Показывать меню Sniptale');
+  expect(
+    container?.querySelector(`[role="radiogroup"][aria-labelledby="${label?.id}"]`)
+  ).toBeTruthy();
   expect(container?.querySelector('[role="tree"]')).toBeTruthy();
   expect(container?.textContent).toContain('Каталог команд');
   expect(container?.textContent).not.toContain('Предпросмотр меню');

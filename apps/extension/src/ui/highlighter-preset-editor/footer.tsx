@@ -4,17 +4,22 @@ import { translate } from '../../platform/i18n';
 
 /** Callers retain reset eligibility, save effects, and the modal lifetime. */
 export function HighlighterPresetEditorFooter(props: {
+  cancelDisabled?: boolean;
   isSaving: boolean;
   name: string;
   onClose: () => void;
   onReset?: (() => void | Promise<void>) | undefined;
   onSave: () => void;
   resetLabel: string;
+  saveDisabled?: boolean;
+  saveLabel?: string;
 }) {
+  const isSaveDisabled = props.saveDisabled ?? !props.name.trim();
   return (
     <ProductModalFooter compact>
       {props.onReset ? (
         <ProductActionButton
+          compact
           tone="secondary"
           disabled={props.isSaving}
           onClick={() => void props.onReset?.()}
@@ -22,15 +27,22 @@ export function HighlighterPresetEditorFooter(props: {
           {props.resetLabel}
         </ProductActionButton>
       ) : null}
-      <ProductActionButton tone="secondary" onClick={props.onClose}>
+      <ProductActionButton
+        compact
+        tone="secondary"
+        disabled={props.cancelDisabled ?? false}
+        onClick={props.onClose}
+      >
         {translate('common.actions.cancel')}
       </ProductActionButton>
       <ProductActionButton
+        compact
         tone="primary"
-        disabled={!props.name.trim() || props.isSaving}
+        aria-busy={props.isSaving || undefined}
+        disabled={isSaveDisabled || props.isSaving}
         onClick={props.onSave}
       >
-        {translate('common.actions.save')}
+        {props.saveLabel ?? translate('common.actions.save')}
       </ProductActionButton>
     </ProductModalFooter>
   );

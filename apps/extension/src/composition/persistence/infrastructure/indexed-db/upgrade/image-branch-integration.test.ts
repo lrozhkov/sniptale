@@ -1,5 +1,6 @@
 import { completePhysicalDeleteOperation } from '../../../assets/operations';
 import { parsePhysicalDeleteAssetOperation } from '../../../assets/guards';
+import { projectRowReferenceKeys } from '../../../assets/retention-index-projection';
 import { withIndexedRowProjections } from '../indexed-row-projections';
 import type { AssetRef } from '../../../assets/contracts';
 import { readImageOriginalSource } from '../../../image-workspaces/read';
@@ -36,6 +37,7 @@ import { imageAppV55Fixture } from '../fixtures/image-app-v55';
 import { betaV69Fixture } from '../fixtures/beta-v69';
 import { betaV70Fixture } from '../fixtures/beta-v70';
 import { CURRENT_SCHEMA_CONTRACTS, DATABASE_MIGRATIONS } from '../schema-contracts';
+import { withRowReferenceMetadata } from '../row-index-contract';
 import { executeDatabaseUpgrade, handleDatabaseUpgrade } from './core';
 
 const physicalRelease = vi.hoisted(() => ({
@@ -414,6 +416,7 @@ it('separates authored v69 Image and Quick Edit work from their original bytes a
   const rolledBack = await openDB(DB_NAME);
   try {
     expect(rolledBack.version).toBe(69);
+    expect(rolledBack.objectStoreNames.contains('image_workspace_summaries')).toBe(false);
     expect(await rolledBack.get('image_workspaces', image.id)).toEqual(workspace);
     expect(await rolledBack.get('image_workspaces', projectId)).toBeUndefined();
     const restoredOriginal = await rolledBack.get('media_library', image.id);
@@ -440,6 +443,27 @@ it('separates authored v69 Image and Quick Edit work from their original bytes a
       lifecycle: image.lifecycle,
     });
     expect(await upgraded.get('image_workspaces', image.id)).toBeUndefined();
+    await expect(
+      upgraded.getAllKeysFromIndex(
+        'image_workspaces',
+        'retentionReferenceKeys',
+        IDBKeyRange.bound('media:', 'media;', false, true)
+      )
+    ).resolves.toEqual([projectId]);
+    expect(await upgraded.getAll('image_workspace_summaries')).toEqual([
+      {
+        aggregateId: projectId,
+        sourceMediaId: image.id,
+        name: null,
+        lifecycle: image.lifecycle,
+        createdAt: workspace.createdAt,
+        updatedAt: workspace.updatedAt,
+        revision: workspace.revision,
+        width: workspace.document.canvasWidth,
+        height: workspace.document.canvasHeight,
+      },
+    ]);
+
     const source = await upgraded.get('media_library', image.id);
     expect(source).toMatchObject({ imageContentState: 'original', workspaceRevision: 0 });
     expect(await source.blob.text()).toBe('original pixels');
@@ -560,6 +584,7 @@ it('keeps exact legacy rows when native or enrolled evidence prevents conversion
       ).toBeUndefined();
     }
     for (const row of captureRows) expect(await upgraded.get('sync_capture', row.key)).toEqual(row);
+    expect(await upgraded.getAll('image_workspace_summaries')).toEqual([]);
   } finally {
     upgraded.close();
   }
@@ -570,10 +595,14 @@ it('releases discarded Image bytes after ready claims clear and retains a shared
   const old = await openDB(DB_NAME);
   const keys = ['only-for-legacy-open', 'shared-original-bitmap', 'metadata-only-original-bitmap'];
   const files = new Map(keys.map((id) => [id, new Blob(['pixels'], { type: 'image/png' })]));
-  const put = withIndexedRowProjections(old).transaction(
+  const put = old.transaction(
     ['media_library', 'image_workspaces', 'asset_refs', 'asset_owners'],
     'readwrite'
   );
+  const seedOldRow = (name: string, value: unknown) =>
+    put
+      .objectStore(name)
+      .put(withRowReferenceMetadata(value, projectRowReferenceKeys(name, value)));
   try {
     for (const assetId of keys) {
       const itemId = `media-${assetId}`;
@@ -589,8 +618,8 @@ it('releases discarded Image bytes after ready claims clear and retains a shared
         imageContentState: 'original',
         workspaceRevision: 1,
       });
-      await put.objectStore('media_library').put(media);
-      await put.objectStore('asset_refs').put({
+      await seedOldRow('media_library', media);
+      await seedOldRow('asset_refs', {
         assetId,
         createdAt: 1,
         mimeType: asset.type,
@@ -598,7 +627,7 @@ it('releases discarded Image bytes after ready claims clear and retains a shared
         sha256: null,
         location: { kind: 'opfs', objectKey: `objects/${assetId}` },
       });
-      await put.objectStore('image_workspaces').put({
+      await seedOldRow('image_workspaces', {
         aggregateId: itemId,
         document: createPersistedEditorDocumentFixture(
           {
@@ -614,7 +643,7 @@ it('releases discarded Image bytes after ready claims clear and retains a shared
         sourceTitle: null,
         sourceUrl: null,
       });
-      await put.objectStore('asset_owners').put({
+      await seedOldRow('asset_owners', {
         assetId,
         ownerKind: 'image-workspace',
         ownerId: itemId,
@@ -622,14 +651,14 @@ it('releases discarded Image bytes after ready claims clear and retains a shared
       });
       if (assetId === keys[0]) continue;
       const { blob: _inline, ...metadata } = media;
-      await put.objectStore('media_library').put({
+      await seedOldRow('media_library', {
         ...metadata,
         id: assetId === keys[1] ? 'saved-original' : 'original-without-owner',
         workspaceRevision: 0,
         source: { kind: 'stored-asset', assetId },
       });
       if (assetId !== keys[1]) continue;
-      await put.objectStore('asset_owners').put({
+      await seedOldRow('asset_owners', {
         assetId,
         ownerKind: 'media-library',
         ownerId: 'saved-original',

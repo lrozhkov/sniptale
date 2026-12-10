@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeSettingsTab, SETTINGS_NAV_ITEMS } from '.';
+import { getSettingsNavGroup, normalizeSettingsTab, SETTINGS_NAV_ITEMS } from '.';
 import { DEFERRED_SETTINGS_SECTION_LOADERS, SETTINGS_NAV_ITEMS_BY_ID } from './registry';
 import { SETTINGS_SECTION_IDS } from '../../../platform/navigation/extension-pages/settings-route/codec';
 
@@ -44,5 +44,12 @@ describe('settings navigation items', () => {
   it('keeps visible tabs and normalizes unknown persisted values', () => {
     expect(normalizeSettingsTab('media-quality')).toBe('media-quality');
     expect(normalizeSettingsTab('retired')).toBe('interface-browser');
+  });
+
+  it('resolves the owning navigation group for every canonical section', () => {
+    expect(getSettingsNavGroup('interface-browser').id).toBe('general');
+    expect(getSettingsNavGroup('saving').id).toBe('captureSaving');
+    expect(getSettingsNavGroup('ai-connections').id).toBe('ai');
+    expect(getSettingsNavGroup('access-data').id).toBe('system');
   });
 });

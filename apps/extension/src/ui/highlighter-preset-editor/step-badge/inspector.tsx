@@ -5,22 +5,11 @@ import type {
   StepBadgeVisualStyle,
 } from '@sniptale/runtime-contracts/highlighter/step-badge';
 import { ContentPopoverSection } from '@sniptale/ui/content-popover-adapter';
-import { ProductGlassBoldButton } from '@sniptale/ui/product-glass-controls';
-import {
-  Braces,
-  Circle,
-  Hash,
-  MapPin,
-  Maximize2,
-  PaintBucket,
-  Palette,
-  Square,
-} from 'lucide-react';
+import { Braces, Hash, Palette } from 'lucide-react';
 import { translate } from '../../../platform/i18n';
-import { CompactColorSelector } from '../../color-selector';
 import { NumericRow, SegmentedRow } from '../../compact-inspector-controls';
-import { useInspectorLayout } from '../../compact-inspector-controls/layout';
-import { HighlighterPresetPropertyField as PropertyField } from '../inspector-field';
+import { BoundColorSourceField } from '../bound-color-source-field';
+import { CompactInlineSpoiler } from '../compact-spoiler';
 import {
   getEffectiveStepBadgeVisualStyle,
   getLinkedStepBadgeDiameter,
@@ -29,18 +18,13 @@ import {
 
 const PALETTE = ['#ffffff', '#111827', '#2563eb', '#f97316', '#ef4444', '#22c55e', '#a855f7'];
 
+export type StepBadgeInspectorSection = 'numbering' | 'appearance' | 'css';
+
 type FrameVisuals = {
   borderColor: string;
   borderWidth: number;
   fillColor?: string;
 };
-
-const SOURCE_ICONS = {
-  custom: Palette,
-  'frame-border': Square,
-  'frame-fill': PaintBucket,
-  surface: Circle,
-} as const;
 
 function getSourceLabel(source: StepBadgeColorSource | StepBadgeOutlineColorSource) {
   return translate(
@@ -55,63 +39,47 @@ function getSourceLabel(source: StepBadgeColorSource | StepBadgeOutlineColorSour
 }
 
 function ColorEditor(props: {
+  colorRole: 'background' | 'outline' | 'text';
+  customColor: string;
   frame: FrameVisuals;
   label: string;
   onColorChange: (color: string) => void;
   onOpenChange?: ((open: boolean) => void) | undefined;
   onSourceChange: (source: StepBadgeColorSource | StepBadgeOutlineColorSource) => void;
   outline?: boolean;
-  colorRole: 'background' | 'outline' | 'text';
   settings: StepBadgeSettings;
   source: StepBadgeColorSource | StepBadgeOutlineColorSource;
 }) {
   const resolved = resolveStepBadgeVisualStyle(props.settings, props.frame);
-  const value =
-    props.label === translate('content.stepBadge.background')
+  const resolvedColor =
+    props.colorRole === 'background'
       ? resolved.backgroundColor
-      : props.label === translate('content.stepBadge.textColor')
+      : props.colorRole === 'text'
         ? resolved.textColor
         : resolved.outlineColor;
-  const options: readonly (StepBadgeColorSource | StepBadgeOutlineColorSource)[] = props.outline
-    ? (['custom', 'frame-border', 'frame-fill', 'surface'] as const)
-    : (['custom', 'frame-border', 'frame-fill'] as const);
-  const sourceIndex = options.indexOf(props.source);
-  const nextSource = options[(sourceIndex + 1) % options.length] ?? 'custom';
-  const SourceIcon = SOURCE_ICONS[props.source];
-  const sourceTitle = `${translate('content.stepBadge.colorSourceLabel')} — ${getSourceLabel(props.source)}`;
+  const sourceValues: readonly (StepBadgeColorSource | StepBadgeOutlineColorSource)[] =
+    props.outline
+      ? (['custom', 'frame-border', 'frame-fill', 'surface'] as const)
+      : (['custom', 'frame-border', 'frame-fill'] as const);
+  const options = sourceValues.map((value) => ({
+    label: getSourceLabel(value),
+    value,
+  }));
+
   return (
-    <PropertyField label={props.label}>
-      <div className="flex min-w-0 items-center gap-1.5">
-        <fieldset
-          className={
-            props.source === 'custom'
-              ? 'm-0 min-w-0 flex-1 border-0 p-0'
-              : 'm-0 min-w-0 flex-1 border-0 p-0 opacity-55'
-          }
-          disabled={props.source !== 'custom'}
-        >
-          <CompactColorSelector
-            disabled={props.source !== 'custom'}
-            key={props.source}
-            label={props.label}
-            title={props.label}
-            value={value}
-            palette={PALETTE}
-            onChange={props.onColorChange}
-            {...(props.onOpenChange ? { onOpenChange: props.onOpenChange } : {})}
-          />
-        </fieldset>
-        <ProductGlassBoldButton
-          aria-label={sourceTitle}
-          data-step-badge-color-role={props.colorRole}
-          data-step-badge-color-source={props.source}
-          onClick={() => props.onSourceChange(nextSource)}
-          title={sourceTitle}
-        >
-          <SourceIcon aria-hidden="true" size={14} strokeWidth={2} />
-        </ProductGlassBoldButton>
-      </div>
-    </PropertyField>
+    <BoundColorSourceField<StepBadgeColorSource | StepBadgeOutlineColorSource>
+      customColor={props.customColor}
+      dataRole={props.colorRole}
+      label={props.label}
+      onColorChange={props.onColorChange}
+      {...(props.onOpenChange ? { onOpenChange: props.onOpenChange } : {})}
+      onSourceChange={props.onSourceChange}
+      options={options}
+      palette={PALETTE}
+      resolvedColor={resolvedColor}
+      source={props.source}
+      sourceAriaLabel={`${props.label} — ${translate('content.stepBadge.colorSourceLabel')}`}
+    />
   );
 }
 
@@ -122,14 +90,13 @@ type StepBadgeAppearanceProps = {
   settings: StepBadgeSettings;
 };
 
-export function StepBadgeSizeSection(props: StepBadgeAppearanceProps & { embedded?: boolean }) {
+function StepBadgeSizeSection(props: StepBadgeAppearanceProps & { embedded?: boolean }) {
   const style = getEffectiveStepBadgeVisualStyle(props.settings);
   const updateStyle = (patch: Partial<StepBadgeVisualStyle>) =>
     props.onChange({ style: { ...style, ...patch } });
   const linkedDiameter = getLinkedStepBadgeDiameter(props.frame.borderWidth);
-  const inspector = useInspectorLayout();
   const content = (
-    <div className={inspector ? 'sniptale-parameter-stack' : 'grid gap-2'}>
+    <div className="sniptale-parameter-stack">
       <SegmentedRow
         label={translate('content.stepBadge.sizeSource')}
         ariaLabel={translate('content.stepBadge.sizeSource')}
@@ -170,59 +137,75 @@ export function StepBadgeSizeSection(props: StepBadgeAppearanceProps & { embedde
   );
 }
 
-export function StepBadgeColorSection(props: StepBadgeAppearanceProps & { embedded?: boolean }) {
+function StepBadgeColorSection(props: StepBadgeAppearanceProps & { embedded?: boolean }) {
   const style = getEffectiveStepBadgeVisualStyle(props.settings);
   const updateStyle = (patch: Partial<StepBadgeVisualStyle>) =>
     props.onChange({ style: { ...style, ...patch } });
-  const inspector = useInspectorLayout();
+  const outlineWidth = style.outlineWidth ?? 2;
+  const outlineSummary =
+    outlineWidth > 0 ? `${outlineWidth} px · ${getSourceLabel(style.outlineColorSource)}` : '0 px';
   const content = (
-    <div className={inspector ? 'sniptale-parameter-stack' : 'grid gap-2'}>
-      <ColorEditor
-        onOpenChange={props.onFloatingInteractionChange}
-        frame={props.frame}
-        label={translate('content.stepBadge.background')}
-        onColorChange={(backgroundColor) => updateStyle({ backgroundColor })}
-        onSourceChange={(backgroundColorSource) =>
-          updateStyle({ backgroundColorSource: backgroundColorSource as StepBadgeColorSource })
-        }
-        settings={{ ...props.settings, style }}
-        source={style.backgroundColorSource}
-        colorRole="background"
-      />
-      <ColorEditor
-        onOpenChange={props.onFloatingInteractionChange}
-        frame={props.frame}
-        label={translate('content.stepBadge.textColor')}
-        onColorChange={(textColor) => updateStyle({ textColor })}
-        onSourceChange={(textColorSource) =>
-          updateStyle({ textColorSource: textColorSource as StepBadgeColorSource })
-        }
-        settings={{ ...props.settings, style }}
-        source={style.textColorSource}
-        colorRole="text"
-      />
-      <ColorEditor
-        onOpenChange={props.onFloatingInteractionChange}
-        outline
-        frame={props.frame}
+    <div className="min-w-0">
+      <div className="sniptale-parameter-stack">
+        <ColorEditor
+          colorRole="background"
+          customColor={style.backgroundColor}
+          frame={props.frame}
+          label={translate('content.stepBadge.background')}
+          onColorChange={(backgroundColor) => updateStyle({ backgroundColor })}
+          onOpenChange={props.onFloatingInteractionChange}
+          onSourceChange={(backgroundColorSource) =>
+            updateStyle({ backgroundColorSource: backgroundColorSource as StepBadgeColorSource })
+          }
+          settings={{ ...props.settings, style }}
+          source={style.backgroundColorSource}
+        />
+        <ColorEditor
+          colorRole="text"
+          customColor={style.textColor}
+          frame={props.frame}
+          label={translate('content.stepBadge.textColor')}
+          onColorChange={(textColor) => updateStyle({ textColor })}
+          onOpenChange={props.onFloatingInteractionChange}
+          onSourceChange={(textColorSource) =>
+            updateStyle({ textColorSource: textColorSource as StepBadgeColorSource })
+          }
+          settings={{ ...props.settings, style }}
+          source={style.textColorSource}
+        />
+      </div>
+      <CompactInlineSpoiler
+        dataUi="shared.step-badge-appearance.outline-spoiler"
         label={translate('content.stepBadge.outline')}
-        onColorChange={(outlineColor) => updateStyle({ outlineColor })}
-        onSourceChange={(outlineColorSource) => updateStyle({ outlineColorSource })}
-        settings={{ ...props.settings, style }}
-        source={style.outlineColorSource}
-        colorRole="outline"
-      />
-      <NumericRow
-        appearance="plain"
-        label={translate('content.stepBadge.outlineWidth')}
-        min={0}
-        max={20}
-        step={1}
-        unit="px"
-        value={style.outlineWidth ?? 2}
-        onPreviewValue={(outlineWidth) => updateStyle({ outlineWidth })}
-        onCommitValue={(outlineWidth) => updateStyle({ outlineWidth })}
-      />
+        separated
+        summary={outlineSummary}
+      >
+        <div className="sniptale-parameter-stack">
+          <ColorEditor
+            colorRole="outline"
+            customColor={style.outlineColor}
+            frame={props.frame}
+            label={translate('content.stepBadge.outline')}
+            onColorChange={(outlineColor) => updateStyle({ outlineColor })}
+            onOpenChange={props.onFloatingInteractionChange}
+            onSourceChange={(outlineColorSource) => updateStyle({ outlineColorSource })}
+            outline
+            settings={{ ...props.settings, style }}
+            source={style.outlineColorSource}
+          />
+          <NumericRow
+            appearance="plain"
+            label={translate('content.stepBadge.outlineWidth')}
+            min={0}
+            max={20}
+            step={1}
+            unit="px"
+            value={outlineWidth}
+            onPreviewValue={(nextOutlineWidth) => updateStyle({ outlineWidth: nextOutlineWidth })}
+            onCommitValue={(nextOutlineWidth) => updateStyle({ outlineWidth: nextOutlineWidth })}
+          />
+        </div>
+      </CompactInlineSpoiler>
     </div>
   );
   return props.embedded ? (
@@ -234,11 +217,22 @@ export function StepBadgeColorSection(props: StepBadgeAppearanceProps & { embedd
   );
 }
 
-export function StepBadgeAppearanceSection(props: StepBadgeAppearanceProps) {
-  return (
-    <ContentPopoverSection title={translate('content.stepBadge.appearanceSection')}>
+export function StepBadgeAppearanceSection(
+  props: StepBadgeAppearanceProps & { embedded?: boolean }
+) {
+  const content = (
+    <div className="grid gap-2">
       <StepBadgeSizeSection {...props} embedded />
-      <StepBadgeColorSection {...props} embedded />
+      <div className="border-t border-solid border-[var(--sniptale-color-border-soft)] pt-2">
+        <StepBadgeColorSection {...props} embedded />
+      </div>
+    </div>
+  );
+  return props.embedded ? (
+    content
+  ) : (
+    <ContentPopoverSection title={translate('content.stepBadge.appearanceSection')}>
+      {content}
     </ContentPopoverSection>
   );
 }
@@ -246,10 +240,16 @@ export function StepBadgeAppearanceSection(props: StepBadgeAppearanceProps) {
 /** Read current localized section names when the inspector renders. */
 export function getStepBadgeInspectorSections() {
   return [
-    { icon: Hash, id: 'numbering', label: translate('content.stepBadge.numberingSection') },
-    { icon: MapPin, id: 'position', label: translate('content.stepBadge.positionSection') },
-    { icon: Maximize2, id: 'size', label: translate('content.stepBadge.sizeSection') },
-    { icon: Palette, id: 'colors', label: translate('content.stepBadge.colorsSection') },
-    { icon: Braces, id: 'css', label: translate('content.stepBadge.cssSection') },
+    {
+      icon: Hash,
+      id: 'numbering' as const,
+      label: translate('content.stepBadge.numberingSection'),
+    },
+    {
+      icon: Palette,
+      id: 'appearance' as const,
+      label: translate('content.stepBadge.appearanceTab'),
+    },
+    { icon: Braces, id: 'css' as const, label: translate('content.stepBadge.cssSection') },
   ] as const;
 }

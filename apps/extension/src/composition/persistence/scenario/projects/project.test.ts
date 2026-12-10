@@ -46,6 +46,8 @@ import {
   deleteScenarioProject,
   getScenarioProject,
   getScenarioProjectEntry,
+  listCommittedScenarioCatalogue,
+  listCommittedScenarioTrashHeads,
   listScenarioProjects,
   readCommittedScenarioCurrentDocument,
   readCommittedScenarioProjectEntry,
@@ -260,6 +262,96 @@ it('returns raw scenario project entries for restore ownership checks', async ()
   await expect(getScenarioProjectEntry('project-raw')).resolves.toEqual(committed);
   expect(recoverStandaloneAssetPublications).toHaveBeenCalledOnce();
   expect(dbGetMock).toHaveBeenCalledWith('scenario_projects', 'project-raw');
+});
+
+it('lists card metadata with pending documents using only committed heads', async () => {
+  const valid = createProjectRecord('guide', 'Guide', 10, 20);
+  dbGetAllMock.mockResolvedValueOnce([
+    {
+      ...valid,
+      historyFormatVersion: 3,
+      project: { ...valid.project, items: [{ unitId: 'guide:unknown', revision: 1 }] },
+    },
+    {
+      ...valid,
+      workspaceRevision: -1,
+      updatedAt: 30,
+      id: 'invalid',
+      project: { ...valid.project, id: 'invalid' },
+    },
+    {
+      ...valid,
+      id: 'template',
+      project: { ...valid.project, id: 'template', purpose: 'step-template' },
+    },
+    { id: 'broken' },
+  ]);
+  const { recoverStandaloneAssetPublications } = await import('../../assets');
+
+  const result = await listCommittedScenarioCatalogue();
+  expect(result).toMatchObject([
+    { id: 'invalid', availability: 'invalid' },
+    { id: 'guide', name: 'Guide', availability: 'pending', workspaceRevision: 1 },
+  ]);
+  expect(dbGetAllMock).toHaveBeenCalledExactlyOnceWith('scenario_projects');
+  expect(recoverStandaloneAssetPublications).not.toHaveBeenCalled();
+});
+
+it('lists committed Scenario trash heads including step-template without history reads or recovery', async () => {
+  const valid = createProjectRecord('guide', 'Guide', 10, 20);
+  const trashedLifecycle = {
+    savedAt: 10,
+    storageClass: 'library' as const,
+    updatedAt: 20,
+    trashedAt: 25,
+  };
+  const templateLifecycle = {
+    savedAt: 10,
+    storageClass: 'library' as const,
+    updatedAt: 40,
+    trashedAt: 45,
+  };
+  dbGetAllMock.mockResolvedValueOnce([
+    {
+      ...valid,
+      historyFormatVersion: 3,
+      lifecycle: trashedLifecycle,
+      project: { ...valid.project, items: [{ unitId: 'guide:unknown', revision: 1 }] },
+    },
+    {
+      ...valid,
+      workspaceRevision: -1,
+      updatedAt: 50,
+      id: 'invalid-revision',
+      lifecycle: trashedLifecycle,
+      project: { ...valid.project, id: 'invalid-revision' },
+    },
+    {
+      ...valid,
+      historyFormatVersion: 4,
+      updatedAt: 60,
+      id: 'unsupported-format',
+      lifecycle: trashedLifecycle,
+      project: { ...valid.project, id: 'unsupported-format' },
+    },
+    {
+      ...valid,
+      updatedAt: 40,
+      id: 'template',
+      lifecycle: templateLifecycle,
+      project: { ...valid.project, id: 'template', purpose: 'step-template' },
+    },
+    { id: 'broken' },
+  ]);
+  const { recoverStandaloneAssetPublications } = await import('../../assets');
+
+  const result = await listCommittedScenarioTrashHeads();
+  expect(result).toEqual([
+    { id: 'template', updatedAt: 40, workspaceRevision: 1, lifecycle: templateLifecycle },
+    { id: 'guide', updatedAt: 20, workspaceRevision: 1, lifecycle: trashedLifecycle },
+  ]);
+  expect(dbGetAllMock).toHaveBeenCalledExactlyOnceWith('scenario_projects');
+  expect(recoverStandaloneAssetPublications).not.toHaveBeenCalled();
 });
 
 it('reads the committed current document without recovering publications', async () => {

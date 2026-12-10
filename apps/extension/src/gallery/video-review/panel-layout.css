@@ -1,3 +1,11 @@
+/* Keep the editor mounted while the native fullscreen preview covers the other panels. */
+[data-ui='gallery.videoReview.workspace']:has(
+    [data-ui='gallery.videoReview.previewFrame']:fullscreen
+  )
+  > :not(:fullscreen, :has(:fullscreen)) {
+  content-visibility: hidden;
+}
+
 /* Both hit targets straddle the seam; passing pointers do not flash resize chrome. */
 .review-panel-resize {
   cursor: default;

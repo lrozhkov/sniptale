@@ -1,4 +1,3 @@
-import { InformationDisclosure } from '../../../ui/compact-inspector-controls/disclosure';
 import { ToggleField } from '../../../ui/compact-inspector-controls/controls';
 import { TourChoiceField } from './fields';
 import type { TourDocument, TourSlide } from '@sniptale/runtime-contracts/scenario/types/tour';
@@ -31,13 +30,12 @@ export function TourPlaybackSettings({
         ] as const
       ).map(([key, label]) => (
         <ToggleField
+          presentation="segments"
           key={key}
           disabled={disabled}
           value={tour.playback[key]}
           label={label}
-          onChange={() =>
-            onChange({ ...tour, playback: { ...tour.playback, [key]: !tour.playback[key] } })
-          }
+          onChange={(next) => onChange({ ...tour, playback: { ...tour.playback, [key]: next } })}
         />
       ))}
       <TourInspectorNumericRow
@@ -53,9 +51,6 @@ export function TourPlaybackSettings({
         onPreview={changeMinimum}
         onChange={changeMinimum}
       />
-      <InformationDisclosure label={t('common.actions.details')}>
-        <p>{t('scenario.editor.tourAutoplayHint')}</p>
-      </InformationDisclosure>
     </GuideInspectorGroup>
   );
 }
@@ -83,6 +78,7 @@ export function TourTimingSettings({
       <div className="tour-text-field">
         <TourChoiceField
           label={t('scenario.editor.tourDurationMode')}
+          layout="stacked"
           value={timing.mode}
           disabled={disabled}
           options={[
@@ -110,22 +106,20 @@ export function TourTimingSettings({
           />
           {(hasNarration ?? Boolean(slide.narration)) && (
             <ToggleField
+              presentation="segments"
               disabled={disabled}
               value={timing.truncateNarration}
               label={t('scenario.editor.tourTruncateNarration')}
-              onChange={() =>
+              onChange={(truncateNarration) =>
                 onChange({
                   ...slide,
-                  timing: { ...timing, truncateNarration: !timing.truncateNarration },
+                  timing: { ...timing, truncateNarration },
                 })
               }
             />
           )}
         </>
       )}
-      <InformationDisclosure label={t('common.actions.details')}>
-        <p>{t('scenario.editor.tourTimingHint')}</p>
-      </InformationDisclosure>
     </GuideInspectorGroup>
   );
 }

@@ -121,7 +121,7 @@ describe('ImageEditorControllerBase', () => {
           duplicateSelection: vi.fn(async () => undefined),
           eventHandlers: {} as EditorControllerInstance['eventHandlers'],
           finalizeSelectionNudge: vi.fn(),
-          insertImage: vi.fn(async () => undefined),
+          insertImage: vi.fn(async () => true),
           insertTechnicalData: vi.fn(),
           applyLayerEffect: vi.fn(async () => undefined),
           applyLayerTransformation: vi.fn(async () => undefined),

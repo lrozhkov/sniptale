@@ -331,40 +331,13 @@ async function retainedPixel(
   y: number
 ) {
   return page.evaluate(
-    async ({ slot, x, y }) => {
-      const document = window.__sniptaleEditorHarness!.exportDocument();
-      let source: unknown = document.frame.backgroundImageData;
-      if (slot !== 'backgroundImageData') {
-        const parsed: unknown = JSON.parse(document.canvasJson);
-        if (
-          !parsed ||
-          typeof parsed !== 'object' ||
-          !('objects' in parsed) ||
-          !Array.isArray(parsed.objects)
-        )
-          throw new Error('Expected canvas JSON');
-        const object: unknown = parsed.objects.find(
-          (value: unknown) =>
-            typeof value === 'object' &&
-            value !== null &&
-            'sniptaleId' in value &&
-            value.sniptaleId === 'raster-target'
-        );
-        if (!object || typeof object !== 'object' || !(slot in object))
-          throw new Error('Expected retained mask');
-        source = Reflect.get(object, slot);
-      }
-      if (typeof source !== 'string') throw new Error('Expected image source');
-      const bitmap = await createImageBitmap(await (await fetch(source)).blob());
-      try {
-        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height),
-          context = canvas.getContext('2d')!;
-        context.drawImage(bitmap, 0, 0);
-        return [...context.getImageData(x, y, 1, 1).data];
-      } finally {
-        bitmap.close();
-      }
-    },
+    ({ slot, x, y }) =>
+      window.__sniptaleEditorHarness!.readRasterPixel(
+        x,
+        y,
+        slot === 'backgroundImageData' ? 'crop' : 'visibility',
+        'raster-target'
+      ),
     { slot, x, y }
   );
 }
@@ -424,6 +397,16 @@ for (const [index, fit] of fits.entries()) {
       await page.mouse.click(point.x, point.y);
       await expect.poll(() => rasterHistory(page)).toBe(history + 2);
       await expect
+        .poll(() => retainedPixel(page, 'sniptaleRasterVisibilityData', 32, 16))
+        .toEqual([255, 255, 255, 255]);
+      // Restore reapplies brush coverage, so its feathered edges can retain a partial mask.
+      // Undo both operations before comparing the full blurred output with the original.
+      const undo = page.locator('[data-ui="editor.floating.tool-rail.history.undo"]');
+      await undo.click();
+      await expect.poll(() => rasterHistory(page)).toBe(history + 1);
+      await undo.click();
+      await expect.poll(() => rasterHistory(page)).toBe(history);
+      await expect
         .poll(async () => {
           const pixel = await renderedPixel(page, point);
           return Math.max(...pixel.map((value, index) => Math.abs(value - beforePixel[index]!)));
@@ -433,6 +416,51 @@ for (const [index, fit] of fits.entries()) {
     });
   }
 }
+
+test('managed background crop materializes at exit without adding an Undo step', async ({
+  page,
+  hostOrigin,
+}) => {
+  await fixture(page, hostOrigin, { width: 1920, height: 900 }, 'background', 'stretch');
+  const before = await rasterDocument(page);
+  const history = await rasterHistory(page);
+  await page.evaluate(() => {
+    const count = document.createElement('output');
+    count.id = 'background-png-count';
+    document.body.append(count);
+    const encode = HTMLCanvasElement.prototype.toDataURL;
+    HTMLCanvasElement.prototype.toDataURL = function (...args) {
+      count.value = String(Number(count.value) + 1);
+      return Reflect.apply(encode, this, args);
+    };
+  });
+  await rasterControl(page, 'crop').click();
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ tool: 'crop', busy: false });
+  const from = await backgroundPoint(page, 'stretch', 0, 4, 2);
+  const to = await backgroundPoint(page, 'stretch', 0, 16, 8);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(() => rasterSnapshot(page)).toMatchObject({ cropPending: true });
+  await page.keyboard.press('Enter');
+  await expect.poll(() => rasterHistory(page)).toBe(history + 1);
+  const live = await rasterDocument(page);
+  expect(live.frame.backgroundImageData).toBe(before.frame.backgroundImageData);
+  expect(live.canvasJson).toContain('sniptaleRasterTiles');
+  expect(await page.locator('#background-png-count').textContent()).toBe('');
+  await rasterControl(page, 'exit').click();
+  await expect
+    .poll(async () => (await rasterDocument(page)).frame.backgroundImageData)
+    .not.toBe(before.frame.backgroundImageData);
+  const saved = await rasterDocument(page);
+  expect(saved.canvasJson).not.toContain('sniptaleRasterTiles');
+  expect(await rasterHistory(page)).toBe(history + 1);
+  await page.evaluate((document) => window.__sniptaleEditorHarness!.loadDocument(document), saved);
+  expect((await rasterDocument(page)).frame.backgroundImageData).toBe(
+    saved.frame.backgroundImageData
+  );
+});
 
 for (const [index, zoom] of [0.2, 1, 4].entries()) {
   for (const kind of ['source', 'image'] as const) {
@@ -553,7 +581,7 @@ test('managed tiled blurred background keeps rectangle selection for Hide, Resto
 });
 
 for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
-  test(`managed image background opens row corrections without conversion ${viewport.name}`, async ({
+  test(`managed image background applies row corrections without conversion ${viewport.name}`, async ({
     page,
     hostOrigin,
   }, info) => {
@@ -567,13 +595,22 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     await row.hover();
     await expect(settings).toBeEnabled();
     await settings.click();
-    await expect(page.getByRole('textbox', { name: 'Amount', exact: true })).toBeVisible();
+    const brightness = page.getByRole('slider', { name: 'Brightness', exact: true });
+    await expect(brightness).toBeVisible();
+    await expect(brightness).toHaveValue('0');
     expect(await rasterHistory(page)).toBe(history);
     expect(await nativeTarget(page)).toMatchObject({
       sniptaleId: 'raster-target',
       sniptaleType: 'background',
     });
     expect((await rasterDocument(page)).canvasJson).toContain('"sniptaleRole":"background"');
+    const originalBackground = (await rasterDocument(page)).frame.backgroundImageData;
+    await brightness.press('PageUp');
+    await expect.poll(() => rasterHistory(page)).toBe(history + 1);
+    await expect
+      .poll(async () => (await rasterDocument(page)).frame.backgroundImageData)
+      .not.toBe(originalBackground);
+    expect((await rasterDocument(page)).canvasJson).toContain('"id":"brightness"');
     await expect(page.getByRole('alert')).toHaveCount(0);
     await page.screenshot({
       path: info.outputPath('background-row-corrections.png'),

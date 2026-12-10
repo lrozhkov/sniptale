@@ -52,6 +52,21 @@ vi.mock('../../../section-surface/panel-controls', () => ({
       {String(props.checked)}
     </button>
   ),
+  SettingsStateChoice: (props: {
+    label: string;
+    value: boolean;
+    onChange: (value: boolean) => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="state-choice"
+      aria-label={props.label}
+      aria-pressed={props.value}
+      onClick={() => props.onChange(!props.value)}
+    >
+      {String(props.value)}
+    </button>
+  ),
 }));
 
 vi.mock('../../../section-surface', async (importOriginal) => ({
@@ -132,8 +147,8 @@ describe('quick actions editor output', () => {
     await renderOutput(state);
 
     const selects = Array.from(container?.querySelectorAll<HTMLSelectElement>('select') ?? []);
-    const checkboxes = Array.from(
-      container?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? []
+    const stateChoices = Array.from(
+      container?.querySelectorAll<HTMLButtonElement>('[data-testid="state-choice"]') ?? []
     );
 
     act(() => {
@@ -145,7 +160,7 @@ describe('quick actions editor output', () => {
       selects[2]!.dispatchEvent(new Event('change', { bubbles: true }));
       selects[2]!.value = '';
       selects[2]!.dispatchEvent(new Event('change', { bubbles: true }));
-      checkboxes.forEach((checkbox) => checkbox.click());
+      stateChoices.forEach((choice) => choice.click());
     });
 
     expect(state.updateFormField).toHaveBeenCalledWith('afterCapture', 'copy');
@@ -170,12 +185,12 @@ describe('quick actions editor output', () => {
     await renderOutput(state, false);
 
     const selects = Array.from(container?.querySelectorAll<HTMLSelectElement>('select') ?? []);
-    const checkboxes = Array.from(
-      container?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? []
+    const stateChoices = Array.from(
+      container?.querySelectorAll<HTMLButtonElement>('[data-testid="state-choice"]') ?? []
     );
 
     expect(selects[2]?.disabled).toBe(true);
-    expect(checkboxes).toHaveLength(0);
+    expect(stateChoices).toHaveLength(0);
   });
 
   it('does not offer clipboard delivery for window or screen capture', async () => {

@@ -2,6 +2,7 @@ import {
   GL_TRANSITION_RESOURCES,
   glTransitionUniforms,
   resolveGlTransition,
+  type GlTransitionGeometryLayout,
   type GlTransitionSelection,
 } from '../../project/transition/gl-catalog';
 import { GpuPreviewValidationError } from './gpu-preview-device-error';
@@ -17,7 +18,61 @@ struct Vertex { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f3
 }`;
 type Reservation = { release(): void };
 type AssetLoader = (path: string) => Promise<Uint8Array<ArrayBuffer>>;
-type Prepared = { name: string; pipeline: GPURenderPipeline; textures: GPUTexture[] };
+type GeometryPreparation = {
+  pipeline: GPUComputePipeline;
+  workgroups: number;
+  ratio?: number;
+} & ({ buffer: GPUBuffer } | { texture: GPUTexture; workgroupsY: number });
+type Prepared = {
+  name: string;
+  pipeline: GPURenderPipeline;
+  textures: GPUTexture[];
+  uniformBytes: number;
+  geometry?: GeometryPreparation;
+};
+type GeometryFrame = {
+  width?: number;
+  height: number;
+  ratio?: number;
+  mixTexture?(): GPUTexture;
+  retain(resource: Reservation): void;
+};
+type GeometryAllocation = {
+  bytes: number;
+  workgroups: number;
+  ratio?: number;
+  image?: { width: number; height: number };
+};
+
+function geometryAllocation(
+  layout: GlTransitionGeometryLayout,
+  frame: GeometryFrame
+): GeometryAllocation | null {
+  if (layout.kind === 'endpoint-mix') {
+    const width = frame.width ?? 0;
+    const height = frame.height;
+    if (!Number.isSafeInteger(width) || width < 1 || !Number.isSafeInteger(height) || height < 1)
+      return null;
+    return {
+      bytes: width * height * 4,
+      workgroups: Math.ceil(width / 8),
+      image: { width, height },
+    };
+  }
+  if (layout.kind === 'scanlines') {
+    // Three bolts with three branches each. One vec4 describes a stroke at a given y.
+    return { bytes: frame.height * 12 * 16, workgroups: Math.ceil(frame.height / 64) };
+  }
+  const ratio = Math.fround(frame.ratio ?? 0);
+  if (!Number.isFinite(ratio) || ratio <= 0) return null;
+  const columns = Math.ceil(ratio * layout.maximumShardsPerUnit) + layout.columnPadding;
+  return { bytes: columns * layout.gridRows * layout.cellBytes, workgroups: 1, ratio };
+}
+
+function completed<T>(result: PromiseSettledResult<T>): T {
+  if (result.status === 'rejected') throw result.reason;
+  return result.value;
+}
 
 /** Reuse the compositor's device. Immutable shader resources are shared; each encoded pass owns a uniform buffer. */
 export function createGlTransitionGpu(args: {
@@ -26,6 +81,7 @@ export function createGlTransitionGpu(args: {
   load: AssetLoader;
   reserve(bytes: number): Reservation;
   deviceFailure?: () => Error | null;
+  prepareGeometry?: boolean;
 }) {
   const { device } = args;
   const programs = new Map<
@@ -37,6 +93,15 @@ export function createGlTransitionGpu(args: {
     }
   >();
   const prepared = new Map<string, Promise<Prepared>>();
+  const geometryPipelines = new WeakMap<
+    GPURenderPipeline,
+    {
+      compute: GPUComputePipeline;
+      canonical: string;
+      layout: GlTransitionGeometryLayout;
+      fallback?: { promise: Promise<GPURenderPipeline> };
+    }
+  >();
   const textures = new Map<string, Promise<{ texture: GPUTexture; reservation: Reservation }>>();
   const sampler = device.createSampler({
     minFilter: 'linear',
@@ -101,6 +166,69 @@ export function createGlTransitionGpu(args: {
     });
     return pending;
   };
+  const readShader = async (asset: { path: string; sha256: string }) =>
+    new TextDecoder('utf-8', { fatal: true }).decode(
+      await load(asset.path, asset.sha256, 1024 * 1024)
+    );
+  const compile = async (
+    fragment: string,
+    geometry?: { compute: string; canonical: string; layout: GlTransitionGeometryLayout }
+  ) => {
+    const renderProgram = async () => {
+      const module = device.createShaderModule({ code: fragment + VERTEX });
+      return device.createRenderPipelineAsync({
+        layout: 'auto',
+        vertex: { module, entryPoint: 'vertex' },
+        fragment: {
+          module,
+          entryPoint: 'main',
+          targets: [
+            {
+              format: args.format,
+              blend: {
+                color: { srcFactor: 'src-alpha', dstFactor: 'zero' },
+                alpha: { srcFactor: 'one', dstFactor: 'zero' },
+              },
+            },
+          ],
+        },
+        primitive: { topology: 'triangle-list' },
+      });
+    };
+    const computeProgram = async () =>
+      geometry === undefined
+        ? undefined
+        : device.createComputePipelineAsync({
+            layout: 'auto',
+            compute: {
+              module: device.createShaderModule({ code: geometry.compute }),
+              entryPoint:
+                geometry.layout.kind === 'scanlines'
+                  ? 'prepareRows'
+                  : geometry.layout.kind === 'endpoint-mix'
+                    ? 'prepareMix'
+                    : 'prepareShards',
+            },
+          });
+    // Both creations and the pop are issued synchronously within this device scope.
+    device.pushErrorScope('validation');
+    const [render, preparation, validation] = await Promise.allSettled([
+      renderProgram(),
+      computeProgram(),
+      (async () => device.popErrorScope())(),
+    ]);
+    const pipeline = completed(render);
+    const compute = completed(preparation);
+    const error = completed(validation);
+    if (error) throw new GpuPreviewValidationError(error.message, { cause: error });
+    if (geometry && compute)
+      geometryPipelines.set(pipeline, {
+        compute,
+        canonical: geometry.canonical,
+        layout: geometry.layout,
+      });
+    return pipeline;
+  };
   const prepareProgram = (
     selection: GlTransitionSelection,
     signal?: AbortSignal
@@ -130,57 +258,41 @@ export function createGlTransitionGpu(args: {
     };
     const promise = (async () => {
       try {
-        const bytes = await load(
-          descriptor.implementation.wgsl.path,
-          descriptor.implementation.wgsl.sha256,
-          1024 * 1024
-        );
-        const code = new TextDecoder('utf-8', { fatal: true }).decode(bytes) + VERTEX;
-        checkAvailable();
-        if ([...signals].every((item) => item?.aborted))
-          throw new Error('GL transition preparation was aborted.');
-        // Keep the nested validation scope synchronous so async reads never hold the device stack.
-        device.pushErrorScope('validation');
-        let compiling: Promise<GPURenderPipeline>;
-        let validation: Promise<GPUError | null>;
-        try {
-          const module = device.createShaderModule({ code });
-          compiling = device.createRenderPipelineAsync({
-            layout: 'auto',
-            vertex: { module, entryPoint: 'vertex' },
-            fragment: {
-              module,
-              entryPoint: 'main',
-              targets: [
-                {
-                  format: args.format,
-                  blend: {
-                    color: { srcFactor: 'src-alpha', dstFactor: 'zero' },
-                    alpha: { srcFactor: 'one', dstFactor: 'zero' },
-                  },
-                },
-              ],
-            },
-            primitive: { topology: 'triangle-list' },
-          });
-        } catch (error) {
-          compiling = Promise.reject(error);
-        } finally {
+        const canonical = await readShader(descriptor.implementation.wgsl);
+        const checkDemand = () => {
+          checkAvailable();
+          if ([...signals].every((item) => item?.aborted))
+            throw new Error('GL transition preparation was aborted.');
+        };
+        checkDemand();
+        let pipeline: GPURenderPipeline | undefined;
+        if (
+          args.prepareGeometry &&
+          descriptor.geometry &&
+          typeof device.createComputePipelineAsync === 'function'
+        ) {
+          const stages = descriptor.geometry;
           try {
-            validation = device.popErrorScope();
-          } catch (error) {
-            validation = Promise.reject(error);
+            const [fragment, compute] = await Promise.allSettled([
+              readShader(stages.fragment),
+              readShader(stages.compute),
+            ]);
+            checkDemand();
+            pipeline = await compile(completed(fragment), {
+              compute: completed(compute),
+              canonical,
+              layout: stages.layout,
+            });
+          } catch {
+            // The independently verified source program can still render on this device.
+            checkDemand();
           }
         }
-        const [program, checked] = await Promise.allSettled([compiling, validation]);
-        if (program.status === 'rejected') throw program.reason;
-        if (checked.status === 'rejected') throw checked.reason;
-        if (checked.value)
-          throw new GpuPreviewValidationError(checked.value.message, { cause: checked.value });
+        pipeline ??= await compile(canonical);
         checkAvailable();
         entry.settled = true;
         signals.clear();
-        return program.value;
+        return pipeline;
       } catch (error) {
         if (programs.get(descriptor.name) === entry) programs.delete(descriptor.name);
         throw error;
@@ -210,6 +322,7 @@ export function createGlTransitionGpu(args: {
           name: descriptor.name,
           pipeline,
           textures: resources.map((entry) => entry.texture),
+          uniformBytes: descriptor.layout.size,
         };
       } catch (error) {
         if (prepared.get(descriptor.name) === pending) prepared.delete(descriptor.name);
@@ -222,7 +335,77 @@ export function createGlTransitionGpu(args: {
   };
   return {
     prepareProgram,
-    prepare,
+    async prepare(selection: GlTransitionSelection, frame?: GeometryFrame): Promise<Prepared> {
+      const ready = await prepare(selection);
+      const pipeline = geometryPipelines.get(ready.pipeline);
+      if (!pipeline) return ready;
+      const storage = frame && geometryAllocation(pipeline.layout, frame);
+      if (
+        frame &&
+        storage &&
+        Number.isSafeInteger(storage.bytes) &&
+        storage.bytes > 0 &&
+        (storage.image
+          ? storage.image.width <= device.limits.maxTextureDimension2D &&
+            storage.image.height <= device.limits.maxTextureDimension2D
+          : !(
+              storage.bytes > device.limits.maxStorageBufferBindingSize ||
+              storage.bytes > device.limits.maxBufferSize
+            ))
+      ) {
+        let held: Reservation | undefined;
+        let resource: GPUBuffer | GPUTexture | undefined;
+        const release = () => {
+          try {
+            resource?.destroy();
+          } finally {
+            resource = undefined;
+            const reservation = held;
+            held = undefined;
+            reservation?.release();
+          }
+        };
+        try {
+          const mixTexture = storage.image ? frame.mixTexture : undefined;
+          held = args.reserve(ready.uniformBytes + (mixTexture ? 0 : storage.bytes));
+          const common = {
+            pipeline: pipeline.compute,
+            workgroups: storage.workgroups,
+            ...(storage.ratio === undefined ? {} : { ratio: storage.ratio }),
+          };
+          let preparation: GeometryPreparation;
+          if (storage.image) {
+            const texture =
+              mixTexture?.() ??
+              device.createTexture({
+                size: [storage.image.width, storage.image.height],
+                format: 'rgba8unorm',
+                usage: 0x04 | 0x08,
+              });
+            if (!mixTexture) resource = texture;
+            preparation = { ...common, texture, workgroupsY: Math.ceil(storage.image.height / 8) };
+          } else {
+            const buffer = device.createBuffer({ size: storage.bytes, usage: 0x80 });
+            resource = buffer;
+            preparation = { ...common, buffer };
+          }
+          frame.retain({ release });
+          return { ...ready, geometry: preparation };
+        } catch {
+          release();
+          checkAvailable();
+        }
+      }
+      const fallback = (pipeline.fallback ??= { promise: compile(pipeline.canonical) });
+      try {
+        const compiled = await fallback.promise;
+        checkAvailable();
+        return { ...ready, pipeline: compiled };
+      } catch (error) {
+        if (pipeline.fallback === fallback) delete pipeline.fallback;
+        throw error;
+      }
+    },
     /** The frame slot releases this buffer only after its existing GPU completion barrier. */
     encode(request: {
       encoder: GPUCommandEncoder;
@@ -239,18 +422,55 @@ export function createGlTransitionGpu(args: {
         throw new Error('GL transition pipeline identity differs.');
       const bytes = glTransitionUniforms(request.selection, request.progress, request.ratio);
       if (!bytes) throw new Error('GL transition parameters are invalid.');
-      const reservation = args.reserve(bytes.byteLength);
+      const geometry = request.prepared.geometry;
+      if (geometry?.ratio !== undefined && geometry.ratio !== Math.fround(request.ratio))
+        throw new Error('GL transition geometry aspect ratio differs.');
+      const mixed = geometry && 'texture' in geometry ? geometry.texture : undefined;
+      if (
+        mixed &&
+        [request.from, request.to, request.destination].some(
+          (texture) => texture.width !== mixed.width || texture.height !== mixed.height
+        )
+      )
+        throw new Error('GL transition mix dimensions differ.');
+      const reservation = geometry ? null : args.reserve(bytes.byteLength);
       let buffer: GPUBuffer | null = null;
       try {
         buffer = device.createBuffer({ size: bytes.byteLength, usage: 0x08 | 0x40 });
         device.queue.writeBuffer(buffer, 0, bytes);
+        const endpoints = [
+          { binding: 2, resource: request.from.createView() },
+          { binding: 3, resource: request.to.createView() },
+        ];
+        const preparedBinding = geometry && {
+          binding: 4,
+          resource:
+            'texture' in geometry ? geometry.texture.createView() : { buffer: geometry.buffer },
+        };
+        if (geometry && preparedBinding) {
+          const inputs = device.createBindGroup({
+            layout: geometry.pipeline.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer } },
+              ...(mixed ? endpoints : []),
+              preparedBinding,
+            ],
+          });
+          const prepare = request.encoder.beginComputePass();
+          prepare.setPipeline(geometry.pipeline);
+          prepare.setBindGroup(0, inputs);
+          if ('workgroupsY' in geometry)
+            prepare.dispatchWorkgroups(geometry.workgroups, geometry.workgroupsY);
+          else prepare.dispatchWorkgroups(geometry.workgroups);
+          prepare.end();
+        }
         const group = device.createBindGroup({
           layout: request.prepared.pipeline.getBindGroupLayout(0),
           entries: [
             { binding: 0, resource: { buffer } },
             { binding: 1, resource: sampler },
-            { binding: 2, resource: request.from.createView() },
-            { binding: 3, resource: request.to.createView() },
+            ...endpoints,
+            ...(preparedBinding ? [preparedBinding] : []),
             ...request.prepared.textures.map((texture, index) => ({
               binding: 4 + index,
               resource: texture.createView(),
@@ -277,13 +497,13 @@ export function createGlTransitionGpu(args: {
             if (!released) {
               released = true;
               buffer?.destroy();
-              reservation.release();
+              reservation?.release();
             }
           },
         };
       } catch (error) {
         buffer?.destroy();
-        reservation.release();
+        reservation?.release();
         throw error;
       }
     },

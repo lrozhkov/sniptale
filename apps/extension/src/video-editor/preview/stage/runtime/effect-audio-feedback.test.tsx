@@ -106,7 +106,7 @@ function renderPreview(args: Parameters<typeof usePreviewEffectAudio>[0]) {
   return {
     rerender,
     get prepare() {
-      return prepare;
+      return prepare.prepareSourceVoiceover;
     },
     unmount: () => {
       act(() => root.unmount());

@@ -6,6 +6,8 @@ import type {
   AssetReadyJournal,
   AssetRef,
   PhysicalDeleteAssetOperation,
+  PhysicalDeleteRefusal,
+  PhysicalDeleteRefusalReason,
   ArchiveRestoreSession,
 } from './contracts';
 import { parseArchiveRestoreChildIdMap } from './restore-child-ids';
@@ -242,13 +244,43 @@ export function parseBackupAssetOperation(value: unknown): AssetOperation | null
   };
 }
 
+const PHYSICAL_DELETE_REFUSAL_REASONS = [
+  'access-denied',
+  'invalid-target',
+  'modification-refused',
+] as const satisfies readonly PhysicalDeleteRefusalReason[];
+
+export function classifyPhysicalDeleteRefusal(error: unknown): PhysicalDeleteRefusalReason | null {
+  const name: unknown =
+    typeof error === 'object' && error !== null ? Reflect.get(error, 'name') : null;
+  if (name === 'NotAllowedError' || name === 'SecurityError') return 'access-denied';
+  if (name === 'TypeMismatchError' || name === 'InvalidModificationError') return 'invalid-target';
+  if (name === 'NoModificationAllowedError') return 'modification-refused';
+  return null;
+}
+
+function parsePhysicalDeleteRefusal(value: unknown): PhysicalDeleteRefusal | null {
+  if (!isRecord(value) || Object.keys(value).length !== 2) return null;
+  const reason = PHYSICAL_DELETE_REFUSAL_REASONS.find((item) => item === value['reason']);
+  const recordedAt = value['recordedAt'];
+  if (
+    !reason ||
+    typeof recordedAt !== 'number' ||
+    !Number.isSafeInteger(recordedAt) ||
+    recordedAt < 0
+  ) {
+    return null;
+  }
+  return { reason, recordedAt };
+}
+
 export function parsePhysicalDeleteAssetOperation(
   value: unknown
 ): PhysicalDeleteAssetOperation | null {
   if (
     !isRecord(value) ||
     value['kind'] !== 'physical-delete' ||
-    value['status'] !== 'pending' ||
+    (value['status'] !== 'pending' && value['status'] !== 'deferred') ||
     !isString(value['operationId']) ||
     !isNumber(value['createdAt']) ||
     !isNumber(value['updatedAt']) ||
@@ -257,6 +289,11 @@ export function parsePhysicalDeleteAssetOperation(
   ) {
     return null;
   }
+  const status = value['status'];
+  const refusal =
+    value['refusal'] === undefined ? undefined : parsePhysicalDeleteRefusal(value['refusal']);
+  if (status === 'pending' && value['refusal'] !== undefined) return null;
+  if (status === 'deferred' && (!refusal || value['assetIds'].length === 0)) return null;
   const assetIds = value['assetIds'].filter(isString);
   const privateSources = value['privateSources'];
   if (
@@ -290,8 +327,15 @@ export function parsePhysicalDeleteAssetOperation(
       ))
   )
     return null;
+  if (
+    status === 'deferred' &&
+    ((Array.isArray(privateSources) && privateSources.length > 0) ||
+      (Array.isArray(vectorDefinitions) && vectorDefinitions.length > 0))
+  )
+    return null;
   return {
     assetIds,
+    ...(refusal ? { refusal } : {}),
     ...(Array.isArray(vectorDefinitions)
       ? {
           vectorDefinitions: vectorDefinitions.flatMap((entry: unknown) =>
@@ -329,7 +373,7 @@ export function parsePhysicalDeleteAssetOperation(
     createdAt: value['createdAt'],
     kind: 'physical-delete',
     operationId: value['operationId'],
-    status: 'pending',
+    status,
     updatedAt: value['updatedAt'],
   };
 }

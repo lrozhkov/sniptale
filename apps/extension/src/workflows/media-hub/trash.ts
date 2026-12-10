@@ -6,8 +6,8 @@ import {
 } from '../../composition/persistence/infrastructure/indexed-db/core';
 import { parseScenarioExportEntry } from '../../composition/persistence/scenario/read-guards';
 import type { SyncNativeEditingRoot } from '../../contracts/messaging/contracts/runtime-message/sync-connection.types';
-import { listVideoWorkspaceSummaries } from '../../composition/persistence/review-workspaces/summaries';
-import { listImageWorkspaceProjectSummaries } from '../../composition/persistence/image-workspaces/read';
+import { listTrashedVideoWorkspaceSummaries } from '../../composition/persistence/review-workspaces/summaries';
+import { listTrashedImageWorkspaceProjects } from '../../composition/persistence/image-workspaces/trash-queries';
 import { deleteImageWorkspaceProject } from '../../composition/persistence/image-aggregates';
 import {
   deleteVideoWorkspaceProject,
@@ -25,25 +25,30 @@ import {
   runWithStoredItemLifecycle,
   StaleTrashItemError,
 } from '../../composition/persistence/library-lifecycle/trash';
-import { listMediaLibrary } from '../../composition/persistence/media-library';
+import type { MediaTrashAdmission } from '../../composition/persistence/media-library/contracts';
+import { listTrashedMediaLibrary } from '../../composition/persistence/media-library';
 import {
   MediaAssetDeletionBlockedError,
   PrimaryMediaAssetDeleteError,
   StaleMediaAssetDeletePreviewError,
 } from '../../composition/persistence/media-library/deletion-errors';
-import { listVideoProjectEntries } from '../../composition/persistence/projects';
+import { listTrashedVideoProjectEntries } from '../../composition/persistence/projects';
 import {
-  listScenarioProjectEntries,
+  listCommittedScenarioTrashHeads,
+  readCommittedScenarioProjectEntry,
   listScenarioExportsByProject,
   deleteScenarioExport,
+  type ScenarioTrashHead,
 } from '../../composition/persistence/scenario/projects';
 import {
   deleteMediaThumbnail,
   listCollectableProjectOriginalIds,
+  MediaLibraryDeleteError,
 } from '../../composition/persistence/media-library/index.library.ts';
 import { deleteScenarioProjectRecord } from '../../composition/persistence/scenario/store/public';
 import {
   listMediaAssetProjectUsage,
+  listMediaAssetProjectUsageBatch,
   type MediaAssetProjectUsage,
 } from '../../composition/persistence/media-library/usage';
 import { deleteMediaLibraryAssetsBatchSafely } from './store';
@@ -52,11 +57,14 @@ import { tryCollectProjectOriginal } from './project-original-cleanup';
 import { publishMediaHubLibraryChanged } from '../../features/media-hub/events';
 
 const maintenanceLog = createMaintenanceLog();
+const TRASH_CLEANUP_PUBLISH_BATCH_SIZE = 32;
+const TRASH_CLEANUP_USAGE_BATCH_SIZE = 32;
 
 /** A deletion preview is bound to the exact trash admission seen by the user. */
 interface TrashDeletionTarget {
   target: LibraryTrashTarget;
   trashedAt: number;
+  automaticMediaAdmission?: MediaTrashAdmission;
 }
 
 async function withTrashPublicationResources(
@@ -116,25 +124,43 @@ export async function permanentlyDeleteTrashItem(
 
 async function deleteTrashedLibraryItem(
   entry: TrashDeletionTarget,
-  expectedUsage?: readonly MediaAssetProjectUsage[]
+  expectedUsage?: readonly MediaAssetProjectUsage[],
+  onCommittedDelete?: (ids: readonly string[]) => void
 ): Promise<void> {
   await runWithTrashedStoredItem(entry.target, entry.trashedAt, async () => {
-    await deleteLibraryTarget(entry.target, expectedUsage);
+    await deleteLibraryTarget(
+      entry.target,
+      expectedUsage,
+      true,
+      entry.automaticMediaAdmission,
+      onCommittedDelete
+    );
   });
-  publishMediaHubLibraryChanged('delete', [entry.target.id]);
+  if (entry.target.kind !== 'media') {
+    publishMediaHubLibraryChanged('delete', [entry.target.id]);
+  }
 }
 
 /** Release only the confirmed root through its existing aggregate/resource owner. */
 async function deleteLibraryTarget(
   target: LibraryTrashTarget,
   expectedUsage?: readonly MediaAssetProjectUsage[],
-  releaseUnclaimedOriginal = true
+  releaseUnclaimedOriginal = true,
+  automaticTrashAdmission?: MediaTrashAdmission,
+  onCommittedDelete?: (ids: readonly string[]) => void
 ): Promise<void> {
   if (target.kind === 'media') {
-    await deleteMediaLibraryAssetsBatchSafely(
-      [target.id],
-      expectedUsage ? new Map([[target.id, expectedUsage]]) : undefined
-    );
+    if (automaticTrashAdmission !== undefined) {
+      await deleteMediaLibraryAssetsBatchSafely([target.id], undefined, {
+        automaticTrashAdmission,
+        onCommittedDelete,
+      });
+    } else {
+      await deleteMediaLibraryAssetsBatchSafely(
+        [target.id],
+        expectedUsage ? new Map([[target.id, expectedUsage]]) : undefined
+      );
+    }
   } else if (target.kind === 'quick-edit-project') {
     const sourceId = await deleteVideoWorkspaceProject(target.id, target.expectedRevision);
     if (releaseUnclaimedOriginal) await tryCollectProjectOriginal(sourceId);
@@ -181,7 +207,9 @@ export async function permanentlyDeleteLibraryItem(
   await runWithStoredItemLifecycle(entry.target, entry.lifecycle, () =>
     deleteLibraryTarget(entry.target, expectedUsage ?? [], entry.releaseUnclaimedOriginal)
   );
-  publishMediaHubLibraryChanged('delete', [entry.target.id]);
+  if (entry.target.kind !== 'media') {
+    publishMediaHubLibraryChanged('delete', [entry.target.id]);
+  }
 }
 
 const blockedMediaRetentionCodes = {
@@ -194,11 +222,73 @@ const blockedMediaRetentionCodes = {
 } as const satisfies Record<MediaAssetDeletionBlockedError['reason'], MaintenanceLogCode>;
 
 function trashRetentionCode(error: unknown): MaintenanceLogCode | undefined {
-  if (error instanceof StaleTrashItemError || error instanceof StaleMediaAssetDeletePreviewError)
+  const cause = error instanceof MediaLibraryDeleteError ? error.cause : error;
+  if (cause instanceof StaleTrashItemError || cause instanceof StaleMediaAssetDeletePreviewError)
     return 'conflict';
-  if (error instanceof PrimaryMediaAssetDeleteError) return 'in-use';
-  if (error instanceof MediaAssetDeletionBlockedError)
-    return blockedMediaRetentionCodes[error.reason];
+  if (cause instanceof PrimaryMediaAssetDeleteError) return 'in-use';
+  if (cause instanceof MediaAssetDeletionBlockedError)
+    return blockedMediaRetentionCodes[cause.reason];
+}
+
+async function readTrashCandidateUsage(ids: readonly string[]) {
+  // A failed snapshot has no admissible results. Retry its IDs individually.
+  const usage = await listMediaAssetProjectUsageBatch(ids).catch(() => undefined);
+  return usage && ids.every((id) => usage.has(id)) ? usage : undefined;
+}
+
+async function collectScenarioTrashCandidates(
+  scenarioHeads: readonly ScenarioTrashHead[],
+  cutoff: number,
+  signal?: AbortSignal
+): Promise<{ candidates: TrashDeletionTarget[]; failedCount: number }> {
+  const exportsByProject = await listScenarioExportsByProject(scenarioHeads.map((item) => item.id));
+  if (signal?.aborted) return { candidates: [], failedCount: 0 };
+  let failedCount = 0;
+  const scenarioProjectCandidates: TrashDeletionTarget[] = [];
+  const scenarioExportCandidates: TrashDeletionTarget[] = [];
+  for (const head of scenarioHeads) {
+    const expiredProjectTrashedAt =
+      head.lifecycle?.trashedAt !== undefined && head.lifecycle.trashedAt <= cutoff
+        ? head.lifecycle.trashedAt
+        : undefined;
+    const expiredExports: Array<{ id: string; trashedAt: number }> = [];
+    for (const item of exportsByProject.get(head.id) ?? []) {
+      const trashedAt = item.trashState?.trashedAt;
+      if (trashedAt !== undefined && trashedAt <= cutoff) {
+        expiredExports.push({ id: item.id, trashedAt });
+      }
+    }
+    if (expiredProjectTrashedAt === undefined && expiredExports.length === 0) continue;
+    if (signal?.aborted) break;
+    let entry: Awaited<ReturnType<typeof readCommittedScenarioProjectEntry>>;
+    try {
+      entry = await readCommittedScenarioProjectEntry(head.id);
+    } catch {
+      if (signal?.aborted) break;
+      failedCount += 1;
+      continue;
+    }
+    if (signal?.aborted) break;
+    if (!entry || entry.id !== head.id) continue;
+    if (expiredProjectTrashedAt !== undefined) {
+      scenarioProjectCandidates.push({
+        target: { kind: 'scenario-project', id: head.id },
+        trashedAt: expiredProjectTrashedAt,
+      });
+    }
+    // A changed parent needs a new coherent inventory before admitting its exports.
+    if (entry.workspaceRevision !== head.workspaceRevision) continue;
+    for (const item of expiredExports) {
+      scenarioExportCandidates.push({
+        target: { kind: 'scenario-export', id: item.id },
+        trashedAt: item.trashedAt,
+      });
+    }
+  }
+  return {
+    candidates: [...scenarioProjectCandidates, ...scenarioExportCandidates],
+    failedCount,
+  };
 }
 
 /** Explicit Gallery maintenance; never run from a persistence read API. */
@@ -209,25 +299,29 @@ export async function cleanupLibraryTrash(
 ): Promise<{ failedCount: number }> {
   if (signal?.aborted || !policy.trashCleanupEnabled) return { failedCount: 0 };
   const cutoff = now - (policy.trashRetentionDays ?? 30) * 86_400_000;
-  const [media, videos, scenarios, quickEdits, images] = await Promise.all([
-    listMediaLibrary({ includeProjectRetained: true }),
-    listVideoProjectEntries(),
-    listScenarioProjectEntries(),
-    listVideoWorkspaceSummaries(),
-    listImageWorkspaceProjectSummaries(),
-  ]);
-  const candidates: TrashDeletionTarget[] = [];
+  const options = { maxTrashedAt: cutoff, ...(signal ? { signal } : {}) };
+  const inventories = await Promise.all([
+    listTrashedMediaLibrary({
+      ...options,
+      includeProjectRetained: true,
+      includeThumbnailPresence: false,
+    }),
+    listTrashedVideoProjectEntries(options),
+    listCommittedScenarioTrashHeads(),
+    listTrashedVideoWorkspaceSummaries(options),
+    listTrashedImageWorkspaceProjects(options),
+  ]).catch((error: unknown) => {
+    if (signal?.aborted) return null;
+    throw error;
+  });
+  if (!inventories || signal?.aborted) return { failedCount: 0 };
+  const [media, videos, scenarioHeads, quickEdits, images] = inventories;
+  const scenarioTrash = await collectScenarioTrashCandidates(scenarioHeads, cutoff, signal);
+  const candidates = scenarioTrash.candidates;
+  let failedCount = scenarioTrash.failedCount;
   const append = (target: LibraryTrashTarget, trashedAt: number | undefined) => {
     if (trashedAt !== undefined && trashedAt <= cutoff) candidates.push({ target, trashedAt });
   };
-  scenarios.forEach((item) =>
-    append({ kind: 'scenario-project', id: item.id }, item.lifecycle?.trashedAt)
-  );
-  const exportsByProject = await listScenarioExportsByProject(scenarios.map((item) => item.id));
-  for (const exports of exportsByProject.values())
-    exports.forEach((item) =>
-      append({ kind: 'scenario-export', id: item.id }, item.trashState?.trashedAt)
-    );
   videos.forEach((item) =>
     append({ kind: 'video-project', id: item.id }, item.lifecycle?.trashedAt)
   );
@@ -248,44 +342,77 @@ export async function cleanupLibraryTrash(
       item.lifecycle.trashedAt
     )
   );
-  media.forEach((item) => append({ kind: 'media', id: item.id }, item.lifecycle?.trashedAt));
-  let failedCount = 0;
+  const firstMediaIndex = candidates.length;
+  for (const item of media) {
+    const trashedAt = item.lifecycle?.trashedAt;
+    if (trashedAt !== undefined && trashedAt <= cutoff) {
+      candidates.push({
+        target: { kind: 'media', id: item.id },
+        trashedAt,
+        automaticMediaAdmission: { trashedAt, originalSaveId: item.originalSaveId },
+      });
+    }
+  }
   let deleted = 0;
-  let unclassifiedFailures = 0;
   const retainedByCode = new Map<MaintenanceLogCode, number>();
   const retain = (code: MaintenanceLogCode) =>
     retainedByCode.set(code, (retainedByCode.get(code) ?? 0) + 1);
-  for (const entry of candidates) {
-    if (signal) await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    if (signal?.aborted) break;
-    try {
-      // Unattended cleanup cannot detach media from projects, including trashed projects.
-      if (
-        entry.target.kind === 'media' &&
-        (await listMediaAssetProjectUsage(entry.target.id)).length > 0
-      ) {
-        retain('in-use');
-        continue;
-      }
+  const committedDeleteIds = new Set<string>();
+  const flushCommittedDeletes = () => {
+    if (committedDeleteIds.size === 0) return;
+    publishMediaHubLibraryChanged('delete', [...committedDeleteIds]);
+    committedDeleteIds.clear();
+  };
+  const recordCommittedDeletes = (ids: readonly string[]) => {
+    for (const id of ids) committedDeleteIds.add(id);
+  };
+  let usageById: ReadonlyMap<string, readonly MediaAssetProjectUsage[]> | undefined;
+  try {
+    for (const [index, entry] of candidates.entries()) {
+      if (signal) await new Promise<void>((resolve) => setTimeout(resolve, 0));
       if (signal?.aborted) break;
-      await deleteTrashedLibraryItem(entry);
-      deleted += 1;
-    } catch (error) {
-      if (!(error instanceof StaleTrashItemError)) failedCount += 1;
-      const code = trashRetentionCode(error);
-      if (code) retain(code);
-      else unclassifiedFailures += 1;
+      try {
+        if (entry.target.kind === 'media') {
+          if ((index - firstMediaIndex) % TRASH_CLEANUP_USAGE_BATCH_SIZE === 0) {
+            const ids = candidates
+              .slice(index, index + TRASH_CLEANUP_USAGE_BATCH_SIZE)
+              .map(({ target }) => target.id);
+            usageById = await readTrashCandidateUsage(ids);
+          }
+          if (signal?.aborted) break;
+          const usage =
+            usageById?.get(entry.target.id) ?? (await listMediaAssetProjectUsage(entry.target.id));
+          if (signal?.aborted) break;
+          // The deletion owner rechecks candidates with no known consumer.
+          if (usage.length > 0) {
+            retain('in-use');
+            continue;
+          }
+        }
+        await deleteTrashedLibraryItem(entry, undefined, recordCommittedDeletes);
+        deleted += 1;
+      } catch (error) {
+        const code = trashRetentionCode(error);
+        if (code) {
+          retain(code);
+        } else {
+          failedCount += 1;
+        }
+      }
+      if (committedDeleteIds.size >= TRASH_CLEANUP_PUBLISH_BATCH_SIZE) flushCommittedDeletes();
     }
+  } finally {
+    flushCommittedDeletes();
   }
   for (const [code, retained] of retainedByCode)
     void maintenanceLog.append({ operation: 'trash', code, counts: { retained } });
   if (deleted)
     void maintenanceLog.append({ operation: 'trash', code: 'expired', counts: { deleted } });
-  if (unclassifiedFailures)
+  if (failedCount)
     void maintenanceLog.append({
       operation: 'trash',
       code: 'failed',
-      counts: { failed: unclassifiedFailures },
+      counts: { failed: failedCount },
     });
   return { failedCount };
 }

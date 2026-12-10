@@ -1,6 +1,7 @@
 import { FabricImage, Pattern, Rect, type FabricObject, type TMat2D } from 'fabric';
 
 import type { EditorFrameSettings } from '../../../features/editor/document/types';
+import { setRasterPixelSource } from '../../raster-editing/pixel-projection';
 import { isTransparentColor } from '../../document/model';
 import {
   createBackgroundGradient,
@@ -43,18 +44,20 @@ function createSolidBackground(
   });
 }
 
-async function createTiledImageBackground(
+function createTiledImageBackground(
   size: BackgroundCanvasSize,
-  frame: EditorFrameSettings,
+  source: HTMLImageElement | HTMLCanvasElement,
+  retainedSource?: string,
   patternTransform?: TMat2D
-): Promise<FabricObject> {
-  const source = await loadBackgroundImageElement(frame.backgroundImageData ?? '');
+): FabricObject {
+  const pattern = new Pattern({
+    source,
+    repeat: 'repeat',
+    ...(patternTransform ? { patternTransform } : {}),
+  });
+  if (retainedSource !== undefined) pattern.sourceToString = () => retainedSource;
   return new Rect({
-    fill: new Pattern({
-      source,
-      repeat: 'repeat',
-      ...(patternTransform ? { patternTransform } : {}),
-    }),
+    fill: pattern,
     height: size.height,
     left: 0,
     originX: 'left',
@@ -68,17 +71,27 @@ async function createTiledImageBackground(
 async function createImageBackground(
   size: BackgroundCanvasSize,
   frame: EditorFrameSettings,
-  patternTransform?: TMat2D
+  patternTransform?: TMat2D,
+  bitmap?: HTMLCanvasElement
 ) {
   if (!frame.backgroundImageData) {
     return null;
   }
 
   if (frame.backgroundImageFit === 'tile') {
-    return createTiledImageBackground(size, frame, patternTransform);
+    const element = bitmap ?? (await loadBackgroundImageElement(frame.backgroundImageData));
+    return createTiledImageBackground(
+      size,
+      element,
+      bitmap ? frame.backgroundImageData : undefined,
+      patternTransform
+    );
   }
 
-  const image = await FabricImage.fromURL(frame.backgroundImageData);
+  const image = bitmap
+    ? new FabricImage(bitmap)
+    : await FabricImage.fromURL(frame.backgroundImageData);
+  if (bitmap) setRasterPixelSource(image, frame.backgroundImageData);
   image.set({
     ...getBackgroundImageLayout(frame.backgroundImageFit, size, image),
     originX: 'left',
@@ -91,7 +104,8 @@ async function createImageBackground(
 export async function createBackgroundLayer(
   size: BackgroundCanvasSize,
   frame: EditorFrameSettings,
-  preview = false
+  preview = false,
+  bitmap?: HTMLCanvasElement
 ) {
   if (size.width <= 0 || size.height <= 0) {
     return null;
@@ -99,7 +113,7 @@ export async function createBackgroundLayer(
 
   if (frame.backgroundBlurAmount === 0) {
     return frame.backgroundMode === 'image'
-      ? createImageBackground(size, frame)
+      ? createImageBackground(size, frame, undefined, bitmap)
       : createSolidBackground(size, frame, preview);
   }
 
@@ -119,14 +133,16 @@ export async function createBackgroundLayer(
       : undefined;
   const source =
     frame.backgroundMode === 'image'
-      ? await createImageBackground(rasterSize, frame, tileTransform)
+      ? await createImageBackground(rasterSize, frame, tileTransform, bitmap)
       : createSolidBackground(rasterSize, frame, preview);
-  return source
-    ? rasterizeBlurredBackground({
-        amount: frame.backgroundBlurAmount,
-        object: source,
-        rasterSize,
-        targetSize: size,
-      })
-    : null;
+  if (!source) return null;
+  return rasterizeBlurredBackground({
+    amount: frame.backgroundBlurAmount,
+    object: source,
+    rasterSize,
+    targetSize: size,
+    ...(frame.backgroundMode === 'image' && frame.backgroundImageData
+      ? { retainedSource: frame.backgroundImageData }
+      : {}),
+  });
 }

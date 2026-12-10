@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { createVideoClip } from '../../features/video/project/timeline/project-meta.test.helpers';
+import { scaleClipPlaybackWindow } from '../../features/video/project/timeline/rate';
+import { createNativePreviewSourceDemand } from './native-composition/source-frames';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createPreviewHtmlSourceProvider } from './preview-html-source';
 import { EFFECT_RUNTIME_RESOURCE_LIMITS } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
@@ -401,6 +404,45 @@ function presentedDecoder() {
 }
 const presentedDemand = { id: 'presented', url: 'blob:private', time: 1.3124 };
 
+it.each(['seeked', 'presentation'] as const)(
+  'recovers the exact packet floor when HTML rounds forward at %s',
+  async (when) => {
+    vi.useFakeTimers();
+    const f = presentedDecoder();
+    const provider = createPreviewHtmlSourceProvider();
+    const demand = { ...presentedDemand, time: 14 / 30 };
+    metadata.floor.mockResolvedValue({ timestamp: 0.433 });
+    const seeks: number[] = [];
+    f.state.beforeSeeked = () => {
+      seeks.push(f.video.currentTime);
+      f.state.timestamp =
+        f.video.currentTime === 0.433 ? 433_000 : when === 'seeked' ? 467_000 : 400_000;
+    };
+    const outcome = provider.acquire([demand], new AbortController().signal).then(
+      (lease) => ({ lease }),
+      (error: unknown) => ({ error })
+    );
+    try {
+      await f.captured;
+      if (when === 'presentation') f.present(467_000);
+      await vi.advanceTimersByTimeAsync(EFFECT_RUNTIME_RESOURCE_LIMITS.mediaDecodeTimeoutMs);
+      const result = await outcome;
+      expect(seeks).toEqual([demand.time, 0.433]);
+      if (!('lease' in result)) throw result.error;
+      expect(result.lease.bindings.get(demand.id)).toMatchObject({
+        timestamp: 0.433,
+        target: demand.time,
+        membership: 'packet-floor',
+      });
+      result.lease.release();
+      expect(frames.every((frame) => frame.close.mock.calls.length === 1)).toBe(true);
+      expect(f.callbacks.size).toBe(0);
+    } finally {
+      provider.dispose();
+    }
+  }
+);
+
 it('waits for actual native presentation after seeked reports ready with a stale initial frame', async () => {
   const f = presentedDecoder();
   const provider = createPreviewHtmlSourceProvider();
@@ -525,4 +567,137 @@ it('consumes early presentation evidence when the first post-seek native snapsho
   lease.release();
   provider.dispose();
   expect(frames[1]!.close).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['first', 0.3],
+  ['last', 0.9],
+] as const)(
+  'proves the %s retained packet in presentation order when the floor is excluded',
+  async (fallback, expected) => {
+    metadata.floor.mockImplementation(async (time) => ({
+      timestamp: [0.1, 0.3, 0.9].findLast((value) => value <= time) ?? -1,
+    }));
+    decoder(false, false, false, { timestamp: expected * 1e6 });
+    const provider = createPreviewHtmlSourceProvider();
+    const lease = await provider.acquire(
+      [
+        {
+          id: 'retained',
+          url: 'blob:test',
+          time: 0.2,
+          rangeStart: 0.15,
+          rangeEnd: 0.95,
+          rangeFallback: fallback,
+        },
+      ],
+      new AbortController().signal
+    );
+    expect(lease.bindings.get('retained')).toMatchObject({ timestamp: expected, target: 0.2 });
+    lease.release();
+    provider.dispose();
+  }
+);
+
+it.each([
+  { time: 0.299999, start: 0.15, end: 0.95, fallback: 'last', expected: 0.9 },
+  { time: 0.299999, start: 0, end: 0.95, fallback: 'first', expected: 0.1 },
+  { time: 0.3 - Number.EPSILON / 4, start: 0.15, end: 0.95, fallback: 'last', expected: 0.3 },
+  { time: 2, start: 0, end: 2.5, fallback: 'first', expected: 1.9 },
+  { time: 2.2, start: 0, end: 2.5, fallback: 'first', expected: 1.9 },
+] as const)(
+  'captures the export packet floor for a retained cut at $time ($fallback)',
+  async (row) => {
+    metadata.floor.mockImplementation(async (time) => ({
+      timestamp: [0, 0.1, 0.3, 0.9, 1.9].findLast((value) => value <= time) ?? -1,
+    }));
+    const video = decoder(false, false, false, { timestamp: row.expected * 1e6 });
+    const provider = createPreviewHtmlSourceProvider();
+    try {
+      const lease = await provider.acquire(
+        [
+          {
+            id: 'retained',
+            url: 'blob:test',
+            time: row.time,
+            rangeStart: row.start,
+            rangeEnd: row.end,
+            rangeFallback: row.fallback,
+          },
+        ],
+        new AbortController().signal
+      );
+      expect(lease.bindings.get('retained')).toMatchObject({
+        timestamp: row.expected,
+        target: row.time,
+      });
+      expect(video.currentTime).toBe(row.expected);
+      lease.release();
+    } finally {
+      provider.dispose();
+    }
+  }
+);
+
+it.each([undefined, 'first'] as const)(
+  'uses the last retained picture after retiming a 1.5-second hold to 1.25x (%s)',
+  async (fallback) => {
+    const clip = createVideoClip({
+      startTime: 0,
+      sourceStart: 0,
+      sourceDuration: 1.5,
+      duration: 3,
+      playbackRate: 1.25,
+      playbackWindow: scaleClipPlaybackWindow({ offset: 0, holdAt: 1.5 }, 1 / 1.25),
+    });
+    const request = createNativePreviewSourceDemand(clip, 2, 'terminal', 'blob:source', fallback);
+    metadata.floor.mockImplementation(async (time) => ({
+      timestamp: [0, 0.9, 1.4, 1.5, 1.9].findLast((value) => value <= time) ?? -1,
+    }));
+    const video = decoder(false, false, false, { timestamp: 1_400_000 });
+    const provider = createPreviewHtmlSourceProvider();
+    try {
+      const lease = await provider.acquire([request], new AbortController().signal);
+      expect(lease.bindings.get('terminal')).toMatchObject({ timestamp: 1.4, target: 1.5 });
+      expect(video.currentTime).toBe(1.4);
+      lease.release();
+    } finally {
+      provider.dispose();
+    }
+  }
+);
+
+it('captures only the two physical UHD samples for both sides of six overlapping placements', async () => {
+  decoder();
+  metadata.bytes = (3840 * 2160 * 3) / 2;
+  const provider = createPreviewHtmlSourceProvider();
+  const demands = Array.from({ length: 6 }, (_, index) =>
+    [0.2, 0.7].map((time, side) => ({
+      id: index + ':' + side,
+      url: 'blob:uhd',
+      cursor: 'placement-' + index,
+      time,
+    }))
+  ).flat();
+  try {
+    const lease = await provider.acquire(demands, new AbortController().signal);
+    try {
+      expect([...lease.bindings.keys()]).toEqual(demands.map(({ id }) => id));
+      for (const { id, time } of demands) {
+        const input = lease.bindings.get(id)!;
+        expect(input.target).toBe(time);
+        expect(input.source).toBe(lease.bindings.get(time === 0.2 ? '0:0' : '0:1')!.source);
+      }
+      expect(lease.bindings.get('0:0')!.source).not.toBe(lease.bindings.get('0:1')!.source);
+      expect(frames).toHaveLength(2);
+      provider.dispose();
+      expect(frames.every((frame) => frame.close.mock.calls.length === 0)).toBe(true);
+    } finally {
+      lease.release();
+      lease.release();
+    }
+    expect(frames.every((frame) => frame.close.mock.calls.length === 1)).toBe(true);
+  } finally {
+    provider.dispose();
+  }
 });

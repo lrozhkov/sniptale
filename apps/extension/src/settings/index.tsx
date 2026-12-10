@@ -5,6 +5,9 @@ import '@sniptale/ui/styles/ai-modal';
 import '@sniptale/ui/styles/glass';
 import '@sniptale/ui/styles/toolbar';
 import '@sniptale/ui/styles/overlays';
+import './section-surface/select.css';
+
+document.documentElement.dataset['sniptalePage'] = 'settings';
 
 renderPageShell({
   element: <SettingsPage />,

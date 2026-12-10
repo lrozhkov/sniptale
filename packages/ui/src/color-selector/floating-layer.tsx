@@ -25,13 +25,12 @@ import {
   readContentUiScaleCompensation,
   resolveContentUiViewport,
 } from '../floating-interactions/scale';
+import type { ColorSelectorFloatingPlacement } from './types';
 
 const COLOR_SELECTOR_LAYER_WIDTH = 224;
 const COLOR_SELECTOR_PICKER_LAYER_WIDTH = 304;
 const COLOR_SELECTOR_LAYER_GAP = 8;
 const COLOR_SELECTOR_VIEWPORT_PADDING = 8;
-
-type ColorSelectorFloatingPlacement = 'auto' | 'side' | 'anchor';
 
 function projectElementRect(anchor: HTMLElement, uiScale: number) {
   const clientRect = anchor.getBoundingClientRect();
@@ -261,6 +260,7 @@ export function useColorSelectorLayerStyle(
 
 export function ColorSelectorFloatingLayer(props: {
   children: ReactNode;
+  className?: string | undefined;
   layerRef: RefObject<HTMLDivElement | null>;
   ownerId: string;
   portalTheme: string | null;
@@ -281,9 +281,9 @@ export function ColorSelectorFloatingLayer(props: {
   return (
     <div
       ref={layerRef}
-      className={
-        scoped ? `sniptale-compact-workspace ${floatingPanelClassName}` : floatingPanelClassName
-      }
+      className={[scoped && 'sniptale-compact-workspace', floatingPanelClassName, props.className]
+        .filter(Boolean)
+        .join(' ')}
       data-theme={props.portalTheme ?? undefined}
       data-floating-ui-root="true"
       {...{ [FLOATING_INTERACTION_CAPTURE_TRANSIENT_ATTRIBUTE]: 'true' }}

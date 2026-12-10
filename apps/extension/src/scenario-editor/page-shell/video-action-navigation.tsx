@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { Keyboard, MousePointer2, Minus, Plus } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { WorkspacePanelButton, WorkspacePanelHeader } from '../../ui/workspace-panel-header';
 import type { GuideVideoAction } from '@sniptale/runtime-contracts/scenario/types/guide';
 import type { useLibraryPlayback } from '../../composition/library-preview/playback';
 import type { Translate } from '../../platform/i18n';
@@ -35,23 +36,29 @@ export function GuideVideoActionNavigation({
   };
   return (
     <div className="guide-video-action-timeline">
-      <div className="guide-video-action-heading">
+      <WorkspacePanelHeader
+        className="guide-video-action-heading"
+        actions={
+          <>
+            <WorkspacePanelButton
+              title={t('scenario.editor.guideTimelineZoomOut')}
+              disabled={zoom === 1}
+              onClick={() => setZoom(Math.max(1, zoom / 2))}
+            >
+              <Minus size={14} aria-hidden="true" />
+            </WorkspacePanelButton>
+            <WorkspacePanelButton
+              title={t('scenario.editor.guideTimelineZoomIn')}
+              disabled={zoom === 8}
+              onClick={() => setZoom(Math.min(8, zoom * 2))}
+            >
+              <Plus size={14} aria-hidden="true" />
+            </WorkspacePanelButton>
+          </>
+        }
+      >
         <span>{t('scenario.editor.guideVideoActions')}</span>
-        <ContentToolbarButton
-          title={t('scenario.editor.guideTimelineZoomOut')}
-          disabled={zoom === 1}
-          onClick={() => setZoom(Math.max(1, zoom / 2))}
-        >
-          <Minus size={14} />
-        </ContentToolbarButton>
-        <ContentToolbarButton
-          title={t('scenario.editor.guideTimelineZoomIn')}
-          disabled={zoom === 8}
-          onClick={() => setZoom(Math.min(8, zoom * 2))}
-        >
-          <Plus size={14} />
-        </ContentToolbarButton>
-      </div>
+      </WorkspacePanelHeader>
       <div className="guide-video-action-list" aria-label={t('scenario.editor.guideVideoActions')}>
         {available.map((action) => (
           <ContentToolbarButton

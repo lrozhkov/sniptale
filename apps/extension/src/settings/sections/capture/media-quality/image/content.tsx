@@ -1,5 +1,7 @@
+import { translate } from '../../../../../platform/i18n';
 import {
   settingsCompactWorkbenchClassName,
+  SettingsGroup,
   settingsSectionClassName,
 } from '../../../../section-surface';
 import { ImageSettingsSectionFormat } from './format';
@@ -13,9 +15,14 @@ export function ImageSettingsSectionContent({
   state: ReturnType<typeof useImageSettingsSection>;
 }) {
   return (
-    <div className={`${settingsSectionClassName} ${settingsCompactWorkbenchClassName} !space-y-1`}>
-      <ImageSettingsSectionFormat state={state} />
-      <ImageSettingsSectionQuality state={state} />
+    <div
+      data-ui="settings.image.workbench"
+      className={`${settingsSectionClassName} ${settingsCompactWorkbenchClassName}`}
+    >
+      <SettingsGroup title={translate('imageSettings.section.standardTitle')}>
+        <ImageSettingsSectionFormat state={state} />
+        <ImageSettingsSectionQuality state={state} />
+      </SettingsGroup>
       <FullPageQualitySettings state={state} />
     </div>
   );

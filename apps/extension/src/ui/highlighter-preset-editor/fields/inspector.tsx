@@ -2,22 +2,12 @@ import type {
   BorderVisualStyle,
   BorderVisualStylePatch,
 } from '../../../features/highlighter/contracts';
-import {
-  Braces,
-  Box,
-  Droplet,
-  Focus,
-  Layers3,
-  PaintBucket,
-  Save,
-  Settings2,
-  Square,
-} from 'lucide-react';
+import { Braces, Palette, Settings2, Sparkles } from 'lucide-react';
 import { ProductTextarea } from '@sniptale/ui/product-form-controls';
-import type { MouseEvent, ReactNode } from 'react';
+import type { MouseEvent } from 'react';
 import { translate } from '../../../platform/i18n';
 import { CompactColorSelector } from '../../color-selector';
-import { CategorizedInspector } from '@sniptale/ui/categorized-inspector';
+import { WorkspaceInspectorTabs } from '../../workspace-inspector-categories';
 import { HighlighterPresetPropertyField as PropertyField } from '../inspector-field';
 import { EditorCompactRangeField } from './sections/compact-range-field';
 import {
@@ -26,14 +16,12 @@ import {
   NumericValueField,
   ToggleField,
 } from '../../compact-inspector-controls';
-import { useInspectorLayout } from '../../compact-inspector-controls/layout';
 import { editorResizeHandleClassName } from '../constants';
 import { cloneBorderPresetEffects } from '@sniptale/runtime-contracts/highlighter/border-preset';
 import { AVAILABLE_HIGHLIGHTER_BLUR_TYPES } from '../../../features/highlighter/blur-types';
-import {
-  ProductGlassLinkedPaddingFields,
-  ProductGlassSwitch,
-} from '@sniptale/ui/product-glass-controls';
+import { CompactMetricPair, CompactMetricScrubField } from '../compact-metric-pair';
+import { CompactInlineSpoiler } from '../compact-spoiler';
+import { CompactBorderPaddingSpoiler } from './compact-padding-field';
 import { HighlighterFillSurfaceField } from './fill-paint-field';
 
 export type LinkedAnnotationTemplateOptions = {
@@ -52,30 +40,20 @@ const BORDER_PALETTE = [
   '#f8fafc',
 ] as const;
 
-type BorderInspectorSection =
-  | 'outline'
-  | 'fill'
-  | 'geometry'
-  | 'shadow'
-  | 'blur'
-  | 'focus'
-  | 'behavior'
-  | 'css'
-  | 'save';
+type BorderInspectorSection = 'appearance' | 'effects' | 'behavior' | 'css';
+type BorderInspectorMode = 'popover' | 'preset-editor';
 
 type BorderStyleInspectorProps = {
   cssDraft: string;
   cssError: string | null;
   cssTextareaHeight?: number;
+  mode?: BorderInspectorMode;
   onChange: (patch: BorderVisualStylePatch) => void;
   onCssDraftChange: (value: string) => void;
   onFloatingInteractionChange?: (open: boolean) => void;
   onCssResizeStart?: (event: MouseEvent<HTMLDivElement>) => void;
-  saveSection?: ReactNode;
-  saveSectionStatus?: string;
   style: BorderVisualStyle;
   linkedTemplateOptions?: LinkedAnnotationTemplateOptions;
-  saveSectionRequest?: number;
 };
 
 function BorderColorField(props: {
@@ -99,301 +77,291 @@ function BorderColorField(props: {
   );
 }
 
-function BorderOutlineSection(props: BorderStyleInspectorProps) {
-  const inspector = useInspectorLayout();
+function SectionSubheading(props: { children: string }) {
   return (
-    <div className={inspector ? 'sniptale-parameter-stack' : 'grid gap-3'}>
-      <BorderColorField
-        onOpenChange={props.onFloatingInteractionChange}
-        label={translate('highlighter.editor.borderColorLabel')}
-        onChange={(color) => props.onChange({ color })}
-        value={props.style.color}
-      />
-      <SegmentedRow
-        label={translate('highlighter.editor.styleLabel')}
-        ariaLabel={translate('highlighter.editor.styleLabel')}
-        onChange={(style) => props.onChange({ style })}
-        options={[
-          { label: translate('highlighter.editor.styleSolid'), value: 'solid' },
-          { label: translate('highlighter.editor.styleDashed'), value: 'dashed' },
-          { label: translate('highlighter.editor.styleDotted'), value: 'dotted' },
-        ]}
-        value={props.style.style}
-      />
-      <EditorCompactRangeField
-        displaySuffix="px"
-        label={translate('highlighter.editor.widthLabel')}
-        max={20}
-        min={1}
-        onChange={(width) => props.onChange({ width })}
-        value={props.style.width}
-      />
+    <div className="text-[12px] leading-4 font-medium text-[var(--sniptale-color-text-secondary)]">
+      {props.children}
     </div>
   );
 }
 
-function BorderFillSection(props: BorderStyleInspectorProps) {
-  const inspector = useInspectorLayout();
+function formatBorderShadowSummary(shadow: number): string {
+  const rounded = Math.max(0, Math.round(shadow));
+  return rounded <= 0 ? translate('highlighter.editor.shadowNone') : `${rounded}%`;
+}
+
+function formatLinkedTemplatesSummary(
+  linkedTemplates: { calloutPresetId: string | null; stepBadgePresetId: string | null } | undefined,
+  options: LinkedAnnotationTemplateOptions | undefined
+): string {
+  const names: string[] = [];
+  if (linkedTemplates?.calloutPresetId) {
+    const match = options?.callouts.find((item) => item.value === linkedTemplates.calloutPresetId);
+    names.push(match?.label ?? translate('highlighter.editor.linkedCalloutTemplateLabel'));
+  }
+  if (linkedTemplates?.stepBadgePresetId) {
+    const match = options?.stepBadges.find(
+      (item) => item.value === linkedTemplates.stepBadgePresetId
+    );
+    names.push(match?.label ?? translate('highlighter.editor.linkedStepBadgeTemplateLabel'));
+  }
+  return names.length > 0 ? names.join(' · ') : translate('highlighter.editor.linkedTemplateNone');
+}
+
+function BorderAppearanceSection(props: BorderStyleInspectorProps) {
+  const widthLabel = translate('highlighter.editor.widthLabel');
+  const radiusLabel = translate('highlighter.editor.radiusLabel');
   return (
-    <div className={inspector ? 'sniptale-parameter-stack' : 'grid gap-3'}>
-      <HighlighterFillSurfaceField
-        customCss={props.style.customCss}
-        inheritCustomCss={props.style.inheritCustomCss}
-        label={translate('highlighter.editor.surfaceLabel')}
-        onChange={props.onChange}
-        {...(props.onFloatingInteractionChange
-          ? { onOpenChange: props.onFloatingInteractionChange }
-          : {})}
-        value={props.style.fillPaint}
-      />
+    <div className="grid gap-1.5">
+      <div className="sniptale-parameter-stack">
+        <BorderColorField
+          onOpenChange={props.onFloatingInteractionChange}
+          label={translate('highlighter.editor.borderColorLabel')}
+          onChange={(color) => props.onChange({ color })}
+          value={props.style.color}
+        />
+        <SegmentedRow
+          label={translate('highlighter.editor.styleLabel')}
+          ariaLabel={translate('highlighter.editor.styleLabel')}
+          onChange={(style) => props.onChange({ style })}
+          options={[
+            { label: translate('highlighter.editor.styleSolid'), value: 'solid' },
+            { label: translate('highlighter.editor.styleDashed'), value: 'dashed' },
+            { label: translate('highlighter.editor.styleDotted'), value: 'dotted' },
+          ]}
+          value={props.style.style}
+        />
+        <CompactMetricPair
+          dataUi="highlighter.editor.width-radius-pair"
+          first={{
+            control: (
+              <NumericValueField
+                className="!w-full"
+                label={widthLabel}
+                max={20}
+                min={1}
+                onCommitValue={(width) => props.onChange({ width })}
+                onPreviewValue={(width) => props.onChange({ width })}
+                step={1}
+                unit="px"
+                value={props.style.width}
+              />
+            ),
+            label: widthLabel,
+          }}
+          second={{
+            control: (
+              <NumericValueField
+                className="!w-full"
+                label={radiusLabel}
+                max={50}
+                min={0}
+                onCommitValue={(radius) => props.onChange({ radius })}
+                onPreviewValue={(radius) => props.onChange({ radius })}
+                step={1}
+                unit="px"
+                value={props.style.radius}
+              />
+            ),
+            label: radiusLabel,
+          }}
+        />
+        <HighlighterFillSurfaceField
+          customCss={props.style.customCss}
+          inheritCustomCss={props.style.inheritCustomCss}
+          label={translate('highlighter.editor.surfaceLabel')}
+          onChange={props.onChange}
+          {...(props.onFloatingInteractionChange
+            ? { onOpenChange: props.onFloatingInteractionChange }
+            : {})}
+          value={props.style.fillPaint}
+        />
+      </div>
+      <div className="flex flex-col gap-1">
+        <CompactBorderPaddingSpoiler
+          onChange={(padding) => props.onChange({ padding })}
+          padding={props.style.padding}
+          separated
+        />
+        <CompactInlineSpoiler
+          dataUi="highlighter.editor.shadow-spoiler"
+          label={translate('highlighter.editor.shadowLabel')}
+          summary={formatBorderShadowSummary(props.style.shadow)}
+        >
+          <EditorCompactRangeField
+            displaySuffix="%"
+            label={translate('highlighter.editor.shadowLabel')}
+            scale
+            max={100}
+            min={0}
+            onChange={(shadow) => props.onChange({ shadow })}
+            value={props.style.shadow}
+          />
+        </CompactInlineSpoiler>
+      </div>
     </div>
   );
 }
 
-function BorderGeometrySection(props: BorderStyleInspectorProps) {
-  const inspector = useInspectorLayout();
-  return (
-    <div className={inspector ? 'sniptale-parameter-stack' : 'grid gap-3'}>
-      <EditorCompactRangeField
-        displaySuffix="px"
-        label={translate('highlighter.editor.radiusLabel')}
-        max={50}
-        min={0}
-        onChange={(radius) => props.onChange({ radius })}
-        value={props.style.radius}
-      />
-      <ProductGlassLinkedPaddingFields
-        fieldLayout={inspector ? 'full-row' : 'inline'}
-        labels={{
-          padding: translate('highlighter.editor.paddingLabel'),
-          top: translate('highlighter.editor.paddingTop'),
-          right: translate('highlighter.editor.paddingRight'),
-          bottom: translate('highlighter.editor.paddingBottom'),
-          left: translate('highlighter.editor.paddingLeft'),
-          link: translate('highlighter.editor.paddingLinked'),
-          unlink: translate('highlighter.editor.paddingSeparate'),
-        }}
-        onChange={(padding) => props.onChange({ padding })}
-        padding={props.style.padding}
-        renderValueField={({ compact, label, onChange, side, value }) => (
-          <div className="min-w-0" data-padding-side={side}>
-            <NumericValueField
-              className={inspector ? '!w-full' : compact ? '!h-7 !w-[4.75rem] !px-1' : '!w-full'}
-              unit={inspector ? 'px' : ''}
-              label={label}
-              max={50}
-              min={0}
-              onCommitValue={onChange}
-              onPreviewValue={onChange}
-              value={value}
-            />
-          </div>
-        )}
-      />
-    </div>
-  );
-}
-
-function BorderShadowSection(props: BorderStyleInspectorProps) {
-  return (
-    <EditorCompactRangeField
-      displaySuffix="%"
-      label={translate('highlighter.editor.shadowLabel')}
-      scale
-      max={100}
-      min={0}
-      onChange={(shadow) => props.onChange({ shadow })}
-      value={props.style.shadow}
-    />
-  );
-}
-
-function BorderBlurSection(props: BorderStyleInspectorProps) {
+function BorderEffectsSection(props: BorderStyleInspectorProps) {
   const effects = cloneBorderPresetEffects(props.style.effects);
   const blurTypeLabels = {
     gaussian: translate('highlighter.editor.blurTypeGaussian'),
     distortion: translate('highlighter.editor.blurTypeDistortion'),
     solid: translate('highlighter.editor.blurTypeSolid'),
   } satisfies Record<(typeof AVAILABLE_HIGHLIGHTER_BLUR_TYPES)[number], string>;
-  const inspector = useInspectorLayout();
+  const dimmingLabel = translate('highlighter.editor.focusDimmingLabel');
+  const focusBlurLabel = translate('highlighter.editor.focusBlurLabel');
   return (
-    <div className={inspector ? 'sniptale-parameter-stack' : 'grid gap-3'}>
-      <EditorCompactRangeField
-        label={translate('highlighter.editor.blurStrengthLabel')}
-        displaySuffix="px"
-        scale
-        max={25}
-        min={1}
-        onChange={(amount) =>
-          props.onChange({ effects: { ...effects, blur: { ...effects.blur, amount } } })
-        }
-        value={effects.blur.amount}
-      />
-      <SegmentedRow
-        label={translate('highlighter.editor.blurTypeLabel')}
-        ariaLabel={translate('highlighter.editor.blurTypeLabel')}
-        onChange={(blurType) =>
-          props.onChange({ effects: { ...effects, blur: { ...effects.blur, blurType } } })
-        }
-        options={AVAILABLE_HIGHLIGHTER_BLUR_TYPES.map((value) => ({
-          label: blurTypeLabels[value],
-          value,
-        }))}
-        value={effects.blur.blurType}
-      />
-    </div>
-  );
-}
-
-function BorderFocusSection(props: BorderStyleInspectorProps) {
-  const effects = cloneBorderPresetEffects(props.style.effects);
-  const inspector = useInspectorLayout();
-  return (
-    <div className={inspector ? 'sniptale-parameter-stack' : 'grid gap-3'}>
-      <EditorCompactRangeField
-        displaySuffix="%"
-        label={translate('highlighter.editor.focusDimmingLabel')}
-        scale
-        max={100}
-        min={0}
-        onChange={(opacity) =>
-          props.onChange({
-            effects: { ...effects, focus: { ...effects.focus, opacity: opacity / 100 } },
-          })
-        }
-        value={Math.round(effects.focus.opacity * 100)}
-      />
-      <EditorCompactRangeField
-        displaySuffix="px"
-        label={translate('highlighter.editor.focusBlurLabel')}
-        scale
-        max={25}
-        min={0}
-        onChange={(blurAmount) =>
-          props.onChange({
-            effects: { ...effects, focus: { ...effects.focus, blurAmount } },
-          })
-        }
-        value={effects.focus.blurAmount}
-      />
+    <div className="grid gap-2">
+      <div className="sniptale-parameter-stack">
+        <SectionSubheading>{translate('highlighter.editor.blurSection')}</SectionSubheading>
+        <EditorCompactRangeField
+          label={translate('highlighter.editor.blurStrengthLabel')}
+          displaySuffix="px"
+          scale
+          max={25}
+          min={1}
+          onChange={(amount) =>
+            props.onChange({ effects: { ...effects, blur: { ...effects.blur, amount } } })
+          }
+          value={effects.blur.amount}
+        />
+        <SegmentedRow
+          label={translate('highlighter.editor.blurTypeLabel')}
+          ariaLabel={translate('highlighter.editor.blurTypeLabel')}
+          onChange={(blurType) =>
+            props.onChange({ effects: { ...effects, blur: { ...effects.blur, blurType } } })
+          }
+          options={AVAILABLE_HIGHLIGHTER_BLUR_TYPES.map((value) => ({
+            label: blurTypeLabels[value],
+            value,
+          }))}
+          value={effects.blur.blurType}
+        />
+      </div>
+      <div className="sniptale-parameter-stack border-t border-solid border-[var(--sniptale-color-border-soft)] pt-2">
+        <SectionSubheading>{translate('highlighter.editor.focusSection')}</SectionSubheading>
+        <CompactMetricPair
+          dataUi="highlighter.editor.focus-metrics-pair"
+          first={{
+            control: (
+              <CompactMetricScrubField
+                label={dimmingLabel}
+                max={100}
+                min={0}
+                onChange={(opacity) =>
+                  props.onChange({
+                    effects: { ...effects, focus: { ...effects.focus, opacity: opacity / 100 } },
+                  })
+                }
+                unit="%"
+                value={Math.round(effects.focus.opacity * 100)}
+              />
+            ),
+            label: dimmingLabel,
+          }}
+          second={{
+            control: (
+              <CompactMetricScrubField
+                label={focusBlurLabel}
+                max={25}
+                min={0}
+                onChange={(blurAmount) =>
+                  props.onChange({
+                    effects: { ...effects, focus: { ...effects.focus, blurAmount } },
+                  })
+                }
+                unit="px"
+                value={effects.focus.blurAmount}
+              />
+            ),
+            label: focusBlurLabel,
+          }}
+        />
+      </div>
     </div>
   );
 }
 
 function BorderBehaviorSection(props: BorderStyleInspectorProps) {
   const effects = cloneBorderPresetEffects(props.style.effects);
-  const inspector = useInspectorLayout();
   return (
-    <div className="grid gap-3">
-      <div className={inspector ? 'sniptale-parameter-stack' : 'grid gap-2'}>
-        <div
-          className={
-            inspector
-              ? 'text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-secondary)]'
-              : 'text-[11px] font-semibold text-[var(--sniptale-color-text-secondary)]'
+    <div className="grid gap-1.5">
+      <div className="sniptale-parameter-stack" data-ui="highlighter.editor.capture-hide-frame">
+        <ToggleField
+          label={translate('highlighter.editor.hideFrameDuringCaptureLabel')}
+          value={effects.capture.hideFrame}
+          onChange={(hideFrame) =>
+            props.onChange({ effects: { ...effects, capture: { hideFrame } } })
           }
-        >
-          {translate('highlighter.editor.captureDefaultsTitle')}
-        </div>
-        <div
-          className={inspector ? undefined : 'flex min-w-0 items-center justify-between gap-3'}
-          data-ui="highlighter.editor.capture-hide-frame"
-        >
-          {inspector ? (
-            <ToggleField
-              label={translate('highlighter.editor.hideFrameDuringCaptureLabel')}
-              value={effects.capture.hideFrame}
-              onChange={(hideFrame) =>
-                props.onChange({ effects: { ...effects, capture: { hideFrame } } })
-              }
-            />
-          ) : (
-            <>
-              <span className="min-w-0 flex-1 text-[11px] text-[var(--sniptale-color-text-secondary)]">
-                {translate('highlighter.editor.hideFrameDuringCaptureLabel')}
-              </span>
-              <ProductGlassSwitch
-                aria-label={translate('highlighter.editor.hideFrameDuringCaptureLabel')}
-                className="shrink-0"
-                on={effects.capture.hideFrame}
-                onClick={() =>
-                  props.onChange({
-                    effects: {
-                      ...effects,
-                      capture: { hideFrame: !effects.capture.hideFrame },
-                    },
-                  })
-                }
-              />
-            </>
-          )}
-        </div>
+        />
       </div>
-      <div
-        className={[
-          inspector ? 'sniptale-parameter-stack' : 'grid gap-2',
-          'border-t border-solid border-[var(--sniptale-color-border-soft)] pt-3',
-        ].join(' ')}
+      <CompactInlineSpoiler
+        dataUi="highlighter.editor.linked-templates-spoiler"
+        label={translate('highlighter.editor.linkedTemplatesTitle')}
+        separated
+        summary={formatLinkedTemplatesSummary(effects.linkedTemplates, props.linkedTemplateOptions)}
       >
-        <div
-          className={
-            inspector
-              ? 'text-[13px] leading-[18px] font-medium text-[var(--sniptale-color-text-secondary)]'
-              : 'text-[11px] font-semibold text-[var(--sniptale-color-text-secondary)]'
-          }
-        >
-          {translate('highlighter.editor.linkedTemplatesTitle')}
+        <div className="sniptale-parameter-stack">
+          <PropertyField label={translate('highlighter.editor.linkedCalloutTemplateLabel')}>
+            <CompactSelect
+              appearance="plain"
+              aria-label={translate('highlighter.editor.linkedCalloutTemplateLabel')}
+              onChange={(calloutPresetId) =>
+                props.onChange({
+                  effects: {
+                    ...effects,
+                    linkedTemplates: {
+                      calloutPresetId: calloutPresetId || null,
+                      stepBadgePresetId: effects.linkedTemplates?.stepBadgePresetId ?? null,
+                    },
+                  },
+                })
+              }
+              {...(props.onFloatingInteractionChange
+                ? { onOpenChange: props.onFloatingInteractionChange }
+                : {})}
+              options={[
+                { label: translate('highlighter.editor.linkedTemplateNone'), value: '' },
+                ...(props.linkedTemplateOptions?.callouts ?? []),
+              ]}
+              value={effects.linkedTemplates?.calloutPresetId ?? ''}
+            />
+          </PropertyField>
+          <PropertyField label={translate('highlighter.editor.linkedStepBadgeTemplateLabel')}>
+            <CompactSelect
+              appearance="plain"
+              aria-label={translate('highlighter.editor.linkedStepBadgeTemplateLabel')}
+              onChange={(stepBadgePresetId) =>
+                props.onChange({
+                  effects: {
+                    ...effects,
+                    linkedTemplates: {
+                      calloutPresetId: effects.linkedTemplates?.calloutPresetId ?? null,
+                      stepBadgePresetId: stepBadgePresetId || null,
+                    },
+                  },
+                })
+              }
+              {...(props.onFloatingInteractionChange
+                ? { onOpenChange: props.onFloatingInteractionChange }
+                : {})}
+              options={[
+                { label: translate('highlighter.editor.linkedTemplateNone'), value: '' },
+                ...(props.linkedTemplateOptions?.stepBadges ?? []),
+              ]}
+              value={effects.linkedTemplates?.stepBadgePresetId ?? ''}
+            />
+          </PropertyField>
         </div>
-        <PropertyField label={translate('highlighter.editor.linkedCalloutTemplateLabel')}>
-          <CompactSelect
-            appearance="plain"
-            aria-label={translate('highlighter.editor.linkedCalloutTemplateLabel')}
-            onChange={(calloutPresetId) =>
-              props.onChange({
-                effects: {
-                  ...effects,
-                  linkedTemplates: {
-                    calloutPresetId: calloutPresetId || null,
-                    stepBadgePresetId: effects.linkedTemplates?.stepBadgePresetId ?? null,
-                  },
-                },
-              })
-            }
-            options={[
-              { label: translate('highlighter.editor.linkedTemplateNone'), value: '' },
-              ...(props.linkedTemplateOptions?.callouts ?? []),
-            ]}
-            value={effects.linkedTemplates?.calloutPresetId ?? ''}
-          />
-        </PropertyField>
-        <PropertyField label={translate('highlighter.editor.linkedStepBadgeTemplateLabel')}>
-          <CompactSelect
-            appearance="plain"
-            aria-label={translate('highlighter.editor.linkedStepBadgeTemplateLabel')}
-            onChange={(stepBadgePresetId) =>
-              props.onChange({
-                effects: {
-                  ...effects,
-                  linkedTemplates: {
-                    calloutPresetId: effects.linkedTemplates?.calloutPresetId ?? null,
-                    stepBadgePresetId: stepBadgePresetId || null,
-                  },
-                },
-              })
-            }
-            options={[
-              { label: translate('highlighter.editor.linkedTemplateNone'), value: '' },
-              ...(props.linkedTemplateOptions?.stepBadges ?? []),
-            ]}
-            value={effects.linkedTemplates?.stepBadgePresetId ?? ''}
-          />
-        </PropertyField>
-      </div>
+      </CompactInlineSpoiler>
     </div>
   );
 }
 
 function BorderCssSection(props: BorderStyleInspectorProps) {
+  const defaultRows = props.mode === 'popover' ? 4 : 5;
   return (
     <div className="grid gap-2">
       <div className="relative">
@@ -409,7 +377,7 @@ function BorderCssSection(props: BorderStyleInspectorProps) {
           }
           onChange={(event) => props.onCssDraftChange(event.currentTarget.value)}
           placeholder={translate('highlighter.editor.customCssPlaceholder')}
-          rows={props.cssTextareaHeight === undefined ? 5 : undefined}
+          rows={props.cssTextareaHeight === undefined ? defaultRows : undefined}
           style={
             props.cssTextareaHeight === undefined
               ? undefined
@@ -439,54 +407,49 @@ function BorderCssSection(props: BorderStyleInspectorProps) {
 }
 
 function renderBorderSection(section: BorderInspectorSection, props: BorderStyleInspectorProps) {
-  if (section === 'outline') return <BorderOutlineSection {...props} />;
-  if (section === 'fill') return <BorderFillSection {...props} />;
-  if (section === 'geometry') return <BorderGeometrySection {...props} />;
-  if (section === 'shadow') return <BorderShadowSection {...props} />;
-  if (section === 'blur') return <BorderBlurSection {...props} />;
-  if (section === 'focus') return <BorderFocusSection {...props} />;
+  if (section === 'appearance') return <BorderAppearanceSection {...props} />;
+  if (section === 'effects') return <BorderEffectsSection {...props} />;
   if (section === 'behavior') return <BorderBehaviorSection {...props} />;
-  if (section === 'css') return <BorderCssSection {...props} />;
-  return props.saveSection ?? null;
+  return <BorderCssSection {...props} />;
 }
 
 export function BorderStyleInspector(props: BorderStyleInspectorProps) {
-  const sections = [
-    { icon: Square, id: 'outline', label: translate('highlighter.editor.outlineSection') },
-    { icon: PaintBucket, id: 'fill', label: translate('highlighter.editor.fillSection') },
-    { icon: Box, id: 'geometry', label: translate('highlighter.editor.geometrySection') },
-    { icon: Layers3, id: 'shadow', label: translate('highlighter.editor.shadowSection') },
-    { icon: Droplet, id: 'blur', label: translate('highlighter.editor.blurSection') },
-    { icon: Focus, id: 'focus', label: translate('highlighter.editor.focusSection') },
-    { icon: Settings2, id: 'behavior', label: translate('highlighter.editor.behaviorSection') },
-    { icon: Braces, id: 'css', label: translate('highlighter.editor.customCssLabel') },
-    ...(props.saveSection
+  const mode = props.mode ?? 'preset-editor';
+  const sections: Array<{ icon: typeof Palette; id: BorderInspectorSection; label: string }> = [
+    {
+      icon: Palette,
+      id: 'appearance',
+      label: translate('highlighter.editor.appearanceSection'),
+    },
+    ...(mode === 'preset-editor'
       ? [
           {
-            icon: Save,
-            id: 'save',
-            label: translate('highlighter.editor.saveSection'),
-            ...(props.saveSectionStatus ? { status: props.saveSectionStatus } : {}),
-          } as const,
+            icon: Sparkles,
+            id: 'effects' as const,
+            label: translate('highlighter.editor.effectsSection'),
+          },
         ]
       : []),
-  ] satisfies Array<{
-    icon: typeof Square;
-    id: BorderInspectorSection;
-    label: string;
-    status?: string;
-  }>;
+    {
+      icon: Settings2,
+      id: 'behavior',
+      label: translate('highlighter.editor.behaviorSection'),
+    },
+    {
+      icon: Braces,
+      id: 'css',
+      label: translate('highlighter.editor.cssSection'),
+    },
+  ];
   return (
-    <CategorizedInspector
-      {...(props.saveSectionRequest === undefined
-        ? {}
-        : { activeSectionRequest: { id: 'save' as const, token: props.saveSectionRequest } })}
+    <WorkspaceInspectorTabs
       ariaLabel={translate('highlighter.editor.manualNavigation')}
       dataUi="shared.border-style-inspector"
-      initialSection="outline"
+      hideSectionHeading
+      initialSection="appearance"
       renderSection={(section) => renderBorderSection(section, props)}
+      sectionFamily={`annotation-border-${mode}`}
       sections={sections}
-      showSectionHeading
     />
   );
 }

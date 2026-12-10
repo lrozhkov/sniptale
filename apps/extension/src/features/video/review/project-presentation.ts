@@ -408,19 +408,26 @@ function fitMainPlacement(
       clip.type !== 'EFFECT'
     )
       return null;
-    if (clip.playbackWindow) return null;
+    const existingWindow = clip.playbackWindow;
+    if (existingWindow && clip.type !== 'EFFECT') return null;
     const placementDuration = duration - clip.startTime;
+    const offset = existingWindow?.offset ?? 0;
+    const holdAt =
+      expanding && clip.type !== 'AUDIO'
+        ? Math.min(existingWindow?.holdAt ?? Infinity, offset + Math.max(0, hold - clip.startTime))
+        : existingWindow?.holdAt;
     clips.push({
       ...clip,
       duration: placementDuration,
       playbackWindow: {
-        offset: 0,
-        extent: Math.max(clip.duration, placementDuration),
-        ...(expanding && clip.type !== 'AUDIO'
-          ? { holdAt: Math.max(0, hold - clip.startTime) }
-          : {}),
-        fadePhase: { offset: 0, duration: clip.duration },
-        gainPhase: { offset: 0, duration: clip.duration },
+        offset,
+        extent: Math.max(
+          existingWindow?.extent ?? offset + clip.duration,
+          offset + placementDuration
+        ),
+        ...(holdAt !== undefined ? { holdAt } : {}),
+        fadePhase: existingWindow?.fadePhase ?? { offset: 0, duration: clip.duration },
+        gainPhase: existingWindow?.gainPhase ?? { offset: 0, duration: clip.duration },
       },
     });
   }

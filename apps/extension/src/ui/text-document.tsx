@@ -162,11 +162,11 @@ export function TextDocument(props: {
     >
       {props.phrases.map((phrase, index) => {
         const selected = props.selectedIds.includes(phrase.id);
+        const needsSeparator =
+          index > 0 && !/\s$/u.test(props.phrases[index - 1]!.text) && !/^\s/u.test(phrase.text);
         return (
           <Fragment key={phrase.id}>
-            {index > 0 && !/\s$/u.test(props.phrases[index - 1]!.text) && !/^\s/u.test(phrase.text)
-              ? ' '
-              : null}
+            {needsSeparator && !trackAppearance ? ' ' : null}
             <span
               role="button"
               data-local-space-activation="true"
@@ -260,6 +260,11 @@ export function TextDocument(props: {
                 }
               }}
             >
+              {/* Chromium can anchor a wrapped line to the preceding synthetic space. Keep that
+                  space inside the phrase and collapse it at wraps, without changing authored text. */}
+              {needsSeparator && trackAppearance ? (
+                <span style={{ whiteSpace: 'normal' }}> </span>
+              ) : null}
               {phrase.text}
             </span>
           </Fragment>

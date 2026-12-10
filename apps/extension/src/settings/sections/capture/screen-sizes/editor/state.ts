@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 
 import { createLogger } from '@sniptale/platform/observability/logger';
 import type { ViewportPreset } from '../../../../../contracts/settings';
 import type { ViewportPresetDraft } from '../helpers';
 import { syncViewportPresetForm } from './helpers';
+import { getViewportPresetDisplayName } from '../../../../../features/viewport-presets/display-name';
 import { isValidViewportPresetName } from '../../../../../features/viewport-presets/operations';
 
 const logger = createLogger({ namespace: 'SettingsViewportPresetEditor' });
@@ -50,11 +51,12 @@ export function useViewportPresetEditorState(props: ViewportPresetEditorStatePar
     }
   };
 
-  const handleKeyDown = (event: KeyboardEvent) => {
-    if (event.key === 'Escape' && !event.defaultPrevented) {
-      props.onClose();
-    }
-  };
+  const isDisabled = Boolean(props.isLoading || isSaving);
+  const initialLabel = props.preset ? getViewportPresetDisplayName(props.preset) : '';
+  const initialWidth = props.preset?.width ?? 1280;
+  const initialHeight = props.preset?.height ?? 720;
+  const hasUnsavedChanges =
+    props.isOpen && (label !== initialLabel || width !== initialWidth || height !== initialHeight);
 
   return {
     form: {
@@ -65,9 +67,10 @@ export function useViewportPresetEditorState(props: ViewportPresetEditorStatePar
       setWidth,
       width,
     },
-    handlers: { handleKeyDown, handleSubmit },
+    handlers: { handleSubmit },
     status: {
-      isDisabled: props.isLoading || isSaving,
+      hasUnsavedChanges,
+      isDisabled,
       isSaving,
     },
   };

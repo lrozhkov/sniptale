@@ -1,6 +1,147 @@
+import type { AnimationTemplate } from '@sniptale/runtime-contracts/animation-template';
 import { projectReviewVisualAnchor, resolveReviewVisualAnchorTime } from '../visual-anchor';
 import type { ReviewTimeSegment } from '../time-segment';
-import type { ReviewAnnotationEffect, ReviewAnnotationTextClip } from './types';
+import {
+  REVIEW_ANNOTATION_PHASE_TEMPO_MAX,
+  REVIEW_ANNOTATION_PHASE_TEMPO_MIN,
+  type ReviewAnnotationEffect,
+  type ReviewAnnotationPhaseTempo,
+  type ReviewAnnotationTextClip,
+} from './types';
+
+export interface ReviewAnnotationPhaseTiming {
+  enterEnd: number;
+  exitStart: number;
+  tempo?: ReviewAnnotationPhaseTempo | undefined;
+}
+
+interface LegacyBundledPhaseRecord {
+  readonly id: string;
+  readonly enterEnd: number;
+  readonly exitStart: number;
+}
+
+const LEGACY_BUNDLED_PHASE_BY_SHA256: Readonly<Record<string, LegacyBundledPhaseRecord>> = {
+  b17b459cf113a64724ffe4eda1dfb8c8b5c2c7a5595dde6bafff81244d6b96bb: {
+    id: 'sniptale-lower-third',
+    enterEnd: 26,
+    exitStart: 132,
+  },
+  '5dd4bdd697fa9448c61c29a2644991ba4206932f7b20ab7871fcaf900ba5f156': {
+    id: 'sniptale-chapters',
+    enterEnd: 24,
+    exitStart: 132,
+  },
+  b36c7f557c72d4d2329f85b86a91ce0d959a1432476a0f64b20377104636e3d5: {
+    id: 'sniptale-title',
+    enterEnd: 24,
+    exitStart: 132,
+  },
+  d4a52d535d3fc657ca5387b8ec97bcfdde6e8dae2b8e0e8f29871477c18a42a3: {
+    id: 'sniptale-frame',
+    enterEnd: 8,
+    exitStart: 80,
+  },
+  a1f6826d445fe2cdf0031da694da11a79d625ef294f0c66242f832fbc0cc02b4: {
+    id: 'sniptale-corners',
+    enterEnd: 8,
+    exitStart: 80,
+  },
+  '79f181cc9688ba40a2c8f909ce676cf20720083d42dedc5879819b33367b4ed0': {
+    id: 'sniptale-arrow',
+    enterEnd: 22,
+    exitStart: 130,
+  },
+  '7b91ef1e0b0bb3d21852ef0b11277a21398afd577d758382d4995eab0383114d': {
+    id: 'interview-tag',
+    enterEnd: 26,
+    exitStart: 132,
+  },
+  e2451fec7f6b7b4e045ff89f7f6eed80cf5fa28884254c281f1d6e883a90bec5: {
+    id: 'interview-rule',
+    enterEnd: 24,
+    exitStart: 132,
+  },
+  '4a5cbfe04c12fab3543faa7a7d5cc9720d72957e28b0f6cad73fc4cdea92a7be': {
+    id: 'interview-center',
+    enterEnd: 24,
+    exitStart: 132,
+  },
+  d0dce7cc72a7200002e8f1e707228af11e5f8062fb42bd17e80769a0e50073c1: {
+    id: 'sniptale-leader-labels',
+    enterEnd: 22,
+    exitStart: 130,
+  },
+  '7638aac7a193c14792950668081a780685c2995a12206e4b446c5c600ef17cce': {
+    id: 'sniptale-callout',
+    enterEnd: 8,
+    exitStart: 80,
+  },
+};
+
+const LEGACY_BUNDLED_PHASE_IDS = new Set(
+  Object.values(LEGACY_BUNDLED_PHASE_BY_SHA256).map((entry) => entry.id)
+);
+
+const verifiedAnnotationSourceDigests = new WeakMap<AnimationTemplate, string>();
+
+/** Records a cryptographically verified UTF-8 source SHA-256 for a parsed template instance. */
+export function recordVerifiedAnnotationSourceDigest(
+  document: AnimationTemplate,
+  sha256Hex: string
+): void {
+  verifiedAnnotationSourceDigests.set(document, sha256Hex);
+}
+
+/** True when a template id belongs to a shipped pre-phases bundled document. */
+export function isLegacyBundledPhaseTemplateId(id: string): boolean {
+  return LEGACY_BUNDLED_PHASE_IDS.has(id);
+}
+
+/** Resolves source-frame phases from explicit metadata or verified legacy bundled digests. */
+export function resolveReviewAnnotationEffectPhases(
+  document: AnimationTemplate,
+  sourceDigest?: string
+): { enterEnd: number; exitStart: number } | null {
+  const { ip, op } = document.animation;
+  if (document.phases !== undefined) {
+    const { enterEnd, exitStart } = document.phases;
+    const segments = Number(enterEnd > ip) + Number(exitStart > enterEnd) + Number(op > exitStart);
+    if (
+      !Number.isFinite(enterEnd) ||
+      !Number.isFinite(exitStart) ||
+      enterEnd < ip ||
+      exitStart < enterEnd ||
+      exitStart > op ||
+      segments < 2
+    )
+      return null;
+    return { enterEnd, exitStart };
+  }
+  const verifiedDigest = verifiedAnnotationSourceDigests.get(document);
+  if (!verifiedDigest) return null;
+  if (sourceDigest !== undefined && sourceDigest !== verifiedDigest) return null;
+  const legacy = LEGACY_BUNDLED_PHASE_BY_SHA256[verifiedDigest];
+  if (!legacy || legacy.id !== document.id) return null;
+  return { enterEnd: legacy.enterEnd, exitStart: legacy.exitStart };
+}
+
+/** Resolves second-domain phase boundaries and tempo for a template, or undefined when unavailable. */
+export function resolveReviewAnnotationPhaseTiming(
+  document: AnimationTemplate,
+  tempo: ReviewAnnotationPhaseTempo | undefined,
+  sourceDigest?: string
+): ReviewAnnotationPhaseTiming | undefined {
+  if (!tempo) return undefined;
+  const phases = resolveReviewAnnotationEffectPhases(document, sourceDigest);
+  if (!phases) return undefined;
+  const { ip, fr } = document.animation;
+  return {
+    enterEnd: (phases.enterEnd - ip) / fr,
+    exitStart: (phases.exitStart - ip) / fr,
+    tempo,
+  };
+}
 
 /** A retained result interval carries its phase in the complete annotation, including fragment export. */
 interface ReviewAnnotationEffectSlice {
@@ -102,22 +243,82 @@ export function resolveReviewAnnotationTextTime(
   };
 }
 
+function validatePhaseTiming(
+  phaseTiming: ReviewAnnotationPhaseTiming,
+  documentDuration: number
+): { enterRate: number; holdRate: number; exitRate: number } {
+  const { enterEnd, exitStart, tempo } = phaseTiming;
+  if (
+    !Number.isFinite(enterEnd) ||
+    !Number.isFinite(exitStart) ||
+    enterEnd < 0 ||
+    exitStart < enterEnd ||
+    exitStart > documentDuration
+  )
+    throw new Error('Invalid annotation phase boundaries.');
+  const check = (value: number | undefined): number => {
+    if (value === undefined) return 1;
+    if (
+      typeof value !== 'number' ||
+      !Number.isFinite(value) ||
+      value < REVIEW_ANNOTATION_PHASE_TEMPO_MIN ||
+      value > REVIEW_ANNOTATION_PHASE_TEMPO_MAX
+    )
+      throw new Error('Invalid annotation phase tempo.');
+    return value;
+  };
+  return {
+    enterRate: check(tempo?.enter),
+    holdRate: check(tempo?.hold),
+    exitRate: check(tempo?.exit),
+  };
+}
+
 /** Samples the full main-video clock; callers shift/filter fragments only after this calculation. */
 export function sampleReviewAnnotationEffect(
   projection: ReturnType<typeof projectReviewAnnotationEffect>,
   documentDuration: number,
-  globalResultTime: number
+  globalResultTime: number,
+  phaseTiming?: ReviewAnnotationPhaseTiming
 ): { time: number; progress: number; playbackRate: number } | null {
   if (!(documentDuration > 0) || !Number.isFinite(documentDuration))
     throw new Error('Invalid annotation document duration.');
+  const rates = phaseTiming ? validatePhaseTiming(phaseTiming, documentDuration) : null;
   const slice = activeReviewAnnotationSlice(projection, globalResultTime);
   if (!slice) return null;
   const rate = slice.rate ?? 1;
-  const progress = (slice.offset + (globalResultTime - slice.start) * rate) / projection.duration;
+  const elapsed = Math.max(0, slice.offset + (globalResultTime - slice.start) * rate);
+  if (!phaseTiming || !rates) {
+    const time = Math.min(documentDuration, elapsed);
+    return {
+      time,
+      progress: time / documentDuration,
+      playbackRate: rate,
+    };
+  }
+  const enterSpan = phaseTiming.enterEnd;
+  const holdSpan = phaseTiming.exitStart - phaseTiming.enterEnd;
+  const exitSpan = documentDuration - phaseTiming.exitStart;
+  const enterElapsed = enterSpan / rates.enterRate;
+  const holdElapsed = holdSpan / rates.holdRate;
+  const exitElapsed = exitSpan / rates.exitRate;
+  let time = documentDuration;
+  let phaseRate = 1;
+  if (enterSpan > 0 && elapsed < enterElapsed) {
+    time = elapsed * rates.enterRate;
+    phaseRate = rates.enterRate;
+  } else if (holdSpan > 0 && elapsed < enterElapsed + holdElapsed) {
+    time = phaseTiming.enterEnd + (elapsed - enterElapsed) * rates.holdRate;
+    phaseRate = rates.holdRate;
+  } else if (exitSpan > 0 && elapsed < enterElapsed + holdElapsed + exitElapsed) {
+    time = phaseTiming.exitStart + (elapsed - enterElapsed - holdElapsed) * rates.exitRate;
+    phaseRate = rates.exitRate;
+  }
+  const clamped = Math.min(documentDuration, Math.max(0, time));
   return {
-    time: progress * documentDuration,
-    progress,
-    playbackRate: (rate * documentDuration) / projection.duration,
+    time: clamped,
+    progress: clamped / documentDuration,
+    playbackRate: rate * phaseRate,
   };
 }
 

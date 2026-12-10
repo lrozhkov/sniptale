@@ -55,12 +55,19 @@ export type ReviewSessionPersistence = Pick<
   renameVideoWorkspaceProject?: typeof renameVideoWorkspaceProject;
   createVideoWorkspaceProject?: typeof createVideoWorkspaceProject;
 } & Partial<
-    Pick<typeof persistence, 'saveVideoWorkspaceTyping' | 'commitVideoWorkspaceWithProjection'>
+    Pick<
+      typeof persistence,
+      | 'saveVideoWorkspaceTyping'
+      | 'commitVideoWorkspaceWithProjection'
+      | 'saveVideoWorkspaceSnapshotWithProjection'
+      | 'publishVideoWorkspaceDelta'
+    >
   >;
 
 export type ReviewCommittedMutation =
   | VideoWorkspaceSnapshot
-  | Awaited<ReturnType<typeof persistence.commitVideoWorkspaceWithProjection>>;
+  | Awaited<ReturnType<typeof persistence.commitVideoWorkspaceWithProjection>>
+  | Awaited<ReturnType<typeof persistence.saveVideoWorkspaceSnapshotWithProjection>>;
 
 export type ReviewSessionState = {
   snapshot: VideoWorkspaceSnapshot;

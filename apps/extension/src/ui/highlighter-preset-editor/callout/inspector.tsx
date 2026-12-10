@@ -1,214 +1,270 @@
-import { ContentPopoverSection } from '@sniptale/ui/content-popover-adapter';
+import { Braces, Cable, Layers, Square, Type } from 'lucide-react';
+import { useRef, useState, type ReactNode } from 'react';
+import { translate } from '../../../platform/i18n';
+import { ToggleField } from '../../compact-inspector-controls';
+import { WorkspaceInspectorTabs } from '../../workspace-inspector-categories';
+import { CompactInlineSpoiler } from '../compact-spoiler';
+import { CompactSubeditorRow } from '../compact-subeditor-row';
 import {
-  Cable,
-  Braces,
-  Heading,
-  MapPin,
-  Maximize2,
-  Minus,
-  PaintBucket,
-  PanelTop,
-  Save,
-  Square,
-  Tag,
-  Type,
-} from 'lucide-react';
-import type { ReactNode } from 'react';
-import { ProductGlassSwitch } from '@sniptale/ui/product-glass-controls';
-import { translate, type TranslationKey } from '../../../platform/i18n';
-import {
-  CalloutBorderSettings,
   CalloutAccentSettings,
+  CalloutBorderSettings,
   CalloutConnectorSettings,
   CalloutDividerSettings,
 } from './inspector-effects';
-import type { ManualContentProps } from './inspector-fields';
+import { SettingsStack, type ManualContentProps } from './inspector-fields';
 import { CalloutCssSettings } from './inspector-css';
-import { CalloutSaveSettings, type CalloutSaveSectionProps } from './inspector-save';
-import { CalloutBackgroundSettings, CalloutSizeSettings } from './inspector-surface';
+import {
+  CalloutShadowSettings,
+  CalloutSizeSettings,
+  CalloutSurfaceField,
+} from './inspector-surface';
 import {
   CalloutBadgeSettings,
   CalloutTextSettings,
   CalloutTitleSettings,
 } from './inspector-typography';
-import {
-  CategorizedInspector,
-  type CategorizedInspectorSection,
-} from '@sniptale/ui/categorized-inspector';
-import { HighlighterManualInspectorSurface } from '../manual-inspector-surface';
 
-type ManualSection =
-  | 'position'
-  | 'save'
-  | 'accent'
-  | 'text'
-  | 'title'
-  | 'badge'
-  | 'divider'
-  | 'size'
-  | 'background'
-  | 'connector'
-  | 'css'
-  | 'border';
+type CalloutInspectorSection = 'card' | 'text' | 'elements' | 'connector' | 'css';
+export type CalloutSubeditorId = 'title' | 'badge';
 
-type ManualSectionOption = Omit<CategorizedInspectorSection<ManualSection>, 'label'> & {
-  labelKey: TranslationKey;
+type CalloutSubeditorHost = {
+  activeSubeditor: CalloutSubeditorId | null;
+  onOpenSubeditor: (id: CalloutSubeditorId | null, triggerEl?: HTMLButtonElement | null) => void;
 };
 
-const MANUAL_SECTIONS: ManualSectionOption[] = [
-  { icon: Type, id: 'text', labelKey: 'content.callout.manualText' },
-  { icon: Heading, id: 'title', labelKey: 'content.callout.manualTitle' },
-  { icon: Maximize2, id: 'size', labelKey: 'content.callout.manualSize' },
-  { icon: PaintBucket, id: 'background', labelKey: 'content.callout.manualBackground' },
-  { icon: Cable, id: 'connector', labelKey: 'content.callout.manualConnector' },
-  { icon: Square, id: 'border', labelKey: 'content.callout.manualBorder' },
-  { icon: Braces, id: 'css', labelKey: 'content.callout.manualCss' },
-];
+function getOnOffLabel(enabled: boolean): string {
+  return translate(enabled ? 'shared.ui.stateChoice.shortOn' : 'shared.ui.stateChoice.shortOff');
+}
 
-function ManualSettingsContent(
+export function CalloutTitleSubeditorContent(props: ManualContentProps) {
+  const title = props.settings.style.title;
+  if (!title.enabled) return null;
+  const dividerSummary = title.dividerWidth > 0 ? `${title.dividerWidth} px` : getOnOffLabel(false);
+
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5" data-ui="shared.callout-inspector.title-editor">
+      <CalloutTitleSettings {...props} />
+      <CompactInlineSpoiler
+        dataUi="shared.callout-inspector.divider-disclosure"
+        label={translate('content.callout.manualDivider')}
+        separated
+        summary={dividerSummary}
+      >
+        <CalloutDividerSettings {...props} />
+      </CompactInlineSpoiler>
+    </div>
+  );
+}
+
+export function CalloutBadgeSubeditorContent(props: ManualContentProps) {
+  if (!props.settings.style.badge.enabled) return null;
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5" data-ui="shared.callout-inspector.badge-editor">
+      <CalloutBadgeSettings {...props} />
+    </div>
+  );
+}
+
+function CalloutCardTab(props: ManualContentProps) {
+  const surface = props.settings.style.surface;
+  const typography = props.settings.style.typography;
+  const accent = props.settings.style.accentEdge;
+  const shadowSummary = surface.shadow > 0 ? `${surface.shadow} px` : getOnOffLabel(false);
+  const sizeSummary = `${typography.maxWidth} px · ${surface.paddingX}/${surface.paddingY}`;
+  const accentSummary = accent.enabled
+    ? `${getOnOffLabel(true)} · ${translate(`content.callout.accentSide.${accent.side}`)}`
+    : getOnOffLabel(false);
+
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <SettingsStack>
+        <CalloutSurfaceField {...props} />
+        <CalloutBorderSettings {...props} />
+      </SettingsStack>
+      <CompactInlineSpoiler
+        dataUi="shared.callout-inspector.shadow-spoiler"
+        label={translate('content.callout.shadowLabel')}
+        separated
+        summary={shadowSummary}
+      >
+        <CalloutShadowSettings {...props} />
+      </CompactInlineSpoiler>
+      <CompactInlineSpoiler
+        dataUi="shared.callout-inspector.size-spoiler"
+        label={translate('content.callout.manualSize')}
+        separated
+        summary={sizeSummary}
+      >
+        <CalloutSizeSettings {...props} />
+      </CompactInlineSpoiler>
+      <CompactInlineSpoiler
+        dataUi="shared.callout-inspector.accent-disclosure"
+        label={translate('content.callout.manualAccent')}
+        separated
+        summary={accentSummary}
+      >
+        <ToggleField
+          label={translate('content.callout.accentEnabled')}
+          value={accent.enabled}
+          onChange={(enabled) => props.onChange({ style: { accentEdge: { enabled } } })}
+        />
+        <CalloutAccentSettings {...props} />
+      </CompactInlineSpoiler>
+    </div>
+  );
+}
+
+function CalloutElementsTab(
   props: ManualContentProps & {
-    positionSection?: ReactNode;
-    saveSection?: CalloutSaveSectionProps;
-    saveSectionRequest?: number;
-    section: ManualSection;
+    subeditorHost?: CalloutSubeditorHost;
   }
 ) {
-  switch (props.section) {
-    case 'position':
-      return props.positionSection ?? null;
-    case 'save':
-      return props.saveSection ? <CalloutSaveSettings {...props.saveSection} /> : null;
-    case 'text':
-      return <CalloutTextSettings {...props} />;
-    case 'title':
-      return <CalloutTitleSettings {...props} />;
-    case 'badge':
-      return <CalloutBadgeSettings {...props} />;
-    case 'accent':
-      return <CalloutAccentSettings {...props} />;
-    case 'divider':
-      return <CalloutDividerSettings {...props} />;
-    case 'size':
-      return <CalloutSizeSettings {...props} />;
-    case 'background':
-      return <CalloutBackgroundSettings {...props} />;
-    case 'connector':
-      return <CalloutConnectorSettings {...props} />;
-    case 'css':
-      return <CalloutCssSettings {...props} />;
-    case 'border':
-      return <CalloutBorderSettings {...props} />;
-  }
+  const title = props.settings.style.title;
+  const badge = props.settings.style.badge;
+  const titleTriggerRef = useRef<HTMLButtonElement>(null);
+  const badgeTriggerRef = useRef<HTMLButtonElement>(null);
+  const [inlineOpen, setInlineOpen] = useState<{ badge: boolean; title: boolean }>({
+    badge: badge.enabled,
+    title: title.enabled,
+  });
+
+  const isSheetMode = Boolean(props.subeditorHost);
+  const titleSummary = title.enabled
+    ? `${title.fontSize} px · ${translate(`content.callout.titleFillMode.${title.fillMode}`)}`
+    : getOnOffLabel(false);
+  const badgeSummary = badge.enabled
+    ? `${translate(`content.callout.badgeShape.${badge.shape}`)} · ${badge.size} px`
+    : getOnOffLabel(false);
+
+  const handleTitleEnabledChange = (enabled: boolean) => {
+    props.onChange({
+      style: {
+        badge: !enabled && badge.placement !== 'body-start' ? { placement: 'body-start' } : {},
+        title: { enabled },
+      },
+    });
+    if (isSheetMode) {
+      if (!enabled && props.subeditorHost?.activeSubeditor === 'title') {
+        props.subeditorHost.onOpenSubeditor(null);
+      }
+    } else {
+      setInlineOpen((current) => ({ ...current, title: enabled }));
+    }
+  };
+
+  const handleBadgeEnabledChange = (enabled: boolean) => {
+    props.onChange({
+      style: {
+        badge: {
+          enabled,
+          ...(!title.enabled ? { placement: 'body-start' as const } : {}),
+        },
+      },
+    });
+    if (isSheetMode) {
+      if (!enabled && props.subeditorHost?.activeSubeditor === 'badge') {
+        props.subeditorHost.onOpenSubeditor(null);
+      }
+    } else {
+      setInlineOpen((current) => ({ ...current, badge: enabled }));
+    }
+  };
+
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <CompactSubeditorRow
+        active={isSheetMode ? props.subeditorHost?.activeSubeditor === 'title' : inlineOpen.title}
+        configureDisabled={!title.enabled}
+        configureLabel={`${translate('content.callout.switchToManual')}: ${translate('content.callout.manualTitle')}`}
+        dataUi="shared.callout-inspector.title-disclosure"
+        enabled={title.enabled}
+        label={translate('content.callout.manualTitle')}
+        mode={isSheetMode ? 'sheet' : 'inline-details'}
+        onEnabledChange={handleTitleEnabledChange}
+        onOpenChange={(open) => {
+          if (isSheetMode) {
+            props.subeditorHost?.onOpenSubeditor(open ? 'title' : null, titleTriggerRef.current);
+          } else {
+            setInlineOpen((current) => ({ ...current, title: open }));
+          }
+        }}
+        summary={titleSummary}
+        triggerRef={titleTriggerRef}
+      >
+        {!isSheetMode ? <CalloutTitleSubeditorContent {...props} /> : null}
+      </CompactSubeditorRow>
+      <CompactSubeditorRow
+        active={isSheetMode ? props.subeditorHost?.activeSubeditor === 'badge' : inlineOpen.badge}
+        configureDisabled={!badge.enabled}
+        configureLabel={`${translate('content.callout.switchToManual')}: ${translate('content.callout.manualBadge')}`}
+        dataUi="shared.callout-inspector.badge-disclosure"
+        enabled={badge.enabled}
+        label={translate('content.callout.manualBadge')}
+        mode={isSheetMode ? 'sheet' : 'inline-details'}
+        onEnabledChange={handleBadgeEnabledChange}
+        onOpenChange={(open) => {
+          if (isSheetMode) {
+            props.subeditorHost?.onOpenSubeditor(open ? 'badge' : null, badgeTriggerRef.current);
+          } else {
+            setInlineOpen((current) => ({ ...current, badge: open }));
+          }
+        }}
+        separated
+        summary={badgeSummary}
+        triggerRef={badgeTriggerRef}
+      >
+        {!isSheetMode ? <CalloutBadgeSubeditorContent {...props} /> : null}
+      </CompactSubeditorRow>
+    </div>
+  );
+}
+
+function CalloutConnectorTab(props: ManualContentProps & { positionSection?: ReactNode }) {
+  return <CalloutConnectorSettings {...props} />;
 }
 
 export function CalloutManualSettings(
   props: ManualContentProps & {
+    onSectionChange?: (section: CalloutInspectorSection) => void;
     positionSection?: ReactNode;
-    saveSection?: CalloutSaveSectionProps;
-    saveSectionRequest?: number;
-    saveSectionStatus?: string;
+    subeditorHost?: CalloutSubeditorHost;
   }
 ) {
-  const sections: ManualSectionOption[] = [
-    MANUAL_SECTIONS[0]!,
-    MANUAL_SECTIONS[1]!,
-    { icon: Tag, id: 'badge', labelKey: 'content.callout.manualBadge' },
-    { icon: PanelTop, id: 'accent', labelKey: 'content.callout.manualAccent' },
-    ...(props.settings.style.title.enabled
-      ? ([
-          { icon: Minus, id: 'divider', labelKey: 'content.callout.manualDivider' },
-        ] satisfies ManualSectionOption[])
-      : []),
-    ...MANUAL_SECTIONS.slice(2),
-    ...(props.positionSection
-      ? ([
-          { icon: MapPin, id: 'position', labelKey: 'content.callout.positionSection' },
-        ] satisfies ManualSectionOption[])
-      : []),
-    ...(props.saveSection
-      ? ([
-          { icon: Save, id: 'save', labelKey: 'content.callout.manualSave' },
-        ] satisfies ManualSectionOption[])
-      : []),
+  const sections: Array<{ icon: typeof Square; id: CalloutInspectorSection; label: string }> = [
+    { icon: Square, id: 'card', label: translate('content.callout.manualCard') },
+    { icon: Type, id: 'text', label: translate('content.callout.manualText') },
+    { icon: Layers, id: 'elements', label: translate('content.callout.manualElements') },
+    { icon: Cable, id: 'connector', label: translate('content.callout.manualConnector') },
+    { icon: Braces, id: 'css', label: translate('content.callout.manualCss') },
   ];
-  const translatedSections = sections.map(({ icon, id, labelKey }) => ({
-    icon,
-    id,
-    label: translate(labelKey),
-    ...(id === 'save' && props.saveSectionStatus ? { status: props.saveSectionStatus } : {}),
-  }));
-  const renderSectionHeadingControl = (section: ManualSection) => {
-    if (section === 'title') {
-      const enabled = props.settings.style.title.enabled;
-      return (
-        <ProductGlassSwitch
-          aria-label={translate('content.callout.titleToggle')}
-          on={enabled}
-          onClick={() =>
-            props.onChange({
-              style: {
-                badge:
-                  enabled && props.settings.style.badge.placement !== 'body-start'
-                    ? { placement: 'body-start' }
-                    : {},
-                title: { enabled: !enabled },
-              },
-            })
-          }
-        />
-      );
+
+  const renderSection = (section: CalloutInspectorSection) => {
+    switch (section) {
+      case 'card':
+        return <CalloutCardTab {...props} />;
+      case 'text':
+        return <CalloutTextSettings {...props} />;
+      case 'elements':
+        return <CalloutElementsTab {...props} />;
+      case 'connector':
+        return <CalloutConnectorTab {...props} />;
+      case 'css':
+        return <CalloutCssSettings {...props} />;
     }
-    if (section === 'badge') {
-      const enabled = props.settings.style.badge.enabled;
-      return (
-        <ProductGlassSwitch
-          aria-label={translate('content.callout.badgeEnabled')}
-          on={enabled}
-          onClick={() =>
-            props.onChange({
-              style: {
-                badge: {
-                  enabled: !enabled,
-                  ...(!props.settings.style.title.enabled
-                    ? { placement: 'body-start' as const }
-                    : {}),
-                },
-              },
-            })
-          }
-        />
-      );
-    }
-    if (section === 'accent') {
-      const enabled = props.settings.style.accentEdge.enabled;
-      return (
-        <ProductGlassSwitch
-          aria-label={translate('content.callout.accentEnabled')}
-          on={enabled}
-          onClick={() => props.onChange({ style: { accentEdge: { enabled: !enabled } } })}
-        />
-      );
-    }
-    return null;
   };
+
   return (
-    <ContentPopoverSection
-      dataUi="content.callout-settings.manual-section"
-      className="!p-0 overflow-hidden"
-    >
-      <HighlighterManualInspectorSurface>
-        <CategorizedInspector
-          {...(props.saveSectionRequest === undefined
-            ? {}
-            : { activeSectionRequest: { id: 'save' as const, token: props.saveSectionRequest } })}
-          ariaLabel={translate('content.callout.manualNavigation')}
-          initialSection="text"
-          renderSectionHeadingControl={renderSectionHeadingControl}
-          showSectionHeading
-          sections={translatedSections}
-          renderSection={(section) => <ManualSettingsContent {...props} section={section} />}
-        />
-      </HighlighterManualInspectorSurface>
-    </ContentPopoverSection>
+    <div className="min-w-0" data-ui="content.callout-settings.manual-section">
+      <WorkspaceInspectorTabs
+        ariaLabel={translate('content.callout.manualNavigation')}
+        dataUi="shared.callout-style-inspector"
+        hideSectionHeading
+        initialSection="card"
+        {...(props.onSectionChange ? { onSectionChange: props.onSectionChange } : {})}
+        renderSection={renderSection}
+        sectionFamily="annotation-callout-inspector"
+        sections={sections}
+      />
+    </div>
   );
 }

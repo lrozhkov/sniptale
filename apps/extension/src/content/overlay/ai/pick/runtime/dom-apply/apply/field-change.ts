@@ -1,5 +1,5 @@
 import type { Logger } from '@sniptale/platform/observability/logger/types';
-import type { AIEditChange, ParsedDOMTree } from '@sniptale/runtime-contracts/dom-tree';
+import type { AIEditChange, FieldNode, ParsedDOMTree } from '@sniptale/runtime-contracts/dom-tree';
 import { applyEditToElement } from '../element';
 import { findFieldElementById } from '../../target-resolution/field-search';
 
@@ -14,6 +14,13 @@ export function applyFieldChange(
     return false;
   }
 
+  return applyResolvedFieldChange(result, change);
+}
+
+export function applyResolvedFieldChange(
+  result: { element: HTMLElement; node: FieldNode },
+  change: Extract<AIEditChange, { type: 'field' }>
+): boolean {
   applyEditToElement(result.element, change.newValue, result.node);
   return true;
 }

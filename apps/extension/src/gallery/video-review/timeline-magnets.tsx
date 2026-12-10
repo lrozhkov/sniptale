@@ -138,8 +138,9 @@ export function ReviewTimelineMagnets({
       if (own && (node === own || own.contains(node))) continue;
       const priority = reviewTimelineMagnetPriority(node);
       if (priority === null) continue;
-      if (!node.getClientRects().length) continue;
       const rect = node.getBoundingClientRect();
+      // Preserve zero-width vertical point markers while skipping hidden 0x0 targets.
+      if (rect.width <= 0 && rect.height <= 0) continue;
       const y = rect.top + rect.height / 2;
       for (const [index, value] of [
         node.dataset['reviewSnapStart'],

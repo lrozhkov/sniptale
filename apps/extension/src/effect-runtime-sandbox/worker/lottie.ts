@@ -268,20 +268,15 @@ export async function createLottieFrameRenderer(template: AnimationTemplate) {
   let disposed = false;
   let revision: string | null = null;
   let viewportRevision: string | null = null;
-  return {
-    async render(request: {
-      time: number;
-      width: number;
-      height: number;
+  const model = {
+    async prepare(request: {
       values: unknown;
       sceneScale?: { x: number; y: number } | undefined;
       signal: AbortSignal;
-    }): Promise<ImageBitmap> {
+    }) {
       if (disposed) throw new Error('Lottie model is disposed.');
       const signal = AbortSignal.any([request.signal, lifetime.signal]);
       signal.throwIfAborted();
-      assertEffectRasterDimensions(request.width, request.height);
-      if (!Number.isFinite(request.time)) throw new Error('Lottie frame time is invalid.');
       let checkedSceneScale: { x: number; y: number } | null = null;
       if (request.sceneScale !== undefined) {
         const sceneScaleMax = ANIMATION_TEMPLATE_LIMITS.dimension;
@@ -744,6 +739,24 @@ export async function createLottieFrameRenderer(template: AnimationTemplate) {
         revision = nextRevision;
         viewportRevision = null;
       }
+      return { bounds, signal };
+    },
+  };
+  return {
+    prepare: model.prepare,
+    async render(request: {
+      time: number;
+      width: number;
+      height: number;
+      values: unknown;
+      sceneScale?: { x: number; y: number } | undefined;
+      signal: AbortSignal;
+    }): Promise<ImageBitmap> {
+      request.signal.throwIfAborted();
+      assertEffectRasterDimensions(request.width, request.height);
+      if (!Number.isFinite(request.time)) throw new Error('Lottie frame time is invalid.');
+      const { bounds, signal } = await model.prepare(request);
+      signal.throwIfAborted();
       if (!player) throw new Error('Lottie animation is unavailable.');
       if (canvas.width !== request.width || canvas.height !== request.height) {
         canvas.width = request.width;

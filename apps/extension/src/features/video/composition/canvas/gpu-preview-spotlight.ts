@@ -6,49 +6,96 @@ import type {
 
 // WebGPU IDL flag values; the DOM types omit GPUBufferUsage constants in some configs.
 export const SPOTLIGHT_COVERAGE_STORAGE_USAGE = 0x08 | 0x80; // COPY_DST | STORAGE
-export const SPOTLIGHT_COVERAGE_TABLE_BYTES = 272;
-
+const COVERAGE_HEADER_WORDS = 8;
 const SPOTLIGHT_COVERAGE_SHADER = `
 struct Coverage {
-  origin: vec2u,
+  openingOrigin: vec2i,
+  protectionOrigin: vec2i,
+  hasProtection: u32,
+  cropped: u32,
   padding: vec2u,
-  values: array<u32, 64>,
+  values: array<u32>,
 }
 @group(0) @binding(0) var opening: texture_2d<f32>;
 @group(0) @binding(1) var<storage, read> coverage: Coverage;
+@group(0) @binding(2) var protection: texture_2d<f32>;
 
 @vertex fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
   let screen = array<vec2f, 3>(vec2f(-1, -1), vec2f(3, -1), vec2f(-1, 3));
   return vec4f(screen[index], 0, 1);
 }
 
+fn alphaAt(input: texture_2d<f32>, position: vec2i, origin: vec2i) -> u32 {
+  let coordinate = position - origin;
+  if (coverage.cropped != 0u &&
+      (any(coordinate < vec2i(0)) || any(coordinate >= vec2i(textureDimensions(input))))) {
+    return 0u;
+  }
+  return u32(round(textureLoad(input, coordinate, 0).a * 255.0));
+}
+
 @fragment fn fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
-  let coordinate = vec2i(vec2u(position.xy) - coverage.origin);
-  let inputAlpha = u32(round(textureLoad(opening, coordinate, 0).a * 255.0));
-  let word = coverage.values[inputAlpha >> 2u];
-  let alpha = (word >> ((inputAlpha & 3u) * 8u)) & 255u;
+  let point = vec2i(position.xy);
+  let inputAlpha = alphaAt(opening, point, coverage.openingOrigin);
+  var index = inputAlpha;
+  if (coverage.hasProtection != 0u) {
+    let protectedAlpha = alphaAt(protection, point, coverage.protectionOrigin);
+    index = inputAlpha * 256u + protectedAlpha;
+  }
+  let word = coverage.values[index >> 2u];
+  let alpha = (word >> ((index & 3u) * 8u)) & 255u;
   return vec4f(0, 0, 0, f32(alpha) / 255.0);
 }
 `;
 
-/** Computes exact stock float64/Math.round dim bytes and packs the 272-byte GPU storage table. */
+/** Packs the stock rounded alpha bytes for an opening and optional second protection raster. */
 export function buildSpotlightCoverageTable(
-  dim: number,
+  strength: number,
   weight: number,
-  region: GpuPreviewSpotlightDimRegion
+  region: GpuPreviewSpotlightDimRegion,
+  {
+    radius = 1,
+    protectionPresence,
+    openingCrop,
+    protectionCrop,
+  }: {
+    radius?: number;
+    protectionPresence?: number;
+    openingCrop?: GpuPreviewSpotlightDimRegion;
+    protectionCrop?: GpuPreviewSpotlightDimRegion;
+  } = {}
 ) {
-  const lutBytes = new Uint8ClampedArray(256);
+  const protectedValues = protectionPresence === undefined ? 1 : 256;
+  const lutBytes = new Uint8ClampedArray(256 * protectedValues);
+  const table = new Uint32Array(COVERAGE_HEADER_WORDS + lutBytes.length / 4);
+  table[0] = (openingCrop ?? region).x;
+  table[1] = (openingCrop ?? region).y;
+  table[2] = (protectionCrop ?? region).x;
+  table[3] = (protectionCrop ?? region).y;
+  table[4] = protectionPresence === undefined ? 0 : 1;
+  table[5] = openingCrop || protectionCrop ? 1 : 0;
   for (let alpha = 0; alpha < 256; alpha++) {
-    const outside = 1 - alpha / 255;
-    lutBytes[alpha] = Math.round(255 * Math.max(0, dim * weight * outside));
-  }
-  const table = new Uint32Array(68);
-  table[0] = region.x;
-  table[1] = region.y;
-  for (let alpha = 0; alpha < 256; alpha++) {
-    table[4 + (alpha >> 2)]! |= lutBytes[alpha]! << ((alpha & 3) * 8);
+    for (let protectedAlpha = 0; protectedAlpha < protectedValues; protectedAlpha++) {
+      const outside =
+        (1 - alpha / 255) * (1 - Math.min(1, ((protectionPresence ?? 0) * protectedAlpha) / 255));
+      const index = alpha * protectedValues + protectedAlpha;
+      lutBytes[index] = Math.round((255 * Math.max(0, strength * weight * outside)) / radius);
+      table[COVERAGE_HEADER_WORDS + (index >> 2)]! |= lutBytes[index]! << ((index & 3) * 8);
+    }
   }
   return { table, lutBytes, outside: lutBytes[0]! / 255 };
+}
+
+/** Input footprints stay independent of the output scissor and of each other. */
+export function spotlightCoverageInputs(source: GpuPreviewSpotlightDimSource) {
+  if (source.region.width === 0 || source.region.height === 0) return [];
+  return [
+    { source: source.aperture, crop: source.apertureCrop },
+    ...(source.protection ? [{ source: source.protection, crop: source.protectionCrop }] : []),
+  ].map(({ source: canvas, crop }) => {
+    const region = crop?.region ?? source.region;
+    return { canvas, region, bytes: region.width * region.height * 4, cache: crop?.cache };
+  });
 }
 
 /** Validates private spotlight-dim aperture dimensions, crop bounds, and coverage table before encode. */
@@ -56,7 +103,18 @@ export function validateSpotlightDimSource(
   source: GpuPreviewSpotlightDimSource,
   maximumTextureDimension: number
 ): void {
-  const { width, height, aperture, region, table, lutBytes, outside } = source;
+  const { width, height, aperture, protection, region, table, lutBytes, outside } = source;
+  const openingCrop = source.apertureCrop?.region ?? region;
+  const protectionCrop = source.protectionCrop?.region ?? region;
+  const validRegion = (value: GpuPreviewSpotlightDimRegion) =>
+    [value.x, value.y, value.width, value.height].every(Number.isSafeInteger) &&
+    value.x >= 0 &&
+    value.y >= 0 &&
+    value.width >= 0 &&
+    value.height >= 0 &&
+    value.x + value.width <= width &&
+    value.y + value.height <= height;
+  const lutLength = protection ? 65536 : 256;
   if (
     !Number.isSafeInteger(width) ||
     !Number.isSafeInteger(height) ||
@@ -70,22 +128,22 @@ export function validateSpotlightDimSource(
     !aperture ||
     aperture.width !== width ||
     aperture.height !== height ||
-    !Number.isSafeInteger(region.x) ||
-    !Number.isSafeInteger(region.y) ||
-    !Number.isSafeInteger(region.width) ||
-    !Number.isSafeInteger(region.height) ||
-    region.x < 0 ||
-    region.y < 0 ||
-    region.width < 0 ||
-    region.height < 0 ||
-    region.x + region.width > width ||
-    region.y + region.height > height ||
+    (protection && (protection.width !== width || protection.height !== height)) ||
+    !validRegion(region) ||
+    !validRegion(openingCrop) ||
+    !validRegion(protectionCrop) ||
+    (source.apertureCrop && (!openingCrop.width || !openingCrop.height)) ||
+    (source.protectionCrop && (!protection || !protectionCrop.width || !protectionCrop.height)) ||
     !(table instanceof Uint32Array) ||
-    table.length !== 68 ||
-    table[0] !== region.x ||
-    table[1] !== region.y ||
+    table.length !== COVERAGE_HEADER_WORDS + lutLength / 4 ||
+    table[0] !== openingCrop.x ||
+    table[1] !== openingCrop.y ||
+    table[2] !== protectionCrop.x ||
+    table[3] !== protectionCrop.y ||
+    table[4] !== (protection ? 1 : 0) ||
+    table[5] !== (source.apertureCrop || source.protectionCrop ? 1 : 0) ||
     !(lutBytes instanceof Uint8ClampedArray) ||
-    lutBytes.length !== 256 ||
+    lutBytes.length !== lutLength ||
     !Number.isFinite(outside) ||
     outside < 0 ||
     outside > 1
@@ -122,6 +180,7 @@ export function encodeSpotlightCoveragePass(args: {
   encoder: GPUCommandEncoder;
   pipeline: GPURenderPipeline;
   inputTexture: GPUTexture | undefined;
+  protectionTexture?: GPUTexture;
   resultTexture: GPUTexture;
   tableBuffer: GPUBuffer | undefined;
   region: GpuPreviewSpotlightDimRegion;
@@ -138,14 +197,16 @@ export function encodeSpotlightCoveragePass(args: {
     ],
   });
   if (args.inputTexture && args.tableBuffer && args.region.width > 0 && args.region.height > 0) {
+    const opening = args.inputTexture.createView();
     pass.setPipeline(args.pipeline);
     pass.setBindGroup(
       0,
       args.device.createBindGroup({
         layout: args.pipeline.getBindGroupLayout(0),
         entries: [
-          { binding: 0, resource: args.inputTexture.createView() },
+          { binding: 0, resource: opening },
           { binding: 1, resource: { buffer: args.tableBuffer } },
+          { binding: 2, resource: args.protectionTexture?.createView() ?? opening },
         ],
       })
     );
@@ -164,7 +225,8 @@ export function materializeStockDimFromAperture(
   canvas.height = source.height;
   const context = canvas.getContext('2d', { willReadFrequently: true });
   const sourceContext = source.aperture.getContext('2d', { willReadFrequently: true });
-  if (!context || !sourceContext) {
+  const protectionContext = source.protection?.getContext('2d', { willReadFrequently: true });
+  if (!context || !sourceContext || (source.protection && !protectionContext)) {
     canvas.width = canvas.height = 0;
     throw new Error('Spotlight stock fallback compositor is unavailable.');
   }
@@ -175,11 +237,14 @@ export function materializeStockDimFromAperture(
   const { x, y, width, height } = source.region;
   if (width > 0 && height > 0) {
     const opening = sourceContext.getImageData(x, y, width, height).data;
+    const protection = protectionContext?.getImageData(x, y, width, height).data;
     const output = context.createImageData(width, height);
     const dst = output.data;
     const lut = source.lutBytes;
     for (let pixel = 3; pixel < dst.length; pixel += 4) {
-      dst[pixel] = lut[opening[pixel]!]!;
+      const alpha = opening[pixel]!;
+      const index = protection ? alpha * 256 + protection[pixel]! : alpha;
+      dst[pixel] = lut[index]!;
     }
     context.putImageData(output, x, y);
   }

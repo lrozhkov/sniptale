@@ -9,6 +9,7 @@ import type {
 import { SETTINGS_TRANSFER_MAX_BYTES } from '../../../../contracts/settings-transfer';
 import { translate } from '../../../../platform/i18n';
 import { settingsPanelClassName, useSettingsNavigationLock } from '../../../section-surface';
+import { DelayedSettingsCenteredLoadingState } from '../../../section-surface/loading-state';
 import { sendSettingsTransferOperation } from './client';
 import { ImportFilePicker, ImportReport, ImportReview } from './import-surface';
 import {
@@ -118,9 +119,14 @@ export function SettingsTransferImportFlow() {
       <ImportFilePicker
         inputRef={inputRef}
         buttonRef={pickerButtonRef}
-        disabled={commitBusy}
+        disabled={busy}
         onFile={inspectFile}
       />
+      {busy && !inspection ? (
+        <div className="mt-4 w-full max-w-[680px]">
+          <DelayedSettingsCenteredLoadingState />
+        </div>
+      ) : null}
       {inspection ? (
         <ImportReview
           inspection={inspection}

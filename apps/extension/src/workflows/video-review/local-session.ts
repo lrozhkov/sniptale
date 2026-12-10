@@ -13,18 +13,22 @@ import { mergeReviewAnnotationEffectSnapshots } from '../../features/video/revie
 import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
 import { compactVideoWorkspaceHistory } from '../../composition/persistence/review-workspaces/history-retention';
 import {
+  parseVideoWorkspaceTypingChange,
   prepareVideoWorkspaceTyping,
   withoutVideoWorkspaceTyping,
   type VideoWorkspaceTypingChange,
 } from '../../composition/persistence/review-workspaces/typing';
 import {
   CANONICAL_REVIEW_EDIT_FLAGS,
+  createReviewAdvancedContentOperation,
   replayReviewHistory,
   reviewDocumentBaseline,
 } from '../../features/video/review/document';
+import { parseReviewOperation } from '../../features/video/review/validation';
 import {
   parseVideoWorkspace,
   parseVideoWorkspaceDraft,
+  tryAdmitLocalAdvancedContentAppend,
 } from '../../composition/persistence/review-workspaces/parser';
 import type {
   ReviewAnnotation,
@@ -109,13 +113,15 @@ export function applyLocalReviewChange(
     };
     draft = null;
   } else if (change.kind === 'typing') {
+    const parsedTyping = parseVideoWorkspaceTypingChange(change.change);
+    if (!parsedTyping) throw new Error('Invalid typing capture.');
     const document = replayReviewHistory(
       workspace.history,
       workspace.cursor,
       workspace.source,
       reviewDocumentBaseline(workspace)
     );
-    workspace = prepareVideoWorkspaceTyping(workspace, document, change.change);
+    workspace = prepareVideoWorkspaceTyping(workspace, document, parsedTyping);
   } else if (change.kind === 'advanced') {
     const next = parseVideoWorkspace({ ...workspace, advanced: change.advanced });
     if (!next) throw new Error('Invalid review state');
@@ -160,10 +166,35 @@ export function applyLocalReviewChange(
     ) {
       throw new Error('Review draft is unavailable');
     }
+    const parsedOp = parseReviewOperation(change.operation, workspace.source.duration);
+    if (!parsedOp) throw new Error('Invalid review workspace');
+    const canonicalOp =
+      parsedOp.target === 'edit' ||
+      parsedOp.target === 'editBatch' ||
+      parsedOp.target === 'timelineDeleteBatch'
+        ? { ...parsedOp, ...CANONICAL_REVIEW_EDIT_FLAGS }
+        : parsedOp;
+    const compactOp =
+      canonicalOp.target === 'advancedContent'
+        ? createReviewAdvancedContentOperation(canonicalOp)
+        : null;
     const operation =
-      change.operation.target === 'edit'
-        ? { ...change.operation, ...CANONICAL_REVIEW_EDIT_FLAGS }
-        : change.operation;
+      compactOp?.target === 'sourceAudio'
+        ? (parseReviewOperation(compactOp, workspace.source.duration) ?? canonicalOp)
+        : canonicalOp;
+    if (
+      !change.consumeDraft &&
+      change.effectSnapshots === undefined &&
+      operation.target === 'advancedContent'
+    ) {
+      const fast = tryAdmitLocalAdvancedContentAppend({
+        workspace,
+        rawOperation: change.operation,
+        operation,
+      });
+      if (fast.status === 'invalid') throw new Error('Invalid review workspace');
+      if (fast.status === 'admitted') return { workspace: fast.workspace, draft };
+    }
     workspace = {
       ...withoutVideoWorkspaceTyping(workspace),
       ...(merged ? { effectSnapshots: merged } : {}),
@@ -176,5 +207,9 @@ export function applyLocalReviewChange(
     change.kind === 'history' ? workspace : pruneReviewAnnotationEffectSnapshots(workspace)
   );
   if (!parsed) throw new Error('Invalid review workspace');
-  return { workspace: compactVideoWorkspaceHistory(parsed).workspace, draft };
+  const compacted = compactVideoWorkspaceHistory(parsed).workspace;
+  if (compacted === parsed) return { workspace: parsed, draft };
+  const admitted = parseVideoWorkspace(compacted);
+  if (!admitted) throw new Error('Invalid review workspace');
+  return { workspace: admitted, draft };
 }

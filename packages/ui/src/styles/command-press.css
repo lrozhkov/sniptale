@@ -154,8 +154,15 @@ button.sniptale-glass-switch[data-command-press]:enabled[data-pressing='true'] {
   button[data-command-press]:focus-visible:not([data-focus-restoration='pointer']):where(
       :not([data-segment-face])
     ) {
-    outline: 2px solid var(--sniptale-color-accent) !important;
+    outline: 2px solid var(--sniptale-command-focus-ring-color, var(--sniptale-color-focus-ring));
     outline-offset: -2px;
+  }
+
+  [data-sniptale-input-modality='pointer'] button[data-command-press]:focus-visible,
+  :host([data-sniptale-input-modality='pointer']) button[data-command-press]:focus-visible,
+  button[data-command-press][data-focus-restoration='pointer']:focus-visible {
+    outline: none;
+    box-shadow: none;
   }
 }
 

@@ -4,6 +4,7 @@ import {
   BROWSER_ANNOTATION_SCHEMA_VERSION,
   type BrowserAnnotationCommentInput,
   type BrowserAnnotationFailedMutationRollbackPoint,
+  type BrowserAnnotationMutationFence,
   type BrowserAnnotationPropertyChange,
   type BrowserAnnotationPropertyChangesInput,
   type BrowserAnnotationSessionSnapshot,
@@ -23,31 +24,43 @@ const logger = createLogger({ namespace: 'ContentBrowserAnnotationSession' });
 type BrowserAnnotationListener = () => void;
 
 interface BrowserAnnotationRuntimeState {
+  designReviewFenceListeners: Set<BrowserAnnotationListener>;
+  designReviewFenceToken: symbol | null;
   domRecords: Map<number, BrowserDomAnnotationRecord>;
   frameOrders: Map<string, BrowserFrameAnnotationRecord>;
   knownTargets: Map<number, Element>;
   listeners: Set<BrowserAnnotationListener>;
   liveAnnotationIds: WeakMap<Element, number>;
-  markerNumbers: Map<Element, number>;
+  minMarkerNumber: number;
   nextAnnotationId: number;
   nextCreationOrder: number;
   nextMarkerNumber: number;
   revision: number;
+  propertyNotificationPending: boolean;
 }
 
 function createEmptyRuntimeState(): BrowserAnnotationRuntimeState {
   return {
+    designReviewFenceListeners: new Set(),
+    designReviewFenceToken: null,
     domRecords: new Map(),
     frameOrders: new Map(),
     knownTargets: new Map(),
     listeners: new Set(),
     liveAnnotationIds: new WeakMap(),
-    markerNumbers: new Map(),
+    minMarkerNumber: 1,
     nextAnnotationId: 1,
     nextCreationOrder: 1,
     nextMarkerNumber: 1,
     revision: 0,
+    propertyNotificationPending: false,
   };
+}
+
+function assertDesignReviewMutationNotFenced(state: BrowserAnnotationRuntimeState): void {
+  if (state.designReviewFenceToken !== null) {
+    throw new Error('Design Review mutations are fenced while a destructive clear is pending');
+  }
 }
 
 function cloneEvidence(evidence: BrowserAnnotationTargetEvidence): BrowserAnnotationTargetEvidence {
@@ -105,13 +118,33 @@ function createSnapshot(state: BrowserAnnotationRuntimeState): BrowserAnnotation
   };
 }
 
-function publish(state: BrowserAnnotationRuntimeState): void {
-  state.revision += 1;
+function notifyListeners(state: BrowserAnnotationRuntimeState): void {
+  state.propertyNotificationPending = false;
   state.listeners.forEach((listener) => {
     try {
       listener();
     } catch (error) {
       logger.error('Annotation session listener failed', error);
+    }
+  });
+}
+
+function publish(state: BrowserAnnotationRuntimeState, deferNotification = false): void {
+  // Snapshot/rollback revisions remain truthful even when a pointer gesture batches UI notifications.
+  state.revision += 1;
+  if (deferNotification) {
+    state.propertyNotificationPending = true;
+    return;
+  }
+  notifyListeners(state);
+}
+
+function notifyDesignReviewFenceListeners(state: BrowserAnnotationRuntimeState): void {
+  state.designReviewFenceListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch (error) {
+      logger.error('Annotation session fence listener failed', error);
     }
   });
 }
@@ -169,17 +202,27 @@ function hasDesignReviewEvidence(record: BrowserDomAnnotationRecord): boolean {
   );
 }
 
+function hasAnyDesignReviewRecord(state: BrowserAnnotationRuntimeState): boolean {
+  for (const record of state.domRecords.values()) {
+    if (hasDesignReviewEvidence(record)) return true;
+  }
+  return false;
+}
+
+function resetMarkerCounterIfEmpty(state: BrowserAnnotationRuntimeState): void {
+  if (!hasAnyDesignReviewRecord(state)) {
+    state.nextMarkerNumber = state.minMarkerNumber;
+  }
+}
+
 function syncDesignReviewMarker(
   state: BrowserAnnotationRuntimeState,
   record: BrowserDomAnnotationRecord
 ): void {
   if (hasDesignReviewEvidence(record)) {
     if (record.markerNumber === undefined) {
-      const target = state.knownTargets.get(record.annotationId);
-      const reserved = target ? state.markerNumbers.get(target) : undefined;
-      record.markerNumber = reserved ?? state.nextMarkerNumber;
-      if (reserved === undefined) state.nextMarkerNumber += 1;
-      if (target) state.markerNumbers.set(target, record.markerNumber);
+      record.markerNumber = state.nextMarkerNumber;
+      state.nextMarkerNumber += 1;
     }
     return;
   }
@@ -191,6 +234,7 @@ function setDesignReviewAction(
   state: BrowserAnnotationRuntimeState,
   input: BrowserDesignReviewActionInput
 ): void {
+  assertDesignReviewMutationNotFenced(state);
   const existingRecord = getRecordForTarget(state, input.target);
   if (!existingRecord && input.action === null) {
     return;
@@ -208,19 +252,18 @@ function setDesignReviewAction(
   }
   syncDesignReviewMarker(state, record);
   removeEmptyRecord(state, record);
+  resetMarkerCounterIfEmpty(state);
   publish(state);
 }
 
 function clearDesignReview(state: BrowserAnnotationRuntimeState, target: Element): void {
+  assertDesignReviewMutationNotFenced(state);
   const record = getRecordForTarget(state, target);
   if (!record) {
     return;
   }
 
-  const hasDesignReviewEvidence = Boolean(
-    record.comment || record.designReview || record.propertyChanges.length > 0
-  );
-  if (!hasDesignReviewEvidence) {
+  if (!hasDesignReviewEvidence(record) && record.markerNumber === undefined) {
     return;
   }
 
@@ -229,7 +272,41 @@ function clearDesignReview(state: BrowserAnnotationRuntimeState, target: Element
   delete record.markerNumber;
   record.propertyChanges = [];
   removeEmptyRecord(state, record);
+  resetMarkerCounterIfEmpty(state);
   publish(state);
+}
+
+function clearAllDesignReview(state: BrowserAnnotationRuntimeState): boolean {
+  assertDesignReviewMutationNotFenced(state);
+  let changed = false;
+  for (const record of [...state.domRecords.values()]) {
+    if (!hasDesignReviewEvidence(record) && record.markerNumber === undefined) {
+      continue;
+    }
+    delete record.comment;
+    delete record.designReview;
+    delete record.markerNumber;
+    record.propertyChanges = [];
+    removeEmptyRecord(state, record);
+    changed = true;
+  }
+  if (state.minMarkerNumber !== 1 || state.nextMarkerNumber !== 1) {
+    state.minMarkerNumber = 1;
+    state.nextMarkerNumber = 1;
+    changed = true;
+  }
+  if (changed) {
+    publish(state);
+  }
+  return changed;
+}
+
+function setMarkerNumberFloor(state: BrowserAnnotationRuntimeState, floor: number): void {
+  const normalized = Number.isFinite(floor) ? Math.max(1, Math.floor(floor)) : 1;
+  state.minMarkerNumber = normalized;
+  if (!hasAnyDesignReviewRecord(state) || state.nextMarkerNumber < normalized) {
+    state.nextMarkerNumber = normalized;
+  }
 }
 
 function declarationValuesEqual(
@@ -268,8 +345,10 @@ function normalizePropertyChanges(
 
 function recordPropertyChanges(
   state: BrowserAnnotationRuntimeState,
-  input: BrowserAnnotationPropertyChangesInput
+  input: BrowserAnnotationPropertyChangesInput,
+  deferNotification = false
 ): void {
+  assertDesignReviewMutationNotFenced(state);
   const existingRecord = getRecordForTarget(state, input.target);
   let nextChanges = existingRecord?.propertyChanges.map(clonePropertyChange) ?? [];
 
@@ -298,7 +377,8 @@ function recordPropertyChanges(
   record.propertyChanges = nextChanges;
   syncDesignReviewMarker(state, record);
   removeEmptyRecord(state, record);
-  publish(state);
+  resetMarkerCounterIfEmpty(state);
+  publish(state, deferNotification);
 }
 
 function applyTextChange(
@@ -372,6 +452,7 @@ function setComment(
   state: BrowserAnnotationRuntimeState,
   input: BrowserAnnotationCommentInput
 ): number | null {
+  assertDesignReviewMutationNotFenced(state);
   const comment = input.comment.trim() === '' ? '' : input.comment;
   const existingRecord = getRecordForTarget(state, input.target);
   if (!existingRecord && comment === '') {
@@ -387,6 +468,7 @@ function setComment(
     delete record.comment;
     syncDesignReviewMarker(state, record);
     removeEmptyRecord(state, record);
+    resetMarkerCounterIfEmpty(state);
     publish(state);
     return null;
   }
@@ -464,22 +546,36 @@ function applySnapshot(
     allocatorMode === 'exact' ? captured : Math.max(current, captured);
   const nextAnnotationId = resolveAllocator(state.nextAnnotationId, snapshot.nextAnnotationId);
   const nextCreationOrder = resolveAllocator(state.nextCreationOrder, snapshot.nextCreationOrder);
-  const nextMarkerNumber = resolveAllocator(state.nextMarkerNumber, snapshot.nextMarkerNumber);
-  if (allocatorMode === 'exact') {
-    for (const [target, marker] of state.markerNumbers) {
-      if (marker >= nextMarkerNumber) state.markerNumbers.delete(target);
-    }
-  }
   const nextRecords = new Map(
     snapshot.domRecords.map((record) => [record.annotationId, cloneDomRecord(record)])
   );
+  let snapshotHasReview = false;
+  let maxSnapshotMarker = 0;
+  for (const record of nextRecords.values()) {
+    if (hasDesignReviewEvidence(record)) {
+      snapshotHasReview = true;
+    }
+    if (record.markerNumber !== undefined && record.markerNumber > maxSnapshotMarker) {
+      maxSnapshotMarker = record.markerNumber;
+    }
+  }
+  const nextMarkerNumber =
+    allocatorMode === 'exact'
+      ? Math.max(snapshot.nextMarkerNumber, maxSnapshotMarker + 1)
+      : snapshotHasReview
+        ? Math.max(
+            state.nextMarkerNumber,
+            snapshot.nextMarkerNumber,
+            state.minMarkerNumber,
+            maxSnapshotMarker + 1
+          )
+        : Math.max(state.minMarkerNumber, snapshot.nextMarkerNumber);
   const nextLiveAnnotationIds = new WeakMap<Element, number>();
 
   nextRecords.forEach((record) => {
     const target = state.knownTargets.get(record.annotationId);
     if (target) {
       nextLiveAnnotationIds.set(target, record.annotationId);
-      if (record.markerNumber !== undefined) state.markerNumbers.set(target, record.markerNumber);
     }
   });
 
@@ -498,6 +594,28 @@ export function createBrowserAnnotationSession() {
   const rollbackAuthority = Symbol('BrowserAnnotationFailedMutationRollback');
 
   return {
+    acquireDesignReviewMutationFence: (): BrowserAnnotationMutationFence | null => {
+      if (state.designReviewFenceToken !== null) {
+        return null;
+      }
+      const token = Symbol('BrowserAnnotationDesignReviewFence');
+      state.designReviewFenceToken = token;
+      notifyDesignReviewFenceListeners(state);
+      return {
+        scope: 'design-review',
+        release: () => {
+          if (state.designReviewFenceToken === token) {
+            state.designReviewFenceToken = null;
+            notifyDesignReviewFenceListeners(state);
+          }
+        },
+      };
+    },
+    isDesignReviewMutationFenced: (): boolean => state.designReviewFenceToken !== null,
+    subscribeDesignReviewMutationFence: (listener: BrowserAnnotationListener): (() => void) => {
+      state.designReviewFenceListeners.add(listener);
+      return () => state.designReviewFenceListeners.delete(listener);
+    },
     /** Rebinds accepted recovery evidence to this document without allocating new annotation identities. */
     rebindTargets(resolve: (record: BrowserDomAnnotationRecord) => Element | null): void {
       for (const record of state.domRecords.values()) {
@@ -510,7 +628,9 @@ export function createBrowserAnnotationSession() {
     applySnapshot: (snapshot: BrowserAnnotationSessionSnapshot): void =>
       applySnapshot(state, snapshot),
     captureSnapshot: (): BrowserAnnotationSessionSnapshot => createSnapshot(state),
+    clearAllDesignReview: (): boolean => clearAllDesignReview(state),
     clearDesignReview: (target: Element): void => clearDesignReview(state, target),
+    setMarkerNumberFloor: (floor: number): void => setMarkerNumberFloor(state, floor),
     captureFailedMutationRollbackPoint: (): BrowserAnnotationFailedMutationRollbackPoint => ({
       authority: rollbackAuthority,
       revision: state.revision,
@@ -527,8 +647,13 @@ export function createBrowserAnnotationSession() {
       ...createSnapshot(state),
       revision: state.revision,
     }),
-    recordPropertyChanges: (input: BrowserAnnotationPropertyChangesInput): void =>
-      recordPropertyChanges(state, input),
+    recordPropertyChanges: (
+      input: BrowserAnnotationPropertyChangesInput,
+      options?: { deferNotification: boolean }
+    ): void => recordPropertyChanges(state, input, options?.deferNotification),
+    flushDeferredPropertyChangeNotifications: (): void => {
+      if (state.propertyNotificationPending) notifyListeners(state);
+    },
     setTextMarkers: (input: TextMarkersInput): void => setTextMarkerGroups(state, [input]),
     setTextMarkerGroups: (inputs: readonly TextMarkersInput[]): void =>
       setTextMarkerGroups(state, inputs),
@@ -537,9 +662,11 @@ export function createBrowserAnnotationSession() {
     recordTextChanges: (inputs: BrowserAnnotationTextChangesInput): void =>
       recordTextChanges(state, inputs),
     resetForDocument: (): void => {
-      const listeners = state.listeners;
-      Object.assign(state, createEmptyRuntimeState(), { listeners });
+      const { designReviewFenceListeners, listeners } = state;
+      const wasFenced = state.designReviewFenceToken !== null;
+      Object.assign(state, createEmptyRuntimeState(), { designReviewFenceListeners, listeners });
       publish(state);
+      if (wasFenced) notifyDesignReviewFenceListeners(state);
     },
     rollbackFailedMutation: (point: BrowserAnnotationFailedMutationRollbackPoint): boolean => {
       if (point.authority !== rollbackAuthority) {

@@ -87,6 +87,7 @@ function planSimplifyTransaction(
 class ContentSimplifyRuntimeOwner implements ContentSimplifyRuntime {
   private readonly session: DrawingSession;
   private readonly deps: ContentSimplifyDependencies;
+  private readonly onCreationSettled: (() => void) | undefined;
   private readonly compute: ReturnType<typeof createSimplifyComputeClient>;
   private readonly unsubscribe: () => void;
   private readonly listeners = new Set<() => void>();
@@ -106,9 +107,14 @@ class ContentSimplifyRuntimeOwner implements ContentSimplifyRuntime {
     activeTool: ReturnType<DrawingSession['getSnapshot']>['activeTool'];
   } | null = null;
 
-  constructor(session: DrawingSession, deps: ContentSimplifyDependencies) {
+  constructor(
+    session: DrawingSession,
+    deps: ContentSimplifyDependencies,
+    options?: { onCreationSettled?: () => void }
+  ) {
     this.session = session;
     this.deps = deps;
+    this.onCreationSettled = options?.onCreationSettled;
     this.compute = createSimplifyComputeClient(deps);
     this.unsubscribe = this.session.subscribe(() => {
       const current = new Map(
@@ -139,6 +145,7 @@ class ContentSimplifyRuntimeOwner implements ContentSimplifyRuntime {
     this.generation += 1;
     this.pending = null;
     this.compute.cancel();
+    this.onCreationSettled?.();
     this.publish();
   };
   private commitObjects(accepted: DrawingObject[], creating: boolean): void {
@@ -164,6 +171,7 @@ class ContentSimplifyRuntimeOwner implements ContentSimplifyRuntime {
     if (this.disposed || objects.length === 0) return;
     if (objects.some(isSimplifyRegionTooSmall)) {
       this.feedback = 'too-small';
+      this.onCreationSettled?.();
       this.publish();
       return;
     }
@@ -173,7 +181,10 @@ class ContentSimplifyRuntimeOwner implements ContentSimplifyRuntime {
       append,
       anchors
     );
-    if (!plan) return;
+    if (!plan) {
+      this.onCreationSettled?.();
+      return;
+    }
     const { baselines, creating } = plan;
     const convertingBlur =
       objects.length === 1 &&
@@ -226,6 +237,7 @@ class ContentSimplifyRuntimeOwner implements ContentSimplifyRuntime {
     } finally {
       if (current()) {
         this.pending = null;
+        this.onCreationSettled?.();
         this.publish();
       }
     }
@@ -324,6 +336,7 @@ class ContentSimplifyRuntimeOwner implements ContentSimplifyRuntime {
         return;
       if (!this.preparationValid?.()) {
         this.feedback = 'no-source';
+        this.onCreationSettled?.();
         this.publish();
         return;
       }
@@ -339,11 +352,13 @@ class ContentSimplifyRuntimeOwner implements ContentSimplifyRuntime {
         !preparation.signal.aborted
       ) {
         this.feedback = 'no-source';
+        this.onCreationSettled?.();
         this.publish();
       }
     } finally {
       if (this.preparing?.token === preparation) {
         this.preparing = null;
+        this.onCreationSettled?.();
         this.publish();
       }
     }
@@ -416,7 +431,8 @@ class ContentSimplifyRuntimeOwner implements ContentSimplifyRuntime {
 /** Owns disposable async work; only decoded, current results enter one drawing history step. */
 export function createContentSimplifyRuntime(
   session: DrawingSession,
-  deps: ContentSimplifyDependencies
+  deps: ContentSimplifyDependencies,
+  options?: { onCreationSettled?: () => void }
 ): ContentSimplifyRuntime {
-  return new ContentSimplifyRuntimeOwner(session, deps);
+  return new ContentSimplifyRuntimeOwner(session, deps, options);
 }

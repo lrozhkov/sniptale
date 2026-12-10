@@ -17,6 +17,7 @@ export function useCalloutPresetEditorDraft(args: {
   const [content, setContent] = useState<CalloutPreset['content']>(args.source.content);
   const [placement, setPlacement] = useState<CalloutPreset['placement']>(args.source.placement);
   const [style, setStyle] = useState<CalloutVisualStyle | null>(null);
+  const [initialSnapshot, setInitialSnapshot] = useState<string | null>(null);
   const wasOpenRef = useRef(false);
   const sourceIdRef = useRef<string | null>(null);
 
@@ -26,10 +27,9 @@ export function useCalloutPresetEditorDraft(args: {
     wasOpenRef.current = args.isOpen;
     if (!args.isOpen || (!didOpen && !sourceChanged)) return;
     sourceIdRef.current = args.source.id;
-    setName(getCalloutPresetDisplayName(args.source, args.locale));
-    setNameTouched(false);
-    setContent({ ...args.source.content });
-    setPlacement({
+    const nextName = getCalloutPresetDisplayName(args.source, args.locale);
+    const nextContent = { ...args.source.content };
+    const nextPlacement: CalloutPreset['placement'] = {
       ...args.source.placement,
       ...(args.source.placement.connectorAttachments
         ? {
@@ -39,11 +39,30 @@ export function useCalloutPresetEditorDraft(args: {
             },
           }
         : {}),
-    });
-    setStyle(cloneCalloutVisualStyle(args.source.style));
+    };
+    const nextStyle = cloneCalloutVisualStyle(args.source.style);
+    setName(nextName);
+    setNameTouched(false);
+    setContent(nextContent);
+    setPlacement(nextPlacement);
+    setStyle(nextStyle);
+    setInitialSnapshot(
+      JSON.stringify({
+        content: nextContent,
+        name: nextName,
+        placement: nextPlacement,
+        style: nextStyle,
+      })
+    );
   }, [args.isOpen, args.locale, args.source]);
 
+  const hasUnsavedChanges =
+    style !== null &&
+    initialSnapshot !== null &&
+    JSON.stringify({ content, name, placement, style }) !== initialSnapshot;
+
   return {
+    hasUnsavedChanges,
     name,
     placement,
     preset: style

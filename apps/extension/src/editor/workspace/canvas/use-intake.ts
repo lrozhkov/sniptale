@@ -34,9 +34,9 @@ function runImageFileAction(
   file: File
 ) {
   if (props.hasImage) {
-    fireAndReportEditorAction(`canvas-insert-image-${source}`, () =>
-      insertEditorImageFromFile(props.controller, file)
-    );
+    fireAndReportEditorAction(`canvas-insert-image-${source}`, async () => {
+      await insertEditorImageFromFile(props.controller, file);
+    });
     return;
   }
 

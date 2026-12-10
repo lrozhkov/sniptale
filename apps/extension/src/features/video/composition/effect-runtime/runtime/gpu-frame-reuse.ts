@@ -5,7 +5,8 @@ import {
   verifyRuntimeAnimationSource,
 } from '../../../../../contracts/effect-runtime/animation';
 import { createEffectRuntimeGpuContentKey } from './gpu-frame-content';
-import { prepareEffectRuntimeGpuFramePlans } from './gpu-driver';
+import { prepareEffectRuntimeGpuFrameBatch, prepareEffectRuntimeGpuFramePlans } from './gpu-driver';
+import { EffectRuntimeFrameError } from './frame-error';
 import {
   EFFECT_RUNTIME_RESOURCE_LIMITS,
   assertEffectRasterDimensions,
@@ -16,21 +17,37 @@ import type { EffectRuntimeFramePlan, EffectRuntimeGpuPreparedFrame } from './ty
 type Preparation = Parameters<typeof prepareEffectRuntimeGpuFramePlans>[0];
 type Signature = { key: string; document: AnimationTemplate };
 type Entry = {
-  document: AnimationTemplate;
   frame: EffectRuntimeGpuPreparedFrame;
+  key: string | undefined;
   signature: string;
   source: string;
-  digest: string;
   bytes: number;
   readers: number;
   retired: boolean;
   released: boolean;
-  cache: NonNullable<EffectRuntimeGpuPreparedFrame['rasterCache']>;
+  cache: EffectRuntimeGpuPreparedFrame['rasterCache'];
 };
 
-/** Own completed Lottie pixels independently of frame placement, requests and GPU readers. */
+type Batch = { controller: AbortController; flights: Flight[] };
+type Flight = {
+  plan: EffectRuntimeFramePlan;
+  signature: Signature | null;
+  key: string | undefined;
+  batch: Batch;
+  interests: number;
+  settled: boolean;
+  entry?: Entry;
+  result: PromiseWithResolvers<Entry>;
+};
+
+/** Own submitted and completed canonical pixels independently of frame placement and consumer cancellation. */
 export function createEffectRuntimeGpuFrameReuse() {
   const entries = new Map<string, Entry>();
+  const live = new Map<string, Entry>();
+  const flights = new Map<string, Flight>();
+  const batches = new Set<Batch>();
+  const desired = new Map<string, { sequence: number; key: string | undefined }>();
+  let sequence = 0;
   const documents = new Map<
     string,
     { source: string; digest: string; document: AnimationTemplate }
@@ -48,6 +65,7 @@ export function createEffectRuntimeGpuFrameReuse() {
   const finish = (entry: Entry) => {
     if (!entry.retired || entry.readers || entry.released) return;
     entry.released = true;
+    if (entry.key !== undefined && live.get(entry.key) === entry) live.delete(entry.key);
     entry.frame.dispose();
   };
   const retire = (id: string) => {
@@ -58,8 +76,13 @@ export function createEffectRuntimeGpuFrameReuse() {
     entry.retired = true;
     finish(entry);
   };
+  const retiredContext = () => new Error('EFFECT_RUNTIME_GPU_FRAME_REUSE_CONTEXT_RETIRED');
   const clear = () => {
+    for (const batch of batches) batch.controller.abort(retiredContext());
+    flights.clear();
+    desired.clear();
     for (const id of entries.keys()) retire(id);
+    live.clear();
     documents.clear();
   };
   const borrow = (entry: Entry, plan: EffectRuntimeFramePlan): EffectRuntimeGpuPreparedFrame => {
@@ -68,7 +91,7 @@ export function createEffectRuntimeGpuFrameReuse() {
       entry.readers--;
       finish(entry);
     });
-    const { bitmapBounds: _bounds, ...frame } = entry.frame;
+    const { bitmapBounds: _bounds, rasterCache: _cache, ...frame } = entry.frame;
     return {
       ...frame,
       effectInstanceId: plan.effectInstanceId,
@@ -76,7 +99,7 @@ export function createEffectRuntimeGpuFrameReuse() {
       target: plan.target,
       kind: plan.kind,
       ...(plan.bitmapBounds ? { bitmapBounds: plan.bitmapBounds } : {}),
-      rasterCache: entry.cache,
+      ...(entry.cache ? { rasterCache: entry.cache } : {}),
       ...lifetime,
     };
   };
@@ -144,6 +167,166 @@ export function createEffectRuntimeGpuFrameReuse() {
       ]),
     };
   };
+  const retireForBudget = (bytes: number, count: number) => {
+    while (
+      entries.size + count > EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterEntries ||
+      retainedBytes + bytes > EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterBytes
+    ) {
+      const oldest = entries.keys().next().value;
+      if (oldest === undefined) return;
+      retire(oldest);
+    }
+  };
+  const rasterBytes = (plan: EffectRuntimeFramePlan) =>
+    assertEffectRasterDimensions(plan.renderDimensions.width, plan.renderDimensions.height) * 4;
+  const flightKey = (plan: EffectRuntimeFramePlan, content: Signature | null) =>
+    content === null ? undefined : JSON.stringify([plan.effectInstanceId, content.key]);
+  const forgetFlight = (flight: Flight) => {
+    if (flight.key !== undefined && flights.get(flight.key) === flight) flights.delete(flight.key);
+  };
+  const rejectFlight = (flight: Flight, error: unknown) => {
+    if (flight.settled) return;
+    flight.settled = true;
+    forgetFlight(flight);
+    flight.result.reject(error);
+  };
+  const checkRuntime = (expectedExecutor: Preparation['executor'], expectedContext: object) => {
+    if (
+      disposed ||
+      executor !== expectedExecutor ||
+      context !== expectedContext ||
+      expectedExecutor.gpuFrameReuseContext !== expectedContext
+    )
+      throw retiredContext();
+  };
+  const acceptFlight = (flight: Flight, frame: EffectRuntimeGpuPreparedFrame) => {
+    const { plan, signature: content, key } = flight;
+    if (flight.interests === 0 || flight.batch.controller.signal.aborted) {
+      frame.dispose();
+      rejectFlight(
+        flight,
+        flight.batch.controller.signal.reason ??
+          new DOMException('Raster interest ended.', 'AbortError')
+      );
+      return;
+    }
+    const bytes =
+      assertEffectRasterDimensions(frame.width, frame.height) * 4 + plan.documentSource.length * 2;
+    const retained =
+      content !== null &&
+      frame.source instanceof ImageBitmap &&
+      desired.get(plan.effectInstanceId)?.key === key &&
+      bytes <= EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterBytes;
+    if (retained) {
+      retire(plan.effectInstanceId);
+      retireForBudget(bytes, 1);
+      identity ??= crypto.randomUUID();
+    }
+    const entry: Entry = {
+      frame,
+      key: frame.source instanceof ImageBitmap ? key : undefined,
+      signature: content?.key ?? '',
+      source: plan.documentSource,
+      bytes,
+      // Hold one borrow until all waiting consumers take their own view or cancel.
+      readers: 1,
+      retired: !retained,
+      released: false,
+      cache: retained
+        ? { key: `effect-content:${identity}:${plan.effectInstanceId}`, revision: {} }
+        : frame.rasterCache,
+    };
+    if (entry.key !== undefined) live.set(entry.key, entry);
+    if (retained) {
+      entries.set(plan.effectInstanceId, entry);
+      retainedBytes += bytes;
+    }
+    flight.entry = entry;
+    flight.settled = true;
+    forgetFlight(flight);
+    flight.result.resolve(entry);
+  };
+  const joinFlight = async (
+    flight: Flight,
+    plan: EffectRuntimeFramePlan,
+    signal: AbortSignal,
+    check: () => void
+  ) => {
+    flight.interests++;
+    let joined = true;
+    const leave = () => {
+      if (!joined) return;
+      joined = false;
+      if (--flight.interests !== 0) return;
+      if (flight.entry) {
+        flight.entry.readers--;
+        finish(flight.entry);
+      } else if (
+        !flight.settled &&
+        flight.batch.flights.every((work) => work.settled || !work.interests)
+      ) {
+        flight.batch.controller.abort(signal.reason);
+      }
+    };
+    signal.addEventListener('abort', leave, { once: true });
+    try {
+      const entry = await flight.result.promise;
+      check();
+      return borrow(entry, plan);
+    } catch (error) {
+      signal.throwIfAborted();
+      throw error;
+    } finally {
+      signal.removeEventListener('abort', leave);
+      leave();
+    }
+  };
+  const startBatch = (batch: Batch, args: Preparation, expectedContext: object) => {
+    if (!batch.flights.length) return;
+    batches.add(batch);
+    const byInstance = new Map(
+      batch.flights.map((flight) => [flight.plan.effectInstanceId, flight])
+    );
+    const admitted = new Map(args.documents);
+    for (const { plan, signature: content } of batch.flights)
+      if (content)
+        admitted.set(plan.effectInstanceId, {
+          source: plan.documentSource,
+          sha256: plan.documentSha256,
+          document: content.document,
+        });
+    void prepareEffectRuntimeGpuFrameBatch(
+      {
+        ...args,
+        plans: batch.flights.map(({ plan }) => plan),
+        documents: admitted,
+        signal: batch.controller.signal,
+      },
+      (frame) => {
+        checkRuntime(args.executor, expectedContext);
+        const flight = byInstance.get(frame.effectInstanceId);
+        if (!flight) throw new Error('EFFECT_RUNTIME_GPU_FRAME_MISSING');
+        acceptFlight(flight, frame);
+      },
+      (plan) => {
+        const flight = byInstance.get(plan.effectInstanceId);
+        if (flight?.interests) return true;
+        if (flight) rejectFlight(flight, new DOMException('Raster interest ended.', 'AbortError'));
+        return false;
+      }
+    )
+      .then(
+        () => {
+          for (const flight of batch.flights)
+            if (!flight.settled)
+              rejectFlight(flight, new Error('EFFECT_RUNTIME_GPU_FRAME_MISSING'));
+        },
+        (error: unknown) => {
+          for (const flight of batch.flights) rejectFlight(flight, error);
+        }
+      )
+      .finally(() => batches.delete(batch));
+  };
   return {
     async prepare(args: Preparation): Promise<ReadonlyMap<string, EffectRuntimeGpuPreparedFrame>> {
       if (disposed) throw new Error('EFFECT_RUNTIME_GPU_FRAME_REUSE_DISPOSED');
@@ -163,91 +346,104 @@ export function createEffectRuntimeGpuFrameReuse() {
         executor = args.executor;
         context = nextContext;
       }
+      const requestSequence = ++sequence;
       const active = new Set(args.plans.map((plan) => plan.effectInstanceId));
       for (const id of documents.keys()) if (!active.has(id)) documents.delete(id);
       const views = new Map<string, EffectRuntimeGpuPreparedFrame>();
-      const signatures = new Map<string, Signature | null>();
-      const missing: EffectRuntimeFramePlan[] = [];
-      const transferred = new Set<EffectRuntimeGpuPreparedFrame>();
-      let fresh: ReadonlyMap<string, EffectRuntimeGpuPreparedFrame> | undefined;
-      const checkContext = () => {
+      const check = () => {
         signal.throwIfAborted();
-        const actual = args.executor.gpuFrameReuseContext;
-        if (executor !== args.executor || context !== nextContext || actual !== nextContext)
-          throw new Error('EFFECT_RUNTIME_GPU_FRAME_REUSE_CONTEXT_RETIRED');
+        checkRuntime(args.executor, nextContext);
       };
+      const prepared: {
+        plan: EffectRuntimeFramePlan;
+        content: Signature | null;
+        key: string | undefined;
+      }[] = [];
+      for (const plan of args.plans) {
+        const content = await signature(plan, args.documents);
+        check();
+        prepared.push({ plan, content, key: flightKey(plan, content) });
+      }
+      const batch: Batch = { controller: new AbortController(), flights: [] };
+      let failure: unknown;
+      let failed = false;
+      const pending: Promise<void>[] = [];
       try {
-        for (const plan of args.plans) {
-          const key = await signature(plan, args.documents);
-          checkContext();
-          signatures.set(plan.effectInstanceId, key);
-          const entry = entries.get(plan.effectInstanceId);
-          if (key !== null && entry?.signature === key.key && entry.source === plan.documentSource)
+        for (const { plan, content, key } of prepared) {
+          const last = desired.get(plan.effectInstanceId);
+          const current = !last || last.sequence <= requestSequence;
+          if (current) desired.set(plan.effectInstanceId, { sequence: requestSequence, key });
+          const entry = key === undefined ? undefined : live.get(key);
+          if (
+            content !== null &&
+            entry?.signature === content.key &&
+            entry.source === plan.documentSource
+          ) {
             views.set(plan.effectInstanceId, borrow(entry, plan));
-          else missing.push(plan);
-        }
-        if (missing.length) {
-          // Old GPU readers keep their leases; unused completed pixels do not consume miss headroom.
-          for (const plan of missing) retire(plan.effectInstanceId);
-          for (const [id, entry] of entries) if (!entry.readers) retire(id);
-          fresh = await prepareEffectRuntimeGpuFramePlans({
-            ...args,
-            plans: missing,
-            signal,
-            documents: new Map(
-              [...documents].map(([id, value]) => [
-                id,
-                {
-                  source: value.source,
-                  sha256: value.digest,
-                  document: value.document,
-                },
-              ])
-            ),
-          });
-          checkContext();
-          for (const plan of missing) {
-            const frame = fresh.get(plan.effectInstanceId);
-            if (!frame) throw new Error('EFFECT_RUNTIME_GPU_FRAME_MISSING');
-            const key = signatures.get(plan.effectInstanceId);
-            if (key === null || key === undefined || !(frame.source instanceof ImageBitmap)) {
-              views.set(plan.effectInstanceId, frame);
-              transferred.add(frame);
-              continue;
-            }
-            // Frozen metadata follows the existing entry lifetime and shares its bounded cache budget.
-            const bytes =
-              assertEffectRasterDimensions(frame.width, frame.height) * 4 +
-              plan.documentSource.length * 2;
-            while (
-              entries.size >= EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterEntries ||
-              retainedBytes + bytes > EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterBytes
-            ) {
-              const oldest = entries.keys().next().value;
-              if (oldest === undefined) throw new Error('EFFECT_RUNTIME_GPU_FRAME_REUSE_BUDGET');
-              retire(oldest);
-            }
-            retire(plan.effectInstanceId);
-            identity ??= crypto.randomUUID();
-            const entry: Entry = {
-              frame,
-              signature: key.key,
-              document: key.document,
-              source: plan.documentSource,
-              digest: plan.documentSha256,
-              bytes,
-              readers: 0,
-              retired: false,
-              released: false,
-              cache: { key: `effect-content:${identity}:${plan.effectInstanceId}`, revision: {} },
-            };
-            entries.set(plan.effectInstanceId, entry);
-            retainedBytes += bytes;
-            transferred.add(frame);
-            views.set(plan.effectInstanceId, borrow(entry, plan));
+            continue;
           }
+          if (current) retire(plan.effectInstanceId);
+          let flight = key === undefined ? undefined : flights.get(key);
+          if (
+            !flight ||
+            flight.batch.controller.signal.aborted ||
+            flight.plan.documentSource !== plan.documentSource
+          ) {
+            flight = {
+              plan,
+              signature: content,
+              key,
+              batch,
+              interests: 0,
+              settled: false,
+              result: Promise.withResolvers<Entry>(),
+            };
+            batch.flights.push(flight);
+            if (key !== undefined) flights.set(key, flight);
+          }
+          pending.push(
+            joinFlight(flight, plan, signal, check).then(
+              (view) => {
+                views.set(plan.effectInstanceId, view);
+              },
+              (error: unknown) => {
+                if (
+                  !failed ||
+                  (failure instanceof EffectRuntimeFrameError &&
+                    failure.code === 'circuitOpen' &&
+                    error instanceof EffectRuntimeFrameError &&
+                    error.code !== 'circuitOpen')
+                ) {
+                  failed = true;
+                  failure = error;
+                }
+              }
+            )
+          );
         }
-        checkContext();
+        // Keep other useful completed resources unless actual incoming bytes or entries need their budget.
+        const cacheable = batch.flights.filter(({ signature }) => signature !== null);
+        retireForBudget(
+          cacheable.reduce(
+            (bytes, { plan }) => bytes + rasterBytes(plan) + plan.documentSource.length * 2,
+            0
+          ),
+          cacheable.length
+        );
+        startBatch(batch, args, nextContext);
+        await Promise.all(pending);
+        if (failed) throw failure;
+        check();
+        const bitmapBytes = [...views.values()].reduce(
+          (bytes, frame) =>
+            bytes +
+            (frame.source instanceof ImageBitmap
+              ? assertEffectRasterDimensions(frame.width, frame.height) * 4
+              : 0),
+          0
+        );
+        if (bitmapBytes > EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterBytes)
+          throw new Error('EFFECT_RUNTIME_GPU_FRAME_REUSE_BUDGET');
         return new Map(
           args.plans.map((plan) => {
             const frame = views.get(plan.effectInstanceId);
@@ -256,8 +452,10 @@ export function createEffectRuntimeGpuFrameReuse() {
           })
         );
       } catch (error) {
+        // Registration failures before physical submission must settle the claimed interests.
+        if (!batches.has(batch)) for (const flight of batch.flights) rejectFlight(flight, error);
+        await Promise.all(pending);
         for (const frame of views.values()) frame.dispose();
-        for (const frame of fresh?.values() ?? []) if (!transferred.has(frame)) frame.dispose();
         throw error;
       }
     },

@@ -15,6 +15,9 @@ import { createQuickEditWebcam } from '../../../features/video/review/advanced/w
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { encodePortableReviewAssetRefs } from '../../../composition/persistence/review-workspaces/asset-refs';
 import {
+  applyReviewOperation,
+  CANONICAL_REVIEW_EDIT_FLAGS,
+  createReviewTimelineDeleteOperation,
   replayReviewHistory,
   reviewAdvancedContentBaseline,
 } from '../../../features/video/review/document';
@@ -924,88 +927,156 @@ it('roundtrips Style favicons in video project asset and export reviews', async 
   ).toBe(favicon);
 });
 
-it('refuses inline, missing, and unused Style favicon objects on decode', async () => {
-  const base = recordingMetadata();
-  const metadata = {
-    ...base,
-    videoReview: {
-      ...base.videoReview,
-      workspace: {
-        ...base.videoReview.workspace,
-        history: [],
-        advanced: {
-          ...createQuickEditAdvancedState(),
-          sourceStyles: [sourceStyle('style-only', 0, 1, header)],
-        },
-      },
-    },
-  };
-  const encoded = await encodeBackupMetadata(inventory(metadata), 1);
-  const payload = await encoded.item.load();
-  if (
-    typeof payload.metadata !== 'object' ||
-    payload.metadata === null ||
-    Array.isArray(payload.metadata)
-  )
-    throw new Error('Missing fixture transport');
-  const payloadId = payload.metadata['payloadObjectId']!;
-  const faviconIds = payload.metadata['faviconObjectIds']!;
-  const rootIndex = payload.objects.findIndex((item) => item.ref.objectId === payloadId);
-  const rootText = await readArchiveRootObjectSource(payload.objects[rootIndex]!).then((blob) =>
-    blob.text()
-  );
-  expect(rootText).not.toContain('data:');
-  expect(rootText).toContain('faviconObjectId');
-
-  const decodeWithRoot = async (nextRoot: unknown, faviconObjectIds = faviconIds) => {
-    const rootBlob = new Blob([JSON.stringify(nextRoot)], { type: 'application/json' });
-    const objects = payload.objects.map((item, index) =>
-      index === rootIndex ? { blob: rootBlob, ref: { ...item.ref, size: rootBlob.size } } : item
-    );
-    const reader = {
-      entry: (path: string) => {
-        const found = objects.find((item) => item.ref.path === path);
-        return found
-          ? {
-              path,
-              size: found.ref.size,
-              compressedSize: found.ref.size,
-              crc32: 0,
-              directory: false,
-              text: async () => (await readArchiveRootObjectSource(found)).text(),
-              pipeTo: async (destination: WritableStream<Uint8Array>) =>
-                (await readArchiveRootObjectSource(found)).stream().pipeTo(destination),
-            }
-          : null;
-      },
-      entries: () => [],
-      close: async () => {},
+it.each(['advanced', 'before', 'after'] as const)(
+  'validates Style favicon transport in %s',
+  async (slot) => {
+    const base = recordingMetadata();
+    const advanced = createQuickEditAdvancedState();
+    const empty = reviewAdvancedContentBaseline(advanced);
+    const withFavicon = {
+      ...empty,
+      sourceStyles: [sourceStyle('style-only', 0, 0.5, header)],
     };
-    return decodeBackupMetadata(reader, {
-      descriptor: encoded.item.descriptor,
-      metadata: { payloadObjectId: payloadId!, faviconObjectIds },
-      objects: objects.map((item) => item.ref),
+    const cut = {
+      id: 'cut',
+      kind: 'cut',
+      start: 1,
+      end: 2,
+      requestedStart: 1,
+      requestedEnd: 2,
+    } as const;
+    const workspace = base.videoReview.workspace;
+    const retained = {
+      ...withFavicon,
+      sourceStyles: [...withFavicon.sourceStyles, sourceStyle('removed', 0.5, 1, header)],
+    };
+    const baseline = {
+      annotations: [],
+      edits: [cut],
+      canvasComments: [],
+      advancedContent: retained,
+    };
+    const initial = replayReviewHistory([], 0, workspace.source, baseline);
+    const projected = applyReviewOperation(
+      initial,
+      {
+        id: 'preview-delete',
+        at: 2,
+        target: 'edit',
+        before: initial.edits[0]!,
+        after: null,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+      workspace.source
+    );
+    const mixed = createReviewTimelineDeleteOperation({
+      id: 'mixed-delete',
+      at: 2,
+      edits: initial.edits,
+      before: projected.advancedContent,
+      after: {
+        ...projected.advancedContent,
+        sourceStyles:
+          slot === 'after' ? (projected.advancedContent.sourceStyles?.slice(0, 1) ?? []) : [],
+      },
+    })!;
+    const metadata = {
+      ...base,
+      videoReview: {
+        ...base.videoReview,
+        workspace:
+          slot === 'advanced'
+            ? { ...workspace, history: [], advanced: { ...advanced, ...withFavicon } }
+            : {
+                ...workspace,
+                formatVersion: 2,
+                baseline,
+                history: [{ ...mixed, ...CANONICAL_REVIEW_EDIT_FLAGS }],
+                advanced: { ...advanced, ...retained },
+              },
+      },
+    };
+    const encoded = await encodeBackupMetadata(inventory(metadata), 1);
+    const payload = await encoded.item.load();
+    if (
+      typeof payload.metadata !== 'object' ||
+      payload.metadata === null ||
+      Array.isArray(payload.metadata)
+    )
+      throw new Error('Missing fixture transport');
+    const payloadId = payload.metadata['payloadObjectId']!;
+    const faviconIds = payload.metadata['faviconObjectIds']!;
+    const rootIndex = payload.objects.findIndex((item) => item.ref.objectId === payloadId);
+    const rootText = await readArchiveRootObjectSource(payload.objects[rootIndex]!).then((blob) =>
+      blob.text()
+    );
+
+    const decodeWithRoot = async (nextRoot: unknown) => {
+      const rootBlob = new Blob([JSON.stringify(nextRoot)], { type: 'application/json' });
+      const objects = payload.objects.map((item, index) =>
+        index === rootIndex ? { blob: rootBlob, ref: { ...item.ref, size: rootBlob.size } } : item
+      );
+      const reader = {
+        entry: (path: string) => {
+          const found = objects.find((item) => item.ref.path === path);
+          return found
+            ? {
+                path,
+                size: found.ref.size,
+                compressedSize: found.ref.size,
+                crc32: 0,
+                directory: false,
+                text: async () => (await readArchiveRootObjectSource(found)).text(),
+                pipeTo: async (destination: WritableStream<Uint8Array>) =>
+                  (await readArchiveRootObjectSource(found)).stream().pipeTo(destination),
+              }
+            : null;
+        },
+        entries: () => [],
+        close: async () => {},
+      };
+      return decodeBackupMetadata(reader, {
+        descriptor: encoded.item.descriptor,
+        metadata: { payloadObjectId: payloadId!, faviconObjectIds: faviconIds },
+        objects: objects.map((item) => item.ref),
+      });
+    };
+
+    const styleAtSlot = (root: ReturnType<typeof JSON.parse>) => {
+      const workspace = root.videoReview.workspace;
+      return (slot === 'advanced' ? workspace.advanced : workspace.history[0][slot])
+        .sourceStyles[0];
+    };
+    const inlineRoot = JSON.parse(rootText);
+    styleAtSlot(inlineRoot).windowHeader = header;
+    await expect(decodeWithRoot(inlineRoot)).rejects.toMatchObject({
+      reason: 'resource-invalid',
+      resourceRole: 'favicon',
     });
-  };
 
-  const inlineRoot = JSON.parse(rootText);
-  inlineRoot.videoReview.workspace.advanced.sourceStyles[0].windowHeader = header;
-  await expect(decodeWithRoot(inlineRoot, [])).rejects.toMatchObject({
-    reason: 'resource-invalid',
-    resourceRole: 'favicon',
-  });
+    const missingRoot = JSON.parse(rootText);
+    styleAtSlot(missingRoot).windowHeader.faviconObjectId = 'missing-icon';
+    await expect(decodeWithRoot(missingRoot)).rejects.toMatchObject({
+      reason: 'resource-invalid',
+      resourceRole: 'favicon',
+    });
 
-  const missingRoot = JSON.parse(rootText);
-  missingRoot.videoReview.workspace.advanced.sourceStyles[0].windowHeader.faviconObjectId =
-    'missing-icon';
-  await expect(decodeWithRoot(missingRoot)).rejects.toMatchObject({
-    reason: 'resource-invalid',
-    resourceRole: 'favicon',
-  });
-
-  const unusedRoot = JSON.parse(rootText);
-  delete unusedRoot.videoReview.workspace.advanced.sourceStyles[0].windowHeader;
-  await expect(decodeWithRoot(unusedRoot)).rejects.toMatchObject({
-    reason: 'resource-invalid',
-  });
-});
+    if (slot === 'advanced') {
+      const unusedRoot = JSON.parse(rootText);
+      delete styleAtSlot(unusedRoot).windowHeader;
+      await expect(decodeWithRoot(unusedRoot)).rejects.toMatchObject({
+        reason: 'resource-invalid',
+      });
+    }
+    expect(rootText).not.toContain('data:');
+    const references = styleAtSlot(JSON.parse(rootText)).windowHeader;
+    expect(references).toHaveProperty('faviconObjectId');
+    expect(faviconIds).toEqual([references.faviconObjectId]);
+    expect(
+      payload.objects.find((item) => item.ref.objectId === references.faviconObjectId)?.ref
+    ).toMatchObject({
+      filename: 'favicon.png',
+      mimeType: 'image/png',
+    });
+  }
+);

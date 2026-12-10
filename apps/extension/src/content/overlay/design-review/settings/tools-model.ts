@@ -116,3 +116,29 @@ export function readPixelTranslation(value: string): { x: number; y: number } | 
     return null;
   return { x: Number.parseFloat(parts[0]!), y: Number.parseFloat(parts[1] ?? '0') };
 }
+
+export const Z_INDEX_MIN = -2147483648;
+export const Z_INDEX_MAX = 2147483647;
+const Z_INDEX_MIN_BIG = BigInt(Z_INDEX_MIN);
+const Z_INDEX_MAX_BIG = BigInt(Z_INDEX_MAX);
+
+/** Normalizes CSS z-index to 'auto' or a clamped 32-bit signed integer; rejects floats/exponents. */
+export function normalizeZIndexValue(raw: string, autoLabel?: string): string | null {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed || trimmed === 'auto' || (autoLabel && trimmed === autoLabel.trim().toLowerCase()))
+    return 'auto';
+  if (!/^[+-]?\d+$/u.test(trimmed)) return null;
+  const parsed = BigInt(trimmed);
+  if (parsed < Z_INDEX_MIN_BIG) return String(Z_INDEX_MIN);
+  if (parsed > Z_INDEX_MAX_BIG) return String(Z_INDEX_MAX);
+  return parsed.toString();
+}
+
+export function stepZIndexValue(value: string, dir: -1 | 1): string {
+  const normalized = normalizeZIndexValue(value);
+  const current = normalized && normalized !== 'auto' ? BigInt(normalized) : BigInt(0);
+  const next = current + BigInt(dir);
+  if (next < Z_INDEX_MIN_BIG) return String(Z_INDEX_MIN);
+  if (next > Z_INDEX_MAX_BIG) return String(Z_INDEX_MAX);
+  return next.toString();
+}

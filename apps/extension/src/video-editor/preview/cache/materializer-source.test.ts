@@ -201,6 +201,11 @@ it.each(['gpu', 'legacy'] as const)(
     try {
       await f.owner.renderFrameWithPresentation(0, new AbortController().signal);
       expect(f.provider.acquire).toHaveBeenCalledOnce();
+      expect(f.provider.acquire).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.any(AbortSignal),
+        expect.objectContaining({ outputTime: 0 })
+      );
       expect(io.render.mock.calls[0]![0].preparedFrame).toBeUndefined();
       expect(io.render.mock.calls[0]![0].videoRefs.current.source).toBeInstanceOf(HTMLVideoElement);
       expect(f.release).not.toHaveBeenCalled();
@@ -349,13 +354,171 @@ it('retains sequential export source acquisition while random preview keeps expl
     try {
       await f.owner.renderFrame(1.26, new AbortController().signal);
       await f.owner.renderFrame(1.27, new AbortController().signal);
-      expect(vi.mocked(f.provider.acquire).mock.calls.map((call) => call[2])).toEqual([
-        { discontinuity },
-        { discontinuity },
-      ]);
+      const modes = vi
+        .mocked(f.provider.acquire)
+        .mock.calls.map(([, , options]) => options?.discontinuity);
+      expect(modes).toEqual([discontinuity, discontinuity]);
       expect(f.release).toHaveBeenCalledTimes(2);
     } finally {
       f.owner.dispose();
     }
+  }
+});
+
+function mountedCutFixture(withOverlap = false) {
+  const f = fixture('legacy');
+  f.owner.dispose();
+  const project = {
+    ...f.project,
+    clips: [
+      createVideoClip({ id: 'left', assetId: 'asset', duration: 1, sourceDuration: 5 }),
+      createVideoClip({
+        id: 'right',
+        assetId: 'asset',
+        startTime: 1,
+        sourceStart: 2,
+        duration: 2,
+        sourceDuration: 5,
+      }),
+    ],
+    duration: 3,
+    compositionJoins: [
+      {
+        id: 'cut',
+        clipId: 'left',
+        edge: 'end' as const,
+        sampling: 'cut' as const,
+        transition: { type: 'dissolve' as const, before: 0.25, after: 0.25 },
+      },
+    ],
+  };
+  if (withOverlap) {
+    const track = project.tracks.find(({ id }) => id === 'track-video')!;
+    project.tracks = [...project.tracks, { ...track, id: 'overlap-track', order: 3 }];
+    project.clips.push(
+      createVideoClip({
+        id: 'overlay',
+        trackId: 'overlap-track',
+        assetId: 'asset',
+        startTime: 0,
+        sourceStart: 10,
+        duration: 3,
+        sourceDuration: 3,
+      })
+    );
+  }
+  const assetUrls = { asset: 'blob:bound-source' };
+  const owner = createVideoPreviewFrameMaterializer({
+    project,
+    assetUrls,
+    ownerDocument: document,
+    rasterSize: { width: 320, height: 180 },
+    previewRenderer: 'legacy',
+  });
+  const controller = new AbortController();
+  const input: PreviewSceneRenderInput = {
+    project,
+    assetUrls,
+    previewRenderer: 'legacy',
+    isPlaybackFrame: true,
+    currentTime: 0.9,
+    signal: controller.signal,
+    canvas: owner.canvas,
+    stage: owner.canvas.parentElement as HTMLDivElement,
+    imageBank: {},
+    videoRefs: { current: {} },
+    sourceRuntime: { selected: true, acquire: f.provider.acquire },
+  };
+  return { ...f, owner, project, input, controller };
+}
+
+it('captures both sides of the output under one first-use deadline before drawing either side', async () => {
+  const f = mountedCutFixture();
+  const next = Promise.withResolvers<Awaited<ReturnType<PreviewSourceProvider['acquire']>>>();
+  try {
+    const captured = await f.owner.prepareFrame(f.input);
+    expect(captured).toBeDefined();
+    expect(io.render).not.toHaveBeenCalled();
+    const [demands, , options] = vi.mocked(f.provider.acquire).mock.calls[0]!;
+    expect(options).toMatchObject({ outputTime: 0.9, discontinuity: false });
+    expect(
+      demands.map(({ cursor, time, rangeFallback }) => ({ cursor, time, rangeFallback }))
+    ).toEqual([
+      { cursor: 'clip:left', time: 0.9, rangeFallback: 'last' },
+      { cursor: 'clip:right', time: 2, rangeFallback: 'first' },
+    ]);
+    vi.mocked(f.provider.acquire).mockReturnValueOnce(next.promise);
+    const later = { ...f.input, currentTime: 1.1 };
+    const pending = f.owner.prepareFrame(later);
+    await vi.waitFor(() => expect(f.provider.acquire).toHaveBeenCalledTimes(2));
+    const drawn = await captured!.draw(f.input, f.controller.signal);
+    expect(drawn.presentation.time).toBe(0.9);
+    expect(io.render.mock.calls.map(([scene]) => [scene.currentTime, scene.project.name])).toEqual([
+      [0.9, 'Hydrated source'],
+      [1, 'Hydrated source'],
+    ]);
+    expect(io.render.mock.calls.every(([scene]) => scene.preparedFrame.sourceFrames)).toBe(true);
+    expect(f.provider.acquire).toHaveBeenCalledTimes(2);
+    expect(f.release).not.toHaveBeenCalled();
+    captured!.release();
+    captured!.release();
+    expect(f.release).toHaveBeenCalledOnce();
+    next.resolve(null);
+    expect(await pending).toBeUndefined();
+    expect(io.create).not.toHaveBeenCalled();
+  } finally {
+    next.resolve(null);
+    f.owner.dispose();
+  }
+});
+
+it('retires captured pixels once and refuses a cut after a project revision or source cancellation', async () => {
+  const f = mountedCutFixture();
+  try {
+    const captured = await f.owner.prepareFrame(f.input);
+    expect(f.owner.updateProject({ ...f.project, name: 'edited composition' })).toBe(true);
+    await expect(captured!.draw(f.input, f.controller.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(io.render).not.toHaveBeenCalled();
+    captured!.release();
+    expect(f.release).toHaveBeenCalledOnce();
+    const delayed = Promise.withResolvers<Awaited<ReturnType<PreviewSourceProvider['acquire']>>>();
+    const lateRelease = vi.fn();
+    vi.mocked(f.provider.acquire).mockReturnValueOnce(delayed.promise);
+    const input = { ...f.input, project: f.project };
+    expect(f.owner.updateProject(input.project)).toBe(true);
+    const pending = f.owner.prepareFrame(input);
+    await vi.waitFor(() => expect(f.provider.acquire).toHaveBeenCalledTimes(2));
+    f.controller.abort();
+    delayed.resolve({ bindings: new Map(), release: lateRelease });
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(lateRelease).toHaveBeenCalledOnce();
+    expect(io.render).not.toHaveBeenCalled();
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('advances a clip under a cut without moving its independently held read position', async () => {
+  const f = mountedCutFixture(true);
+  try {
+    for (const currentTime of [0.88, 0.9, 0.92]) {
+      const prepared = await f.owner.prepareFrame({ ...f.input, currentTime });
+      expect(prepared).toBeDefined();
+      prepared!.release();
+    }
+    const selected = vi.mocked(f.provider.acquire).mock.calls.map(([demands]) => {
+      const views = demands.filter(({ time }) => time >= 10);
+      expect(views).toHaveLength(2);
+      const moving = views.find(({ time }) => time < 11)!;
+      const fixed = views.find(({ time }) => time === 11)!;
+      expect(moving.cursor).not.toBe(fixed.cursor);
+      return [moving.cursor, fixed.cursor];
+    });
+    expect(selected[1]).toEqual(selected[0]);
+    expect(selected[2]).toEqual(selected[0]);
+  } finally {
+    f.owner.dispose();
   }
 });

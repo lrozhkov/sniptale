@@ -9,7 +9,11 @@ afterEach(() => {
   document.body.replaceChildren();
   vi.restoreAllMocks();
 });
-function fixture(role?: 'stage' | 'inspector', background?: 'black' | 'transparent') {
+function fixture(
+  role?: 'stage' | 'inspector',
+  background?: 'black' | 'transparent',
+  maximumPendingFrames?: number
+) {
   const host = document.createElement('div'),
     fallback = document.createElement('canvas');
   fallback.width = 64;
@@ -38,6 +42,7 @@ function fixture(role?: 'stage' | 'inspector', background?: 'black' | 'transpare
     host: () => host,
     ...(role ? { role } : {}),
     ...(background ? { background } : {}),
+    ...(maximumPendingFrames === undefined ? {} : { maximumPendingFrames }),
   });
   sessions.push(session);
   return { host, fallback, renderer, session, disposed, releasedImages };
@@ -510,4 +515,45 @@ it('publishes GPU over a DOM fallback without marking the DOM as a canvas and re
   session.dispose();
   expect(fallback.style.opacity).toBe('0.7');
   expect(fallback.style.pointerEvents).toBe('auto');
+});
+
+it('reports the accepted output time on the visible canvas only after its geometry is committed', () => {
+  const f = fixture();
+  f.session.mount();
+  const observed: { time: number; canvas: EventTarget | null; accepted: number }[] = [];
+  let accepted = -1;
+  f.host.addEventListener('sniptale-preview-frame', (event) => {
+    observed.push({
+      time: (event as CustomEvent<{ time: number }>).detail.time,
+      canvas: event.target,
+      accepted,
+    });
+  });
+  const destination = f.session.acquire({ width: 8, height: 4 }, f.renderer);
+  f.session.publish(
+    destination,
+    () => {
+      accepted = 0.4;
+    },
+    0.4
+  );
+  expect(observed).toEqual([{ time: 0.4, canvas: destination.canvas, accepted: 0.4 }]);
+  f.session.dispose();
+});
+
+it('shares its configured pending capacity with the scheduler while retaining the visible front', () => {
+  const f = fixture('stage', undefined, 4);
+  f.session.mount();
+  const front = f.session.acquire(size, f.renderer);
+  f.session.publish(front, () => {});
+  const pending = Array.from({ length: f.session.maximumPendingFrames }, () =>
+    f.session.acquire(size, f.renderer)
+  );
+  expect(f.renderer.createSurface).toHaveBeenCalledTimes(5);
+  expect(() => f.session.acquire(size, f.renderer)).toThrow('destinations are busy');
+  f.session.publish(pending[0]!, () => {});
+  const recycled = f.session.acquire(size, f.renderer);
+  expect(recycled.canvas).toBe(front.canvas);
+  recycled.release();
+  pending.slice(1).forEach((output) => output.release());
 });

@@ -1,8 +1,10 @@
 import { ReviewAnnotationEffectsTrack } from './annotation-effects-track';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
-import type { ComponentProps } from 'react';
+import { memo, type ComponentProps } from 'react';
 import { ReviewZoomTrack } from './zoom-track';
 import { ReviewAudioTrack } from './audio-track';
+import { ReviewTrackRow, reviewTrackMetrics } from './track-row';
+import { translate, useAppLocale } from '../../platform/i18n';
 import type { ReviewBeforeAction } from './note-transitions';
 import type { ReviewTrackProjection } from './track-projection';
 import type {
@@ -45,7 +47,7 @@ export function ReviewZoomLane(props: {
         (props.beforeAction ?? ((action) => action()))(props.zoom.toggleEnabled)
       }
       duration={props.resultDuration}
-      time={props.outputTime}
+      time={props.advanced.zoom.regions.length > 0 ? props.outputTime : null}
       regions={props.advanced.zoom.regions}
       edits={props.edits}
       snapTimes={props.snapTimes}
@@ -70,6 +72,26 @@ export function ReviewZoomLane(props: {
   );
 }
 
+/** Unavailable original audio placeholder stays idle unless density or locale changes. */
+const ReviewOriginalAudioPlaceholder = memo(function ReviewOriginalAudioPlaceholder({
+  compact,
+}: {
+  compact?: boolean | undefined;
+}) {
+  useAppLocale();
+  return (
+    <div data-ui="gallery.videoReview.audioTrack">
+      <ReviewTrackRow
+        placeholder
+        track="originalAudio"
+        label={translate('gallery.videoReview.audioOriginal')}
+      >
+        <div style={{ height: reviewTrackMetrics(compact).step }} />
+      </ReviewTrackRow>
+    </div>
+  );
+});
+
 /** Audio lane on the result-time scale with bounded clip mutations. */
 export function ReviewAudioLane(props: {
   lane?: 'originalAudio' | 'voiceover' | 'music';
@@ -90,6 +112,9 @@ export function ReviewAudioLane(props: {
   busy: boolean;
   onImportFile(file: File, lane: ReviewAudioLane, timelineTime?: number): void;
 }) {
+  if (props.lane === 'originalAudio' && !props.hasOriginalAudio) {
+    return <ReviewOriginalAudioPlaceholder compact={props.compact} />;
+  }
   const selectedId = props.audio.selectedId;
   const selectedClipId =
     props.lane === 'originalAudio'
@@ -130,6 +155,19 @@ export function ReviewAudioLane(props: {
       onSelect={props.audio.setSelectedId}
       onMoveClip={props.audio.moveClip}
       onTrimClip={props.audio.trimClip}
+      onPlaceHeldClip={(lane, clip) => {
+        const { id, timelineStart, duration, sourceOffset, fadeIn, fadeOut, freezePlacement } =
+          clip;
+        if (freezePlacement)
+          props.audio.patchClip(lane, id, {
+            timelineStart,
+            duration,
+            sourceOffset,
+            fadeIn,
+            fadeOut,
+            freezePlacement,
+          });
+      }}
       onOriginal={props.audio.setOriginal}
       onImportFile={props.onImportFile}
     />

@@ -1,3 +1,4 @@
+import { readAudioContextOutputDelay } from '../../../../workflows/video-review/audio-playback-engine';
 import { createProjectProcessedAudioRuntime } from './processed-audio';
 import type { VideoEditorPreviewPrepareRequest } from '../../../contracts/preview-runtime';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
@@ -14,7 +15,12 @@ import type {
   VideoProject,
   VideoProjectClip,
 } from '../../../../features/video/project/types/index';
-import { createPreviewMediaSyncState, updatePreviewMediaSyncState } from '../media/sync';
+import {
+  createPreviewMediaSyncState,
+  observePreviewPlaybackTime,
+  PREVIEW_MEDIA_WARMUP_SECONDS,
+  updatePreviewMediaSyncState,
+} from '../media/sync';
 import {
   cleanupPreviewAudio,
   syncPreviewAudioElements,
@@ -23,8 +29,6 @@ import {
 import { isAudioDrivenPreviewClip } from './audio-clips';
 import { createPreviewAudioGraphState } from './playback/audio-graph';
 import type { PreviewStageAudioBankClip, PreviewStageAudioSyncParams } from '../types';
-
-const PREVIEW_STAGE_AUDIO_WARMUP_SECONDS = 0.5;
 
 export function useActivePreviewAudioClips(project: VideoProject, currentTime: number) {
   return useMemo(() => {
@@ -65,8 +69,8 @@ export function usePreviewStageAudioBankClips(
           continue;
         }
 
-        const warmupStart = clip.startTime - PREVIEW_STAGE_AUDIO_WARMUP_SECONDS;
-        const warmupEnd = getClipEndTime(clip) + PREVIEW_STAGE_AUDIO_WARMUP_SECONDS;
+        const warmupStart = clip.startTime - PREVIEW_MEDIA_WARMUP_SECONDS;
+        const warmupEnd = getClipEndTime(clip) + PREVIEW_MEDIA_WARMUP_SECONDS;
         if (currentTime < warmupStart || currentTime >= warmupEnd) {
           continue;
         }
@@ -96,19 +100,23 @@ export function usePreviewStageAudioSync(
   latest.current = params;
   const processed = useRef(createProjectProcessedAudioRuntime(audioGraphStateRef.current));
   const retryVersion = useRef(params.retryVersion);
-  useLayoutEffect(() => {
-    syncPreviewAudioElements({
-      audioGraphState: audioGraphStateRef.current,
-      audioRefs,
-      currentTime,
-      isPlaying,
-      mutePreviewAudio: mutePreviewAudio ?? false,
-      mediaSyncState: mediaSyncStateRef.current,
-      project,
-      syncedClips,
-    } satisfies PreviewStageAudioElementSyncParams);
-    updatePreviewMediaSyncState(mediaSyncStateRef.current, currentTime, isPlaying);
-  }, [audioRefs, currentTime, isPlaying, mutePreviewAudio, project, syncedClips]);
+  useLayoutEffect(
+    () =>
+      observePreviewPlaybackTime(params.playbackTime, currentTime, (time) => {
+        syncPreviewAudioElements({
+          audioGraphState: audioGraphStateRef.current,
+          audioRefs,
+          currentTime: time,
+          isPlaying,
+          mutePreviewAudio: mutePreviewAudio ?? false,
+          mediaSyncState: mediaSyncStateRef.current,
+          project,
+          syncedClips,
+        } satisfies PreviewStageAudioElementSyncParams);
+        updatePreviewMediaSyncState(mediaSyncStateRef.current, time, isPlaying);
+      }),
+    [audioRefs, currentTime, isPlaying, mutePreviewAudio, params.playbackTime, project, syncedClips]
+  );
   useEffect(() => {
     const audioGraphState = audioGraphStateRef.current;
     const runtime = processed.current;
@@ -126,7 +134,7 @@ export function usePreviewStageAudioSync(
       request
     );
   }, []);
-  const sync = useCallback(async () => {
+  const sync = useCallback(async (time?: number) => {
     const current = latest.current;
     if (retryVersion.current !== current.retryVersion) {
       retryVersion.current = current.retryVersion;
@@ -135,9 +143,13 @@ export function usePreviewStageAudioSync(
     processed.current.sync({
       project: current.project,
       assetUrls: current.assetUrls ?? {},
-      currentTime: current.currentTime,
+      currentTime: time ?? current.currentTime,
       isPlaying: current.isPlaying && !current.mutePreviewAudio,
     });
   }, []);
-  return useMemo(() => ({ prepare, sync }), [prepare, sync]);
+  const readOutputDelay = useCallback(
+    () => readAudioContextOutputDelay(audioGraphStateRef.current.audioContext),
+    []
+  );
+  return useMemo(() => ({ prepare, sync, readOutputDelay }), [prepare, sync, readOutputDelay]);
 }

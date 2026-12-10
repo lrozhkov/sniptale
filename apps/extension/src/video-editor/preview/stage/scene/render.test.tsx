@@ -2,10 +2,6 @@
 import type { GpuPreviewFramePresenter } from '../../../../features/video/composition/canvas/preview-presentation';
 import { createVideoEditorEffectPreparationExecutor } from '../../../runtime/effect-runtime';
 import { createEffectHostClip } from '../../../../features/video/project/factories/overlay-clip';
-import { useCursorTrajectoryProject } from '../runtime/cursor-trajectory';
-import { prepareCursorTrajectoryProject } from '../../../../features/video/project/cursor-trajectory/project-window';
-import { normalizeVideoProjectCursorSkin } from '../../../../features/video/project/cursor';
-import type { VideoProject } from '../../../../features/video/project/types';
 import { resolveVideoCompositionFrame } from '../../../../features/video/composition/timeline/frame';
 
 import { act } from 'react';
@@ -36,23 +32,23 @@ vi.mock('./render-scheduler', async (importOriginal) => ({
   })),
 }));
 
-vi.mock('./render-preview', async (original) => ({
-  ...(await original<typeof import('./render-preview')>()),
-  renderPreviewScene: vi.fn().mockResolvedValue(undefined),
-}));
-import { renderPreviewScene, PreviewGpuSerialFallback } from './render-preview';
+import { PreviewGpuSerialFallback, type renderPreviewScene } from './render-preview';
 import * as nativeGpu from '../../../../workflows/video/native-composition/gpu-preview';
-import * as cachedGpu from '../../cache/render';
-import { createVideoPreviewExactFrameCache } from '../../cache/exact-frame-cache';
 import { createPreviewSceneRenderScheduler } from './render-scheduler';
-import { createReviewSpatialRenderer } from '../../../../features/video/composition/canvas/spatial-renderer';
-vi.mock('../../../../features/video/composition/canvas/spatial-renderer', () => ({
-  createReviewSpatialRenderer: vi.fn(() => ({
-    validateSizes: vi.fn(),
-    surface: vi.fn(),
-    draw: vi.fn(),
-    dispose: vi.fn(),
-  })),
+const composition = vi.hoisted(() => ({
+  render: vi.fn<typeof renderPreviewScene>(async () => undefined),
+  prepare: vi.fn((input: Parameters<typeof renderPreviewScene>[0]) =>
+    Promise.resolve({ input, release: vi.fn() })
+  ),
+  clear: vi.fn(),
+  dispose: vi.fn(),
+  create: vi.fn(),
+}));
+vi.mock('./joins', () => ({
+  createNativePreviewCompositionSession: () => {
+    composition.create();
+    return composition;
+  },
 }));
 import { usePreviewStageCanvasRender } from './render';
 import { createPreviewEffectRuntimeFeedbackTestStub } from './test-support';
@@ -63,10 +59,10 @@ let root: Root | null = null;
 function RenderHarness({
   retryVersion = 0,
   framePresenterRef,
-  cache,
+  feedback = createPreviewEffectRuntimeFeedbackTestStub(),
 }: {
   retryVersion?: number;
-  cache?: PreviewStageCanvasSceneParams['previewExactFrameCache'];
+  feedback?: ReturnType<typeof createPreviewEffectRuntimeFeedbackTestStub>;
   framePresenterRef?: React.RefObject<GpuPreviewFramePresenter | null>;
 }) {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
@@ -74,11 +70,10 @@ function RenderHarness({
 
   usePreviewStageCanvasRender({
     activeClips: [],
-    ...(cache ? { previewExactFrameCache: cache, previewMode: 'cache' as const } : {}),
     canvasRef,
     ...(framePresenterRef ? { framePresenterRef } : {}),
     currentTime: 0,
-    effectRuntimeFeedback: { ...createPreviewEffectRuntimeFeedbackTestStub(), retryVersion },
+    effectRuntimeFeedback: { ...feedback, retryVersion },
     imageBank: {},
     isPlaying: true,
     project: createEmptyVideoProject('Scene', 200, 100),
@@ -129,117 +124,43 @@ it('keeps the EffectV1 executor available across StrictMode replayed render enqu
   );
 });
 
-it('reuses the runtime staging canvas and releases it when the preview closes', async () => {
-  await act(async () => {
-    root?.render(<RenderHarness />);
-  });
-  const options = vi.mocked(createPreviewSceneRenderScheduler).mock.calls.at(-1)![0];
-  const canvas = document.createElement('canvas');
-  const job = {
-    canvas,
-    currentTime: 0,
-    imageBank: {},
-    project: createEmptyVideoProject('Staging owner'),
-    stage: null,
-    videoRefs: { current: {} },
-  };
-  await options.render(job);
-  const firstFactory = vi.mocked(renderPreviewScene).mock.calls.at(-1)![0].stagingCanvas!;
-  const staging = firstFactory();
-  expect(staging.ownerDocument).toBe(canvas.ownerDocument);
-  expect(staging).not.toBe(canvas);
-  staging.width = 640;
-  staging.height = 360;
-  await options.render({ ...job, currentTime: 1 });
-  const nextFactory = vi.mocked(renderPreviewScene).mock.calls.at(-1)![0].stagingCanvas!;
-  expect(nextFactory()).toBe(staging);
-  await act(async () => {
-    root?.unmount();
-  });
-  root = null;
-  expect(staging.width).toBe(0);
-  expect(staging.height).toBe(0);
-  expect(schedulerMocks.disposeMock).toHaveBeenCalledOnce();
-});
-
-it('lazily owns preview GPU resources across retry and rejects stale context-loss callbacks', async () => {
-  await act(async () => {
-    root?.render(<RenderHarness />);
-  });
-  const options = vi.mocked(createPreviewSceneRenderScheduler).mock.calls.at(-1)![0];
-  const controller = new AbortController();
-  const job = {
-    canvas: document.createElement('canvas'),
-    currentTime: 0,
-    imageBank: {},
-    project: createEmptyVideoProject('GPU owner'),
-    stage: null,
-    videoRefs: { current: {} },
-    signal: controller.signal,
-  };
-  await options.render(job);
-  expect(createReviewSpatialRenderer).not.toHaveBeenCalled();
-  const factory = vi.mocked(renderPreviewScene).mock.calls.at(-1)![0].spatialRenderer!;
-  const first = factory();
-  expect(factory()).toBe(first);
-  const lost = vi.mocked(createReviewSpatialRenderer).mock.calls[0]![0]!;
-  await act(async () => {
-    root?.render(<RenderHarness retryVersion={1} />);
-  });
-  expect(
-    vi.mocked(createReviewSpatialRenderer).mock.results[0]!.value.dispose
-  ).toHaveBeenCalledOnce();
-  const next = factory();
-  expect(next).not.toBe(first);
-  lost();
-  expect(
-    vi.mocked(createReviewSpatialRenderer).mock.results[0]!.value.dispose
-  ).toHaveBeenCalledOnce();
-  expect(
-    vi.mocked(createReviewSpatialRenderer).mock.results[1]!.value.dispose
-  ).not.toHaveBeenCalled();
-  expect(factory()).toBe(next);
-  await act(async () => {
-    root?.unmount();
-  });
-  root = null;
-  expect(
-    vi.mocked(createReviewSpatialRenderer).mock.results[1]!.value.dispose
-  ).toHaveBeenCalledOnce();
-  controller.abort();
-  expect(factory).toThrow();
-  expect(createReviewSpatialRenderer).toHaveBeenCalledTimes(2);
-});
-
-it('keeps watermark preparation in the preview session and clears it on failure, retry and unmount', async () => {
-  await act(async () => {
-    root?.render(<RenderHarness />);
-  });
-  const options = vi.mocked(createPreviewSceneRenderScheduler).mock.calls.at(-1)![0];
-  const job = {
-    canvas: document.createElement('canvas'),
-    currentTime: 0,
-    imageBank: {},
-    project: createEmptyVideoProject('Watermark owner'),
-    stage: null,
-    videoRefs: { current: {} },
-  };
-  await options.render(job);
-  const owner = vi.mocked(renderPreviewScene).mock.lastCall![0].watermarkRenderer!;
-  const clear = vi.spyOn(owner, 'clear');
-  await options.render({ ...job, currentTime: 1 });
-  expect(vi.mocked(renderPreviewScene).mock.lastCall![0].watermarkRenderer).toBe(owner);
-  options.onError(new Error('Preview failed'));
-  expect(clear).toHaveBeenCalledTimes(1);
-  await act(async () => {
-    root?.render(<RenderHarness retryVersion={1} />);
-  });
-  expect(clear).toHaveBeenCalledTimes(2);
-  await act(async () => {
-    root?.unmount();
-  });
-  root = null;
-  expect(clear).toHaveBeenCalledTimes(3);
+it('owns one composition and GPU across frames and releases them on failure, retry and unmount', async () => {
+  const gpu = { acceptsNativeFrames: true, render: vi.fn(async () => false), dispose: vi.fn() };
+  const factory = vi.spyOn(nativeGpu, 'createNativeGpuPreviewRenderer').mockReturnValue(gpu);
+  try {
+    await act(async () => root?.render(<RenderHarness />));
+    const options = vi.mocked(createPreviewSceneRenderScheduler).mock.lastCall![0];
+    const job = {
+      canvas: document.createElement('canvas'),
+      currentTime: 0,
+      imageBank: {},
+      project: createEmptyVideoProject('Common composition owner'),
+      stage: null,
+      videoRefs: { current: {} },
+    };
+    expect(composition.create).not.toHaveBeenCalled();
+    await options.render(job);
+    await options.render({ ...job, currentTime: 1 });
+    expect(composition.create).toHaveBeenCalledOnce();
+    expect(factory).toHaveBeenCalledOnce();
+    expect(composition.render).toHaveBeenLastCalledWith(
+      expect.objectContaining({ gpuPreview: gpu })
+    );
+    options.onError(new Error('Preview failed'));
+    expect(composition.clear).toHaveBeenCalledOnce();
+    expect(gpu.dispose).toHaveBeenCalledOnce();
+    await options.render(job);
+    await act(async () => root?.render(<RenderHarness retryVersion={1} />));
+    expect(composition.clear).toHaveBeenCalledTimes(2);
+    expect(gpu.dispose).toHaveBeenCalledTimes(2);
+    await options.render(job);
+    await act(async () => root?.unmount());
+    root = null;
+    expect(composition.dispose).toHaveBeenCalledOnce();
+    expect(gpu.dispose).toHaveBeenCalledTimes(3);
+  } finally {
+    factory.mockRestore();
+  }
 });
 
 it('publishes the accepted job time with its camera receipt', async () => {
@@ -274,6 +195,43 @@ it('publishes the accepted job time with its camera receipt', async () => {
   expect(onCameraPresented).toHaveBeenCalledExactlyOnceWith(camera, 1.25);
   expect(recompute).not.toHaveBeenCalled();
   recompute.mockRestore();
+});
+
+it('reports accepted archive failures independently without recovering audio', async () => {
+  const feedback = createPreviewEffectRuntimeFeedbackTestStub();
+  await act(async () => root?.render(<RenderHarness feedback={feedback} />));
+  const options = vi.mocked(createPreviewSceneRenderScheduler).mock.lastCall![0];
+  const controller = new AbortController();
+  const project = createEmptyVideoProject();
+  const camera = resolveVideoCompositionFrame(project, 0).camera;
+  const job = {
+    canvas: document.createElement('canvas'),
+    controller,
+    signal: controller.signal,
+    currentTime: 0,
+    imageBank: {},
+    isEffectRuntimeFrame: false,
+    isPlaybackFrame: false,
+    project,
+    renderGeneration: 1,
+    stage: null,
+    videoRefs: { current: {} },
+  };
+  const cameraError = new Error('Camera archive missing');
+  const eventError = new Error('Events archive missing');
+  options.onSuccess?.(job, {
+    camera,
+    time: 0,
+    historyFailures: { camera: { error: cameraError }, recording: { error: eventError } },
+  });
+  expect(feedback.onFailure).toHaveBeenCalledWith('camera-history', cameraError);
+  expect(feedback.onFailure).toHaveBeenCalledWith('recording-history', eventError);
+  expect(feedback.onRecovery).not.toHaveBeenCalledWith('camera-history');
+  expect(feedback.onRecovery).not.toHaveBeenCalledWith('recording-history');
+  options.onSuccess?.(job, { camera, time: 0 });
+  expect(feedback.onRecovery).toHaveBeenCalledWith('camera-history');
+  expect(feedback.onRecovery).toHaveBeenCalledWith('recording-history');
+  expect(feedback.onRecovery).not.toHaveBeenCalledWith('audio');
 });
 
 it('captures the mounted presenter in the render job and defers its frame event', async () => {
@@ -336,7 +294,8 @@ it.each([true, false])(
     );
     expect(framePresenter.publish).toHaveBeenCalledExactlyOnceWith(
       gpu ? output : null,
-      expect.any(Function)
+      expect.any(Function),
+      1.25
     );
     expect(onCameraPresented).toHaveBeenCalledExactlyOnceWith(camera, 1.25);
     expect(accepted).toBe(gpu);
@@ -367,7 +326,6 @@ function BridgeHarness({
   registered = true,
   generation = 0,
   clips = [],
-  canRenderCursorFrame,
 }: {
   time?: number;
   playing?: boolean;
@@ -377,7 +335,6 @@ function BridgeHarness({
   registered?: boolean;
   generation?: number;
   clips?: PreviewStageCanvasSceneParams['activeClips'];
-  canRenderCursorFrame?: (time: number) => boolean;
 }) {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const stageRef = React.useRef<HTMLDivElement | null>(null);
@@ -385,7 +342,6 @@ function BridgeHarness({
   generationRef.current = generation;
   usePreviewStageCanvasRender({
     activeClips: clips,
-    ...{ canRenderCursorFrame },
     canvasRef,
     stageRef,
     currentTime: time,
@@ -516,163 +472,12 @@ it('holds a dependency transition until the committed media is ready, then refre
   delete bridgeVideos.current['first'];
   delete bridgeVideos.current['second'];
 });
-it('retains the React time path for cache playback', async () => {
-  let request: PlaybackRequest | undefined;
-  const presenter: GpuPreviewFramePresenter = {
-    acquire: vi.fn<GpuPreviewFramePresenter['acquire']>(),
-    publish: vi.fn(),
-  };
-  const framePresenterRef = React.createRef<GpuPreviewFramePresenter>();
-  framePresenterRef.current = presenter;
-  function CacheHarness({ time }: { time: number }) {
-    const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
-    const stageRef = React.useRef<HTMLDivElement | null>(null);
-    usePreviewStageCanvasRender({
-      activeClips: [],
-      framePresenterRef,
-      canvasRef,
-      stageRef,
-      currentTime: time,
-      isPlaying: true,
-      project: bridgeProject,
-      previewMode: 'cache',
-      imageBank: bridgeImages,
-      effectRuntimeFeedback: bridgeFeedback,
-      videoRefs: bridgeVideos,
-      videoFrameState: bridgeReady,
-      resizeVersion: 0,
-      registerPlaybackRequest: (next) => {
-        request = next;
-        return () => {
-          request = undefined;
-        };
-      },
-    });
-    return <canvas ref={canvasRef} />;
-  }
-  await act(async () => {
-    root?.render(<CacheHarness time={0} />);
-  });
-  expect(request).toBeUndefined();
-  schedulerMocks.enqueueMock.mockClear();
-  await act(async () => {
-    root?.render(<CacheHarness time={1} />);
-  });
-  expect(schedulerMocks.enqueueMock.mock.calls.at(-1)?.[0]).toMatchObject({
-    currentTime: 1,
-    previewMode: 'cache',
-    framePresenter: presenter,
-    acquireGpuOutput: presenter.acquire,
-  });
-});
-
-it('holds the actual direct frame time at an archive boundary and retries it after preparation', async () => {
-  const beforeBoundary = (time: number) => time < 1;
-  await act(async () => root?.render(<BridgeHarness canRenderCursorFrame={beforeBoundary} />));
-  schedulerMocks.enqueueMock.mockClear();
-  playbackRequest?.(1.25);
-  expect(schedulerMocks.enqueueMock).not.toHaveBeenCalled();
-  await act(async () => root?.render(<BridgeHarness canRenderCursorFrame={() => true} />));
-  expect(schedulerMocks.enqueueMock).toHaveBeenCalledOnce();
-  expect(schedulerMocks.enqueueMock.mock.calls.at(-1)?.[0]).toMatchObject({ currentTime: 1.25 });
-});
-
-it('holds an archive-backed direct frame through the hook refresh and retries the latest request', async () => {
-  const clip = createVideoClip({ id: 'archive', sourceInstanceId: 'archive', duration: 4 });
-  const project = createProject([clip]);
-  project.cursorTrack = {
-    captureMode: 'separate',
-    samples: [],
-    skin: normalizeVideoProjectCursorSkin(undefined),
-    sourceObservations: [
-      {
-        recordingId: 'recording',
-        sourceInstanceId: 'archive',
-        samples: [],
-        trajectory: {
-          format: 'cursor-trajectory-v1',
-          formatVersion: 1,
-          algorithm: 'sed-window-v1',
-          encoding: 'json-ascii-int-v1',
-          trajectoryId: 'a'.repeat(32),
-          state: 'complete',
-          finalized: true,
-          totalBlocks: 1,
-          totalRecords: 0,
-          totalSamples: 0,
-          totalBytes: 0,
-          streamSha256: 'b'.repeat(64),
-        },
-      },
-    ],
-  };
-  const first = Promise.withResolvers<VideoProject>();
-  const second = Promise.withResolvers<VideoProject>();
-  const prepare = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-  const createRenderer = () => ({
-    prepare,
-    prepareCamera: vi.fn(async (source: VideoProject) => source),
-    clear: vi.fn(),
-  });
-  function ArchiveHarness({ time }: { time: number }) {
-    const result = useCursorTrajectoryProject(project, time, createRenderer);
-    return (
-      <BridgeHarness
-        time={time}
-        project={result.project}
-        clips={[clip]}
-        canRenderCursorFrame={result.canRender}
-      />
-    );
-  }
-  const video = document.createElement('video');
-  Object.defineProperty(video, 'readyState', { value: 2 });
-  bridgeVideos.current[clip.id] = video;
-  try {
-    await act(async () => root?.render(<ArchiveHarness time={0.5} />));
-    expect(schedulerMocks.enqueueMock).not.toHaveBeenCalled();
-    await act(async () =>
-      first.resolve(
-        await prepareCursorTrajectoryProject(project, 0.5, async () => ({
-          fromTimeUs: 0,
-          toTimeUs: 1000000,
-          records: [],
-          initialSegment: null,
-        }))
-      )
-    );
-    expect(schedulerMocks.enqueueMock).toHaveBeenCalledOnce();
-    schedulerMocks.enqueueMock.mockClear();
-    playbackRequest?.(1.25);
-    expect(schedulerMocks.enqueueMock).not.toHaveBeenCalled();
-    await act(async () => root?.render(<ArchiveHarness time={1.25} />));
-    expect(schedulerMocks.enqueueMock).not.toHaveBeenCalled();
-    await act(async () =>
-      second.resolve(
-        await prepareCursorTrajectoryProject(project, 1.25, async () => ({
-          fromTimeUs: 1000000,
-          toTimeUs: 2000000,
-          records: [],
-          initialSegment: null,
-        }))
-      )
-    );
-    expect(schedulerMocks.enqueueMock).toHaveBeenCalledOnce();
-    expect(schedulerMocks.enqueueMock.mock.calls.at(-1)?.[0]).toMatchObject({ currentTime: 1.25 });
-  } finally {
-    delete bridgeVideos.current[clip.id];
-  }
-});
-
-it('connects reserved preparation only after the live GPU backend is available', async () => {
+it('uses the same composition admission before GPU startup and after Canvas fallback', async () => {
   const gpu = { acceptsNativeFrames: true, render: vi.fn(async () => false), dispose: vi.fn() };
   const createGpu = vi.spyOn(nativeGpu, 'createNativeGpuPreviewRenderer').mockReturnValue(gpu);
-  vi.stubGlobal('VideoFrame', class {});
   try {
-    await act(async () => {
-      root?.render(<RenderHarness />);
-    });
-    const options = vi.mocked(createPreviewSceneRenderScheduler).mock.calls.at(-1)![0];
+    await act(async () => root?.render(<RenderHarness />));
+    const options = vi.mocked(createPreviewSceneRenderScheduler).mock.lastCall![0];
     const input = {
       canvas: document.createElement('canvas'),
       currentTime: 0,
@@ -680,85 +485,37 @@ it('connects reserved preparation only after the live GPU backend is available',
       project: createEmptyVideoProject('Prepared source'),
       stage: null,
       videoRefs: { current: {} },
+      sourceRuntime: { selected: true, acquire: vi.fn(async () => null) },
     };
-    expect(options.prepare?.(input)).toBeUndefined();
-    await options.render(input);
+    const prepared = await options.prepare?.(input);
     expect(createGpu).toHaveBeenCalledExactlyOnceWith(undefined, {
       maximumInFlight: 2,
+      maximumPresentationSurfaces: 5,
+      preparedScene: true,
       createPreparationExecutor: createVideoEditorEffectPreparationExecutor,
     });
     expect(options.maximumInFlight).toBe(2);
-    const prepared = await options.prepare?.(input);
-    expect(prepared?.input.preparedFrame?.compositionTime).toBe(0);
-    expect(prepared?.input.decodedVideoFrames?.size).toBe(0);
+    expect(prepared?.input).toMatchObject({ gpuOnly: true, gpuPreview: gpu });
+    await options.render(prepared!.input);
     prepared?.release();
-    expect(options.prepare?.({ ...input, previewRenderer: 'legacy' })).toBeUndefined();
-    expect(options.prepare?.({ ...input, previewMode: 'cache' })).toBeUndefined();
+    expect(composition.create).toHaveBeenCalledOnce();
+    const legacy = await options.prepare?.({ ...input, previewRenderer: 'legacy' });
+    expect(legacy?.input.gpuOnly).toBe(false);
+    legacy?.release();
     expect(options.retrySerial?.(new Error('Other'))).toBe(false);
     expect(options.retrySerial?.(new PreviewGpuSerialFallback())).toBe(true);
-    expect(options.prepare?.(input)).toBeUndefined();
-    await options.render(input);
-    expect(vi.mocked(renderPreviewScene).mock.calls.at(-1)?.[0].gpuOnly).toBe(false);
+    const serial = await options.prepare?.(input);
+    expect(serial?.input.gpuOnly).toBe(false);
+    await options.render(serial!.input);
+    serial?.release();
+    expect(composition.render.mock.lastCall?.[0].gpuOnly).toBe(false);
+    expect(composition.create).toHaveBeenCalledOnce();
   } finally {
     createGpu.mockRestore();
   }
 });
 
-it.each(['enabled', 'disabled', 'hidden', 'unreferenced', 'bare', 'legacy', 'direct'] as const)(
-  'preloads only an admitted GPU job with an enabled referenced future effect (%s)',
-  async (mode) => {
-    await act(async () => {
-      root?.render(<RenderHarness />);
-    });
-    const options = vi.mocked(createPreviewSceneRenderScheduler).mock.calls.at(-1)![0];
-    const project = createEmptyVideoProject('Future annotation', 200, 100);
-    if (mode !== 'bare') {
-      project.effectInstances = [
-        {
-          id: 'future',
-          snapshotId: 'snapshot',
-          kind: 'standalone',
-          enabled: mode !== 'disabled',
-          controls: {},
-          duration: 2,
-          startTime: 10,
-          playbackRate: 1,
-          target: { kind: 'scene' },
-        },
-      ];
-      if (mode !== 'unreferenced')
-        project.clips.push(
-          createEffectHostClip({
-            effectInstanceId: 'future',
-            name: 'future',
-            trackId: project.tracks[0]!.id,
-            startTime: 10,
-            duration: 2,
-            projectWidth: 200,
-            projectHeight: 100,
-          })
-        );
-    }
-    if (mode === 'hidden') project.tracks[0]!.visible = false;
-    const executor = vi.fn();
-    const job = {
-      canvas: document.createElement('canvas'),
-      currentTime: 0,
-      imageBank: {},
-      project,
-      previewRenderer: mode === 'legacy' ? ('legacy' as const) : ('gpu' as const),
-      stage: null,
-      videoRefs: { current: {} },
-      effectRuntimeExecutor:
-        mode === 'direct' ? { dispose: vi.fn(), renderFrame: vi.fn() } : executor,
-    };
-    expect(executor).not.toHaveBeenCalled();
-    await options.render(job);
-    expect(executor).toHaveBeenCalledTimes(mode === 'enabled' ? 1 : 0);
-  }
-);
-
-it('starts future effect readiness only after the previous renderer context drains', async () => {
+it('admits the replacement composition only after the previous renderer context drains', async () => {
   await act(async () => {
     root?.render(<RenderHarness />);
   });
@@ -766,7 +523,7 @@ it('starts future effect readiness only after the previous renderer context drai
   const actual = await vi.importActual<typeof import('./render-scheduler')>('./render-scheduler');
   const scheduler = actual.createPreviewSceneRenderScheduler(options);
   let finish!: () => void;
-  vi.mocked(renderPreviewScene).mockImplementationOnce(
+  composition.render.mockImplementationOnce(
     () =>
       new Promise<void>((resolve) => {
         finish = resolve;
@@ -825,51 +582,13 @@ it('starts future effect readiness only after the previous renderer context drai
     renderGeneration: 2,
   });
   expect(controller.signal.aborted).toBe(true);
-  expect(callback).not.toHaveBeenCalled();
+  expect(composition.render).toHaveBeenCalledOnce();
   finish();
-  await vi.waitFor(() => expect(callback).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(composition.render).toHaveBeenCalledTimes(2));
   scheduler.dispose();
 });
 
-it('keeps one cache renderer across retry and retires it without clearing caller cache data', async () => {
-  const cache = createVideoPreviewExactFrameCache(64);
-  const clearData = vi.spyOn(cache, 'clear');
-  const cached = {
-    clear: vi.fn(),
-    dispose: vi.fn(),
-    render: vi.fn<ReturnType<typeof cachedGpu.createVideoPreviewExactFrameRenderer>['render']>(
-      async () => undefined
-    ),
-  };
-  const createCached = vi
-    .spyOn(cachedGpu, 'createVideoPreviewExactFrameRenderer')
-    .mockReturnValue(cached);
-  await act(async () => root?.render(<RenderHarness cache={cache} />));
-  const options = vi.mocked(createPreviewSceneRenderScheduler).mock.calls.at(-1)![0];
-  const input = {
-    canvas: document.createElement('canvas'),
-    currentTime: 0,
-    imageBank: {},
-    project: createEmptyVideoProject('Cached frame'),
-    stage: null,
-    videoRefs: { current: {} },
-  };
-  await options.render(input);
-  expect(createCached).toHaveBeenCalledOnce();
-  expect(cached.render.mock.calls[0]?.[0]).toMatchObject({ cache, job: input });
-  options.onError?.(new Error('Frame failed'));
-  expect(cached.clear).toHaveBeenCalledOnce();
-  await act(async () => root?.render(<RenderHarness cache={cache} retryVersion={1} />));
-  expect(cached.clear).toHaveBeenCalledTimes(2);
-  await options.render(input);
-  expect(createCached).toHaveBeenCalledOnce();
-  act(() => root?.unmount());
-  root = null;
-  expect(cached.dispose).toHaveBeenCalledOnce();
-  expect(clearData).not.toHaveBeenCalled();
-});
-
-it('withdraws retained gesture work when cursor admission rejects the next committed request', async () => {
+it('withdraws retained gesture work when media admission rejects the next committed request', async () => {
   vi.useFakeTimers();
   const real = await vi.importActual<typeof import('./render-scheduler')>('./render-scheduler');
   const completion = Promise.withResolvers<void>();
@@ -903,11 +622,10 @@ it('withdraws retained gesture work when cursor admission rejects the next commi
       isPlaying: false,
       project: next,
       previewRenderer: 'gpu',
-      previewCacheBypass: true,
+      previewInteractionActive: true,
       transformInteraction: interaction,
       resizeVersion: 0,
-      videoFrameState: { canRender: true, version: 0 },
-      canRenderCursorFrame: () => !blocked,
+      videoFrameState: { canRender: !blocked, version: 0 },
     });
     return (
       <div ref={stageRef}>

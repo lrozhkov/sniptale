@@ -1,6 +1,10 @@
 import type { ReviewInteractionTimeline } from '../../features/video/review/interaction-types';
 import { createContext, useEffect, useMemo, useRef, useState } from 'react';
-import { createReviewRecordingHistorySource } from '../../workflows/video-review/recording-review';
+import {
+  canRetainReviewPreviewHistory,
+  createReviewRecordingHistorySource,
+  reviewPreviewHistoryRange,
+} from '../../workflows/video-review/recording-review';
 import {
   attachReviewRecordingWindow,
   projectReviewTelemetry,
@@ -42,6 +46,7 @@ type Owner = {
   disposed: boolean;
 };
 type View = { owner: Owner | null; prepared?: Prepared; request: Request; failed: boolean };
+
 function covers(view: View | null, owner: Owner, request: Request): boolean {
   if (
     view?.owner !== owner ||
@@ -57,9 +62,10 @@ function covers(view: View | null, owner: Owner, request: Request): boolean {
       view.request.range.end < request.range.end)
   )
     return false;
+  const range = view.request.range;
+  if (range?.start === 0 && range.end >= owner.project!.duration) return true;
   if (view.request.reach < request.reach) return false;
   if (request.explicit) return true;
-  const range = view.request.range;
   return (
     !!range &&
     range.start <= Math.max(0, request.time - request.reach) &&
@@ -95,11 +101,10 @@ export function useReviewRecordingHistory(
   const includeCursor = options.includeCursor !== false;
   const interactionTimeline = options.interactionTimeline;
   const reach = Math.max(1, options.reach ?? 1);
-  const range = options.range ?? {
-    // Bounded lookahead absorbs archive latency instead of chasing each moving frame.
-    start: Math.max(0, sampleTime - reach - Math.max(2, reach * 2)),
-    end: Math.min(resource.source.duration, sampleTime + reach + Math.max(2, reach * 2)),
-  };
+  const retainHistory = !!clock && canRetainReviewPreviewHistory(resource.telemetry, includeCursor);
+  const range =
+    options.range ??
+    reviewPreviewHistoryRange(sampleTime, reach, resource.source.duration, retainHistory);
   const explicit = options.range !== undefined;
   const rangeStart = range?.start;
   const rangeEnd = range?.end;
@@ -195,13 +200,12 @@ export function useReviewRecordingHistory(
             time,
             explicit: false,
             reach: request.reach,
-            range: {
-              start: Math.max(0, time - request.reach - Math.max(2, request.reach * 2)),
-              end: Math.min(
-                resource.source.duration,
-                time + request.reach + Math.max(2, request.reach * 2)
-              ),
-            },
+            range: reviewPreviewHistoryRange(
+              time,
+              request.reach,
+              resource.source.duration,
+              retainHistory
+            ),
           }
         : request;
       const previous = viewRef.current;
@@ -220,7 +224,7 @@ export function useReviewRecordingHistory(
     return clock?.subscribe(() => {
       if (clock.read() !== owner.latest.time) update();
     });
-  }, [owner, request, retryGeneration, view, clock, resource.source.duration]);
+  }, [owner, request, retryGeneration, view, clock, resource.source.duration, retainHistory]);
   const prepared = owner && covers(view, owner, request) ? view?.prepared : undefined;
   // Retain known gaps for camera holds; adjacent facts still require a proved native position.
   const retainedCursor =

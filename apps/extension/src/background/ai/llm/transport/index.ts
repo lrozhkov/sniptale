@@ -74,6 +74,7 @@ async function requestConfigChatCompletion(
     systemPrompt,
     userPrompt,
     providerErrorLabel,
+    rejectTruncated: true,
     ...(settings.beforeSend ? { beforeSend: settings.beforeSend } : {}),
   });
 }

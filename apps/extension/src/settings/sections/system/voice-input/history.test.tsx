@@ -123,6 +123,7 @@ describe('private voice history panel', () => {
     act(() => button('delete-cancel').click());
     expect(button('delete-confirm')).toBeNull();
     act(() => button('delete').click());
+    expect(button('delete-confirm').getAttribute('data-command-tone')).toBe('danger');
     await act(async () => button('delete-confirm').click());
     expect(f.client.remove).toHaveBeenCalledOnce();
     expect(container.querySelector('[data-entry-id]')).toBeNull();

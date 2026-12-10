@@ -2,6 +2,7 @@ import { Magnet, Map, SlidersHorizontal } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ContentToolbarButton, ContentToolbarGroup } from '@sniptale/ui/content-toolbar';
 import { FloatingChromePanel, floatingChromeClassNames } from '@sniptale/ui/floating-chrome';
+import { FLOATING_INTERACTION_ROOT_ATTRIBUTE } from '@sniptale/ui/floating-interactions/target';
 import { translate } from '../../../platform/i18n';
 import { EditorViewportPreview } from '../viewport-preview';
 import { getDocumentRequiredTitle } from '../toolbar/section-helpers';
@@ -21,11 +22,10 @@ const VIEW_MAP_POPOVER_CLASS_NAME = floatingChromeClassNames(
 
 export type ViewPopoverId = 'workspace' | 'map';
 
-function OutsideCanvasIcon({ active }: { active: boolean }) {
+function OutsideCanvasIcon() {
   return (
     <svg
       aria-hidden="true"
-      className={active ? 'text-[var(--sniptale-color-accent)]' : undefined}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -70,6 +70,7 @@ function ViewToolbarPopoverAnchor(props: {
       {props.open ? (
         <FloatingChromePanel
           dataUi={`editor.floating.view-controls.popover.${props.id}`}
+          {...{ [FLOATING_INTERACTION_ROOT_ATTRIBUTE]: 'true' }}
           className={
             props.variant === 'map' ? VIEW_MAP_POPOVER_CLASS_NAME : VIEW_POPOVER_CLASS_NAME
           }
@@ -83,9 +84,14 @@ function ViewToolbarPopoverAnchor(props: {
 
 function WorkspacePopoverButton(props: {
   activePopover: ViewPopoverId | null;
+  compactViewControls: boolean;
   documentController: EditorFloatingDocumentController;
   hasImage: boolean;
+  magnetEnabled: boolean;
+  showOutsideCanvas: boolean;
   onToggle: (id: ViewPopoverId) => void;
+  onToggleMagnet: () => void;
+  onToggleShowOutsideCanvas: () => void;
 }) {
   return (
     <ViewToolbarPopoverAnchor
@@ -96,7 +102,17 @@ function WorkspacePopoverButton(props: {
       disabled={!props.hasImage}
       trigger={<SlidersHorizontal size={15} strokeWidth={2} />}
       onToggle={props.onToggle}
-      popover={<CompactWorkspacePopoverContent {...props} />}
+      popover={
+        <CompactWorkspacePopoverContent
+          compactViewControls={props.compactViewControls}
+          documentController={props.documentController}
+          hasImage={props.hasImage}
+          magnetEnabled={props.magnetEnabled}
+          showOutsideCanvas={props.showOutsideCanvas}
+          onToggleMagnet={props.onToggleMagnet}
+          onToggleShowOutsideCanvas={props.onToggleShowOutsideCanvas}
+        />
+      }
     />
   );
 }
@@ -135,6 +151,7 @@ function MapPopoverButton(props: {
 
 export function ViewSettingsControls(props: {
   activePopover: ViewPopoverId | null;
+  compactViewControls?: boolean;
   documentController: EditorFloatingDocumentController;
   gridEnabled: boolean;
   hasImage: boolean;
@@ -145,38 +162,40 @@ export function ViewSettingsControls(props: {
   onToggleMagnet: () => void;
   onToggleShowOutsideCanvas: () => void;
 }) {
+  const compact = props.compactViewControls === true;
+
   return (
     <ContentToolbarGroup className="gap-1.5" dataUi="editor.floating.view-controls.settings-group">
-      <WorkspacePopoverButton {...props} />
-      <ContentToolbarButton
-        tone="utility"
-        title={getDocumentRequiredTitle(
-          translate('editor.toolbar.showOutsideCanvas'),
-          props.hasImage
-        )}
-        active={props.showOutsideCanvas}
-        aria-pressed={props.showOutsideCanvas}
-        disabled={!props.hasImage}
-        onClick={props.onToggleShowOutsideCanvas}
-        dataUi="editor.floating.view-controls.show-outside-canvas"
-      >
-        <OutsideCanvasIcon active={props.showOutsideCanvas} />
-      </ContentToolbarButton>
-      <ContentToolbarButton
-        tone="utility"
-        title={getDocumentRequiredTitle(translate('editor.toolbar.magnetMode'), props.hasImage)}
-        active={props.magnetEnabled}
-        aria-pressed={props.magnetEnabled}
-        disabled={!props.hasImage}
-        onClick={props.onToggleMagnet}
-        dataUi="editor.floating.view-controls.magnet"
-      >
-        <Magnet
-          size={15}
-          strokeWidth={2}
-          className={props.magnetEnabled ? 'text-[var(--sniptale-color-accent)]' : undefined}
-        />
-      </ContentToolbarButton>
+      <WorkspacePopoverButton {...props} compactViewControls={compact} />
+      {!compact ? (
+        <>
+          <ContentToolbarButton
+            tone="property"
+            title={getDocumentRequiredTitle(
+              translate('editor.toolbar.showOutsideCanvas'),
+              props.hasImage
+            )}
+            active={props.showOutsideCanvas}
+            aria-pressed={props.showOutsideCanvas}
+            disabled={!props.hasImage}
+            onClick={props.onToggleShowOutsideCanvas}
+            dataUi="editor.floating.view-controls.show-outside-canvas"
+          >
+            <OutsideCanvasIcon />
+          </ContentToolbarButton>
+          <ContentToolbarButton
+            tone="property"
+            title={getDocumentRequiredTitle(translate('editor.toolbar.magnetMode'), props.hasImage)}
+            active={props.magnetEnabled}
+            aria-pressed={props.magnetEnabled}
+            disabled={!props.hasImage}
+            onClick={props.onToggleMagnet}
+            dataUi="editor.floating.view-controls.magnet"
+          >
+            <Magnet size={15} strokeWidth={2} />
+          </ContentToolbarButton>
+        </>
+      ) : null}
       <MapPopoverButton {...props} />
     </ContentToolbarGroup>
   );

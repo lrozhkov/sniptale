@@ -1,5 +1,5 @@
 import { TourPreview } from './preview';
-import type { ComponentProps } from 'react';
+import { useMemo, type ComponentProps } from 'react';
 import type { TourSlide } from '@sniptale/runtime-contracts/scenario/types/tour';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { Image } from 'lucide-react';
@@ -8,9 +8,11 @@ import { TourStage } from './stage';
 import { TourGeneration } from './generation';
 import type { TourViewMode } from './view-controls';
 import type { SelectedTourProps } from './workspace-contracts';
+import { paintNavigationSlide, paintTourStage, type TourPaintPreview } from './paint-preview';
 
 type TourCanvasProps = SelectedTourProps & {
   mode: TourViewMode;
+  paintPreview: TourPaintPreview | null;
   generating: boolean;
   onGenerationChange: (value: boolean) => void;
   onUpload: (file: File, signal: AbortSignal) => Promise<boolean>;
@@ -77,6 +79,7 @@ function TourSelectedCanvas({
   state,
   onSelectObject: selectObject,
   mode,
+  paintPreview,
 }: Pick<
   TourCanvasProps,
   | 'project'
@@ -89,15 +92,32 @@ function TourSelectedCanvas({
   | 'state'
   | 'onSelectObject'
   | 'mode'
+  | 'paintPreview'
 >) {
-  if (!project.tour || !state.selection) return null;
+  const selectedSlideId = state.slide?.id;
+  const tour = useMemo(() => {
+    const savedTour = project.tour;
+    if (!savedTour || !paintPreview || disabled || mode.view === 'preview') return savedTour;
+    if (paintPreview.slideId === null)
+      return { ...savedTour, stage: paintTourStage(savedTour.stage, paintPreview.paint) };
+    if (paintPreview.slideId !== selectedSlideId) return savedTour;
+    return {
+      ...savedTour,
+      slides: savedTour.slides.map((slide) =>
+        slide.kind === 'navigation' && slide.id === selectedSlideId
+          ? paintNavigationSlide(slide, paintPreview.paint)
+          : slide
+      ),
+    };
+  }, [project.tour, paintPreview, selectedSlideId, mode.view, disabled]);
+  if (!tour || !state.selection) return null;
   return (
     <>
       <div className="tour-camera-editor">
         <TourStage
           disabled={disabled}
           key={t('scenario.editor.tourMode')}
-          tour={project.tour}
+          tour={tour}
           images={images}
           selection={state.selection}
           t={t}

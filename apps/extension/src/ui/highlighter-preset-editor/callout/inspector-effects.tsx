@@ -5,19 +5,22 @@ import type {
   CalloutConnectorRouting,
   CalloutLineStyle,
 } from '@sniptale/runtime-contracts/highlighter/callout';
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import {
   ProductGlassBoldButton,
   ProductGlassIconButton,
 } from '@sniptale/ui/product-glass-controls';
 import { translate } from '../../../platform/i18n';
 import { CompactSelect, SegmentedRow } from '../../compact-inspector-controls';
+import { CompactMetricPair } from '../compact-metric-pair';
+import { CompactInlineSpoiler } from '../compact-spoiler';
 import { CALLOUT_TEXT_PRESETS } from './inspector-palettes';
 import {
   AdditionalSettings,
   BoundColorField,
   ChoiceField,
   ColorField,
+  CompactNumericControl,
   NumericProperty,
   PropertyField,
   SettingsStack,
@@ -57,8 +60,85 @@ export function parseCalloutConnectorMarker(value: string): CalloutConnectorMark
   return MARKERS.find((marker) => marker === value) ?? null;
 }
 
-export function CalloutConnectorSettings(props: ManualContentProps) {
+function getMarkerLabel(value: CalloutConnectorMarker): string {
+  return translate(
+    value === 'ring-dot' ? 'content.callout.marker.ringDot' : `content.callout.marker.${value}`
+  );
+}
+
+export function CalloutConnectorSettings(
+  props: ManualContentProps & { positionSection?: ReactNode }
+) {
   const connector = props.settings.style.connector;
+  const kindOptions = (['none', 'wedge', 'line'] as const).map((value) => ({
+    label: translate(`content.callout.connector.${value}`),
+    value,
+  }));
+
+  if (props.positionSection) {
+    return (
+      <SettingsStack>
+        <div
+          className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2.5"
+          data-ui="shared.callout-inspector.connector-header"
+        >
+          <div className="shrink-0">{props.positionSection}</div>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <SegmentedRow
+              ariaLabel={translate('content.callout.connectorSection')}
+              label={translate('content.callout.connectorSection')}
+              layout="stacked"
+              options={kindOptions}
+              value={connector.kind}
+              onChange={(kind: CalloutConnectorKind) =>
+                props.onChange({ style: { connector: { kind } } })
+              }
+            />
+            {connector.kind === 'wedge' ? (
+              <div className="flex min-w-0 flex-col gap-1">
+                <span
+                  className={[
+                    'truncate text-[12px] leading-4 font-medium',
+                    'text-[var(--sniptale-color-text-secondary)]',
+                  ].join(' ')}
+                >
+                  {translate('content.callout.tailSizeLabelPrefix')}
+                </span>
+                <CompactNumericControl
+                  ariaLabel={translate('content.callout.tailSizeLabelPrefix')}
+                  max={20}
+                  min={4}
+                  value={connector.wedgeSize}
+                  onChange={(wedgeSize) => props.onChange({ style: { connector: { wedgeSize } } })}
+                />
+              </div>
+            ) : null}
+            {connector.kind === 'line' ? (
+              <div className="flex min-w-0 flex-col gap-1">
+                <span
+                  className={[
+                    'truncate text-[12px] leading-4 font-medium',
+                    'text-[var(--sniptale-color-text-secondary)]',
+                  ].join(' ')}
+                >
+                  {translate('content.callout.connectorWidthLabel')}
+                </span>
+                <CompactNumericControl
+                  ariaLabel={translate('content.callout.connectorWidthLabel')}
+                  max={12}
+                  min={1}
+                  value={connector.width}
+                  onChange={(width) => props.onChange({ style: { connector: { width } } })}
+                />
+              </div>
+            ) : null}
+          </div>
+        </div>
+        {connector.kind === 'line' ? <LineConnectorSettings {...props} hideWidthRow /> : null}
+      </SettingsStack>
+    );
+  }
+
   return (
     <SettingsStack>
       <ChoiceField
@@ -87,16 +167,15 @@ export function CalloutConnectorSettings(props: ManualContentProps) {
 function getMarkerOptions() {
   return MARKERS.map((value) => ({
     value,
-    label: translate(
-      value === 'ring-dot' ? 'content.callout.marker.ringDot' : `content.callout.marker.${value}`
-    ),
+    label: getMarkerLabel(value),
   }));
 }
 
 function LineConnectorAdvancedSettings(props: ManualContentProps) {
   const connector = props.settings.style.connector;
+  const spacingSummary = `${connector.spacing.frameGap} / ${connector.spacing.blockGap} px`;
   return (
-    <AdditionalSettings section="callout-connector">
+    <AdditionalSettings section="callout-connector" separated summary={spacingSummary}>
       <NumericProperty
         label={translate('content.callout.frameGapLabel')}
         max={128}
@@ -155,8 +234,9 @@ function LineConnectorAdvancedSettings(props: ManualContentProps) {
   );
 }
 
-function LineConnectorSettings(props: ManualContentProps) {
+function LineConnectorSettings(props: ManualContentProps & { hideWidthRow?: boolean }) {
   const connector = props.settings.style.connector;
+  const markersSummary = `${getMarkerLabel(connector.blockMarker)} → ${getMarkerLabel(connector.frameMarker)}`;
   return (
     <SettingsStack>
       <SegmentedRow
@@ -200,6 +280,7 @@ function LineConnectorSettings(props: ManualContentProps) {
         </>
       ) : null}
       <BoundColorField
+        dataRole="connector"
         onOpenChange={props.onNestedLayerChange}
         customColor={connector.color}
         frameColors={props.frameColors}
@@ -214,53 +295,64 @@ function LineConnectorSettings(props: ManualContentProps) {
         value={connector.lineStyle}
         onChange={(lineStyle) => props.onChange({ style: { connector: { lineStyle } } })}
       />
-      <NumericProperty
-        label={translate('content.callout.connectorWidthLabel')}
-        min={1}
-        max={12}
-        value={connector.width}
-        onChange={(width) => props.onChange({ style: { connector: { width } } })}
-      />
-      <PropertyField label={translate('content.callout.blockMarker')}>
-        <CompactSelect
-          appearance="plain"
-          aria-label={translate('content.callout.blockMarker')}
-          options={getMarkerOptions()}
-          value={connector.blockMarker}
-          onChange={(blockMarker) => props.onChange({ style: { connector: { blockMarker } } })}
-        />
-      </PropertyField>
-      {connector.blockMarker !== 'none' ? (
+      {props.hideWidthRow ? null : (
         <NumericProperty
-          label={translate('content.callout.blockMarkerSize')}
-          min={4}
-          max={48}
-          value={connector.blockMarkerSize}
-          onChange={(blockMarkerSize) =>
-            props.onChange({ style: { connector: { blockMarkerSize } } })
-          }
+          label={translate('content.callout.connectorWidthLabel')}
+          min={1}
+          max={12}
+          value={connector.width}
+          onChange={(width) => props.onChange({ style: { connector: { width } } })}
         />
-      ) : null}
-      <PropertyField label={translate('content.callout.frameMarker')}>
-        <CompactSelect
-          appearance="plain"
-          aria-label={translate('content.callout.frameMarker')}
-          options={getMarkerOptions()}
-          value={connector.frameMarker}
-          onChange={(frameMarker) => props.onChange({ style: { connector: { frameMarker } } })}
-        />
-      </PropertyField>
-      {connector.frameMarker !== 'none' ? (
-        <NumericProperty
-          label={translate('content.callout.frameMarkerSize')}
-          min={4}
-          max={48}
-          value={connector.frameMarkerSize}
-          onChange={(frameMarkerSize) =>
-            props.onChange({ style: { connector: { frameMarkerSize } } })
-          }
-        />
-      ) : null}
+      )}
+      <CompactInlineSpoiler
+        dataUi="shared.callout-inspector.markers-spoiler"
+        label={translate('content.callout.markersSection')}
+        separated
+        summary={markersSummary}
+      >
+        <PropertyField label={translate('content.callout.blockMarker')}>
+          <CompactSelect
+            appearance="plain"
+            aria-label={translate('content.callout.blockMarker')}
+            {...(props.onNestedLayerChange ? { onOpenChange: props.onNestedLayerChange } : {})}
+            options={getMarkerOptions()}
+            value={connector.blockMarker}
+            onChange={(blockMarker) => props.onChange({ style: { connector: { blockMarker } } })}
+          />
+        </PropertyField>
+        {connector.blockMarker !== 'none' ? (
+          <NumericProperty
+            label={translate('content.callout.blockMarkerSize')}
+            min={4}
+            max={48}
+            value={connector.blockMarkerSize}
+            onChange={(blockMarkerSize) =>
+              props.onChange({ style: { connector: { blockMarkerSize } } })
+            }
+          />
+        ) : null}
+        <PropertyField label={translate('content.callout.frameMarker')}>
+          <CompactSelect
+            appearance="plain"
+            aria-label={translate('content.callout.frameMarker')}
+            {...(props.onNestedLayerChange ? { onOpenChange: props.onNestedLayerChange } : {})}
+            options={getMarkerOptions()}
+            value={connector.frameMarker}
+            onChange={(frameMarker) => props.onChange({ style: { connector: { frameMarker } } })}
+          />
+        </PropertyField>
+        {connector.frameMarker !== 'none' ? (
+          <NumericProperty
+            label={translate('content.callout.frameMarkerSize')}
+            min={4}
+            max={48}
+            value={connector.frameMarkerSize}
+            onChange={(frameMarkerSize) =>
+              props.onChange({ style: { connector: { frameMarkerSize } } })
+            }
+          />
+        ) : null}
+      </CompactInlineSpoiler>
       <LineConnectorAdvancedSettings {...props} />
     </SettingsStack>
   );
@@ -271,6 +363,7 @@ export function CalloutBorderSettings(props: ManualContentProps) {
   return (
     <SettingsStack>
       <BoundColorField
+        dataRole="surface-border"
         onOpenChange={props.onNestedLayerChange}
         customColor={surface.borderColor}
         frameColors={props.frameColors}
@@ -287,19 +380,33 @@ export function CalloutBorderSettings(props: ManualContentProps) {
         value={surface.borderStyle}
         onChange={(borderStyle) => props.onChange({ style: { surface: { borderStyle } } })}
       />
-      <NumericProperty
-        label={translate('content.callout.borderWidthLabel')}
-        min={0}
-        max={12}
-        value={surface.borderWidth}
-        onChange={(borderWidth) => props.onChange({ style: { surface: { borderWidth } } })}
-      />
-      <NumericProperty
-        label={translate('content.callout.radiusLabel')}
-        min={0}
-        max={48}
-        value={surface.radius}
-        onChange={(radius) => props.onChange({ style: { surface: { radius } } })}
+      <CompactMetricPair
+        ariaLabel={translate('content.callout.manualBorder')}
+        dataUi="shared.callout-inspector.border-geometry-pair"
+        first={{
+          control: (
+            <CompactNumericControl
+              ariaLabel={translate('content.callout.borderWidthLabel')}
+              max={12}
+              min={0}
+              value={surface.borderWidth}
+              onChange={(borderWidth) => props.onChange({ style: { surface: { borderWidth } } })}
+            />
+          ),
+          label: translate('content.callout.borderWidthShort'),
+        }}
+        second={{
+          control: (
+            <CompactNumericControl
+              ariaLabel={translate('content.callout.radiusLabel')}
+              max={48}
+              min={0}
+              value={surface.radius}
+              onChange={(radius) => props.onChange({ style: { surface: { radius } } })}
+            />
+          ),
+          label: translate('content.callout.radiusLabel'),
+        }}
       />
     </SettingsStack>
   );
@@ -382,6 +489,7 @@ export function CalloutAccentSettings(props: ManualContentProps) {
             onChange={(side) => props.onChange({ style: { accentEdge: { side } } })}
           />
           <BoundColorField
+            dataRole="accent"
             onOpenChange={props.onNestedLayerChange}
             customColor={accent.color}
             frameColors={props.frameColors}

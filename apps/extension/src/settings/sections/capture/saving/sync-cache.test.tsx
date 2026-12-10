@@ -9,6 +9,7 @@ import { translate } from '../../../../platform/i18n';
 import { formatBytes } from '../../../../platform/i18n/format-bytes';
 
 const mocks = vi.hoisted(() => ({
+  readStatus: vi.fn<ReturnType<typeof createSyncProductClient>['readStatus']>(),
   readCacheStatus: vi.fn<ReturnType<typeof createSyncProductClient>['readCacheStatus']>(),
   setCacheBudget: vi.fn<ReturnType<typeof createSyncProductClient>['setCacheBudget']>(),
   trimCache: vi.fn<ReturnType<typeof createSyncProductClient>['trimCache']>(),
@@ -29,11 +30,35 @@ const status = {
   pinnedRoots: 1,
   overBudgetBytes: 0,
 };
+const connectedStatus = {
+  kind: 'status' as const,
+  status: {
+    connection: {
+      expected: { incarnation: 'inc-1', revision: 1 },
+      phase: 'active' as const,
+      rootUrl: 'https://dav.example/sniptale/',
+      accountId: 'account-1',
+    },
+    workspace: null,
+    workspaceJob: null,
+    products: [],
+  },
+};
+const disconnectedStatus = {
+  kind: 'status' as const,
+  status: {
+    connection: null,
+    workspace: null,
+    workspaceJob: null,
+    products: [],
+  },
+};
 type Operation = Extract<SyncProductResult, { kind: 'operation' }>;
 let node: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.readStatus.mockResolvedValue(connectedStatus);
   mocks.readCacheStatus.mockResolvedValue({ kind: 'cache-status', status });
   mocks.trimCache.mockResolvedValue({ kind: 'accepted', requestId: 'trim-request' });
   node = document.createElement('div');
@@ -67,8 +92,10 @@ it('saves a zero soft budget using the current native revision', async () => {
   if (!input) throw new Error('Budget input missing');
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
   await act(async () => {
+    input.focus();
     setter?.call(input, '0');
     input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.blur();
   });
   await act(async () => button('shared.syncCache.saveBudget').click());
   expect(mocks.setCacheBudget).toHaveBeenCalledWith(0, 3);
@@ -118,4 +145,10 @@ it('does not report a missing job as a completed trim and permits a status retry
   );
   await act(async () => button('shared.syncCache.retry').click());
   expect(mocks.readCacheStatus).toHaveBeenCalledTimes(2);
+});
+it('hides the file budget section when WebDAV sync is not enabled', async () => {
+  mocks.readStatus.mockResolvedValue(disconnectedStatus);
+  await render();
+  expect(node.textContent).toBe('');
+  expect(mocks.readCacheStatus).not.toHaveBeenCalled();
 });

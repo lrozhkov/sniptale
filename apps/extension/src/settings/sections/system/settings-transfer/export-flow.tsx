@@ -1,10 +1,11 @@
 import { Download } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { SegmentedRow } from '../../../../ui/compact-inspector-controls';
 import type { SettingsTransferTreeNode } from '../../../../contracts/settings-transfer';
 import { translate } from '../../../../platform/i18n';
-import { settingsPanelClassName } from '../../../section-surface';
+import { SettingsGroup } from '../../../section-surface';
+import { DelayedSettingsCenteredLoadingState } from '../../../section-surface/loading-state';
 import { sendSettingsTransferOperation } from './client';
 import { SettingsTransferTree } from './tree';
 import {
@@ -18,17 +19,34 @@ export function SettingsTransferExportFlow() {
   const [tree, setTree] = useState<SettingsTransferTreeNode[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [kind, setKind] = useState<'backup' | 'selective'>('backup');
+  const [loadingTree, setLoadingTree] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const disabledReasonId = useId();
+  const privacyHintId = useId();
+  const privacyHint = translate('settings.settingsTransfer.exportDescription');
+
   useEffect(() => {
-    void sendSettingsTransferOperation({ operation: 'read-export-tree' }).then(
-      (response) => {
-        setTree(response.tree);
-        setSelected(new Set(flattenTransferTree(response.tree).map((node) => node.id)));
-      },
-      () => setError(translate('settings.settingsTransfer.loadError'))
-    );
+    let disposed = false;
+    void sendSettingsTransferOperation({ operation: 'read-export-tree' })
+      .then(
+        (response) => {
+          if (disposed) return;
+          setTree(response.tree);
+          setSelected(new Set(flattenTransferTree(response.tree).map((node) => node.id)));
+        },
+        () => {
+          if (!disposed) setError(translate('settings.settingsTransfer.loadError'));
+        }
+      )
+      .finally(() => {
+        if (!disposed) setLoadingTree(false);
+      });
+    return () => {
+      disposed = true;
+    };
   }, []);
+
   const toggle = (node: SettingsTransferTreeNode, checked: boolean) => {
     setSelected((current) => toggleTransferTreeSelection(current, node, checked, tree));
   };
@@ -52,55 +70,90 @@ export function SettingsTransferExportFlow() {
       setBusy(false);
     }
   };
+
+  const emptySelectiveSelection = kind === 'selective' && !loadingTree && selected.size === 0;
+  const describedByIds = [
+    privacyHintId,
+    emptySelectiveSelection && !error ? disabledReasonId : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
-    <section className={settingsPanelClassName}>
-      <p className="text-sm text-[var(--sniptale-color-text-muted)]">
-        {translate('settings.settingsTransfer.exportDescription')}
-      </p>
-      <div className="my-4 max-w-md">
-        <SegmentedRow
-          columns={2}
-          value={kind}
-          label={translate('settings.settingsTransfer.exportKindLabel')}
-          ariaLabel={translate('settings.settingsTransfer.exportKindLabel')}
-          options={[
-            {
-              value: 'backup',
-              label: translate('settings.settingsTransfer.completeBackup'),
-            },
-            {
-              value: 'selective',
-              label: translate('settings.settingsTransfer.selectivePackage'),
-            },
-          ]}
-          onChange={setKind}
-        />
-      </div>
+    <div className="w-full max-w-[680px] space-y-4">
+      <SettingsGroup title={translate('settings.settingsTransfer.exportTab')}>
+        <div className="max-w-[560px]">
+          <SegmentedRow
+            columns={2}
+            value={kind}
+            label={translate('settings.settingsTransfer.exportKindLabel')}
+            ariaLabel={translate('settings.settingsTransfer.exportKindLabel')}
+            options={[
+              {
+                value: 'backup',
+                label: translate('settings.settingsTransfer.completeBackup'),
+              },
+              {
+                value: 'selective',
+                label: translate('settings.settingsTransfer.selectivePackage'),
+              },
+            ]}
+            onChange={setKind}
+          />
+        </div>
+      </SettingsGroup>
+
       {kind === 'selective' ? (
-        <SettingsTransferTree
-          nodes={tree}
-          selected={selected}
-          onToggle={toggle}
-          onBulkToggle={bulkToggle}
-        />
+        <SettingsGroup title={translate('settings.settingsTransfer.treeLabel')}>
+          <div className="px-2 pt-1">
+            {loadingTree ? (
+              <DelayedSettingsCenteredLoadingState />
+            ) : (
+              <SettingsTransferTree
+                nodes={tree}
+                selected={selected}
+                onToggle={toggle}
+                onBulkToggle={bulkToggle}
+              />
+            )}
+          </div>
+        </SettingsGroup>
       ) : null}
-      {error ? (
-        <p role="alert" className="mb-3 text-sm text-[var(--sniptale-color-danger)]">
-          {error}
-        </p>
-      ) : null}
-      <ProductActionButton
-        compact
-        tone="primary"
-        className="mt-4 mb-2 w-fit"
-        disabled={busy || (kind === 'selective' && selected.size === 0)}
-        onClick={() => void exportSettings()}
-      >
-        <Download size={16} aria-hidden="true" />
-        {busy
-          ? translate('settings.settingsTransfer.working')
-          : translate('settings.settingsTransfer.download')}
-      </ProductActionButton>
-    </section>
+
+      <div className="space-y-2 px-2">
+        {error ? (
+          <p role="alert" className="m-0 text-xs leading-4 text-[var(--sniptale-color-danger)]">
+            {error}
+          </p>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-3">
+          <ProductActionButton
+            compact
+            tone="primary"
+            className="w-fit"
+            title={privacyHint}
+            aria-describedby={describedByIds}
+            disabled={busy || (kind === 'selective' && selected.size === 0)}
+            onClick={() => void exportSettings()}
+          >
+            <Download size={16} aria-hidden="true" />
+            {busy
+              ? translate('settings.settingsTransfer.working')
+              : translate('settings.settingsTransfer.download')}
+          </ProductActionButton>
+          <span id={privacyHintId} className="sr-only">
+            {privacyHint}
+          </span>
+          {emptySelectiveSelection && !error ? (
+            <p
+              id={disabledReasonId}
+              className="m-0 text-xs leading-4 tabular-nums text-[var(--sniptale-color-text-secondary)]"
+            >
+              {`${translate('settings.settingsTransfer.treeLabel')}: 0`}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    </div>
   );
 }

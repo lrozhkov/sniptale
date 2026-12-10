@@ -11,6 +11,10 @@
     "ru": "Локальная Lottie-анимация с редактируемыми параметрами."
   },
   "tags": ["sniptale", "frame"],
+  "phases": {
+    "enterEnd": 8,
+    "exitStart": 80
+  },
   "animation": {
     "w": 640,
     "h": 360,

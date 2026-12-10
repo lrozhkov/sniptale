@@ -1,9 +1,14 @@
 import { translate } from '../../../../../platform/i18n';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import { toast } from '@sniptale/ui/product-feedback/toast-service';
-import type { BlurSettings, FocusSettings } from '../../../../../features/highlighter/contracts';
+import type {
+  BlurSettings,
+  EffectMode,
+  FocusSettings,
+} from '../../../../../features/highlighter/contracts';
 import {
   saveDefaultBlurSettings,
+  saveDefaultEffectMode,
   saveDefaultFocusSettings,
   setBorderPresetEnabled,
   setDefaultBorderPreset,
@@ -50,6 +55,9 @@ export function createHighlighterSettingsActions(state: HighlighterSettingsActio
     },
     handleUpdateBlurSettings: async (blurSettings: BlurSettings) => {
       await runSettingsMutation(state, () => saveDefaultBlurSettings(blurSettings));
+    },
+    handleUpdateDefaultEffectMode: async (effectMode: EffectMode) => {
+      await runSettingsMutation(state, () => saveDefaultEffectMode(effectMode));
     },
     handleUpdateFocusSettings: async (focusSettings: FocusSettings) => {
       await runSettingsMutation(state, () => saveDefaultFocusSettings(focusSettings));

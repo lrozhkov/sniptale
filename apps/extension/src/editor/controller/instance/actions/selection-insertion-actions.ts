@@ -8,9 +8,10 @@ import type { EditorControllerInstance } from '../types';
 export async function insertImageForController(
   controller: EditorControllerInstance,
   dataUrl: string,
-  name: string | null = null
-): Promise<void> {
-  await insertEditorControllerImage(controller.getPublicApiAdapter(), dataUrl, name);
+  name: string | null = null,
+  isCurrent?: () => boolean
+): Promise<boolean> {
+  return insertEditorControllerImage(controller.getPublicApiAdapter(), dataUrl, name, isCurrent);
 }
 
 export function insertTechnicalDataForController(

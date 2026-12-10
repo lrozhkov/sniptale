@@ -142,11 +142,14 @@
   gap: 4px;
 }
 
-.sniptale-inspector-surface button:focus-visible {
-  outline: 2px solid var(--sniptale-color-accent);
+.sniptale-inspector-surface button:focus-visible:not([data-focus-restoration='pointer']) {
+  outline: 2px solid var(--sniptale-color-focus-ring);
   outline-offset: 2px;
 }
-.sniptale-inspector-surface[data-focus-modality='pointer'] button:focus {
+.sniptale-inspector-surface[data-focus-modality='pointer'] button:focus,
+[data-sniptale-input-modality='pointer'] .sniptale-inspector-surface button:focus-visible,
+:host([data-sniptale-input-modality='pointer']) .sniptale-inspector-surface button:focus-visible,
+.sniptale-inspector-surface button[data-focus-restoration='pointer']:focus-visible {
   outline: none !important;
   box-shadow: none !important;
 }
@@ -329,6 +332,77 @@
   --sniptale-compact-font-size: 13px;
   --sniptale-compact-control-height: var(--sniptale-parameter-control-height);
 }
+.sniptale-compact-workspace .sniptale-inspector-fields {
+  --sniptale-parameter-label-width: 120px;
+  --sniptale-parameter-value-width: 206px;
+}
+
+.sniptale-inspector-fields button.sniptale-inspector-select:focus-visible {
+  outline: 1px solid var(--sniptale-color-text-muted-strong);
+  outline-offset: -1px;
+}
+
+@container inspector-surface (max-width: 280px) {
+  .sniptale-compact-workspace
+    .sniptale-inspector-fields
+    .sniptale-parameter-row[data-layout='inline'] {
+    --sniptale-parameter-label-share: min(45%, max(0px, calc(100% - 130px)));
+  }
+}
+
+@layer utilities {
+  .sniptale-compact-workspace
+    .sniptale-inspector-fields
+    .sniptale-parameter-row[data-layout='inline']:has(
+      > .sniptale-parameter-value
+        :is(
+          .sniptale-paint-value,
+          .sniptale-framed-color-value,
+          .sniptale-text-value,
+          input.sniptale-input,
+          button.sniptale-inspector-select,
+          [data-ui='shared.ui.compact-inspector.segmented-row']
+        )
+    ),
+  .sniptale-compact-workspace
+    .sniptale-inspector-fields
+    [data-ui='shared.ui.compact-inspector.numeric-row'][data-appearance='plain'].sniptale-parameter-row,
+  .sniptale-compact-workspace
+    .sniptale-inspector-fields
+    .sniptale-parameter-row:is(.sniptale-status-parameter, .sniptale-state-choice-parameter) {
+    --sniptale-parameter-context-space: 0px;
+    min-height: var(--sniptale-parameter-control-height) !important;
+    padding-block: 0;
+  }
+
+  .sniptale-compact-workspace
+    .sniptale-inspector-fields
+    .sniptale-parameter-row.sniptale-boolean-parameter {
+    grid-template-columns:
+      minmax(
+        0,
+        min(var(--sniptale-parameter-label-width), var(--sniptale-parameter-label-share, 45%))
+      )
+      max-content !important;
+    min-height: var(--sniptale-parameter-control-height) !important;
+    padding-block: 0 !important;
+  }
+
+  /* Scoped opt-in for annotation popovers and preset drawers so toggle labels never truncate early. */
+  :is(
+      .sniptale-frame-settings-popover,
+      .sniptale-callout-settings-popover,
+      .sniptale-step-badge-popover,
+      .sniptale-annotation-secondary-sheet,
+      [data-ui='shared.highlighter-manual-inspector-surface'],
+      [data-ui='editor.floating.view-controls.popover.workspace']
+    )
+    .sniptale-parameter-row.sniptale-boolean-parameter {
+    grid-template-columns: minmax(0, 1fr) auto !important;
+    justify-content: space-between;
+  }
+}
+
 .sniptale-compact-workspace .sniptale-parameter-row {
   display: grid;
   grid-template-columns:
@@ -575,7 +649,7 @@
   --sniptale-font-sans: var(--sniptale-font-interface);
   --sniptale-color-text-primary: var(--sniptale-color-text-interface);
   --sniptale-radius-sm: 4px;
-  padding: 5px;
+  padding: 4px;
   border: 1px solid color-mix(in srgb, var(--sniptale-color-border-soft) 86%, transparent);
   border-radius: 4px;
   box-shadow: var(--sniptale-shadow-floating-strong);
@@ -585,9 +659,9 @@
 }
 .sniptale-parameter-menu [role='option'] {
   border-color: transparent;
-  min-height: 32px;
-  margin: 0 0 2px;
-  padding: 6px 8px;
+  min-height: 28px;
+  margin: 0 0 1px;
+  padding: 4px 8px;
   border-radius: 4px;
   font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-interface);
   color: var(--sniptale-color-text-primary);
@@ -685,8 +759,16 @@
   cursor: not-allowed;
 }
 .sniptale-compact-workspace .sniptale-parameter-check:focus-visible {
-  outline: 2px solid var(--sniptale-color-accent);
+  outline: 2px solid var(--sniptale-color-focus-ring);
   outline-offset: 2px;
+}
+[data-sniptale-input-modality='pointer']
+  .sniptale-compact-workspace
+  .sniptale-parameter-check:focus-visible,
+:host([data-sniptale-input-modality='pointer'])
+  .sniptale-compact-workspace
+  .sniptale-parameter-check:focus-visible {
+  outline: none;
 }
 
 .sniptale-compact-workspace
@@ -1017,6 +1099,29 @@
   height: 16px;
 }
 
+/* Reserve space for the swatch, complete HEX value, and opacity in the same frame. */
+.sniptale-compact-workspace
+  .sniptale-parameter-row:has(> .sniptale-parameter-value > .sniptale-paint-value > [data-alpha]) {
+  --sniptale-parameter-label-share: min(45%, max(0px, calc(100% - 168px)));
+}
+
+.sniptale-compact-workspace
+  .sniptale-parameter-row:has(> .sniptale-parameter-value > .sniptale-paint-value > [data-alpha])
+  > .sniptale-parameter-name
+  > span:first-child {
+  white-space: normal;
+}
+
+@container inspector-surface (max-width: 260px) {
+  .sniptale-compact-workspace
+    .sniptale-parameter-row:has(
+      > .sniptale-parameter-value > .sniptale-paint-value > [data-alpha]
+    ) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}
+
 .sniptale-compact-workspace .sniptale-parameter-row [data-ui='shared.ui.color-selector.trigger'],
 .sniptale-compact-workspace .sniptale-parameter-row .sniptale-paint-value {
   min-height: var(--sniptale-parameter-control-height);
@@ -1182,8 +1287,16 @@
 }
 [data-ui='editor.inspector.disclosure'] > summary:focus-visible,
 [data-ui='video-editor.inspector.disclosure'] > summary:focus-visible {
-  outline: 2px solid var(--sniptale-color-accent);
+  outline: 2px solid var(--sniptale-color-focus-ring);
   outline-offset: 2px;
+}
+[data-sniptale-input-modality='pointer']
+  :is([data-ui='editor.inspector.disclosure'], [data-ui='video-editor.inspector.disclosure'])
+  > summary:focus-visible,
+:host([data-sniptale-input-modality='pointer'])
+  :is([data-ui='editor.inspector.disclosure'], [data-ui='video-editor.inspector.disclosure'])
+  > summary:focus-visible {
+  outline: none;
 }
 
 [data-ui='shared.ui.compact-inspector.numeric-row'][data-out-of-scale='true'] {
@@ -1309,4 +1422,43 @@ input.sniptale-range[data-out-of-scale='true']::-moz-range-thumb {
 }
 .sniptale-padding-number > [data-ui='shared.ui.compact-inspector.numeric-value-field'] {
   width: 100%;
+}
+
+.sniptale-compact-workspace .sniptale-parameter-row.sniptale-state-choice-parameter {
+  padding-block: 0;
+  min-height: var(--sniptale-parameter-control-height);
+}
+
+.sniptale-state-choice {
+  display: grid;
+  min-width: 0;
+  font: var(--sniptale-font-weight-interface, 400) 13px/18px var(--sniptale-font-interface);
+}
+
+.sniptale-state-choice > [role='switch'] {
+  justify-self: end;
+}
+
+.sniptale-state-choice-segments {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-width: 0;
+}
+
+.sniptale-state-choice-segments > button[data-segment-face] {
+  min-width: 0;
+  min-height: 32px;
+  padding-inline: 6px;
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.sniptale-state-choice-segments > button:enabled {
+  cursor: pointer;
+}
+
+.sniptale-state-choice-segments > button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }

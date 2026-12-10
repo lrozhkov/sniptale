@@ -8,7 +8,7 @@ import { DRAFT_EXPIRY_INDEX, ROW_REFERENCE_INDEX } from './row-index-contract';
 // This is the first stable beta persistence generation. Alpha databases use a different name and
 // are intentionally excluded from the supported migration graph.
 export const DB_NAME = 'sniptale-db';
-export const DB_VERSION = 90;
+export const DB_VERSION = 99;
 export const LEGACY_ALPHA_DB_NAMES = ['sniptale-video-db'] as const;
 export const ALPHA_RESET_JOURNAL_KEY = 'sniptale.persistence.alpha-reset.v1';
 export const DATABASE_RESET_JOURNAL_KEY = 'sniptale.persistence.database-reset.v1';
@@ -46,6 +46,7 @@ export const MEDIA_SOURCE_INDEX_KEY_PATHS = {
 export const THUMBNAILS_STORE = 'thumbnails';
 export const IMAGE_WORKSPACES_STORE = 'image_workspaces';
 export const IMAGE_WORKSPACE_IDENTITIES_STORE = 'image_workspace_identities';
+export const IMAGE_WORKSPACE_SUMMARIES_STORE = 'image_workspace_summaries';
 export const VIDEO_WORKSPACES_STORE = 'video_workspaces';
 export const VIDEO_REVIEW_IDENTITIES_STORE = 'video_review_identities';
 export const VIDEO_WORKSPACE_HISTORY_STORE = 'video_workspace_history';
@@ -97,6 +98,7 @@ export const EXPECTED_STORES = [
   THUMBNAILS_STORE,
   IMAGE_WORKSPACES_STORE,
   IMAGE_WORKSPACE_IDENTITIES_STORE,
+  IMAGE_WORKSPACE_SUMMARIES_STORE,
   VIDEO_WORKSPACES_STORE,
   VIDEO_REVIEW_IDENTITIES_STORE,
   VIDEO_WORKSPACE_HISTORY_STORE,
@@ -131,6 +133,19 @@ export const EXPECTED_STORES = [
 ] as const;
 
 export const REVIEW_WORKSPACE_FORMAT_INDEX = 'formatVersion';
+export const TRASHED_AT_INDEX = 'trashedAt';
+export const TRASHED_AT_INDEX_KEY_PATHS = {
+  [MEDIA_LIBRARY_STORE]: 'lifecycle.trashedAt',
+  [VIDEO_PROJECTS_STORE]: 'lifecycle.trashedAt',
+  [IMAGE_WORKSPACES_STORE]: 'lifecycle.trashedAt',
+  [VIDEO_WORKSPACES_STORE]: 'project.lifecycle.trashedAt',
+} as const;
+export const TRASHED_AT_STORES = [
+  MEDIA_LIBRARY_STORE,
+  VIDEO_PROJECTS_STORE,
+  IMAGE_WORKSPACES_STORE,
+  VIDEO_WORKSPACES_STORE,
+] as const;
 export const RETENTION_CLASS_INDEX = 'retentionStorageClass';
 export const RETENTION_CLASS_KEY_PATH = ['lifecycle.storageClass', 'id'];
 export const RETENTION_CLASS_STORES = [
@@ -151,6 +166,7 @@ export const EXPECTED_INDEXES = {
     'usageReferenceKeys',
     ROW_REFERENCE_INDEX,
     RETENTION_CLASS_INDEX,
+    TRASHED_AT_INDEX,
   ],
   [VIDEO_PROJECT_REVISIONS_STORE]: [],
   [SCENARIO_PROJECT_REVISIONS_STORE]: [],
@@ -177,15 +193,18 @@ export const EXPECTED_INDEXES = {
     MEDIA_PROJECT_ASSET_SOURCE_INDEX,
     DRAFT_EXPIRY_INDEX,
     RETENTION_CLASS_INDEX,
+    TRASHED_AT_INDEX,
   ],
   [THUMBNAILS_STORE]: [],
-  [IMAGE_WORKSPACES_STORE]: ['updatedAt', ROW_REFERENCE_INDEX],
+  [IMAGE_WORKSPACES_STORE]: ['updatedAt', ROW_REFERENCE_INDEX, TRASHED_AT_INDEX],
   [IMAGE_WORKSPACE_IDENTITIES_STORE]: [],
+  [IMAGE_WORKSPACE_SUMMARIES_STORE]: [],
   [VIDEO_WORKSPACES_STORE]: [
     'updatedAt',
     'usageReferenceKeys',
     ROW_REFERENCE_INDEX,
     REVIEW_WORKSPACE_FORMAT_INDEX,
+    TRASHED_AT_INDEX,
   ],
   [VIDEO_REVIEW_IDENTITIES_STORE]: [],
   [VIDEO_WORKSPACE_HISTORY_STORE]: ['aggregateId', ROW_REFERENCE_INDEX],

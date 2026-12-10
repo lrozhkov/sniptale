@@ -12,6 +12,7 @@ import {
 } from '../infrastructure/mutation-barrier';
 
 const mocks = vi.hoisted(() => ({
+  confirmObjectFile: vi.fn(),
   deleteObject: vi.fn(),
   initDB: vi.fn(),
   runMutation: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock('../infrastructure/indexed-db/mutation', () => ({
 }));
 vi.mock('./opfs-store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./opfs-store')>()),
+  confirmAssetObjectFilePresent: mocks.confirmObjectFile,
   deleteAssetObject: mocks.deleteObject,
   listReadyJournals: mocks.journals,
   readWritingAssetIds: mocks.writing,
@@ -40,6 +42,8 @@ vi.mock('./opfs-store', async (importOriginal) => ({
 }));
 
 import { readyJournalClaimsAsset } from './retention-claims';
+import type { PhysicalDeleteAssetOperation } from './contracts';
+import { parsePhysicalDeleteAssetOperation } from './guards';
 import { createPhysicalDeleteReplayDiagnostics } from './physical-delete-diagnostics';
 import { createHarness } from './opfs-store.test-support';
 import {
@@ -55,6 +59,7 @@ import {
   buildPhysicalDeleteOperation,
   completePhysicalDeleteOperation,
   completePhysicalDeleteOperations,
+  retryDeferredPhysicalDeleteOperation,
   deleteOrphanAssetObjectBatch,
   createBackupRestoreOperation,
   readAssetOperation,
@@ -85,6 +90,7 @@ beforeEach(() => {
   // Node native locks span worker threads; explicit lock cases install their own manager.
   vi.stubGlobal('navigator', {});
   vi.spyOn(crypto, 'randomUUID').mockReturnValue('00000000-0000-4000-8000-000000000001');
+  mocks.confirmObjectFile.mockResolvedValue(true);
   mocks.deleteObject.mockResolvedValue(undefined);
   mocks.journals.mockResolvedValue([]);
   mocks.writing.mockResolvedValue([]);
@@ -121,6 +127,14 @@ function installMutationHarness(current: unknown = operation) {
         return [];
       }
     ),
+    getKeyFromIndex: vi.fn(async (store: string, index: string, query: unknown) => {
+      const rows = await sourceRows(store);
+      const match = rows.find(
+        (row) => typeof row === 'object' && row !== null && Reflect.get(row, index) === query
+      );
+      if (!match || typeof match !== 'object') return undefined;
+      return Reflect.get(match, 'operationId') ?? Reflect.get(match, 'id');
+    }),
     add: vi.fn().mockResolvedValue(undefined),
     delete: vi.fn().mockResolvedValue(undefined),
     transaction: vi.fn((names: string[], mode: string) =>
@@ -628,6 +642,52 @@ it('does not scan for an empty replay batch', async () => {
   expect(db.delete).not.toHaveBeenCalled();
 });
 
+it('reuses replay authority only up to the next private or vector release', async () => {
+  const before = buildPhysicalDeleteOperation(['before']);
+  const privateRelease: PhysicalDeleteAssetOperation = {
+    ...buildPhysicalDeleteOperation([]),
+    privateSources: [{ projectAssetId: 'removed-private', expectedAssetId: 'private-bytes' }],
+  };
+  const vectorRelease: PhysicalDeleteAssetOperation = {
+    ...buildPhysicalDeleteOperation(['vector-pending']),
+    vectorDefinitions: [
+      { definitionId: 'a'.repeat(64), expectedAssetId: 'removed-vector', incarnation: 'first' },
+    ],
+  };
+  const operations = [
+    before,
+    privateRelease,
+    buildPhysicalDeleteOperation(['after-private']),
+    buildPhysicalDeleteOperation(['with-after-private']),
+    vectorRelease,
+    buildPhysicalDeleteOperation(['after-vector']),
+  ].map((entry, index) => ({ ...entry, operationId: `replay-${index}` }));
+  const stored = new Map(operations.map((entry) => [entry.operationId, entry]));
+  const { store } = installMutationHarness();
+  store.get.mockImplementation(async (key: string) => stored.get(key));
+  store.put.mockImplementation(async (entry: PhysicalDeleteAssetOperation) => {
+    stored.set(entry.operationId, entry);
+  });
+
+  await expect(completePhysicalDeleteOperations(operations)).resolves.toBe('checked');
+
+  expect(mocks.ready.mock.calls.map(([ids]) => [...ids])).toEqual([
+    ['before'],
+    ['private-bytes'],
+    ['private-bytes', 'after-private', 'with-after-private'],
+    ['removed-vector'],
+    ['vector-pending', 'after-vector'],
+  ]);
+  expect(mocks.deleteObject.mock.calls).toEqual([
+    ['before'],
+    ['private-bytes'],
+    ['after-private'],
+    ['with-after-private'],
+    ['vector-pending'],
+    ['after-vector'],
+  ]);
+});
+
 it('keeps busy logical-only retirement without scanning Library during an editor save', async () => {
   const { db } = installMutationHarness();
   const request = vi.fn(
@@ -1084,5 +1144,983 @@ it('does not inspect orphan writing markers after global retention refusal', asy
   expect(mocks.writing).not.toHaveBeenCalled();
   expect(mocks.deleteObject).not.toHaveBeenCalled();
   expect(db.transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Array), 'readonly');
-  expect(mocks.runMutation).toHaveBeenCalledOnce();
+  expect(mocks.runMutation).toHaveBeenCalledTimes(2);
+});
+
+async function throwTargetedRemoveRefusal(assetId: string, error: unknown): Promise<never> {
+  const actualOpfs = await vi.importActual<typeof import('./opfs-store')>('./opfs-store');
+  const opfs = createHarness();
+  const root = await opfs.root.getDirectoryHandle(actualOpfs.ASSET_ROOT_DIRECTORY_NAME, {
+    create: true,
+  });
+  const objectsDir = await root.getDirectoryHandle('objects', { create: true });
+  vi.spyOn(objectsDir, 'removeEntry').mockRejectedValueOnce(error);
+  await actualOpfs.deleteAssetObject(assetId, opfs.options);
+  throw new Error('Expected targeted removeEntry refusal.');
+}
+
+it('does not resurrect an intent removed concurrently before terminal refusal isolation', async () => {
+  const intent = buildPhysicalDeleteOperation(['refused-asset']);
+  const { put, store } = installMutationHarness(undefined);
+  mocks.deleteObject.mockImplementationOnce((id: string) =>
+    throwTargetedRemoveRefusal(id, new DOMException('Denied', 'NotAllowedError'))
+  );
+
+  await expect(
+    completePhysicalDeleteOperations([intent], undefined, undefined, undefined, {
+      isolateRefusals: true,
+    })
+  ).resolves.toBe('checked');
+
+  expect(store.get).toHaveBeenCalledWith(intent.operationId);
+  expect(put).not.toHaveBeenCalled();
+});
+
+it('splits only terminal-refused assets from a mixed pending intent and keeps remaining pending work', async () => {
+  const intent = {
+    ...buildPhysicalDeleteOperation(['ok-asset', 'refused-asset', 'retained-asset']),
+    operationId: 'mixed-intent',
+  };
+  const stored = new Map<string, unknown>([[intent.operationId, intent]]);
+  const store = {
+    get: vi.fn(async (id: string) => stored.get(id)),
+    put: vi.fn(async (value: { operationId: string }) => {
+      stored.set(value.operationId, value);
+    }),
+    add: vi.fn(async (value: { operationId: string }) => {
+      stored.set(value.operationId, value);
+    }),
+  };
+  const harness = installMutationHarness();
+  harness.db.transaction.mockImplementation((names: string[], mode: string) =>
+    mode === 'readonly'
+      ? createTargetAssetDatabaseFixture(harness.sourceRows).transaction(names, 'readonly')
+      : { done: Promise.resolve(), abort: vi.fn(), objectStore: () => store }
+  );
+  mocks.journals.mockResolvedValue([
+    {
+      journalId: 'pending-pub',
+      domain: 'image-workspace',
+      createdAt: 1,
+      assetRefs: [{ assetId: 'retained-asset' }],
+      payload: {},
+    },
+  ]);
+  mocks.deleteObject.mockImplementation(async (id: string) => {
+    if (id === 'refused-asset')
+      await throwTargetedRemoveRefusal(id, new DOMException('Invalid entry', 'TypeMismatchError'));
+  });
+
+  await expect(
+    completePhysicalDeleteOperations([intent], undefined, undefined, undefined, {
+      isolateRefusals: true,
+    })
+  ).resolves.toBe('checked');
+
+  expect(stored.get('mixed-intent')).toMatchObject({
+    operationId: 'mixed-intent',
+    status: 'pending',
+    assetIds: ['retained-asset'],
+  });
+  const deferredRecords = [...stored.values()].filter(
+    (row) => typeof row === 'object' && row !== null && Reflect.get(row, 'status') === 'deferred'
+  );
+  expect(deferredRecords).toEqual([
+    expect.objectContaining({
+      kind: 'physical-delete',
+      status: 'deferred',
+      createdAt: intent.createdAt,
+      assetIds: ['refused-asset'],
+      refusal: { reason: 'invalid-target', recordedAt: expect.any(Number) },
+    }),
+  ]);
+});
+
+it('rechecks fresh authority when a deferred asset identity is recreated or explicitly retried', async () => {
+  const deferred = {
+    assetIds: ['recreated-id'],
+    createdAt: 1,
+    kind: 'physical-delete' as const,
+    operationId: 'deferred-recreated',
+    refusal: { reason: 'modification-refused' as const, recordedAt: 2 },
+    status: 'deferred' as const,
+    updatedAt: 2,
+  };
+  const harness = installMutationHarness();
+  harness.db.get.mockResolvedValue(deferred);
+  const ref = {
+    assetId: 'recreated-id',
+    createdAt: 5,
+    location: { kind: 'opfs', objectKey: 'objects/recreated-id' },
+    mimeType: 'image/png',
+    size: 4,
+    sha256: null,
+  };
+  harness.sourceRows.mockImplementation(async (store: string) =>
+    store === 'asset_refs'
+      ? [ref]
+      : store === 'asset_owners'
+        ? [
+            {
+              assetId: 'recreated-id',
+              ownerKind: 'image-workspace',
+              ownerId: 'new-owner',
+              role: 'source',
+            },
+          ]
+        : []
+  );
+
+  // Recreated identity is protected and settles the stale deferred intent without deleting bytes.
+  await expect(retryDeferredPhysicalDeleteOperation(deferred.operationId)).resolves.toBe('checked');
+  expect(mocks.deleteObject).not.toHaveBeenCalled();
+  expect(harness.db.delete).toHaveBeenCalledWith('asset_operations', deferred.operationId);
+
+  // When unowned and access is still refused, explicit retry propagates the refusal and keeps the intent.
+  harness.db.delete.mockClear();
+  harness.sourceRows.mockResolvedValue([]);
+  mocks.deleteObject.mockRejectedValueOnce(new DOMException('Still denied', 'SecurityError'));
+  await expect(retryDeferredPhysicalDeleteOperation(deferred.operationId)).rejects.toMatchObject({
+    name: 'SecurityError',
+  });
+  expect(harness.db.delete).not.toHaveBeenCalled();
+
+  // Once access is restored, explicit retry deletes the object and removes the deferred intent.
+  mocks.deleteObject.mockResolvedValueOnce(undefined);
+  await expect(retryDeferredPhysicalDeleteOperation(deferred.operationId)).resolves.toBe('checked');
+  expect(mocks.deleteObject).toHaveBeenLastCalledWith('recreated-id');
+  expect(harness.db.delete).toHaveBeenCalledWith('asset_operations', deferred.operationId);
+});
+
+it('admits only valid sanitized deferred physical-delete intents and rejects malformed rows', () => {
+  const validDeferred = {
+    assetIds: ['refused-1'],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: 'op-deferred',
+    refusal: { reason: 'access-denied', recordedAt: 2 },
+    status: 'deferred',
+    updatedAt: 2,
+  };
+  expect(parsePhysicalDeleteAssetOperation(validDeferred)).toEqual(validDeferred);
+  expect(parsePhysicalDeleteAssetOperation({ ...validDeferred, status: 'pending' })).toBeNull();
+  expect(parsePhysicalDeleteAssetOperation({ ...validDeferred, refusal: undefined })).toBeNull();
+  expect(
+    parsePhysicalDeleteAssetOperation({
+      ...validDeferred,
+      refusal: { reason: 'access-denied', recordedAt: 2, rawMessage: 'leaked path' },
+    })
+  ).toBeNull();
+  expect(
+    parsePhysicalDeleteAssetOperation({
+      ...validDeferred,
+      refusal: { reason: 'unknown', recordedAt: 2 },
+    })
+  ).toBeNull();
+  expect(parsePhysicalDeleteAssetOperation({ ...validDeferred, assetIds: [] })).toBeNull();
+  expect(
+    parsePhysicalDeleteAssetOperation({
+      ...validDeferred,
+      privateSources: [{ projectAssetId: 'p1', expectedAssetId: 'refused-1' }],
+    })
+  ).toBeNull();
+});
+
+it('records distinct sanitized refusal reasons per refused asset ID within one operation', async () => {
+  let idCounter = 10;
+  vi.spyOn(crypto, 'randomUUID').mockImplementation(
+    () => `00000000-0000-4000-8000-${String(++idCounter).padStart(12, '0')}`
+  );
+  const intent = {
+    ...buildPhysicalDeleteOperation(['dir-asset', 'denied-asset', 'mod-asset']),
+    operationId: 'multi-reason-intent',
+  };
+  const stored = new Map<string, unknown>([[intent.operationId, intent]]);
+  const store = {
+    get: vi.fn(async (id: string) => stored.get(id)),
+    put: vi.fn(async (value: { operationId: string }) => {
+      stored.set(value.operationId, value);
+    }),
+    add: vi.fn(async (value: { operationId: string }) => {
+      stored.set(value.operationId, value);
+    }),
+  };
+  const harness = installMutationHarness(intent);
+  harness.db.transaction.mockImplementation((names: string[], mode: string) =>
+    mode === 'readonly'
+      ? createTargetAssetDatabaseFixture(harness.sourceRows).transaction(names, 'readonly')
+      : { done: Promise.resolve(), abort: vi.fn(), objectStore: () => store }
+  );
+  mocks.deleteObject.mockImplementation(async (id: string) => {
+    if (id === 'denied-asset')
+      await throwTargetedRemoveRefusal(id, new DOMException('Access denied', 'NotAllowedError'));
+    if (id === 'mod-asset')
+      await throwTargetedRemoveRefusal(
+        id,
+        new DOMException('Locked', 'NoModificationAllowedError')
+      );
+  });
+
+  await expect(
+    completePhysicalDeleteOperations([intent], undefined, undefined, new Set(['dir-asset']), {
+      isolateRefusals: true,
+      unavailableRefusals: new Map([['dir-asset', 'invalid-target']]),
+    })
+  ).resolves.toBe('checked');
+
+  // Directory target was never passed to deleteAssetObject.
+  expect(mocks.deleteObject).not.toHaveBeenCalledWith('dir-asset');
+  const deferredRows = [...stored.values()].filter(
+    (
+      row
+    ): row is {
+      operationId: string;
+      status: string;
+      assetIds: string[];
+      refusal: { reason: string };
+    } => typeof row === 'object' && row !== null && Reflect.get(row, 'status') === 'deferred'
+  );
+  expect(deferredRows).toHaveLength(3);
+  expect(deferredRows).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        operationId: 'multi-reason-intent',
+        assetIds: ['dir-asset'],
+        refusal: { reason: 'invalid-target', recordedAt: expect.any(Number) },
+      }),
+      expect.objectContaining({
+        assetIds: ['denied-asset'],
+        refusal: { reason: 'access-denied', recordedAt: expect.any(Number) },
+      }),
+      expect.objectContaining({
+        assetIds: ['mod-asset'],
+        refusal: { reason: 'modification-refused', recordedAt: expect.any(Number) },
+      }),
+    ])
+  );
+});
+
+it('does not defer unfinished private-source release when a probe refusal occurs on another asset', async () => {
+  const intent = {
+    ...buildPhysicalDeleteOperation(['dir-asset']),
+    operationId: 'causal-intent',
+    privateSources: [{ projectAssetId: 'priv-1', expectedAssetId: 'priv-asset' }],
+  };
+  const stored = new Map<string, unknown>([[intent.operationId, intent]]);
+  const store = {
+    get: vi.fn(async (id: string) => stored.get(id)),
+    put: vi.fn(async (value: { operationId: string }) => {
+      stored.set(value.operationId, value);
+    }),
+    add: vi.fn(async (value: { operationId: string }) => {
+      stored.set(value.operationId, value);
+    }),
+  };
+  const privateAssetRow = {
+    id: 'priv-1',
+    assetId: 'priv-asset',
+    createdAt: 1,
+    mimeType: 'image/png',
+    size: 3,
+  };
+  const harness = installMutationHarness(intent);
+  harness.sourceRows.mockImplementation(async (name: string) =>
+    name === 'project_assets' ? [privateAssetRow] : []
+  );
+  mocks.journals.mockResolvedValue([
+    {
+      journalId: 'pending-priv-journal',
+      domain: 'project-asset',
+      createdAt: 1,
+      assetRefs: [{ assetId: 'priv-asset' }],
+      payload: {},
+    },
+  ]);
+  const projectAssetStore = {
+    get: vi.fn(async (id: string) => (id === 'priv-1' ? privateAssetRow : undefined)),
+    put: vi.fn(async () => undefined),
+  };
+  harness.db.transaction.mockImplementation((names: string[], mode: string) =>
+    mode === 'readonly'
+      ? createTargetAssetDatabaseFixture(harness.sourceRows).transaction(names, 'readonly')
+      : {
+          done: Promise.resolve(),
+          abort: vi.fn(),
+          objectStore: (storeName?: string) =>
+            storeName === 'project_assets' ? projectAssetStore : store,
+        }
+  );
+
+  await expect(
+    completePhysicalDeleteOperations([intent], undefined, undefined, new Set(['dir-asset']), {
+      isolateRefusals: true,
+      unavailableRefusals: new Map([['dir-asset', 'invalid-target']]),
+    })
+  ).resolves.toBe('checked');
+
+  expect(mocks.deleteObject).not.toHaveBeenCalled();
+  // Original intent stays pending for the unreleased privateSource.
+  expect(stored.get('causal-intent')).toMatchObject({
+    operationId: 'causal-intent',
+    status: 'pending',
+    assetIds: [],
+    privateSources: [{ projectAssetId: 'priv-1', expectedAssetId: 'priv-asset' }],
+  });
+  const deferredRows = [...stored.values()].filter(
+    (row) => typeof row === 'object' && row !== null && Reflect.get(row, 'status') === 'deferred'
+  );
+  expect(deferredRows).toEqual([
+    expect.objectContaining({
+      status: 'deferred',
+      assetIds: ['dir-asset'],
+      refusal: { reason: 'invalid-target', recordedAt: expect.any(Number) },
+    }),
+  ]);
+});
+
+it('rechecks deferred physical-delete status under lifecycle authority before deleting an orphan batch', async () => {
+  const deferredOp = {
+    assetIds: ['already-deferred-orphan'],
+    createdAt: 1,
+    kind: 'physical-delete' as const,
+    operationId: 'deferred-before-lock',
+    refusal: { reason: 'access-denied' as const, recordedAt: 2 },
+    status: 'deferred' as const,
+    updatedAt: 2,
+  };
+  const { db, sourceRows } = installMutationHarness();
+  sourceRows.mockImplementation(async (store: string) =>
+    store === 'asset_operations' ? [deferredOp] : []
+  );
+  const put = vi.fn(async () => undefined);
+  mocks.runMutation.mockImplementation(async (callback) => callback({ ...db, put }));
+
+  await runWithDurableAssetLifecycleLock((permit) =>
+    deleteOrphanAssetObjectBatch(
+      ['already-deferred-orphan', 'fresh-orphan'],
+      new AbortController().signal,
+      permit
+    )
+  );
+
+  expect(put).toHaveBeenCalledOnce();
+  expect(put).toHaveBeenCalledWith(
+    'asset_operations',
+    expect.objectContaining({ assetIds: ['fresh-orphan'] })
+  );
+  expect(mocks.deleteObject).toHaveBeenCalledExactlyOnceWith('fresh-orphan');
+  expect(mocks.ready).toHaveBeenCalledExactlyOnceWith(new Set(['fresh-orphan']), expect.anything());
+  expect(mocks.writing).toHaveBeenCalledExactlyOnceWith(['fresh-orphan']);
+});
+
+it('skips retention and writing probes when all orphan candidates were deferred before lock', async () => {
+  const deferredOp = {
+    assetIds: ['deferred-only'],
+    createdAt: 1,
+    kind: 'physical-delete' as const,
+    operationId: 'deferred-before-lifecycle',
+    refusal: { reason: 'access-denied' as const, recordedAt: 2 },
+    status: 'deferred' as const,
+    updatedAt: 2,
+  };
+  const { db, sourceRows } = installMutationHarness();
+  sourceRows.mockImplementation(async (store: string) =>
+    store === 'asset_operations' ? [deferredOp] : []
+  );
+
+  await runWithDurableAssetLifecycleLock((permit) =>
+    deleteOrphanAssetObjectBatch(['deferred-only'], new AbortController().signal, permit)
+  );
+
+  expect(db.transaction).not.toHaveBeenCalledWith(
+    expect.arrayContaining(['recordings']),
+    'readonly'
+  );
+  expect(mocks.ready).not.toHaveBeenCalled();
+  expect(mocks.writing).not.toHaveBeenCalled();
+  expect(mocks.deleteObject).not.toHaveBeenCalled();
+});
+
+it('preserves empty dirs on targeted retry, settles absent/adopted, and deletes verified files', async () => {
+  const actualOpfs = await vi.importActual<typeof import('./opfs-store')>('./opfs-store');
+  const opfs = createHarness();
+  const root = await opfs.root.getDirectoryHandle(actualOpfs.ASSET_ROOT_DIRECTORY_NAME, {
+    create: true,
+  });
+  const objectsDir = await root.getDirectoryHandle('objects', { create: true });
+  await objectsDir.getDirectoryHandle('empty-dir', { create: true });
+  const adoptedFile = await objectsDir.getFileHandle('adopted-file', { create: true });
+  const adoptedStream = await adoptedFile.createWritable();
+  await adoptedStream.write('adopted-bytes');
+  await adoptedStream.close();
+  const realFile = await objectsDir.getFileHandle('real-file', { create: true });
+  const realStream = await realFile.createWritable();
+  await realStream.write('delete-bytes');
+  await realStream.close();
+
+  const originalGetFileHandle = objectsDir.getFileHandle.bind(objectsDir);
+  const getFileSpy = vi
+    .spyOn(objectsDir, 'getFileHandle')
+    .mockImplementation(async (name, options) => {
+      const existing = (
+        objectsDir as unknown as { entriesByName: Map<string, { kind: string }> }
+      ).entriesByName.get(name);
+      if (existing?.kind === 'directory')
+        throw new DOMException('Type mismatch', 'TypeMismatchError');
+      return originalGetFileHandle(name, options);
+    });
+  const removeSpy = vi.spyOn(objectsDir, 'removeEntry');
+  mocks.confirmObjectFile.mockImplementation((id: string) =>
+    actualOpfs.confirmAssetObjectFilePresent(id, opfs.options)
+  );
+  mocks.deleteObject.mockImplementation((id: string) =>
+    actualOpfs.deleteAssetObject(id, opfs.options)
+  );
+
+  const stored = new Map<string, unknown>([
+    [
+      'op-empty-dir',
+      {
+        assetIds: ['empty-dir'],
+        createdAt: 1,
+        kind: 'physical-delete',
+        operationId: 'op-empty-dir',
+        refusal: { reason: 'invalid-target', recordedAt: 2 },
+        status: 'deferred',
+        updatedAt: 2,
+      },
+    ],
+    [
+      'op-adopted',
+      {
+        assetIds: ['adopted-file'],
+        createdAt: 1,
+        kind: 'physical-delete',
+        operationId: 'op-adopted',
+        refusal: { reason: 'access-denied', recordedAt: 2 },
+        status: 'deferred',
+        updatedAt: 2,
+      },
+    ],
+    [
+      'op-absent',
+      {
+        assetIds: ['absent-file'],
+        createdAt: 1,
+        kind: 'physical-delete',
+        operationId: 'op-absent',
+        refusal: { reason: 'access-denied', recordedAt: 2 },
+        status: 'deferred',
+        updatedAt: 2,
+      },
+    ],
+    [
+      'op-real-file',
+      {
+        assetIds: ['real-file'],
+        createdAt: 1,
+        kind: 'physical-delete',
+        operationId: 'op-real-file',
+        refusal: { reason: 'access-denied', recordedAt: 2 },
+        status: 'deferred',
+        updatedAt: 2,
+      },
+    ],
+  ]);
+  const harness = installMutationHarness();
+  harness.db.get.mockImplementation(async (...args: unknown[]) =>
+    typeof args[1] === 'string' ? stored.get(args[1]) : undefined
+  );
+  harness.db.delete.mockImplementation(async (_store: string, id: string) => {
+    stored.delete(id);
+  });
+
+  // 1. Wrong-kind: empty directory must NOT be deleted and must reject with TypeMismatchError.
+  await expect(retryDeferredPhysicalDeleteOperation('op-empty-dir')).rejects.toMatchObject({
+    name: 'TypeMismatchError',
+  });
+  expect(removeSpy).not.toHaveBeenCalledWith('empty-dir', expect.anything());
+  await expect(objectsDir.getDirectoryHandle('empty-dir')).resolves.toBeDefined();
+  expect(stored.has('op-empty-dir')).toBe(true);
+
+  // 2. Inactive / missing intent ID: closes cleanly without OPFS calls.
+  getFileSpy.mockClear();
+  removeSpy.mockClear();
+  await expect(retryDeferredPhysicalDeleteOperation('missing-op')).resolves.toBe('checked');
+  expect(getFileSpy).not.toHaveBeenCalled();
+  expect(removeSpy).not.toHaveBeenCalled();
+
+  // 3. Adopted by fresh keys: closes stale intent without touching OPFS and preserves bytes.
+  harness.sourceRows.mockImplementation(async (storeName: string) =>
+    storeName === 'asset_refs'
+      ? [
+          {
+            assetId: 'adopted-file',
+            createdAt: 1,
+            location: { kind: 'opfs', objectKey: 'objects/adopted-file' },
+            mimeType: 'application/octet-stream',
+            sha256: null,
+            size: 13,
+          },
+        ]
+      : storeName === 'asset_owners'
+        ? [
+            {
+              assetId: 'adopted-file',
+              ownerKind: 'recording',
+              ownerId: 'rec-1',
+              role: 'body',
+            },
+          ]
+        : []
+  );
+  await expect(retryDeferredPhysicalDeleteOperation('op-adopted')).resolves.toBe('checked');
+  expect(getFileSpy).not.toHaveBeenCalled();
+  expect(removeSpy).not.toHaveBeenCalled();
+  expect(stored.has('op-adopted')).toBe(false);
+  expect(await (await (await objectsDir.getFileHandle('adopted-file')).getFile()).text()).toBe(
+    'adopted-bytes'
+  );
+
+  // 4. Absent file: confirmed absent via typed lookup, settles intent without removeEntry.
+  harness.sourceRows.mockResolvedValue([]);
+  getFileSpy.mockClear();
+  removeSpy.mockClear();
+  await expect(retryDeferredPhysicalDeleteOperation('op-absent')).resolves.toBe('checked');
+  expect(removeSpy).not.toHaveBeenCalled();
+  expect(stored.has('op-absent')).toBe(false);
+
+  // 5. Real file: verified as file, physically deleted, and intent settled.
+  getFileSpy.mockClear();
+  removeSpy.mockClear();
+  await expect(retryDeferredPhysicalDeleteOperation('op-real-file')).resolves.toBe('checked');
+  expect(removeSpy).toHaveBeenCalledWith('real-file', { recursive: false });
+  expect(stored.has('op-real-file')).toBe(false);
+  await expect(objectsDir.getFileHandle('real-file')).rejects.toMatchObject({
+    name: 'NotFoundError',
+  });
+});
+
+it('keeps intent pending on shared OPFS lookup failure and deletes on healthy retry', async () => {
+  const actualOpfs = await vi.importActual<typeof import('./opfs-store')>('./opfs-store');
+  const opfs = createHarness();
+  const root = await opfs.root.getDirectoryHandle(actualOpfs.ASSET_ROOT_DIRECTORY_NAME, {
+    create: true,
+  });
+  const objectsDir = await root.getDirectoryHandle('objects', { create: true });
+  const file = await objectsDir.getFileHandle('shared-fail-asset', { create: true });
+  const writable = await file.createWritable();
+  await writable.write('bytes');
+  await writable.close();
+
+  const intent = {
+    ...buildPhysicalDeleteOperation(['shared-fail-asset']),
+    operationId: 'shared-lookup-op',
+  };
+  const stored = new Map<string, unknown>([[intent.operationId, intent]]);
+  const store = {
+    get: vi.fn(async (id: string) => stored.get(id)),
+    put: vi.fn(async (value: { operationId: string }) => {
+      stored.set(value.operationId, value);
+    }),
+    add: vi.fn(async (value: { operationId: string }) => {
+      stored.set(value.operationId, value);
+    }),
+  };
+  const harness = installMutationHarness(intent);
+  harness.db.delete.mockImplementation(async (_store: string, id: string) => {
+    stored.delete(id);
+  });
+  harness.db.transaction.mockImplementation((names: string[], mode: string) =>
+    mode === 'readonly'
+      ? createTargetAssetDatabaseFixture(harness.sourceRows).transaction(names, 'readonly')
+      : { done: Promise.resolve(), abort: vi.fn(), objectStore: () => store }
+  );
+
+  // First pass: shared origin/objects directory lookup fails with NotAllowedError.
+  const sharedError = new DOMException('Shared objects dir denied', 'NotAllowedError');
+  let failSharedLookup = true;
+  mocks.deleteObject.mockImplementation((id: string) =>
+    actualOpfs.deleteAssetObject(id, {
+      ...opfs.options,
+      getOriginRoot: failSharedLookup
+        ? async () => {
+            throw sharedError;
+          }
+        : opfs.options.getOriginRoot,
+    })
+  );
+
+  await expect(
+    completePhysicalDeleteOperations([intent], undefined, undefined, undefined, {
+      isolateRefusals: true,
+    })
+  ).rejects.toBe(sharedError);
+  expect(stored.get(intent.operationId)).toEqual(intent);
+
+  // Second pass: healthy OPFS lookup succeeds and deletes the object and intent.
+  failSharedLookup = false;
+  await expect(
+    completePhysicalDeleteOperations([intent], undefined, undefined, undefined, {
+      isolateRefusals: true,
+    })
+  ).resolves.toBe('checked');
+  expect(stored.has(intent.operationId)).toBe(false);
+  await expect(objectsDir.getFileHandle('shared-fail-asset')).rejects.toMatchObject({
+    name: 'NotFoundError',
+  });
+});
+
+it('does not commit deferred when aborted during isolation lock, get, or commit', async () => {
+  const actualOpfs = await vi.importActual<typeof import('./opfs-store')>('./opfs-store');
+  const opfs = createHarness();
+  const root = await opfs.root.getDirectoryHandle(actualOpfs.ASSET_ROOT_DIRECTORY_NAME, {
+    create: true,
+  });
+  const objectsDir = await root.getDirectoryHandle('objects', { create: true });
+  await objectsDir.getFileHandle('healthy-sibling', { create: true });
+  await objectsDir.getFileHandle('refused-sibling', { create: true });
+  vi.spyOn(objectsDir, 'removeEntry').mockImplementation(async (name: string) => {
+    if (name === 'refused-sibling') throw new DOMException('Denied', 'NotAllowedError');
+    opfs.root.entriesByName.get(actualOpfs.ASSET_ROOT_DIRECTORY_NAME);
+    (objectsDir as unknown as { entriesByName: Map<string, unknown> }).entriesByName.delete(name);
+  });
+  mocks.deleteObject.mockImplementation((id: string) =>
+    actualOpfs.deleteAssetObject(id, opfs.options)
+  );
+
+  const intent = {
+    ...buildPhysicalDeleteOperation(['healthy-sibling', 'refused-sibling']),
+    operationId: 'abort-isolation-op',
+  };
+  const stored = new Map<string, unknown>([[intent.operationId, intent]]);
+
+  const runAbortStage = async (stage: 'admission' | 'store-get' | 'commit') => {
+    const controller = new AbortController();
+    const harness = installMutationHarness(intent);
+    let mutationCalls = 0;
+    let putCalls = 0;
+    let txAborted = false;
+
+    mocks.runMutation.mockImplementation(async (callback) => {
+      mutationCalls += 1;
+      // Call 1 is readPhysicalDeleteAuthority; Call 2 is isolatePhysicalDeleteRefusal.
+      if (stage === 'admission' && mutationCalls === 2) {
+        controller.abort();
+      }
+      return callback(harness.db);
+    });
+
+    harness.db.transaction.mockImplementation((names: string[], mode: string) => {
+      if (mode === 'readonly') {
+        return createTargetAssetDatabaseFixture(harness.sourceRows).transaction(names, 'readonly');
+      }
+      const pending = new Map(stored);
+      let resolveDone!: () => void;
+      let rejectDone!: (err: unknown) => void;
+      const donePromise = new Promise<void>((resolve, reject) => {
+        resolveDone = resolve;
+        rejectDone = reject;
+      });
+      const tx = {
+        abort: vi.fn(() => {
+          txAborted = true;
+          rejectDone(new DOMException('Transaction aborted', 'AbortError'));
+        }),
+        get done() {
+          if (stage === 'commit' && !txAborted) {
+            queueMicrotask(() => {
+              controller.abort();
+              if (!txAborted) {
+                stored.clear();
+                for (const [k, v] of pending) stored.set(k, v);
+                resolveDone();
+              }
+            });
+            return donePromise;
+          }
+          if (!txAborted) {
+            stored.clear();
+            for (const [k, v] of pending) stored.set(k, v);
+            resolveDone();
+          }
+          return donePromise;
+        },
+        objectStore: () => ({
+          get: vi.fn(async (id: string) => {
+            if (stage === 'store-get') controller.abort();
+            return pending.get(id);
+          }),
+          put: vi.fn(async (value: { operationId: string }) => {
+            putCalls += 1;
+            pending.set(value.operationId, value);
+          }),
+          add: vi.fn(async (value: { operationId: string }) => {
+            putCalls += 1;
+            pending.set(value.operationId, value);
+          }),
+        }),
+      };
+      return tx;
+    });
+
+    await expect(
+      completePhysicalDeleteOperations([intent], undefined, undefined, undefined, {
+        isolateRefusals: true,
+        signal: controller.signal,
+      })
+    ).resolves.toBe('busy');
+
+    expect(stored.get(intent.operationId)).toEqual(intent);
+    if (stage === 'admission') expect(putCalls).toBe(0);
+    if (stage === 'store-get') {
+      expect(putCalls).toBe(0);
+      expect(txAborted).toBe(true);
+    }
+    if (stage === 'commit') expect(txAborted).toBe(true);
+  };
+
+  await runAbortStage('admission');
+  // healthy-sibling was already removed from OPFS on the first pass!
+  await expect(objectsDir.getFileHandle('healthy-sibling')).rejects.toMatchObject({
+    name: 'NotFoundError',
+  });
+  await runAbortStage('store-get');
+  await runAbortStage('commit');
+
+  // Final healthy unaborted pass settles safely even though healthy-sibling is already absent.
+  const finalHarness = installMutationHarness(intent);
+  finalHarness.db.transaction.mockImplementation((names: string[], mode: string) => {
+    if (mode === 'readonly') {
+      return createTargetAssetDatabaseFixture(finalHarness.sourceRows).transaction(
+        names,
+        'readonly'
+      );
+    }
+    return {
+      done: Promise.resolve(),
+      abort: vi.fn(),
+      objectStore: () => ({
+        get: vi.fn(async (id: string) => stored.get(id)),
+        put: vi.fn(async (value: { operationId: string }) => {
+          stored.set(value.operationId, value);
+        }),
+        add: vi.fn(async (value: { operationId: string }) => {
+          stored.set(value.operationId, value);
+        }),
+      }),
+    };
+  });
+  await expect(
+    completePhysicalDeleteOperations(
+      [{ ...intent, assetIds: ['refused-sibling'] }],
+      undefined,
+      undefined,
+      undefined,
+      {
+        absentAssetIdsByOperation: new Map([[intent.operationId, ['healthy-sibling']]]),
+        isolateRefusals: true,
+      }
+    )
+  ).resolves.toBe('checked');
+  expect(stored.get(intent.operationId)).toMatchObject({
+    operationId: intent.operationId,
+    status: 'deferred',
+    assetIds: ['refused-sibling'],
+    refusal: { reason: 'access-denied', recordedAt: expect.any(Number) },
+  });
+});
+
+it('scopes absent-ID settlement per intent and skips concurrently modified rows', async () => {
+  const opA = {
+    ...buildPhysicalDeleteOperation(['shared-id', 'refused-a']),
+    operationId: 'op-a',
+    createdAt: 10,
+    updatedAt: 10,
+  };
+  const opB = {
+    ...buildPhysicalDeleteOperation(['shared-id', 'refused-b']),
+    operationId: 'op-b',
+    createdAt: 10,
+    updatedAt: 10,
+  };
+  const opModified = {
+    ...buildPhysicalDeleteOperation(['refused-mod']),
+    operationId: 'op-mod',
+    createdAt: 10,
+    updatedAt: 10,
+  };
+  const modifiedVersion = {
+    ...opModified,
+    assetIds: ['refused-mod', 'newly-added'],
+    updatedAt: 99,
+  };
+  const stored = new Map<string, unknown>([
+    [opA.operationId, opA],
+    [opB.operationId, opB],
+    [opModified.operationId, modifiedVersion],
+  ]);
+  const harness = installMutationHarness();
+  harness.db.transaction.mockImplementation((names: string[], mode: string) =>
+    mode === 'readonly'
+      ? createTargetAssetDatabaseFixture(harness.sourceRows).transaction(names, 'readonly')
+      : {
+          done: Promise.resolve(),
+          abort: vi.fn(),
+          objectStore: () => ({
+            get: vi.fn(async (id: string) => stored.get(id)),
+            put: vi.fn(async (value: { operationId: string }) => {
+              stored.set(value.operationId, value);
+            }),
+            add: vi.fn(async (value: { operationId: string }) => {
+              stored.set(value.operationId, value);
+            }),
+          }),
+        }
+  );
+
+  await expect(
+    completePhysicalDeleteOperations(
+      [{ ...opA, assetIds: ['refused-a'] }, { ...opB, assetIds: ['refused-b'] }, opModified],
+      undefined,
+      undefined,
+      new Set(['refused-a', 'refused-b', 'refused-mod']),
+      {
+        absentAssetIdsByOperation: new Map([[opA.operationId, ['shared-id']]]),
+        isolateRefusals: true,
+        unavailableRefusals: new Map([
+          ['refused-a', 'invalid-target'],
+          ['refused-b', 'invalid-target'],
+          ['refused-mod', 'invalid-target'],
+        ]),
+      }
+    )
+  ).resolves.toBe('checked');
+
+  // opA had 'shared-id' confirmed absent for opA -> transitioned in place.
+  expect(stored.get(opA.operationId)).toMatchObject({
+    operationId: opA.operationId,
+    status: 'deferred',
+    assetIds: ['refused-a'],
+    refusal: { reason: 'invalid-target', recordedAt: expect.any(Number) },
+  });
+  // opB did NOT have 'shared-id' confirmed absent -> 'shared-id' stays pending on opB.
+  expect(stored.get(opB.operationId)).toMatchObject({
+    operationId: opB.operationId,
+    status: 'pending',
+    assetIds: ['shared-id'],
+  });
+  // opModified was modified concurrently (updatedAt 99 !== 10) -> untouched.
+  expect(stored.get(opModified.operationId)).toEqual(modifiedVersion);
+});
+
+it('ignores pending and harmless IDs in retryDeferredPhysicalDeleteOperation', async () => {
+  const pendingOp: PhysicalDeleteAssetOperation = {
+    assetIds: ['pending-asset'],
+    createdAt: 10,
+    kind: 'physical-delete',
+    operationId: 'pending-op-id',
+    privateSources: [{ projectAssetId: 'pa-1', expectedAssetId: 'priv-1' }],
+    status: 'pending',
+    updatedAt: 10,
+    vectorDefinitions: [
+      {
+        definitionId: 'a'.repeat(64),
+        expectedAssetId: 'vec-1',
+        incarnation: 'inc-1',
+      },
+    ],
+  };
+  const stored = new Map<string, unknown>([[pendingOp.operationId, pendingOp]]);
+  const harness = installMutationHarness();
+  harness.db.get.mockImplementation(async (...args: unknown[]) =>
+    typeof args[1] === 'string' ? stored.get(args[1]) : undefined
+  );
+  harness.db.delete.mockImplementation(async (_store: string, id: string) => {
+    stored.delete(id);
+  });
+
+  await expect(retryDeferredPhysicalDeleteOperation('pending-op-id')).resolves.toBe('checked');
+  await expect(retryDeferredPhysicalDeleteOperation('harmless-unknown-id')).resolves.toBe(
+    'checked'
+  );
+
+  expect(mocks.confirmObjectFile).not.toHaveBeenCalled();
+  expect(mocks.deleteObject).not.toHaveBeenCalled();
+  expect(harness.db.delete).not.toHaveBeenCalled();
+  expect(stored.get('pending-op-id')).toEqual(pendingOp);
+});
+
+it('skips indexed and preexisting legacy pending intents in deleteOrphanAssetObjectBatch', async () => {
+  const { ROW_REFERENCE_INDEX } = await import('../infrastructure/indexed-db/row-index-contract');
+  const { projectRowReferenceKeys } = await import('./retention-index-projection');
+  const indexedPending: PhysicalDeleteAssetOperation = {
+    assetIds: ['pending-indexed'],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: 'op-indexed',
+    status: 'pending',
+    updatedAt: 1,
+  };
+  const legacyPending: PhysicalDeleteAssetOperation = {
+    assetIds: ['pending-legacy'],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: 'op-legacy',
+    status: 'pending',
+    updatedAt: 1,
+  };
+  const indexedKeys = new Map<string, string>();
+  for (const key of projectRowReferenceKeys('asset_operations', indexedPending)) {
+    indexedKeys.set(key, indexedPending.operationId);
+  }
+  const harness = installMutationHarness();
+  harness.sourceRows.mockImplementation(async (store: string) =>
+    store === 'asset_operations' ? [indexedPending, legacyPending] : []
+  );
+  harness.db.transaction.mockImplementation((names: string[], mode: string) => {
+    if (mode === 'readonly' && names.length === 1 && names[0] === 'asset_operations') {
+      return {
+        done: Promise.resolve(),
+        abort: vi.fn(),
+        objectStore: () => ({
+          get: async () => undefined,
+          index: (indexName: string) =>
+            indexName === ROW_REFERENCE_INDEX
+              ? {
+                  getAll: async () => [],
+                  getKey: async (query: IDBValidKey) =>
+                    typeof query === 'string' ? indexedKeys.get(query) : undefined,
+                }
+              : {
+                  getAll: async (query: IDBValidKey) =>
+                    query === 'pending' ? [indexedPending, legacyPending] : [],
+                  getKey: async (query: IDBValidKey) =>
+                    query === 'pending' ? indexedPending.operationId : undefined,
+                },
+        }),
+      };
+    }
+    return createTargetAssetDatabaseFixture(harness.sourceRows).transaction(names, 'readonly');
+  });
+  const put = vi.fn(async () => undefined);
+  mocks.runMutation.mockImplementation(async (callback) => callback({ ...harness.db, put }));
+
+  await runWithDurableAssetLifecycleLock((permit) =>
+    deleteOrphanAssetObjectBatch(
+      ['pending-indexed', 'pending-legacy', 'healthy-sibling'],
+      new AbortController().signal,
+      permit
+    )
+  );
+
+  expect(mocks.deleteObject).toHaveBeenCalledExactlyOnceWith('healthy-sibling');
+  expect(put).toHaveBeenCalledExactlyOnceWith(
+    'asset_operations',
+    expect.objectContaining({
+      kind: 'physical-delete',
+      status: 'pending',
+      assetIds: ['healthy-sibling'],
+    })
+  );
 });

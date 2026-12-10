@@ -10,22 +10,10 @@ export {
   VideoEditorPreviewZoom,
 } from '../../features/video/preview/preferences';
 
-export type VideoEditorPreviewPhase =
-  | 'idle'
-  | 'starting'
-  | 'live'
-  | 'preparing-frame-cache'
-  | 'preparing-video-cache'
-  | 'cached-frame-playback'
-  | 'cached-video-playback'
-  | 'paused-preparation'
-  | 'recovering';
+export type VideoEditorPreviewPhase = 'idle' | 'starting' | 'live' | 'recovering';
 
 export type VideoEditorPreviewPrepareOutcome =
   | 'live-ready'
-  | 'frame-cache-ready'
-  | 'video-cache-ready'
-  | 'capacity-limited'
   | 'unavailable'
   | 'failed'
   | 'cancelled';
@@ -56,7 +44,7 @@ export interface VideoEditorPreviewPrepareRequest {
 export interface VideoEditorPreviewRuntimePort {
   cancel(generation: number): void;
   prepare(request: VideoEditorPreviewPrepareRequest): Promise<VideoEditorPreviewPrepareOutcome>;
-  present(time: number): void;
+  present(time: number, transportTime?: number, transportEnd?: number): void;
   settle(time: number): void;
   subscribe(listener: (status: VideoEditorPreviewStatus) => void): () => void;
 }

@@ -8,7 +8,10 @@ import { useStagePresentation, ReviewStagePresentationFeedback } from './stage-p
 import { useReviewAnnotationEffects } from './annotation-effects-editor';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
-import { createPresentationFrameStatistics } from './preview-presentation-state';
+import {
+  createPresentationFrameStatistics,
+  resolvePresentationDescription,
+} from './preview-presentation-state';
 
 vi.mock('../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../platform/i18n')>()),
@@ -251,14 +254,24 @@ it('keeps inspector draft interaction and rendering live independently of local 
     );
     expect(io.present.mock.lastCall![0].interacting).toBe(false);
     expect(io.present.mock.lastCall![0].deferFrames ?? false).toBe(false);
+    props.preview = { ...props.preview!, preparingPlayback: true };
+    render(false);
+    expect(io.present.mock.lastCall![0].preparingPlayback).toBe(true);
+    expect(io.present.mock.lastCall![0].deferFrames ?? false).toBe(false);
+    props.preview = { ...props.preview!, preparingPlayback: false };
+    render(false);
+    expect(io.present.mock.lastCall![0].preparingPlayback).toBe(false);
     render(true);
     expect(io.present.mock.lastCall![0].deferFrames ?? false).toBe(false);
     render(false);
-    act(() =>
+    act(() => {
       host.firstElementChild!.dispatchEvent(
-        new MouseEvent('pointerdown', { bubbles: true, button: 0 })
-      )
-    );
+        new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 10, clientY: 10 })
+      );
+      window.dispatchEvent(
+        new MouseEvent('pointermove', { bubbles: true, clientX: 20, clientY: 10 })
+      );
+    });
     expect(io.present.mock.lastCall![0].interacting).toBe(true);
     expect(io.present.mock.lastCall![0].deferFrames ?? false).toBe(false);
     render(true);
@@ -670,5 +683,212 @@ it('keeps the canvas visible and hides stale native video while alignment is pen
     width.mockRestore();
     height.mockRestore();
     vi.useRealTimers();
+  }
+});
+
+it('does not advance presentation generations or commit extra renders on a paused stage click without drag', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const stable: { current: ReturnType<typeof resolvePresentationDescription> | null } = {
+    current: null,
+  };
+  io.present.mockImplementation((input: Parameters<typeof resolvePresentationDescription>[0]) => {
+    stable.current = resolvePresentationDescription(
+      input,
+      {},
+      null,
+      !!input.interacting,
+      stable.current
+    );
+    return { status: { actualRaster: null } };
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const commits = vi.fn();
+  const props: Parameters<typeof useStagePresentation>[0] = {
+    video: { current: null },
+    url: 'blob:video',
+    source: { width: 640, height: 360, duration: 10, mimeType: 'video/webm', size: 1 },
+    preview: {
+      preferences: {
+        renderer: 'gpu',
+        rasterPreset: 'current',
+        frameRate: 'current',
+        pausedQuality: 'same',
+        showFrameRate: false,
+      },
+      playing: false,
+      sourceToResult: (time) => time,
+      interacting: false,
+    },
+  };
+  function Harness() {
+    const value = useStagePresentation(
+      props,
+      { current: null },
+      { width: 640, height: 360 },
+      { width: 640, height: 360 }
+    );
+    return <div data-stage-surface onPointerDownCapture={value.beginInteraction} />;
+  }
+  try {
+    act(() =>
+      root.render(
+        <Profiler id="paused-stage-click" onRender={commits}>
+          <Harness />
+        </Profiler>
+      )
+    );
+    const initialCommits = commits.mock.calls.length;
+    const initialGeneration = stable.current!.generation;
+    const initialPresentCalls = io.present.mock.calls.length;
+
+    // Baseline before fix: beginInteraction sets interaction state on pointerdown (+1 commit, +1 generation)
+    // and window pointerup clears it (+1 commit, +1 generation) even when no drag occurs.
+    const surface = host.querySelector('[data-stage-surface]')!;
+    act(() => {
+      surface.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 100, clientY: 100 })
+      );
+    });
+    act(() => {
+      window.dispatchEvent(
+        new MouseEvent('pointerup', { bubbles: true, button: 0, clientX: 100, clientY: 100 })
+      );
+    });
+
+    expect(commits).toHaveBeenCalledTimes(initialCommits);
+    expect(stable.current!.generation).toBe(initialGeneration);
+    expect(io.present).toHaveBeenCalledTimes(initialPresentCalls);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    io.present.mockReset();
+  }
+});
+
+it('activates stage drag interaction on pointer movement and cancels cleanly on pointerup or Escape', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  io.present.mockReturnValue({ status: { actualRaster: null } });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const props: Parameters<typeof useStagePresentation>[0] = {
+    video: { current: null },
+    url: 'blob:video',
+    source: { width: 640, height: 360, duration: 10, mimeType: 'video/webm', size: 1 },
+    zoom: {
+      region: {
+        id: 'border-1',
+        start: 0,
+        end: 5,
+        transform: { scale: 1, centerX: 0.5, centerY: 0.5 },
+        enter: { type: 'none', duration: 0 },
+        exit: { type: 'none', duration: 0 },
+        border: {
+          area: { x: 0.1, y: 0.1, width: 0.4, height: 0.4 },
+          color: '#ffffff',
+          width: 4,
+          roundness: 0.1,
+          style: 'solid',
+          reveal: 'fade',
+          exitReveal: 'fade',
+          loop: false,
+          motion: 'clockwise',
+          period: 2,
+          segmentPercent: 25,
+        },
+      },
+      projectedRegionIds: ['border-1'],
+    },
+    preview: {
+      preferences: {
+        renderer: 'gpu',
+        rasterPreset: 'current',
+        frameRate: 'current',
+        pausedQuality: 'detailed',
+        showFrameRate: false,
+      },
+      playing: false,
+      sourceToResult: (time) => time,
+      interacting: false,
+    },
+  };
+  function Harness() {
+    const value = useStagePresentation(
+      props,
+      { current: null },
+      { width: 640, height: 360 },
+      { width: 640, height: 360 }
+    );
+    return <div data-stage-surface onPointerDownCapture={value.beginInteraction} />;
+  }
+  try {
+    act(() => root.render(<Harness />));
+    const surface = host.querySelector('[data-stage-surface]')!;
+    expect(io.present.mock.lastCall![0].interacting).toBe(false);
+    expect(io.present.mock.lastCall![0].focusAreaGesture).toBeUndefined();
+
+    // Zero-delta pointermove does not start a drag interaction.
+    act(() => {
+      surface.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 50, clientY: 50 })
+      );
+      window.dispatchEvent(
+        new MouseEvent('pointermove', { bubbles: true, clientX: 50, clientY: 50 })
+      );
+    });
+    expect(io.present.mock.lastCall![0].interacting).toBe(false);
+
+    // Real drag movement activates interacting and focusAreaGesture.
+    act(() => {
+      window.dispatchEvent(
+        new MouseEvent('pointermove', { bubbles: true, clientX: 62, clientY: 54 })
+      );
+    });
+    expect(io.present.mock.lastCall![0].interacting).toBe(true);
+    expect(io.present.mock.lastCall![0].focusAreaGesture).toMatchObject({
+      id: 'border-1',
+      kind: 'border',
+      sequence: 1,
+    });
+
+    // Pointer release ends interaction and restores paused quality.
+    act(() => {
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    });
+    expect(io.present.mock.lastCall![0].interacting).toBe(false);
+    expect(io.present.mock.lastCall![0].focusAreaGesture).toBeUndefined();
+
+    // Escape cancels an active drag interaction as well as a pending press.
+    act(() => {
+      surface.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 20, clientY: 20 })
+      );
+      window.dispatchEvent(
+        new MouseEvent('pointermove', { bubbles: true, clientX: 30, clientY: 20 })
+      );
+    });
+    expect(io.present.mock.lastCall![0].interacting).toBe(true);
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(io.present.mock.lastCall![0].interacting).toBe(false);
+
+    // Escape before movement clears pending press so later movement does not activate interaction.
+    act(() => {
+      surface.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 20, clientY: 20 })
+      );
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      window.dispatchEvent(
+        new MouseEvent('pointermove', { bubbles: true, clientX: 40, clientY: 40 })
+      );
+    });
+    expect(io.present.mock.lastCall![0].interacting).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    io.present.mockReset();
   }
 });

@@ -1,7 +1,13 @@
+import './fake-indexed-db.test-support';
 import { SUPPORTED_BETA_DATABASE_FIXTURES } from './fixtures';
 import { openDB } from 'idb';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DB_VERSION, EXPECTED_STORES, SCHEMA_CONTRACTS_STORE } from './core.stores.ts';
+import {
+  DB_VERSION,
+  EXPECTED_STORES,
+  IMAGE_WORKSPACE_SUMMARIES_STORE,
+  SCHEMA_CONTRACTS_STORE,
+} from './core.stores.ts';
 import { executeDatabaseUpgrade, handleDatabaseUpgrade } from './upgrade/core';
 import { betaV4Fixture } from './fixtures/beta-v4';
 import { betaV14Fixture } from './fixtures/beta-v14';
@@ -24,6 +30,7 @@ vi.mock('idb', () => ({
       store: {
         openCursor: async () => null,
         count: async () => 0,
+        getAllKeys: async () => [],
         index: () => ({ count: async () => 0 }),
       },
     }),
@@ -37,11 +44,12 @@ function createNativeUpgradeTransaction(put = vi.fn(), createIndex = vi.fn()) {
     objectStore: vi.fn((_name: string) => ({
       createIndex,
       openCursor: async () => null,
-      index: () => ({ getAll: async () => [] }),
+      index: () => ({ getAll: async () => [], openCursor: async () => null }),
       put,
       clear: vi.fn(),
       delete: vi.fn(),
-      getAll: vi.fn(),
+      getAll: vi.fn(() => []),
+      getAllKeys: async () => [],
     })),
   };
 }
@@ -161,6 +169,7 @@ it('admits source mute bindings without reading or rewriting workspace rows and 
     ['image_workspace_identities', { keyPath: 'aggregateId' }],
     ['scenario_project_revisions', { keyPath: 'projectId' }],
     ['video_review_identities', { keyPath: 'key' }],
+    [IMAGE_WORKSPACE_SUMMARIES_STORE, { keyPath: 'aggregateId' }],
   ]);
   expect(db.deleteObjectStore).not.toHaveBeenCalled();
   const olderContracts = Object.entries(betaV14Fixture.domainVersions).map(
@@ -233,6 +242,7 @@ it('admits speech without rewriting workspace history or the durable asset graph
     ['image_workspace_identities', { keyPath: 'aggregateId' }],
     ['scenario_project_revisions', { keyPath: 'projectId' }],
     ['video_review_identities', { keyPath: 'key' }],
+    [IMAGE_WORKSPACE_SUMMARIES_STORE, { keyPath: 'aggregateId' }],
   ]);
   expect(db.deleteObjectStore).not.toHaveBeenCalled();
   expect(transaction.objectStore.mock.calls).toEqual(
@@ -346,6 +356,13 @@ it('upgrades each retained source contract only after all required stores valida
       expect(db.createObjectStore).toHaveBeenCalledExactlyOnceWith('video_review_identities', {
         keyPath: 'key',
       });
+    else if (migration.toDatabaseVersion === 94)
+      expect(db.createObjectStore).toHaveBeenCalledExactlyOnceWith(
+        IMAGE_WORKSPACE_SUMMARIES_STORE,
+        {
+          keyPath: 'aggregateId',
+        }
+      );
     else expect(db.createObjectStore).not.toHaveBeenCalled();
     names.clear();
     expect(() => migration.validate(db, transaction)).toThrow();
@@ -402,6 +419,7 @@ it('admits compact source gain without workspace migration and refuses incompati
     ['image_workspace_identities', { keyPath: 'aggregateId' }],
     ['scenario_project_revisions', { keyPath: 'projectId' }],
     ['video_review_identities', { keyPath: 'key' }],
+    [IMAGE_WORKSPACE_SUMMARIES_STORE, { keyPath: 'aggregateId' }],
   ]);
   expect(db.deleteObjectStore).not.toHaveBeenCalled();
   expect(
@@ -451,6 +469,7 @@ it('annotation admission preserves rows and aborts before publishing contracts o
     ['image_workspace_identities', { keyPath: 'aggregateId' }],
     ['scenario_project_revisions', { keyPath: 'projectId' }],
     ['video_review_identities', { keyPath: 'key' }],
+    [IMAGE_WORKSPACE_SUMMARIES_STORE, { keyPath: 'aggregateId' }],
   ]);
   expect(db.deleteObjectStore).not.toHaveBeenCalled();
   expect(tx.objectStore.mock.calls).toEqual(
@@ -651,7 +670,7 @@ it('creates the complete fresh schema with empty unindexed connection authority'
   const tx = { abort: vi.fn(), objectStore: vi.fn() };
   handleDatabaseUpgrade(db, 0, DB_VERSION, tx);
   expect([...names].sort()).toEqual([...EXPECTED_STORES].sort());
-  expect(names).toHaveLength(53);
+  expect(names).toHaveLength(54);
   expect(db.createObjectStore).toHaveBeenCalledWith('sync_connection', { keyPath: 'key' });
   expect(db.createObjectStore).toHaveBeenCalledWith('secret_protection', { keyPath: 'key' });
   expect(connectionIndex).not.toHaveBeenCalled();
@@ -910,3 +929,180 @@ it('fences older mixed-budget Image writers before admitting separate raster his
   expect(await plan![0]!.estimateAdditionalBytes()).toBe(64 * 1024);
   expect(buildDatabaseMigrationPlan(69, 68)).toBeNull();
 });
+
+it('admits physical format 6 via contract-only 97->98 without rewriting rows and refuses old binary', async () => {
+  expect(DB_VERSION).toBeGreaterThanOrEqual(98);
+  const plan = buildDatabaseMigrationPlan(97, 98);
+  expect(plan).toHaveLength(1);
+  expect(plan![0]).toMatchObject({
+    fromDatabaseVersion: 97,
+    toDatabaseVersion: 98,
+    risk: 'additive',
+    backupCoverage: 'none',
+    stores: ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'],
+    domainVersions: [{ domainId: 'mediaLibrary', from: 69, to: 70 }],
+  });
+  expect(await plan![0]!.estimateAdditionalBytes()).toBe(64 * 1024);
+  expect(buildDatabaseMigrationPlan(98, 97)).toBeNull();
+
+  const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 97
+  )!;
+  const names = new Set<string>(source.stores);
+  const nativeRows = new Map<string, readonly unknown[]>(Object.entries(source.records));
+  nativeRows.set('video_workspaces', [{ aggregateId: 'legacy-f5', formatVersion: 5 }]);
+  nativeRows.set('video_workspace_history', [{ aggregateId: 'legacy-f5', ordinal: 0 }]);
+  nativeRows.set('video_workspace_drafts', [{ aggregateId: 'legacy-f5', revision: 1 }]);
+  const before = structuredClone(nativeRows);
+  const put = vi.fn();
+  const sourceAccess = vi.fn(() => {
+    throw new Error('Contract-only 97->98 must not read, rewrite, or delete existing rows.');
+  });
+  const db = {
+    objectStoreNames: { contains: (name: string) => names.has(name) },
+    createObjectStore: sourceAccess,
+    deleteObjectStore: sourceAccess,
+  };
+  const tx = {
+    abort: vi.fn(),
+    objectStore: vi.fn((name: string) => {
+      if (name !== SCHEMA_CONTRACTS_STORE) return sourceAccess();
+      return { put, getAll: sourceAccess, clear: sourceAccess, delete: sourceAccess };
+    }),
+  };
+  handleDatabaseUpgrade(db, 97, 98, tx);
+  expect(tx.abort).not.toHaveBeenCalled();
+  expect(tx.objectStore.mock.calls).toEqual([[SCHEMA_CONTRACTS_STORE]]);
+  expect(put.mock.calls.map(([value]) => value)).toEqual(CURRENT_SCHEMA_CONTRACTS);
+  expect(nativeRows).toEqual(before);
+  expect(sourceAccess).not.toHaveBeenCalled();
+
+  const oldContracts = Object.entries(source.domainVersions).map(([domainId, schemaVersion]) => ({
+    domainId,
+    schemaVersion,
+  }));
+  expect(parseStoredSchemaContracts(oldContracts)).toBeNull();
+});
+
+it.each(['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'])(
+  'aborts 97->98 format 6 admission when %s is missing and permits retry',
+  (missingStore) => {
+    const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+      (fixture) => fixture.databaseVersion === 97
+    )!;
+    const names = new Set<string>(source.stores);
+    names.delete(missingStore);
+    const put = vi.fn();
+    const sourceAccess = vi.fn(() => {
+      throw new Error('Contract-only 97->98 must not modify stores or rows.');
+    });
+    const db = {
+      objectStoreNames: { contains: (name: string) => names.has(name) },
+      createObjectStore: sourceAccess,
+      deleteObjectStore: sourceAccess,
+    };
+    const failedTx = createNativeUpgradeTransaction(put);
+    expect(() => handleDatabaseUpgrade(db, 97, 98, failedTx)).toThrow('unavailable');
+    expect(failedTx.abort).toHaveBeenCalledOnce();
+    expect(failedTx.objectStore).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+
+    names.add(missingStore);
+    const retryTx = createNativeUpgradeTransaction(put);
+    handleDatabaseUpgrade(db, 97, 98, retryTx);
+    expect(retryTx.abort).not.toHaveBeenCalled();
+    expect(retryTx.objectStore.mock.calls).toEqual([[SCHEMA_CONTRACTS_STORE]]);
+    expect(put.mock.calls.map(([value]) => value)).toEqual(CURRENT_SCHEMA_CONTRACTS);
+    expect(sourceAccess).not.toHaveBeenCalled();
+  }
+);
+
+it('admits format 7 via 98->99 without rewriting format 6 and refuses old binary', async () => {
+  expect(DB_VERSION).toBe(99);
+  const plan = buildDatabaseMigrationPlan(98, 99);
+  expect(plan).toHaveLength(1);
+  expect(plan![0]).toMatchObject({
+    fromDatabaseVersion: 98,
+    toDatabaseVersion: 99,
+    risk: 'additive',
+    backupCoverage: 'none',
+    stores: ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'],
+    domainVersions: [{ domainId: 'mediaLibrary', from: 70, to: 71 }],
+  });
+  expect(await plan![0]!.estimateAdditionalBytes()).toBe(64 * 1024);
+  expect(buildDatabaseMigrationPlan(99, 98)).toBeNull();
+
+  const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 98
+  )!;
+  const names = new Set<string>(source.stores);
+  const nativeRows = new Map<string, readonly unknown[]>(Object.entries(source.records));
+  nativeRows.set('video_workspaces', [{ aggregateId: 'legacy-f6', formatVersion: 6 }]);
+  nativeRows.set('video_workspace_history', [
+    { aggregateId: 'legacy-f6', ordinal: -1 },
+    { aggregateId: 'legacy-f6', ordinal: 0, effectSnapshots: [] },
+  ]);
+  nativeRows.set('video_workspace_drafts', [{ aggregateId: 'legacy-f6', revision: 1 }]);
+  const before = structuredClone(nativeRows);
+  const put = vi.fn();
+  const sourceAccess = vi.fn(() => {
+    throw new Error('Contract-only 98->99 must not read, rewrite, or delete existing rows.');
+  });
+  const db = {
+    objectStoreNames: { contains: (name: string) => names.has(name) },
+    createObjectStore: sourceAccess,
+    deleteObjectStore: sourceAccess,
+  };
+  const tx = {
+    abort: vi.fn(),
+    objectStore: vi.fn((name: string) => {
+      if (name !== SCHEMA_CONTRACTS_STORE) return sourceAccess();
+      return { put, getAll: sourceAccess, clear: sourceAccess, delete: sourceAccess };
+    }),
+  };
+  handleDatabaseUpgrade(db, 98, 99, tx);
+  expect(tx.abort).not.toHaveBeenCalled();
+  expect(tx.objectStore.mock.calls).toEqual([[SCHEMA_CONTRACTS_STORE]]);
+  expect(put.mock.calls.map(([value]) => value)).toEqual(CURRENT_SCHEMA_CONTRACTS);
+  expect(nativeRows).toEqual(before);
+  expect(sourceAccess).not.toHaveBeenCalled();
+
+  const oldContracts = Object.entries(source.domainVersions).map(([domainId, schemaVersion]) => ({
+    domainId,
+    schemaVersion,
+  }));
+  expect(parseStoredSchemaContracts(oldContracts)).toBeNull();
+});
+
+it.each(['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'])(
+  'aborts 98->99 format 7 admission when %s is missing and permits retry',
+  (missingStore) => {
+    const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+      (fixture) => fixture.databaseVersion === 98
+    )!;
+    const names = new Set<string>(source.stores);
+    names.delete(missingStore);
+    const put = vi.fn();
+    const sourceAccess = vi.fn(() => {
+      throw new Error('Contract-only 98->99 must not modify stores or rows.');
+    });
+    const db = {
+      objectStoreNames: { contains: (name: string) => names.has(name) },
+      createObjectStore: sourceAccess,
+      deleteObjectStore: sourceAccess,
+    };
+    const failedTx = createNativeUpgradeTransaction(put);
+    expect(() => handleDatabaseUpgrade(db, 98, 99, failedTx)).toThrow('unavailable');
+    expect(failedTx.abort).toHaveBeenCalledOnce();
+    expect(failedTx.objectStore).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+
+    names.add(missingStore);
+    const retryTx = createNativeUpgradeTransaction(put);
+    handleDatabaseUpgrade(db, 98, 99, retryTx);
+    expect(retryTx.abort).not.toHaveBeenCalled();
+    expect(retryTx.objectStore.mock.calls).toEqual([[SCHEMA_CONTRACTS_STORE]]);
+    expect(put.mock.calls.map(([value]) => value)).toEqual(CURRENT_SCHEMA_CONTRACTS);
+    expect(sourceAccess).not.toHaveBeenCalled();
+  }
+);

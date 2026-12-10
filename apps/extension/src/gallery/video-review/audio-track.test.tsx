@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
+import { ReviewTimelineMagnets } from './timeline-magnets';
 import { act, Suspense, startTransition, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -166,6 +167,69 @@ it('stacks overlapping voiceovers without moving neighbors and retains rows duri
   expect(onMoveClip).toHaveBeenCalledOnce();
 });
 
+it('paints and moves a source-anchored audio clip on the independent Freeze clock', async () => {
+  const hold = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.98,
+    frameDuration: 0.04,
+    shiftAudio: false,
+  };
+  const projection = createTrackProjection(10, [hold]);
+  const lanes = renderTrack(
+    {
+      original: { muted: false, volume: 1 },
+      voiceover: [anchorReviewVoiceover(clip('independent', 7, 1), buildReviewTimeMap(10, []))],
+      voiceoverSegments: buildReviewTimeMap(10, [hold]),
+      music: [],
+    },
+    false,
+    [],
+    true,
+    undefined,
+    projection
+  );
+  const lane = lanes[1]!;
+  const block = lane.querySelector<HTMLElement>('[data-audio-id="independent"]')!;
+  expect(parseFloat(block.style.left)).toBeCloseTo((7 / 12) * 100);
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 40));
+  Object.assign(block, { setPointerCapture: vi.fn() });
+  for (const [type, clientX] of [
+    ['pointerdown', 700],
+    ['pointermove', 800],
+    ['pointerup', 800],
+  ] as const) {
+    await act(async () =>
+      block.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, altKey: true }))
+    );
+  }
+  expect(onMoveClip).toHaveBeenCalledExactlyOnceWith('voiceover', 'independent', 8);
+  for (const [edge, from, to] of [
+    ['start', 700, 725],
+    ['end', 800, 775],
+  ] as const) {
+    const grip = block.querySelector(`[data-audio-edge="${edge}"]`)!;
+    await act(async () =>
+      grip.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, clientX: from, altKey: true })
+      )
+    );
+    for (const type of ['pointermove', 'pointerup'])
+      await act(async () =>
+        block.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: to, altKey: true }))
+      );
+  }
+  expect(onTrimClip.mock.calls).toEqual([
+    ['voiceover', 'independent', 'start', 7.25, undefined],
+    ['voiceover', 'independent', 'end', 7.75, undefined],
+  ]);
+});
+
 it('selects a stacked voiceover from the keyboard without moving or trimming it', async () => {
   const lanes = renderTrack({
     original: { muted: false, volume: 1 },
@@ -269,6 +333,33 @@ it('imports a dropped audio file at the drop point on the music lane', async () 
   expect(onImportFile.mock.calls[0]![1]).toBe('music');
   expect(onImportFile.mock.calls[0]![2]).toBeCloseTo(2.5, 5);
   expect(music.getAttribute('data-drop-active')).toBeNull();
+});
+
+it('drops both audio lanes at the exact Result point inside an independently playing Freeze', async () => {
+  const projection = createTrackProjection(10, [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 2,
+      frameTime: 3.98,
+      frameDuration: 0.04,
+      shiftAudio: false,
+    },
+  ]);
+  const lanes = renderTrack(undefined, false, [], true, undefined, projection);
+  const file = new File([new Uint8Array(2)], 'clip.wav', { type: 'audio/wav' });
+  for (const lane of lanes.slice(1)) {
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 32));
+    await act(async () => dispatchDrag(lane, 'drop', [file], 450));
+  }
+  expect(onImportFile.mock.calls).toEqual([
+    [file, 'voiceover', 4.5],
+    [file, 'music', 4.5],
+  ]);
 });
 
 it('clears the drop affordance on leave and ignores drops without files', async () => {
@@ -1390,6 +1481,85 @@ it('snaps same-anchor voiceover siblings and music move-end to Freeze painted ed
   expect(onMoveClip.mock.calls[0]![0]).toBe('music');
   expect(onMoveClip.mock.calls[0]![1]).toBe('m1');
   expect(onMoveClip.mock.calls[0]![2]).toBeCloseTo(3.5, 5);
+});
+
+it('snaps a held clip to the painted end before Freeze and respects Alt bypass', async () => {
+  const freeze = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 4,
+    frameDuration: 0.1,
+  };
+  const projection = createTrackProjection(12, [freeze]);
+  const edgeCommit = vi.fn();
+  const audio = {
+    original: { muted: false, volume: 1 },
+    voiceover: [],
+    music: [
+      {
+        ...clip('held', 6, 1),
+        timeDomain: 'result' as const,
+        freezePlacement: [{ start: 4, end: 5, offset: 0, rate: 1 }],
+      },
+    ],
+    voiceoverSegments: buildReviewTimeMap(12, [freeze]),
+  };
+  act(() =>
+    root.render(
+      <ReviewTimelineMagnets sourceTime={projection.display.displayToSource}>
+        <div data-ui="gallery.videoReview.timePlane">
+          <div data-magnet data-review-snap-start="2" data-review-snap-end="4" />
+          <ReviewAudioTrack
+            lane="music"
+            hasOriginalAudio={false}
+            audio={audio}
+            duration={14}
+            projection={projection}
+            selectedId={null}
+            busy={false}
+            snapTimes={[]}
+            onSelect={onSelect}
+            onMoveClip={onMoveClip}
+            onTrimClip={onTrimClip}
+            onPlaceHeldClip={edgeCommit}
+            onOriginal={onOriginal}
+            onImportFile={onImportFile}
+          />
+        </div>
+      </ReviewTimelineMagnets>
+    )
+  );
+  const block = host.querySelector<HTMLElement>('[data-audio-id="held"]')!;
+  const magnet = host.querySelector<HTMLElement>('[data-magnet]')!;
+  Object.defineProperty(magnet, 'getClientRects', { value: () => ({ length: 1 }) });
+  vi.spyOn(magnet, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 0, 200, 32));
+  Object.assign(block, { setPointerCapture: vi.fn(), hasPointerCapture: () => false });
+  vi.spyOn(block.parentElement!, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 1400, 32)
+  );
+  const pointer = (kind: string, clientX: number, altKey = false) => {
+    const event = new MouseEvent(kind, { bubbles: true, clientX, button: 0, altKey });
+    Object.defineProperty(event, 'pointerId', { value: 1 });
+    act(() => block.dispatchEvent(event));
+  };
+  pointer('pointerdown', 600);
+  pointer('pointermove', 404);
+  expect(magnet.dataset['reviewMagnetEdge']).toBe('end');
+  expect(Number.parseFloat(block.style.left)).toBeCloseTo((4 / 14) * 100, 4);
+  pointer('pointerup', 404);
+  expect(edgeCommit).toHaveBeenCalledOnce();
+
+  pointer('pointerdown', 600, true);
+  pointer('pointermove', 404, true);
+  expect(magnet.dataset['reviewMagnetEdge']).toBeUndefined();
+  expect(Number.parseFloat(block.style.left)).toBeCloseTo((4.04 / 14) * 100, 4);
+  pointer('pointerup', 404, true);
+  expect(edgeCommit).toHaveBeenCalledTimes(2);
 });
 
 it('trims anchored Voiceover end across authored gap, non-crossing Freeze, and crossing Freeze', async () => {

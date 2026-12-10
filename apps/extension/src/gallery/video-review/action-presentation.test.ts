@@ -104,3 +104,32 @@ it('admits authored presentation only when editing is available, retaining the e
   changeRecordedClicks(state, ['click'], { after: NaN });
   expect(state.setMessage).toHaveBeenCalledTimes(2);
 });
+
+it('uses local drainAdvanced for action audio instead of durable flush', async () => {
+  const drainAdvanced = vi.fn(async () => undefined);
+  const flushAdvanced = vi.fn(async () => undefined);
+  const state = {
+    busy: false,
+    editing: { exporter: { phase: 'idle' } },
+    canStart: vi.fn(() => true),
+    advanced: createQuickEditAdvancedState(),
+    projected: { markers: [] },
+    setMode: vi.fn(),
+    setActiveSelection: vi.fn(),
+    activeSelection: { kind: 'telemetry', ref: { kind: 'signal', id: 'same' } },
+    setMessage: vi.fn(),
+    setClickAnimations: vi.fn(),
+    setKeyAnimations: vi.fn(),
+    setActionAudio: vi.fn(),
+    drainAdvanced,
+    flushAdvanced,
+    performAction: async (action: () => Promise<boolean>) => await action(),
+  } as unknown as Parameters<typeof changeRecordedActionAudio>[0];
+  const targets = [{ ref: { kind: 'signal' as const, id: 'same' }, family: 'typing' as const }];
+  await changeRecordedActionAudio(state, targets, { presetId: 'typing-natural-v1' });
+  expect(drainAdvanced).toHaveBeenCalledOnce();
+  expect(flushAdvanced).not.toHaveBeenCalled();
+  expect(drainAdvanced.mock.invocationCallOrder[0]!).toBeLessThan(
+    vi.mocked(state.setActionAudio).mock.invocationCallOrder[0]!
+  );
+});

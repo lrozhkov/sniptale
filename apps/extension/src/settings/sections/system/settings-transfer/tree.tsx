@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { SettingsTransferTreeNode } from '../../../../contracts/settings-transfer';
 import { translate } from '../../../../platform/i18n';
+import { buildTransferDisplayTree } from './tree-groups';
 import {
-  filterTransferTree,
+  filterDisplayTransferTree,
+  flattenDisplayTreeNodes,
   flattenTransferTreeNodes,
-  flattenVisibleTransferTreeNodes,
+  flattenVisibleDisplayTreeNodes,
 } from './tree-model';
 import { SettingsTransferTreeNodeItem } from './tree-node';
 import { useSettingsTransferTreeNavigation } from './tree-navigation';
@@ -16,16 +18,19 @@ export function SettingsTransferTree(props: {
   onToggle: (node: SettingsTransferTreeNode, checked: boolean) => void;
   onBulkToggle: (nodes: readonly SettingsTransferTreeNode[], checked: boolean) => void;
 }) {
-  const allNodes = useMemo(() => flattenTransferTreeNodes(props.nodes), [props.nodes]);
+  const allTransferNodes = useMemo(() => flattenTransferTreeNodes(props.nodes), [props.nodes]);
+  const displayTree = useMemo(() => buildTransferDisplayTree(props.nodes), [props.nodes]);
+  const allDisplayNodes = useMemo(() => flattenDisplayTreeNodes(displayTree), [displayTree]);
   const [query, setQuery] = useState('');
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const filtered = useMemo(
-    () => filterTransferTree(props.nodes, normalizedQuery),
-    [normalizedQuery, props.nodes]
+    () => filterDisplayTransferTree(displayTree, normalizedQuery),
+    [displayTree, normalizedQuery]
   );
   const expandableIds = useMemo(
-    () => new Set(allNodes.filter((node) => node.children.length > 0).map((node) => node.id)),
-    [allNodes]
+    () =>
+      new Set(allDisplayNodes.filter((node) => node.children.length > 0).map((node) => node.id)),
+    [allDisplayNodes]
   );
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set(expandableIds));
   useEffect(() => {
@@ -35,7 +40,7 @@ export function SettingsTransferTree(props: {
     if (!normalizedQuery) return;
     setExpandedIds((current) => {
       const next = new Set(current);
-      for (const node of flattenTransferTreeNodes(filtered.nodes)) {
+      for (const node of flattenDisplayTreeNodes(filtered.nodes)) {
         if (node.children.length > 0) next.add(node.id);
       }
       return next;
@@ -43,16 +48,16 @@ export function SettingsTransferTree(props: {
   }, [filtered.nodes, normalizedQuery]);
 
   const visibleNodes = useMemo(
-    () => flattenVisibleTransferTreeNodes(filtered.nodes, expandedIds),
+    () => flattenVisibleDisplayTreeNodes(filtered.nodes, expandedIds),
     [expandedIds, filtered.nodes]
   );
-  const bulkNodes = normalizedQuery
-    ? allNodes.filter((node) => filtered.matchedIds.has(node.id))
-    : props.nodes;
-  const scopeNodes = normalizedQuery ? bulkNodes : allNodes;
+  const bulkNodes = normalizedQuery ? filtered.bulkNodes : props.nodes;
+  const scopeNodes = normalizedQuery
+    ? allTransferNodes.filter((node) => filtered.matchedIds.has(node.id))
+    : allTransferNodes;
   const isScopeSelected =
     scopeNodes.length > 0 && scopeNodes.every((node) => props.selected.has(node.id));
-  const visibleExpandableIds = flattenTransferTreeNodes(filtered.nodes)
+  const visibleExpandableIds = flattenDisplayTreeNodes(filtered.nodes)
     .filter((node) => node.children.length > 0)
     .map((node) => node.id);
   const isVisibleTreeExpanded =
@@ -83,7 +88,7 @@ export function SettingsTransferTree(props: {
   };
 
   return (
-    <div className="overflow-hidden rounded-[8px] border border-[var(--sniptale-color-border-soft)]">
+    <div className="overflow-hidden rounded-[4px] border border-[var(--sniptale-color-border-soft)]">
       <SettingsTransferTreeToolbar
         query={query}
         matchCount={filtered.matchedIds.size}
@@ -106,7 +111,9 @@ export function SettingsTransferTree(props: {
             {filtered.nodes.map((node) => (
               <SettingsTransferTreeNodeItem
                 key={node.id}
-                {...props}
+                selected={props.selected}
+                onToggle={props.onToggle}
+                onBulkToggle={props.onBulkToggle}
                 node={node}
                 level={1}
                 activeId={navigation.activeId}

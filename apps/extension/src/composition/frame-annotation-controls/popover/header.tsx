@@ -1,27 +1,37 @@
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { ArrowLeft, Link2, Unlink2, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ChevronsDownUp, ChevronsUpDown, Trash2, X } from 'lucide-react';
 
 import { ProductToolbarMenuGroupLabel } from '@sniptale/ui/product-menus/toolbar';
 import type { FloatingPopoverDrag } from './drag';
-import type { TemplateSourceHeaderControl } from './template-source';
 
 export type SettingsPopoverContext = 'element' | 'toolbar';
 
+export interface SettingsPopoverHeightAction {
+  canStretch: boolean;
+  expandLabel: string;
+  isStretched: boolean;
+  onToggle: () => void;
+  restoreLabel: string;
+}
+
+const BACK_ACTION_CLASS_NAME = [
+  'sniptale-settings-popover-icon-action',
+  'sniptale-settings-popover-back-action',
+  'sniptale-settings-popover-mode-action',
+].join(' ');
+
 export function SettingsPopoverHeader(props: {
-  action?: { label: string; onClick: () => void };
+  action?: { label: string; onClick: () => void; textLabel?: string };
   closeLabel: string;
   context: SettingsPopoverContext;
   destructiveAction?: { label: string; onClick: () => void };
-  sourceControl?: TemplateSourceHeaderControl;
   drag?: FloatingPopoverDrag;
+  heightAction?: SettingsPopoverHeightAction;
   onClose: () => void;
+  statusBadge?: string;
   title: string;
 }) {
   const draggable = props.context === 'element' && props.drag !== undefined;
-  const sourceControl = props.sourceControl;
-  const currentSource = sourceControl?.options.find(
-    (option) => option.value === sourceControl.value
-  );
   return (
     <div
       className="sniptale-settings-popover-header"
@@ -40,11 +50,13 @@ export function SettingsPopoverHeader(props: {
           <ContentToolbarButton
             tone="utility"
             size="compact"
-            className="sniptale-settings-popover-icon-action sniptale-settings-popover-mode-action"
+            aria-label={props.action.label}
+            className={BACK_ACTION_CLASS_NAME}
             data-settings-action="back-to-templates"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={props.action.onClick}
             title={props.action.label}
+            type="button"
           >
             <ArrowLeft aria-hidden="true" size={16} />
           </ContentToolbarButton>
@@ -52,44 +64,51 @@ export function SettingsPopoverHeader(props: {
         <ProductToolbarMenuGroupLabel>
           <span>{props.title}</span>
         </ProductToolbarMenuGroupLabel>
+        {props.statusBadge ? (
+          <span
+            className="sniptale-settings-popover-status-badge"
+            data-ui="shared.settings-popover.status-badge"
+          >
+            {props.statusBadge}
+          </span>
+        ) : null}
       </div>
       <div
         className="sniptale-settings-popover-header-actions"
         onPointerDown={(event) => event.stopPropagation()}
       >
-        {sourceControl ? (
-          <div
-            role="group"
-            aria-label={props.title}
-            className="sniptale-settings-popover-source-switch"
-            data-ui="shared.annotation-template-source"
+        {props.heightAction?.canStretch ? (
+          <ContentToolbarButton
+            tone="utility"
+            size="compact"
+            aria-label={
+              props.heightAction.isStretched
+                ? props.heightAction.restoreLabel
+                : props.heightAction.expandLabel
+            }
+            aria-pressed={props.heightAction.isStretched}
+            className="sniptale-settings-popover-icon-action sniptale-settings-popover-height-action"
+            data-settings-action="toggle-height"
+            onClick={props.heightAction.onToggle}
+            title={
+              props.heightAction.isStretched
+                ? props.heightAction.restoreLabel
+                : props.heightAction.expandLabel
+            }
+            type="button"
           >
-            <ContentToolbarButton
-              tone="utility"
-              size="compact"
-              className="sniptale-settings-popover-icon-action sniptale-settings-popover-source-toggle"
-              data-settings-action="toggle-template-source"
-              aria-pressed={sourceControl.value === 'frame-default'}
-              aria-label={currentSource?.description}
-              title={currentSource?.description}
-              onClick={() =>
-                sourceControl.onChange(
-                  sourceControl.value === 'frame-default' ? 'forced' : 'frame-default'
-                )
-              }
-            >
-              {sourceControl.value === 'frame-default' ? (
-                <Link2 aria-hidden="true" size={16} />
-              ) : (
-                <Unlink2 aria-hidden="true" size={16} />
-              )}
-            </ContentToolbarButton>
-          </div>
+            {props.heightAction.isStretched ? (
+              <ChevronsDownUp aria-hidden="true" size={16} />
+            ) : (
+              <ChevronsUpDown aria-hidden="true" size={16} />
+            )}
+          </ContentToolbarButton>
         ) : null}
         {props.destructiveAction ? (
           <ContentToolbarButton
             tone="utility"
             size="compact"
+            aria-label={props.destructiveAction.label}
             className="sniptale-settings-popover-icon-action sniptale-settings-popover-destructive-action"
             data-settings-action="disable"
             onClick={props.destructiveAction.onClick}
@@ -98,6 +117,9 @@ export function SettingsPopoverHeader(props: {
           >
             <Trash2 aria-hidden="true" size={16} />
           </ContentToolbarButton>
+        ) : null}
+        {props.destructiveAction && props.context === 'element' ? (
+          <span aria-hidden="true" className="sniptale-settings-popover-header-divider" />
         ) : null}
         {props.context === 'element' ? (
           <ContentToolbarButton

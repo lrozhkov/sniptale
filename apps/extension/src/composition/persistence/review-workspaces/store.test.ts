@@ -16,7 +16,13 @@ import {
   replaceLegacyWorkspaceFixture,
 } from './store.test-support';
 import type { ReviewAnnotation, ReviewOperation } from '../../../features/video/review/types';
-import { inspectVideoWorkspace, parseVideoWorkspace } from './parser';
+import {
+  cloneAdmittedVideoWorkspace,
+  getAdmittedVideoWorkspaceDocument,
+  getAdmittedVideoWorkspaceSnapshot,
+  inspectVideoWorkspace,
+  parseVideoWorkspace,
+} from './parser';
 import { moveStoredItemsToTrash, restoreStoredItemsFromTrash } from '../library-lifecycle/trash';
 
 const harness = vi.hoisted(() => ({
@@ -398,8 +404,10 @@ it('rejects a stale tab after restore even when imported history has the same nu
     ...betaV1Fixture.records.recordings[0],
     assetId: 'restored-local',
   });
+  const { baseline: _baseline, ...legacyOpened } = opened.workspace;
   replaceLegacyWorkspaceFixture(rows, id, {
-    ...opened.workspace,
+    ...legacyOpened,
+    formatVersion: 3,
     sourceAssetId: 'restored-local',
     advanced: {
       ...opened.workspace.advanced,
@@ -658,8 +666,10 @@ it('recovers legacy header history read-only, then commits and reopens normalize
   const opened = await openVideoWorkspace(id, source);
   const content = reviewAdvancedContentBaseline(opened.workspace.advanced);
   const legacyHeader = { kind: 'browser', title: 'Old browser', url: 'https://example.test' };
+  const { baseline: _baseline, ...legacyBase } = opened.workspace;
   const legacy = {
-    ...opened.workspace,
+    ...legacyBase,
+    formatVersion: 3,
     advanced: { ...opened.workspace.advanced, windowHeader: legacyHeader },
     cursor: 1,
     history: [
@@ -708,8 +718,10 @@ it('authors new presentation defaults once and never installs them on legacy reo
   });
   expect(await openVideoWorkspace(id, source)).toEqual(opened);
   const { presentation: _presentation, ...legacyAdvanced } = opened.workspace.advanced;
+  const { baseline: _baseline, ...legacyWorkspace } = opened.workspace;
   replaceLegacyWorkspaceFixture(rows, id, {
-    ...opened.workspace,
+    ...legacyWorkspace,
+    formatVersion: 3,
     advanced: { ...legacyAdvanced, schemaVersion: 5 },
   });
   expect((await openVideoWorkspace(id, source)).workspace.advanced.presentation).toBeUndefined();
@@ -879,7 +891,7 @@ it.each([1, 2] as const)(
   'keeps read-only legacy format %s and materializes one permanent project on explicit reopen',
   async (formatVersion) => {
     const opened = await openVideoWorkspace(id, source);
-    const { project: _project, ...legacy } = opened.workspace;
+    const { project: _project, baseline: _baseline, ...legacy } = opened.workspace;
     replaceLegacyWorkspaceFixture(rows, id, {
       ...legacy,
       formatVersion,
@@ -899,12 +911,13 @@ it.each([1, 2] as const)(
     expect(rows).toEqual(before);
     const reopened = await openVideoWorkspace(id, source);
     expect(reopened.workspace).toMatchObject({
-      formatVersion: formatVersion === 2 ? 4 : 3,
+      formatVersion: 4,
       revision: legacy.revision + 1,
       history: legacy.history,
       sourceAssetId: legacy.sourceAssetId,
       project: { name: 'beta-v1.webm', lifecycle: { storageClass: 'library' } },
     });
+    expect(reopened.storageFormatVersion).toBe(7);
     expect(await openVideoWorkspace(id, source)).toEqual(reopened);
   }
 );
@@ -929,7 +942,7 @@ it('materializes legacy metadata and consumes recovery in one workspace revision
     annotation,
     before: null,
   });
-  const { project: _project, ...legacy } = opened.workspace;
+  const { project: _project, baseline: _baseline, ...legacy } = opened.workspace;
   replaceLegacyWorkspaceFixture(rows, id, { ...legacy, formatVersion: 1 });
   const result = await saveVideoWorkspaceDraft({
     aggregateId: id,
@@ -942,9 +955,10 @@ it('materializes legacy metadata and consumes recovery in one workspace revision
   expect(result.draft).toBeNull();
   expect(result.workspace).toMatchObject({
     revision: 2,
-    formatVersion: 3,
+    formatVersion: 4,
     project: { lifecycle: { storageClass: 'library' } },
   });
+  expect(result.storageFormatVersion).toBe(7);
 });
 
 it('preserves authoritative project name and Trash when a buffered content snapshot contains different metadata', async () => {
@@ -982,10 +996,10 @@ it.each(['legacy', 'metadata', 'rollback'] as const)(
     rows = fixture.rows;
     harness.database.mockResolvedValue(fixture.database);
     const opened = await openVideoWorkspace(id, source);
-    const { project, ...legacy } = opened.workspace;
+    const { project, baseline: _baseline, ...legacy } = opened.workspace;
     const workspace = {
       ...legacy,
-      ...(mode === 'metadata' ? { project } : { formatVersion: 1 }),
+      ...(mode === 'metadata' ? { formatVersion: 3, project } : { formatVersion: 1 }),
       advanced: {
         ...legacy.advanced,
         audio: {
@@ -1736,8 +1750,10 @@ it('reopens v41 workspace and history with mixed anchored and overlapping unanch
     ...before,
     cursorMotions: [mixed[0], mixed[1], { ...mixed[2], shape: 'pointer' as const }],
   };
+  const { baseline: _baseline, ...legacyOpened } = opened.workspace;
   replaceLegacyWorkspaceFixture(rows, id, {
-    ...opened.workspace,
+    ...legacyOpened,
+    formatVersion: 3,
     advanced: v41Advanced,
     cursor: 0,
     history: [{ id: 'v41-mixed-op', at: 2, target: 'advancedContent', before, after }],
@@ -3003,6 +3019,894 @@ it('publishes v45 input Cut on first buffered save from raw v44 and refuses bad 
   expect(afterStale?.workspace.revision).toBe(saved.workspace.revision);
   expect(afterStale?.workspace.cursor).toBe(1);
   expect(afterStale?.workspace.history.map((op) => op.id)).toEqual(['buf-input-cut']);
+});
+
+it('commits, reopens, compacts, and restores editBatch history with canonical flags', async () => {
+  const { replayReviewHistory, reviewDocumentBaseline } =
+    await import('../../../features/video/review/document');
+  const opened = await openVideoWorkspace(id, source);
+  const cut = {
+    id: 'cut-s1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const speed = {
+    id: 'speed-s1',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const afterCut = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    expectedGeneration: opened.workspace.generation,
+    operation: { id: 'seed-cut', at: 1, target: 'edit', before: null, after: cut },
+  });
+  const afterSpeed = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: afterCut.workspace.revision,
+    expectedSourceAssetId: afterCut.workspace.sourceAssetId,
+    expectedGeneration: afterCut.workspace.generation,
+    operation: { id: 'seed-speed', at: 2, target: 'edit', before: null, after: speed },
+  });
+  const batched = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: afterSpeed.workspace.revision,
+    expectedSourceAssetId: afterSpeed.workspace.sourceAssetId,
+    expectedGeneration: afterSpeed.workspace.generation,
+    operation: {
+      id: 'batch-del-1',
+      at: 3,
+      target: 'editBatch',
+      operations: [
+        { before: cut, after: null },
+        { before: speed, after: null },
+      ],
+    },
+  });
+  expect(batched.workspace.cursor).toBe(3);
+  const lastOp = batched.workspace.history[2];
+  expect(lastOp).toMatchObject({
+    id: 'batch-del-1',
+    target: 'editBatch',
+    preserveFocusAnchors: true,
+    preserveResultText: true,
+    preserveWebcamAnchors: true,
+  });
+
+  // Reopen confirms persisted editBatch and single Undo / single Redo.
+  const reopened = await readVideoWorkspace(id);
+  expect(reopened?.workspace.cursor).toBe(3);
+  const replayed = replayReviewHistory(
+    reopened!.workspace.history,
+    reopened!.workspace.cursor,
+    reopened!.workspace.source,
+    reviewDocumentBaseline(reopened!.workspace)
+  );
+  expect(replayed.edits).toEqual([]);
+
+  const undone = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: reopened!.workspace.revision,
+    expectedSourceAssetId: reopened!.workspace.sourceAssetId,
+    direction: 'undo',
+  });
+  expect(undone.workspace.cursor).toBe(2);
+  expect(
+    replayReviewHistory(
+      undone.workspace.history,
+      undone.workspace.cursor,
+      undone.workspace.source,
+      reviewDocumentBaseline(undone.workspace)
+    ).edits.map((edit) => edit.id)
+  ).toEqual(['cut-s1', 'speed-s1']);
+
+  const redone = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: undone.workspace.revision,
+    expectedSourceAssetId: undone.workspace.sourceAssetId,
+    direction: 'redo',
+  });
+  expect(redone.workspace.cursor).toBe(3);
+
+  let retained = redone;
+  for (let index = 0; index < 50; index++) {
+    retained = await commitVideoWorkspace({
+      aggregateId: id,
+      expectedSourceAssetId: retained.workspace.sourceAssetId,
+      expectedRevision: retained.workspace.revision,
+      operation: {
+        ...operation,
+        id: `after-batch-${index}`,
+        after: { ...annotation, id: `note-${index}` },
+      },
+    });
+  }
+  const rolledOver = (await readVideoWorkspace(id))!;
+  expect(rolledOver.workspace.baseline?.edits).toEqual([]);
+  expect(rolledOver.workspace.history.map(({ id }) => id)).toEqual(
+    Array.from({ length: 50 }, (_, index) => `after-batch-${index}`)
+  );
+  expect(rolledOver.workspace.cursor).toBe(50);
+  const rawHead = rows.get('video_workspaces')!.get(id);
+  expect(rawHead).toMatchObject({ historyStart: expect.any(Number) });
+  expect((rawHead as { historyStart: number }).historyStart).toBeGreaterThan(0);
+  expect(inspectVideoWorkspace(rolledOver.workspace).document).toMatchObject({
+    edits: [],
+    annotations: expect.arrayContaining([expect.objectContaining({ id: 'note-49' })]),
+  });
+  const afterUndo = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: rolledOver.workspace.revision,
+    expectedSourceAssetId: rolledOver.workspace.sourceAssetId,
+    direction: 'undo',
+  });
+  expect(afterUndo.workspace.cursor).toBe(49);
+  const undoneDocument = inspectVideoWorkspace(afterUndo.workspace).document;
+  expect(undoneDocument?.edits).toEqual([]);
+  expect(undoneDocument?.annotations).toHaveLength(49);
+  const afterRedo = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: afterUndo.workspace.revision,
+    expectedSourceAssetId: afterUndo.workspace.sourceAssetId,
+    direction: 'redo',
+  });
+  expect(afterRedo.workspace.cursor).toBe(50);
+  expect(inspectVideoWorkspace(afterRedo.workspace).document).toEqual(
+    inspectVideoWorkspace(rolledOver.workspace).document
+  );
+});
+
+it('rejects stale concurrent editBatch write without partial deletion', async () => {
+  const opened = await openVideoWorkspace(id, source);
+  const cut = {
+    id: 'cut-c1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const speed = {
+    id: 'speed-c1',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const s1 = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    expectedGeneration: opened.workspace.generation,
+    operation: { id: 'c-cut', at: 1, target: 'edit', before: null, after: cut },
+  });
+  const s2 = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: s1.workspace.revision,
+    expectedSourceAssetId: s1.workspace.sourceAssetId,
+    expectedGeneration: s1.workspace.generation,
+    operation: { id: 'c-speed', at: 2, target: 'edit', before: null, after: speed },
+  });
+
+  // Two parallel writers share the same expectedRevision; CAS admits only the first.
+  const firstWrite = commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: s2.workspace.revision,
+    expectedSourceAssetId: s2.workspace.sourceAssetId,
+    expectedGeneration: s2.workspace.generation,
+    operation: {
+      id: 'winner-note',
+      at: 3,
+      target: 'annotation',
+      before: null,
+      after: annotation,
+    },
+  });
+  const staleBatch = commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: s2.workspace.revision,
+    expectedSourceAssetId: s2.workspace.sourceAssetId,
+    expectedGeneration: s2.workspace.generation,
+    operation: {
+      id: 'loser-batch',
+      at: 4,
+      target: 'editBatch',
+      operations: [
+        { before: cut, after: null },
+        { before: speed, after: null },
+      ],
+    },
+  });
+  const [r1, r2] = await Promise.allSettled([firstWrite, staleBatch]);
+  expect(r1.status).toBe('fulfilled');
+  expect(r2.status).toBe('rejected');
+  if (r2.status === 'rejected') expect(r2.reason).toMatchObject({ code: 'conflict' });
+
+  const stored = await readVideoWorkspace(id);
+  expect(stored?.workspace.history.map((op) => op.id)).toEqual(['c-cut', 'c-speed', 'winner-note']);
+});
+
+it('rejects delayed editBatch commit after workspace delete or backup restore', async () => {
+  const opened = await openVideoWorkspace(id, source);
+  const cut = {
+    id: 'cut-d1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const speed = {
+    id: 'speed-d1',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const s1 = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    expectedGeneration: opened.workspace.generation,
+    operation: { id: 'd-cut', at: 1, target: 'edit', before: null, after: cut },
+  });
+  const s2 = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: s1.workspace.revision,
+    expectedSourceAssetId: s1.workspace.sourceAssetId,
+    expectedGeneration: s1.workspace.generation,
+    operation: { id: 'd-speed', at: 2, target: 'edit', before: null, after: speed },
+  });
+
+  // Simulated backup restore with new generation at the same numeric revision rejects stale editBatch.
+  replaceLegacyWorkspaceFixture(rows, id, {
+    ...s2.workspace,
+    generation: 'restored-gen-2',
+  });
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: s2.workspace.revision,
+      expectedSourceAssetId: s2.workspace.sourceAssetId,
+      expectedGeneration: s2.workspace.generation,
+      operation: {
+        id: 'delayed-batch-after-restore',
+        at: 3,
+        target: 'editBatch',
+        operations: [
+          { before: cut, after: null },
+          { before: speed, after: null },
+        ],
+      },
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect((await readVideoWorkspace(id))?.workspace.history.map((op) => op.id)).toEqual([
+    'd-cut',
+    'd-speed',
+  ]);
+
+  // Deleting the workspace rejects a delayed editBatch with conflict without resurrecting it.
+  await deleteVideoWorkspaceProject(id, s2.workspace.revision);
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: s2.workspace.revision,
+      expectedSourceAssetId: s2.workspace.sourceAssetId,
+      expectedGeneration: 'restored-gen-2',
+      operation: {
+        id: 'delayed-batch-after-delete',
+        at: 4,
+        target: 'editBatch',
+        operations: [
+          { before: cut, after: null },
+          { before: speed, after: null },
+        ],
+      },
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect(await readVideoWorkspace(id)).toBeNull();
+});
+
+it('rejects stale editBatch against recreated workspace with same aggregateId', async () => {
+  const opened = await openVideoWorkspace(id, source);
+  const cut = {
+    id: 'cut-r1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const speed = {
+    id: 'speed-r1',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  await deleteVideoWorkspaceProject(id, opened.workspace.revision);
+  const recreated = await openVideoWorkspace(id, source);
+  expect(recreated.workspace.revision).toBe(1);
+  expect(recreated.workspace.generation).not.toBe(opened.workspace.generation);
+
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: opened.workspace.revision,
+      expectedSourceAssetId: opened.workspace.sourceAssetId,
+      expectedGeneration: opened.workspace.generation,
+      operation: {
+        id: 'stale-recreated-batch',
+        at: 2,
+        target: 'editBatch',
+        operations: [
+          { before: cut, after: null },
+          { before: speed, after: null },
+        ],
+      },
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect((await readVideoWorkspace(id))?.workspace.history).toEqual([]);
+});
+
+it('allows clean editBatch retry after conflict and blocks duplicate operation id', async () => {
+  const opened = await openVideoWorkspace(id, source);
+  const cut = {
+    id: 'cut-t1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const speed = {
+    id: 'speed-t1',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const s1 = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    expectedGeneration: opened.workspace.generation,
+    operation: { id: 't-cut', at: 1, target: 'edit', before: null, after: cut },
+  });
+  const s2 = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: s1.workspace.revision,
+    expectedSourceAssetId: s1.workspace.sourceAssetId,
+    expectedGeneration: s1.workspace.generation,
+    operation: { id: 't-speed', at: 2, target: 'edit', before: null, after: speed },
+  });
+  const batchOperation = {
+    id: 'retry-batch-op',
+    at: 3,
+    target: 'editBatch',
+    operations: [
+      { before: cut, after: null },
+      { before: speed, after: null },
+    ],
+  };
+
+  // First attempt fails with conflict (stale revision); retry on current revision succeeds cleanly.
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: s1.workspace.revision,
+      expectedSourceAssetId: s2.workspace.sourceAssetId,
+      expectedGeneration: s2.workspace.generation,
+      operation: batchOperation,
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+
+  const committed = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: s2.workspace.revision,
+    expectedSourceAssetId: s2.workspace.sourceAssetId,
+    expectedGeneration: s2.workspace.generation,
+    operation: batchOperation,
+  });
+  expect(committed.workspace.history.map((op) => op.id)).toEqual([
+    't-cut',
+    't-speed',
+    'retry-batch-op',
+  ]);
+
+  // Re-submitting the same operation id on the new revision is refused without duplication.
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: committed.workspace.revision,
+      expectedSourceAssetId: committed.workspace.sourceAssetId,
+      expectedGeneration: committed.workspace.generation,
+      operation: batchOperation,
+    })
+  ).rejects.toThrow();
+  expect((await readVideoWorkspace(id))?.workspace.history.map((op) => op.id)).toEqual([
+    't-cut',
+    't-speed',
+    'retry-batch-op',
+  ]);
+});
+
+it('commits and rolls over mixed deletion with atomic undo/redo and stale writer refusal', async () => {
+  const {
+    applyReviewOperation,
+    CANONICAL_REVIEW_EDIT_FLAGS,
+    createReviewTimelineDeleteOperation,
+    replayReviewHistory,
+  } = await import('../../../features/video/review/document');
+  const opened = await openVideoWorkspace(id, source);
+  const base = reviewAdvancedContentBaseline(opened.workspace.advanced);
+  const clip = createReviewAnnotationTextClip('t-mixed', 'Remove', 4, 6, 0);
+  const withClip = {
+    ...base,
+    annotationEffects: { enabled: true, instances: [], textClips: [clip] },
+  };
+  const s1 = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    expectedGeneration: opened.workspace.generation,
+    operation: { id: 'm-clip', at: 1, target: 'advancedContent', before: base, after: withClip },
+  });
+  const cut = {
+    id: 'cut-m-store',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const s2 = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: s1.workspace.revision,
+    expectedSourceAssetId: s1.workspace.sourceAssetId,
+    expectedGeneration: s1.workspace.generation,
+    operation: { id: 'm-cut', at: 2, target: 'edit', before: null, after: cut },
+  });
+  const currentDoc = replayReviewHistory(
+    s2.workspace.history,
+    s2.workspace.cursor,
+    s2.workspace.source,
+    reviewAdvancedContentBaseline(s2.workspace.advanced)
+  );
+  const admittedCut = currentDoc.edits[0]!;
+  const projected = applyReviewOperation(
+    currentDoc,
+    {
+      id: 'proj-cut',
+      at: 3,
+      target: 'edit',
+      before: admittedCut,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+      preserveResultText: true as const,
+    },
+    s2.workspace.source
+  );
+  const mixedOp = createReviewTimelineDeleteOperation({
+    id: 'm-delete',
+    at: 3,
+    edits: [admittedCut],
+    before: projected.advancedContent,
+    after: {
+      ...projected.advancedContent,
+      annotationEffects: { ...projected.advancedContent.annotationEffects!, textClips: [] },
+    },
+  })!;
+
+  // 1. Concurrent writer wins -> stale timelineDeleteBatch fails with conflict.
+  const [winner, loser] = await Promise.allSettled([
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: s2.workspace.revision,
+      expectedSourceAssetId: s2.workspace.sourceAssetId,
+      expectedGeneration: s2.workspace.generation,
+      operation: mixedOp,
+    }),
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: s2.workspace.revision,
+      expectedSourceAssetId: s2.workspace.sourceAssetId,
+      expectedGeneration: s2.workspace.generation,
+      operation: { ...mixedOp, id: 'm-delete-race' },
+    }),
+  ]);
+  expect(winner.status).toBe('fulfilled');
+  expect(loser.status).toBe('rejected');
+  if (loser.status === 'rejected') expect(loser.reason).toMatchObject({ code: 'conflict' });
+  if (winner.status !== 'fulfilled') throw winner.reason;
+
+  const committed = winner.value;
+  expect(committed.workspace.history.at(-1)).toMatchObject({
+    id: 'm-delete',
+    target: 'timelineDeleteBatch',
+    preserveResultText: true,
+  });
+
+  // 2. Single Undo restores both Cut and text clip; single Redo removes both; survives reopen.
+  const undone = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: committed.workspace.revision,
+    expectedSourceAssetId: committed.workspace.sourceAssetId,
+    direction: 'undo',
+  });
+  const docUndone = replayReviewHistory(
+    undone.workspace.history,
+    undone.workspace.cursor,
+    undone.workspace.source,
+    reviewAdvancedContentBaseline(undone.workspace.advanced)
+  );
+  expect(docUndone.edits.map((e) => e.id)).toEqual(['cut-m-store']);
+  expect(docUndone.advancedContent.annotationEffects?.textClips?.map((c) => c.id)).toEqual([
+    't-mixed',
+  ]);
+  const redone = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: undone.workspace.revision,
+    expectedSourceAssetId: undone.workspace.sourceAssetId,
+    direction: 'redo',
+  });
+  const reopened = await openVideoWorkspace(id, source);
+  const docReopened = replayReviewHistory(
+    reopened.workspace.history,
+    reopened.workspace.cursor,
+    reopened.workspace.source,
+    reviewAdvancedContentBaseline(reopened.workspace.advanced)
+  );
+  expect(docReopened.edits).toEqual([]);
+  expect(docReopened.advancedContent.annotationEffects?.textClips ?? []).toEqual([]);
+
+  let retained = redone;
+  for (let index = 0; index < 50; index++) {
+    retained = await commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: retained.workspace.revision,
+      expectedSourceAssetId: retained.workspace.sourceAssetId,
+      operation: {
+        ...operation,
+        id: `after-mixed-${index}`,
+        after: { ...annotation, id: `mixed-note-${index}` },
+      },
+    });
+  }
+  const rolledOver = (await readVideoWorkspace(id))!;
+  expect(rolledOver.workspace.history.map(({ id }) => id)).toEqual(
+    Array.from({ length: 50 }, (_, index) => `after-mixed-${index}`)
+  );
+  expect(rolledOver.workspace.baseline?.edits).toEqual([]);
+  expect(rolledOver.workspace.baseline?.advancedContent.annotationEffects?.textClips ?? []).toEqual(
+    []
+  );
+  expect(inspectVideoWorkspace(rolledOver.workspace).document?.annotations).toHaveLength(50);
+
+  // 3. Stale writer against recreated workspace with same aggregateId is rejected by generation CAS.
+  await deleteVideoWorkspaceProject(id, rolledOver.workspace.revision);
+  const recreated = await openVideoWorkspace(id, source);
+  expect(recreated.workspace.generation).not.toBe(opened.workspace.generation);
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: recreated.workspace.revision,
+      expectedSourceAssetId: opened.workspace.sourceAssetId,
+      expectedGeneration: opened.workspace.generation,
+      operation: { ...mixedOp, id: 'm-stale-recreated' },
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect((await readVideoWorkspace(id))?.workspace.history).toEqual([]);
+});
+
+it(
+  'promotes new open, sibling creation, and first full save from logical 1/3 to format 4/physical 6 ' +
+    'with transient marker',
+  async () => {
+    const { WORKSPACE_CURRENT_DOCUMENT_ORDINAL, workspaceStorageHead, workspaceStorageRows } =
+      await import('./storage-format');
+    const opened = await openVideoWorkspace(id, source);
+    expect(opened.workspace.formatVersion).toBe(4);
+    expect(opened.workspace.baseline).toBeDefined();
+    expect(opened.storageFormatVersion).toBe(7);
+    expect(Object.keys(opened).sort()).toEqual(['draft', 'workspace']);
+    expect(JSON.stringify(opened)).not.toContain('storageFormatVersion');
+    expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 7 });
+    expect(
+      rows
+        .get('video_workspace_history')!
+        .has(JSON.stringify([id, WORKSPACE_CURRENT_DOCUMENT_ORDINAL]))
+    ).toBe(true);
+
+    const siblingId = 'recording:quick-project:new-f6';
+    const sibling = await createVideoWorkspaceProject({
+      aggregateId: id,
+      expectedRevision: opened.workspace.revision,
+      expectedSourceAssetId: opened.workspace.sourceAssetId,
+      expectedGeneration: opened.workspace.generation,
+      newProjectId: siblingId,
+    });
+    expect(sibling.workspace.formatVersion).toBe(4);
+    expect(sibling.workspace.baseline).toBeDefined();
+    expect(sibling.storageFormatVersion).toBe(7);
+    expect(rows.get('video_workspaces')!.get(siblingId)).toMatchObject({ formatVersion: 7 });
+
+    const deferredId = 'recording:quick-project:deferred-f6';
+    const opening = await readVideoWorkspaceOpening({
+      aggregateId: deferredId,
+      sourceMediaId: id,
+      source,
+      expectedSourceAssetId: opened.workspace.sourceAssetId,
+    });
+    expect(opening.snapshot.workspace.formatVersion).toBe(4);
+    expect(opening.snapshot.workspace.baseline).toBeDefined();
+    expect(opening.snapshot.storageFormatVersion).toBeUndefined();
+    const firstSaved = await saveVideoWorkspaceSnapshot({
+      aggregateId: deferredId,
+      expectedRevision: 1,
+      expectedDraftRevision: null,
+      expectedSourceAssetId: opened.workspace.sourceAssetId,
+      original: opening.original,
+      workspace: {
+        ...opening.snapshot.workspace,
+        history: [operation],
+        cursor: 1,
+      },
+      draft: null,
+    });
+    expect(firstSaved.workspace.formatVersion).toBe(4);
+    expect(firstSaved.storageFormatVersion).toBe(7);
+    expect(rows.get('video_workspaces')!.get(deferredId)).toMatchObject({ formatVersion: 7 });
+
+    // Project-bearing logical 3 / physical 4 with redo tail, draft, and resource promotes cleanly.
+    const cam = createQuickEditWebcam('project-asset:cam-keep', source, source);
+    rows.get('project_assets')!.set('cam-keep', {
+      id: 'cam-keep',
+      assetId: 'cam-bytes',
+      mimeType: 'video/webm',
+      size: 4,
+      createdAt: 1,
+    });
+    const baseAdvanced = { ...opened.workspace.advanced, webcam: { ...cam, enabled: false } };
+    const { baseline: _drop, ...logical3Base } = opened.workspace;
+    const op2: ReviewOperation = {
+      id: 'op2-redo',
+      at: 2,
+      target: 'annotation',
+      before: null,
+      after: { id: 'b', text: 'Redo', anchor: { kind: 'point', time: 4 } },
+    };
+    const logical3 = {
+      ...logical3Base,
+      formatVersion: 3 as const,
+      revision: 10,
+      advanced: baseAdvanced,
+      history: [operation, op2],
+      cursor: 1,
+    };
+    replaceLegacyWorkspaceFixture(rows, id, workspaceStorageHead(logical3, []));
+    for (const row of workspaceStorageRows(logical3)) {
+      rows.get('video_workspace_history')!.set(JSON.stringify([id, row.ordinal]), row);
+    }
+    const read4 = await readVideoWorkspace(id);
+    expect(read4?.workspace.formatVersion).toBe(3);
+    expect(read4?.storageFormatVersion).toBe(4);
+    const drafted = await saveVideoWorkspaceDraft({
+      aggregateId: id,
+      expectedRevision: 10,
+      expectedSourceAssetId: logical3.sourceAssetId,
+      expectedDraftRevision: null,
+      annotation: { ...annotation, id: 'draft-keep', text: 'Keep draft' },
+      before: null,
+    });
+    expect(drafted.storageFormatVersion).toBe(4);
+    const promoted = await saveVideoWorkspaceSnapshot({
+      aggregateId: id,
+      expectedRevision: drafted.workspace.revision,
+      expectedDraftRevision: drafted.draft!.revision,
+      expectedSourceAssetId: logical3.sourceAssetId,
+      workspace: drafted.workspace,
+      draft: drafted.draft,
+    });
+    expect(promoted.workspace.formatVersion).toBe(4);
+    expect(promoted.workspace.baseline).toEqual({
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(baseAdvanced),
+    });
+    expect(promoted.workspace.history).toEqual([operation, op2]);
+    expect(promoted.workspace.cursor).toBe(1);
+    expect(promoted.draft?.annotation.text).toBe('Keep draft');
+    expect(promoted.storageFormatVersion).toBe(7);
+    expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 7 });
+    expect((await readVideoWorkspace(id))?.storageFormatVersion).toBe(7);
+  }
+);
+
+it(
+  'reports legacy physical 5 read marker without writes, upgrades on first full save, ' +
+    'and refuses corruption',
+  async () => {
+    const { WORKSPACE_CURRENT_DOCUMENT_ORDINAL, workspaceStorageHead, workspaceStorageRows } =
+      await import('./storage-format');
+    const opened = await openVideoWorkspace(id, source);
+    const seeded = await commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: opened.workspace.revision,
+      expectedSourceAssetId: opened.workspace.sourceAssetId,
+      operation,
+    });
+    const {
+      ui: _ui,
+      hasEffectSnapshotsRow: _hasEffectSnapshotsRow,
+      historyBytes: _historyBytes,
+      historyOperationIds: _historyOperationIds,
+      effectSchemas: _effectSchemas,
+      baselineSchemaVersion: _baselineSchemaVersion,
+      currentDocumentDigest: _currentDocumentDigest,
+      referenceCounts: _referenceCounts,
+      lastDelta: _lastDelta,
+      ...legacyHeadBase
+    } = workspaceStorageHead(seeded.workspace, [], 0);
+    const legacyHead = { ...legacyHeadBase, formatVersion: 5 };
+    const legacyRows = workspaceStorageRows(seeded.workspace, 0)
+      .filter((row) => row.ordinal !== WORKSPACE_CURRENT_DOCUMENT_ORDINAL)
+      .map((row) => (row.ordinal === 0 ? { ...row, ui: seeded.workspace.advanced.ui } : row));
+    replaceLegacyWorkspaceFixture(rows, id, legacyHead);
+    for (const row of legacyRows) {
+      rows.get('video_workspace_history')!.set(JSON.stringify([id, row.ordinal]), row);
+    }
+
+    const beforeRead = structuredClone(rows);
+    const read5 = await readVideoWorkspace(id);
+    expect(read5?.workspace).toEqual(seeded.workspace);
+    expect(read5?.storageFormatVersion).toBe(5);
+    expect(Object.keys(read5 ?? {}).sort()).toEqual(['draft', 'workspace']);
+    const opening5 = await readVideoWorkspaceOpening({
+      aggregateId: id,
+      source,
+      expectedSourceAssetId: seeded.workspace.sourceAssetId,
+    });
+    expect(opening5.snapshot.storageFormatVersion).toBe(5);
+    expect(rows).toEqual(beforeRead);
+
+    const upgraded = await saveVideoWorkspaceSnapshot({
+      aggregateId: id,
+      expectedRevision: seeded.workspace.revision,
+      expectedDraftRevision: null,
+      expectedSourceAssetId: seeded.workspace.sourceAssetId,
+      workspace: read5!.workspace,
+      draft: null,
+    });
+    expect(upgraded.workspace.formatVersion).toBe(4);
+    expect(upgraded.storageFormatVersion).toBe(7);
+    expect(rows.get('video_workspaces')!.get(id)).toMatchObject({ formatVersion: 7 });
+    expect(
+      rows
+        .get('video_workspace_history')!
+        .has(JSON.stringify([id, WORKSPACE_CURRENT_DOCUMENT_ORDINAL]))
+    ).toBe(true);
+
+    // Corrupt physical 6 missing ordinal -1 must refuse read and save without swallowing.
+    rows
+      .get('video_workspace_history')!
+      .delete(JSON.stringify([id, WORKSPACE_CURRENT_DOCUMENT_ORDINAL]));
+    const corruptBefore = structuredClone(rows);
+    await expect(readVideoWorkspace(id)).rejects.toMatchObject({ code: 'invalid' });
+    await expect(
+      saveVideoWorkspaceSnapshot({
+        aggregateId: id,
+        expectedRevision: upgraded.workspace.revision,
+        expectedDraftRevision: null,
+        expectedSourceAssetId: upgraded.workspace.sourceAssetId,
+        workspace: upgraded.workspace,
+        draft: null,
+      })
+    ).rejects.toMatchObject({ code: 'invalid' });
+    expect(rows).toEqual(corruptBefore);
+  }
+);
+
+it('preserves admitted provenance across cold Format 6 read, open, and opening reads', async () => {
+  const { WORKSPACE_CURRENT_DOCUMENT_ORDINAL, workspaceStorageHead, workspaceStorageRows } =
+    await import('./storage-format');
+  const { replayReviewHistory } = await import('../../../features/video/review/document');
+  const base = await openVideoWorkspace(id, source);
+  let currentContent = base.workspace.baseline!.advancedContent;
+  const history: ReviewOperation[] = [];
+  for (let index = 0; index < 520; index++) {
+    const nextContent = {
+      ...currentContent,
+      zoom: { ...currentContent.zoom, enabled: index % 2 === 0 },
+    };
+    history.push({
+      id: `store-f6-op-${index}`,
+      at: index + 1,
+      target: 'advancedContent',
+      before: currentContent,
+      after: nextContent,
+    });
+    currentContent = nextContent;
+  }
+  const format4 = {
+    ...base.workspace,
+    formatVersion: 4 as const,
+    history,
+    cursor: history.length,
+    updatedAt: Math.max(base.workspace.updatedAt, history.length + 1),
+  };
+  const head = structuredClone(workspaceStorageHead(format4, ['indexed:v1'], 0));
+  const physicalRows = structuredClone(workspaceStorageRows(format4, 0));
+  replaceLegacyWorkspaceFixture(rows, id, head);
+  for (const row of physicalRows) {
+    rows.get('video_workspace_history')!.set(JSON.stringify([id, row.ordinal]), row);
+  }
+  const expectedDoc = replayReviewHistory(
+    format4.history,
+    format4.cursor,
+    format4.source,
+    format4.baseline!
+  );
+
+  const read = await readVideoWorkspace(id);
+  expect(read?.storageFormatVersion).toBe(7);
+  expect(read?.workspace.history).toHaveLength(520);
+  expect(getAdmittedVideoWorkspaceSnapshot(read?.workspace)).not.toBeNull();
+  expect(getAdmittedVideoWorkspaceDocument(read?.workspace)).toEqual(expectedDoc);
+  expect(cloneAdmittedVideoWorkspace(read!.workspace)).not.toBeNull();
+
+  const opened = await openVideoWorkspace(id, source);
+  expect(opened.storageFormatVersion).toBe(7);
+  expect(opened.workspace.history).toHaveLength(520);
+  expect(getAdmittedVideoWorkspaceSnapshot(opened.workspace)).not.toBeNull();
+  expect(getAdmittedVideoWorkspaceDocument(opened.workspace)).toEqual(expectedDoc);
+  expect(cloneAdmittedVideoWorkspace(opened.workspace)).not.toBeNull();
+
+  const opening = await readVideoWorkspaceOpening({
+    aggregateId: id,
+    source,
+    expectedSourceAssetId: base.workspace.sourceAssetId,
+  });
+  expect(opening.snapshot.storageFormatVersion).toBe(7);
+  expect(opening.snapshot.workspace.history).toHaveLength(520);
+  expect(getAdmittedVideoWorkspaceSnapshot(opening.snapshot.workspace)).not.toBeNull();
+  expect(getAdmittedVideoWorkspaceDocument(opening.snapshot.workspace)).toEqual(expectedDoc);
+  expect(cloneAdmittedVideoWorkspace(opening.snapshot.workspace)).not.toBeNull();
+
+  // Safety: missing ordinal -1 refuses cold read and opening.
+  rows
+    .get('video_workspace_history')!
+    .delete(JSON.stringify([id, WORKSPACE_CURRENT_DOCUMENT_ORDINAL]));
+  await expect(readVideoWorkspace(id)).rejects.toMatchObject({ code: 'invalid' });
+  await expect(
+    readVideoWorkspaceOpening({
+      aggregateId: id,
+      source,
+      expectedSourceAssetId: base.workspace.sourceAssetId,
+    })
+  ).rejects.toMatchObject({ code: 'invalid' });
 });
 
 // Exercise rollover and refusal with a small budget; actual defaults have browser capacity proof.

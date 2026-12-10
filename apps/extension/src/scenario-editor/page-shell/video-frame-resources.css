@@ -52,21 +52,13 @@
 
 .guide-video-composer {
   min-width: 0;
+  padding-block-end: 4px;
 }
 .guide-video-composer-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-}
-.guide-video-filename {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  color: var(--sniptale-color-text-secondary);
 }
 .guide-video-composer-form {
   position: absolute;

@@ -1,7 +1,7 @@
 import { WelcomePage } from './welcome';
 import { NativeHints } from '../../../ui/native-hints';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
-import { InspectorLayout } from '../../../ui/compact-inspector-controls/layout';
+import { InspectorLayout, InspectorSurface } from '../../../ui/compact-inspector-controls/layout';
 import '../../../ui/compact-inspector-controls/inspector-surface.css';
 import './interface.css';
 import { Suspense, useState, useEffect, useRef } from 'react';
@@ -56,23 +56,24 @@ function SettingsPageSurface(props: {
       />
       <main
         data-ui="settings.page.content"
-        className={[
-          settingsPageContentClassName,
-          'sniptale-inspector-surface min-h-0 overflow-hidden',
-        ].join(' ')}
+        className={[settingsPageContentClassName, 'min-h-0 min-w-0 overflow-hidden'].join(' ')}
       >
-        <div className="flex h-full min-h-0 flex-col">
-          <div data-ui="settings.page.header" className="shrink-0 px-4 pt-3">
+        <div className="flex h-full min-h-0 min-w-0 flex-col">
+          <div
+            data-ui="settings.page.header"
+            className="sniptale-settings-page-header shrink-0 px-6 pt-5"
+          >
             {header}
           </div>
           <div
             ref={contentScrollRef}
             data-ui="settings.page.content-scroll"
             className={[
+              'sniptale-settings-page-scroll',
               'min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain',
-              '[scrollbar-gutter:stable] px-4 pb-3 pt-3',
-              '[--settings-scroll-inset-x:1rem]',
-              '[--settings-scroll-inset-top:0.75rem]',
+              '[scrollbar-gutter:stable] px-6 pb-6 pt-4',
+              '[--settings-scroll-inset-x:1.5rem]',
+              '[--settings-scroll-inset-top:1rem]',
             ].join(' ')}
           >
             {shouldDeferSettingsTab(props.route.section) ? (
@@ -90,13 +91,6 @@ function SettingsPageSurface(props: {
 function SettingsPageStyles() {
   return (
     <style>{`
-      @keyframes fadeIn {
-        from { opacity: 0; transform: translateY(8px); }
-        to { opacity: 1; transform: translateY(0); }
-      }
-      .sniptale-settings-workspace .animate-fadeIn {
-        animation: fadeIn 0.25s ease-out;
-      }
       .sniptale-settings-workspace .line-clamp-2 {
         display: -webkit-box;
         -webkit-line-clamp: 2;
@@ -141,11 +135,10 @@ function SettingsPageMain() {
   }, []);
 
   return (
-    <div
+    <InspectorSurface
       data-ui="settings.page.root"
       className={
-        'sniptale-extension-surface sniptale-compact-workspace sniptale-settings-workspace ' +
-        'sniptale-inspector-surface flex w-full ' +
+        'sniptale-extension-surface sniptale-settings-workspace flex w-full ' +
         'bg-[var(--sniptale-color-surface-canvas)] ' +
         'text-[var(--sniptale-color-text-primary)]'
       }
@@ -167,7 +160,7 @@ function SettingsPageMain() {
         />
         <SettingsPageStyles />
       </SettingsSecretProtectionProvider>
-    </div>
+    </InspectorSurface>
   );
 }
 

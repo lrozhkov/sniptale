@@ -7,10 +7,21 @@ import { useEditorController } from '../../application/controller-context';
 import { fireAndReportEditorAction } from '../../runtime/async-actions';
 import { getRedoButtonTitle, getUndoButtonTitle } from '../toolbar/history-titles';
 import { EditorHistoryResetPopover, type EditorHistoryResetMode } from './history-reset-popover';
+import { useEditorTopChromeLayout } from './top-chrome-layout';
 
-const TOOL_HISTORY_CONTROLS_CLASS_NAME = floatingChromeClassNames(
+const TOOL_HISTORY_TOP_CLASS_NAME = floatingChromeClassNames(
   'flex-row items-center gap-1.5 p-1.5',
-  'absolute left-[calc(50%+0.75rem)] top-0',
+  'absolute left-[calc(50%+0.75rem)] top-0'
+);
+
+const TOOL_HISTORY_BOTTOM_CLASS_NAME = floatingChromeClassNames(
+  'flex-row items-center gap-1.5 p-1.5',
+  '!fixed !left-3 !top-auto',
+  '!bottom-[calc(0.75rem+var(--editor-floating-edge-bottom,0px))]'
+);
+
+const TOOL_HISTORY_FALLBACK_CLASS_NAME = floatingChromeClassNames(
+  TOOL_HISTORY_TOP_CLASS_NAME,
   'max-[1639px]:!fixed max-[1639px]:!left-3 max-[1639px]:!top-auto',
   'max-[1639px]:!bottom-[calc(0.75rem+var(--editor-floating-edge-bottom,0px))]'
 );
@@ -22,8 +33,19 @@ export function EditorFloatingToolHistoryControls(props: {
   onBeforeSelectionAwareAction: () => void;
 }) {
   const controller = useEditorController();
+  const topChrome = useEditorTopChromeLayout();
   const [resetMode, setResetMode] = useState<EditorHistoryResetMode>('closed');
   const resetButtonRef = useRef<HTMLButtonElement>(null);
+  const dockedBottom =
+    topChrome !== null
+      ? topChrome.historyPlacement === 'bottom-left' || topChrome.toolRailPlacement !== 'centered'
+      : null;
+  const toolbarClassName =
+    dockedBottom === null
+      ? TOOL_HISTORY_FALLBACK_CLASS_NAME
+      : dockedBottom
+        ? TOOL_HISTORY_BOTTOM_CLASS_NAME
+        : TOOL_HISTORY_TOP_CLASS_NAME;
   const runSelectionAwareAction = (label: string, action: () => Promise<void> | void) =>
     fireAndReportEditorAction(label, async () => {
       if (!controller.getRasterRuntime?.()?.getSnapshot().editing) {
@@ -37,7 +59,11 @@ export function EditorFloatingToolHistoryControls(props: {
     <>
       <FloatingChromeToolbar
         dataUi="editor.floating.tool-rail.history"
-        className={TOOL_HISTORY_CONTROLS_CLASS_NAME}
+        {...(dockedBottom === null
+          ? {}
+          : { 'data-layout-placement': dockedBottom ? 'bottom-left' : 'top' })}
+        className={toolbarClassName}
+        keyboardNavigation
       >
         <ContentToolbarButton
           tone="utility"

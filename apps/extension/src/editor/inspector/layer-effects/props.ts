@@ -12,6 +12,8 @@ export function pickLayerEffectEditorControlProps<TProps extends LayerEffectCont
 ): LayerEffectEditorControlProps {
   return {
     applyLayerEffect: props.applyLayerEffect,
+    bakeLayerEffects: props.bakeLayerEffects,
+    canBakeLayerEffects: props.canBakeLayerEffects,
     updateLayerEffect: props.updateLayerEffect,
     previewLayerEffect: props.previewLayerEffect,
     resetLayerEffectPreview: props.resetLayerEffectPreview,

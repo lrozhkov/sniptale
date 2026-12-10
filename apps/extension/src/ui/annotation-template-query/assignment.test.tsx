@@ -61,10 +61,10 @@ it('assigns multiple tags from a collapsed dropdown field', () => {
 
   const trigger = container.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
   expect(trigger?.getAttribute('aria-expanded')).toBe('false');
-  expect(trigger?.className).toContain('border-0');
-  expect(trigger?.className).toContain('bg-transparent');
-  expect(trigger?.className).not.toContain('border-[var(--sniptale-color-border-soft)]');
-  expect(trigger?.className).not.toContain('bg-[var(--sniptale-color-surface-input)]');
+  expect(trigger?.className).toContain('border-[var(--sniptale-color-field-border)]');
+  expect(trigger?.className).toContain('bg-[var(--sniptale-color-field)]');
+  expect(trigger?.className).toContain('rounded-[4px]');
+  expect(trigger?.className).toContain('h-8');
   expect(document.body.querySelector('[role="menu"]')).toBeNull();
 
   act(() => trigger?.click());

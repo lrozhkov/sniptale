@@ -20,7 +20,7 @@ it('defaults missing renderer selection to GPU and validates explicit renderer w
 });
 
 describe('video editor preview preference parsing', () => {
-  it('accepts the complete validated preference contract', () => {
+  it('opens an old Cache preference in Live without invalid fields', () => {
     expect(
       parseVideoEditorPreviewPreferences({
         showFrameRate: false,
@@ -35,7 +35,7 @@ describe('video editor preview preference parsing', () => {
         renderer: 'gpu',
         showFrameRate: false,
         frameRate: 'project',
-        mode: 'cache',
+        mode: 'live',
         rasterPreset: '2160p',
         zoom: '100%',
       },
@@ -76,4 +76,13 @@ it('validates the FPS visibility preference without coercion', () => {
   const invalid = parseVideoEditorPreviewPreferences({ showFrameRate: 'true' });
   expect(invalid.invalidFieldCount).toBe(1);
   expect(invalid.preferences.showFrameRate).toBe(false);
+});
+
+it('does not admit a new manual Cache preference write', () => {
+  expect(
+    parseCompleteVideoEditorPreviewPreferences({
+      ...DEFAULT_VIDEO_EDITOR_PREVIEW_PREFERENCES,
+      mode: 'cache',
+    })
+  ).toBeNull();
 });

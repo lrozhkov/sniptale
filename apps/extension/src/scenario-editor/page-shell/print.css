@@ -8,22 +8,8 @@
   background: var(--sniptale-color-surface-canvas);
 }
 .guide-print-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 52px;
-  padding: 8px 12px;
   border-radius: var(--sniptale-radius-lg);
   background: var(--sniptale-color-surface-panel);
-}
-.guide-print-header h1 {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 14px;
-  font-weight: 600;
 }
 .guide-print-settings {
   display: flex;
@@ -128,14 +114,6 @@
   }
 }
 
-.guide-print-header .guide-labeled-action {
-  min-height: 40px;
-  height: auto;
-  padding: 8px 12px;
-  color: var(--sniptale-color-text-primary);
-  white-space: normal;
-}
-
 .guide-print-keep-steps {
   display: inline-flex;
   align-items: center;
@@ -146,9 +124,6 @@
 @media screen {
   .sniptale-scenario-workspace .guide-print-header {
     border-radius: 4px;
-  }
-  .sniptale-scenario-workspace .guide-print-header h1 {
-    font: 600 14px / 20px var(--sniptale-font-interface);
   }
   .sniptale-scenario-workspace .guide-print-status {
     font: 400 12px / 16px var(--sniptale-font-interface);

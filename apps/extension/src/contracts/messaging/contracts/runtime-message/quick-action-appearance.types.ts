@@ -1,9 +1,9 @@
 import type { RuntimeMessageResponse } from '@sniptale/runtime-contracts/messaging/contracts/response';
 import type { MessageType } from '@sniptale/runtime-contracts/messaging/message-types';
-import type { WindowHeader } from '@sniptale/runtime-contracts/window-header';
+import type { WindowHeaderPresentation } from '@sniptale/runtime-contracts/window-header';
 
 export interface QuickActionHeaderRasterInput {
-  header: WindowHeader;
+  header: WindowHeaderPresentation;
   source: { width: number; height: number };
   faviconWebsite?: string;
   /** Advisory browser metadata; acquisition validates the URL before fetch. */

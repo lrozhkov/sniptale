@@ -39,7 +39,7 @@ export interface ReviewMediaIndex {
   supportedVideoCodecs?: ReviewOutputCodec[];
   outputCodecs?: { mp4: ReviewOutputCodec[]; webm: ReviewOutputCodec[] };
   outputAudioCodecs?: { mp4: 'aac' | 'opus' | null; webm: 'opus' | null };
-  /** Probed average frame rate; the render loop quantizes output frames to it. */
+  /** Verified constant frame rate, or the measured packet average for variable-rate media. */
   frameRate?: number;
   width?: number;
   height?: number;
@@ -139,10 +139,27 @@ export async function inspectReviewMedia(
       throw new Error('The first video packet is not an independent source entry point.');
     const container =
       videoCodec === 'avc' || videoCodec === 'hevc' || audioCodec === 'aac' ? 'mp4' : 'webm';
-    const packetStats = await video.computePacketStats(Infinity, { metadataOnly: true });
+    // A container rounds packet timestamps and the terminal duration to its own clock.
+    // Its average packet rate is not the frame lattice of a proven constant-rate recording.
+    const cadence = await video
+      .computeFrameRateMetrics({ targetPacketCount: Infinity })
+      .catch(() => {
+        signal.throwIfAborted();
+        return null;
+      });
+    signal.throwIfAborted();
+    const constantRate =
+      cadence?.frameRateIsConstant && cadence.probedPacketCount > 1
+        ? cadence.underlyingFrameRate
+        : null;
+    const measuredRate =
+      constantRate !== null && Number.isFinite(constantRate) && constantRate > 0
+        ? constantRate
+        : (await video.computePacketStats(Infinity, { metadataOnly: true })).averagePacketRate;
+    signal.throwIfAborted();
     const frameRate =
-      Number.isFinite(packetStats.averagePacketRate) && packetStats.averagePacketRate > 0
-        ? Math.min(120, Math.max(1, packetStats.averagePacketRate))
+      Number.isFinite(measuredRate) && measuredRate > 0
+        ? Math.min(120, Math.max(1, measuredRate))
         : 30;
     const [mp4Audio, webmAudio, mp4Video, webmVideo] = await Promise.all([
       chooseReviewAudioCodec(audio ?? null, 'mp4'),

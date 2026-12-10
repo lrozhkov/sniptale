@@ -3,6 +3,12 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { getDocumentFloatingEscapeStack } from '@sniptale/ui/floating-interactions/dismissal';
+import {
+  FLOATING_FOCUS_RESTORATION_ATTRIBUTE,
+  FLOATING_INPUT_MODALITY_ATTRIBUTE,
+} from '@sniptale/ui/floating-interactions/focus-owner';
+import { EditorFocusOwnerScope } from '../../shell/focus-owner';
 import {
   EditorAnchoredAlert,
   EditorAnchoredConfirmPopover,
@@ -193,9 +199,13 @@ it('dismisses on Escape or an outside pointer without dismissing from its own an
   const onCancel = vi.fn();
   renderConfirm({ onCancel });
 
-  act(() => anchor.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+  act(() => {
+    anchor.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
+  });
   expect(onCancel).not.toHaveBeenCalled();
-  act(() => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+  act(() => {
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
+  });
   expect(onCancel).toHaveBeenCalledOnce();
   act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
   expect(onCancel).toHaveBeenCalledTimes(2);
@@ -224,7 +234,9 @@ it('traps forward and reverse Tab navigation inside the anchored dialog', () => 
   act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true })));
   expect(document.activeElement).toBe(confirm);
 
-  act(() => dialog.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+  act(() => {
+    dialog.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
+  });
   expect(onCancel).not.toHaveBeenCalled();
 });
 
@@ -240,4 +252,75 @@ it('renders non-layout-breaking alert feedback below its anchor', () => {
   const alert = document.querySelector<HTMLElement>('[data-ui="test.alert"]');
   expect(alert?.textContent).toContain('Save failed');
   expect(alert?.parentElement?.style.position).toBe('fixed');
+});
+
+it('dismisses topmost Escape layers first and restores portal trigger focus with owner modality', () => {
+  const onCancel = vi.fn();
+  act(() => {
+    root.render(
+      <EditorFocusOwnerScope>
+        <EditorAnchoredConfirmPopover
+          anchorEl={anchor}
+          cancelText="Cancel"
+          confirmText="Delete"
+          dataUi="test.portal-modality"
+          message="This cannot be undone."
+          onCancel={onCancel}
+          onConfirm={vi.fn()}
+          title="Delete item?"
+        />
+      </EditorFocusOwnerScope>
+    );
+  });
+
+  // Topmost nested layer consumes Escape before the anchored dialog closes.
+  const nestedEscape = vi.fn(() => true);
+  const popNested = getDocumentFloatingEscapeStack(document).push({ onEscape: nestedEscape });
+  try {
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(nestedEscape).toHaveBeenCalledOnce();
+    expect(onCancel).not.toHaveBeenCalled();
+  } finally {
+    popNested();
+  }
+
+  // Pointer modality: Escape restores focus to anchor with pointer suppression attribute.
+  const dialog = document.querySelector('[data-ui="test.portal-modality"]');
+  expect(dialog).not.toBeNull();
+  act(() => {
+    dialog?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, composed: true }));
+  });
+  expect(onCancel).not.toHaveBeenCalled();
+  expect(document.documentElement.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE)).toBe('pointer');
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(onCancel).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(anchor);
+  expect(anchor.getAttribute(FLOATING_FOCUS_RESTORATION_ATTRIBUTE)).toBe('pointer');
+
+  // Keyboard modality: Escape restores focus to anchor without pointer suppression.
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+  expect(document.documentElement.getAttribute(FLOATING_INPUT_MODALITY_ATTRIBUTE)).toBe('keyboard');
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(onCancel).toHaveBeenCalledTimes(2);
+  expect(document.activeElement).toBe(anchor);
+  expect(anchor.hasAttribute(FLOATING_FOCUS_RESTORATION_ATTRIBUTE)).toBe(false);
+});
+
+it('keeps anchored confirm buttons inside the editor focus scope without transition-all outline flashes', () => {
+  renderConfirm();
+  const surface = document.querySelector<HTMLElement>('[data-ui="test.confirm"]');
+  expect(surface?.className).toContain('sniptale-image-workspace');
+  expect(surface?.className).toContain('sniptale-content-popover');
+
+  const buttons = surface?.querySelectorAll<HTMLButtonElement>('button') ?? [];
+  expect(buttons).toHaveLength(2);
+  for (const button of buttons) {
+    expect(button.className).not.toContain('transition-all');
+  }
 });

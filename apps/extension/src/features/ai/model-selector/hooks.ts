@@ -39,7 +39,11 @@ type SetSearchQuery = Dispatch<SetStateAction<string>>;
 type EventWithinElementResolver = (event: MouseEvent, element: Element | null) => boolean;
 
 function isDefaultEventWithinElement(event: MouseEvent, element: Element | null): boolean {
-  return event.target instanceof Node ? Boolean(element?.contains(event.target)) : false;
+  return Boolean(
+    element &&
+    (event.composedPath().includes(element) ||
+      (event.target instanceof Node && element.contains(event.target)))
+  );
 }
 
 export function useAIModelSelectorDismissState(args: {
@@ -74,8 +78,19 @@ export function useAIModelSelectorDismissState(args: {
       }
     };
 
-    document.addEventListener('mousedown', handleMouseDown);
-    return () => document.removeEventListener('mousedown', handleMouseDown);
+    const anchor = dropdownRef.current;
+    if (!anchor) return;
+    const ownerDocument = anchor.ownerDocument;
+    const ownerRoot = anchor.getRootNode();
+    const eventTargets = ownerRoot === ownerDocument ? [ownerDocument] : [ownerDocument, ownerRoot];
+    for (const target of eventTargets) {
+      target.addEventListener('mousedown', handleMouseDown as EventListener, true);
+    }
+    return () => {
+      for (const target of eventTargets) {
+        target.removeEventListener('mousedown', handleMouseDown as EventListener, true);
+      }
+    };
   }, [dropdownRef, menuRef, isEventWithinElement, isOpen, setIsOpen, setSearchQuery]);
 }
 
@@ -85,7 +100,7 @@ export function useAIModelSelectorSearchFocus(
 ) {
   useEffect(() => {
     if (isOpen && searchInputRef.current) {
-      searchInputRef.current.focus();
+      searchInputRef.current.focus({ preventScroll: true });
     }
   }, [isOpen, searchInputRef]);
 }

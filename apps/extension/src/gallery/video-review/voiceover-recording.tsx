@@ -39,6 +39,7 @@ export interface ReviewAudioInsertion {
   resultEnd?: number;
   resultDuration: number;
   segments: readonly ReviewTimeSegment[];
+  audioTimeline?: readonly ReviewTimeSegment[];
   admit(action: () => void): void;
   isCurrent(): boolean;
 }
@@ -163,6 +164,9 @@ export function useReviewVoiceoverRecording(args: {
           ? {}
           : { resultEnd: target.insertion.resultEnd }),
         segments: target.insertion.segments,
+        ...(target.insertion.audioTimeline
+          ? { audioTimeline: target.insertion.audioTimeline }
+          : {}),
         audio: target.audio,
         session: target.session,
         takeIds: takeIds.current,
@@ -181,6 +185,7 @@ export function useReviewVoiceoverRecording(args: {
 
 /** Keep ordinary voiceover source anchors; result bounds distinguish positions inside a hold. */
 function voiceoverInsertion(insertion: ReviewAudioInsertion): ReviewAudioInsertion {
+  if (insertion.audioTimeline && insertion.resultStart !== undefined) return insertion;
   const sourceStart = sourceToReviewResult(insertion.sourceStart, insertion.segments);
   const sourceEnd =
     insertion.sourceEnd === undefined
@@ -317,11 +322,16 @@ export function useReviewEditorAudio(args: {
     }
     const isCurrent = () =>
       mounted.current && current.current.owner === active.owner && captured.isCurrent();
+    const independent = captured.audioTimeline !== undefined;
     const placement =
-      lane === 'voiceover' && timelineTime === undefined ? voiceoverInsertion(captured) : captured;
+      lane === 'voiceover' && timelineTime === undefined && !independent
+        ? voiceoverInsertion(captured)
+        : captured;
     const sourcePlacement =
-      lane === 'voiceover' && (timelineTime !== undefined || placement.resultStart === undefined);
-    if (lane !== 'voiceover' && captured.resultStart === undefined && timelineTime === undefined) {
+      lane === 'voiceover' &&
+      !independent &&
+      (timelineTime !== undefined || placement.resultStart === undefined);
+    if (!sourcePlacement && captured.resultStart === undefined && timelineTime === undefined) {
       active.onPlacementFailure('cut');
       return;
     }
@@ -484,6 +494,7 @@ function audioInsertionFromCommand(
       : {}),
     resultDuration: map.getDuration(),
     segments: map.getSegments(),
+    ...(context.advanced.audioTimeline ? { audioTimeline: context.advanced.audioTimeline } : {}),
     admit: (action) => commands.admit(context, action),
     isCurrent: () => commands.isCurrent(context, 'temporal'),
   };

@@ -1,5 +1,5 @@
 import type { Logger } from '@sniptale/platform/observability/logger/types';
-import type { AIEditChange, ParsedDOMTree } from '@sniptale/runtime-contracts/dom-tree';
+import type { AIEditChange, ParsedDOMTree, TableRow } from '@sniptale/runtime-contracts/dom-tree';
 import { applyTableEdit } from '../table';
 import { findTableRowElementById } from '../../target-resolution/table-row-search';
 import { updateTextPreservingStructure } from '../structure';
@@ -15,6 +15,13 @@ export function applyTableRowChange(
     return false;
   }
 
+  return applyResolvedTableRowChange(result, change);
+}
+
+export function applyResolvedTableRowChange(
+  result: { element: HTMLElement; node: TableRow },
+  change: Extract<AIEditChange, { type: 'tableRow' }>
+): boolean {
   return Object.entries(change.columnEdits).every(([columnName, newValue]) =>
     applyTableEdit(result.element, columnName, newValue, result.node, updateTextPreservingStructure)
   );

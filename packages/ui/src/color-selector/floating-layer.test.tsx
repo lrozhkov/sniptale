@@ -252,3 +252,53 @@ it('keeps automatic placement beside the field inside a tall drawing panel', () 
     vi.unstubAllGlobals();
   }
 });
+
+function AnchoredFieldProbe(props: { anchor: HTMLElement; boundary: HTMLElement }) {
+  const style = useColorSelectorLayerStyle(
+    props.anchor,
+    true,
+    'anchor',
+    props.boundary,
+    undefined,
+    'picker',
+    320
+  );
+  return <output data-style={JSON.stringify(style)} />;
+}
+
+it('anchors a workspace color picker directly beside its field without jumping to a distant side boundary', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(1280);
+  vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(720);
+  const boundary = document.createElement('div');
+  boundary.setAttribute('data-picker-boundary', '');
+  const anchor = document.createElement('div');
+  boundary.append(anchor);
+  document.body.append(boundary);
+  // Workspace popover sits at right edge [916..1268], color field sits at [1080..1256]
+  vi.spyOn(boundary, 'getBoundingClientRect').mockReturnValue(new DOMRect(916, 60, 352, 260));
+  vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(new DOMRect(1080, 120, 176, 32));
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() => root.render(<AnchoredFieldProbe anchor={anchor} boundary={boundary} />));
+    const style = JSON.parse(host.querySelector('output')?.dataset['style'] ?? '{}') as {
+      left?: number;
+      top?: number;
+      width?: number;
+      transform?: string;
+    };
+    // Directly below the field (120 + 32 + 8 = 160), right-aligned near the trigger (1256 - 304 = 952)
+    expect(style.top).toBe(160);
+    expect(style.left).toBe(952);
+    expect(style.width).toBe(304);
+    expect(style.transform).toBeUndefined();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    boundary.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});

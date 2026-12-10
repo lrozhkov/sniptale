@@ -5,12 +5,41 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 const admit = () => vi.advanceTimersByTimeAsync(20);
+const settle = () => vi.advanceTimersByTimeAsync(0);
 import { createPreviewSceneRenderScheduler, type PreviewSceneRenderJob } from './render-scheduler';
 import {
   createProject,
   createShapeClip,
 } from '../../../../features/video/project/timeline/project-meta.test.helpers';
 import { resolveVideoCompositionRenderPasses } from '../../../../features/video/composition/timeline/render';
+
+it('lets a drawing frame finish reading its inputs before the next capture can replace them', async () => {
+  const firstOutput = Promise.withResolvers<void>();
+  const release = vi.fn();
+  const onError = vi.fn();
+  const onSuccess = vi.fn();
+  const first = { ...createJob(1, true), sourceRuntime: { selected: true, acquire: vi.fn() } };
+  const prepare = vi.fn(
+    async (
+      input: Parameters<Parameters<typeof createPreviewSceneRenderScheduler>[0]['render']>[0]
+    ) => ({ input, release })
+  );
+  const render = vi.fn().mockReturnValueOnce(firstOutput.promise).mockResolvedValue(undefined);
+  const scheduler = createPreviewSceneRenderScheduler({ prepare, render, onError, onSuccess });
+  scheduler.enqueue(first);
+  await admit();
+  expect(render).toHaveBeenCalledOnce();
+  scheduler.enqueue({ ...first, currentTime: 2, controller: new AbortController() });
+  await admit();
+  expect(prepare.mock.calls.map(([job]) => job.currentTime)).toEqual([1]);
+  firstOutput.resolve();
+  await admit();
+  expect(prepare.mock.calls.map(([job]) => job.currentTime)).toEqual([1, 2]);
+  expect(onSuccess.mock.calls.map(([job]) => job.currentTime)).toEqual([1, 2]);
+  expect(onError).not.toHaveBeenCalled();
+  expect(release).toHaveBeenCalledTimes(2);
+  scheduler.dispose();
+});
 
 it('prepares one reserved frame before the active GPU render completes and releases it afterward', async () => {
   const firstCompletion = Promise.withResolvers<void>();
@@ -29,9 +58,10 @@ it('prepares one reserved frame before the active GPU render completes and relea
   const first = createJob(1, true);
   const second = { ...first, currentTime: 2, controller: new AbortController() };
   scheduler.enqueue(first);
+  await settle();
   render.mock.calls[0]![0].onGpuSubmitted?.();
   scheduler.enqueue(second);
-  await Promise.resolve();
+  await settle();
   expect(prepare).toHaveBeenCalledOnce();
   expect(prepare.mock.calls[0]![0].currentTime).toBe(2);
   expect(prepare.mock.calls[0]![0]).not.toHaveProperty('controller');
@@ -62,9 +92,10 @@ it('keeps one recent reserved frame and does not prepare every incoming playback
   const second = { ...first, currentTime: 1 + 1 / 60, controller: new AbortController() };
   const third = { ...first, currentTime: 1 + 2 / 60, controller: new AbortController() };
   scheduler.enqueue(first);
+  await settle();
   render.mock.calls[0]![0].onGpuSubmitted?.();
   scheduler.enqueue(second);
-  await Promise.resolve();
+  await settle();
   scheduler.enqueue(third);
   expect(prepare).toHaveBeenCalledOnce();
   expect(third.controller.signal.aborted).toBe(true);
@@ -90,6 +121,7 @@ it('releases an expired ready frame and prepares the newer playback snapshot', a
   const first = createJob(1, true);
   const second = { ...first, currentTime: 2, controller: new AbortController() };
   scheduler.enqueue(first);
+  await settle();
   render.mock.calls[0]![0].onGpuSubmitted?.();
   scheduler.enqueue(second);
   await admit();
@@ -123,8 +155,10 @@ it('admits a seek while cancelled preparation settles and never renders its stal
   const first = createJob(1, true);
   const second = { ...first, currentTime: 2, controller: new AbortController() };
   scheduler.enqueue(first);
+  await settle();
   render.mock.calls[0]![0].onGpuSubmitted?.();
   scheduler.enqueue(second);
+  await settle();
   scheduler.enqueue({
     ...first,
     currentTime: 0.5,
@@ -173,8 +207,10 @@ it.each(['ready', 'pending'] as const)(
     const first = createJob(1, true);
     const second = { ...first, currentTime: 2, controller: new AbortController() };
     scheduler.enqueue(first);
+    await settle();
     render.mock.calls[0]![0].onGpuSubmitted?.();
     scheduler.enqueue(second);
+    await settle();
     if (phase === 'ready') {
       ready.resolve();
       await admit();
@@ -208,6 +244,7 @@ it('reports preparation failure after the previous GPU job settles', async () =>
   const scheduler = createPreviewSceneRenderScheduler({ render, prepare, onError });
   const first = createJob(1, true);
   scheduler.enqueue(first);
+  await settle();
   render.mock.calls[0]![0].onGpuSubmitted?.();
   scheduler.enqueue({ ...first, currentTime: 2, controller: new AbortController() });
   await admit();
@@ -233,10 +270,12 @@ it('does not prepare the next frame until the active frame actually submits GPU 
   const scheduler = createPreviewSceneRenderScheduler({ render, prepare, onError: vi.fn() });
   const first = createJob(1, true);
   scheduler.enqueue(first);
+  await settle();
   scheduler.enqueue({ ...first, currentTime: 2, controller: new AbortController() });
-  await Promise.resolve();
+  await settle();
   expect(prepare).not.toHaveBeenCalled();
   render.mock.calls[0]![0].onGpuSubmitted?.();
+  await settle();
   expect(prepare).toHaveBeenCalledOnce();
   completion.resolve();
   await admit();
@@ -255,6 +294,7 @@ it('invalidates a prepared frame when the effect runtime retries', async () => {
   const scheduler = createPreviewSceneRenderScheduler({ render, prepare, onError: vi.fn() });
   const first = { ...createJob(1, true), runtimeVersion: 0 };
   scheduler.enqueue(first);
+  await settle();
   render.mock.calls[0]![0].onGpuSubmitted?.();
   const reserved = { ...first, currentTime: 1.01, controller: new AbortController() };
   scheduler.enqueue(reserved);
@@ -301,8 +341,7 @@ it('runs one preview render at a time and keeps only the latest pending frame', 
   expect(third.controller.signal.aborted).toBe(false);
 
   releaseRender[0]?.();
-  await Promise.resolve();
-  await Promise.resolve();
+  await settle();
 
   await admit();
   expect(render).toHaveBeenCalledTimes(2);
@@ -326,20 +365,20 @@ it('coalesces playback frames to the latest pending frame cadence', async () => 
   const second = { ...first, currentTime: 2, controller: new AbortController() };
 
   const cleanupFirst = scheduler.enqueue(first);
+  await settle();
   cleanupFirst();
   scheduler.enqueue(second);
   expect(first.controller.signal.aborted).toBe(false);
   releaseRender[0]?.();
-  await Promise.resolve();
-  await Promise.resolve();
+  await settle();
 
   expect(render).toHaveBeenCalledTimes(1);
   expect(onSuccess).toHaveBeenCalledOnce();
 
-  vi.advanceTimersByTime(15);
+  await vi.advanceTimersByTimeAsync(15);
   expect(render).toHaveBeenCalledTimes(1);
 
-  vi.advanceTimersByTime(2);
+  await vi.advanceTimersByTimeAsync(2);
   expect(render).toHaveBeenCalledTimes(2);
   expect(render).toHaveBeenLastCalledWith(expect.objectContaining({ currentTime: 2 }));
   vi.useRealTimers();
@@ -353,13 +392,12 @@ it('uses the configured thirty FPS for effect playback', async () => {
   const second = createJob(2, true, true);
 
   scheduler.enqueue(first);
-  await Promise.resolve();
-  await Promise.resolve();
+  await settle();
   scheduler.enqueue(second);
 
-  vi.advanceTimersByTime(32);
+  await vi.advanceTimersByTimeAsync(32);
   expect(render).toHaveBeenCalledTimes(1);
-  vi.advanceTimersByTime(2);
+  await vi.advanceTimersByTimeAsync(2);
   expect(render).toHaveBeenCalledTimes(2);
   vi.useRealTimers();
 });
@@ -400,8 +438,7 @@ it('aborts and suppresses stale playback work when a playing seek changes genera
   expect(playbackFrame.controller.signal.aborted).toBe(true);
   expect(seekFrame.controller.signal.aborted).toBe(false);
   releaseRender[0]?.();
-  await Promise.resolve();
-  await Promise.resolve();
+  await settle();
   expect(onSuccess).not.toHaveBeenCalled();
   scheduler.dispose();
 });
@@ -429,8 +466,7 @@ it('aborts superseded active work and suppresses its stale recovery signal', asy
   expect(second.controller.signal.aborted).toBe(false);
 
   releaseRender[0]?.();
-  await Promise.resolve();
-  await Promise.resolve();
+  await settle();
 
   await admit();
   expect(render).toHaveBeenCalledTimes(2);
@@ -439,8 +475,7 @@ it('aborts superseded active work and suppresses its stale recovery signal', asy
   expect(onSuccess).not.toHaveBeenCalled();
 
   releaseRender[1]?.();
-  await Promise.resolve();
-  await Promise.resolve();
+  await settle();
   expect(onSuccess).toHaveBeenCalledOnce();
 });
 
@@ -454,8 +489,7 @@ it('suppresses errors from aborted preview renders', async () => {
 
   scheduler.enqueue(job);
   scheduler.dispose();
-  await Promise.resolve();
-  await Promise.resolve();
+  await settle();
 
   expect(onError).not.toHaveBeenCalled();
 });
@@ -471,8 +505,7 @@ it('reports recovery only after a non-aborted render succeeds', async () => {
 
   scheduler.enqueue(createJob(1));
   await admit();
-  await Promise.resolve();
-  await Promise.resolve();
+  await settle();
 
   expect(onSuccess).toHaveBeenCalledTimes(1);
   expect(onError).not.toHaveBeenCalled();
@@ -510,8 +543,7 @@ it.each(['rejected', 'not-presented'])('does not count a %s playback render', as
     },
   });
   scheduler.enqueue(createJob(1, true));
-  await Promise.resolve();
-  await Promise.resolve();
+  await settle();
   expect(onSuccess).not.toHaveBeenCalled();
   expect(onError).toHaveBeenCalledTimes(outcome === 'rejected' ? 1 : 0);
   scheduler.dispose();
@@ -563,6 +595,7 @@ it('rejects an old backend publication while a playing renderer switch waits for
   const gpu = { ...createJob(1, true), previewRenderer: 'gpu' as const };
   const standard = { ...createJob(2, true), previewRenderer: 'legacy' as const };
   scheduler.enqueue(gpu);
+  await settle();
   scheduler.enqueue(standard);
   expect(gpu.controller.signal.aborted).toBe(true);
   expect(render).toHaveBeenCalledOnce();
@@ -604,6 +637,7 @@ it.each(['aborted', 'disposed'] as const)(
     });
     const job = createJob(1, true);
     scheduler.enqueue(job);
+    await settle();
     if (operation === 'aborted') job.controller.abort();
     else scheduler.dispose();
     expect(presentation.output.release).not.toHaveBeenCalled();
@@ -668,6 +702,7 @@ it('releases rejected frontend publication, reports its error and admits the que
   const scheduler = createPreviewSceneRenderScheduler({ render, onSuccess, onError });
   const job = createJob(1, true);
   scheduler.enqueue(job);
+  await settle();
   scheduler.enqueue({ ...job, currentTime: 2, controller: new AbortController() });
   completion.resolve(first);
   await admit();
@@ -760,6 +795,7 @@ function pipelineFixture(retrySerial?: (error: unknown) => boolean) {
 it('submits two independently prepared jobs before prior completion and publishes FIFO', async () => {
   const f = pipelineFixture();
   f.scheduler.enqueue(f.first);
+  await settle();
   f.requests[0]!.onGpuSubmitted?.();
   f.enqueue(2);
   await admit();
@@ -794,6 +830,7 @@ it('submits two independently prepared jobs before prior completion and publishe
 
 async function startOverlapped(f: ReturnType<typeof pipelineFixture>) {
   f.scheduler.enqueue(f.first);
+  await settle();
   f.requests[0]!.onGpuSubmitted?.();
   f.enqueue(2);
   await admit();
@@ -960,7 +997,6 @@ it.each([
   'provenance',
   'runtime',
   'renderer',
-  'cache',
   'paused',
 ] as const)('retires advisory context immediately for %s invalidation', async (kind) => {
   const render = vi.fn<Parameters<typeof createPreviewSceneRenderScheduler>[0]['render']>(
@@ -998,13 +1034,12 @@ it.each([
       : {}),
     ...(kind === 'runtime' ? { runtimeVersion: 1 } : {}),
     ...(kind === 'renderer' ? { previewRenderer: 'legacy' } : {}),
-    ...(kind === 'cache' ? { previewMode: 'cache' } : {}),
     ...(kind === 'paused' ? { isPlaybackFrame: false } : {}),
   };
   scheduler.enqueue(next);
   expect(context.signal.aborted).toBe(true);
   await admit();
-  if (kind === 'renderer' || kind === 'cache' || kind === 'paused')
+  if (kind === 'renderer' || kind === 'paused')
     expect(render.mock.lastCall![0]).not.toHaveProperty('effectPreparation');
   scheduler.dispose();
 });
@@ -1025,12 +1060,12 @@ it('keeps advisory provenance while a hydrated view invalidates foreground rende
     previewRasterSize: { width: 1904, height: 1072 },
   };
   scheduler.enqueue(first);
+  await settle();
   const context = render.mock.calls[0]![0].effectPreparation!.context;
   const hydrated = {
     ...first,
     project: { ...first.project },
     previewRasterSize: { ...first.previewRasterSize },
-    renderRevision: Promise.resolve('unchanged-content'),
     onCameraPresented: vi.fn(),
     currentTime: 12.15,
     controller: new AbortController(),
@@ -1092,6 +1127,7 @@ it('waits for the newest paused decoded-source preparation while the canceled pr
   };
   const second = { ...first, currentTime: 2, controller: new AbortController() };
   scheduler.enqueue(first);
+  await settle();
   scheduler.enqueue(second);
   expect(first.controller.signal.aborted).toBe(true);
   await admit();
@@ -1124,7 +1160,7 @@ it('publishes intermediate gesture poses while retaining only the latest pending
     ...createJob(2.5),
     transformInteraction: { clipId: 'clip' },
     previewRenderer: 'gpu' as const,
-    previewCacheBypass: true,
+    previewInteractionActive: true,
   };
   const cleanup = scheduler.enqueue(first);
   await admit();
@@ -1153,7 +1189,7 @@ it.each(['time', 'generation', 'gesture', 'end', 'layout', 'renderer'] as const)
       ...createJob(2.5),
       transformInteraction: { clipId: 'clip' },
       previewRenderer: 'gpu' as const,
-      previewCacheBypass: true,
+      previewInteractionActive: true,
     };
     scheduler.enqueue(first);
     await admit();
@@ -1189,7 +1225,7 @@ it.each(['pose', 'content', 'source', 'camera', 'raster', 'dispose'] as const)(
       project: createProject([clip]),
       transformInteraction: { clipId: clip.id },
       previewRenderer: 'gpu' as const,
-      previewCacheBypass: true,
+      previewInteractionActive: true,
       previewRasterSize: { width: 1904, height: 1072 },
     };
     scheduler.enqueue(first);
@@ -1208,7 +1244,6 @@ it.each(['pose', 'content', 'source', 'camera', 'raster', 'dispose'] as const)(
         ],
       },
       previewRasterSize: { width: change === 'raster' ? 960 : 1904, height: 1072 },
-      renderRevision: Promise.resolve('new-pose'),
       ...(change === 'source' ? { assetUrls: { changed: 'blob:replacement' } } : {}),
     };
     if (change === 'camera')
@@ -1235,7 +1270,7 @@ it('cancels gesture cleanup when no committed replacement was admitted', async (
     ...createJob(2.5),
     transformInteraction: { clipId: 'clip' },
     previewRenderer: 'gpu' as const,
-    previewCacheBypass: true,
+    previewInteractionActive: true,
   };
   const cleanup = scheduler.enqueue(first);
   await admit();
@@ -1256,7 +1291,7 @@ it('withdraws a retained active cohort when its latest pending replacement is cl
     ...createJob(2.5),
     transformInteraction: { clipId: 'clip' },
     previewRenderer: 'gpu' as const,
-    previewCacheBypass: true,
+    previewInteractionActive: true,
   };
   scheduler.enqueue(first);
   await admit();
@@ -1271,4 +1306,284 @@ it('withdraws a retained active cohort when its latest pending replacement is cl
   expect(onSuccess).not.toHaveBeenCalled();
   expect(render).toHaveBeenCalledOnce();
   scheduler.dispose();
+});
+
+it('publishes the completed exact playback frame while the next source preparation remains blocked', async () => {
+  const firstDraw = Promise.withResolvers<void>();
+  const nextInput = Promise.withResolvers<void>();
+  const release = vi.fn();
+  const render = vi
+    .fn<Parameters<typeof createPreviewSceneRenderScheduler>[0]['render']>()
+    .mockReturnValueOnce(firstDraw.promise)
+    .mockResolvedValue(undefined);
+  const prepare = vi.fn(
+    async (
+      input: Parameters<Parameters<typeof createPreviewSceneRenderScheduler>[0]['render']>[0]
+    ) => {
+      await nextInput.promise;
+      return { input, release };
+    }
+  );
+  const onSuccess = vi.fn();
+  const scheduler = createPreviewSceneRenderScheduler({
+    render,
+    prepare,
+    onSuccess,
+    onError: vi.fn(),
+  });
+  const first = createJob(1, true);
+  const second = {
+    ...first,
+    currentTime: 1 + 1 / first.project.fps,
+    controller: new AbortController(),
+  };
+  scheduler.enqueue(first);
+  await settle();
+  render.mock.calls[0]![0].onGpuSubmitted?.();
+  scheduler.enqueue(second);
+  await settle();
+  expect(prepare).toHaveBeenCalledOnce();
+  firstDraw.resolve();
+  await settle();
+  expect(onSuccess).toHaveBeenCalledExactlyOnceWith(first, undefined);
+  expect(render).toHaveBeenCalledOnce();
+  nextInput.resolve();
+  await admit();
+  expect(onSuccess.mock.calls.map(([job]) => job.currentTime)).toEqual([
+    first.currentTime,
+    second.currentTime,
+  ]);
+  expect(release).toHaveBeenCalledOnce();
+  scheduler.dispose();
+});
+
+it.each([false, true])(
+  'does not restart withdrawn demand after failure drain (serial=%s)',
+  async (serial) => {
+    const failure = new Error('draw failed');
+    const f = pipelineFixture(serial ? (error) => error === failure : undefined);
+    await startOverlapped(f);
+    f.completions[2]!.reject(failure);
+    await admit();
+    expect(f.error).not.toHaveBeenCalled();
+    const withdraw = f.enqueue(4);
+    withdraw();
+    await admit();
+    expect(f.render).toHaveBeenCalledTimes(3);
+    f.completions[1]!.resolve(gpuPresentation());
+    await admit();
+    expect(f.render).toHaveBeenCalledTimes(3);
+    expect(f.prepare).toHaveBeenCalledTimes(2);
+    expect(f.success.mock.calls.map(([job]) => job.currentTime)).toEqual([1]);
+    expect(f.error).toHaveBeenCalledTimes(serial ? 0 : 1);
+    f.scheduler.dispose();
+  }
+);
+
+it('withdraws a pending fresh-signal retry through its original caller handle', async () => {
+  const failure = new Error('retry serial');
+  const completion = Promise.withResolvers<void>();
+  const retrySerial = vi.fn((error: unknown) => error === failure);
+  const render = vi.fn().mockReturnValueOnce(completion.promise).mockResolvedValue(undefined);
+  const onSuccess = vi.fn();
+  const scheduler = createPreviewSceneRenderScheduler({
+    render,
+    retrySerial,
+    onSuccess,
+    onError: vi.fn(),
+  });
+  const withdraw = scheduler.enqueue(createJob(1, true));
+  await settle();
+  expect(render).toHaveBeenCalledOnce();
+  completion.reject(failure);
+  await settle();
+  expect(retrySerial).toHaveBeenCalledExactlyOnceWith(failure);
+  expect(render).toHaveBeenCalledOnce();
+  withdraw();
+  await admit();
+  expect(render).toHaveBeenCalledOnce();
+  expect(onSuccess).not.toHaveBeenCalled();
+  scheduler.dispose();
+});
+
+it('publishes the finished cut while its next input is still being captured', async () => {
+  const firstDraw = Promise.withResolvers<void>();
+  const laterInput = Promise.withResolvers<void>();
+  const release = vi.fn();
+  const render = vi
+    .fn<Parameters<typeof createPreviewSceneRenderScheduler>[0]['render']>()
+    .mockReturnValueOnce(firstDraw.promise)
+    .mockResolvedValue(undefined);
+  const first = { ...createJob(1, true), sourceRuntime: { selected: true, acquire: vi.fn() } };
+  const next = {
+    ...first,
+    currentTime: 1 + 1 / first.project.fps,
+    controller: new AbortController(),
+  };
+  const prepare = vi.fn(async (input: Parameters<typeof render>[0]) => {
+    if (input.currentTime !== first.currentTime) await laterInput.promise;
+    return { input: { ...input, preparedMaterialization: { draw: vi.fn(), release } }, release };
+  });
+  const published = vi.fn();
+  const scheduler = createPreviewSceneRenderScheduler({
+    render,
+    prepare,
+    onSuccess: published,
+    onError: vi.fn(),
+  });
+  try {
+    scheduler.enqueue(first);
+    await admit();
+    expect(render).toHaveBeenCalledOnce();
+    scheduler.enqueue(next);
+    await settle();
+    expect(prepare).toHaveBeenCalledTimes(2);
+    firstDraw.resolve();
+    await admit();
+    expect(published).toHaveBeenCalledExactlyOnceWith(first, undefined);
+    expect(render).toHaveBeenCalledOnce();
+    laterInput.resolve();
+    await admit();
+    expect(published.mock.calls.map(([job]) => job.currentTime)).toEqual([
+      first.currentTime,
+      next.currentTime,
+    ]);
+    expect(release).toHaveBeenCalledTimes(2);
+  } finally {
+    laterInput.resolve();
+    firstDraw.resolve();
+    scheduler.dispose();
+  }
+});
+
+it.each([true, false])(
+  'keeps completed Native samples publishable while a later exact capture waits, with independent=%s',
+  async (independent) => {
+    const framePresenter = { acquire: vi.fn(), publish: vi.fn(), maximumPendingFrames: 4 };
+    const project = { ...createProject([]), fps: 30, duration: 1 };
+    const first: PreviewSceneRenderJob = {
+      ...createJob(0, true),
+      project,
+      transportTime: 0,
+      transportEnd: 0.1,
+      previewRasterSize: { width: 1280, height: 720 },
+      previewRenderer: 'gpu',
+      sourceRuntime: { selected: true, acquire: vi.fn() },
+      framePresenter,
+      acquireGpuOutput: framePresenter.acquire,
+    };
+    const stalled = Promise.withResolvers<void>();
+    const preparedTimes: number[] = [];
+    const publishedTimes: number[] = [];
+    const error = vi.fn();
+    const scheduler = createPreviewSceneRenderScheduler({
+      maximumInFlight: 2,
+      canBuffer: () => true,
+      async prepare(input) {
+        preparedTimes.push(input.currentTime);
+        if (input.currentTime === 2 / 30) await stalled.promise;
+        return {
+          input: {
+            ...input,
+            preparedFrame: {
+              passes: resolveVideoCompositionRenderPasses(input.project, input.currentTime),
+              rasterScale: 1,
+              compositionTime: input.currentTime,
+              sourcePresentation: new Map(),
+            },
+            ...(independent
+              ? {}
+              : {
+                  preparedMaterialization: { gpuIsolated: false, draw: vi.fn(), release: vi.fn() },
+                }),
+          },
+          release: vi.fn(),
+        };
+      },
+      async render(input) {
+        input.onGpuSubmitted?.();
+        return { ...gpuPresentation(), time: input.currentTime };
+      },
+      onSuccess(job) {
+        publishedTimes.push(job.currentTime);
+        return false;
+      },
+      onError: error,
+    });
+    try {
+      scheduler.enqueue(first);
+      await vi.advanceTimersByTimeAsync(16);
+      expect(preparedTimes).toContain(1 / 30);
+      await vi.advanceTimersByTimeAsync(34);
+      expect(preparedTimes).toContain(2 / 30);
+      expect(publishedTimes).toContain(1 / 30);
+      expect(publishedTimes).not.toContain(2 / 30);
+      stalled.resolve();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(preparedTimes.every((time) => time < 0.1)).toBe(true);
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      stalled.resolve();
+      scheduler.dispose();
+    }
+  }
+);
+
+it('prepares future Native pixels while the measured audio output clock controls their visibility', async () => {
+  const framePresenter = { acquire: vi.fn(), publish: vi.fn(), maximumPendingFrames: 4 };
+  const project = { ...createProject([]), fps: 30, duration: 1 };
+  const readAudioOutputDelay = vi.fn(() => 0.15);
+  const first: PreviewSceneRenderJob = {
+    ...createJob(0, true),
+    project,
+    transportTime: 0,
+    transportEnd: 1,
+    previewRasterSize: { width: 1280, height: 720 },
+    previewRenderer: 'gpu',
+    sourceRuntime: { selected: true, acquire: vi.fn() },
+    framePresenter,
+    acquireGpuOutput: framePresenter.acquire,
+    readAudioOutputDelay,
+  };
+  const captured: number[] = [];
+  const published: number[] = [];
+  const scheduler = createPreviewSceneRenderScheduler({
+    maximumInFlight: 2,
+    canBuffer: () => true,
+    async prepare(input) {
+      captured.push(input.currentTime);
+      return {
+        input: {
+          ...input,
+          preparedFrame: {
+            passes: resolveVideoCompositionRenderPasses(input.project, input.currentTime),
+            rasterScale: 1,
+            compositionTime: input.currentTime,
+            sourcePresentation: new Map(),
+          },
+        },
+        release: vi.fn(),
+      };
+    },
+    async render(input) {
+      input.onGpuSubmitted?.();
+      return { ...gpuPresentation(), time: input.currentTime };
+    },
+    onSuccess(job) {
+      published.push(job.currentTime);
+      return false;
+    },
+    onError: vi.fn(),
+  });
+  try {
+    scheduler.enqueue(first);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(captured).toContain(2 / 30);
+    expect(published).not.toContain(2 / 30);
+    expect(readAudioOutputDelay).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(published.some((time) => time >= 2 / 30)).toBe(true);
+  } finally {
+    scheduler.dispose();
+  }
 });

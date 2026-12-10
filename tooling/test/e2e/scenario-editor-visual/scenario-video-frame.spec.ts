@@ -47,7 +47,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.goto(guideUrl);
     };
     const open = async (name: string) => {
-      await page.getByRole('button', { name: 'Resources', exact: true }).click();
+      await page.getByRole('tab', { name: 'Resources', exact: true }).click();
       await openGuideImageLibrary(page);
       const drawer = page.locator('#guide-resource-drawer');
       await drawer.getByRole('button', { name: 'Video', exact: true }).click();

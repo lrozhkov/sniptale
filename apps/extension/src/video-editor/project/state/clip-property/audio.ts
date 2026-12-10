@@ -81,8 +81,10 @@ function updateClipWithProjectGuard(
 function updateClipTransform(
   set: VideoEditorStoreSet,
   clipId: string,
-  patch: Partial<VideoProject['clips'][number]['transform']>
+  patch: Partial<VideoProject['clips'][number]['transform']>,
+  atTime?: number
 ) {
+  if (atTime !== undefined && (!Number.isFinite(atTime) || atTime < 0)) return;
   set((state) => {
     const normalizedPatch = normalizeTransformPatch(patch);
     if (Object.keys(normalizedPatch).length === 0) {
@@ -94,7 +96,7 @@ function updateClipTransform(
         item.type === 'VIDEO' &&
         project.tracks.some((track) => track.id === item.trackId && track.role === 'CAMERA')
           ? {
-              ...updateCameraPositionVisual(item, state.currentTime, {
+              ...updateCameraPositionVisual(item, atTime ?? state.currentTime, {
                 transform: normalizedPatch,
               }),
               ...((normalizedPatch.width !== undefined || normalizedPatch.height !== undefined) &&
@@ -202,7 +204,7 @@ export function createClipPropertyTransformActions(
   'updateClipTransform' | 'updateClipMuted' | 'updateClipVolume' | 'updateClipAudioEnvelope'
 > {
   return {
-    updateClipTransform: (clipId, patch) => updateClipTransform(set, clipId, patch),
+    updateClipTransform: (clipId, patch, atTime) => updateClipTransform(set, clipId, patch, atTime),
     updateClipMuted: (clipId, muted) =>
       set((state) =>
         applyProjectUpdate(state, (project) =>

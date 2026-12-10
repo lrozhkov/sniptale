@@ -1,4 +1,8 @@
 import type { Canvas } from 'fabric';
+import {
+  isLocalSelectAllTarget,
+  isSelectAllShortcut,
+} from '../../../features/keyboard-shortcuts/hotkeys';
 
 import { isEditableObject } from '../../document/model';
 import { isInteractiveShortcutTarget, isTextbox } from '../core/helpers';
@@ -49,7 +53,9 @@ export function handleEditorWindowKeyDown(options: EditorWindowKeyDownOptions): 
   const isEditingTextboxInput = ownsFabricTextboxInput(activeTextbox, options.target);
   const action = resolveEditorKeyboardAction({
     hasCanvas: Boolean(options.canvas),
-    targetIsInteractive: isInteractiveShortcutTarget(options.target),
+    targetIsInteractive: isSelectAllShortcut(options)
+      ? isLocalSelectAllTarget(options.target)
+      : isInteractiveShortcutTarget(options.target),
     code: options.code,
     key: options.key,
     ctrlKey: options.ctrlKey,

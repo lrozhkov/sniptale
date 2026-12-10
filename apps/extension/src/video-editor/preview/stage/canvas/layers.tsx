@@ -7,7 +7,6 @@ import { PreviewStagePointOverlay, handleStagePointPlacement } from '../point-ov
 import { handleStagePointerDown } from './selection-overlay';
 import type { PreviewStageCanvasProps } from '../types';
 import type { PreviewStageCanvasLayerProps } from './types';
-import { PreviewStageCachedVideo } from '../media/cached-video';
 
 const PREVIEW_STAGE_FRAME_CLASS_NAME =
   'absolute inset-0 flex items-center justify-center overflow-hidden';
@@ -32,11 +31,6 @@ export function PreviewStageCanvasLayer(params: PreviewStageCanvasLayerProps): R
           className="pointer-events-none absolute inset-0"
         />
       ) : null}
-      <PreviewStageCachedVideo
-        currentTime={params.currentTime}
-        isPlaying={params.isPlaying}
-        source={params.cachedVideo}
-      />
       <PreviewStageCanvasBanks
         audioBankClips={params.audioBankClips}
         audioRefs={params.audioRefs}
@@ -110,6 +104,7 @@ export function PreviewStageOverlayLayer(
   > & {
     selectionOverlay: React.ReactNode;
     targetOverlay: React.ReactNode;
+    selectedActionPoint?: import('../point-overlay/types').StagePoint | null;
   }
 ) {
   if (params.mode === 'player') {
@@ -158,6 +153,9 @@ function PreviewStageInteractiveOverlays(params: Parameters<typeof PreviewStageO
         placementMode={params.placementMode}
         project={params.project}
         selectedActionOccurrence={params.selectedActionOccurrence}
+        {...(params.selectedActionPoint !== undefined
+          ? { selectedActionPoint: params.selectedActionPoint }
+          : {})}
         selectedMotionRegion={params.selectedMotionRegion}
         stageRef={params.stageRef}
         {...gridProps}

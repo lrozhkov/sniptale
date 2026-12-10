@@ -13,8 +13,14 @@ import { setNavigationInputShieldSuspended } from '../../../selection/locker';
 import { isTrustedDomEvent } from '../../../platform/trusted-events';
 import { isBridgedMouseEvent } from '../../../platform/trusted-events/synthetic-mouse';
 import { requestTextReplacement } from './request';
+import { CONTENT_TEXT_MAX_CHARS } from '../../../../contracts/ai/content-text';
+import {
+  isAITextRequestFailureCode,
+  type AITextRequestFailureCode,
+} from '../../../../contracts/ai/text-request-failure';
 
 type RequestError =
+  | AITextRequestFailureCode
   | 'stale'
   | 'failed'
   | 'model-unavailable'
@@ -42,6 +48,7 @@ function useTextReplacementModels(active: boolean) {
 
 function requestError(error: unknown): RequestError {
   const message = error instanceof Error ? error.message : '';
+  if (isAITextRequestFailureCode(message)) return message;
   if (
     message === 'stale' ||
     message === 'model-unavailable' ||
@@ -90,6 +97,16 @@ function useTextReplacementRequest(args: {
     code: RequestError;
     providerReason: AIConnectionReason | null;
   } | null>(null);
+  const [proposal, setProposal] = useState<{
+    target: QuickEditTextReplacementTarget;
+    text: string;
+  } | null>(null);
+  const proposalRef = useRef<typeof proposal>(null);
+  const discard = useCallback(() => {
+    proposalRef.current = null;
+    setProposal(null);
+    setError(null);
+  }, []);
   const flight = useRef<AbortController | null>(null);
   const startedAt = useRef(0);
   const scope = useRef({ active: args.active, target: args.target });
@@ -102,14 +119,14 @@ function useTextReplacementRequest(args: {
     if (current && showStatus) setError({ code: 'cancelled', providerReason: null });
   }, []);
   useEffect(() => {
-    setError(null);
+    discard();
     if (!args.active || !args.target) cancel(false);
     return () => {
       const current = flight.current;
       flight.current = null;
       current?.abort();
     };
-  }, [args.active, args.target, cancel]);
+  }, [args.active, args.target, cancel, discard]);
   useEffect(() => {
     if (!busy) return;
     const update = () => setElapsed(Math.floor((Date.now() - startedAt.current) / 1000));
@@ -122,10 +139,14 @@ function useTextReplacementRequest(args: {
       event,
       active: args.active,
       target: args.target,
-      pending: flight.current !== null || args.models.pending,
+      pending: flight.current !== null || proposalRef.current !== null || args.models.pending,
       prompt: args.prompt,
     });
     if (!target) return;
+    if (target.text.length > CONTENT_TEXT_MAX_CHARS) {
+      setError({ code: 'too-large', providerReason: null });
+      return;
+    }
     const model = args.models.models.find((entry) => entry.id === args.models.selectedModelId);
     if (!model) {
       setError({ code: 'model-unavailable', providerReason: null });
@@ -141,10 +162,16 @@ function useTextReplacementRequest(args: {
     setElapsed(0);
     setError(null);
     setBusy(true);
-    let applied = false;
     try {
       const prepared = await args.models.prepare(controller.signal);
       controller.signal.throwIfAborted();
+      if (
+        flight.current !== controller ||
+        controller.signal.aborted ||
+        !scope.current.active ||
+        scope.current.target !== target
+      )
+        return;
       if (!target.isCurrent()) throw new Error('stale');
       const selectedModel = prepared.catalog.models.find((entry) => entry.id === prepared.modelId);
       if (!selectedModel) throw new Error('model-unavailable');
@@ -163,10 +190,17 @@ function useTextReplacementRequest(args: {
         scope.current.target !== target
       )
         return;
-      if (!target.apply(text)) throw new Error('stale');
-      applied = true;
+      if (!target.isCurrent()) throw new Error('stale');
+      const next = { target, text };
+      proposalRef.current = next;
+      setProposal(next);
     } catch (failure) {
-      if (flight.current === controller && !controller.signal.aborted) {
+      if (
+        flight.current === controller &&
+        !controller.signal.aborted &&
+        scope.current.active &&
+        scope.current.target === target
+      ) {
         const code = failure instanceof Error ? failure.message : '';
         if (code !== 'catalog-unavailable' && code !== 'selection-write-failed')
           setError({
@@ -180,11 +214,43 @@ function useTextReplacementRequest(args: {
         setBusy(false);
       }
     }
-    if (applied) args.onApplied();
+  }
+  function editProposal(text: string) {
+    const current = proposalRef.current;
+    if (!current || current.target !== scope.current.target) return;
+    const next = { ...current, text };
+    proposalRef.current = next;
+    setProposal(next);
+  }
+  function apply(event: Event) {
+    const current = proposalRef.current;
+    if (
+      (!isTrustedDomEvent(event) && !isBridgedMouseEvent(event)) ||
+      !scope.current.active ||
+      !current ||
+      current.target !== scope.current.target ||
+      !current.text.trim() ||
+      current.text.length > CONTENT_TEXT_MAX_CHARS ||
+      current.text === current.target.text
+    )
+      return;
+    try {
+      if (!current.target.isCurrent() || !current.target.apply(current.text))
+        throw new Error('stale');
+    } catch (failure) {
+      setError({ code: requestError(failure), providerReason: null });
+      return;
+    }
+    discard();
+    args.onApplied();
   }
   const clearError = useCallback(() => setError(null), []);
   return {
     busy,
+    proposal,
+    editProposal,
+    apply,
+    discard,
     elapsed,
     error: error?.code ?? null,
     providerFailureReason: error?.providerReason ?? null,
@@ -202,14 +268,18 @@ export function useTextRewriteSession(args: {
 }) {
   const [target, setTarget] = useState<QuickEditTextReplacementTarget | null>(null);
   const [prompt, setPrompt] = useState('');
+  const [unavailableTarget, setUnavailableTarget] = useState(false);
   const callbacks = useRef(args);
   callbacks.current = args;
+  const selectedRef = useRef<QuickEditTextReplacementTarget | null>(null);
   const closeRef = useRef<(() => void) | null>(null);
   const picker = useRef<ReturnType<typeof startQuickEditTextPicker> | null>(null);
   const models = useTextReplacementModels(args.active);
   const applied = useCallback(() => {
+    selectedRef.current = null;
+    picker.current?.setSelectedTarget(null);
     setTarget(null);
-    setPrompt('');
+    setUnavailableTarget(false);
     callbacks.current.onApplied();
   }, []);
   const request = useTextReplacementRequest({
@@ -222,6 +292,7 @@ export function useTextRewriteSession(args: {
   const cancelRequest = request.cancel;
   const close = useCallback(() => {
     cancelRequest(false);
+    selectedRef.current = null;
     setTarget(null);
     setPrompt('');
     callbacks.current.onClose();
@@ -229,7 +300,9 @@ export function useTextRewriteSession(args: {
   closeRef.current = close;
   useEffect(() => {
     if (!args.active) {
+      selectedRef.current = null;
       setTarget(null);
+      setUnavailableTarget(false);
       setPrompt('');
       return;
     }
@@ -243,9 +316,13 @@ export function useTextRewriteSession(args: {
     setNavigationInputShieldSuspended(true);
     const runtime = startQuickEditTextPicker({
       onSelect: (next) => {
+        if (selectedRef.current) return;
+        selectedRef.current = next;
+        setUnavailableTarget(false);
         cancelRequest(false);
         setTarget(next);
       },
+      onUnavailable: () => setUnavailableTarget(true),
       onFinish: () => closeRef.current?.(),
     });
     picker.current = runtime;
@@ -260,6 +337,15 @@ export function useTextRewriteSession(args: {
   }, [target]);
   return {
     target,
+    unavailableTarget,
+    replaceTarget: () => {
+      cancelRequest(false);
+      request.discard();
+      selectedRef.current = null;
+      picker.current?.setSelectedTarget(null);
+      setTarget(null);
+      setUnavailableTarget(false);
+    },
     prompt,
     setPrompt,
     models: {

@@ -8,9 +8,10 @@ const {
   readMediaLibraryCatalogMock,
   listVideoProjectsMock,
   listScenarioExportRecordsByProjectMock,
-  listScenarioProjectSummariesMock,
+  listCommittedScenarioCatalogueMock,
   loadSettingsMock,
   listAggregatePresentationsMock,
+  listImageWorkspaceProjectSummariesMock,
   backfillScenarioLibraryAssetsMock,
   cleanupDraftsMock,
   repairTemporaryProjectLifecyclesMock,
@@ -21,9 +22,10 @@ const {
   readMediaLibraryCatalogMock: vi.fn(),
   listVideoProjectsMock: vi.fn(),
   listScenarioExportRecordsByProjectMock: vi.fn().mockResolvedValue(new Map()),
-  listScenarioProjectSummariesMock: vi.fn(),
+  listCommittedScenarioCatalogueMock: vi.fn(),
   loadSettingsMock: vi.fn(),
   listAggregatePresentationsMock: vi.fn().mockResolvedValue([]),
+  listImageWorkspaceProjectSummariesMock: vi.fn().mockResolvedValue([]),
   backfillScenarioLibraryAssetsMock: vi.fn().mockResolvedValue(0),
   cleanupDraftsMock: vi.fn().mockResolvedValue({ deletedCount: 0, deletedIds: [] }),
   repairTemporaryProjectLifecyclesMock: vi.fn().mockResolvedValue(0),
@@ -39,7 +41,7 @@ vi.mock('../../composition/persistence/review-workspaces/summaries', () => ({
 }));
 
 vi.mock('../../composition/persistence/image-workspaces/read', () => ({
-  listImageWorkspaceProjectSummaries: vi.fn().mockResolvedValue([]),
+  listImageWorkspaceProjectSummaries: listImageWorkspaceProjectSummariesMock,
 }));
 
 vi.mock('../../composition/persistence/library-lifecycle/project-retention', () => ({
@@ -88,15 +90,10 @@ vi.mock(
   })
 );
 
-vi.mock(
-  '../../composition/persistence/scenario/store/project-records/index',
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import('../../composition/persistence/scenario/store/project-records/index')
-    >()),
-    listScenarioProjectSummaries: listScenarioProjectSummariesMock,
-  })
-);
+vi.mock('../../composition/persistence/scenario/projects', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../composition/persistence/scenario/projects')>()),
+  listCommittedScenarioCatalogue: listCommittedScenarioCatalogueMock,
+}));
 
 vi.mock('../../features/media-hub/storage-capacity', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../features/media-hub/storage-capacity')>()),
@@ -119,7 +116,7 @@ describe('loadGalleryLibrarySnapshot', () => {
       .mockResolvedValue(emptyMedia)
       .mockReturnValueOnce(heldMedia.promise);
     listVideoProjectsMock.mockResolvedValue([]);
-    listScenarioProjectSummariesMock.mockResolvedValue([]);
+    listCommittedScenarioCatalogueMock.mockResolvedValue([]);
     readRemoteCardsMock.mockResolvedValue([]);
     createGalleryItemsMock.mockReturnValue([]);
     loadSettingsMock.mockResolvedValue(null);
@@ -153,7 +150,7 @@ describe('loadGalleryLibrarySnapshot', () => {
       .mockResolvedValue(emptyMedia)
       .mockReturnValueOnce(heldMedia.promise);
     listVideoProjectsMock.mockResolvedValue([]).mockReturnValueOnce(video.promise);
-    listScenarioProjectSummariesMock.mockResolvedValue([]);
+    listCommittedScenarioCatalogueMock.mockResolvedValue([]);
     readRemoteCardsMock.mockResolvedValue([]);
     createGalleryItemsMock.mockReturnValue([]);
     loadSettingsMock.mockResolvedValue(null);
@@ -198,7 +195,7 @@ describe('loadGalleryLibrarySnapshot', () => {
 
     readMediaLibraryCatalogMock.mockResolvedValue({ mediaItems, thumbnailIds });
     listVideoProjectsMock.mockResolvedValue(videoProjects);
-    listScenarioProjectSummariesMock.mockResolvedValue(scenarioProjects);
+    listCommittedScenarioCatalogueMock.mockResolvedValue(scenarioProjects);
     listScenarioExportRecordsByProjectMock.mockImplementation(
       async (ids: string[]) =>
         new Map(ids.map((id) => [id, scenarioExports.filter((entry) => entry.projectId === id)]))
@@ -222,9 +219,7 @@ describe('loadGalleryLibrarySnapshot', () => {
     expect(cleanupDraftsMock).not.toHaveBeenCalled();
     expect(readMediaLibraryCatalogMock).toHaveBeenCalledTimes(1);
     expect(listVideoProjectsMock).toHaveBeenCalledTimes(1);
-    expect(listScenarioProjectSummariesMock).toHaveBeenCalledExactlyOnceWith({
-      recoverPublications: false,
-    });
+    expect(listCommittedScenarioCatalogueMock).toHaveBeenCalledExactlyOnceWith();
     expect(listScenarioExportRecordsByProjectMock).toHaveBeenCalledExactlyOnceWith([
       'project-1',
       'project-2',
@@ -247,7 +242,7 @@ describe('loadGalleryLibrarySnapshot', () => {
 
   it('retries a failed Scenario export catalogue through the same snapshot queue', async () => {
     const failure = new DOMException('Export catalogue failed', 'UnknownError');
-    listScenarioProjectSummariesMock.mockResolvedValueOnce([{ id: 'project-1' }]);
+    listCommittedScenarioCatalogueMock.mockResolvedValueOnce([{ id: 'project-1' }]);
     listScenarioExportRecordsByProjectMock.mockRejectedValueOnce(failure);
     const failed = loadGalleryLibrarySnapshot();
     const retried = loadGalleryLibrarySnapshot({ includeRemote: false });
@@ -255,10 +250,47 @@ describe('loadGalleryLibrarySnapshot', () => {
     await expect(retried).resolves.toHaveProperty('nextItems');
   });
 
+  it('forwards the snapshot signal to the Image project catalogue and settles the queue on abort', async () => {
+    vi.clearAllMocks();
+    const emptyMedia = { mediaItems: [] as [], thumbnailIds: new Set<string>() };
+    readMediaLibraryCatalogMock.mockResolvedValue(emptyMedia);
+    listVideoProjectsMock.mockResolvedValue([]);
+    listCommittedScenarioCatalogueMock.mockResolvedValue([]);
+    readRemoteCardsMock.mockResolvedValue([]);
+    createGalleryItemsMock.mockReturnValue([]);
+    loadSettingsMock.mockResolvedValue(null);
+    getStorageEstimateInfoMock.mockResolvedValue(null);
+
+    const controller = new AbortController();
+    const abortError = new DOMException('Aborted', 'AbortError');
+    listImageWorkspaceProjectSummariesMock.mockImplementationOnce(
+      async (options?: { signal?: AbortSignal }) => {
+        expect(options?.signal).toBe(controller.signal);
+        controller.abort(abortError);
+        throw controller.signal.reason;
+      }
+    );
+
+    const cancelled = loadGalleryLibrarySnapshot({
+      includeRemote: false,
+      signal: controller.signal,
+    });
+    const next = loadGalleryLibrarySnapshot({ includeRemote: false });
+
+    await expect(cancelled).rejects.toBe(abortError);
+    await expect(next).resolves.toMatchObject({ nextItems: [] });
+    expect(listImageWorkspaceProjectSummariesMock).toHaveBeenCalledTimes(2);
+    expect(listImageWorkspaceProjectSummariesMock).toHaveBeenNthCalledWith(1, {
+      signal: controller.signal,
+    });
+    expect(listImageWorkspaceProjectSummariesMock).toHaveBeenNthCalledWith(2, undefined);
+    expect(createGalleryItemsMock).toHaveBeenCalledTimes(1);
+  });
+
   it('computes separate expiration dates for ordinary and recording drafts', async () => {
     readMediaLibraryCatalogMock.mockResolvedValue({ mediaItems: [], thumbnailIds: new Set() });
     listVideoProjectsMock.mockResolvedValue([]);
-    listScenarioProjectSummariesMock.mockResolvedValue([]);
+    listCommittedScenarioCatalogueMock.mockResolvedValue([]);
     getStorageEstimateInfoMock.mockResolvedValue({ quota: 100, usage: 20 });
     loadSettingsMock.mockResolvedValue({
       localStoragePolicy: {
@@ -303,7 +335,7 @@ describe('loadGalleryLibrarySnapshot', () => {
     loadSettingsMock.mockRejectedValueOnce(new Error('settings unavailable'));
     readMediaLibraryCatalogMock.mockResolvedValue({ mediaItems: [], thumbnailIds: new Set() });
     listVideoProjectsMock.mockResolvedValue([]);
-    listScenarioProjectSummariesMock.mockResolvedValue([]);
+    listCommittedScenarioCatalogueMock.mockResolvedValue([]);
     getStorageEstimateInfoMock.mockResolvedValue({ quota: 100, usage: 20 });
     createGalleryItemsMock.mockReturnValue([]);
 
@@ -333,7 +365,7 @@ describe('loadGalleryLibrarySnapshot', () => {
     cleanupDraftsMock.mockRejectedValueOnce(new Error('image journal collision'));
     readMediaLibraryCatalogMock.mockResolvedValue({ mediaItems, thumbnailIds: new Set() });
     listVideoProjectsMock.mockResolvedValue([]);
-    listScenarioProjectSummariesMock.mockResolvedValue([]);
+    listCommittedScenarioCatalogueMock.mockResolvedValue([]);
     getStorageEstimateInfoMock.mockResolvedValue({ quota: 100, usage: 20 });
     createGalleryItemsMock.mockReturnValue(nextItems);
 
@@ -351,7 +383,7 @@ it('returns library items while the storage estimate remains pending', async () 
 it('loads one remote display snapshot and preserves native items when the remote cache fails', async () => {
   vi.stubGlobal('__SNIPTALE_SECURITY_E2E__', true);
   createGalleryItemsMock.mockReturnValue([]);
-  listScenarioProjectSummariesMock.mockResolvedValue([]);
+  listCommittedScenarioCatalogueMock.mockResolvedValue([]);
   readRemoteCardsMock.mockResolvedValueOnce([
     {
       source: 'remote',
@@ -408,7 +440,7 @@ it('merges only an exactly materialized remote root with its existing native Lib
     },
   };
   createGalleryItemsMock.mockReturnValue([local]);
-  listScenarioProjectSummariesMock.mockResolvedValue([]);
+  listCommittedScenarioCatalogueMock.mockResolvedValue([]);
   readRemoteCardsMock.mockResolvedValueOnce([card]);
   expect((await loadGalleryLibrarySnapshot()).nextItems).toEqual([local]);
 

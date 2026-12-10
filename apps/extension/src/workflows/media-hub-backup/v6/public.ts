@@ -15,6 +15,7 @@ import {
   VIDEO_WORKSPACES_STORE,
 } from '../../../composition/persistence/infrastructure/indexed-db/core';
 import type { ArchiveRestoreStrategy } from '../../../composition/persistence/assets';
+import { createLogger } from '@sniptale/platform/observability/logger';
 import { translate } from '../../../platform/i18n';
 import { createMediaHubBackupExportOptions } from './options';
 import type {
@@ -24,6 +25,11 @@ import type {
 } from './contracts';
 import { buildMediaHubBackupExportPlanFromLibraryV6 } from './inventory';
 import { exportMediaHubBackupV6 } from './export';
+import { isBackupSnapshotCleanupError } from './shared-object-export';
+import {
+  runWithPersistenceMutationTransition,
+  type PersistenceMutationTransitionPermit,
+} from '../../../composition/persistence/infrastructure/mutation-barrier';
 import { inspectMediaHubBackupV6 } from './inspect';
 import { createMediaHubRestoreSession } from './restore-session';
 export {
@@ -40,13 +46,15 @@ import { listGallerySavedViews } from '../../../composition/persistence/gallery-
 import { runWithScenarioResourceRead } from '../../../composition/persistence/scenario/resource-sessions';
 import { backfillScenarioLibraryAssets } from '../../../composition/persistence/scenario/library-publication';
 
+const logger = createLogger({ namespace: 'MediaHubBackup' });
+
 function productBackupPreparation(
   signal?: AbortSignal,
-  requirePreparedNative = false
+  readonlyOnly = false
 ): MediaHubBackupRootPreparation {
   return async (root) => {
     signal?.throwIfAborted();
-    if (requirePreparedNative) {
+    if (readonlyOnly) {
       const { needsNativeEditingPreparation } =
         await import('../../sync-transfer/native-residency');
       const missing = await needsNativeEditingPreparation(root, 'backup');
@@ -90,7 +98,7 @@ export async function inspectLocalMediaHubBackup(
   // Match archive export: inventory committed roots without replaying unrelated journals.
   await backfillScenarioLibraryAssets({ validateBorrowedSources: false });
   const options = createMediaHubBackupExportOptions(rawOptions);
-  const prepareRoot = productBackupPreparation();
+  const prepareRoot = productBackupPreparation(undefined, true);
   const plan = await runWithScenarioResourceRead(() =>
     buildMediaHubBackupExportPlanFromLibraryV6(options, {
       prepareRoot,
@@ -182,21 +190,54 @@ export async function exportMediaHubBackup(
       mimeType: 'application/zip',
     });
     try {
-      const prepareRoot = productBackupPreparation(runtime.signal, runtime.requirePreparedNative);
-      const plan = await buildMediaHubBackupExportPlanFromLibraryV6(options, {
-        ...runtime,
-        prepareRoot,
-        allowPartialLibraryBackup,
-      });
-      await exportMediaHubBackupV6({
-        plan,
-        sink,
-        ...(runtime.onProgress ? { onProgress: runtime.onProgress } : {}),
-        ...(runtime.signal ? { signal: runtime.signal } : {}),
-      });
-      if (plan.omittedRootCount > 0) runtime.onOmittedRoots?.(plan.omittedRootCount);
+      const prepareRoot = productBackupPreparation(
+        runtime.signal,
+        Boolean(runtime.requirePreparedNative) || allowPartialLibraryBackup
+      );
+      const executeBackup = async (
+        persistenceTransitionPermit?: PersistenceMutationTransitionPermit
+      ): Promise<number> => {
+        const plan = await buildMediaHubBackupExportPlanFromLibraryV6(options, {
+          ...runtime,
+          prepareRoot,
+          allowPartialLibraryBackup,
+        });
+        let lateOmittedRootCount = 0;
+        try {
+          await exportMediaHubBackupV6({
+            plan,
+            sink,
+            ...(allowPartialLibraryBackup
+              ? {
+                  allowPartialLibraryBackup: true,
+                  ...(persistenceTransitionPermit ? { persistenceTransitionPermit } : {}),
+                  onOmittedRoots(count) {
+                    lateOmittedRootCount = count;
+                  },
+                }
+              : {}),
+            ...(runtime.onProgress ? { onProgress: runtime.onProgress } : {}),
+            ...(runtime.signal ? { signal: runtime.signal } : {}),
+          });
+        } catch (error) {
+          if (allowPartialLibraryBackup && isBackupSnapshotCleanupError(error)) {
+            logger.warn('backup-snapshot-cleanup-deferred', {
+              failureCount: error.errors.length,
+            });
+            return plan.omittedRootCount + lateOmittedRootCount;
+          }
+          throw error;
+        }
+        return plan.omittedRootCount + lateOmittedRootCount;
+      };
+      const omittedRootCount = allowPartialLibraryBackup
+        ? await runWithPersistenceMutationTransition(executeBackup)
+        : await executeBackup();
+      if (omittedRootCount > 0) runtime.onOmittedRoots?.(omittedRootCount);
     } catch (error) {
-      await sink.abort(error).catch(() => undefined);
+      if (!isBackupSnapshotCleanupError(error)) {
+        await sink.abort(error).catch(() => undefined);
+      }
       throw error;
     }
   });

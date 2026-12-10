@@ -3,8 +3,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createAudioEffectInstance } from '../../features/video/audio/effects/catalog';
 import type { QuickEditAudioPlanEntry } from '../../features/video/review/advanced/audio-plan';
 import type { createAudioProcessingWorklet } from '../../features/video/audio/effects/worklet-node';
-import type { ReviewAudioClipSource } from './audio-clip-source';
-import { createReviewAudioEngine } from './audio-playback-engine';
+import { ReviewAudioTrackMissingError, type ReviewAudioClipSource } from './audio-clip-source';
+import { createReviewAudioEngine, readAudioContextOutputDelay } from './audio-playback-engine';
 
 const diagnostics = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock('@sniptale/platform/observability/logger', async (original) => {
@@ -76,6 +76,25 @@ it('exposes an audio reference only while its owned context is running and undis
   expect(engine.readActiveClock?.()).toBeNull();
 });
 
+it('distinguishes a silent source even when the independent audio graph is unavailable', async () => {
+  vi.stubGlobal('AudioContext', Context);
+  const openSource = vi.fn(async () => {
+    throw new ReviewAudioTrackMissingError('No track');
+  });
+  const engine = createReviewAudioEngine(document.createElement('video'), { openSource })!;
+  const file = new Blob();
+  const signal = new AbortController().signal;
+  try {
+    expect(await engine.supportsMappedOriginal?.(file, signal)).toBe(false);
+    expect(openSource).not.toHaveBeenCalled();
+    expect(await engine.supportsMappedOriginal?.(file, signal, true)).toBe('no-audio');
+    expect(await engine.supportsMappedOriginal?.(file, signal, true)).toBe('no-audio');
+    expect(openSource).toHaveBeenCalledOnce();
+  } finally {
+    engine.dispose();
+  }
+});
+
 it('pairs output timestamp projection with its owned graph clock without changing scheduling time', () => {
   vi.stubGlobal('AudioContext', Context);
   vi.spyOn(performance, 'now').mockReturnValue(1000);
@@ -90,10 +109,12 @@ it('pairs output timestamp projection with its owned graph clock without changin
   const sample = engine.readActiveClock?.();
   expect(sample).toMatchObject({ graphTime: 2, outputTime: 1.95 });
   expect(engine.now()).toBe(2);
+  expect(readAudioContextOutputDelay(context as unknown as AudioContext)).toBeCloseTo(0.05);
   expect(context.original.connect).toHaveBeenCalledWith(context.gains[0]);
   expect(context.gains[0]?.connect).toHaveBeenCalledWith(context.destination);
   timestamp.mockReturnValue({ contextTime: 0, performanceTime: 0 });
   expect(engine.readActiveClock?.()).toMatchObject({ graphTime: 2, outputTime: null });
+  expect(readAudioContextOutputDelay(context as unknown as AudioContext)).toBeUndefined();
   timestamp.mockReturnValue({});
   expect(engine.readActiveClock?.()).toMatchObject({ graphTime: 2, outputTime: null });
   Object.defineProperty(context, 'getOutputTimestamp', { value: undefined });
@@ -209,6 +230,30 @@ it('prepares bounded source PCM and schedules gain once on the owning graph', as
   engine.dispose();
   expect(worklet.dispose).toHaveBeenCalledOnce();
   expect(decoder.dispose).toHaveBeenCalledOnce();
+});
+
+it('opens one original for passive preparation, admission and successive Play commands', async () => {
+  const { engine, decoder, entry, openSource } = processedFixture(true);
+  const context = contexts[0]!;
+  Object.assign(context, { audioWorklet: { addModule: vi.fn(async () => {}) } });
+  const file = new Blob();
+  const mounted = new AbortController();
+  const command = new AbortController();
+  await engine.preloadOriginal!(file, mounted.signal);
+  expect(context.resume).not.toHaveBeenCalled();
+  expect(decoder.read).not.toHaveBeenCalled();
+  expect(await engine.supportsMappedOriginal!(file, command.signal)).toBe(true);
+  const original = { ...entry, lane: 'original' as const };
+  delete original.audioProcessing;
+  for (let play = 0; play < 2; play++) {
+    const prepared = await engine.prepareProcessedClip!(file, original, 0, command.signal, vi.fn());
+    prepared.dispose();
+    expect(decoder.dispose).not.toHaveBeenCalled();
+  }
+  expect(openSource).toHaveBeenCalledOnce();
+  mounted.abort();
+  expect(decoder.dispose).toHaveBeenCalledOnce();
+  engine.dispose();
 });
 it('releases a decoder that resolves after stop without creating a late Worklet', async () => {
   const { engine, decoder, openSource, createWorklet, entry } = processedFixture();

@@ -4,6 +4,7 @@ import {
   LEGACY_RECORDING_STAGING_DIRECTORY_NAME,
   countAssetStorageRoots,
   collectQuiescentWritingObjects,
+  confirmAssetObjectFilePresent,
   createAssetObjectWriter,
   createSeekableAssetObjectWriter,
   deleteAssetObject,
@@ -11,6 +12,7 @@ import {
   discardPreparedAsset,
   eraseAssetStorage,
   isAssetReadyProtected,
+  isTargetedObjectFailure,
   listAssetObjectIds,
   listReadyJournals,
   listWritingAssetIds,
@@ -459,16 +461,36 @@ it('checks only selected asset handles and distinguishes absent and unavailable 
 
   await expect(
     probeAssetObjectIds(['missing', 'wanted', 'wanted'], harness.options)
-  ).resolves.toEqual({ present: ['wanted'], unavailable: [] });
+  ).resolves.toEqual({ present: ['wanted'], unavailable: [], refusals: {} });
   expect(lookup.mock.calls).toEqual([['missing'], ['wanted']]);
   expect(enumerate).not.toHaveBeenCalled();
 
+  const nestedDir = new MemoryDirectoryHandle();
+  const sentinelHandle = await nestedDir.getFileHandle('sentinel.txt', { create: true });
+  const sentinelWriter = await sentinelHandle.createWritable();
+  await sentinelWriter.write('keep-me');
+  await sentinelWriter.close();
+  objects.entriesByName.set('directory', nestedDir);
+
   lookup
     .mockRejectedValueOnce(new DOMException('refused', 'NotAllowedError'))
-    .mockRejectedValueOnce(new DOMException('not a file', 'TypeMismatchError'));
+    .mockRejectedValueOnce(new DOMException('not a file', 'TypeMismatchError'))
+    .mockRejectedValueOnce(new DOMException('transient abort', 'AbortError'))
+    .mockRejectedValueOnce(new Error('unclassified failure'));
   await expect(
-    probeAssetObjectIds(['denied', 'directory', 'wanted'], harness.options)
-  ).resolves.toEqual({ present: ['wanted'], unavailable: ['denied', 'directory'] });
+    probeAssetObjectIds(['denied', 'directory', 'aborted', 'unknown', 'wanted'], harness.options)
+  ).resolves.toEqual({
+    present: ['wanted'],
+    unavailable: ['denied', 'directory', 'aborted', 'unknown'],
+    refusals: {
+      denied: 'access-denied',
+      directory: 'invalid-target',
+    },
+  });
+  expect(objects.entriesByName.get('directory')).toBe(nestedDir);
+  await expect(
+    (await (await nestedDir.getFileHandle('sentinel.txt')).getFile()).text()
+  ).resolves.toBe('keep-me');
 });
 
 it('streams a Blob into an object and can discard the finalized unpublished object', async () => {
@@ -923,4 +945,74 @@ it('preserves abandoned bytes when the current writing marker cannot be checked'
     'uncertain'
   );
   await discardPreparedAsset(prepared.ref.assetId, harness.options);
+});
+
+it('marks only targeted OPFS lookup and remove failures and preserves original errors', async () => {
+  const harness = createHarness();
+  const root = await harness.root.getDirectoryHandle(ASSET_ROOT_DIRECTORY_NAME, { create: true });
+  const objects = await root.getDirectoryHandle('objects', { create: true });
+  await objects.getDirectoryHandle('empty-dir', { create: true });
+  const file = await objects.getFileHandle('regular-file', { create: true });
+  const stream = await file.createWritable();
+  await stream.write('data');
+  await stream.close();
+  const originalGetFileHandle = objects.getFileHandle.bind(objects);
+  vi.spyOn(objects, 'getFileHandle').mockImplementation(async (name, options) => {
+    const existing = (objects as unknown as MemoryDirectoryHandle).entriesByName.get(name);
+    if (existing?.kind === 'directory')
+      throw new DOMException('Type mismatch', 'TypeMismatchError');
+    return originalGetFileHandle(name, options);
+  });
+
+  // confirmAssetObjectFilePresent distinguishes file, absence, and empty-directory TypeMismatchError.
+  await expect(confirmAssetObjectFilePresent('regular-file', harness.options)).resolves.toBe(true);
+  await expect(confirmAssetObjectFilePresent('missing-file', harness.options)).resolves.toBe(false);
+  let mismatchError: unknown;
+  try {
+    await confirmAssetObjectFilePresent('empty-dir', harness.options);
+  } catch (error) {
+    mismatchError = error;
+  }
+  expect(mismatchError).toMatchObject({ name: 'TypeMismatchError' });
+  expect(isTargetedObjectFailure(mismatchError)).toBe(true);
+
+  // Shared origin/root/objects directory failures are NOT marked as targeted object refusals,
+  // and the original error instance is preserved untouched for strict consumers.
+  const originError = new DOMException('Origin denied', 'NotAllowedError');
+  let caughtOriginError: unknown;
+  try {
+    await deleteAssetObject('regular-file', {
+      ...harness.options,
+      getOriginRoot: async () => {
+        throw originError;
+      },
+    });
+  } catch (error) {
+    caughtOriginError = error;
+  }
+  expect(caughtOriginError).toBe(originError);
+  expect(isTargetedObjectFailure(caughtOriginError)).toBe(false);
+
+  const objectsDirError = new DOMException('Objects dir denied', 'SecurityError');
+  vi.spyOn(root, 'getDirectoryHandle').mockRejectedValueOnce(objectsDirError);
+  let caughtObjectsDirError: unknown;
+  try {
+    await deleteAssetObject('regular-file', harness.options);
+  } catch (error) {
+    caughtObjectsDirError = error;
+  }
+  expect(caughtObjectsDirError).toBe(objectsDirError);
+  expect(isTargetedObjectFailure(caughtObjectsDirError)).toBe(false);
+
+  // Targeted removeEntry failure IS marked as a targeted object refusal and preserves original error.
+  const removeError = new DOMException('Entry denied', 'NotAllowedError');
+  vi.spyOn(objects, 'removeEntry').mockRejectedValueOnce(removeError);
+  let caughtRemoveError: unknown;
+  try {
+    await deleteAssetObject('regular-file', harness.options);
+  } catch (error) {
+    caughtRemoveError = error;
+  }
+  expect(caughtRemoveError).toBe(removeError);
+  expect(isTargetedObjectFailure(caughtRemoveError)).toBe(true);
 });

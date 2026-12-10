@@ -6,22 +6,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ParsedDOMTree } from '@sniptale/runtime-contracts/dom-tree';
 
-const { dataAreaMock, jsonAreaMock } = vi.hoisted(() => ({
+const { dataAreaMock } = vi.hoisted(() => ({
   dataAreaMock: vi.fn((_props: unknown) => <div data-testid="data-area" />),
-  jsonAreaMock: vi.fn((_props: unknown) => <div data-testid="json-area" />),
 }));
 
 vi.mock('./data-selection-area', () => ({
   DataSelectionArea: (props: unknown) => {
     dataAreaMock(props);
     return <div data-testid="data-area" />;
-  },
-}));
-
-vi.mock('./json-preview-area', () => ({
-  JsonPreviewArea: (props: unknown) => {
-    jsonAreaMock(props);
-    return <div data-testid="json-area" />;
   },
 }));
 
@@ -38,29 +30,19 @@ const treeData = {
 
 function createProps() {
   return {
-    copied: false,
-    copyFormattedJson: vi.fn(),
     dataContainerRef: { current: null },
-    formattedJSON: '{"ok":true}',
     filterQuery: '',
     filteredTreeData: treeData,
     getSummaryToneClass: () => 'tone-ok',
     handleDataResizeStart: vi.fn(),
-    handleJsonResizeStart: vi.fn(),
-    handleToggleSpoiler: vi.fn(),
     isAnyExpanded: false,
     isAnySelected: false,
     isDataResizing: false,
-    isDataSpoilerOpen: true,
-    isJsonResizing: false,
     isLoading: false,
     isFilteredSelectionComplete: false,
-    jsonPreviewRef: { current: null },
-    setShowDataPreview: vi.fn(),
     setFilterQuery: vi.fn(),
     setShowSelectedOnly: vi.fn(),
     showSelectedOnly: false,
-    showDataPreview: true,
     spoilerSummary: 'summary',
     toggleExpandAll: vi.fn(),
     toggleSelectAll: vi.fn(),
@@ -94,7 +76,6 @@ beforeAll(() => {
 
 beforeEach(() => {
   dataAreaMock.mockClear();
-  jsonAreaMock.mockClear();
 });
 
 afterEach(() => {
@@ -107,12 +88,12 @@ afterEach(() => {
 });
 
 describe('AIModalDataPanelContent', () => {
-  it('passes the full content contract to both area owners', async () => {
+  it('passes the full selection contract without a raw preview', async () => {
     const props = createProps();
 
     await renderNode(<AIModalDataPanelContent {...props} />);
 
     expect(dataAreaMock).toHaveBeenCalledWith(props);
-    expect(jsonAreaMock).toHaveBeenCalledWith(props);
+    expect(container?.querySelector('[data-testid="data-area"]')).not.toBeNull();
   });
 });

@@ -16,13 +16,12 @@ import { createGuideStep } from '../../features/scenario/project/public';
 import { createTranslator } from '../../platform/i18n';
 import { GuideBlockInspector } from './block-inspector';
 
-it('disables mutations while retaining navigation to the step', async () => {
+it('disables block mutations', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
   const change = vi.fn();
-  const close = vi.fn();
   try {
     await act(async () =>
       root.render(
@@ -31,7 +30,6 @@ it('disables mutations while retaining navigation to the step', async () => {
           block={{ kind: 'note', id: 'note', paragraphs: [], tone: 'info' }}
           disabled
           onChange={change}
-          onClose={close}
           t={createTranslator('en')}
         />
       )
@@ -43,10 +41,6 @@ it('disables mutations while retaining navigation to the step', async () => {
       await act(async () => button.click());
     }
     expect(change).not.toHaveBeenCalled();
-    await act(async () =>
-      host.querySelector<HTMLButtonElement>('button[aria-label="Step settings"]')!.click()
-    );
-    expect(close).toHaveBeenCalledOnce();
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -83,7 +77,6 @@ it('edits typography without losing prose and removes metadata on reset', async 
         block={current}
         disabled={false}
         onChange={update}
-        onClose={() => undefined}
         t={createTranslator('en')}
       />
     );
@@ -125,7 +118,6 @@ it('shows a custom percentage without selecting either fixed preset', async () =
           block={{ kind: 'text', id: 'text', paragraphs: [], width: 63 }}
           disabled={false}
           onChange={change}
-          onClose={vi.fn()}
           t={createTranslator('en')}
         />
       )
@@ -180,7 +172,6 @@ it('preserves text settings across presentations and commits one scrubbed minimu
         presentation={presentation}
         disabled={disabled}
         onChange={change}
-        onClose={vi.fn()}
         t={createTranslator('en')}
       />
     );
@@ -247,7 +238,6 @@ it.each(['all', 'sections'] as const)(
             presentation={presentation}
             disabled={false}
             onChange={change}
-            onClose={vi.fn()}
             t={createTranslator('en')}
           />
         )
@@ -292,7 +282,6 @@ it.each(['heading', 'note'] as const)(
             presentation="sections"
             disabled={false}
             onChange={vi.fn()}
-            onClose={vi.fn()}
             t={createTranslator('en')}
           />
         )

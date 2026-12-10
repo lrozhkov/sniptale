@@ -114,6 +114,7 @@ describe('TreeSectionChildren', () => {
 
     expect(getDefaultTreeNodeStateMock).toHaveBeenCalledWith('field-1', true, treeRenderProps);
     expect(fieldRowMock).toHaveBeenCalledWith({
+      disabled: false,
       field: section.children[0],
       state: { expanded: true, id: 'field-1', selected: true },
       toggleSelected: treeRenderProps.toggleSelected,

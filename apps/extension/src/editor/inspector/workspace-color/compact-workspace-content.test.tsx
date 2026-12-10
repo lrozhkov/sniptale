@@ -7,9 +7,10 @@ import { createInspectorCommandParams } from '../../../../../../tooling/test/har
 import { DEFAULT_EDITOR_WORKSPACE_SETTINGS } from '../../../features/editor/document/constants';
 import { translate } from '../../../platform/i18n';
 
-it('restores only the workspace background through the existing immediate color owner', () => {
+it('embeds workspace background reset inside the canonical color picker without an inline reset button', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
+  document.body.appendChild(host);
   const root = createRoot(host);
   const params = createInspectorCommandParams();
   try {
@@ -28,18 +29,43 @@ it('restores only the workspace background through the existing immediate color 
       )
     );
     const row = host.querySelector('[data-ui="editor.workspace.background-default-row"]')!;
-    expect(row.className).toContain('grid-cols-[minmax(0,1fr)_auto]');
-    const button = Array.from(row.querySelectorAll('button')).find(
+    const inlineResetButton = Array.from(row.querySelectorAll('button')).find(
       (node) => node.getAttribute('aria-label') === translate('editor.compact.workspaceResetColor')
+    );
+    expect(inlineResetButton).toBeUndefined();
+
+    const pickerTrigger = row.querySelector<HTMLButtonElement>(
+      '[data-ui="shared.ui.color-selector.picker-trigger"]'
     )!;
-    expect(button).toBeDefined();
-    act(() => button.click());
+    expect(pickerTrigger).not.toBeNull();
+    act(() => pickerTrigger.click());
+
+    const pickerResetButton = document.querySelector<HTMLButtonElement>(
+      '[data-ui="shared.ui.color-selector.reset"]'
+    )!;
+    expect(pickerResetButton).not.toBeNull();
+    expect(pickerResetButton.getAttribute('aria-label')).toBe(
+      translate('editor.compact.workspaceResetColor')
+    );
+    act(() => pickerResetButton.click());
+    expect(params.updateWorkspace).toHaveBeenCalledWith({
+      backgroundColor: DEFAULT_EDITOR_WORKSPACE_SETTINGS.backgroundColor,
+    });
+
+    const applyButton = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="shared.ui.color-selector.picker"] button'
+      )
+    ).find((node) => node.textContent === translate('shared.ui.colorSelectorApply'))!;
+    expect(applyButton).toBeDefined();
+    act(() => applyButton.click());
     expect(params.applyWorkspaceColor).toHaveBeenCalledExactlyOnceWith(
       DEFAULT_EDITOR_WORKSPACE_SETTINGS.backgroundColor
     );
     expect(params.saveWorkspaceColorAsDefault).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
+    host.remove();
     vi.unstubAllGlobals();
   }
 });

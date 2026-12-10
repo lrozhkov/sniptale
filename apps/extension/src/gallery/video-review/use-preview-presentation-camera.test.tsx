@@ -65,6 +65,8 @@ const assets = {
 };
 
 beforeEach(() => {
+  // The mocked compositor exercises the fallback presentation contract.
+  vi.stubEnv('VITE_SNIPTALE_GALLERY_PREPARED_PREVIEW', '0');
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   time = 0;
@@ -153,6 +155,7 @@ afterEach(async () => {
   vi.resetAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 function Harness() {
   result = useReviewPreviewPresentation(props);
@@ -259,6 +262,11 @@ it('waits for camera load, admits selected crop and releases both camera reserva
     sourceTime: props.pausedSourceTime,
     resultTime: props.pausedResultTime,
     settings: camera.settings,
+    plannedSample: expect.objectContaining({
+      time: props.pausedSourceTime,
+      placement: camera.settings.placement,
+    }),
+    playing: false,
     placement: camera.settings.placement,
     crop: props.webcam!.editor.crop,
   });
@@ -463,6 +471,8 @@ it.each(['shift', 'overlay'] as const)(
       sourceTime: props.pausedSourceTime,
       resultTime: props.pausedResultTime,
       settings: camera.settings,
+      plannedSample: expect.objectContaining({ time: props.pausedSourceTime }),
+      playing: false,
       placement: undefined,
       crop: props.webcam!.editor.crop,
     });
@@ -492,6 +502,49 @@ it('freezes primary HTML pixels and source clock before a pending canonical came
   });
   expect(camera.released).toHaveBeenCalledOnce();
   expect(closed).toHaveBeenCalledOnce();
+});
+
+it('passes the moving result clock to the camera while the recording is held', async () => {
+  const camera = cameraBinding();
+  const sourceTime = 1.25;
+  let resultTime = 2;
+  props = {
+    ...props,
+    playing: true,
+    readPosition: () => ({
+      epoch: 1,
+      mapRevision: 1,
+      resultTime,
+      media: null,
+      source: { kind: 'freeze', mediaTime: sourceTime, sourceTime, segmentId: 'freeze:camera' },
+    }),
+  };
+  expect(props.video.current!.paused).toBe(true);
+  await render();
+  act(() => camera.events().loaded(20));
+  await step(0);
+  expect(camera.captureFrame.mock.lastCall![0]).toMatchObject({
+    playing: true,
+    sourceTime,
+    resultTime,
+  });
+
+  resultTime = 2.04;
+  await step(40);
+  expect(camera.captureFrame.mock.lastCall![0]).toMatchObject({
+    playing: true,
+    sourceTime,
+    resultTime,
+  });
+
+  props = { ...props, playing: false, pausedSourceTime: sourceTime, pausedResultTime: resultTime };
+  await render();
+  await step(80);
+  expect(camera.captureFrame.mock.lastCall![0]).toMatchObject({
+    playing: false,
+    sourceTime,
+    resultTime,
+  });
 });
 
 it('retains camera and primary through active rendering after owner disposal', async () => {

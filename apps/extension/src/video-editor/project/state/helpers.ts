@@ -8,6 +8,7 @@ import {
 } from '../../../features/video/project/factories/creation';
 import { clampNumber } from '../../../features/video/project/hydration';
 import { applyVideoProjectMutationPatch } from '../../../features/video/project/mutation';
+import { sourceVoiceoverProjectionFits } from '../../../features/video/project/source-voiceover-projection';
 import {
   areProjectClipsEditable,
   getLinkedClipIds,
@@ -130,6 +131,8 @@ export function applyProjectUpdate(
     return {};
   }
   const nextProject = reconcileProjectMutation(state.project, updatedProject, splitLineage);
+  if (!sourceVoiceoverProjectionFits(nextProject.sourceVoiceoverDocuments, nextProject.clips))
+    return {};
   return {
     ...applyProjectSnapshot(state, nextProject, splitLineage),
     projectHistory: recordVideoEditorProjectHistory(

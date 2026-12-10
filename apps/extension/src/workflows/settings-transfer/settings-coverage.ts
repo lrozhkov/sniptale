@@ -36,11 +36,9 @@ export const SETTINGS_TRANSFER_SECTION_COVERAGE = {
 
 export const SETTINGS_TRANSFER_VIEW_COVERAGE = {
   'editor-resources': {
-    tools: 'styles.tool-presets',
     palettes: 'styles.palettes',
     surfaces: 'styles.surfaces',
     gradients: 'styles.gradients',
-    audio: 'styles.audio-effects',
   },
   annotations: {
     borders: 'styles.borders',
@@ -169,6 +167,11 @@ export const SETTINGS_TRANSFER_PERSISTENCE_MUTATION_COVERAGE = [
     ['capture.video']
   ),
   transferable(
+    'capture/quick-actions/after-capture.tsx',
+    ['updateSettings'],
+    ['capture.after-capture']
+  ),
+  transferable(
     'capture/quick-actions/index.tsx',
     ['updateSettings'],
     ['interface.preferences.page-launch']
@@ -184,6 +187,11 @@ export const SETTINGS_TRANSFER_PERSISTENCE_MUTATION_COVERAGE = [
     ['capture.after-capture', 'capture.saving']
   ),
   transferable('capture/screen-sizes/sync.ts', ['updateSettings'], ['capture.viewport-presets']),
+  excluded(
+    'capture/storage-drafts/index.tsx',
+    ['requestLocalExtensionDataErasure'],
+    'action/status'
+  ),
   transferable(
     'capture/storage-drafts/use-storage-policy-state.ts',
     ['patchLocalStoragePolicy'],
@@ -223,6 +231,7 @@ export const SETTINGS_TRANSFER_PERSISTENCE_MUTATION_COVERAGE = [
     'styles/annotations/borders/persistence-actions.ts',
     [
       'saveDefaultBlurSettings',
+      'saveDefaultEffectMode',
       'saveDefaultFocusSettings',
       'setBorderPresetEnabled',
       'setDefaultBorderPreset',

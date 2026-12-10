@@ -286,9 +286,9 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
         await ui(page, 'settings.voice.transcription-model')
           .locator('.sniptale-ai-model-selector-trigger')
           .click();
-        await expect(page.getByRole('button', { name: ASR_MODEL_NAME, exact: true })).toBeVisible();
+        await expect(page.getByRole('option', { name: ASR_MODEL_NAME, exact: true })).toBeVisible();
         await expect(
-          page.getByRole('button', { name: ASR_MODEL_NAME, exact: true })
+          page.getByRole('option', { name: ASR_MODEL_NAME, exact: true })
         ).toBeInViewport({
           ratio: 1,
         });

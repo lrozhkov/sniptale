@@ -280,3 +280,135 @@ it('carries adoption into its portaled menu while preserving selection and trigg
   expect(getRenderedMenu()).toBeNull();
   expect(document.activeElement).toBe(trigger);
 });
+
+it('focuses the active option once when the listbox is positioned', async () => {
+  vi.stubGlobal('innerWidth', 1000);
+  vi.stubGlobal('innerHeight', 800);
+
+  const originalFocus = HTMLElement.prototype.focus;
+  const optionFocusAttempts: Array<{ hidden: boolean; left: string; top: string }> = [];
+
+  vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (
+    this: HTMLElement,
+    options?: FocusOptions
+  ) {
+    if (this.getAttribute('role') === 'option') {
+      const menu = this.closest<HTMLElement>('[role="listbox"]');
+      const hidden =
+        menu !== null &&
+        (menu.style.visibility === 'hidden' ||
+          getComputedStyle(menu).visibility === 'hidden' ||
+          menu.style.top === '' ||
+          menu.style.left === '');
+
+      optionFocusAttempts.push({
+        hidden,
+        left: menu?.style.left ?? '',
+        top: menu?.style.top ?? '',
+      });
+
+      if (hidden) {
+        return;
+      }
+    }
+
+    originalFocus.call(this, options);
+  });
+
+  renderLanguageSelect();
+
+  const shell = container!.querySelector<HTMLDivElement>('[data-ui="shared.ui.product-select"]')!;
+  let triggerTop = 100;
+  vi.spyOn(shell, 'getBoundingClientRect').mockImplementation(() => ({
+    x: 120,
+    y: triggerTop,
+    top: triggerTop,
+    bottom: triggerTop + 24,
+    left: 120,
+    right: 280,
+    width: 160,
+    height: 24,
+    toJSON: () => ({}),
+  }));
+
+  const trigger = container!.querySelector('button')!;
+  trigger.focus();
+  dispatchKeydown(trigger, 'ArrowDown');
+
+  const options = getRenderedOptions();
+  expect(getRenderedMenu()).not.toBeNull();
+  expect(optionFocusAttempts).toHaveLength(1);
+  expect(optionFocusAttempts[0]).toEqual(
+    expect.objectContaining({
+      hidden: false,
+    })
+  );
+  expect(optionFocusAttempts[0]?.top).not.toBe('');
+  expect(optionFocusAttempts[0]?.left).not.toBe('');
+  expect(document.activeElement).toBe(options[0]);
+
+  trigger.focus();
+  triggerTop = 220;
+  act(() => {
+    window.dispatchEvent(new Event('resize'));
+  });
+
+  expect(optionFocusAttempts).toHaveLength(1);
+  expect(document.activeElement).toBe(trigger);
+
+  dispatchKeydown(options[0], 'Escape');
+  await flushMicrotasks();
+  expect(getRenderedMenu()).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+
+  openRenderedSelect();
+  const reopenedOptions = getRenderedOptions();
+  expect(optionFocusAttempts).toHaveLength(2);
+  expect(optionFocusAttempts[1]?.hidden).toBe(false);
+  expect(document.activeElement).toBe(reopenedOptions[0]);
+});
+
+it('places an optional search action outside the listbox and keeps it keyboard reachable', async () => {
+  const action = vi.fn();
+  renderLanguageSelect({
+    searchable: true,
+    options: [],
+    searchAction: { label: 'Settings', icon: <span aria-hidden="true">S</span>, onClick: action },
+  });
+  openRenderedSelect();
+  await flushMicrotasks();
+  const search = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+  const settings = document.querySelector<HTMLButtonElement>('[aria-label="Settings"]')!;
+  expect(getRenderedMenu()?.contains(settings)).toBe(false);
+  dispatchKeydown(search, 'Tab');
+  expect(document.activeElement).toBe(settings);
+  act(() => {
+    settings.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })
+    );
+  });
+  expect(document.activeElement).toBe(search);
+  act(() => settings.click());
+  expect(action).toHaveBeenCalledTimes(1);
+  expect(getRenderedMenu()).toBeNull();
+});
+
+it('allows selection owner to restore its own native editor focus', async () => {
+  const textarea = document.createElement('textarea');
+  document.body.append(textarea);
+  try {
+    renderLanguageSelect({
+      searchable: true,
+      restoreFocusOnSelect: false,
+      onChange: () => textarea.focus(),
+    });
+    openRenderedSelect();
+    await flushMicrotasks();
+    act(() => getRenderedOptions()[0]?.click());
+    await flushMicrotasks();
+    expect(document.activeElement).toBe(textarea);
+    expect(getRenderedMenu()).toBeNull();
+  } finally {
+    textarea.remove();
+  }
+});

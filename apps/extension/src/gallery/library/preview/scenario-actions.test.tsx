@@ -127,7 +127,7 @@ it('distinguishes historical export metadata from the current project and links 
   const saved = createScenarioExportItem({ filename: 'old-guide.html' });
   const item = {
     ...saved,
-    project: { ...saved.project, workspaceRevision: 7 },
+    project: { ...saved.project, availability: 'pending' as const, workspaceRevision: 7 },
   };
   const { host, root } = await render(
     <>
@@ -165,7 +165,8 @@ it('distinguishes historical export metadata from the current project and links 
 
 it('removes repeated ready-to-edit copy while retaining scenario availability recovery', async () => {
   const item = createScenarioItem();
-  const { host, root } = await render(<PreviewMetadataCards item={item} />);
+  const pending = { ...item, project: { ...item.project, availability: 'pending' as const } };
+  const { host, root } = await render(<PreviewMetadataCards item={pending} />);
   expect(host.textContent).not.toContain('gallery.preview.editableProject');
   expect(host.textContent).toContain('gallery.preview.type');
   expect(host.textContent).not.toContain('gallery.preview.projectMedia');

@@ -663,6 +663,19 @@ async function resizeInspectorContent(
   await expect.poll(readWidth).toBe(width);
 }
 
+async function expectTextSearchPlaceholderFits(search: Locator) {
+  const { available, caption } = await search.evaluate((node: HTMLInputElement) => {
+    const style = getComputedStyle(node);
+    const context = node.ownerDocument.createElement('canvas').getContext('2d')!;
+    context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    return {
+      available: node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      caption: context.measureText(node.placeholder).width,
+    };
+  });
+  expect(available).toBeGreaterThanOrEqual(caption - 1);
+}
+
 async function inspectTextSearch(
   document: Locator,
   page: Page,
@@ -676,15 +689,21 @@ async function inspectTextSearch(
     'gallery.videoReview.textFragmentAdd',
   ] as const;
   const searchBox = (await search.boundingBox())!;
+  const commandGroup = document.locator('.review-text-document-commands');
+  const groupBox = (await commandGroup.boundingBox())!;
+  const sharesRow =
+    Math.abs(groupBox.y + groupBox.height / 2 - searchBox.y - searchBox.height / 2) <= 1;
+  if (sharesRow) {
+    expect(groupBox.x).toBeGreaterThan(searchBox.x + searchBox.width);
+  } else {
+    expect(groupBox.y).toBeGreaterThanOrEqual(searchBox.y + searchBox.height - 1);
+  }
   for (const key of commands) {
-    const command = document
-      .locator('.review-text-chrome')
-      .getByRole('button', { name: label(key), exact: true });
+    const command = commandGroup.getByRole('button', { name: label(key), exact: true });
     const box = (await command.boundingBox())!;
-    expect(
-      Math.abs(box.y + box.height / 2 - searchBox.y - searchBox.height / 2)
-    ).toBeLessThanOrEqual(1);
-    expect(box.x).toBeGreaterThan(searchBox.x + searchBox.width);
+    expect(Math.abs(box.y + box.height / 2 - groupBox.y - groupBox.height / 2)).toBeLessThanOrEqual(
+      1
+    );
     await expect(command).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
   }
   await expect(search).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -704,6 +723,7 @@ async function inspectTextSearch(
     };
   });
   expect(Math.abs(geometry.width - geometry.available)).toBeLessThanOrEqual(1);
+  await expectTextSearchPlaceholderFits(search);
   const toggle = document.getByRole('button', {
     name: label('gallery.videoReview.textFragmentFilters'),
     exact: true,
@@ -848,6 +868,46 @@ test('subtitle document keeps a multiline phrase selectable through blank lines'
       .toMatch(/Final line {2}$/);
     await expect(phrase.first()).toHaveAttribute('aria-pressed', 'true');
     await expect(phrase.last()).toHaveAttribute('aria-pressed', 'false');
+
+    await phrase.first().press('Enter');
+    await field.fill(
+      Array.from(
+        { length: 63 },
+        (_, index) => `Fragment ${String(index + 1).padStart(2, '0')}`
+      ).join(' ')
+    );
+    await button('gallery.videoReview.textPhraseBack').click();
+    await phrase.last().press('Enter');
+    const wrappedText =
+      'Final marker anchor-64 with a long title in the inspector\nSecond line of the source text';
+    await field.fill(wrappedText);
+    await button('gallery.videoReview.textPhraseBack').click();
+    const wrapped = phrase.last();
+    await wrapped.scrollIntoViewIfNeeded();
+    const wrappedPoints = await wrapped.evaluate((element) => {
+      const text = element.lastChild!;
+      function point(start: number, end: number) {
+        const range = document.createRange();
+        range.setStart(text, start);
+        range.setEnd(text, end);
+        const box = range.getBoundingClientRect();
+        return { x: box.x + 1, right: box.right - 1, y: box.y + box.height / 2 };
+      }
+      const secondLine = text.textContent!.indexOf('\n') + 1;
+      return { start: point(0, 5), end: point(secondLine, secondLine + 8) };
+    });
+    await page.mouse.move(wrappedPoints.start.x, wrappedPoints.start.y);
+    await page.mouse.down();
+    await page.mouse.move(wrappedPoints.end.right, wrappedPoints.end.y, { steps: 12 });
+    await page.mouse.up();
+    await expect
+      .poll(() => page.evaluate(() => window.getSelection()?.toString()))
+      .toMatch(/Final marker anchor-64.*\nSecond/u);
+    await expect(wrapped).toHaveAttribute('aria-pressed', 'true');
+    await page.screenshot({
+      path: info.outputPath('document-wrap-selection.png'),
+      fullPage: false,
+    });
   } finally {
     await new Promise<void>((resolve) => host.server.close(() => resolve()));
   }
@@ -857,6 +917,56 @@ for (const variant of [
   { width: 1280, height: 560, locale: 'ru', theme: 'light' },
   { width: 1920, height: 900, locale: 'en', theme: 'dark' },
 ] as const) {
+  test(`speech footer stays compact at 150% text size and ${variant.width}px`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: variant.width, height: variant.height });
+    const host = await startHostServer();
+    const label = (key: Parameters<typeof translate>[0]) => translate(key, variant.locale);
+    try {
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: {
+          'sniptale-locale-preference': variant.locale,
+          'sniptale-theme-preference': variant.theme,
+        },
+      });
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${variant.theme}`);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+      await page.reload();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      await dialog
+        .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
+        .click();
+      await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
+      await dialog
+        .locator('[data-ui="gallery.videoReview.textDocument"] [data-text-add-trigger]')
+        .click();
+      const phrase = dialog.locator('[data-ui="gallery.videoReview.textPhraseDrawer"]');
+      await phrase.getByRole('textbox').fill('Caption');
+      await phrase.locator('[data-phrase-form="voice"]').click();
+      const footer = dialog.locator('[data-ui="gallery.videoReview.textOperationDrawer"] > footer');
+      const generate = footer.getByRole('button', {
+        name: label('gallery.videoReview.speechGenerate'),
+        exact: true,
+      });
+      await page.locator('html').evaluate((node) => {
+        node.style.fontSize = '150%';
+      });
+      await expect(generate).toBeInViewport();
+      await expect
+        .poll(() => generate.evaluate((node) => node.getBoundingClientRect().height))
+        .toBe(32);
+      await page.screenshot({ path: info.outputPath('speech-footer-150.png'), fullPage: false });
+    } finally {
+      host.server.closeAllConnections();
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
+
   test(`subtitle audio file previews and applies after a rejected upload at ${variant.width}`, async ({
     page,
   }, info) => {
@@ -895,10 +1005,18 @@ for (const variant of [
       const voice = dialog.locator('[data-ui="gallery.videoReview.textVoice"]');
       await button('gallery.videoReview.textVoiceAudioFile', dialog).click();
       await button('gallery.videoReview.textVoiceChooseAudio', voice).click();
-      const library = page.getByRole('dialog', {
-        name: label('gallery.videoReview.textVoiceAudioGallery'),
-        exact: true,
+      const library = dialog.getByRole('region').filter({
+        has: page.getByRole('heading', {
+          name: label('gallery.videoReview.textVoiceAudioGallery'),
+          exact: true,
+        }),
       });
+      await expect(library).toBeVisible();
+      await expect(library.getByRole('searchbox')).toBeFocused();
+      await expect(
+        library.getByText(label('gallery.videoReview.musicLibraryEmpty'), { exact: true })
+      ).toBeVisible();
+      await expect(button('gallery.videoReview.musicFilter', library)).toHaveCount(0);
       const input = library.locator('input[type="file"]');
       await input.setInputFiles({
         name: 'overrun.wav',
@@ -908,6 +1026,18 @@ for (const variant of [
       await expect(library.getByRole('alert')).toContainText(
         label('gallery.videoReview.textVoiceAudioTooLong')
       );
+      const upload = button('gallery.videoReview.musicUpload', library);
+      await expect(upload).toHaveCSS('height', '32px');
+      expect(
+        await upload
+          .locator('.review-preset-audio-reference-label')
+          .evaluate((node) => node.scrollWidth - node.clientWidth)
+      ).toBeLessThanOrEqual(1);
+      await page.screenshot({
+        path: info.outputPath('subtitle-audio-rejected.png'),
+        fullPage: false,
+        animations: 'disabled',
+      });
       const takes = dialog.locator('[data-audio-lane="voiceover"] [data-audio-id]');
       await expect(takes).toHaveCount(0);
       await input.setInputFiles({
@@ -1216,6 +1346,7 @@ for (const variant of [
         ]);
         expect(fieldBounds!.x).toBeGreaterThanOrEqual(listBounds!.x + listBounds!.width - 1);
         const searchRow = document.locator('.review-text-search-row');
+        await expectTextSearchPlaceholderFits(searchRow.getByRole('searchbox'));
         const searchBounds = (await searchRow.boundingBox())!;
         for (const command of await searchRow.locator('button:visible').all()) {
           const commandBounds = (await command.boundingBox())!;
@@ -1233,6 +1364,29 @@ for (const variant of [
           fullPage: false,
           animations: 'disabled',
         });
+        const previousFontSize = await page.evaluate(async () => {
+          const root = window.document.documentElement;
+          const previous = root.style.fontSize;
+          root.style.fontSize = '125%';
+          await window.document.fonts.ready;
+          return previous;
+        });
+        await resizeInspectorContent(page, dialog, 650);
+        const wideSearch = searchRow.getByRole('searchbox');
+        await expectTextSearchPlaceholderFits(wideSearch);
+        const wideSearchBounds = (await wideSearch.boundingBox())!;
+        const wideCommands = searchRow.locator('.review-text-document-commands > button');
+        await expect(wideCommands).toHaveCount(3);
+        for (const command of await wideCommands.all()) {
+          const box = (await command.boundingBox())!;
+          expect(
+            Math.abs(box.y + box.height / 2 - wideSearchBounds.y - wideSearchBounds.height / 2)
+          ).toBeLessThanOrEqual(1);
+        }
+        await page.evaluate((fontSize) => {
+          window.document.documentElement.style.fontSize = fontSize;
+        }, previousFontSize);
+        await resizeInspectorContent(page, dialog, 525);
         const splitDetail = dialog.locator('[data-ui="gallery.videoReview.textSplitDetail"]');
         await dialog
           .getByRole('tab', { name: label('gallery.videoReview.captions'), exact: true })

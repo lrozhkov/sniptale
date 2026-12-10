@@ -20,12 +20,189 @@ import {
 } from './effective';
 import { createCanvasComment } from '../comments';
 import type { QuickEditAdvancedState } from './types';
-import { createQuickEditWebcam, quickEditWebcamFrameAt } from './webcam';
-import { buildReviewCameraTimeMap, buildReviewTimeMap } from '../timeline';
+import { createQuickEditWebcam, quickEditWebcamFrameAt, snapshotQuickEditWebcam } from './webcam';
+import { buildReviewAudioTimeMap, buildReviewCameraTimeMap, buildReviewTimeMap } from '../timeline';
 import { anchorReviewVoiceover } from '../voiceover-edits';
 import { buildQuickEditAudioPlan, planQuickEditClipPlayback } from './audio-plan';
 import { createQuickEditSourceStyle } from './source-style';
-import { anchorReviewVisualSource } from '../visual-anchor';
+import { createQuickEditZoomRegion } from './zoom';
+import { createQuickEditBorder } from '../../project/scene/focus-appearance';
+import {
+  anchorReviewVisual,
+  anchorReviewVisualSource,
+  type ReviewVisualPlacement,
+} from '../visual-anchor';
+
+it.each([false, true])(
+  'projects keyed focus across the current cut with a saved audio map %s',
+  (saveAudioMap) => {
+    const state = createQuickEditAdvancedState();
+    state.ui.mode = 'advanced';
+    state.ui.tracks.zoom = true;
+    const border = createQuickEditBorder();
+    const { area, color, width, roundness, style } = border;
+    const pose = { area, color, width, roundness, style };
+    state.zoom = {
+      enabled: true,
+      regions: [
+        {
+          ...createQuickEditZoomRegion({ id: 'framing', at: 0, duration: 12 }),
+          sourceAnchor: { start: 0, end: 12 },
+          border,
+          keys: [
+            { id: 'before', at: 0, family: 'border', border: pose },
+            { id: 'after', at: 0.75, family: 'border', border: pose },
+          ],
+        },
+      ],
+    };
+    if (saveAudioMap) state.audio.voiceoverSegments = buildReviewTimeMap(12, []);
+    const savedAudioMap = state.audio.voiceoverSegments;
+    const focusTimeline = buildReviewTimeMap(12, [
+      { id: 'cut', kind: 'cut', start: 4, end: 5, requestedStart: 4, requestedEnd: 5 },
+    ]);
+    const current = { ...state, focusTimeline };
+    expect(resolveQuickEditEffectiveState(current).zoomRegions).toMatchObject([
+      { id: 'framing', start: 0, end: 4, phaseClock: { offset: 0, rate: 1, duration: 12 } },
+      {
+        id: 'framing:slice:1',
+        start: 4,
+        end: 11,
+        phaseClock: { offset: 5, rate: 1, duration: 12 },
+      },
+    ]);
+    expect(current.audio.voiceoverSegments).toBe(savedAudioMap);
+    const loaded = loadQuickEditAdvancedState(current);
+    expect(loaded).not.toBeNull();
+    expect(loaded?.focusTimeline).toBeUndefined();
+  }
+);
+
+it.each(['music', 'voiceover'] as const)(
+  'retains native %s phase across an independently running Freeze',
+  (lane) => {
+    const state = createQuickEditAdvancedState();
+    state.ui.mode = 'advanced';
+    state.ui.tracks.audio = true;
+    const hold = {
+      id: 'hold',
+      kind: 'freeze' as const,
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 2,
+      frameTime: 3.98,
+      frameDuration: 0.04,
+    };
+    const scene = buildReviewTimeMap(12, [hold]);
+    state.audio.voiceoverSegments = scene;
+    const clip = {
+      id: 'held',
+      assetId: 'asset',
+      timelineStart: 3.5,
+      timeDomain: 'result' as const,
+      duration: 4,
+      sourceOffset: 2,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      freezePlacement: anchorReviewVisual<ReviewVisualPlacement>({ start: 3.5, end: 7.5 }, scene)
+        .visualAnchor!,
+    };
+    const { freezePlacement: _placement, timeDomain: _clock, ...sourceClip } = clip;
+    state.audio[lane] = [
+      clip,
+      {
+        ...clip,
+        id: 'inside',
+        timelineStart: 4.5,
+        duration: 1,
+        freezePlacement: anchorReviewVisual<ReviewVisualPlacement>({ start: 4.5, end: 5.5 }, scene)
+          .visualAnchor!,
+      },
+      anchorReviewVoiceover(
+        { ...sourceClip, id: 'later', timelineStart: 7, duration: 1 },
+        buildReviewTimeMap(12, [])
+      ),
+    ];
+    if (lane === 'voiceover')
+      state.audio.original.mutes = [{ id: 'linked', kind: 'take', clipId: 'inside' }];
+    const before = structuredClone(state.audio[lane]);
+    const together = resolveQuickEditEffectiveState(state)[lane];
+    expect(together).toMatchObject([
+      { id: 'held', timelineStart: 3.5, duration: 4, sourceOffset: 2 },
+      { id: 'inside', timelineStart: 4.5, duration: 1, sourceOffset: 2 },
+      { id: 'later', timelineStart: 9, duration: 1, sourceOffset: 2 },
+    ]);
+    const independent = buildReviewAudioTimeMap(12, [{ ...hold, shiftAudio: false }]);
+    expect(independent).toBeDefined();
+    state.audioTimeline = independent!;
+    expect(resolveQuickEditEffectiveState(state)[lane]).toMatchObject([
+      { id: 'held', timelineStart: 3.5, duration: 4, sourceOffset: 2 },
+      { id: 'inside', timelineStart: 4.5, duration: 1, sourceOffset: 2 },
+      { id: 'later', timelineStart: 7, duration: 1, sourceOffset: 2 },
+    ]);
+    expect(state.audio[lane]).toEqual(before);
+    expect(state.audio.voiceoverSegments).toBe(scene);
+    if (lane === 'voiceover')
+      expect(resolveQuickEditEffectiveState(state).originalAudio.ranges).toEqual([
+        { id: 'source-envelope:0', start: 4.5, end: 5.5, volume: 0 },
+      ]);
+    delete state.audioTimeline;
+    expect(resolveQuickEditEffectiveState(state)[lane]).toEqual(together);
+
+    const cut = {
+      id: 'cut',
+      kind: 'cut' as const,
+      start: 5,
+      end: 5.25,
+      requestedStart: 5,
+      requestedEnd: 5.25,
+    };
+    state.audioTimeline = buildReviewAudioTimeMap(12, [{ ...hold, shiftAudio: false }, cut])!;
+    const crossing = resolveQuickEditEffectiveState(state)[lane].filter((item) =>
+      item.id.startsWith('held:')
+    );
+    expect(crossing).toMatchObject([
+      { timelineStart: 3.5, duration: 1.5, sourceOffset: 2 },
+      { timelineStart: 5, duration: 2.25, sourceOffset: 3.75 },
+    ]);
+
+    const { freezePlacement: _insidePlacement, ...legacyInside } = state.audio[lane][1]!;
+    const baseline = createQuickEditAdvancedContent();
+    baseline.audio[lane] = [legacyInside];
+    baseline.audio.voiceoverSegments = scene;
+    const current = {
+      edits: [hold],
+      annotations: [],
+      canvasComments: [],
+      advancedContent: baseline,
+    };
+    const off = { ...hold, shiftAudio: false };
+    const operation = { id: 'off', at: 1, target: 'edit' as const, before: hold, after: off };
+    const source = { duration: 12, width: 160, height: 90, size: 12, mimeType: 'video/webm' };
+    const changed = applyReviewOperation(
+      current,
+      { ...operation, ...CANONICAL_REVIEW_EDIT_FLAGS },
+      source
+    );
+    const saved = changed.advancedContent.audio[lane][0]!;
+    expect(saved).toMatchObject({
+      timelineStart: 4.5,
+      duration: 1,
+      sourceOffset: 2,
+      freezePlacement: [{ freezeId: hold.id, start: 0.5, end: 1.5, offset: 0 }],
+    });
+    const restored = applyReviewOperation(
+      changed,
+      { ...operation, ...CANONICAL_REVIEW_EDIT_FLAGS, id: 'on', before: off, after: hold },
+      source
+    );
+    expect(restored.advancedContent.audio[lane][0]).toEqual(saved);
+  }
+);
 
 it('plays music to its displayed right edge across inserted video without shortening the tail', () => {
   const state = createQuickEditAdvancedState();
@@ -191,6 +368,64 @@ it('hides the held source frame when the ordinary camera hide ends at Freeze ins
   expect(quickEditWebcamFrameAt(resolved, 1.96, 8, 3)).toBeNull();
   expect(quickEditWebcamFrameAt(resolved, 2.1, 8, 4.1)).not.toBeNull();
   expect(state.webcam.hiddenRanges).toEqual([{ id: 'secret', start: 1.8, end: 2 }]);
+});
+
+it('samples independent camera footage and layout on the scene clock across two Freezes', () => {
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.webcam = true;
+  const size = { width: 160, height: 90 };
+  const webcam = createQuickEditWebcam('project-asset:camera', size, size);
+  webcam.hiddenRanges = [{ id: 'hide', start: 6, end: 6.5 }];
+  const placement = { ...webcam.placement, x: 0.1 };
+  webcam.positions = [
+    { id: 'move', time: 7, placement, transition: { type: 'none', duration: 0 } },
+  ];
+  state.webcam = webcam;
+  state.cameraTimeline = buildReviewCameraTimeMap(12, [
+    {
+      id: 'independent',
+      kind: 'freeze',
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 2,
+      frameTime: 3.98,
+      frameDuration: 0.04,
+      shiftCamera: false,
+    },
+    {
+      id: 'together',
+      kind: 'freeze',
+      start: 8,
+      end: 8,
+      requestedStart: 8,
+      requestedEnd: 8,
+      duration: 1,
+      frameTime: 7.98,
+      frameDuration: 0.04,
+    },
+  ]);
+  const resolved = resolveQuickEditEffectiveState(state).webcam!;
+  expect(quickEditWebcamFrameAt(resolved, 3.98, 12, 4.5)?.time).toBe(4.5);
+  expect(quickEditWebcamFrameAt(resolved, 4.25, 12, 6.25)).toBeNull();
+  expect(quickEditWebcamFrameAt(resolved, 5.5, 12, 7.5)).toMatchObject({
+    time: 7.5,
+    placement,
+  });
+  expect(quickEditWebcamFrameAt(resolved, 7.98, 12, 10.25)?.time).toBe(10);
+  expect(quickEditWebcamFrameAt(resolved, 8.5, 12, 11.5)?.time).toBe(10.5);
+  expect(quickEditWebcamFrameAt(resolved, 10.5, 12, 13.5)).toBeNull();
+  const capture = snapshotQuickEditWebcam(resolved);
+  expect(capture).not.toBe(resolved);
+  expect(quickEditWebcamFrameAt(capture, 3.98, 12, 4.5)?.time).toBe(4.5);
+  expect(quickEditWebcamFrameAt(capture, 5.5, 12, 7.5)).toMatchObject({
+    time: 7.5,
+    placement,
+  });
+  expect(quickEditWebcamFrameAt(capture, 4.25, 12, 6.25)).toBeNull();
+  expect(state.webcam.positions[0]?.time).toBe(7);
 });
 
 it('keeps the camera lane visible when application is disabled and retains its asset', () => {
@@ -1479,7 +1714,7 @@ it('refuses Simple edits whose canonical replay drops authored result-time items
     })
   ).toBeNull();
 
-  // Multi-step plan refuses entire plan when a later step drops an authored held result-time clip.
+  // Multi-step plans can anchor music, but still refuse any Cut covering the hidden hold.
   expect(
     resolveQuickEditSimpleEditPlanConflict({
       mode: 'basic',
@@ -1487,13 +1722,13 @@ it('refuses Simple edits whose canonical replay drops authored result-time items
       source,
       operations: [
         { before: null, after: compatibleCut },
-        { before: hold, after: null },
+        { before: null, after: { ...compatibleCut, id: 'cover-hold', start: 4, end: 5 } },
       ],
     })
-  ).toBe('hidden-advanced-item');
+  ).toBe('hidden-freeze');
 });
 
-it('refuses Simple edits that clip result-domain audio duration while allowing timing shifts', () => {
+it('allows Simple Cuts that retain the whole authored audio even through a hold', () => {
   const source = { duration: 6, width: 1280, height: 720, mimeType: 'video/webm', size: 100 };
   const resultMusic = {
     id: 'music-tail',
@@ -1560,7 +1795,7 @@ it('refuses Simple edits that clip result-domain audio duration while allowing t
     })
   ).toBeNull();
 
-  // Hold-overlapping result audio stays in result time; a cut that clips it is refused in Simple mode.
+  // A tail Cut can hide samples without shortening the authored music clip.
   const hold = {
     id: 'hold-mid',
     kind: 'freeze' as const,
@@ -1592,7 +1827,7 @@ it('refuses Simple edits that clip result-domain audio duration while allowing t
       document: holdDoc,
       source,
     })
-  ).toBe('hidden-advanced-item');
+  ).toBeNull();
   expect(
     resolveQuickEditSimpleEditConflict({
       mode: 'advanced',
@@ -1604,7 +1839,7 @@ it('refuses Simple edits that clip result-domain audio duration while allowing t
     })
   ).toBeNull();
 
-  // Result-domain voiceover duration loss on a hold-overlapping clip is equally refused in Simple mode.
+  // The same non-destructive policy applies to result-domain voiceover.
   const voiceoverDoc = {
     ...holdDoc,
     advancedContent: {
@@ -1632,7 +1867,7 @@ it('refuses Simple edits that clip result-domain audio duration while allowing t
       document: voiceoverDoc,
       source,
     })
-  ).toBe('hidden-advanced-item');
+  ).toBeNull();
 
   // Non-hold shift cut 0-1s anchors cleanly and remains allowed in Simple mode.
   const shiftCut = {

@@ -76,6 +76,8 @@ it('delegates every editing command to the editing dispatcher', () => {
   const options = createOptions();
   const actions = [
     'ignore',
+    'select-all-layers',
+    'suppress-select-all',
     'exit-text-edit',
     'cancel-transient',
     'delete-selection',

@@ -28,13 +28,7 @@ export interface PlaybackRequestState {
 
 type PhaseSetter = (phase: VideoEditorPreviewPhase) => void;
 
-function resolvePlayingPhase(outcome: VideoEditorPreviewPrepareOutcome): VideoEditorPreviewPhase {
-  if (outcome === 'frame-cache-ready') return 'cached-frame-playback';
-  if (outcome === 'video-cache-ready') return 'cached-video-playback';
-  return 'live';
-}
-
-function settleCurrentPlayback(refs: PlaybackRuntimeRefs): number {
+function settleCurrentPlayback(refs: PlaybackRuntimeRefs, presentedTime?: number): number {
   const latest = refs.latestStateRef.current;
   const playback = refs.playbackRef.current;
   const project = latest.project;
@@ -42,14 +36,17 @@ function settleCurrentPlayback(refs: PlaybackRuntimeRefs): number {
     project?.duration ?? latest.currentTime,
     latest.playbackRange?.end ?? Infinity
   );
+  // A stage edit owns the time of its visible pixels, including a subframe of project cadence.
   const time =
-    playback && project
-      ? resolvePlaybackFrameTime(
-          Math.min(limit, resolvePlaybackTickTime(refs.playbackRef, performance.now())),
-          project.duration,
-          project.fps
-        )
-      : latest.currentTime;
+    project && presentedTime !== undefined && Number.isFinite(presentedTime)
+      ? Math.min(project.duration, Math.max(0, presentedTime))
+      : playback && project
+        ? resolvePlaybackFrameTime(
+            Math.min(limit, resolvePlaybackTickTime(refs.playbackRef, performance.now())),
+            project.duration,
+            project.fps
+          )
+        : latest.currentTime;
   refs.previewRuntimeRef.current?.settle(time);
   refs.handlersRef.current.setCurrentTime(time);
   return time;
@@ -58,9 +55,10 @@ function settleCurrentPlayback(refs: PlaybackRuntimeRefs): number {
 export function cancelActivePlaybackRequest(
   refs: PlaybackRuntimeRefs,
   requestRef: MutableRefObject<PlaybackRequestState>,
-  setPhase: PhaseSetter
+  setPhase: PhaseSetter,
+  presentedTime?: number
 ): number {
-  const settledTime = settleCurrentPlayback(refs);
+  const settledTime = settleCurrentPlayback(refs, presentedTime);
   const generation = requestRef.current.generation;
   requestRef.current.abortController?.abort();
   refs.previewRuntimeRef.current?.cancel(generation);
@@ -129,7 +127,7 @@ function completeStart(params: {
   params.refs.handlersRef.current.setCurrentTime(params.time);
   params.refs.handlersRef.current.setPlaying(true);
   beginPlaybackSession(params.refs.playbackRef, params.time);
-  params.setPhase(resolvePlayingPhase(params.outcome));
+  params.setPhase('live');
 }
 
 export function requestPlaybackStart(
@@ -184,7 +182,7 @@ function completeSeek(params: {
     return;
   }
   beginPlaybackSession(params.refs.playbackRef, params.time);
-  params.setPhase(resolvePlayingPhase(params.outcome));
+  params.setPhase('live');
 }
 
 export function requestPlaybackSeek(

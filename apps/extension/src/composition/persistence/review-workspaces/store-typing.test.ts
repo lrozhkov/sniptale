@@ -7,6 +7,7 @@ import {
   replaceLegacyWorkspaceFixture,
 } from './store.test-support';
 import { inspectVideoWorkspace } from './parser';
+import { WORKSPACE_CURRENT_DOCUMENT_ORDINAL } from './storage-format';
 import type { VideoWorkspaceSnapshot } from './contracts';
 
 const harness = vi.hoisted(() => ({ database: vi.fn(), failHead: false }));
@@ -133,8 +134,9 @@ it('publishes two field captures under fresh CAS while replacing only their acti
   const nextRequest = request(first, 'Final', true);
   const final = await saveVideoWorkspaceTyping(nextRequest);
   expect(final.workspace.history).toHaveLength(2);
-  expect(writes).toHaveLength(1);
-  expect(writes[0]).toMatchObject({ ordinal: 2, operation: { id: actionId } });
+  expect(writes).toHaveLength(2);
+  expect(writes[0]).toMatchObject({ ordinal: WORKSPACE_CURRENT_DOCUMENT_ORDINAL });
+  expect(writes[1]).toMatchObject({ ordinal: 2, operation: { id: actionId } });
   expect(rows.get('video_workspace_history')!.get(JSON.stringify([aggregateId, 1]))).toEqual(
     before!.get(JSON.stringify([aggregateId, 1]))
   );

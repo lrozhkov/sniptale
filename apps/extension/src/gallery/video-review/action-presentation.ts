@@ -36,6 +36,7 @@ type PresentationState = Pick<
 export async function changeRecordedActionAudio(
   state: PresentationState &
     Pick<ReturnType<typeof useReviewAdvanced>, 'setActionAudio'> & {
+      drainAdvanced?: (() => Promise<void>) | undefined;
       flushAdvanced(): Promise<void>;
       performAction(action: () => Promise<boolean>): Promise<boolean | undefined>;
     },
@@ -51,7 +52,7 @@ export async function changeRecordedActionAudio(
   }
   try {
     await state.performAction(async () => {
-      await state.flushAdvanced();
+      await (state.drainAdvanced ? state.drainAdvanced() : state.flushAdvanced());
       if (state.busy || state.editing.exporter.phase !== 'idle' || !state.canStart()) return false;
       state.setActionAudio((current) => patchReviewActionAudio(current, targets, patch));
       if ((patch?.enabled === true || patch?.presetId) && state.advanced.ui.mode !== 'advanced') {

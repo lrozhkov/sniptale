@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const { runner } = vi.hoisted(() => ({ runner: vi.fn() }));
 vi.mock('node:util', () => ({ promisify: () => runner }));
 import { provisionQuickPreviewPerformanceFixture } from './quick-preview-performance-fixture';
+import { parseAudioAlignmentSample } from './preview-performance-report';
 
 function validProbe() {
   return {
@@ -201,5 +202,45 @@ describe('performance fixture admission', () => {
       'encoder unavailable'
     );
     expect(await readdir(directory)).toEqual([]);
+  });
+
+  it('validates preview audio alignment JSON payloads and rejects malformed samples', () => {
+    const valid = {
+      group: 'g1',
+      recipe: 'calibration',
+      play: '1',
+      fps: 60,
+      nativeReference: true,
+      observation: {
+        scene: 'calibration',
+        pairs: {
+          original: [{ time: 1, offsetMs: 4.5 }],
+          voiceover: [],
+          music: [],
+        },
+        missing: [{ lane: 'screen', time: 2 }],
+        extra: [{ lane: 'music', elapsedMs: 120 }],
+        unobserved: [3],
+        nativeScreenOffsetsMs: [1.5, 2.5],
+        valid: true,
+      },
+    };
+    expect(parseAudioAlignmentSample(valid)).toEqual(valid);
+    expect(() => parseAudioAlignmentSample(null)).toThrow('Invalid preview audio alignment');
+    expect(() => parseAudioAlignmentSample({ ...valid, fps: 0 })).toThrow(
+      'Invalid preview audio alignment'
+    );
+    expect(() =>
+      parseAudioAlignmentSample({
+        ...valid,
+        observation: { ...valid.observation, scene: 'unknown' },
+      })
+    ).toThrow('Invalid preview audio alignment');
+    expect(() =>
+      parseAudioAlignmentSample({
+        ...valid,
+        observation: { ...valid.observation, pairs: { original: [{ time: 1 }] } },
+      })
+    ).toThrow('Invalid preview audio alignment');
   });
 });

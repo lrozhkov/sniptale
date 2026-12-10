@@ -97,6 +97,26 @@ describe('quick-action raster resources and composition', () => {
     expect(source.close).toHaveBeenCalledOnce();
     expect(header.close).toHaveBeenCalledOnce();
   });
+  it.each([
+    [280, 180],
+    [1800, 1440],
+  ])('composes the original header on a %sx%s capture', async (width, height) => {
+    const input = options();
+    input.dataUrl = sizedRaster(width, height);
+    input.appearance.header = { ...DEFAULT_WINDOW_HEADER, scaleMode: 'original' };
+    const source = { ...bitmap(), width, height };
+    const header = { ...bitmap(), width, height: 86 };
+    decode.mockResolvedValueOnce(source).mockResolvedValueOnce(header);
+    await renderQuickActionAppearance(input);
+    expect(input.renderHeader).toHaveBeenCalledWith(
+      expect.objectContaining({
+        header: expect.objectContaining({ scaleMode: 'original' }),
+        source: { width, height },
+      })
+    );
+    expect(context.drawImage).toHaveBeenCalledWith(header, 0, 0);
+    expect(context.drawImage).toHaveBeenCalledWith(source, 0, 86);
+  });
   it('refuses excessive raster dimensions before allocating any bitmap or canvas', async () => {
     const bytes = Buffer.from(raw.split(',')[1]!, 'base64');
     bytes.writeUInt32BE(10000, 16);

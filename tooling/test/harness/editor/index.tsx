@@ -1,4 +1,6 @@
 import { FabricImage, Group, type FabricObject } from 'fabric';
+import { decodeEditorRasterPixels } from '../../../../apps/extension/src/editor/raster-editing/image-state';
+import { composeRasterRegion } from '../../../../apps/extension/src/editor/raster-editing/pixels';
 import type { RasterSessionSnapshot } from '../../../../apps/extension/src/editor/raster-editing/session';
 import type { EditorDocument } from '../../../../apps/extension/src/features/editor/document/types';
 import { useEffect, useRef } from 'react';
@@ -17,11 +19,20 @@ import '@sniptale/ui/styles/overlays';
 import '../../../../apps/extension/src/features/highlighter/frame-annotation/interaction/styles.css';
 import '../../../../apps/extension/src/composition/frame-annotation-controls/popover/styles.css';
 import '../../../../apps/extension/src/composition/frame-annotation-controls/frame/styles.css';
+import '../../../../apps/extension/src/composition/frame-annotation-controls/callout/styles.css';
 import { EDITOR_BOOTSTRAP_EVENT } from '@sniptale/ui/branding';
 import type { EditorBootstrapPayload } from '../../../../apps/extension/src/workflows/editor/bootstrap';
 import { initializeAppTheme } from '../../../../apps/extension/src/ui/theme/index';
 import { useEditorController } from '../../../../apps/extension/src/editor/application/controller-context';
+import {
+  createFrameAnnotationProxy,
+  synchronizeFrameAnnotationAutoStepBadges,
+} from '../../../../apps/extension/src/editor/frame-annotation/proxy';
 import { EditorPage } from '../../../../apps/extension/src/editor/shell/page';
+import {
+  createDefaultFrameCallout,
+  createDefaultFrameStepBadge,
+} from '../../../../apps/extension/src/features/highlighter/frame-annotation/defaults';
 import { normalizeBrowserFrameState } from '../../../../apps/extension/src/features/editor/document/constants';
 import { type BrowserFrameState } from '../../../../apps/extension/src/features/editor/document/types';
 import { useEditorStore } from '../../../../apps/extension/src/editor/state/useEditorStore';
@@ -38,6 +49,12 @@ declare global {
       exportDocument: () => EditorDocument;
       loadDocument: (document: EditorDocument) => Promise<void>;
       getRasterSnapshot: () => RasterSessionSnapshot | null;
+      readRasterPixel: (
+        x: number,
+        y: number,
+        kind?: 'source' | 'visibility' | 'crop',
+        id?: string
+      ) => Promise<number[]>;
       getSceneProjection: () => {
         viewport: number[];
         width: number;
@@ -129,6 +146,87 @@ function HarnessBrowserFrameAutoApply(props: { browserFrame: BrowserFrameState |
   return null;
 }
 
+function HarnessAnnotationsAutoSeed() {
+  const controller = useEditorController();
+  const imageData = useEditorStore((state) => state.imageData);
+  const seededRef = useRef(false);
+
+  useEffect(() => {
+    const seed = new URLSearchParams(window.location.search).get('seed');
+    if (seed !== 'annotations' || !imageData || seededRef.current) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      const canvas = controller.canvas;
+      if (!canvas || seededRef.current) return;
+      seededRef.current = true;
+      const callout = createDefaultFrameCallout();
+      callout.content = { titleText: 'Frame Note', bodyHtml: 'Verify border and callout settings' };
+      const standaloneCallout = createDefaultFrameCallout();
+      standaloneCallout.content = {
+        titleText: 'Comment',
+        bodyHtml: 'Standalone callout annotation',
+      };
+      const proxies = [
+        createFrameAnnotationProxy({
+          frame: {
+            id: 'seed-frame-1',
+            x: 80,
+            y: 64,
+            width: 320,
+            height: 150,
+            effectMode: 'border',
+            callout,
+            stepBadge: createDefaultFrameStepBadge(),
+          },
+          ordering: 0,
+          label: 'Frame 1',
+        }),
+        createFrameAnnotationProxy({
+          frame: {
+            id: 'seed-callout-1',
+            annotationKind: 'callout',
+            x: 460,
+            y: 96,
+            width: 180,
+            height: 72,
+            callout: standaloneCallout,
+          },
+          ordering: 1,
+          label: 'Callout 1',
+        }),
+        createFrameAnnotationProxy({
+          frame: {
+            id: 'seed-step-1',
+            annotationKind: 'step-badge',
+            x: 680,
+            y: 120,
+            width: 36,
+            height: 36,
+            stepBadge: createDefaultFrameStepBadge(),
+          },
+          ordering: 2,
+          label: 'Step 2',
+        }),
+      ];
+      for (const proxy of proxies) {
+        controller.prepareObject(proxy);
+        proxy.set({ selectable: false, evented: false, hasBorders: false, hasControls: false });
+        canvas.add(proxy);
+      }
+      synchronizeFrameAnnotationAutoStepBadges(canvas.getObjects());
+      canvas.requestRenderAll();
+      controller.commitHistory();
+      controller.syncRuntimeState();
+    }, 60);
+
+    return () => window.clearTimeout(timer);
+  }, [controller, imageData]);
+
+  return null;
+}
+
 function HarnessEditorBootstrapDispatch({ payload }: { payload: EditorBootstrapPayload }) {
   useEffect(() => {
     const bootstrapTimeout = window.setTimeout(() => {
@@ -173,6 +271,30 @@ function HarnessEditorDebugBridge() {
       getRasterSnapshot: () => {
         const snapshot = controller.getRasterRuntime()?.getSnapshot();
         return snapshot ? structuredClone(snapshot) : null;
+      },
+      readRasterPixel: async (x, y, kind = 'source', id) => {
+        const runtime = controller.getRasterRuntime();
+        const targetId =
+          id ??
+          runtime?.getSnapshot().targetId ??
+          getCanvasObjects(controller).find((object) => object.sniptaleType === 'source-image')
+            ?.sniptaleId;
+        const target = targetId ? runtime?.adapter.resolveById(targetId) : null;
+        if (!target) throw new Error('Raster test target is unavailable');
+        const pixels = await decodeEditorRasterPixels(target.metadata);
+        if (kind === 'visibility') {
+          const value = pixels.visibility?.[y * pixels.width + x] ?? 255;
+          return [value, value, value, 255];
+        }
+        const crop = target.metadata.sniptaleRasterState.crop;
+        return [
+          ...composeRasterRegion(pixels, {
+            x: x + (kind === 'crop' ? crop.x : 0),
+            y: y + (kind === 'crop' ? crop.y : 0),
+            width: 1,
+            height: 1,
+          }),
+        ];
       },
       getSceneProjection: () => {
         const canvas = controller.canvas;
@@ -241,6 +363,7 @@ void harnessReady.then(async () => {
                   <HarnessEditorBootstrapDispatch payload={bootstrapPayload} />
                 ) : null}
                 <HarnessEditorDebugBridge />
+                <HarnessAnnotationsAutoSeed />
                 {autoApplyBrowserFrame ? (
                   <HarnessBrowserFrameAutoApply browserFrame={harnessBrowserFrame} />
                 ) : null}

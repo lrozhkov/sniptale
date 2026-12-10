@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createReviewSessionRuntime } from './runtime';
 import { createBrowserAnnotationSession } from '../../parser/page-preparation/annotations/session';
 import type { ReviewSessionPreview } from './controller';
@@ -426,4 +426,179 @@ it('retains a captured preview while only the review comment changes', async () 
   );
   expect(ctx.runtime.getSnapshot().records[0]!.preview).toEqual(preview);
   expect(ctx.ports.capture).toHaveBeenCalledTimes(1);
+});
+
+it('caches availability across panel open and drag for 50 comments and updates on mutation/action', async () => {
+  const ctx = setup();
+  const annotations = createBrowserAnnotationSession();
+  const targets = Array.from({ length: 50 }, (_, index) => {
+    const button = document.createElement('button');
+    button.id = `target-${index + 1}`;
+    return button;
+  });
+  const missing = new Set<number>();
+  const entries50 = targets.map((_, index) => ({
+    id: `12345678-1234-4234-8234-${String(index + 1).padStart(12, '0')}`,
+    unavailable: false,
+    record: {
+      ...record(pageA, `Comment ${index + 1}`),
+      annotationId: index + 1,
+      creationOrder: index + 1,
+      markerNumber: index + 1,
+      evidence: {
+        ...record(pageA).evidence,
+        locator: `#target-${index + 1}`,
+        targetSelector: `button#target-${index + 1}`,
+      },
+    },
+  }));
+  const resolve = vi.fn((item: ReturnType<typeof record>) =>
+    item.evidence.pageUrl === pageA && !missing.has(item.annotationId)
+      ? (targets[item.annotationId - 1] ?? null)
+      : null
+  );
+  ctx.ports.request.mockImplementationOnce(async (request) => ({
+    ...ctx.ready(request),
+    payload: JSON.stringify({ ...ctx.initial, entries: entries50 }),
+  }));
+  const runtime = createReviewSessionRuntime({
+    ...ctx.ports,
+    annotations,
+    resolve,
+    clearTargets: async () => {
+      annotations.clearAllDesignReview();
+    },
+  });
+  try {
+    await runtime.open();
+    expect(runtime.getSnapshot().records).toHaveLength(50);
+    expect(runtime.getSnapshot().records.every((entry) => !entry.unavailable)).toBe(true);
+
+    // Opening, closing, and dragging the panel must NOT trigger DOM resolve calls.
+    resolve.mockClear();
+    runtime.setPanelOpen(false);
+    runtime.setPanelOpen(true);
+    for (let step = 0; step < 10; step++) {
+      runtime.setPosition({ x: 60 + step * 5, y: 100 + step * 3 });
+    }
+    expect(resolve).not.toHaveBeenCalled();
+
+    // DOM mutation invalidation via refreshTargets() updates only when availability changes.
+    const listener = vi.fn();
+    runtime.subscribe(listener);
+    missing.add(25);
+    runtime.refreshTargets();
+    expect(runtime.getSnapshot().records[24]?.unavailable).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+    runtime.refreshTargets();
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // Explicit openRecord resolves the requested target live without resolving all 50.
+    resolve.mockClear();
+    missing.add(10);
+    expect(await runtime.openRecord(entries50[9]!.id)).toBe(false);
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot().records[9]?.unavailable).toBe(true);
+
+    // Atomic Clear All for 50 comments publishes once to annotations and resets markers to 1.
+    const annotationListener = vi.fn();
+    annotations.subscribe(annotationListener);
+    await runtime.clear();
+    expect(annotationListener).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot().records).toEqual([]);
+    expect(annotations.captureSnapshot().nextMarkerNumber).toBe(1);
+  } finally {
+    runtime.dispose();
+  }
+});
+
+it('avoids multi-page marker duplicates and resets to 1 when all pages empty', async () => {
+  const ctx = setup();
+  const annotations = createBrowserAnnotationSession();
+  let page = pageA;
+  const targetA1 = document.createElement('button');
+  const targetA2 = document.createElement('button');
+  const targetB1 = document.createElement('button');
+  ctx.ports.request.mockImplementationOnce(async (request) => ({
+    ...ctx.ready(request),
+    payload: JSON.stringify({
+      ...ctx.initial,
+      entries: [
+        {
+          id: '12345678-1234-4234-8234-000000000001',
+          unavailable: false,
+          record: { ...record(pageA, 'A1'), annotationId: 1, creationOrder: 1, markerNumber: 1 },
+        },
+        {
+          id: '12345678-1234-4234-8234-000000000002',
+          unavailable: false,
+          record: {
+            ...record(pageA, 'A2'),
+            annotationId: 2,
+            creationOrder: 2,
+            markerNumber: 2,
+            evidence: { ...record(pageA).evidence, locator: '#a2', targetSelector: 'button#a2' },
+          },
+        },
+      ],
+    }),
+  }));
+  const runtime = createReviewSessionRuntime({
+    ...ctx.ports,
+    annotations,
+    pageUrl: () => page,
+    resolve: (item) => {
+      if (item.evidence.pageUrl !== page) return null;
+      if (page === pageA) return item.annotationId === 1 ? targetA1 : targetA2;
+      return targetB1;
+    },
+    removeTarget: (target) => {
+      annotations.clearDesignReview(target);
+    },
+  });
+  try {
+    await runtime.open();
+    page = pageB;
+    runtime.navigatePage();
+
+    // Creating on Page B starts at #3; deleting #3 empties Page B but keeps floor at 3.
+    expect(
+      annotations.setComment({
+        target: targetB1,
+        evidence: record(pageB).evidence,
+        comment: 'B1',
+      })
+    ).toBe(3);
+    runtime.changed();
+    const bEntry = runtime
+      .getSnapshot()
+      .records.find((entry) => entry.record.evidence.pageUrl === pageB)!;
+    await runtime.deleteRecord(bEntry.id);
+    expect(
+      annotations.setComment({
+        target: targetB1,
+        evidence: record(pageB).evidence,
+        comment: 'B1 recreated',
+      })
+    ).toBe(3);
+    runtime.changed();
+    const markers = runtime.getSnapshot().records.map((entry) => entry.record.markerNumber);
+    expect(markers).toEqual([1, 2, 3]);
+    expect(new Set(markers).size).toBe(3);
+
+    // Deleting every remaining entry across all pages resets numbering to 1.
+    for (const entry of [...runtime.getSnapshot().records]) {
+      await runtime.deleteRecord(entry.id);
+    }
+    expect(runtime.getSnapshot().records).toEqual([]);
+    expect(
+      annotations.setComment({
+        target: targetB1,
+        evidence: record(pageB).evidence,
+        comment: 'Fresh #1',
+      })
+    ).toBe(1);
+  } finally {
+    runtime.dispose();
+  }
 });

@@ -102,9 +102,10 @@ it('does not request an initial mode choice for an existing project without the 
 
 it('opens legacy workspaces with advanced defaults and persists explicit replacement', async () => {
   const opened = await openVideoWorkspace(id, source);
-  expect(parseVideoWorkspace({ ...opened.workspace, advanced: undefined })?.advanced).toEqual(
-    createQuickEditAdvancedState()
-  );
+  const { baseline: _baseline, ...legacyWorkspace } = opened.workspace;
+  expect(
+    parseVideoWorkspace({ ...legacyWorkspace, formatVersion: 3, advanced: undefined })?.advanced
+  ).toEqual(createQuickEditAdvancedState());
   const advanced = {
     ...createQuickEditAdvancedState(),
     ui: {

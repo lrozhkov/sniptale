@@ -4,8 +4,10 @@ import {
   sameEffectRuntimeIdentity,
 } from '../../contracts/effect-runtime/identity';
 import type {
+  EffectRuntimeCommandResult,
   EffectRuntimeFrameFailure,
   EffectRuntimeFrameResult,
+  EffectRuntimeModelPreparationResult,
   EffectRuntimeRendererResetCode,
   EffectRuntimeSceneResult,
   EffectRuntimeStartupFailureCode,
@@ -26,12 +28,12 @@ import {
 } from './worker-startup';
 
 interface WorkerOptions {
-  onReset?(cause: EffectRuntimeRendererResetCode, unavailable?: boolean): void;
+  onReset?(cause: EffectRuntimeRendererResetCode, unavailable?: boolean, advisory?: true): void;
   timeoutMs?: number;
   workerFactory(): EffectRuntimeWorkerLike;
 }
 interface EffectRuntimeWorkerLease {
-  onReset?(cause: EffectRuntimeRendererResetCode, unavailable?: boolean): void;
+  onReset?: WorkerOptions['onReset'];
   startup: EffectRuntimeWorkerStartup | null;
   unavailable: boolean;
   startupFailure?: EffectRuntimeStartupFailureCode;
@@ -51,6 +53,11 @@ interface EffectRuntimeWorkerSession {
     output: 'gpu-scene',
     admit?: () => boolean
   ): Promise<EffectRuntimeSceneResult>;
+  execute(
+    request: EffectRuntimeWorkerMessage,
+    output: 'model',
+    admit?: () => boolean
+  ): Promise<EffectRuntimeModelPreparationResult>;
 }
 
 function startupRefusal(
@@ -118,11 +125,17 @@ export function createEffectRuntimeWorkerSession(
   ): Promise<EffectRuntimeSceneResult>;
   function execute(
     request: EffectRuntimeWorkerMessage,
-    output: 'bitmap' | 'gpu-scene' = 'bitmap',
+    output: 'model',
     admit?: () => boolean
-  ): Promise<EffectRuntimeSceneResult> {
+  ): Promise<EffectRuntimeModelPreparationResult>;
+  function execute(
+    request: EffectRuntimeWorkerMessage,
+    output: 'bitmap' | 'gpu-scene' | 'model' = 'bitmap',
+    admit?: () => boolean
+  ): Promise<EffectRuntimeCommandResult> {
     const operation = queue.then(() => {
-      if (!admit || admit()) return startWorkerOperation(request, options, lease, false, output);
+      if (!admit || admit())
+        return startWorkerOperation(request, options, lease, false, output, admit);
       closeEffectRuntimeWorkerRequestBitmaps(request);
       return {
         result: Promise.resolve(createEffectRuntimeFailure(request, 'stale')),
@@ -166,18 +179,20 @@ function startWorkerOperation(
   options: WorkerOptions,
   lease: EffectRuntimeWorkerLease,
   terminateAfterResult: boolean,
-  output: 'bitmap' | 'gpu-scene'
-): { result: Promise<EffectRuntimeSceneResult>; drained: Promise<void> };
+  output: 'bitmap' | 'gpu-scene' | 'model',
+  admit?: () => boolean
+): { result: Promise<EffectRuntimeCommandResult>; drained: Promise<void> };
 function startWorkerOperation(
   original: EffectRuntimeWorkerMessage,
   options: WorkerOptions,
   lease: EffectRuntimeWorkerLease,
   terminateAfterResult: boolean,
-  _output: 'bitmap' | 'gpu-scene' = 'bitmap'
+  output: 'bitmap' | 'gpu-scene' | 'model' = 'bitmap',
+  admit?: () => boolean
 ) {
-  let publish!: (result: EffectRuntimeSceneResult) => void;
+  let publish!: (result: EffectRuntimeCommandResult) => void;
   let releaseDrain!: () => void;
-  const result = new Promise<EffectRuntimeSceneResult>((resolve) => {
+  const result = new Promise<EffectRuntimeCommandResult>((resolve) => {
     publish = resolve;
   });
   const drained = new Promise<void>((resolve) => {
@@ -197,7 +212,10 @@ function startWorkerOperation(
   const checkDrain = () => {
     if (settled) releaseDrain();
   };
-  const finish = (value: EffectRuntimeSceneResult, resetCause?: EffectRuntimeRendererResetCode) => {
+  const finish = (
+    value: EffectRuntimeCommandResult,
+    resetCause?: EffectRuntimeRendererResetCode
+  ) => {
     if (settled) {
       closeEffectRuntimeWorkerResponse(value);
       return;
@@ -212,7 +230,10 @@ function startWorkerOperation(
       if (terminateAfterResult || resetCause !== undefined) {
         worker.terminate();
         if (lease.startup?.worker === worker) lease.startup = null;
-        if (resetCause !== undefined) lease.onReset?.(resetCause);
+        if (resetCause !== undefined) {
+          if (output === 'model') lease.onReset?.(resetCause, undefined, true);
+          else lease.onReset?.(resetCause);
+        }
       }
     }
     publish(value);
@@ -265,6 +286,7 @@ function startWorkerOperation(
     }
     if (
       !hasExpectedEffectRuntimeAcknowledgement(request, response) ||
+      (response.kind !== 'error' && (response.kind === 'model-ready') !== (output === 'model')) ||
       (response.kind === 'frame' &&
         (response.width !== request.renderWidth || response.height !== request.renderHeight)) ||
       !matchesEffectRuntimeRetryInputs(request.inputFrames, response)
@@ -276,6 +298,10 @@ function startWorkerOperation(
     finish(response);
   };
   const start = (readyWorker: EffectRuntimeWorkerLike) => {
+    if (admit && !admit()) {
+      finish(createEffectRuntimeFailure(original, 'stale'));
+      return;
+    }
     worker = readyWorker;
     worker.onerror = () => fail('crashed');
     worker.onmessageerror = () => fail('malformed');
@@ -284,9 +310,11 @@ function startWorkerOperation(
     timeout = setTimeout(() => fail('timeout'), timeoutMs);
     send(request);
   };
+  const startupFailure = () =>
+    output === 'model' ? startupRefusal(original) : takeUnavailableFailure(lease, original);
   try {
     if (lease.unavailable) {
-      finish(takeUnavailableFailure(lease, original));
+      finish(startupFailure());
       return { result, drained };
     }
     const startup = ensureWorkerStartup(lease, options, !terminateAfterResult);
@@ -294,14 +322,15 @@ function startWorkerOperation(
     else {
       void startup.result.then((result) => {
         if (result === 'ready') start(startup.worker);
-        else if (lease.unavailable) finish(takeUnavailableFailure(lease, original));
+        else if (lease.unavailable) finish(startupFailure());
         else fail(result === 'initializationFailed' ? 'crashed' : result);
       });
     }
   } catch {
     if (!worker && !terminateAfterResult) {
       lease.unavailable = true;
-      finish(startupRefusal(original, 'crashed'));
+      lease.startupFailure = 'crashed';
+      finish(startupFailure());
     } else fail('crashed');
     if (!worker) lease.onReset?.('crashed');
   }

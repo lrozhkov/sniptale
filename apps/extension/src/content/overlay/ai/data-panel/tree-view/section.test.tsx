@@ -110,7 +110,7 @@ describe('TreeSection', () => {
       'sniptale-tree-row-selected'
     );
     expect(button?.getAttribute('title')).toBe('aiModal.collapseTitle');
-    expect(treeRenderProps.toggleSelected).toHaveBeenCalledWith('section-1');
+    expect(treeRenderProps.toggleSelected).toHaveBeenCalledWith('section-1', false);
     expect(treeRenderProps.toggleExpanded).toHaveBeenNthCalledWith(1, 'section-1');
     expect(treeRenderProps.toggleExpanded).toHaveBeenNthCalledWith(2, 'section-1');
     expect(childrenMock).toHaveBeenCalledWith({ section, treeRenderProps });

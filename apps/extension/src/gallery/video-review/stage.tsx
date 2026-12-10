@@ -119,6 +119,10 @@ type ReviewStageProps = {
     | {
         preferences: QuickPreviewPreferences;
         playing: boolean;
+        preparingPlayback?: boolean;
+        registerVisualStart?: NonNullable<
+          Parameters<typeof useStagePresentation>[0]['preview']
+        >['registerVisualStart'];
         onPresentationActive?: (sourceIdentity: string, active: boolean) => void;
         onDecodedSurfaceOwnership?: NonNullable<
           Parameters<typeof useStagePresentation>[0]['preview']
@@ -140,7 +144,11 @@ type ReviewStageProps = {
       }
     | undefined;
   outerFadePlan?: PresentationSequencePlan | undefined;
-  watermark?: Omit<Parameters<typeof ReviewWatermarkOverlay>[0], 'output'> | undefined;
+  watermark?:
+    | (Omit<Parameters<typeof ReviewWatermarkOverlay>[0], 'output'> & {
+        pending?: boolean | undefined;
+      })
+    | undefined;
   keyCues?: readonly import('../../features/video/review/key-animation').ReviewKeyCue[] | undefined;
   clickCues?: readonly ReviewClickCue[] | undefined;
   webcam?: ReviewWebcamStageBinding | undefined;
@@ -518,7 +526,8 @@ export function ReviewStage(props: ReviewStageProps) {
     geometrySource,
   ]);
   const manual = presentation.active && presentation.status.actualRaster !== null;
-  const header = useStageHeader(representedProps, sceneLayout);
+  // The manual front owns local artwork. Retain the native base header for a handoff.
+  const header = useStageHeader(manual ? props : representedProps, manual ? null : sceneLayout);
   const { motion, projection } = reviewStageProjections(
     representedProps,
     sceneLayout,
@@ -607,7 +616,7 @@ export function ReviewStage(props: ReviewStageProps) {
               ) : null}
               {props.watermark && (
                 <ReviewWatermarkOverlay
-                  {...props.watermark}
+                  {...reviewWatermarkOverlayProps(props.watermark)}
                   output={watermarkOutput}
                   manual={manual ? presentation.watermarkManual : undefined}
                 />
@@ -1132,6 +1141,11 @@ function ReviewStageComments(props: {
       onMove={props.comments.onMove}
     />
   );
+}
+
+function reviewWatermarkOverlayProps(watermark: NonNullable<ReviewStageProps['watermark']>) {
+  const { pending: _pending, ...overlay } = watermark;
+  return overlay;
 }
 
 function reviewBackgroundPlaneProps(props: ReviewStageProps) {

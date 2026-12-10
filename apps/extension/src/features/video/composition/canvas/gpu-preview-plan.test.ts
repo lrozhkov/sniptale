@@ -336,6 +336,34 @@ it('tracks lazily-created staticFilterFrames aliases, group dedup, GL membership
   });
 });
 
+it('plans one physical native raster for all materialized consumers without changing filter coordinates', () => {
+  const f = fixture();
+  const frame = f.video.source as VideoFrame;
+  const imageFilters = {
+    stack: { version: 1 as const, filters: [createSourceImageFilter('blur', 'blur')] },
+    logical: { width: 64, height: 56 },
+  };
+  const filtered = { ...f.video, imageFilters };
+  const request = {
+    ...f.request,
+    layers: [filtered, { ...filtered, rect: { ...filtered.rect, x: 2 } }],
+    sourceRasterPixelLimit: 32 * 28,
+  };
+  const planned = validateGpuPreviewFrame(request, 8192);
+  expect(planned.nativeRasters.get(frame)).toEqual({ width: 32, height: 28 });
+  expect(planned.imageFilters.get(filtered)?.logical).toEqual(imageFilters.logical);
+  expect(validateGpuPreviewFrame(f.request, 8192).nativeRasters.size).toBe(0);
+
+  // A native RGB consumer without pixel effects still requires its original extent.
+  Object.assign(frame, {
+    codedWidth: 64,
+    codedHeight: 64,
+    visibleRect: { x: 0, y: 0, width: 64, height: 56 },
+  });
+  const mixed = validateGpuPreviewFrame({ ...request, layers: [filtered, f.video] }, 8192);
+  expect(mixed.nativeRasters.get(frame)).toEqual({ width: 64, height: 56 });
+});
+
 it('validates private spotlight-dim sources and accounts for compact aperture input bytes', () => {
   const region = { x: 4, y: 6, width: 16, height: 12 };
   const aperture = { width: 64, height: 36 } as HTMLCanvasElement;
@@ -363,6 +391,48 @@ it('validates private spotlight-dim sources and accounts for compact aperture in
   );
   expect(plan.hasSpotlightDim).toBe(true);
   expect(gpuPreviewTextureBytes([spotlightLayer])).toBe(64 * 36 * 4 + 16 * 12 * 4);
+
+  const cache = { key: 'independent-aperture', revision: {} };
+  const cropped = (crop: typeof region): GpuPreviewLayer => ({
+    ...spotlightLayer,
+    source: {
+      ...source,
+      apertureCrop: { region: crop, cache },
+      ...buildSpotlightCoverageTable(0.6, 1, region, { openingCrop: crop }),
+    },
+  });
+  const footprint = { x: 8, y: 8, width: 7, height: 6 };
+  const firstCrop = cropped(footprint);
+  const secondCrop = cropped(footprint);
+  const request = {
+    output: { width: 64, height: 36 },
+    logical: { width: 64, height: 36 },
+    signal: new AbortController().signal,
+  };
+  expect(
+    validateGpuPreviewFrame({ ...request, layers: [firstCrop, secondCrop] }, 8192).retainedKeys.has(
+      cache.key
+    )
+  ).toBe(true);
+  expect(gpuPreviewTextureBytes([firstCrop, secondCrop])).toBe(2 * 64 * 36 * 4 + 7 * 6 * 4);
+  expect(() =>
+    validateGpuPreviewFrame(
+      {
+        ...request,
+        layers: [firstCrop, cropped({ ...footprint, x: 10 })],
+      },
+      8192
+    )
+  ).toThrow('conflicting sources');
+  expect(() =>
+    validateGpuPreviewFrame(
+      {
+        ...request,
+        layers: [cropped({ ...footprint, width: 64 })],
+      },
+      8192
+    )
+  ).toThrow('spotlight source');
 
   const lostAperture: GpuPreviewSpotlightDimSource = {
     ...source,

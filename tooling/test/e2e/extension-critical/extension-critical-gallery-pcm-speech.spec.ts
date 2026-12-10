@@ -208,8 +208,8 @@ for (const variant of [
       const selector = voice.locator('.sniptale-ai-model-selector-trigger');
       await activate(selector);
       const menu = voice.locator('.sniptale-dropdown-menu');
-      await menu.getByRole('textbox').fill('Alternate');
-      const choice = menu.getByRole('button', { name: 'Alternate speech', exact: true });
+      await menu.getByRole('combobox').fill('Alternate');
+      const choice = menu.getByRole('option', { name: 'Alternate speech', exact: true });
       await choice.focus();
       await choice.press('Enter');
       await expect(selector).toContainText('Alternate speech');
@@ -238,8 +238,8 @@ for (const variant of [
         });
         await expect(selector).toBeInViewport();
         await activate(selector);
-        await expect(menu.getByRole('textbox')).toBeVisible();
-        await menu.getByRole('textbox').press('Escape');
+        await expect(menu.getByRole('combobox')).toBeVisible();
+        await menu.getByRole('combobox').press('Escape');
         await page.screenshot({
           path: info.outputPath('gallery-narrow-choice.png'),
           fullPage: false,

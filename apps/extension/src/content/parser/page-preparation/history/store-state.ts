@@ -25,6 +25,8 @@ type OpenTransaction = {
   scope: PagePreparationChangeScope;
   before: PagePreparationSessionSnapshot;
   domBatch: PageDomMutationBatch | null;
+  exclusive?: boolean;
+  stagedAfter?: PagePreparationSessionSnapshot | null;
 };
 
 export type HistoryListener = () => void;
@@ -63,6 +65,18 @@ export function getPagePreparationHistoryDomain(
   scope: PagePreparationChangeScope
 ): PagePreparationHistoryDomain {
   return scope === 'drawing' || scope === 'annotation' ? scope : 'page-editing';
+}
+
+export function hasExclusiveTransaction(
+  state: HistoryStoreRuntimeState,
+  scope?: PagePreparationChangeScope
+): boolean {
+  for (const transaction of state.transactions.values()) {
+    if (transaction.exclusive && (scope === undefined || transaction.scope === scope)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Scoped Undo cannot cross a pending factual recovery, even after later commits. */

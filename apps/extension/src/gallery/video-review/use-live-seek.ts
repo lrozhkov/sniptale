@@ -21,71 +21,148 @@ import { resolveReviewOutputProfile } from '../../workflows/video-review/render-
 import type { QuickPreviewPreferences } from '../../features/video/preview/quick-preferences';
 import type { LoadedReview } from './use-session';
 import type { useReviewEditorState } from './use-editor-state';
+import {
+  createReviewPreviewPresentation,
+  ReviewObsoletePresentation,
+} from '../../workflows/video/preview-presentation';
+import { resolveGalleryPreviewRollout } from './preview-rollout';
 
 type Frame = Pick<
-  Awaited<ReturnType<Awaited<ReturnType<typeof createReviewPresentationMain>>['renderAtTime']>>,
+  Awaited<
+    ReturnType<Awaited<ReturnType<typeof createReviewPresentationMain>>['renderAdvisoryAtTime']>
+  >,
   'canvas' | 'release'
 >;
-type Renderer = { renderAtTime(time: number): Promise<Frame>; dispose(): void };
+type Renderer = {
+  renderAtTime(time: number, signal: AbortSignal): Promise<Frame>;
+  dispose(): void;
+};
 
-/** Advisory seeking owns one decoder job and only the newest pending time; it never drives transport. */
+/** Advisory samples use the presentation scheduler without driving the transport clock. */
 export function createReviewLiveSeekQueue(
   open: (signal: AbortSignal) => Promise<Renderer>,
-  present: (frame: Frame, time: number) => void,
+  present: (frame: Frame, time: number) => boolean | void,
   clear: () => void
 ) {
   const controller = new AbortController();
   let renderer: Renderer | null = null;
-  let pending: { time: number; revision: number } | null = null;
-  let revision = 0;
-  let running = false;
+  let opening: Promise<Renderer> | null = null;
+  let pass = 0;
+  let previous: number | null = null;
+  let direction = 0;
   let disposed = false;
-  const pump = async () => {
-    if (running || disposed || !pending) return;
-    running = true;
-    try {
+  let nextTick = 0;
+  const ticks = new Set<number>();
+  const scheduler = createReviewPreviewPresentation<
+    number,
+    Renderer,
+    number,
+    { frame: Frame; retained: boolean }
+  >({
+    coalescePausedSamples: true,
+    allowImmediateInteractionFrames: true,
+    // Pointer events provide demand; no continuous playback clock is needed.
+    requestTick(callback) {
+      const id = ++nextTick;
+      ticks.add(id);
+      queueMicrotask(() => {
+        if (ticks.delete(id)) callback();
+      });
+      return id;
+    },
+    cancelTick(id) {
+      ticks.delete(id);
+    },
+    now: () => performance.now(),
+    sampleTime: (request) => request?.time ?? 0,
+    async prepare() {
       if (!renderer) {
-        const opened = await open(controller.signal);
-        if (disposed) {
-          opened.dispose();
-          return;
+        if (!opening) {
+          const pending: Promise<Renderer> = open(controller.signal).then(
+            (opened) => {
+              if (opening === pending) opening = null;
+              if (disposed) {
+                opened.dispose();
+                throw new ReviewObsoletePresentation();
+              }
+              renderer = opened;
+              return opened;
+            },
+            (error) => {
+              if (opening === pending) opening = null;
+              throw error;
+            }
+          );
+          opening = pending;
         }
-        renderer = opened;
+        await opening;
       }
-      while (pending && !disposed) {
-        const request = pending;
-        pending = null;
-        const frame = await renderer.renderAtTime(request.time);
-        try {
-          if (!disposed && request.revision === revision) present(frame, request.time);
-        } finally {
-          frame.release();
-        }
-      }
-    } catch {
+      if (disposed || !renderer) throw new ReviewObsoletePresentation();
+      return { value: renderer, release() {} };
+    },
+    capture(_renderer, time) {
+      return { value: time, release() {} };
+    },
+    async render(owner, time, _request, signal) {
+      const frame = await owner.renderAtTime(time, signal);
+      const value = { frame, retained: false };
+      return {
+        value,
+        release: () => {
+          if (!value.retained) frame.release();
+        },
+      };
+    },
+    publish(value, request) {
+      value.retained = present(value.frame, request.time) === true;
+    },
+    onError() {
       renderer?.dispose();
       renderer = null;
-      pending = null;
+      previous = null;
+      direction = 0;
+      pass++;
       if (!disposed) clear();
-    } finally {
-      running = false;
-      if (pending && !disposed) void pump();
-    }
+    },
+  });
+  const update = (time: number | null) => {
+    scheduler.update({
+      scene: pass,
+      generation: String(pass),
+      visible: time !== null,
+      playing: false,
+      interacting: false,
+      frameRate: null,
+      detailedPaused: false,
+      pausedTime: time ?? 0,
+    });
   };
   return {
     request(time: number | null) {
       if (disposed) return;
-      const next = ++revision;
-      pending =
-        time !== null && Number.isFinite(time) && time >= 0 ? { time, revision: next } : null;
-      if (pending) void pump();
-      else clear();
+      if (time === null || !Number.isFinite(time) || time < 0) {
+        if (previous === null) return;
+        previous = null;
+        direction = 0;
+        pass++;
+        update(null);
+        clear();
+        return;
+      }
+      if (previous !== null) {
+        const next = Math.sign(time - previous);
+        if (next !== 0) {
+          if (direction !== 0 && next !== direction) pass++;
+          direction = next;
+        }
+      }
+      previous = time;
+      update(time);
     },
     dispose() {
       if (disposed) return;
       disposed = true;
-      pending = null;
-      ++revision;
+      scheduler.dispose();
       controller.abort();
       renderer?.dispose();
       renderer = null;
@@ -109,7 +186,7 @@ type LiveSeekState = {
   keyCues: EditorState['keyCues'];
   clickCues: EditorState['clickCues'];
 };
-type LiveSeekResource = Pick<LoadedReview, 'file' | 'telemetry' | 'historyProject'> & {
+type LiveSeekResource = Pick<LoadedReview, 'file' | 'url' | 'telemetry' | 'historyProject'> & {
   session: Pick<LoadedReview['session'], 'readAnnotationResource'>;
 };
 
@@ -125,33 +202,76 @@ export function useReviewLiveSeek(
   const [localEnabled, setLocalEnabled] = useState(true);
   const enabled = preference?.enabled ?? localEnabled;
   const setEnabled = preference?.onChange ?? setLocalEnabled;
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const host = useRef<HTMLDivElement>(null);
+  const front = useRef<Frame | null>(null);
   const queue = useRef<ReturnType<typeof createReviewLiveSeekQueue> | null>(null);
-  const [presented, setPresented] = useState<{
+  const shown = useRef<{
     input: object;
     anchor: number | null;
     time: number;
   } | null>(null);
-  const shown = useRef<typeof presented>(null);
   const mainFrame = useRef<{ resource: LiveSeekResource; time: number } | null>(null);
   const handoff = useRef<{
-    frame: NonNullable<typeof presented>;
+    frame: NonNullable<typeof shown.current>;
     target: number | null;
     resource: LiveSeekResource;
   } | null>(null);
-  const latest = useRef({ time: state.resultTime, enabled, blocked, resource });
-  latest.current = { time: state.resultTime, enabled, blocked, resource };
+  const latest = useRef<{
+    time: number | null;
+    enabled: boolean;
+    blocked: boolean;
+    resource: LiveSeekResource;
+    input: object | null;
+  }>({ time: state.resultTime, enabled, blocked, resource, input: null });
+  const visibilityListeners = useRef(new Set<() => void>());
+  const lastVisible = useRef(false);
+  const computeVisible = useCallback(() => {
+    const presented = shown.current;
+    const current = latest.current;
+    return (
+      !!presented &&
+      current.enabled &&
+      !current.blocked &&
+      ((handoff.current?.frame === presented && handoff.current.resource === current.resource) ||
+        (presented.input === current.input && presented.anchor === current.time))
+    );
+  }, []);
+  const syncVisibility = useCallback(() => {
+    const next = computeVisible();
+    if (host.current) host.current.hidden = !next;
+    if (lastVisible.current === next) return;
+    lastVisible.current = next;
+    for (const listener of visibilityListeners.current) listener();
+  }, [computeVisible]);
+  const subscribeVisible = useCallback((listener: () => void) => {
+    visibilityListeners.current.add(listener);
+    return () => {
+      visibilityListeners.current.delete(listener);
+    };
+  }, []);
+  const releaseFront = useCallback(() => {
+    const previous = front.current;
+    front.current = null;
+    if (host.current) {
+      host.current.replaceChildren();
+      delete host.current.dataset['time'];
+    }
+    previous?.release();
+  }, []);
+  useLayoutEffect(() => releaseFront, [releaseFront]);
   const dismiss = useCallback(() => {
     if (handoff.current || !shown.current) return;
-    setPresented(null);
     shown.current = null;
-  }, []);
+    releaseFront();
+    syncVisibility();
+  }, [releaseFront, syncVisibility]);
   const cancelHandoff = useCallback(() => {
     if (!handoff.current && !shown.current) return;
     handoff.current = null;
     shown.current = null;
-    setPresented(null);
-  }, []);
+    releaseFront();
+    syncVisibility();
+  }, [releaseFront, syncVisibility]);
   const { advanced, snapshot, source, exporter, keyCues, clickCues } = state;
   const edits = useMemo(
     () => resolveQuickEditEffectiveEdits(snapshot.document.edits, advanced.ui.mode),
@@ -183,6 +303,9 @@ export function useReviewLiveSeek(
       });
       return {
         file: resource.file,
+        ...(resolveGalleryPreviewRollout().preparedScene
+          ? { advisorySourceUrl: resource.url, preparedScene: true, prepareTransitions: true }
+          : {}),
         index: exporter.index,
         edits,
         effective,
@@ -216,11 +339,22 @@ export function useReviewLiveSeek(
     keyCues,
     clickCues,
   ]);
+  latest.current = { time: state.resultTime, enabled, blocked, resource, input };
+  useLayoutEffect(syncVisibility, [
+    enabled,
+    blocked,
+    resource,
+    input,
+    state.resultTime,
+    syncVisibility,
+  ]);
   const anchorTime = enabled && !blocked ? state.resultTime : null;
+  const hoverAnchor = useRef<{ value: number | null } | null>(null);
+  const previousAnchor = useRef(anchorTime);
   useEffect(() => {
+    hoverAnchor.current = null;
     if (!handoff.current) dismiss();
     if (!enabled || blocked || !input) return;
-    const anchor = latest.current.time;
     const owner = createReviewLiveSeekQueue(
       async (signal) => {
         const history =
@@ -231,6 +365,7 @@ export function useReviewLiveSeek(
                 source,
                 advanced,
                 edits,
+                previewRetention: true,
               })
             : null;
         try {
@@ -246,7 +381,13 @@ export function useReviewLiveSeek(
             ...(history ? { recordingHistory: history } : {}),
           });
           return {
-            renderAtTime: main.renderAtTime,
+            renderAtTime: (time, interest) =>
+              main.renderAdvisoryAtTime(time, interest, (canvas) => {
+                if (!host.current) throw new ReviewObsoletePresentation();
+                canvas.hidden = true;
+                canvas.className = 'absolute inset-0 h-full w-full';
+                host.current.append(canvas);
+              }),
             dispose() {
               main.dispose();
               history?.dispose();
@@ -258,26 +399,33 @@ export function useReviewLiveSeek(
         }
       },
       (frame, time) => {
-        if (handoff.current || anchor !== latest.current.time) return;
-        const node = canvas.current;
-        const context = node?.getContext('2d');
-        if (!node || !context) return;
-        if (node.width !== frame.canvas.width) node.width = frame.canvas.width;
-        if (node.height !== frame.canvas.height) node.height = frame.canvas.height;
-        context.clearRect(0, 0, node.width, node.height);
-        context.drawImage(frame.canvas, 0, 0);
-        shown.current = { input, anchor, time };
-        setPresented(shown.current);
+        const anchor = hoverAnchor.current;
+        if (handoff.current || !anchor || anchor.value !== latest.current.time) return;
+        const node = host.current;
+        if (!node) return;
+        frame.canvas.className = 'absolute inset-0 h-full w-full';
+        frame.canvas.hidden = false;
+        node.replaceChildren(frame.canvas);
+        node.dataset['time'] = String(time);
+        const previousFront = front.current;
+        front.current = frame;
+        previousFront?.release();
+        shown.current = { input, anchor: anchor.value, time };
+        // Coordinates and completed pixels advance independently of editor React commits.
+        syncVisibility();
+        return true;
       },
       dismiss
     );
     queue.current = owner;
     const leave = () => {
+      hoverAnchor.current = null;
       cancelHandoff();
       owner.request(null);
     };
     window.addEventListener('blur', leave);
     return () => {
+      hoverAnchor.current = null;
       window.removeEventListener('blur', leave);
       if (queue.current === owner) queue.current = null;
       owner.dispose();
@@ -286,14 +434,23 @@ export function useReviewLiveSeek(
     input,
     enabled,
     blocked,
-    anchorTime,
     resource,
     source,
     advanced,
     edits,
     dismiss,
     cancelHandoff,
+    syncVisibility,
   ]);
+  useEffect(() => {
+    if (previousAnchor.current === anchorTime) return;
+    previousAnchor.current = anchorTime;
+    hoverAnchor.current = null;
+    if (!handoff.current) {
+      queue.current?.request(null);
+      dismiss();
+    }
+  }, [anchorTime, dismiss]);
   useLayoutEffect(() => {
     mainFrame.current = null;
     if (handoff.current && handoff.current.frame.input !== input) cancelHandoff();
@@ -305,6 +462,7 @@ export function useReviewLiveSeek(
   const hover = useCallback(
     (time: number | null, resultTime?: number) => {
       if (handoff.current && time !== null) return;
+      hoverAnchor.current = time === null ? null : { value: latest.current.time };
       const result = time === null ? null : (resultTime ?? map.sourceToTimeline(time));
       const end = map.getDuration();
       queue.current?.request(
@@ -316,6 +474,7 @@ export function useReviewLiveSeek(
     [map]
   );
   const clear = useCallback(() => {
+    hoverAnchor.current = null;
     cancelHandoff();
     queue.current?.request(null);
   }, [cancelHandoff]);
@@ -324,10 +483,11 @@ export function useReviewLiveSeek(
     const frame = shown.current;
     const current = latest.current;
     if (!frame || !current.enabled || current.blocked || frame.anchor !== current.time) return;
+    hoverAnchor.current = null;
     handoff.current = { frame, target: null, resource: current.resource };
     queue.current?.request(null);
-    setPresented(frame);
-  }, []);
+    syncVisibility();
+  }, [syncVisibility]);
   // Handoff targets and completion receipts use result time: one freeze raster can show distinct effects.
   const commit = useCallback(
     (time: number) => {
@@ -370,7 +530,7 @@ export function useReviewLiveSeek(
   return {
     enabled,
     setEnabled,
-    canvas,
+    host,
     hover,
     clear,
     hold,
@@ -378,12 +538,10 @@ export function useReviewLiveSeek(
     finishIntent,
     onPresentedTime,
     available: exporter.index !== null && raster !== null,
-    visible:
-      !!presented &&
-      enabled &&
-      !blocked &&
-      ((handoff.current?.frame === presented && handoff.current.resource === resource) ||
-        (presented.input === input && presented.anchor === state.resultTime)),
-    time: presented?.time ?? null,
+    subscribeVisible,
+    readVisible: computeVisible,
+    get visible() {
+      return computeVisible();
+    },
   };
 }

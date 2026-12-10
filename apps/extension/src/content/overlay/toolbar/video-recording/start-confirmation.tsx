@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { ProductToolbarMenu } from '@sniptale/ui/product-menus/toolbar';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import type { ContentToolbarDisplayMode } from '../../../../contracts/settings';
@@ -32,15 +32,6 @@ export function RecordingStartConfirmation({
     menuRef,
     onClose: onCancel,
   });
-  useEffect(() => {
-    const close = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      onCancel();
-    };
-    document.addEventListener('keydown', close);
-    return () => document.removeEventListener('keydown', close);
-  }, [onCancel]);
   useLayoutEffect(() => {
     const surface = menuRef.current?.querySelector<HTMLElement>('.sniptale-popover-menu');
     dialogRef.current?.focus({ preventScroll: true });

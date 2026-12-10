@@ -322,6 +322,17 @@ it('rasterizes a vector layer before opening adjustments and exposes only one im
     focusViewport: false,
   });
 });
+it('omits rasterization for an effect-only Blur and labels the highlighter conversion', async () => {
+  renderExpandedActions({ layer: { ...LAYER, type: 'blur', raster: false, rasterizable: false } });
+  expect(container?.querySelector('[data-ui="editor.layers.rasterize-and-adjust"]')).toBeNull();
+  renderExpandedActions({
+    layer: { ...LAYER, type: 'frame-annotation', raster: false, visible: false },
+  });
+  expect(container?.querySelector('[data-ui="editor.layers.rasterize-and-adjust"]')).toBeNull();
+  renderExpandedActions({ layer: { ...LAYER, type: 'frame-annotation', raster: false } });
+  await act(async () => clickButtonTitle('editor.toolbar.layerRasterizeFrameWithoutBackdrop'));
+  expect(controllerMocks.rasterizeLayer).toHaveBeenCalledOnce();
+});
 it('waits for rasterization, rejects duplicate activation and keeps a failed conversion retryable', async () => {
   let resolve!: (value: boolean) => void;
   controllerMocks.rasterizeLayer.mockReturnValueOnce(

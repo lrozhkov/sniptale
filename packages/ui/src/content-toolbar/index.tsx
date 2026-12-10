@@ -1,5 +1,9 @@
 import { forwardRef, useContext } from 'react';
 import { CommandPressScope, useCommandPress } from '../control-language/press';
+import {
+  useToolbarSurfaceKeyboardNavigation,
+  type ToolbarSurfaceKeyboardNavigationOptions,
+} from '../floating-interactions/toolbar-surface-navigation';
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from 'react';
 
 function cx(...classNames: Array<string | false | null | undefined>): string {
@@ -32,18 +36,42 @@ export function ContentToolbarDelayIndicator({
   );
 }
 
+export type ContentToolbarKeyboardNavigationOptions = ToolbarSurfaceKeyboardNavigationOptions;
+
 export interface ContentToolbarShellProps extends HTMLAttributes<HTMLDivElement> {
   children: ReactNode;
   dragging?: boolean;
   dataUi?: string;
+  keyboardNavigation?: boolean | ContentToolbarKeyboardNavigationOptions;
 }
 
 export const ContentToolbarShell = forwardRef<HTMLDivElement, ContentToolbarShellProps>(
-  function ContentToolbarShell({ children, className, dragging = false, dataUi, ...props }, ref) {
+  function ContentToolbarShell(
+    {
+      children,
+      className,
+      dragging = false,
+      dataUi,
+      keyboardNavigation = false,
+      role,
+      'aria-orientation': ariaOrientation,
+      ...props
+    },
+    ref
+  ) {
+    const navigation = useToolbarSurfaceKeyboardNavigation({
+      ariaOrientation,
+      keyboardNavigation,
+      ref,
+      role,
+    });
+
     return (
       <div
         {...props}
-        ref={ref}
+        ref={navigation.setNode}
+        role={navigation.role}
+        aria-orientation={navigation.ariaOrientation}
         data-ui={dataUi ?? 'shared.ui.content-toolbar'}
         className={cx(
           'sniptale-glass-toolbar',

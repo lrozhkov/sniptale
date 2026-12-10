@@ -4,6 +4,7 @@ import {
   getEditableObject,
 } from '../../layer-effects/mutation-shared';
 import { isEditorRasterObject } from '../../layer-effects/filters';
+import { isBlurObject } from '../../../objects/annotation/blur/object/identity';
 import { applyEditorLayerTransformation } from '../../layer-effects/raster-mutations/transform';
 import type { EditorLayerTransformationId } from '../../layer-effects/registry';
 import {
@@ -31,7 +32,7 @@ export async function rasterizeEditorControllerLayer(
   const context = createControllerLayerMutationContext(controller),
     canvas = context.canvas;
   const object = getEditableObject(canvas, id);
-  if (!canvas || !object) return false;
+  if (!canvas || !object || isBlurObject(object)) return false;
   const active = () => {
     const selected = canvas.getActiveObjects();
     return selected.length === 1 && selected[0] === object;
@@ -42,13 +43,15 @@ export async function rasterizeEditorControllerLayer(
   const index = canvas.getObjects().indexOf(object);
   if (index < 0) return false;
   const signature = JSON.stringify(object.toObject()),
-    name = object.sniptaleLabel;
+    name = object.sniptaleLabel,
+    frameRevision = object.sniptaleFrameAnnotationRevision;
   const current = () =>
     context.isLayerMutationTokenCurrent(token) &&
     canvas.getObjects().indexOf(object) === index &&
     !object.sniptaleLocked &&
     active() &&
     object.sniptaleLabel === name &&
+    object.sniptaleFrameAnnotationRevision === frameRevision &&
     JSON.stringify(object.toObject()) === signature;
   const target = await ensureRasterObject(
     { ...context, isLayerMutationTokenCurrent: current },

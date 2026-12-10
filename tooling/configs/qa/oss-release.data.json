@@ -192,6 +192,11 @@
       "source": "LICENSES/dependencies/ai-7.0.143.txt"
     },
     {
+      "archivePath": "LICENSES/dependencies/axe-core-4.14.1.txt",
+      "sha256": "af175b9d96ee93c21a036152e1b905b0b95304d4ae8c2c921c7609100ba8df7e",
+      "source": "LICENSES/dependencies/axe-core-4.14.1.txt"
+    },
+    {
       "archivePath": "LICENSES/dependencies/color-name-1.1.4.txt",
       "sha256": "c064f7a3e353bc1bc977f3c897941c75ef763f44f41677e0a15370ca0853d6e2",
       "source": "LICENSES/dependencies/color-name-1.1.4.txt"
@@ -212,9 +217,9 @@
       "source": "LICENSES/dependencies/debug-4.4.3.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/dompurify-3.4.17.txt",
+      "archivePath": "LICENSES/dependencies/dompurify-3.5.1.txt",
       "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-      "source": "LICENSES/dependencies/dompurify-3.4.17.txt"
+      "source": "LICENSES/dependencies/dompurify-3.5.1.txt"
     },
     {
       "archivePath": "LICENSES/dependencies/eventsource-parser-3.1.1.txt",
@@ -466,12 +471,12 @@
     },
     {
       "archivePath": "THIRD_PARTY_DEPENDENCIES.json",
-      "sha256": "9b5d9c4af20cb9987129bd1f702fa9a5967fb8d210cd8c513802d43cdfcb61d8",
+      "sha256": "f9307a517451aca6794f4036875f23ec43d91408cb2c8e10038c47616e6b1b85",
       "source": "THIRD_PARTY_DEPENDENCIES.json"
     },
     {
       "archivePath": "THIRD_PARTY_NOTICES.md",
-      "sha256": "9b03a0a6c0af6fac8741d4c2e8c0c4ad5c11276fa27f6dce87f9b93d487e1afb",
+      "sha256": "a5c8bfa9d9a4e53878286d9f2f69abc6c6e158bf3dcbb6e1a3db682dfb45cb49",
       "source": "THIRD_PARTY_NOTICES.md"
     },
     {
@@ -536,12 +541,12 @@
     },
     {
       "archivePath": "apps/extension/src/editor/raster-editing/vendor/NOTICE.txt",
-      "sha256": "180a6efecad16728850abc3a2c9e630eb445b16137e0e6ed8cee29673aed8a03",
+      "sha256": "ba515908e666c7cd27a228cfdbcdf71fba24d3a8ca81bde735316cb1ce148ac4",
       "source": "apps/extension/src/editor/raster-editing/vendor/NOTICE.txt"
     },
     {
       "archivePath": "apps/extension/src/editor/raster-editing/vendor/provenance.json",
-      "sha256": "9c26643f25e139be15f954e8200cde51cfd036b1e97601ff797b9acc8b8f45cc",
+      "sha256": "b0f3ec6950dbf90d2864d2b9f1d27edab3ad560c107cff3a29aa2fd8246e8a1d",
       "source": "apps/extension/src/editor/raster-editing/vendor/provenance.json"
     },
     {
@@ -761,7 +766,7 @@
     "reviewedSelections": [
       {
         "packageName": "dompurify",
-        "version": "3.4.17",
+        "version": "3.5.1",
         "selectedLicense": "Apache-2.0"
       },
       {
@@ -832,10 +837,10 @@
         "licensePath": "apps/extension/src/editor/raster-editing/vendor/LICENSE",
         "licenseSha256": "0234a0861b38c1f3c9198b0f048a1b713bf3b1b198b5cced343acc7335b90785",
         "noticePath": "apps/extension/src/editor/raster-editing/vendor/NOTICE.txt",
-        "noticeSha256": "180a6efecad16728850abc3a2c9e630eb445b16137e0e6ed8cee29673aed8a03",
+        "noticeSha256": "ba515908e666c7cd27a228cfdbcdf71fba24d3a8ca81bde735316cb1ce148ac4",
         "provenancePath": "apps/extension/src/editor/raster-editing/vendor/provenance.json",
-        "provenanceSha256": "9c26643f25e139be15f954e8200cde51cfd036b1e97601ff797b9acc8b8f45cc",
-        "modifications": "Sniptale extracts flood-fill, Bezier, and stamp-spacing algorithms with their required helpers. It adds typed source geometry, bounded reads, and row-safe growth. It adds immutable retained planes, independent hardness, Restore mode, selection clipping, and crop clipping. It removes upstream UI, Canvas, pressure, and history dependencies. It adds source-over paint with explicit color and opacity, and incremental preview patches.",
+        "provenanceSha256": "b0f3ec6950dbf90d2864d2b9f1d27edab3ad560c107cff3a29aa2fd8246e8a1d",
+        "modifications": "Sniptale adapts flood fill for typed source geometry, bounded reads, and row-safe growth. The brush uses immutable source planes, independent hardness, Restore mode, selection and crop clipping, and source-over paint with color alpha. It sweeps a circle between pointer samples and updates the affected preview region.",
         "artifacts": [
           {
             "path": "apps/extension/src/editor/raster-editing/vendor/flood-fill.ts",
@@ -844,14 +849,8 @@
             "sourceSha256": "c571c4fbc0ff4f4f1df1aedd01af02aadabc7226af187d1001fd26487875a5c0"
           },
           {
-            "path": "apps/extension/src/editor/raster-editing/vendor/bezier-line.ts",
-            "sha256": "52cf50f07c10807a44b8b3b36a1738f0e5ee9b96a9bc1e1a4e7fe21efa7b6568",
-            "sourceUrl": "https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/bb/math/line.ts",
-            "sourceSha256": "6336d91fcc70507bb67765310b7bbb3d6e77bbb316e0c0ff9fb443444c6815d0"
-          },
-          {
             "path": "apps/extension/src/editor/raster-editing/brush.ts",
-            "sha256": "9e44f82752bfcdc8ef3dc0783194b116c7cb8c7831c8757c00ca13579954ed93",
+            "sha256": "006cff216f6b04b4653345ccb066c06975fb08b7c14876953ac5400b5f55fa75",
             "sourceUrl": "https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/klecks/brushes/eraser-brush.ts",
             "sourceSha256": "9aa231d02d555a3a13976a22ad74ce0f2f24c0e98e8e741c3f78971206dbb007"
           }
@@ -931,7 +930,7 @@
         "artifacts": [
           {
             "path": "apps/extension/public/video-effects/animations/frame.sniptale-animation.json",
-            "sha256": "d4a52d535d3fc657ca5387b8ec97bcfdde6e8dae2b8e0e8f29871477c18a42a3",
+            "sha256": "9a429d98472d0f19a8e1e4a05d67fda88afb8c45c858fc384ad2a0e71bc0b860",
             "sourceUrl": "https://github.com/googlefonts/golos-text",
             "sourceSha256": "17bb58fb69aec2dfb047a2ebf52534023e9b688c97a6b7ac795b0a72912c2063"
           },
@@ -952,7 +951,7 @@
         "licensePath": "apps/extension/src/features/image-filters/vendor/pixi-filters/LICENSE",
         "noticePath": "apps/extension/src/features/image-filters/vendor/pixi-filters/NOTICE.txt",
         "provenancePath": "apps/extension/src/features/image-filters/vendor/pixi-filters/identity.json",
-        "modifications": "Adapt adjustment, clamped Kawase blur and bloom for the existing compositor device. Add Sniptale monochrome, sepia, sharpen, pixelate, vignette and deterministic grain. Reconstruct canonical source texels before interpolation. Use explicit logical coordinates, project time and valid premultiplied alpha. Provide an independent CPU image reference.",
+        "modifications": "Adapt adjustment, clamped Kawase blur and bloom for the existing compositor device. Add Sniptale monochrome, sepia, sharpen, pixelate, vignette and deterministic grain. Reconstruct canonical source texels before interpolation. Use explicit logical coordinates, project time and valid premultiplied alpha. Provide an independent CPU image reference with cached Kawase interpolation coordinates.",
         "artifacts": [
           {
             "path": "apps/extension/src/features/image-filters/shader.ts",
@@ -962,7 +961,7 @@
           },
           {
             "path": "apps/extension/src/features/image-filters/reference.ts",
-            "sha256": "450a1a4383b8472e4be3fca49ad42c266f0694647d236ce316640a16a7597186",
+            "sha256": "1a461677e27d7b21aba69283177dfa3479fa0c640ebbff45c4d656cb9b13f643",
             "sourceUrl": "https://codeload.github.com/pixijs/filters/tar.gz/e9d1ca987864f121680bb0d7e9612c05b37748de",
             "sourceSha256": "35a9c08c1a245f97181f62ed89e7ebe06b8559f4973f34abe47dd910a9fcc0b9"
           }
@@ -987,49 +986,49 @@
         "artifacts": [
           {
             "path": "apps/extension/public/video-effects/animations/lower-third.sniptale-animation.json",
-            "sha256": "b17b459cf113a64724ffe4eda1dfb8c8b5c2c7a5595dde6bafff81244d6b96bb",
+            "sha256": "9c2215ed8eab46cd74122a7fef78c1c8d48900999cb090e86b9023197dca763e",
             "sourceUrl": "https://github.com/google/fonts/tree/main/ofl/inter",
             "sourceSha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
           },
           {
             "path": "apps/extension/public/video-effects/animations/chapters.sniptale-animation.json",
-            "sha256": "5dd4bdd697fa9448c61c29a2644991ba4206932f7b20ab7871fcaf900ba5f156",
+            "sha256": "b3fb9b223800b9893cdc053548359d4b710e411af37ac03a99b944ebc0fa705a",
             "sourceUrl": "https://github.com/google/fonts/tree/main/ofl/inter",
             "sourceSha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
           },
           {
             "path": "apps/extension/public/video-effects/animations/title.sniptale-animation.json",
-            "sha256": "b36c7f557c72d4d2329f85b86a91ce0d959a1432476a0f64b20377104636e3d5",
+            "sha256": "90a8adc9f0509dbafc5fe8c92049ef0fc29d3e553aba1a085516f674fbfefa0d",
             "sourceUrl": "https://github.com/google/fonts/tree/main/ofl/inter",
             "sourceSha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
           },
           {
             "path": "apps/extension/public/video-effects/animations/interview-tag.sniptale-animation.json",
-            "sha256": "7b91ef1e0b0bb3d21852ef0b11277a21398afd577d758382d4995eab0383114d",
+            "sha256": "abaa0a9fd3f33566653b9e0604bd6eeb2f1608f6e8fa2515e8a1e75f5591def8",
             "sourceUrl": "https://github.com/google/fonts/tree/main/ofl/inter",
             "sourceSha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
           },
           {
             "path": "apps/extension/public/video-effects/animations/interview-rule.sniptale-animation.json",
-            "sha256": "e2451fec7f6b7b4e045ff89f7f6eed80cf5fa28884254c281f1d6e883a90bec5",
+            "sha256": "741e564042342da9ca271672c59cb67c333418edc6bb3958a124cd320873c8d2",
             "sourceUrl": "https://github.com/google/fonts/tree/main/ofl/inter",
             "sourceSha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
           },
           {
             "path": "apps/extension/public/video-effects/animations/interview-center.sniptale-animation.json",
-            "sha256": "4a5cbfe04c12fab3543faa7a7d5cc9720d72957e28b0f6cad73fc4cdea92a7be",
+            "sha256": "0535a83e3cca5bceae52f19f1405c9611c19a8ef921e49e19b60fc5b0c5418fe",
             "sourceUrl": "https://github.com/google/fonts/tree/main/ofl/inter",
             "sourceSha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
           },
           {
             "path": "apps/extension/public/video-effects/animations/arrow.sniptale-animation.json",
-            "sha256": "79f181cc9688ba40a2c8f909ce676cf20720083d42dedc5879819b33367b4ed0",
+            "sha256": "55c560185fb272fbd369fdd505815e05afd1e21433a94635cd74cfd8f43f93cf",
             "sourceUrl": "https://github.com/google/fonts/tree/main/ofl/inter",
             "sourceSha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
           },
           {
             "path": "apps/extension/public/video-effects/animations/leader-labels.sniptale-animation.json",
-            "sha256": "d0dce7cc72a7200002e8f1e707228af11e5f8062fb42bd17e80769a0e50073c1",
+            "sha256": "11b6d0979ff9896ba0a91d6693ecea5bdb5a2d03ef2232b44e93ed289fd86bd8",
             "sourceUrl": "https://github.com/google/fonts/tree/main/ofl/inter",
             "sourceSha256": "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031"
           }
@@ -1051,7 +1050,7 @@
         "artifacts": [
           {
             "path": "apps/extension/public/video-effects/animations/interview-center.sniptale-animation.json",
-            "sha256": "4a5cbfe04c12fab3543faa7a7d5cc9720d72957e28b0f6cad73fc4cdea92a7be",
+            "sha256": "0535a83e3cca5bceae52f19f1405c9611c19a8ef921e49e19b60fc5b0c5418fe",
             "sourceUrl": "https://github.com/google/fonts/tree/main/ofl/cormorantgaramond",
             "sourceSha256": "b20b7d9626dd956b2c5e558692ad328b1f19e3275e2782db4fa07670d83f35e0"
           }
@@ -1073,49 +1072,49 @@
         "artifacts": [
           {
             "path": "apps/extension/public/video-effects/animations/lower-third.sniptale-animation.json",
-            "sha256": "b17b459cf113a64724ffe4eda1dfb8c8b5c2c7a5595dde6bafff81244d6b96bb",
+            "sha256": "9c2215ed8eab46cd74122a7fef78c1c8d48900999cb090e86b9023197dca763e",
             "sourceUrl": "https://github.com/GovinduSasanka/opus-motion-library",
             "sourceSha256": "7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff"
           },
           {
             "path": "apps/extension/public/video-effects/animations/chapters.sniptale-animation.json",
-            "sha256": "5dd4bdd697fa9448c61c29a2644991ba4206932f7b20ab7871fcaf900ba5f156",
+            "sha256": "b3fb9b223800b9893cdc053548359d4b710e411af37ac03a99b944ebc0fa705a",
             "sourceUrl": "https://github.com/GovinduSasanka/opus-motion-library",
             "sourceSha256": "7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff"
           },
           {
             "path": "apps/extension/public/video-effects/animations/title.sniptale-animation.json",
-            "sha256": "b36c7f557c72d4d2329f85b86a91ce0d959a1432476a0f64b20377104636e3d5",
+            "sha256": "90a8adc9f0509dbafc5fe8c92049ef0fc29d3e553aba1a085516f674fbfefa0d",
             "sourceUrl": "https://github.com/GovinduSasanka/opus-motion-library",
             "sourceSha256": "7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff"
           },
           {
             "path": "apps/extension/public/video-effects/animations/arrow.sniptale-animation.json",
-            "sha256": "79f181cc9688ba40a2c8f909ce676cf20720083d42dedc5879819b33367b4ed0",
+            "sha256": "55c560185fb272fbd369fdd505815e05afd1e21433a94635cd74cfd8f43f93cf",
             "sourceUrl": "https://github.com/GovinduSasanka/opus-motion-library",
             "sourceSha256": "c2cb9e7c430c51666be1bdb15e0afed1a5be8fd6085dbf3ca5d9a50f847ae4a6"
           },
           {
             "path": "apps/extension/public/video-effects/animations/interview-tag.sniptale-animation.json",
-            "sha256": "7b91ef1e0b0bb3d21852ef0b11277a21398afd577d758382d4995eab0383114d",
+            "sha256": "abaa0a9fd3f33566653b9e0604bd6eeb2f1608f6e8fa2515e8a1e75f5591def8",
             "sourceUrl": "https://github.com/GovinduSasanka/opus-motion-library",
             "sourceSha256": "7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff"
           },
           {
             "path": "apps/extension/public/video-effects/animations/interview-rule.sniptale-animation.json",
-            "sha256": "e2451fec7f6b7b4e045ff89f7f6eed80cf5fa28884254c281f1d6e883a90bec5",
+            "sha256": "741e564042342da9ca271672c59cb67c333418edc6bb3958a124cd320873c8d2",
             "sourceUrl": "https://github.com/GovinduSasanka/opus-motion-library",
             "sourceSha256": "7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff"
           },
           {
             "path": "apps/extension/public/video-effects/animations/interview-center.sniptale-animation.json",
-            "sha256": "4a5cbfe04c12fab3543faa7a7d5cc9720d72957e28b0f6cad73fc4cdea92a7be",
+            "sha256": "0535a83e3cca5bceae52f19f1405c9611c19a8ef921e49e19b60fc5b0c5418fe",
             "sourceUrl": "https://github.com/GovinduSasanka/opus-motion-library",
             "sourceSha256": "7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff"
           },
           {
             "path": "apps/extension/public/video-effects/animations/leader-labels.sniptale-animation.json",
-            "sha256": "d0dce7cc72a7200002e8f1e707228af11e5f8062fb42bd17e80769a0e50073c1",
+            "sha256": "11b6d0979ff9896ba0a91d6693ecea5bdb5a2d03ef2232b44e93ed289fd86bd8",
             "sourceUrl": "https://github.com/GovinduSasanka/opus-motion-library",
             "sourceSha256": "e09eee6432facf8f5cfa08719a4acb36e0abe807624ec1a810658ade0718f9fd"
           }

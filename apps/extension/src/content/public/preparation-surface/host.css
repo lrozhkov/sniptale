@@ -35,8 +35,12 @@
 .sniptale-collapsed-panels {
   position: fixed;
   padding: 4px;
-  gap: 2px;
-  border-radius: var(--sniptale-radius-md);
+  gap: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--sniptale-color-border-soft);
+  box-shadow:
+    0 10px 26px -8px color-mix(in srgb, var(--sniptale-color-shadow-strong) 34%, transparent),
+    0 2px 6px -1px color-mix(in srgb, var(--sniptale-color-shadow-strong) 18%, transparent);
   pointer-events: auto;
   z-index: 2147483646;
 }

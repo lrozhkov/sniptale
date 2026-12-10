@@ -118,7 +118,7 @@ describe('ToolbarUtilityButtons', () => {
       'lucide-sliders-horizontal'
     );
     await act(async () => {
-      configure?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      configure?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
     expect(props.autoBlur.onOpenSettings).toHaveBeenCalledTimes(1);
@@ -171,7 +171,7 @@ describe('ToolbarUtilityButtons', () => {
       '[data-ui="content.toolbar.auto-blur-toggle"]'
     );
     expect(toggle?.disabled).toBe(false);
-    await act(async () => toggle?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+    await act(async () => toggle?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     expect(props.autoBlur.onOpenAutoApplySettings).toHaveBeenCalledOnce();
   });
 
@@ -186,7 +186,7 @@ describe('ToolbarUtilityButtons', () => {
     await act(async () => {
       container
         ?.querySelector('[data-ui="content.toolbar.auto-blur-toggle"]')
-        ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
     expect(props.autoBlur.onOpenAutoApplySettings).toHaveBeenCalledOnce();
@@ -207,7 +207,7 @@ describe('ToolbarUtilityButtons', () => {
     await act(async () => {
       container
         ?.querySelector('[data-ui="content.toolbar.auto-blur-toggle"]')
-        ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
     expect(props.autoBlur.onToggleAutoApply).toHaveBeenCalledOnce();
@@ -264,7 +264,7 @@ describe('ToolbarUtilityButtons', () => {
     await act(async () => {
       container
         ?.querySelector('[data-ui="content.toolbar.auto-blur-apply-once"]')
-        ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
     expect(props.autoBlur.onApplyOnce).toHaveBeenCalledOnce();

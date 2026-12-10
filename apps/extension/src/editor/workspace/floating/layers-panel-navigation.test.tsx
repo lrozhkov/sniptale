@@ -80,6 +80,30 @@ it('keeps the canonical header order when expanded', () => {
   expect(markup).toContain('lucide-chevron-down');
 });
 
+it('keeps the active layers mode accent separate from the neutral keyboard focus outline', () => {
+  const markup = renderToStaticMarkup(
+    <EditorFloatingLayersNavigation
+      activeMode="layers"
+      onCollapse={vi.fn()}
+      onSelectMode={vi.fn()}
+    />
+  );
+
+  const layersButtonMatch = markup.match(
+    /<button[^>]*data-ui="editor\.floating\.layers\.mode\.layers"[^>]*>/
+  );
+  const layersButtonTag = layersButtonMatch?.[0] ?? '';
+
+  expect(layersButtonTag).toContain('data-active="true"');
+  expect(layersButtonTag).toContain('aria-pressed="true"');
+  expect(layersButtonTag).toContain('text-[var(--sniptale-color-accent)]');
+  expect(layersButtonTag).toContain(
+    'focus-visible:outline-[color:var(--sniptale-color-focus-ring)]'
+  );
+  expect(layersButtonTag).toContain('data-[focus-restoration=pointer]:focus-visible:outline-none');
+  expect(layersButtonTag).not.toContain('transition-all');
+});
+
 function expectToolbarOrder(markup: string, includeCollapse: boolean) {
   const selectors = [
     'editor.floating.layers.mode.layers',

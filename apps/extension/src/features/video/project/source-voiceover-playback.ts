@@ -56,13 +56,12 @@ export function planProjectSourceVoiceoverPlayback(
       .filter((view) => view.sourceVisible)
       .map((view) => view.clip);
     const master = getProjectTrackAudioVolume(project, document.trackId);
-    return buildQuickEditAudioPlan({ voiceover: joinContinuousViews(views), music: [] }).map(
-      (entry) => ({
-        documentId: document.id,
-        trackId: document.trackId,
-        entry: { ...entry, volume: entry.volume * master },
-      })
-    );
+    const voiceover = joinContinuousViews(views);
+    return buildQuickEditAudioPlan({ voiceover, music: [] }).map((entry) => ({
+      documentId: document.id,
+      trackId: document.trackId,
+      entry: { ...entry, volume: entry.volume * master },
+    }));
   });
 }
 
@@ -83,7 +82,12 @@ export function getProjectSourceVoiceoverOriginalAudioRanges(
       ? projectSourceVoiceoverViews(project, document)
           .filter((view) => view.sourceVisible)
           .map((view) => view.clip)
-      : projectSourceVoiceoverPlacement(document.take, document.reference, clip);
+      : projectSourceVoiceoverPlacement(
+          document.take,
+          document.reference,
+          clip,
+          document.playbackClock
+        );
     return views.flatMap((view) => {
       const start = Math.max(clip.startTime, view.timelineStart);
       const end = Math.min(clip.startTime + clip.duration, view.timelineStart + view.duration);
@@ -109,19 +113,24 @@ function joinContinuousViews(views: QuickEditAudioClip[]): QuickEditAudioClip[] 
     bucket.add(view);
     endpoints.set(id, bucket);
   };
+  const findPredecessor = (view: QuickEditAudioClip) => {
+    const x = cell(view.timelineStart);
+    const y = cell(view.sourceOffset);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        const bucket = endpoints.get(key(x + dx, y + dy));
+        if (!bucket) continue;
+        for (const candidate of bucket) {
+          if (areReviewVoiceoverSlicesContinuous(candidate, view)) return candidate;
+        }
+      }
+    }
+    return undefined;
+  };
   for (const view of [...views].sort(
     (a, b) => a.timelineStart - b.timelineStart || a.sourceOffset - b.sourceOffset
   )) {
-    let previous: QuickEditAudioClip | undefined;
-    const x = cell(view.timelineStart),
-      y = cell(view.sourceOffset);
-    for (let dx = -1; dx <= 1 && !previous; dx++) {
-      for (let dy = -1; dy <= 1 && !previous; dy++) {
-        previous = [...(endpoints.get(key(x + dx, y + dy)) ?? [])].find((candidate) =>
-          areReviewVoiceoverSlicesContinuous(candidate, view)
-        );
-      }
-    }
+    const previous = findPredecessor(view);
     if (previous) {
       const id = endpoint(previous),
         bucket = endpoints.get(id)!;

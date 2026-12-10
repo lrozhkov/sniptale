@@ -66,10 +66,14 @@ it('applies, updates, removes, previews, and resets raster effects', async () =>
 
 it('skips effect work when targets are missing or not raster objects', async () => {
   mocks.ensureRasterObject.mockResolvedValue(null);
-  await applyEditorLayerRasterEffect(createContext() as never);
+  await expect(applyEditorLayerRasterEffect(createContext() as never)).rejects.toMatchObject({
+    code: 'cancelled',
+  });
 
   mocks.getRasterEffectObject.mockReturnValue(null);
-  await updateEditorLayerRasterEffect(createContext() as never);
+  await expect(updateEditorLayerRasterEffect(createContext() as never)).rejects.toMatchObject({
+    code: 'cancelled',
+  });
 
   mocks.isEditorRasterObject.mockReturnValue(false);
   previewEditorLayerRasterEffect(createContext() as never);

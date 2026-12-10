@@ -1,5 +1,22 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolveEffectControlDefault } from '@sniptale/runtime-contracts/effect-controls';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type {
+  EffectRuntimeFrameResult,
+  EffectRuntimeRenderCommand,
+} from '../../contracts/effect-runtime/types';
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
+import { legacyReviewTextAppearance } from '../../features/video/review/annotation-effects/text-appearance';
+import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
+import { createCanvasComment } from '../../features/video/review/comments';
+import {
+  addReviewTextFragment,
+  createReviewCaptionSettings,
+  createReviewTextDocument,
+} from '../../features/video/review/text-document';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { createReviewPreviewRenderer } from './render-preview';
 import { reviewPresentedGeometry } from './gpu-preview-geometry';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
@@ -10,6 +27,7 @@ const io = vi.hoisted(() => ({
   order: [] as string[],
   frame: vi.fn(),
   cameraPlan: vi.fn(),
+  cameraPlanPrepare: vi.fn(),
   overlays: vi.fn(),
   webcam: vi.fn(),
   keys: vi.fn(),
@@ -20,8 +38,32 @@ const io = vi.hoisted(() => ({
   spatial: vi.fn(),
   background: vi.fn(),
   captionPreparation: vi.fn(),
+  textFonts: vi.fn(),
   gpu: vi.fn(),
 }));
+vi.mock('../../features/video/review/advanced/camera-plan-preparation', async (original) => {
+  const actual =
+    await original<typeof import('../../features/video/review/advanced/camera-plan-preparation')>();
+  return {
+    ...actual,
+    prepareReviewCameraPlans: (...args: Parameters<typeof actual.prepareReviewCameraPlans>) => {
+      io.cameraPlanPrepare(...args);
+      return actual.prepareReviewCameraPlans(...args);
+    },
+  };
+});
+vi.mock('./annotation-text-fonts', async (original) => {
+  const actual = await original<typeof import('./annotation-text-fonts')>();
+  return {
+    ...actual,
+    prepareReviewAnnotationTextFonts: (
+      ...args: Parameters<typeof actual.prepareReviewAnnotationTextFonts>
+    ) => {
+      io.textFonts(...args);
+      return actual.prepareReviewAnnotationTextFonts(...args);
+    },
+  };
+});
 vi.mock('../../features/video/composition/motion/follow-cursor', async (original) => {
   const actual =
     await original<typeof import('../../features/video/composition/motion/follow-cursor')>();
@@ -517,4 +559,197 @@ it('admits retained GPU allocations while preparing the next scene', async () =>
   expect(retained).toBeNull();
   resources.dispose();
   expect(resources.counters.managedBytes).toBe(0);
+});
+
+it('reuses camera plans, captions, and text fonts on control-only edits with the same key', async () => {
+  const { resources, leases } = setup();
+  const source = readFileSync(
+    'apps/extension/public/video-effects/animations/title.sniptale-animation.json',
+    'utf8'
+  );
+  const document = readReviewAnnotationEffectDocument(source)!;
+  const sha256 = createHash('sha256').update(source).digest('hex');
+  const segments = buildReviewTimeMap(10, []);
+  const added = addReviewTextFragment(createReviewTextDocument(), {
+    id: 'caption-1',
+    start: 0,
+    end: 5,
+    text: 'Caption text stays unchanged during radius edits',
+  });
+  if (!added.ok) throw new Error('Expected valid review text document.');
+  const region = createQuickEditZoomRegion({ id: 'follow-camera', at: 1, duration: 5 });
+  region.cursorFocus = {
+    scene: { source: size, background: { enabled: false } },
+    path: {
+      version: 1,
+      mode: 'follow',
+      smoothing: 0.5,
+      sensitivity: 0.5,
+      gapPolicy: 'hold',
+      segments: [
+        {
+          id: 'path',
+          binding: { kind: 'project' },
+          start: 0,
+          end: 10,
+          keys: [{ id: 'point', time: 0, x: 0.5, y: 0.5, anchor: 'manual', interpolation: 'hold' }],
+        },
+      ],
+    },
+  };
+  const comment = {
+    ...createCanvasComment({ id: 'comment-1', start: 0, end: 6, position: { x: 0.5, y: 0.8 } }),
+    text: 'Camera-coupled note',
+    resolvedText: 'Camera-coupled note',
+    renderToVideo: true,
+  };
+  const baseControls = Object.fromEntries(
+    document.controls.map((control) => [control.id, resolveEffectControlDefault(control, 'en')])
+  );
+  const baseInstance = {
+    id: 'annotation-title',
+    snapshotId: `effect:${sha256}`,
+    start: 0,
+    end: 10,
+    enabled: true,
+    attachment: 'content' as const,
+    order: 0,
+    transform: { x: 0.2, y: 0.3, width: 0.4, height: 0.15, rotation: 0 },
+    controls: { ...baseControls, radius: 4 },
+  };
+  const baseTextClip = {
+    ...createReviewAnnotationTextClip('text-1', 'Headline', 0, 6, 1),
+    appearance: { ...legacyReviewTextAppearance, family: 'golos' as const, weight: 600 },
+  };
+  const snapshot = {
+    id: `effect:${sha256}`,
+    sha256,
+    source,
+    documentId: document.id,
+    schemaVersion: 'sniptale.animation.v1' as const,
+    kind: 'standalone' as const,
+    retainedByteLength: new TextEncoder().encode(source).byteLength,
+    assets: [],
+  };
+  const baseScene = {
+    ...scene(),
+    zoomRegions: [region],
+    comments: [comment],
+    captions: {
+      document: added.document,
+      settings: { ...createReviewCaptionSettings(), enabled: true },
+      segments,
+    },
+    annotationEffects: {
+      lane: { enabled: true, instances: [baseInstance], textClips: [baseTextClip] },
+      snapshots: [snapshot],
+      segments,
+    },
+  };
+  const executor = {
+    renderFrame: vi.fn(
+      async (request: EffectRuntimeRenderCommand): Promise<EffectRuntimeFrameResult> => ({
+        kind: 'frame',
+        bitmap: { width: request.renderWidth, height: request.renderHeight, close: vi.fn() },
+        width: request.renderWidth,
+        height: request.renderHeight,
+        requestId: request.requestId,
+        effectInstanceId: request.effectInstanceId,
+        snapshotId: request.snapshotId,
+        sequenceId: request.sequenceId,
+        acknowledged: {
+          documentId: request.documentRef.id,
+          assetSelectionId: request.assetSelectionRef.id,
+        },
+      })
+    ),
+    dispose: vi.fn(),
+  };
+  const createExecutor = vi.fn(() => executor);
+  const renderer = createReviewPreviewRenderer({ resources, annotationExecutor: createExecutor });
+  const preparedHandles: Awaited<ReturnType<typeof renderer.prepare>>[] = [];
+  try {
+    const first = await renderer.prepare(baseScene, dimensions, new AbortController().signal);
+    preparedHandles.push(first);
+    (await renderer.render(first, frame())).release();
+    const cameraPrepareAfterFirst = io.cameraPlanPrepare.mock.calls.length;
+    const captionsAfterFirst = io.captionPreparation.mock.calls.length;
+    const textFontsAfterFirst = io.textFonts.mock.calls.length;
+    expect(cameraPrepareAfterFirst).toBeGreaterThan(0);
+    expect(captionsAfterFirst).toBe(1);
+    expect(textFontsAfterFirst).toBe(1);
+    expect(createExecutor).toHaveBeenCalledOnce();
+
+    // Control-only edit keeps the prepared key and unchanged camera/caption/textClip inputs.
+    const controlEditedScene = {
+      ...baseScene,
+      annotationEffects: {
+        ...baseScene.annotationEffects,
+        lane: {
+          ...baseScene.annotationEffects.lane,
+          instances: [{ ...baseInstance, controls: { ...baseInstance.controls, radius: 12 } }],
+        },
+      },
+    };
+    const second = await renderer.prepare(
+      controlEditedScene,
+      dimensions,
+      new AbortController().signal
+    );
+    preparedHandles.push(second);
+    (await renderer.render(second, frame())).release();
+    expect(second.generation).toBeGreaterThan(first.generation);
+    expect(createExecutor).toHaveBeenCalledOnce();
+    expect(executor.renderFrame.mock.calls.at(-1)![0].controls['radius']).toBe(12);
+    expect(io.cameraPlanPrepare).toHaveBeenCalledTimes(cameraPrepareAfterFirst);
+    expect(io.captionPreparation).toHaveBeenCalledTimes(captionsAfterFirst);
+    expect(io.textFonts).toHaveBeenCalledTimes(textFontsAfterFirst);
+
+    // Changing zoomRegions on the same prepared key recomputes camera plans and refreshes captions, not text fonts.
+    const cameraEditedScene = {
+      ...controlEditedScene,
+      zoomRegions: [{ ...region, transform: { ...region.transform, scale: 1.6 } }],
+    };
+    const cameraEdited = await renderer.prepare(
+      cameraEditedScene,
+      dimensions,
+      new AbortController().signal
+    );
+    preparedHandles.push(cameraEdited);
+    const cameraPrepareAfterCameraEdit = io.cameraPlanPrepare.mock.calls.length;
+    const captionsAfterCameraEdit = io.captionPreparation.mock.calls.length;
+    expect(cameraPrepareAfterCameraEdit).toBeGreaterThan(cameraPrepareAfterFirst);
+    expect(captionsAfterCameraEdit).toBeGreaterThan(captionsAfterFirst);
+    expect(io.textFonts).toHaveBeenCalledTimes(textFontsAfterFirst);
+
+    // Changing textClip font family refreshes annotation text fonts without recomputing camera plans.
+    const fontEditedScene = {
+      ...cameraEditedScene,
+      annotationEffects: {
+        ...cameraEditedScene.annotationEffects,
+        lane: {
+          ...cameraEditedScene.annotationEffects.lane,
+          textClips: [
+            {
+              ...baseTextClip,
+              appearance: { ...baseTextClip.appearance, family: 'literata' as const },
+            },
+          ],
+        },
+      },
+    };
+    const fontEdited = await renderer.prepare(
+      fontEditedScene,
+      dimensions,
+      new AbortController().signal
+    );
+    preparedHandles.push(fontEdited);
+    expect(io.textFonts.mock.calls.length).toBeGreaterThan(textFontsAfterFirst);
+    expect(io.cameraPlanPrepare).toHaveBeenCalledTimes(cameraPrepareAfterCameraEdit);
+  } finally {
+    for (const handle of preparedHandles) handle.release();
+    renderer.dispose();
+  }
+  expect(executor.dispose).toHaveBeenCalledOnce();
+  expect(leases.every((lease) => lease.release.mock.calls.length === 1)).toBe(true);
 });

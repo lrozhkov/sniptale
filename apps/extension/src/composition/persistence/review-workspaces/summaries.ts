@@ -8,11 +8,13 @@ import {
   STORE_NAME,
   PROJECT_ASSETS_STORE,
   PROJECT_EXPORTS_STORE,
+  TRASHED_AT_INDEX,
 } from '../infrastructure/indexed-db/core';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import { parseRecordingEntry } from '../recordings/index.guards';
 import { parseProjectAssetEntry, parseProjectExportEntry } from '../projects/read-guards';
 import { parseWorkspaceProject } from './project-metadata';
+import { parseWorkspaceUiState } from './storage-format';
 import type { VideoWorkspaceProject } from './contracts';
 import { USAGE_REFERENCE_INDEX, usageReferenceKey } from '../media-library/usage-index-keys';
 
@@ -36,10 +38,22 @@ function summaryHistoryCount(raw: Record<string, unknown>): number | null {
   if (!('historyLength' in raw)) {
     return !('historyStart' in raw) && Array.isArray(raw['history']) ? raw['history'].length : null;
   }
-  if (['history', 'advanced', 'effectSnapshots', 'baseline', 'ui'].some((key) => key in raw))
+  if (
+    ['history', 'advanced', 'effectSnapshots', 'baseline', 'document'].some((key) => key in raw) ||
+    (raw['formatVersion'] === 6 || raw['formatVersion'] === 7
+      ? !parseWorkspaceUiState(raw['ui'])
+      : 'ui' in raw) ||
+    (raw['formatVersion'] === 7
+      ? typeof raw['hasEffectSnapshotsRow'] !== 'boolean'
+      : 'hasEffectSnapshotsRow' in raw)
+  )
     return null;
   const count = raw['historyLength'];
-  const complete = raw['formatVersion'] === 3 || raw['formatVersion'] === 5;
+  const complete =
+    raw['formatVersion'] === 3 ||
+    raw['formatVersion'] === 5 ||
+    raw['formatVersion'] === 6 ||
+    raw['formatVersion'] === 7;
   const start = complete ? raw['historyStart'] : 0;
   return typeof count === 'number' &&
     Number.isSafeInteger(count) &&
@@ -58,7 +72,7 @@ function isSummaryEnvelope(
 ): boolean {
   const version = raw['formatVersion'];
   const physical = 'historyLength' in raw;
-  const versions = physical ? [2, 3, 4, 5] : [1, 2, 3, 4];
+  const versions = physical ? [2, 3, 4, 5, 6, 7] : [1, 2, 3, 4];
   if (typeof version !== 'number' || !versions.includes(version)) return false;
   const requiresProject = physical ? version >= 4 : version >= 3;
   if (requiresProject ? !project : 'project' in raw) return false;
@@ -177,6 +191,46 @@ export async function listVideoWorkspaceSummaries(): Promise<VideoWorkspaceSumma
   });
 }
 
+/** Read only trashed Quick Edit project summaries via the sparse project.lifecycle.trashedAt index. */
+export async function listTrashedVideoWorkspaceSummaries(
+  options: { maxTrashedAt?: number; signal?: AbortSignal } = {}
+): Promise<VideoWorkspaceSummary[]> {
+  options.signal?.throwIfAborted();
+  const range = getTrashIndexRange(options.maxTrashedAt);
+  if (!range) return [];
+  const db = await initDB();
+  options.signal?.throwIfAborted();
+  const tx = db.transaction(
+    [
+      VIDEO_WORKSPACES_STORE,
+      MEDIA_LIBRARY_STORE,
+      STORE_NAME,
+      PROJECT_ASSETS_STORE,
+      PROJECT_EXPORTS_STORE,
+    ],
+    'readonly'
+  );
+  const summaries = await readUntilIndexedDbTransactionEnds(tx, async () => {
+    const heads = await tx
+      .objectStore(VIDEO_WORKSPACES_STORE)
+      .index(TRASHED_AT_INDEX)
+      .getAll(range);
+    options.signal?.throwIfAborted();
+    const summarized = await Promise.all(heads.map((head) => summarizeHead(tx, head)));
+    return summarized.filter((summary): summary is VideoWorkspaceSummary => {
+      const trashedAt = summary?.lifecycle.trashedAt;
+      return (
+        summary !== null &&
+        summary.unavailableReason !== 'invalid-workspace' &&
+        trashedAt !== undefined &&
+        (options.maxTrashedAt === undefined || trashedAt <= options.maxTrashedAt)
+      );
+    });
+  });
+  options.signal?.throwIfAborted();
+  return summaries;
+}
+
 /** Finds saved, active projects whose main source is the original selected in Gallery. */
 export async function listVideoProjectsForEditing(
   mediaId: string
@@ -216,3 +270,4 @@ export async function listVideoProjectsForEditing(
     .sort((first, second) => second.updatedAt - first.updatedAt);
 }
 import { readUntilIndexedDbTransactionEnds } from '../infrastructure/indexed-db/transaction';
+import { getTrashIndexRange } from '../infrastructure/indexed-db/read-primitives';

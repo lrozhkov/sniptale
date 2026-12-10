@@ -89,8 +89,9 @@ function renderTrack(
     projection?: ReturnType<typeof createTrackProjection>;
     duration?: number;
     compact?: boolean;
-    selectedId?: string;
+    selectedId?: string | null;
     selectedKeyId?: string | null;
+    onSelect?: Parameters<typeof ReviewZoomTrack>[0]['onSelect'];
     onSelectKey?: Parameters<typeof ReviewZoomTrack>[0]['onSelectKey'];
     onMoveKey?: Parameters<typeof ReviewZoomTrack>[0]['onMoveKey'];
   }
@@ -118,7 +119,7 @@ function renderTrack(
           {...(overrides?.selectedKeyId !== undefined
             ? { selectedKeyId: overrides.selectedKeyId }
             : {})}
-          onSelect={vi.fn()}
+          onSelect={overrides?.onSelect ?? vi.fn()}
           {...(overrides?.onSelectKey ? { onSelectKey: overrides.onSelectKey } : {})}
           {...(overrides?.onMoveKey ? { onMoveKey: overrides.onMoveKey } : {})}
           onDragCommit={onDragCommit}
@@ -254,7 +255,7 @@ it('exposes a connect affordance on an eligible gap and creates the link', async
   expect(onSelectLink).toHaveBeenCalledWith('a');
 });
 
-it('keeps a connected gap visible and removes its transition on repeated click', async () => {
+it('keeps a connected gap visible and reopens its transition settings without unlinking', async () => {
   const onLink = vi.fn((_id: string, _target: string | null) => undefined);
   const onSelectLink = vi.fn((_id: string) => undefined);
   const linked: QuickEditZoomRegion = { ...zoom('a', 0, 2), linkTo: 'b' };
@@ -262,14 +263,32 @@ it('keeps a connected gap visible and removes its transition on repeated click',
     onLink,
     onSelectLink,
     selectedId: 'a',
-    linkSelectedId: 'a',
+    linkSelectedId: null,
   });
   const gap = host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.zoomLink"]')!;
+  expect(gap.tagName).toBe('BUTTON');
+  expect(gap.type).toBe('button');
+  expect(gap.getAttribute('data-connected')).toBe('true');
+  expect(gap.dataset['localSpaceActivation']).toBe('true');
+  expect(gap.getAttribute('aria-pressed')).toBe('false');
+  expect(gap.getAttribute('aria-label')).toBe('gallery.videoReview.zoomLinkSettings');
+  expect(gap.title).toBe('gallery.videoReview.zoomLinkSettings');
+  await act(async () => gap.click());
+  expect(onSelectLink).toHaveBeenCalledExactlyOnceWith('a');
+  expect(onLink).not.toHaveBeenCalled();
+
+  renderTrack([linked, zoom('b', 4, 6)], vi.fn(), 6, {
+    onLink,
+    onSelectLink,
+    selectedId: 'a',
+    linkSelectedId: 'a',
+  });
   expect(gap.getAttribute('data-connected')).toBe('true');
   expect(gap.getAttribute('aria-pressed')).toBe('true');
   await act(async () => gap.click());
-  expect(onSelectLink).not.toHaveBeenCalled();
-  expect(onLink).toHaveBeenCalledWith('a', null);
+  expect(onSelectLink).toHaveBeenCalledTimes(2);
+  expect(onSelectLink).toHaveBeenLastCalledWith('a');
+  expect(onLink).not.toHaveBeenCalled();
 });
 
 it('hides the affordance for dormant, touching, or disabled pairs', () => {
@@ -1164,9 +1183,10 @@ it('keeps boundary marks clear of trim hit targets on narrow keyed Zoom pills', 
   expect(midMarker).not.toBeNull();
   expect(midMarker.className).not.toContain('top-1/2');
 
-  // Horizontal trim grips keep default neutral z-index and remain unobstructed on the narrow pill.
+  // Horizontal trim grips keep default neutral z-index and full pill height without vertical clipping on keyed pills.
   const startEdge = block.querySelector<HTMLElement>('[data-zoom-edge="start"]')!;
   expect(startEdge.style.zIndex).toBe('');
+  expect(startEdge.style.top).toBe('');
   await track.event(startEdge, 'pointerdown', 200);
   await track.event(block, 'pointermove', 150, true);
   await track.event(block, 'pointerup', 150, true);
@@ -1178,6 +1198,7 @@ it('keeps boundary marks clear of trim hit targets on narrow keyed Zoom pills', 
 
   const endEdge = block.querySelector<HTMLElement>('[data-zoom-edge="end"]')!;
   expect(endEdge.style.zIndex).toBe('');
+  expect(endEdge.style.top).toBe('');
   await track.event(endEdge, 'pointerdown', 224);
   await track.event(block, 'pointermove', 300, true);
   await track.event(block, 'pointerup', 300, true);
@@ -1315,4 +1336,124 @@ it('clamps ordinary Zoom key drags inside (0, 1) and lets stored near-edge keys 
   await dispatchPointer(nearBlock, 'pointermove', 980, 4);
   await dispatchPointer(nearBlock, 'pointerup', 980, 4);
   expect(onMoveKey).toHaveBeenLastCalledWith('near', 'near-end', expect.closeTo(0.9995, 6));
+});
+
+it('selects Focus keyframes (including boundaries) on first click under capture retargeting', async () => {
+  const onSelect = vi.fn();
+  const onSelectKey = vi.fn();
+  const onMoveKey = vi.fn();
+  const onDragCommit = vi.fn();
+  const keyed: QuickEditZoomRegion = {
+    ...zoom('a', 0, 10),
+    keys: [
+      {
+        id: 'start-k',
+        at: 0,
+        family: 'zoom',
+        transform: { scale: 1.4, centerX: 0.5, centerY: 0.5 },
+      },
+      {
+        id: 'mid-k',
+        at: 0.5,
+        family: 'zoom',
+        transform: { scale: 1.8, centerX: 0.5, centerY: 0.5 },
+      },
+      {
+        id: 'end-k',
+        at: 1,
+        family: 'zoom',
+        transform: { scale: 2.2, centerX: 0.5, centerY: 0.5 },
+      },
+    ],
+  };
+  const track = renderTrack([keyed], onDragCommit, null, {
+    selectedId: null,
+    selectedKeyId: null,
+    onSelect,
+    onSelectKey,
+    onMoveKey,
+  });
+  const block = track.blocks[0]!;
+  const captured = new Set<number>();
+  const setPointerCapture = vi.fn((id: number) => captured.add(id));
+  const hasPointerCapture = vi.fn((id: number) => captured.has(id));
+  const releasePointerCapture = vi.fn((id: number) => captured.delete(id));
+  Object.assign(block, { setPointerCapture, hasPointerCapture, releasePointerCapture });
+  const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
+    act(async () => {
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: x,
+        button: 0,
+      });
+      Object.defineProperty(event, 'pointerId', { value: pointerId });
+      target.dispatchEvent(event);
+    });
+  const startMark = block.querySelector<HTMLButtonElement>('[data-focus-boundary-mark="start"]')!;
+  const midMark = block.querySelector<HTMLButtonElement>('[data-focus-key="mid-k"]')!;
+  const endMark = block.querySelector<HTMLButtonElement>('[data-focus-boundary-mark="end"]')!;
+
+  // First click on interior key of an unselected pill with real capture retargeting (pointerup + click on pill).
+  await dispatchPointer(midMark, 'pointerdown', 500, 1);
+  expect(setPointerCapture).toHaveBeenCalledExactlyOnceWith(1);
+  await dispatchPointer(block, 'pointerup', 500, 1);
+  await dispatchPointer(block, 'click', 500, 1);
+  expect(onSelectKey).toHaveBeenCalledExactlyOnceWith('a', 'mid-k');
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(onMoveKey).not.toHaveBeenCalled();
+  expect(onDragCommit).not.toHaveBeenCalled();
+
+  // Capture-retargeted click on the pill must not leave stale click suppression for subsequent marker activation.
+  await act(async () => {
+    endMark.click();
+  });
+  expect(onSelectKey).toHaveBeenCalledTimes(2);
+  expect(onSelectKey).toHaveBeenLastCalledWith('a', 'end-k');
+  expect(onSelect).not.toHaveBeenCalled();
+
+  // First click on boundary keys of an unselected pill selects the boundary key directly without pill capture.
+  onSelect.mockClear();
+  onSelectKey.mockClear();
+  setPointerCapture.mockClear();
+  await dispatchPointer(startMark, 'pointerdown', 0, 2);
+  await dispatchPointer(startMark, 'pointerup', 0, 2);
+  await dispatchPointer(startMark, 'click', 0, 2);
+  expect(onSelectKey).toHaveBeenCalledExactlyOnceWith('a', 'start-k');
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(onDragCommit).not.toHaveBeenCalled();
+  expect(setPointerCapture).not.toHaveBeenCalled();
+
+  await dispatchPointer(endMark, 'pointerdown', 1000, 3);
+  await dispatchPointer(endMark, 'pointerup', 1000, 3);
+  await dispatchPointer(endMark, 'click', 1000, 3);
+  expect(onSelectKey).toHaveBeenCalledTimes(2);
+  expect(onSelectKey).toHaveBeenLastCalledWith('a', 'end-k');
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(onDragCommit).not.toHaveBeenCalled();
+  expect(setPointerCapture).not.toHaveBeenCalled();
+
+  // Visible diamond glyphs inherit pointer-events from their marker button and activate on first click.
+  const midGlyph = midMark.querySelector<HTMLElement>('span')!;
+  const startGlyph = startMark.querySelector<HTMLElement>('span')!;
+  expect(midGlyph.className).not.toContain('pointer-events-none');
+  expect(startGlyph.className).not.toContain('pointer-events-none');
+  onSelect.mockClear();
+  onSelectKey.mockClear();
+  setPointerCapture.mockClear();
+  await dispatchPointer(midGlyph, 'pointerdown', 500, 4);
+  expect(setPointerCapture).toHaveBeenCalledExactlyOnceWith(4);
+  await dispatchPointer(block, 'pointerup', 500, 4);
+  await dispatchPointer(block, 'click', 500, 4);
+  expect(onSelectKey).toHaveBeenCalledExactlyOnceWith('a', 'mid-k');
+  expect(onSelect).not.toHaveBeenCalled();
+
+  onSelectKey.mockClear();
+  setPointerCapture.mockClear();
+  await dispatchPointer(startGlyph, 'pointerdown', 0, 5);
+  await dispatchPointer(startGlyph, 'pointerup', 0, 5);
+  await dispatchPointer(startGlyph, 'click', 0, 5);
+  expect(onSelectKey).toHaveBeenCalledExactlyOnceWith('a', 'start-k');
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(setPointerCapture).not.toHaveBeenCalled();
 });

@@ -45,7 +45,10 @@ export function mapBackupHeaders(
     if (Array.isArray(workspace['history'])) {
       for (const item of workspace['history']) {
         const operation = record(item);
-        if (operation?.['target'] === 'advancedContent') {
+        if (
+          operation?.['target'] === 'advancedContent' ||
+          operation?.['target'] === 'timelineDeleteBatch'
+        ) {
           content(operation['before']);
           content(operation['after']);
         }

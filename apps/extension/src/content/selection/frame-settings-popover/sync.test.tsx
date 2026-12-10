@@ -5,7 +5,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import { dispatchHighlighterModeChanged } from '../../platform/page-context/mode-events';
-import { useFrameSettingsPopoverModeClose, useFrameSettingsPopoverOutsideClose } from './sync';
+import {
+  useFrameSettingsPopoverDistanceClose,
+  useFrameSettingsPopoverModeClose,
+  useFrameSettingsPopoverOutsideClose,
+} from './sync';
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -122,4 +126,25 @@ it('ignores the declared anchor mousedown so its following click closes rather t
     shadowHost.remove();
     vi.useRealTimers();
   }
+});
+
+it('does not dismiss the frame settings popover when the pointer moves far away', () => {
+  const close = vi.fn();
+  function Harness() {
+    const popoverRef = useRef<HTMLDivElement>(null);
+    useFrameSettingsPopoverDistanceClose({ isOpen: true, onClose: close, popoverRef });
+    return <div ref={popoverRef} />;
+  }
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  act(() => {
+    root!.render(<Harness />);
+  });
+  act(() => {
+    document.dispatchEvent(
+      new MouseEvent('mousemove', { bubbles: true, clientX: 900, clientY: 600 })
+    );
+  });
+  expect(close).not.toHaveBeenCalled();
 });

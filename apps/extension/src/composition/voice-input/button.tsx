@@ -41,9 +41,9 @@ function getVoiceButtonClassName(props: VoiceInputButtonProps): string {
         ? 'text-[var(--sniptale-color-text-inverse)] hover:bg-[var(--sniptale-color-surface-contrast-hover)]'
         : 'text-[var(--sniptale-color-text-dim)] hover:text-[var(--sniptale-color-text-primary)]';
   return [
+    'sniptale-focus-ring',
     'relative inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full',
-    'border transition-colors focus-visible:outline-none focus-visible:ring-2',
-    'focus-visible:ring-[var(--sniptale-color-accent)]',
+    'border transition-colors focus:outline-none',
     props.disabled
       ? 'disabled:cursor-not-allowed disabled:opacity-45'
       : 'disabled:cursor-pointer disabled:opacity-100',

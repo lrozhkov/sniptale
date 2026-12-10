@@ -10,6 +10,7 @@ import { updateEditorDrawingPathDraft } from '../../drawing/object/vector';
 import type { completeEditorDrawSession } from '../transient';
 import type { DrawWorkflowState } from './completion-types';
 import { beginEditorTextboxEditing } from '../document/objects/textbox-lifecycle';
+import { clearEditorDrawingSelectionContinuity } from './selection-actions-continuity';
 
 export function createCompletedDrawWorkflowState(
   canvas: Canvas,
@@ -50,6 +51,7 @@ export function createCompletedDrawWorkflowState(
   } else if (completion.completedTool !== 'text') {
     commitHistory();
   }
+  clearEditorDrawingSelectionContinuity(canvas);
   syncRuntimeState();
 
   return {

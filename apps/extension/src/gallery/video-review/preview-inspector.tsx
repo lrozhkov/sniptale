@@ -34,10 +34,10 @@ export function ReviewPreviewInspector(props: ReviewPreviewInspectorBinding) {
     key: 'previewResolution' | 'previewFrameRate' | 'previewPaused' | 'previewShowFrameRate'
   ) => translate(`gallery.videoReview.${key}`);
   return (
-    <div
-      className="min-w-0 sniptale-parameter-stack"
-      title={translate('gallery.videoReview.previewOnly')}
-    >
+    <div className="min-w-0 sniptale-parameter-stack">
+      <p className="px-2 text-xs leading-4 text-[var(--sniptale-color-text-muted)]">
+        {translate('gallery.videoReview.previewOnly')}
+      </p>
       <SelectField
         className={reviewSelectFieldClassName}
         label={translate('editor.scene.previewRenderer')}
@@ -113,7 +113,7 @@ export function ReviewPreviewInspector(props: ReviewPreviewInspectorBinding) {
         }
       />
       <ToggleField
-        showStatus
+        presentation="segments"
         label={label('previewShowFrameRate')}
         disabled={props.disabled}
         value={props.preferences.showFrameRate}

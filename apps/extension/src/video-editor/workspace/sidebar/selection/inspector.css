@@ -39,34 +39,6 @@
   border-top: 1px solid var(--sniptale-color-border-soft);
 }
 
-[data-ui='video-editor.inspector.content'] [data-inspector-action]:hover:not(:disabled) {
-  border-color: var(--sniptale-color-border-soft);
-}
-[data-ui='video-editor.inspector.content'] [data-inspector-action]:disabled {
-  opacity: 0.4;
-}
-
-[data-ui='video-editor.inspector.content'] [data-inspector-tone='secondary'] {
-  background: transparent;
-}
-
-/* Match utility-layer priority for controls with explicit compact overrides. */
-@layer utilities {
-  [data-ui='video-editor.inspector.content'] [data-inspector-action] {
-    border-radius: var(--sniptale-radius-sm) !important;
-    height: auto;
-    min-height: 32px;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    line-height: 1.5;
-    padding: 5px 8px;
-    border-color: transparent;
-    box-shadow: none;
-    font-size: 13px;
-    font-weight: 500;
-  }
-}
-
 @layer utilities {
   [data-ui='video-editor.inspector.content'] [data-inspector-tone='toggle'] {
     border-color: transparent !important;
@@ -103,21 +75,6 @@
   outline: 1px solid var(--sniptale-color-border-accent-strong);
   outline-offset: -1px;
 }
-@layer utilities {
-  [data-ui='video-editor.inspector.content'] [data-inspector-icon] {
-    width: 32px;
-    height: 32px;
-    min-height: 32px;
-    flex: none;
-    padding: 0;
-    justify-self: center;
-  }
-  [data-ui='video-editor.inspector.content'] [data-inspector-icon]:hover:not(:disabled) {
-    border-color: transparent !important;
-    color: var(--sniptale-color-text-primary-strong);
-  }
-}
-
 /* Top-level groups and nested disclosures share a heading and interaction language. */
 
 [data-ui='video-editor.inspector.disclosure']:not([open]) > summary > svg:last-child {

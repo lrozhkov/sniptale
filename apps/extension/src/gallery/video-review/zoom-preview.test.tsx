@@ -35,8 +35,8 @@ vi.mock('../../workflows/video-review/spatial-render-session', () => ({
 
 // Interaction cases use the real scheduler with a microtask clock; the preparation
 // suite controls the real RAF-to-task clock to prove admission after paint.
-vi.mock('./preview-presentation', async (original) => {
-  const actual = await original<typeof import('./preview-presentation')>();
+vi.mock('../../workflows/video/preview-presentation', async (original) => {
+  const actual = await original<typeof import('../../workflows/video/preview-presentation')>();
   return {
     ...actual,
     createReviewPresentationPaintClock: () => {

@@ -162,3 +162,78 @@ it('retains source decoration independently from coverage and drains both borrow
   expect(canvas(first.layer).width).toBe(0);
   expect(canvas(mask.layer).width).toBe(0);
 });
+
+it('retains source header pixels by image identity, document, bounds, and key', () => {
+  const f = fixture();
+  const bounds = { x: 0, y: 0, width: 64, height: 16 };
+  const imageA = document.createElement('img');
+  const imageB = document.createElement('img');
+  const first = f.materials.sourceHeader(document, bounds, 'header-key', f.paint, imageA);
+  const matching = f.materials.sourceHeader(document, { ...bounds }, 'header-key', f.paint, imageA);
+  expect(matching.layer.source).toBe(first.layer.source);
+  expect(matching.layer.cache).toEqual(first.layer.cache);
+  expect(first.layer.cache?.key).toBe('native-header');
+  expect(canvas(first.layer).width).toBe(64);
+  expect(canvas(first.layer).height).toBe(16);
+  expect(f.paint).toHaveBeenCalledTimes(1);
+  first.release();
+  matching.release();
+  expect(canvas(first.layer).width).toBe(64);
+
+  const differentImage = f.materials.sourceHeader(document, bounds, 'header-key', f.paint, imageB);
+  expect(differentImage.layer.source).not.toBe(first.layer.source);
+  expect(differentImage.layer.cache?.revision).not.toBe(first.layer.cache?.revision);
+  expect(canvas(first.layer).width).toBe(0);
+  differentImage.release();
+
+  const otherDocument = document.implementation.createHTMLDocument();
+  const differentDoc = f.materials.sourceHeader(
+    otherDocument,
+    bounds,
+    'header-key',
+    f.paint,
+    imageB
+  );
+  expect(differentDoc.layer.source).not.toBe(differentImage.layer.source);
+  expect(differentDoc.layer.cache?.revision).not.toBe(differentImage.layer.cache?.revision);
+  expect(canvas(differentImage.layer).width).toBe(0);
+  differentDoc.release();
+
+  const differentKey = f.materials.sourceHeader(
+    otherDocument,
+    bounds,
+    'header-key-2',
+    f.paint,
+    imageB
+  );
+  expect(differentKey.layer.source).not.toBe(differentDoc.layer.source);
+  expect(differentKey.layer.cache?.revision).not.toBe(differentDoc.layer.cache?.revision);
+  differentKey.release();
+
+  f.materials.dispose();
+  expect(canvas(differentKey.layer).width).toBe(0);
+  expect(() => f.materials.sourceHeader(document, bounds, 'header-key', f.paint, imageA)).toThrow();
+});
+
+it('keeps retained source header immutable across concurrent distinct borrows and drains on disposal', () => {
+  const f = fixture();
+  const bounds = { x: 0, y: 0, width: 64, height: 16 };
+  const imageA = document.createElement('img');
+  const imageB = document.createElement('img');
+  const retained = f.materials.sourceHeader(document, bounds, 'header-a', f.paint, imageA);
+  const concurrent = f.materials.sourceHeader(document, bounds, 'header-b', f.paint, imageB);
+  expect(concurrent.layer.source).not.toBe(retained.layer.source);
+  expect(retained.layer.cache?.key).toBe('native-header');
+  expect(concurrent.layer.cache).toBeUndefined();
+  expect(canvas(retained.layer).width).toBe(64);
+  expect(canvas(concurrent.layer).width).toBe(64);
+
+  f.materials.dispose();
+  expect(canvas(retained.layer).width).toBe(64);
+  expect(canvas(concurrent.layer).width).toBe(64);
+  retained.release();
+  expect(canvas(retained.layer).width).toBe(0);
+  expect(canvas(concurrent.layer).width).toBe(64);
+  concurrent.release();
+  expect(canvas(concurrent.layer).width).toBe(0);
+});

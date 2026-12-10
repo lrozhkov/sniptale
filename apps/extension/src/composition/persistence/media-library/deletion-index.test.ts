@@ -7,6 +7,10 @@ import {
 import { admitKnownLibraryPublication } from '../projects/known-library-source';
 import { SupersededAssetPublicationError } from '../assets/publication';
 import { createDeletionDependencyReader, readDeletionDependencyRows } from './deletion-index';
+import {
+  ROW_REFERENCE_INDEX,
+  UNKNOWN_HISTORY_REFERENCES,
+} from '../infrastructure/indexed-db/row-index-contract';
 
 const stores = [
   'media_library',
@@ -147,4 +151,69 @@ it('does not keep an exact-only workspace history across deletion targets', asyn
     expect(matches.reviews).toHaveLength(1);
   }
   expect(readHistory).toHaveBeenCalledTimes(2);
+});
+
+it('uses keys for primary-only history and keeps full auxiliary, legacy and orphan evidence', async () => {
+  const unrelated = {
+    aggregateId: 'independent-project',
+    sourceMediaId: 'other-original',
+    formatVersion: 5,
+    historyLength: 0,
+  };
+  const primary = { ...unrelated, aggregateId: 'own-project', sourceMediaId: 'selected' };
+  const legacy = { aggregateId: 'selected', sourceMediaId: 'other-original', formatVersion: 1 };
+  const orphan = { aggregateId: 'missing-head', ordinal: 1 };
+  const unknown = { aggregateId: 7, ordinal: 1 };
+  const indexHistory = vi.fn(async () => [orphan, unknown]);
+  const indexHistoryKeys = vi.fn(async () => [
+    ['missing-head', 1],
+    [7, 1],
+  ]);
+  const readHistory = vi.fn(async (id: IDBValidKey) =>
+    id === legacy.aggregateId ? [{ aggregateId: id, ordinal: 0 }] : []
+  );
+  const read = createDeletionDependencyReader(
+    {
+      objectStore(store) {
+        return {
+          get: async () => (store === 'video_workspace_history' ? unknown : undefined),
+          index: (name) => ({
+            getAll: async (key) => {
+              if (store === 'video_workspaces' && key === UNKNOWN_HISTORY_REFERENCES)
+                return [unrelated, primary, legacy];
+              if (store === 'video_workspace_history') {
+                if (name === 'aggregateId') return readHistory(key);
+                if (key === UNKNOWN_HISTORY_REFERENCES) return indexHistory();
+              }
+              return [];
+            },
+            getAllKeys: async (key) =>
+              store === 'video_workspace_history' &&
+              name === ROW_REFERENCE_INDEX &&
+              key === UNKNOWN_HISTORY_REFERENCES
+                ? indexHistoryKeys()
+                : [],
+          }),
+        };
+      },
+    },
+    { scopeReviewHistoryToPrimary: true }
+  );
+  const scope = await read({ id: 'selected', source: { kind: 'screenshot' } });
+  expect(indexHistoryKeys).toHaveBeenCalledOnce();
+  expect(indexHistory).not.toHaveBeenCalled();
+  expect(readHistory.mock.calls).toEqual([['own-project'], ['selected']]);
+  expect(scope.reviews).toEqual([
+    expect.objectContaining({ aggregateId: 'missing-head', historyEvidence: expect.any(Array) }),
+    { historyEvidence: [unknown] },
+    primary,
+    { aggregateId: 'selected' },
+  ]);
+  const auxiliary = await read({
+    id: 'selected',
+    source: { kind: 'project-asset', projectAssetId: 'auxiliary' },
+  });
+  expect(indexHistory).toHaveBeenCalledOnce();
+  expect(readHistory).toHaveBeenCalledWith(unrelated.aggregateId);
+  expect(auxiliary.reviews).toContainEqual(unrelated);
 });

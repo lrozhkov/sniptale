@@ -130,7 +130,12 @@ export interface VideoEditorProjectActions
   deleteClip: (clipId: string | readonly string[]) => void;
   duplicateClip: (clipId: string) => void;
   detachClipGroup: (clipId: string) => void;
-  updateClipTransform: (clipId: string, patch: Partial<VideoProjectClip['transform']>) => void;
+  /** A stage gesture edits the camera position at its displayed time. Inspector edits use the playhead. */
+  updateClipTransform: (
+    clipId: string,
+    patch: Partial<VideoProjectClip['transform']>,
+    atTime?: number
+  ) => void;
   updateClipMuted: (clipId: string, muted: boolean) => void;
   updateClipVolume: (clipId: string, volume: number) => void;
   updateClipAudioEnvelope: (clipId: string, patch: VideoEditorAudioEnvelopePatch) => void;

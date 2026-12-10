@@ -31,7 +31,7 @@ it('renders a compact callout scene with a target, connector, and styled surface
   expect(markup).toContain('#ffffffff');
   expect(markup).toContain('shared.callout-preview.surface-html');
   expect(markup).not.toContain('shared.callout-preview.connector');
-  expect(markup).toContain('h-9 w-16');
+  expect(markup).toContain('h-7 w-[52px]');
   expect(markup).toContain('content.callout.surface-contour');
   expect(markup).toContain('stroke-dasharray="4 2.5"');
   expect(markup).toContain('border-bottom:2px dotted #2563eb');

@@ -1,4 +1,6 @@
 import { createGpuPreviewGroupContents } from './gpu-preview-content';
+import { createGpuPreviewTiming, type GpuPreviewTimingSample } from './gpu-preview-timing';
+import type { createGpuPreviewSharedRasterStore } from './gpu-preview-shared-raster';
 import {
   createSourceImageFilterGpu,
   type SourceImageFilterGpuPrograms,
@@ -8,20 +10,34 @@ import type { SourceImageFilterProgram } from '../../../image-filters/plan';
 import type { createGlTransitionGpu } from './gl-transition';
 import { rasterizeGpuPreviewPaint } from './gpu-preview-primitive';
 import { GpuPreviewDeviceError, GpuPreviewValidationError } from './gpu-preview-device-error';
-import type { GpuPreviewLayer, GpuPreviewGroup, GpuPreviewPaintSource } from './gpu-preview-types';
-import { createGpuPreviewDrawBounds } from './gpu-preview-bounds';
-import { createGpuPreviewFilter } from './gpu-preview-filter';
-import { createGpuPreviewCssFilter } from './gpu-preview-css-filter';
+import type {
+  GpuPreviewLayer,
+  GpuPreviewMaterial,
+  GpuPreviewGroup,
+  GpuPreviewPaintSource,
+  GpuPreviewSpotlightDimRegion,
+} from './gpu-preview-types';
+import {
+  computePassOccluders,
+  createGpuPreviewDrawBounds,
+  subtractOpaqueRect,
+} from './gpu-preview-bounds';
+import { createGpuPreviewFilter, type createGpuPreviewFilterProgram } from './gpu-preview-filter';
+import {
+  createGpuPreviewCssFilter,
+  type createGpuPreviewCssFilterProgram,
+} from './gpu-preview-css-filter';
 import {
   SPOTLIGHT_COVERAGE_STORAGE_USAGE,
-  SPOTLIGHT_COVERAGE_TABLE_BYTES,
   encodeSpotlightCoveragePass,
   materializeStockDimFromAperture,
+  spotlightCoverageInputs,
 } from './gpu-preview-spotlight';
 import {
   MAX_TEXTURE_BYTES,
   GPU_PREVIEW_UNIFORM_BYTES as UNIFORM_BYTES,
   isGroup,
+  isGpuMaterial,
   isPaintSource,
   isSpotlightDimSource,
   validSize,
@@ -30,6 +46,8 @@ import {
   previewPipelineKey,
   validateGpuPreviewFrame,
   omitLeadingGroupCopies,
+  isGpuPreviewGroupCopy,
+  isGpuPreviewRetainedRasterCopy,
   needsNativeRgbSource,
   requiresGpuPreviewFilter,
   type Raster,
@@ -38,6 +56,19 @@ import {
 } from './gpu-preview-plan';
 type Size = { width: number; height: number };
 type Reservation = { release(): void };
+type DrawBinding = {
+  pipeline: GPURenderPipeline;
+  pixels: GPUTextureView;
+  mask: GPUTextureView | null;
+  clip: GPUTextureView | null;
+  group: GPUBindGroup;
+};
+type DrawUniform = {
+  buffer: GPUBuffer;
+  reservation: Reservation;
+  values: ReturnType<typeof layerValues> | undefined;
+  binding: DrawBinding | undefined;
+};
 // WebGPU IDL flag values; the DOM types omit the GPU*Usage namespace constants.
 const TEXTURE_USAGE = 0x02 | 0x04 | 0x10;
 const UNIFORM_USAGE = 0x08 | 0x40;
@@ -157,20 +188,30 @@ export async function createGpuPreviewSlot({
   format,
   sampler,
   reserve,
+  sharedRasters,
+  readMaterial,
   check,
   drain,
   preparePipelines,
+  prepareFilterProgram,
+  prepareCssFilterProgram,
   prepareSpotlightCoveragePipeline,
   glTransitions,
   imageFilterPrograms,
   fuseBloom,
+  directTransitions,
+  measuresGpuWork,
 }: {
   glTransitions: ReturnType<typeof createGlTransitionGpu>;
   imageFilterPrograms: SourceImageFilterGpuPrograms;
   fuseBloom: boolean;
+  directTransitions: boolean;
+  measuresGpuWork: boolean;
   device: GPUDevice;
   format: GPUTextureFormat;
   sampler: GPUSampler;
+  sharedRasters: ReturnType<typeof createGpuPreviewSharedRasterStore>;
+  readMaterial(source: GpuPreviewMaterial): GPUTexture;
   reserve(bytes: number): Reservation;
   check(signal: AbortSignal): void;
   drain(): Promise<void>;
@@ -178,18 +219,23 @@ export async function createGpuPreviewSlot({
     variants: ReadonlyMap<string, PreviewPipelineVariant>,
     signal: AbortSignal
   ): Promise<Map<string, GPURenderPipeline>>;
+  prepareFilterProgram(): ReturnType<typeof createGpuPreviewFilterProgram>;
+  prepareCssFilterProgram(): ReturnType<typeof createGpuPreviewCssFilterProgram>;
   prepareSpotlightCoveragePipeline(): Promise<GPURenderPipeline | null>;
 }) {
   const surface = new OffscreenCanvas(1, 1);
   const context = surface.getContext('webgpu');
   if (!context || !('configure' in context))
     throw new GpuPreviewDeviceError('GPU preview surface is unavailable.');
+  const gpuTiming = measuresGpuWork ? createGpuPreviewTiming(device, reserve) : undefined;
   let outputReservation: Reservation | null = null;
-  const uniforms: { buffer: GPUBuffer; reservation: Reservation }[] = [];
+  const uniforms: DrawUniform[] = [];
+  const textureViews = new WeakMap<GPUTexture, GPUTextureView>();
   type TextureEntry = {
     source: Raster;
     revision: object | string | number | undefined;
     paintKey?: string;
+    crop?: GpuPreviewSpotlightDimRegion;
     texture: GPUTexture;
     reservation: Reservation;
     bytes: number;
@@ -198,11 +244,18 @@ export async function createGpuPreviewSlot({
   const groupContents = createGpuPreviewGroupContents();
   const transitionResources: { release(): void }[] = [];
   const pendingPaintRasters: { canvas: OffscreenCanvas; reservation: Reservation }[] = [];
-  const coverageTables: { buffer: GPUBuffer; reservation: Reservation }[] = [];
+  const coverageTables: { buffer: GPUBuffer; bytes: number; reservation: Reservation }[] = [];
   const pendingCoverageInputs: { texture: GPUTexture; reservation: Reservation; bytes: number }[] =
     [];
   const pendingCoverageFallbacks: { canvas: HTMLCanvasElement; reservation: Reservation }[] = [];
-  const pendingCoverageTextures: { key: string; entry: TextureEntry }[] = [];
+  const pendingTextureUpdates: { key: string; entry: TextureEntry }[] = [];
+  const sharedInputs = new Map<
+    object,
+    {
+      source: HTMLCanvasElement;
+      lease: NonNullable<ReturnType<typeof sharedRasters.borrow>>;
+    }
+  >();
   const targets = new Map<
     string,
     { texture: GPUTexture; reservation: Reservation; bytes: number }
@@ -216,10 +269,11 @@ export async function createGpuPreviewSlot({
       throw new GpuPreviewDeviceError('GPU preview pipeline device failure.', { cause: error });
     throw error;
   };
-  const filter = await createGpuPreviewFilter(device, reserve).catch((error: unknown) => {
+  const filterProgram = await prepareFilterProgram().catch((error: unknown) => {
     context.unconfigure();
     return adaptPipelineError(error);
   });
+  const filter = createGpuPreviewFilter(device, reserve, filterProgram);
   let cssFilter: Awaited<ReturnType<typeof createGpuPreviewCssFilter>> | null = null;
   let imageFilter: Awaited<ReturnType<typeof createSourceImageFilterGpu>> | null = null;
   const dropTexture = (key: string, entry: TextureEntry) => {
@@ -237,7 +291,15 @@ export async function createGpuPreviewSlot({
       entry.reservation.release();
     }
   };
+  const releaseSharedInputs = () => {
+    for (const { lease } of sharedInputs.values()) {
+      lease.finish?.(false);
+      lease.release();
+    }
+    sharedInputs.clear();
+  };
   const clean = () => {
+    gpuTiming?.dispose();
     for (const [key, entry] of textures) dropTexture(key, entry);
     for (const entry of targets.values()) {
       entry.texture.destroy();
@@ -256,7 +318,8 @@ export async function createGpuPreviewSlot({
       entry.reservation.release();
     }
     releasePendingCoverageInputs();
-    pendingCoverageTextures.splice(0);
+    releaseSharedInputs();
+    pendingTextureUpdates.splice(0);
     context.unconfigure();
     outputReservation?.release();
     outputReservation = null;
@@ -274,106 +337,170 @@ export async function createGpuPreviewSlot({
   };
   const pendingCoverageBytes = () =>
     pendingCoverageInputs.reduce((sum, entry) => sum + entry.bytes, 0);
+  const uploadRaster = (
+    source: HTMLCanvasElement | OffscreenCanvas | ImageBitmap,
+    texture: GPUTexture,
+    size: Size
+  ) =>
+    device.queue.copyExternalImageToTexture({ source }, { texture, premultipliedAlpha: true }, [
+      size.width,
+      size.height,
+    ]);
   const textureFor = (
     layer: Pick<GpuPreviewLayer, 'source' | 'cache'>,
     path: string,
     encoder: GPUCommandEncoder,
-    nextCoverageTable: () => GPUBuffer,
+    nextCoverageTable: (bytes: number) => GPUBuffer,
     spotlightCoveragePipeline: GPURenderPipeline | null
   ): GPUTexture => {
     if (layer.source instanceof VideoFrame || isGroup(layer.source))
       throw new Error('GPU source is not a raster.');
+    if (isGpuMaterial(layer.source)) return readMaterial(layer.source);
     const key = layer.cache?.key ?? `transient:${path}`;
     const previous = textures.get(key);
-    const paintKey = isPaintSource(layer.source) ? JSON.stringify(layer.source.paint) : undefined;
-    if (
-      previous &&
-      paintKey !== undefined &&
-      previous.paintKey === paintKey &&
+    const sameSize =
+      !!previous &&
       previous.texture.width === layer.source.width &&
-      previous.texture.height === layer.source.height
-    )
+      previous.texture.height === layer.source.height;
+    const paintKey = isPaintSource(layer.source) ? JSON.stringify(layer.source.paint) : undefined;
+    if (previous && paintKey !== undefined && previous.paintKey === paintKey && sameSize)
       return previous.texture;
     if (
       previous &&
       layer.cache &&
       previous.source === layer.source &&
       previous.revision === layer.cache.revision &&
-      previous.texture.width === layer.source.width &&
-      previous.texture.height === layer.source.height
+      sameSize
     )
       return previous.texture;
+    // This slot holds the texture through its fence, so a new bitmap can replace its pixels safely.
+    if (
+      previous &&
+      sameSize &&
+      layer.cache &&
+      typeof ImageBitmap !== 'undefined' &&
+      previous.source instanceof ImageBitmap &&
+      layer.source instanceof ImageBitmap
+    ) {
+      pendingTextureUpdates.push({ key, entry: previous });
+      uploadRaster(layer.source, previous.texture, layer.source);
+      previous.source = layer.source;
+      previous.revision = layer.cache.revision;
+      return previous.texture;
+    }
     if (previous) dropTexture(key, previous);
     validSize(layer.source, device.limits.maxTextureDimension2D);
+    const revision = layer.cache?.revision;
+    if (
+      layer.cache?.deviceShared &&
+      revision &&
+      typeof revision === 'object' &&
+      typeof HTMLCanvasElement !== 'undefined' &&
+      layer.source instanceof HTMLCanvasElement
+    ) {
+      const current = sharedInputs.get(revision);
+      if (current?.source === layer.source) return current.lease.texture;
+      if (!current) {
+        const lease = sharedRasters.borrow(layer.source, revision);
+        if (lease) {
+          sharedInputs.set(revision, { source: layer.source, lease });
+          return lease.texture;
+        }
+      }
+    }
     const count = layer.source.width * layer.source.height * 4;
     const textureBytes =
       [...textures.values(), ...targets.values()].reduce((sum, entry) => sum + entry.bytes, 0) +
       pendingCoverageBytes();
     if (isSpotlightDimSource(layer.source) && spotlightCoveragePipeline) {
-      const hasArea = layer.source.region.width > 0 && layer.source.region.height > 0;
-      const inputCount = hasArea ? layer.source.region.width * layer.source.region.height * 4 : 0;
-      if (count + inputCount + textureBytes <= MAX_TEXTURE_BYTES) {
+      const { region, table, outside } = layer.source;
+      const inputs = spotlightCoverageInputs(layer.source).map((input) => {
+        const previous = input.cache && textures.get(input.cache.key);
+        const reused =
+          previous?.source === input.canvas &&
+          previous.revision === input.cache?.revision &&
+          previous.crop?.x === input.region.x &&
+          previous.crop?.y === input.region.y &&
+          previous.crop?.width === input.region.width &&
+          previous.crop?.height === input.region.height;
+        return { ...input, previous, reused: reused ? previous.texture : undefined };
+      });
+      const inputBytes = inputs.reduce(
+        (bytes, input) => bytes + (input.reused ? 0 : input.bytes),
+        0
+      );
+      if (count + inputBytes + textureBytes <= MAX_TEXTURE_BYTES) {
         let resultReservation: Reservation | undefined;
-        let inputReservation: Reservation | undefined;
+        const inputReservations: (Reservation | undefined)[] = [];
         let tableBuffer: GPUBuffer | undefined;
         let admitted = false;
         try {
           resultReservation = reserve(count);
-          if (hasArea) {
-            inputReservation = reserve(inputCount);
-            tableBuffer = nextCoverageTable();
-          }
+          for (const input of inputs)
+            inputReservations.push(input.reused ? undefined : reserve(input.bytes));
+          if (inputs.length) tableBuffer = nextCoverageTable(table.byteLength);
           admitted = true;
         } catch {
-          inputReservation?.release();
+          for (const pending of inputReservations) pending?.release();
           resultReservation?.release();
         }
         if (admitted && resultReservation) {
           let resultTexture: GPUTexture | undefined;
-          let inputTexture: GPUTexture | undefined;
           try {
             resultTexture = device.createTexture({
               size: [layer.source.width, layer.source.height],
               format: 'rgba8unorm',
               usage: TEXTURE_USAGE,
             });
-            if (hasArea && inputReservation && tableBuffer) {
-              inputTexture = device.createTexture({
-                size: [layer.source.region.width, layer.source.region.height],
+            const [inputTexture, protectionTexture] = inputs.map((input, index) => {
+              if (input.reused) return input.reused;
+              const { canvas, region: crop, cache, previous } = input;
+              const texture = device.createTexture({
+                size: [crop.width, crop.height],
                 format: 'rgba8unorm',
                 usage: TEXTURE_USAGE,
               });
-              pendingCoverageInputs.push({
-                texture: inputTexture,
-                reservation: inputReservation,
-                bytes: inputCount,
-              });
-              inputReservation = undefined;
+              const entry: TextureEntry = {
+                source: canvas,
+                revision: cache?.revision,
+                crop,
+                texture,
+                reservation: inputReservations[index]!,
+                bytes: input.bytes,
+              };
+              inputReservations[index] = undefined;
+              if (cache) {
+                if (previous) dropTexture(cache.key, previous);
+                textures.set(cache.key, entry);
+                pendingTextureUpdates.push({ key: cache.key, entry });
+              } else {
+                pendingCoverageInputs.push(entry);
+              }
               device.queue.copyExternalImageToTexture(
-                {
-                  source: layer.source.aperture,
-                  origin: [layer.source.region.x, layer.source.region.y],
-                },
-                { texture: inputTexture, premultipliedAlpha: true },
-                [layer.source.region.width, layer.source.region.height]
+                { source: canvas, origin: [crop.x, crop.y] },
+                { texture, premultipliedAlpha: true },
+                [crop.width, crop.height]
               );
+              return texture;
+            });
+            if (tableBuffer)
               device.queue.writeBuffer(
                 tableBuffer,
                 0,
-                layer.source.table.buffer,
-                layer.source.table.byteOffset,
-                layer.source.table.byteLength
+                table.buffer,
+                table.byteOffset,
+                table.byteLength
               );
-            }
             encodeSpotlightCoveragePass({
               device,
               encoder,
               pipeline: spotlightCoveragePipeline,
               inputTexture,
+              ...(protectionTexture ? { protectionTexture } : {}),
               resultTexture,
               tableBuffer,
-              region: layer.source.region,
-              outside: layer.source.outside,
+              region,
+              outside,
             });
             const entry: TextureEntry = {
               source: layer.source,
@@ -383,13 +510,14 @@ export async function createGpuPreviewSlot({
               bytes: count,
             };
             textures.set(key, entry);
-            pendingCoverageTextures.push({ key, entry });
+            pendingTextureUpdates.push({ key, entry });
             return resultTexture;
           } catch (error) {
             resultTexture?.destroy();
             resultReservation.release();
-            inputReservation?.release();
             throw error;
+          } finally {
+            for (const pending of inputReservations) pending?.release();
           }
         }
       }
@@ -410,7 +538,10 @@ export async function createGpuPreviewSlot({
       } else if (isSpotlightDimSource(layer.source)) {
         const fallbackReservation = reserve(count);
         try {
-          const scratchBytes = layer.source.region.width * layer.source.region.height * 8;
+          const scratchBytes =
+            layer.source.region.width *
+            layer.source.region.height *
+            (layer.source.protection ? 12 : 8);
           const scratch = scratchBytes > 0 ? reserve(scratchBytes) : undefined;
           let fallbackCanvas: HTMLCanvasElement;
           try {
@@ -430,11 +561,7 @@ export async function createGpuPreviewSlot({
       } else {
         upload = layer.source;
       }
-      device.queue.copyExternalImageToTexture(
-        { source: upload },
-        { texture, premultipliedAlpha: true },
-        [layer.source.width, layer.source.height]
-      );
+      uploadRaster(upload, texture, layer.source);
       textures.set(key, {
         source: layer.source,
         revision: layer.cache?.revision,
@@ -451,12 +578,48 @@ export async function createGpuPreviewSlot({
     }
   };
 
+  const targetFor = (path: string, output: Size, textureFormat = format, usage = TEXTURE_USAGE) => {
+    let target = targets.get(path);
+    if (
+      target &&
+      (target.texture.width !== output.width || target.texture.height !== output.height)
+    ) {
+      targets.delete(path);
+      target.texture.destroy();
+      target.reservation.release();
+      target = undefined;
+    }
+    if (target) return target.texture;
+    const count = output.width * output.height * 4;
+    const textureBytes = [...textures.values(), ...targets.values()].reduce(
+      (sum, entry) => sum + entry.bytes,
+      0
+    );
+    if (textureBytes + count + pendingCoverageBytes() > MAX_TEXTURE_BYTES)
+      throw new Error('GPU preview texture budget exceeded.');
+    const reservation = reserve(count);
+    try {
+      const texture = device.createTexture({
+        size: [output.width, output.height],
+        format: textureFormat,
+        usage,
+      });
+      targets.set(path, { texture, reservation, bytes: count });
+      return texture;
+    } catch (error) {
+      reservation.release();
+      throw error;
+    }
+  };
+
   /** Encode child targets before their parent pass without changing frame lifetime authority. */
   const encodeFrame = (
     request: GpuPreviewRequest,
     pipelines: ReadonlyMap<string, GPURenderPipeline>,
     nativeFrames: ReadonlySet<VideoFrame>,
+    nativeRasters: ReadonlyMap<VideoFrame, Size>,
     staticFilterFrames: ReturnType<typeof validateGpuPreviewFrame>['staticFilterFrames'],
+    packedLayers: ReturnType<typeof validateGpuPreviewFrame>['packedLayers'],
     transitionPlans: ReadonlyMap<
       GpuPreviewGroup,
       {
@@ -466,26 +629,37 @@ export async function createGpuPreviewSlot({
     >,
     imageFilterPlans: ReadonlyMap<GpuPreviewLayer, SourceImageFilterProgram>,
     spotlightCoveragePipeline: GPURenderPipeline | null,
-    outputTexture?: () => GPUTexture
+    outputTexture: (() => GPUTexture) | undefined,
+    timing: GpuPreviewTimingSample | undefined
   ) => {
     const drawBounds = createGpuPreviewDrawBounds();
     const encoder = device.createCommandEncoder();
+    timing?.start(encoder);
+    const viewOf = (texture: GPUTexture) => {
+      if (!request.retainDraws) return texture.createView();
+      let view = textureViews.get(texture);
+      if (!view) {
+        view = texture.createView();
+        textureViews.set(texture, view);
+      }
+      return view;
+    };
     let uniformIndex = 0;
     let coverageTableIndex = 0;
-    const nextCoverageTable = () => {
+    const nextCoverageTable = (bytes: number) => {
       const slotIndex = coverageTableIndex;
       let entry = coverageTables[slotIndex];
-      if (!entry) {
-        const reservation = reserve(SPOTLIGHT_COVERAGE_TABLE_BYTES);
+      if (!entry || entry.bytes < bytes) {
+        const reservation = reserve(bytes);
         try {
-          entry = {
-            buffer: device.createBuffer({
-              size: SPOTLIGHT_COVERAGE_TABLE_BYTES,
-              usage: SPOTLIGHT_COVERAGE_STORAGE_USAGE,
-            }),
-            reservation,
-          };
-          coverageTables.push(entry);
+          const buffer = device.createBuffer({
+            size: bytes,
+            usage: SPOTLIGHT_COVERAGE_STORAGE_USAGE,
+          });
+          entry?.buffer.destroy();
+          entry?.reservation.release();
+          entry = { buffer, bytes, reservation };
+          coverageTables[slotIndex] = entry;
         } catch (error) {
           reservation.release();
           throw error;
@@ -495,8 +669,14 @@ export async function createGpuPreviewSlot({
       return entry.buffer;
     };
     const renderedGroups = new Map<GpuPreviewGroup, GPUTexture>();
+    const groupFilterPaths = new Map<GpuPreviewGroup, string>();
     const contentKey = groupContents();
     const preparedFrames = new Map<VideoFrame, GPUTexture>();
+    const nativeRaster = (frame: VideoFrame) => {
+      const size = nativeRasters.get(frame);
+      if (!size) throw new Error('GPU preview source raster is unavailable.');
+      return size;
+    };
     const frameFiltered = new Map<
       VideoFrame,
       Map<NonNullable<GpuPreviewLayer['imageFilters']>, GPUTexture>
@@ -516,39 +696,6 @@ export async function createGpuPreviewSlot({
       if (!layer.cache) frameRasters.set(layer.source, texture);
       return texture;
     };
-    const targetFor = (path: string, output: Size) => {
-      let target = targets.get(path);
-      if (
-        target &&
-        (target.texture.width !== output.width || target.texture.height !== output.height)
-      ) {
-        targets.delete(path);
-        target.texture.destroy();
-        target.reservation.release();
-        target = undefined;
-      }
-      if (target) return target.texture;
-      const count = output.width * output.height * 4;
-      const textureBytes = [...textures.values(), ...targets.values()].reduce(
-        (sum, entry) => sum + entry.bytes,
-        0
-      );
-      if (textureBytes + count + pendingCoverageBytes() > MAX_TEXTURE_BYTES)
-        throw new Error('GPU preview texture budget exceeded.');
-      const reservation = reserve(count);
-      try {
-        const texture = device.createTexture({
-          size: [output.width, output.height],
-          format,
-          usage: TEXTURE_USAGE,
-        });
-        targets.set(path, { texture, reservation, bytes: count });
-        return texture;
-      } catch (error) {
-        reservation.release();
-        throw error;
-      }
-    };
     const tryReuseStaticFilter = (
       layer: GpuPreviewLayer,
       frame: VideoFrame,
@@ -560,25 +707,73 @@ export async function createGpuPreviewSlot({
       if (!outputTexture || !imageFilter) return undefined;
       const sourceTarget = targets.get(sourceTargetKey);
       const expectedFormat = sourceTarget ? sourceTarget.texture.format : format;
+      const size = nativeRaster(frame);
       const reuseKey = staticProgramReuseKey(
         layer,
-        frame.displayWidth,
-        frame.displayHeight,
+        size.width,
+        size.height,
         expectedFormat,
         program,
         preparedNative
       );
       return reuseKey
-        ? imageFilter.tryReuse(
-            path,
-            frame.displayWidth,
-            frame.displayHeight,
-            expectedFormat,
-            program,
-            reuseKey
-          )
+        ? imageFilter.tryReuse(path, size.width, size.height, expectedFormat, program, reuseKey)
         : undefined;
     };
+    function textureForGroup(
+      group: GpuPreviewGroup,
+      path: string,
+      inGlTransition: boolean
+    ): GPUTexture {
+      const existing = renderedGroups.get(group);
+      if (existing) return existing;
+      const target = targetFor(path, group.output);
+      drawGroup(group, path, target, inGlTransition);
+      renderedGroups.set(group, target);
+      return target;
+    }
+    function drawGroup(
+      group: GpuPreviewGroup,
+      path: string,
+      destination: GPUTexture,
+      inGlTransition: boolean
+    ) {
+      const transition = transitionPlans.get(group);
+      if (!transition) {
+        renderLayers(
+          group.layers,
+          group.output,
+          group.logical,
+          path,
+          destination,
+          0,
+          inGlTransition
+        );
+        return;
+      }
+      const endpoint = (index: 0 | 1) => {
+        const layer = group.layers[index]!;
+        if (directTransitions && isGpuPreviewGroupCopy(layer, group))
+          return textureForGroup(layer.source, path + '/' + index, true);
+        if (directTransitions && isGpuPreviewRetainedRasterCopy(layer, group))
+          return rasterFor(layer, path + '/' + index);
+        const target = targetFor(path + (index === 0 ? '/gl-from' : '/gl-to'), group.output);
+        renderLayers([layer], group.output, group.logical, path, target, index, true);
+        return target;
+      };
+      transitionResources.push(
+        glTransitions.encode({
+          encoder,
+          prepared: transition.prepared,
+          selection: transition.composition.selection,
+          progress: transition.composition.progress,
+          ratio: group.logical.width / group.logical.height,
+          from: endpoint(0),
+          to: endpoint(1),
+          destination,
+        })
+      );
+    }
     const renderLayers = (
       layers: readonly GpuPreviewLayer[],
       output: Size,
@@ -625,39 +820,7 @@ export async function createGpuPreviewSlot({
         if (reusedStatic) source = reusedStatic;
         else if (reusedFrameFilter) source = reusedFrameFilter;
         else if (isGroup(layer.source)) {
-          const group = layer.source;
-          source = renderedGroups.get(group) ?? targetFor(path, group.output);
-          if (!renderedGroups.has(group)) {
-            const transition = transitionPlans.get(group);
-            if (transition) {
-              const from = targetFor(`${path}/gl-from`, group.output),
-                to = targetFor(`${path}/gl-to`, group.output);
-              renderLayers([group.layers[0]!], group.output, group.logical, path, from, 0, true);
-              renderLayers([group.layers[1]!], group.output, group.logical, path, to, 1, true);
-              transitionResources.push(
-                glTransitions.encode({
-                  encoder,
-                  prepared: transition.prepared,
-                  selection: transition.composition.selection,
-                  progress: transition.composition.progress,
-                  ratio: group.logical.width / group.logical.height,
-                  from,
-                  to,
-                  destination: source,
-                })
-              );
-            } else
-              renderLayers(
-                group.layers,
-                group.output,
-                group.logical,
-                path,
-                source,
-                0,
-                inGlTransition
-              );
-            renderedGroups.set(group, source);
-          }
+          source = textureForGroup(layer.source, path, inGlTransition);
         } else if (layer.source instanceof VideoFrame) {
           const prepared = preparedFrames.get(layer.source);
           if (prepared) source = prepared;
@@ -670,11 +833,7 @@ export async function createGpuPreviewSlot({
               return device.importExternalTexture({
                 source: layer.source,
               });
-            const size = {
-              width: layer.source.displayWidth,
-              height: layer.source.displayHeight,
-            };
-            validSize(size, device.limits.maxTextureDimension2D);
+            const size = nativeRaster(layer.source);
             source = targetFor(`${path}/decoded`, size);
             renderLayers(
               [
@@ -722,28 +881,26 @@ export async function createGpuPreviewSlot({
           if (!cssFilter) throw new Error('GPU preview CSS filter is unavailable.');
           source = cssFilter.prepare(encoder, source, path, layer.cssFilter);
         }
-        if (requiresGpuPreviewFilter(layer))
-          source = filter.prepare(
-            encoder,
-            source,
-            path,
-            isGroup(layer.source) && !layer.cssFilter && !imageFilterPlan
-              ? contentKey(layer.source)
-              : undefined
-          );
-        return source.createView();
+        if (requiresGpuPreviewFilter(layer)) {
+          let filterPath = path;
+          let content: string | undefined;
+          if (isGroup(layer.source) && !layer.cssFilter && !imageFilterPlan) {
+            filterPath = groupFilterPaths.get(layer.source) ?? path;
+            groupFilterPaths.set(layer.source, filterPath);
+            content = contentKey(layer.source);
+          }
+          source = filter.prepare(encoder, source, filterPath, content);
+        }
+        return viewOf(source);
       });
       const masks = layers.map((layer, index) =>
         layer.alphaMask
-          ? rasterFor(layer.alphaMask, `${prefix}/${index + startIndex}/alpha-mask`).createView()
+          ? viewOf(rasterFor(layer.alphaMask, `${prefix}/${index + startIndex}/alpha-mask`))
           : null
       );
       const operationClips = layers.map((layer, index) =>
         layer.operationClip
-          ? rasterFor(
-              layer.operationClip,
-              `${prefix}/${index + startIndex}/operation-clip`
-            ).createView()
+          ? viewOf(rasterFor(layer.operationClip, `${prefix}/${index + startIndex}/operation-clip`))
           : null
       );
       const pass = encoder.beginRenderPass({
@@ -756,8 +913,29 @@ export async function createGpuPreviewSlot({
           },
         ],
       });
+      const passOccluders = computePassOccluders(layers, output, logical, (layer) =>
+        imageFilterPlans.has(layer)
+      );
       let destinationCoverage: [number, number, number, number] = [0, 0, 0, 0];
       layers.forEach((layer, index) => {
+        const scissor = drawBounds(layer, output, logical, destinationCoverage);
+        if (layer.blend !== 'mask' && layer.blend !== 'erase' && layer.blend !== 'atop') {
+          const [x, y, width, height] = destinationCoverage;
+          if (width === 0 || height === 0) destinationCoverage = scissor;
+          else if (scissor[2] > 0 && scissor[3] > 0) {
+            const left = Math.min(x, scissor[0]),
+              top = Math.min(y, scissor[1]);
+            destinationCoverage = [
+              left,
+              top,
+              Math.max(x + width, scissor[0] + scissor[2]) - left,
+              Math.max(y + height, scissor[1] + scissor[3]) - top,
+            ];
+          }
+        }
+        const occluder = passOccluders[index] ?? null;
+        const strips = occluder ? subtractOpaqueRect(scissor, occluder) : [scissor];
+        if (!strips.length) return;
         const slot = uniformIndex++;
         let uniform = uniforms[slot];
         if (!uniform) {
@@ -766,6 +944,8 @@ export async function createGpuPreviewSlot({
             uniform = {
               buffer: device.createBuffer({ size: UNIFORM_BYTES, usage: UNIFORM_USAGE }),
               reservation,
+              values: undefined,
+              binding: undefined,
             };
             uniforms.push(uniform);
           } catch (error) {
@@ -782,7 +962,15 @@ export async function createGpuPreviewSlot({
           !imageFilterPlans.has(layer)
             ? { ...layer, clampSourceEdges: ['left', 'top', 'right', 'bottom'] as const }
             : layer;
-        device.queue.writeBuffer(uniform.buffer, 0, layerValues(samplingLayer, output, logical));
+        const packed = packedLayers?.get(`${prefix}/${index + startIndex}`);
+        const values =
+          packed?.layer === samplingLayer
+            ? packed.values
+            : layerValues(samplingLayer, output, logical);
+        const previous = uniform.values;
+        if (!request.retainDraws || !previous || !values.every((value, i) => value === previous[i]))
+          device.queue.writeBuffer(uniform.buffer, 0, values);
+        uniform.values = request.retainDraws ? values : undefined;
         const external =
           layer.source instanceof VideoFrame &&
           !preparedNative &&
@@ -791,39 +979,44 @@ export async function createGpuPreviewSlot({
           !imageFilterPlans.has(layer);
         const pipeline = pipelines.get(previewPipelineKey(previewPipelineVariant(layer, external)));
         const pixels = sources[index];
-        const mask = masks[index];
+        const mask = masks[index] ?? null;
+        const clip = operationClips[index] ?? null;
         if (!pipeline || !pixels) throw new Error('GPU preview pipeline is unavailable.');
         pass.setPipeline(pipeline);
-        pass.setBindGroup(
-          0,
-          device.createBindGroup({
+        const existing = uniform.binding;
+        if (
+          request.retainDraws &&
+          !external &&
+          existing &&
+          existing.pipeline === pipeline &&
+          existing.pixels === pixels &&
+          existing.mask === mask &&
+          existing.clip === clip
+        ) {
+          pass.setBindGroup(0, existing.group);
+        } else {
+          const group = device.createBindGroup({
             layout: pipeline.getBindGroupLayout(0),
             entries: [
               { binding: 0, resource: { buffer: uniform.buffer } },
               { binding: 1, resource: sampler },
               { binding: 2, resource: pixels },
               ...(mask ? [{ binding: 3, resource: mask }] : []),
-              ...(operationClips[index] ? [{ binding: 4, resource: operationClips[index] }] : []),
+              ...(clip ? [{ binding: 4, resource: clip }] : []),
             ],
-          })
-        );
-        const scissor = drawBounds(layer, output, logical, destinationCoverage);
-        pass.setScissorRect(...scissor);
-        if (layer.blend !== 'mask' && layer.blend !== 'erase' && layer.blend !== 'atop') {
-          const [x, y, width, height] = destinationCoverage;
-          if (width === 0 || height === 0) destinationCoverage = scissor;
-          else if (scissor[2] > 0 && scissor[3] > 0) {
-            const left = Math.min(x, scissor[0]),
-              top = Math.min(y, scissor[1]);
-            destinationCoverage = [
-              left,
-              top,
-              Math.max(x + width, scissor[0] + scissor[2]) - left,
-              Math.max(y + height, scissor[1] + scissor[3]) - top,
-            ];
-          }
+          });
+          // Imported video textures belong to this frame, including on a static camera hold.
+          uniform.binding =
+            request.retainDraws && !external
+              ? { pipeline, pixels: pixels as GPUTextureView, mask, clip, group }
+              : undefined;
+          pass.setBindGroup(0, group);
         }
-        pass.draw(3);
+        const vertices = layer.border ? 24 : 3;
+        for (const strip of strips) {
+          pass.setScissorRect(...strip);
+          pass.draw(vertices);
+        }
       });
       pass.end();
     };
@@ -841,8 +1034,7 @@ export async function createGpuPreviewSlot({
           reusedStaticFilters ??= new Map();
           reusedStaticFilters.set(usage!.layer, reused);
         } else {
-          const size = { width: source.displayWidth, height: source.displayHeight };
-          validSize(size, device.limits.maxTextureDimension2D);
+          const size = nativeRaster(source);
           const target = targetFor(path, size);
           renderLayers(
             [{ source, rect: { x: 0, y: 0, ...size }, inverse: [1, 0, 0, 0, 1, 0, 0, 0, 1] }],
@@ -856,13 +1048,23 @@ export async function createGpuPreviewSlot({
       }
       nativeIndex++;
     }
-    renderLayers(
-      request.layers,
-      request.output,
-      request.logical,
-      '',
-      outputTexture ? outputTexture() : context.getCurrentTexture()
-    );
+    const destination = outputTexture ? outputTexture() : context.getCurrentTexture();
+    const root = request.layers.length === 1 ? request.layers[0] : undefined;
+    if (
+      directTransitions &&
+      root &&
+      isGpuPreviewGroupCopy(root, request) &&
+      root.source.composition
+    ) {
+      drawGroup(root.source, '/0', destination, false);
+    } else {
+      renderLayers(request.layers, request.output, request.logical, '', destination);
+    }
+    for (let i = uniformIndex; i < uniforms.length; i++) {
+      uniforms[i]!.binding = undefined;
+      uniforms[i]!.values = undefined;
+    }
+    timing?.finish(encoder);
     return encoder.finish();
   };
 
@@ -874,30 +1076,57 @@ export async function createGpuPreviewSlot({
       outputTexture?: () => GPUTexture
     ) {
       check(request.signal);
-      let plan = validateGpuPreviewFrame(request, device.limits.maxTextureDimension2D, fuseBloom);
+      let plan = validateGpuPreviewFrame(
+        request,
+        device.limits.maxTextureDimension2D,
+        fuseBloom,
+        directTransitions
+      );
       const normalized = omitLeadingGroupCopies(request);
       if (normalized !== request) {
         request = normalized;
-        plan = validateGpuPreviewFrame(request, device.limits.maxTextureDimension2D, fuseBloom);
+        plan = validateGpuPreviewFrame(
+          request,
+          device.limits.maxTextureDimension2D,
+          fuseBloom,
+          directTransitions
+        );
       }
       device.pushErrorScope('validation');
       let scopeOpen = true;
       let completed = false;
+      let timing: GpuPreviewTimingSample | undefined;
       try {
         const pipelines = await preparePipelines(plan.pipelines, request.signal);
+        const preparedTransitions = await Promise.allSettled(
+          [...plan.glTransitions].map(async ([group, composition], index) => {
+            const prepared = await glTransitions.prepare(composition.selection, {
+              width: group.output.width,
+              height: group.output.height,
+              ratio: group.logical.width / group.logical.height,
+              mixTexture: () => {
+                const key = `transition-mix:${index}`;
+                const texture = targetFor(key, group.output, 'rgba8unorm', 0x04 | 0x08);
+                plan.targetKeys.add(key);
+                return texture;
+              },
+              retain: (resource) => transitionResources.push(resource),
+            });
+            return [group, { composition, prepared }] as const;
+          })
+        );
         const transitionPlans = new Map(
-          await Promise.all(
-            [...plan.glTransitions].map(
-              async ([group, composition]) =>
-                [
-                  group,
-                  { composition, prepared: await glTransitions.prepare(composition.selection) },
-                ] as const
-            )
-          )
+          preparedTransitions.map((result) => {
+            if (result.status === 'rejected') throw result.reason;
+            return result.value;
+          })
         );
         if (!cssFilter && plan.hasCssFilter)
-          cssFilter = await createGpuPreviewCssFilter(device, reserve).catch(adaptPipelineError);
+          cssFilter = createGpuPreviewCssFilter(
+            device,
+            reserve,
+            await prepareCssFilterProgram().catch(adaptPipelineError)
+          );
         if (plan.imageFilters.size) {
           if (!imageFilter)
             imageFilter = await createSourceImageFilterGpu(
@@ -936,19 +1165,24 @@ export async function createGpuPreviewSlot({
             entry.texture.destroy();
             entry.reservation.release();
           }
+        if (request.onGpuWork) timing = gpuTiming?.begin(request.signal, request.onGpuWork);
         device.queue.submit([
           encodeFrame(
             request,
             pipelines,
             plan.nativeFrames,
+            plan.nativeRasters,
             plan.staticFilterFrames,
+            plan.packedLayers,
             transitionPlans,
             plan.imageFilters,
             spotlightCoveragePipeline,
-            outputTexture
+            outputTexture,
+            timing
           ),
         ]);
         request.onSubmitted?.();
+        timing?.submitted();
         scopeOpen = false;
         // Both completions retain borrowed sources; a rejection must not release the other barrier.
         const [submitted, validation] = await Promise.allSettled([
@@ -965,11 +1199,16 @@ export async function createGpuPreviewSlot({
         if (validation.status === 'rejected') throw validation.reason;
         const error = validation.value;
         if (error) throw new GpuPreviewValidationError(error.message, { cause: error });
+        for (const { lease } of sharedInputs.values()) lease.finish?.(true);
+        for (const { lease } of sharedInputs.values())
+          if (!(await lease.ready))
+            throw new GpuPreviewValidationError('Shared GPU raster unavailable.');
         check(request.signal);
         const result = outputTexture ? undefined : surface.transferToImageBitmap();
         completed = true;
         return result;
       } finally {
+        if (!completed) timing?.cancel();
         // A failed encode can still contain texture uploads; drain before borrowed frames or resources leave scope.
         try {
           if (scopeOpen) await drain();
@@ -985,13 +1224,19 @@ export async function createGpuPreviewSlot({
               await validation;
             }
           } finally {
+            if (!completed)
+              for (const uniform of uniforms) {
+                uniform.binding = undefined;
+                uniform.values = undefined;
+              }
             for (const resource of transitionResources.splice(0)) resource.release();
             for (const retained of pendingPaintRasters.splice(0)) {
               retained.canvas.width = retained.canvas.height = 0;
               retained.reservation.release();
             }
             releasePendingCoverageInputs();
-            for (const pending of pendingCoverageTextures.splice(0)) {
+            releaseSharedInputs();
+            for (const pending of pendingTextureUpdates.splice(0)) {
               if (!completed && textures.get(pending.key) === pending.entry)
                 dropTexture(pending.key, pending.entry);
             }

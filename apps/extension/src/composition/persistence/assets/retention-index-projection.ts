@@ -10,7 +10,7 @@ import { isRecordingEventsHead } from '../recordings/recording-events/guards';
 import { RECORDING_EVENTS_SNAPSHOT_ROLE } from '../recordings/recording-events/contracts';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { collectSyncCaptureClaims } from '../sync-capture/claims';
-import { parseMediaLibraryEntry } from '../media-library/read-guards';
+import { isCollectableProjectOriginal, parseMediaLibraryEntry } from '../media-library/read-guards';
 import {
   parseProjectAssetEntry,
   parseProjectExportEntry,
@@ -23,6 +23,10 @@ import {
 import { parseRecordingEntry } from '../recordings/index.guards';
 import { parseScenarioAssetEntry, parseScenarioExportEntry } from '../scenario/read-guards';
 import { parseImageWorkspaceEntry } from '../image-workspaces/parser';
+import {
+  projectImageWorkspaceSummary,
+  type ImageWorkspaceProjectSummary,
+} from '../image-workspaces/catalogue-projection';
 import { parseScenarioStepEditorDocumentEntry } from '../scenario/editor-documents/index.guards';
 import { hasWebSnapshotAssetBindings } from '../web-snapshots/guards';
 import { parseVideoDependencyEnvelope, videoSourceReferences } from '../media-library/dependencies';
@@ -32,6 +36,7 @@ import {
   QUARANTINED_WEB_SNAPSHOT_REFERENCES,
   UNKNOWN_ASSET_REFERENCES,
   UNKNOWN_HISTORY_REFERENCES,
+  COLLECTABLE_PROJECT_ORIGINAL,
   UNKNOWN_MEDIA_REFERENCES,
 } from '../infrastructure/indexed-db/row-index-contract';
 import {
@@ -50,6 +55,7 @@ interface RetentionRowProjection {
   rollbackAssetIds: string[];
   syncAssetIds: string[];
   publishedProjectAssetIds: string[];
+  collectableProjectOriginal?: boolean;
 }
 
 function bodyOwners(
@@ -180,6 +186,7 @@ function projectLibraryClaims(raw: unknown, result: RetentionRowProjection): voi
     result.valid = false;
     return;
   }
+  result.collectableProjectOriginal = isCollectableProjectOriginal(entry);
   if (entry.source.kind === 'stored-asset')
     result.owners.push({
       ownerKind: 'media-library',
@@ -290,11 +297,55 @@ function appendScenarioOriginKeys(store: string, raw: unknown, keys: Set<string>
   }
 }
 
+export function deferredPhysicalDeleteReferenceKey(assetId: string): string {
+  return `deferred-physical-delete:${assetId}`;
+}
+
+export function pendingPhysicalDeleteReferenceKey(assetId: string): string {
+  return `pending-physical-delete:${assetId}`;
+}
+
+export interface ImageWorkspaceRowProjection {
+  keys: string[];
+  summary: ImageWorkspaceProjectSummary | null;
+}
+
+/** Derive retention keys and compact catalogue card from one strict Image admission parse. */
+export function projectImageWorkspaceRow(raw: unknown): ImageWorkspaceRowProjection {
+  const source = stripRowReferenceMetadata(raw);
+  const entry = parseImageWorkspaceEntry(source);
+  const keys = new Set<string>();
+  if (!entry) {
+    keys.add(UNKNOWN_ASSET_REFERENCES);
+  } else {
+    for (const asset of imageWorkspaceAssetBindings(entry)) {
+      keys.add(rowReferenceKey('asset', asset.assetId));
+    }
+  }
+  if (isRecord(source) && source['sourceMediaId'] !== undefined) {
+    const sourceId = source['sourceMediaId'];
+    keys.add(
+      typeof sourceId === 'string' &&
+        sourceId.length > 0 &&
+        sourceId.length <= 256 &&
+        sourceId !== source['aggregateId']
+        ? rowReferenceKey('media', sourceId)
+        : UNKNOWN_MEDIA_REFERENCES
+    );
+  }
+  return {
+    keys: [...keys],
+    summary: entry ? projectImageWorkspaceSummary(entry) : null,
+  };
+}
+
 /** Reference envelopes tolerate unrelated render errors but never unknown source locators. */
 export function projectRowReferenceKeys(store: string, raw: unknown): string[] {
+  if (store === 'image_workspaces') return projectImageWorkspaceRow(raw).keys;
   raw = stripRowReferenceMetadata(raw);
   const projection = projectRetentionRow(store, raw);
   const keys = new Set<string>();
+  if (projection.collectableProjectOriginal) keys.add(COLLECTABLE_PROJECT_ORIGINAL);
   if (!projection.valid) {
     keys.add(UNKNOWN_ASSET_REFERENCES);
     if (store === 'web_snapshots') keys.add(QUARANTINED_WEB_SNAPSHOT_REFERENCES);
@@ -314,20 +365,27 @@ export function projectRowReferenceKeys(store: string, raw: unknown): string[] {
     const owner = parseAssetOwner(raw);
     if (owner) keys.add(rowReferenceKey('asset', owner.assetId));
   }
+  if (store === 'asset_operations') {
+    const operation = parsePhysicalDeleteAssetOperation(raw);
+    if (operation?.status === 'deferred') {
+      for (const assetId of operation.assetIds) {
+        keys.add(deferredPhysicalDeleteReferenceKey(assetId));
+      }
+    } else if (operation?.status === 'pending') {
+      for (const assetId of operation.assetIds) {
+        keys.add(pendingPhysicalDeleteReferenceKey(assetId));
+      }
+      for (const source of operation.privateSources ?? []) {
+        keys.add(pendingPhysicalDeleteReferenceKey(source.expectedAssetId));
+      }
+      for (const definition of operation.vectorDefinitions ?? []) {
+        keys.add(pendingPhysicalDeleteReferenceKey(definition.expectedAssetId));
+      }
+    }
+  }
   appendProjectDependencyKeys(store, raw, keys);
   appendPrivateOriginKeys(store, raw, keys);
   appendScenarioOriginKeys(store, raw, keys);
-  if (store === 'image_workspaces' && isRecord(raw) && raw['sourceMediaId'] !== undefined) {
-    const sourceId = raw['sourceMediaId'];
-    keys.add(
-      typeof sourceId === 'string' &&
-        sourceId.length > 0 &&
-        sourceId.length <= 256 &&
-        sourceId !== raw['aggregateId']
-        ? rowReferenceKey('media', sourceId)
-        : UNKNOWN_MEDIA_REFERENCES
-    );
-  }
   // A head/history pair needs scoped admission in the workspace storage owner.
   if (store === 'video_workspaces' || store === 'video_workspace_history')
     keys.add(UNKNOWN_HISTORY_REFERENCES);

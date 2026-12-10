@@ -14,6 +14,8 @@ export interface ReviewAudioClipSource {
 }
 export type ReviewAudioClipInput = AudioBuffer | ReviewAudioClipSource;
 
+export class ReviewAudioTrackMissingError extends Error {}
+
 /** Opens decoder ownership without decoding the full asset into memory. */
 export async function openReviewAudioClipSource(
   blob: Blob,
@@ -32,7 +34,8 @@ export async function openReviewAudioClipSource(
   signal.addEventListener('abort', dispose, { once: true });
   try {
     const track = await input.getPrimaryAudioTrack();
-    if (!track || !(await track.canDecode())) throw new Error('External audio cannot be decoded');
+    if (!track) throw new ReviewAudioTrackMissingError('The source has no audio track.');
+    if (!(await track.canDecode())) throw new Error('External audio cannot be decoded');
     const sampleRate = await track.getSampleRate();
     const numberOfChannels = await track.getNumberOfChannels();
     const duration = await track.computeDuration();

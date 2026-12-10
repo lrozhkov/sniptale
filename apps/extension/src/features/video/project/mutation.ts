@@ -6,6 +6,7 @@ import {
 } from './source-interaction-documents';
 import { requiresExtendedBorderSchema } from './scene/focus-appearance';
 import { CAMERA_PHASE_PROJECT_SCHEMA_VERSION } from './camera/transition-phase';
+import { SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION } from './types/model';
 import type { VideoProject } from './types/index';
 
 /**
@@ -187,6 +188,12 @@ function projectSchemaRequirement(
   project: VideoProject,
   patch: MutationPatch
 ): VideoProject['version'] {
+  if (
+    (patch.sourceVoiceoverDocuments ?? project.sourceVoiceoverDocuments)?.some(
+      (document) => document.playbackClock !== undefined
+    )
+  )
+    return SOURCE_VOICEOVER_CLOCK_PROJECT_VERSION;
   const sourceInteractions = patch.sourceInteractionDocuments ?? project.sourceInteractionDocuments;
   if (sourceInteractions?.some(hasAnchoredSourceInteractionContent)) return 57;
   if (sourceInteractions?.some(hasResultSourceInteractionContent)) return 56;

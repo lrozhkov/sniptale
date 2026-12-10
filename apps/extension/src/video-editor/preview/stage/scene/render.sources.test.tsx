@@ -79,6 +79,7 @@ it.each([false, true])(
     });
     const first = job();
     scheduler.enqueue(first);
+    await Promise.resolve();
     expect(prepare).toHaveBeenCalledOnce();
     expect(render).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(20);
@@ -122,8 +123,9 @@ it.each(['sync', 'async'] as const)(
 it('forwards the selected source handle through mounted direct requests without HTML readiness', async () => {
   vi.useRealTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const clip = createVideoClip();
-  const project = createProject([clip]);
+  const clip = createVideoClip({ id: 'outgoing', duration: 2 });
+  const next = createVideoClip({ id: 'incoming', startTime: 2, duration: 2 });
+  const project = createProject([clip, next]);
   const runtime = job().sourceRuntime!;
   const enqueue = vi.fn((_job: unknown) => () => undefined);
   vi.spyOn(schedulerOwner, 'createPreviewSceneRenderScheduler').mockReturnValue({
@@ -170,8 +172,59 @@ it('forwards the selected source handle through mounted direct requests without 
     act(() => request?.(1.05));
     expect(enqueue).toHaveBeenCalledOnce();
     expect(enqueue.mock.calls[0]?.[0]).toMatchObject({ currentTime: 1.05, sourceRuntime: runtime });
+    // The transport can cross the cut before React commits the incoming controls.
+    act(() => request?.(2));
+    expect(enqueue).toHaveBeenCalledTimes(2);
+    expect(enqueue.mock.calls[1]?.[0]).toMatchObject({ currentTime: 2, sourceRuntime: runtime });
   } finally {
     act(() => root.unmount());
     container.remove();
   }
+});
+
+it('prepares selected sources ahead and waits for GPU submission before the next shared draw', async () => {
+  const firstDraw = Promise.withResolvers<void>();
+  const secondDraw = Promise.withResolvers<void>();
+  const prepare = vi.fn(async (input: PreviewSceneRenderInput) => ({
+    input: prepared(input, true),
+    release: vi.fn(),
+  }));
+  const render = vi
+    .fn<(input: PreviewSceneRenderInput) => Promise<void>>()
+    .mockReturnValueOnce(firstDraw.promise)
+    .mockReturnValueOnce(secondDraw.promise);
+  const onSuccess = vi.fn();
+  const scheduler = createPreviewSceneRenderScheduler({
+    maximumInFlight: 2,
+    prepare,
+    render,
+    onSuccess,
+    onError: vi.fn(),
+  });
+  const first = job();
+  const second = {
+    ...first,
+    currentTime: 1 + 1 / first.project.fps,
+    controller: new AbortController(),
+  };
+  scheduler.enqueue(first);
+  await vi.advanceTimersByTimeAsync(20);
+  expect(render).toHaveBeenCalledOnce();
+  scheduler.enqueue(second);
+  await vi.advanceTimersByTimeAsync(20);
+  expect(prepare).toHaveBeenCalledTimes(2);
+  expect(render).toHaveBeenCalledOnce();
+  render.mock.calls[0]![0].onGpuSubmitted?.();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(render).toHaveBeenCalledTimes(2);
+  firstDraw.resolve();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(onSuccess).toHaveBeenCalledExactlyOnceWith(first, undefined);
+  secondDraw.resolve();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(onSuccess.mock.calls.map(([request]) => request.currentTime)).toEqual([
+    first.currentTime,
+    second.currentTime,
+  ]);
+  scheduler.dispose();
 });

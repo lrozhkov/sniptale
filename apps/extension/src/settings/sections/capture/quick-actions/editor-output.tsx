@@ -2,8 +2,7 @@ import { translate } from '../../../../platform/i18n';
 import { ProductSelect } from '@sniptale/ui/product-form-controls';
 import type { CaptureActionType, QuickAction } from '../../../../contracts/settings';
 import { afterCaptureLabels, qualityOptions } from './section/constants';
-import { CheckboxField } from '../../../../ui/compact-inspector-controls';
-import { SettingsControlRow } from '../../../section-surface';
+import { SettingsControlRow, SettingsStateChoice } from '../../../section-surface';
 import { type QuickActionsSectionState } from './controller';
 import { getAllowedQuickActionAfterCaptureActions } from '../../../../features/quick-actions-presets/policy';
 
@@ -58,6 +57,7 @@ function QuickActionsFormatField(props: { state: QuickActionsEditorOutputState }
     <SettingsControlRow label={translate('settings.quickActions.imageFormatLabel')}>
       <ProductSelect
         controlSize="sm"
+        containerClassName="settings-compact-select-shell"
         value={props.state.editForm?.imageFormat || ''}
         onChange={(value) =>
           props.state.updateFormField('imageFormat', (value || null) as QuickAction['imageFormat'])
@@ -79,6 +79,7 @@ function QuickActionsQualityField(props: { state: QuickActionsEditorOutputState 
     <SettingsControlRow label={translate('settings.quickActions.qualityLabel')}>
       <ProductSelect
         controlSize="sm"
+        containerClassName="settings-compact-select-shell"
         value={
           props.state.editForm?.imageQuality === null
             ? ''
@@ -109,6 +110,7 @@ function QuickActionsAfterCaptureField(props: { state: QuickActionsEditorOutputS
     <SettingsControlRow label={translate('settings.quickActions.afterCaptureLabel')}>
       <ProductSelect
         controlSize="sm"
+        containerClassName="settings-compact-select-shell"
         value={props.state.editForm?.afterCapture ?? 'download_default'}
         onChange={(value) =>
           props.state.updateFormField('afterCapture', value as CaptureActionType)
@@ -128,5 +130,11 @@ function QuickActionsBooleanToggle(props: {
   label: string;
   onToggle: () => void;
 }) {
-  return <CheckboxField label={props.label} value={props.checked} onChange={props.onToggle} />;
+  return (
+    <SettingsStateChoice
+      label={props.label}
+      value={props.checked}
+      onChange={() => props.onToggle()}
+    />
+  );
 }

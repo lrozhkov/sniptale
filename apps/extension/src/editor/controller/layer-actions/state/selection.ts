@@ -23,6 +23,21 @@ function setCanvasSelection(canvas: Canvas, objects: FabricObject[]): void {
   );
 }
 
+/** Selects unlocked, visible layers in the current group or at the document root. */
+export function selectAllLayerObjects(canvas: Canvas): void {
+  const scope =
+    canvas instanceof EditorCanvas ? canvas.getSelectionScopeObjects() : canvas.getObjects();
+  const objects = scope.filter(
+    (object) =>
+      isEditableObject(object) && object.visible && object.selectable && !object.sniptaleLocked
+  );
+  const current = new Set(canvas.getActiveObjects());
+  if (objects.length === current.size && objects.every((object) => current.has(object))) return;
+  canvas.discardActiveObject();
+  if (objects.length) setCanvasSelection(canvas, objects);
+  canvas.requestRenderAll();
+}
+
 function getSelectableTarget(canvas: Canvas, id: string): FabricObject | null {
   const find = (objects: FabricObject[]): FabricObject | undefined => {
     for (const object of objects) {

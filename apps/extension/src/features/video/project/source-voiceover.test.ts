@@ -9,7 +9,11 @@ import {
 } from './factories/creation';
 import { buildReviewTimeMap } from '../review/timeline';
 import { parseReviewAudioClip } from '../review/audio-clip-validation';
-import { parseHydratableVideoProject, isExportReadyVideoProject } from './validation/root';
+import {
+  parseHydratableVideoProject,
+  isExportReadyVideoProject,
+  isHydratableVideoProjectMetadata,
+} from './validation/root';
 import { applyVideoProjectMutationPatch } from './mutation';
 import {
   parseVideoProjectSourceVoiceoverDocuments,
@@ -108,7 +112,7 @@ it('fences whole source voice takes at schema 31 without changing old documents'
   expect(parseHydratableVideoProject({ ...changed, version: 52 })).not.toBeNull();
   expect(parseHydratableVideoProject({ ...changed, version: 55 })).not.toBeNull();
   expect(parseHydratableVideoProject({ ...changed, version: 57 })).not.toBeNull();
-  expect(parseHydratableVideoProject({ ...changed, version: 60 })).toBeNull();
+  expect(parseHydratableVideoProject({ ...changed, version: 61 })).toBeNull();
   expect(applyVideoProjectMutationPatch(changed, { sourceVoiceoverDocuments: [] }).version).toBe(
     31
   );
@@ -131,6 +135,96 @@ it('retains complete disabled, dormant and cut-hidden content through the shared
   expect(parseVideoProjectSourceVoiceoverDocuments([document])).toEqual([document]);
   document.take.dormant = false;
   expect(parseVideoProjectSourceVoiceoverDocuments([document])).toBeNull();
+});
+
+it('round trips the independent voiceover clock and rejects invalid pause schedules', () => {
+  const { project, document } = fixture();
+  const playbackClock = {
+    scene: [
+      { sourceTime: 1, duration: 1 },
+      { sourceTime: 4, duration: 2 },
+    ],
+    audio: [{ sourceTime: 5, duration: 2 }],
+  };
+  const withClock = { ...document, playbackClock };
+  const changed = applyVideoProjectMutationPatch(project, {
+    sourceVoiceoverDocuments: [withClock],
+  });
+  expect(changed.version).toBe(60);
+  expect(parseHydratableVideoProject(JSON.parse(JSON.stringify(changed)))).toEqual(changed);
+  for (const invalid of [
+    { ...playbackClock, audio: [{ sourceTime: 3, duration: 2 }] },
+    { ...playbackClock, audio: [{ sourceTime: 5, duration: 0 }] },
+    { ...playbackClock, scene: [...playbackClock.scene].reverse() },
+    { ...playbackClock, audio: playbackClock.scene },
+    { ...playbackClock, audio: [{ sourceTime: Infinity, duration: 1 }] },
+  ]) {
+    expect(
+      parseVideoProjectSourceVoiceoverDocuments([{ ...document, playbackClock: invalid }])
+    ).toBeNull();
+  }
+});
+
+it('bounds independent clock projection across occurrences at native project admission', () => {
+  const { project, document } = fixture();
+  const source = project.clips.find((clip) => clip.type === 'VIDEO');
+  if (!source) throw new Error('Missing fixture source');
+  const retained = {
+    ...document,
+    playbackClock: {
+      scene: Array.from({ length: 256 }, (_, index) => ({
+        sourceTime: 1 + index / 256,
+        duration: 0.001,
+      })),
+      audio: [],
+    },
+  };
+  const projectWithOccurrences = (count: number) => ({
+    ...project,
+    version: 60,
+    duration: source.duration * count,
+    sourceVoiceoverDocuments: [retained],
+    clips: Array.from({ length: count }, (_, index) => ({
+      ...source,
+      id: `occurrence-${index}`,
+      sourceInstanceId: document.binding.sourceInstanceId,
+      startTime: index * source.duration,
+    })),
+  });
+  expect(parseHydratableVideoProject(projectWithOccurrences(16))).not.toBeNull();
+  const beyondBudget = projectWithOccurrences(2048);
+  expect(parseHydratableVideoProject(beyondBudget) === null).toBe(true);
+  expect(isHydratableVideoProjectMetadata(beyondBudget)).toBe(false);
+});
+
+it('bounds nearby continuity candidates while admitting the same source placements in sequence', () => {
+  const { project, document } = fixture();
+  const source = project.clips.find((clip) => clip.type === 'VIDEO');
+  if (!source) throw new Error('Missing fixture source');
+  const count = 1_050;
+  const retained = {
+    ...document,
+    playbackClock: { scene: [{ sourceTime: 6, duration: 0.5 }], audio: [] },
+  };
+  const candidate = (overlap: boolean) => ({
+    ...project,
+    version: 60,
+    duration: count * 4,
+    sourceVoiceoverDocuments: [retained],
+    clips: [0, 1].flatMap((second) =>
+      Array.from({ length: count }, (_, index) => ({
+        ...source,
+        id: `placement-${second}-${index}`,
+        sourceInstanceId: document.binding.sourceInstanceId,
+        startTime: overlap ? second : index * 4 + second,
+        sourceStart: 1 + second,
+        duration: 1,
+        sourceDuration: 1,
+      }))
+    ),
+  });
+  expect(isHydratableVideoProjectMetadata(candidate(false))).toBe(true);
+  expect(isHydratableVideoProjectMetadata(candidate(true))).toBe(false);
 });
 
 it.each([

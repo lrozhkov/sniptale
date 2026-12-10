@@ -1,4 +1,8 @@
-import { buildReviewCameraTimeMap } from '../../features/video/review/timeline';
+import {
+  buildReviewAudioTimeMap,
+  buildReviewCameraTimeMap,
+  buildReviewTimeMap,
+} from '../../features/video/review/timeline';
 import type { ReviewDocument } from '../../features/video/review/types';
 import { useTrackControlRequests } from './use-track-control-requests';
 import { useRecoveryLifecycle } from './use-recovery-lifecycle';
@@ -9,7 +13,7 @@ import type {
   QuickEditTrack,
 } from '../../features/video/review/advanced/types';
 import { useReviewAdvancedContent } from './use-advanced-content';
-import { useReviewSnapshot } from './use-session';
+import { useReviewEditorSnapshot } from './use-session';
 
 type Session = ReturnType<
   typeof import('../../workflows/video-review/session').createVideoReviewSession
@@ -20,15 +24,28 @@ type PendingSave = { revision: number; value: QuickEditAdvancedState };
 
 /** UI chrome autosave remains outside user history; rendered content uses the history owner. */
 export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
-  const snapshot = useReviewSnapshot(session);
+  const snapshot = useReviewEditorSnapshot(session);
   const persisted = snapshot.snapshot.workspace.advanced;
-  const edits = snapshot.document.edits;
+  const rawEdits = snapshot.document.edits;
+  const previousEdits = useRef<{ session: Session; value: ReviewDocument['edits'] } | null>(null);
+  const edits = useMemo(() => {
+    const previous =
+      previousEdits.current?.session === session ? previousEdits.current.value : undefined;
+    const value =
+      previous &&
+      (Object.is(previous, rawEdits) || JSON.stringify(previous) === JSON.stringify(rawEdits))
+        ? previous
+        : rawEdits;
+    previousEdits.current = { session, value };
+    return value;
+  }, [session, rawEdits]);
   const duration = snapshot.snapshot.workspace.source.duration;
   const contentState = useReviewAdvancedContent(
     session,
     snapshot.document.advancedContent,
     beforeEdit
   );
+  const { hasPending: hasPendingContent } = contentState;
   const [backgroundGesture, setBackgroundGesture] = useState<{
     session: Session;
     base: QuickEditAdvancedState['background'];
@@ -46,6 +63,20 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
   }, [persisted, optimistic]);
   const flush = useCallback(async (): Promise<void> => {
     while (pending.current) await session.flushAutosave(['advanced']);
+  }, [session]);
+  const drainStaged = useCallback(async (): Promise<void> => {
+    while (pending.current || hasPendingContent()) {
+      await session.drainAutosave(['advanced', 'content']);
+    }
+  }, [session, hasPendingContent]);
+  const flushLifecycle = useCallback(async (): Promise<void> => {
+    while (pending.current || session.getSnapshot().dirty) {
+      const before = pending.current;
+      const beforeSnapshot = session.getSnapshot().snapshot;
+      await session.flush();
+      const after = session.getSnapshot();
+      if (pending.current === before && (!after.dirty || after.snapshot === beforeSnapshot)) break;
+    }
   }, [session]);
   const stage = useCallback(
     (update: (current: QuickEditAdvancedState) => QuickEditAdvancedState) => {
@@ -88,8 +119,7 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
   const controls = useTrackControlRequests({
     prepare: async () => {
       contentState.endTyping();
-      await contentState.flush();
-      await flush();
+      await drainStaged();
     },
     execute: async (...request) => {
       await session.setTrackControl(...request);
@@ -97,7 +127,7 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
     },
     mounted,
   });
-  useRecoveryLifecycle(flush, mounted);
+  useRecoveryLifecycle(flushLifecycle, mounted);
   const reset = useCallback(() => {
     generation.current += 1;
     controls.reset();
@@ -112,15 +142,24 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
     }
   }, [contentState, controls, session]);
   const content = contentState.content;
+  const ui = optimistic?.value.ui ?? persisted.ui;
+  const focusTimeline = useMemo(() => buildReviewTimeMap(duration, edits), [duration, edits]);
+  const audioTimeline = useMemo(
+    () => (ui.mode === 'advanced' ? buildReviewAudioTimeMap(duration, edits) : undefined),
+    [ui.mode, duration, edits]
+  );
+  const hasWebcam = Boolean(content.webcam);
+  const cameraTimeline = useMemo(
+    () => (hasWebcam ? buildReviewCameraTimeMap(duration, edits) : undefined),
+    [hasWebcam, duration, edits]
+  );
   const previousAdvanced = useRef<{ session: Session; value: QuickEditAdvancedState } | null>(null);
   const advanced = useMemo<QuickEditAdvancedState>(() => {
-    const next = composeReviewAdvanced(
-      persisted,
-      content,
-      optimistic?.value.ui ?? persisted.ui,
-      edits,
-      duration
-    );
+    const next = composeReviewAdvanced(persisted, content, ui, edits, duration, {
+      focusTimeline,
+      audioTimeline,
+      cameraTimeline,
+    });
     const previous =
       previousAdvanced.current?.session === session ? previousAdvanced.current.value : undefined;
     if (previous) {
@@ -141,7 +180,17 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
     const value = previous ? retainReviewFields(previous, next) : next;
     previousAdvanced.current = { session, value };
     return value;
-  }, [persisted, optimistic, content, session, edits, duration]);
+  }, [
+    persisted,
+    ui,
+    content,
+    session,
+    edits,
+    duration,
+    focusTimeline,
+    audioTimeline,
+    cameraTimeline,
+  ]);
   const readCurrentContent = contentState.readCurrent;
   const readCurrent = useCallback(() => {
     const current = session.getSnapshot();
@@ -170,11 +219,21 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
     endTyping: contentState.endTyping,
     retry: async () => {
       if (controls.failed) await controls.retry();
-      else await Promise.all([flush(), contentState.flush()]);
+      else {
+        await controls.drain();
+        await Promise.all([flush(), contentState.flush()]);
+      }
+      const current = session.getSnapshot();
+      if (current.error === 'storage' && current.dirty) await session.saveBuffered();
     },
     ...reviewAdvancedUiCommands(stage, () => currentRef.current, contentState.commands),
     setTrackVisibility: (track: Exclude<QuickEditTrack, 'source'> | 'audio', enabled: boolean) =>
       controls.change(track, { enabled }),
+    drainLocal: async () => {
+      await controls.drain();
+      contentState.endTyping();
+      await drainStaged();
+    },
     flush: async () => {
       await controls.drain();
       contentState.endTyping();
@@ -190,7 +249,12 @@ function composeReviewAdvanced(
   content: QuickEditAdvancedContent,
   ui: QuickEditAdvancedState['ui'],
   edits: ReviewDocument['edits'],
-  duration: number
+  duration: number,
+  timelines?: {
+    focusTimeline: QuickEditAdvancedState['focusTimeline'];
+    audioTimeline: QuickEditAdvancedState['audioTimeline'];
+    cameraTimeline: QuickEditAdvancedState['cameraTimeline'];
+  }
 ): QuickEditAdvancedState {
   const {
     sourceFilters: _baselineSourceFilters,
@@ -214,11 +278,21 @@ function composeReviewAdvanced(
     captions: _baselineCaptions,
     ...workspaceState
   } = persisted;
+  const focusTimeline = timelines?.focusTimeline ?? buildReviewTimeMap(duration, edits);
+  const cameraTimeline = content.webcam
+    ? (timelines?.cameraTimeline ?? buildReviewCameraTimeMap(duration, edits))
+    : undefined;
+  const audioTimeline =
+    ui.mode === 'advanced'
+      ? (timelines?.audioTimeline ?? buildReviewAudioTimeMap(duration, edits))
+      : undefined;
   return {
     ...workspaceState,
     ui,
     ...content,
-    ...(content.webcam ? { cameraTimeline: buildReviewCameraTimeMap(duration, edits) } : {}),
+    focusTimeline,
+    ...(cameraTimeline ? { cameraTimeline } : {}),
+    ...(audioTimeline ? { audioTimeline } : {}),
   };
 }
 
@@ -232,7 +306,8 @@ function retainReviewFields<T extends object>(previous: T, next: T): T {
     const prior = fields.get(key);
     if (
       fields.has(key) &&
-      (Object.is(prior, value) || JSON.stringify(prior) === JSON.stringify(value))
+      (Object.is(prior, value) ||
+        (key !== 'audioTimeline' && JSON.stringify(prior) === JSON.stringify(value)))
     )
       Reflect.set(result, key, prior);
     else equal = false;

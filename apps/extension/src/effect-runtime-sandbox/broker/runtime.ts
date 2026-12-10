@@ -1,4 +1,7 @@
-import { closeEffectRuntimeGpuPlanResources } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
+import {
+  closeEffectRuntimeGpuPlanResources,
+  EFFECT_RUNTIME_RESOURCE_LIMITS,
+} from '../../features/video/composition/effect-runtime/runtime/resource-limits';
 import { collectEffectRuntimeResultBitmaps } from '../../contracts/effect-runtime/retry-inputs';
 import {
   createEffectRuntimeFailure,
@@ -7,10 +10,14 @@ import {
 } from '../../contracts/effect-runtime/identity';
 import { closeEffectRuntimeBitmaps } from '../../contracts/effect-runtime/bitmap-lifetime';
 import {
+  EFFECT_RUNTIME_SANDBOX_CANCEL_MODEL,
   EFFECT_RUNTIME_SANDBOX_CONNECT_MESSAGE,
+  EFFECT_RUNTIME_SANDBOX_MODEL_AWAITING_ADMISSION,
   EFFECT_RUNTIME_SANDBOX_READY_MESSAGE,
   EFFECT_RUNTIME_SANDBOX_RENDER_MESSAGE,
-  type EffectRuntimeSceneResult,
+  EFFECT_RUNTIME_SANDBOX_RUN_MODEL,
+  isEffectRuntimeModelRequestKind,
+  type EffectRuntimeCommandResult,
 } from '../../contracts/effect-runtime/types';
 import type { EffectRuntimeBrokerSession } from './session';
 
@@ -89,19 +96,70 @@ function executeRequest(
   request: unknown,
   session: EffectRuntimeBrokerSession
 ): void {
-  void session.execute(request).then(
-    (result) => {
-      postResult(port, result);
-      port.close();
-    },
-    () => {
-      postResult(port, createEffectRuntimeFailure(request, 'crashed'));
-      port.close();
-    }
-  );
+  const model =
+    isRecord(request) && isEffectRuntimeModelRequestKind(request['kind'])
+      ? bindModelAdmission(port)
+      : undefined;
+  const settle = (result: EffectRuntimeCommandResult) => {
+    model?.dispose();
+    postResult(port, result);
+    port.close();
+  };
+  const result = model ? session.execute(request, model) : session.execute(request);
+  void result.then(settle, () => settle(createEffectRuntimeFailure(request, 'crashed')));
 }
 
-function postResult(port: MessagePort, result: EffectRuntimeSceneResult): void {
+function bindModelAdmission(port: MessagePort) {
+  const interest = new AbortController();
+  const decision = Promise.withResolvers<boolean>();
+  let awaitingDecision = false;
+  let asked = false;
+  const cancel = () => {
+    interest.abort();
+    decision.resolve(false);
+  };
+  port.onmessage = (event: MessageEvent<unknown>) => {
+    if (event.ports.length === 0 && event.data === EFFECT_RUNTIME_SANDBOX_CANCEL_MODEL) {
+      cancel();
+    } else if (
+      awaitingDecision &&
+      !interest.signal.aborted &&
+      event.ports.length === 0 &&
+      event.data === EFFECT_RUNTIME_SANDBOX_RUN_MODEL
+    ) {
+      awaitingDecision = false;
+      decision.resolve(true);
+    } else {
+      closeEffectRuntimeBitmaps(event.data);
+      for (const extra of event.ports) extra.close();
+    }
+  };
+  port.start();
+  return {
+    signal: interest.signal,
+    async authorize() {
+      if (asked || interest.signal.aborted) return false;
+      asked = true;
+      awaitingDecision = true;
+      const deadline = setTimeout(cancel, EFFECT_RUNTIME_RESOURCE_LIMITS.sandboxRequestTimeoutMs);
+      try {
+        port.postMessage(EFFECT_RUNTIME_SANDBOX_MODEL_AWAITING_ADMISSION);
+        return await decision.promise;
+      } catch {
+        return false;
+      } finally {
+        awaitingDecision = false;
+        clearTimeout(deadline);
+      }
+    },
+    dispose() {
+      cancel();
+      port.onmessage = null;
+    },
+  };
+}
+
+function postResult(port: MessagePort, result: EffectRuntimeCommandResult): void {
   try {
     port.postMessage(result, collectEffectRuntimeResultBitmaps(result));
   } catch {

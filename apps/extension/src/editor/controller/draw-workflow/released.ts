@@ -1,4 +1,5 @@
 import type { Canvas, FabricObject } from 'fabric';
+import { clearEditorDrawingSelectionContinuity } from './selection-actions-continuity';
 
 type ReleasedDrawing = {
   object: FabricObject;
@@ -18,6 +19,7 @@ export function flushEditorFreehandCompletion(canvas: Canvas | null): void {
   pending.cancelSchedule();
   if (canvas.disposed || canvas.destroyed || !canvas.getObjects().includes(pending.object)) {
     releasedDrawings.delete(canvas);
+    clearEditorDrawingSelectionContinuity(canvas);
     pending.onSettled?.();
     return;
   }
@@ -25,8 +27,10 @@ export function flushEditorFreehandCompletion(canvas: Canvas | null): void {
   try {
     pending.complete();
     releasedDrawings.delete(canvas);
+    clearEditorDrawingSelectionContinuity(canvas);
     pending.onSettled?.();
   } finally {
+    clearEditorDrawingSelectionContinuity(canvas);
     pending.flushing = false;
   }
 }

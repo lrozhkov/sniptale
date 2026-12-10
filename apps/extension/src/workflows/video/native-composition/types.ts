@@ -1,16 +1,30 @@
 import type { prepareEffectRuntimeGpuFramePlans } from '../../../features/video/composition/effect-runtime/runtime/gpu-driver';
+import type {
+  GpuPreviewGroup,
+  GpuPreviewRenderer,
+} from '../../../features/video/composition/canvas/gpu-preview';
 import type { createNativeGlTrackCanvas } from './gl-track-canvas';
 import type { CameraOutputViewport } from '../../../features/video/project/export/output-dimensions';
 import type { PreviewSourceDemand, PreviewSourceAcquireOptions } from '../preview-source';
 import type { PreparedPreviewSourceLease } from '../preview-html-source';
-type NativePreviewSourceRuntime = {
+import type { ReviewFramePreparation } from '../preview-frame-preparation';
+/** Source borrows carry the output clock independently of the local times of their inputs. */
+export interface NativePreviewSourceReader {
+  /** Cadence of the authored clip placements, independent of the output sampling rate. */
+  readonly timelineFps?: number | undefined;
   readonly selected: boolean;
+  /** Prepare named future positions independently of foreground acquisition. */
+  prefetch?(
+    demands: readonly PreviewSourceDemand[],
+    signal: AbortSignal,
+    firstUse?: number
+  ): Promise<void>;
   acquire(
     demands: readonly PreviewSourceDemand[],
     signal: AbortSignal,
     options?: PreviewSourceAcquireOptions
   ): Promise<PreparedPreviewSourceLease | null>;
-};
+}
 import type {
   GpuPreviewOutput,
   GpuPreviewTargetFactory,
@@ -40,8 +54,6 @@ import type {
   VideoProjectVideoClip,
   VideoProjectImageClip,
 } from '../../../features/video/project/types/index';
-
-import type { VideoEditorPreviewMode } from '../../../features/video/preview/preferences';
 
 import type {
   PreviewRendererStatus,
@@ -117,9 +129,21 @@ interface NativeEffectPreparationContext {
   /** Authored identity; runtime hydration does not replace this snapshot. */
   readonly project: VideoProject;
   readonly signal: AbortSignal;
+  /** One mounted transport orders all advisory inputs by their first visible use. */
+  readonly queue?: { offer(demand: ReviewFramePreparation): void };
 }
 
+/** Captured cut inputs are immutable until the scheduler releases the frame. */
+export interface PreparedNativeMaterialization {
+  readonly gpuIsolated?: boolean;
+  draw(
+    input: PreviewSceneRenderInput,
+    signal: AbortSignal
+  ): Promise<{ canvas: HTMLCanvasElement; presentation: PreviewScenePresentation }>;
+  release(): void;
+}
 export type PreviewSceneRenderInput = {
+  preparedMaterialization?: PreparedNativeMaterialization;
   /** Explicit output geometry; absence retains the mounted preview viewport. */
   sceneOutput?: CameraOutputViewport & { includeSubtitles: boolean };
   /** The execution owner enforces its admission policy before publication. */
@@ -146,6 +170,12 @@ export type PreviewSceneRenderInput = {
   /** An admitted GPU job must drain before the scheduler can retry Canvas fallback. */
   gpuOnly?: boolean;
   acquireGpuOutput?: GpuPreviewTargetFactory;
+  /** A composing parent consumes the scene on this device while its source and effect leases are live. */
+  consumeGpuFrame?: (
+    renderer: GpuPreviewRenderer,
+    frame: GpuPreviewGroup,
+    submitted: () => void
+  ) => Promise<void>;
   /** UI publication sends the frame event after pixels and geometry commit. */
   deferFrameEvent?: boolean;
   /** Held composition samples exclude outer fades; their caller applies presentation once. */
@@ -169,16 +199,14 @@ export type PreviewSceneRenderInput = {
   effectRuntimeExecutor?: PreviewEffectRuntimeExecutorInput;
   isPlaybackFrame?: boolean;
   previewRasterSize?: VideoEditorPreviewRasterSize;
-  previewCacheBypass?: boolean;
-  previewMode?: VideoEditorPreviewMode;
-  renderRevision?: Promise<string>;
+  previewInteractionActive?: boolean;
   project: VideoProject;
   signal?: AbortSignal;
   stage: HTMLDivElement | null;
   videoRefs: PreviewStageVideoRefs;
   /** Borrowed immutable decoded frames for bounded cut sampling. */
   decodedVideoFrames?: ReadonlyMap<string, VideoCompositionFrameSource>;
-  sourceRuntime?: Pick<NativePreviewSourceRuntime, 'selected' | 'acquire'>;
+  sourceRuntime?: NativePreviewSourceReader;
 };
 
 /** A preparation owns its captured inputs until the sole render consumer completes. */
@@ -187,12 +215,42 @@ export interface PreviewScenePreparedFrame {
   release(): void;
 }
 
+export interface NativeCompositionBackendLease {
+  readonly renderer: GpuPreviewRenderer;
+  /** A typed failure of a borrowed device invalidates the mounted backend too. */
+  reportDeviceFailure?(): void;
+  release(): void;
+}
+
+export type UpcomingNativeEffectFrame = {
+  onset: number;
+  time: number;
+  plan: EffectRuntimeFramePlan;
+  layer: VideoCompositionVisualLayer;
+  fullFrame: false;
+  logical: { width: number; height: number };
+  output: { width: number; height: number };
+};
+
+export type NativeAnnotationPreparation = UpcomingNativeEffectFrame & {
+  startupBatch: readonly UpcomingNativeEffectFrame[];
+};
+
 /** GPU output is optional: undefined delegates the complete frame to the existing renderer. */
 export interface NativeGpuPreviewRenderer {
+  /** Execute pixels for an annotation sample declared by the composition graph. */
+  prepareAnnotation?(
+    input: PreviewSceneRenderInput,
+    renderer: GpuPreviewRenderer,
+    candidate: NativeAnnotationPreparation,
+    signal: AbortSignal
+  ): Promise<unknown> | undefined | false;
   /** Prepare immutable effect contents within this GPU session's lifetime. */
   readonly prepareEffectFrames?: typeof prepareEffectRuntimeGpuFramePlans | undefined;
   readonly fallbackReason?: PreviewRendererStatus['fallback'];
   readonly acceptsNativeFrames?: boolean;
+  /** Share the device without consuming a scene draw slot. The final surface retains this lease. */
+  acquireCompositionBackend?(signal: AbortSignal): Promise<NativeCompositionBackendLease | null>;
   render(
     input: PreviewSceneRenderInput,
     passes: ReturnType<typeof resolveVideoCompositionRenderPasses>,
@@ -220,10 +278,19 @@ export type PreviewSceneViewport = PreviewSceneBounds & {
 };
 export type VideoEditorPreviewRasterSize = { width: number; height: number };
 export type PreviewStageVideoRefs = { current: Record<string, HTMLVideoElement | null> };
+export interface PreviewSceneHistoryFailures {
+  camera?: { error: unknown };
+  recording?: { error: unknown };
+}
+
 /** Image and geometry belong to the same completed composition. */
 export interface PreviewScenePresentation {
   camera: VideoCompositionCameraState;
   time: number;
+  /** Retained immutable scene facts used to draw this frame, never a saving project. */
+  facts?: VideoProject;
+  /** Live-only recovery reports archive failures with the accepted frame. */
+  historyFailures?: PreviewSceneHistoryFailures;
   renderer?: PreviewRendererStatus;
   output?: GpuPreviewOutput;
 }

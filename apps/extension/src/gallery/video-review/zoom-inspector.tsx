@@ -972,11 +972,9 @@ function ReviewFocusActions(props: {
         <ReviewButton
           selectionAction="reset"
           label={translate('gallery.videoReview.zoomResetPosition')}
-          title={translate(
-            props.resetDisabled
-              ? 'gallery.videoReview.focusSelectKeyNotice'
-              : 'gallery.videoReview.zoomResetPosition'
-          )}
+          title={
+            props.resetDisabled ? translate('gallery.videoReview.focusSelectKeyNotice') : undefined
+          }
           disabled={!!props.resetDisabled}
           className={`${reviewTextButtonClassName} !w-full justify-start`}
           onClick={props.onReset}
@@ -989,11 +987,9 @@ function ReviewFocusActions(props: {
         <ReviewButton
           selectionAction="duplicate"
           label={translate('gallery.videoReview.focusDuplicate')}
-          title={translate(
-            region.dormant
-              ? 'gallery.videoReview.focusDuplicateDormant'
-              : 'gallery.videoReview.focusDuplicate'
-          )}
+          title={
+            region.dormant ? translate('gallery.videoReview.focusDuplicateDormant') : undefined
+          }
           disabled={!!region.dormant}
           className={`${reviewTextButtonClassName} !w-full justify-start`}
           onClick={props.onDuplicate}
@@ -1203,8 +1199,8 @@ function ReviewMotionBlurSettings(props: {
       data-phase={props.phase}
     >
       <ToggleField
+        presentation="segments"
         label={translate('gallery.videoReview.motionBlur')}
-        showStatus
         disabled={disabled}
         value={value.enabled}
         onChange={(enabled) => {

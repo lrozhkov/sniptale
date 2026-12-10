@@ -809,3 +809,30 @@ it('keeps no-fit anchored title moves inert without reversing direction while re
   expect(preview.mock.lastCall?.[0]?.visualAnchor?.[0]?.start).toBeCloseTo(7, 6);
   expect(commit).toHaveBeenCalledOnce();
 });
+
+it('keeps title and data-review-hint unchanged across drag pointermove while preserving final timing', () => {
+  const lane = render({ instances: [item('first', 1, 4)], snapTimes: [5], time: 10 });
+  const block = lane.querySelector<HTMLElement>('[data-annotation-effect-id="first"]')!;
+
+  pointer(block, 'pointerdown', 100);
+  pointer(block, 'pointermove', 250);
+  const titleDuringDrag = block.getAttribute('title');
+  const hintDuringDrag = block.getAttribute('data-review-hint');
+
+  const setAttribute = vi.spyOn(block, 'setAttribute');
+  const removeAttribute = vi.spyOn(block, 'removeAttribute');
+  pointer(block, 'pointermove', 350);
+  pointer(block, 'pointermove', 500);
+
+  expect(block.getAttribute('title')).toBe(titleDuringDrag);
+  expect(block.getAttribute('data-review-hint')).toBe(hintDuringDrag);
+  expect(setAttribute).not.toHaveBeenCalledWith('title', expect.anything());
+  expect(setAttribute).not.toHaveBeenCalledWith('data-review-hint', expect.anything());
+  expect(removeAttribute).not.toHaveBeenCalledWith('title');
+  expect(removeAttribute).not.toHaveBeenCalledWith('data-review-hint');
+  expect(block.style.left).toBe('50%');
+
+  pointer(block, 'pointerup', 500);
+  expect(preview).toHaveBeenLastCalledWith({ start: 5, end: 8 });
+  expect(commit).toHaveBeenCalledOnce();
+});

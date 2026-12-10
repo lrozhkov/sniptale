@@ -360,3 +360,40 @@ it('offers supported connections without the separate browser runtime or unsuppo
     false
   );
 });
+
+it.each([
+  { isEditing: false, hasStoredApiKey: false },
+  { isEditing: true, hasStoredApiKey: true },
+])(
+  'resets hasUnsavedChanges when the API key input is typed and cleared back to empty (isEditing=$isEditing)',
+  async ({ isEditing, hasStoredApiKey }) => {
+    const props = createProps({ isEditing, hasStoredApiKey });
+    await render(<ProviderFormModalContent {...props} />);
+
+    const passwordInput = container?.querySelector<HTMLInputElement>('input[type="password"]');
+    const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    if (!passwordInput || !valueSetter) {
+      throw new Error('Expected password input');
+    }
+
+    expect(layoutPropsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hasUnsavedChanges: false })
+    );
+
+    await act(async () => {
+      valueSetter.call(passwordInput, 'sk-temp');
+      passwordInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(layoutPropsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hasUnsavedChanges: true })
+    );
+
+    await act(async () => {
+      valueSetter.call(passwordInput, '');
+      passwordInput.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(layoutPropsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ hasUnsavedChanges: false })
+    );
+  }
+);

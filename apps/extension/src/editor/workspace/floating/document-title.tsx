@@ -1,6 +1,11 @@
+import { useFloatingEscapeLayer } from '@sniptale/ui/floating-interactions/dismissal';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
 import { LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import {
+  restoreFloatingFocus,
+  useFloatingFocusOwner,
+} from '../../../composition/frame-annotation-controls/popover/hooks';
 import { translate } from '../../../platform/i18n';
 import { useEditorController } from '../../application/controller-context';
 import { renameEditorImage } from '../../workflows/rename-image';
@@ -42,29 +47,30 @@ export function EditorDocumentTitleEditor(props: {
     setFailed(false);
     pending.current = false;
   }, [props.aggregateId, props.hasImage]);
+  const focusOwner = useFloatingFocusOwner();
   const editing = draft !== null;
   const focusInput = useCallback((input: HTMLInputElement | null) => {
     input?.focus();
     input?.select();
   }, []);
 
+  useFloatingEscapeLayer({
+    enabled: editing,
+    onEscape: (event) => {
+      if (event.isComposing || pending.current) return false;
+      restoreFocus.current = true;
+      setDraft(null);
+      return true;
+    },
+    ownerDocument: container.current?.ownerDocument ?? null,
+  });
+
   useEffect(() => {
     if (!editing && restoreFocus.current) {
       restoreFocus.current = false;
-      const button = trigger.current;
-      if (!button) return;
-      const clearRestoredFocus = () => {
-        button.removeAttribute('data-focus-restoration');
-        button.removeEventListener('blur', clearRestoredFocus);
-        button.removeEventListener('keydown', clearRestoredFocus);
-      };
-      button.setAttribute('data-focus-restoration', 'pointer');
-      button.focus({ preventScroll: true });
-      button.addEventListener('blur', clearRestoredFocus);
-      button.addEventListener('keydown', clearRestoredFocus);
-      return clearRestoredFocus;
+      restoreFloatingFocus(trigger.current, focusOwner);
     }
-  }, [editing]);
+  }, [editing, focusOwner]);
 
   const finish = async (focus: boolean) => {
     if (pending.current || draft === null) return;

@@ -27,13 +27,15 @@ function mount(
     { id: 'a', text: 'First phrase.\n' },
     { id: 'b', text: 'Second phrase.' },
     { id: 'c', text: 'Third phrase.', unavailable: true },
-  ]
+  ],
+  appearance?: 'track'
 ) {
   function Harness() {
     const [selected, setSelected] = useState<string[]>([]);
     return (
       <TextDocument
         label="Document"
+        appearance={appearance}
         phrases={phrases}
         selectedIds={selected}
         onSelection={(ids) => {
@@ -74,6 +76,27 @@ it('renders the full document and retains authored whitespace with connected wra
   expect(host.querySelector('[data-ui="text-document"]')?.className).toContain(
     'whitespace-pre-wrap'
   );
+});
+it('keeps collapsed inter-phrase space selectable without selecting the next track phrase', () => {
+  mount(
+    [
+      { id: 'a', text: 'First phrase.' },
+      { id: 'b', text: 'Second phrase.' },
+    ],
+    'track'
+  );
+  expect(host.textContent).toBe('First phrase. Second phrase.');
+  const spacer = phrase('b').firstElementChild as HTMLElement;
+  expect(spacer.style.whiteSpace).toBe('normal');
+  pointer('a', 'pointerdown', 10, 10);
+  const range = document.createRange();
+  range.setStart(phrase('a').firstChild!, 0);
+  range.setEnd(spacer.firstChild!, 1);
+  document.getSelection()!.addRange(range);
+  pointer('b', 'pointermove', 40, 10);
+  pointer('b', 'pointerup', 40, 10);
+  expect(selection).toHaveBeenLastCalledWith(['a']);
+  expect(document.getSelection()!.toString()).toBe('First phrase. ');
 });
 it('activates a whole phrase by click or keyboard and keeps unavailable text selectable', () => {
   mount();

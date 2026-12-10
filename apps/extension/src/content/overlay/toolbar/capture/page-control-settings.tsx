@@ -1,4 +1,5 @@
 import { useContext } from 'react';
+import { preventPointerFocusOnMouseDown } from '@sniptale/ui/floating-interactions/toolbar-navigation';
 import { Check, Eye, RefreshCw, Undo2 } from 'lucide-react';
 import { Icon } from '@iconify/react';
 import eyeCogIcon from '@iconify-icons/tabler/eye-cog';
@@ -24,6 +25,7 @@ export function PageToolbarCustomizationSettings(props: {
       <ProductToolbarMenuItem
         dataUi="content.toolbar.settings.customize-buttons"
         disabled={!preferences.ready || preferences.pending}
+        onMouseDown={preventPointerFocusOnMouseDown}
         onClick={() => {
           props.onClose();
           preferences.toggleEditing();
@@ -41,10 +43,7 @@ export function PageToolbarCustomizationSettings(props: {
         <ProductToolbarMenuItem
           dataUi="content.toolbar.settings.show-hidden-buttons"
           selected={preferences.revealed}
-          onMouseDown={(event) => {
-            event.preventDefault();
-            event.currentTarget.blur();
-          }}
+          onMouseDown={preventPointerFocusOnMouseDown}
           ariaPressed={preferences.revealed}
           disabled={!preferences.ready || preferences.pending}
           onClick={() => {
@@ -63,6 +62,7 @@ export function PageToolbarCustomizationSettings(props: {
         <ProductToolbarMenuItem
           dataUi="content.toolbar.settings.inherit-buttons"
           disabled={preferences.pending}
+          onMouseDown={preventPointerFocusOnMouseDown}
           onClick={() => void preferences.resetOverrides()}
         >
           <Undo2 className="sniptale-popover-icon" />
@@ -77,6 +77,7 @@ export function PageToolbarCustomizationSettings(props: {
       <ProductToolbarMenuItem
         dataUi="content.toolbar.settings.reset-page-toolbar"
         disabled={!preferences.ready || preferences.pending || !preferences.hasCustomization}
+        onMouseDown={preventPointerFocusOnMouseDown}
         onClick={() => void preferences.reset()}
       >
         <RefreshCw className="sniptale-popover-icon" />
@@ -89,6 +90,7 @@ export function PageToolbarCustomizationSettings(props: {
       </ProductToolbarMenuItem>
       {preferences.error ? (
         <ProductToolbarMenuItem
+          onMouseDown={preventPointerFocusOnMouseDown}
           onClick={() => void preferences.reload()}
           dataUi="content.toolbar.settings.visibility-retry"
         >

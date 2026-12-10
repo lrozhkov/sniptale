@@ -1518,3 +1518,11 @@ it('explicitly resumes native connection after grant without changing separate q
   expect(client.resumeConnection).toHaveBeenCalledExactlyOnceWith(connection.expected);
   expect(container.textContent).not.toContain('settings.syncConnection.paused');
 });
+
+it('renders framed text-value wrappers for all four WebDAV connection fields', () => {
+  for (const field of ['rootUrl', 'account', 'username', 'password'] as const) {
+    const wrapper = input(field).parentElement;
+    expect(wrapper?.classList.contains('sniptale-text-value')).toBe(true);
+    expect(wrapper?.hasAttribute('data-framed')).toBe(true);
+  }
+});

@@ -1,4 +1,4 @@
-import { getClipPlaybackOffset } from '../../features/video/project/timeline/rate';
+import { resolveVideoClipSourceSample } from '../../features/video/project/timeline/rate';
 import { resolveVideoCompositionRenderPasses } from '../../features/video/composition/timeline/render';
 import { hasCameraMediaAt } from '../../features/video/project/camera/animation';
 import { getVideoClipSourceTime, isClipActiveAtTime } from '../../features/video/project/timeline';
@@ -9,7 +9,7 @@ import {
   prepareDecodedVideoSample,
   decodedSampleFrameSource,
 } from '../../features/video/composition/draw/decoded-sample';
-import type { VideoSample, VideoSampleSink } from 'mediabunny';
+import type { InputVideoTrack, VideoSample, VideoSampleSink } from 'mediabunny';
 import type {
   VideoCompositionFrame,
   VideoCompositionVisualLayer,
@@ -21,7 +21,7 @@ type ReviewSampleSink = Pick<VideoSampleSink, 'getSample' | 'samples' | 'samples
 /** Aligns VP8 inferred color with SDK defaults while retaining explicit source metadata. */
 export function resolveReviewDecodedColorPatch(
   config?: VideoDecoderConfig | null,
-  actual?: { format: VideoPixelFormat | null; colorSpace: VideoColorSpaceInit }
+  actual?: { format: VideoPixelFormat | VideoSample['format']; colorSpace: VideoColorSpaceInit }
 ): VideoColorSpaceInit | undefined {
   if (config?.codec !== 'vp8') return undefined;
   if (!actual) return config.colorSpace?.matrix ? undefined : { matrix: 'smpte170m' };
@@ -41,12 +41,38 @@ export function resolveReviewDecodedColorPatch(
   return Object.keys(patch).length ? patch : undefined;
 }
 
-/** Normalizes moving and transition endpoint frames at the shared export decode boundary. */
+/** Give this sink the editor's color defaults before WebCodecs allocates its decoded surfaces. */
+export function reviewPlaybackDecoderTrack(
+  track: InputVideoTrack,
+  config: VideoDecoderConfig | null
+) {
+  const patch = resolveReviewDecodedColorPatch(config);
+  if (!config || !patch) return track;
+  const colorSpace: VideoColorSpaceInit = {
+    primaries: config.colorSpace?.primaries ?? 'bt709',
+    transfer: config.colorSpace?.transfer ?? 'bt709',
+    fullRange: config.colorSpace?.fullRange ?? false,
+    ...patch,
+  };
+  const getDecoderConfig = async () => ({ ...config, colorSpace: { ...colorSpace } });
+  // VideoSampleSink reads configuration from its track. Other readers keep their original track.
+  return new Proxy(track, {
+    get(target, key) {
+      if (key === 'getDecoderConfig') return getDecoderConfig;
+      const value: unknown = Reflect.get(target, key, target);
+      if (typeof value !== 'function') return value;
+      const method = value as (this: InputVideoTrack, ...args: unknown[]) => unknown;
+      return method.bind(target);
+    },
+  });
+}
+
+/** Normalizes moving and transition endpoint frames at the shared decode boundary. */
 export function createReviewDecodedSampleSink(
   sink: ReviewSampleSink,
   signal: AbortSignal,
   config?: VideoDecoderConfig | null,
-  conversion: 'canvas' | 'native' = 'canvas'
+  conversion: 'canvas' | 'native' | 'configured-native' = 'canvas'
 ) {
   // VP8 defaults to BT.601. The SDK assumes BT.709 when container metadata is absent.
   const colorSpace = resolveReviewDecodedColorPatch(config);
@@ -55,9 +81,13 @@ export function createReviewDecodedSampleSink(
       sample.close();
       signal.throwIfAborted();
     }
-    return conversion === 'native' && !colorSpace
+    const patch =
+      conversion === 'configured-native'
+        ? resolveReviewDecodedColorPatch(config, sample)
+        : colorSpace;
+    return conversion !== 'canvas' && !patch
       ? sample
-      : prepareDecodedVideoSample(sample, signal, colorSpace);
+      : prepareDecodedVideoSample(sample, signal, patch);
   };
   return {
     async getSample(time: number) {
@@ -106,6 +136,7 @@ function resolveNominalCutContext(project: VideoProject, time: number) {
 /** Owns decoder inputs for cut scenes. Scene leases own their returned drawable samples. */
 export function createCompositionCutSampleSource(params: {
   project: VideoProject;
+  sourceTimelineFps?: number | undefined;
   sourceUrl(clip: VideoProjectVideoClip): string | undefined;
   /** GPU sampling preserves the original external texture; Canvas callers retain plane packing. */
   conversion?: 'canvas' | 'native';
@@ -180,11 +211,12 @@ export function createCompositionCutSampleSource(params: {
               ? [layer.sourceAttachment.owner]
               : []
         );
+      const timelineFps = params.sourceTimelineFps ?? project.fps;
       const keyFor = (clip: VideoProjectVideoClip, passTime: number) =>
         JSON.stringify([
           clip.id,
           clip.assetId,
-          getVideoClipSourceTime(clip, passTime),
+          getVideoClipSourceTime(clip, passTime, timelineFps),
           clip.sourceStart,
           clip.sourceDuration,
           clip.cameraTiming?.offsetSeconds ?? 0,
@@ -229,18 +261,20 @@ export function createCompositionCutSampleSource(params: {
             if (!url) throw new Error('Cut source media is unavailable.');
             const sink = await open(url);
             check();
-            const offset = clip.cameraTiming?.offsetSeconds ?? 0;
-            const range = {
-              start: clip.sourceStart - offset,
-              end: clip.sourceStart + clip.sourceDuration - offset,
-            };
-            const target = getVideoClipSourceTime(clip, context.time);
-            const endpoint =
-              clip.playbackWindow?.holdAt !== undefined &&
-              getClipPlaybackOffset(clip, context.time) >= clip.playbackWindow.holdAt
-                ? 'last'
-                : fallback;
-            const sample = await readRetainedTransitionSample(sink, range, target, endpoint, check);
+            const {
+              time: target,
+              rangeStart,
+              rangeEnd,
+              held,
+            } = resolveVideoClipSourceSample(clip, context.time, timelineFps);
+            const endpoint = held ? 'last' : fallback;
+            const sample = await readRetainedTransitionSample(
+              sink,
+              { start: rangeStart, end: rangeEnd },
+              target,
+              endpoint,
+              check
+            );
             if (!sample) throw new Error('Cut source has no retained video frame.');
             owned.push(sample);
             check();

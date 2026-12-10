@@ -19,6 +19,23 @@ describe('quick-action appearance admission', () => {
       expect(parseQuickActionAppearance(value)).toBeNull();
     }
   );
+  it('retains explicit header sizing after preset reload and media-free transfer', () => {
+    const appearance = createQuickActionAppearance();
+    for (const scaleMode of ['auto', 'original'] as const) {
+      const value = { ...appearance, header: { ...DEFAULT_WINDOW_HEADER, scaleMode } };
+      const reloaded = parseQuickActionAppearance(JSON.parse(JSON.stringify(value)))!;
+      expect(reloaded.header?.scaleMode).toBe(scaleMode);
+      expect(projectQuickActionAppearanceForTransfer(reloaded).header?.scaleMode).toBe(scaleMode);
+    }
+    const legacy = { ...appearance, header: DEFAULT_WINDOW_HEADER };
+    expect(parseQuickActionAppearance(legacy)).toEqual(legacy);
+    expect(
+      parseQuickActionAppearance({
+        ...appearance,
+        header: { ...DEFAULT_WINDOW_HEADER, scaleMode: 'fit' },
+      })
+    ).toBeNull();
+  });
   it('refuses remote artwork, oversized inputs and invalid numeric controls', () => {
     const value = createQuickActionAppearance();
     for (const patch of [

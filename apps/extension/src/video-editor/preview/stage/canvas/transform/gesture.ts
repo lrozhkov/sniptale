@@ -8,9 +8,9 @@ import {
 type PreviewTransformSettleReason = 'cancel' | 'commit';
 
 export interface PreviewTransformGestureHooks {
-  onActivate?: (clipId: string) => void;
+  onActivate?: (clipId: string, presentedTime?: number) => void;
   onBegin?: (clipId: string) => void;
-  onCacheBypassChange?: (active: boolean) => void;
+  onInteractionActiveChange?: (active: boolean) => void;
   onPreviewTransform?: (clipId: string, transform: VideoProjectTransform | null) => void;
   onRestore?: (clipId: string) => void;
   onSettle?: (reason: PreviewTransformSettleReason) => void;
@@ -86,7 +86,7 @@ export function startPreviewTransformGesture(params: PreviewTransformGesturePara
     if (transform) params.onCommit(params.state.clipId, transform);
     else params.onRestore?.(params.state.clipId);
     if (params.state.activated) params.onPreviewTransform?.(params.state.clipId, null);
-    params.onCacheBypassChange?.(false);
+    params.onInteractionActiveChange?.(false);
     params.onSettle?.(settledReason);
     params.onFinish?.();
   };
@@ -112,7 +112,7 @@ export function startPreviewTransformGesture(params: PreviewTransformGesturePara
   };
 
   params.onBegin?.(params.state.clipId);
-  params.onCacheBypassChange?.(true);
+  params.onInteractionActiveChange?.(true);
   window.addEventListener('pointermove', handleMove);
   window.addEventListener('pointerup', handleUp);
   window.addEventListener('pointercancel', handleCancel);

@@ -45,6 +45,25 @@ it('bounds large background rasters without changing their target aspect ratio',
   });
 });
 
+it('serializes a derived blurred image through its canonical frame source', () => {
+  const retainedSource = 'data:image/png;base64,QUJDRA==';
+  const object = createTypedTestFixture<FabricObject>({ id: 'blurred-image-background' });
+  const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL');
+  try {
+    const output = rasterizeBlurredBackground({
+      object,
+      amount: 8,
+      rasterSize: { width: 20, height: 10 },
+      targetSize: { width: 20, height: 10 },
+      retainedSource,
+    });
+    expect(output.getSrc()).toBe(retainedSource);
+    expect(encode).not.toHaveBeenCalled();
+  } finally {
+    encode.mockRestore();
+  }
+});
+
 it('rasterizes the complete backing with edge padding and scales it to the document', () => {
   const result = rasterizeBlurredBackground({
     amount: 10,

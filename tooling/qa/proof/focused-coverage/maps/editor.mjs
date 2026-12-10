@@ -36,6 +36,16 @@ export const EDITOR_OWNER_MAPPINGS = [
     ],
   },
   {
+    owner: 'gallery-transition-endpoint-owner',
+    productionFile: 'apps/extension/src/gallery/video-review/preview-transition-endpoints.ts',
+    reason:
+      'Mounted consumers prove decoded pair admission, deadlines, retained borrows, cancellation and disposal.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/cut-transition-preview.test.tsx',
+      'apps/extension/src/gallery/video-review/preview-presentation-session.sources.test.ts',
+    ],
+  },
+  {
     owner: 'gallery-presentation-admission',
     productionFile: 'apps/extension/src/gallery/video-review/preview-presentation-admission.ts',
     reason:
@@ -1412,9 +1422,9 @@ action-feedback-click-fields.test.tsx',
   },
   {
     owner: 'editor-raster-brush',
-    productionFile: 'apps/extension/src/editor/raster-editing/vendor/bezier-line.ts',
+    productionFile: 'apps/extension/src/editor/raster-editing/brush.ts',
     reason:
-      'Brush tests execute interpolation through fast strokes, final segments, single stamps, Restore and clipping.',
+      'Brush tests cover live end caps, fast strokes, release coordinates, single stamps, Restore and clipping.',
     testFiles: ['apps/extension/src/editor/raster-editing/brush.test.ts'],
   },
 ];

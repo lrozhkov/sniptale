@@ -2,10 +2,14 @@ import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { formatDate } from './date';
 import type { GalleryViewMode } from '../types';
 import { isGalleryRemoteItem, type GalleryItem } from '../items';
+import {
+  isGalleryScenarioPending,
+  readGalleryScenarioCurrentDocument,
+} from '../items/scenario-document';
 import { canOpenGalleryProject } from '../items/types';
 import { translate } from '../../../platform/i18n';
 import { ArrowUpRight } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 const PROJECT_ACTION_CLASS_NAME =
   'gallery-project-open inline-flex items-center justify-start gap-1.5 text-left';
@@ -26,7 +30,8 @@ export function getGalleryProjectSummary(item: GalleryItem): string | null {
     return null;
   if (item.lifecycle?.trashedAt !== undefined)
     return translate('gallery.preview.restoreProjectFirst');
-  if (!canOpenGalleryProject(item)) return translate('gallery.preview.projectUnavailable');
+  if (!canOpenGalleryProject(item) && !isGalleryScenarioPending(item))
+    return translate('gallery.preview.projectUnavailable');
   if (item.type === 'scenario' || item.type === 'quick-edit-project')
     return formatDate(item.createdAt);
   return [
@@ -36,11 +41,54 @@ export function getGalleryProjectSummary(item: GalleryItem): string | null {
   ].join(' · ');
 }
 
+/** Admits current content for mounted Open controls. Navigation checks the full saved graph. */
+export function useGalleryProjectOpenAvailability(item: GalleryItem): boolean {
+  const pending = isGalleryScenarioPending(item) && item.lifecycle?.trashedAt === undefined;
+  const id = pending ? item.entityId : undefined;
+  const revision = pending ? item.project.workspaceRevision : undefined;
+  const updatedAt = pending ? item.updatedAt : undefined;
+  const lifecycleUpdatedAt = pending ? (item.lifecycle?.updatedAt ?? null) : null;
+  const token =
+    id !== undefined && revision !== undefined
+      ? JSON.stringify([id, revision, updatedAt, lifecycleUpdatedAt])
+      : null;
+  const [result, setResult] = useState<{ token: string; ready: boolean }>();
+
+  useEffect(() => {
+    if (!token || id === undefined || revision === undefined) return;
+    let active = true;
+    const finish = (ready: boolean) => {
+      if (active) setResult({ token, ready });
+    };
+    void readGalleryScenarioCurrentDocument(id, revision, {
+      ...(updatedAt === undefined ? {} : { updatedAt }),
+      lifecycleUpdatedAt,
+    }).then(
+      (document) =>
+        finish(
+          document !== undefined &&
+            document.workspaceRevision === revision &&
+            document.lifecycle?.trashedAt === undefined &&
+            document.project.purpose !== 'step-template'
+        ),
+      () => finish(false)
+    );
+    return () => {
+      active = false;
+    };
+  }, [id, lifecycleUpdatedAt, revision, token, updatedAt]);
+
+  return pending
+    ? result !== undefined && result.token === token && result.ready
+    : canOpenGalleryProject(item);
+}
+
 export function GalleryProjectOpenAction(props: {
   item: GalleryItem;
   layout?: 'grid' | 'list';
   onOpen: (item: GalleryItem) => void;
 }) {
+  const available = useGalleryProjectOpenAvailability(props.item);
   if (
     props.item.type !== 'scenario' &&
     props.item.type !== 'video-project' &&
@@ -49,7 +97,6 @@ export function GalleryProjectOpenAction(props: {
   )
     return null;
   if (props.item.lifecycle?.trashedAt !== undefined) return null;
-  const available = canOpenGalleryProject(props.item);
   const iconOnly = props.layout === 'grid';
   const openLabel = translate(
     isGalleryRemoteItem(props.item)

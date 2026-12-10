@@ -265,13 +265,22 @@ function createRenderer(
   exportEnhancer: ExportEnhancer | undefined,
   probeWindows: readonly VideoExportSampleWindow[] | undefined
 ) {
+  const renderer = preview?.renderer ?? 'gpu';
+  const adaptive =
+    !preview && !args.frameProbe && args.renderSettings?.frameRateMode === 'adaptive';
+  const allowDirectGpuOutput = !preview && !adaptive && !exportEnhancer && renderer === 'gpu';
+  const overlap = !preview && !args.frameProbe && !adaptive && !exportEnhancer;
+  const maximumInFlight: 1 | 2 = overlap && allowDirectGpuOutput ? 2 : 1;
   return createReviewPresentationRenderer({
     plan: prepared.plan,
     settings: prepared.settings,
-    renderer: preview?.renderer ?? 'gpu',
+    renderer,
+    ...(allowDirectGpuOutput ? { allowDirectGpuOutput: true } : {}),
+    ...(overlap ? { maximumLeasedFrames: 2 } : {}),
+    ...(maximumInFlight === 2 ? { maximumInFlight: 2 } : {}),
     main: {
       transitionFrameRetention: preview ? 'frame' : 'transition',
-      ...(exportEnhancer ? { exportEnhancer } : {}),
+      ...(exportEnhancer ? { exportEnhancer } : !preview ? { preparedScene: true } : {}),
       *plannedCandidates() {
         for (const { candidate } of iteratePresentationVideoFrames(prepared.plan, {
           window: preview?.window,
@@ -444,12 +453,17 @@ export async function writeReviewPresentationFrames(
     await reviewExportPhase(args.signal, 'encode', () => output!.start());
     const drainAudio = createAudioDrain(audioState, encoder, args.signal, preview);
     const composedRenderer = renderer;
+    const adaptive = !preview && args.renderSettings?.frameRateMode === 'adaptive';
+    const overlap = !preview && !args.frameProbe && !adaptive && !enhancement;
+    const maximumInFlightCompose: 1 | 2 = overlap ? 2 : 1;
     receipt.videoPackets = await reviewExportPhase(args.signal, 'compose', () =>
       renderPresentationVideo({
         plan: prepared.plan,
         renderer: composedRenderer,
         signal: args.signal,
-        adaptive: !preview && args.renderSettings?.frameRateMode === 'adaptive',
+        adaptive,
+        overlap,
+        ...(maximumInFlightCompose === 2 ? { maximumInFlightCompose: 2 as const } : {}),
         ...(preview ? { window: preview.window } : {}),
         ...(onProgress ? { onProgress } : {}),
         output: {

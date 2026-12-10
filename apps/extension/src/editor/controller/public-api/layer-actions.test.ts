@@ -172,6 +172,7 @@ function invokeMutationHandlers(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  actionMocks.duplicateEditorSelectionMock.mockResolvedValue(undefined);
   mutationMocks.applyEditorLayerRasterEffectMock.mockResolvedValue(undefined);
   mutationMocks.applyEditorLayerTransformationMock.mockResolvedValue(undefined);
   mutationMocks.mergeEditorSelectedLayersMock.mockResolvedValue(undefined);

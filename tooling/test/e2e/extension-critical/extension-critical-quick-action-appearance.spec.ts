@@ -57,6 +57,13 @@ for (const { name, size } of PRIMARY_BROWSER_VIEWPORTS) {
         await rail.getByRole('button', { name: label }).click();
         if (label.source.includes('Window')) {
           await dialog.getByRole('button', { name: /^(Browser|Браузер)$/u }).click();
+          const scale = dialog.getByRole('button', { name: /^(Header scale|Масштаб шапки)$/u });
+          await expect(scale).toContainText(/^(Auto|Авто)$/u);
+          await scale.click();
+          await page.getByRole('option', { name: /^(Original size|Исходный размер)$/u }).click();
+          await expect(scale).toContainText(/^(Original size|Исходный размер)$/u);
+          await settled(page);
+          await page.screenshot({ path: info.outputPath('appearance-original-header.png') });
         }
         if (label.source.includes('Background')) {
           const preset = dialog.getByRole('button', {
@@ -214,6 +221,7 @@ test('styles native capture with captions and an overlong address', async ({}, i
       { mode: 'visible', format: 'webp' },
     ] as const) {
       appearance.information.position = format === 'webp' ? 'above' : 'below';
+      appearance.header.scaleMode = mode === 'selection' ? 'original' : 'auto';
       appearance.background.radius = mode === 'visible' && format === 'png' ? 256 : 0;
       const id = `appearance-${mode}-${format}`;
       await popup.evaluate(
@@ -296,6 +304,7 @@ test('styles native capture with captions and an overlong address', async ({}, i
       const { width, height } = dimensions;
       expect(width).toBe((mode === 'selection' ? 300 : 1280) + 40);
       expect(height).toBeGreaterThan((mode === 'selection' ? 180 : 560) + 80);
+      if (mode === 'selection') expect(height).toBe(180 + 86 + 40 + 40);
       const captionY =
         appearance.information.position === 'above'
           ? 20 + Math.ceil(windowHeaderGeometry(appearance.header!, size).height) + 36

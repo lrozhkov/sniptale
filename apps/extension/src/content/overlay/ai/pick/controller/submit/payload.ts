@@ -177,7 +177,7 @@ function hasEditablePayloadShape(value: UnknownRecord): boolean {
   return Array.isArray(value['f']) || Array.isArray(value['t']);
 }
 
-export function createAllowlistedAiEditablePayload(jsonData: string): string | null {
+export function parseAllowlistedAiEditablePayload(jsonData: string) {
   let parsed: unknown;
   try {
     parsed = JSON.parse(jsonData);
@@ -205,9 +205,14 @@ export function createAllowlistedAiEditablePayload(jsonData: string): string | n
     return null;
   }
 
-  return JSON.stringify({
+  return {
     f: fields,
     i: readSafeString(parsed, 'i', MAX_INSTRUCTION_LENGTH) ?? '',
     t: tables,
-  });
+  };
+}
+
+export function createAllowlistedAiEditablePayload(jsonData: string): string | null {
+  const payload = parseAllowlistedAiEditablePayload(jsonData);
+  return payload === null ? null : JSON.stringify(payload);
 }

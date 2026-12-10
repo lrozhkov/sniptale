@@ -105,7 +105,15 @@ export function SearchField(props: {
   dataUi?: string;
   inputProps?: Pick<
     React.InputHTMLAttributes<HTMLInputElement>,
-    'autoFocus' | 'onCompositionStart' | 'onCompositionEnd'
+    | 'aria-activedescendant'
+    | 'aria-autocomplete'
+    | 'aria-controls'
+    | 'aria-expanded'
+    | 'autoFocus'
+    | 'onClick'
+    | 'onCompositionEnd'
+    | 'onCompositionStart'
+    | 'role'
   >;
   placeholder: string;
   value: string;

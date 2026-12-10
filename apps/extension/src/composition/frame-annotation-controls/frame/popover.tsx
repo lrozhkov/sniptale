@@ -3,7 +3,8 @@ import { useRef } from 'react';
 import { ContentPopoverAdapter } from '@sniptale/ui/content-popover-adapter';
 import type { BlurType } from '../../../features/highlighter/contracts';
 import { FrameSettingsPopoverContent } from './views';
-import { SETTINGS_POPOVER_HEIGHT, SETTINGS_POPOVER_WIDTH } from '../popover/surface';
+import { TOOL_DEFAULT_POPOVER_HEIGHT } from '../popover/height-policy';
+import { SETTINGS_POPOVER_WIDTH } from '../popover/surface';
 import type { SettingsPopoverContext } from '../popover/header';
 import { useFrameAnnotationPopoverPresentation } from '../popover/presentation';
 import { getBorderPresetCssValidation } from '../../../ui/highlighter-preset-editor/useBorderPresetEditorState/validation';
@@ -18,6 +19,7 @@ export type { FrameAnnotationStyleSettings } from '../contracts';
 export function FrameAnnotationCreationFramePopover(props: {
   anchorEl: HTMLElement | null;
   isOpen: boolean;
+  onApplyToFuture?: () => void;
   onChange: (settings: FrameAnnotationStyleSettings) => void;
   onClose: () => void;
   portalTarget?: HTMLElement | DocumentFragment | ShadowRoot;
@@ -34,7 +36,7 @@ export function FrameAnnotationCreationFramePopover(props: {
   const presentation = useFrameAnnotationPopoverPresentation({
     anchorEl: props.anchorEl,
     context: headerContext,
-    height: SETTINGS_POPOVER_HEIGHT,
+    height: TOOL_DEFAULT_POPOVER_HEIGHT.frame,
     isOpen: props.isOpen,
     popoverRef,
     resetKey: props.resetKey ?? 'future-frame',
@@ -113,6 +115,7 @@ export function FrameAnnotationCreationFramePopover(props: {
           },
           save: state.presetSaving.save,
         }}
+        {...(props.onApplyToFuture ? { onApplyToFuture: props.onApplyToFuture } : {})}
         onClose={props.onClose}
         onFloatingInteractionChange={dismissal.onFloatingInteractionChange}
         onEffectModeChange={(effectMode) => state.border.apply({ effectMode })}

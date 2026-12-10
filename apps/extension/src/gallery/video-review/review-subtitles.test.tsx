@@ -192,11 +192,12 @@ it('shares caption visibility between the text eye and scene without disabling t
     await act(async () => eye().click());
     expect(eye().getAttribute('aria-pressed')).toBe('true');
     await fixture.section('captions');
-    const toggle = fixture.host.querySelector<HTMLButtonElement>(
-      '[data-ui="gallery.videoReview.captionScene"] [role="switch"]'
+    const toggle = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.captionScene"] [role="radiogroup"]'
     )!;
-    expect(toggle.getAttribute('aria-checked')).toBe('true');
-    await act(async () => toggle.click());
+    const [off, on] = toggle.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+    expect(on!.getAttribute('aria-checked')).toBe('true');
+    await act(async () => off!.click());
     expect(eye().getAttribute('aria-pressed')).toBe('false');
     expect(fixture.host.querySelector('[data-review-track="text"]')).not.toBeNull();
     expect(fixture.snapshot.workspace.advanced.audio.voiceover).toEqual([]);

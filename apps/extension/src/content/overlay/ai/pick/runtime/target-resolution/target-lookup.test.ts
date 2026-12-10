@@ -32,7 +32,7 @@ function buildTargetRef(overrides: Partial<TargetRef> = {}): TargetRef {
 }
 
 describe('target-lookup findElementByTarget', () => {
-  it('prefers sniptale id, then selectors, then node id', () => {
+  it('prefers the target reference id over its selectors', () => {
     const target = document.createElement('div');
     mocks.sniptale.mockImplementation((id: string) =>
       id === 'target-id' ? { element: target } : null
@@ -50,6 +50,15 @@ describe('target-lookup findElementByTarget', () => {
         })
       )
     ).toBe(target);
+    expect(mocks.selector).not.toHaveBeenCalled();
+  });
+
+  it('uses an exact row node id instead of a generic row selector', () => {
+    const header = document.createElement('tr');
+    const row = document.createElement('tr');
+    mocks.sniptale.mockImplementation((id: string) => (id === 'row-id' ? { element: row } : null));
+    mocks.selector.mockReturnValue(header);
+    expect(findElementByTarget('row-id', buildTargetRef({ selectors: ['tr'] }))).toBe(row);
     expect(mocks.selector).not.toHaveBeenCalled();
   });
 

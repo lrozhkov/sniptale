@@ -167,11 +167,15 @@ it('separates visual gesture parameters from sound without changing their source
     expect(host.textContent).not.toContain('gallery.videoReview.gestureAppearance');
     act(() => root.render(<ActionFeedbackFields {...props} part="visual" />));
     expect(host.querySelector('[data-ui="video-editor.action-audio-fields"]')).toBeNull();
-    const toggle = host.querySelector<HTMLButtonElement>(
-      '[aria-label="gallery.videoReview.gestureFeedback"]'
+    const toggle = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find(
+      (g) =>
+        host.querySelector(`[id="${g.getAttribute('aria-labelledby') ?? ''}"]`)?.textContent ===
+        'gallery.videoReview.gestureFeedback'
     )!;
-    expect(toggle).not.toBeNull();
-    act(() => toggle.click());
+    expect(toggle).toBeDefined();
+    const [off, on] = toggle.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+    expect(on!.getAttribute('aria-checked')).toBe('true');
+    act(() => off!.click());
     expect(updateProject).toHaveBeenCalledOnce();
     const changed = updateProject.mock.lastCall![0](project);
     expect(changed.actionFeedback![0]!.gestureStyles![0]).toMatchObject({
@@ -245,10 +249,17 @@ it.each(['mouse', 'keyboard', 'typing'] as const)(
           />
         )
       );
-    const click = (label: string) =>
+    const click = (label: string) => {
+      const group = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find(
+        (g) =>
+          host.querySelector(`[id="${g.getAttribute('aria-labelledby') ?? ''}"]`)?.textContent ===
+          label
+      )!;
+      expect(group.querySelector('[role="radio"][aria-checked="true"]')).not.toBeNull();
       act(() =>
-        host.querySelector<HTMLButtonElement | HTMLInputElement>(`[aria-label="${label}"]`)!.click()
+        group.querySelector<HTMLButtonElement>('[role="radio"][aria-checked="false"]')!.click()
       );
+    };
     const accept = () => {
       project = updateProject.mock.lastCall![0](project);
       render();

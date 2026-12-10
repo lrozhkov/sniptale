@@ -5,6 +5,7 @@ import {
   type ReviewCommandPort,
 } from './command-context';
 import {
+  anchorIndependentAudioClip,
   anchorReviewVoiceover,
   projectReviewVoiceover,
 } from '../../features/video/review/voiceover-edits';
@@ -15,7 +16,7 @@ import { readVideoWorkspace } from '../../composition/persistence/review-workspa
 import { reviewWorkspaceHasAudioClip } from '../../composition/persistence/review-workspaces/asset-refs';
 import type { MediaLibraryItem } from '../../composition/persistence/media-library/contracts';
 import type { QuickEditAudioClip } from '../../features/video/review/advanced/types';
-import { createReviewTimeMap } from '../../features/video/review/timeline';
+import { buildReviewAudioTimeMap, createReviewTimeMap } from '../../features/video/review/timeline';
 import {
   createReviewMusicAttachment,
   type ReviewMusicSelection,
@@ -298,21 +299,29 @@ async function commitMusicClip(args: {
     throw new Error(translate('gallery.videoReview.musicChanged'));
   const map = createReviewTimeMap(args.sourceDuration, snapshot.document.edits);
   const segments = [...map.getSegments()];
+  const audioTimeline = buildReviewAudioTimeMap(
+    args.sourceDuration,
+    snapshot.document.edits,
+    segments
+  );
   const placement = reviewMusicPlacement(
     target.resultStart,
     Math.min(target.resultEnd ?? map.getDuration(), map.getDuration()),
-    target.lane === 'music' ? projectReviewVoiceover(before.audio.music, segments, 'fill') : []
+    target.lane === 'music'
+      ? projectReviewVoiceover(before.audio.music, audioTimeline ?? segments, 'fill')
+      : []
   );
   if (
     target.resultEnd !== null &&
     placement.end < Math.min(target.resultStart + duration, target.resultEnd)
   )
     throw new Error(translate('gallery.videoReview.musicNoSpace'));
-  const clip = {
+  const imported = {
     ...importedAudioClip(assetId, duration, placement.start, placement.end),
     id: clipId,
     timeDomain: 'result' as const,
   };
+  const clip = audioTimeline ? anchorIndependentAudioClip(imported, audioTimeline) : imported;
   try {
     await target.session.commitDurable({
       id: crypto.randomUUID(),
@@ -328,12 +337,21 @@ async function commitMusicClip(args: {
                 voiceoverSegments: before.audio.voiceoverSegments ?? segments,
                 voiceover: [
                   ...before.audio.voiceover.map((item) =>
-                    anchorReviewVoiceover(item, before.audio.voiceoverSegments ?? segments)
+                    anchorReviewVoiceover(
+                      item,
+                      audioTimeline ?? before.audio.voiceoverSegments ?? segments
+                    )
                   ),
                   clip,
                 ],
               }
-            : { ...before.audio, music: [...before.audio.music, clip] },
+            : {
+                ...before.audio,
+                ...((clip.sourceAnchor || clip.freezePlacement) && !before.audio.voiceoverSegments
+                  ? { voiceoverSegments: segments }
+                  : {}),
+                music: [...before.audio.music, clip],
+              },
       },
     });
   } catch (failure) {

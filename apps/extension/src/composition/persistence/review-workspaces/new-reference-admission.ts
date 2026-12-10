@@ -19,7 +19,7 @@ import {
 } from './asset-refs';
 import { readLibraryAudioSource, sameLibraryAudioRef } from '../projects/library-audio-source';
 import type { AssetRef } from '../assets/contracts';
-import type { VideoWorkspace } from './contracts';
+import { VideoWorkspaceError, type VideoWorkspace } from './contracts';
 import { initDB, PROJECT_ASSETS_STORE, ASSET_REFS_STORE } from '../infrastructure/indexed-db/core';
 import { readAssetFile } from '../assets/opfs-store';
 import { verifyReviewAnnotationEffectSnapshot } from '../../../features/video/review/annotation-effects/validation';
@@ -35,7 +35,7 @@ interface LibraryAudioClaim {
 }
 
 /** Ready source facts sampled under the same lifecycle lock as the consuming commit. */
-interface ReviewReadySources {
+export interface ReviewReadySources {
   assets: ReadonlyMap<string, ProjectAssetEntry | null>;
   libraryAudioClaims: readonly LibraryAudioClaim[];
   resourceClaims?: readonly {
@@ -399,4 +399,27 @@ export async function promoteReviewSourceLifecycles(
     recordingStore: stores.recordings,
     now: workspace.updatedAt,
   });
+}
+
+/** Verify new source availability and promote retained external sources inside the write tx. */
+export async function admitAndPromoteReviewSources(
+  next: VideoWorkspace,
+  previous: VideoWorkspace,
+  stores: {
+    assets: ReadStore;
+    media: Parameters<typeof promoteReferencedMediaLifecycles>[0]['mediaStore'];
+    recordings: Parameters<typeof promoteReferencedMediaLifecycles>[0]['recordingStore'];
+  },
+  prepared: ReviewReadySources
+): Promise<void> {
+  if (
+    !(await areNewReviewSourcesAvailable(
+      next,
+      previous,
+      { assets: stores.assets, media: stores.media },
+      prepared
+    ))
+  )
+    throw new VideoWorkspaceError('missing-media');
+  await promoteReviewSourceLifecycles(next, stores, prepared);
 }

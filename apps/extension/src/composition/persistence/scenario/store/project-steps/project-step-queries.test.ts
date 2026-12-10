@@ -16,7 +16,7 @@ vi.mock('../../../../../platform/media-utils/data-url', async (importOriginal) =
 vi.mock('../../projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../projects')>()),
   getScenarioProject: getScenarioProjectMock,
-  readCommittedScenarioProjectEntry: readEntry,
+  readCommittedScenarioCurrentDocument: readEntry,
 }));
 
 vi.mock('../project-records/assets', async (importOriginal) => ({

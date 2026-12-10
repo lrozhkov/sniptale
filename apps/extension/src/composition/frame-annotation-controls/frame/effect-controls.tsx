@@ -10,6 +10,10 @@ import type {
 } from '../../../features/highlighter/contracts';
 import { translate } from '../../../platform/i18n';
 import { CompactSelect, NumericRow } from '../../../ui/compact-inspector-controls';
+import {
+  CompactMetricPair,
+  CompactMetricScrubField,
+} from '../../../ui/highlighter-preset-editor/compact-metric-pair';
 import { HighlighterPresetPropertyField as PropertyField } from '../../../ui/highlighter-preset-editor/inspector-field';
 import { buildBlurTypeOptions } from './helpers';
 
@@ -108,8 +112,39 @@ export function FrameFocusControls(props: {
   const blurLabel = translate('content.overlayControls.focusBlurLabel');
   const dimmingValue = Math.round(props.settings.opacity * 100);
   const handleDimmingChange = (nextValue: number) => props.handleFocusChange(nextValue / 100);
-  const fields = (
-    <div className={inspector ? 'sniptale-parameter-stack' : 'grid gap-3'}>
+  const fields = inspector ? (
+    <CompactMetricPair
+      ariaLabel={translate('content.interactiveFrame.effectFocus')}
+      dataUi="frame-annotation.focus-metrics-pair"
+      first={{
+        control: (
+          <CompactMetricScrubField
+            label={dimmingLabel}
+            max={100}
+            min={0}
+            onChange={handleDimmingChange}
+            unit="%"
+            value={dimmingValue}
+          />
+        ),
+        label: dimmingLabel,
+      }}
+      second={{
+        control: (
+          <CompactMetricScrubField
+            label={blurLabel}
+            max={25}
+            min={0}
+            onChange={props.handleFocusBlurChange}
+            unit="px"
+            value={props.settings.blurAmount ?? 0}
+          />
+        ),
+        label: blurLabel,
+      }}
+    />
+  ) : (
+    <div className="grid gap-3">
       <NumericRow
         appearance="plain"
         label={dimmingLabel}

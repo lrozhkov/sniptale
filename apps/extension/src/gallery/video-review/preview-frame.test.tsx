@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReviewPreviewFrame } from './preview-frame';
@@ -203,7 +203,7 @@ it('hides disconnected settings and opens connected settings without changing tr
   expect(open).toHaveBeenCalledOnce();
 });
 
-it('samples only the fullscreen rail without rendering its scene children and releases the clock', async () => {
+it('updates the fullscreen rail without React commits and releases the clock', async () => {
   vi.useFakeTimers();
   try {
     let resultTime: number | null = 2;
@@ -227,20 +227,24 @@ it('samples only the fullscreen rail without rendering its scene children and re
       media: { sourceId: 'source', time: 3.98 },
     });
     const children = vi.fn(() => <video />);
+    const commits = vi.fn();
+    const onSeek = vi.fn();
     act(() =>
       root.render(
-        <ReviewPreviewFrame
-          time={2}
-          clock={clock}
-          readPosition={readPosition}
-          duration={10}
-          playing
-          disabled={false}
-          onPlay={vi.fn()}
-          onSeek={vi.fn()}
-        >
-          {children}
-        </ReviewPreviewFrame>
+        <Profiler id="preview" onRender={commits}>
+          <ReviewPreviewFrame
+            time={2}
+            clock={clock}
+            readPosition={readPosition}
+            duration={10}
+            playing
+            disabled={false}
+            onPlay={vi.fn()}
+            onSeek={onSeek}
+          >
+            {children}
+          </ReviewPreviewFrame>
+        </Profiler>
       )
     );
     expect(listeners.size).toBe(0);
@@ -250,6 +254,8 @@ it('samples only the fullscreen rail without rendering its scene children and re
     await act(async () => toggle.click());
     expect(listeners.size).toBe(1);
     const count = children.mock.calls.length;
+    commits.mockClear();
+    const rail = host.querySelector('[data-ui="gallery.videoReview.fullscreenTransport"]')!;
     const seek = () => host.querySelector<HTMLInputElement>('input[type="range"]')!;
     act(() => {
       resultTime = 5;
@@ -259,6 +265,9 @@ it('samples only the fullscreen rail without rendering its scene children and re
     expect(seek().value).toBe('2');
     act(() => vi.advanceTimersByTime(1));
     expect(seek().value).toBe('5');
+    expect(seek().style.getPropertyValue('--sniptale-range-fill-ratio')).toBe('50%');
+    expect(rail.textContent).toContain('5.0 / 10.0');
+    expect(commits).not.toHaveBeenCalled();
     expect(children).toHaveBeenCalledTimes(count);
     act(() => {
       resultTime = null;
@@ -272,6 +281,17 @@ it('samples only the fullscreen rail without rendering its scene children and re
       for (const listener of listeners) listener();
     });
     expect(seek().value).toBe('7');
+    expect(rail.textContent).toContain('7.0 / 10.0');
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(seek(), '2');
+      seek().dispatchEvent(new Event('input', { bubbles: true }));
+      resultTime = 2;
+      for (const listener of listeners) listener();
+    });
+    expect(onSeek).toHaveBeenCalledWith(2);
+    expect(rail.textContent).toContain('2.0 / 10.0');
+    expect(seek().style.getPropertyValue('--sniptale-range-fill-ratio')).toBe('20%');
+    expect(commits).not.toHaveBeenCalled();
     expect(children).toHaveBeenCalledTimes(count);
     await act(async () => document.exitFullscreen());
     expect(listeners.size).toBe(0);

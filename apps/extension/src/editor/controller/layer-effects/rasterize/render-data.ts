@@ -1,8 +1,9 @@
 import { ActiveSelection, type Canvas, type FabricObject } from 'fabric';
 
-type RasterizedEditorRenderData = {
+export type RasterizedEditorRenderData = {
   bounds: ReturnType<FabricObject['getBoundingRect']>;
   dataUrl: string;
+  scale?: { x: number; y: number };
 };
 
 function getObjectRenderData(object: FabricObject): RasterizedEditorRenderData {

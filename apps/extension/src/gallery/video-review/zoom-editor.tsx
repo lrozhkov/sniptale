@@ -10,7 +10,7 @@ import {
   quickEditFocusType,
 } from '../../features/video/review/advanced/focus-layout';
 
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import type {
   QuickEditAdvancedState,
   QuickEditZoomRegion,
@@ -475,7 +475,12 @@ function duplicateFocus(args: ZoomEditorArgs, id: string): string | null {
   return copy.id;
 }
 
-type FocusDraft = { id: string; patch: QuickEditZoomRegionPatch; base: string } | null;
+type FocusDraft = {
+  id: string;
+  patch: QuickEditZoomRegionPatch;
+  base: string;
+  origin?: 'stage-area' | undefined;
+} | null;
 
 function createFocusPreview() {
   let draft: FocusDraft = null;
@@ -499,15 +504,19 @@ function createFocusPreview() {
 /** React snapshots let local controls interrupt full-scene draft rendering. */
 export function useReviewZoomPreview<
   T extends Pick<ReturnType<typeof useReviewZoomEditor>, 'previewChanges' | 'previewRegion'>,
->(zoom: T): T & { previewing: boolean } {
+>(zoom: T, surface: 'stage' | 'inspector' = 'stage'): T & { previewing: boolean } {
   const { read, subscribe } = zoom.previewChanges;
-  const [draft, setDraft] = useState(read);
+  const readSurfaceDraft = useCallback(() => {
+    const draft = read();
+    return surface === 'inspector' && draft?.origin === 'stage-area' ? null : draft;
+  }, [read, surface]);
+  const [draft, setDraft] = useState(readSurfaceDraft);
   useLayoutEffect(() => {
-    const update = () => setDraft(read());
+    const update = () => setDraft(readSurfaceDraft());
     const unsubscribe = subscribe(update);
     update();
     return unsubscribe;
-  }, [read, subscribe]);
+  }, [readSurfaceDraft, subscribe]);
   return {
     ...zoom,
     previewing: draft !== null,
@@ -578,10 +587,15 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
     setDraft(null);
     args.setZoom((zoom) => applyZoomChangeAtRevision(args, zoom, id, revision, patch));
   };
-  const preview = (id: string, patch: QuickEditZoomRegionPatch | null) =>
+  const preview = (id: string, patch: QuickEditZoomRegionPatch | null, origin?: 'stage-area') =>
     setDraft(
       patch
-        ? { id, patch, base: focusRevision(args.zoom.regions.find((item) => item.id === id)) }
+        ? {
+            id,
+            patch,
+            base: focusRevision(args.zoom.regions.find((item) => item.id === id)),
+            origin,
+          }
         : null
     );
   const previewRegion = (

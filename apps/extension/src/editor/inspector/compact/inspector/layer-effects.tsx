@@ -36,6 +36,8 @@ export function buildLayerEffectsCompactCommands(params: InspectorCommandParams)
             setLayerEffectsState={params.setLayerEffectsState}
             onOpenLayerEffects={params.onOpenLayerEffects}
             applyLayerEffect={params.applyLayerEffect}
+            bakeLayerEffects={params.bakeLayerEffects}
+            canBakeLayerEffects={params.canBakeLayerEffects}
             updateLayerEffect={params.updateLayerEffect}
             previewLayerEffect={params.previewLayerEffect}
             removeLayerEffect={params.removeLayerEffect}
