@@ -155,115 +155,121 @@ describe('design-review-fixtures', () => {
     }
   });
 
-  it('admits 50 real records through ReviewSessionRuntime + local session port and supports delete, undo, and clear', async () => {
-    const fixtureRoot = mountFixtureTargets();
-    const sessionPortController = createContentDevDesignReviewSessionController();
-    sessionPortController.setPayload(
-      serializeDesignReviewFixtureDocument({
-        fixtureRoot,
-        count: 50,
-        panelOpen: true,
-      })
-    );
+  it(
+    'admits 50 real records through ReviewSessionRuntime + local session port ' +
+      'and supports delete, undo, and clear',
+    async () => {
+      const fixtureRoot = mountFixtureTargets();
+      const sessionPortController = createContentDevDesignReviewSessionController();
+      sessionPortController.setPayload(
+        serializeDesignReviewFixtureDocument({
+          fixtureRoot,
+          count: 50,
+          panelOpen: true,
+        })
+      );
 
-    const client = new DesignReviewSessionClient(() => sessionPortController.createPort());
-    const runtime = createReviewSessionRuntime({
-      request: (message) => client.request(message),
-      connected: client.isConnected,
-      annotations: browserAnnotationSession,
-      pageUrl: () => location.href,
-      pageTitle: () => document.title || 'Content Preparation Sandbox',
-      resolve: resolveReviewTarget,
-      openTarget: () => true,
-      restoreTarget: restoreTargetStyles,
-      navigate: () => undefined,
-      removeTarget: (target) => {
-        revertTargetStyles(target);
-        browserAnnotationSession.clearDesignReview(target);
-      },
-      clearTargets: async () => {
-        for (const record of browserAnnotationSession.captureSnapshot().domRecords) {
-          const target = browserAnnotationSession.getLiveTarget(record.annotationId);
-          if (target) {
-            revertTargetStyles(target);
-            browserAnnotationSession.clearDesignReview(target);
+      const client = new DesignReviewSessionClient(() => sessionPortController.createPort());
+      const runtime = createReviewSessionRuntime({
+        request: (message) => client.request(message),
+        connected: client.isConnected,
+        annotations: browserAnnotationSession,
+        pageUrl: () => location.href,
+        pageTitle: () => document.title || 'Content Preparation Sandbox',
+        resolve: resolveReviewTarget,
+        openTarget: () => true,
+        restoreTarget: restoreTargetStyles,
+        navigate: () => undefined,
+        removeTarget: (target) => {
+          revertTargetStyles(target);
+          browserAnnotationSession.clearDesignReview(target);
+        },
+        clearTargets: async () => {
+          for (const record of browserAnnotationSession.captureSnapshot().domRecords) {
+            const target = browserAnnotationSession.getLiveTarget(record.annotationId);
+            if (target) {
+              revertTargetStyles(target);
+              browserAnnotationSession.clearDesignReview(target);
+            }
           }
-        }
-      },
-      capture: async () => null,
-      restoreMode: () => undefined,
-    });
+        },
+        capture: async () => null,
+        restoreMode: () => undefined,
+      });
 
-    try {
-      await runtime.open();
-      expect(runtime.getSnapshot().active).toBe(true);
-      expect(runtime.getSnapshot().panelOpen).toBe(true);
-      expect(runtime.getSnapshot().records).toHaveLength(50);
-      expect(runtime.getSnapshot().records.every((entry) => !entry.unavailable)).toBe(true);
-      expect(browserAnnotationSession.captureSnapshot().domRecords).toHaveLength(50);
+      try {
+        await runtime.open();
+        expect(runtime.getSnapshot().active).toBe(true);
+        expect(runtime.getSnapshot().panelOpen).toBe(true);
+        expect(runtime.getSnapshot().records).toHaveLength(50);
+        expect(runtime.getSnapshot().records.every((entry) => !entry.unavailable)).toBe(true);
+        expect(browserAnnotationSession.captureSnapshot().domRecords).toHaveLength(50);
 
-      const styledDescriptors = DESIGN_REVIEW_TARGET_DESCRIPTORS.filter(
-        (descriptor) => descriptor.styleChange !== undefined
-      );
-      expect(styledDescriptors).toHaveLength(11);
-      const runtimeRecordsById = new Map(
-        runtime.getSnapshot().records.map((entry) => [entry.record.annotationId, entry.record])
-      );
-      const domRecordsById = new Map(
-        browserAnnotationSession
-          .captureSnapshot()
-          .domRecords.map((record) => [record.annotationId, record])
-      );
-      for (const descriptor of styledDescriptors) {
-        const styleChange = descriptor.styleChange!;
-        const runtimeChange = runtimeRecordsById.get(descriptor.index)?.propertyChanges[0];
-        const domChange = domRecordsById.get(descriptor.index)?.propertyChanges[0];
-        expect(runtimeChange?.property).toBe(styleChange.property);
-        expect(domChange).toEqual(runtimeChange);
-        expect(domChange?.after.value).toBeTruthy();
-
-        const target = fixtureRoot.querySelector<HTMLElement>(
-          getDesignReviewTargetSelector(descriptor.index)
+        const styledDescriptors = DESIGN_REVIEW_TARGET_DESCRIPTORS.filter(
+          (descriptor) => descriptor.styleChange !== undefined
         );
-        expect(target?.style.getPropertyValue(styleChange.property)).toBe(domChange?.after.value);
+        expect(styledDescriptors).toHaveLength(11);
+        const runtimeRecordsById = new Map(
+          runtime.getSnapshot().records.map((entry) => [entry.record.annotationId, entry.record])
+        );
+        const domRecordsById = new Map(
+          browserAnnotationSession
+            .captureSnapshot()
+            .domRecords.map((record) => [record.annotationId, record])
+        );
+        for (const descriptor of styledDescriptors) {
+          const styleChange = descriptor.styleChange!;
+          const runtimeChange = runtimeRecordsById.get(descriptor.index)?.propertyChanges[0];
+          const domChange = domRecordsById.get(descriptor.index)?.propertyChanges[0];
+          expect(runtimeChange?.property).toBe(styleChange.property);
+          expect(domChange).toEqual(runtimeChange);
+          expect(domChange?.after.value).toBeTruthy();
+
+          const target = fixtureRoot.querySelector<HTMLElement>(
+            getDesignReviewTargetSelector(descriptor.index)
+          );
+          expect(target?.style.getPropertyValue(styleChange.property)).toBe(domChange?.after.value);
+        }
+
+        const target1Element = fixtureRoot.querySelector<HTMLElement>(
+          getDesignReviewTargetSelector(1)
+        );
+        const target25 = runtime.getSnapshot().records[24];
+        const target25Element = fixtureRoot.querySelector<HTMLElement>(
+          getDesignReviewTargetSelector(25)
+        );
+        const target25Change = target25?.record.propertyChanges[0];
+        expect(target25?.record.markerNumber).toBe(25);
+        expect(target25Change?.property).toBe('letter-spacing');
+        expect(target25Element?.style.getPropertyValue('letter-spacing')).toBe(
+          target25Change?.after.value
+        );
+
+        await runtime.deleteRecord(target25!.id);
+        expect(runtime.getSnapshot().records).toHaveLength(49);
+        expect(runtime.getSnapshot().canUndo).toBe(true);
+        expect(target25Element?.style.getPropertyValue('letter-spacing')).toBe('');
+
+        await runtime.undoDelete();
+        expect(runtime.getSnapshot().records).toHaveLength(50);
+        expect(runtime.getSnapshot().records[24]?.record.markerNumber).toBe(25);
+        expect(runtime.getSnapshot().records[24]?.record.propertyChanges[0]).toEqual(
+          target25Change
+        );
+        expect(target25Element?.style.getPropertyValue('letter-spacing')).toBe(
+          target25Change?.after.value
+        );
+
+        await runtime.clear();
+        expect(runtime.getSnapshot().records).toHaveLength(0);
+        expect(browserAnnotationSession.captureSnapshot().domRecords).toHaveLength(0);
+        expect(browserAnnotationSession.captureSnapshot().nextMarkerNumber).toBe(1);
+        expect(target1Element?.style.getPropertyValue('letter-spacing')).toBe('');
+        expect(target25Element?.style.getPropertyValue('letter-spacing')).toBe('');
+      } finally {
+        runtime.dispose();
+        client.dispose();
       }
-
-      const target1Element = fixtureRoot.querySelector<HTMLElement>(
-        getDesignReviewTargetSelector(1)
-      );
-      const target25 = runtime.getSnapshot().records[24];
-      const target25Element = fixtureRoot.querySelector<HTMLElement>(
-        getDesignReviewTargetSelector(25)
-      );
-      const target25Change = target25?.record.propertyChanges[0];
-      expect(target25?.record.markerNumber).toBe(25);
-      expect(target25Change?.property).toBe('letter-spacing');
-      expect(target25Element?.style.getPropertyValue('letter-spacing')).toBe(
-        target25Change?.after.value
-      );
-
-      await runtime.deleteRecord(target25!.id);
-      expect(runtime.getSnapshot().records).toHaveLength(49);
-      expect(runtime.getSnapshot().canUndo).toBe(true);
-      expect(target25Element?.style.getPropertyValue('letter-spacing')).toBe('');
-
-      await runtime.undoDelete();
-      expect(runtime.getSnapshot().records).toHaveLength(50);
-      expect(runtime.getSnapshot().records[24]?.record.markerNumber).toBe(25);
-      expect(runtime.getSnapshot().records[24]?.record.propertyChanges[0]).toEqual(target25Change);
-      expect(target25Element?.style.getPropertyValue('letter-spacing')).toBe(
-        target25Change?.after.value
-      );
-
-      await runtime.clear();
-      expect(runtime.getSnapshot().records).toHaveLength(0);
-      expect(browserAnnotationSession.captureSnapshot().domRecords).toHaveLength(0);
-      expect(browserAnnotationSession.captureSnapshot().nextMarkerNumber).toBe(1);
-      expect(target1Element?.style.getPropertyValue('letter-spacing')).toBe('');
-      expect(target25Element?.style.getPropertyValue('letter-spacing')).toBe('');
-    } finally {
-      runtime.dispose();
-      client.dispose();
     }
-  });
+  );
 });

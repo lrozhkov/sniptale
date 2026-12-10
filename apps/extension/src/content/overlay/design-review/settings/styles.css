@@ -47,8 +47,11 @@
     [data-ui='content.annotation-markers']
   )
   :is(button, a[href], input, textarea, select, summary, [tabindex]):focus-visible {
-  outline: var(--sniptale-review-focus-outline) !important;
-  outline-offset: -1px !important;
+  outline: var(
+    --sniptale-review-forced-focus-outline,
+    var(--sniptale-review-focus-outline)
+  ) !important;
+  outline-offset: var(--sniptale-review-forced-focus-offset, -1px) !important;
   box-shadow: none !important;
 }
 
@@ -109,16 +112,10 @@
 }
 
 @media (forced-colors: active) {
-  :is(
-      .sniptale-design-review-chrome,
-      .sniptale-design-review-focus-layer,
-      [data-ui='content.toolbar.design-review-controls'],
-      [data-ui='content.toolbar.annotation-export-menu'],
-      [data-ui='content.annotation-markers']
-    )
-    :is(button, a[href], input, textarea, select, summary, [tabindex]):focus-visible {
-    outline: 2px solid Highlight !important;
-    outline-offset: 1px !important;
+  :root,
+  :host {
+    --sniptale-review-forced-focus-outline: 2px solid Highlight;
+    --sniptale-review-forced-focus-offset: 1px;
   }
 }
 

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 
 import { ContentPopoverSection } from '@sniptale/ui/content-popover-adapter';
 import type { AnnotationTemplateTag } from '@sniptale/runtime-contracts/highlighter/annotation-template-tags';
@@ -30,9 +30,7 @@ import type {
   BorderVisualStylePatch,
 } from '../../../features/highlighter/contracts';
 import type { FloatingPopoverDrag } from '../popover/drag';
-import { SettingsPopoverHeader, type SettingsPopoverContext } from '../popover/header';
-import { useAnnotationPopoverHeight } from '../popover/use-popover-height';
-import { PresetListCustomizeFooter, TemplateForkFooterBar } from '../popover/fork-footer';
+import type { SettingsPopoverContext } from '../popover/header';
 import { selectOrClosePopoverPreset } from '../popover/preset-selection';
 import { useOpeningPresetSelection } from '../popover/preset-order';
 import {
@@ -44,8 +42,10 @@ import {
   resolveAnnotationTemplateTags,
   useAnnotationTemplateTagState,
 } from '../../../ui/annotation-template-query';
-import { TemplateForkReturnGuard, useTemplateForkWorkflow } from '../popover/template-fork';
-import { ApplyToFutureFramesGuard, useApplyToFutureFrames } from '../popover/apply-future';
+import {
+  AnnotationTemplatePopoverShell,
+  useAnnotationTemplatePopoverSession,
+} from '../popover/template-popover-shell';
 import { FrameBlurControls, FrameDecorationToggle, FrameFocusControls } from './effect-controls';
 
 function getFrameEffectTitle(effectMode: EffectMode) {
@@ -111,166 +111,91 @@ export function FrameSettingsPopoverContent(props: FrameSettingsPopoverContentPr
     (props.effectMode === 'blur'
       ? props.localBlurSettings.showBorder === true
       : props.localFocusSettings.showBorder === true);
-  const workflow = useTemplateForkWorkflow({
-    ...(props.selectedPresetId ? { activeTemplateId: props.selectedPresetId } : {}),
+  const session = useAnnotationTemplatePopoverSession({
+    activeTemplateId: props.selectedPresetId,
+    forceGuardHeight: !showDecoration,
+    headerContext: props.headerContext,
+    onApplyToFuture: props.onApplyToFuture,
     onFork: props.handleForkPreset ?? props.handleSelectPreset,
     onRestore: props.handleSelectPreset,
     onShowTemplates: props.onShowPresets,
     templates: props.globalSettings.borderPresets,
-  });
-  const applyToFuture = useApplyToFutureFrames(props.onApplyToFuture);
-  const [saveOpen, setSaveOpen] = useState(false);
-  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (workflow.saveRequest > 0) setSaveOpen(true);
-  }, [workflow.saveRequest]);
-
-  useEffect(() => {
-    if (workflow.session.mode !== 'temporary') setSaveOpen(false);
-  }, [workflow.session.mode]);
-
-  const onUseForNewFrames =
-    workflow.session.mode === 'temporary' &&
-    props.headerContext === 'element' &&
-    props.onApplyToFuture
-      ? applyToFuture.request
-      : undefined;
-  const activePreset = props.globalSettings.borderPresets.find(
-    (preset) => preset.id === props.selectedPresetId
-  );
-  const showGuards = applyToFuture.confirming || workflow.confirmingReturn;
-  const heightViewMode =
-    showGuards || !showDecoration
-      ? 'guard'
-      : workflow.session.mode === 'templates'
-        ? 'picker'
-        : saveOpen
-          ? 'save'
-          : 'manual';
-  const popoverHeight = useAnnotationPopoverHeight({
-    contentRef: scrollBodyRef,
-    context: props.headerContext,
     tool: 'frame',
-    viewMode: heightViewMode,
   });
+  const { saveOpen, workflow } = session;
 
   return (
-    <>
-      <SettingsPopoverHeader
-        {...(workflow.session.mode === 'temporary'
-          ? {
-              action: {
-                label: translate('content.templateFork.backToTemplates'),
-                onClick: workflow.requestTemplates,
-              },
-              statusBadge: translate('content.templateFork.modifiedBadge'),
-            }
-          : {})}
-        closeLabel={translate('content.interactiveFrame.closeEffectSettings')}
-        context={props.headerContext}
-        {...(props.headerDrag ? { drag: props.headerDrag } : {})}
-        heightAction={popoverHeight.heightAction}
-        onClose={props.onClose}
-        title={getFrameEffectTitle(props.effectMode)}
-      />
-      <div
-        className="sniptale-popover-scroll-body"
-        data-annotation-scroll-owner="true"
-        ref={scrollBodyRef}
-      >
-        {applyToFuture.confirming ? (
-          <ApplyToFutureFramesGuard
-            onCancel={applyToFuture.cancel}
-            onConfirm={applyToFuture.confirm}
+    <AnnotationTemplatePopoverShell
+      closeLabel={translate('content.interactiveFrame.closeEffectSettings')}
+      headerContext={props.headerContext}
+      headerDrag={props.headerDrag}
+      onClose={props.onClose}
+      pendingPresetIds={props.pendingPresetIds}
+      session={session}
+      showFooter={showDecoration}
+      title={getFrameEffectTitle(props.effectMode)}
+    >
+      {props.effectMode === 'blur' ? (
+        <FrameEffectParameterGroup>
+          <FrameBlurControls
+            embedded
+            handleBlurChange={props.handleBlurChange}
+            handleBlurTypeChange={props.handleBlurTypeChange}
+            settings={props.localBlurSettings}
           />
-        ) : workflow.confirmingReturn ? (
-          <TemplateForkReturnGuard
-            onContinue={workflow.continueEditing}
-            onDiscard={workflow.discard}
-            onGoToSave={workflow.goToSave}
+          <FrameDecorationToggle
+            embedded
+            onChange={props.handleBlurShowBorderChange}
+            showBorder={props.localBlurSettings.showBorder ?? false}
           />
-        ) : (
-          <>
-            {props.effectMode === 'blur' ? (
-              <FrameEffectParameterGroup>
-                <FrameBlurControls
-                  embedded
-                  handleBlurChange={props.handleBlurChange}
-                  handleBlurTypeChange={props.handleBlurTypeChange}
-                  settings={props.localBlurSettings}
-                />
-                <FrameDecorationToggle
-                  embedded
-                  onChange={props.handleBlurShowBorderChange}
-                  showBorder={props.localBlurSettings.showBorder ?? false}
-                />
-              </FrameEffectParameterGroup>
-            ) : null}
-
-            {props.effectMode === 'focus' ? (
-              <FrameEffectParameterGroup>
-                <FrameFocusControls
-                  embedded
-                  handleFocusBlurChange={props.handleFocusBlurChange}
-                  handleFocusChange={props.handleFocusChange}
-                  settings={props.localFocusSettings}
-                />
-                <FrameDecorationToggle
-                  embedded
-                  onChange={props.handleFocusShowBorderChange}
-                  showBorder={props.localFocusSettings.showBorder ?? false}
-                />
-              </FrameEffectParameterGroup>
-            ) : null}
-
-            {showDecoration ? (
-              <FrameBorderSection
-                borderPresets={props.globalSettings.borderPresets}
-                {...(props.acceptAction ? { acceptAction: props.acceptAction } : {})}
-                handleManualBorderChange={props.handleManualBorderChange}
-                handleSelectPreset={props.handleSelectPreset}
-                localBorderSettings={props.localBorderSettings}
-                linkedTemplateOptions={
-                  props.linkedTemplateOptions ?? { callouts: [], stepBadges: [] }
-                }
-                manual={{
-                  ...props.manual,
-                  save: (input) =>
-                    props.manual.save({
-                      ...input,
-                      tagIds: workflow.session.sourceTemplate?.tagIds ?? [],
-                    }),
-                }}
-                mode={workflow.session.mode === 'templates' ? 'preset' : 'manual'}
-                onCreated={workflow.completeSave}
-                onClose={props.onClose}
-                {...(props.onFloatingInteractionChange
-                  ? { onFloatingInteractionChange: props.onFloatingInteractionChange }
-                  : {})}
-                saveOpen={saveOpen}
-                {...(props.selectedPresetId === undefined
-                  ? {}
-                  : { selectedPresetId: props.selectedPresetId })}
-              />
-            ) : null}
-          </>
-        )}
-      </div>
-      {!showGuards && showDecoration && workflow.session.mode === 'templates' && activePreset ? (
-        <PresetListCustomizeFooter
-          disabled={props.pendingPresetIds.has(activePreset.id)}
-          onClick={() => workflow.fork(activePreset)}
-        />
+        </FrameEffectParameterGroup>
       ) : null}
-      {!showGuards && showDecoration && workflow.session.mode === 'temporary' ? (
-        <TemplateForkFooterBar
-          onToggleSave={() => setSaveOpen((current) => !current)}
-          {...(onUseForNewFrames ? { onUseForNewFrames } : {})}
+
+      {props.effectMode === 'focus' ? (
+        <FrameEffectParameterGroup>
+          <FrameFocusControls
+            embedded
+            handleFocusBlurChange={props.handleFocusBlurChange}
+            handleFocusChange={props.handleFocusChange}
+            settings={props.localFocusSettings}
+          />
+          <FrameDecorationToggle
+            embedded
+            onChange={props.handleFocusShowBorderChange}
+            showBorder={props.localFocusSettings.showBorder ?? false}
+          />
+        </FrameEffectParameterGroup>
+      ) : null}
+
+      {showDecoration ? (
+        <FrameBorderSection
+          borderPresets={props.globalSettings.borderPresets}
+          {...(props.acceptAction ? { acceptAction: props.acceptAction } : {})}
+          handleManualBorderChange={props.handleManualBorderChange}
+          handleSelectPreset={props.handleSelectPreset}
+          localBorderSettings={props.localBorderSettings}
+          linkedTemplateOptions={props.linkedTemplateOptions ?? { callouts: [], stepBadges: [] }}
+          manual={{
+            ...props.manual,
+            save: (input) =>
+              props.manual.save({
+                ...input,
+                tagIds: workflow.session.sourceTemplate?.tagIds ?? [],
+              }),
+          }}
+          mode={workflow.session.mode === 'templates' ? 'preset' : 'manual'}
+          onCreated={workflow.completeSave}
+          onClose={props.onClose}
+          {...(props.onFloatingInteractionChange
+            ? { onFloatingInteractionChange: props.onFloatingInteractionChange }
+            : {})}
           saveOpen={saveOpen}
+          {...(props.selectedPresetId === undefined
+            ? {}
+            : { selectedPresetId: props.selectedPresetId })}
         />
       ) : null}
-    </>
+    </AnnotationTemplatePopoverShell>
   );
 }
 

@@ -777,7 +777,7 @@ it('retires a stale cold journal before file IO without removing published or bo
   });
   expect(await recoverVideoProjectWorkspacePublications()).toBe(1);
   expect(io.read).not.toHaveBeenCalled();
-  expect(io.cancel).toHaveBeenCalledWith(journal, expect.anything());
+  expect(io.cancel).toHaveBeenCalledWith(journal, expect.anything(), undefined);
   expect(journal.assetRefs.every((ref) => io.files.has(ref.assetId))).toBe(true);
   expect(prepared.refs.every((ref) => io.files.has(ref.assetId))).toBe(true);
   expect(await db.get('video_projects', entry.id)).toMatchObject(replacement);

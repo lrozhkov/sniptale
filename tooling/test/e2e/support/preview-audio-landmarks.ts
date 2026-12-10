@@ -335,7 +335,9 @@ export async function nativePreviewAudioReference(
     await reference.route(url, (route) =>
       route.fulfill({
         contentType: 'text/html',
-        body: '<!doctype html><meta charset="utf-8"><title>Native video timing reference</title><video></video><button>Play</button>',
+        body:
+          '<!doctype html><meta charset="utf-8">' +
+          '<title>Native video timing reference</title><video></video><button>Play</button>',
       })
     );
     await reference.goto(url);

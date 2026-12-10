@@ -153,17 +153,16 @@ export function useLoadedReview(aggregateId: string, sourceMediaId?: string) {
   return { resource, failed, retry: () => setAttempt((value) => value + 1) };
 }
 
-/** React view of the serialized workflow snapshot. */
-export function useReviewSnapshot(session: Session) {
-  const snapshot = useSyncExternalStore(
-    session.subscribe,
-    session.getSnapshot,
-    session.getSnapshot
-  );
+type ReviewSessionSnapshot = ReturnType<Session['getSnapshot']>;
+
+function useStabilizedReviewSnapshot<TSnapshot extends Pick<ReviewSessionSnapshot, 'document'>>(
+  session: Session,
+  snapshot: TSnapshot
+): TSnapshot {
   const previousEdits = useRef<{
     session: Session;
     key: string;
-    edits: typeof snapshot.document.edits;
+    edits: TSnapshot['document']['edits'];
   } | null>(null);
   const edits = useMemo(() => {
     const key = JSON.stringify(snapshot.document.edits);
@@ -173,7 +172,7 @@ export function useReviewSnapshot(session: Session) {
     return snapshot.document.edits;
   }, [session, snapshot.document.edits]);
   // A content-only save must not rebuild every timeline map or restart recording-history readers.
-  const view = useMemo(
+  const view = useMemo<TSnapshot>(
     () =>
       edits === snapshot.document.edits
         ? snapshot
@@ -195,7 +194,15 @@ export function useReviewSnapshot(session: Session) {
   return view;
 }
 
-type ReviewSessionSnapshot = ReturnType<Session['getSnapshot']>;
+/** React view of the serialized workflow snapshot. */
+export function useReviewSnapshot(session: Session) {
+  const snapshot = useSyncExternalStore(
+    session.subscribe,
+    session.getSnapshot,
+    session.getSnapshot
+  );
+  return useStabilizedReviewSnapshot(session, snapshot);
+}
 
 /** Root editor projection excluding transient pending/saving status transitions. */
 export type ReviewEditorSnapshot = Omit<ReviewSessionSnapshot, 'pending' | 'saving'>;
@@ -239,39 +246,7 @@ export function useReviewEditorSnapshot(session: Session): ReviewEditorSnapshot 
     return projected;
   }, [session]);
   const snapshot = useSyncExternalStore(session.subscribe, getSnapshot, getSnapshot);
-  const previousEdits = useRef<{
-    session: Session;
-    key: string;
-    edits: ReviewEditorSnapshot['document']['edits'];
-  } | null>(null);
-  const edits = useMemo(() => {
-    const key = JSON.stringify(snapshot.document.edits);
-    if (previousEdits.current?.session === session && previousEdits.current.key === key)
-      return previousEdits.current.edits;
-    previousEdits.current = { session, key, edits: snapshot.document.edits };
-    return snapshot.document.edits;
-  }, [session, snapshot.document.edits]);
-  // A content-only save must not rebuild every timeline map or restart recording-history readers.
-  const view = useMemo<ReviewEditorSnapshot>(
-    () =>
-      edits === snapshot.document.edits
-        ? snapshot
-        : {
-            ...snapshot,
-            document: { ...snapshot.document, edits },
-          },
-    [snapshot, edits]
-  );
-  useEffect(() => {
-    const protect = (event: BeforeUnloadEvent) => {
-      if (!session.getSnapshot().dirty) return;
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', protect);
-    return () => window.removeEventListener('beforeunload', protect);
-  }, [session]);
-  return view;
+  return useStabilizedReviewSnapshot(session, snapshot);
 }
 
 /** Independent reactive save-status subscription for toolbar and inspector feedback chrome. */

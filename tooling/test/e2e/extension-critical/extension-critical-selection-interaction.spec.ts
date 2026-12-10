@@ -395,7 +395,11 @@ test('Ctrl+A selects visible unlocked layers within the current group', async ({
   const selected = page
     .locator('[data-ui="editor.layers.list-viewport"]')
     .locator(
-      'button[aria-pressed="true"]:is([data-ui="editor.layers.drag-handle"],[data-ui="editor.layers.selection-toggle"],[data-ui="editor.layers.group-child"])'
+      'button[aria-pressed="true"]:is(' +
+        '[data-ui="editor.layers.drag-handle"],' +
+        '[data-ui="editor.layers.selection-toggle"],' +
+        '[data-ui="editor.layers.group-child"]' +
+        ')'
     );
   const selectedIds = () =>
     selected.evaluateAll((buttons) =>

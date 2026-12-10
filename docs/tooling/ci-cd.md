@@ -8,7 +8,9 @@ Workflow graphs live in [`.github/workflows`](../../.github/workflows). Machine 
 
 Dependency freshness covers every identity registered by machine policy. The check runs in read-only mode.
 
-The canonical npm installation uses the dedicated lock under `tooling/configs/ci/npm`. Upstream npm tarballs restore bundled dependencies during `npm ci`. The installation completes only after `tooling/ci/npm-runtime.mjs` normalizes the two reviewed dependencies to their locked replacements and checks resolution from npm and their actual consumers. Local and container provisioning run this step with lifecycle scripts disabled. Local cache reuse checks the bound lock, replacement versions, and runtime resolution before publishing its PATH.
+The canonical npm installation uses the dedicated lock under `tooling/configs/ci/npm`. Upstream npm tarballs restore bundled dependencies during `npm ci`. The installation completes only after `tooling/ci/npm-runtime.mjs` normalizes the reviewed dependencies to their locked replacements and checks resolution from npm and their actual consumers. Local and container provisioning run this step with lifecycle scripts disabled. Local cache reuse checks the bound lock, replacement versions, and runtime resolution before publishing its PATH.
+
+OSV reports high-severity vulnerabilities in the version of `tar` bundled with canonical npm. This is an external toolchain issue. Do not change npm independently for this dependency. Do not suppress OSV findings, waive the gate, or change report classification. Wait until an official npm release uses a supported patched `tar` or an official compatible fix. When that release is available, update the pinned npm and its lock through the existing toolchain process. Check the canonical npm installation. Run OSV again. Remove this note after that update resolves the issue.
 
 ## Proof graph
 

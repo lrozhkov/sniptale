@@ -1537,6 +1537,7 @@ it('snaps a held clip to the painted end before Freeze and respects Alt bypass',
   const block = host.querySelector<HTMLElement>('[data-audio-id="held"]')!;
   const magnet = host.querySelector<HTMLElement>('[data-magnet]')!;
   Object.defineProperty(magnet, 'getClientRects', { value: () => ({ length: 1 }) });
+  vi.spyOn(magnet, 'getBoundingClientRect').mockReturnValue(new DOMRect(200, 0, 200, 32));
   Object.assign(block, { setPointerCapture: vi.fn(), hasPointerCapture: () => false });
   vi.spyOn(block.parentElement!, 'getBoundingClientRect').mockReturnValue(
     new DOMRect(0, 0, 1400, 32)

@@ -8,7 +8,7 @@ import {
   getLoadedStepBadgePresetCatalogSnapshot,
   loadStepBadgePresetCatalog,
 } from '../../../../composition/persistence/step-badge-presets';
-import { createDefaultCalloutSettings } from '../../../../features/highlighter/frame-annotation/callout/model';
+import { resolveLinkedCalloutTemplateFromPresets } from '../../../../features/highlighter/frame-annotation/callout/model';
 import { createStepBadgeSettingsFromTemplate } from '../../../../features/highlighter/step-badge-presets/catalog';
 import { getAnnotationTemplateSources } from './annotation-template-source';
 import { cloneStepBadgeSettings } from './step-badge-defaults';
@@ -107,15 +107,11 @@ export function resolveFrameCalloutTemplate(
   }
   const presetId = cloneBorderPresetEffects(borderSettings?.effects).linkedTemplates
     ?.calloutPresetId;
-  const preset = getLoadedCalloutPresetCatalogSnapshot()?.presets.find(
-    (candidate) => candidate.id === presetId
+  return resolveLinkedCalloutTemplateFromPresets(
+    fallback,
+    presetId,
+    getLoadedCalloutPresetCatalogSnapshot()?.presets
   );
-  if (!preset) return structuredClone(fallback);
-
-  return {
-    ...createDefaultCalloutSettings(preset.style, preset.id, preset.placement, preset.content),
-    enabled: fallback.enabled,
-  };
 }
 
 export function resolveFrameStepBadgeTemplate(

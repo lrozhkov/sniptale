@@ -1,6 +1,5 @@
 import { useInspectorLayout } from '../../../ui/compact-inspector-controls/layout';
 import { SegmentedRow, ToggleField } from '../../../ui/compact-inspector-controls';
-import { OpacityField } from '../../../ui/compact-inspector-controls/inspector-numeric-fields';
 
 import { ContentPopoverSection } from '@sniptale/ui/content-popover-adapter';
 import { ProductGlassSwitch } from '@sniptale/ui/product-glass-controls';
@@ -11,7 +10,10 @@ import type {
 } from '../../../features/highlighter/contracts';
 import { translate } from '../../../platform/i18n';
 import { CompactSelect, NumericRow } from '../../../ui/compact-inspector-controls';
-import { CompactMetricPair } from '../../../ui/highlighter-preset-editor/compact-metric-pair';
+import {
+  CompactMetricPair,
+  CompactMetricScrubField,
+} from '../../../ui/highlighter-preset-editor/compact-metric-pair';
 import { HighlighterPresetPropertyField as PropertyField } from '../../../ui/highlighter-preset-editor/inspector-field';
 import { buildBlurTypeOptions } from './helpers';
 
@@ -99,33 +101,6 @@ export function FrameBlurControls(props: {
   return props.embedded ? fields : <ContentPopoverSection>{fields}</ContentPopoverSection>;
 }
 
-function CompactEffectScrubField(props: {
-  label: string;
-  max: number;
-  min: number;
-  onChange: (value: number) => void;
-  unit: '%' | 'px';
-  value: number;
-}) {
-  return (
-    <OpacityField
-      copy={{
-        apply: translate('common.actions.save'),
-        editOpacity: props.label,
-        invalid: (max, min) => `${props.label} (${min}–${max})`,
-      }}
-      label={props.label}
-      max={props.max}
-      min={props.min}
-      onChange={props.onChange}
-      onPreview={props.onChange}
-      step={1}
-      unit={props.unit}
-      value={props.value}
-    />
-  );
-}
-
 export function FrameFocusControls(props: {
   embedded?: boolean;
   handleFocusBlurChange: (blurAmount: number) => void;
@@ -143,7 +118,7 @@ export function FrameFocusControls(props: {
       dataUi="frame-annotation.focus-metrics-pair"
       first={{
         control: (
-          <CompactEffectScrubField
+          <CompactMetricScrubField
             label={dimmingLabel}
             max={100}
             min={0}
@@ -156,7 +131,7 @@ export function FrameFocusControls(props: {
       }}
       second={{
         control: (
-          <CompactEffectScrubField
+          <CompactMetricScrubField
             label={blurLabel}
             max={25}
             min={0}

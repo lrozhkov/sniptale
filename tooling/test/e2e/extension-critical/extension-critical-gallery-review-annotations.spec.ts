@@ -1730,8 +1730,9 @@ async function visibleHandlePoint(handle: Locator) {
       for (const x of xs) {
         const hit = document.elementFromPoint(x, y);
         if (hit && (hit === node || node.contains(hit))) return { x, y };
+        const dataUi = hit?.getAttribute('data-ui');
         lastHit = hit
-          ? `${hit.tagName.toLowerCase()}${hit.getAttribute('data-ui') ? `[data-ui="${hit.getAttribute('data-ui')}"]` : ''}`
+          ? `${hit.tagName.toLowerCase()}${dataUi ? `[data-ui="${dataUi}"]` : ''}`
           : 'null';
       }
     }
@@ -1743,220 +1744,234 @@ for (const variant of [
   { width: 1280, height: 560, locale: 'ru', theme: 'light', lowerThird: 'Имя и должность' },
   { width: 1920, height: 900, locale: 'en', theme: 'dark', lowerThird: 'Name and role' },
 ] as const) {
-  test(`annotation phase tempo edits, undo/redo, trim and reopen at ${variant.width}x${variant.height} ${variant.locale}`, async ({
-    page,
-  }, info) => {
-    test.setTimeout(90_000);
-    await page.setViewportSize({ width: variant.width, height: variant.height });
-    const errors: string[] = [];
-    page.on('pageerror', (error) => errors.push(error.message));
-    const host = await startHostServer();
-    const label = (key: Parameters<typeof translate>[0]) => translate(key, variant.locale);
-    const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
-    const button = (key: Parameters<typeof translate>[0]) =>
-      dialog.getByRole('button', { name: label(key), exact: true });
-    const lane = dialog.locator('[data-ui="gallery.videoReview.annotationEffectsLane"]');
-    const plates = lane.locator('[data-annotation-effect-id]');
-    const inspector = dialog.locator('[data-ui="gallery.videoReview.annotationInspector"]');
-    const workspace = () => readFixtureReviewWorkspace(page);
-    const instance = async () =>
-      (await persistedReviewContent(page))?.annotationEffects?.instances[0];
-    const phaseField = (phase: 'enter' | 'hold' | 'exit', key: Parameters<typeof translate>[0]) =>
-      inspector
-        .locator(`[data-annotation-phase-tempo="${phase}"]`)
-        .getByRole('textbox', { name: label(key), exact: true });
-    const readNumber = async (field: Locator) =>
-      Number((await field.inputValue()).replace(',', '.'));
-    try {
-      await applyHarnessBootstrap(page, {
-        preserveMediaLibrary: true,
-        storage: {
-          'sniptale-locale-preference': variant.locale,
-          'sniptale-theme-preference': variant.theme,
-          sniptale_quick_preview_preferences: {
-            rasterPreset: '360p',
-            frameRate: '30',
-            pausedQuality: 'same',
-            showFrameRate: false,
+  test(
+    'annotation phase tempo edits, undo/redo, trim and reopen at ' +
+      `${variant.width}x${variant.height} ${variant.locale}`,
+    async ({ page }, info) => {
+      test.setTimeout(90_000);
+      await page.setViewportSize({ width: variant.width, height: variant.height });
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      const host = await startHostServer();
+      const label = (key: Parameters<typeof translate>[0]) => translate(key, variant.locale);
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      const button = (key: Parameters<typeof translate>[0]) =>
+        dialog.getByRole('button', { name: label(key), exact: true });
+      const lane = dialog.locator('[data-ui="gallery.videoReview.annotationEffectsLane"]');
+      const plates = lane.locator('[data-annotation-effect-id]');
+      const inspector = dialog.locator('[data-ui="gallery.videoReview.annotationInspector"]');
+      const workspace = () => readFixtureReviewWorkspace(page);
+      const instance = async () =>
+        (await persistedReviewContent(page))?.annotationEffects?.instances[0];
+      const phaseField = (phase: 'enter' | 'hold' | 'exit', key: Parameters<typeof translate>[0]) =>
+        inspector
+          .locator(`[data-annotation-phase-tempo="${phase}"]`)
+          .getByRole('textbox', { name: label(key), exact: true });
+      const readNumber = async (field: Locator) =>
+        Number((await field.inputValue()).replace(',', '.'));
+      try {
+        await applyHarnessBootstrap(page, {
+          preserveMediaLibrary: true,
+          storage: {
+            'sniptale-locale-preference': variant.locale,
+            'sniptale-theme-preference': variant.theme,
+            sniptale_quick_preview_preferences: {
+              rasterPreset: '360p',
+              frameRate: '30',
+              pausedQuality: 'same',
+              showFrameRate: false,
+            },
           },
-        },
-      });
-      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${variant.theme}`);
-      await page.locator('[data-ui="gallery.page.root"]').waitFor();
-      await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
-      await page.reload();
-      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
-      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
-      await expect(dialog).toBeVisible();
-      await button('gallery.videoReview.advancedEditing').click();
-      await expect.poll(async () => (await workspace())?.advanced.ui.mode).toBe('advanced');
-      await expect.poll(async () => (await persistedReviewContent(page))?.zoom.enabled).toBe(true);
-      await expect
-        .poll(() => new URL(page.url()).searchParams.get('mediaId'))
-        .toMatch(/^recording:quick-project:/);
-      const projectId = new URL(page.url()).searchParams.get('mediaId')!;
+        });
+        await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${variant.theme}`);
+        await page.locator('[data-ui="gallery.page.root"]').waitFor();
+        await seedReviewVideo(page, 'review-vp8-opus.webm', {
+          width: 160,
+          height: 90,
+          duration: 12,
+        });
+        await page.reload();
+        await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+        await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+        await expect(dialog).toBeVisible();
+        await button('gallery.videoReview.advancedEditing').click();
+        await expect.poll(async () => (await workspace())?.advanced.ui.mode).toBe('advanced');
+        await expect
+          .poll(async () => (await persistedReviewContent(page))?.zoom.enabled)
+          .toBe(true);
+        await expect
+          .poll(() => new URL(page.url()).searchParams.get('mediaId'))
+          .toMatch(/^recording:quick-project:/);
+        const projectId = new URL(page.url()).searchParams.get('mediaId')!;
 
-      await dialog
-        .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
-        .click();
-      await selectAnnotationRulerRange(page, dialog, 1, 7);
-      const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
-      await button('gallery.videoReview.annotationEffectsAdd').click();
-      await expect(drawer).toBeVisible();
-      const lowerThirdChoice = drawer.getByRole('button', {
-        name: variant.lowerThird,
-        exact: true,
-      });
-      await expect(lowerThirdChoice).toBeEnabled();
-      await lowerThirdChoice.dblclick();
-      await expect(drawer).toBeHidden();
-      await expect(plates).toHaveCount(1);
-      await expect(inspector).toBeVisible();
-      await expect
-        .poll(async () => (await persistedReviewContent(page))?.annotationEffects?.instances.length)
-        .toBe(1);
+        await dialog
+          .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
+          .click();
+        await selectAnnotationRulerRange(page, dialog, 1, 7);
+        const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+        await button('gallery.videoReview.annotationEffectsAdd').click();
+        await expect(drawer).toBeVisible();
+        const lowerThirdChoice = drawer.getByRole('button', {
+          name: variant.lowerThird,
+          exact: true,
+        });
+        await expect(lowerThirdChoice).toBeEnabled();
+        await lowerThirdChoice.dblclick();
+        await expect(drawer).toBeHidden();
+        await expect(plates).toHaveCount(1);
+        await expect(inspector).toBeVisible();
+        await expect
+          .poll(
+            async () => (await persistedReviewContent(page))?.annotationEffects?.instances.length
+          )
+          .toBe(1);
 
-      const before = (await instance())!;
-      expect(before.start).toBeCloseTo(1, 1);
-      expect(before.end).toBeCloseTo(7, 1);
-      expect(before.phaseTempo).toBeUndefined();
+        const before = (await instance())!;
+        expect(before.start).toBeCloseTo(1, 1);
+        expect(before.end).toBeCloseTo(7, 1);
+        expect(before.phaseTempo).toBeUndefined();
 
-      const animationTab = inspector.getByRole('tab', {
-        name: label('videoEditor.effectsLibrary.objectAnimation'),
-        exact: true,
-      });
-      await expect(animationTab).toBeVisible();
-      await animationTab.click();
+        const animationTab = inspector.getByRole('tab', {
+          name: label('videoEditor.effectsLibrary.objectAnimation'),
+          exact: true,
+        });
+        await expect(animationTab).toBeVisible();
+        await animationTab.click();
 
-      const enter = phaseField('enter', 'gallery.videoReview.annotationPhaseTempoEnter');
-      const hold = phaseField('hold', 'gallery.videoReview.annotationPhaseTempoHold');
-      const exit = phaseField('exit', 'gallery.videoReview.annotationPhaseTempoExit');
-      for (const field of [enter, hold, exit]) {
-        await field.scrollIntoViewIfNeeded();
-        await expect(field).toBeVisible();
-        await expect.poll(() => readNumber(field)).toBeCloseTo(1, 2);
+        const enter = phaseField('enter', 'gallery.videoReview.annotationPhaseTempoEnter');
+        const hold = phaseField('hold', 'gallery.videoReview.annotationPhaseTempoHold');
+        const exit = phaseField('exit', 'gallery.videoReview.annotationPhaseTempoExit');
+        for (const field of [enter, hold, exit]) {
+          await field.scrollIntoViewIfNeeded();
+          await expect(field).toBeVisible();
+          await expect.poll(() => readNumber(field)).toBeCloseTo(1, 2);
+        }
+
+        const setTempo = async (
+          phase: 'enter' | 'hold' | 'exit',
+          field: Locator,
+          value: number
+        ) => {
+          await field.scrollIntoViewIfNeeded();
+          await field.fill(String(value));
+          await field.press('Enter');
+          await expect.poll(async () => (await instance())?.phaseTempo?.[phase]).toBe(value);
+        };
+        await setTempo('enter', enter, 1.5);
+        await setTempo('hold', hold, 0.75);
+        await setTempo('exit', exit, 2);
+
+        const afterTempo = (await instance())!;
+        expect(afterTempo.phaseTempo).toEqual({ enter: 1.5, hold: 0.75, exit: 2 });
+        expect(afterTempo.start).toBe(before.start);
+        expect(afterTempo.end).toBe(before.end);
+        expect(afterTempo.end - afterTempo.start).toBeCloseTo(before.end - before.start, 6);
+        await exit.scrollIntoViewIfNeeded();
+        await page.screenshot({
+          path: info.outputPath(
+            `annotation-phase-tempo-${variant.locale}-${variant.width}x${variant.height}.png`
+          ),
+          fullPage: false,
+        });
+
+        const cursorAfterTempo = (await workspace())!.cursor;
+        await button('gallery.videoReview.undo').click();
+        await expect
+          .poll(async () => ({
+            cursor: (await workspace())?.cursor,
+            phaseTempo: (await instance())?.phaseTempo,
+          }))
+          .toEqual({
+            cursor: cursorAfterTempo - 1,
+            phaseTempo: { enter: 1.5, hold: 0.75 },
+          });
+        await expect.poll(() => readNumber(exit)).toBeCloseTo(1, 2);
+
+        await button('gallery.videoReview.redo').click();
+        await expect
+          .poll(async () => ({
+            cursor: (await workspace())?.cursor,
+            phaseTempo: (await instance())?.phaseTempo,
+          }))
+          .toEqual({
+            cursor: cursorAfterTempo,
+            phaseTempo: { enter: 1.5, hold: 0.75, exit: 2 },
+          });
+        await expect.poll(() => readNumber(exit)).toBeCloseTo(2, 2);
+
+        const edge = plates.first().locator('[data-annotation-effect-edge="end"]');
+        const handlePoint = await visibleHandlePoint(edge);
+        await page.mouse.move(handlePoint.x, handlePoint.y);
+        await page.mouse.down();
+        await page.mouse.move(handlePoint.x + 32, handlePoint.y, { steps: 6 });
+        await page.mouse.up();
+        await expect.poll(async () => (await instance())?.end ?? 0).toBeGreaterThan(before.end);
+        const afterResize = (await instance())!;
+        expect(afterResize.start).toBe(before.start);
+        expect(afterResize.phaseTempo).toEqual({ enter: 1.5, hold: 0.75, exit: 2 });
+        await expect.poll(() => readNumber(enter)).toBeCloseTo(1.5, 2);
+        await expect.poll(() => readNumber(hold)).toBeCloseTo(0.75, 2);
+        await expect.poll(() => readNumber(exit)).toBeCloseTo(2, 2);
+
+        await closeAnnotationReviewDialog(page, dialog, variant.locale);
+        await expect
+          .poll(async () => {
+            const current = await readNativeReviewWorkspace(page, projectId);
+            if (!current) return undefined;
+            const saved = replayReviewHistory(
+              current.history,
+              current.cursor,
+              current.source,
+              reviewDocumentBaseline(current)
+            ).advancedContent.annotationEffects?.instances[0];
+            return saved ? { end: saved.end, phaseTempo: saved.phaseTempo } : undefined;
+          })
+          .toEqual({
+            end: afterResize.end,
+            phaseTempo: { enter: 1.5, hold: 0.75, exit: 2 },
+          });
+
+        const reopenEnter = page.locator('[data-ui="gallery.videoReview.enter"]');
+        await reopenEnter.click();
+        await reopenEnter
+          .locator('..')
+          .locator('button.gallery-preview-related[title="beta-v1.webm"]')
+          .click();
+        await expect(dialog).toBeVisible();
+        await expect.poll(() => new URL(page.url()).searchParams.get('mediaId')).toBe(projectId);
+        await expect(plates).toHaveCount(1);
+        await plates.first().click();
+        await expect(inspector).toBeVisible();
+        await animationTab.click();
+        await expect
+          .poll(async () => await instance())
+          .toMatchObject({
+            start: before.start,
+            end: afterResize.end,
+            phaseTempo: { enter: 1.5, hold: 0.75, exit: 2 },
+          });
+        for (const [field, expected] of [
+          [enter, 1.5],
+          [hold, 0.75],
+          [exit, 2],
+        ] as const) {
+          await field.scrollIntoViewIfNeeded();
+          await expect.poll(() => readNumber(field)).toBeCloseTo(expected, 2);
+        }
+        await page.screenshot({
+          path: info.outputPath(
+            `annotation-phase-tempo-reopened-${variant.locale}-${variant.width}x${variant.height}.png`
+          ),
+          fullPage: false,
+        });
+        expect(errors).toEqual([]);
+      } finally {
+        await new Promise<void>((resolve, reject) =>
+          host.server.close((error) => (error ? reject(error) : resolve()))
+        );
       }
-
-      const setTempo = async (phase: 'enter' | 'hold' | 'exit', field: Locator, value: number) => {
-        await field.scrollIntoViewIfNeeded();
-        await field.fill(String(value));
-        await field.press('Enter');
-        await expect.poll(async () => (await instance())?.phaseTempo?.[phase]).toBe(value);
-      };
-      await setTempo('enter', enter, 1.5);
-      await setTempo('hold', hold, 0.75);
-      await setTempo('exit', exit, 2);
-
-      const afterTempo = (await instance())!;
-      expect(afterTempo.phaseTempo).toEqual({ enter: 1.5, hold: 0.75, exit: 2 });
-      expect(afterTempo.start).toBe(before.start);
-      expect(afterTempo.end).toBe(before.end);
-      expect(afterTempo.end - afterTempo.start).toBeCloseTo(before.end - before.start, 6);
-      await exit.scrollIntoViewIfNeeded();
-      await page.screenshot({
-        path: info.outputPath(
-          `annotation-phase-tempo-${variant.locale}-${variant.width}x${variant.height}.png`
-        ),
-        fullPage: false,
-      });
-
-      const cursorAfterTempo = (await workspace())!.cursor;
-      await button('gallery.videoReview.undo').click();
-      await expect
-        .poll(async () => ({
-          cursor: (await workspace())?.cursor,
-          phaseTempo: (await instance())?.phaseTempo,
-        }))
-        .toEqual({
-          cursor: cursorAfterTempo - 1,
-          phaseTempo: { enter: 1.5, hold: 0.75 },
-        });
-      await expect.poll(() => readNumber(exit)).toBeCloseTo(1, 2);
-
-      await button('gallery.videoReview.redo').click();
-      await expect
-        .poll(async () => ({
-          cursor: (await workspace())?.cursor,
-          phaseTempo: (await instance())?.phaseTempo,
-        }))
-        .toEqual({
-          cursor: cursorAfterTempo,
-          phaseTempo: { enter: 1.5, hold: 0.75, exit: 2 },
-        });
-      await expect.poll(() => readNumber(exit)).toBeCloseTo(2, 2);
-
-      const edge = plates.first().locator('[data-annotation-effect-edge="end"]');
-      const handlePoint = await visibleHandlePoint(edge);
-      await page.mouse.move(handlePoint.x, handlePoint.y);
-      await page.mouse.down();
-      await page.mouse.move(handlePoint.x + 32, handlePoint.y, { steps: 6 });
-      await page.mouse.up();
-      await expect.poll(async () => (await instance())?.end ?? 0).toBeGreaterThan(before.end);
-      const afterResize = (await instance())!;
-      expect(afterResize.start).toBe(before.start);
-      expect(afterResize.phaseTempo).toEqual({ enter: 1.5, hold: 0.75, exit: 2 });
-      await expect.poll(() => readNumber(enter)).toBeCloseTo(1.5, 2);
-      await expect.poll(() => readNumber(hold)).toBeCloseTo(0.75, 2);
-      await expect.poll(() => readNumber(exit)).toBeCloseTo(2, 2);
-
-      await closeAnnotationReviewDialog(page, dialog, variant.locale);
-      await expect
-        .poll(async () => {
-          const current = await readNativeReviewWorkspace(page, projectId);
-          if (!current) return undefined;
-          const saved = replayReviewHistory(
-            current.history,
-            current.cursor,
-            current.source,
-            reviewDocumentBaseline(current)
-          ).advancedContent.annotationEffects?.instances[0];
-          return saved ? { end: saved.end, phaseTempo: saved.phaseTempo } : undefined;
-        })
-        .toEqual({
-          end: afterResize.end,
-          phaseTempo: { enter: 1.5, hold: 0.75, exit: 2 },
-        });
-
-      const reopenEnter = page.locator('[data-ui="gallery.videoReview.enter"]');
-      await reopenEnter.click();
-      await reopenEnter
-        .locator('..')
-        .locator('button.gallery-preview-related[title="beta-v1.webm"]')
-        .click();
-      await expect(dialog).toBeVisible();
-      await expect.poll(() => new URL(page.url()).searchParams.get('mediaId')).toBe(projectId);
-      await expect(plates).toHaveCount(1);
-      await plates.first().click();
-      await expect(inspector).toBeVisible();
-      await animationTab.click();
-      await expect
-        .poll(async () => await instance())
-        .toMatchObject({
-          start: before.start,
-          end: afterResize.end,
-          phaseTempo: { enter: 1.5, hold: 0.75, exit: 2 },
-        });
-      for (const [field, expected] of [
-        [enter, 1.5],
-        [hold, 0.75],
-        [exit, 2],
-      ] as const) {
-        await field.scrollIntoViewIfNeeded();
-        await expect.poll(() => readNumber(field)).toBeCloseTo(expected, 2);
-      }
-      await page.screenshot({
-        path: info.outputPath(
-          `annotation-phase-tempo-reopened-${variant.locale}-${variant.width}x${variant.height}.png`
-        ),
-        fullPage: false,
-      });
-      expect(errors).toEqual([]);
-    } finally {
-      await new Promise<void>((resolve, reject) =>
-        host.server.close((error) => (error ? reject(error) : resolve()))
-      );
     }
-  });
+  );
 }
 
 test('custom PNG annotation without phases omits phase tempo controls in Gallery inspector', async ({

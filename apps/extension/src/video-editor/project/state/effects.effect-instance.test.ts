@@ -591,10 +591,12 @@ it('reopens a late retained annotation and edits it through Native move attachme
 it('keeps the held EffectV1 document phase through a real Native split and JSON reopen', async () => {
   const { store, host } = await attachmentStoreFixture();
   const project = store.getState().project!;
+  const instance = project.effectInstances!.find(({ id }) => id === host.effectInstanceId)!;
   const duration = host.duration;
+  const holdAt = Math.min(duration, instance.duration) - 0.1;
   Object.assign(host, {
     duration: duration + 0.3,
-    playbackWindow: { offset: 0, extent: duration + 0.3, holdAt: duration - 0.1 },
+    playbackWindow: { offset: 0, extent: duration + 0.3, holdAt },
   });
   project.version = 43;
   store.getState().setProject(project);

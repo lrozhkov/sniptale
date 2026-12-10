@@ -217,9 +217,9 @@
       "source": "LICENSES/dependencies/debug-4.4.3.txt"
     },
     {
-      "archivePath": "LICENSES/dependencies/dompurify-3.4.17.txt",
+      "archivePath": "LICENSES/dependencies/dompurify-3.5.1.txt",
       "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
-      "source": "LICENSES/dependencies/dompurify-3.4.17.txt"
+      "source": "LICENSES/dependencies/dompurify-3.5.1.txt"
     },
     {
       "archivePath": "LICENSES/dependencies/eventsource-parser-3.1.1.txt",
@@ -471,12 +471,12 @@
     },
     {
       "archivePath": "THIRD_PARTY_DEPENDENCIES.json",
-      "sha256": "fbf5ef907b5db7f102754d27b7e27eab0b11316daeadeed7ac4f97538b575972",
+      "sha256": "f9307a517451aca6794f4036875f23ec43d91408cb2c8e10038c47616e6b1b85",
       "source": "THIRD_PARTY_DEPENDENCIES.json"
     },
     {
       "archivePath": "THIRD_PARTY_NOTICES.md",
-      "sha256": "c01e68acd41f2424c59e90c763a3a7f44cd180aab0d9809ae095fe372e778751",
+      "sha256": "a5c8bfa9d9a4e53878286d9f2f69abc6c6e158bf3dcbb6e1a3db682dfb45cb49",
       "source": "THIRD_PARTY_NOTICES.md"
     },
     {
@@ -766,7 +766,7 @@
     "reviewedSelections": [
       {
         "packageName": "dompurify",
-        "version": "3.4.17",
+        "version": "3.5.1",
         "selectedLicense": "Apache-2.0"
       },
       {

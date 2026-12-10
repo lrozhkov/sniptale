@@ -428,6 +428,10 @@ it('routes workspace shortcut deletion and erasure through their scoped native s
 
 it('aborts a failed serialized workspace write and rejects queued reads without issuing requests', async () => {
   const f = nativeHandlesFixture();
+  const headsStore = { ...f.source, name: 'video_workspaces', get: vi.fn(async () => undefined) };
+  f.rawTx.objectStore.mockImplementation((name: string) =>
+    name === 'video_workspaces' ? headsStore : f.source
+  );
   const failed = Promise.withResolvers<string>();
   f.source.put.mockReturnValue(failed.promise);
   f.rawTx.abort.mockImplementation(() => {
@@ -443,6 +447,7 @@ it('aborts a failed serialized workspace write and rejects queued reads without 
   await expect(write).rejects.toBe(reason);
   await expect(read).rejects.toBe(reason);
   expect(f.rawTx.abort).toHaveBeenCalledOnce();
+  expect(headsStore.get).toHaveBeenCalledWith('review');
   expect(f.source.get).not.toHaveBeenCalled();
 });
 

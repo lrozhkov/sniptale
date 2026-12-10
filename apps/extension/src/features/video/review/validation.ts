@@ -492,6 +492,29 @@ function parseReviewEditPolicyFlags(value: Record<string, unknown>): ReviewEditP
   };
 }
 
+function parseReviewEditBatchDeleteSteps(
+  rawSteps: unknown,
+  minLength: number,
+  duration: number
+): ReviewEditBatchDeleteStep[] | null {
+  if (!Array.isArray(rawSteps) || rawSteps.length < minLength) return null;
+  const steps: ReviewEditBatchDeleteStep[] = [];
+  const seenIds = new Set<string>();
+  for (const step of rawSteps) {
+    if (
+      !isRecord(step) ||
+      Object.keys(step).some((key) => key !== 'before' && key !== 'after') ||
+      step['after'] !== null
+    )
+      return null;
+    const before = parseEdit(step['before'], duration);
+    if (!before || seenIds.has(before.id)) return null;
+    seenIds.add(before.id);
+    steps.push({ before, after: null });
+  }
+  return steps;
+}
+
 /** Parses both undo values, preserving no unvalidated extension properties. */
 function parseReviewOperationValue(value: unknown, duration: number): ReviewOperation | null {
   if (!isRecord(value) || !identity(value['id']) || !finite(value['at']) || value['at'] < 0)
@@ -529,24 +552,10 @@ function parseReviewOperationValue(value: unknown, duration: number): ReviewOper
     };
   }
   if (value['target'] === 'editBatch') {
-    const rawOperations = value['operations'];
-    if (!Array.isArray(rawOperations) || rawOperations.length < 2) return null;
     const flags = parseReviewEditPolicyFlags(value);
     if (!flags) return null;
-    const operations: ReviewEditBatchDeleteStep[] = [];
-    const seenIds = new Set<string>();
-    for (const step of rawOperations) {
-      if (
-        !isRecord(step) ||
-        Object.keys(step).some((key) => key !== 'before' && key !== 'after') ||
-        step['after'] !== null
-      )
-        return null;
-      const before = parseEdit(step['before'], duration);
-      if (!before || seenIds.has(before.id)) return null;
-      seenIds.add(before.id);
-      operations.push({ before, after: null });
-    }
+    const operations = parseReviewEditBatchDeleteSteps(value['operations'], 2, duration);
+    if (!operations) return null;
     return {
       ...metadata,
       target: 'editBatch',
@@ -555,24 +564,10 @@ function parseReviewOperationValue(value: unknown, duration: number): ReviewOper
     };
   }
   if (value['target'] === 'timelineDeleteBatch') {
-    const rawEdits = value['edits'];
-    if (!Array.isArray(rawEdits) || rawEdits.length < 1) return null;
     const flags = parseReviewEditPolicyFlags(value);
     if (!flags) return null;
-    const edits: ReviewEditBatchDeleteStep[] = [];
-    const seenIds = new Set<string>();
-    for (const step of rawEdits) {
-      if (
-        !isRecord(step) ||
-        Object.keys(step).some((key) => key !== 'before' && key !== 'after') ||
-        step['after'] !== null
-      )
-        return null;
-      const before = parseEdit(step['before'], duration);
-      if (!before || seenIds.has(before.id)) return null;
-      seenIds.add(before.id);
-      edits.push({ before, after: null });
-    }
+    const edits = parseReviewEditBatchDeleteSteps(value['edits'], 1, duration);
+    if (!edits) return null;
     const before = loadQuickEditAdvancedContentState(value['before']);
     const after = loadQuickEditAdvancedContentState(value['after']);
     if (!before || !after) return null;

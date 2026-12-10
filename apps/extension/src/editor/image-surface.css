@@ -25,42 +25,27 @@
     --sniptale-editor-root-focus-outline,
     1px solid var(--sniptale-color-focus-ring)
   );
-}
+  --sniptale-editor-focus-outline-offset: -1px;
 
-:is(
-    .sniptale-image-workspace,
-    .sniptale-image-dialog,
-    .sniptale-modal,
-    .sniptale-content-popover,
-    .sniptale-popover-menu,
-    .sniptale-dropdown-menu,
-    .sniptale-parameter-menu,
-    .sniptale-select-menu,
-    .sniptale-image-picker-layer
-  )
-  :is(button, a[href], input, textarea, select, summary, [tabindex]):not(canvas):not(.sr-only):not(
-    [data-focus-restoration='pointer']
-  ):focus-visible {
-  outline: var(--sniptale-editor-focus-outline) !important;
-  outline-offset: -1px !important;
-  box-shadow: none !important;
-}
+  &
+    :is(button, a[href], input, textarea, select, summary, [tabindex]):not(canvas):not(
+      .sr-only
+    ):not([data-focus-restoration='pointer']):focus-visible {
+    outline: var(--sniptale-editor-focus-outline) !important;
+    outline-offset: var(--sniptale-editor-focus-outline-offset) !important;
+    box-shadow: none !important;
+  }
 
-/* Pointer-restored controls stay quiet even when the browser matches :focus-visible. */
-:is(
-    .sniptale-image-workspace,
-    .sniptale-image-dialog,
-    .sniptale-modal,
-    .sniptale-content-popover,
-    .sniptale-popover-menu,
-    .sniptale-dropdown-menu,
-    .sniptale-parameter-menu,
-    .sniptale-select-menu,
-    .sniptale-image-picker-layer
-  )
-  [data-focus-restoration='pointer']:focus-visible {
-  outline: none !important;
-  box-shadow: none !important;
+  /* Pointer-restored controls stay quiet even when the browser matches :focus-visible. */
+  & [data-focus-restoration='pointer']:focus-visible {
+    outline: none !important;
+    box-shadow: none !important;
+  }
+
+  @media (forced-colors: active) {
+    --sniptale-editor-focus-outline: 2px solid Highlight;
+    --sniptale-editor-focus-outline-offset: 1px;
+  }
 }
 
 /* Composite numeric, color, search, and hidden-input switch controls paint one outer focus outline. */
@@ -84,7 +69,7 @@
     input.peer.sr-only:focus-visible + span
   ) {
   outline: var(--sniptale-editor-focus-outline) !important;
-  outline-offset: -1px !important;
+  outline-offset: var(--sniptale-editor-focus-outline-offset) !important;
   box-shadow: none !important;
 }
 
@@ -143,45 +128,6 @@
   :is(input, textarea):not([aria-invalid='true']):not(.sniptale-input-error):focus {
   border-color: var(--sniptale-color-field-focus);
   box-shadow: none !important;
-}
-
-@media (forced-colors: active) {
-  :is(
-      .sniptale-image-workspace,
-      .sniptale-image-dialog,
-      .sniptale-modal,
-      .sniptale-content-popover,
-      .sniptale-popover-menu,
-      .sniptale-dropdown-menu,
-      .sniptale-parameter-menu,
-      .sniptale-select-menu,
-      .sniptale-image-picker-layer
-    )
-    :is(button, a[href], input, textarea, select, summary, [tabindex]):not(canvas):not(
-      .sr-only
-    ):not([data-focus-restoration='pointer']):focus-visible,
-  :is(
-      .sniptale-image-workspace,
-      .sniptale-image-dialog,
-      .sniptale-modal,
-      .sniptale-content-popover,
-      .sniptale-select-menu,
-      .sniptale-image-picker-layer
-    )
-    :is(
-      .sniptale-framed-stepper:has(> .sniptale-numeric-entry > input:focus-visible),
-      .sniptale-numeric-value:not(.sniptale-framed-stepper)
-        .sniptale-numeric-entry:has(> input:focus-visible),
-      [data-ui='shared.ui.color-selector.value-editor']:has(> input:focus-visible),
-      .sniptale-inspector-search:has(> input:focus-visible),
-      .sniptale-select-search:has(> input:focus-visible),
-      .sniptale-picker-number:has(> input:focus-visible),
-      .sniptale-catalog-search:has(> input:focus-visible),
-      input.peer.sr-only:focus-visible + span
-    ) {
-    outline: 2px solid Highlight !important;
-    outline-offset: 1px !important;
-  }
 }
 
 .sniptale-image-workspace {

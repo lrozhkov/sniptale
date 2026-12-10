@@ -284,6 +284,10 @@ html[data-sniptale-page='settings']
   cursor: not-allowed;
 }
 
+html[data-sniptale-page='settings'] {
+  --sniptale-select-check-color: var(--sniptale-color-accent);
+}
+
 html[data-sniptale-page='settings']
   :is(.sniptale-select-menu, .sniptale-inspector-select-menu)[role='listbox']
   [role='option'][aria-selected='true']
@@ -291,7 +295,7 @@ html[data-sniptale-page='settings']
   width: 14px;
   height: 14px;
   justify-self: center;
-  color: var(--sniptale-color-accent);
+  color: var(--sniptale-select-check-color);
 }
 
 /* Reduced transparency, backdrop fallback, forced colors, and reduced motion */
@@ -329,11 +333,8 @@ html[data-sniptale-page='settings']
     forced-color-adjust: none;
   }
 
-  html[data-sniptale-page='settings']
-    :is(.sniptale-select-menu, .sniptale-inspector-select-menu)[role='listbox']
-    [role='option'][aria-selected='true']
-    :is(.sniptale-select-option-check, svg.lucide-check) {
-    color: Highlight;
+  html[data-sniptale-page='settings'] {
+    --sniptale-select-check-color: Highlight;
   }
 
   html[data-sniptale-page='settings']

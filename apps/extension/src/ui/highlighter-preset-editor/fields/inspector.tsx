@@ -16,11 +16,10 @@ import {
   NumericValueField,
   ToggleField,
 } from '../../compact-inspector-controls';
-import { OpacityField } from '../../compact-inspector-controls/inspector-numeric-fields';
 import { editorResizeHandleClassName } from '../constants';
 import { cloneBorderPresetEffects } from '@sniptale/runtime-contracts/highlighter/border-preset';
 import { AVAILABLE_HIGHLIGHTER_BLUR_TYPES } from '../../../features/highlighter/blur-types';
-import { CompactMetricPair } from '../compact-metric-pair';
+import { CompactMetricPair, CompactMetricScrubField } from '../compact-metric-pair';
 import { CompactInlineSpoiler } from '../compact-spoiler';
 import { CompactBorderPaddingSpoiler } from './compact-padding-field';
 import { HighlighterFillSurfaceField } from './fill-paint-field';
@@ -107,33 +106,6 @@ function formatLinkedTemplatesSummary(
     names.push(match?.label ?? translate('highlighter.editor.linkedStepBadgeTemplateLabel'));
   }
   return names.length > 0 ? names.join(' · ') : translate('highlighter.editor.linkedTemplateNone');
-}
-
-function CompactFocusMetricScrub(props: {
-  label: string;
-  max: number;
-  min: number;
-  onChange: (value: number) => void;
-  unit: '%' | 'px';
-  value: number;
-}) {
-  return (
-    <OpacityField
-      copy={{
-        apply: translate('common.actions.save'),
-        editOpacity: props.label,
-        invalid: (max, min) => `${props.label} (${min}–${max})`,
-      }}
-      label={props.label}
-      max={props.max}
-      min={props.min}
-      onChange={props.onChange}
-      onPreview={props.onChange}
-      step={1}
-      unit={props.unit}
-      value={props.value}
-    />
-  );
 }
 
 function BorderAppearanceSection(props: BorderStyleInspectorProps) {
@@ -274,7 +246,7 @@ function BorderEffectsSection(props: BorderStyleInspectorProps) {
           dataUi="highlighter.editor.focus-metrics-pair"
           first={{
             control: (
-              <CompactFocusMetricScrub
+              <CompactMetricScrubField
                 label={dimmingLabel}
                 max={100}
                 min={0}
@@ -291,7 +263,7 @@ function BorderEffectsSection(props: BorderStyleInspectorProps) {
           }}
           second={{
             control: (
-              <CompactFocusMetricScrub
+              <CompactMetricScrubField
                 label={focusBlurLabel}
                 max={25}
                 min={0}

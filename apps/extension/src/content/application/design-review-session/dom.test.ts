@@ -42,9 +42,14 @@ vi.mock('../../selection/design-review', () => ({
   dismissDesignReviewSelection: vi.fn(),
 }));
 vi.mock('../../selection/locker', () => ({ disableNavigationLock: vi.fn() }));
-vi.mock('../../overlay/design-review/runtime/record', () => ({
-  deleteDesignReviewRecord: vi.fn(),
-}));
+vi.mock('../../overlay/design-review/runtime/record', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../overlay/design-review/runtime/record')>();
+  return {
+    ...actual,
+    deleteDesignReviewRecord: vi.fn(),
+  };
+});
 vi.mock('../../overlay/design-review/session/comment-draft-finalization', () => ({
   finalizeDesignReviewCommentDraft: vi.fn(),
 }));

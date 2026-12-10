@@ -102,6 +102,58 @@ function registerAiPickEnableModeTests() {
   it('passes active source into parsing and scoped listener attachment', async () => {
     await expectEnableAiPickModeWithSource();
   });
+
+  it('preserves a newer pending enable slot when an earlier disabled attempt settles late', async () => {
+    const state = createState();
+    const firstDeferred = createDeferred<ParsedDOMTree>();
+    const secondDeferred = createDeferred<ParsedDOMTree>();
+    const parseDomTree = vi
+      .fn()
+      .mockReturnValueOnce(firstDeferred.promise)
+      .mockReturnValueOnce(secondDeferred.promise);
+    const overlayController = {
+      createHoverOverlay: vi.fn(),
+      createOverlayContainer: vi.fn(),
+      hideHoverOverlay: vi.fn(),
+      removeOverlayContainer: vi.fn(),
+      showHoverOverlay: vi.fn(),
+    };
+    const enable = createEnableAiPickMode({
+      deactivateOtherModes: vi.fn(),
+      handleClick: vi.fn(),
+      handleKeyDown: vi.fn(),
+      handleMouseLeave: vi.fn(),
+      handleMouseMove: vi.fn(),
+      handlePointerDown: vi.fn(),
+      overlayController,
+      parseDomTree,
+      setModeEnabled: vi.fn(),
+      state,
+    });
+    const disable = createAiPickModeDisabler(state, overlayController);
+
+    const first = enable(vi.fn());
+    const firstPending = state.pendingEnable;
+    const deduped = enable(vi.fn());
+    expect(state.pendingEnable).toBe(firstPending);
+    expect(parseDomTree).toHaveBeenCalledTimes(1);
+    disable();
+    const second = enable(vi.fn());
+    const secondPending = state.pendingEnable;
+    expect(secondPending).not.toBeNull();
+    expect(secondPending).not.toBe(firstPending);
+
+    firstDeferred.resolve(createParsedTree());
+    await Promise.all([first, deduped]);
+    expect(state.pendingEnable).toBe(secondPending);
+    expect(state.isEnabled).toBe(false);
+
+    secondDeferred.resolve(createParsedTree());
+    await second;
+    expect(state.pendingEnable).toBeNull();
+    expect(state.isEnabled).toBe(true);
+    expect(parseDomTree).toHaveBeenCalledTimes(2);
+  });
 }
 
 function registerAiPickRefreshLifecycleTests() {

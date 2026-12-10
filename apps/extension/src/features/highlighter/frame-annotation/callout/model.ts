@@ -1,5 +1,6 @@
 import type {
   CalloutPlacement,
+  CalloutPreset,
   CalloutSettings,
   CalloutSettingsPatch,
   CalloutVisualStyle,
@@ -89,6 +90,19 @@ export function createDefaultCalloutSettings(
     },
     ...(sourcePresetId ? { sourcePresetId } : {}),
     style: cloneCalloutStyle(style ?? DEFAULT_STYLE),
+  };
+}
+
+export function resolveLinkedCalloutTemplateFromPresets(
+  fallback: CalloutSettings,
+  presetId: string | null | undefined,
+  presets: readonly CalloutPreset[] | undefined
+): CalloutSettings {
+  const preset = presetId ? presets?.find((candidate) => candidate.id === presetId) : undefined;
+  if (!preset) return structuredClone(fallback);
+  return {
+    ...createDefaultCalloutSettings(preset.style, preset.id, preset.placement, preset.content),
+    enabled: fallback.enabled,
   };
 }
 

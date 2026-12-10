@@ -117,7 +117,9 @@ it('resolves and deletes web snapshot media through the linked package owner', a
   await deleteMediaLibraryAsset('asset-web');
 
   expect(mocks.getWebSnapshotPackageFile).toHaveBeenCalledWith('snapshot-1');
-  expect(mocks.deleteCascade).toHaveBeenCalledWith('asset-web', [], expect.any(Object));
+  expect(mocks.deleteCascade).toHaveBeenCalledWith('asset-web', [], expect.any(Object), false, {
+    onCommitted: expect.any(Function),
+  });
   expect(mocks.txDelete).not.toHaveBeenCalledWith('asset-web');
 });
 
@@ -189,8 +191,18 @@ it('deletes regular media assets after cleaning their source records', async () 
   await deleteMediaLibraryAsset('asset-project');
   await deleteMediaLibraryAsset('missing');
 
-  expect(mocks.deleteCascade).toHaveBeenCalledWith('asset-recording', [], expect.any(Object));
-  expect(mocks.deleteCascade).toHaveBeenCalledWith('asset-export', [], expect.any(Object));
-  expect(mocks.deleteCascade).toHaveBeenCalledWith('asset-project', [], expect.any(Object));
+  expect(mocks.deleteCascade).toHaveBeenCalledWith(
+    'asset-recording',
+    [],
+    expect.any(Object),
+    false,
+    { onCommitted: expect.any(Function) }
+  );
+  expect(mocks.deleteCascade).toHaveBeenCalledWith('asset-export', [], expect.any(Object), false, {
+    onCommitted: expect.any(Function),
+  });
+  expect(mocks.deleteCascade).toHaveBeenCalledWith('asset-project', [], expect.any(Object), false, {
+    onCommitted: expect.any(Function),
+  });
   expect(mocks.txDelete).not.toHaveBeenCalledWith('asset-export');
 });

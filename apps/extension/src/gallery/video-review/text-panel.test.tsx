@@ -356,14 +356,21 @@ it('edits, hides and removes canonical text without changing timing or mounting 
     timeDomain: 'result',
     showInVideo: true,
   });
-  act(() => button('textFragmentShown').click());
+  const shown = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find(
+    (g) =>
+      host.querySelector(`[id="${g.getAttribute('aria-labelledby') ?? ''}"]`)?.textContent ===
+      'gallery.videoReview.textFragmentShown'
+  )!;
+  const [shownOff, shownOn] = shown.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+  expect(shownOn!.getAttribute('aria-checked')).toBe('true');
+  act(() => shownOff!.click());
   expect(current.fragments[0]).toMatchObject({
     text: 'Updated narration',
     start: 0,
     end: 3,
     showInVideo: false,
   });
-  expect(button('textFragmentShown').getAttribute('aria-checked')).toBe('false');
+  expect(shownOn!.getAttribute('aria-checked')).toBe('false');
   act(() => button('textFragmentDelete').click());
   expect(current.fragments).toHaveLength(0);
 });

@@ -61,8 +61,8 @@ function markObscuredParentContentInert(
     prevInert: boolean;
   }> = [];
 
-  let current: HTMLElement | null = sheet;
-  while (current && current !== containerRoot) {
+  let current: HTMLElement = sheet;
+  while (current !== containerRoot) {
     const parent: HTMLElement | null = current.parentElement;
     if (!parent) break;
     for (const child of Array.from(parent.children)) {

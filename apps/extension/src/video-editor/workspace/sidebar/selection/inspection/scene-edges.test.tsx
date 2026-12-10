@@ -78,7 +78,13 @@ it('authors independent dormant scene edges through history without changing cli
   expect(useVideoEditorStore.getState().projectHistory.past).toHaveLength(1);
   duration('2');
   expect(useVideoEditorStore.getState().project!.sceneEdges!.intro.duration).toBe(2);
-  act(() => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+  const audio = host.querySelector<HTMLElement>('[role="radiogroup"]')!;
+  expect(
+    host.querySelector(`[id="${audio.getAttribute('aria-labelledby') ?? ''}"]`)?.textContent
+  ).toBe('gallery.videoReview.presentationAudioFade');
+  const [audioOff, audioOn] = audio.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+  expect(audioOff!.getAttribute('aria-checked')).toBe('true');
+  act(() => audioOn!.click());
   expect(useVideoEditorStore.getState().project!.sceneEdges!.intro.audioFade).toBe(true);
   click('gallery.videoReview.presentationNoEffect');
   const current = useVideoEditorStore.getState().project!;

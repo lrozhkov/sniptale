@@ -317,19 +317,24 @@ function admitHeldAudioProjection(
     throw new ReviewHistoryError('voiceover-invalid');
 }
 
+function deduplicateReviewEdits(edits: readonly ReviewEdit[]): ReviewEdit[] {
+  const unique: ReviewEdit[] = [];
+  const seen = new Set<string>();
+  for (const edit of edits) {
+    if (seen.has(edit.id)) continue;
+    seen.add(edit.id);
+    unique.push(edit);
+  }
+  return unique;
+}
+
 /** Builds one canonical delete operation: single edit stays `edit`, 2+ unique edits become `editBatch`. */
 export function createReviewEditDeleteOperation(args: {
   id: string;
   at: number;
   edits: readonly ReviewEdit[];
 }): Extract<ReviewOperation, { target: 'edit' | 'editBatch' }> | null {
-  const unique: ReviewEdit[] = [];
-  const seen = new Set<string>();
-  for (const edit of args.edits) {
-    if (seen.has(edit.id)) continue;
-    seen.add(edit.id);
-    unique.push(edit);
-  }
+  const unique = deduplicateReviewEdits(args.edits);
   if (unique.length === 0) return null;
   if (unique.length === 1) {
     return {
@@ -356,13 +361,7 @@ export function createReviewTimelineDeleteOperation(args: {
   before: QuickEditAdvancedContent;
   after: QuickEditAdvancedContent;
 }): Extract<ReviewOperation, { target: 'timelineDeleteBatch' }> | null {
-  const unique: ReviewEdit[] = [];
-  const seen = new Set<string>();
-  for (const edit of args.edits) {
-    if (seen.has(edit.id)) continue;
-    seen.add(edit.id);
-    unique.push(edit);
-  }
+  const unique = deduplicateReviewEdits(args.edits);
   if (unique.length === 0 || equalAdvancedContentValue(args.before, args.after)) return null;
   return {
     id: args.id,

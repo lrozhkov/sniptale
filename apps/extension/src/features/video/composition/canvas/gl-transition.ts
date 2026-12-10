@@ -99,7 +99,7 @@ export function createGlTransitionGpu(args: {
       compute: GPUComputePipeline;
       canonical: string;
       layout: GlTransitionGeometryLayout;
-      fallback?: Promise<GPURenderPipeline>;
+      fallback?: { promise: Promise<GPURenderPipeline> };
     }
   >();
   const textures = new Map<string, Promise<{ texture: GPUTexture; reservation: Reservation }>>();
@@ -396,13 +396,13 @@ export function createGlTransitionGpu(args: {
           checkAvailable();
         }
       }
-      const compiling = (pipeline.fallback ??= compile(pipeline.canonical));
+      const fallback = (pipeline.fallback ??= { promise: compile(pipeline.canonical) });
       try {
-        const pipeline = await compiling;
+        const compiled = await fallback.promise;
         checkAvailable();
-        return { ...ready, pipeline };
+        return { ...ready, pipeline: compiled };
       } catch (error) {
-        if (pipeline.fallback === compiling) delete pipeline.fallback;
+        if (pipeline.fallback === fallback) delete pipeline.fallback;
         throw error;
       }
     },

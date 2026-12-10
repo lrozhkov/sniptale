@@ -2547,16 +2547,18 @@ it('hides advanced edit controls in Simple mode', async () => {
     expect(host.textContent).toBe('');
 
     await renderSelected('advanced', freeze);
-    const [camera, audio] = host.querySelectorAll<HTMLButtonElement>('[role="switch"]');
-    expect(camera?.getAttribute('aria-checked')).toBe('true');
-    expect(audio?.getAttribute('aria-checked')).toBe('true');
-    await act(async () => camera?.click());
+    const [camera, audio] = host.querySelectorAll<HTMLElement>('[role="radiogroup"]');
+    const [cameraOff, cameraOn] = camera!.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+    const [audioOff, audioOn] = audio!.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+    expect(cameraOn?.getAttribute('aria-checked')).toBe('true');
+    expect(audioOn?.getAttribute('aria-checked')).toBe('true');
+    await act(async () => cameraOff?.click());
     expect(changeFreezeShift).toHaveBeenCalledWith(freeze.id, 'camera', false);
 
     await renderSelected('advanced', { ...freeze, shiftCamera: false });
-    expect(camera?.getAttribute('aria-checked')).toBe('false');
-    expect(audio?.getAttribute('aria-checked')).toBe('true');
-    await act(async () => audio?.click());
+    expect(cameraOn?.getAttribute('aria-checked')).toBe('false');
+    expect(audioOn?.getAttribute('aria-checked')).toBe('true');
+    await act(async () => audioOff?.click());
     expect(changeFreezeShift).toHaveBeenCalledWith(freeze.id, 'audio', false);
   } finally {
     await act(async () => root.unmount());

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   blobToDataUrlMock: vi.fn(async (blob: Blob) => blob.text()),
   closeDocumentMock: vi.fn(),
   copyRenderedMock: vi.fn(),
+  duplicateEditorSelectionMock: vi.fn(async () => undefined),
   getSourceObjectMock: vi.fn(() => 'source-object'),
   loadDocumentMock: vi.fn(),
   loadEditorExportSettingsMock: vi.fn(async () => ({ imageFormat: 'png', imageQuality: 0.9 })),
@@ -64,7 +65,7 @@ vi.mock('../public-actions', async (importOriginal) => ({
   applyEditorFrameSceneSettings: mocks.applyFrameMock,
   applyEditorSelectionSettings: mocks.applySelectionSettingsMock,
   deleteEditorSelection: mocks.actionMock,
-  duplicateEditorSelection: mocks.actionMock,
+  duplicateEditorSelection: mocks.duplicateEditorSelectionMock,
   insertEditorImageObject: mocks.actionMock,
   insertEditorTechnicalDataObject: mocks.actionMock,
   removeEditorBrowserFrameSettings: mocks.removeBrowserFrameMock,
@@ -225,6 +226,7 @@ it('forwards selection and layer operations into public actions', async () => {
   applyEditorSelectionSettingsViaController(controller);
 
   expect(mocks.actionMock).toHaveBeenCalled();
+  expect(mocks.duplicateEditorSelectionMock).toHaveBeenCalled();
   expect(mocks.applySelectionSettingsMock).toHaveBeenCalled();
 });
 

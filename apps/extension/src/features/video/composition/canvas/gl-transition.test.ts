@@ -592,3 +592,30 @@ it('validates GL shaders once, evicts rejected attempts, and uploads textures on
   await gpu.dispose();
   expect(release).toHaveBeenCalledTimes(descriptor.textures.length);
 });
+
+it('deduplicates fallback compilation and evicts failed attempts so retries succeed', async () => {
+  const mock = graphics();
+  const device = await (await navigator.gpu.requestAdapter())!.requestDevice();
+  const selection = createGlTransitionSelection('LightningFlash')!;
+  const gpu = createGlTransitionGpu({
+    device,
+    format: 'rgba8unorm',
+    load,
+    reserve: () => {
+      throw new Error('row budget unavailable');
+    },
+    prepareGeometry: true,
+  });
+  const optimized = await gpu.prepareProgram(selection);
+  const frame = { height: 36, retain: vi.fn() };
+  mock.device.popErrorScope.mockResolvedValueOnce({ message: 'transient fallback compile error' });
+  await expect(gpu.prepare(selection, frame)).rejects.toThrow('transient fallback compile error');
+  const [first, second] = await Promise.all([
+    gpu.prepare(selection, frame),
+    gpu.prepare(selection, frame),
+  ]);
+  expect(first.pipeline).toBe(second.pipeline);
+  expect(first.pipeline).not.toBe(optimized);
+  expect(mock.device.createRenderPipelineAsync).toHaveBeenCalledTimes(3);
+  await gpu.dispose();
+});

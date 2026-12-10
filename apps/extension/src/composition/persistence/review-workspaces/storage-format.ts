@@ -37,7 +37,7 @@ export function parseWorkspaceUiState(value: unknown): VideoWorkspace['advanced'
   return loadQuickEditAdvancedState({ ...EMPTY_ADVANCED_FOR_REFS, ui: value })?.ui ?? null;
 }
 
-function projectAssetRowKeys(refs: ReadonlySet<string>): string[] {
+export function projectAssetRowKeys(refs: ReadonlySet<string>): string[] {
   const keys = new Set<string>();
   for (const ref of refs) {
     if (ref.startsWith('project-asset:'))

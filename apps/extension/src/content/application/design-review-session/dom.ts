@@ -1,7 +1,4 @@
-import {
-  isPageStyleProperty,
-  type PageStyleProperty,
-} from '@sniptale/runtime-contracts/page-style';
+import { isPageStyleProperty } from '@sniptale/runtime-contracts/page-style';
 import {
   applyPageStyleMutation,
   applyPageStyleMutationBatch,
@@ -9,10 +6,8 @@ import {
   createPageStyleHistoryEffect,
 } from '../../selection/design-review/style/mutation';
 import type {
-  CssDeclarationPriority,
   CssDeclarationRequest,
   PageStyleMutationBatch,
-  PageStyleMutationElement,
 } from '../../selection/design-review/style/types';
 import {
   browserAnnotationSession,
@@ -38,7 +33,10 @@ import {
   isPageStyleMutationElement,
   isPageStyleRestorationElement,
 } from '../../selection/design-review/style/element';
-import { deleteDesignReviewRecord } from '../../overlay/design-review/runtime/record';
+import {
+  createDesignReviewResetBatch,
+  deleteDesignReviewRecord,
+} from '../../overlay/design-review/runtime/record';
 import { flushPendingPageStyleHistory } from '../../overlay/design-review/runtime/actions';
 import {
   findElementBySelector,
@@ -103,33 +101,20 @@ export function resolveReviewTarget(record: BrowserDomAnnotationRecord): Element
 
 let clearTransactionSequence = 0;
 
-function normalizeDeclarationPriority(priority: string): CssDeclarationPriority {
-  return priority === 'important' ? 'important' : '';
-}
-
-function createResetBatchForRecord(
-  record: BrowserDomAnnotationRecord,
-  target: PageStyleMutationElement
-): PageStyleMutationBatch {
-  return {
-    declarations: record.propertyChanges
-      .filter((change) => isPageStyleProperty(change.property))
-      .map((change) => ({
-        after: {
-          priority: normalizeDeclarationPriority(change.before.priority),
-          value: change.before.value,
-        },
-        afterPolicy: { source: 'inspector' },
-        before: {
-          priority: normalizeDeclarationPriority(change.after.priority),
-          value: change.after.value,
-        },
-        beforePolicy: { source: 'inspector' },
-        order: change.order,
-        property: change.property as PageStyleProperty,
-      })),
-    target,
-  };
+function rethrowClearRollbackFailure(
+  error: unknown,
+  rollback: DesignReviewClearRollbackResult
+): never {
+  const failures = [...rollback.cssFailures];
+  if (!rollback.sessionRolledBack) {
+    failures.push('Design Review session compensation was refused');
+  }
+  if (failures.length > 0) {
+    throw new Error(`Design Review clear rollback failed: ${failures.join(', ')}`, {
+      cause: error,
+    });
+  }
+  throw error;
 }
 
 function createAggregateRecoveryHistoryEffect(
@@ -309,7 +294,9 @@ export function beginLocalDesignReviewClear(): DesignReviewClearTransaction {
     if (record.propertyChanges.length === 0) continue;
     const target = browserAnnotationSession.getLiveTarget(record.annotationId);
     if (!target?.isConnected || !isPageStyleRestorationElement(target)) continue;
-    const batch = createResetBatchForRecord(record, target);
+    const batch = createDesignReviewResetBatch(record, target, {
+      filterSupportedProperties: true,
+    });
     if (batch.declarations.length > 0) {
       resetBatches.push(batch);
     }
@@ -397,17 +384,7 @@ export function beginLocalDesignReviewClear(): DesignReviewClearTransaction {
     annotationFence = browserAnnotationSession.acquireDesignReviewMutationFence();
   } catch (error) {
     settled = true;
-    const rollback = performRollback(failedBatch);
-    const failures = [...rollback.cssFailures];
-    if (!rollback.sessionRolledBack) {
-      failures.push('Design Review session compensation was refused');
-    }
-    if (failures.length > 0) {
-      throw new Error(`Design Review clear rollback failed: ${failures.join(', ')}`, {
-        cause: error,
-      });
-    }
-    throw error;
+    rethrowClearRollbackFailure(error, performRollback(failedBatch));
   }
 
   dismissDesignReviewSelection();
@@ -454,17 +431,7 @@ export function clearLocalDesignReviewFeedback(): void {
   try {
     transaction.commit();
   } catch (error) {
-    const rollback = transaction.rollback();
-    const failures = [...rollback.cssFailures];
-    if (!rollback.sessionRolledBack) {
-      failures.push('Design Review session compensation was refused');
-    }
-    if (failures.length > 0) {
-      throw new Error(`Design Review clear rollback failed: ${failures.join(', ')}`, {
-        cause: error,
-      });
-    }
-    throw error;
+    rethrowClearRollbackFailure(error, transaction.rollback());
   }
 }
 

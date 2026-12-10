@@ -17,7 +17,28 @@ import {
   clearDesignReviewMeasureB,
 } from '../../../selection/design-review';
 import { formatMeasureNumber, measureTargetLabel, readMeasurePair } from './measure-model';
-import { observeMeasureTargets } from './measure-observer';
+import { observeTargetGeometry } from '../../target-geometry-observer';
+
+const MAX_MEASURE_HOST_ANIMATION_MS = 1200;
+const MAX_MEASURE_UNCHANGED_ANIMATION_FRAMES = 3;
+
+function isTransientOverlayNode(node: Node): boolean {
+  const element =
+    node.nodeType === 1
+      ? (node as Element)
+      : node.parentElement?.nodeType === 1
+        ? node.parentElement
+        : null;
+  if (!element) return false;
+  try {
+    return (
+      typeof element.closest === 'function' &&
+      Boolean(element.closest('[data-floating-ui-capture-transient="true"]'))
+    );
+  } catch {
+    return false;
+  }
+}
 
 export type MeasureModel = ReturnType<typeof readMeasurePair>;
 
@@ -98,7 +119,16 @@ export function useDesignReviewMeasureModel(
       return changed;
     };
 
-    return observeMeasureTargets(targets, sample);
+    return observeTargetGeometry({
+      targets,
+      sample,
+      isExtraOwnNode: isTransientOverlayNode,
+      motion: {
+        kind: 'direct-bounded',
+        maxDurationMs: MAX_MEASURE_HOST_ANIMATION_MS,
+        maxUnchangedFrames: MAX_MEASURE_UNCHANGED_ANIMATION_FRAMES,
+      },
+    });
   }, [state, active]);
 
   return model;

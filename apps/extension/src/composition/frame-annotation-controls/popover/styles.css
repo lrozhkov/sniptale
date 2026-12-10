@@ -473,66 +473,30 @@
     .sniptale-callout-settings-popover,
     .sniptale-step-badge-popover
   ).sniptale-content-appearance-surface
-  .sniptale-popover-scroll-body
-  > .sniptale-content-popover-section:has([data-ui='shared.highlighter-manual-inspector-surface']) {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-}
+  .sniptale-popover-scroll-body {
+  &
+    > .sniptale-content-popover-section:has(
+      [data-ui='shared.highlighter-manual-inspector-surface']
+    ),
+  & [data-ui='shared.highlighter-manual-inspector-surface'],
+  & [role='tabpanel']:has(.sniptale-highlighter-css-section) {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+  }
 
-:is(
-    .sniptale-frame-settings-popover,
-    .sniptale-callout-settings-popover,
-    .sniptale-step-badge-popover
-  ).sniptale-content-appearance-surface
-  .sniptale-popover-scroll-body
-  [data-ui='shared.highlighter-manual-inspector-surface'] {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-  overflow: visible;
-}
+  & [data-ui='shared.highlighter-manual-inspector-surface'] {
+    overflow: visible;
+  }
 
-:is(
-    .sniptale-frame-settings-popover,
-    .sniptale-callout-settings-popover,
-    .sniptale-step-badge-popover
-  ).sniptale-content-appearance-surface
-  .sniptale-popover-scroll-body
-  [data-ui='shared.highlighter-manual-inspector-surface']
-  nav {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--sniptale-color-surface-panel);
-}
-
-:is(
-    .sniptale-frame-settings-popover,
-    .sniptale-callout-settings-popover,
-    .sniptale-step-badge-popover
-  ).sniptale-content-appearance-surface
-  .sniptale-popover-scroll-body
-  [role='tabpanel']:has(.sniptale-highlighter-css-section) {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-height: 0;
-}
-
-:is(
-    .sniptale-frame-settings-popover,
-    .sniptale-callout-settings-popover,
-    .sniptale-step-badge-popover
-  ).sniptale-content-appearance-surface
-  .sniptale-popover-scroll-body
-  [data-ui='shared.annotation-template-query.controls'] {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--sniptale-color-surface-panel);
+  & [data-ui='shared.highlighter-manual-inspector-surface'] nav,
+  & [data-ui='shared.annotation-template-query.controls'] {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--sniptale-color-surface-panel);
+  }
 }
 
 :is(
@@ -610,32 +574,18 @@
   min-height: 30px;
   gap: 6px;
   padding-block: 0;
-}
 
-:is(
-    .sniptale-frame-settings-popover,
-    .sniptale-callout-settings-popover,
-    .sniptale-step-badge-popover,
-    .sniptale-annotation-secondary-sheet
-  ).sniptale-content-appearance-surface
-  .sniptale-settings-popover-header
-  .sniptale-toolbar-menu-title {
-  min-height: 28px;
-}
+  & .sniptale-toolbar-menu-title {
+    min-height: 28px;
+  }
 
-:is(
-    .sniptale-frame-settings-popover,
-    .sniptale-callout-settings-popover,
-    .sniptale-step-badge-popover,
-    .sniptale-annotation-secondary-sheet
-  ).sniptale-content-appearance-surface
-  .sniptale-settings-popover-header
-  .sniptale-settings-popover-icon-action {
-  flex: 0 0 26px;
-  width: 26px;
-  min-width: 26px;
-  height: 26px;
-  min-height: 26px;
+  & .sniptale-settings-popover-icon-action {
+    flex: 0 0 26px;
+    width: 26px;
+    min-width: 26px;
+    height: 26px;
+    min-height: 26px;
+  }
 }
 
 :is(

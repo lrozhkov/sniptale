@@ -55,25 +55,6 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--sniptale-color-accent) 30%, transparent) !important;
 }
 
-:is(
-    .sniptale-callout-drag-handle,
-    .sniptale-callout-settings-handle,
-    .sniptale-callout-title-toggle-handle,
-    .sniptale-callout-delete-handle,
-    .sniptale-callout-tail-handle,
-    .sniptale-callout-tail-base-range-handle,
-    .sniptale-step-badge-move-handle,
-    .sniptale-step-badge-edit-handle,
-    .sniptale-step-badge-settings-handle,
-    .sniptale-step-badge-delete-handle
-  ):focus-visible:not([data-focus-restoration='pointer']) {
-  outline: var(
-    --sniptale-annotation-handle-focus-outline,
-    2px solid var(--sniptale-color-focus-ring)
-  );
-  outline-offset: 2px;
-}
-
 [data-sniptale-input-modality='pointer'],
 :host([data-sniptale-input-modality='pointer']) {
   --sniptale-annotation-handle-focus-outline: none;
@@ -95,6 +76,16 @@
   .sniptale-step-badge-edit-handle,
   .sniptale-step-badge-settings-handle,
   .sniptale-step-badge-delete-handle
-):is(:focus:not(:focus-visible), [data-focus-restoration='pointer']:focus-visible) {
-  outline: none;
+) {
+  &:focus-visible:not([data-focus-restoration='pointer']) {
+    outline: var(
+      --sniptale-annotation-handle-focus-outline,
+      2px solid var(--sniptale-color-focus-ring)
+    );
+    outline-offset: 2px;
+  }
+
+  &:is(:focus:not(:focus-visible), [data-focus-restoration='pointer']:focus-visible) {
+    outline: none;
+  }
 }

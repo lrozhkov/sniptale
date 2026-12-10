@@ -859,6 +859,19 @@ async function recoverBackupRestoreOperations(
         blockedCompensations.add(operation.operationId);
     }
   }
+  const cancelRecoveredJournal = async (
+    journal: Awaited<ReturnType<typeof listReadyJournals>>[number]
+  ): Promise<void> => {
+    if (journal.domain === 'archive-restore-root') {
+      await retireJournalCursorTrajectoryStages(journal.journalId);
+      await retireJournalRecordingEventStages(journal.journalId);
+    }
+    await cancelAssetPublication(journal, lifecyclePermit, {
+      reusePendingPhysicalDelete: automatic,
+      completePhysicalDelete: (op, activePermit) =>
+        replayRecoveryPhysicalDelete(op, activePermit, automatic, signal, snapshotsQuarantined),
+    });
+  };
   for (const journal of await runStorageStartupPhase(
     'asset-ready-journal-list',
     listReadyJournals
@@ -895,15 +908,7 @@ async function recoverBackupRestoreOperations(
         archiveSessionsWithAmbiguousJournals.add(archiveSession.operationId);
         continue;
       }
-      if (journal.domain === 'archive-restore-root') {
-        await retireJournalCursorTrajectoryStages(journal.journalId);
-        await retireJournalRecordingEventStages(journal.journalId);
-      }
-      await cancelAssetPublication(journal, lifecyclePermit, {
-        reusePendingPhysicalDelete: automatic,
-        completePhysicalDelete: (op, activePermit) =>
-          replayRecoveryPhysicalDelete(op, activePermit, automatic, signal, snapshotsQuarantined),
-      });
+      await cancelRecoveredJournal(journal);
       continue;
     }
     const referenced = await runWithIndexedDbMutation(async (db) => {
@@ -919,15 +924,7 @@ async function recoverBackupRestoreOperations(
       return false;
     });
     if (!referenced) {
-      if (journal.domain === 'archive-restore-root') {
-        await retireJournalCursorTrajectoryStages(journal.journalId);
-        await retireJournalRecordingEventStages(journal.journalId);
-      }
-      await cancelAssetPublication(journal, lifecyclePermit, {
-        reusePendingPhysicalDelete: automatic,
-        completePhysicalDelete: (op, activePermit) =>
-          replayRecoveryPhysicalDelete(op, activePermit, automatic, signal, snapshotsQuarantined),
-      });
+      await cancelRecoveredJournal(journal);
     }
   }
   for (const session of archiveSessions.values()) {

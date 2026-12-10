@@ -220,7 +220,7 @@ class VideoReviewSession {
   private readonly typingAttempts = new WeakMap<AutosaveCapture, ReviewTypingAttempt>();
   private readonly autosave: ReturnType<typeof createAutosaveCoordinator<'window', null>>;
   private autosaveDrainDepth = 0;
-  private activeDrain: Promise<void> | undefined;
+  private activeDrain: { promise: Promise<void> } | undefined;
   private readonly immediateKeys = new Set<AutosaveKey>();
   private readonly failedAutosaveKeys = new Set<AutosaveKey>();
 
@@ -507,28 +507,30 @@ class VideoReviewSession {
 
   private async drainAllStagedCaptures() {
     while (this.activeDrain) {
-      await this.activeDrain;
+      await this.activeDrain.promise;
       if (!this.captures.hasPending()) return;
     }
-    const run = (async () => {
-      this.autosaveDrainDepth++;
-      try {
-        this.immediateKeys.clear();
-        await this.coordinator.flushCaptured();
-        while (!this.disposed && this.immediateKeys.size) {
-          const next = [...this.immediateKeys];
+    const drain = {
+      promise: (async () => {
+        this.autosaveDrainDepth++;
+        try {
           this.immediateKeys.clear();
-          await this.coordinator.flushCaptured(next);
+          await this.coordinator.flushCaptured();
+          while (!this.disposed && this.immediateKeys.size) {
+            const next = [...this.immediateKeys];
+            this.immediateKeys.clear();
+            await this.coordinator.flushCaptured(next);
+          }
+        } finally {
+          this.autosaveDrainDepth--;
         }
-      } finally {
-        this.autosaveDrainDepth--;
-      }
-    })();
-    this.activeDrain = run;
+      })(),
+    };
+    this.activeDrain = drain;
     try {
-      await run;
+      await drain.promise;
     } finally {
-      if (this.activeDrain === run) this.activeDrain = undefined;
+      if (this.activeDrain === drain) this.activeDrain = undefined;
     }
   }
 

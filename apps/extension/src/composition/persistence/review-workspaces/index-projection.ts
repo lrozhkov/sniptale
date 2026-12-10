@@ -18,6 +18,7 @@ import type { ReviewOperationLifetime } from '../../../features/video/review/val
 import type { VideoWorkspace } from './contracts';
 import { sameReviewWorkspaceValue } from './history-retention';
 import {
+  deepFreezeReviewWorkspaceValue as deepFreeze,
   getAdmittedVideoWorkspaceDocument,
   getAdmittedVideoWorkspaceSnapshot,
   inspectVideoWorkspace,
@@ -35,6 +36,7 @@ import {
   materializeWorkspaceStorage,
   parseFormat6HeadTyping,
   parseWorkspaceUiState,
+  projectAssetRowKeys as projectAssetKeysFromRefs,
   workspaceStorageBaselineRow,
   workspaceStorageCurrentDocumentRow,
   workspaceStorageEffectSnapshotsRow,
@@ -136,15 +138,6 @@ function sameReferenceKeys(left: unknown, right: readonly string[]): boolean {
     left.length === right.length &&
     right.every((key, index) => left[index] === key)
   );
-}
-
-function projectAssetKeysFromRefs(refs: ReadonlySet<string>): string[] {
-  const keys = new Set<string>();
-  for (const ref of refs) {
-    if (ref.startsWith('project-asset:'))
-      keys.add(rowReferenceKey('project-asset', ref.slice('project-asset:'.length)));
-  }
-  return [...keys];
 }
 
 function isReviewContentRecord(value: unknown): value is QuickEditAdvancedContent {
@@ -314,100 +307,13 @@ export function projectWorkspaceHistoryRowReferenceKeys(row: unknown): string[] 
   }
 }
 
-function deepFreeze(value: unknown, seen = new Set<object>()): void {
-  if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value) || seen.has(value))
-    return;
-  seen.add(value);
-  if (Array.isArray(value)) {
-    for (const item of value) deepFreeze(item, seen);
-  } else {
-    for (const key of Object.keys(value)) {
-      deepFreeze((value as Record<string, unknown>)[key], seen);
-    }
-  }
-  Object.freeze(value);
-}
-
-function createAdmittedWorkspaceRead(
-  txToken: symbol,
+function collectAdmittedWorkspaceReadRows(
   aggregateId: string,
-  version: string,
-  rawHead: unknown,
-  rawRows: readonly unknown[],
-  strippedRows: readonly unknown[]
-): AdmittedWorkspaceRead | null {
-  if (!isRecord(rawHead) || rawHead['aggregateId'] !== aggregateId) return null;
-  const isFormat6 = rawHead['formatVersion'] === 6;
-  const isFormat7 = rawHead['formatVersion'] === 7;
-  if (isFormat7 && typeof rawHead['hasEffectSnapshotsRow'] !== 'boolean') return null;
-  const hasPerRowReferences = isFormat6 || isFormat7;
-  const hasEffectSnapshotsRow = isFormat7 && rawHead['hasEffectSnapshotsRow'] === true;
-  const minOrdinal = hasEffectSnapshotsRow
-    ? WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL
-    : hasPerRowReferences
-      ? WORKSPACE_CURRENT_DOCUMENT_ORDINAL
-      : 0;
-  const headKeys = rawHead[ROW_REFERENCE_FIELD];
-  if (!Array.isArray(headKeys) || headKeys.includes(UNKNOWN_HISTORY_REFERENCES)) return null;
-  if (rawRows.length !== strippedRows.length) return null;
-  const ordinals = new Set<number>();
-  const rowsByOrdinal = new Map<number, Record<string, unknown>>();
-  for (let index = 0; index < rawRows.length; index++) {
-    const row = rawRows[index];
-    const stripped = strippedRows[index];
-    if (
-      !isRecord(row) ||
-      !isRecord(stripped) ||
-      row['aggregateId'] !== aggregateId ||
-      typeof row['ordinal'] !== 'number' ||
-      !Number.isSafeInteger(row['ordinal']) ||
-      row['ordinal'] < minOrdinal ||
-      ordinals.has(row['ordinal'])
-    )
-      return null;
-    const rowKeys = row[ROW_REFERENCE_FIELD];
-    if (
-      !Array.isArray(rowKeys) ||
-      (hasPerRowReferences ? rowKeys.includes(UNKNOWN_HISTORY_REFERENCES) : rowKeys.length > 0)
-    )
-      return null;
-    ordinals.add(row['ordinal']);
-    rowsByOrdinal.set(row['ordinal'], stripped);
-  }
-  if (
-    !rowsByOrdinal.has(0) ||
-    (hasPerRowReferences && !rowsByOrdinal.has(WORKSPACE_CURRENT_DOCUMENT_ORDINAL)) ||
-    (isFormat7 && rowsByOrdinal.has(WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL) !== hasEffectSnapshotsRow)
-  )
-    return null;
-  return Object.freeze({
-    txToken,
-    aggregateId,
-    version,
-    ordinals,
-    rowsByOrdinal,
-    verifiedOperationsByOrdinal: null,
-    sourceDuration: null,
-    hasFullRawRows: true,
-  });
-}
-
-function createAlignedAdmittedWorkspaceRead(
-  txToken: symbol,
-  aggregateId: string,
-  version: string,
   rawHead: unknown,
   rawRows: readonly unknown[],
   strippedRows: readonly unknown[],
-  verifiedOperationsByOrdinal: ReadonlyMap<number, ReviewOperation>,
-  sourceDuration: number
-): AdmittedWorkspaceRead | null {
-  if (
-    verifiedOperationsByOrdinal.has(0) ||
-    verifiedOperationsByOrdinal.has(WORKSPACE_CURRENT_DOCUMENT_ORDINAL) ||
-    verifiedOperationsByOrdinal.has(WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL)
-  )
-    return null;
+  skipRawRowOrdinals?: ReadonlyMap<number, unknown>
+): { ordinals: Set<number>; rowsByOrdinal: Map<number, Record<string, unknown>> } | null {
   if (!isRecord(rawHead) || rawHead['aggregateId'] !== aggregateId) return null;
   const isFormat6 = rawHead['formatVersion'] === 6;
   const isFormat7 = rawHead['formatVersion'] === 7;
@@ -445,9 +351,7 @@ function createAlignedAdmittedWorkspaceRead(
       return null;
     const ordinal = row['ordinal'];
     ordinals.add(ordinal);
-    if (!verifiedOperationsByOrdinal.has(ordinal)) {
-      rowsByOrdinal.set(ordinal, stripped);
-    }
+    if (!skipRawRowOrdinals?.has(ordinal)) rowsByOrdinal.set(ordinal, stripped);
   }
   if (
     !ordinals.has(0) ||
@@ -460,12 +364,59 @@ function createAlignedAdmittedWorkspaceRead(
         rowsByOrdinal.has(WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL) !== hasEffectSnapshotsRow))
   )
     return null;
+  return { ordinals, rowsByOrdinal };
+}
+
+function createAdmittedWorkspaceRead(
+  txToken: symbol,
+  aggregateId: string,
+  version: string,
+  rawHead: unknown,
+  rawRows: readonly unknown[],
+  strippedRows: readonly unknown[]
+): AdmittedWorkspaceRead | null {
+  const collected = collectAdmittedWorkspaceReadRows(aggregateId, rawHead, rawRows, strippedRows);
+  if (!collected) return null;
   return Object.freeze({
     txToken,
     aggregateId,
     version,
-    ordinals,
-    rowsByOrdinal,
+    ...collected,
+    verifiedOperationsByOrdinal: null,
+    sourceDuration: null,
+    hasFullRawRows: true,
+  });
+}
+
+function createAlignedAdmittedWorkspaceRead(
+  txToken: symbol,
+  aggregateId: string,
+  version: string,
+  rawHead: unknown,
+  rawRows: readonly unknown[],
+  strippedRows: readonly unknown[],
+  verifiedOperationsByOrdinal: ReadonlyMap<number, ReviewOperation>,
+  sourceDuration: number
+): AdmittedWorkspaceRead | null {
+  if (
+    verifiedOperationsByOrdinal.has(0) ||
+    verifiedOperationsByOrdinal.has(WORKSPACE_CURRENT_DOCUMENT_ORDINAL) ||
+    verifiedOperationsByOrdinal.has(WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL)
+  )
+    return null;
+  const collected = collectAdmittedWorkspaceReadRows(
+    aggregateId,
+    rawHead,
+    rawRows,
+    strippedRows,
+    verifiedOperationsByOrdinal
+  );
+  if (!collected) return null;
+  return Object.freeze({
+    txToken,
+    aggregateId,
+    version,
+    ...collected,
     verifiedOperationsByOrdinal,
     sourceDuration,
     hasFullRawRows: false,
@@ -755,17 +706,56 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
   };
   return {
     bindTransaction(wrappedTx: object, binding: WorkspaceIndexTransactionBinding): void {
+      const readStrippedWorkspaceSnapshot = async (aggregateId: string) => {
+        if (binding.isAborted()) throw new Error('Workspace index transaction is aborted.');
+        const version = versionFor(aggregateId);
+        const [rawHead, rawRows] = await Promise.all([
+          heads().get(aggregateId),
+          history().index('aggregateId').getAll(aggregateId),
+        ]);
+        return {
+          version,
+          rawHead,
+          rawRows,
+          head: stripRowIndexMetadata(rawHead),
+          rows: rawRows.map(stripRowIndexMetadata),
+        };
+      };
+      const canCommitAdmittedDelta = (
+        fact: { readonly txToken: symbol; readonly aggregateId: string; readonly version: string },
+        aggregateId: string,
+        head: unknown
+      ): boolean =>
+        fact.txToken === txToken &&
+        fact.aggregateId === aggregateId &&
+        fact.version === versionFor(aggregateId) &&
+        !pending.has(aggregateId) &&
+        !invalidated.has(aggregateId) &&
+        isRecord(head) &&
+        head['aggregateId'] === aggregateId;
+      const isValidDeltaPutRow = (
+        row: unknown,
+        aggregateId: string,
+        minOrdinal: number,
+        checkFormat7BaselineRow: boolean,
+        seenOrdinals: ReadonlyMap<number, unknown>
+      ): boolean =>
+        isRecord(row) &&
+        row['aggregateId'] === aggregateId &&
+        typeof row['ordinal'] === 'number' &&
+        Number.isSafeInteger(row['ordinal']) &&
+        row['ordinal'] >= minOrdinal &&
+        !(
+          checkFormat7BaselineRow &&
+          row['ordinal'] === 0 &&
+          ('ui' in row || 'effectSnapshots' in row)
+        ) &&
+        !seenOrdinals.has(row['ordinal']);
       txAdmissions.set(wrappedTx, {
         read: (aggregateId: string) =>
           binding.afterPending(async () => {
-            if (binding.isAborted()) throw new Error('Workspace index transaction is aborted.');
-            const version = versionFor(aggregateId);
-            const [rawHead, rawRows] = await Promise.all([
-              heads().get(aggregateId),
-              history().index('aggregateId').getAll(aggregateId),
-            ]);
-            const head = stripRowIndexMetadata(rawHead);
-            const rows = rawRows.map(stripRowIndexMetadata);
+            const { version, rawHead, rawRows, head, rows } =
+              await readStrippedWorkspaceSnapshot(aggregateId);
             let fact: AdmittedWorkspaceRead | null = null;
             if (
               binding.mode === 'readwrite' &&
@@ -796,14 +786,8 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
           alignWith?: unknown
         ) =>
           binding.afterPending(async () => {
-            if (binding.isAborted()) throw new Error('Workspace index transaction is aborted.');
-            const version = versionFor(aggregateId);
-            const [rawHead, rawRows] = await Promise.all([
-              heads().get(aggregateId),
-              history().index('aggregateId').getAll(aggregateId),
-            ]);
-            const head = stripRowIndexMetadata(rawHead);
-            const rows = rawRows.map(stripRowIndexMetadata);
+            const { version, rawHead, rawRows, head, rows } =
+              await readStrippedWorkspaceSnapshot(aggregateId);
             const { logical, inspected: materializedInspection } =
               materializeAndInspectWorkspaceStorage(head, rows, operationLifetime, alignWith);
             const inspected =
@@ -902,17 +886,7 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
             if (binding.isAborted()) throw new Error('Workspace index transaction is aborted.');
             if (binding.mode !== 'readwrite') return false;
             const fact = admittedReads.get(storage);
-            if (
-              !fact ||
-              fact.txToken !== txToken ||
-              fact.aggregateId !== delta.aggregateId ||
-              fact.version !== versionFor(delta.aggregateId) ||
-              pending.has(delta.aggregateId) ||
-              invalidated.has(delta.aggregateId) ||
-              !isRecord(delta.head) ||
-              delta.head['aggregateId'] !== delta.aggregateId
-            )
-              return false;
+            if (!fact || !canCommitAdmittedDelta(fact, delta.aggregateId, delta.head)) return false;
             const nextOrdinals = new Set<number>(fact.ordinals);
             const deletedOrdinals = new Set<number>();
             const isFormat7 = delta.head['formatVersion'] === 7;
@@ -939,13 +913,7 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
             const putRowKeys = new Map<number, string[]>();
             for (const row of delta.putRows) {
               if (
-                !isRecord(row) ||
-                row['aggregateId'] !== delta.aggregateId ||
-                typeof row['ordinal'] !== 'number' ||
-                !Number.isSafeInteger(row['ordinal']) ||
-                row['ordinal'] < minOrdinal ||
-                (isFormat7 && row['ordinal'] === 0 && ('ui' in row || 'effectSnapshots' in row)) ||
-                putRowsByOrdinal.has(row['ordinal'])
+                !isValidDeltaPutRow(row, delta.aggregateId, minOrdinal, isFormat7, putRowsByOrdinal)
               )
                 return false;
               if (isFormat7) {
@@ -1050,13 +1018,7 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
               : null;
             if (
               !fact ||
-              fact.txToken !== txToken ||
-              fact.aggregateId !== delta.aggregateId ||
-              fact.version !== versionFor(delta.aggregateId) ||
-              pending.has(delta.aggregateId) ||
-              invalidated.has(delta.aggregateId) ||
-              !isRecord(delta.head) ||
-              delta.head['aggregateId'] !== delta.aggregateId ||
+              !canCommitAdmittedDelta(fact, delta.aggregateId, delta.head) ||
               delta.head['formatVersion'] !== 7 ||
               typeof delta.head.hasEffectSnapshotsRow !== 'boolean' ||
               !parseWorkspaceUiState(delta.head.ui) ||
@@ -1086,13 +1048,13 @@ export function createWorkspaceIndexMutation(tx: WorkspaceIndexTransaction) {
             const putRowKeys = new Map<number, string[]>();
             for (const row of delta.putRows) {
               if (
-                !isRecord(row) ||
-                row['aggregateId'] !== delta.aggregateId ||
-                typeof row['ordinal'] !== 'number' ||
-                !Number.isSafeInteger(row['ordinal']) ||
-                row['ordinal'] < WORKSPACE_CURRENT_DOCUMENT_ORDINAL ||
-                (row['ordinal'] === 0 && ('ui' in row || 'effectSnapshots' in row)) ||
-                putRowKeys.has(row['ordinal'])
+                !isValidDeltaPutRow(
+                  row,
+                  delta.aggregateId,
+                  WORKSPACE_CURRENT_DOCUMENT_ORDINAL,
+                  true,
+                  putRowKeys
+                )
               )
                 return false;
               const rowKeys = projectWorkspaceHistoryRowReferenceKeys(row);

@@ -1,4 +1,3 @@
-import { HighlighterPresetEditorFooter } from '../footer';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type {
   StepBadgeAnchor,
@@ -6,7 +5,7 @@ import type {
   StepBadgeSettings,
 } from '@sniptale/runtime-contracts/highlighter/step-badge';
 import { ProductInput } from '@sniptale/ui/product-form-controls';
-import { ProductModal, ProductModalBody, ProductModalHeader } from '@sniptale/ui/product-modal';
+import { ProductModalBody } from '@sniptale/ui/product-modal';
 import { translate, useAppLocale } from '../../../platform/i18n';
 import {
   createStepBadgeSettingsFromTemplate,
@@ -26,12 +25,11 @@ import { StepBadgePositionGrid } from './position-grid';
 import { StepBadgePresetPreview } from './thumbnail';
 import { HighlighterPresetPropertyField as PropertyField } from '../inspector-field';
 import { getDefaultStepBadgeAlphabet } from '../../../composition/frame-annotation-controls/step-badge/helpers';
-import { AnnotationTemplateTagAssignment } from '../../annotation-template-query';
 import { SegmentedRow, ToggleField } from '../../compact-inspector-controls';
 import { InspectorFieldClear } from '../../compact-inspector-controls/text-field';
 import type { PresetEditorDialogContainer } from '../dialog-container';
+import { HighlighterPresetEditorDialogShell, HighlighterPresetIdentityRow } from '../dialog-shell';
 import {
-  PRESET_EDITOR_DIALOG_WIDTH,
   PRESET_EDITOR_INSPECTOR_STYLE,
   PREVIEW_FRAME_SWATCHES,
   PresetEditorPreviewStage,
@@ -203,7 +201,6 @@ function PresetEditorBody(props: {
   tagIds: string[];
 }) {
   const template = createStepBadgeTemplateFromSettings(props.settings);
-  const nameRef = useRef<HTMLInputElement>(null);
   const [backdrop, setBackdrop] = useState<PreviewBackdrop>('light');
   const [frameSwatch, setFrameSwatch] = useState(PREVIEW_FRAME_SWATCHES[0]!);
   const anchor = props.settings.anchor ?? 'top-left';
@@ -211,39 +208,15 @@ function PresetEditorBody(props: {
 
   return (
     <ProductModalBody compact className="space-y-3">
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-3">
-        <div className="min-w-0">
-          <label
-            className={[
-              'mb-1 block text-[13px] leading-[18px] font-normal',
-              'text-[var(--sniptale-color-text-secondary)]',
-            ].join(' ')}
-          >
-            {translate('highlighter.stepBadgePresets.editor.name')}
-          </label>
-          <div className="sniptale-text-value" data-framed="">
-            <ProductInput
-              ref={nameRef}
-              aria-label={translate('highlighter.stepBadgePresets.editor.name')}
-              placeholder={translate('highlighter.stepBadgePresets.editor.name')}
-              className="cursor-text"
-              maxLength={64}
-              style={{ cursor: 'text' }}
-              value={props.name}
-              onChange={(event) => props.setName(event.target.value)}
-            />
-            {props.name.length > 0 ? (
-              <InspectorFieldClear
-                label={translate('highlighter.stepBadgePresets.editor.name')}
-                target={nameRef}
-              />
-            ) : null}
-          </div>
-        </div>
-        <div className="min-w-0">
-          <AnnotationTemplateTagAssignment onChange={props.setTagIds} value={props.tagIds} />
-        </div>
-      </div>
+      <HighlighterPresetIdentityRow
+        inputClassName="cursor-text"
+        inputStyle={{ cursor: 'text' }}
+        name={props.name}
+        nameLabel={translate('highlighter.stepBadgePresets.editor.name')}
+        onNameChange={props.setName}
+        onTagIdsChange={props.setTagIds}
+        tagIds={props.tagIds}
+      />
       <div
         className="grid grid-cols-[240px_minmax(0,1fr)] items-start gap-4"
         data-ui="shared.step-badge-preset-editor.layout"
@@ -350,59 +323,21 @@ export function StepBadgePresetEditor(props: StepBadgePresetEditorProps) {
       />
     </OverflowHintScope>
   );
-  const resetProps = props.onReset ? { onReset: props.onReset } : {};
-
-  if (DialogContainer) {
-    return (
-      <DialogContainer
-        dialogClassName="sniptale-highlighter-preset-editor-dialog"
-        title={title}
-        onClose={props.onClose}
-        closeDisabled={props.isSaving}
-        hasUnsavedChanges={hasUnsavedChanges}
-        width={PRESET_EDITOR_DIALOG_WIDTH}
-      >
-        {({ requestClose }) => (
-          <>
-            {body}
-            <HighlighterPresetEditorFooter
-              cancelDisabled={props.isSaving}
-              resetLabel={translate('highlighter.stepBadgePresets.reset')}
-              isSaving={props.isSaving}
-              name={name}
-              onClose={requestClose}
-              {...resetProps}
-              onSave={save}
-            />
-          </>
-        )}
-      </DialogContainer>
-    );
-  }
-
   return (
-    <div ref={modalRootRef} style={{ display: 'contents' }}>
-      <ProductModal
-        dialogClassName="sniptale-highlighter-preset-editor-dialog"
-        isOpen
-        width={PRESET_EDITOR_DIALOG_WIDTH}
-        maxWidth="94vw"
-        maxHeight="88vh"
-        scrollable
-        onClose={props.onClose}
-      >
-        <ProductModalHeader compact title={title} onClose={props.onClose} />
-        {body}
-        <HighlighterPresetEditorFooter
-          resetLabel={translate('highlighter.stepBadgePresets.reset')}
-          isSaving={props.isSaving}
-          name={name}
-          onClose={props.onClose}
-          {...resetProps}
-          onSave={save}
-        />
-      </ProductModal>
-    </div>
+    <HighlighterPresetEditorDialogShell
+      body={body}
+      dialogContainer={DialogContainer}
+      hasUnsavedChanges={hasUnsavedChanges}
+      isSaving={props.isSaving}
+      maxHeight="88vh"
+      modalRootRef={modalRootRef}
+      name={name}
+      onClose={props.onClose}
+      onReset={props.onReset}
+      onSave={save}
+      resetLabel={translate('highlighter.stepBadgePresets.reset')}
+      title={title}
+    />
   );
 }
 

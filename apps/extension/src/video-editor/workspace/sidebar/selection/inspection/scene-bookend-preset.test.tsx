@@ -75,6 +75,20 @@ function click(text: string) {
   if (!target) throw new Error(`Missing ${text}`);
   act(() => target.click());
 }
+function stateChoice(label: string) {
+  const group = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find(
+    (g) =>
+      host.querySelector(`[id="${g.getAttribute('aria-labelledby') ?? ''}"]`)?.textContent === label
+  );
+  if (!group) throw new Error(`Missing ${label}`);
+  return group;
+}
+const toggleChoice = (label: string) =>
+  act(() =>
+    stateChoice(label)
+      .querySelector<HTMLButtonElement>('[role="radio"][aria-checked="false"]')!
+      .click()
+  );
 function render() {
   act(() => root.render(<Harness />));
 }
@@ -194,13 +208,13 @@ it('edits a retained media fade without changing current clips, scene edges or i
   click('videoEditor.sidebar.bookendChooseImage');
   click('Card');
   const before = useVideoEditorStore.getState().project!;
-  click('gallery.videoReview.presentationFadeIn');
+  toggleChoice('gallery.videoReview.presentationFadeIn');
   const enabled = useVideoEditorStore.getState().project!;
   expect(enabled.bookendPresets!.intro.edgeControl?.media.enabled).toBe(true);
   expect(enabled.clips).toEqual(before.clips);
   expect(enabled.sceneEdges).toEqual(before.sceneEdges);
   const plain = enabled.bookendPresets!.intro.edgeControl!.plain;
-  click('gallery.videoReview.presentationAudioFade');
+  toggleChoice('gallery.videoReview.presentationAudioFade');
   const after = useVideoEditorStore.getState().project!;
   expect(after.bookendPresets!.intro.edgeControl?.media.audioFade).toBe(true);
   expect(after.bookendPresets!.intro.edgeControl?.plain).toEqual(plain);
@@ -225,12 +239,13 @@ it('shows the inherited active edge for a Native preset without an independent f
   click('gallery.videoReview.presentationImage');
   click('videoEditor.sidebar.bookendChooseImage');
   click('Card');
-  const control = host.querySelector(
-    '[role="switch"][aria-label="gallery.videoReview.presentationFadeIn"]'
-  );
-  expect(control?.getAttribute('aria-checked')).toBe('true');
+  expect(
+    stateChoice('gallery.videoReview.presentationFadeIn')
+      .querySelector('[role="radio"][aria-label="shared.ui.stateChoice.on"]')
+      ?.getAttribute('aria-checked')
+  ).toBe('true');
   expect(useVideoEditorStore.getState().project!.bookendPresets!.intro.edgeControl).toBeUndefined();
-  click('gallery.videoReview.presentationAudioFade');
+  toggleChoice('gallery.videoReview.presentationAudioFade');
   const current = useVideoEditorStore.getState().project!;
   expect(current.bookendPresets!.intro.edgeControl?.plain).toEqual(fade);
   expect(current.bookendPresets!.intro.edgeControl?.media).toEqual({ ...fade, audioFade: false });

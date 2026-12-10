@@ -335,6 +335,17 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
     ],
   },
   {
+    owner: 'shared-db-review-workspace-index-projection',
+    productionFile:
+      'apps/extension/src/composition/persistence/review-workspaces/index-projection.ts',
+    reason:
+      'Review workspace index projections run through the native indexed-row projection wrapper, ' +
+      'which enforces serialized write abort and queued-read refusal semantics.',
+    testFiles: [
+      'apps/extension/src/composition/persistence/infrastructure/indexed-db/indexed-row-projections.test.ts',
+    ],
+  },
+  {
     owner: 'shared-db-draft-candidate-selection',
     productionFile: 'apps/extension/src/composition/persistence/library-lifecycle/cleanup.ts',
     reason:

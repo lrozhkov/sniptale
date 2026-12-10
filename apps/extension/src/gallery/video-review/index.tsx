@@ -337,25 +337,39 @@ function sameTimelineEffectSnapshots(
   return true;
 }
 
+function sameOwnFields<T extends object>(
+  previous: T,
+  next: T,
+  compareKey?: (key: string) => boolean | undefined
+): boolean {
+  if (previous === next) return true;
+  const prevKeys = Object.keys(previous);
+  const nextKeys = Object.keys(next);
+  if (prevKeys.length !== nextKeys.length) return false;
+  for (const key of nextKeys) {
+    const custom = compareKey?.(key);
+    if (custom !== undefined) {
+      if (!custom) return false;
+      continue;
+    }
+    if (!Object.is(Reflect.get(previous, key), Reflect.get(next, key))) return false;
+  }
+  return true;
+}
+
 /** Retains the previous advanced projection when only geometry-independent annotation controls changed. */
 function retainTimelineAdvanced(
   previous: QuickEditAdvancedState | null,
   next: QuickEditAdvancedState
 ): QuickEditAdvancedState {
   if (!previous) return next;
-  if (previous === next) return previous;
-  const prevKeys = Object.keys(previous);
-  const nextKeys = Object.keys(next);
-  if (prevKeys.length !== nextKeys.length) return next;
-  for (const key of nextKeys) {
-    if (key === 'annotationEffects') {
-      if (!sameTimelineAnnotationEffects(previous.annotationEffects, next.annotationEffects))
-        return next;
-      continue;
-    }
-    if (!Object.is(Reflect.get(previous, key), Reflect.get(next, key))) return next;
-  }
-  return previous;
+  return sameOwnFields(previous, next, (key) =>
+    key === 'annotationEffects'
+      ? sameTimelineAnnotationEffects(previous.annotationEffects, next.annotationEffects)
+      : undefined
+  )
+    ? previous
+    : next;
 }
 
 /** Retains the previous advanced projection when only unrelated lane visibility flags changed. */
@@ -366,19 +380,9 @@ function retainInspectorAdvanced(
 ): QuickEditAdvancedState {
   if (!previous) return next;
   if (previous === next) return previous;
-  const prevKeys = Object.keys(previous);
-  const nextKeys = Object.keys(next);
-  if (prevKeys.length !== nextKeys.length) return next;
-  for (const key of nextKeys) {
-    if (key === 'ui') continue;
-    if (!Object.is(Reflect.get(previous, key), Reflect.get(next, key))) return next;
-  }
-  const prevUiKeys = Object.keys(previous.ui);
-  const nextUiKeys = Object.keys(next.ui);
-  if (prevUiKeys.length !== nextUiKeys.length) return next;
-  for (const key of nextUiKeys) {
-    if (key === 'tracks') continue;
-    if (!Object.is(Reflect.get(previous.ui, key), Reflect.get(next.ui, key))) return next;
+  if (!sameOwnFields(previous, next, (key) => (key === 'ui' ? true : undefined))) return next;
+  if (!sameOwnFields(previous.ui, next.ui, (key) => (key === 'tracks' ? true : undefined))) {
+    return next;
   }
   if (
     inspectorTrack !== 'source' &&

@@ -180,183 +180,187 @@ describe('dev-surface-content-ai', () => {
     expect(emptyRemember.success).toBe(false);
   });
 
-  it('runs inline text rewrite over CONTENT_TEXT_PORT_NAME with proof verification, error, empty, and cancellation', async () => {
-    const controller = createContentDevAiRuntimeController({
-      scenario: 'success',
-      timing: {
-        successDelayMs: 10,
-        slowDelayMs: 180,
-        errorDelayMs: 10,
-        slowProgressIntervalMs: 30,
-      },
-    });
-    const otherPort = { name: 'other-port' } as chrome.runtime.Port;
-    const baseConnect = vi.fn(() => otherPort);
-    const host = { chrome: { runtime: { connect: baseConnect } } };
-
-    installContentDevAiTextPortMock(() => controller, host);
-    installContentDevAiTextPortMock(() => controller, host);
-
-    expect(host.chrome.runtime.connect({ name: 'other-port' })).toBe(otherPort);
-    expect(baseConnect).toHaveBeenCalledOnce();
-
-    const bootstrap = await readBootstrap(controller);
-    const model = bootstrap.models[0]!;
-    const provider = bootstrap.providers[0]!;
-
-    // 1. Success scenario
-    const sourceText = 'Checkout API latency is 42 ms';
-    const successSession = await issueTextSession(controller, sourceText);
-    const successPort = host.chrome.runtime.connect({ name: CONTENT_TEXT_PORT_NAME });
-    const successEvents: ContentTextServerMessage[] = [];
-    successPort.onMessage.addListener((raw) => {
-      const parsed = parseContentTextServerMessage(raw);
-      expect(parsed).not.toBeNull();
-      if (parsed) successEvents.push(parsed);
-    });
-
-    const successRequestId = '10000000-0000-4000-8000-000000000001';
-    successPort.postMessage({
-      type: 'start',
-      requestId: successRequestId,
-      text: sourceText,
-      prompt: 'Anonymize numbers',
-      modelId: model.id,
-      approvedProviderId: provider.id,
-      approvedDestination: provider.destinationBinding!,
-      approvedModelCode: model.modelCode,
-      llmSessionToken: successSession.token,
-      privacyProof: successSession.privacyProof,
-    });
-
-    await vi.waitFor(() => {
-      expect(successEvents).toHaveLength(2);
-    });
-    expect(successEvents).toEqual([
-      { type: 'progress', requestId: successRequestId },
-      {
-        type: 'result',
-        requestId: successRequestId,
-        text: synthesizeContentDevAiText(sourceText, 'Anonymize numbers'),
-      },
-    ]);
-    successPort.disconnect();
-
-    // 2. Slow scenario + cancellation prevents late result emission
-    controller.setScenario('slow');
-    const slowSession = await issueTextSession(controller, sourceText);
-    const slowPort = host.chrome.runtime.connect({ name: CONTENT_TEXT_PORT_NAME });
-    const slowEvents: ContentTextServerMessage[] = [];
-    slowPort.onMessage.addListener((raw) => {
-      const parsed = parseContentTextServerMessage(raw);
-      expect(parsed).not.toBeNull();
-      if (parsed) slowEvents.push(parsed);
-    });
-
-    const slowRequestId = '10000000-0000-4000-8000-000000000002';
-    slowPort.postMessage({
-      type: 'start',
-      requestId: slowRequestId,
-      text: sourceText,
-      prompt: 'Make it formal',
-      modelId: model.id,
-      approvedProviderId: provider.id,
-      approvedDestination: provider.destinationBinding!,
-      approvedModelCode: model.modelCode,
-      llmSessionToken: slowSession.token,
-      privacyProof: slowSession.privacyProof,
-    });
-
-    await vi.waitFor(() => {
-      expect(slowEvents.length).toBeGreaterThanOrEqual(2);
-    });
-    expect(slowEvents.every((event) => event.type === 'progress')).toBe(true);
-
-    slowPort.postMessage({ type: 'cancel', requestId: slowRequestId });
-    await vi.waitFor(() => {
-      expect(slowEvents[slowEvents.length - 1]).toEqual({
-        type: 'failure',
-        requestId: slowRequestId,
-        code: 'cancelled',
+  it(
+    'runs inline text rewrite over CONTENT_TEXT_PORT_NAME with proof verification, ' +
+      'error, empty, and cancellation',
+    async () => {
+      const controller = createContentDevAiRuntimeController({
+        scenario: 'success',
+        timing: {
+          successDelayMs: 10,
+          slowDelayMs: 180,
+          errorDelayMs: 10,
+          slowProgressIntervalMs: 30,
+        },
       });
-    });
-    await new Promise((resolve) => setTimeout(resolve, 220));
-    expect(slowEvents.some((event) => event.type === 'result')).toBe(false);
-    expect(controller.getState().cancelledCount).toBe(1);
-    slowPort.disconnect();
+      const otherPort = { name: 'other-port' } as chrome.runtime.Port;
+      const baseConnect = vi.fn(() => otherPort);
+      const host = { chrome: { runtime: { connect: baseConnect } } };
 
-    // 3. Error scenario
-    controller.setScenario('error');
-    const errorSession = await issueTextSession(controller, sourceText);
-    const errorPort = host.chrome.runtime.connect({ name: CONTENT_TEXT_PORT_NAME });
-    const errorEvents: ContentTextServerMessage[] = [];
-    errorPort.onMessage.addListener((raw) => {
-      const parsed = parseContentTextServerMessage(raw);
-      if (parsed) errorEvents.push(parsed);
-    });
+      installContentDevAiTextPortMock(() => controller, host);
+      installContentDevAiTextPortMock(() => controller, host);
 
-    const errorRequestId = '10000000-0000-4000-8000-000000000003';
-    errorPort.postMessage({
-      type: 'start',
-      requestId: errorRequestId,
-      text: sourceText,
-      prompt: 'Rewrite text',
-      modelId: model.id,
-      approvedProviderId: provider.id,
-      approvedDestination: provider.destinationBinding!,
-      approvedModelCode: model.modelCode,
-      llmSessionToken: errorSession.token,
-      privacyProof: errorSession.privacyProof,
-    });
-    await vi.waitFor(() => {
-      expect(errorEvents).toHaveLength(2);
-    });
-    expect(errorEvents).toEqual([
-      { type: 'progress', requestId: errorRequestId },
-      {
-        type: 'failure',
+      expect(host.chrome.runtime.connect({ name: 'other-port' })).toBe(otherPort);
+      expect(baseConnect).toHaveBeenCalledOnce();
+
+      const bootstrap = await readBootstrap(controller);
+      const model = bootstrap.models[0]!;
+      const provider = bootstrap.providers[0]!;
+
+      // 1. Success scenario
+      const sourceText = 'Checkout API latency is 42 ms';
+      const successSession = await issueTextSession(controller, sourceText);
+      const successPort = host.chrome.runtime.connect({ name: CONTENT_TEXT_PORT_NAME });
+      const successEvents: ContentTextServerMessage[] = [];
+      successPort.onMessage.addListener((raw) => {
+        const parsed = parseContentTextServerMessage(raw);
+        expect(parsed).not.toBeNull();
+        if (parsed) successEvents.push(parsed);
+      });
+
+      const successRequestId = '10000000-0000-4000-8000-000000000001';
+      successPort.postMessage({
+        type: 'start',
+        requestId: successRequestId,
+        text: sourceText,
+        prompt: 'Anonymize numbers',
+        modelId: model.id,
+        approvedProviderId: provider.id,
+        approvedDestination: provider.destinationBinding!,
+        approvedModelCode: model.modelCode,
+        llmSessionToken: successSession.token,
+        privacyProof: successSession.privacyProof,
+      });
+
+      await vi.waitFor(() => {
+        expect(successEvents).toHaveLength(2);
+      });
+      expect(successEvents).toEqual([
+        { type: 'progress', requestId: successRequestId },
+        {
+          type: 'result',
+          requestId: successRequestId,
+          text: synthesizeContentDevAiText(sourceText, 'Anonymize numbers'),
+        },
+      ]);
+      successPort.disconnect();
+
+      // 2. Slow scenario + cancellation prevents late result emission
+      controller.setScenario('slow');
+      const slowSession = await issueTextSession(controller, sourceText);
+      const slowPort = host.chrome.runtime.connect({ name: CONTENT_TEXT_PORT_NAME });
+      const slowEvents: ContentTextServerMessage[] = [];
+      slowPort.onMessage.addListener((raw) => {
+        const parsed = parseContentTextServerMessage(raw);
+        expect(parsed).not.toBeNull();
+        if (parsed) slowEvents.push(parsed);
+      });
+
+      const slowRequestId = '10000000-0000-4000-8000-000000000002';
+      slowPort.postMessage({
+        type: 'start',
+        requestId: slowRequestId,
+        text: sourceText,
+        prompt: 'Make it formal',
+        modelId: model.id,
+        approvedProviderId: provider.id,
+        approvedDestination: provider.destinationBinding!,
+        approvedModelCode: model.modelCode,
+        llmSessionToken: slowSession.token,
+        privacyProof: slowSession.privacyProof,
+      });
+
+      await vi.waitFor(() => {
+        expect(slowEvents.length).toBeGreaterThanOrEqual(2);
+      });
+      expect(slowEvents.every((event) => event.type === 'progress')).toBe(true);
+
+      slowPort.postMessage({ type: 'cancel', requestId: slowRequestId });
+      await vi.waitFor(() => {
+        expect(slowEvents[slowEvents.length - 1]).toEqual({
+          type: 'failure',
+          requestId: slowRequestId,
+          code: 'cancelled',
+        });
+      });
+      await new Promise((resolve) => setTimeout(resolve, 220));
+      expect(slowEvents.some((event) => event.type === 'result')).toBe(false);
+      expect(controller.getState().cancelledCount).toBe(1);
+      slowPort.disconnect();
+
+      // 3. Error scenario
+      controller.setScenario('error');
+      const errorSession = await issueTextSession(controller, sourceText);
+      const errorPort = host.chrome.runtime.connect({ name: CONTENT_TEXT_PORT_NAME });
+      const errorEvents: ContentTextServerMessage[] = [];
+      errorPort.onMessage.addListener((raw) => {
+        const parsed = parseContentTextServerMessage(raw);
+        if (parsed) errorEvents.push(parsed);
+      });
+
+      const errorRequestId = '10000000-0000-4000-8000-000000000003';
+      errorPort.postMessage({
+        type: 'start',
         requestId: errorRequestId,
-        code: 'provider-failed',
-        failureReason: 'service-error',
-      },
-    ]);
-    errorPort.disconnect();
+        text: sourceText,
+        prompt: 'Rewrite text',
+        modelId: model.id,
+        approvedProviderId: provider.id,
+        approvedDestination: provider.destinationBinding!,
+        approvedModelCode: model.modelCode,
+        llmSessionToken: errorSession.token,
+        privacyProof: errorSession.privacyProof,
+      });
+      await vi.waitFor(() => {
+        expect(errorEvents).toHaveLength(2);
+      });
+      expect(errorEvents).toEqual([
+        { type: 'progress', requestId: errorRequestId },
+        {
+          type: 'failure',
+          requestId: errorRequestId,
+          code: 'provider-failed',
+          failureReason: 'service-error',
+        },
+      ]);
+      errorPort.disconnect();
 
-    // 4. Empty scenario
-    controller.setScenario('empty');
-    const emptySession = await issueTextSession(controller, sourceText);
-    const emptyPort = host.chrome.runtime.connect({ name: CONTENT_TEXT_PORT_NAME });
-    const emptyEvents: ContentTextServerMessage[] = [];
-    emptyPort.onMessage.addListener((raw) => {
-      const parsed = parseContentTextServerMessage(raw);
-      if (parsed) emptyEvents.push(parsed);
-    });
+      // 4. Empty scenario
+      controller.setScenario('empty');
+      const emptySession = await issueTextSession(controller, sourceText);
+      const emptyPort = host.chrome.runtime.connect({ name: CONTENT_TEXT_PORT_NAME });
+      const emptyEvents: ContentTextServerMessage[] = [];
+      emptyPort.onMessage.addListener((raw) => {
+        const parsed = parseContentTextServerMessage(raw);
+        if (parsed) emptyEvents.push(parsed);
+      });
 
-    const emptyRequestId = '10000000-0000-4000-8000-000000000004';
-    emptyPort.postMessage({
-      type: 'start',
-      requestId: emptyRequestId,
-      text: sourceText,
-      prompt: 'Rewrite text',
-      modelId: model.id,
-      approvedProviderId: provider.id,
-      approvedDestination: provider.destinationBinding!,
-      approvedModelCode: model.modelCode,
-      llmSessionToken: emptySession.token,
-      privacyProof: emptySession.privacyProof,
-    });
-    await vi.waitFor(() => {
-      expect(emptyEvents).toHaveLength(1);
-    });
-    expect(emptyEvents).toEqual([
-      {
-        type: 'failure',
+      const emptyRequestId = '10000000-0000-4000-8000-000000000004';
+      emptyPort.postMessage({
+        type: 'start',
         requestId: emptyRequestId,
-        code: 'model-unavailable',
-      },
-    ]);
-    emptyPort.disconnect();
-  });
+        text: sourceText,
+        prompt: 'Rewrite text',
+        modelId: model.id,
+        approvedProviderId: provider.id,
+        approvedDestination: provider.destinationBinding!,
+        approvedModelCode: model.modelCode,
+        llmSessionToken: emptySession.token,
+        privacyProof: emptySession.privacyProof,
+      });
+      await vi.waitFor(() => {
+        expect(emptyEvents).toHaveLength(1);
+      });
+      expect(emptyEvents).toEqual([
+        {
+          type: 'failure',
+          requestId: emptyRequestId,
+          code: 'model-unavailable',
+        },
+      ]);
+      emptyPort.disconnect();
+    }
+  );
 
   it('refuses replayed session tokens, tampered payload hashes, and non-user-initiated proofs', async () => {
     const controller = createContentDevAiRuntimeController({

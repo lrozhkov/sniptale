@@ -57,6 +57,25 @@ function computeVisibleRange(
   };
 }
 
+function scrollRowIntoView(
+  container: HTMLDivElement,
+  index: number,
+  viewHeight: number,
+  itemCount: number,
+  syncRange: (scrollTop: number, viewportHeight: number, totalItems: number) => void
+): void {
+  const itemTop = index * FEEDBACK_ROW_HEIGHT;
+  const itemBottom = itemTop + FEEDBACK_ROW_HEIGHT;
+  if (itemTop < container.scrollTop) {
+    container.scrollTop = itemTop;
+    syncRange(itemTop, viewHeight, itemCount);
+  } else if (itemBottom > container.scrollTop + viewHeight) {
+    const nextScroll = itemBottom - viewHeight;
+    container.scrollTop = nextScroll;
+    syncRange(nextScroll, viewHeight, itemCount);
+  }
+}
+
 interface FeedbackRowProps {
   item: FeedbackListItem;
   index: number;
@@ -461,17 +480,13 @@ export function FeedbackList(props: {
       return;
     }
 
-    const itemTop = targetIndex * FEEDBACK_ROW_HEIGHT;
-    const itemBottom = itemTop + FEEDBACK_ROW_HEIGHT;
-    const viewHeight = viewportHeightRef.current;
-    if (itemTop < container.scrollTop) {
-      container.scrollTop = itemTop;
-      syncRange(itemTop, viewHeight, visibleItems.length);
-    } else if (itemBottom > container.scrollTop + viewHeight) {
-      const nextScroll = itemBottom - viewHeight;
-      container.scrollTop = nextScroll;
-      syncRange(nextScroll, viewHeight, visibleItems.length);
-    }
+    scrollRowIntoView(
+      container,
+      targetIndex,
+      viewportHeightRef.current,
+      visibleItems.length,
+      syncRange
+    );
   }, [visibleItems, range.start, range.end, props.pending, focusRestoreTick, syncRange]);
 
   // Clear active highlight if the selected record was removed.
@@ -604,17 +619,13 @@ export function FeedbackList(props: {
 
       event.preventDefault();
       if (container) {
-        const itemTop = nextIndex * FEEDBACK_ROW_HEIGHT;
-        const itemBottom = itemTop + FEEDBACK_ROW_HEIGHT;
-        const viewHeight = viewportHeightRef.current;
-        if (itemTop < container.scrollTop) {
-          container.scrollTop = itemTop;
-          syncRange(itemTop, viewHeight, visibleItems.length);
-        } else if (itemBottom > container.scrollTop + viewHeight) {
-          const nextScroll = itemBottom - viewHeight;
-          container.scrollTop = nextScroll;
-          syncRange(nextScroll, viewHeight, visibleItems.length);
-        }
+        scrollRowIntoView(
+          container,
+          nextIndex,
+          viewportHeightRef.current,
+          visibleItems.length,
+          syncRange
+        );
       }
       const directButton = listRef.current?.querySelector<HTMLButtonElement>(
         `[data-index="${nextIndex}"] [data-feedback-row-open="true"]`

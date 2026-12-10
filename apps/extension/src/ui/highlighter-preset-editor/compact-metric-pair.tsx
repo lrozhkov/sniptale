@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react';
+import { translate } from '../../platform/i18n';
+import { OpacityField } from '../compact-inspector-controls/inspector-numeric-fields';
 import { useInspectorLayout } from '../compact-inspector-controls/layout';
 import { TextWithOverflowHint } from '../compact-inspector-controls/overflow-hint';
 
@@ -58,5 +60,32 @@ export function CompactMetricPair(props: CompactMetricPairProps) {
       <CompactMetricCell item={props.first} slot="first" />
       <CompactMetricCell item={props.second} slot="second" />
     </div>
+  );
+}
+
+export function CompactMetricScrubField(props: {
+  label: string;
+  max: number;
+  min: number;
+  onChange: (value: number) => void;
+  unit: '%' | 'px';
+  value: number;
+}) {
+  return (
+    <OpacityField
+      copy={{
+        apply: translate('common.actions.save'),
+        editOpacity: props.label,
+        invalid: (max, min) => `${props.label} (${min}–${max})`,
+      }}
+      label={props.label}
+      max={props.max}
+      min={props.min}
+      onChange={props.onChange}
+      onPreview={props.onChange}
+      step={1}
+      unit={props.unit}
+      value={props.value}
+    />
   );
 }

@@ -30,17 +30,19 @@ function tokenizeShadow(value: string): string[] | null {
   const tokens: string[] = [];
   let start = 0;
   let depth = 0;
-  for (let i = 0; i <= value.length; i++) {
-    const character = value[i];
+  for (let i = 0; i < value.length; i++) {
+    const character = value[i]!;
     if (character === '(') depth += 1;
     if (character === ')') depth -= 1;
     if (depth < 0 || (depth === 0 && character === ',')) return null;
-    if (depth === 0 && (character === undefined || character.trim() === '')) {
+    if (depth === 0 && character.trim() === '') {
       if (i > start) tokens.push(value.slice(start, i));
       start = i + 1;
     }
   }
-  return depth === 0 ? tokens : null;
+  if (depth !== 0) return null;
+  if (value.length > start) tokens.push(value.slice(start));
+  return tokens;
 }
 
 function isLengthToken(token: string): boolean {

@@ -86,6 +86,12 @@ export function GuideActionMenu({
   const focusMenu = useRef(false);
   const id = useId();
   const theme = useResolvedPortalTheme(containerRef.current);
+  const hover = useGuideMenuHover(openOnHover, disabled, menuRef, setOpen);
+  const close = () => {
+    hover.cancel();
+    setOpen(false);
+    trigger.current?.focus();
+  };
   const { portalStyle } = useGlassSelectOverlay({
     portal: true,
     isOpen: open,
@@ -93,13 +99,8 @@ export function GuideActionMenu({
     containerRef,
     menuRef,
     menuWidth: 232,
+    onEscapeDismiss: close,
   });
-  const hover = useGuideMenuHover(openOnHover, disabled, menuRef, setOpen);
-  const close = () => {
-    hover.cancel();
-    setOpen(false);
-    trigger.current?.focus();
-  };
   useEffect(() => {
     if (open && focusMenu.current)
       menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();

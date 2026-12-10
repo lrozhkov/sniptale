@@ -1,9 +1,7 @@
 import { useRef, useState } from 'react';
 import { normalizePageLaunchPreferences } from '../../../../contracts/page-launch';
-import {
-  buildSettingsRouteUrl,
-  type SettingsRoute,
-} from '../../../../platform/navigation/extension-pages/settings-route/codec';
+import type { SettingsRoute } from '../../../../platform/navigation/extension-pages/settings-route/codec';
+import { getSettingsRouteHref, navigateWithinSettings } from '../../../runtime/route-navigation';
 import {
   SettingsGroup,
   SettingsStateChoice,
@@ -23,17 +21,6 @@ function getDeleteActionMessage(name: string | undefined): string {
     translate('settings.quickActions.deleteActionMessagePrefix'),
     `"${name ?? ''}"${translate('settings.quickActions.deleteActionMessageSuffix')}`,
   ].join(' ');
-}
-
-function getRouteHref(route: SettingsRoute): string {
-  const url = buildSettingsRouteUrl(globalThis.location.href, route);
-  return `${url.search}${url.hash}`;
-}
-
-function navigateWithinSettings(route: SettingsRoute) {
-  const nextUrl = buildSettingsRouteUrl(globalThis.location.href, route);
-  globalThis.history.pushState(null, '', nextUrl);
-  globalThis.dispatchEvent(new PopStateEvent('popstate'));
 }
 
 type QuickActionsPlacementKey = 'quickActionsPopup' | 'quickActionsCorner';
@@ -121,7 +108,7 @@ export function QuickActionsSection() {
             {translate('settings.appearance.pageLauncher')}:{' '}
             {translate('shared.ui.stateChoice.off')}.{' '}
             <a
-              href={getRouteHref(interfaceRoute)}
+              href={getSettingsRouteHref(interfaceRoute)}
               className="text-[var(--sniptale-color-text-primary)] underline underline-offset-2 hover:opacity-80"
               onClick={(event) => {
                 if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

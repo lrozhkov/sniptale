@@ -246,6 +246,25 @@ class ReviewSessionRuntimeOwner {
     }
     this.publish();
   }
+  private syncDeferredLocalChangesAndRestore(resetMarkers = false) {
+    const local = this.ports.annotations.captureSnapshot();
+    const merged = this.controller.sync(
+      this.currentPage,
+      local,
+      undefined,
+      this.ports.pageTitle?.()
+    );
+    this.deferredChanged = false;
+    this.restorePage(resetMarkers);
+    if (merged) void this.persistence.persist().catch(() => undefined);
+  }
+  private restoreOrSyncDeferredLocalChanges(resetMarkers = false) {
+    if (this.deferredChanged) {
+      this.syncDeferredLocalChangesAndRestore(resetMarkers);
+    } else {
+      this.restorePage(resetMarkers);
+    }
+  }
   private restoreMode() {
     const previous = this.applying;
     this.applying = true;
@@ -528,20 +547,7 @@ class ReviewSessionRuntimeOwner {
         await this.persistence.persist();
       } catch (error) {
         this.controller.restoreRollback(rollback);
-        if (this.deferredChanged) {
-          const local = this.ports.annotations.captureSnapshot();
-          const merged = this.controller.sync(
-            this.currentPage,
-            local,
-            undefined,
-            this.ports.pageTitle?.()
-          );
-          this.deferredChanged = false;
-          this.restorePage();
-          if (merged) void this.persistence.persist().catch(() => undefined);
-        } else {
-          this.restorePage();
-        }
+        this.restoreOrSyncDeferredLocalChanges();
         throw error;
       }
     });
@@ -552,20 +558,7 @@ class ReviewSessionRuntimeOwner {
       this.publish();
       try {
         await this.persistence.persist();
-        if (this.deferredChanged) {
-          const local = this.ports.annotations.captureSnapshot();
-          const merged = this.controller.sync(
-            this.currentPage,
-            local,
-            undefined,
-            this.ports.pageTitle?.()
-          );
-          this.deferredChanged = false;
-          this.restorePage();
-          if (merged) void this.persistence.persist().catch(() => undefined);
-        } else {
-          this.restorePage();
-        }
+        this.restoreOrSyncDeferredLocalChanges();
       } catch (error) {
         this.controller.restoreRollback(rollback);
         this.publish();
@@ -635,16 +628,7 @@ class ReviewSessionRuntimeOwner {
           const hadInterveningMutation =
             this.deferredChanged || (Boolean(localTransaction) && !sessionRolledBack);
           if (hadInterveningMutation) {
-            const local = this.ports.annotations.captureSnapshot();
-            const merged = this.controller.sync(
-              this.currentPage,
-              local,
-              undefined,
-              this.ports.pageTitle?.()
-            );
-            this.deferredChanged = false;
-            this.restorePage();
-            if (merged) void this.persistence.persist().catch(() => undefined);
+            this.syncDeferredLocalChangesAndRestore();
           } else if (!localTransaction) {
             this.restorePage();
           } else {
@@ -672,20 +656,7 @@ class ReviewSessionRuntimeOwner {
         try {
           localTransaction?.commit();
           if (!localTransaction && !this.ports.annotations.clearAllDesignReview) {
-            if (this.deferredChanged) {
-              const local = this.ports.annotations.captureSnapshot();
-              const merged = this.controller.sync(
-                this.currentPage,
-                local,
-                undefined,
-                this.ports.pageTitle?.()
-              );
-              this.deferredChanged = false;
-              this.restorePage(true);
-              if (merged) void this.persistence.persist().catch(() => undefined);
-            } else {
-              this.restorePage(true);
-            }
+            this.restoreOrSyncDeferredLocalChanges(true);
           }
         } catch {
           // Abandon local history gracefully without resurrecting server-cleared data or reapplying stale state.

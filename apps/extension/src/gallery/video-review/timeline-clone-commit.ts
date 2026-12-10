@@ -13,6 +13,16 @@ import { simpleEditConflictMessageKey } from './use-edits';
 import type { LoadedReview } from './use-session';
 import { cloneReviewTimelineSelection } from './timeline-clone';
 
+/** Ordered timeline mutation commands shared by single- and multi-selection inspectors. */
+export type ReviewTimelineMutationCommands = {
+  session: LoadedReview['session'];
+  run(action: () => Promise<unknown>): Promise<unknown>;
+  drainAdvanced?: (() => Promise<void>) | undefined;
+  flushAdvanced(): Promise<void>;
+  canStart(): boolean;
+  setMessage(message: string): void;
+};
+
 /** Publishes a completed clone plan through the existing ordered session command owner. */
 async function commitReviewTimelineClonePlan(
   session: { commit(operation: ReviewOperation): Promise<unknown> },

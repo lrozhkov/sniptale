@@ -167,6 +167,36 @@ function createVerifiedBlobStream(
   };
 }
 
+async function pipeVerifiedBackupChunks(
+  source: Pick<Awaited<ReturnType<typeof openArchiveRootObjectSource>>, 'pipeTo'>,
+  expectedSize: number,
+  onChunk: (copy: Uint8Array<ArrayBuffer>) => void | Promise<void>,
+  signal?: AbortSignal
+): Promise<string> {
+  const digest = createHash.create();
+  let bytes = 0;
+  await source.pipeTo(
+    new WritableStream<Uint8Array>({
+      async write(chunk) {
+        signal?.throwIfAborted();
+        if (!(chunk instanceof Uint8Array))
+          throw new Error('Media backup object source emitted invalid bytes.');
+        bytes += chunk.byteLength;
+        if (!Number.isSafeInteger(bytes) || bytes > expectedSize)
+          throw new Error('Media backup object source size changed.');
+        const copy = new Uint8Array(chunk.byteLength);
+        copy.set(chunk);
+        digest.update(copy);
+        await onChunk(copy);
+      },
+    }),
+    signal
+  );
+  signal?.throwIfAborted();
+  if (bytes !== expectedSize) throw new Error('Media backup shared object size does not match.');
+  return Array.from(digest.digest(), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 /** Materializes one object in a single verified pass so unstable sources are never reopened. */
 async function snapshotBackupObject(
   object: ArchiveRootObjectSource,
@@ -188,34 +218,22 @@ async function snapshotBackupObject(
     } catch (error) {
       throw new BackupSnapshotStorageError(error);
     }
-    const digest = createHash.create();
-    let bytes = 0;
     let storageError: unknown = null;
+    let sha256: string;
     try {
-      await source.pipeTo(
-        new WritableStream<Uint8Array>({
-          async write(chunk) {
-            signal?.throwIfAborted();
-            if (!(chunk instanceof Uint8Array))
-              throw new Error('Media backup object source emitted invalid bytes.');
-            bytes += chunk.byteLength;
-            if (!Number.isSafeInteger(bytes) || bytes > ref.size)
-              throw new Error('Media backup object source size changed.');
-            const copy = new Uint8Array(chunk.byteLength);
-            copy.set(chunk);
-            digest.update(copy);
-            try {
-              await writer.append(new Blob([copy.buffer], { type: ref.mimeType }));
-            } catch (error) {
-              storageError = error;
-              throw error;
-            }
-          },
-        }),
+      sha256 = await pipeVerifiedBackupChunks(
+        source,
+        ref.size,
+        async (copy) => {
+          try {
+            await writer.append(new Blob([copy.buffer], { type: ref.mimeType }));
+          } catch (error) {
+            storageError = error;
+            throw error;
+          }
+        },
         signal
       );
-      signal?.throwIfAborted();
-      if (bytes !== ref.size) throw new Error('Media backup shared object size does not match.');
     } catch (error) {
       const cleanupError = await abortOpfsSnapshotWriter(writer);
       if (storageError !== null) {
@@ -258,9 +276,6 @@ async function snapshotBackupObject(
           : error;
       throw new BackupSnapshotStorageError(cause);
     }
-    const sha256 = Array.from(digest.digest(), (byte) => byte.toString(16).padStart(2, '0')).join(
-      ''
-    );
     let disposed = false;
     let closed = false;
     let disposing: Promise<void> | null = null;
@@ -293,29 +308,15 @@ async function snapshotBackupObject(
     };
   }
 
-  const digest = createHash.create();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
-  let bytes = 0;
-  await source.pipeTo(
-    new WritableStream<Uint8Array>({
-      write(chunk) {
-        signal?.throwIfAborted();
-        if (!(chunk instanceof Uint8Array))
-          throw new Error('Media backup object source emitted invalid bytes.');
-        bytes += chunk.byteLength;
-        if (!Number.isSafeInteger(bytes) || bytes > ref.size)
-          throw new Error('Media backup object source size changed.');
-        const copy = new Uint8Array(chunk.byteLength);
-        copy.set(chunk);
-        digest.update(copy);
-        chunks.push(copy);
-      },
-    }),
+  const sha256 = await pipeVerifiedBackupChunks(
+    source,
+    ref.size,
+    (copy) => {
+      chunks.push(copy);
+    },
     signal
   );
-  signal?.throwIfAborted();
-  if (bytes !== ref.size) throw new Error('Media backup shared object size does not match.');
-  const sha256 = Array.from(digest.digest(), (byte) => byte.toString(16).padStart(2, '0')).join('');
   let blob: Blob | null = new Blob(chunks, { type: ref.mimeType });
   return {
     ref,

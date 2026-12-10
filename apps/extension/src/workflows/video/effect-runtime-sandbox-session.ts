@@ -181,13 +181,9 @@ export class EffectRuntimeSandboxSessionManager {
       this.modelPending
     )
       return;
-    if (Object.keys(command.inputFrames).length) {
-      closeEffectRuntimeBitmaps(command.inputFrames);
-      return Promise.resolve(createEffectRuntimeFailure(command, 'inputRejected'));
-    }
-    this.modelPending = true;
-    return this.withAdmission(
+    return this.runModelCommand(
       command,
+      'verify',
       () =>
         renderEffectRuntimeSandboxFrame(
           this.createRenderAuthority(),
@@ -195,11 +191,8 @@ export class EffectRuntimeSandboxSessionManager {
           'verifyModelInputs',
           signal
         ),
-      signal,
-      'verify'
-    ).finally(() => {
-      this.modelPending = false;
-    });
+      signal
+    );
   }
 
   /** Acknowledgements belong to this loaded broker, never to another physical owner. */
@@ -223,13 +216,9 @@ export class EffectRuntimeSandboxSessionManager {
       !this.isReusableIdle()
     )
       return;
-    if (Object.keys(command.inputFrames).length) {
-      closeEffectRuntimeBitmaps(command.inputFrames);
-      return Promise.resolve(createEffectRuntimeFailure(command, 'inputRejected'));
-    }
-    this.modelPending = true;
-    return this.withAdmission(
+    return this.runModelCommand(
       command,
+      'model',
       () =>
         renderEffectRuntimeSandboxFrame(
           this.createRenderAuthority(),
@@ -242,9 +231,22 @@ export class EffectRuntimeSandboxSessionManager {
             this.waitingRequests.length === 0 &&
             (canAuthorize?.() ?? true)
         ),
-      signal,
-      'model'
-    ).finally(() => {
+      signal
+    );
+  }
+
+  private runModelCommand<T extends EffectRuntimeCommandResult>(
+    command: EffectRuntimeRenderCommand,
+    admissionKind: 'verify' | 'model',
+    operation: () => Promise<T>,
+    signal?: AbortSignal
+  ): Promise<T | EffectRuntimeFrameFailure> {
+    if (Object.keys(command.inputFrames).length) {
+      closeEffectRuntimeBitmaps(command.inputFrames);
+      return Promise.resolve(createEffectRuntimeFailure(command, 'inputRejected'));
+    }
+    this.modelPending = true;
+    return this.withAdmission(command, operation, signal, admissionKind).finally(() => {
       this.modelPending = false;
     });
   }

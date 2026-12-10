@@ -75,6 +75,7 @@ function deepFreeze<T>(value: T, seen = new Set<object>()): T {
   }
   return Object.freeze(value);
 }
+export { deepFreeze as deepFreezeReviewWorkspaceValue };
 
 function createAdmittedWorkspaceSnapshot(workspace: VideoWorkspace): VideoWorkspace {
   const snapshot: VideoWorkspace = {

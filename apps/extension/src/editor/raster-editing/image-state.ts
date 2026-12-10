@@ -5,6 +5,7 @@ import {
   type EditorRasterState,
 } from '../../features/editor/document/raster-state';
 import { applyRasterTiles } from './pixel-history';
+import { dataUrlToBlob } from '../../platform/media-utils/data-url';
 import { decodePngRgba, encodePngRgba } from '../../platform/media-utils/png-codec';
 import {
   assertRasterSize,
@@ -40,10 +41,14 @@ function checkedMetadata(value: unknown): EditorRasterMetadata {
 
 async function imageBlob(source: string, signal?: AbortSignal): Promise<Blob> {
   signal?.throwIfAborted();
-  // All callers admit data URLs first. No network or object URL is accepted here.
-  const response = await fetch(source, signal ? { signal } : undefined);
-  if (!response.ok) throw new Error('Raster resource is unavailable');
-  return response.blob();
+  // Decode only admitted raster data URLs locally without any network request path.
+  if (!isImageDataUrl(source)) throw new Error('Invalid retained raster state');
+  try {
+    return await dataUrlToBlob(source, signal);
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw error;
+  }
 }
 
 function encodeRasterBase64(bytes: Uint8Array, signal?: AbortSignal): string {

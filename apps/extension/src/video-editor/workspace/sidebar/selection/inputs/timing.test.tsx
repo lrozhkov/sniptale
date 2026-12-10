@@ -204,10 +204,14 @@ async function verifyAudioControls() {
     })
   );
 
-  const muteToggle = container?.querySelector<HTMLButtonElement>(
-    'button[aria-pressed][aria-label]'
+  const muteToggle = [
+    ...(container?.querySelectorAll<HTMLButtonElement>('button[aria-pressed][aria-label]') ?? []),
+  ].find(
+    (b) =>
+      !b.closest('[data-ui="shared.ui.compact-inspector.segmented-row"]') ||
+      /mute|выключ|заглуш|без звука/i.test(b.getAttribute('aria-label') ?? '')
   );
-  expect(muteToggle).toBeNull();
+  expect(muteToggle).toBeUndefined();
   expect(onUpdateClipMuted).not.toHaveBeenCalled();
   expect(container?.querySelector('input[type="range"]')).not.toBeNull();
 }

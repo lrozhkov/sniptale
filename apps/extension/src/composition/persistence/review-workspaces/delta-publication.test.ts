@@ -1807,7 +1807,7 @@ it('deletes pre-existing on-disk op row when its pending batch replacement is tr
     expectedSourceAssetId: assetId,
     expectedDraftRevision: null,
     expectedGeneration: seeded.generation,
-    requestToken: 'attempt-replace-then-truncate-ord2',
+    requestToken: 'batch-step-1',
     delta: {
       kind: 'batch',
       steps: [
@@ -3656,7 +3656,7 @@ it('falls back under lock when compaction drops last effect ref and refuses corr
       expectedSourceAssetId: assetId,
       expectedDraftRevision: null,
       expectedGeneration: seededCorrupt.generation,
-      requestToken: 'attempt-corrupt-ordinal0-fx',
+      requestToken: 'corrupt-over-1',
       delta: {
         kind: 'append',
         operation: {

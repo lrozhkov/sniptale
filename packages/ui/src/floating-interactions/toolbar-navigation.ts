@@ -188,6 +188,46 @@ function resolveNextIndex(current: number, delta: number, length: number, loop: 
   return Math.max(0, Math.min(length - 1, next));
 }
 
+function resolveNavigableKeydownTarget(
+  event: KeyboardEvent,
+  container: HTMLElement
+): Element | null {
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return null;
+  const target = resolveEventElement(event);
+  if (!target || isWithinNestedOverlay(target, container)) return null;
+  if (isNativeKeyboardControl(target, container)) return null;
+  return target;
+}
+
+function resolveNavigableItemContext(
+  container: HTMLElement,
+  itemSelector: string,
+  target: Element
+): { currentIndex: number; items: HTMLElement[] } | null {
+  const items = getNavigableItems(container, itemSelector);
+  if (items.length === 0) return null;
+  const activeElement = getActiveElementInRoot(container);
+  const currentIndex = items.findIndex(
+    (item) => item === activeElement || item === target || item.contains(target)
+  );
+  return { currentIndex, items };
+}
+
+function resolveDirectionalItemIndex(
+  key: string,
+  currentIndex: number,
+  itemCount: number,
+  loop: boolean,
+  nextKey: string,
+  prevKey: string
+): number {
+  if (key === nextKey) return resolveNextIndex(currentIndex, 1, itemCount, loop);
+  if (key === prevKey) return resolveNextIndex(currentIndex, -1, itemCount, loop);
+  if (key === 'Home') return 0;
+  if (key === 'End') return itemCount - 1;
+  return -1;
+}
+
 function applyRovingTabIndex(items: HTMLElement[], activeItem: HTMLElement | null): void {
   if (items.length === 0) return;
   const resolvedActive =
@@ -266,19 +306,13 @@ export function useToolbarKeyboardNavigation(options: UseToolbarKeyboardNavigati
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
-      const target = resolveEventElement(event);
-      if (!target || isWithinNestedOverlay(target, container)) return;
-      if (isNativeKeyboardControl(target, container)) return;
+      const target = resolveNavigableKeydownTarget(event, container);
+      if (!target) return;
 
       const latest = latestRef.current;
-      const items = getNavigableItems(container, latest.itemSelector);
-      if (items.length === 0) return;
-
-      const activeElement = getActiveElementInRoot(container);
-      const currentIndex = items.findIndex(
-        (item) => item === activeElement || item === target || item.contains(target)
-      );
+      const context = resolveNavigableItemContext(container, latest.itemSelector, target);
+      if (!context) return;
+      const { currentIndex, items } = context;
       const currentItem = currentIndex >= 0 ? items[currentIndex] : null;
 
       const isHorizontal = latest.orientation === 'horizontal';
@@ -302,20 +336,15 @@ export function useToolbarKeyboardNavigation(options: UseToolbarKeyboardNavigati
         return;
       }
 
-      let targetIndex = -1;
-      if (event.key === nextKey) {
-        targetIndex = resolveNextIndex(currentIndex, 1, items.length, latest.loop);
-      } else if (event.key === prevKey) {
-        targetIndex = resolveNextIndex(currentIndex, -1, items.length, latest.loop);
-      } else if (event.key === 'Home') {
-        targetIndex = 0;
-      } else if (event.key === 'End') {
-        targetIndex = items.length - 1;
-      } else {
-        return;
-      }
-
-      const nextItem = items[targetIndex];
+      const targetIndex = resolveDirectionalItemIndex(
+        event.key,
+        currentIndex,
+        items.length,
+        latest.loop,
+        nextKey,
+        prevKey
+      );
+      const nextItem = targetIndex >= 0 ? items[targetIndex] : undefined;
       if (!nextItem) return;
       event.preventDefault();
       activeItemRef.current = nextItem;
@@ -374,10 +403,8 @@ export function useMenuKeyboardNavigation(options: UseMenuKeyboardNavigationOpti
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
-      const target = resolveEventElement(event);
-      if (!target || isWithinNestedOverlay(target, container)) return;
-      if (isNativeKeyboardControl(target, container)) return;
+      const target = resolveNavigableKeydownTarget(event, container);
+      if (!target) return;
 
       if (event.key === 'Tab') {
         latestRef.current.onTabOut?.(event);
@@ -385,28 +412,18 @@ export function useMenuKeyboardNavigation(options: UseMenuKeyboardNavigationOpti
       }
 
       const latest = latestRef.current;
-      const items = getNavigableItems(container, latest.itemSelector);
-      if (items.length === 0) return;
+      const context = resolveNavigableItemContext(container, latest.itemSelector, target);
+      if (!context) return;
 
-      const activeElement = getActiveElementInRoot(container);
-      const currentIndex = items.findIndex(
-        (item) => item === activeElement || item === target || item.contains(target)
+      const targetIndex = resolveDirectionalItemIndex(
+        event.key,
+        context.currentIndex,
+        context.items.length,
+        latest.loop,
+        'ArrowDown',
+        'ArrowUp'
       );
-
-      let targetIndex = -1;
-      if (event.key === 'ArrowDown') {
-        targetIndex = resolveNextIndex(currentIndex, 1, items.length, latest.loop);
-      } else if (event.key === 'ArrowUp') {
-        targetIndex = resolveNextIndex(currentIndex, -1, items.length, latest.loop);
-      } else if (event.key === 'Home') {
-        targetIndex = 0;
-      } else if (event.key === 'End') {
-        targetIndex = items.length - 1;
-      } else {
-        return;
-      }
-
-      const nextItem = items[targetIndex];
+      const nextItem = targetIndex >= 0 ? context.items[targetIndex] : undefined;
       if (!nextItem) return;
       event.preventDefault();
       nextItem.focus({ preventScroll: true });

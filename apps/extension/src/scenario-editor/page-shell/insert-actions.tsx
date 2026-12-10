@@ -62,7 +62,30 @@ function useInsertDisclosure(disabled: boolean, width: number) {
     return () => document.removeEventListener('mousemove', releaseHover, true);
   }, [open]);
   const hover = useGuideMenuHover(true, disabled, row, setOpen, true);
-  useGlassSelectDismiss({ isOpen: open, setIsOpen: dismiss, containerRef: anchor, menuRef: row });
+  const cancelHover = useRef(hover.cancel);
+  cancelHover.current = hover.cancel;
+  const close = useCallback(
+    (restore: boolean) => {
+      cancelHover.current();
+      focus.current = restore ? 'trigger' : null;
+      dismiss(false);
+    },
+    [dismiss]
+  );
+  const setOpenFromDismiss = useCallback(
+    (value: boolean) => {
+      if (value) setOpen(true);
+      else close(false);
+    },
+    [close]
+  );
+  useGlassSelectDismiss({
+    isOpen: open,
+    setIsOpen: setOpenFromDismiss,
+    containerRef: anchor,
+    menuRef: row,
+    onEscapeDismiss: () => close(true),
+  });
   const style = useGuideInsertLayout({
     open,
     anchorRef: anchor,
@@ -87,11 +110,6 @@ function useInsertDisclosure(disabled: boolean, width: number) {
       focus.current = 'row';
       setOpen(true);
     }
-  }
-  function close(restore: boolean) {
-    hover.cancel();
-    focus.current = restore ? 'trigger' : null;
-    dismiss(false);
   }
   const boundaryHover = {
     cancel: hover.cancel,

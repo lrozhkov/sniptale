@@ -11,11 +11,7 @@
   }
 
   button.sniptale-secret-protection-action:enabled:hover,
-  button[data-command-press][data-command-tone].sniptale-secret-protection-action:enabled:hover {
-    border-color: var(--sniptale-color-border-strong) !important;
-    background: var(--sniptale-color-surface-hover) !important;
-  }
-
+  button[data-command-press][data-command-tone].sniptale-secret-protection-action:enabled:hover,
   button[data-command-press][data-command-tone='primary'].sniptale-secret-protection-action,
   button.sniptale-secret-protection-action[data-secret-protection-tone='primary'] {
     border-color: var(--sniptale-color-border-strong) !important;

@@ -318,10 +318,9 @@ for (const theme of ['light', 'dark'] as const) {
           await dialog.locator(`[data-audio-lane="${lane}"] [data-audio-id]`).last().click();
           const audio = inspector.locator('[data-ui="gallery.videoReview.audioInspector"]');
           await capture(lane, audio);
-          await expect(inspector.getByRole('heading', { level: 2 })).toHaveAttribute(
-            'title',
-            new RegExp(label('gallery.videoReview.resultInterval'))
-          );
+          await expect
+            .poll(() => inspector.getByRole('heading', { level: 2 }).getAttribute('title'))
+            .toContain(label('gallery.videoReview.resultInterval'));
         }
 
         const music = inspector.locator('[data-ui="gallery.videoReview.audioInspector"]');

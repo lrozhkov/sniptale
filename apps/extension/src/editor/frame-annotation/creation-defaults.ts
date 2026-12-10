@@ -34,7 +34,10 @@ import {
   createDefaultFrameCallout,
   createDefaultFrameStepBadge,
 } from '../../features/highlighter/frame-annotation/defaults';
-import { createDefaultCalloutSettings } from '../../features/highlighter/frame-annotation/callout/model';
+import {
+  createDefaultCalloutSettings,
+  resolveLinkedCalloutTemplateFromPresets,
+} from '../../features/highlighter/frame-annotation/callout/model';
 import { createStepBadgeSettingsFromTemplate } from '../../features/highlighter/step-badge-presets/catalog';
 import type { FrameAnnotationSnapshotV1 } from '../../features/highlighter/frame-annotation';
 import { resolveEnabledBorderPreset } from '../../features/highlighter/presets/enabled-catalog';
@@ -167,12 +170,7 @@ function resolveEditorFrameCalloutTemplate(
   }
   const presetId = cloneBorderPresetEffects(borderSettings?.effects).linkedTemplates
     ?.calloutPresetId;
-  const preset = getCalloutCatalog()?.presets.find((candidate) => candidate.id === presetId);
-  if (!preset) return structuredClone(fallback);
-  return {
-    ...createDefaultCalloutSettings(preset.style, preset.id, preset.placement, preset.content),
-    enabled: fallback.enabled,
-  };
+  return resolveLinkedCalloutTemplateFromPresets(fallback, presetId, getCalloutCatalog()?.presets);
 }
 
 function resolveEditorFrameStepBadgeTemplate(

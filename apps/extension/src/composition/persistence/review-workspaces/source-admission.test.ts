@@ -28,6 +28,7 @@ vi.mock('../assets/opfs-store', async (original) => ({
   listReadyJournals: harness.journals,
   readAssetFile: harness.readFile,
 }));
+import { WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL } from './storage-format';
 import {
   openVideoWorkspace,
   readVideoWorkspace,
@@ -168,9 +169,13 @@ it('admits built-in source atomically, retains Undo and prunes discarded Redo', 
   expect(saved.workspace.effectSnapshots).toEqual([snapshot]);
   expect(saved.workspace.history).toHaveLength(1);
   expect(rows.get('video_workspaces')!.get(id)).not.toHaveProperty('effectSnapshots');
-  expect(rows.get('video_workspace_history')!.get(JSON.stringify([id, 0]))).toHaveProperty(
-    'effectSnapshots',
-    [snapshot]
+  expect(
+    rows
+      .get('video_workspace_history')!
+      .get(JSON.stringify([id, WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL]))
+  ).toHaveProperty('effectSnapshots', [snapshot]);
+  expect(rows.get('video_workspace_history')!.get(JSON.stringify([id, 0]))).not.toHaveProperty(
+    'effectSnapshots'
   );
   expect(rows.get('video_workspace_history')!.get(JSON.stringify([id, 1]))).not.toHaveProperty(
     'effectSnapshots'
@@ -199,6 +204,11 @@ it('admits built-in source atomically, retains Undo and prunes discarded Redo', 
     },
   });
   expect(branched.workspace.effectSnapshots).toEqual([]);
+  expect(
+    rows
+      .get('video_workspace_history')!
+      .get(JSON.stringify([id, WORKSPACE_EFFECT_SNAPSHOTS_ORDINAL]))
+  ).toHaveProperty('effectSnapshots', []);
   expect(branched.workspace.history.map((operation) => operation.id)).toEqual(['branch']);
 });
 

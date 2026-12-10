@@ -881,6 +881,10 @@
 
 .sniptale-ai-drawer-loading-elapsed {
   margin-inline-start: auto;
+}
+
+.sniptale-ai-drawer-loading-elapsed,
+.sniptale-ai-drawer-review-count {
   font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
   font-variant-numeric: tabular-nums;
   color: var(--sniptale-color-text-secondary);
@@ -1007,12 +1011,6 @@
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-}
-
-.sniptale-ai-drawer-review-count {
-  font: var(--sniptale-font-weight-interface) 12px / 16px var(--sniptale-font-interface);
-  font-variant-numeric: tabular-nums;
-  color: var(--sniptale-color-text-secondary);
 }
 
 .sniptale-ai-drawer-review-bulk-actions {

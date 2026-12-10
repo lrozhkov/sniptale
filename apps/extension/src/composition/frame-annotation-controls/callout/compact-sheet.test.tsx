@@ -391,4 +391,277 @@ describe('CalloutSettingsPopoverContent anchored secondary sheets', () => {
     });
     expect(onParentClose).toHaveBeenCalledOnce();
   });
+
+  it('handles template selection, default fork, anchor updates, and fallback popover ref', async () => {
+    vi.stubGlobal('innerWidth', 1280);
+    vi.stubGlobal('innerHeight', 720);
+
+    const presets = createSystemCalloutPresetCatalog().slice(0, 2);
+    const onApplyPreset = vi.fn();
+    const onClose = vi.fn();
+    const onResetPreset = vi.fn();
+    const onSourceChange = vi.fn();
+
+    function TemplateWorkflowHarness() {
+      const [settings, setSettings] = useState<CalloutSettings>(() =>
+        createDefaultCalloutSettings(presets[0]!.style, presets[0]!.id, presets[0]!.placement)
+      );
+      latestSettings = settings;
+
+      return (
+        <div className="sniptale-callout-settings-popover sniptale-content-popover">
+          <CalloutSettingsPopoverContent
+            frameColors={{ borderColor: '#225588', fillColor: '#eef4fa' }}
+            handleDelete={vi.fn()}
+            handleSettingChange={(patch) =>
+              setSettings((current) => applyCalloutSettingsPatch(current, patch))
+            }
+            headerContext="toolbar"
+            hideDisableAction
+            localSettings={settings}
+            onApplyPreset={onApplyPreset}
+            onClose={onClose}
+            onResetPreset={onResetPreset}
+            onShowPresets={vi.fn()}
+            pendingPresetIds={new Set()}
+            presetError={null}
+            presets={presets}
+            saveSection={{
+              error: null,
+              isSaving: false,
+              onCreate: vi.fn().mockResolvedValue(true),
+              onOverwrite: vi.fn().mockResolvedValue(true),
+              presets,
+            }}
+            templateSourceControl={{ onChange: onSourceChange, value: 'frame-default' }}
+          />
+        </div>
+      );
+    }
+
+    await act(async () => root.render(<TemplateWorkflowHarness />));
+
+    expect(
+      host.querySelector('[data-ui="content.callout-settings.presets-section"]')
+    ).not.toBeNull();
+    expect(host.querySelector('[aria-label="content.callout.disableButton"]')).toBeNull();
+
+    const presetButtons = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('.sniptale-callout-preset-row button')
+    );
+    expect(presetButtons.length).toBeGreaterThanOrEqual(2);
+    await act(async () => presetButtons[1]!.click());
+    expect(onApplyPreset).toHaveBeenCalledWith(presets[1]);
+
+    await act(async () => presetButtons[0]!.click());
+    expect(onClose).toHaveBeenCalledOnce();
+
+    const customizeButton = host.querySelector<HTMLButtonElement>(
+      '[data-settings-action="customize-current"]'
+    )!;
+    await act(async () => customizeButton.click());
+    expect(latestSettings.sourcePresetId).toBeUndefined();
+
+    const connectorTab = host.querySelector<HTMLButtonElement>(
+      'button[role="tab"][aria-label="content.callout.manualConnector"]'
+    )!;
+    await act(async () => connectorTab.click());
+
+    const positionAnchor = host.querySelector<HTMLButtonElement>(
+      '[data-callout-anchor="bottom-right"]'
+    )!;
+    await act(async () => positionAnchor.click());
+    expect(latestSettings.placement.anchor).toBe('bottom-right');
+    expect(latestSettings.placement.side).toBe('bottom');
+  });
+
+  it('closes title subeditor on disable or save open and saves without inherited tags', async () => {
+    vi.stubGlobal('innerWidth', 1280);
+    vi.stubGlobal('innerHeight', 720);
+
+    const onCreate = vi.fn().mockResolvedValue(true);
+
+    function SubeditorLifecycleHarness() {
+      const popoverRef = useRef<HTMLDivElement | null>(null);
+      const preset = createSystemCalloutPresetCatalog()[4]!;
+      const [settings, setSettings] = useState<CalloutSettings>(() => {
+        const base = createDefaultCalloutSettings(preset.style, undefined, preset.placement);
+        return {
+          ...base,
+          style: {
+            ...base.style,
+            badge: { ...base.style.badge, enabled: true },
+            title: { ...base.style.title, enabled: true },
+          },
+        };
+      });
+      latestSettings = settings;
+
+      return (
+        <div
+          ref={(el) => {
+            popoverRef.current = el;
+            if (el) {
+              el.getBoundingClientRect = () => new DOMRect(120, 80, 400, 360);
+            }
+          }}
+          className="sniptale-callout-settings-popover sniptale-content-popover"
+        >
+          <CalloutSettingsPopoverContent
+            frameColors={{ borderColor: '#225588', fillColor: '#eef4fa' }}
+            handleDelete={vi.fn()}
+            handleSettingChange={(patch) =>
+              setSettings((current) => applyCalloutSettingsPatch(current, patch))
+            }
+            headerContext="toolbar"
+            localSettings={settings}
+            onApplyPreset={vi.fn()}
+            onClose={vi.fn()}
+            onNestedLayerChange={onNestedLayerChange}
+            onShowPresets={vi.fn()}
+            parentPopoverRef={popoverRef}
+            pendingPresetIds={new Set()}
+            presetError={null}
+            presets={createSystemCalloutPresetCatalog().slice(0, 2)}
+            saveSection={{
+              error: null,
+              isSaving: false,
+              onCreate,
+              onOverwrite: vi.fn().mockResolvedValue(true),
+              presets: [],
+            }}
+          />
+        </div>
+      );
+    }
+
+    await act(async () => root.render(<SubeditorLifecycleHarness />));
+
+    const elementsTab = host.querySelector<HTMLButtonElement>(
+      'button[role="tab"][aria-label="content.callout.manualElements"]'
+    )!;
+    await act(async () => elementsTab.click());
+
+    const titleRow = host.querySelector<HTMLElement>(
+      '[data-ui="shared.callout-inspector.title-disclosure"]'
+    )!;
+    const titleTrigger = titleRow.querySelector<HTMLButtonElement>(
+      '[data-ui="shared.highlighter-preset-editor.compact-subeditor-trigger"]'
+    )!;
+    const titleSwitch = titleRow.querySelector<HTMLButtonElement>('[role="switch"]')!;
+
+    await act(async () => titleTrigger.click());
+    expect(
+      host.querySelector('[data-ui="content.callout-settings.secondary-sheet.title"]')
+    ).not.toBeNull();
+
+    // Disabling title closes its open subeditor sheet.
+    await act(async () => titleSwitch.click());
+    expect(
+      host.querySelector('[data-ui="content.callout-settings.secondary-sheet.title"]')
+    ).toBeNull();
+
+    // Re-enable title, reopen sheet, then open Save panel -> sheet closes and Save renders.
+    await act(async () => titleSwitch.click());
+    await act(async () => titleTrigger.click());
+    expect(
+      host.querySelector('[data-ui="content.callout-settings.secondary-sheet.title"]')
+    ).not.toBeNull();
+
+    const toggleSave = host.querySelector<HTMLButtonElement>(
+      '[data-settings-action="toggle-save-panel"]'
+    )!;
+    await act(async () => toggleSave.click());
+    expect(
+      host.querySelector('[data-ui="content.callout-settings.secondary-sheet.title"]')
+    ).toBeNull();
+
+    const nameInput = host.querySelector<HTMLInputElement>(
+      'input[aria-label="content.callout.newPresetName"]'
+    )!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      setter?.call(nameInput, 'Saved callout');
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const createButton = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
+      (button) => button.textContent?.includes('content.callout.createPresetAction')
+    )!;
+    await act(async () => createButton.click());
+    expect(onCreate).toHaveBeenCalledWith('Saved callout', []);
+  });
+
+  it('releases nested layer state when unmounted with an open badge subeditor', async () => {
+    vi.stubGlobal('innerWidth', 1280);
+    vi.stubGlobal('innerHeight', 720);
+
+    function OpenBadgeUnmountHarness() {
+      const popoverRef = useRef<HTMLDivElement | null>(null);
+      const preset = createSystemCalloutPresetCatalog()[4]!;
+      const [settings, setSettings] = useState<CalloutSettings>(() => {
+        const base = createDefaultCalloutSettings(preset.style, undefined, preset.placement);
+        return {
+          ...base,
+          style: {
+            ...base.style,
+            badge: { ...base.style.badge, enabled: true },
+          },
+        };
+      });
+
+      return (
+        <div
+          ref={(el) => {
+            popoverRef.current = el;
+            if (el) {
+              el.getBoundingClientRect = () => new DOMRect(120, 80, 400, 360);
+            }
+          }}
+          className="sniptale-callout-settings-popover sniptale-content-popover"
+        >
+          <CalloutSettingsPopoverContent
+            frameColors={{ borderColor: '#225588', fillColor: '#eef4fa' }}
+            handleDelete={vi.fn()}
+            handleSettingChange={(patch) =>
+              setSettings((current) => applyCalloutSettingsPatch(current, patch))
+            }
+            headerContext="toolbar"
+            localSettings={settings}
+            onApplyPreset={vi.fn()}
+            onClose={vi.fn()}
+            onNestedLayerChange={onNestedLayerChange}
+            onShowPresets={vi.fn()}
+            parentPopoverRef={popoverRef}
+            pendingPresetIds={new Set()}
+            presetError={null}
+            presets={createSystemCalloutPresetCatalog().slice(0, 2)}
+            saveSection={{
+              error: null,
+              isSaving: false,
+              onCreate: vi.fn().mockResolvedValue(true),
+              onOverwrite: vi.fn().mockResolvedValue(true),
+              presets: [],
+            }}
+          />
+        </div>
+      );
+    }
+
+    await act(async () => root.render(<OpenBadgeUnmountHarness />));
+    const elementsTab = host.querySelector<HTMLButtonElement>(
+      'button[role="tab"][aria-label="content.callout.manualElements"]'
+    )!;
+    await act(async () => elementsTab.click());
+
+    const badgeTrigger = host.querySelector<HTMLButtonElement>(
+      '[data-ui="shared.callout-inspector.badge-disclosure"] ' +
+        '[data-ui="shared.highlighter-preset-editor.compact-subeditor-trigger"]'
+    )!;
+    await act(async () => badgeTrigger.click());
+    expect(onNestedLayerChange).toHaveBeenLastCalledWith(true);
+
+    await act(async () => root.unmount());
+    expect(onNestedLayerChange).toHaveBeenLastCalledWith(false);
+    root = createRoot(host);
+  });
 });

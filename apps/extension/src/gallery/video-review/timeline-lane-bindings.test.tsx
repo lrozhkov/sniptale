@@ -535,12 +535,17 @@ it.each([
       '[data-ui="gallery.videoReview.webcamHiddenMarker"]'
     )!;
     Object.defineProperty(hidden, 'getClientRects', { value: () => ({ length: 1 }) });
+    vi.spyOn(hidden, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 12, 24));
     const sourceRange = host.querySelector<HTMLElement>('[data-source-end]');
-    if (sourceRange)
+    if (sourceRange) {
       Object.defineProperty(sourceRange, 'getClientRects', { value: () => ({ length: 1 }) });
+      vi.spyOn(sourceRange, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 100, 24));
+    }
     const editBoundary = host.querySelector<HTMLElement>('[data-edit-boundary]');
-    if (editBoundary)
+    if (editBoundary) {
       Object.defineProperty(editBoundary, 'getClientRects', { value: () => ({ length: 1 }) });
+      vi.spyOn(editBoundary, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 24));
+    }
     const width = projection.display.duration * 100;
     vi.spyOn(marker.parentElement!, 'getBoundingClientRect').mockReturnValue(
       new DOMRect(0, 0, width, 36)

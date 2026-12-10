@@ -246,6 +246,48 @@ describe('retained raster byte adaptation', () => {
     );
     expect({ metadata, before, after }).toEqual(snapshot);
   });
+
+  it('decodes admitted PNG and JPEG data URLs locally without calling fetch', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const pngSource = await png([12, 34, 56, 255]);
+    const pngDecoded = await decodeEditorRasterPixels(createEditorRasterMetadata(pngSource, 1, 1));
+    expect([...pngDecoded.color]).toEqual([12, 34, 56, 255]);
+
+    const seenBlobs: Blob[] = [];
+    const expectedRgba = new Uint8ClampedArray([90, 80, 70, 255]);
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(async (blob: Blob) => {
+        seenBlobs.push(blob);
+        return { width: 1, height: 1, close: vi.fn() };
+      })
+    );
+    vi.stubGlobal(
+      'OffscreenCanvas',
+      class {
+        getContext() {
+          return {
+            drawImage: vi.fn(),
+            getImageData: () => ({ data: expectedRgba }),
+          };
+        }
+      }
+    );
+    try {
+      const jpegBytes = Uint8Array.from([0xff, 0xd8, 0xff, 0xd9]);
+      const jpegSource = `data:image/jpeg;base64,${Buffer.from(jpegBytes).toString('base64')}`;
+      const jpegDecoded = await decodeEditorRasterPixels(
+        createEditorRasterMetadata(jpegSource, 1, 1)
+      );
+      expect([...jpegDecoded.color]).toEqual([90, 80, 70, 255]);
+      expect(seenBlobs).toHaveLength(1);
+      expect(seenBlobs[0]!.type).toBe('image/jpeg');
+      expect(new Uint8Array(await seenBlobs[0]!.arrayBuffer())).toEqual(jpegBytes);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
 });
 
 it('round-trips painted alpha and color through the existing retained raster format', async () => {

@@ -65,6 +65,7 @@ it('normalizes display endpoints once before source and display consumers select
     );
     const target = host.querySelector('[data-testid="target"]')!;
     Object.defineProperty(target, 'getClientRects', { value: () => [new DOMRect(0, 0, 10, 20)] });
+    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 10, 20));
     for (const kind of ['source', 'display']) {
       const event = new MouseEvent('pointerdown', { bubbles: true, button: 0, clientY: 10 });
       Object.defineProperty(event, 'pointerId', { value: 1 });
@@ -145,6 +146,7 @@ it.each(['start', 'end'] as const)(
       );
       const target = host.querySelector<HTMLElement>('[data-testid="freeze"]')!;
       Object.defineProperty(target, 'getClientRects', { value: () => [new DOMRect(0, 0, 10, 20)] });
+      vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 10, 20));
       const event = new MouseEvent('pointerdown', { bubbles: true, button: 0, clientY: 10 });
       Object.defineProperty(event, 'pointerId', { value: 1 });
       act(() => host.querySelector('button')!.dispatchEvent(event));

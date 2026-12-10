@@ -864,10 +864,9 @@ it('keeps each CUT transition side on its authored visual phase', () => {
       expected,
       8
     );
-    expect(sampleReviewAnnotationEffect(annotation, 1, side.resultTime)?.progress).toBeCloseTo(
-      expected,
-      8
-    );
+    expect(
+      sampleReviewAnnotationEffect(annotation, range.end - range.start, side.resultTime)?.progress
+    ).toBeCloseTo(expected, 8);
   }
 });
 

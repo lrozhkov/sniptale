@@ -961,6 +961,34 @@ class PresentationMain {
         void inputs?.ready.catch(() => undefined);
         return inputs;
       };
+      const readParallelInputs = async (
+        readCamera: () =>
+          | ReturnType<NonNullable<typeof this.camera>['readFrame']>
+          | null
+          | undefined
+      ) => {
+        if (!blend) annotationInputs = prepareInputs();
+        // All three inputs have an independent source lifetime; drain started work before reusing it.
+        const [primary, transition, cameraRead] = await Promise.allSettled([
+          readPrimary(),
+          readEndpoints(),
+          readCamera() ?? null,
+        ]);
+        if (primary.status === 'fulfilled') primaryCapture = primary.value;
+        if (cameraRead.status === 'fulfilled') camera = cameraRead.value ?? null;
+        if (primary.status === 'rejected') throw primary.reason;
+        if (transition.status === 'rejected') throw transition.reason;
+        if (cameraRead.status === 'rejected') throw cameraRead.reason;
+        const resolvedEndpoints = transition.value;
+        if (blend && resolvedEndpoints)
+          annotationInputs = prepareInputs({
+            blend,
+            frames: resolvedEndpoints,
+            resultOffset: this.args.fragmentOffset,
+          });
+        await annotationInputs?.ready;
+        return resolvedEndpoints;
+      };
       let endpoints: Awaited<ReturnType<typeof readEndpoints>>;
       if (this.args.advisorySourceUrl) {
         const webcam = this.args.effective.webcam;
@@ -970,55 +998,21 @@ class PresentationMain {
           webcam ? { settings: webcam, duration: this.camera?.duration } : undefined,
           blend ?? null
         );
-        if (!blend) annotationInputs = prepareInputs();
-        // All three inputs have an independent source lifetime; drain started work before reusing it.
-        const [primary, transition, cameraRead] = await Promise.allSettled([
-          readPrimary(),
-          readEndpoints(),
+        endpoints = await readParallelInputs(() =>
           inputs.camera?.kind === 'sample'
             ? this.camera?.readFrame(sourceTime, resultTime, undefined, inputs.camera.sample)
-            : null,
-        ]);
-        if (primary.status === 'fulfilled') primaryCapture = primary.value;
-        if (cameraRead.status === 'fulfilled') camera = cameraRead.value ?? null;
-        if (primary.status === 'rejected') throw primary.reason;
-        if (transition.status === 'rejected') throw transition.reason;
-        if (cameraRead.status === 'rejected') throw cameraRead.reason;
-        endpoints = transition.value;
-        if (blend && endpoints)
-          annotationInputs = prepareInputs({
-            blend,
-            frames: endpoints,
-            resultOffset: this.args.fragmentOffset,
-          });
-        await annotationInputs?.ready;
+            : null
+        );
       } else if (awaitAnnotationRetirement) {
-        if (!blend) annotationInputs = prepareInputs();
-        // All three inputs have an independent source lifetime; drain started work before reusing it.
-        const [primary, transition, cameraRead] = await Promise.allSettled([
-          readPrimary(),
-          readEndpoints(),
+        endpoints = await readParallelInputs(() =>
           this.camera
             ? this.camera.readFrame(
                 sourceTime,
                 resultTime,
                 useCameraSchedule ? plannedTick : undefined
               )
-            : null,
-        ]);
-        if (primary.status === 'fulfilled') primaryCapture = primary.value;
-        if (cameraRead.status === 'fulfilled') camera = cameraRead.value ?? null;
-        if (primary.status === 'rejected') throw primary.reason;
-        if (transition.status === 'rejected') throw transition.reason;
-        if (cameraRead.status === 'rejected') throw cameraRead.reason;
-        endpoints = transition.value;
-        if (blend && endpoints)
-          annotationInputs = prepareInputs({
-            blend,
-            frames: endpoints,
-            resultOffset: this.args.fragmentOffset,
-          });
-        await annotationInputs?.ready;
+            : null
+        );
       } else {
         primaryCapture = await readPrimary();
         signal.throwIfAborted();

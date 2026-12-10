@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { RasterComputeError } from '../../raster-editing/compute';
 
 const mocks = vi.hoisted(() => ({
   applyRasterEffectsToObject: vi.fn(),
@@ -129,9 +130,14 @@ it('skips rasterized mutation work when the layer mutation token is stale', asyn
   };
   mocks.getEditableObject.mockReturnValue(createObject());
 
-  await applyEditorLayerRasterEffect(context as never);
+  const error = await applyEditorLayerRasterEffect(context as never).catch(
+    (reason: unknown) => reason
+  );
 
+  expect(error).toBeInstanceOf(RasterComputeError);
+  expect((error as RasterComputeError).code).toBe('cancelled');
   expect(mocks.applyRasterEffectsToObject).not.toHaveBeenCalled();
+  expect(mocks.commitLayerMutation).not.toHaveBeenCalled();
 });
 
 it('previews and resets raster effects without committing mutations', async () => {

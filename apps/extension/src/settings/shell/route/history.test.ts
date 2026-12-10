@@ -4,6 +4,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useSettingsRoute } from './history';
+import { navigateWithinSettings } from '../../runtime/route-navigation';
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -263,4 +264,27 @@ it('redirects legacy editor-resources?view=audio URLs to video-effects?view=audi
   expect(location.search).toContain('view=audio');
   expect(location.search).toContain('keep=2');
   expect(location.hash).toBe('#next');
+});
+
+it('syncs navigateWithinSettings when unlocked and restores the locked URL when blocked', () => {
+  history.replaceState(null, '', '/settings.html?keep=1&section=quick-actions#anchor');
+  act(() => root?.render(createElement(Harness)));
+  expect(latest?.route).toEqual({ section: 'quick-actions' });
+
+  const pushSpy = vi.spyOn(history, 'pushState');
+  act(() => navigateWithinSettings({ section: 'saving', view: 'connection' }));
+  expect(pushSpy).toHaveBeenCalledOnce();
+  expect(latest?.route).toEqual({ section: 'saving', view: 'connection' });
+  expect(location.search).toBe('?keep=1&section=saving&view=connection');
+  expect(location.hash).toBe('#anchor');
+
+  navigationBlocked = true;
+  act(() => root?.render(createElement(Harness)));
+
+  const replaceSpy = vi.spyOn(history, 'replaceState');
+  act(() => navigateWithinSettings({ section: 'access-data', view: 'secret-protection' }));
+  expect(replaceSpy).toHaveBeenCalledOnce();
+  expect(latest?.route).toEqual({ section: 'saving', view: 'connection' });
+  expect(location.search).toBe('?keep=1&section=saving&view=connection');
+  expect(location.hash).toBe('#anchor');
 });

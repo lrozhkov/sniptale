@@ -121,7 +121,10 @@ async function admit(context: BrowserContext, extensionId: string, origin: strin
     <main style="max-width:850px;margin:32px;font:18px/28px Georgia,serif;color:#24364b">
     <h1>Reference inventory</h1><p id="synthetic-paragraph">Selected reference paragraph contains apples and pears.</p>
     <table border="1" cellpadding="10"><thead><tr><th>Item</th><th>Quantity</th><th>Status</th></tr></thead>
-    <tbody><tr><td>Apples</td><td>12</td><td>Available</td></tr><tr><td>Pears</td><td>8</td><td>Available</td></tr></tbody></table>
+    <tbody>
+      <tr><td>Apples</td><td>12</td><td>Available</td></tr>
+      <tr><td>Pears</td><td>8</td><td>Available</td></tr>
+    </tbody></table>
     </main></body></html>`,
     })
   );

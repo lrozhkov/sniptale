@@ -1,8 +1,85 @@
 import { readFileSync } from 'node:fs';
-import { parse } from 'postcss';
+import { parse, type AtRule, type Root, type Rule } from 'postcss';
 import { describe, expect, it } from 'vitest';
 
 const stylesheet = readFileSync(new URL('./styles.css', import.meta.url), 'utf8');
+
+type FlattenedRule = {
+  selectors: string[];
+  declarations: Array<{ prop: string; value: string; important: boolean }>;
+};
+
+function normalizeCssWhitespace(value: string): string {
+  return value.replace(/\s+/gu, ' ').replace(/\(\s+/gu, '(').replace(/\s+\)/gu, ')').trim();
+}
+
+function composeNestedSelectors(
+  parentSelectors: readonly string[],
+  childSelectors: readonly string[]
+): string[] {
+  if (parentSelectors.length === 0) {
+    return childSelectors.map(normalizeCssWhitespace);
+  }
+  const composed: string[] = [];
+  for (const parent of parentSelectors) {
+    for (const rawChild of childSelectors) {
+      const child = normalizeCssWhitespace(rawChild);
+      const selector = child.includes('&')
+        ? child.replaceAll('&', () => parent)
+        : `${parent} ${child}`;
+      composed.push(normalizeCssWhitespace(selector));
+    }
+  }
+  return composed;
+}
+
+function collectFlattenedRules(
+  container: Root | Rule | AtRule,
+  parentSelectors: readonly string[] = []
+): FlattenedRule[] {
+  const results: FlattenedRule[] = [];
+  const directDeclarations: FlattenedRule['declarations'] = [];
+
+  for (const node of container.nodes ?? []) {
+    if (node.type === 'decl') {
+      directDeclarations.push({
+        prop: node.prop,
+        value: normalizeCssWhitespace(node.value),
+        important: node.important === true,
+      });
+    } else if (node.type === 'rule') {
+      const selectors = composeNestedSelectors(parentSelectors, node.selectors);
+      results.push(...collectFlattenedRules(node, selectors));
+    } else if (node.type === 'atrule' && node.nodes) {
+      if (node.name.toLowerCase().endsWith('keyframes')) continue;
+      results.push(...collectFlattenedRules(node, parentSelectors));
+    }
+  }
+
+  if (parentSelectors.length > 0 && directDeclarations.length > 0) {
+    results.unshift({ selectors: [...parentSelectors], declarations: directDeclarations });
+  }
+
+  return results;
+}
+
+function expectRuleDeclarations(
+  css: string,
+  selector: string,
+  declarations: Record<string, string>
+) {
+  const targetSelector = normalizeCssWhitespace(selector);
+  const matchingRules = collectFlattenedRules(parse(css)).filter((rule) =>
+    rule.selectors.includes(targetSelector)
+  );
+  if (matchingRules.length === 0) throw new Error(`Missing style rule: ${selector}`);
+  const matchedDeclarations = matchingRules.flatMap((rule) => rule.declarations);
+  for (const [prop, value] of Object.entries(declarations)) {
+    expect(matchedDeclarations).toContainEqual(
+      expect.objectContaining({ prop, value: normalizeCssWhitespace(value) })
+    );
+  }
+}
 
 describe('frame style catalog styles', () => {
   it('aligns section labels and preset names to their actual content axes', () => {
@@ -20,14 +97,14 @@ describe('frame style catalog styles', () => {
   });
 
   it('keeps the frame-and-fill section joined to the preceding effect controls', () => {
-    const pattern = new RegExp(
+    expectRuleDeclarations(
+      stylesheet,
       [
-        '\\.sniptale-frame-settings-popover\\.sniptale-content-popover--toolbar-menu',
-        '[\\s\\S]*?\\+\\s*\\.sniptale-frame-decoration-section\\s*\\{[^}]*border-top:\\s*0;',
-      ].join(''),
-      's'
+        '.sniptale-frame-settings-popover.sniptale-content-popover--toolbar-menu',
+        '.sniptale-content-popover-section + .sniptale-frame-decoration-section',
+      ].join(' '),
+      { 'border-top': '0' }
     );
-    expect(stylesheet).toMatch(pattern);
   });
 
   it('uses the normal cursor for non-interactive popover space', () => {
@@ -89,15 +166,15 @@ describe('frame style catalog styles', () => {
 
     expect(stylesheet).not.toContain('--sniptale-preset-list-max-height');
     expect(calloutStylesheet).not.toContain('--sniptale-preset-list-max-height');
-    const framePresetItemPattern = new RegExp(
+    expectRuleDeclarations(
+      stylesheet,
       [
-        '\\.sniptale-content-appearance-surface\\s+\\.sniptale-frame-style-preset-row\\s+',
-        '\\.sniptale-glass-preset-item\\s*\\{[^}]*min-height:\\s*34px;[^}]*',
-        'padding:\\s*2px\\s+34px\\s+2px\\s+8px;',
-      ].join(''),
-      's'
+        '.sniptale-content-appearance-surface',
+        '.sniptale-frame-style-preset-row',
+        '.sniptale-glass-preset-item',
+      ].join(' '),
+      { 'min-height': '34px', padding: '2px 34px 2px 8px' }
     );
-    expect(stylesheet).toMatch(framePresetItemPattern);
     expect(stylesheet).not.toMatch(/\.sniptale-frame-settings-popover\s*\{[^}]*overflow-y:/s);
     expect(sharedStylesheet).toMatch(
       /\.sniptale-content-appearance-surface:has\(\.sniptale-popover-scroll-body\)\s*\{[^}]*overflow:\s*hidden;/s
@@ -106,8 +183,24 @@ describe('frame style catalog styles', () => {
     expect(sharedStylesheet).toMatch(
       /\[data-popover-view-mode='picker'\]\s+\.sniptale-glass-preset-list\s*\{[^}]*max-height:\s*none;[^}]*overflow:\s*visible;/s
     );
-    expect(sharedStylesheet).toMatch(
-      /\.sniptale-popover-scroll-body\s+\[data-ui='shared\.annotation-template-query\.controls'\]\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;/s
+    expectRuleDeclarations(
+      sharedStylesheet,
+      [
+        ':is(',
+        '.sniptale-frame-settings-popover, ',
+        '.sniptale-callout-settings-popover, ',
+        '.sniptale-step-badge-popover',
+        ')',
+        '.sniptale-content-appearance-surface',
+        ' .sniptale-popover-scroll-body',
+        " [data-ui='shared.annotation-template-query.controls']",
+      ].join(''),
+      {
+        position: 'sticky',
+        top: '0',
+        'z-index': '2',
+        background: 'var(--sniptale-color-surface-panel)',
+      }
     );
     expect(sharedStylesheet).toMatch(
       /\.sniptale-content-appearance-surface\s+\.sniptale-glass-preset-name\s*\{[^}]*font:\s*var\(--sniptale-font-weight-interface,\s*400\)\s*13px\s*\/\s*18px/s
@@ -118,15 +211,15 @@ describe('frame style catalog styles', () => {
     expect(calloutStylesheet).toMatch(
       /\.sniptale-content-appearance-surface\s+\.sniptale-callout-preset-list\s*\{[^}]*gap:\s*2px;/s
     );
-    const calloutPresetItemPattern = new RegExp(
+    expectRuleDeclarations(
+      calloutStylesheet,
       [
-        '\\.sniptale-content-appearance-surface\\s+\\.sniptale-callout-preset-row\\s+',
-        '\\.sniptale-glass-preset-item\\s*\\{[^}]*min-height:\\s*34px;[^}]*',
-        'padding:\\s*2px\\s+34px\\s+2px\\s+8px;',
-      ].join(''),
-      's'
+        '.sniptale-content-appearance-surface',
+        '.sniptale-callout-preset-row',
+        '.sniptale-glass-preset-item',
+      ].join(' '),
+      { 'min-height': '34px', padding: '2px 34px 2px 8px' }
     );
-    expect(calloutStylesheet).toMatch(calloutPresetItemPattern);
     expect(calloutStylesheet).toMatch(
       /\.sniptale-callout-preset-row\[data-has-actions='true'\]\s+\.sniptale-glass-preset-item\s*\{[^}]*padding-right:\s*40px;/s
     );

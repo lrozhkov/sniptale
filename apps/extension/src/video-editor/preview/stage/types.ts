@@ -83,9 +83,7 @@ export interface PreviewStageCameraAccess {
   subscribe(listener: () => void): () => void;
 }
 
-export interface PreviewStageCanvasProps {
-  /** Mounted source authority; exact samples do not depend on hidden video readiness. */
-  sourceRuntime?: NativePreviewSourceRuntime;
+export interface PreviewStagePlaybackCallbacks {
   /** Borrows the mounted renderer's playback request until its cleanup runs. */
   readAudioOutputDelay?: (() => number | undefined) | undefined;
   registerPlaybackRequest?:
@@ -97,6 +95,11 @@ export interface PreviewStageCanvasProps {
   onCameraPresented?:
     | ((camera: VideoCompositionCameraState, time: number, facts?: VideoProject) => void)
     | undefined;
+}
+
+export interface PreviewStageCanvasProps extends PreviewStagePlaybackCallbacks {
+  /** Mounted source authority; exact samples do not depend on hidden video readiness. */
+  sourceRuntime?: NativePreviewSourceRuntime;
   activeInsertKind: VideoPreviewCanvasInsertKind | null;
   activeClips: VideoProjectClip[];
   audioBankClips: PreviewStageAudioBankClip[];

@@ -160,7 +160,7 @@ it('anchors below its trigger and dismisses on Escape or an outside pointer', ()
   act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
   expect(onClose).toHaveBeenCalledOnce();
 
-  act(() => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+  act(() => document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
   expect(onClose).toHaveBeenCalledTimes(2);
 });
 

@@ -13,9 +13,11 @@ test('native VP8 playback keeps the canonical colors and PTS without copying dec
     stdin: {
       contents: [
         "export { Input, BlobSource, ALL_FORMATS, VideoSampleSink } from 'mediabunny';",
-        "export { createReviewDecodedSampleSink } from './apps/extension/src/workflows/video-review/decoded-video-sample';",
+        "export { createReviewDecodedSampleSink } from '" +
+          "./apps/extension/src/workflows/video-review/decoded-video-sample';",
         "export { createPreviewSourceProvider } from './apps/extension/src/workflows/video/preview-source';",
-        "export { createGpuPreviewRenderer } from './apps/extension/src/features/video/composition/canvas/gpu-preview';",
+        "export { createGpuPreviewRenderer } from '" +
+          "./apps/extension/src/features/video/composition/canvas/gpu-preview';",
       ].join('\n'),
       resolveDir: process.cwd(),
     },

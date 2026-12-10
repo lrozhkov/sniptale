@@ -5,7 +5,6 @@ import {
   mergeReviewAnnotationEffectSnapshots,
   parseReviewAnnotationEffectSchemaDescriptors,
   parseReviewAnnotationEffectSnapshots,
-  ReviewAnnotationEffectUnavailableError,
   reviewAnnotationEffectMatchesSchemaDescriptor,
   reviewAnnotationTextWorkFitsSegments,
   type ReviewAnnotationEffectSchemaDescriptor,
@@ -35,34 +34,21 @@ import {
   reviewOperationEncodedBytes,
   sameReviewVideoContainer,
 } from '../../../features/video/review/validation';
-import { buildPhysicalDeleteOperation, completePhysicalDeleteOperation } from '../assets';
+import type { PhysicalDeleteAssetOperation } from '../assets';
 import { parseAssetOwner, parseAssetRef } from '../assets/guards';
 import { enqueuePrivateSourceRetirement } from '../assets/private-source-retention';
 import {
-  initDB,
   MEDIA_LIBRARY_STORE,
   VIDEO_WORKSPACES_STORE,
   VIDEO_WORKSPACE_DRAFTS_STORE,
-  VIDEO_WORKSPACE_HISTORY_STORE,
 } from '../infrastructure/indexed-db/core';
 import {
-  AGGREGATE_PRESENTATIONS_STORE,
-  ASSET_OPERATIONS_STORE,
   ASSET_OWNERS_STORE,
   ASSET_REFS_STORE,
-  IMAGE_WORKSPACES_STORE,
   PROJECT_ASSETS_STORE,
   PROJECT_EXPORTS_STORE,
-  RECORDING_TELEMETRY_STORE,
-  SCENARIO_ASSETS_STORE,
   STORE_NAME,
-  SYNC_CAPTURE_STORE,
-  SYNC_OUTBOX_STORE,
-  THUMBNAILS_STORE,
-  VIDEO_PROJECTS_STORE,
-  VIDEO_REVIEW_IDENTITIES_STORE,
 } from '../infrastructure/indexed-db/core.stores';
-import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
 import {
   runWithDurableAssetLifecycleLock,
   type DurableAssetLifecyclePermit,
@@ -108,11 +94,9 @@ import { moveReviewWorkspaceCursor, resolveReviewWorkspaceHistoryCursor } from '
 import { compactVideoWorkspaceHistory, sameReviewWorkspaceValue } from './history-retention';
 import { projectWorkspaceHistoryRowReferenceKeys } from './index-projection';
 import {
-  areNewReviewSourcesAvailable,
+  admitAndPromoteReviewSources,
   promoteReviewPrimarySourceLifecycles,
-  promoteReviewSourceLifecycles,
-  readReviewReadySources,
-  verifyReviewAnnotationEffectSources,
+  type ReviewReadySources,
 } from './new-reference-admission';
 import {
   inspectVideoWorkspace,
@@ -123,7 +107,6 @@ import {
 import { parseWorkspaceProject } from './project-metadata';
 import {
   commitWorkspacePointDelta,
-  readWorkspaceEffectSnapshots,
   readWorkspacePointHead,
   readWorkspacePointRow,
   readWorkspaceStorage,
@@ -150,38 +133,15 @@ import {
   prepareVideoWorkspaceTyping,
   withoutVideoWorkspaceTyping,
 } from './typing';
-
-const DELTA_STORES = [
-  RECORDING_TELEMETRY_STORE,
-  SYNC_CAPTURE_STORE,
-  SYNC_OUTBOX_STORE,
-  MEDIA_LIBRARY_STORE,
-  VIDEO_WORKSPACES_STORE,
-  VIDEO_REVIEW_IDENTITIES_STORE,
-  VIDEO_WORKSPACE_HISTORY_STORE,
-  VIDEO_WORKSPACE_DRAFTS_STORE,
-  STORE_NAME,
-  PROJECT_ASSETS_STORE,
-  PROJECT_EXPORTS_STORE,
-  VIDEO_PROJECTS_STORE,
-  SCENARIO_ASSETS_STORE,
-  IMAGE_WORKSPACES_STORE,
-  AGGREGATE_PRESENTATIONS_STORE,
-  THUMBNAILS_STORE,
-  ASSET_OWNERS_STORE,
-  ASSET_REFS_STORE,
-  ASSET_OPERATIONS_STORE,
-];
+import {
+  prepareReviewWorkspaceReadySources,
+  readReviewWorkspaceSourceAssetId as readSourceAssetId,
+  runReviewWorkspaceWriteTransaction,
+  type ReviewWorkspaceWriteTransaction as WriteTx,
+} from './write-transaction';
 
 const MAX_NARROW_DELETE_SPAN = 64;
 const MAX_NARROW_COMPACT_OPS = 16;
-
-type Database = Awaited<ReturnType<typeof initDB>>;
-function beginWriteTransaction(db: Database) {
-  return db.transaction(DELTA_STORES, 'readwrite', { durability: 'strict' });
-}
-type WriteTx = ReturnType<typeof beginWriteTransaction>;
-type ReviewReadySources = Awaited<ReturnType<typeof readReviewReadySources>>;
 
 class NeedsResourceLockError extends Error {}
 class NeedsFullFallbackError extends Error {
@@ -398,45 +358,6 @@ function collectRequestedEffectSnapshots(
   return collected;
 }
 
-async function prepareDeltaReadySources(
-  aggregateId: string,
-  effectSnapshots: readonly ReviewAnnotationEffectSnapshot[]
-): Promise<ReviewReadySources> {
-  let prepared = await readReviewReadySources(aggregateId);
-  if (!effectSnapshots.length) return prepared;
-  const db = await initDB();
-  const tx = db.transaction([VIDEO_WORKSPACES_STORE, VIDEO_WORKSPACE_HISTORY_STORE], 'readonly');
-  let registry: ReviewAnnotationEffectSnapshot[] | null;
-  try {
-    const rawHead: unknown = await tx.objectStore(VIDEO_WORKSPACES_STORE).get(aggregateId);
-    if (rawHead === undefined) {
-      await tx.done;
-      throw new VideoWorkspaceError('conflict');
-    }
-    registry = await readWorkspaceEffectSnapshots(tx, aggregateId, { allowMissingHead: false });
-    await tx.done;
-  } catch (error) {
-    await tx.done.catch(() => undefined);
-    throw error;
-  }
-  if (!registry) throw new VideoWorkspaceError('invalid');
-  try {
-    prepared = await verifyReviewAnnotationEffectSources(
-      { effectSnapshots: registry },
-      effectSnapshots,
-      prepared
-    );
-  } catch (error) {
-    if (
-      error instanceof ReviewAnnotationEffectUnavailableError &&
-      error.code === 'resource-unavailable'
-    )
-      throw new VideoWorkspaceError('missing-media');
-    throw new VideoWorkspaceError('invalid');
-  }
-  return prepared;
-}
-
 function isLegacyPhysicalHead(raw: unknown, aggregateId: string): boolean {
   if (!isRecord(raw) || raw['aggregateId'] !== aggregateId) return false;
   const version = raw['formatVersion'];
@@ -570,27 +491,6 @@ function parseFormat7Head(raw: unknown, aggregateId: string): ParsedFormat7Head 
     ...(typing !== undefined ? { typing } : {}),
     ...(lastDelta !== undefined ? { lastDelta } : {}),
   };
-}
-
-async function readSourceAssetId(tx: WriteTx, mediaId: string): Promise<string> {
-  const media = parseMediaLibraryEntry(await tx.objectStore(MEDIA_LIBRARY_STORE).get(mediaId));
-  if (!media || !media.mimeType.startsWith('video/'))
-    throw new VideoWorkspaceError('missing-media');
-  const source = media.source;
-  const entry =
-    source.kind === 'recording'
-      ? parseRecordingEntry(await tx.objectStore(STORE_NAME).get(source.recordingId))
-      : source.kind === 'project-asset'
-        ? parseProjectAssetEntry(
-            await tx.objectStore(PROJECT_ASSETS_STORE).get(source.projectAssetId)
-          )
-        : source.kind === 'project-export'
-          ? parseProjectExportEntry(
-              await tx.objectStore(PROJECT_EXPORTS_STORE).get(source.exportId)
-            )
-          : null;
-  if (!entry) throw new VideoWorkspaceError('missing-media');
-  return entry.assetId;
 }
 
 function validateCurrentDocumentRow(
@@ -864,7 +764,7 @@ async function executeFullFallback(
   requestDigest: string,
   steps: readonly VideoWorkspaceAtomicDeltaStep[],
   prepared: ReviewReadySources,
-  physicalDelete: ReturnType<typeof buildPhysicalDeleteOperation>
+  physicalDelete: PhysicalDeleteAssetOperation
 ): Promise<VideoWorkspaceDeltaAck> {
   const storage = await readWorkspaceStorage(tx, request.aggregateId);
   const inspected = inspectVideoWorkspace(storage.logical, 'retained');
@@ -1019,20 +919,9 @@ async function executeFullFallback(
   const next = compacted.workspace;
   const nextStart = 0;
 
-  if (
-    !(await areNewReviewSourcesAvailable(
-      next,
-      inspected.workspace,
-      {
-        assets: tx.objectStore(PROJECT_ASSETS_STORE),
-        media: tx.objectStore(MEDIA_LIBRARY_STORE),
-      },
-      prepared
-    ))
-  )
-    throw new VideoWorkspaceError('missing-media');
-  await promoteReviewSourceLifecycles(
+  await admitAndPromoteReviewSources(
     next,
+    inspected.workspace,
     {
       assets: tx.objectStore(PROJECT_ASSETS_STORE),
       media: tx.objectStore(MEDIA_LIBRARY_STORE),
@@ -1058,7 +947,7 @@ async function executeFullFallback(
     next.sourceMediaId,
     workspaceStorageHead(next, [], nextStart, document).referenceCounts ?? {}
   );
-  const baseAck = buildCompactAck({
+  const ackBase = {
     aggregateId: next.aggregateId,
     revision: next.revision,
     draftRevision: draft?.revision ?? null,
@@ -1068,7 +957,8 @@ async function executeFullFallback(
     updatedAt: next.updatedAt,
     requestToken: request.requestToken,
     ...(next.typing ? { typing: next.typing } : {}),
-  });
+  };
+  const baseAck = buildCompactAck(ackBase);
   const baseLastDelta: VideoWorkspaceLastDeltaReceipt = {
     requestToken: request.requestToken,
     requestDigest,
@@ -1081,18 +971,7 @@ async function executeFullFallback(
     () => captureVideoReviewInTransaction(tx, request.aggregateId)
   );
   if (!checkpointReceipt) return baseAck;
-  const ack = buildCompactAck({
-    aggregateId: next.aggregateId,
-    revision: next.revision,
-    draftRevision: draft?.revision ?? null,
-    cursor: next.cursor,
-    historyLength: next.history.length,
-    historyStart: nextStart,
-    updatedAt: next.updatedAt,
-    requestToken: request.requestToken,
-    ...(next.typing ? { typing: next.typing } : {}),
-    checkpointReceipt,
-  });
+  const ack = buildCompactAck({ ...ackBase, checkpointReceipt });
   const finalHead: VideoWorkspaceHead = {
     ...workspaceStorageHead(next, usageKeys, nextStart, document),
     lastDelta: { requestToken: request.requestToken, requestDigest, ack },
@@ -1127,20 +1006,14 @@ export async function publishVideoWorkspaceDelta(
     globalThis.performance?.mark?.('sniptale:video-review:deltaPublication:afterDigest');
   }
 
-  const runAttempt = async (
+  const runAttempt = (
     prepared: ReviewReadySources,
     hasResourceLock: boolean,
     lifecyclePermit?: DurableAssetLifecyclePermit
-  ): Promise<VideoWorkspaceDeltaAck> => {
-    const physicalDelete = buildPhysicalDeleteOperation([]);
-    const ack = await runWithIndexedDbMutation(async (db) => {
-      if (import.meta.env.MODE === 'test-e2e') {
-        globalThis.performance?.mark?.(
-          'sniptale:video-review:deltaPublication:mutationCallbackStart'
-        );
-      }
-      const tx = beginWriteTransaction(db);
-      try {
+  ): Promise<VideoWorkspaceDeltaAck> =>
+    runReviewWorkspaceWriteTransaction(
+      lifecyclePermit,
+      async (tx, physicalDelete) => {
         const pointHandle = await readWorkspacePointHead(tx, request.aggregateId);
         if (isLegacyPhysicalHead(pointHandle.head, request.aggregateId))
           throw new VideoWorkspaceError('conflict');
@@ -1169,7 +1042,6 @@ export async function publishVideoWorkspaceDelta(
               head.generation === request.expectedGeneration) &&
             head.project.lifecycle.trashedAt === undefined
           ) {
-            await tx.done;
             return structuredClone(head.lastDelta.ack);
           }
           throw new VideoWorkspaceError('conflict');
@@ -1748,24 +1620,12 @@ export async function publishVideoWorkspaceDelta(
           if (error instanceof NeedsFullFallbackError) {
             if (!hasResourceLock) throw new NeedsResourceLockError();
             await promotePrimaryIfTemporary();
-            const fallbackAck = await executeFullFallback(
-              tx,
-              request,
-              requestDigest,
-              steps,
-              prepared,
-              physicalDelete
-            );
-            if (physicalDelete.assetIds.length || physicalDelete.privateSources?.length)
-              await tx.objectStore(ASSET_OPERATIONS_STORE).put(physicalDelete);
-            await tx.done;
-            return fallbackAck;
+            return executeFullFallback(tx, request, requestDigest, steps, prepared, physicalDelete);
           }
           throw error;
         }
 
         if (!changed) {
-          await tx.done;
           return buildCompactAck({
             aggregateId: request.aggregateId,
             revision: head.revision,
@@ -1937,33 +1797,29 @@ export async function publishVideoWorkspaceDelta(
           }
         }
 
-        if (physicalDelete.assetIds.length || physicalDelete.privateSources?.length)
-          await tx.objectStore(ASSET_OPERATIONS_STORE).put(physicalDelete);
-
-        await tx.done;
         return finalAck;
-      } catch (error) {
-        try {
-          tx.abort();
-        } catch {
-          /* Transaction may already be inactive. */
-        }
-        await tx.done.catch(() => undefined);
-        throw error;
+      },
+      {
+        onMutationStart: () => {
+          if (import.meta.env.MODE === 'test-e2e') {
+            globalThis.performance?.mark?.(
+              'sniptale:video-review:deltaPublication:mutationCallbackStart'
+            );
+          }
+        },
       }
+    );
+
+  const prepareLockedSources = () =>
+    prepareReviewWorkspaceReadySources({
+      aggregateId: request.aggregateId,
+      effectSnapshots: requestedEffectSnapshots,
+      missingHeadBehavior: 'conflict',
     });
-    if (physicalDelete.assetIds.length || physicalDelete.privateSources?.length)
-      await completePhysicalDeleteOperation(physicalDelete, lifecyclePermit).catch(() => undefined);
-    return ack;
-  };
 
   if (deltaRequiresPrewriteResourceLock(steps)) {
     return runWithDurableAssetLifecycleLock(async (permit) =>
-      runAttempt(
-        await prepareDeltaReadySources(request.aggregateId, requestedEffectSnapshots),
-        true,
-        permit
-      )
+      runAttempt(await prepareLockedSources(), true, permit)
     );
   }
   try {
@@ -1971,11 +1827,7 @@ export async function publishVideoWorkspaceDelta(
   } catch (error) {
     if (error instanceof NeedsResourceLockError) {
       return runWithDurableAssetLifecycleLock(async (permit) =>
-        runAttempt(
-          await prepareDeltaReadySources(request.aggregateId, requestedEffectSnapshots),
-          true,
-          permit
-        )
+        runAttempt(await prepareLockedSources(), true, permit)
       );
     }
     throw error;

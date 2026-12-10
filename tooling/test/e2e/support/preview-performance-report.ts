@@ -58,6 +58,111 @@ function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+type AudioAlignmentLane = 'original' | 'voiceover' | 'music';
+type AudioAlignmentEventLane = AudioAlignmentLane | 'screen';
+type AudioAlignmentScene = AudioAlignmentSample['observation']['scene'];
+
+function parseAudioScene(value: unknown): AudioAlignmentScene {
+  switch (value) {
+    case 'calibration':
+    case 'original':
+    case 'voiceover':
+    case 'music':
+    case 'mix':
+    case 'staggered':
+      return value;
+    default:
+      throw new Error('Invalid preview audio alignment scene');
+  }
+}
+
+function parseEventLane(value: unknown): AudioAlignmentEventLane {
+  switch (value) {
+    case 'original':
+    case 'voiceover':
+    case 'music':
+    case 'screen':
+      return value;
+    default:
+      throw new Error('Invalid preview audio alignment lane');
+  }
+}
+
+function parseNumberList(value: unknown, label: string): number[] {
+  if (!Array.isArray(value) || !value.every(numeric)) {
+    throw new Error(`Invalid preview audio alignment ${label}`);
+  }
+  return [...value];
+}
+
+function parseLanePairs(value: unknown, lane: AudioAlignmentLane) {
+  if (!Array.isArray(value)) throw new Error(`Invalid preview audio alignment pairs.${lane}`);
+  return value.map((item) => {
+    if (!record(item) || !numeric(item['time']) || !numeric(item['offsetMs'])) {
+      throw new Error(`Invalid preview audio alignment pair in ${lane}`);
+    }
+    return { time: item['time'], offsetMs: item['offsetMs'] };
+  });
+}
+
+export function parseAudioAlignmentSample(value: unknown): AudioAlignmentSample {
+  if (
+    !record(value) ||
+    typeof value['group'] !== 'string' ||
+    typeof value['recipe'] !== 'string' ||
+    typeof value['play'] !== 'string' ||
+    !numeric(value['fps']) ||
+    value['fps'] <= 0 ||
+    (value['nativeReference'] !== undefined && typeof value['nativeReference'] !== 'boolean') ||
+    !record(value['observation'])
+  ) {
+    throw new Error('Invalid preview audio alignment sample');
+  }
+  const obs = value['observation'];
+  if (
+    typeof obs['valid'] !== 'boolean' ||
+    !record(obs['pairs']) ||
+    !Array.isArray(obs['missing']) ||
+    !Array.isArray(obs['extra'])
+  ) {
+    throw new Error('Invalid preview audio alignment observation');
+  }
+  const missing = obs['missing'].map((item) => {
+    if (!record(item) || !numeric(item['time'])) {
+      throw new Error('Invalid preview audio alignment missing event');
+    }
+    return { lane: parseEventLane(item['lane']), time: item['time'] };
+  });
+  const extra = obs['extra'].map((item) => {
+    if (!record(item) || !numeric(item['elapsedMs'])) {
+      throw new Error('Invalid preview audio alignment extra event');
+    }
+    return { lane: parseEventLane(item['lane']), elapsedMs: item['elapsedMs'] };
+  });
+  return {
+    group: value['group'],
+    recipe: value['recipe'],
+    play: value['play'],
+    fps: value['fps'],
+    ...(value['nativeReference'] === undefined
+      ? {}
+      : { nativeReference: value['nativeReference'] }),
+    observation: {
+      scene: parseAudioScene(obs['scene']),
+      pairs: {
+        original: parseLanePairs(obs['pairs']['original'], 'original'),
+        voiceover: parseLanePairs(obs['pairs']['voiceover'], 'voiceover'),
+        music: parseLanePairs(obs['pairs']['music'], 'music'),
+      },
+      missing,
+      extra,
+      unobserved: parseNumberList(obs['unobserved'], 'unobserved'),
+      nativeScreenOffsetsMs: parseNumberList(obs['nativeScreenOffsetsMs'], 'nativeScreenOffsetsMs'),
+      valid: obs['valid'],
+    },
+  };
+}
+
 /** Completed drag acceptance is required before a sample can enter comparisons. */
 export function validPerformanceDrag(checks: {
   stageValid: boolean;
@@ -176,7 +281,8 @@ export default class PreviewPerformanceReporter implements Reporter {
         attachment.body ?? (attachment.path ? await readFile(attachment.path) : undefined);
       if (!bytes) continue;
       if (attachment.name === 'preview-audio-alignment') {
-        this.audio.push(JSON.parse(bytes.toString('utf8')) as AudioAlignmentSample);
+        const parsed: unknown = JSON.parse(bytes.toString('utf8'));
+        this.audio.push(parseAudioAlignmentSample(parsed));
         continue;
       }
       const value: unknown = JSON.parse(bytes.toString('utf8'));

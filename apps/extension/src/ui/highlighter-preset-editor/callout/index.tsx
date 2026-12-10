@@ -1,5 +1,3 @@
-import { ProductInput } from '@sniptale/ui/product-form-controls';
-import { HighlighterPresetEditorFooter } from '../footer';
 import { useEffect, useRef, useState } from 'react';
 import type {
   CalloutAnchor,
@@ -8,20 +6,18 @@ import type {
   CalloutSettingsPatch,
   CalloutVisualStyle,
 } from '@sniptale/runtime-contracts/highlighter/callout';
-import { ProductModal, ProductModalBody, ProductModalHeader } from '@sniptale/ui/product-modal';
+import { ProductModalBody } from '@sniptale/ui/product-modal';
 import { translate, useAppLocale } from '../../../platform/i18n';
 import { CalloutManualSettings } from './inspector';
 import { CalloutSettingsPositionGrid } from './position-grid';
 import { CalloutPresetPreview } from './thumbnail';
 import { useCalloutPresetEditorDraft } from './draft';
 import { usePresetEditorModalLifecycle } from '../modal-lifecycle';
-import { AnnotationTemplateTagAssignment } from '../../annotation-template-query';
 import { clonePaint } from '@sniptale/foundation/paint';
 import { OverflowHintScope } from '../../compact-inspector-controls/overflow-hint';
-import { InspectorFieldClear } from '../../compact-inspector-controls/text-field';
 import type { PresetEditorDialogContainer } from '../dialog-container';
+import { HighlighterPresetEditorDialogShell, HighlighterPresetIdentityRow } from '../dialog-shell';
 import {
-  PRESET_EDITOR_DIALOG_WIDTH,
   PRESET_EDITOR_INSPECTOR_STYLE,
   PREVIEW_FRAME_SWATCHES,
   PresetEditorPreviewStage,
@@ -95,7 +91,6 @@ function PresetEditorBody(props: {
   style: CalloutVisualStyle;
   tagIds: string[];
 }) {
-  const nameRef = useRef<HTMLInputElement>(null);
   const [backdrop, setBackdrop] = useState<PreviewBackdrop>('light');
   const [frameSwatch, setFrameSwatch] = useState(PREVIEW_FRAME_SWATCHES[0]!);
   const frameColors = {
@@ -105,38 +100,14 @@ function PresetEditorBody(props: {
 
   return (
     <ProductModalBody compact className="space-y-3">
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start gap-3">
-        <div className="min-w-0">
-          <label
-            className={[
-              'mb-1 block text-[13px] leading-[18px] font-normal',
-              'text-[var(--sniptale-color-text-secondary)]',
-            ].join(' ')}
-          >
-            {translate('highlighter.calloutPresets.editor.name')}
-          </label>
-          <div className="sniptale-text-value" data-framed="">
-            <ProductInput
-              ref={nameRef}
-              aria-label={translate('highlighter.calloutPresets.editor.name')}
-              placeholder={translate('highlighter.calloutPresets.editor.name')}
-              maxLength={64}
-              onChange={(event) => props.setName(event.target.value)}
-              type="text"
-              value={props.name}
-            />
-            {props.name.length > 0 ? (
-              <InspectorFieldClear
-                label={translate('highlighter.calloutPresets.editor.name')}
-                target={nameRef}
-              />
-            ) : null}
-          </div>
-        </div>
-        <div className="min-w-0">
-          <AnnotationTemplateTagAssignment onChange={props.setTagIds} value={props.tagIds} />
-        </div>
-      </div>
+      <HighlighterPresetIdentityRow
+        inputType="text"
+        name={props.name}
+        nameLabel={translate('highlighter.calloutPresets.editor.name')}
+        onNameChange={props.setName}
+        onTagIdsChange={props.setTagIds}
+        tagIds={props.tagIds}
+      />
       <div
         className="grid grid-cols-[240px_minmax(0,1fr)] items-start gap-4"
         data-ui="shared.callout-preset-editor.layout"
@@ -238,62 +209,20 @@ export function CalloutPresetEditor(props: CalloutPresetEditorProps) {
       />
     </OverflowHintScope>
   );
-  const resetProps =
-    source.origin === 'system' && source.customized === true && props.onReset
-      ? { onReset: props.onReset }
-      : {};
-  const save = () => void props.onSave({ ...preset, tagIds });
-
-  if (DialogContainer) {
-    return (
-      <DialogContainer
-        dialogClassName="sniptale-highlighter-preset-editor-dialog"
-        title={title}
-        onClose={props.onClose}
-        closeDisabled={props.isSaving}
-        hasUnsavedChanges={hasUnsavedChanges}
-        width={PRESET_EDITOR_DIALOG_WIDTH}
-      >
-        {({ requestClose }) => (
-          <>
-            {body}
-            <HighlighterPresetEditorFooter
-              cancelDisabled={props.isSaving}
-              resetLabel={translate('highlighter.calloutPresets.reset')}
-              isSaving={props.isSaving}
-              name={draft.name}
-              onClose={requestClose}
-              {...resetProps}
-              onSave={save}
-            />
-          </>
-        )}
-      </DialogContainer>
-    );
-  }
-
   return (
-    <div ref={modalRootRef} style={{ display: 'contents' }}>
-      <ProductModal
-        dialogClassName="sniptale-highlighter-preset-editor-dialog"
-        isOpen
-        width={PRESET_EDITOR_DIALOG_WIDTH}
-        maxWidth="94vw"
-        maxHeight="86vh"
-        scrollable
-        onClose={props.onClose}
-      >
-        <ProductModalHeader compact title={title} onClose={props.onClose} />
-        {body}
-        <HighlighterPresetEditorFooter
-          resetLabel={translate('highlighter.calloutPresets.reset')}
-          isSaving={props.isSaving}
-          name={draft.name}
-          onClose={props.onClose}
-          {...resetProps}
-          onSave={save}
-        />
-      </ProductModal>
-    </div>
+    <HighlighterPresetEditorDialogShell
+      body={body}
+      dialogContainer={DialogContainer}
+      hasUnsavedChanges={hasUnsavedChanges}
+      isSaving={props.isSaving}
+      maxHeight="86vh"
+      modalRootRef={modalRootRef}
+      name={draft.name}
+      onClose={props.onClose}
+      onReset={source.origin === 'system' && source.customized === true ? props.onReset : undefined}
+      onSave={() => void props.onSave({ ...preset, tagIds })}
+      resetLabel={translate('highlighter.calloutPresets.reset')}
+      title={title}
+    />
   );
 }

@@ -8,11 +8,11 @@ import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { getControlSecondaryButtonClassName } from '@sniptale/ui/control-language';
 import { createSyncQueueManagement } from '../../../../workflows/sync-transfer/queue-management';
 import { formatDateTime, formatNumber, translate, useAppLocale } from '../../../../platform/i18n';
-import {
-  buildSettingsRouteUrl,
-  type SettingsQueueFilter,
-  type SettingsRoute,
+import type {
+  SettingsQueueFilter,
+  SettingsRoute,
 } from '../../../../platform/navigation/extension-pages/settings-route/codec';
+import { getSettingsRouteHref, navigateWithinSettings } from '../../../runtime/route-navigation';
 import { SegmentedSwitch } from '@sniptale/ui/segmented-switch';
 import { InspectorDisclosureView } from '../../../../ui/compact-inspector-controls/disclosure';
 import {
@@ -21,21 +21,10 @@ import {
   settingsNeutralBadgeClassName,
 } from '../../../section-surface';
 
-function routeHref(route: SettingsRoute) {
-  const url = buildSettingsRouteUrl(globalThis.location.href, route);
-  return `${url.search}${url.hash}`;
-}
-
-function navigateWithinSettings(route: SettingsRoute) {
-  const nextUrl = buildSettingsRouteUrl(globalThis.location.href, route);
-  globalThis.history.pushState(null, '', nextUrl);
-  globalThis.dispatchEvent(new PopStateEvent('popstate'));
-}
-
 function SettingsRouteLink(props: { route: SettingsRoute; children: ReactNode }) {
   return (
     <a
-      href={routeHref(props.route)}
+      href={getSettingsRouteHref(props.route)}
       className="text-[var(--sniptale-color-text-primary)] underline underline-offset-2 hover:opacity-80"
       onClick={(event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

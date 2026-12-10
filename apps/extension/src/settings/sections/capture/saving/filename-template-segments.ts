@@ -17,7 +17,12 @@ export type FilenameTemplateSegment =
       end: number;
     };
 
-const FILENAME_TOKEN_PATTERN = new RegExp(`\\{(${FILENAME_TOKENS.join('|')})\\}`, 'g');
+function parseFilenameToken(value: string): FilenameToken | null {
+  for (const token of FILENAME_TOKENS) {
+    if (token === value) return token;
+  }
+  return null;
+}
 
 /**
  * Splits a filename template into alternating plain-text and recognized token segments.
@@ -28,12 +33,11 @@ export function parseFilenameTemplateSegments(value: string): FilenameTemplateSe
   const segments: FilenameTemplateSegment[] = [];
   let cursor = 0;
 
-  FILENAME_TOKEN_PATTERN.lastIndex = 0;
-  let match = FILENAME_TOKEN_PATTERN.exec(value);
-  while (match !== null) {
-    const start = match.index;
+  for (const match of value.matchAll(/\{([a-z0-9_-]+)\}/g)) {
     const raw = match[0];
-    const token = match[1] as FilenameToken;
+    const token = match[1] ? parseFilenameToken(match[1]) : null;
+    if (!token) continue;
+    const start = match.index;
     const end = start + raw.length;
 
     if (start > cursor) {
@@ -54,7 +58,6 @@ export function parseFilenameTemplateSegments(value: string): FilenameTemplateSe
     });
 
     cursor = end;
-    match = FILENAME_TOKEN_PATTERN.exec(value);
   }
 
   if (cursor < value.length) {

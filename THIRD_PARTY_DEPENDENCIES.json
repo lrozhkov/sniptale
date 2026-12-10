@@ -510,7 +510,7 @@
       "version": "4.4.3"
     },
     {
-      "archivePath": "LICENSES/dependencies/dompurify-3.4.17.txt",
+      "archivePath": "LICENSES/dependencies/dompurify-3.5.1.txt",
       "licenseExpression": "(MPL-2.0 OR Apache-2.0)",
       "licenseSource": "node_modules/dompurify/LICENSE",
       "licenseSourceKind": "installed-file",
@@ -520,7 +520,7 @@
       "selectedLicense": "Apache-2.0",
       "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
       "sourceUrl": "https://github.com/cure53/DOMPurify.git",
-      "version": "3.4.17"
+      "version": "3.5.1"
     },
     {
       "archivePath": "LICENSES/dependencies/eventsource-parser-3.1.1.txt",

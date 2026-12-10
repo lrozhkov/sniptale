@@ -708,7 +708,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `3a61c6c96caf5c1d9b623fb9b04c822b783dfcb78aa7e49c76a3f643e6ed7f95`
 - Repository/source: https://github.com/debug-js/debug.git
 
-### `dompurify` 3.4.17
+### `dompurify` 3.5.1
 
 - Installed path: `node_modules/dompurify`
 - Declared license expression: `(MPL-2.0 OR Apache-2.0)`
@@ -716,7 +716,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License source class: `installed-file`
 - License source: `node_modules/dompurify/LICENSE`
 - License storage: `generated-copy`
-- Redistributed license text: [`LICENSES/dependencies/dompurify-3.4.17.txt`](LICENSES/dependencies/dompurify-3.4.17.txt)
+- Redistributed license text: [`LICENSES/dependencies/dompurify-3.5.1.txt`](LICENSES/dependencies/dompurify-3.5.1.txt)
 - License text SHA-256: `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`
 - Repository/source: https://github.com/cure53/DOMPurify.git
 

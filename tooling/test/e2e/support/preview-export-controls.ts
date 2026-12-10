@@ -16,6 +16,10 @@ import { installGalleryPublicationObserver } from './gallery-preview-publication
 type DisplayMap = ReturnType<typeof createReviewDisplayMap>;
 type Raster = { width: number; height: number };
 type Pixels = Raster & { data: Buffer };
+type ControlExportProbe = {
+  streams: (Raster & { avg_frame_rate: string; time_base: string })[];
+  frames: { best_effort_timestamp_time: string }[];
+};
 type StaticTextControls = typeof staticTextControls;
 type TextPlane = keyof StaticTextControls['colors'];
 type TextPhase = keyof StaticTextControls['times'];
@@ -24,6 +28,50 @@ const { PNG } = createRequire(import.meta.url)('playwright-core/lib/utilsBundle'
   PNG: { sync: { read(input: Buffer): Pixels } };
 };
 const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function parseControlExportProbe(stdout: string): ControlExportProbe {
+  const parsed: unknown = JSON.parse(stdout);
+  if (!isRecord(parsed) || !Array.isArray(parsed['streams']) || !Array.isArray(parsed['frames'])) {
+    throw new Error('Invalid ffprobe control export payload');
+  }
+  const streams: ControlExportProbe['streams'] = [];
+  for (const item of parsed['streams']) {
+    if (
+      !isRecord(item) ||
+      typeof item['width'] !== 'number' ||
+      !Number.isFinite(item['width']) ||
+      item['width'] <= 0 ||
+      typeof item['height'] !== 'number' ||
+      !Number.isFinite(item['height']) ||
+      item['height'] <= 0 ||
+      typeof item['avg_frame_rate'] !== 'string' ||
+      !item['avg_frame_rate'] ||
+      typeof item['time_base'] !== 'string' ||
+      !item['time_base']
+    ) {
+      throw new Error('Invalid ffprobe control export stream');
+    }
+    streams.push({
+      width: item['width'],
+      height: item['height'],
+      avg_frame_rate: item['avg_frame_rate'],
+      time_base: item['time_base'],
+    });
+  }
+  if (!streams.length) throw new Error('Missing ffprobe control export stream');
+  const frames: ControlExportProbe['frames'] = [];
+  for (const item of parsed['frames']) {
+    if (!isRecord(item) || typeof item['best_effort_timestamp_time'] !== 'string') {
+      throw new Error('Invalid ffprobe control export frame');
+    }
+    frames.push({ best_effort_timestamp_time: item['best_effort_timestamp_time'] });
+  }
+  return { streams, frames };
+}
 
 function controlTimes(windows: readonly PreviewEffectWindow[], fps: number) {
   const transitions = windows.filter((window) => window.name.startsWith('gl-'));
@@ -690,7 +738,7 @@ export async function inspectPreviewExportControls(args: {
   const transfer = await saveGalleryExport(page, media, () =>
     clickReviewExport(button, 'gallery.videoReview.downloadVideo')
   );
-  const probe = JSON.parse(
+  const probe = parseControlExportProbe(
     (
       await execute('ffprobe', [
         '-v',
@@ -704,10 +752,7 @@ export async function inspectPreviewExportControls(args: {
         media,
       ])
     ).stdout
-  ) as {
-    streams: (Raster & { avg_frame_rate: string; time_base: string })[];
-    frames: { best_effort_timestamp_time: string }[];
-  };
+  );
   const metadata = probe.streams[0]!;
   const times = probe.frames.map((frame) => Number(frame.best_effort_timestamp_time));
   expect(times.length).toBeGreaterThan(0);

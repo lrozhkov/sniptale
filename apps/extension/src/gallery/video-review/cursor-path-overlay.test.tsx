@@ -696,9 +696,14 @@ it('offers three movement presets, keeps custom edits unselected and shares one 
       .querySelector('details')!
       .querySelector('input[aria-label="videoEditor.sidebar.cursorFocusSmoothing"]')
   ).not.toBeNull();
+  const allowExpansion = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"]')].find(
+    (g) =>
+      host.querySelector(`[id="${g.getAttribute('aria-labelledby') ?? ''}"]`)?.textContent ===
+      'videoEditor.sidebar.cameraAllowExpansion'
+  );
   expect(
-    host
-      .querySelector('[aria-label="videoEditor.sidebar.cameraAllowExpansion"]')
+    allowExpansion
+      ?.querySelector('[role="radio"][aria-label="shared.ui.stateChoice.on"]')
       ?.getAttribute('aria-checked')
   ).toBe('true');
   const fast = Array.from(movement().querySelectorAll('button')).find(

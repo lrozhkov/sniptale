@@ -149,6 +149,8 @@ it.each(['idle', 'cancel'])(
   async (mode) => {
     const { createReviewWorkspaceStoreFixture } =
       await import('../review-workspaces/store.test-support');
+    const { projectRowReferenceKeys } = await import('../assets/retention-index-projection');
+    const { ROW_REFERENCE_INDEX } = await import('../infrastructure/indexed-db/row-index-contract');
     const { cleanupProjectOriginals } = await import('../../../workflows/media-hub/trash');
     const { listMediaLibrary } = await import('../media-library/index.library');
     const fixture = createReviewWorkspaceStoreFixture(() => false);
@@ -166,6 +168,13 @@ it.each(['idle', 'cancel'])(
       },
       getAll: async (store: string) => [...(fixture.rows.get(store)?.values() ?? [])],
       getAllKeys: async (store: string) => [...(fixture.rows.get(store)?.keys() ?? [])],
+      getAllKeysFromIndex: async (store: string, index: string, query: IDBValidKey) => {
+        if (index !== ROW_REFERENCE_INDEX || typeof query !== 'string')
+          throw new Error('Unsupported direct fixture index');
+        return [...(fixture.rows.get(store)?.entries() ?? [])]
+          .filter(([, value]) => projectRowReferenceKeys(store, value).includes(query))
+          .map(([key]) => key);
+      },
     };
     mocks.initDB.mockResolvedValue(db);
     mocks.runMutation.mockImplementation(async (operation) => operation(db));

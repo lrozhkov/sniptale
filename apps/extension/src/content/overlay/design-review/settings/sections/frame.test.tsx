@@ -501,20 +501,22 @@ it('only exposes a full numeric CSS value hint while the input is clipped', () =
     );
   try {
     render('1234567px');
-    const input = host.querySelector<HTMLInputElement>('input[aria-label="Ширина"]')!;
+    const input = () => host.querySelector<HTMLInputElement>('input[aria-label="Ширина"]')!;
     const metric = (client: number, scroll: number) => {
-      Object.defineProperty(input, 'clientWidth', { configurable: true, value: client });
-      Object.defineProperty(input, 'scrollWidth', { configurable: true, value: scroll });
-      act(() => callbacks.get(input)?.([], {} as ResizeObserver));
+      const node = input();
+      Object.defineProperty(node, 'clientWidth', { configurable: true, value: client });
+      Object.defineProperty(node, 'scrollWidth', { configurable: true, value: scroll });
+      act(() => callbacks.get(node)?.([], {} as ResizeObserver));
     };
     metric(100, 60);
-    expect(input.hasAttribute('title')).toBe(false);
+    expect(input().hasAttribute('title')).toBe(false);
     metric(25, 60);
-    expect(input.title).toBe('1234567px');
+    expect(input().title).toBe('1234567px');
     render('calc(100% - 2rem)');
-    expect(input.title).toBe('calc(100% - 2rem)');
+    metric(25, 60);
+    expect(input().title).toBe('calc(100% - 2rem)');
     metric(200, 100);
-    expect(input.hasAttribute('title')).toBe(false);
+    expect(input().hasAttribute('title')).toBe(false);
   } finally {
     act(() => root.unmount());
     host.remove();

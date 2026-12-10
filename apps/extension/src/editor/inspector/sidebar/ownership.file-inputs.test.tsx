@@ -28,7 +28,7 @@ function getSidebarFileInputs() {
   const imageInputs = inputs.filter((input) => input.accept === 'image/*');
   const sessionInput = inputs.find((input) => input.accept.includes('json'));
 
-  expect(imageInputs).toHaveLength(3);
+  expect(imageInputs).toHaveLength(2);
 
   return {
     backgroundInput: getRequiredValue(imageInputs[1], 'background input'),

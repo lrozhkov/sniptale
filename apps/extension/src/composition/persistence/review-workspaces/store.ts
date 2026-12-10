@@ -8,16 +8,11 @@ import {
 import { materializeVideoWorkspaceProject } from './project-metadata';
 import { moveReviewWorkspaceCursor, resolveReviewWorkspaceHistoryCursor } from './history-cursor';
 import type { MediaLibraryEntry } from '../media-library/contracts';
-import {
-  buildPhysicalDeleteOperation,
-  completePhysicalDeleteOperation,
-  type PhysicalDeleteAssetOperation,
-} from '../assets';
+import type { PhysicalDeleteAssetOperation } from '../assets';
 import { enqueuePrivateSourceRetirement } from '../assets/private-source-retention';
 import {
   readWorkspaceStorage,
   readWorkspaceStorageWithInspection,
-  readWorkspaceEffectSnapshots,
   replaceWorkspaceStorage,
   writeWorkspaceStorage,
   type WorkspaceStorageRead,
@@ -37,7 +32,6 @@ import { collectReviewAssetReferences, pruneReviewAnnotationEffectSnapshots } fr
 import {
   parseReviewAnnotationEffectSnapshots,
   mergeReviewAnnotationEffectSnapshots,
-  ReviewAnnotationEffectUnavailableError,
 } from '../../../features/video/review/annotation-effects/validation';
 import type { ReviewAnnotationEffectSnapshot } from '../../../features/video/review/annotation-effects/types';
 import { createNewWorkspacePresentationSettings } from '../../../features/video/review/advanced/presentation';
@@ -48,39 +42,17 @@ import {
   type DurableAssetLifecyclePermit,
 } from '../infrastructure/mutation-barrier';
 import {
-  areNewReviewSourcesAvailable,
-  readReviewReadySources,
+  admitAndPromoteReviewSources,
   promoteReviewSourceLifecycles,
   promoteReviewPrimarySourceLifecycles,
-  verifyReviewAnnotationEffectSources,
+  type ReviewReadySources,
 } from './new-reference-admission';
-import {
-  RECORDING_TELEMETRY_STORE,
-  SYNC_CAPTURE_STORE,
-  SYNC_OUTBOX_STORE,
-  STORE_NAME,
-  PROJECT_ASSETS_STORE,
-  PROJECT_EXPORTS_STORE,
-  VIDEO_PROJECTS_STORE,
-  VIDEO_REVIEW_IDENTITIES_STORE,
-  SCENARIO_ASSETS_STORE,
-  IMAGE_WORKSPACES_STORE,
-  AGGREGATE_PRESENTATIONS_STORE,
-  THUMBNAILS_STORE,
-  ASSET_OWNERS_STORE,
-  ASSET_REFS_STORE,
-  ASSET_OPERATIONS_STORE,
-} from '../infrastructure/indexed-db/core.stores';
-import { parseRecordingEntry } from '../recordings/index.guards';
-import { parseProjectAssetEntry, parseProjectExportEntry } from '../projects/read-guards';
+import { STORE_NAME, PROJECT_ASSETS_STORE } from '../infrastructure/indexed-db/core.stores';
 import {
   initDB,
   MEDIA_LIBRARY_STORE,
-  VIDEO_WORKSPACES_STORE,
-  VIDEO_WORKSPACE_HISTORY_STORE,
   VIDEO_WORKSPACE_DRAFTS_STORE,
 } from '../infrastructure/indexed-db/core';
-import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import {
   applyReviewOperation,
@@ -136,34 +108,14 @@ import {
   takeAdmittedVideoWorkspaceDocument,
 } from './parser';
 import { readVideoReviewIdentity } from './identity';
-
-const stores = [
-  RECORDING_TELEMETRY_STORE,
-  SYNC_CAPTURE_STORE,
-  SYNC_OUTBOX_STORE,
-  MEDIA_LIBRARY_STORE,
-  VIDEO_WORKSPACES_STORE,
-  VIDEO_REVIEW_IDENTITIES_STORE,
-  VIDEO_WORKSPACE_HISTORY_STORE,
-  VIDEO_WORKSPACE_DRAFTS_STORE,
-  STORE_NAME,
-  PROJECT_ASSETS_STORE,
-  PROJECT_EXPORTS_STORE,
-  VIDEO_PROJECTS_STORE,
-  SCENARIO_ASSETS_STORE,
-  IMAGE_WORKSPACES_STORE,
-  AGGREGATE_PRESENTATIONS_STORE,
-  THUMBNAILS_STORE,
-  ASSET_OWNERS_STORE,
-  ASSET_REFS_STORE,
-  ASSET_OPERATIONS_STORE,
-];
-type Database = Awaited<ReturnType<typeof initDB>>;
-type Transaction = ReturnType<Database['transaction']>;
-function beginWriteTransaction(db: Database) {
-  return db.transaction(stores, 'readwrite', { durability: 'strict' });
-}
-type WriteTransaction = ReturnType<typeof beginWriteTransaction>;
+import {
+  REVIEW_WORKSPACE_WRITE_STORES as stores,
+  prepareReviewWorkspaceReadySources,
+  readReviewWorkspaceSourceAssetId as readSourceAssetId,
+  runReviewWorkspaceWriteTransaction,
+  type ReviewWorkspaceTransaction as Transaction,
+  type ReviewWorkspaceWriteTransaction as WriteTransaction,
+} from './write-transaction';
 
 function indexedWorkspace(workspace: VideoWorkspace) {
   const keys = new Set([
@@ -175,27 +127,6 @@ function indexedWorkspace(workspace: VideoWorkspace) {
       keys.add(usageReferenceKey('project-asset', ref.slice('project-asset:'.length)));
   }
   return { ...workspace, usageReferenceKeys: [...keys] };
-}
-
-async function readSourceAssetId(tx: Transaction, aggregateId: string): Promise<string> {
-  const media = parseMediaLibraryEntry(await tx.objectStore(MEDIA_LIBRARY_STORE).get(aggregateId));
-  if (!media || !media.mimeType.startsWith('video/'))
-    throw new VideoWorkspaceError('missing-media');
-  const source = media.source;
-  const entry =
-    source.kind === 'recording'
-      ? parseRecordingEntry(await tx.objectStore(STORE_NAME).get(source.recordingId))
-      : source.kind === 'project-asset'
-        ? parseProjectAssetEntry(
-            await tx.objectStore(PROJECT_ASSETS_STORE).get(source.projectAssetId)
-          )
-        : source.kind === 'project-export'
-          ? parseProjectExportEntry(
-              await tx.objectStore(PROJECT_EXPORTS_STORE).get(source.exportId)
-            )
-          : null;
-  if (!entry) throw new VideoWorkspaceError('missing-media');
-  return entry.assetId;
 }
 
 function readPhysicalStorageFormatVersion(
@@ -378,105 +309,54 @@ async function mutate<T extends object>(
   } = {}
 ): Promise<T & { readonly checkpointReceipt?: SyncCheckpointReceipt }> {
   const { firstSourceMediaId, previousOperationLifetime, previousAlignWith } = options;
-  const execute = async (
-    prepared: ReviewReadySources,
-    lifecyclePermit?: DurableAssetLifecyclePermit
-  ) => {
-    const physicalDelete = buildPhysicalDeleteOperation([]);
-    const committed = await runWithIndexedDbMutation(async (db) => {
-      const tx = beginWriteTransaction(db);
-      try {
-        const current = await readSnapshot(
-          tx,
-          aggregateId,
-          previousOperationLifetime,
-          previousAlignWith
-        );
-        const sourceMediaId =
-          current?.snapshot.workspace.sourceMediaId ?? firstSourceMediaId ?? aggregateId;
-        const media = parseMediaLibraryEntry(
-          await tx.objectStore(MEDIA_LIBRARY_STORE).get(sourceMediaId)
-        );
-        if (!media || !media.mimeType.startsWith('video/'))
-          throw new VideoWorkspaceError('missing-media');
-        await promoteReviewPrimarySourceLifecycles(
-          sourceMediaId,
-          {
-            media: tx.objectStore(MEDIA_LIBRARY_STORE),
-            recordings: tx.objectStore(STORE_NAME),
-          },
-          Date.now()
-        );
-        const result = await operation(tx, prepared, physicalDelete, media, current);
-        const checkpointReceipt = shouldCapture()
-          ? await captureCheckpointReceiptInTransaction(
-              tx,
-              { rootKind: 'video-review', rootId: aggregateId },
-              () => captureVideoReviewInTransaction(tx, aggregateId)
-            )
-          : null;
-        if (physicalDelete.assetIds.length || physicalDelete.privateSources?.length)
-          await tx.objectStore(ASSET_OPERATIONS_STORE).put(physicalDelete);
-        await tx.done;
-        return preserveTransientStorageFormat(
-          { ...result, ...(checkpointReceipt ? { checkpointReceipt } : {}) },
-          readTransientStorageFormat(result)
-        );
-      } catch (error) {
-        try {
-          tx.abort();
-        } catch {
-          /* A failed transaction may already be inactive. */
-        }
-        await tx.done.catch(() => undefined);
-        throw error;
-      }
+  const execute = (prepared: ReviewReadySources, lifecyclePermit?: DurableAssetLifecyclePermit) =>
+    runReviewWorkspaceWriteTransaction(lifecyclePermit, async (tx, physicalDelete) => {
+      const current = await readSnapshot(
+        tx,
+        aggregateId,
+        previousOperationLifetime,
+        previousAlignWith
+      );
+      const sourceMediaId =
+        current?.snapshot.workspace.sourceMediaId ?? firstSourceMediaId ?? aggregateId;
+      const media = parseMediaLibraryEntry(
+        await tx.objectStore(MEDIA_LIBRARY_STORE).get(sourceMediaId)
+      );
+      if (!media || !media.mimeType.startsWith('video/'))
+        throw new VideoWorkspaceError('missing-media');
+      await promoteReviewPrimarySourceLifecycles(
+        sourceMediaId,
+        {
+          media: tx.objectStore(MEDIA_LIBRARY_STORE),
+          recordings: tx.objectStore(STORE_NAME),
+        },
+        Date.now()
+      );
+      const result = await operation(tx, prepared, physicalDelete, media, current);
+      const checkpointReceipt = shouldCapture()
+        ? await captureCheckpointReceiptInTransaction(
+            tx,
+            { rootKind: 'video-review', rootId: aggregateId },
+            () => captureVideoReviewInTransaction(tx, aggregateId)
+          )
+        : null;
+      return preserveTransientStorageFormat(
+        { ...result, ...(checkpointReceipt ? { checkpointReceipt } : {}) },
+        readTransientStorageFormat(result)
+      );
     });
-    // Authored content is already committed; a physical failure retains its durable replay intent.
-    if (physicalDelete.assetIds.length || physicalDelete.privateSources?.length)
-      await completePhysicalDeleteOperation(physicalDelete, lifecyclePermit).catch(() => undefined);
-    return committed;
-  };
   if (!admitsSources) return execute({ assets: new Map(), libraryAudioClaims: [] });
   const db = await initDB();
   return runWithDurableAssetLifecycleLock(async (lifecyclePermit) => {
-    let prepared = await readReviewReadySources(aggregateId);
-    if (effectSnapshots?.length) {
-      const tx = db.transaction(
-        [VIDEO_WORKSPACES_STORE, VIDEO_WORKSPACE_HISTORY_STORE],
-        'readonly'
-      );
-      let registry: ReviewAnnotationEffectSnapshot[] | null;
-      try {
-        registry = await readWorkspaceEffectSnapshots(tx, aggregateId, {
-          allowMissingHead: firstSourceMediaId !== undefined,
-        });
-        await tx.done;
-      } catch (error) {
-        await tx.done.catch(() => undefined);
-        throw error;
-      }
-      if (!registry) throw new VideoWorkspaceError('invalid');
-      try {
-        prepared = await verifyReviewAnnotationEffectSources(
-          { effectSnapshots: registry },
-          effectSnapshots,
-          prepared
-        );
-      } catch (error) {
-        if (
-          error instanceof ReviewAnnotationEffectUnavailableError &&
-          error.code === 'resource-unavailable'
-        )
-          throw new VideoWorkspaceError('missing-media');
-        throw new VideoWorkspaceError('invalid');
-      }
-    }
+    const prepared = await prepareReviewWorkspaceReadySources({
+      aggregateId,
+      effectSnapshots,
+      missingHeadBehavior: firstSourceMediaId !== undefined ? 'allow-empty' : 'invalid',
+      db,
+    });
     return execute(prepared, lifecyclePermit);
   });
 }
-
-type ReviewReadySources = Awaited<ReturnType<typeof readReviewReadySources>>;
 
 function emptyVideoWorkspace(
   aggregateId: string,
@@ -939,20 +819,9 @@ async function writeRetainedWorkspace(
 ): Promise<WrittenWorkspace> {
   const compacted = compactVideoWorkspaceHistory(retained);
   const next = compacted.workspace;
-  if (
-    !(await areNewReviewSourcesAvailable(
-      next,
-      previous,
-      {
-        assets: tx.objectStore(PROJECT_ASSETS_STORE),
-        media: tx.objectStore(MEDIA_LIBRARY_STORE),
-      },
-      prepared
-    ))
-  )
-    throw new VideoWorkspaceError('missing-media');
-  await promoteReviewSourceLifecycles(
+  await admitAndPromoteReviewSources(
     next,
+    previous,
     {
       assets: tx.objectStore(PROJECT_ASSETS_STORE),
       media: tx.objectStore(MEDIA_LIBRARY_STORE),

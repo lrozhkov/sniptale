@@ -5,7 +5,6 @@ import type { ReviewSelection } from '../../features/video/review/types';
 import type { ReviewDocument } from '../../features/video/review/types';
 import { buildReviewAudioTimeMap } from '../../features/video/review/timeline';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
-import type { LoadedReview } from './use-session';
 import {
   resolveQuickEditEffectiveEdits,
   resolveQuickEditSimpleEditPlanConflict,
@@ -23,7 +22,10 @@ import {
   removeReviewTimelineSelection,
 } from './timeline-batch-selection';
 import { canCloneReviewSelection } from './timeline-clone';
-import { tryCloneReviewTimelineSelection } from './timeline-clone-commit';
+import {
+  tryCloneReviewTimelineSelection,
+  type ReviewTimelineMutationCommands,
+} from './timeline-clone-commit';
 import { reviewSelectionExists } from './use-review-selection';
 import {
   ReviewInspectorActionTrayContext,
@@ -31,15 +33,6 @@ import {
   reviewInspectorActions,
 } from './inspector-sections';
 import { ReviewButton, reviewDeleteButtonClassName, reviewTextButtonClassName } from './controls';
-
-type MutationCommands = {
-  session: LoadedReview['session'];
-  run(action: () => Promise<unknown>): Promise<unknown>;
-  drainAdvanced?: (() => Promise<void>) | undefined;
-  flushAdvanced(): Promise<void>;
-  canStart(): boolean;
-  setMessage(message: string): void;
-};
 
 /** Only the intersection of supported commands is offered for a mixed timeline selection. */
 export function ReviewTimelineBatchInspector({
@@ -58,7 +51,7 @@ export function ReviewTimelineBatchInspector({
   cursorFocusPath: import('../../features/video/project/cursor-focus-path/types').CursorFocusPath;
   cursorFocusKeys: readonly import('../../features/video/project/cursor-focus-path/timeline').CursorFocusTimelineKey[];
   busy: boolean;
-  commands: MutationCommands;
+  commands: ReviewTimelineMutationCommands;
   duration: number;
 }) {
   const group = useContext(ReviewTimelineMultiSelectionContext);

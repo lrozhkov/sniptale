@@ -133,15 +133,17 @@ it.each([false, true])(
       onProgress: undefined,
       signal: new AbortController().signal,
     });
-    if (fail) await expect(operation).rejects.toThrow('encoder failed');
-    else {
+    if (fail) {
+      await expect(operation).rejects.toThrow('encoder failed');
+      expect(videoOut.add).toHaveBeenCalledOnce();
+    } else {
       await expect(operation).resolves.toBe(2);
       expect(videoOut.add.mock.calls.map(([sample]) => sample.timestamp)).toEqual([0, 0.5]);
     }
     expect(cameraTimes).toEqual([0, 0.5]);
     expect(order).toEqual(
       fail
-        ? ['focus', 'webcam', 'encode']
+        ? ['focus', 'webcam', 'encode', 'focus', 'webcam']
         : ['focus', 'webcam', 'encode', 'focus', 'webcam', 'encode']
     );
     expect(released).toHaveBeenCalledOnce();

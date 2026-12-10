@@ -16,6 +16,7 @@
     --review-inspector-root-focus-outline,
     1px solid var(--sniptale-color-focus-ring)
   );
+  --review-inspector-focus-outline-offset: -1px;
 }
 
 [data-ui='gallery.videoReview.inspector']
@@ -23,7 +24,7 @@
     [data-focus-restoration='pointer']
   ):focus-visible {
   outline: var(--review-inspector-focus-outline) !important;
-  outline-offset: -1px !important;
+  outline-offset: var(--review-inspector-focus-outline-offset) !important;
   box-shadow: none !important;
 }
 
@@ -47,7 +48,7 @@
     input.peer.sr-only:focus-visible + span
   ) {
   outline: var(--review-inspector-focus-outline) !important;
-  outline-offset: -1px !important;
+  outline-offset: var(--review-inspector-focus-outline-offset) !important;
   box-shadow: none !important;
 }
 
@@ -98,25 +99,9 @@
 }
 
 @media (forced-colors: active) {
-  [data-ui='gallery.videoReview.inspector']
-    :is(button, a[href], input, textarea, select, summary, [tabindex]):not(canvas):not(
-      .sr-only
-    ):not([data-focus-restoration='pointer']):focus-visible,
-  [data-ui='gallery.videoReview.inspector']
-    :is(
-      .sniptale-framed-stepper:has(> .sniptale-numeric-entry > input:focus-visible),
-      .sniptale-numeric-value:not(.sniptale-framed-stepper)
-        .sniptale-numeric-entry:has(> input:focus-visible),
-      [data-ui='shared.ui.color-selector.value-editor']:has(> input:focus-visible),
-      .sniptale-inspector-search:has(> input:focus-visible),
-      .sniptale-select-search:has(> input:focus-visible),
-      .sniptale-picker-number:has(> input:focus-visible),
-      .sniptale-catalog-search:has(> input:focus-visible),
-      .review-history-checkbox input:focus-visible + span,
-      input.peer.sr-only:focus-visible + span
-    ) {
-    outline: 2px solid Highlight !important;
-    outline-offset: 1px !important;
+  [data-ui='gallery.videoReview.inspector'] {
+    --review-inspector-focus-outline: 2px solid Highlight;
+    --review-inspector-focus-outline-offset: 1px;
   }
 }
 

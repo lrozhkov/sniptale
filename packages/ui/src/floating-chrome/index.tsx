@@ -1,9 +1,8 @@
-import { forwardRef, useCallback, useRef } from 'react';
+import { forwardRef } from 'react';
 import {
-  useToolbarKeyboardNavigation,
-  type ToolbarNavigationOrientation,
-  type UseToolbarKeyboardNavigationOptions,
-} from '../floating-interactions/toolbar-navigation';
+  useToolbarSurfaceKeyboardNavigation,
+  type ToolbarSurfaceKeyboardNavigationOptions,
+} from '../floating-interactions/toolbar-surface-navigation';
 import type { HTMLAttributes, ReactNode } from 'react';
 
 export function floatingChromeClassNames(
@@ -55,10 +54,7 @@ export function FloatingChromeRoot({
   );
 }
 
-export type FloatingChromeKeyboardNavigationOptions = Omit<
-  UseToolbarKeyboardNavigationOptions,
-  'containerRef' | 'enabled'
->;
+export type FloatingChromeKeyboardNavigationOptions = ToolbarSurfaceKeyboardNavigationOptions;
 
 export interface FloatingChromeToolbarProps extends FloatingChromeSurfaceProps {
   keyboardNavigation?: boolean | FloatingChromeKeyboardNavigationOptions;
@@ -77,45 +73,18 @@ export const FloatingChromeToolbar = forwardRef<HTMLDivElement, FloatingChromeTo
     },
     ref
   ) {
-    const toolbarRef = useRef<HTMLDivElement | null>(null);
-    const setNode = useCallback(
-      (node: HTMLDivElement | null) => {
-        toolbarRef.current = node;
-        if (typeof ref === 'function') {
-          ref(node);
-        } else if (ref) {
-          ref.current = node;
-        }
-      },
-      [ref]
-    );
-
-    const keyboardConfig = typeof keyboardNavigation === 'object' ? keyboardNavigation : null;
-    const keyboardEnabled = Boolean(keyboardNavigation);
-    const resolvedOrientation: ToolbarNavigationOrientation =
-      keyboardConfig?.orientation ?? (ariaOrientation === 'vertical' ? 'vertical' : 'horizontal');
-
-    useToolbarKeyboardNavigation({
-      containerRef: toolbarRef,
-      enabled: keyboardEnabled,
-      orientation: resolvedOrientation,
-      ...(keyboardConfig?.itemSelector === undefined
-        ? {}
-        : { itemSelector: keyboardConfig.itemSelector }),
-      ...(keyboardConfig?.loop === undefined ? {} : { loop: keyboardConfig.loop }),
-      ...(keyboardConfig?.openTriggerOnArrow === undefined
-        ? {}
-        : { openTriggerOnArrow: keyboardConfig.openTriggerOnArrow }),
-      ...(keyboardConfig?.onOpenTriggerMenu === undefined
-        ? {}
-        : { onOpenTriggerMenu: keyboardConfig.onOpenTriggerMenu }),
+    const navigation = useToolbarSurfaceKeyboardNavigation({
+      ariaOrientation,
+      keyboardNavigation,
+      ref,
+      role,
     });
 
     return (
       <div
-        ref={setNode}
-        role={role ?? (keyboardEnabled ? 'toolbar' : undefined)}
-        aria-orientation={ariaOrientation ?? (keyboardEnabled ? resolvedOrientation : undefined)}
+        ref={navigation.setNode}
+        role={navigation.role}
+        aria-orientation={navigation.ariaOrientation}
         data-ui={dataUi ?? 'shared.ui.floating-chrome.toolbar'}
         className={floatingChromeClassNames(FLOATING_CHROME_TOOLBAR_CLASS_NAME, className)}
         {...props}

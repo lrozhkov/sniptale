@@ -175,6 +175,122 @@ it('clears the migrated preset name without committing or changing the preview',
   }
 });
 
+it('renders nothing when closed and updates anchor, offsets, numbering, and tabs for a new preset', async () => {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const onSave = vi.fn();
+  const preset = createSystemStepBadgePresetCatalog()[0]!;
+
+  try {
+    await act(async () =>
+      root.render(
+        <StepBadgePresetEditor
+          isOpen={false}
+          isNew
+          isSaving={false}
+          onClose={vi.fn()}
+          onSave={onSave}
+          preset={preset}
+        />
+      )
+    );
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    await act(async () =>
+      root.render(
+        <StepBadgePresetEditor
+          isOpen
+          isNew
+          isSaving={false}
+          onClose={vi.fn()}
+          onSave={onSave}
+          preset={preset}
+        />
+      )
+    );
+
+    // Switch numbering type letter -> Latin -> number, then toggle auto off and clear concrete value.
+    const findButtonByText = (text: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+        (button) => button.textContent === text
+      );
+    await act(async () => findButtonByText('АБВ')?.click());
+    await act(async () => findButtonByText('Latin')?.click());
+    await act(async () => findButtonByText('123')?.click());
+
+    const autoSwitch = document.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    await act(async () => autoSwitch.click());
+    const valueInput = document.querySelector<HTMLInputElement>('input[aria-label="Значение"]')!;
+    const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      valueSetter?.call(valueInput, '');
+      valueInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(valueInput.parentElement?.querySelector('.sniptale-field-clear')).toBeNull();
+
+    // Update anchor to bottom-right then center, and toggle offsets on and off.
+    const anchorButtons = document.querySelectorAll<HTMLButtonElement>(
+      '.grid.grid-cols-3 button[aria-pressed]'
+    );
+    expect(anchorButtons).toHaveLength(9);
+    await act(async () => anchorButtons[8]!.click());
+    const previewFrame = document.querySelector<HTMLElement>(
+      '[data-ui="shared.step-badge-preset-editor.preview-frame"]'
+    )!;
+    expect(previewFrame.dataset['stepBadgePreviewAnchor']).toBe('bottom-right');
+
+    await act(async () => anchorButtons[4]!.click());
+    expect(previewFrame.dataset['stepBadgePreviewAnchor']).toBe('center');
+
+    const offsetButtons = document.querySelectorAll<HTMLButtonElement>(
+      '.grid.grid-cols-2 > div:last-child button'
+    );
+    expect(offsetButtons).toHaveLength(4);
+    for (const button of offsetButtons) {
+      await act(async () => button.click());
+    }
+    // Toggle the 'right' offset (index 2) back off to cover removal branch.
+    await act(async () => offsetButtons[2]!.click());
+
+    // Switch across Appearance (patching style) and CSS tabs.
+    const tabs = document.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    expect(tabs).toHaveLength(3);
+    await act(async () => tabs[1]!.click());
+    const appearanceSegment = document.querySelector<HTMLButtonElement>(
+      '[data-ui="shared.step-badge-preset-editor.inspector"] button[aria-pressed="false"]'
+    );
+    if (appearanceSegment) {
+      await act(async () => appearanceSegment.click());
+    }
+    await act(async () => tabs[2]!.click());
+    expect(document.querySelector('textarea')).not.toBeNull();
+
+    // Name and save the new preset to verify isNew save payload.
+    const nameInput = document.querySelector<HTMLInputElement>('input[maxlength="64"]')!;
+    await act(async () => {
+      valueSetter?.call(nameInput, '  Custom Step  ');
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => findButtonByText('Сохранить')?.click());
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: '',
+        name: 'Custom Step',
+        origin: 'user',
+        settings: expect.objectContaining({
+          anchor: 'center',
+          auto: false,
+          offsetDirections: ['up', 'left', 'down'],
+        }),
+      })
+    );
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
 vi.mock('../../../platform/i18n/catalog-transport', () => ({
   loadCatalogMessages: (locale: Parameters<typeof loadUiCatalogFixture>[0]) =>
     loadUiCatalogFixture(locale),

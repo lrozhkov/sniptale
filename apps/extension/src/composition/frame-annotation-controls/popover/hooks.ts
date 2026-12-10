@@ -1,9 +1,18 @@
-import { createContext, createElement, useContext, useEffect, type ReactNode } from 'react';
+import {
+  Fragment,
+  createContext,
+  createElement,
+  useContext,
+  useEffect,
+  useMemo,
+  type ReactNode,
+} from 'react';
 
 import { getDocumentFloatingEscapeStack } from '@sniptale/ui/floating-interactions/dismissal';
 import {
   FLOATING_FOCUS_RESTORATION_ATTRIBUTE,
   FLOATING_INPUT_MODALITY_ATTRIBUTE,
+  createFloatingFocusOwner,
   type FloatingFocusOwner,
   type FloatingFocusRestoreOptions,
 } from '@sniptale/ui/floating-interactions/focus-owner';
@@ -24,6 +33,30 @@ export function FloatingFocusOwnerProvider(props: {
 
 export function useFloatingFocusOwner(): FloatingFocusOwner | null {
   return useContext(FloatingFocusOwnerContext);
+}
+
+function DocumentFloatingFocusOwnerRoot(props: { children?: ReactNode }) {
+  const focusOwner = useMemo(
+    () =>
+      createFloatingFocusOwner({
+        getModalityRoot: () => (typeof document === 'undefined' ? null : document.documentElement),
+      }),
+    []
+  );
+  useEffect(() => focusOwner.bind(), [focusOwner]);
+  return createElement(FloatingFocusOwnerContext.Provider, { value: focusOwner }, props.children);
+}
+
+/**
+ * Provides one document-level focus/modality owner for a page shell and its portaled overlays.
+ * Nested consumers reuse an existing ancestor owner without double-binding listeners.
+ */
+export function DocumentFloatingFocusOwnerScope(props: { children: ReactNode }) {
+  const existingOwner = useFloatingFocusOwner();
+  if (existingOwner) {
+    return createElement(Fragment, null, props.children);
+  }
+  return createElement(DocumentFloatingFocusOwnerRoot, null, props.children);
 }
 
 function isPointerModalityActive(target: HTMLElement): boolean {

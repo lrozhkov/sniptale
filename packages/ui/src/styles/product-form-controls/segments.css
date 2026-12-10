@@ -1,4 +1,9 @@
 [data-property-segments] {
+  --sniptale-segment-hover-transition: none;
+  --sniptale-segment-selected-color: var(--sniptale-color-text-primary);
+  --sniptale-segment-selected-border: var(--sniptale-color-field-border);
+  --sniptale-segment-selected-bg: var(--sniptale-color-field);
+  --sniptale-segment-selected-forced-color-adjust: auto;
   gap: 2px;
   padding: 0;
   background: transparent;
@@ -41,6 +46,7 @@
     label:hover > input:not(:checked, :disabled) + [data-segment-face]
   )::before {
   background-color: var(--sniptale-color-field-hover);
+  transition: var(--sniptale-segment-hover-transition);
 }
 
 [data-property-segments]
@@ -48,7 +54,8 @@
     button[data-segment-face]:is([aria-pressed='true'], [role='radio'][aria-checked='true']),
     input:checked + [data-segment-face]
   ) {
-  color: var(--sniptale-color-text-primary);
+  color: var(--sniptale-segment-selected-color);
+  forced-color-adjust: var(--sniptale-segment-selected-forced-color-adjust);
 }
 
 [data-property-segments]
@@ -56,39 +63,22 @@
     button[data-segment-face]:is([aria-pressed='true'], [role='radio'][aria-checked='true']),
     input:checked + [data-segment-face]
   )::before {
-  border-color: var(--sniptale-color-field-border);
-  background-color: var(--sniptale-color-field);
+  border-color: var(--sniptale-segment-selected-border);
+  background-color: var(--sniptale-segment-selected-bg);
 }
 
 /* Paint the accepted option immediately. Animate hover only on idle options. */
 @media (prefers-reduced-motion: no-preference) {
-  [data-property-segments]
-    :is(
-      button[data-segment-face]:is(
-          [aria-pressed='false'],
-          [role='radio'][aria-checked='false']
-        ):enabled:hover,
-      label:hover > input:not(:checked, :disabled) + [data-segment-face]
-    )::before {
-    transition: background-color 110ms ease-out;
+  [data-property-segments] {
+    --sniptale-segment-hover-transition: background-color 110ms ease-out;
   }
 }
 
 @media (forced-colors: active) {
-  [data-property-segments]
-    :is(
-      button[data-segment-face]:is([aria-pressed='true'], [role='radio'][aria-checked='true']),
-      input:checked + [data-segment-face]
-    ) {
-    color: HighlightText;
-    forced-color-adjust: none;
-  }
-  [data-property-segments]
-    :is(
-      button[data-segment-face]:is([aria-pressed='true'], [role='radio'][aria-checked='true']),
-      input:checked + [data-segment-face]
-    )::before {
-    border-color: Highlight;
-    background-color: Highlight;
+  [data-property-segments] {
+    --sniptale-segment-selected-color: HighlightText;
+    --sniptale-segment-selected-border: Highlight;
+    --sniptale-segment-selected-bg: Highlight;
+    --sniptale-segment-selected-forced-color-adjust: none;
   }
 }

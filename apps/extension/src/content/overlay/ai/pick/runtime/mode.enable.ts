@@ -142,7 +142,7 @@ export function createEnableAiPickMode(props: {
     try {
       await pending;
     } finally {
-      if (props.state.pendingEnable === pending) props.state.pendingEnable = null;
+      if (props.state.enableSequence === enableSequence) props.state.pendingEnable = null;
     }
   };
 }

@@ -11,9 +11,11 @@ test('prepared GPU border follows the export stroke within one edge pixel at eac
   const bundle = await build({
     stdin: {
       contents: [
-        "export { createGpuPreviewRenderer } from './apps/extension/src/features/video/composition/canvas/gpu-preview';",
+        "export { createGpuPreviewRenderer } from '" +
+          "./apps/extension/src/features/video/composition/canvas/gpu-preview';",
         "export { drawSceneBorders } from './apps/extension/src/features/video/composition/draw/border';",
-        "export { sampleSceneBorderShapes, sampleSceneBorder } from './apps/extension/src/features/video/composition/scene-border';",
+        "export { sampleSceneBorderShapes, sampleSceneBorder } from '" +
+          "./apps/extension/src/features/video/composition/scene-border';",
         "export { createQuickEditBorder } from './apps/extension/src/features/video/project/scene/focus-appearance';",
       ].join('\n'),
       resolveDir: process.cwd(),

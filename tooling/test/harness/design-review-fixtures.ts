@@ -67,13 +67,15 @@ const COMMENT_TEMPLATES: readonly ((index: number, zone: DesignReviewTargetZone)
   (index, zone) =>
     `Item #${index} (${zone}): tighten visual hierarchy and align label baseline with adjacent cards.`,
   (index, zone) =>
-    `Item #${index} (${zone}): fix contrast ratio against panel surface.\nVerify both light and dark themes before release.`,
+    `Item #${index} (${zone}): fix contrast ratio against panel surface.\n` +
+    'Verify both light and dark themes before release.',
   (index, zone) =>
     `Item #${index} (${zone}): simplify secondary copy so the primary status scans in a single glance.`,
   (index, zone) =>
     `Item #${index} (${zone}): verify keyboard focus outline and click target padding at 125% zoom.`,
   (index, zone) =>
-    `Item #${index} (${zone}): explain threshold calculation in tooltip.\nInclude fallback state when metrics are stale.`,
+    `Item #${index} (${zone}): explain threshold calculation in tooltip.\n` +
+    'Include fallback state when metrics are stale.',
 ];
 
 function resolveZone(index: number): DesignReviewTargetZone {
@@ -111,7 +113,8 @@ function createTargetDescriptor(index: number): DesignReviewTargetDescriptor {
     title: `Review Target #${padded} · ${action.toUpperCase()}`,
     subtitle:
       kind === 'check-overflow'
-        ? `Overflow audit item ${padded}: long unbroken token sequence checkout_pipeline_telemetry_verification_payload_${padded}`
+        ? `Overflow audit item ${padded}: long unbroken token sequence ` +
+          `checkout_pipeline_telemetry_verification_payload_${padded}`
         : kind === 'check-contrast'
           ? `Low-contrast audit sample ${padded} for automated checks verification`
           : `Deterministic ${zone} target ${padded} (${kind})`,

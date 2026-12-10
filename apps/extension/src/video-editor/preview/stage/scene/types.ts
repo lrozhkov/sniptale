@@ -1,11 +1,11 @@
 import type React from 'react';
 import type {
   NativePreviewSourceRuntime,
+  PreviewStagePlaybackCallbacks,
   PreviewStageVideoRefs,
   PreviewEffectRuntimeFeedback,
 } from '../types';
 import type { VideoProject, VideoProjectClip } from '../../../../features/video/project/types';
-import type { VideoCompositionCameraState } from '../../../../features/video/composition/types';
 import type { GpuPreviewFramePresenter } from '../../../../features/video/composition/canvas/preview-presentation';
 import type { VideoPreviewRenderer } from '../../../../features/video/preview/preferences';
 import type {
@@ -21,7 +21,7 @@ export type {
   NativeGpuPreviewRenderer,
   PreviewScenePresentation,
 } from '../../../../workflows/video/native-composition/types';
-export interface PreviewStageCanvasSceneParams {
+export interface PreviewStageCanvasSceneParams extends PreviewStagePlaybackCallbacks {
   sourceRuntime?: NativePreviewSourceRuntime;
   activeClips: VideoProjectClip[];
   assetUrls?: Record<string, string>;
@@ -29,16 +29,6 @@ export interface PreviewStageCanvasSceneParams {
   /** The mounted frontend owns this presenter; each render job captures its current lifetime. */
   framePresenterRef?: React.RefObject<GpuPreviewFramePresenter | null>;
   currentTime: number;
-  /** Borrows the mounted renderer's playback request until its cleanup runs. */
-  readAudioOutputDelay?: (() => number | undefined) | undefined;
-  registerPlaybackRequest?:
-    | ((
-        request: (time: number, transportTime?: number, transportEnd?: number) => void
-      ) => () => void)
-    | undefined;
-  onCameraPresented?:
-    | ((camera: VideoCompositionCameraState, time: number, facts?: VideoProject) => void)
-    | undefined;
   effectRuntimeFeedback: PreviewEffectRuntimeFeedback;
   imageBank: Record<string, HTMLImageElement>;
   prepareImages?: PreviewSceneRenderInput['prepareImages'];
